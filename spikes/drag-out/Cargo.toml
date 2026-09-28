@@ -1,0 +1,13 @@
+[package]
+name = "vuna-spike-drag-out"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+
+[dependencies]
+# Same winit as Slint 1.18's `unstable-winit-030` backend. X11 only: the spike covers XDND.
+winit = { version = "0.30", default-features = false, features = ["x11", "rwh_06"] }
+x11rb = "0.13"
+
+# Standalone: not part of the root workspace.
+[workspace]
