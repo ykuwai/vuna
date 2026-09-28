@@ -9,6 +9,7 @@ use rmcp::transport::streamable_http_client::StreamableHttpClientTransportConfig
 use serde_json::{Value, json};
 use std::collections::BTreeSet;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use vuna_core::{
@@ -30,6 +31,7 @@ enum Call {
 #[derive(Default)]
 struct MockHost {
     calls: Mutex<Vec<Call>>,
+    slow_call_started: AtomicBool,
 }
 
 /// Tab that makes `apply` fail, to test error reporting.
@@ -113,7 +115,10 @@ impl Host for MockHost {
     fn apply(&self, tab: Option<TabId>, cmd: PlayerCommand) -> Result<(), String> {
         match tab {
             Some(BROKEN_TAB) => return Err(format!("no tab {BROKEN_TAB}")),
-            Some(SLOW_TAB) => std::thread::sleep(Duration::from_secs(10)),
+            Some(SLOW_TAB) => {
+                self.slow_call_started.store(true, Ordering::SeqCst);
+                std::thread::sleep(Duration::from_secs(10));
+            }
             _ => {}
         }
         self.record(Call::Apply(tab, cmd));
@@ -453,6 +458,9 @@ async fn tools_over_mcp() {
 }
 
 const INIT: &str = r#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"raw","version":"1"}}}"#;
+const CALL_GET_STATUS: &str =
+    r#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"get_status"}}"#;
+const CALL_BAD_SEEK: &str = r#"{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"seek","arguments":{"time":"soon"}}}"#;
 const INITIALIZED: &str = r#"{"jsonrpc":"2.0","method":"notifications/initialized"}"#;
 const LIST_TOOLS: &str = r#"{"jsonrpc":"2.0","id":2,"method":"tools/list","params":{}}"#;
 
@@ -497,6 +505,15 @@ async fn http_security() {
     .await;
     assert_eq!(status, 200, "{body}");
     assert!(body.contains("get_status"), "{body}");
+
+    // Tool calls the way a client on an older protocol (like Claude Code) sends them.
+    let legacy = [auth, ("mcp-protocol-version", "2025-06-18")];
+    let (status, body) = post(port, &legacy, CALL_GET_STATUS).await;
+    assert_eq!(status, 200, "{body}");
+    assert!(body.contains("tabs") && body.contains("Trip"), "{body}");
+    let (status, body) = post(port, &legacy, CALL_BAD_SEEK).await;
+    assert_eq!(status, 200, "{body}");
+    assert!(body.contains(r#""isError":true"#), "{body}");
 
     // Missing or wrong token
     assert_eq!(post(port, &[], INIT).await.0, 401);
@@ -598,7 +615,7 @@ fn drop_frees_the_port() {
 
 #[test]
 fn drop_does_not_wait_for_a_stuck_host() {
-    let (_host, handle) = start();
+    let (host, handle) = start();
     let port = handle.port();
     let runtime = tokio::runtime::Runtime::new().unwrap();
     // A request whose Host call takes 10 s is in flight when the handle is dropped.
@@ -617,7 +634,14 @@ fn drop_does_not_wait_for_a_stuck_host() {
         )
         .await
     });
-    std::thread::sleep(Duration::from_millis(500));
+    let deadline = Instant::now() + Duration::from_secs(10);
+    while !host.slow_call_started.load(Ordering::SeqCst) {
+        assert!(
+            Instant::now() < deadline,
+            "the slow Host call never started"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
     let started = Instant::now();
     drop(handle);
     let elapsed = started.elapsed();
