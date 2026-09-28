@@ -1,0 +1,77 @@
+//! Snapshot of what the player is doing. The player owns it; the UI and the MCP server read it.
+
+use crate::media::MediaId;
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
+
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct PlayerState {
+    pub media: Option<MediaInfo>,
+    /// Seconds.
+    pub position: f64,
+    pub paused: bool,
+    pub speed: f64,
+    /// Percent (0–100).
+    pub volume: f64,
+    pub muted: bool,
+    pub subtitle_visible: bool,
+    pub tracks: Vec<Track>,
+    /// Chapters embedded in the file, sorted by time. Bookmarks are kept separately.
+    pub chapters: Vec<Chapter>,
+    /// Playback reached the end (the last frame stays on screen).
+    pub eof: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct MediaInfo {
+    pub path: PathBuf,
+    pub title: String,
+    /// Seconds; `None` until known (or for live streams).
+    pub duration: Option<f64>,
+    /// `None` until the fingerprint has been computed.
+    pub id: Option<MediaId>,
+    pub width: Option<u32>,
+    pub height: Option<u32>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Track {
+    /// mpv track id (unique per kind).
+    pub id: i64,
+    pub kind: TrackKind,
+    pub title: Option<String>,
+    pub language: Option<String>,
+    pub codec: Option<String>,
+    /// Loaded from a separate file (e.g. `movie.ja.srt`).
+    pub external: bool,
+    pub selected: bool,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TrackKind {
+    Video,
+    Audio,
+    Subtitle,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Chapter {
+    /// Seconds.
+    pub time: f64,
+    pub title: Option<String>,
+}
+
+impl PlayerState {
+    pub fn duration(&self) -> f64 {
+        self.media.as_ref().and_then(|m| m.duration).unwrap_or(0.0)
+    }
+
+    pub fn tracks_of(&self, kind: TrackKind) -> impl Iterator<Item = &Track> {
+        self.tracks.iter().filter(move |t| t.kind == kind)
+    }
+
+    pub fn selected(&self, kind: TrackKind) -> Option<&Track> {
+        self.tracks_of(kind).find(|t| t.selected)
+    }
+}

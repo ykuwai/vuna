@@ -21,6 +21,17 @@ vuna aims to make watching local files feel as natural as watching YouTube.
 - **Dark and light themes**, multilingual UI (English and Japanese first).
 - **Cross-platform** — Windows, macOS and Linux.
 
+## Development
+
+Requirements: [rustup](https://rustup.rs/) (the toolchain version is pinned in `rust-toolchain.toml`), ffmpeg for test media, and libmpv.
+
+```sh
+cargo xtask doctor         # check your environment
+cargo xtask fetch-libmpv   # Windows: download libmpv into vendor/; macOS/Linux: tell you how to install it
+cargo xtask testdata       # generate synthetic test videos into testdata/
+cargo test --workspace
+```
+
 ## Documentation
 
 Design and development notes are written in Japanese: [`docs/ja/`](docs/ja/README.md).

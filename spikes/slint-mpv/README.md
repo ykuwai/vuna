@@ -7,12 +7,12 @@ with a translucent animated overlay on top — on Windows, macOS and Linux?
 
 ## Result so far
 
-| OS | GPU | Result |
-|----|-----|--------|
-| Linux (X11, Ubuntu) | NVIDIA RTX 4080 SUPER, nvdec | ✅ 4K H.264 at 30 fps, ~0–10% CPU, overlay, chapters, subtitles, fullscreen, resize |
-| Linux (Wayland) | — | not tested yet |
-| Windows | — | not tested yet |
-| macOS | — | not tested yet |
+| OS | Build + link (CI) | Runs on real hardware |
+|----|-------------------|------------------------|
+| Linux (X11, Ubuntu) | ✅ | ✅ NVIDIA RTX 4080 SUPER, nvdec: 4K H.264 at 30 fps, ~10% CPU windowed, overlay, chapters, subtitles, fullscreen, resize |
+| Linux (Wayland) | ✅ | not tested yet |
+| Windows (MSVC) | ✅ (`libmpv.dll.a` renamed to `mpv.lib` links fine) | not tested yet |
+| macOS (Homebrew mpv) | ✅ | not tested yet |
 
 ## How it works
 

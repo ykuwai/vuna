@@ -1,0 +1,462 @@
+//! `cargo xtask testdata`: generates synthetic test media into `testdata/`
+//! with ffmpeg. Real videos never go into the repository.
+
+use std::cell::Cell;
+use std::fs::{self, File};
+use std::io::{BufReader, Read};
+use std::path::{Path, PathBuf};
+use std::process::Command;
+
+use anyhow::{Context, Result, bail};
+
+use crate::util::{self, TargetOs};
+
+const CLIP_4K: &str = "clip-4k.mkv";
+const CLIP_4K_SRT: &str = "clip-4k.srt";
+const CLIP_1080P: &str = "clip-1080p.mp4";
+const DUP_DIR: &str = "dup";
+const DUP_COPY: &str = "clip-1080p-copy.mp4";
+const DUP_DOWNLOADED_TWICE: &str = "clip-1080p (1).mp4";
+const DUP_REENCODED: &str = "clip-1080p-reencoded.mkv";
+const HEVC_10BIT: &str = "hevc-10bit.mkv";
+const AUDIO_ONLY: &str = "audio-only.flac";
+
+const CHAPTERS: &str = "\
+;FFMETADATA1
+title=vuna test clip
+[CHAPTER]
+TIMEBASE=1/1000
+START=0
+END=20000
+title=Opening
+[CHAPTER]
+TIMEBASE=1/1000
+START=20000
+END=45000
+title=Middle part
+[CHAPTER]
+TIMEBASE=1/1000
+START=45000
+END=60000
+title=Ending
+";
+
+const SUBTITLES: &str = "\
+1
+00:00:01,000 --> 00:00:05,000
+字幕テスト：こんにちは
+
+2
+00:00:10,000 --> 00:00:15,000
+Subtitle test: hello
+";
+
+pub fn dir() -> PathBuf {
+    util::repo_root().join("testdata")
+}
+
+/// Every file this task produces.
+pub fn expected_files() -> Vec<PathBuf> {
+    let dir = dir();
+    let dup = dir.join(DUP_DIR);
+    vec![
+        dir.join(CLIP_4K),
+        dir.join(CLIP_4K_SRT),
+        dir.join(CLIP_1080P),
+        dup.join(DUP_COPY),
+        dup.join(DUP_DOWNLOADED_TWICE),
+        dup.join(DUP_REENCODED),
+        dir.join(HEVC_10BIT),
+        dir.join(AUDIO_ONLY),
+    ]
+}
+
+pub fn ffmpeg_install_hint() -> &'static str {
+    match TargetOs::host() {
+        TargetOs::Windows => "install it with `winget install Gyan.FFmpeg` and reopen the terminal",
+        TargetOs::MacOs => "install it with `brew install ffmpeg`",
+        TargetOs::Linux | TargetOs::Other => {
+            "install it with `sudo apt install ffmpeg`, `sudo dnf install ffmpeg` or `sudo pacman -S ffmpeg`"
+        }
+    }
+}
+
+pub fn run(force: bool) -> Result<()> {
+    let Some(ffmpeg) = util::which("ffmpeg") else {
+        bail!("ffmpeg was not found on PATH; {}", ffmpeg_install_hint());
+    };
+    let caps = Capabilities::probe(&ffmpeg);
+    if !caps.libx264 {
+        bail!("this ffmpeg build has no libx264 encoder; install a full ffmpeg build");
+    }
+    if !caps.drawtext.get() {
+        println!("warning: ffmpeg has no drawtext filter; videos will have no burned-in timecode");
+    }
+
+    let dir = dir();
+    fs::create_dir_all(dir.join(DUP_DIR))
+        .with_context(|| format!("failed to create {}", dir.display()))?;
+
+    let mut generator = Generator {
+        ffmpeg,
+        caps,
+        force,
+        report: Vec::new(),
+    };
+
+    generator.step(&dir.join(CLIP_4K), |g, out| g.clip_4k(out))?;
+    generator.step(&dir.join(CLIP_4K_SRT), |_, out| {
+        fs::write(out, SUBTITLES).context("failed to write subtitles")?;
+        Ok(Outcome::Created)
+    })?;
+    let source = dir.join(CLIP_1080P);
+    let source_fresh = generator.step(&source, |g, out| g.clip_1080p(out))?;
+    for name in [DUP_COPY, DUP_DOWNLOADED_TWICE] {
+        generator.copy_step(&source, &dir.join(DUP_DIR).join(name))?;
+    }
+    let reencoded = dir.join(DUP_DIR).join(DUP_REENCODED);
+    if source_fresh && reencoded.exists() {
+        // Keep the near-duplicate in sync with the freshly made source.
+        fs::remove_file(&reencoded)?;
+    }
+    generator.step(&reencoded, |g, out| g.reencoded(&source, out))?;
+    generator.step(&dir.join(HEVC_10BIT), |g, out| g.hevc_10bit(out))?;
+    generator.step(&dir.join(AUDIO_ONLY), |g, out| g.audio_only(out))?;
+
+    generator.print_summary();
+    Ok(())
+}
+
+struct Capabilities {
+    /// Cleared after the first drawtext failure so later files skip it.
+    drawtext: Cell<bool>,
+    libx264: bool,
+    libx265: bool,
+}
+
+impl Capabilities {
+    fn probe(ffmpeg: &Path) -> Self {
+        let filters = util::output(ffmpeg, &["-hide_banner", "-filters"]).unwrap_or_default();
+        let encoders = util::output(ffmpeg, &["-hide_banner", "-encoders"]).unwrap_or_default();
+        let has = |list: &str, name: &str| {
+            list.lines()
+                .any(|line| line.split_whitespace().nth(1) == Some(name))
+        };
+        Self {
+            drawtext: Cell::new(has(&filters, "drawtext")),
+            libx264: has(&encoders, "libx264"),
+            libx265: has(&encoders, "libx265"),
+        }
+    }
+}
+
+enum Outcome {
+    Created,
+    CreatedWithoutTimecode,
+    Skipped,
+    NotCreated(&'static str),
+}
+
+struct Generator {
+    ffmpeg: PathBuf,
+    caps: Capabilities,
+    force: bool,
+    report: Vec<(PathBuf, Outcome)>,
+}
+
+impl Generator {
+    /// Produces `target` unless it already exists (or `--force`). Returns
+    /// whether the file was (re)created.
+    fn step(
+        &mut self,
+        target: &Path,
+        make: impl FnOnce(&Self, &Path) -> Result<Outcome>,
+    ) -> Result<bool> {
+        if target.exists() && !self.force {
+            self.report.push((target.to_path_buf(), Outcome::Skipped));
+            return Ok(false);
+        }
+        self.produce(target, make)
+    }
+
+    /// Byte-identical copy of `source`. Recopied whenever it differs.
+    fn copy_step(&mut self, source: &Path, target: &Path) -> Result<()> {
+        if !self.force && files_identical(source, target)? {
+            self.report.push((target.to_path_buf(), Outcome::Skipped));
+            return Ok(());
+        }
+        self.produce(target, |_, out| {
+            fs::copy(source, out)
+                .with_context(|| format!("failed to copy {}", source.display()))?;
+            Ok(Outcome::Created)
+        })?;
+        Ok(())
+    }
+
+    /// Writes through a temporary file so an interrupted run never leaves a
+    /// truncated file that later runs would skip.
+    fn produce(
+        &mut self,
+        target: &Path,
+        make: impl FnOnce(&Self, &Path) -> Result<Outcome>,
+    ) -> Result<bool> {
+        println!("generating {} ...", util::display_rel(target));
+        let part = part_path(target);
+        let _ = fs::remove_file(&part);
+        let outcome = match make(self, &part) {
+            Ok(outcome) => outcome,
+            Err(err) => {
+                let _ = fs::remove_file(&part);
+                return Err(err.context(format!("failed to generate {}", target.display())));
+            }
+        };
+        let created = !matches!(outcome, Outcome::NotCreated(_));
+        if created {
+            fs::rename(&part, target)
+                .with_context(|| format!("failed to move {} into place", target.display()))?;
+        }
+        self.report.push((target.to_path_buf(), outcome));
+        Ok(created)
+    }
+
+    fn ffmpeg(&self) -> Command {
+        let mut cmd = Command::new(&self.ffmpeg);
+        cmd.args(["-hide_banner", "-nostdin", "-loglevel", "error", "-y"]);
+        cmd
+    }
+
+    /// Runs an ffmpeg command built with a burned-in timecode filter, and
+    /// retries without it if drawtext fails (usually a missing font).
+    fn with_timecode(
+        &self,
+        height: u32,
+        build: impl Fn(Option<&str>) -> Command,
+    ) -> Result<Outcome> {
+        if self.caps.drawtext.get() {
+            let filter = timecode_filter(height);
+            if util::run(&mut build(Some(&filter))).is_ok() {
+                return Ok(Outcome::Created);
+            }
+            println!("warning: drawtext failed (no usable font?); continuing without timecode");
+            self.caps.drawtext.set(false);
+        }
+        util::run(&mut build(None))?;
+        Ok(Outcome::CreatedWithoutTimecode)
+    }
+
+    fn clip_4k(&self, out: &Path) -> Result<Outcome> {
+        println!("  (60 s of 4K video; this can take a minute)");
+        let chapters =
+            std::env::temp_dir().join(format!("vuna-chapters-{}.txt", std::process::id()));
+        fs::write(&chapters, CHAPTERS).context("failed to write chapter metadata")?;
+        let result = self.with_timecode(2160, |filter| {
+            let mut cmd = self.ffmpeg();
+            cmd.args([
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc2=size=3840x2160:rate=30:duration=60",
+            ])
+            .args([
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=frequency=440:sample_rate=48000:duration=60",
+            ])
+            .args([
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=frequency=660:sample_rate=48000:duration=60",
+            ])
+            .arg("-i")
+            .arg(&chapters)
+            .args(["-map", "0:v", "-map", "1:a", "-map", "2:a"])
+            .args(["-map_metadata", "3", "-map_chapters", "3"]);
+            if let Some(filter) = filter {
+                cmd.args(["-vf", filter]);
+            }
+            cmd.args(H264)
+                .args(["-c:a", "aac", "-b:a", "128k"])
+                .args(["-metadata:s:a:0", "language=jpn"])
+                .args(["-metadata:s:a:0", "title=Japanese 440Hz"])
+                .args(["-metadata:s:a:1", "language=eng"])
+                .args(["-metadata:s:a:1", "title=English 660Hz"])
+                .args(["-t", "60"])
+                .arg(out);
+            cmd
+        });
+        let _ = fs::remove_file(&chapters);
+        result
+    }
+
+    fn clip_1080p(&self, out: &Path) -> Result<Outcome> {
+        self.with_timecode(1080, |filter| {
+            let mut cmd = self.ffmpeg();
+            cmd.args([
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc2=size=1920x1080:rate=30:duration=30",
+            ])
+            .args([
+                "-f",
+                "lavfi",
+                "-i",
+                "sine=frequency=1000:sample_rate=48000:duration=30",
+            ])
+            .args(["-map", "0:v", "-map", "1:a"]);
+            if let Some(filter) = filter {
+                cmd.args(["-vf", filter]);
+            }
+            cmd.args(H264)
+                .args(["-c:a", "aac", "-b:a", "128k"])
+                .args(["-movflags", "+faststart", "-t", "30"])
+                .arg(out);
+            cmd
+        })
+    }
+
+    fn reencoded(&self, source: &Path, out: &Path) -> Result<Outcome> {
+        let mut cmd = self.ffmpeg();
+        cmd.arg("-i")
+            .arg(source)
+            .args(["-vf", "scale=1280:720"])
+            .args(H264)
+            .args(["-c:a", "aac", "-b:a", "96k"])
+            .arg(out);
+        util::run(&mut cmd)?;
+        Ok(Outcome::Created)
+    }
+
+    fn hevc_10bit(&self, out: &Path) -> Result<Outcome> {
+        if !self.caps.libx265 {
+            println!("warning: ffmpeg has no libx265 encoder; skipping {HEVC_10BIT}");
+            return Ok(Outcome::NotCreated("no libx265"));
+        }
+        self.with_timecode(1080, |filter| {
+            let mut cmd = self.ffmpeg();
+            cmd.args([
+                "-f",
+                "lavfi",
+                "-i",
+                "testsrc2=size=1920x1080:rate=30:duration=10",
+            ]);
+            if let Some(filter) = filter {
+                cmd.args(["-vf", filter]);
+            }
+            cmd.args(["-c:v", "libx265", "-preset", "fast", "-crf", "28"])
+                .args(["-pix_fmt", "yuv420p10le", "-profile:v", "main10"])
+                .args(["-x265-params", "log-level=error"])
+                .args(["-t", "10"])
+                .arg(out);
+            cmd
+        })
+    }
+
+    fn audio_only(&self, out: &Path) -> Result<Outcome> {
+        let mut cmd = self.ffmpeg();
+        cmd.args([
+            "-f",
+            "lavfi",
+            "-i",
+            "sine=frequency=440:sample_rate=48000:duration=10",
+        ])
+        .args(["-c:a", "flac"])
+        .arg(out);
+        util::run(&mut cmd)?;
+        Ok(Outcome::Created)
+    }
+
+    fn print_summary(&self) {
+        let rows: Vec<(String, String, &str)> = self
+            .report
+            .iter()
+            .map(|(path, outcome)| {
+                let size = fs::metadata(path)
+                    .map(|m| util::human_size(m.len()))
+                    .unwrap_or_else(|_| "-".to_owned());
+                let status = match outcome {
+                    Outcome::Created => "created",
+                    Outcome::CreatedWithoutTimecode => "created (no timecode)",
+                    Outcome::Skipped => "exists",
+                    Outcome::NotCreated(reason) => reason,
+                };
+                (util::display_rel(path), size, status)
+            })
+            .collect();
+        let name_width = rows.iter().map(|r| r.0.len()).max().unwrap_or(0).max(4);
+        let size_width = rows.iter().map(|r| r.1.len()).max().unwrap_or(0).max(4);
+        println!();
+        println!("{:<name_width$}  {:>size_width$}  Status", "File", "Size");
+        for (name, size, status) in rows {
+            println!("{name:<name_width$}  {size:>size_width$}  {status}");
+        }
+    }
+}
+
+const H264: [&str; 10] = [
+    "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p", "-g", "60",
+];
+
+/// Large `hh:mm:ss.mmm` timecode near the bottom of the frame.
+fn timecode_filter(height: u32) -> String {
+    let font_size = height / 8;
+    let margin = height / 20;
+    let border = height / 100;
+    format!(
+        "drawtext=text='%{{pts\\:hms}}':fontsize={font_size}:fontcolor=white\
+         :box=1:boxcolor=black@0.6:boxborderw={border}\
+         :x=(w-text_w)/2:y=h-text_h-{margin}"
+    )
+}
+
+/// `dir/name.ext` -> `dir/name.part.ext`, keeping the extension so ffmpeg
+/// still picks the right container.
+fn part_path(target: &Path) -> PathBuf {
+    let stem = target.file_stem().unwrap_or_default().to_string_lossy();
+    let name = match target.extension() {
+        Some(ext) => format!("{stem}.part.{}", ext.to_string_lossy()),
+        None => format!("{stem}.part"),
+    };
+    target.with_file_name(name)
+}
+
+fn files_identical(a: &Path, b: &Path) -> Result<bool> {
+    let (Ok(meta_a), Ok(meta_b)) = (fs::metadata(a), fs::metadata(b)) else {
+        return Ok(false);
+    };
+    if meta_a.len() != meta_b.len() {
+        return Ok(false);
+    }
+    let mut reader_a = BufReader::new(File::open(a)?);
+    let mut reader_b = BufReader::new(File::open(b)?);
+    let mut buf_a = vec![0u8; 1 << 16];
+    let mut buf_b = vec![0u8; 1 << 16];
+    loop {
+        let n = reader_a.read(&mut buf_a)?;
+        if n == 0 {
+            return Ok(true);
+        }
+        reader_b.read_exact(&mut buf_b[..n])?;
+        if buf_a[..n] != buf_b[..n] {
+            return Ok(false);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn part_path_keeps_extension() {
+        let target = Path::new("testdata").join("dup").join("clip-1080p (1).mp4");
+        assert_eq!(
+            part_path(&target),
+            Path::new("testdata")
+                .join("dup")
+                .join("clip-1080p (1).part.mp4")
+        );
+    }
+}

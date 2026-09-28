@@ -1,0 +1,104 @@
+//! Commands sent to the player. Keyboard input, UI clicks and MCP tools all become a `PlayerCommand`.
+
+use crate::seek::SeekTarget;
+use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
+
+/// Playback speeds offered by the `<` / `>` keys and the speed menu (same steps as YouTube).
+pub const SPEED_STEPS: [f64; 8] = [0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0];
+
+/// Volume change per `↑` / `↓` press, in percent.
+pub const VOLUME_STEP: f64 = 5.0;
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum PlayerCommand {
+    Open {
+        path: PathBuf,
+        /// Start position in seconds; `None` means "resume if we have a saved position".
+        start: Option<f64>,
+    },
+    Play,
+    Pause,
+    TogglePause,
+    Stop,
+    Seek(SeekTarget),
+    /// Step one frame forward (`.`) or backward (`,`) while paused.
+    FrameStep {
+        forward: bool,
+    },
+    SetSpeed(f64),
+    /// Move to the next (`>`) or previous (`<`) entry of [`SPEED_STEPS`].
+    StepSpeed {
+        faster: bool,
+    },
+    /// Absolute volume in percent (0–100).
+    SetVolume(f64),
+    /// Relative volume change in percent.
+    AdjustVolume(f64),
+    SetMute(bool),
+    ToggleMute,
+    SetSubtitle(TrackSelection),
+    SetSubtitleVisible(bool),
+    ToggleSubtitle,
+    CycleSubtitle,
+    /// Multiply the subtitle scale (`+` / `-`).
+    ScaleSubtitle(f64),
+    SetAudio(TrackSelection),
+    CycleAudio,
+}
+
+/// Which track to select.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "by", content = "value", rename_all = "snake_case")]
+pub enum TrackSelection {
+    Off,
+    /// mpv track id.
+    Id(i64),
+    /// First track whose language matches (ISO 639 code such as `ja`, `jpn`, `en`, `eng`).
+    Language(String),
+}
+
+/// The speed step after `current` in the given direction. Off-grid speeds snap to the nearest step.
+pub fn step_speed(current: f64, faster: bool) -> f64 {
+    let next = if faster {
+        SPEED_STEPS.iter().copied().find(|&s| s > current + 1e-6)
+    } else {
+        SPEED_STEPS
+            .iter()
+            .rev()
+            .copied()
+            .find(|&s| s < current - 1e-6)
+    };
+    next.unwrap_or(if faster {
+        SPEED_STEPS[SPEED_STEPS.len() - 1]
+    } else {
+        SPEED_STEPS[0]
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn speed_steps() {
+        assert_eq!(step_speed(1.0, true), 1.25);
+        assert_eq!(step_speed(1.0, false), 0.75);
+        assert_eq!(step_speed(2.0, true), 2.0);
+        assert_eq!(step_speed(0.25, false), 0.25);
+        assert_eq!(step_speed(1.1, true), 1.25);
+        assert_eq!(step_speed(1.1, false), 1.0);
+    }
+
+    #[test]
+    fn serializes_for_mcp() {
+        let cmd = PlayerCommand::SetSubtitle(TrackSelection::Language("ja".into()));
+        let json = serde_json::to_string(&cmd).unwrap();
+        assert_eq!(
+            json,
+            r#"{"type":"set_subtitle","by":"language","value":"ja"}"#
+        );
+        assert_eq!(serde_json::from_str::<PlayerCommand>(&json).unwrap(), cmd);
+    }
+}

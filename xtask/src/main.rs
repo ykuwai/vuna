@@ -1,0 +1,105 @@
+//! Development tasks for vuna, run as `cargo xtask <task>`.
+//!
+//! Tasks are written in Rust instead of shell scripts so they behave the same
+//! on Windows, macOS and Linux.
+
+mod doctor;
+mod libmpv;
+mod testdata;
+mod util;
+
+use std::process::ExitCode;
+
+use anyhow::{Result, bail};
+
+use crate::util::TargetOs;
+
+const USAGE: &str = "\
+Usage: cargo xtask <task> [options]
+
+Tasks:
+  testdata [--force]       Generate synthetic test media into testdata/ (needs ffmpeg)
+  fetch-libmpv [--force]   Windows: download libmpv into vendor/libmpv/
+                           macOS/Linux: check that libmpv is installed
+  doctor                   Check the development environment
+  help                     Show this message
+
+Options:
+  --force                  Regenerate or re-download even if the files exist
+";
+
+fn main() -> ExitCode {
+    match run() {
+        Ok(()) => ExitCode::SUCCESS,
+        Err(err) => {
+            eprintln!("error: {err:#}");
+            ExitCode::FAILURE
+        }
+    }
+}
+
+fn run() -> Result<()> {
+    let mut args = std::env::args().skip(1);
+    let Some(task) = args.next() else {
+        print!("{USAGE}");
+        return Ok(());
+    };
+    let opts = Options::parse(args)?;
+
+    match task.as_str() {
+        "testdata" => testdata::run(opts.force),
+        "fetch-libmpv" => libmpv::fetch(opts.target_os, opts.force),
+        "doctor" => {
+            opts.reject_force(&task)?;
+            doctor::run(opts.target_os)
+        }
+        "help" | "-h" | "--help" => {
+            print!("{USAGE}");
+            Ok(())
+        }
+        other => {
+            eprint!("{USAGE}");
+            bail!("unknown task `{other}`")
+        }
+    }
+}
+
+struct Options {
+    force: bool,
+    target_os: TargetOs,
+}
+
+impl Options {
+    fn parse(args: impl Iterator<Item = String>) -> Result<Self> {
+        let mut opts = Options {
+            force: false,
+            target_os: TargetOs::host(),
+        };
+        let mut args = args.peekable();
+        while let Some(arg) = args.next() {
+            match arg.as_str() {
+                "--force" | "-f" => opts.force = true,
+                // Hidden: pretend to run on another OS, so the Windows download
+                // path can be exercised from Linux or macOS.
+                "--target-os" => {
+                    let Some(value) = args.next() else {
+                        bail!("--target-os needs a value (windows, macos, linux)");
+                    };
+                    opts.target_os = TargetOs::parse(&value)?;
+                }
+                other => {
+                    eprint!("{USAGE}");
+                    bail!("unknown option `{other}`")
+                }
+            }
+        }
+        Ok(opts)
+    }
+
+    fn reject_force(&self, task: &str) -> Result<()> {
+        if self.force {
+            bail!("`{task}` does not take --force");
+        }
+        Ok(())
+    }
+}
