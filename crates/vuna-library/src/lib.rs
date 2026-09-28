@@ -13,13 +13,15 @@
 //! - Media rows are created on demand: saving a position, a bookmark or a favorite for a media
 //!   that was never passed to [`Library::record_open`] creates an untitled media row without a
 //!   path. Such media never appear in [`Library::search`].
+//! - Bookmarks have a kind: `user` (added or renamed by the user) or `scene` (found by scene
+//!   detection and replaced wholesale by [`Library::replace_scene_bookmarks`]).
 
 use rusqlite::functions::FunctionFlags;
 use rusqlite::{Connection, OptionalExtension, TransactionBehavior, params};
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
-use vuna_core::{Bookmark, MediaId, PlaybackRecord};
+use vuna_core::{Bookmark, BookmarkKind, MediaId, PlaybackRecord};
 
 pub mod fingerprint;
 mod schema;
@@ -191,7 +193,7 @@ impl Library {
         let conn = self.lock();
         let mut stmt = conn
             .prepare_cached(
-                "SELECT id, time, title, note, created_at FROM bookmark
+                "SELECT id, time, title, note, created_at, kind FROM bookmark
                  WHERE media = ?1 ORDER BY time, id",
             )
             .map_err(db)?;
@@ -203,7 +205,7 @@ impl Library {
                 title: row.get(2)?,
                 note: row.get(3)?,
                 created_at: row.get(4)?,
-                kind: vuna_core::BookmarkKind::User,
+                kind: kind_from_db(5, &row.get::<_, String>(5)?)?,
             })
         })
         .map_err(db)?
@@ -211,47 +213,34 @@ impl Library {
         .map_err(db)
     }
 
-    /// Adds a bookmark and returns it as stored (with its id and `created_at`). Fails if `time`
-    /// is not finite.
+    /// Adds a [`BookmarkKind::User`] bookmark and returns it as stored (with its id and
+    /// `created_at`). Fails if `time` is not finite.
     pub fn add_bookmark(
         &self,
         media: &MediaId,
         time: f64,
         title: Option<&str>,
     ) -> Result<Bookmark> {
-        finite("time", time)?;
-        let now = now();
-        let mut conn = self.lock();
-        let tx = conn
-            .transaction_with_behavior(TransactionBehavior::Immediate)
-            .map_err(db)?;
-        ensure_media(&tx, media, now)?;
-        tx.execute(
-            "INSERT INTO bookmark (media, time, title, created_at) VALUES (?1, ?2, ?3, ?4)",
-            params![media.as_str(), time, title, now],
-        )
-        .map_err(db)?;
-        let id = tx.last_insert_rowid();
-        tx.commit().map_err(db)?;
-        Ok(Bookmark {
-            id,
-            media: media.clone(),
-            time,
-            title: title.map(str::to_owned),
-            note: None,
-            created_at: now,
-            kind: vuna_core::BookmarkKind::User,
-        })
+        self.add_bookmark_kind(media, time, title, BookmarkKind::User)
     }
 
     /// Replaces both the title and the note: `None` clears the field. [`Error::NotFound`] if no
     /// bookmark has this id.
+    ///
+    /// Giving a [`BookmarkKind::Scene`] bookmark a non-blank title turns it into a
+    /// [`BookmarkKind::User`] one, so re-running scene detection does not delete what the user
+    /// named. A user bookmark never becomes a scene one.
     pub fn update_bookmark(&self, id: i64, title: Option<&str>, note: Option<&str>) -> Result<()> {
+        let named = title.is_some_and(|t| !t.trim().is_empty());
         let conn = self.lock();
         let changed = conn
             .execute(
-                "UPDATE bookmark SET title = ?2, note = ?3 WHERE id = ?1",
-                params![id, title, note],
+                "UPDATE bookmark SET
+                     title = ?2,
+                     note = ?3,
+                     kind = CASE WHEN ?4 THEN 'user' ELSE kind END
+                 WHERE id = ?1",
+                params![id, title, note, named],
             )
             .map_err(db)?;
         if changed == 0 {
@@ -315,7 +304,7 @@ impl Library {
         let conn = self.lock();
         let mut stmt = conn
             .prepare_cached(
-                "SELECT m.id, m.title, m.duration, p.path, p.last_seen
+                "SELECT m.id, m.title, m.duration, p.path, p.last_seen, m.thumb_time
                  FROM media m
                  JOIN media_path p ON p.rowid = (
                      SELECT rowid FROM media_path WHERE media = m.id ORDER BY seq DESC LIMIT 1)
@@ -339,64 +328,163 @@ impl Library {
                     row.get::<_, Option<f64>>(2)?,
                     row.get::<_, String>(3)?,
                     row.get::<_, i64>(4)?,
+                    row.get::<_, Option<f64>>(5)?,
                 ))
             })
             .map_err(db)?;
         rows.map(|row| {
-            let (id, title, duration, path, last_opened) = row.map_err(db)?;
+            let (id, title, duration, path, last_opened, thumbnail_time) = row.map_err(db)?;
             Ok(KnownMedia {
                 media: parse_id(id)?,
                 path: PathBuf::from(path),
                 title,
                 duration,
                 last_opened,
-                thumbnail_time: None,
+                thumbnail_time,
             })
         })
         .collect()
     }
 
-    /// Adds a bookmark of the given kind (`add_bookmark` adds `BookmarkKind::User`).
+    /// Adds a bookmark of the given kind (`add_bookmark` adds `BookmarkKind::User`) and returns
+    /// it as stored. Fails if `time` is not finite.
     pub fn add_bookmark_kind(
         &self,
-        _media: &MediaId,
-        _time: f64,
-        _title: Option<&str>,
-        _kind: vuna_core::BookmarkKind,
+        media: &MediaId,
+        time: f64,
+        title: Option<&str>,
+        kind: vuna_core::BookmarkKind,
     ) -> Result<Bookmark> {
-        todo!("schema v2")
+        finite("time", time)?;
+        let now = now();
+        let mut conn = self.lock();
+        let tx = conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(db)?;
+        ensure_media(&tx, media, now)?;
+        let bookmark = insert_bookmark(&tx, media, time, title, kind, now)?;
+        tx.commit().map_err(db)?;
+        Ok(bookmark)
     }
 
     /// Replaces all `Scene` bookmarks of `media` with cuts at `times` (seconds, any order).
     /// User bookmarks are untouched. Returns the new scene bookmarks sorted by time.
-    pub fn replace_scene_bookmarks(
-        &self,
-        _media: &MediaId,
-        _times: &[f64],
-    ) -> Result<Vec<Bookmark>> {
-        todo!("schema v2")
+    ///
+    /// Times that are not finite or negative are skipped; a time less than 0.25 s after the
+    /// previous kept one is dropped. The new bookmarks have no title. All in one transaction:
+    /// readers see either the old or the new set.
+    pub fn replace_scene_bookmarks(&self, media: &MediaId, times: &[f64]) -> Result<Vec<Bookmark>> {
+        let times = scene_times(times);
+        let now = now();
+        let mut conn = self.lock();
+        let tx = conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(db)?;
+        ensure_media(&tx, media, now)?;
+        tx.execute(
+            "DELETE FROM bookmark WHERE media = ?1 AND kind = ?2",
+            params![media.as_str(), kind_to_db(BookmarkKind::Scene)],
+        )
+        .map_err(db)?;
+        let bookmarks = times
+            .into_iter()
+            .map(|time| insert_bookmark(&tx, media, time, None, BookmarkKind::Scene, now))
+            .collect::<Result<Vec<_>>>()?;
+        tx.commit().map_err(db)?;
+        Ok(bookmarks)
     }
 
     /// The moment the user picked as this video's thumbnail ("use this frame as thumbnail").
-    pub fn set_thumbnail_time(&self, _media: &MediaId, _time: Option<f64>) -> Result<()> {
-        todo!("schema v2")
+    ///
+    /// `None` clears the choice. Fails if the time is not finite.
+    pub fn set_thumbnail_time(&self, media: &MediaId, time: Option<f64>) -> Result<()> {
+        if let Some(time) = time {
+            finite("thumbnail time", time)?;
+        }
+        let now = now();
+        let mut conn = self.lock();
+        let tx = conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(db)?;
+        if time.is_some() {
+            ensure_media(&tx, media, now)?;
+        }
+        tx.execute(
+            "UPDATE media SET thumb_time = ?2 WHERE id = ?1",
+            params![media.as_str(), time],
+        )
+        .map_err(db)?;
+        tx.commit().map_err(db)
     }
 
-    pub fn thumbnail_time(&self, _media: &MediaId) -> Result<Option<f64>> {
-        todo!("schema v2")
+    /// `None` if none was picked or the media is unknown.
+    pub fn thumbnail_time(&self, media: &MediaId) -> Result<Option<f64>> {
+        let conn = self.lock();
+        conn.query_row(
+            "SELECT thumb_time FROM media WHERE id = ?1",
+            [media.as_str()],
+            |row| row.get::<_, Option<f64>>(0),
+        )
+        .optional()
+        .map(Option::flatten)
+        .map_err(db)
     }
 
     /// Removes `media` from the watch history: its paths and resume position are forgotten, so
     /// it disappears from `search` / the start screen. Bookmarks, favorites and the thumbnail
     /// choice are kept (they reappear if the file is opened again).
-    pub fn remove_from_history(&self, _media: &MediaId) -> Result<()> {
-        todo!("schema v2")
+    ///
+    /// Unknown media is not an error.
+    pub fn remove_from_history(&self, media: &MediaId) -> Result<()> {
+        let mut conn = self.lock();
+        let tx = conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(db)?;
+        tx.execute("DELETE FROM media_path WHERE media = ?1", [media.as_str()])
+            .map_err(db)?;
+        tx.execute("DELETE FROM playback WHERE media = ?1", [media.as_str()])
+            .map_err(db)?;
+        tx.commit().map_err(db)
     }
 
     /// A file was renamed or moved inside vuna: update the known path (all media rows that
     /// referenced `old`). Missing rows are not an error.
-    pub fn rename_path(&self, _old: &Path, _new: &Path) -> Result<()> {
-        todo!("schema v2")
+    ///
+    /// If a media already knows `new` as well, the two entries are merged, keeping the newer
+    /// `last_seen` and recency of the two.
+    pub fn rename_path(&self, old: &Path, new: &Path) -> Result<()> {
+        let (old, new) = (path_to_db(old), path_to_db(new));
+        if old == new {
+            return Ok(());
+        }
+        let mut conn = self.lock();
+        let tx = conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(db)?;
+        // Media that know both paths: fold the old entry into the new one, then drop it.
+        tx.execute(
+            "UPDATE media_path AS n SET
+                 last_seen = MAX(n.last_seen, o.last_seen),
+                 seq = MAX(n.seq, o.seq)
+             FROM media_path AS o
+             WHERE n.path = ?2 AND o.path = ?1 AND o.media = n.media",
+            params![old, new],
+        )
+        .map_err(db)?;
+        tx.execute(
+            "DELETE FROM media_path
+             WHERE path = ?1
+               AND EXISTS (SELECT 1 FROM media_path AS n
+                           WHERE n.media = media_path.media AND n.path = ?2)",
+            params![old, new],
+        )
+        .map_err(db)?;
+        tx.execute(
+            "UPDATE media_path SET path = ?2 WHERE path = ?1",
+            params![old, new],
+        )
+        .map_err(db)?;
+        tx.commit().map_err(db)
     }
 
     /// Paths `media` has been seen at, most recent first.
@@ -454,6 +542,73 @@ fn configure(conn: &Connection) -> Result<()> {
     })
     .map_err(db)?;
     Ok(())
+}
+
+/// Scene cuts closer than this (seconds) to the previous kept cut are dropped.
+const SCENE_MERGE_WINDOW: f64 = 0.25;
+
+/// Sorted finite non-negative times, none closer than [`SCENE_MERGE_WINDOW`] to the previous.
+fn scene_times(times: &[f64]) -> Vec<f64> {
+    let mut sorted: Vec<f64> = times
+        .iter()
+        .copied()
+        .filter(|t| t.is_finite() && *t >= 0.0)
+        .collect();
+    sorted.sort_by(f64::total_cmp);
+    let mut kept: Vec<f64> = Vec::with_capacity(sorted.len());
+    for time in sorted {
+        if kept
+            .last()
+            .is_none_or(|last| time - last >= SCENE_MERGE_WINDOW)
+        {
+            kept.push(time);
+        }
+    }
+    kept
+}
+
+/// The caller has checked `time` and ensured the media row.
+fn insert_bookmark(
+    conn: &Connection,
+    media: &MediaId,
+    time: f64,
+    title: Option<&str>,
+    kind: BookmarkKind,
+    now: i64,
+) -> Result<Bookmark> {
+    conn.execute(
+        "INSERT INTO bookmark (media, time, title, created_at, kind) VALUES (?1, ?2, ?3, ?4, ?5)",
+        params![media.as_str(), time, title, now, kind_to_db(kind)],
+    )
+    .map_err(db)?;
+    Ok(Bookmark {
+        id: conn.last_insert_rowid(),
+        media: media.clone(),
+        time,
+        title: title.map(str::to_owned),
+        note: None,
+        created_at: now,
+        kind,
+    })
+}
+
+fn kind_to_db(kind: BookmarkKind) -> &'static str {
+    match kind {
+        BookmarkKind::User => "user",
+        BookmarkKind::Scene => "scene",
+    }
+}
+
+fn kind_from_db(column: usize, kind: &str) -> rusqlite::Result<BookmarkKind> {
+    match kind {
+        "user" => Ok(BookmarkKind::User),
+        "scene" => Ok(BookmarkKind::Scene),
+        other => Err(rusqlite::Error::FromSqlConversionFailure(
+            column,
+            rusqlite::types::Type::Text,
+            format!("unknown bookmark kind {other:?}").into(),
+        )),
+    }
 }
 
 /// Creates an untitled media row if `media` is unknown, so rows that reference it satisfy the

@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use vuna_core::MediaId;
+use vuna_core::{BookmarkKind, MediaId};
 use vuna_library::{Error, KnownMedia, Library};
 
 fn id(n: u128) -> MediaId {
@@ -422,4 +422,324 @@ fn two_handles_on_one_file() {
     assert_eq!(libs[0].bookmarks(&m).unwrap().len(), 200);
     assert_eq!(libs[1].playback(&m).unwrap().unwrap().play_count, 200);
     assert_eq!(libs[0].paths(&m).unwrap().len(), 100);
+}
+
+// --- bookmark kinds and scene bookmarks -------------------------------------------------------
+
+fn times_and_kinds(lib: &Library, m: &MediaId) -> Vec<(f64, BookmarkKind)> {
+    lib.bookmarks(m)
+        .unwrap()
+        .into_iter()
+        .map(|b| (b.time, b.kind))
+        .collect()
+}
+
+#[test]
+fn bookmarks_carry_their_kind() {
+    let (_dir, lib) = open_temp();
+    let m = id(1);
+    let user = lib.add_bookmark(&m, 10.0, Some("mine")).unwrap();
+    assert_eq!(user.kind, BookmarkKind::User);
+    let scene = lib
+        .add_bookmark_kind(&m, 5.0, None, BookmarkKind::Scene)
+        .unwrap();
+    assert_eq!(scene.kind, BookmarkKind::Scene);
+    assert_eq!(
+        (scene.media.clone(), scene.time, scene.title.clone()),
+        (m.clone(), 5.0, None)
+    );
+    let explicit_user = lib
+        .add_bookmark_kind(&m, 20.0, Some("x"), BookmarkKind::User)
+        .unwrap();
+    assert_eq!(lib.bookmarks(&m).unwrap(), vec![scene, user, explicit_user]);
+    assert!(
+        lib.add_bookmark_kind(&m, f64::NAN, None, BookmarkKind::Scene)
+            .is_err()
+    );
+}
+
+#[test]
+fn replace_scene_bookmarks_cleans_times() {
+    let (_dir, lib) = open_temp();
+    let m = id(1);
+    let before = now();
+    let got = lib
+        .replace_scene_bookmarks(
+            &m,
+            &[
+                30.0,
+                f64::NAN,
+                10.0,
+                -1.0,
+                10.1, // within 0.25 s of 10.0
+                f64::INFINITY,
+                0.0,
+                10.4, // 0.4 s after the kept 10.0
+                30.0, // exact duplicate
+                f64::NEG_INFINITY,
+                29.9, // sorted before 30.0, so 30.0 is the one dropped
+            ],
+        )
+        .unwrap();
+    let times: Vec<f64> = got.iter().map(|b| b.time).collect();
+    assert_eq!(times, vec![0.0, 10.0, 10.4, 29.9]);
+    for b in &got {
+        assert_eq!(
+            (b.kind, &b.title, &b.note),
+            (BookmarkKind::Scene, &None, &None)
+        );
+        assert_eq!(b.media, m);
+        assert!(b.created_at >= before && b.created_at <= now());
+    }
+    assert_eq!(lib.bookmarks(&m).unwrap(), got, "returned as stored");
+}
+
+#[test]
+fn replace_scene_bookmarks_keeps_user_bookmarks() {
+    let (_dir, lib) = open_temp();
+    let (m, other) = (id(1), id(2));
+    let user = lib.add_bookmark(&m, 15.0, None).unwrap();
+    let other_scene = lib.replace_scene_bookmarks(&other, &[1.0]).unwrap();
+    lib.replace_scene_bookmarks(&m, &[10.0, 20.0, 15.0])
+        .unwrap();
+    assert_eq!(
+        times_and_kinds(&lib, &m),
+        vec![
+            (10.0, BookmarkKind::Scene),
+            (15.0, BookmarkKind::User),
+            (15.0, BookmarkKind::Scene),
+            (20.0, BookmarkKind::Scene),
+        ]
+    );
+
+    // A second run replaces only the scene bookmarks.
+    let got = lib.replace_scene_bookmarks(&m, &[40.0]).unwrap();
+    assert_eq!(got.len(), 1);
+    assert_eq!(
+        times_and_kinds(&lib, &m),
+        vec![(15.0, BookmarkKind::User), (40.0, BookmarkKind::Scene)]
+    );
+    assert_eq!(lib.bookmarks(&m).unwrap()[0], user);
+
+    // No cuts: all scene bookmarks go, user ones stay; other media are untouched.
+    assert_eq!(lib.replace_scene_bookmarks(&m, &[]).unwrap(), vec![]);
+    assert_eq!(lib.bookmarks(&m).unwrap(), vec![user]);
+    assert_eq!(lib.bookmarks(&other).unwrap(), other_scene);
+}
+
+#[test]
+fn naming_a_scene_bookmark_makes_it_a_user_bookmark() {
+    let (_dir, lib) = open_temp();
+    let m = id(1);
+    let scenes = lib
+        .replace_scene_bookmarks(&m, &[10.0, 20.0, 30.0])
+        .unwrap();
+
+    // Blank titles and notes do not claim the bookmark.
+    lib.update_bookmark(scenes[0].id, Some(""), None).unwrap();
+    lib.update_bookmark(scenes[1].id, Some("   "), Some("just a note"))
+        .unwrap();
+    lib.update_bookmark(scenes[2].id, Some("Chorus"), None)
+        .unwrap();
+    assert_eq!(
+        times_and_kinds(&lib, &m),
+        vec![
+            (10.0, BookmarkKind::Scene),
+            (20.0, BookmarkKind::Scene),
+            (30.0, BookmarkKind::User),
+        ]
+    );
+
+    // Re-running detection keeps the named one.
+    lib.replace_scene_bookmarks(&m, &[5.0]).unwrap();
+    let got = lib.bookmarks(&m).unwrap();
+    assert_eq!(got.len(), 2);
+    assert_eq!((got[0].time, got[0].kind), (5.0, BookmarkKind::Scene));
+    assert_eq!(got[1].id, scenes[2].id);
+    assert_eq!(got[1].title.as_deref(), Some("Chorus"));
+
+    // Clearing the title later does not turn it back into a scene bookmark.
+    lib.update_bookmark(got[1].id, None, None).unwrap();
+    assert_eq!(lib.bookmarks(&m).unwrap()[1].kind, BookmarkKind::User);
+}
+
+// --- thumbnail time ---------------------------------------------------------------------------
+
+#[test]
+fn thumbnail_time_round_trip() {
+    let (_dir, lib) = open_temp();
+    let m = id(1);
+    assert_eq!(lib.thumbnail_time(&m).unwrap(), None, "unknown media");
+    lib.set_thumbnail_time(&m, None).unwrap();
+    assert_eq!(lib.thumbnail_time(&m).unwrap(), None);
+
+    // Unknown media gets an untitled row.
+    lib.set_thumbnail_time(&m, Some(12.5)).unwrap();
+    assert_eq!(lib.thumbnail_time(&m).unwrap(), Some(12.5));
+    assert_eq!(lib.search("", 10).unwrap(), vec![], "no path yet");
+
+    lib.record_open(&m, Path::new("/v/a.mkv"), "A", Some(60.0))
+        .unwrap();
+    lib.record_open(&id(2), Path::new("/v/b.mkv"), "B", None)
+        .unwrap();
+    let hits = lib.search("", 10).unwrap();
+    assert_eq!(
+        hits.iter()
+            .map(|h| (h.media.clone(), h.thumbnail_time))
+            .collect::<Vec<_>>(),
+        vec![(id(2), None), (m.clone(), Some(12.5))]
+    );
+
+    lib.set_thumbnail_time(&m, Some(3.0)).unwrap();
+    assert_eq!(
+        lib.search("a.mkv", 10).unwrap()[0].thumbnail_time,
+        Some(3.0)
+    );
+    lib.set_thumbnail_time(&m, None).unwrap();
+    assert_eq!(lib.thumbnail_time(&m).unwrap(), None);
+    assert_eq!(lib.search("a.mkv", 10).unwrap()[0].thumbnail_time, None);
+
+    assert!(matches!(
+        lib.set_thumbnail_time(&m, Some(f64::NAN)),
+        Err(Error::Db(_))
+    ));
+    assert_eq!(lib.thumbnail_time(&m).unwrap(), None);
+}
+
+// --- history edits ----------------------------------------------------------------------------
+
+#[test]
+fn remove_from_history_forgets_paths_and_position_only() {
+    let (_dir, lib) = open_temp();
+    let (m, other) = (id(1), id(2));
+    lib.record_open(&m, Path::new("/v/a.mkv"), "Keep me", Some(600.0))
+        .unwrap();
+    lib.record_open(&m, Path::new("/nas/a.mkv"), "", None)
+        .unwrap();
+    lib.record_open(&other, Path::new("/v/b.mkv"), "Other", None)
+        .unwrap();
+    lib.save_position(&m, 100.0, None, true).unwrap();
+    lib.save_position(&other, 5.0, None, true).unwrap();
+    let bm = lib.add_bookmark(&m, 50.0, Some("chapter")).unwrap();
+    lib.set_favorite(&m, true).unwrap();
+    lib.set_thumbnail_time(&m, Some(42.0)).unwrap();
+
+    lib.remove_from_history(&m).unwrap();
+    assert_eq!(media_of(&lib.search("", 10).unwrap()), vec![other.clone()]);
+    assert_eq!(lib.search("keep", 10).unwrap(), vec![]);
+    assert_eq!(lib.search("chapter", 10).unwrap(), vec![]);
+    assert_eq!(lib.paths(&m).unwrap(), Vec::<PathBuf>::new());
+    assert_eq!(lib.playback(&m).unwrap(), None);
+    assert_eq!(lib.bookmarks(&m).unwrap(), vec![bm.clone()]);
+    assert!(lib.is_favorite(&m).unwrap());
+    assert_eq!(lib.thumbnail_time(&m).unwrap(), Some(42.0));
+    // Other media are untouched.
+    assert_eq!(lib.paths(&other).unwrap(), vec![PathBuf::from("/v/b.mkv")]);
+    assert!(lib.playback(&other).unwrap().is_some());
+
+    // Idempotent, and unknown media is fine.
+    lib.remove_from_history(&m).unwrap();
+    lib.remove_from_history(&id(9)).unwrap();
+
+    // Opening it again brings it back with what was kept.
+    lib.record_open(&m, Path::new("/v/a.mkv"), "", None)
+        .unwrap();
+    let hit = lib.search("", 10).unwrap().remove(0);
+    assert_eq!(hit.media, m);
+    assert_eq!(hit.title, "Keep me");
+    assert_eq!(hit.duration, Some(600.0));
+    assert_eq!(hit.thumbnail_time, Some(42.0));
+    assert_eq!(lib.bookmarks(&m).unwrap(), vec![bm]);
+    assert_eq!(lib.playback(&m).unwrap(), None);
+}
+
+#[test]
+fn rename_path_updates_every_media_at_that_path() {
+    let (_dir, lib) = open_temp();
+    let (a, b, c) = (id(1), id(2), id(3));
+    // Two media recorded at the same path (the file was replaced at some point).
+    lib.record_open(&a, Path::new("/v/old.mkv"), "A", None)
+        .unwrap();
+    lib.record_open(&a, Path::new("/v/a-copy.mkv"), "", None)
+        .unwrap();
+    lib.record_open(&b, Path::new("/v/old.mkv"), "B", None)
+        .unwrap();
+    lib.record_open(&c, Path::new("/v/c.mkv"), "C", None)
+        .unwrap();
+
+    lib.rename_path(Path::new("/v/old.mkv"), Path::new("/w/Renamed.mkv"))
+        .unwrap();
+    assert_eq!(
+        lib.paths(&a).unwrap(),
+        vec![
+            PathBuf::from("/v/a-copy.mkv"),
+            PathBuf::from("/w/Renamed.mkv")
+        ],
+        "recency order is kept"
+    );
+    assert_eq!(
+        lib.paths(&b).unwrap(),
+        vec![PathBuf::from("/w/Renamed.mkv")]
+    );
+    assert_eq!(lib.paths(&c).unwrap(), vec![PathBuf::from("/v/c.mkv")]);
+    assert_eq!(
+        media_of(&lib.search("renamed", 10).unwrap()),
+        vec![b.clone(), a.clone()]
+    );
+    assert_eq!(lib.search("old", 10).unwrap(), vec![]);
+    assert_eq!(
+        lib.search("", 10).unwrap()[1].path,
+        PathBuf::from("/w/Renamed.mkv"),
+        "b's newest path is the renamed one"
+    );
+
+    // Unknown paths and renaming to itself are no-ops.
+    lib.rename_path(Path::new("/nope.mkv"), Path::new("/x.mkv"))
+        .unwrap();
+    lib.rename_path(Path::new("/v/c.mkv"), Path::new("/v/c.mkv"))
+        .unwrap();
+    assert_eq!(lib.paths(&c).unwrap(), vec![PathBuf::from("/v/c.mkv")]);
+}
+
+#[test]
+fn rename_path_merges_into_an_existing_entry() {
+    let (_dir, lib) = open_temp();
+    let (m, other) = (id(1), id(2));
+    // m knows both /v/new.mkv (older) and /v/old.mkv (newer); other knows only /v/old.mkv.
+    lib.record_open(&m, Path::new("/v/new.mkv"), "M", None)
+        .unwrap();
+    lib.record_open(&other, Path::new("/v/x.mkv"), "O", None)
+        .unwrap();
+    lib.record_open(&m, Path::new("/v/old.mkv"), "", None)
+        .unwrap();
+    lib.record_open(&other, Path::new("/v/old.mkv"), "", None)
+        .unwrap();
+    lib.record_open(&m, Path::new("/v/third.mkv"), "", None)
+        .unwrap();
+    let last_seen = lib.search("", 10).unwrap()[0].last_opened;
+
+    lib.rename_path(Path::new("/v/old.mkv"), Path::new("/v/new.mkv"))
+        .unwrap();
+    assert_eq!(
+        lib.paths(&m).unwrap(),
+        vec![PathBuf::from("/v/third.mkv"), PathBuf::from("/v/new.mkv")],
+        "one entry, ranked where the newer of the two was"
+    );
+    assert_eq!(
+        lib.paths(&other).unwrap(),
+        vec![PathBuf::from("/v/new.mkv"), PathBuf::from("/v/x.mkv")]
+    );
+
+    // With the newest path gone, the merged entry is reported with the newer last_seen.
+    lib.rename_path(Path::new("/v/third.mkv"), Path::new("/v/new.mkv"))
+        .unwrap();
+    assert_eq!(lib.paths(&m).unwrap(), vec![PathBuf::from("/v/new.mkv")]);
+    let hit = lib
+        .search("", 10)
+        .unwrap()
+        .into_iter()
+        .find(|h| h.media == m)
+        .unwrap();
+    assert_eq!(hit.path, PathBuf::from("/v/new.mkv"));
+    assert_eq!(hit.last_opened, last_seen);
 }
