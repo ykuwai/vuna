@@ -80,9 +80,14 @@ fn main() -> Result<(), slint::PlatformError> {
                         slint::GraphicsAPI::NativeOpenGL { get_proc_address },
                     ) => {
                         if let Some(ui) = weak.upgrade() {
+                            // mpv draws only left of the side panel (GL viewport from the
+                            // bottom-left corner), so video, subtitles and OSD stay beside it.
                             let size = ui.window().size();
+                            let scale = ui.window().scale_factor();
+                            let width = ((ui.get_video_shown_width() * scale).round() as u32)
+                                .clamp(1, size.width.max(1));
                             app.tab_mut()
-                                .render(*get_proc_address, &weak, size.width, size.height);
+                                .render(*get_proc_address, &weak, width, size.height);
                         }
                     }
                     (slint::RenderingState::RenderingTeardown, _) => {

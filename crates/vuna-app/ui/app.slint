@@ -87,6 +87,15 @@ export component AppWindow inherits Window {
     in property <[MenuItem]> audio-items;
     in property <[MenuItem]> subtitle-items;
 
+    // Side panel geometry: the video and its controls use the width left of the panel.
+    out property <length> panel-width: root.panel-open && root.has-media ? min(360px, root.width * 0.4) : 0px;
+    property <length> panel-shown: root.panel-width;
+    animate panel-shown { duration: Theme.show; easing: Ease.standard; }
+    out property <length> video-width: root.width - root.panel-width;
+    // Follows the panel's slide animation; mpv draws into this width.
+    out property <length> video-shown-width: root.width - root.panel-shown;
+    property <length> top-inset: root.fullscreen ? 0px : 36px;
+
     // ---- to Rust ----
     out property <bool> pointer-over-controls: controls-ta.has-hover || seek.active || volume.hovered || root.settings-open || titlebar.hovered;
     out property <bool> scrubbing: seek.scrubbing;
@@ -175,6 +184,8 @@ export component AppWindow inherits Window {
     // ---- bottom controls ----
     Rectangle {
         visible: root.has-media;
+        x: 0;
+        width: root.width - root.panel-shown;
         y: parent.height - self.height;
         height: 120px;
         opacity: root.controls-visible ? 1 : 0;
@@ -340,8 +351,11 @@ export component AppWindow inherits Window {
 
     // ---- side panel ----
     SidePanel {
-        container-width: root.width;
-        height: root.height - 12px - 84px;
+        width: min(360px, root.width * 0.4);
+        x: root.width - root.panel-shown;
+        visible: root.panel-shown > 0;
+        y: root.top-inset;
+        height: root.height - root.top-inset;
         open: root.panel-open && root.has-media;
         tab <=> root.panel-tab;
         folder-name: root.folder-name;
@@ -359,7 +373,7 @@ export component AppWindow inherits Window {
 
     // ---- settings menu ----
     SettingsMenu {
-        x: root.width - self.width - 12px;
+        x: root.width - root.panel-shown - self.width - 12px;
         y: root.height - self.height - 64px;
         open: root.settings-open && root.has-media;
         page <=> root.settings-page;
@@ -409,6 +423,7 @@ export component AppWindow inherits Window {
     // ---- center bezel (shortcut feedback) ----
     bezel := Rectangle {
         property <bool> on: false;
+        x: (root.width - root.panel-shown - self.width) / 2;
         width: 76px;
         height: 76px;
         border-radius: 38px;
@@ -425,7 +440,7 @@ export component AppWindow inherits Window {
     bezel-label := Rectangle {
         visible: root.bezel-text != "";
         y: 48px;
-        x: (parent.width - self.width) / 2;
+        x: (root.width - root.panel-shown - self.width) / 2;
         width: bezel-text.preferred-width + 28px;
         height: 36px;
         border-radius: 18px;

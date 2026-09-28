@@ -103,20 +103,16 @@ export component SidePanel inherits Rectangle {
     callback pick(int, int);               // tab, index
     callback close;
 
-    // Set by the parent: the width of the area the panel slides over.
-    in property <length> container-width;
-    width: min(360px, root.container-width * 0.45);
-    x: root.open ? root.container-width - self.width - 12px : root.container-width + 8px;
-    animate x { duration: Theme.show; easing: root.open ? Ease.decelerate : Ease.accelerate; }
-    visible: self.x < root.container-width;
-    y: 12px;
-    border-radius: 14px;
-    background: #17171aeb;
-    border-width: 1px;
-    border-color: #ffffff14;
-    drop-shadow-blur: 24px;
-    drop-shadow-color: #00000080;
+    // A side panel next to the video (not over it), like YouTube's chapter panel. The parent
+    // sizes and positions it; the video shrinks to the remaining width.
+    background: Theme.surface;
     clip: true;
+
+    Rectangle {
+        x: 0;
+        width: 1px;
+        background: Theme.divider;
+    }
 
     // Swallow clicks so they don't reach the video underneath.
     TouchArea { }
