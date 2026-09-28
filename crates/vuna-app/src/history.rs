@@ -8,7 +8,13 @@ use vuna_library::Library;
 const RECENT: usize = 6;
 
 pub struct RecentEntry {
+    pub media: vuna_core::MediaId,
     pub path: PathBuf,
+    /// Cached thumbnail image, once generated.
+    pub thumbnail: Option<PathBuf>,
+    /// Moment the thumbnail shows.
+    pub thumb_time: f64,
+    pub duration: Option<f64>,
     pub title: String,
     pub folder: String,
     /// Watched fraction 0..1 (0 when unknown).
@@ -44,7 +50,13 @@ impl History {
                 } else {
                     k.title.clone()
                 };
+                let thumb_time = crate::thumbs::pick_time(k.thumbnail_time, duration);
                 RecentEntry {
+                    thumbnail: crate::thumbs::path_for(&k.media, thumb_time)
+                        .filter(|p| p.is_file()),
+                    thumb_time,
+                    duration,
+                    media: k.media.clone(),
                     folder: k.path.parent().map(file_name).unwrap_or_default(),
                     title,
                     progress,

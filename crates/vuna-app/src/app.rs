@@ -63,6 +63,8 @@ pub struct App {
     pub history: Arc<Mutex<Option<crate::history::History>>>,
     /// Snapshot for the MCP server's `get_status`, refreshed on every sync.
     pub mcp_status: Option<Arc<Mutex<AppStatus>>>,
+    /// Decoded Home thumbnails, so a sync doesn't reload PNGs.
+    pub thumb_images: std::cell::RefCell<std::collections::HashMap<PathBuf, slint::Image>>,
     /// The Home page (recent videos) is showing instead of a video tab.
     pub showing_home: bool,
     /// Files to open as tabs, from the file dialog and from later launches (see `instance`).
@@ -102,6 +104,7 @@ impl App {
             graveyard: Vec::new(),
             open_queue: Arc::default(),
             showing_home: true,
+            thumb_images: Default::default(),
         })
     }
 
@@ -348,6 +351,19 @@ impl App {
         }
     }
 
+    /// Right-click "Add a chapter here": adds a bookmark at `time` and returns its row in the
+    /// chapter panel, so the caller can open the panel with that row being renamed.
+    pub fn add_chapter_at(&mut self, time: f64) -> Option<usize> {
+        let lib = self.library.clone()?;
+        let id = self.tab().media.clone()?;
+        let bookmark = lib.add_bookmark(&id, time, None).ok()?;
+        self.reload_bookmarks();
+        self.tab()
+            .markers()
+            .iter()
+            .position(|m| m.bookmark == Some(bookmark.id))
+    }
+
     /// `b`: bookmark the current moment. Returns the bookmark time.
     pub fn add_bookmark(&mut self) -> Option<f64> {
         let lib = self.library.clone()?;
@@ -384,13 +400,37 @@ impl App {
         let slot = self.history.clone();
         let ui = self.ui.clone();
         std::thread::spawn(move || {
+            let tick = |ui: &slint::Weak<AppWindow>| {
+                let ui = ui.clone();
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(ui) = ui.upgrade() {
+                        ui.invoke_sync_tick();
+                    }
+                });
+            };
             let history = crate::history::History::load(&lib);
+            let missing: Vec<(usize, vuna_core::MediaId, PathBuf, f64)> = history
+                .recent
+                .iter()
+                .enumerate()
+                .filter(|(_, r)| r.thumbnail.is_none())
+                .map(|(i, r)| (i, r.media.clone(), r.path.clone(), r.thumb_time))
+                .collect();
             *slot.lock().unwrap() = Some(history);
-            let _ = slint::invoke_from_event_loop(move || {
-                if let Some(ui) = ui.upgrade() {
-                    ui.invoke_sync_tick();
+            tick(&ui);
+            // Thumbnails appear one by one as they are made (cached for next time).
+            for (i, media, path, time) in missing {
+                let Some(png) = crate::thumbs::ensure(&media, &path, time) else {
+                    continue;
+                };
+                if let Some(h) = slot.lock().unwrap().as_mut()
+                    && let Some(entry) = h.recent.get_mut(i)
+                    && entry.media == media
+                {
+                    entry.thumbnail = Some(png);
                 }
-            });
+                tick(&ui);
+            }
         });
     }
 
@@ -510,6 +550,40 @@ impl App {
                 });
             }
         });
+    }
+
+    /// Home: forget a video from the watch history (× on its card).
+    pub fn remove_recent(&mut self, index: usize) {
+        let media = self
+            .history
+            .lock()
+            .unwrap()
+            .as_ref()
+            .and_then(|h| h.recent.get(index).map(|r| r.media.clone()));
+        if let (Some(media), Some(lib)) = (media, self.library.clone()) {
+            if let Err(e) = lib.remove_from_history(&media) {
+                tracing::warn!("remove_from_history: {e}");
+            }
+            if let Some(h) = self.history.lock().unwrap().as_mut() {
+                h.recent.retain(|r| r.media != media);
+            }
+            self.sync();
+            self.refresh_history();
+        }
+    }
+
+    /// "Use this moment as the thumbnail" for the visible video.
+    pub fn set_thumbnail_at(&mut self, time: f64) -> bool {
+        let (Some(lib), Some(media)) = (self.library.clone(), self.tab().media.clone()) else {
+            return false;
+        };
+        match lib.set_thumbnail_time(&media, Some(time)) {
+            Ok(()) => true,
+            Err(e) => {
+                tracing::warn!("set_thumbnail_time: {e}");
+                false
+            }
+        }
     }
 
     /// Before quitting: save every tab.
@@ -809,8 +883,8 @@ impl App {
             ui.set_fullscreen(fullscreen);
         }
         let maximized = ui.window().is_maximized();
-        if ui.get_maximized() != maximized {
-            ui.set_maximized(maximized);
+        if ui.get_is_maximized() != maximized {
+            ui.set_is_maximized(maximized);
         }
         let paused = self.state().paused;
         let recent = self.last_activity.elapsed() < CONTROLS_TIMEOUT;

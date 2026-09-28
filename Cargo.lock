@@ -5545,8 +5545,10 @@ dependencies = [
 name = "vuna-app"
 version = "0.1.0"
 dependencies = [
+ "arboard",
  "directories",
  "getrandom 0.4.3",
+ "png",
  "pollster",
  "rfd",
  "slint",

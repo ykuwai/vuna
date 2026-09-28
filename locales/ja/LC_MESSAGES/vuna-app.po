@@ -190,3 +190,39 @@ msgstr "その名前は使えません"
 msgctxt "Strings"
 msgid "A file with that name already exists"
 msgstr "同じ名前のファイルがすでにあります"
+
+msgctxt "StartScreen"
+msgid "AI assistant"
+msgstr "AI 連携"
+
+msgctxt "StartScreen"
+msgid "Let Claude Code control vuna (play from 12:34, turn on subtitles, find a video...). Run this once in a terminal:"
+msgstr "Claude Code から vuna を操作できます（「12:34 から再生」「字幕をオン」「動画を探す」など）。ターミナルで次を一度だけ実行してください："
+
+msgctxt "StartScreen"
+msgid "Copy"
+msgstr "コピー"
+
+msgctxt "StartScreen"
+msgid "vuna must be running for the assistant to reach it."
+msgstr "AI が操作できるのは、vuna を起動している間です。"
+
+msgctxt "Strings"
+msgid "Copied"
+msgstr "コピーしました"
+
+msgctxt "Strings"
+msgid "Set as thumbnail"
+msgstr "サムネイルに設定しました"
+
+msgctxt "ContextMenu"
+msgid "Use this moment as the thumbnail"
+msgstr "この場面をサムネイルにする"
+
+msgctxt "ContextMenu"
+msgid "Add a chapter here"
+msgstr "ここにチャプターを追加"
+
+msgctxt "ContextMenu"
+msgid "Copy the time"
+msgstr "時刻をコピー"

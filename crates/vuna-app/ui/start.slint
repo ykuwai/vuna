@@ -8,6 +8,9 @@ export struct RecentItem {
     title: string,
     detail: string,   // "Continue 12:34" or the folder name
     progress: float,  // 0..1
+    thumb: image,
+    has-thumb: bool,
+    duration: string, // "12:34"
 }
 
 component OpenButton inherits Rectangle {
@@ -42,65 +45,116 @@ component OpenButton inherits Rectangle {
     }
 }
 
-component RecentRow inherits Rectangle {
+// A YouTube-style card: thumbnail with watched bar and duration, title and a detail line.
+component RecentCard inherits VerticalLayout {
     in property <RecentItem> item;
     callback clicked;
-    height: 60px;
-    border-radius: 10px;
-    background: ta.has-hover ? #ffffff10 : transparent;
-    animate background { duration: Theme.quick; }
-    HorizontalLayout {
-        padding-left: 12px;
-        padding-right: 16px;
-        spacing: 14px;
+    callback remove;
+    spacing: 8px;
+
+    thumb := Rectangle {
+        height: self.width * 9 / 16;
+        border-radius: 10px;
+        clip: true;
+        background: Theme.surface-raised;
+        if !root.item.has-thumb: Image {
+            source: Icons.movie;
+            width: 36px;
+            height: 36px;
+            colorize: #ffffff33;
+        }
+        if root.item.has-thumb: Image {
+            width: parent.width;
+            height: parent.height;
+            source: root.item.thumb;
+            image-fit: cover;
+        }
+        // Hover veil with a play glyph
         Rectangle {
-            width: 40px;
-            height: 40px;
-            y: (parent.height - 40px) / 2;
-            border-radius: 8px;
-            background: Theme.surface-raised;
-            Image {
-                source: Icons.play;
-                width: 22px;
-                height: 22px;
-                colorize: ta.has-hover ? Theme.accent : Theme.text-muted;
+            background: #00000059;
+            opacity: ta.has-hover ? 1 : 0;
+            animate opacity { duration: Theme.quick; }
+            Rectangle {
+                width: 48px;
+                height: 48px;
+                border-radius: 24px;
+                background: #000000a6;
+                Image {
+                    source: Icons.play;
+                    width: 28px;
+                    height: 28px;
+                    colorize: white;
+                }
             }
         }
-        VerticalLayout {
-            alignment: center;
-            spacing: 4px;
-            Text {
-                text: root.item.title;
-                color: Theme.text;
-                font-size: 14px;
-                font-weight: 500;
-                overflow: elide;
+        if root.item.duration != "": Rectangle {
+            x: parent.width - self.width - 8px;
+            y: parent.height - self.height - 10px;
+            width: dur.preferred-width + 10px;
+            height: 20px;
+            border-radius: 4px;
+            background: #000000c7;
+            dur := Text {
+                text: root.item.duration;
+                color: white;
+                font-size: 11px;
+                font-weight: 600;
             }
-            Text {
-                text: root.item.detail;
-                color: Theme.text-muted;
-                font-size: 12px;
-                overflow: elide;
-            }
-            // Watched progress, like the bar under YouTube thumbnails.
+        }
+        // Watched progress, like the bar under YouTube thumbnails.
+        if root.item.progress > 0: Rectangle {
+            y: parent.height - 4px;
+            height: 4px;
+            background: #ffffff40;
             Rectangle {
-                height: 3px;
-                border-radius: 1.5px;
-                background: root.item.progress > 0 ? #ffffff1f : transparent;
-                Rectangle {
-                    x: 0;
-                    width: parent.width * root.item.progress;
-                    border-radius: 1.5px;
-                    background: Theme.accent;
+                x: 0;
+                width: parent.width * root.item.progress;
+                background: Theme.accent;
+            }
+        }
+        ta := TouchArea {
+            mouse-cursor: MouseCursor.pointer;
+            clicked => {
+                root.clicked();
+            }
+        }
+        // Remove from history (appears on hover)
+        Rectangle {
+            visible: ta.has-hover || remove-ta.has-hover;
+            x: parent.width - self.width - 8px;
+            y: 8px;
+            width: 28px;
+            height: 28px;
+            border-radius: 14px;
+            background: remove-ta.has-hover ? #000000e6 : #000000a6;
+            Image {
+                source: Icons.close;
+                width: 16px;
+                height: 16px;
+                colorize: white;
+            }
+            remove-ta := TouchArea {
+                mouse-cursor: MouseCursor.pointer;
+                clicked => {
+                    root.remove();
                 }
             }
         }
     }
-    ta := TouchArea {
-        mouse-cursor: MouseCursor.pointer;
-        clicked => {
-            root.clicked();
-        }
+    Text {
+        text: root.item.title;
+        color: Theme.text;
+        font-size: 14px;
+        font-weight: 500;
+        wrap: word-wrap;
+        overflow: elide;
+        max-height: 40px;
+    }
+    Text {
+        text: root.item.detail;
+        color: Theme.text-muted;
+        font-size: 12px;
+        overflow: elide;
     }
 }
 
@@ -148,9 +202,13 @@ export component StartScreen inherits Rectangle {
     in property <[RecentItem]> recent;
     in property <string> folder-name;
     in property <[PanelItem]> folder-items;
+    in property <string> mcp-command;
     callback open-file;
     callback open-recent(int);
+    callback remove-recent(int);
     callback open-folder-item(int);
+    callback copy-mcp-command;
+    property <bool> mcp-open;
 
     background: Theme.bg;
 
@@ -220,6 +278,37 @@ export component StartScreen inherits Rectangle {
                 Rectangle {
                     horizontal-stretch: 1;
                 }
+                ai-btn := Rectangle {
+                    y: (parent.height - 40px) / 2;
+                    width: ai-row.preferred-width + 28px;
+                    height: 40px;
+                    border-radius: 20px;
+                    border-width: 1px;
+                    border-color: #ffffff26;
+                    background: ai-ta.has-hover || root.mcp-open ? #ffffff14 : transparent;
+                    ai-row := HorizontalLayout {
+                        alignment: center;
+                        spacing: 8px;
+                        Image {
+                            source: Icons.assistant;
+                            width: 18px;
+                            height: 18px;
+                            y: (parent.height - 18px) / 2;
+                            colorize: Theme.text;
+                        }
+                        Text {
+                            text: @tr("AI assistant");
+                            color: Theme.text;
+                            vertical-alignment: center;
+                        }
+                    }
+                    ai-ta := TouchArea {
+                        mouse-cursor: MouseCursor.pointer;
+                        clicked => {
+                            root.mcp-open = !root.mcp-open;
+                        }
+                    }
+                }
                 OpenButton {
                     y: (parent.height - 40px) / 2;
                     clicked => {
@@ -230,15 +319,104 @@ export component StartScreen inherits Rectangle {
             Rectangle {
                 height: 16px;
             }
+            // How to connect an AI assistant (MCP)
+            if root.mcp-open: Rectangle {
+                border-radius: 12px;
+                background: Theme.surface;
+                border-width: 1px;
+                border-color: #ffffff14;
+                height: mcp-col.preferred-height;
+                mcp-col := VerticalLayout {
+                    padding: 16px;
+                    spacing: 10px;
+                    Text {
+                        text: @tr("Let Claude Code control vuna (play from 12:34, turn on subtitles, find a video...). Run this once in a terminal:");
+                        color: Theme.text-muted;
+                        font-size: 13px;
+                        wrap: word-wrap;
+                    }
+                    HorizontalLayout {
+                        spacing: 10px;
+                        Rectangle {
+                            horizontal-stretch: 1;
+                            border-radius: 8px;
+                            background: #000000;
+                            border-width: 1px;
+                            border-color: #ffffff1f;
+                            height: cmd.preferred-height + 16px;
+                            cmd := TextInput {
+                                x: 10px;
+                                width: parent.width - 20px;
+                                text: root.mcp-command;
+                                read-only: true;
+                                wrap: char-wrap;
+                                color: Theme.accent;
+                                font-size: 12px;
+                                font-family: "monospace";
+                                selection-background-color: #6fd68e55;
+                            }
+                        }
+                        copy-btn := Rectangle {
+                            width: copy-row.preferred-width + 24px;
+                            height: 36px;
+                            y: 0;
+                            border-radius: 18px;
+                            background: copy-ta.pressed ? Theme.accent.darker(20%) : Theme.accent;
+                            copy-row := HorizontalLayout {
+                                alignment: center;
+                                spacing: 6px;
+                                Image {
+                                    source: Icons.copy;
+                                    width: 16px;
+                                    height: 16px;
+                                    y: (parent.height - 16px) / 2;
+                                    colorize: Theme.bg;
+                                }
+                                Text {
+                                    text: @tr("Copy");
+                                    color: Theme.bg;
+                                    font-weight: 600;
+                                    vertical-alignment: center;
+                                }
+                            }
+                            copy-ta := TouchArea {
+                                mouse-cursor: MouseCursor.pointer;
+                                clicked => {
+                                    root.copy-mcp-command();
+                                }
+                            }
+                        }
+                    }
+                    Text {
+                        text: @tr("vuna must be running for the assistant to reach it.");
+                        color: Theme.text-muted;
+                        font-size: 12px;
+                    }
+                }
+            }
             SectionTitle {
                 text: @tr("Recently watched");
             }
-            VerticalLayout {
-                spacing: 2px;
-                for item[i] in root.recent: RecentRow {
+            // Cards, 3 per row (2 when narrow).
+            property <int> columns: page.column > 640px ? 3 : 2;
+            property <length> gap: 16px;
+            property <length> card-width: (page.column - (self.columns - 1) * self.gap) / self.columns;
+            // Positioned by index (Slint has no wrapping layout).
+            property <length> card-height: self.card-width * 9 / 16 + 64px;
+            property <int> rows: ceil(root.recent.length / self.columns);
+            Rectangle {
+                height: page.rows * page.card-height + max(0, page.rows - 1) * 20px;
+                for item[i] in root.recent: RecentCard {
+                    x: mod(i, page.columns) * (page.card-width + page.gap);
+                    y: floor(i / page.columns) * (page.card-height + 20px);
+                    width: page.card-width;
+                    height: page.card-height;
                     item: item;
                     clicked => {
                         root.open-recent(i);
+                    }
+                    remove => {
+                        root.remove-recent(i);
                     }
                 }
             }

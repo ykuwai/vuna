@@ -237,19 +237,38 @@ fn sync_history(app: &App) {
         return;
     };
     let strings = ui.global::<Strings>();
+    let mut images = app.thumb_images.borrow_mut();
     let recent: Vec<RecentItem> = h
         .recent
         .iter()
-        .map(|r| RecentItem {
-            title: r.title.as_str().into(),
-            detail: match r.resume {
-                Some(t) => format!("{} {}", strings.get_resume_from(), Clock(t)),
-                None => r.folder.clone(),
+        .map(|r| {
+            let thumb = r.thumbnail.as_ref().and_then(|p| {
+                if let Some(img) = images.get(p) {
+                    return Some(img.clone());
+                }
+                let img = slint::Image::load_from_path(p).ok()?;
+                images.insert(p.clone(), img.clone());
+                Some(img)
+            });
+            RecentItem {
+                title: r.title.as_str().into(),
+                detail: match r.resume {
+                    Some(t) => format!("{} {}", strings.get_resume_from(), Clock(t)),
+                    None => r.folder.clone(),
+                }
+                .into(),
+                progress: r.progress,
+                has_thumb: thumb.is_some(),
+                thumb: thumb.unwrap_or_default(),
+                duration: r
+                    .duration
+                    .map(|d| Clock(d).to_string())
+                    .unwrap_or_default()
+                    .into(),
             }
-            .into(),
-            progress: r.progress,
         })
         .collect();
+    drop(images);
     set_model(
         &ui,
         AppWindow::get_recent_items,

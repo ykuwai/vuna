@@ -1,0 +1,82 @@
+// Right-click menu on the video: moments you want to keep (YouTube's "copy video URL at
+// current time", plus vuna's thumbnail and chapter actions).
+
+import { Theme, Ease } from "theme.slint";
+import { Icons } from "icons.slint";
+
+component MenuRow inherits Rectangle {
+    in property <image> icon;
+    in property <string> label;
+    callback clicked;
+    height: 36px;
+    border-radius: 8px;
+    background: ta.has-hover ? #ffffff14 : transparent;
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 14px;
+        spacing: 12px;
+        Image {
+            source: root.icon;
+            width: 18px;
+            height: 18px;
+            y: (parent.height - 18px) / 2;
+            colorize: Theme.text;
+        }
+        Text {
+            text: root.label;
+            color: Theme.text;
+            font-size: 13px;
+            vertical-alignment: center;
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+export component ContextMenu inherits Rectangle {
+    in property <string> time-text;     // "12:34" shown in the labels
+    callback set-thumbnail;
+    callback add-chapter;
+    callback copy-time;
+
+    width: 280px;
+    height: col.preferred-height;
+    border-radius: 12px;
+    background: #1d1d20f5;
+    border-width: 1px;
+    border-color: #ffffff1a;
+    drop-shadow-blur: 20px;
+    drop-shadow-color: #00000099;
+
+    TouchArea { }
+
+    col := VerticalLayout {
+        padding: 6px;
+        spacing: 2px;
+        MenuRow {
+            icon: Icons.image;
+            label: @tr("Use this moment as the thumbnail");
+            clicked => {
+                root.set-thumbnail();
+            }
+        }
+        MenuRow {
+            icon: Icons.bookmark;
+            label: @tr("Add a chapter here") + "  " + root.time-text;
+            clicked => {
+                root.add-chapter();
+            }
+        }
+        MenuRow {
+            icon: Icons.copy;
+            label: @tr("Copy the time") + "  " + root.time-text;
+            clicked => {
+                root.copy-time();
+            }
+        }
+    }
+}

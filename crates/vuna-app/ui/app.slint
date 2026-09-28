@@ -9,6 +9,7 @@ import { SidePanel, PanelItem } from "panel.slint";
 import { SettingsMenu, MenuItem } from "settings.slint";
 import { StartScreen, RecentItem } from "start.slint";
 import { TitleBar, ResizeBorders, TabItem } from "titlebar.slint";
+import { ContextMenu } from "context.slint";
 
 export { Theme, Segment, Icons, PanelItem, MenuItem, RecentItem, TabItem }
 
@@ -26,6 +27,8 @@ export global Strings {
     out property <string> external-file: @tr("file");
     out property <string> bookmark: @tr("Bookmark");
     out property <string> scene: @tr("Scene");
+    out property <string> copied: @tr("Copied");
+    out property <string> thumbnail-set: @tr("Set as thumbnail");
     out property <string> name-invalid: @tr("That name can't be used");
     out property <string> name-exists: @tr("A file with that name already exists");
     out property <string> resume-from: @tr("Continue from");
@@ -57,7 +60,7 @@ export component AppWindow inherits Window {
     in property <bool> has-subtitles;
     in property <bool> subtitles-on;
     in property <bool> fullscreen;
-    in property <bool> maximized;
+    in property <bool> is-maximized;
     in property <[TabItem]> tab-items;
     in property <bool> controls-visible: true;
     in property <bool> cursor-hidden;
@@ -110,6 +113,17 @@ export component AppWindow inherits Window {
     callback instance-tick;
     callback toggle-pause;
     callback go-home;
+    // Right-click menu
+    in-out property <bool> context-open;
+    in-out property <length> context-x;
+    in-out property <length> context-y;
+    in property <string> context-time;
+    callback context-opened;
+    callback context-set-thumbnail;
+    callback context-add-chapter;
+    callback context-copy-time;
+    // Chapter panel row to put into rename mode (-1 none)
+    in property <int> panel-edit-index: -1;
     callback panel-rename(int, int, string);
     callback panel-remove(int, int);
     callback detect-scenes;
@@ -130,6 +144,8 @@ export component AppWindow inherits Window {
     callback open-file;
     callback panel-pick(int, int);
     callback open-recent(int);
+    callback remove-recent(int);
+    callback copy-mcp-command;
     callback open-last-folder-item(int);
     callback settings-pick(int, int);
     callback seek-hover(float);
@@ -148,6 +164,14 @@ export component AppWindow inherits Window {
         // Click to play/pause, double-click for full screen (YouTube).
         TouchArea {
             mouse-cursor: root.cursor-hidden ? MouseCursor.none : MouseCursor.default;
+            pointer-event(e) => {
+                if e.button == PointerEventButton.right && e.kind == PointerEventKind.up && root.has-media {
+                    root.context-x = min(self.mouse-x, root.width - 290px);
+                    root.context-y = min(self.mouse-y, root.height - 140px);
+                    root.context-opened();
+                    root.context-open = true;
+                }
+            }
             // Single vs double click is decided in Rust, so a double click never pauses.
             clicked => {
                 keys.focus();
@@ -168,6 +192,13 @@ export component AppWindow inherits Window {
         }
         open-recent(i) => {
             root.open-recent(i);
+        }
+        remove-recent(i) => {
+            root.remove-recent(i);
+        }
+        mcp-command: root.mcp-command;
+        copy-mcp-command => {
+            root.copy-mcp-command();
         }
         open-folder-item(i) => {
             root.open-last-folder-item(i);
@@ -377,6 +408,7 @@ export component AppWindow inherits Window {
         open: root.panel-open && root.has-media;
         tab: root.panel-tab;
         scene-status: root.scene-status;
+        edit-index: root.panel-edit-index;
         rename(mode, i, name) => {
             root.panel-rename(mode, i, name);
             keys.focus();
@@ -424,7 +456,7 @@ export component AppWindow inherits Window {
         y: 0;
         width: root.width;
         title: root.media-title == "" ? "vuna" : root.media-title;
-        maximized: root.maximized;
+        maximized: root.is-maximized;
         // Always a solid bar, like a browser's tab strip; only full screen hides it.
         solid: true;
         tabs: root.tab-items;
@@ -471,9 +503,30 @@ export component AppWindow inherits Window {
         }
     }
 
-    if !root.fullscreen && !root.maximized: ResizeBorders {
+    if !root.fullscreen && !root.is-maximized: ResizeBorders {
         resize(d) => {
             root.window-resize(d);
+        }
+    }
+
+    // ---- right-click menu ----
+    if root.context-open && root.has-media: ContextMenu {
+        x: root.context-x;
+        y: root.context-y;
+        time-text: root.context-time;
+        set-thumbnail => {
+            root.context-open = false;
+            root.context-set-thumbnail();
+            keys.focus();
+        }
+        add-chapter => {
+            root.context-open = false;
+            root.context-add-chapter();
+        }
+        copy-time => {
+            root.context-open = false;
+            root.context-copy-time();
+            keys.focus();
         }
     }
 

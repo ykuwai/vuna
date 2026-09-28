@@ -8,6 +8,7 @@ mod instance;
 mod keys;
 mod mcp_host;
 mod tab;
+mod thumbs;
 mod view;
 
 use app::App;
@@ -203,8 +204,9 @@ fn main() -> Result<(), slint::PlatformError> {
             let mut app = a.borrow_mut();
             // A click outside an open menu only closes it (YouTube).
             let ui = app.ui();
-            if ui.get_settings_open() {
+            if ui.get_settings_open() || ui.get_context_open() {
                 ui.set_settings_open(false);
+                ui.set_context_open(false);
                 return;
             }
             let now = Instant::now();
@@ -405,7 +407,7 @@ fn main() -> Result<(), slint::PlatformError> {
             if let Some(ui) = weak.upgrade() {
                 let maximized = !ui.window().is_maximized();
                 ui.window().set_maximized(maximized);
-                ui.set_maximized(maximized);
+                ui.set_is_maximized(maximized);
             }
         });
         let weak = ui.as_weak();
@@ -465,6 +467,86 @@ fn main() -> Result<(), slint::PlatformError> {
             });
             if let Some(path) = path {
                 a.borrow_mut().open_in_new_tab(&path);
+            }
+        });
+    }
+    {
+        let a = app.clone();
+        ui.on_remove_recent(move |i| a.borrow_mut().remove_recent(i as usize));
+        let a = app.clone();
+        ui.on_copy_mcp_command(move || {
+            let app = a.borrow();
+            let ui = app.ui();
+            let text = ui.get_mcp_command().to_string();
+            match arboard::Clipboard::new().and_then(|mut c| c.set_text(text)) {
+                Ok(()) => app.flash(
+                    ui.global::<Icons>().get_copy(),
+                    ui.global::<Strings>().get_copied(),
+                ),
+                Err(e) => tracing::warn!("clipboard: {e}"),
+            }
+        });
+    }
+    // Right-click menu: acts on the moment that was right-clicked.
+    {
+        let clicked_at = Rc::new(std::cell::Cell::new(0.0f64));
+        let a = app.clone();
+        let t = clicked_at.clone();
+        ui.on_context_opened(move || {
+            let app = a.borrow();
+            let pos = app.state().position;
+            t.set(pos);
+            app.ui()
+                .set_context_time(vuna_core::Clock(pos).to_string().into());
+        });
+        let a = app.clone();
+        let t = clicked_at.clone();
+        ui.on_context_set_thumbnail(move || {
+            let mut app = a.borrow_mut();
+            if app.set_thumbnail_at(t.get()) {
+                let ui = app.ui();
+                app.flash(
+                    ui.global::<Icons>().get_image(),
+                    ui.global::<Strings>().get_thumbnail_set(),
+                );
+            }
+        });
+        let a = app.clone();
+        let t = clicked_at.clone();
+        ui.on_context_add_chapter(move || {
+            let mut app = a.borrow_mut();
+            if let Some(row) = app.add_chapter_at(t.get()) {
+                let ui = app.ui();
+                ui.set_panel_tab(1);
+                ui.set_panel_open(true);
+                ui.set_panel_edit_index(row as i32);
+                // Back to "none" so the next request triggers again.
+                let weak = ui.as_weak();
+                slint::Timer::single_shot(Duration::from_millis(400), move || {
+                    if let Some(ui) = weak.upgrade() {
+                        ui.set_panel_edit_index(-1);
+                    }
+                });
+            }
+        });
+        let a = app.clone();
+        let t = clicked_at.clone();
+        ui.on_context_copy_time(move || {
+            let app = a.borrow();
+            let ui = app.ui();
+            let name = app
+                .current_path()
+                .map(|p| folder::file_name(&p))
+                .unwrap_or_default();
+            let text = format!("{name} {}", vuna_core::Clock(t.get()));
+            if arboard::Clipboard::new()
+                .and_then(|mut c| c.set_text(text))
+                .is_ok()
+            {
+                app.flash(
+                    ui.global::<Icons>().get_copy(),
+                    ui.global::<Strings>().get_copied(),
+                );
             }
         });
     }

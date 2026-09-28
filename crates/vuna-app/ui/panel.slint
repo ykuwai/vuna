@@ -43,8 +43,14 @@ component Row inherits Rectangle {
     callback clicked;
     callback rename(string);
     callback remove;
+    in property <bool> request-edit;
     property <bool> editing;
-    property <bool> hovered: ta.has-hover;
+    changed request-edit => {
+        if self.request-edit && self.item.editable {
+            self.start-edit();
+        }
+    }
+    property <bool> hovered: ta.has-hover || edit-btn.hovered || remove-btn.hovered;
 
     height: 44px;
     border-radius: 8px;
@@ -146,14 +152,18 @@ component Row inherits Rectangle {
             font-size: 12px;
             vertical-alignment: center;
         }
-        if root.hovered && !root.editing && root.item.editable: RowButton {
+        edit-btn := RowButton {
+            visible: root.hovered && !root.editing && root.item.editable;
+            width: self.visible ? 26px : 0px;
             y: (parent.height - 26px) / 2;
             icon: Icons.edit;
             clicked => {
                 root.start-edit();
             }
         }
-        if root.hovered && !root.editing && root.item.removable: RowButton {
+        remove-btn := RowButton {
+            visible: root.hovered && !root.editing && root.item.removable;
+            width: self.visible ? 26px : 0px;
             y: (parent.height - 26px) / 2;
             icon: Icons.close;
             clicked => {
@@ -170,6 +180,7 @@ export component SidePanel inherits Rectangle {
     in property <[PanelItem]> files;
     in property <[PanelItem]> chapters;
     in property <string> scene-status;     // "" idle, otherwise progress text
+    in property <int> edit-index: -1;      // chapter row to start renaming (set from Rust)
     callback pick(int, int);               // mode, index
     callback rename(int, int, string);     // mode, index, new name
     callback remove(int, int);             // mode, index
@@ -273,6 +284,7 @@ export component SidePanel inherits Rectangle {
                 for item[i] in (root.tab == 0 ? root.files : root.chapters): Row {
                     item: item;
                     index: i;
+                    request-edit: root.tab == 1 && i == root.edit-index;
                     clicked => {
                         root.pick(root.tab, i);
                     }
