@@ -1,0 +1,19 @@
+# Rust
+target/
+**/*.rs.bk
+
+# Platform libraries fetched by `cargo xtask` (libmpv etc.)
+/vendor/
+
+# Generated test media (never commit real videos)
+/testdata/
+
+# OS / editor noise
+.DS_Store
+Thumbs.db
+desktop.ini
+.idea/
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json
+*.swp
