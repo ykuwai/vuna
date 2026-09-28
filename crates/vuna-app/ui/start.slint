@@ -4,6 +4,7 @@ import { Theme, Ease } from "theme.slint";
 import { Icons } from "icons.slint";
 import { PanelItem } from "panel.slint";
 import { Hero, Intro } from "welcome.slint";
+import { PreviewState } from "preview.slint";
 
 export struct RecentItem {
     title: string,
@@ -54,6 +55,27 @@ component RecentCard inherits Rectangle {
     callback clicked;
     callback remove;
     callback menu(length, length);          // right-click, window coordinates
+    // Hover preview (YouTube): asked for after the pointer rests a moment; shown once playing.
+    // `section` and `index` name the card (see PreviewState.key).
+    in property <int> section;
+    in property <int> index;
+    property <bool> previewing: PreviewState.ready && PreviewState.key == "\{root.section}:\{root.index}";
+    property <bool> hovered: card-ta.has-hover || remove-ta.has-hover || scrub-ta.has-hover;
+    property <bool> asked;
+    changed hovered => {
+        if !self.hovered && self.asked {
+            self.asked = false;
+            PreviewState.end();
+        }
+    }
+    Timer {
+        interval: 600ms;
+        running: root.hovered && !root.asked && !root.leaving;
+        triggered => {
+            root.asked = true;
+            PreviewState.start(root.section, root.index, thumb.width, thumb.height);
+        }
+    }
     // Fades and shrinks away before the card is really removed (see `gone`).
     property <bool> leaving;
     opacity: self.leaving ? 0 : 1;
@@ -100,10 +122,21 @@ component RecentCard inherits Rectangle {
             source: root.item.thumb;
             image-fit: cover;
         }
-        // Hover veil with a play glyph
+        // The preview, fading in over the thumbnail.
+        Image {
+            // A sub-pixel nudge per frame (see PreviewState.tick).
+            x: root.previewing ? mod(PreviewState.tick, 2) * 0.01px : 0;
+            width: parent.width;
+            height: parent.height;
+            source: root.previewing ? PreviewState.frame : @image-url("");
+            image-fit: fill;
+            opacity: root.previewing ? 1 : 0;
+            animate opacity { duration: Theme.hover; easing: Ease.decelerate; }
+        }
+        // Hover veil with a play glyph (until the preview starts)
         Rectangle {
             background: #00000059;
-            opacity: card-ta.has-hover ? 1 : 0;
+            opacity: card-ta.has-hover && !root.previewing ? 1 : 0;
             animate opacity { duration: Theme.quick; }
             Rectangle {
                 width: 48px;
@@ -140,6 +173,31 @@ component RecentCard inherits Rectangle {
             Rectangle {
                 x: 0;
                 width: parent.width * root.item.progress;
+                background: Theme.accent;
+            }
+        }
+        // Hovering along the bottom edge scrubs the preview; a click opens the video there.
+        scrub-ta := TouchArea {
+            y: parent.height - 22px;
+            height: 22px;
+            visible: root.previewing;
+            mouse-cursor: MouseCursor.pointer;
+            changed mouse-x => {
+                if self.has-hover {
+                    PreviewState.scrub(self.mouse-x / self.width);
+                }
+            }
+            clicked => {
+                root.clicked();
+            }
+        }
+        if root.previewing && scrub-ta.has-hover: Rectangle {
+            y: parent.height - 5px;
+            height: 5px;
+            background: #ffffff40;
+            Rectangle {
+                x: 0;
+                width: scrub-ta.mouse-x;
                 background: Theme.accent;
             }
         }
@@ -367,6 +425,8 @@ component CardGrid inherits Rectangle {
     callback remove(int);
     callback menu(int, length, length);
     in property <bool> removable: true;
+    // Which grid this is (-1 recent, -2 a page), for hover previews.
+    in property <int> section;
     property <int> columns: max(1, floor((self.width + 16px) / (240px + 16px)));
     property <length> card-width: (self.width - (self.columns - 1) * 16px) / self.columns;
     property <length> card-height: self.card-width * 9 / 16 + 64px;
@@ -389,6 +449,8 @@ component CardGrid inherits Rectangle {
         menu(x, y) => {
             root.menu(i, x, y);
         }
+        section: root.section;
+        index: i;
     }
 }
 
@@ -538,6 +600,7 @@ export component StartScreen inherits Rectangle {
                         menu(i, x, y) => {
                             root.item-menu(-1, i, x, y);
                         }
+                        section: -1;
                     }
                 }
                 if root.page == 0: VerticalLayout {
@@ -646,6 +709,7 @@ export component StartScreen inherits Rectangle {
                     menu(i, x, y) => {
                         root.item-menu(-2, i, x, y);
                     }
+                    section: -2;
                 }
                 if root.page != 0 && root.page-videos.length == 0: Text {
                     text: root.page == 1 ? @tr("Nothing watched yet")

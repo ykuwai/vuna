@@ -8,6 +8,7 @@ mod instance;
 mod keys;
 mod mcp_host;
 mod prefs;
+mod preview;
 mod surface;
 mod tab;
 mod thumbs;
@@ -195,6 +196,30 @@ fn main() -> Result<(), slint::PlatformError> {
                                 app.tab_mut()
                                     .render(*get_proc_address, &weak, width, height);
                             }
+                            // Hover preview on a Home card.
+                            if let Some(p) = app.preview.as_mut() {
+                                let redraw = weak.clone();
+                                let fresh = p.render(
+                                    *get_proc_address,
+                                    move || {
+                                        let redraw = redraw.clone();
+                                        let _ = slint::invoke_from_event_loop(move || {
+                                            if let Some(ui) = redraw.upgrade() {
+                                                ui.window().request_redraw();
+                                            }
+                                        });
+                                    },
+                                    (size.width, size.height),
+                                );
+                                if let Some(image) = fresh {
+                                    let weak = weak.clone();
+                                    slint::Timer::single_shot(Duration::ZERO, move || {
+                                        if let Some(ui) = weak.upgrade() {
+                                            ui.global::<PreviewState>().set_frame(image);
+                                        }
+                                    });
+                                }
+                            }
                             // Closed tabs free their render contexts while GL is current.
                             app.graveyard.clear();
                         }
@@ -202,6 +227,9 @@ fn main() -> Result<(), slint::PlatformError> {
                     (slint::RenderingState::RenderingTeardown, _) => {
                         for tab in app.tabs_mut() {
                             tab.drop_renderer();
+                        }
+                        if let Some(p) = app.preview.as_mut() {
+                            p.release_gl();
                         }
                         app.graveyard.clear();
                         if let Some(mut s) = surface.borrow_mut().take() {
@@ -584,26 +612,18 @@ fn main() -> Result<(), slint::PlatformError> {
     // Home pages: recent cards, folder sections, History and folder pages.
     {
         let a = app.clone();
-        ui.on_open_recent(move |i| {
-            let path = a.borrow().home_video(-1, i as usize);
-            if let Some(path) = path {
-                a.borrow_mut().open_in_new_tab(&path);
-            }
-        });
+        ui.on_open_recent(move |i| a.borrow_mut().open_card(-1, i as usize));
         let a = app.clone();
-        ui.on_open_folder_video(move |s, i| {
-            let path = a.borrow().home_video(s, i as usize);
-            if let Some(path) = path {
-                a.borrow_mut().open_in_new_tab(&path);
-            }
-        });
+        ui.on_open_folder_video(move |s, i| a.borrow_mut().open_card(s, i as usize));
+        let preview = ui.global::<PreviewState>();
         let a = app.clone();
-        ui.on_open_page_video(move |i| {
-            let path = a.borrow().home_video(-2, i as usize);
-            if let Some(path) = path {
-                a.borrow_mut().open_in_new_tab(&path);
-            }
-        });
+        preview.on_start(move |s, i, w, h| a.borrow_mut().start_preview(s, i as usize, w, h));
+        let a = app.clone();
+        preview.on_end(move || a.borrow_mut().stop_preview());
+        let a = app.clone();
+        preview.on_scrub(move |f| a.borrow().scrub_preview(f));
+        let a = app.clone();
+        ui.on_open_page_video(move |i| a.borrow_mut().open_card(-2, i as usize));
         let a = app.clone();
         ui.on_home_nav(move |p| {
             let page = match p {

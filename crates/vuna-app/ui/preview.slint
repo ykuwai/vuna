@@ -1,0 +1,16 @@
+// Hover previews on Home cards (see src/preview.rs). A global, so any card can read it without
+// passing properties through every layer.
+
+export global PreviewState {
+    // "section:index" of the card being previewed, "" for none.
+    in-out property <string> key;
+    // Its first frames are drawn: the card swaps its thumbnail for the video.
+    in-out property <bool> ready;
+    in-out property <image> frame;
+    // Bumped for every video frame. The texture changes behind Slint's back, and a card's
+    // rounded, clipped thumbnail is cached as a layer: reading this invalidates that cache.
+    in-out property <int> tick;
+    callback start(int, int, length, length);   // section, index, thumbnail size
+    callback end();
+    callback scrub(float);                       // 0..1 along the thumbnail's bottom edge
+}

@@ -1,5 +1,6 @@
 //! Window-level state: the open tabs and everything about the controls that isn't per video.
 
+mod hover;
 mod menu;
 
 use crate::tab::Tab;
@@ -85,6 +86,8 @@ pub struct App {
     menu_target: Option<menu::Target>,
     /// What text typed into the menu is for (new playlist, rename).
     menu_input: Option<menu::Input>,
+    /// Hover previews on Home cards (created on first hover).
+    pub preview: Option<crate::preview::Preview>,
     pub tree_children: Arc<Mutex<std::collections::HashMap<PathBuf, Vec<PathBuf>>>>,
     /// Paths of the rows currently shown in the sidebar tree (index = row).
     pub tree_rows: std::cell::RefCell<Vec<PathBuf>>,
@@ -140,6 +143,7 @@ impl App {
             queue: Default::default(),
             menu_target: None,
             menu_input: None,
+            preview: None,
             tree_rows: Default::default(),
             showing_home: true,
             closed_tabs: Vec::new(),
@@ -185,6 +189,7 @@ impl App {
             tab.state = tab.player.state();
         }
         self.play_queue_at_end();
+        self.sync_preview();
         self.finish_opens();
         self.record_details();
         self.drain_scenes();
@@ -331,6 +336,7 @@ impl App {
             return;
         }
         self.save_position(true);
+        self.stop_preview();
         let path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
         let ui = self.ui.clone();
         let library = self.library.clone();
@@ -686,6 +692,7 @@ impl App {
 
     /// Switches the Home side to `page` (sidebar, "See all").
     pub fn show_page(&mut self, page: crate::home::Page) {
+        self.stop_preview();
         self.page = page;
         if !self.showing_home {
             self.go_home();
@@ -697,13 +704,18 @@ impl App {
     /// The video behind a Home click: `section` -1 = recent cards, -2 = the page's grid,
     /// otherwise a folder section on Home.
     pub fn home_video(&self, section: i32, index: usize) -> Option<PathBuf> {
+        self.home_entry(section, index).map(|e| e.path)
+    }
+
+    /// A card on Home: `section` -1 is "recently watched", -2 the page's grid, 0.. a folder.
+    pub fn home_entry(&self, section: i32, index: usize) -> Option<crate::home::VideoEntry> {
         let home = self.home.lock().unwrap();
         let list = match section {
             -1 => &home.recent,
             -2 => &home.page_videos,
             s => &home.folders.get(usize::try_from(s).ok()?)?.videos,
         };
-        list.get(index).map(|e| e.path.clone())
+        list.get(index).cloned()
     }
 
     fn publish_status(&self) {
