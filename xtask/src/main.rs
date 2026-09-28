@@ -3,6 +3,7 @@
 //! Tasks are written in Rust instead of shell scripts so they behave the same
 //! on Windows, macOS and Linux.
 
+mod desktop;
 mod doctor;
 mod libmpv;
 mod testdata;
@@ -22,6 +23,7 @@ Tasks:
   fetch-libmpv [--force]   Windows: download libmpv into vendor/libmpv/
                            macOS/Linux: check that libmpv is installed
   doctor                   Check the development environment
+  install-desktop          Linux: add vuna (release build) to the app menu and dock with its icon
   help                     Show this message
 
 Options:
@@ -49,6 +51,10 @@ fn run() -> Result<()> {
     match task.as_str() {
         "testdata" => testdata::run(opts.force),
         "fetch-libmpv" => libmpv::fetch(opts.target_os, opts.force),
+        "install-desktop" => {
+            opts.reject_force(&task)?;
+            desktop::install()
+        }
         "doctor" => {
             opts.reject_force(&task)?;
             doctor::run(opts.target_os)

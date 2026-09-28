@@ -50,6 +50,17 @@ fn main() -> Result<(), slint::PlatformError> {
     slint::BackendSelector::new()
         .backend_name("winit".into())
         .require_opengl()
+        .with_winit_window_attributes_hook(|attributes| {
+            // Linux docks match windows to vuna.desktop by WM_CLASS / app id.
+            #[cfg(target_os = "linux")]
+            let attributes = {
+                use winit::platform::wayland::WindowAttributesExtWayland;
+                use winit::platform::x11::WindowAttributesExtX11;
+                let attributes = WindowAttributesExtX11::with_name(attributes, "vuna", "vuna");
+                WindowAttributesExtWayland::with_name(attributes, "vuna", "vuna")
+            };
+            attributes
+        })
         .select()?;
 
     let ui = AppWindow::new()?;

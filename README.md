@@ -30,6 +30,17 @@ cargo xtask doctor         # check your environment
 cargo xtask fetch-libmpv   # Windows: download libmpv into vendor/; macOS/Linux: tell you how to install it
 cargo xtask testdata       # generate synthetic test videos into testdata/
 cargo test --workspace
+cargo run --release -p vuna-app -- path/to/video.mkv
+cargo xtask install-desktop  # Linux: app menu entry + dock icon for the release build
+```
+
+### Connect Claude Code
+
+vuna runs an MCP server on `127.0.0.1:47811` while it is open. The settings menu (gear → AI assistant)
+shows the one-time command, which looks like:
+
+```sh
+claude mcp add --transport http vuna http://127.0.0.1:47811/mcp --header "Authorization: Bearer <token>"
 ```
 
 ## Documentation
