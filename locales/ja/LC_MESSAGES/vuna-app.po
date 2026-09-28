@@ -98,3 +98,31 @@ msgstr "この動画にはチャプターがありません"
 msgctxt "AppWindow"
 msgid "Same folder and chapters"
 msgstr "同じフォルダとチャプター"
+
+msgctxt "SettingsMenu"
+msgid "Playback speed"
+msgstr "再生速度"
+
+msgctxt "SettingsMenu"
+msgid "Audio"
+msgstr "音声"
+
+msgctxt "SettingsMenu"
+msgid "Subtitles"
+msgstr "字幕"
+
+msgctxt "AppWindow"
+msgid "Settings"
+msgstr "設定"
+
+msgctxt "Strings"
+msgid "Normal"
+msgstr "標準"
+
+msgctxt "Strings"
+msgid "Off"
+msgstr "オフ"
+
+msgctxt "Strings"
+msgid "file"
+msgstr "外部ファイル"

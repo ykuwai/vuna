@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1024 1024" width="1024" height="1024">
+  <!-- vuna app icon concept: sprout - lowercase v drawn as a beech seedling's first two leaves -->
+  <defs>
+    <linearGradient id="plate" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#fdfdfd"/><stop offset="1" stop-color="#e6e6ea"/>
+    </linearGradient>
+    <linearGradient id="bl" x1="0" y1="1" x2="0" y2="0">
+      <stop offset="0" stop-color="#17703a"/><stop offset="1" stop-color="#1f8a47"/>
+    </linearGradient>
+    <linearGradient id="br" x1="0" y1="1" x2="0.3" y2="0">
+      <stop offset="0" stop-color="#1f8a47"/><stop offset="1" stop-color="#3cb567"/>
+    </linearGradient>
+    <clipPath id="foot"><rect width="1024" height="773.2"/></clipPath>
+  </defs>
+  <path d="M364.1 40L659.9 40C753.2 40 799.9 44.7 842 53.9L850.1 55.9C905 75.8 948.2 119 968.1 173.9C979.3 224.1 984 270.8 984 364.1L984 659.9C984 753.2 979.3 799.9 970.1 842L968.1 850.1C948.2 905 905 948.2 850.1 968.1C799.9 979.3 753.2 984 659.9 984L364.1 984C270.8 984 224.1 979.3 182 970.1L173.9 968.1C119 948.2 75.8 905 55.9 850.1C44.7 799.9 40 753.2 40 659.9L40 364.1C40 270.8 44.7 224.1 53.9 182L55.9 173.9C75.8 119 119 75.8 173.9 55.9C224.1 44.7 270.8 40 364.1 40Z" fill="url(#plate)"/>
+  <path d="M364.1 40L659.9 40C753.2 40 799.9 44.7 842 53.9L850.1 55.9C905 75.8 948.2 119 968.1 173.9C979.3 224.1 984 270.8 984 364.1L984 659.9C984 753.2 979.3 799.9 970.1 842L968.1 850.1C948.2 905 905 948.2 850.1 968.1C799.9 979.3 753.2 984 659.9 984L364.1 984C270.8 984 224.1 979.3 182 970.1L173.9 968.1C119 948.2 75.8 905 55.9 850.1C44.7 799.9 40 753.2 40 659.9L40 364.1C40 270.8 44.7 224.1 53.9 182L55.9 173.9C75.8 119 119 75.8 173.9 55.9C224.1 44.7 270.8 40 364.1 40Z" fill="none" stroke="#000000" stroke-opacity="0.12" stroke-width="24"/>
+  <g clip-path="url(#foot)">
+    <path d="M534.9 810.6C362.4 747.8 81.1 547.9 254.6 265.8C390.9 402.4 503 620.3 534.9 810.6Z" fill="url(#bl)"/>
+    <path d="M466.9 810.6C658.3 745.9 969.6 534.2 774.5 222.4C630.2 371.7 507.2 607 466.9 810.6Z" fill="url(#br)"/>
+  </g>
+</svg>

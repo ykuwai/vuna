@@ -1,8 +1,11 @@
 //! Copies `PlayerState` into the window's properties.
 
 use crate::app::App;
-use crate::{PanelItem, Segment};
+use crate::{MenuItem, PanelItem, Segment, Strings};
+use slint::ComponentHandle;
 use slint::{ModelRc, VecModel};
+use vuna_core::Track;
+use vuna_core::command::SPEED_STEPS;
 use vuna_core::{Clock, PlayerState, TrackKind};
 
 pub fn sync(app: &App) {
@@ -60,6 +63,62 @@ pub fn sync(app: &App) {
         .collect();
     ui.set_panel_chapters(ModelRc::new(VecModel::from(chapters)));
 
+    // Settings menu
+    let strings = ui.global::<Strings>();
+    let ext = strings.get_external_file().to_string();
+    let speed_label = |s: f64| -> String {
+        if (s - 1.0).abs() < 1e-6 {
+            strings.get_normal_speed().to_string()
+        } else {
+            format!("{s}x")
+        }
+    };
+    ui.set_speed_value(speed_label(st.speed).into());
+    let speeds: Vec<MenuItem> = SPEED_STEPS
+        .iter()
+        .map(|&s| MenuItem {
+            label: speed_label(s).into(),
+            selected: (s - st.speed).abs() < 1e-6,
+        })
+        .collect();
+    ui.set_speed_items(ModelRc::new(VecModel::from(speeds)));
+    let audio: Vec<&Track> = st.tracks_of(TrackKind::Audio).collect();
+    ui.set_audio_value(
+        st.selected(TrackKind::Audio)
+            .map(|t| track_label(t, &ext))
+            .unwrap_or_default()
+            .into(),
+    );
+    ui.set_audio_items(ModelRc::new(VecModel::from(
+        audio
+            .iter()
+            .map(|t| MenuItem {
+                label: track_label(t, &ext).into(),
+                selected: t.selected,
+            })
+            .collect::<Vec<_>>(),
+    )));
+    let subs_on = st.selected(TrackKind::Subtitle).is_some() && st.subtitle_visible;
+    ui.set_subtitle_value(
+        if subs_on {
+            st.selected(TrackKind::Subtitle)
+                .map(|t| track_label(t, &ext))
+                .unwrap_or_default()
+        } else {
+            strings.get_off().to_string()
+        }
+        .into(),
+    );
+    let mut subtitle_items = vec![MenuItem {
+        label: strings.get_off(),
+        selected: !subs_on,
+    }];
+    subtitle_items.extend(st.tracks_of(TrackKind::Subtitle).map(|t| MenuItem {
+        label: track_label(t, &ext).into(),
+        selected: subs_on && t.selected,
+    }));
+    ui.set_subtitle_items(ModelRc::new(VecModel::from(subtitle_items)));
+
     let segments = segments(st);
     if segments_changed(&ui.get_segments(), &segments) {
         ui.set_segments(ModelRc::new(VecModel::from(segments)));
@@ -111,4 +170,19 @@ pub fn chapter_at(st: &PlayerState, t: f64) -> Option<String> {
         .rev()
         .find(|c| c.time <= t + 1e-3)
         .and_then(|c| c.title.clone())
+}
+
+/// "English 660Hz (eng)", "日本語 (ja) · external", or "Track 2".
+pub fn track_label(t: &Track, external_mark: &str) -> String {
+    let mut label = match (&t.title, &t.language) {
+        (Some(title), Some(lang)) => format!("{title} ({lang})"),
+        (Some(title), None) => title.clone(),
+        (None, Some(lang)) => lang.clone(),
+        (None, None) => format!("#{}", t.id),
+    };
+    if t.external {
+        label.push_str(" · ");
+        label.push_str(external_mark);
+    }
+    label
 }

@@ -98,7 +98,9 @@ pub fn handle(app: &mut App, text: &str, ctrl: bool, shift: bool, alt: bool, met
         }
         "f" => app.toggle_fullscreen(),
         t if is(t, Key::Escape) => {
-            if ui.get_panel_open() {
+            if ui.get_settings_open() {
+                ui.set_settings_open(false);
+            } else if ui.get_panel_open() {
                 ui.set_panel_open(false);
             } else if ui.window().is_fullscreen() {
                 app.toggle_fullscreen();

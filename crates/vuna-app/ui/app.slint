@@ -6,8 +6,9 @@ import { Icons } from "icons.slint";
 import { SeekBar, Segment } from "seekbar.slint";
 import { IconButton, VolumeControl } from "controls.slint";
 import { SidePanel, PanelItem } from "panel.slint";
+import { SettingsMenu, MenuItem } from "settings.slint";
 
-export { Theme, Segment, Icons, PanelItem }
+export { Theme, Segment, Icons, PanelItem, MenuItem }
 
 // User-facing strings produced from Rust go through here so they are translated too.
 export global Strings {
@@ -18,6 +19,9 @@ export global Strings {
     out property <string> muted: @tr("Muted");
     out property <string> video-files: @tr("Videos");
     out property <string> all-files: @tr("All files");
+    out property <string> normal-speed: @tr("Normal");
+    out property <string> off: @tr("Off");
+    out property <string> external-file: @tr("file");
 }
 
 export component AppWindow inherits Window {
@@ -60,9 +64,18 @@ export component AppWindow inherits Window {
     in property <string> folder-name;
     in property <[PanelItem]> panel-files;
     in property <[PanelItem]> panel-chapters;
+    // Settings menu
+    in-out property <bool> settings-open;
+    in-out property <int> settings-page;
+    in property <string> speed-value;
+    in property <string> audio-value;
+    in property <string> subtitle-value;
+    in property <[MenuItem]> speed-items;
+    in property <[MenuItem]> audio-items;
+    in property <[MenuItem]> subtitle-items;
 
     // ---- to Rust ----
-    out property <bool> pointer-over-controls: controls-ta.has-hover || seek.active || volume.hovered;
+    out property <bool> pointer-over-controls: controls-ta.has-hover || seek.active || volume.hovered || root.settings-open;
     out property <bool> scrubbing: seek.scrubbing;
 
     callback key(string, bool, bool, bool, bool) -> bool; // text, ctrl, shift, alt, meta
@@ -75,6 +88,7 @@ export component AppWindow inherits Window {
     callback set-volume(float);
     callback open-file;
     callback panel-pick(int, int);
+    callback settings-pick(int, int);
     callback seek-hover(float);
     callback scrub(float);
     callback commit-seek(float);
@@ -329,6 +343,15 @@ export component AppWindow inherits Window {
                 }
             }
             IconButton {
+                icon: Icons.settings;
+                label: @tr("Settings");
+                clicked => {
+                    root.settings-page = 0;
+                    root.settings-open = !root.settings-open;
+                    keys.focus();
+                }
+            }
+            IconButton {
                 icon: root.fullscreen ? Icons.fullscreen-exit : Icons.fullscreen;
                 label: root.fullscreen ? @tr("Exit full screen") : @tr("Full screen");
                 key: "f";
@@ -356,6 +379,24 @@ export component AppWindow inherits Window {
         }
         close => {
             root.panel-open = false;
+            keys.focus();
+        }
+    }
+
+    // ---- settings menu ----
+    SettingsMenu {
+        x: root.width - self.width - 12px;
+        y: root.height - self.height - 64px;
+        open: root.settings-open && root.has-media;
+        page <=> root.settings-page;
+        speed-value: root.speed-value;
+        audio-value: root.audio-value;
+        subtitle-value: root.subtitle-value;
+        speeds: root.speed-items;
+        audio-tracks: root.audio-items;
+        subtitle-tracks: root.subtitle-items;
+        pick(page, index) => {
+            root.settings-pick(page, index);
             keys.focus();
         }
     }

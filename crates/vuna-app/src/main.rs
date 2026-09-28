@@ -156,6 +156,12 @@ fn main() -> Result<(), slint::PlatformError> {
         let click_timer = Rc::new(slint::Timer::default());
         ui.on_video_clicked(move || {
             let mut app = a.borrow_mut();
+            // A click outside an open menu only closes it (YouTube).
+            let ui = app.ui();
+            if ui.get_settings_open() {
+                ui.set_settings_open(false);
+                return;
+            }
             let now = Instant::now();
             if now < app.ignore_clicks_until {
                 return;
@@ -219,6 +225,39 @@ fn main() -> Result<(), slint::PlatformError> {
                 let t = ch.time;
                 app.apply(PlayerCommand::Seek(SeekTarget::Absolute(t)));
             }
+        });
+        let a = app.clone();
+        ui.on_settings_pick(move |page, index| {
+            let app = a.borrow();
+            let ui = app.ui();
+            let index = index as usize;
+            let st = app.state();
+            match page {
+                1 => {
+                    if let Some(&s) = vuna_core::command::SPEED_STEPS.get(index) {
+                        app.apply(PlayerCommand::SetSpeed(s));
+                    }
+                }
+                2 => {
+                    if let Some(t) = st.tracks_of(vuna_core::TrackKind::Audio).nth(index) {
+                        app.apply(PlayerCommand::SetAudio(vuna_core::TrackSelection::Id(t.id)));
+                    }
+                }
+                3 => {
+                    if index == 0 {
+                        app.apply(PlayerCommand::SetSubtitleVisible(false));
+                    } else if let Some(t) =
+                        st.tracks_of(vuna_core::TrackKind::Subtitle).nth(index - 1)
+                    {
+                        app.apply(PlayerCommand::SetSubtitle(vuna_core::TrackSelection::Id(
+                            t.id,
+                        )));
+                        app.apply(PlayerCommand::SetSubtitleVisible(true));
+                    }
+                }
+                _ => {}
+            }
+            ui.set_settings_page(0);
         });
         let a = app.clone();
         ui.on_seek_hover(move |p| a.borrow_mut().seek_hover(p));
