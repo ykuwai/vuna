@@ -1,0 +1,100 @@
+//! Schema migrations, tracked by `PRAGMA user_version`.
+//!
+//! `MIGRATIONS[n]` upgrades a database from version `n` to `n + 1`. Append new migrations; never
+//! edit one that has shipped.
+
+use rusqlite::{Connection, TransactionBehavior};
+
+/// Conventions: media ids are `MediaId` strings, timestamps are unix seconds, paths are UTF-8
+/// (converted lossily from the OS path).
+const V1: &str = "
+CREATE TABLE media (
+    id         TEXT PRIMARY KEY NOT NULL,
+    title      TEXT NOT NULL DEFAULT '',
+    duration   REAL,
+    width      INTEGER,
+    height     INTEGER,
+    codec      TEXT,
+    first_seen INTEGER NOT NULL
+);
+
+-- One media can live at several paths (duplicates). `seq` grows with every open and orders
+-- recency exactly, even for opens within the same second.
+CREATE TABLE media_path (
+    media     TEXT NOT NULL REFERENCES media(id) ON DELETE CASCADE,
+    path      TEXT NOT NULL,
+    last_seen INTEGER NOT NULL,
+    seq       INTEGER NOT NULL,
+    UNIQUE (media, path)
+);
+CREATE INDEX media_path_seq ON media_path(seq);
+CREATE INDEX media_path_media_seq ON media_path(media, seq);
+CREATE INDEX media_path_path ON media_path(path);
+
+CREATE TABLE playback (
+    media      TEXT PRIMARY KEY NOT NULL REFERENCES media(id) ON DELETE CASCADE,
+    position   REAL NOT NULL,
+    duration   REAL,
+    updated_at INTEGER NOT NULL,
+    play_count INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE TABLE favorite (
+    media      TEXT PRIMARY KEY NOT NULL REFERENCES media(id) ON DELETE CASCADE,
+    created_at INTEGER NOT NULL
+);
+
+CREATE TABLE bookmark (
+    id         INTEGER PRIMARY KEY,
+    media      TEXT NOT NULL REFERENCES media(id) ON DELETE CASCADE,
+    time       REAL NOT NULL,
+    title      TEXT,
+    note       TEXT,
+    created_at INTEGER NOT NULL
+);
+CREATE INDEX bookmark_media_time ON bookmark(media, time);
+
+-- Registered folders. No API yet.
+CREATE TABLE channel (
+    id    INTEGER PRIMARY KEY,
+    path  TEXT NOT NULL UNIQUE,
+    name  TEXT NOT NULL,
+    color TEXT,
+    icon  TEXT,
+    sort  INTEGER NOT NULL DEFAULT 0
+);
+";
+
+const MIGRATIONS: &[&str] = &[V1];
+
+/// The schema version this build writes.
+pub(crate) const LATEST: i64 = MIGRATIONS.len() as i64;
+
+pub(crate) fn version(conn: &Connection) -> rusqlite::Result<i64> {
+    conn.pragma_query_value(None, "user_version", |row| row.get(0))
+}
+
+/// Brings the database up to [`LATEST`]. Each step runs in its own immediate transaction, so two
+/// processes opening a fresh database at once cannot both apply it.
+pub(crate) fn migrate(conn: &mut Connection) -> crate::Result<()> {
+    loop {
+        let tx = conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(crate::db)?;
+        let current = version(&tx).map_err(crate::db)?;
+        if !(0..=LATEST).contains(&current) {
+            return Err(crate::Error::Db(format!(
+                "database schema version {current} is not supported by this vuna (up to {LATEST})"
+            )));
+        }
+        if current == LATEST {
+            return Ok(());
+        }
+        tx.execute_batch(MIGRATIONS[current as usize])
+            .map_err(crate::db)?;
+        tx.pragma_update(None, "user_version", current + 1)
+            .map_err(crate::db)?;
+        tx.commit().map_err(crate::db)?;
+        tracing::info!(version = current + 1, "migrated library database");
+    }
+}
