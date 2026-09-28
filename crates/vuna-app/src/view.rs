@@ -1,7 +1,7 @@
 //! Copies `PlayerState` into the window's properties.
 
 use crate::app::App;
-use crate::{MenuItem, PanelItem, RecentItem, Segment, Strings, TabItem};
+use crate::{AppWindow, MenuItem, PanelItem, RecentItem, Segment, Strings, TabItem};
 use slint::ComponentHandle;
 use slint::{ModelRc, VecModel};
 use vuna_core::Track;
@@ -23,7 +23,12 @@ pub fn sync(app: &App) {
             active: i == app.active_index(),
         })
         .collect();
-    ui.set_tab_items(ModelRc::new(VecModel::from(tabs)));
+    set_model(
+        &ui,
+        AppWindow::get_tab_items,
+        AppWindow::set_tab_items,
+        tabs,
+    );
     ui.set_has_media(app.tab().loaded);
 
     ui.set_paused(st.paused || st.eof);
@@ -55,7 +60,12 @@ pub fn sync(app: &App) {
             bookmark: false,
         })
         .collect();
-    ui.set_panel_files(ModelRc::new(VecModel::from(items)));
+    set_model(
+        &ui,
+        AppWindow::get_panel_files,
+        AppWindow::set_panel_files,
+        items,
+    );
     let folder_name = app
         .current_path()
         .and_then(|p| p.parent().map(crate::folder::file_name))
@@ -83,7 +93,12 @@ pub fn sync(app: &App) {
             bookmark: *bookmark,
         })
         .collect();
-    ui.set_panel_chapters(ModelRc::new(VecModel::from(chapters)));
+    set_model(
+        &ui,
+        AppWindow::get_panel_chapters,
+        AppWindow::set_panel_chapters,
+        chapters,
+    );
 
     // Settings menu
     let strings = ui.global::<Strings>();
@@ -103,7 +118,12 @@ pub fn sync(app: &App) {
             selected: (s - st.speed).abs() < 1e-6,
         })
         .collect();
-    ui.set_speed_items(ModelRc::new(VecModel::from(speeds)));
+    set_model(
+        &ui,
+        AppWindow::get_speed_items,
+        AppWindow::set_speed_items,
+        speeds,
+    );
     let audio: Vec<&Track> = st.tracks_of(TrackKind::Audio).collect();
     ui.set_audio_value(
         st.selected(TrackKind::Audio)
@@ -111,15 +131,19 @@ pub fn sync(app: &App) {
             .unwrap_or_default()
             .into(),
     );
-    ui.set_audio_items(ModelRc::new(VecModel::from(
-        audio
-            .iter()
-            .map(|t| MenuItem {
-                label: track_label(t, &ext).into(),
-                selected: t.selected,
-            })
-            .collect::<Vec<_>>(),
-    )));
+    let audio_items: Vec<MenuItem> = audio
+        .iter()
+        .map(|t| MenuItem {
+            label: track_label(t, &ext).into(),
+            selected: t.selected,
+        })
+        .collect();
+    set_model(
+        &ui,
+        AppWindow::get_audio_items,
+        AppWindow::set_audio_items,
+        audio_items,
+    );
     let subs_on = st.selected(TrackKind::Subtitle).is_some() && st.subtitle_visible;
     ui.set_subtitle_value(
         if subs_on {
@@ -139,7 +163,12 @@ pub fn sync(app: &App) {
         label: track_label(t, &ext).into(),
         selected: subs_on && t.selected,
     }));
-    ui.set_subtitle_items(ModelRc::new(VecModel::from(subtitle_items)));
+    set_model(
+        &ui,
+        AppWindow::get_subtitle_items,
+        AppWindow::set_subtitle_items,
+        subtitle_items,
+    );
 
     sync_history(app);
 
@@ -228,7 +257,12 @@ fn sync_history(app: &App) {
             progress: r.progress,
         })
         .collect();
-    ui.set_recent_items(ModelRc::new(VecModel::from(recent)));
+    set_model(
+        &ui,
+        AppWindow::get_recent_items,
+        AppWindow::set_recent_items,
+        recent,
+    );
     let (name, files) = match &h.last_folder {
         Some((dir, files)) => (crate::folder::file_name(dir), files.clone()),
         None => (String::new(), Vec::new()),
@@ -244,7 +278,12 @@ fn sync_history(app: &App) {
             bookmark: false,
         })
         .collect();
-    ui.set_last_folder_items(ModelRc::new(VecModel::from(items)));
+    set_model(
+        &ui,
+        AppWindow::get_last_folder_items,
+        AppWindow::set_last_folder_items,
+        items,
+    );
 }
 
 /// "English 660Hz (eng)", "日本語 (ja) · external", or "Track 2".
@@ -260,4 +299,20 @@ pub fn track_label(t: &Track, external_mark: &str) -> String {
         label.push_str(external_mark);
     }
     label
+}
+
+/// Replaces a list model only when its rows changed. `sync` runs on every position update;
+/// rebuilding list rows that often would drop clicks that straddle a rebuild and flicker hovers.
+fn set_model<T: Clone + PartialEq + 'static>(
+    ui: &AppWindow,
+    get: fn(&AppWindow) -> ModelRc<T>,
+    set: fn(&AppWindow, ModelRc<T>),
+    rows: Vec<T>,
+) {
+    use slint::Model;
+    let current = get(ui);
+    let same = current.row_count() == rows.len() && current.iter().zip(&rows).all(|(a, b)| a == *b);
+    if !same {
+        set(ui, ModelRc::new(VecModel::from(rows)));
+    }
 }

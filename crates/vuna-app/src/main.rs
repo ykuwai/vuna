@@ -105,8 +105,11 @@ fn main() -> Result<(), slint::PlatformError> {
                             let scale = ui.window().scale_factor();
                             let width = ((ui.get_video_shown_width() * scale).round() as u32)
                                 .clamp(1, size.width.max(1));
+                            // Below the title bar: the GL viewport starts at the bottom-left.
+                            let top = (ui.get_top_inset() * scale).round() as u32;
+                            let height = size.height.saturating_sub(top).max(1);
                             app.tab_mut()
-                                .render(*get_proc_address, &weak, width, size.height);
+                                .render(*get_proc_address, &weak, width, height);
                             // Closed tabs free their render contexts while GL is current.
                             app.graveyard.clear();
                         }

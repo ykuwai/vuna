@@ -147,6 +147,12 @@ pub fn load_or_create_token() -> String {
         if let Err(e) = std::fs::write(&path, &token) {
             tracing::warn!("could not save the MCP token: {e}");
         }
+        // The token grants playback control: readable by this user only.
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let _ = std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600));
+        }
     }
     token
 }

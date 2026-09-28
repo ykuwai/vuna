@@ -95,10 +95,10 @@ export component AppWindow inherits Window {
     out property <length> video-width: root.width - root.panel-width;
     // Follows the panel's slide animation; mpv draws into this width.
     out property <length> video-shown-width: root.width - root.panel-shown;
-    property <length> top-inset: root.fullscreen ? 0px : 36px;
+    out property <length> top-inset: root.fullscreen ? 0px : 36px;
 
     // ---- to Rust ----
-    out property <bool> pointer-over-controls: controls-ta.has-hover || seek.active || volume.hovered || root.settings-open || titlebar.hovered;
+    out property <bool> pointer-over-controls: controls-ta.has-hover || seek.active || volume.hovered || root.settings-open;
     out property <bool> scrubbing: seek.scrubbing;
 
     callback key(string, bool, bool, bool, bool) -> bool; // text, ctrl, shift, alt, meta
@@ -401,7 +401,8 @@ export component AppWindow inherits Window {
         width: root.width;
         title: root.media-title == "" ? "vuna" : root.media-title;
         maximized: root.maximized;
-        solid: !root.has-media;
+        // Always a solid bar, like a browser's tab strip; only full screen hides it.
+        solid: true;
         tabs: root.tab-items;
         tab-activate(i) => {
             root.tab-activate(i);
@@ -415,9 +416,7 @@ export component AppWindow inherits Window {
             root.new-tab();
             keys.focus();
         }
-        visible: !root.fullscreen && self.opacity > 0;
-        opacity: !root.has-media || root.controls-visible ? 1 : 0;
-        animate opacity { duration: root.controls-visible ? Theme.show : Theme.hide; easing: root.controls-visible ? Ease.decelerate : Ease.accelerate; }
+        visible: !root.fullscreen;
         drag => {
             root.window-drag();
         }
@@ -442,6 +441,7 @@ export component AppWindow inherits Window {
     bezel := Rectangle {
         property <bool> on: false;
         x: (root.width - root.panel-shown - self.width) / 2;
+        y: root.top-inset + (root.height - root.top-inset - self.height) / 2;
         width: 76px;
         height: 76px;
         border-radius: 38px;
@@ -457,7 +457,7 @@ export component AppWindow inherits Window {
     }
     bezel-label := Rectangle {
         visible: root.bezel-text != "";
-        y: 48px;
+        y: root.top-inset + 48px;
         x: (root.width - root.panel-shown - self.width) / 2;
         width: bezel-text.preferred-width + 28px;
         height: 36px;
