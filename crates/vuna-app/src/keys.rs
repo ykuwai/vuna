@@ -55,6 +55,11 @@ pub fn handle(app: &mut App, text: &str, ctrl: bool, shift: bool, alt: bool, met
         app.go_home();
         return true;
     }
+    // Ctrl+B: sidebar (VS Code convention).
+    if cmd && text.eq_ignore_ascii_case("b") {
+        ui.set_sidebar_collapsed(!ui.get_sidebar_collapsed());
+        return true;
+    }
     if cmd && text.eq_ignore_ascii_case("w") {
         app.close_tab();
         return true;
@@ -90,6 +95,15 @@ pub fn handle(app: &mut App, text: &str, ctrl: bool, shift: bool, alt: bool, met
         "l" => {
             seek(app, SeekTarget::Relative(10.0));
             app.flash(icons.get_forward(), "");
+        }
+        // vuna: [ / ] jump a minute (YouTube has no minute keys).
+        "[" => {
+            seek(app, SeekTarget::Relative(-60.0));
+            app.flash(icons.get_replay(), "-1:00");
+        }
+        "]" => {
+            seek(app, SeekTarget::Relative(60.0));
+            app.flash(icons.get_forward(), "+1:00");
         }
         t if is(t, Key::LeftArrow) && chapter_mod => app.jump_marker(-1),
         t if is(t, Key::RightArrow) && chapter_mod => app.jump_marker(1),
