@@ -10,6 +10,9 @@ pub struct VideoSurface {
     fbo: Option<glow::Framebuffer>,
     texture: Option<glow::Texture>,
     size: (u32, u32),
+    /// Replaced textures, kept for a few frames: Slint still shows the old image until the new
+    /// one is set on the next turn of the event loop, and must not draw a deleted texture.
+    retired: Vec<(glow::Framebuffer, glow::Texture, u8)>,
 }
 
 impl VideoSurface {
@@ -24,17 +27,21 @@ impl VideoSurface {
             fbo: None,
             texture: None,
             size: (0, 0),
+            retired: Vec::new(),
         }
     }
 
     /// Makes sure the texture is `width`×`height`. Returns true if it was (re)created, in which
     /// case the Slint image must be rebuilt with [`VideoSurface::image`].
     pub fn ensure(&mut self, width: u32, height: u32) -> bool {
+        self.age_retired();
         let (width, height) = (width.max(1), height.max(1));
         if self.size == (width, height) && self.texture.is_some() {
             return false;
         }
-        self.release();
+        if let (Some(fbo), Some(texture)) = (self.fbo.take(), self.texture.take()) {
+            self.retired.push((fbo, texture, 0));
+        }
         // SAFETY: plain GL object creation on the current context.
         unsafe {
             let gl = &self.gl;
@@ -102,8 +109,9 @@ impl VideoSurface {
     pub fn image(&self) -> Option<slint::Image> {
         let texture = self.texture?;
         let id = NonZeroU32::new(texture.0.get())?;
-        // SAFETY: the texture lives until `release`, and callers drop the image before that
-        // (a new image replaces it after every re-creation).
+        // SAFETY: after `ensure` replaces a texture it stays alive for two more frames (see
+        // `retired`), by which time the new image has replaced this one; the current texture
+        // lives until `release`, at rendering teardown.
         Some(unsafe {
             slint::BorrowedOpenGLTextureBuilder::new_gl_2d_rgba_texture(
                 id,
@@ -123,10 +131,30 @@ impl VideoSurface {
         }
     }
 
+    /// Deletes replaced textures once no frame can show them any more (called every frame).
+    fn age_retired(&mut self) {
+        for r in &mut self.retired {
+            r.2 += 1;
+        }
+        let (old, keep): (Vec<_>, Vec<_>) = self.retired.drain(..).partition(|r| r.2 > 2);
+        self.retired = keep;
+        // SAFETY: deleting objects we created on the current context.
+        unsafe {
+            for (fbo, texture, _) in old {
+                self.gl.delete_framebuffer(fbo);
+                self.gl.delete_texture(texture);
+            }
+        }
+    }
+
     /// Frees the GL objects; call while GL is current (rendering teardown).
     pub fn release(&mut self) {
         // SAFETY: deleting objects we created on the current context.
         unsafe {
+            for (fbo, texture, _) in self.retired.drain(..) {
+                self.gl.delete_framebuffer(fbo);
+                self.gl.delete_texture(texture);
+            }
             if let Some(fbo) = self.fbo.take() {
                 self.gl.delete_framebuffer(fbo);
             }

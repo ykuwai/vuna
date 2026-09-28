@@ -1,0 +1,121 @@
+//! The play queue (D-017): what plays after the visible video, and the thumbnails its rows
+//! show. Thumbnails for queued files are made one at a time on a single worker thread.
+
+use super::App;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::Ordering;
+
+impl App {
+    /// "Play all" on the Favorites or a playlist page: the first video now, the rest queued.
+    pub fn play_all(&mut self) {
+        let videos: Vec<PathBuf> = self
+            .home
+            .lock()
+            .unwrap()
+            .page_videos
+            .iter()
+            .map(|e| e.path.clone())
+            .collect();
+        self.play_paths(&videos);
+    }
+    /// Plays the first of `videos` in a tab and queues the rest (replacing the queue).
+    pub(super) fn play_paths(&mut self, videos: &[PathBuf]) {
+        let Some((first, rest)) = videos.split_first() else {
+            return;
+        };
+        self.queue = rest.iter().cloned().collect();
+        for p in rest {
+            self.ensure_thumb(p);
+        }
+        self.open_in_new_tab(first);
+    }
+    /// Makes a thumbnail for a queued file from another folder (worker thread).
+    pub(super) fn ensure_thumb(&self, path: &Path) {
+        if self.sibling_thumbs.lock().unwrap().contains_key(path) {
+            return;
+        }
+        let Some(lib) = self.library.clone() else {
+            return;
+        };
+        {
+            let mut jobs = self.thumb_jobs.lock().unwrap();
+            if jobs.iter().any(|j| j == path) {
+                return;
+            }
+            jobs.push_back(path.to_path_buf());
+        }
+        // One worker at a time, however many files are queued ("Play all" on 500 favorites
+        // must not start 500 threads and players).
+        if self.thumb_worker.swap(true, Ordering::AcqRel) {
+            return;
+        }
+        let jobs = self.thumb_jobs.clone();
+        let running = self.thumb_worker.clone();
+        let thumbs = self.sibling_thumbs.clone();
+        let ui = self.ui.clone();
+        std::thread::spawn(move || {
+            loop {
+                let next = jobs.lock().unwrap().pop_front();
+                let Some(path) = next else {
+                    running.store(false, Ordering::Release);
+                    // A job may have arrived between the pop and the store.
+                    if jobs.lock().unwrap().is_empty() || running.swap(true, Ordering::AcqRel) {
+                        return;
+                    }
+                    continue;
+                };
+                let mut entry = crate::home::VideoEntry::bare(&path);
+                crate::home::complete_entry(&lib, &mut entry);
+                thumbs.lock().unwrap().insert(path, entry);
+                let ui = ui.clone();
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(ui) = ui.upgrade() {
+                        ui.invoke_sync_tick();
+                    }
+                });
+            }
+        });
+    }
+    /// Plays queue entry `i` in the visible tab; the ones before it are dropped (YouTube).
+    pub fn play_queued(&mut self, i: usize) {
+        if i >= self.queue.len() {
+            return;
+        }
+        self.queue.drain(..i);
+        if let Some(next) = self.queue.pop_front() {
+            if self.showing_home || !self.has_player() {
+                self.open_in_new_tab(&next);
+            } else {
+                self.open(&next);
+            }
+        }
+    }
+
+    /// Several files at once (a drop, a launch with arguments): the first plays, the rest are
+    /// queued after it. Subtitle files join the visible video.
+    pub fn open_many(&mut self, paths: &[PathBuf]) {
+        let mut videos = Vec::new();
+        for p in paths {
+            if super::has_extension(p, super::SUBTITLE_EXTENSIONS) {
+                self.open(p);
+            } else {
+                videos.push(p.clone());
+            }
+        }
+        let Some((first, rest)) = videos.split_first() else {
+            return;
+        };
+        self.open_in_new_tab(first);
+        self.enqueue(rest);
+    }
+
+    /// Adds to the end of the queue (a file already queued moves there).
+    pub fn enqueue(&mut self, paths: &[PathBuf]) {
+        for p in paths {
+            self.queue.retain(|q| q != p);
+            self.queue.push_back(p.clone());
+            self.ensure_thumb(p);
+        }
+        self.sync();
+    }
+}

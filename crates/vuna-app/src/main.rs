@@ -30,7 +30,7 @@ slint::include_modules!();
 /// A second click within this time makes a double click (full screen) instead of play/pause.
 const DOUBLE_CLICK: Duration = Duration::from_millis(280);
 
-const VIDEO_EXTENSIONS: &[&str] = &[
+pub const VIDEO_EXTENSIONS: &[&str] = &[
     "mp4", "m4v", "mkv", "webm", "mov", "avi", "wmv", "flv", "ts", "m2ts", "mts", "mpg", "mpeg",
     "vob", "ogv", "3gp", "divx", "rmvb",
 ];
@@ -131,9 +131,32 @@ fn main() -> Result<(), slint::PlatformError> {
     let app = Rc::new(RefCell::new(
         App::new(&ui, dirty).map_err(slint::PlatformError::Other)?,
     ));
+    // At most ~30 refreshes a second: mpv reports the position every video frame, and the
+    // controls don't need more (the video itself is drawn at full rate by its renderer).
     {
+        const MIN_GAP: Duration = Duration::from_millis(33);
         let app = app.clone();
-        ui.on_sync_tick(move || app.borrow_mut().sync());
+        let last = Rc::new(std::cell::Cell::new(Instant::now() - MIN_GAP));
+        let waiting = Rc::new(std::cell::Cell::new(false));
+        let timer = Rc::new(slint::Timer::default());
+        ui.on_sync_tick(move || {
+            if waiting.get() {
+                return;
+            }
+            let since = last.get().elapsed();
+            if since >= MIN_GAP {
+                last.set(Instant::now());
+                app.borrow_mut().sync();
+                return;
+            }
+            waiting.set(true);
+            let (app, last, waiting) = (app.clone(), last.clone(), waiting.clone());
+            timer.start(slint::TimerMode::SingleShot, MIN_GAP - since, move || {
+                waiting.set(false);
+                last.set(Instant::now());
+                app.borrow_mut().sync();
+            });
+        });
     }
 
     // Video: the visible tab's mpv draws right before Slint paints the controls, either straight
@@ -245,6 +268,7 @@ fn main() -> Result<(), slint::PlatformError> {
     // Raw window events: pointer enter/leave/move for the controls, and file drops.
     {
         let app = app.clone();
+        let last_drop = std::cell::Cell::new(None::<std::time::Instant>);
         ui.window().on_winit_window_event(move |_, event| {
             use winit::event::WindowEvent as E;
             let Ok(mut app) = app.try_borrow_mut() else {
@@ -264,9 +288,19 @@ fn main() -> Result<(), slint::PlatformError> {
                 E::HoveredFileCancelled => app.ui().set_drop_hover(false),
                 E::DroppedFile(path) => {
                     app.ui().set_drop_hover(false);
-                    let path = path.clone();
-                    // A dropped video opens in a new tab; a subtitle file joins the current one.
-                    app.open_in_new_tab(&path);
+                    // winit reports a multi-file drop one file at a time. The first video opens
+                    // in a new tab; the ones right after it join the queue (P15). A subtitle
+                    // file joins the visible video.
+                    let now = std::time::Instant::now();
+                    let same_drop = last_drop
+                        .get()
+                        .is_some_and(|t| now - t < Duration::from_millis(300));
+                    last_drop.set(Some(now));
+                    if same_drop && !app::has_extension(path, app::SUBTITLE_EXTENSIONS) {
+                        app.enqueue(std::slice::from_ref(path));
+                    } else {
+                        app.open_in_new_tab(path);
+                    }
                 }
                 _ => {}
             }
@@ -376,14 +410,15 @@ fn main() -> Result<(), slint::PlatformError> {
         let a = app.clone();
         ui.on_go_home(move || a.borrow_mut().go_home());
         let a = app.clone();
-        ui.on_panel_rename(move |mode, index, name| {
+        ui.on_panel_rename(move |mode, id, name| {
             let mut app = a.borrow_mut();
-            let index = index as usize;
             if mode == 0 {
-                let (files, _) = app.siblings();
-                if let Some(path) = files.get(index).cloned()
-                    && let Err(e) = app.rename_file(&path, &name)
-                {
+                // The row's path, checked against the folder as it is now.
+                let path = PathBuf::from(id.as_str());
+                if !app.siblings().0.contains(&path) {
+                    return;
+                }
+                if let Err(e) = app.rename_file(&path, &name) {
                     let ui = app.ui();
                     let strings = ui.global::<Strings>();
                     let message = match e {
@@ -393,17 +428,22 @@ fn main() -> Result<(), slint::PlatformError> {
                     };
                     app.flash(ui.global::<Icons>().get_edit(), message);
                 }
-            } else {
-                app.rename_marker(index, &name);
+            } else if let Ok(bookmark) = id.parse::<i64>() {
+                app.rename_bookmark(bookmark, &name);
             }
         });
         let a = app.clone();
-        ui.on_panel_remove(move |mode, index| {
+        ui.on_panel_remove(move |mode, id| {
             let mut app = a.borrow_mut();
             match mode {
-                1 => app.remove_marker(index as usize),
+                1 => {
+                    if let Ok(bookmark) = id.parse::<i64>() {
+                        app.remove_bookmark(bookmark);
+                    }
+                }
                 2 => {
-                    app.queue.remove(index as usize);
+                    let path = PathBuf::from(id.as_str());
+                    app.queue.retain(|q| *q != path);
                     app.sync();
                 }
                 _ => {}
@@ -591,6 +631,14 @@ fn main() -> Result<(), slint::PlatformError> {
             }
             .into(),
         );
+        ui.set_chapter_key(
+            if cfg!(target_os = "macos") {
+                "⌥"
+            } else {
+                "Ctrl"
+            }
+            .into(),
+        );
         let p = prefs.clone();
         let weak = ui.as_weak();
         ui.on_dismiss_intro(move || {
@@ -758,9 +806,7 @@ fn main() -> Result<(), slint::PlatformError> {
         ui.on_instance_tick(move || {
             let paths: Vec<PathBuf> = std::mem::take(&mut *queue.lock().unwrap());
             let mut app = a.borrow_mut();
-            for path in &paths {
-                app.open_in_new_tab(path);
-            }
+            app.open_many(&paths);
             let ui = app.ui();
             ui.window().set_minimized(false);
             ui.window()
@@ -778,13 +824,8 @@ fn main() -> Result<(), slint::PlatformError> {
         });
     }
 
-    for (i, path) in initial_paths.iter().enumerate() {
-        if i == 0 {
-            app.borrow_mut().open(path);
-        } else {
-            app.borrow_mut().open_in_new_tab(path);
-        }
-    }
+    // Files from the command line (or "Open with"): the first plays, the rest are queued.
+    app.borrow_mut().open_many(&initial_paths);
 
     // Dark title bar on Windows (and wherever the platform honors it).
     let theme_timer = slint::Timer::default();

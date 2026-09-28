@@ -107,6 +107,7 @@ export component AppWindow inherits Window {
     in-out property <bool> show-intro;
     in-out property <bool> shortcuts-open;
     in property <string> cmd-key: "Ctrl";
+    in property <string> chapter-key: "Ctrl";
     callback add-suggested(int);
     callback dismiss-intro;
     callback open-playlist(int);
@@ -170,8 +171,8 @@ export component AppWindow inherits Window {
     callback menu-text(string);
     // Chapter panel row to put into rename mode (-1 none)
     in property <int> panel-edit-index: -1;
-    callback panel-rename(int, int, string);
-    callback panel-remove(int, int);
+    callback panel-rename(int, string, string);   // mode, row id, name
+    callback panel-remove(int, string);
     callback detect-scenes;
     in property <string> scene-status;
     callback tab-activate(int);
@@ -519,12 +520,12 @@ export component AppWindow inherits Window {
         tab: root.panel-tab;
         scene-status: root.scene-status;
         edit-index: root.panel-edit-index;
-        rename(mode, i, name) => {
-            root.panel-rename(mode, i, name);
+        rename(mode, id, name) => {
+            root.panel-rename(mode, id, name);
             keys.focus();
         }
-        remove(mode, i) => {
-            root.panel-remove(mode, i);
+        remove(mode, id) => {
+            root.panel-remove(mode, id);
         }
         detect-scenes => {
             root.detect-scenes();
@@ -715,6 +716,7 @@ export component AppWindow inherits Window {
     // ---- keyboard shortcuts (?) ----
     if root.shortcuts-open: ShortcutsOverlay {
         cmd: root.cmd-key;
+        chapter-mod: root.chapter-key;
         close => {
             root.shortcuts-open = false;
             keys.focus();

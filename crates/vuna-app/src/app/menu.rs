@@ -7,9 +7,11 @@ use crate::{ContextItem, Icons, Strings};
 use slint::{ComponentHandle, ModelRc, VecModel};
 use std::path::PathBuf;
 use std::time::Duration;
-use vuna_core::{Clock, MediaId, PlayerCommand, SeekTarget};
+use vuna_core::{Clock, MediaId, PlayerCommand, SeekTarget, TabId};
 
-/// What a menu was opened on.
+/// What a menu was opened on, by identity rather than by row: lists can change while the
+/// menu is open (a download finishing in the folder, thumbnails arriving), and an action must
+/// never land on a different item.
 #[derive(Clone, Debug)]
 pub enum Target {
     /// The playing video, at the moment that was right-clicked.
@@ -19,20 +21,22 @@ pub enum Target {
     /// A card or row on Home: `section` as in [`App::home_video`].
     HomeVideo {
         section: i32,
-        index: usize,
+        path: PathBuf,
     },
     /// A folder section on Home.
-    HomeFolder(usize),
+    HomeFolder(PathBuf),
     /// Side panel rows: a file in the same folder, a chapter, a queued video.
-    PanelFile(usize),
-    Chapter(usize),
-    Queued(usize),
-    /// Index into `App::tabs`.
-    Tab(usize),
-    /// A row of the sidebar folder tree.
-    Tree(usize),
-    /// A playlist in the sidebar (index into `HomeData::playlists`).
-    Playlist(usize),
+    PanelFile(PathBuf),
+    Chapter {
+        time: f64,
+        bookmark: Option<i64>,
+    },
+    Queued(PathBuf),
+    Tab(TabId),
+    /// A folder in the sidebar tree.
+    Tree(PathBuf),
+    /// A playlist in the sidebar.
+    Playlist(i64),
 }
 
 /// What the text typed into the menu is for.
@@ -83,19 +87,43 @@ impl App {
             "video" => Target::Video {
                 time: self.state().position,
             },
-            "item" => Target::HomeVideo { section: a, index },
-            "home-folder" => Target::HomeFolder(first),
-            "panel" => match a {
-                0 => Target::PanelFile(index),
-                1 => Target::Chapter(index),
-                _ => Target::Queued(index),
-            },
-            "tab" => match self.open_tab_indices().get(first) {
-                Some(&i) => Target::Tab(i),
+            "item" => match self.home_video(a, index) {
+                Some(path) => Target::HomeVideo { section: a, path },
                 None => return,
             },
-            "tree" => Target::Tree(first),
-            "playlist" => Target::Playlist(first),
+            "home-folder" => match self.home.lock().unwrap().folders.get(first) {
+                Some(f) => Target::HomeFolder(f.path.clone()),
+                None => return,
+            },
+            "panel" => match a {
+                0 => match self.siblings().0.get(index) {
+                    Some(p) => Target::PanelFile(p.clone()),
+                    None => return,
+                },
+                1 => match self.tab().markers().get(index) {
+                    Some(m) => Target::Chapter {
+                        time: m.time,
+                        bookmark: m.bookmark,
+                    },
+                    None => return,
+                },
+                _ => match self.queue.get(index) {
+                    Some(p) => Target::Queued(p.clone()),
+                    None => return,
+                },
+            },
+            "tab" => match self.open_tab_indices().get(first) {
+                Some(&i) => Target::Tab(self.tabs[i].id),
+                None => return,
+            },
+            "tree" => match self.tree_rows.borrow().get(first) {
+                Some(p) => Target::Tree(p.clone()),
+                None => return,
+            },
+            "playlist" => match self.home.lock().unwrap().playlists.get(first) {
+                Some(p) => Target::Playlist(p.id),
+                None => return,
+            },
             _ => return,
         };
         let items = self.menu_items(&target);
@@ -111,29 +139,33 @@ impl App {
         self.menu_target = Some(target);
     }
 
-    /// The file a target refers to, if any.
+    /// The file or folder a target refers to, if any.
     fn target_path(&self, target: &Target) -> Option<PathBuf> {
-        match *target {
+        match target {
             Target::Video { .. } => self.current_path(),
-            Target::HomeVideo { section, index } => self.home_video(section, index),
-            Target::HomeFolder(s) => self
-                .home
-                .lock()
-                .unwrap()
-                .folders
-                .get(s)
-                .map(|f| f.path.clone()),
-            Target::PanelFile(i) => self.siblings().0.get(i).cloned(),
-            Target::Chapter(_) => None,
-            Target::Queued(i) => self.queue.get(i).cloned(),
-            Target::Tab(i) => self.tabs.get(i).and_then(|t| t.path.clone()),
-            Target::Tree(row) => self.tree_rows.borrow().get(row).cloned(),
-            Target::Playlist(_) => None,
+            Target::HomeVideo { path, .. }
+            | Target::HomeFolder(path)
+            | Target::PanelFile(path)
+            | Target::Queued(path)
+            | Target::Tree(path) => Some(path.clone()),
+            Target::Tab(id) => self.tab_by_id(*id).and_then(|i| self.tabs[i].path.clone()),
+            Target::Chapter { .. } | Target::Playlist(_) => None,
         }
     }
 
-    /// The fingerprint of a file, from what we already know or computed now (a few reads).
+    fn tab_by_id(&self, id: TabId) -> Option<usize> {
+        self.tabs.iter().position(|t| t.id == id)
+    }
+
+    /// The fingerprint of a file, from what we already know or computed now (a few MB read:
+    /// only for an action the user chose, never just to show a menu).
     fn media_of(&self, path: &std::path::Path) -> Option<MediaId> {
+        self.known_media(path)
+            .or_else(|| vuna_library::fingerprint(path).ok())
+    }
+
+    /// The fingerprint if a tab, Home or the side panel already computed it.
+    fn known_media(&self, path: &std::path::Path) -> Option<MediaId> {
         if let Some(t) = self
             .tabs
             .iter()
@@ -150,23 +182,24 @@ impl App {
                 return e.media.clone();
             }
         }
-        if let Some(e) = self.sibling_thumbs.lock().unwrap().get(path)
-            && e.media.is_some()
-        {
-            return e.media.clone();
-        }
-        vuna_library::fingerprint(path).ok()
+        self.sibling_thumbs
+            .lock()
+            .unwrap()
+            .get(path)
+            .and_then(|e| e.media.clone())
     }
 
+    /// For the menu's label: a file on a slow drive must not freeze the menu, so a file whose
+    /// fingerprint isn't known yet counts as not starred (it can't be starred without one).
     fn is_favorite(&self, path: &std::path::Path) -> bool {
-        match (&self.library, self.media_of(path)) {
+        match (&self.library, self.known_media(path)) {
             (Some(lib), Some(id)) => lib.is_favorite(&id).unwrap_or(false),
             _ => false,
         }
     }
 
     /// Anything is playing (or paused) in a tab, so a queue makes sense.
-    fn has_player(&self) -> bool {
+    pub(super) fn has_player(&self) -> bool {
         !self.open_tab_indices().is_empty()
     }
 
@@ -210,7 +243,12 @@ impl App {
                         "favorite"
                     }),
                     ContextItem {
-                        hint: "Ctrl+Shift+C".into(),
+                        hint: if cfg!(target_os = "macos") {
+                            "⌘⇧C"
+                        } else {
+                            "Ctrl+Shift+C"
+                        }
+                        .into(),
                         ..after_line("copy-path")
                     },
                     item("reveal"),
@@ -255,22 +293,20 @@ impl App {
                     item("reveal"),
                 ]
             }
-            Target::Chapter(i) => {
-                let Some(m) = self.tab().markers().get(i).cloned() else {
-                    return Vec::new();
-                };
+            Target::Chapter { time, bookmark } => {
                 let mut items = vec![ContextItem {
-                    hint: Clock(m.time).to_string().into(),
+                    hint: Clock(time).to_string().into(),
                     ..item("jump")
                 }];
                 // Chapters from the file itself can't be changed.
-                if m.bookmark.is_some() {
+                if bookmark.is_some() {
                     items.push(item("rename"));
                     items.push(after_line("remove-chapter"));
                 }
                 items
             }
-            Target::Tab(i) => {
+            Target::Tab(id) => {
+                let i = self.tab_by_id(id).unwrap_or(usize::MAX);
                 let mut items = vec![item("close-tab")];
                 if self.open_tab_indices().len() > 1 {
                     items.push(item("close-others"));
@@ -340,7 +376,7 @@ impl App {
 
     fn playlist_id(&self, target: &Target) -> Option<i64> {
         match *target {
-            Target::Playlist(i) => self.home.lock().unwrap().playlists.get(i).map(|p| p.id),
+            Target::Playlist(id) => Some(id),
             _ => match self.page {
                 Page::Playlist(id) => Some(id),
                 _ => None,
@@ -405,31 +441,6 @@ impl App {
         }
     }
 
-    /// "Play all" on the Favorites or a playlist page: the first video now, the rest queued.
-    pub fn play_all(&mut self) {
-        let videos: Vec<PathBuf> = self
-            .home
-            .lock()
-            .unwrap()
-            .page_videos
-            .iter()
-            .map(|e| e.path.clone())
-            .collect();
-        self.play_paths(&videos);
-    }
-
-    /// Plays the first of `videos` in a tab and queues the rest (replacing the queue).
-    fn play_paths(&mut self, videos: &[PathBuf]) {
-        let Some((first, rest)) = videos.split_first() else {
-            return;
-        };
-        self.queue = rest.iter().cloned().collect();
-        for p in rest {
-            self.ensure_thumb(p);
-        }
-        self.open_in_new_tab(first);
-    }
-
     /// Runs the chosen menu action on the target the menu was opened for.
     pub fn menu_action(&mut self, action: &str, arg: i32) {
         let Some(target) = self.menu_target.take() else {
@@ -485,11 +496,15 @@ impl App {
                     self.sync();
                 }
             }
-            ("unqueue", Target::Queued(i)) => {
-                self.queue.remove(*i);
+            ("unqueue", Target::Queued(p)) => {
+                self.queue.retain(|q| q != p);
                 self.sync();
             }
-            ("play", Target::Queued(i)) => self.play_queued(*i),
+            ("play", Target::Queued(p)) => {
+                if let Some(i) = self.queue.iter().position(|q| q == p) {
+                    self.play_queued(i);
+                }
+            }
             ("play", Target::PanelFile(_)) => {
                 if let Some(p) = path {
                     self.open(&p);
@@ -500,17 +515,52 @@ impl App {
                     self.open_in_new_tab(&p);
                 }
             }
-            ("remove-history", Target::HomeVideo { section, index }) => {
-                self.remove_recent(*section, *index);
-            }
-            ("rename", Target::PanelFile(i)) => self.edit_panel_row(0, *i),
-            ("rename", Target::Chapter(i)) => self.edit_panel_row(1, *i),
-            ("jump", Target::Chapter(i)) => {
-                if let Some(m) = self.tab().markers().get(*i) {
-                    self.apply(PlayerCommand::Seek(SeekTarget::Absolute(m.time)));
+            ("remove-history", Target::HomeVideo { section, path }) => {
+                // Where the card is now (the list may have changed since the menu opened).
+                let index = {
+                    let home = self.home.lock().unwrap();
+                    let list = if *section == -2 {
+                        &home.page_videos
+                    } else {
+                        &home.recent
+                    };
+                    list.iter().position(|e| e.path == *path)
+                };
+                if let Some(index) = index {
+                    self.remove_recent(*section, index);
                 }
             }
-            ("remove-chapter", Target::Chapter(i)) => self.remove_marker(*i),
+            ("rename", Target::PanelFile(p)) => {
+                if let Some(row) = self.siblings().0.iter().position(|f| f == p) {
+                    self.edit_panel_row(0, row);
+                }
+            }
+            (
+                "rename",
+                Target::Chapter {
+                    bookmark: Some(id), ..
+                },
+            ) => {
+                let row = self
+                    .tab()
+                    .markers()
+                    .iter()
+                    .position(|m| m.bookmark == Some(*id));
+                if let Some(row) = row {
+                    self.edit_panel_row(1, row);
+                }
+            }
+            ("jump", Target::Chapter { time, .. }) => {
+                self.apply(PlayerCommand::Seek(SeekTarget::Absolute(*time)));
+            }
+            (
+                "remove-chapter",
+                Target::Chapter {
+                    bookmark: Some(id), ..
+                },
+            ) => {
+                self.remove_bookmark(*id);
+            }
             ("thumbnail", Target::Video { time }) => {
                 if self.set_thumbnail_at(*time) {
                     self.flash(icons.get_image(), strings.get_thumbnail_set());
@@ -534,9 +584,13 @@ impl App {
                     self.flash(icons.get_copy(), strings.get_copied());
                 }
             }
-            ("close-tab", Target::Tab(i)) => self.close_tab_at(*i),
-            ("close-others", Target::Tab(i)) => {
-                let keep = self.tabs.get(*i).map(|t| t.id);
+            ("close-tab", Target::Tab(id)) => {
+                if let Some(i) = self.tab_by_id(*id) {
+                    self.close_tab_at(i);
+                }
+            }
+            ("close-others", Target::Tab(id)) => {
+                let keep = self.tab_by_id(*id).map(|i| self.tabs[i].id);
                 // From the end, so indices stay valid.
                 for j in self.open_tab_indices().into_iter().rev() {
                     if Some(self.tabs[j].id) != keep {
@@ -567,7 +621,18 @@ impl App {
                     self.refresh_history();
                 }
             }
-            ("hide-folder", Target::HomeFolder(s)) => self.hide_home_folder(*s),
+            ("hide-folder", Target::HomeFolder(dir)) => {
+                let section = self
+                    .home
+                    .lock()
+                    .unwrap()
+                    .folders
+                    .iter()
+                    .position(|f| f.path == *dir);
+                if let Some(section) = section {
+                    self.hide_home_folder(section);
+                }
+            }
             ("playlists", _) => {
                 let Some(p) = path else { return };
                 let (Some(lib), Some(media)) = (self.library.clone(), self.media_of(&p)) else {
@@ -702,43 +767,5 @@ impl App {
                 ui.set_panel_edit_index(-1);
             }
         });
-    }
-
-    /// Makes a thumbnail for a queued file from another folder (worker thread).
-    fn ensure_thumb(&self, path: &std::path::Path) {
-        if self.sibling_thumbs.lock().unwrap().contains_key(path) {
-            return;
-        }
-        let Some(lib) = self.library.clone() else {
-            return;
-        };
-        let thumbs = self.sibling_thumbs.clone();
-        let ui = self.ui.clone();
-        let path = path.to_path_buf();
-        std::thread::spawn(move || {
-            let mut entry = crate::home::VideoEntry::bare(&path);
-            crate::home::complete_entry(&lib, &mut entry);
-            thumbs.lock().unwrap().insert(path, entry);
-            let _ = slint::invoke_from_event_loop(move || {
-                if let Some(ui) = ui.upgrade() {
-                    ui.invoke_sync_tick();
-                }
-            });
-        });
-    }
-
-    /// Plays queue entry `i` in the visible tab; the ones before it are dropped (YouTube).
-    pub fn play_queued(&mut self, i: usize) {
-        if i >= self.queue.len() {
-            return;
-        }
-        self.queue.drain(..i);
-        if let Some(next) = self.queue.pop_front() {
-            if self.showing_home || !self.has_player() {
-                self.open_in_new_tab(&next);
-            } else {
-                self.open(&next);
-            }
-        }
     }
 }

@@ -53,6 +53,8 @@ component Row inherits Rectangle {
 export component ShortcutsOverlay inherits Rectangle {
     // "Ctrl" or "⌘"
     in property <string> cmd: "Ctrl";
+    // Chapter jumps: Ctrl on Windows/Linux, ⌥ on macOS.
+    in property <string> chapter-mod: "Ctrl";
     callback close;
 
     property <[Shortcut]> left: [
@@ -66,7 +68,7 @@ export component ShortcutsOverlay inherits Rectangle {
         { keys: ", / .", label: @tr("Previous / next frame (paused)") },
         { keys: "< / >", label: @tr("Slower / faster") },
         { heading: true, label: @tr("Chapters and videos") },
-        { keys: root.cmd + " + ← / →", label: @tr("Previous / next chapter") },
+        { keys: root.chapter-mod + " + ← / →", label: @tr("Previous / next chapter") },
         { keys: "b", label: @tr("Bookmark this moment") },
         { keys: "s", label: @tr("Add to / remove from favorites") },
         { keys: "Shift + N / P", label: @tr("Next / previous video in the folder") },
@@ -85,7 +87,7 @@ export component ShortcutsOverlay inherits Rectangle {
         { keys: root.cmd + " + O", label: @tr("Open a file (new tab)") },
         { keys: root.cmd + " + W", label: @tr("Close tab") },
         { keys: root.cmd + " + Shift + T", label: @tr("Reopen closed tab") },
-        { keys: root.cmd + " + Tab", label: @tr("Next tab") },
+        { keys: "Ctrl + Tab", label: @tr("Next tab") },
         { keys: root.cmd + " + 1 – 9", label: @tr("Go to tab") },
         { keys: "Alt + Home", label: @tr("Home") },
         { keys: root.cmd + " + B", label: @tr("Sidebar") },

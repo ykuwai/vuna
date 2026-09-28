@@ -77,8 +77,7 @@ pub struct HomeData {
     /// OS folders offered on an empty Home (Downloads, Desktop, Videos): names only, nothing
     /// in them is read until the user picks one. Empty once any folder is saved.
     pub suggested: Vec<(PathBuf, String)>,
-    /// The page being shown and its videos (History / Folder).
-    pub page: Page,
+    /// The videos of the page being shown (History, a folder, Favorites, a playlist).
     pub page_videos: Vec<VideoEntry>,
     /// Bumped on every change, so the UI only rebuilds its lists when something changed.
     pub version: u64,
@@ -155,7 +154,6 @@ impl HomeData {
             saved,
             playlists,
             suggested,
-            page: page.clone(),
             page_videos,
             version: 0,
         }

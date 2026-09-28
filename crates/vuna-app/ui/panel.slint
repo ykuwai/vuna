@@ -7,6 +7,9 @@ import { Theme, Ease } from "theme.slint";
 import { Icons } from "icons.slint";
 
 export struct PanelItem {
+    // What the row is, independent of its position: a file's path, a bookmark's id. Edits are
+    // sent with it, so a list that changes meanwhile can't make them hit another row.
+    id: string,
     title: string,
     detail: string,   // e.g. "12:34" for chapters
     current: bool,
@@ -222,8 +225,8 @@ export component SidePanel inherits Rectangle {
     in property <string> scene-status;     // "" idle, otherwise progress text
     in property <int> edit-index: -1;      // row to start renaming (set from Rust)
     callback pick(int, int);               // mode, index
-    callback rename(int, int, string);     // mode, index, new name
-    callback remove(int, int);             // mode, index
+    callback rename(int, string, string);  // mode, row id, new name
+    callback remove(int, string);          // mode, row id
     callback detect-scenes;
     callback close;
     callback menu(int, int, length, length);   // mode, index, x, y
@@ -330,10 +333,10 @@ export component SidePanel inherits Rectangle {
                         root.pick(root.tab, i);
                     }
                     rename(name) => {
-                        root.rename(root.tab, i, name);
+                        root.rename(root.tab, item.id, name);
                     }
                     remove => {
-                        root.remove(root.tab, i);
+                        root.remove(root.tab, item.id);
                     }
                     menu(x, y) => {
                         root.menu(root.tab, i, x, y);

@@ -13,6 +13,7 @@ name = "vuna"
 path = "src/main.rs"
 
 [dependencies]
+dunce = "1"
 vuna-core.workspace = true
 vuna-player.workspace = true
 vuna-library = { path = "../vuna-library" }

@@ -144,10 +144,23 @@ pub fn load_or_create_token() -> String {
     let token: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
     if let Some(path) = path {
         let _ = std::fs::create_dir_all(path.parent().unwrap_or(&path));
-        if let Err(e) = std::fs::write(&path, &token) {
+        // The token grants playback control: readable by this user only, from the start (not
+        // written first and restricted after).
+        let mut options = std::fs::OpenOptions::new();
+        options.write(true).create(true).truncate(true);
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::OpenOptionsExt;
+            options.mode(0o600);
+        }
+        let written = options.open(&path).and_then(|mut f| {
+            use std::io::Write;
+            f.write_all(token.as_bytes())
+        });
+        if let Err(e) = written {
             tracing::warn!("could not save the MCP token: {e}");
         }
-        // The token grants playback control: readable by this user only.
+        // An older file being replaced keeps its mode: tighten it too.
         #[cfg(unix)]
         {
             use std::os::unix::fs::PermissionsExt;

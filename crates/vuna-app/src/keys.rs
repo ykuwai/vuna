@@ -14,6 +14,19 @@ fn is(text: &str, key: Key) -> bool {
 /// Returns true when the key was handled.
 pub fn handle(app: &mut App, text: &str, ctrl: bool, shift: bool, alt: bool, meta: bool) -> bool {
     app.last_key = std::time::Instant::now();
+    // A letter's case follows Shift, not CapsLock: with CapsLock on, k still pauses, and
+    // Shift+N/P/C need the Shift key.
+    let cased;
+    let text = if text.len() == 1 && text.as_bytes()[0].is_ascii_alphabetic() {
+        cased = if shift {
+            text.to_ascii_uppercase()
+        } else {
+            text.to_ascii_lowercase()
+        };
+        cased.as_str()
+    } else {
+        text
+    };
     let ui = app.ui();
     let icons = ui.global::<Icons>();
     let strings = ui.global::<Strings>();

@@ -99,7 +99,7 @@ impl App {
         self.stop_preview();
         self.open_in_new_tab(&path);
         if let Some(position) = at {
-            let wanted = std::fs::canonicalize(&path).unwrap_or(path);
+            let wanted = dunce::canonicalize(&path).unwrap_or(path);
             if let Some(tab) = self.tabs.get(self.active)
                 && tab.opening.as_deref() == Some(wanted.as_path())
             {

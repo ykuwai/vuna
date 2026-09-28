@@ -24,7 +24,7 @@ pub fn forward_to_running(paths: &[PathBuf], token: &str) -> bool {
     let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
     let mut message = format!("vuna-open {token}\n");
     for p in paths {
-        let abs = std::fs::canonicalize(p).unwrap_or_else(|_| p.clone());
+        let abs = dunce::canonicalize(p).unwrap_or_else(|_| p.clone());
         message.push_str(&abs.to_string_lossy());
         message.push('\n');
     }

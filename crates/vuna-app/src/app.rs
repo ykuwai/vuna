@@ -2,13 +2,14 @@
 
 mod hover;
 mod menu;
+mod queue;
 
 use crate::tab::Tab;
 use crate::{AppWindow, view};
 use slint::winit_030::{WinitWindowAccessor, winit};
 use slint::{ComponentHandle, Image, SharedString};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use vuna_core::{
@@ -82,6 +83,13 @@ pub struct App {
     pub tree_expanded: std::collections::HashSet<PathBuf>,
     /// Videos to play after the current one (per window, not saved; like YouTube's queue).
     pub queue: std::collections::VecDeque<PathBuf>,
+    /// Files waiting for a thumbnail (queue rows), and whether the worker is running.
+    thumb_jobs: Arc<Mutex<std::collections::VecDeque<PathBuf>>>,
+    thumb_worker: Arc<AtomicBool>,
+    /// What the side panel's file and queue rows were last built from (see `view::sync`).
+    pub panel_sig: std::cell::Cell<u64>,
+    /// Bumped by every `refresh_history`; see there.
+    home_gen: Arc<std::sync::atomic::AtomicU64>,
     /// What the open right-click menu belongs to.
     menu_target: Option<menu::Target>,
     /// What text typed into the menu is for (new playlist, rename).
@@ -141,6 +149,10 @@ impl App {
             tree_expanded: Default::default(),
             tree_children: Arc::default(),
             queue: Default::default(),
+            thumb_jobs: Arc::default(),
+            thumb_worker: Arc::default(),
+            panel_sig: Default::default(),
+            home_gen: Arc::default(),
             menu_target: None,
             menu_input: None,
             preview: None,
@@ -337,7 +349,7 @@ impl App {
         }
         self.save_position(true);
         self.stop_preview();
-        let path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        let path = dunce::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
         let ui = self.ui.clone();
         let library = self.library.clone();
         let pending = self.pending_opens.clone();
@@ -595,6 +607,11 @@ impl App {
         let ui = self.ui.clone();
         let page = self.page.clone();
         let tree = self.tree_children.clone();
+        // Only the newest refresh may write: an older one finishing late would bring back what
+        // was just removed.
+        let generation = self.home_gen.fetch_add(1, Ordering::AcqRel) + 1;
+        let current = self.home_gen.clone();
+        let latest = move || current.load(Ordering::Acquire) == generation;
         std::thread::spawn(move || {
             let tick = |ui: &slint::Weak<AppWindow>| {
                 let ui = ui.clone();
@@ -604,13 +621,6 @@ impl App {
                     }
                 });
             };
-            // Once per run: drop paths recorded for the wrong media (see `state_is_current`).
-            static PRUNED: std::sync::Once = std::sync::Once::new();
-            PRUNED.call_once(|| match lib.prune_mismatched_paths() {
-                Ok(0) => {}
-                Ok(n) => tracing::info!("forgot {n} paths recorded for the wrong media"),
-                Err(e) => tracing::warn!("prune_mismatched_paths: {e}"),
-            });
             let mut data = crate::home::HomeData::load(&lib, &page);
             // Whether saved folders have subfolders decides their chevron in the sidebar.
             for (dir, _) in &data.saved {
@@ -626,16 +636,39 @@ impl App {
                 .collect();
             {
                 let mut home = slot.lock().unwrap();
+                if !latest() {
+                    return;
+                }
                 data.version = home.version + 1;
                 *home = data;
             }
             tick(&ui);
+            // Once per run, after Home is up (it stats every recorded path, slow on a network
+            // drive): forget paths recorded for the wrong media (see `Tab::state_is_current`).
+            static PRUNED: std::sync::Once = std::sync::Once::new();
+            let mut pruned = 0;
+            PRUNED.call_once(|| match lib.prune_mismatched_paths() {
+                Ok(n) => pruned = n,
+                Err(e) => tracing::warn!("prune_mismatched_paths: {e}"),
+            });
+            if pruned > 0 {
+                tracing::info!("forgot {pruned} paths recorded for the wrong media");
+                let mut again = crate::home::HomeData::load(&lib, &page);
+                let mut home = slot.lock().unwrap();
+                if !latest() {
+                    return;
+                }
+                again.version = home.version + 1;
+                *home = again;
+                drop(home);
+                tick(&ui);
+            }
             // Thumbnails appear one by one as they are made (cached for next time).
             for mut entry in pending {
                 crate::home::complete_entry(&lib, &mut entry);
                 {
                     let mut home = slot.lock().unwrap();
-                    if home.page != page {
+                    if !latest() {
                         return; // another refresh took over
                     }
                     for e in home.all_entries_mut().filter(|e| e.path == entry.path) {
@@ -763,7 +796,20 @@ impl App {
             if !path.is_file() {
                 return Err(format!("file not found: {}", path.display()));
             }
-            self.active = index;
+            if tab.is_none() && self.showing_home {
+                // From Home, like any other open (D-015): a tab of its own.
+                self.open_in_new_tab(&path);
+                if let (Some(t), Some(tab)) = (start, self.tabs.get(self.active))
+                    && tab.opening.is_some()
+                {
+                    self.pending_start = Some((tab.id, t));
+                }
+                return Ok(());
+            }
+            if index != self.active {
+                // Switch properly: the previous tab pauses instead of playing on unseen.
+                self.activate_tab(index);
+            }
             self.open_at(&path, start);
             return Ok(());
         }
@@ -1075,7 +1121,7 @@ impl App {
             self.open(path);
             return;
         }
-        let wanted = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        let wanted = dunce::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
         if let Some(i) = self
             .tabs
             .iter()
@@ -1181,21 +1227,7 @@ impl App {
     /// folder list and Home follow the new name. On Windows an open file can't be renamed, so
     /// those tabs briefly close the file and reopen it at the same position.
     pub fn rename_file(&mut self, old: &Path, new_name: &str) -> Result<PathBuf, RenameError> {
-        let new_name = new_name.trim();
-        if new_name.is_empty() || new_name.contains(['/', '\\']) {
-            return Err(RenameError::Invalid);
-        }
-        #[cfg(windows)]
-        if new_name.contains([':', '*', '?', '"', '<', '>', '|']) {
-            return Err(RenameError::Invalid);
-        }
-        // Keep the extension if the user dropped it.
-        let mut new_name = new_name.to_owned();
-        if let Some(ext) = old.extension().and_then(|e| e.to_str())
-            && Path::new(&new_name).extension().is_none()
-        {
-            new_name = format!("{new_name}.{ext}");
-        }
+        let new_name = renamed_file_name(old, new_name, cfg!(windows))?;
         let new = old.with_file_name(&new_name);
         if new == old {
             return Ok(new);
@@ -1206,6 +1238,12 @@ impl App {
         let holders: Vec<usize> = (0..self.tabs.len())
             .filter(|&i| self.tabs[i].path.as_deref() == Some(old))
             .collect();
+        // Everything of ours that may hold the file open lets go first: the seek-bar preview
+        // and a scene scan (and, on Windows, where open files can't be renamed, the player).
+        for &i in &holders {
+            self.tabs[i].reset_thumbnails();
+            self.tabs[i].scenes = None;
+        }
         let reopen = cfg!(windows);
         let mut resume = Vec::new();
         if reopen {
@@ -1215,7 +1253,19 @@ impl App {
                 self.tabs[i].apply(PlayerCommand::Stop);
             }
         }
-        std::fs::rename(old, &new).map_err(|e| RenameError::Io(e.to_string()))?;
+        if let Err(e) = std::fs::rename(old, &new) {
+            // Put the stopped tabs back where they were.
+            for &(i, position, paused) in &resume {
+                self.tabs[i].apply(PlayerCommand::Open {
+                    path: old.to_path_buf(),
+                    start: Some(position),
+                });
+                if paused {
+                    self.tabs[i].apply(PlayerCommand::Pause);
+                }
+            }
+            return Err(RenameError::Io(e.to_string()));
+        }
         for &i in &holders {
             let tab = &mut self.tabs[i];
             tab.path = Some(new.clone());
@@ -1245,10 +1295,8 @@ impl App {
     }
 
     /// Renames the bookmark behind chapter-panel row `index` (chapters from the file can't be).
-    pub fn rename_marker(&mut self, index: usize, title: &str) {
-        let Some(id) = self.tab().markers().get(index).and_then(|m| m.bookmark) else {
-            return;
-        };
+    /// Renames bookmark `id` of the visible video (an empty title goes back to the default).
+    pub fn rename_bookmark(&mut self, id: i64, title: &str) {
         let Some(lib) = self.library.clone() else {
             return;
         };
@@ -1261,10 +1309,7 @@ impl App {
         self.reload_bookmarks();
     }
 
-    pub fn remove_marker(&mut self, index: usize) {
-        let Some(id) = self.tab().markers().get(index).and_then(|m| m.bookmark) else {
-            return;
-        };
+    pub fn remove_bookmark(&mut self, id: i64) {
         if let Some(lib) = self.library.clone()
             && let Err(e) = lib.delete_bookmark(id)
         {
@@ -1382,6 +1427,36 @@ impl App {
     }
 }
 
+/// The file name for renaming `old` to what the user typed. The row shows the name without its
+/// extension, so the original extension is kept unless the typed name already ends in a video
+/// or subtitle extension ("Ep.1 Pilot" keeps ".mp4"; "Ep.1.mkv" is taken as typed).
+pub fn renamed_file_name(old: &Path, typed: &str, windows: bool) -> Result<String, RenameError> {
+    let typed = typed.trim();
+    if typed.is_empty() || typed == "." || typed == ".." || typed.contains(['/', '\\']) {
+        return Err(RenameError::Invalid);
+    }
+    if windows && typed.contains([':', '*', '?', '"', '<', '>', '|']) {
+        return Err(RenameError::Invalid);
+    }
+    let Some(ext) = old.extension().and_then(|e| e.to_str()) else {
+        return Ok(typed.to_owned());
+    };
+    let has_media_extension = Path::new(typed)
+        .extension()
+        .and_then(|e| e.to_str())
+        .is_some_and(|e| {
+            crate::VIDEO_EXTENSIONS
+                .iter()
+                .chain(SUBTITLE_EXTENSIONS)
+                .any(|v| v.eq_ignore_ascii_case(e))
+        });
+    Ok(if has_media_extension {
+        typed.to_owned()
+    } else {
+        format!("{typed}.{ext}")
+    })
+}
+
 pub fn has_extension(path: &Path, list: &[&str]) -> bool {
     path.extension()
         .and_then(|e| e.to_str())
@@ -1426,4 +1501,42 @@ pub enum RenameError {
     Invalid,
     Exists,
     Io(String),
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn name(old: &str, typed: &str) -> Result<String, RenameError> {
+        renamed_file_name(Path::new(old), typed, false)
+    }
+
+    #[test]
+    fn rename_keeps_the_extension_unless_a_media_one_is_typed() {
+        assert_eq!(name("/v/ep1.mp4", "Ep.1 Pilot").unwrap(), "Ep.1 Pilot.mp4");
+        assert_eq!(name("/v/ep1.mp4", "lesson 1.2").unwrap(), "lesson 1.2.mp4");
+        assert_eq!(name("/v/ep1.mp4", "  Intro  ").unwrap(), "Intro.mp4");
+        assert_eq!(name("/v/ep1.mp4", "Intro.mp4").unwrap(), "Intro.mp4");
+        assert_eq!(name("/v/ep1.mp4", "Intro.MKV").unwrap(), "Intro.MKV");
+        assert_eq!(
+            name("/v/ep1.en.srt", "Intro.ja.srt").unwrap(),
+            "Intro.ja.srt"
+        );
+        assert_eq!(name("/v/noext", "New name").unwrap(), "New name");
+    }
+
+    #[test]
+    fn rename_rejects_paths_and_empty_names() {
+        for bad in ["", "   ", ".", "..", "a/b", "a\\b"] {
+            assert!(
+                matches!(name("/v/a.mp4", bad), Err(RenameError::Invalid)),
+                "{bad:?}"
+            );
+        }
+        assert!(matches!(
+            renamed_file_name(Path::new("C:/v/a.mp4"), "a:b", true),
+            Err(RenameError::Invalid)
+        ));
+        assert!(renamed_file_name(Path::new("/v/a.mp4"), "a:b", false).is_ok());
+    }
 }
