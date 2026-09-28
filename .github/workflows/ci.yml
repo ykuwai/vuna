@@ -1,19 +1,9 @@
 name: ci
 
+# Run by hand (Actions → ci → Run workflow). Day-to-day development and checks happen locally
+# on Linux; this builds the Windows/macOS/Linux packages when they are needed.
 on:
   workflow_dispatch:
-  pull_request:
-  push:
-    branches: [main]
-    paths:
-      - "crates/**"
-      - "xtask/**"
-      - "assets/**"
-      - "locales/**"
-      - "Cargo.toml"
-      - "Cargo.lock"
-      - "rust-toolchain.toml"
-      - ".github/workflows/ci.yml"
 
 # A newer push to the same branch cancels the older run (macOS minutes are expensive).
 concurrency:

@@ -57,7 +57,7 @@ impl Accent {
             Accent::Iris => 0x4454d6,
             Accent::Tide => 0x0b7d8c,
             Accent::Ember => 0xc65410,
-            Accent::Moss => 0x1f8a47,
+            Accent::Moss => 0x2f9e5a,
             Accent::Rose => 0xc62a5a,
             Accent::Gold => 0x9a6a00,
         }
