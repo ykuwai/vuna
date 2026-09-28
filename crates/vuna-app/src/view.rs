@@ -1,7 +1,7 @@
 //! Copies `PlayerState` into the window's properties.
 
-use crate::Segment;
 use crate::app::App;
+use crate::{PanelItem, Segment};
 use slint::{ModelRc, VecModel};
 use vuna_core::{Clock, PlayerState, TrackKind};
 
@@ -26,6 +26,39 @@ pub fn sync(app: &App) {
     if let Some(media) = &st.media {
         ui.set_media_title(media.title.as_str().into());
     }
+
+    // Side panel
+    let (files, current) = app.siblings();
+    let items: Vec<PanelItem> = files
+        .iter()
+        .enumerate()
+        .map(|(i, p)| PanelItem {
+            title: crate::folder::file_name(p).into(),
+            detail: Default::default(),
+            current: Some(i) == current,
+        })
+        .collect();
+    ui.set_panel_files(ModelRc::new(VecModel::from(items)));
+    let folder_name = app
+        .current_path()
+        .and_then(|p| p.parent().map(crate::folder::file_name))
+        .unwrap_or_default();
+    ui.set_folder_name(folder_name.into());
+    let current_chapter = st
+        .chapters
+        .iter()
+        .rposition(|c| c.time <= st.position + 1e-3);
+    let chapters: Vec<PanelItem> = st
+        .chapters
+        .iter()
+        .enumerate()
+        .map(|(i, c)| PanelItem {
+            title: c.title.clone().unwrap_or_default().into(),
+            detail: Clock(c.time).to_string().into(),
+            current: Some(i) == current_chapter,
+        })
+        .collect();
+    ui.set_panel_chapters(ModelRc::new(VecModel::from(chapters)));
 
     let segments = segments(st);
     if segments_changed(&ui.get_segments(), &segments) {

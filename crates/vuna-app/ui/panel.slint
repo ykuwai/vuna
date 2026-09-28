@@ -1,0 +1,198 @@
+// Side panel over the video: videos in the same folder, and chapters (YouTube's chapter panel).
+
+import { Theme, Ease } from "theme.slint";
+import { Icons } from "icons.slint";
+
+export struct PanelItem {
+    title: string,
+    detail: string,   // e.g. "12:34" for chapters
+    current: bool,
+}
+
+component PanelTab inherits Rectangle {
+    in property <string> text;
+    in property <bool> selected;
+    callback clicked;
+    height: 32px;
+    width: label.preferred-width + 24px;
+    border-radius: 16px;
+    background: root.selected ? #ffffff26 : ta.has-hover ? #ffffff12 : transparent;
+    animate background { duration: Theme.quick; }
+    label := Text {
+        text: root.text;
+        color: root.selected ? Theme.text : Theme.text-muted;
+        font-size: 13px;
+        font-weight: root.selected ? 600 : 400;
+    }
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+component Row inherits Rectangle {
+    in property <PanelItem> item;
+    in property <int> index;
+    callback clicked;
+    height: 44px;
+    border-radius: 8px;
+    background: ta.has-hover ? #ffffff14 : root.item.current ? #ffffff0d : transparent;
+    animate background { duration: Theme.quick; }
+
+    // Accent bar on the current item
+    Rectangle {
+        visible: root.item.current;
+        x: 0;
+        width: 3px;
+        height: 20px;
+        border-radius: 1.5px;
+        background: Theme.accent;
+    }
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 12px;
+        spacing: 10px;
+        Text {
+            width: 22px;
+            text: root.item.current ? "▶" : root.index + 1;
+            color: root.item.current ? Theme.accent : Theme.text-muted;
+            font-size: root.item.current ? 10px : 12px;
+            vertical-alignment: center;
+            horizontal-alignment: center;
+        }
+        Text {
+            horizontal-stretch: 1;
+            text: root.item.title;
+            color: root.item.current ? Theme.accent : Theme.text;
+            font-size: 13px;
+            font-weight: root.item.current ? 600 : 400;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        if root.item.detail != "": Text {
+            text: root.item.detail;
+            color: Theme.text-muted;
+            font-size: 12px;
+            vertical-alignment: center;
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+export component SidePanel inherits Rectangle {
+    in property <bool> open;
+    in-out property <int> tab;            // 0 = same folder, 1 = chapters
+    in property <string> folder-name;
+    in property <[PanelItem]> files;
+    in property <[PanelItem]> chapters;
+    callback pick(int, int);               // tab, index
+    callback close;
+
+    // Set by the parent: the width of the area the panel slides over.
+    in property <length> container-width;
+    width: min(360px, root.container-width * 0.45);
+    x: root.open ? root.container-width - self.width - 12px : root.container-width + 8px;
+    animate x { duration: Theme.show; easing: root.open ? Ease.decelerate : Ease.accelerate; }
+    visible: self.x < root.container-width;
+    y: 12px;
+    border-radius: 14px;
+    background: #17171aeb;
+    border-width: 1px;
+    border-color: #ffffff14;
+    drop-shadow-blur: 24px;
+    drop-shadow-color: #00000080;
+    clip: true;
+
+    // Swallow clicks so they don't reach the video underneath.
+    TouchArea { }
+
+    VerticalLayout {
+        padding: 12px;
+        spacing: 8px;
+        HorizontalLayout {
+            spacing: 6px;
+            PanelTab {
+                text: @tr("Same folder");
+                selected: root.tab == 0;
+                clicked => {
+                    root.tab = 0;
+                }
+            }
+            PanelTab {
+                text: @tr("Chapters");
+                selected: root.tab == 1;
+                clicked => {
+                    root.tab = 1;
+                }
+            }
+            Rectangle {
+                horizontal-stretch: 1;
+            }
+            close-btn := Rectangle {
+                width: 32px;
+                height: 32px;
+                border-radius: 16px;
+                background: close-ta.has-hover ? #ffffff1a : transparent;
+                Image {
+                    source: Icons.close;
+                    width: 20px;
+                    height: 20px;
+                    colorize: Theme.text-muted;
+                }
+                close-ta := TouchArea {
+                    mouse-cursor: MouseCursor.pointer;
+                    clicked => {
+                        root.close();
+                    }
+                }
+            }
+        }
+        if root.tab == 0 && root.folder-name != "": HorizontalLayout {
+            padding-left: 4px;
+            spacing: 6px;
+            Image {
+                source: Icons.folder;
+                width: 16px;
+                height: 16px;
+                y: (parent.height - 16px) / 2;
+                colorize: Theme.text-muted;
+            }
+            Text {
+                text: root.folder-name;
+                color: Theme.text-muted;
+                font-size: 12px;
+                overflow: elide;
+                vertical-alignment: center;
+            }
+        }
+        Flickable {
+            vertical-stretch: 1;
+            content-height: list.preferred-height;
+            list := VerticalLayout {
+                spacing: 2px;
+                alignment: start;
+                for item[i] in (root.tab == 0 ? root.files : root.chapters): Row {
+                    item: item;
+                    index: i;
+                    clicked => {
+                        root.pick(root.tab, i);
+                    }
+                }
+            }
+        }
+        if (root.tab == 0 ? root.files.length : root.chapters.length) == 0: Text {
+            text: root.tab == 0 ? @tr("No other videos in this folder") : @tr("This video has no chapters");
+            color: Theme.text-muted;
+            font-size: 13px;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+}

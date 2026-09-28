@@ -4,9 +4,9 @@ use crate::tab::Tab;
 use crate::{AppWindow, view};
 use slint::winit_030::{WinitWindowAccessor, winit};
 use slint::{ComponentHandle, Image, SharedString};
-use std::path::Path;
-use std::sync::Arc;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use vuna_core::{Clock, PlayerCommand, PlayerState, TabId};
 
@@ -17,6 +17,9 @@ pub const CONTROLS_TIMEOUT: Duration = Duration::from_secs(3);
 const CONTROLS_HEIGHT: f32 = 72.0;
 
 pub const SUBTITLE_EXTENSIONS: &[&str] = &["srt", "ass", "ssa", "vtt", "sub", "sup"];
+
+/// A folder and the videos in it.
+type FolderListing = (PathBuf, Vec<PathBuf>);
 
 pub struct App {
     pub ui: slint::Weak<AppWindow>,
@@ -36,6 +39,8 @@ pub struct App {
     pub ignore_clicks_until: Instant,
     last_scrub: Instant,
     subtitles_lifted: bool,
+    /// Videos in the current video's folder (listed on a worker thread).
+    pub folder: Arc<Mutex<Option<FolderListing>>>,
 }
 
 impl App {
@@ -54,6 +59,7 @@ impl App {
             ignore_clicks_until: Instant::now(),
             last_scrub: Instant::now(),
             subtitles_lifted: false,
+            folder: Arc::default(),
         })
     }
 
@@ -93,7 +99,83 @@ impl App {
         for tab in &mut self.tabs {
             tab.state = tab.player.state();
         }
+        self.refresh_folder();
         view::sync(self);
+    }
+
+    /// Lists the current video's folder on a worker thread when the folder changes.
+    fn refresh_folder(&mut self) {
+        let Some(dir) = self
+            .current_path()
+            .and_then(|p| p.parent().map(Path::to_path_buf))
+        else {
+            return;
+        };
+        if self
+            .folder
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|(d, _)| *d == dir)
+        {
+            return;
+        }
+        // Mark as in progress so we don't list twice.
+        *self.folder.lock().unwrap() = Some((dir.clone(), Vec::new()));
+        let folder = self.folder.clone();
+        let ui = self.ui.clone();
+        std::thread::spawn(move || {
+            let files = crate::folder::videos_in(&dir);
+            {
+                let mut slot = folder.lock().unwrap();
+                if slot.as_ref().is_some_and(|(d, _)| *d == dir) {
+                    *slot = Some((dir, files));
+                }
+            }
+            let _ = slint::invoke_from_event_loop(move || {
+                if let Some(ui) = ui.upgrade() {
+                    ui.invoke_sync_tick();
+                }
+            });
+        });
+    }
+
+    pub fn current_path(&self) -> Option<PathBuf> {
+        self.state()
+            .media
+            .as_ref()
+            .map(|m| m.path.clone())
+            .filter(|p| !p.as_os_str().is_empty())
+    }
+
+    /// Videos in the current folder and the index of the current one.
+    pub fn siblings(&self) -> (Vec<PathBuf>, Option<usize>) {
+        let files = self
+            .folder
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map(|(_, f)| f.clone())
+            .unwrap_or_default();
+        let index = self
+            .current_path()
+            .and_then(|c| files.iter().position(|f| *f == c));
+        (files, index)
+    }
+
+    /// Shift+N / Shift+P: the next or previous video in the same folder.
+    pub fn open_sibling(&mut self, step: isize) -> bool {
+        let (files, index) = self.siblings();
+        let Some(index) = index else { return false };
+        let target = index as isize + step;
+        match usize::try_from(target).ok().and_then(|i| files.get(i)) {
+            Some(path) => {
+                let path = path.clone();
+                self.open(&path);
+                true
+            }
+            None => false,
+        }
     }
 
     /// Opens a video in the visible tab (or adds a subtitle file to it).

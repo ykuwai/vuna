@@ -5,8 +5,9 @@ import { Theme, Ease } from "theme.slint";
 import { Icons } from "icons.slint";
 import { SeekBar, Segment } from "seekbar.slint";
 import { IconButton, VolumeControl } from "controls.slint";
+import { SidePanel, PanelItem } from "panel.slint";
 
-export { Theme, Segment, Icons }
+export { Theme, Segment, Icons, PanelItem }
 
 // User-facing strings produced from Rust go through here so they are translated too.
 export global Strings {
@@ -53,6 +54,12 @@ export component AppWindow inherits Window {
     in property <image> bezel-icon;
     in property <string> bezel-text;
     in property <int> bezel-seq;            // incremented for each new flash
+    // Side panel
+    in-out property <bool> panel-open;
+    in-out property <int> panel-tab;        // 0 = same folder, 1 = chapters
+    in property <string> folder-name;
+    in property <[PanelItem]> panel-files;
+    in property <[PanelItem]> panel-chapters;
 
     // ---- to Rust ----
     out property <bool> pointer-over-controls: controls-ta.has-hover || seek.active || volume.hovered;
@@ -67,6 +74,7 @@ export component AppWindow inherits Window {
     callback toggle-subtitles;
     callback set-volume(float);
     callback open-file;
+    callback panel-pick(int, int);
     callback seek-hover(float);
     callback scrub(float);
     callback commit-seek(float);
@@ -256,27 +264,50 @@ export component AppWindow inherits Window {
                 font-size: 13px;
                 vertical-alignment: center;
             }
-            if root.chapter-title != "": HorizontalLayout {
+            // "· Chapter ›" opens the chapter list, like YouTube's chapter button.
+            if root.chapter-title != "": Rectangle {
                 horizontal-stretch: 0;
-                padding-left: 6px;
-                spacing: 2px;
-                Text {
-                    text: "·  " + root.chapter-title;
-                    color: #ffffffd9;
-                    font-size: 13px;
-                    vertical-alignment: center;
-                    overflow: elide;
+                width: chapter-row.preferred-width;
+                border-radius: 16px;
+                background: chapter-ta.has-hover ? #ffffff1a : transparent;
+                chapter-row := HorizontalLayout {
+                    padding-left: 8px;
+                    padding-right: 4px;
+                    spacing: 2px;
+                    Text {
+                        text: "·  " + root.chapter-title;
+                        color: #ffffffd9;
+                        font-size: 13px;
+                        vertical-alignment: center;
+                        overflow: elide;
+                    }
+                    Image {
+                        source: Icons.chevron-right;
+                        width: 18px;
+                        height: 18px;
+                        y: (parent.height - 18px) / 2;
+                        colorize: #ffffffb3;
+                    }
                 }
-                Image {
-                    source: Icons.chevron-right;
-                    width: 18px;
-                    height: 18px;
-                    y: (parent.height - 18px) / 2;
-                    colorize: #ffffffb3;
+                chapter-ta := TouchArea {
+                    mouse-cursor: MouseCursor.pointer;
+                    clicked => {
+                        root.panel-tab = 1;
+                        root.panel-open = true;
+                        keys.focus();
+                    }
                 }
             }
             Rectangle {
                 horizontal-stretch: 1;
+            }
+            IconButton {
+                icon: Icons.list;
+                label: @tr("Same folder and chapters");
+                clicked => {
+                    root.panel-open = !root.panel-open;
+                    keys.focus();
+                }
             }
             if root.has-subtitles: IconButton {
                 icon: root.subtitles-on ? Icons.cc-on : Icons.cc-off;
@@ -307,6 +338,25 @@ export component AppWindow inherits Window {
                     keys.focus();
                 }
             }
+        }
+    }
+
+    // ---- side panel ----
+    SidePanel {
+        container-width: root.width;
+        height: root.height - 12px - 84px;
+        open: root.panel-open && root.has-media;
+        tab <=> root.panel-tab;
+        folder-name: root.folder-name;
+        files: root.panel-files;
+        chapters: root.panel-chapters;
+        pick(tab, index) => {
+            root.panel-pick(tab, index);
+            keys.focus();
+        }
+        close => {
+            root.panel-open = false;
+            keys.focus();
         }
     }
 

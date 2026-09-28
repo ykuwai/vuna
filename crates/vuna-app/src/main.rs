@@ -2,6 +2,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod app;
+mod folder;
 mod keys;
 mod tab;
 mod view;
@@ -203,6 +204,20 @@ fn main() -> Result<(), slint::PlatformError> {
             let ui = a.borrow().ui();
             if let Some(path) = pick_file(&ui) {
                 a.borrow_mut().open(&path);
+            }
+        });
+        let a = app.clone();
+        ui.on_panel_pick(move |tab, index| {
+            let mut app = a.borrow_mut();
+            let index = index as usize;
+            if tab == 0 {
+                let (files, _) = app.siblings();
+                if let Some(path) = files.get(index) {
+                    app.open(path);
+                }
+            } else if let Some(ch) = app.state().chapters.get(index) {
+                let t = ch.time;
+                app.apply(PlayerCommand::Seek(SeekTarget::Absolute(t)));
             }
         });
         let a = app.clone();

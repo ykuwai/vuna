@@ -78,3 +78,23 @@ msgstr "動画"
 msgctxt "Strings"
 msgid "All files"
 msgstr "すべてのファイル"
+
+msgctxt "SidePanel"
+msgid "Same folder"
+msgstr "同じフォルダ"
+
+msgctxt "SidePanel"
+msgid "Chapters"
+msgstr "チャプター"
+
+msgctxt "SidePanel"
+msgid "No other videos in this folder"
+msgstr "このフォルダにほかの動画はありません"
+
+msgctxt "SidePanel"
+msgid "This video has no chapters"
+msgstr "この動画にはチャプターがありません"
+
+msgctxt "AppWindow"
+msgid "Same folder and chapters"
+msgstr "同じフォルダとチャプター"

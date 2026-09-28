@@ -98,7 +98,9 @@ pub fn handle(app: &mut App, text: &str, ctrl: bool, shift: bool, alt: bool, met
         }
         "f" => app.toggle_fullscreen(),
         t if is(t, Key::Escape) => {
-            if ui.window().is_fullscreen() {
+            if ui.get_panel_open() {
+                ui.set_panel_open(false);
+            } else if ui.window().is_fullscreen() {
                 app.toggle_fullscreen();
             } else {
                 return false;
@@ -118,6 +120,12 @@ pub fn handle(app: &mut App, text: &str, ctrl: bool, shift: bool, alt: bool, met
             } else {
                 app.flash(icons.get_cc_on(), strings.get_subtitles_on());
             }
+        }
+        "N" => {
+            app.open_sibling(1);
+        }
+        "P" => {
+            app.open_sibling(-1);
         }
         "C" => {
             app.apply(PlayerCommand::CycleSubtitle);
