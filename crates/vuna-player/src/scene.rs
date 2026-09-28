@@ -348,13 +348,13 @@ fn scan_dense(
 ///
 /// Rows `THUMB_H..FULL_H` hold the frame time in milliseconds, bit `x` in column `x` as black or
 /// white (32 bits: 49 days). The picture is converted to 4:4:4 first so that no chroma of the
-/// picture bleeds into those rows.
+/// picture bleeds into those rows. The graph is tiny, so it runs without extra threads.
 fn time_stamp_filter() -> String {
     let (w, h, full_h) = (THUMB_W, THUMB_H, FULL_H);
     format!(
-        "lavfi=[scale={w}:{h}:flags=area,setsar=1,format=yuv444p,pad={w}:{full_h}:0:0:black,\
+        "lavfi=graph=[scale={w}:{h}:flags=area,setsar=1,format=yuv444p,pad={w}:{full_h}:0:0:black,\
          geq=lum='if(lt(Y,{h}),lum(X,Y),255*mod(floor(floor(max(T,0)*1000+0.5)/pow(2,X)),2))'\
-         :cb='if(lt(Y,{h}),cb(X,Y),128)':cr='if(lt(Y,{h}),cr(X,Y),128)']"
+         :cb='if(lt(Y,{h}),cb(X,Y),128)':cr='if(lt(Y,{h}),cr(X,Y),128)']:o=[threads=1]"
     )
 }
 
@@ -626,6 +626,9 @@ impl Engine {
                 ("cache", "no"),
                 ("ytdl", "no"),
                 ("load-scripts", "no"),
+                ("load-stats-overlay", "no"),
+                ("load-osd-console", "no"),
+                ("load-auto-profiles", "no"),
                 ("osc", "no"),
                 ("osd-level", "0"),
                 ("input-default-bindings", "no"),
