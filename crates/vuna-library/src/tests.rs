@@ -31,7 +31,7 @@ fn connection_settings() {
     assert_eq!(pragma::<i64>(&lib, "foreign_keys"), 1);
     assert_eq!(pragma::<i64>(&lib, "busy_timeout"), 5000);
     assert_eq!(pragma::<i64>(&lib, "user_version"), schema::LATEST);
-    assert_eq!(schema::LATEST, 2);
+    assert_eq!(schema::LATEST, 3);
 }
 
 #[test]
@@ -122,7 +122,7 @@ fn v1_database_migrates_in_place() {
     }
 
     let lib = Library::open(&path).unwrap();
-    assert_eq!(pragma::<i64>(&lib, "user_version"), 2);
+    assert_eq!(pragma::<i64>(&lib, "user_version"), schema::LATEST);
 
     let hits = lib.search("", 10).unwrap();
     assert_eq!(hits.len(), 1);
@@ -168,7 +168,7 @@ fn v1_database_migrates_in_place() {
     // Reopening a migrated database is a no-op.
     drop(lib);
     let lib = Library::open(&path).unwrap();
-    assert_eq!(pragma::<i64>(&lib, "user_version"), 2);
+    assert_eq!(pragma::<i64>(&lib, "user_version"), schema::LATEST);
     assert_eq!(lib.thumbnail_time(&a).unwrap(), Some(40.0));
 }
 
@@ -255,4 +255,230 @@ fn rename_path_merge_keeps_newer_last_seen() {
             (b.as_str().to_owned(), "/v/new.mkv".to_owned(), 500),
         ]
     );
+}
+
+#[test]
+fn folder_normalization() {
+    for (given, want) in [
+        ("/v", "/v"),
+        ("/v/", "/v"),
+        ("/v//", "/v"),
+        ("/", "/"),
+        ("//", "/"),
+        (r"C:\Videos", r"C:\Videos"),
+        (r"C:\Videos\", r"C:\Videos"),
+        (r"C:\", r"C:\"),
+        ("C:/", "C:/"),
+        ("C:", "C:"),
+        (r"\\srv\share\", r"\\srv\share"),
+        (r"\\?\C:\", r"\\?\C:\"),
+        ("", ""),
+    ] {
+        assert_eq!(normalize_dir(given), want, "{given:?}");
+    }
+}
+
+#[test]
+fn parent_dir_handles_both_separators() {
+    for (path, want) in [
+        ("/a.mkv", Some("/")),
+        ("/v/a.mkv", Some("/v")),
+        ("/v//a.mkv", Some("/v")),
+        (r"C:\a.mkv", Some(r"C:\")),
+        (r"C:\Videos\a.mkv", Some(r"C:\Videos")),
+        ("C:/Videos/a.mkv", Some("C:/Videos")),
+        (r"D:\Mixed/dir\a.mkv", Some(r"D:\Mixed/dir")),
+        (r"\\srv\share\a.mkv", Some(r"\\srv\share")),
+        ("a.mkv", None),
+        ("", None),
+    ] {
+        assert_eq!(parent_dir(path).as_deref(), want, "{path:?}");
+    }
+    for (dir, want) in [
+        ("/v/Anime", "Anime"),
+        (r"C:\Videos", "Videos"),
+        (r"C:\", "C:"),
+        ("/", "/"),
+    ] {
+        assert_eq!(dir_name(dir), want, "{dir:?}");
+    }
+}
+
+#[test]
+fn history_paging_is_stable_on_equal_seq() {
+    let (_dir, lib) = open_temp();
+    for n in 0..6 {
+        lib.record_open(&id(n), Path::new(&format!("/v/{n}.mkv")), "", None)
+            .unwrap();
+    }
+    // Rows copied from another database or written by an older build could share a `seq`.
+    lib.lock()
+        .execute("UPDATE media_path SET seq = 1", [])
+        .unwrap();
+    let all = lib.history(usize::MAX, 0).unwrap();
+    assert_eq!(all.len(), 6);
+    assert_eq!(all, lib.search("", 6).unwrap());
+    let paged: Vec<KnownMedia> = (0..3)
+        .flat_map(|page| lib.history(2, page * 2).unwrap())
+        .collect();
+    assert_eq!(paged, all);
+}
+
+#[test]
+fn v2_database_migrates_in_place() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(DB_FILE);
+    let a = id(1);
+    {
+        // A database as the v2 build left it: the frozen v1 + v2 schema.
+        let conn = Connection::open(&path).unwrap();
+        conn.execute_batch(schema::V1).unwrap();
+        conn.execute_batch(schema::V2).unwrap();
+        conn.pragma_update(None, "user_version", 2).unwrap();
+        conn.execute(
+            "INSERT INTO media (id, title, duration, first_seen, thumb_time)
+             VALUES (?1, 'Old', 120.0, 7, 30.0)",
+            [a.as_str()],
+        )
+        .unwrap();
+        conn.execute(
+            r"INSERT INTO media_path (media, path, last_seen, seq) VALUES
+                 (?1, '/v/old.mkv', 8, 1),
+                 (?1, 'D:\anime\old.mkv', 9, 2)",
+            [a.as_str()],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO channel (path, name, color, sort) VALUES ('/v/pinned', 'Pinned', '#fff', 3)",
+            [],
+        )
+        .unwrap();
+    }
+
+    let lib = Library::open(&path).unwrap();
+    assert_eq!(pragma::<i64>(&lib, "user_version"), 3);
+
+    let old = FolderEntry {
+        path: PathBuf::from("/v/pinned"),
+        last_used: 0,
+    };
+    assert_eq!(lib.saved_folders().unwrap(), vec![old.clone()]);
+    let history = lib.history(10, 0).unwrap();
+    assert_eq!(history.len(), 1);
+    assert_eq!(
+        (history[0].path.as_path(), history[0].thumbnail_time),
+        (Path::new(r"D:\anime\old.mkv"), Some(30.0))
+    );
+    assert_eq!(
+        lib.recent_folders(10).unwrap(),
+        vec![
+            FolderEntry {
+                path: PathBuf::from(r"D:\anime"),
+                last_used: 9
+            },
+            FolderEntry {
+                path: PathBuf::from("/v"),
+                last_used: 8
+            },
+        ]
+    );
+
+    // The new table and column work on the migrated database.
+    lib.hide_folder(Path::new("/v")).unwrap();
+    assert_eq!(lib.recent_folders(10).unwrap().len(), 1);
+    let added = lib.save_folder(Path::new("/v")).unwrap();
+    assert!(added.last_used > 0);
+    assert_eq!(lib.recent_folders(10).unwrap().len(), 2, "saving unhides");
+    assert_eq!(lib.saved_folders().unwrap(), vec![old, added.clone()]);
+    let (name, sort): (String, i64) = lib
+        .lock()
+        .query_row(
+            "SELECT name, sort FROM channel WHERE path = '/v'",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(
+        (name.as_str(), sort),
+        ("v", 4),
+        "appended after the old sort"
+    );
+
+    // Reopening a migrated database is a no-op.
+    drop(lib);
+    let lib = Library::open(&path).unwrap();
+    assert_eq!(pragma::<i64>(&lib, "user_version"), 3);
+    assert_eq!(lib.saved_folders().unwrap().len(), 2);
+}
+
+/// 50k known paths over 1,500 folders (a third Windows-style), 50 of them hidden.
+/// `cargo test -p vuna-library --release recent_folders_scale -- --nocapture` prints the timing.
+#[test]
+fn recent_folders_scale() {
+    const PATHS: usize = 50_000;
+    const FOLDERS: usize = 1_500;
+    const HIDDEN: usize = 50;
+    let (_dir, lib) = open_temp();
+    let folder = |f: usize| {
+        if f.is_multiple_of(3) {
+            format!(r"C:\Users\u\Videos\folder {f}")
+        } else {
+            format!("/home/u/videos/folder {f}")
+        }
+    };
+    {
+        let mut conn = lib.lock();
+        let tx = conn.transaction().unwrap();
+        {
+            let mut media = tx
+                .prepare("INSERT INTO media (id, first_seen) VALUES (?1, 0)")
+                .unwrap();
+            let mut path = tx
+                .prepare(
+                    "INSERT INTO media_path (media, path, last_seen, seq)
+                     VALUES (?1, ?2, ?3, ?4)",
+                )
+                .unwrap();
+            for i in 0..PATHS {
+                let media_id = id(i as u128);
+                let f = i % FOLDERS;
+                let sep = if f.is_multiple_of(3) { '\\' } else { '/' };
+                media.execute([media_id.as_str()]).unwrap();
+                path.execute(params![
+                    media_id.as_str(),
+                    format!("{}{sep}video {i}.mkv", folder(f)),
+                    1_000_000 + i as i64,
+                    i as i64 + 1
+                ])
+                .unwrap();
+            }
+        }
+        tx.commit().unwrap();
+    }
+    for f in 0..HIDDEN {
+        lib.hide_folder(Path::new(&folder(FOLDERS - 1 - f)))
+            .unwrap();
+    }
+
+    let start = std::time::Instant::now();
+    let top = lib.recent_folders(20).unwrap();
+    let first = start.elapsed();
+    let start = std::time::Instant::now();
+    let all = lib.recent_folders(usize::MAX).unwrap();
+    let full = start.elapsed();
+    eprintln!(
+        "recent_folders over {PATHS} paths: top 20 in {first:?}, all {} in {full:?}",
+        all.len()
+    );
+
+    assert_eq!(all.len(), FOLDERS - HIDDEN);
+    // The newest path is i = PATHS - 1, in a folder that is not hidden.
+    let newest = (PATHS - 1) % FOLDERS;
+    assert!(newest < FOLDERS - HIDDEN);
+    assert_eq!(top.len(), 20);
+    assert_eq!(top[0].path, PathBuf::from(folder(newest)));
+    assert_eq!(top[0].last_used, 1_000_000 + PATHS as i64 - 1);
+    assert!(all.windows(2).all(|w| w[0].last_used > w[1].last_used));
+    // Loose bound: only something far worse than a scan (e.g. quadratic) gets near it.
+    assert!(full < Duration::from_secs(5), "took {full:?}");
 }
