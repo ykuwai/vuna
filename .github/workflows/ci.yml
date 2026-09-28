@@ -15,6 +15,11 @@ on:
       - "rust-toolchain.toml"
       - ".github/workflows/ci.yml"
 
+# A newer push to the same branch cancels the older run (macOS minutes are expensive).
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   build:
     strategy:
