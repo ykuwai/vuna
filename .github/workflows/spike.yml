@@ -1,0 +1,61 @@
+name: spike-slint-mpv
+
+# macOS minutes are expensive on private repos: run only when the spike changes, or by hand.
+on:
+  workflow_dispatch:
+  push:
+    paths:
+      - "spikes/slint-mpv/**"
+      - ".github/workflows/spike.yml"
+      - "rust-toolchain.toml"
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install Rust (from rust-toolchain.toml)
+        run: rustup toolchain install && rustc --version
+
+      - name: libmpv (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libmpv-dev
+
+      - name: libmpv (macOS)
+        if: runner.os == 'macOS'
+        run: brew install mpv
+
+      - name: libmpv (Windows)
+        if: runner.os == 'Windows'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release download -R shinchiro/mpv-winbuild-cmake -p 'mpv-dev-x86_64-2*.7z' -D "$RUNNER_TEMP"
+          7z x -y -ovendor/libmpv "$RUNNER_TEMP"/mpv-dev-x86_64-*.7z
+
+      - name: Build
+        working-directory: spikes/slint-mpv
+        run: cargo build --release
+
+      - name: Package
+        working-directory: spikes/slint-mpv
+        run: |
+          mkdir -p dist
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            cp target/release/vuna-spike-slint-mpv.exe target/release/libmpv-2.dll dist/
+          else
+            cp target/release/vuna-spike-slint-mpv dist/
+          fi
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: spike-${{ runner.os }}
+          path: spikes/slint-mpv/dist
