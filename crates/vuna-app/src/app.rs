@@ -712,6 +712,21 @@ impl App {
                     .retain(|r| r.media.as_ref() != Some(&media));
                 home.version += 1;
             }
+            // Remove just that row, so the other cards keep their instances and slide into the
+            // gap (replacing the whole model would rebuild them in place).
+            let ui = self.ui();
+            let model = if section == -2 {
+                ui.get_page_videos()
+            } else {
+                ui.get_recent_items()
+            };
+            if let Some(vec) = model
+                .as_any()
+                .downcast_ref::<slint::VecModel<crate::RecentItem>>()
+                && index < slint::Model::row_count(vec)
+            {
+                vec.remove(index);
+            }
             self.sync();
             self.refresh_history();
         }
