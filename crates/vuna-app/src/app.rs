@@ -62,15 +62,21 @@ pub struct App {
     /// Start position to force for a tab's pending open (Ctrl+Shift+T).
     pending_start: Option<(TabId, f64)>,
     /// Start-screen data (recent videos, last folder), built on a worker thread.
-    pub history: Arc<Mutex<Option<crate::history::History>>>,
+    pub home: Arc<Mutex<crate::home::HomeData>>,
+    /// Which Home page is showing (Home, History, a folder).
+    pub page: crate::home::Page,
     /// Snapshot for the MCP server's `get_status`, refreshed on every sync.
     pub mcp_status: Option<Arc<Mutex<AppStatus>>>,
     /// Decoded Home thumbnails, so a sync doesn't reload PNGs.
     pub thumb_images: std::cell::RefCell<std::collections::HashMap<PathBuf, slint::Image>>,
     /// Recently closed tabs (path, position), newest last, for Ctrl+Shift+T.
     closed_tabs: Vec<(PathBuf, f64)>,
+    /// Home data version last pushed to the UI.
+    pub home_applied: std::cell::Cell<u64>,
     /// The Home page (recent videos) is showing instead of a video tab.
     pub showing_home: bool,
+    /// A folder picked in the "Open folder" dialog, waiting for the UI thread.
+    pub folder_queue: Arc<Mutex<Option<PathBuf>>>,
     /// Files to open as tabs, from the file dialog and from later launches (see `instance`).
     pub open_queue: Arc<Mutex<Vec<PathBuf>>>,
     /// Closed tabs wait here until the next frame: their mpv render contexts must be freed
@@ -104,13 +110,16 @@ impl App {
             },
             pending_opens: Arc::default(),
             pending_start: None,
-            history: Arc::default(),
+            home: Arc::default(),
+            page: crate::home::Page::Home,
             mcp_status: None,
             graveyard: Vec::new(),
             open_queue: Arc::default(),
+            folder_queue: Arc::default(),
             showing_home: true,
             closed_tabs: Vec::new(),
             thumb_images: Default::default(),
+            home_applied: Default::default(),
         })
     }
 
@@ -405,13 +414,14 @@ impl App {
         self.apply(PlayerCommand::Seek(SeekTarget::Absolute(t)));
     }
 
-    /// Rebuilds the start screen's recent list on a worker thread.
+    /// Rebuilds the Home pages' data on a worker thread, then fills in thumbnails one by one.
     pub fn refresh_history(&self) {
         let Some(lib) = self.library.clone() else {
             return;
         };
-        let slot = self.history.clone();
+        let slot = self.home.clone();
         let ui = self.ui.clone();
+        let page = self.page.clone();
         std::thread::spawn(move || {
             let tick = |ui: &slint::Weak<AppWindow>| {
                 let ui = ui.clone();
@@ -421,30 +431,56 @@ impl App {
                     }
                 });
             };
-            let history = crate::history::History::load(&lib);
-            let missing: Vec<(usize, vuna_core::MediaId, PathBuf, f64)> = history
-                .recent
-                .iter()
-                .enumerate()
-                .filter(|(_, r)| r.thumbnail.is_none())
-                .map(|(i, r)| (i, r.media.clone(), r.path.clone(), r.thumb_time))
+            let mut data = crate::home::HomeData::load(&lib, &page);
+            let pending: Vec<crate::home::VideoEntry> = data
+                .all_entries_mut()
+                .filter(|e| e.thumbnail.is_none())
+                .map(|e| e.clone())
                 .collect();
-            *slot.lock().unwrap() = Some(history);
+            {
+                let mut home = slot.lock().unwrap();
+                data.version = home.version + 1;
+                *home = data;
+            }
             tick(&ui);
             // Thumbnails appear one by one as they are made (cached for next time).
-            for (i, media, path, time) in missing {
-                let Some(png) = crate::thumbs::ensure(&media, &path, time) else {
-                    continue;
-                };
-                if let Some(h) = slot.lock().unwrap().as_mut()
-                    && let Some(entry) = h.recent.get_mut(i)
-                    && entry.media == media
+            for mut entry in pending {
+                crate::home::complete_entry(&lib, &mut entry);
                 {
-                    entry.thumbnail = Some(png);
+                    let mut home = slot.lock().unwrap();
+                    if home.page != page {
+                        return; // another refresh took over
+                    }
+                    for e in home.all_entries_mut().filter(|e| e.path == entry.path) {
+                        *e = entry.clone();
+                    }
+                    home.version += 1;
                 }
                 tick(&ui);
             }
         });
+    }
+
+    /// Switches the Home side to `page` (sidebar, "See all").
+    pub fn show_page(&mut self, page: crate::home::Page) {
+        self.page = page;
+        if !self.showing_home {
+            self.go_home();
+        } else {
+            self.refresh_history();
+        }
+    }
+
+    /// The video behind a Home click: `section` -1 = recent cards, -2 = the page's grid,
+    /// otherwise a folder section on Home.
+    pub fn home_video(&self, section: i32, index: usize) -> Option<PathBuf> {
+        let home = self.home.lock().unwrap();
+        let list = match section {
+            -1 => &home.recent,
+            -2 => &home.page_videos,
+            s => &home.folders.get(usize::try_from(s).ok()?)?.videos,
+        };
+        list.get(index).map(|e| e.path.clone())
     }
 
     fn publish_status(&self) {
@@ -565,24 +601,86 @@ impl App {
         });
     }
 
-    /// Home: forget a video from the watch history (× on its card).
-    pub fn remove_recent(&mut self, index: usize) {
-        let media = self
-            .history
-            .lock()
-            .unwrap()
-            .as_ref()
-            .and_then(|h| h.recent.get(index).map(|r| r.media.clone()));
+    /// Forget a video from the watch history (x on its card). `section` as in `home_video`.
+    pub fn remove_recent(&mut self, section: i32, index: usize) {
+        let media = {
+            let home = self.home.lock().unwrap();
+            let list = if section == -2 {
+                &home.page_videos
+            } else {
+                &home.recent
+            };
+            list.get(index).and_then(|e| e.media.clone())
+        };
         if let (Some(media), Some(lib)) = (media, self.library.clone()) {
             if let Err(e) = lib.remove_from_history(&media) {
                 tracing::warn!("remove_from_history: {e}");
             }
-            if let Some(h) = self.history.lock().unwrap().as_mut() {
-                h.recent.retain(|r| r.media != media);
+            {
+                let mut home = self.home.lock().unwrap();
+                home.recent.retain(|r| r.media.as_ref() != Some(&media));
+                home.page_videos
+                    .retain(|r| r.media.as_ref() != Some(&media));
+                home.version += 1;
             }
             self.sync();
             self.refresh_history();
         }
+    }
+
+    /// x on a folder section: stop suggesting it on Home.
+    pub fn hide_home_folder(&mut self, section: usize) {
+        let dir = self
+            .home
+            .lock()
+            .unwrap()
+            .folders
+            .get(section)
+            .map(|f| f.path.clone());
+        if let (Some(dir), Some(lib)) = (dir, self.library.clone()) {
+            if let Err(e) = lib.hide_folder(&dir) {
+                tracing::warn!("hide_folder: {e}");
+            }
+            {
+                let mut home = self.home.lock().unwrap();
+                home.folders.retain(|f| f.path != dir);
+                home.version += 1;
+            }
+            self.sync();
+        }
+    }
+
+    /// "Open folder": pick a folder, keep it in the sidebar, show it.
+    pub fn add_folder_dialog(&self) {
+        let dialog = rfd::AsyncFileDialog::new();
+        let ui = self.ui();
+        let dialog = ui
+            .window()
+            .with_winit_window(|w: &winit::window::Window| dialog.clone().set_parent(w))
+            .unwrap_or(dialog);
+        let future = dialog.pick_folder();
+        let queue = self.folder_queue.clone();
+        let weak = self.ui.clone();
+        std::thread::spawn(move || {
+            if let Some(dir) = pollster::block_on(future) {
+                *queue.lock().unwrap() = Some(dir.path().to_path_buf());
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(ui) = weak.upgrade() {
+                        ui.invoke_folder_picked();
+                    }
+                });
+            }
+        });
+    }
+
+    /// The folder chosen in `add_folder_dialog` (or "Add to sidebar" on a folder page).
+    pub fn save_folder(&mut self, dir: &Path) {
+        if let Some(lib) = &self.library
+            && let Err(e) = lib.save_folder(dir)
+        {
+            tracing::warn!("save_folder: {e}");
+        }
+        self.show_page(crate::home::Page::Folder(dir.to_path_buf()));
     }
 
     /// "Use this moment as the thumbnail" for the visible video.

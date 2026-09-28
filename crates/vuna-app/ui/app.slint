@@ -7,12 +7,12 @@ import { SeekBar, Segment } from "seekbar.slint";
 import { IconButton, VolumeControl } from "controls.slint";
 import { SidePanel, PanelItem } from "panel.slint";
 import { SettingsMenu, MenuItem } from "settings.slint";
-import { StartScreen, RecentItem } from "start.slint";
+import { StartScreen, RecentItem, FolderSection, SidebarFolder } from "start.slint";
 import { TitleBar, ResizeBorders, TabItem } from "titlebar.slint";
 import { ContextMenu } from "context.slint";
 import { Preferences, AccentChoice } from "prefs.slint";
 
-export { Theme, Segment, Icons, PanelItem, MenuItem, RecentItem, TabItem, AccentChoice }
+export { Theme, Segment, Icons, PanelItem, MenuItem, RecentItem, TabItem, AccentChoice, FolderSection, SidebarFolder }
 
 // User-facing strings produced from Rust go through here so they are translated too.
 export global Strings {
@@ -29,6 +29,7 @@ export global Strings {
     out property <string> bookmark: @tr("Bookmark");
     out property <string> scene: @tr("Scene");
     out property <string> copied: @tr("Copied");
+    out property <string> videos-unit: @tr("videos");
     out property <string> thumbnail-set: @tr("Set as thumbnail");
     out property <string> name-invalid: @tr("That name can't be used");
     out property <string> name-exists: @tr("A file with that name already exists");
@@ -81,8 +82,13 @@ export component AppWindow inherits Window {
     in property <[PanelItem]> panel-chapters;
     // Start screen
     in property <[RecentItem]> recent-items;
-    in property <string> last-folder-name;
-    in property <[PanelItem]> last-folder-items;
+    in-out property <int> home-page;          // 0 Home, 1 History, 2 Folder
+    in-out property <bool> sidebar-collapsed;
+    in property <string> home-page-title;
+    in property <[FolderSection]> home-folders;
+    in property <[SidebarFolder]> saved-folders;
+    in property <[RecentItem]> page-videos;
+    in property <bool> page-folder-saved;
     // "claude mcp add ..." for connecting an AI assistant (or why the server isn't running)
     in property <string> mcp-command;
     // Settings menu
@@ -154,7 +160,15 @@ export component AppWindow inherits Window {
     callback panel-pick(int, int);
     callback open-recent(int);
     callback remove-recent(int);
-    callback open-last-folder-item(int);
+    callback add-folder;
+    callback folder-picked;
+    callback home-nav(int);
+    callback open-saved-folder(int);
+    callback open-folder-video(int, int);
+    callback more-folder(int);
+    callback hide-folder(int);
+    callback open-page-video(int);
+    callback save-page-folder;
     callback settings-pick(int, int);
     callback seek-hover(float);
     callback scrub(float);
@@ -192,11 +206,27 @@ export component AppWindow inherits Window {
 
     // ---- start screen ----
     if !root.has-media: StartScreen {
+        y: root.top-inset;
+        height: root.height - root.top-inset;
+        page <=> root.home-page;
+        collapsed <=> root.sidebar-collapsed;
+        page-title: root.home-page-title;
         recent: root.recent-items;
-        folder-name: root.last-folder-name;
-        folder-items: root.last-folder-items;
+        folders: root.home-folders;
+        saved-folders: root.saved-folders;
+        page-videos: root.page-videos;
+        page-folder-saved: root.page-folder-saved;
         open-file => {
             root.open-file();
+        }
+        add-folder => {
+            root.add-folder();
+        }
+        nav(p) => {
+            root.home-nav(p);
+        }
+        open-saved(i) => {
+            root.open-saved-folder(i);
         }
         open-recent(i) => {
             root.open-recent(i);
@@ -204,9 +234,20 @@ export component AppWindow inherits Window {
         remove-recent(i) => {
             root.remove-recent(i);
         }
-
-        open-folder-item(i) => {
-            root.open-last-folder-item(i);
+        open-folder-video(s, i) => {
+            root.open-folder-video(s, i);
+        }
+        more-folder(s) => {
+            root.more-folder(s);
+        }
+        hide-folder(s) => {
+            root.hide-folder(s);
+        }
+        open-page-video(i) => {
+            root.open-page-video(i);
+        }
+        save-page-folder => {
+            root.save-page-folder();
         }
     }
 

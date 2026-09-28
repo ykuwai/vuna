@@ -3,7 +3,7 @@
 
 mod app;
 mod folder;
-mod history;
+mod home;
 mod instance;
 mod keys;
 mod mcp_host;
@@ -483,36 +483,98 @@ fn main() -> Result<(), slint::PlatformError> {
         });
     }
 
-    // Start-screen history; recent items open like any other file.
+    // Home pages: recent cards, folder sections, History and folder pages.
     {
         let a = app.clone();
-        ui.on_open_recent(move |index| {
-            let path = a
-                .borrow()
-                .history
-                .lock()
-                .unwrap()
-                .as_ref()
-                .and_then(|h| h.recent.get(index as usize).map(|r| r.path.clone()));
+        ui.on_open_recent(move |i| {
+            let path = a.borrow().home_video(-1, i as usize);
             if let Some(path) = path {
                 a.borrow_mut().open_in_new_tab(&path);
             }
         });
         let a = app.clone();
-        ui.on_open_last_folder_item(move |index| {
-            let path = a.borrow().history.lock().unwrap().as_ref().and_then(|h| {
-                h.last_folder
-                    .as_ref()
-                    .and_then(|(_, files)| files.get(index as usize).cloned())
-            });
+        ui.on_open_folder_video(move |s, i| {
+            let path = a.borrow().home_video(s, i as usize);
             if let Some(path) = path {
                 a.borrow_mut().open_in_new_tab(&path);
+            }
+        });
+        let a = app.clone();
+        ui.on_open_page_video(move |i| {
+            let path = a.borrow().home_video(-2, i as usize);
+            if let Some(path) = path {
+                a.borrow_mut().open_in_new_tab(&path);
+            }
+        });
+        let a = app.clone();
+        ui.on_home_nav(move |p| {
+            let page = if p == 1 {
+                home::Page::History
+            } else {
+                home::Page::Home
+            };
+            a.borrow_mut().show_page(page);
+        });
+        let a = app.clone();
+        ui.on_open_saved_folder(move |i| {
+            let dir = a
+                .borrow()
+                .home
+                .lock()
+                .unwrap()
+                .saved
+                .get(i as usize)
+                .map(|f| f.0.clone());
+            if let Some(dir) = dir {
+                a.borrow_mut().show_page(home::Page::Folder(dir));
+            }
+        });
+        let a = app.clone();
+        ui.on_more_folder(move |s| {
+            let dir = a
+                .borrow()
+                .home
+                .lock()
+                .unwrap()
+                .folders
+                .get(s as usize)
+                .map(|f| f.path.clone());
+            if let Some(dir) = dir {
+                a.borrow_mut().show_page(home::Page::Folder(dir));
+            }
+        });
+        let a = app.clone();
+        ui.on_hide_folder(move |s| a.borrow_mut().hide_home_folder(s as usize));
+        let a = app.clone();
+        ui.on_add_folder(move || a.borrow().add_folder_dialog());
+        let a = app.clone();
+        ui.on_folder_picked(move || {
+            let dir = a.borrow().folder_queue.lock().unwrap().take();
+            if let Some(dir) = dir {
+                a.borrow_mut().save_folder(&dir);
+            }
+        });
+        let a = app.clone();
+        ui.on_save_page_folder(move || {
+            let dir = match &a.borrow().page {
+                home::Page::Folder(d) => Some(d.clone()),
+                _ => None,
+            };
+            if let Some(dir) = dir {
+                a.borrow_mut().save_folder(&dir);
             }
         });
     }
     {
         let a = app.clone();
-        ui.on_remove_recent(move |i| a.borrow_mut().remove_recent(i as usize));
+        ui.on_remove_recent(move |i| {
+            let section = if a.borrow().ui().get_home_page() == 0 {
+                -1
+            } else {
+                -2
+            };
+            a.borrow_mut().remove_recent(section, i as usize);
+        });
         // Settings: clipboard copies of the MCP connection snippets.
         let copy = |text: String, app: &App| {
             let ui = app.ui();

@@ -46,10 +46,20 @@ component OpenButton inherits Rectangle {
 }
 
 // A YouTube-style card: thumbnail with watched bar and duration, title and a detail line.
-component RecentCard inherits VerticalLayout {
+component RecentCard inherits Rectangle {
     in property <RecentItem> item;
     callback clicked;
     callback remove;
+
+    // The whole card (thumbnail and text) opens the video.
+    card-ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+
+    VerticalLayout {
     spacing: 8px;
 
     thumb := Rectangle {
@@ -72,7 +82,7 @@ component RecentCard inherits VerticalLayout {
         // Hover veil with a play glyph
         Rectangle {
             background: #00000059;
-            opacity: ta.has-hover ? 1 : 0;
+            opacity: card-ta.has-hover ? 1 : 0;
             animate opacity { duration: Theme.quick; }
             Rectangle {
                 width: 48px;
@@ -112,15 +122,9 @@ component RecentCard inherits VerticalLayout {
                 background: Theme.accent;
             }
         }
-        ta := TouchArea {
-            mouse-cursor: MouseCursor.pointer;
-            clicked => {
-                root.clicked();
-            }
-        }
         // Remove from history (appears on hover)
         Rectangle {
-            visible: ta.has-hover || remove-ta.has-hover;
+            visible: card-ta.has-hover || remove-ta.has-hover;
             x: parent.width - self.width - 8px;
             y: 8px;
             width: 28px;
@@ -156,29 +160,197 @@ component RecentCard inherits VerticalLayout {
         font-size: 12px;
         overflow: elide;
     }
+    }
 }
 
-component FolderRow inherits Rectangle {
-    in property <PanelItem> item;
+export struct FolderSection {
+    name: string,
+    count: string,       // "12 videos"
+    items: [RecentItem],
+    has-more: bool,
+}
+
+export struct SidebarFolder {
+    name: string,
+    active: bool,
+}
+
+component SectionTitle inherits Text {
+    color: Theme.text;
+    font-size: 16px;
+    font-weight: 700;
+}
+
+component LinkButton inherits Rectangle {
+    in property <string> text;
     callback clicked;
-    height: 36px;
-    border-radius: 8px;
-    background: ta.has-hover ? #ffffff10 : transparent;
-    HorizontalLayout {
-        padding-left: 14px;
-        padding-right: 12px;
-        spacing: 10px;
+    width: row.preferred-width + 16px;
+    height: 28px;
+    border-radius: 14px;
+    background: ta.has-hover ? #ffffff14 : transparent;
+    row := HorizontalLayout {
+        alignment: center;
+        spacing: 2px;
+        Text {
+            text: root.text;
+            color: Theme.text-muted;
+            font-size: 13px;
+            vertical-alignment: center;
+        }
         Image {
-            source: Icons.movie;
+            source: Icons.chevron-right;
             width: 18px;
             height: 18px;
             y: (parent.height - 18px) / 2;
-            colorize: root.item.current ? Theme.accent : Theme.text-muted;
+            colorize: Theme.text-muted;
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+component GhostButton inherits Rectangle {
+    in property <image> icon;
+    in property <string> text;
+    callback clicked;
+    width: row.preferred-width + 28px;
+    height: 40px;
+    border-radius: 20px;
+    border-width: 1px;
+    border-color: #ffffff26;
+    background: ta.has-hover ? #ffffff14 : transparent;
+    row := HorizontalLayout {
+        alignment: center;
+        spacing: 8px;
+        Image {
+            source: root.icon;
+            width: 18px;
+            height: 18px;
+            y: (parent.height - 18px) / 2;
+            colorize: Theme.text;
         }
         Text {
-            text: root.item.title;
-            color: root.item.current ? Theme.accent : Theme.text;
-            font-size: 13px;
+            text: root.text;
+            color: Theme.text;
+            vertical-alignment: center;
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+// YouTube's "related videos" row: small thumbnail on the left, text on the right.
+component RelatedRow inherits Rectangle {
+    in property <RecentItem> item;
+    callback clicked;
+    height: 94px;
+    border-radius: 10px;
+    background: ta.has-hover ? #ffffff0d : transparent;
+    HorizontalLayout {
+        padding: 4px;
+        spacing: 14px;
+        Rectangle {
+            width: 152px;
+            border-radius: 8px;
+            clip: true;
+            background: Theme.surface-raised;
+            if !root.item.has-thumb: Image {
+                source: Icons.movie;
+                width: 26px;
+                height: 26px;
+                colorize: #ffffff33;
+            }
+            if root.item.has-thumb: Image {
+                width: parent.width;
+                height: parent.height;
+                source: root.item.thumb;
+                image-fit: cover;
+            }
+            if root.item.duration != "": Rectangle {
+                x: parent.width - self.width - 6px;
+                y: parent.height - self.height - 8px;
+                width: d.preferred-width + 8px;
+                height: 18px;
+                border-radius: 4px;
+                background: #000000c7;
+                d := Text {
+                    text: root.item.duration;
+                    color: white;
+                    font-size: 10px;
+                    font-weight: 600;
+                }
+            }
+            if root.item.progress > 0: Rectangle {
+                y: parent.height - 3px;
+                height: 3px;
+                background: #ffffff40;
+                Rectangle {
+                    x: 0;
+                    width: parent.width * root.item.progress;
+                    background: Theme.accent;
+                }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            spacing: 4px;
+            Text {
+                text: root.item.title;
+                color: Theme.text;
+                font-size: 14px;
+                font-weight: 500;
+                wrap: word-wrap;
+                overflow: elide;
+                max-height: 40px;
+            }
+            Text {
+                text: root.item.detail;
+                color: Theme.text-muted;
+                font-size: 12px;
+                overflow: elide;
+            }
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+component NavItem inherits Rectangle {
+    in property <image> icon;
+    in property <string> text;
+    in property <bool> active;
+    in property <bool> collapsed;
+    callback clicked;
+    height: 40px;
+    border-radius: 10px;
+    background: root.active ? #ffffff1a : ta.has-hover ? #ffffff0d : transparent;
+    HorizontalLayout {
+        padding-left: root.collapsed ? (root.width - 22px) / 2 : 12px;
+        spacing: 14px;
+        Image {
+            source: root.icon;
+            width: 22px;
+            height: 22px;
+            y: (parent.height - 22px) / 2;
+            colorize: root.active ? Theme.accent : Theme.text;
+        }
+        if !root.collapsed: Text {
+            text: root.text;
+            color: Theme.text;
+            font-size: 14px;
+            font-weight: root.active ? 600 : 400;
             vertical-alignment: center;
             overflow: elide;
         }
@@ -191,148 +363,295 @@ component FolderRow inherits Rectangle {
     }
 }
 
-component SectionTitle inherits Text {
-    color: Theme.text-muted;
-    font-size: 12px;
-    font-weight: 600;
-    letter-spacing: 0.06rem;
+// A grid of cards, positioned by index (Slint has no wrapping layout).
+component CardGrid inherits Rectangle {
+    in property <[RecentItem]> items;
+    in property <length> column-width;
+    callback open(int);
+    callback remove(int);
+    in property <bool> removable;
+    property <int> columns: max(1, floor((self.width + 16px) / (240px + 16px)));
+    property <length> card-width: (self.width - (self.columns - 1) * 16px) / self.columns;
+    property <length> card-height: self.card-width * 9 / 16 + 64px;
+    height: ceil(root.items.length / self.columns) * (self.card-height + 20px);
+    for item[i] in root.items: RecentCard {
+        x: mod(i, root.columns) * (root.card-width + 16px);
+        y: floor(i / root.columns) * (root.card-height + 20px);
+        width: root.card-width;
+        height: root.card-height;
+        item: item;
+        clicked => {
+            root.open(i);
+        }
+        remove => {
+            root.remove(i);
+        }
+    }
 }
 
 export component StartScreen inherits Rectangle {
+    in-out property <int> page;               // 0 Home, 1 History, 2 Folder
+    in property <string> page-title;          // folder name on the Folder page
     in property <[RecentItem]> recent;
-    in property <string> folder-name;
-    in property <[PanelItem]> folder-items;
+    in property <[FolderSection]> folders;
+    in property <[SidebarFolder]> saved-folders;
+    in property <[RecentItem]> page-videos;
+    in property <bool> page-folder-saved;
+    in-out property <bool> collapsed;
     callback open-file;
+    callback add-folder;
+    callback nav(int);                        // 0 Home, 1 History
+    callback open-saved(int);
     callback open-recent(int);
     callback remove-recent(int);
-    callback open-folder-item(int);
-
+    callback open-folder-video(int, int);     // section, index
+    callback more-folder(int);
+    callback hide-folder(int);
+    callback open-page-video(int);
+    callback save-page-folder;
 
     background: Theme.bg;
 
-    // No history yet: a calm, centered welcome.
-    if root.recent.length == 0: VerticalLayout {
-        alignment: center;
-        spacing: 20px;
-        HorizontalLayout {
-            alignment: center;
-            Image {
-                source: Icons.logo;
-                width: 72px;
-                height: 72px;
-            }
-        }
-        Text {
-            text: @tr("Drop a video here to play it");
-            color: Theme.text;
-            font-size: 20px;
-            font-weight: 600;
-            horizontal-alignment: center;
-        }
-        HorizontalLayout {
-            alignment: center;
-            OpenButton {
-                clicked => {
-                    root.open-file();
+    HorizontalLayout {
+        // ---- sidebar ----
+        sidebar := Rectangle {
+            width: root.collapsed ? 72px : 232px;
+            animate width { duration: Theme.hover; easing: Ease.standard; }
+            background: Theme.bg;
+            VerticalLayout {
+                padding: 10px;
+                padding-top: 12px;
+                spacing: 4px;
+                NavItem {
+                    icon: Icons.menu;
+                    text: "";
+                    collapsed: true;
+                    width: 44px;
+                    clicked => {
+                        root.collapsed = !root.collapsed;
+                    }
                 }
-            }
-        }
-        Text {
-            text: @tr("or press Ctrl+O");
-            color: Theme.text-muted;
-            font-size: Theme.font-small;
-            horizontal-alignment: center;
-        }
-    }
-
-    // With history: recent videos and the last folder.
-    if root.recent.length > 0: Flickable {
-        // Wheel scrolling only: drag detection delays presses and swallows quick clicks.
-        interactive: false;
-        content-height: page.preferred-height;
-        page := VerticalLayout {
-            property <length> column: min(760px, root.width - 48px);
-            // Clear of the title bar.
-            padding-top: 76px;
-            padding-bottom: 40px;
-            padding-left: (root.width - self.column) / 2;
-            padding-right: (root.width - self.column) / 2;
-            spacing: 12px;
-
-            HorizontalLayout {
-                spacing: 14px;
                 Rectangle {
-                    horizontal-stretch: 1;
+                    height: 6px;
                 }
-                OpenButton {
-                    y: (parent.height - 40px) / 2;
+                NavItem {
+                    icon: Icons.home;
+                    text: @tr("Home");
+                    active: root.page == 0;
+                    collapsed: root.collapsed;
                     clicked => {
-                        root.open-file();
+                        root.nav(0);
                     }
                 }
-            }
-            Rectangle {
-                height: 16px;
-            }
-            SectionTitle {
-                text: @tr("Recently watched");
-            }
-            // Cards, 3 per row (2 when narrow).
-            property <int> columns: page.column > 640px ? 3 : 2;
-            property <length> gap: 16px;
-            property <length> card-width: (page.column - (self.columns - 1) * self.gap) / self.columns;
-            // Positioned by index (Slint has no wrapping layout).
-            property <length> card-height: self.card-width * 9 / 16 + 64px;
-            property <int> rows: ceil(root.recent.length / self.columns);
-            Rectangle {
-                height: page.rows * page.card-height + max(0, page.rows - 1) * 20px;
-                for item[i] in root.recent: RecentCard {
-                    x: mod(i, page.columns) * (page.card-width + page.gap);
-                    y: floor(i / page.columns) * (page.card-height + 20px);
-                    width: page.card-width;
-                    height: page.card-height;
-                    item: item;
+                NavItem {
+                    icon: Icons.history;
+                    text: @tr("History");
+                    active: root.page == 1;
+                    collapsed: root.collapsed;
                     clicked => {
-                        root.open-recent(i);
-                    }
-                    remove => {
-                        root.remove-recent(i);
+                        root.nav(1);
                     }
                 }
+                Rectangle {
+                    height: 1px;
+                    background: Theme.divider;
+                }
+                if !root.collapsed: Text {
+                    text: @tr("Folders");
+                    color: Theme.text-muted;
+                    font-size: 12px;
+                    font-weight: 600;
+                    height: 28px;
+                    vertical-alignment: center;
+                    x: 12px;
+                }
+                for f[i] in root.saved-folders: NavItem {
+                    icon: Icons.folder;
+                    text: f.name;
+                    active: f.active;
+                    collapsed: root.collapsed;
+                    clicked => {
+                        root.open-saved(i);
+                    }
+                }
+                NavItem {
+                    icon: Icons.new-folder;
+                    text: @tr("Open folder");
+                    collapsed: root.collapsed;
+                    clicked => {
+                        root.add-folder();
+                    }
+                }
+                Rectangle {
+                    vertical-stretch: 1;
+                }
             }
-            if root.folder-items.length > 0: VerticalLayout {
-                spacing: 12px;
-                padding-top: 20px;
+        }
+
+        // ---- content ----
+        Flickable {
+            horizontal-stretch: 1;
+            // Wheel scrolling only: drag detection delays presses and swallows quick clicks.
+            interactive: false;
+            content-height: page-col.preferred-height;
+            page-col := VerticalLayout {
+                padding: 28px;
+                padding-top: 22px;
+                spacing: 16px;
+
                 HorizontalLayout {
-                    spacing: 8px;
-                    alignment: start;
-                    SectionTitle {
-                        text: @tr("Last folder");
-                    }
+                    spacing: 10px;
                     Text {
                         horizontal-stretch: 1;
-                        text: root.folder-name;
+                        text: root.page == 0 ? "" : root.page == 1 ? @tr("History") : root.page-title;
                         color: Theme.text;
-                        font-size: 12px;
-                        font-weight: 600;
+                        font-size: 22px;
+                        font-weight: 700;
+                        vertical-alignment: center;
                         overflow: elide;
                     }
-                }
-                VerticalLayout {
-                    spacing: 0px;
-                    for item[i] in root.folder-items: FolderRow {
-                        item: item;
+                    if root.page == 2 && !root.page-folder-saved: GhostButton {
+                        icon: Icons.new-folder;
+                        text: @tr("Add to sidebar");
                         clicked => {
-                            root.open-folder-item(i);
+                            root.save-page-folder();
+                        }
+                    }
+                    OpenButton {
+                        clicked => {
+                            root.open-file();
                         }
                     }
                 }
-            }
-            Text {
-                text: @tr("Drop a video anywhere to play it");
-                color: Theme.text-muted;
-                font-size: 12px;
-                horizontal-alignment: center;
+
+                // ---- Home ----
+                if root.page == 0 && root.recent.length == 0 && root.folders.length == 0: VerticalLayout {
+                    padding-top: 60px;
+                    spacing: 14px;
+                    HorizontalLayout {
+                        alignment: center;
+                        Image {
+                            source: Icons.logo;
+                            width: 72px;
+                            height: 72px;
+                        }
+                    }
+                    Text {
+                        text: @tr("Drop a video here to play it");
+                        color: Theme.text;
+                        font-size: 20px;
+                        font-weight: 600;
+                        horizontal-alignment: center;
+                    }
+                    Text {
+                        text: @tr("or press Ctrl+O");
+                        color: Theme.text-muted;
+                        font-size: Theme.font-small;
+                        horizontal-alignment: center;
+                    }
+                }
+                if root.page == 0 && root.recent.length > 0: VerticalLayout {
+                    spacing: 12px;
+                    HorizontalLayout {
+                        SectionTitle {
+                            horizontal-stretch: 1;
+                            text: @tr("Recently watched");
+                            vertical-alignment: center;
+                        }
+                        LinkButton {
+                            text: @tr("See all");
+                            clicked => {
+                                root.nav(1);
+                            }
+                        }
+                    }
+                    CardGrid {
+                        items: root.recent;
+                        open(i) => {
+                            root.open-recent(i);
+                        }
+                        remove(i) => {
+                            root.remove-recent(i);
+                        }
+                    }
+                }
+                if root.page == 0: VerticalLayout {
+                    spacing: 28px;
+                    for section[s] in root.folders: VerticalLayout {
+                        spacing: 6px;
+                        HorizontalLayout {
+                            spacing: 8px;
+                            Image {
+                                source: Icons.folder;
+                                width: 20px;
+                                height: 20px;
+                                y: (parent.height - 20px) / 2;
+                                colorize: Theme.text-muted;
+                            }
+                            SectionTitle {
+                                text: section.name;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+                            Text {
+                                horizontal-stretch: 1;
+                                text: section.count;
+                                color: Theme.text-muted;
+                                font-size: 12px;
+                                vertical-alignment: center;
+                            }
+                            if section.has-more: LinkButton {
+                                text: @tr("See all");
+                                clicked => {
+                                    root.more-folder(s);
+                                }
+                            }
+                            // Don't suggest this folder any more
+                            hide := Rectangle {
+                                width: 28px;
+                                height: 28px;
+                                border-radius: 14px;
+                                background: hide-ta.has-hover ? #ffffff1a : transparent;
+                                Image {
+                                    source: Icons.close;
+                                    width: 16px;
+                                    height: 16px;
+                                    colorize: Theme.text-muted;
+                                }
+                                hide-ta := TouchArea {
+                                    mouse-cursor: MouseCursor.pointer;
+                                    clicked => {
+                                        root.hide-folder(s);
+                                    }
+                                }
+                            }
+                        }
+                        for item[i] in section.items: RelatedRow {
+                            item: item;
+                            clicked => {
+                                root.open-folder-video(s, i);
+                            }
+                        }
+                    }
+                }
+
+                // ---- History / Folder pages ----
+                if root.page != 0: CardGrid {
+                    items: root.page-videos;
+                    open(i) => {
+                        root.open-page-video(i);
+                    }
+                    remove(i) => {
+                        if root.page == 1 {
+                            root.remove-recent(i);
+                        }
+                    }
+                }
+                if root.page != 0 && root.page-videos.length == 0: Text {
+                    text: root.page == 1 ? @tr("Nothing watched yet") : @tr("No videos in this folder");
+                    color: Theme.text-muted;
+                    horizontal-alignment: center;
+                }
             }
         }
     }

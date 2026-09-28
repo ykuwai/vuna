@@ -235,75 +235,134 @@ pub fn marker_at(app: &App, t: f64) -> Option<String> {
     Some(labels[i].clone()).filter(|l| !l.is_empty())
 }
 
-/// Start screen: recent videos and the last folder.
+/// Home pages: recent cards, folder sections, the sidebar's saved folders, History/folder page.
 fn sync_history(app: &App) {
+    use crate::home::{Page, VideoEntry};
     let ui = app.ui();
-    let slot = app.history.lock().unwrap();
-    let Some(h) = slot.as_ref() else {
-        return;
-    };
     let strings = ui.global::<Strings>();
+    let home = app.home.lock().unwrap();
+    let page_changed = ui.get_home_page()
+        != match app.page {
+            Page::Home => 0,
+            Page::History => 1,
+            Page::Folder(_) => 2,
+        };
+    if home.version == app.home_applied.get() && home.version != 0 && !page_changed {
+        return;
+    }
+    app.home_applied.set(home.version);
     let mut images = app.thumb_images.borrow_mut();
-    let recent: Vec<RecentItem> = h
+    let mut card = |e: &VideoEntry, detail: String| -> RecentItem {
+        let thumb = e.thumbnail.as_ref().and_then(|p| {
+            if let Some(img) = images.get(p) {
+                return Some(img.clone());
+            }
+            let img = slint::Image::load_from_path(p).ok()?;
+            images.insert(p.clone(), img.clone());
+            Some(img)
+        });
+        RecentItem {
+            title: e.title.as_str().into(),
+            detail: detail.into(),
+            progress: e.progress,
+            has_thumb: thumb.is_some(),
+            thumb: thumb.unwrap_or_default(),
+            duration: e
+                .duration
+                .map(|d| Clock(d).to_string())
+                .unwrap_or_default()
+                .into(),
+        }
+    };
+    let resume_detail = |e: &VideoEntry| match e.resume {
+        Some(t) => format!("{} {}", strings.get_resume_from(), Clock(t)),
+        None => e.folder.clone(),
+    };
+    let recent: Vec<RecentItem> = home
         .recent
         .iter()
-        .map(|r| {
-            let thumb = r.thumbnail.as_ref().and_then(|p| {
-                if let Some(img) = images.get(p) {
-                    return Some(img.clone());
-                }
-                let img = slint::Image::load_from_path(p).ok()?;
-                images.insert(p.clone(), img.clone());
-                Some(img)
-            });
-            RecentItem {
-                title: r.title.as_str().into(),
-                detail: match r.resume {
-                    Some(t) => format!("{} {}", strings.get_resume_from(), Clock(t)),
-                    None => r.folder.clone(),
-                }
-                .into(),
-                progress: r.progress,
-                has_thumb: thumb.is_some(),
-                thumb: thumb.unwrap_or_default(),
-                duration: r
-                    .duration
-                    .map(|d| Clock(d).to_string())
-                    .unwrap_or_default()
-                    .into(),
-            }
+        .map(|e| card(e, resume_detail(e)))
+        .collect();
+    let folders: Vec<crate::FolderSection> = home
+        .folders
+        .iter()
+        .map(|f| crate::FolderSection {
+            name: f.name.as_str().into(),
+            count: format!("{} {}", f.total, strings.get_videos_unit()).into(),
+            items: ModelRc::new(VecModel::from(
+                f.videos
+                    .iter()
+                    .map(|e| {
+                        let d = match e.resume {
+                            Some(t) => format!("{} {}", strings.get_resume_from(), Clock(t)),
+                            None => String::new(),
+                        };
+                        card(e, d)
+                    })
+                    .collect::<Vec<_>>(),
+            )),
+            has_more: f.total > f.videos.len(),
+        })
+        .collect();
+    let page_videos: Vec<RecentItem> = home
+        .page_videos
+        .iter()
+        .map(|e| {
+            let d = match (&app.page, e.resume) {
+                (_, Some(t)) => format!("{} {}", strings.get_resume_from(), Clock(t)),
+                (Page::History, None) => e.folder.clone(),
+                _ => String::new(),
+            };
+            card(e, d)
         })
         .collect();
     drop(images);
+    let saved: Vec<crate::SidebarFolder> = home
+        .saved
+        .iter()
+        .map(|(p, name)| crate::SidebarFolder {
+            name: name.as_str().into(),
+            active: app.page == Page::Folder(p.clone()),
+        })
+        .collect();
+    let (page, title, saved_here) = match &app.page {
+        Page::Home => (0, String::new(), false),
+        Page::History => (1, String::new(), false),
+        Page::Folder(dir) => (
+            2,
+            crate::folder::file_name(dir),
+            home.saved.iter().any(|(p, _)| p == dir),
+        ),
+    };
+    drop(home);
     set_model(
         &ui,
         AppWindow::get_recent_items,
         AppWindow::set_recent_items,
         recent,
     );
-    let (name, files) = match &h.last_folder {
-        Some((dir, files)) => (crate::folder::file_name(dir), files.clone()),
-        None => (String::new(), Vec::new()),
-    };
-    ui.set_last_folder_name(name.into());
-    let last = h.recent.first().map(|r| &r.path);
-    let items: Vec<PanelItem> = files
-        .iter()
-        .map(|p| PanelItem {
-            title: crate::folder::file_name(p).into(),
-            detail: Default::default(),
-            current: last == Some(p),
-            bookmark: false,
-            editable: false,
-            removable: false,
-        })
-        .collect();
     set_model(
         &ui,
-        AppWindow::get_last_folder_items,
-        AppWindow::set_last_folder_items,
-        items,
+        AppWindow::get_page_videos,
+        AppWindow::set_page_videos,
+        page_videos,
     );
+    set_model(
+        &ui,
+        AppWindow::get_saved_folders,
+        AppWindow::set_saved_folders,
+        saved,
+    );
+    // Folder sections hold nested models, which don't compare by value: replace when the
+    // section count or names change, or when thumbnails arrive (cheap: a few rows).
+    ui.set_home_folders(ModelRc::new(VecModel::from(folders)));
+    if ui.get_home_page() != page {
+        ui.set_home_page(page);
+    }
+    if ui.get_home_page_title() != title.as_str() {
+        ui.set_home_page_title(title.into());
+    }
+    ui.set_page_folder_saved(saved_here);
 }
 
 /// "English 660Hz (eng)", "日本語 (ja) · external", or "Track 2".
