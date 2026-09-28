@@ -17,3 +17,6 @@ desktop.ini
 !.vscode/extensions.json
 !.vscode/settings.json
 *.swp
+
+# Claude Code agent worktrees
+/.claude/worktrees/
