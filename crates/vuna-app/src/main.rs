@@ -17,6 +17,9 @@ use vuna_player::{Player, Thumbnail, Thumbnailer, VideoRenderer};
 
 slint::include_modules!();
 
+/// A second click within this time makes a double click (full screen) instead of play/pause.
+const DOUBLE_CLICK: Duration = Duration::from_millis(280);
+
 /// Controls stay up this long after the last pointer or key activity while playing.
 const CONTROLS_TIMEOUT: Duration = Duration::from_secs(3);
 
@@ -39,6 +42,10 @@ pub struct App {
     wanted_thumb: Arc<AtomicU64>,
     last_scrub: Instant,
     subtitles_lifted: bool,
+    last_click: Option<Instant>,
+    /// Clicks are ignored until then, right after a double click: the window switching to
+    /// full screen can deliver one more release event.
+    ignore_clicks_until: Instant,
 }
 
 impl App {
@@ -266,6 +273,8 @@ fn main() -> Result<(), slint::PlatformError> {
         wanted_thumb: Arc::new(AtomicU64::new(0)),
         last_scrub: Instant::now(),
         subtitles_lifted: false,
+        last_click: None,
+        ignore_clicks_until: Instant::now(),
     }));
 
     // State sync (triggered from the player thread via `sync-tick`).
@@ -375,6 +384,44 @@ fn main() -> Result<(), slint::PlatformError> {
         ui.on_toggle_pause(move || a.borrow().apply(PlayerCommand::TogglePause));
         let a = app.clone();
         ui.on_toggle_fullscreen(move || a.borrow_mut().toggle_fullscreen());
+        // Clicking the video: wait briefly to see whether it becomes a double click, so a
+        // double click only toggles full screen and never pauses the video.
+        let a = app.clone();
+        let click_timer = Rc::new(slint::Timer::default());
+        ui.on_video_clicked(move || {
+            let mut app = a.borrow_mut();
+            let now = Instant::now();
+            if now < app.ignore_clicks_until {
+                return;
+            }
+            if app.last_click.is_some_and(|t| now - t < DOUBLE_CLICK) {
+                app.last_click = None;
+                app.ignore_clicks_until = now + DOUBLE_CLICK;
+                click_timer.stop();
+                app.toggle_fullscreen();
+                return;
+            }
+            app.last_click = Some(now);
+            let a = a.clone();
+            click_timer.start(slint::TimerMode::SingleShot, DOUBLE_CLICK, move || {
+                let mut app = a.borrow_mut();
+                app.last_click = None;
+                let ui = app.ui();
+                let icons = ui.global::<Icons>();
+                let was_paused = app.state.paused || app.state.eof;
+                tracing::debug!(was_paused, "single click: toggle pause");
+                app.apply(PlayerCommand::TogglePause);
+                app.flash(
+                    if was_paused {
+                        icons.get_play()
+                    } else {
+                        icons.get_pause()
+                    },
+                    "",
+                );
+                app.poke();
+            });
+        });
         let a = app.clone();
         ui.on_toggle_mute(move || a.borrow().apply(PlayerCommand::ToggleMute));
         let a = app.clone();

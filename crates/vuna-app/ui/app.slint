@@ -61,6 +61,7 @@ export component AppWindow inherits Window {
     callback key(string, bool, bool, bool, bool) -> bool; // text, ctrl, shift, alt, meta
     callback sync-tick;
     callback toggle-pause;
+    callback video-clicked;
     callback toggle-fullscreen;
     callback toggle-mute;
     callback toggle-subtitles;
@@ -82,15 +83,11 @@ export component AppWindow inherits Window {
         // Click to play/pause, double-click for full screen (YouTube).
         TouchArea {
             mouse-cursor: root.cursor-hidden ? MouseCursor.none : MouseCursor.default;
+            // Single vs double click is decided in Rust, so a double click never pauses.
             clicked => {
                 keys.focus();
                 if root.has-media {
-                    root.toggle-pause();
-                }
-            }
-            double-clicked => {
-                if root.has-media {
-                    root.toggle-fullscreen();
+                    root.video-clicked();
                 }
             }
         }
@@ -183,7 +180,7 @@ export component AppWindow inherits Window {
     Rectangle {
         visible: root.has-media;
         y: parent.height - self.height;
-        height: 140px;
+        height: 120px;
         opacity: root.controls-visible ? 1 : 0;
         animate opacity { duration: root.controls-visible ? Theme.show : Theme.hide; easing: root.controls-visible ? Ease.decelerate : Ease.accelerate; }
         background: @linear-gradient(0deg, #000000a6 0%, #00000059 45%, #00000000 100%);
@@ -192,17 +189,15 @@ export component AppWindow inherits Window {
         controls-ta := TouchArea {
             clicked => {
                 keys.focus();
-                root.toggle-pause();
-            }
-            double-clicked => {
-                root.toggle-fullscreen();
+                root.video-clicked();
             }
         }
 
         seek := SeekBar {
             x: 16px;
             width: parent.width - 32px;
-            y: parent.height - 64px - self.height;
+            // Bar sits just above the button row, as low as YouTube's.
+            y: parent.height - 41px - self.height;
             segments: root.segments;
             progress: root.progress;
             thumbnail: root.thumbnail;
@@ -226,7 +221,7 @@ export component AppWindow inherits Window {
         HorizontalLayout {
             x: 8px;
             width: parent.width - 16px;
-            y: parent.height - 56px;
+            y: parent.height - 48px;
             height: 48px;
             padding-top: 4px;
             padding-bottom: 4px;
