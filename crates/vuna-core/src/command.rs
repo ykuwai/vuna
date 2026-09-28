@@ -10,8 +10,10 @@ pub const SPEED_STEPS: [f64; 8] = [0.25, 0.5, 0.75, 1.0, 1.25, 1.5, 1.75, 2.0];
 /// Volume change per `↑` / `↓` press, in percent.
 pub const VOLUME_STEP: f64 = 5.0;
 
+/// Serialized adjacently tagged (`{"type": ..., "args": ...}`) so variants that wrap a bare
+/// value (`SetSpeed(1.5)`) serialize too.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(tag = "type", rename_all = "snake_case")]
+#[serde(tag = "type", content = "args", rename_all = "snake_case")]
 pub enum PlayerCommand {
     Open {
         path: PathBuf,
@@ -97,8 +99,46 @@ mod tests {
         let json = serde_json::to_string(&cmd).unwrap();
         assert_eq!(
             json,
-            r#"{"type":"set_subtitle","by":"language","value":"ja"}"#
+            r#"{"type":"set_subtitle","args":{"by":"language","value":"ja"}}"#
         );
         assert_eq!(serde_json::from_str::<PlayerCommand>(&json).unwrap(), cmd);
+    }
+
+    #[test]
+    fn every_variant_roundtrips() {
+        use crate::SeekTarget;
+        let all = [
+            PlayerCommand::Open {
+                path: "/a.mp4".into(),
+                start: Some(1.0),
+            },
+            PlayerCommand::Play,
+            PlayerCommand::Pause,
+            PlayerCommand::TogglePause,
+            PlayerCommand::Stop,
+            PlayerCommand::Seek(SeekTarget::Relative(-10.0)),
+            PlayerCommand::FrameStep { forward: true },
+            PlayerCommand::SetSpeed(1.5),
+            PlayerCommand::StepSpeed { faster: false },
+            PlayerCommand::SetVolume(40.0),
+            PlayerCommand::AdjustVolume(-5.0),
+            PlayerCommand::SetMute(true),
+            PlayerCommand::ToggleMute,
+            PlayerCommand::SetSubtitle(TrackSelection::Off),
+            PlayerCommand::SetSubtitleVisible(false),
+            PlayerCommand::ToggleSubtitle,
+            PlayerCommand::CycleSubtitle,
+            PlayerCommand::ScaleSubtitle(1.1),
+            PlayerCommand::SetAudio(TrackSelection::Id(2)),
+            PlayerCommand::CycleAudio,
+        ];
+        for cmd in all {
+            let json = serde_json::to_string(&cmd).expect("serialize");
+            assert_eq!(
+                serde_json::from_str::<PlayerCommand>(&json).unwrap(),
+                cmd,
+                "{json}"
+            );
+        }
     }
 }

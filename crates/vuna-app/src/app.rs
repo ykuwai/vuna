@@ -8,7 +8,9 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use vuna_core::{Bookmark, Clock, MediaId, PlayerCommand, PlayerState, SeekTarget, TabId};
+use vuna_core::{
+    AppStatus, Bookmark, Clock, MediaId, PlayerCommand, PlayerState, SeekTarget, TabId, TabStatus,
+};
 use vuna_library::Library;
 
 /// Controls stay up this long after the last pointer or key activity while playing.
@@ -59,6 +61,8 @@ pub struct App {
     pending_opens: Arc<Mutex<Vec<OpenReady>>>,
     /// Start-screen data (recent videos, last folder), built on a worker thread.
     pub history: Arc<Mutex<Option<crate::history::History>>>,
+    /// Snapshot for the MCP server's `get_status`, refreshed on every sync.
+    pub mcp_status: Option<Arc<Mutex<AppStatus>>>,
 }
 
 impl App {
@@ -87,6 +91,7 @@ impl App {
             },
             pending_opens: Arc::default(),
             history: Arc::default(),
+            mcp_status: None,
         })
     }
 
@@ -129,6 +134,7 @@ impl App {
         self.finish_opens();
         self.record_details();
         self.refresh_folder();
+        self.publish_status();
         view::sync(self);
     }
 
@@ -210,6 +216,11 @@ impl App {
     /// Opens a video in the visible tab (or adds a subtitle file to it). The fingerprint is
     /// computed on a worker thread; playback starts from the saved position when there is one.
     pub fn open(&mut self, path: &Path) {
+        self.open_at(path, None);
+    }
+
+    /// Like [`App::open`], but `start` (seconds) overrides the saved position.
+    pub fn open_at(&mut self, path: &Path, start: Option<f64>) {
         if has_extension(path, SUBTITLE_EXTENSIONS) {
             self.tab().player.add_subtitle(path);
             return;
@@ -224,7 +235,10 @@ impl App {
         tab.opening = Some(path.clone());
         let tab_id = tab.id;
         std::thread::spawn(move || {
-            let ready = prepare_open(tab_id, path, library.as_deref());
+            let mut ready = prepare_open(tab_id, path, library.as_deref());
+            if start.is_some() {
+                ready.start = start;
+            }
             pending.lock().unwrap().push(ready);
             let _ = slint::invoke_from_event_loop(move || {
                 if let Some(ui) = ui.upgrade() {
@@ -362,6 +376,95 @@ impl App {
                 }
             });
         });
+    }
+
+    fn publish_status(&self) {
+        let Some(slot) = &self.mcp_status else {
+            return;
+        };
+        let has_media = self.ui().get_has_media();
+        let status = AppStatus {
+            tabs: self
+                .tabs
+                .iter()
+                .enumerate()
+                .filter(|(_, t)| has_media || t.state.media.is_some())
+                .map(|(i, t)| {
+                    let mut state = t.state.clone();
+                    if let Some(media) = state.media.as_mut() {
+                        media.id = t.media.clone();
+                    }
+                    TabStatus {
+                        tab: t.id,
+                        active: i == self.active,
+                        state,
+                    }
+                })
+                .collect(),
+        };
+        *slot.lock().unwrap() = status;
+    }
+
+    fn tab_index(&self, tab: Option<TabId>) -> Result<usize, String> {
+        match tab {
+            None => Ok(self.active),
+            Some(id) => self
+                .tabs
+                .iter()
+                .position(|t| t.id == id)
+                .ok_or_else(|| format!("there is no tab {id}")),
+        }
+    }
+
+    /// A command from the MCP server, run on the UI thread.
+    pub fn mcp_apply(&mut self, tab: Option<TabId>, cmd: PlayerCommand) -> Result<(), String> {
+        let index = self.tab_index(tab)?;
+        if let PlayerCommand::Open { path, start } = cmd {
+            if !path.is_file() {
+                return Err(format!("file not found: {}", path.display()));
+            }
+            self.active = index;
+            self.open_at(&path, start);
+            return Ok(());
+        }
+        if !self.ui().get_has_media() {
+            return Err("no video is open; use `open` first".into());
+        }
+        let tab = &self.tabs[index];
+        match cmd {
+            // Bookmarks count as chapters.
+            PlayerCommand::Seek(SeekTarget::Chapter(n)) if index == self.active => {
+                self.jump_marker(n)
+            }
+            cmd => tab.apply(cmd),
+        }
+        self.poke();
+        Ok(())
+    }
+
+    pub fn mcp_bookmarks(&self, tab: Option<TabId>) -> Result<Vec<Bookmark>, String> {
+        let index = self.tab_index(tab)?;
+        Ok(self.tabs[index].bookmarks.clone())
+    }
+
+    pub fn mcp_add_bookmark(
+        &mut self,
+        tab: Option<TabId>,
+        time: Option<f64>,
+        title: Option<String>,
+    ) -> Result<Bookmark, String> {
+        let index = self.tab_index(tab)?;
+        let lib = self.library.clone().ok_or("the library is not available")?;
+        let t = &mut self.tabs[index];
+        let id = t.media.clone().ok_or("no video is open")?;
+        let time = time.unwrap_or(t.state.position);
+        let bookmark = lib
+            .add_bookmark(&id, time, title.as_deref())
+            .map_err(|e| e.to_string())?;
+        t.bookmarks.push(bookmark.clone());
+        t.bookmarks.sort_by(|a, b| a.time.total_cmp(&b.time));
+        self.sync();
+        Ok(bookmark)
     }
 
     /// Before quitting: save every tab.

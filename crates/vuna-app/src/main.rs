@@ -5,6 +5,7 @@ mod app;
 mod folder;
 mod history;
 mod keys;
+mod mcp_host;
 mod tab;
 mod view;
 
@@ -328,6 +329,31 @@ fn main() -> Result<(), slint::PlatformError> {
         });
     }
 
+    // MCP server: lets Claude Code and other assistants control playback.
+    let _mcp = {
+        let host = mcp_host::AppHost::new(ui.as_weak(), app.borrow().library.clone());
+        app.borrow_mut().mcp_status = Some(host.status.clone());
+        let queue = host.queue();
+        let a = app.clone();
+        ui.on_mcp_tick(move || mcp_host::drain(&mut a.borrow_mut(), &queue));
+        let config = vuna_mcp::ServerConfig {
+            port: vuna_mcp::DEFAULT_PORT,
+            token: mcp_host::load_or_create_token(),
+        };
+        match vuna_mcp::spawn(Arc::new(host), config) {
+            Ok(handle) => {
+                ui.set_mcp_command(handle.claude_add_command().into());
+                tracing::info!("MCP server on 127.0.0.1:{}", handle.port());
+                Some(handle)
+            }
+            Err(e) => {
+                tracing::warn!("MCP server not started: {e}");
+                ui.set_mcp_command(format!("{e}").into());
+                None
+            }
+        }
+    };
+
     // Start-screen history; recent items open like any other file.
     {
         let a = app.clone();
@@ -376,6 +402,7 @@ fn main() -> Result<(), slint::PlatformError> {
 
     ui.run()?;
     app.borrow_mut().shutdown();
+    drop(_mcp);
     drop(controls_timer);
     Ok(())
 }

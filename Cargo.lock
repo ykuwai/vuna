@@ -5545,6 +5545,8 @@ dependencies = [
 name = "vuna-app"
 version = "0.1.0"
 dependencies = [
+ "directories",
+ "getrandom 0.4.3",
  "rfd",
  "slint",
  "slint-build",
@@ -5552,6 +5554,7 @@ dependencies = [
  "tracing-subscriber",
  "vuna-core",
  "vuna-library",
+ "vuna-mcp",
  "vuna-player",
  "winresource",
 ]

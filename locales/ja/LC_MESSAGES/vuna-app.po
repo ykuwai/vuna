@@ -158,3 +158,15 @@ msgstr "前回のフォルダ"
 msgctxt "StartScreen"
 msgid "Drop a video anywhere to play it"
 msgstr "動画をドロップすると、すぐに再生できます"
+
+msgctxt "SettingsMenu"
+msgid "AI assistant (MCP)"
+msgstr "AI 連携（MCP）"
+
+msgctxt "SettingsMenu"
+msgid "Run this once in a terminal to let Claude Code control vuna:"
+msgstr "Claude Code から vuna を操作するには、ターミナルで次を一度だけ実行します："
+
+msgctxt "SettingsMenu"
+msgid "Select it and press Ctrl+C to copy."
+msgstr "選択して Ctrl+C でコピーできます。"

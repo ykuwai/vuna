@@ -75,6 +75,8 @@ export component AppWindow inherits Window {
     in property <[RecentItem]> recent-items;
     in property <string> last-folder-name;
     in property <[PanelItem]> last-folder-items;
+    // "claude mcp add ..." for connecting an AI assistant (or why the server isn't running)
+    in property <string> mcp-command;
     // Settings menu
     in-out property <bool> settings-open;
     in-out property <int> settings-page;
@@ -91,6 +93,7 @@ export component AppWindow inherits Window {
 
     callback key(string, bool, bool, bool, bool) -> bool; // text, ctrl, shift, alt, meta
     callback sync-tick;
+    callback mcp-tick;
     callback toggle-pause;
     callback window-drag;
     callback window-minimize;
@@ -366,6 +369,7 @@ export component AppWindow inherits Window {
         speeds: root.speed-items;
         audio-tracks: root.audio-items;
         subtitle-tracks: root.subtitle-items;
+        mcp-command: root.mcp-command;
         pick(page, index) => {
             root.settings-pick(page, index);
             keys.focus();
