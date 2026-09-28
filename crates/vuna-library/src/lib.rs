@@ -64,6 +64,14 @@ const BUSY_TIMEOUT: Duration = Duration::from_secs(5);
 /// File name inside the data directory.
 const DB_FILE: &str = "library.sqlite3";
 
+/// A folder shown on Home or in the sidebar.
+#[derive(Debug, Clone, PartialEq)]
+pub struct FolderEntry {
+    pub path: PathBuf,
+    /// Unix seconds: last video opened there (recent folders) or when it was added (saved).
+    pub last_used: i64,
+}
+
 /// Thread-safe handle; cheap to share behind an `Arc`. Used from the UI thread and the MCP thread.
 pub struct Library {
     conn: Mutex<Connection>,
@@ -485,6 +493,42 @@ impl Library {
         )
         .map_err(db)?;
         tx.commit().map_err(db)
+    }
+
+    /// Watch history, most recently opened first, `limit` items starting at `offset`
+    /// (the History page pages through it). Same items as `search("", ..)`.
+    pub fn history(&self, _limit: usize, _offset: usize) -> Result<Vec<KnownMedia>> {
+        todo!("folders round")
+    }
+
+    /// Folders that recently held opened videos, most recent first, excluding hidden ones.
+    /// A folder's time is the latest `last_seen` of any path inside it (direct children only).
+    pub fn recent_folders(&self, _limit: usize) -> Result<Vec<FolderEntry>> {
+        todo!("folders round")
+    }
+
+    /// Hides a folder from the recent-folders list (x on Home). Opening a video there later does
+    /// not bring it back; `unhide_folder` does.
+    pub fn hide_folder(&self, _dir: &Path) -> Result<()> {
+        todo!("folders round")
+    }
+
+    pub fn unhide_folder(&self, _dir: &Path) -> Result<()> {
+        todo!("folders round")
+    }
+
+    /// Folders the user added with "Open folder" (the future sidebar channels), in add order.
+    pub fn saved_folders(&self) -> Result<Vec<FolderEntry>> {
+        todo!("folders round")
+    }
+
+    /// Adds (or re-adds, which also unhides) a folder; returns it.
+    pub fn save_folder(&self, _dir: &Path) -> Result<FolderEntry> {
+        todo!("folders round")
+    }
+
+    pub fn remove_saved_folder(&self, _dir: &Path) -> Result<()> {
+        todo!("folders round")
     }
 
     /// Paths `media` has been seen at, most recent first.
