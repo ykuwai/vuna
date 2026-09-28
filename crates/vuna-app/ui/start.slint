@@ -1,0 +1,278 @@
+// The start screen: recently watched videos and the last folder, so you can pick up right away.
+
+import { Theme, Ease } from "theme.slint";
+import { Icons } from "icons.slint";
+import { PanelItem } from "panel.slint";
+
+export struct RecentItem {
+    title: string,
+    detail: string,   // "Continue 12:34" or the folder name
+    progress: float,  // 0..1
+}
+
+component OpenButton inherits Rectangle {
+    callback clicked;
+    width: row.preferred-width + 36px;
+    height: 40px;
+    border-radius: 20px;
+    background: ta.pressed ? Theme.accent.darker(20%) : ta.has-hover ? Theme.accent.brighter(8%) : Theme.accent;
+    animate background { duration: Theme.quick; }
+    row := HorizontalLayout {
+        alignment: center;
+        spacing: 8px;
+        Image {
+            source: Icons.open-folder;
+            width: 20px;
+            height: 20px;
+            y: (parent.height - 20px) / 2;
+            colorize: Theme.bg;
+        }
+        Text {
+            text: @tr("Open a file");
+            color: Theme.bg;
+            font-weight: 600;
+            vertical-alignment: center;
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+component RecentRow inherits Rectangle {
+    in property <RecentItem> item;
+    callback clicked;
+    height: 60px;
+    border-radius: 10px;
+    background: ta.has-hover ? #ffffff10 : transparent;
+    animate background { duration: Theme.quick; }
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 16px;
+        spacing: 14px;
+        Rectangle {
+            width: 40px;
+            height: 40px;
+            y: (parent.height - 40px) / 2;
+            border-radius: 8px;
+            background: Theme.surface-raised;
+            Image {
+                source: Icons.play;
+                width: 22px;
+                height: 22px;
+                colorize: ta.has-hover ? Theme.accent : Theme.text-muted;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            spacing: 4px;
+            Text {
+                text: root.item.title;
+                color: Theme.text;
+                font-size: 14px;
+                font-weight: 500;
+                overflow: elide;
+            }
+            Text {
+                text: root.item.detail;
+                color: Theme.text-muted;
+                font-size: 12px;
+                overflow: elide;
+            }
+            // Watched progress, like the bar under YouTube thumbnails.
+            Rectangle {
+                height: 3px;
+                border-radius: 1.5px;
+                background: root.item.progress > 0 ? #ffffff1f : transparent;
+                Rectangle {
+                    x: 0;
+                    width: parent.width * root.item.progress;
+                    border-radius: 1.5px;
+                    background: Theme.accent;
+                }
+            }
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+component FolderRow inherits Rectangle {
+    in property <PanelItem> item;
+    callback clicked;
+    height: 36px;
+    border-radius: 8px;
+    background: ta.has-hover ? #ffffff10 : transparent;
+    HorizontalLayout {
+        padding-left: 14px;
+        padding-right: 12px;
+        spacing: 10px;
+        Image {
+            source: Icons.movie;
+            width: 18px;
+            height: 18px;
+            y: (parent.height - 18px) / 2;
+            colorize: root.item.current ? Theme.accent : Theme.text-muted;
+        }
+        Text {
+            text: root.item.title;
+            color: root.item.current ? Theme.accent : Theme.text;
+            font-size: 13px;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+component SectionTitle inherits Text {
+    color: Theme.text-muted;
+    font-size: 12px;
+    font-weight: 600;
+    letter-spacing: 0.06rem;
+}
+
+export component StartScreen inherits Rectangle {
+    in property <[RecentItem]> recent;
+    in property <string> folder-name;
+    in property <[PanelItem]> folder-items;
+    callback open-file;
+    callback open-recent(int);
+    callback open-folder-item(int);
+
+    background: Theme.bg;
+
+    // No history yet: a calm, centered welcome.
+    if root.recent.length == 0: VerticalLayout {
+        alignment: center;
+        spacing: 20px;
+        HorizontalLayout {
+            alignment: center;
+            Image {
+                source: Icons.logo;
+                width: 72px;
+                height: 72px;
+            }
+        }
+        Text {
+            text: @tr("Drop a video here to play it");
+            color: Theme.text;
+            font-size: 20px;
+            font-weight: 600;
+            horizontal-alignment: center;
+        }
+        HorizontalLayout {
+            alignment: center;
+            OpenButton {
+                clicked => {
+                    root.open-file();
+                }
+            }
+        }
+        Text {
+            text: @tr("or press Ctrl+O");
+            color: Theme.text-muted;
+            font-size: Theme.font-small;
+            horizontal-alignment: center;
+        }
+    }
+
+    // With history: recent videos and the last folder.
+    if root.recent.length > 0: Flickable {
+        content-height: page.preferred-height;
+        page := VerticalLayout {
+            property <length> column: min(760px, root.width - 48px);
+            padding-top: 40px;
+            padding-bottom: 40px;
+            padding-left: (root.width - self.column) / 2;
+            padding-right: (root.width - self.column) / 2;
+            spacing: 12px;
+
+            HorizontalLayout {
+                spacing: 14px;
+                Image {
+                    source: Icons.logo;
+                    width: 40px;
+                    height: 40px;
+                }
+                Text {
+                    text: "vuna";
+                    color: Theme.text;
+                    font-size: 22px;
+                    font-weight: 700;
+                    vertical-alignment: center;
+                }
+                Rectangle {
+                    horizontal-stretch: 1;
+                }
+                OpenButton {
+                    y: (parent.height - 40px) / 2;
+                    clicked => {
+                        root.open-file();
+                    }
+                }
+            }
+            Rectangle {
+                height: 16px;
+            }
+            SectionTitle {
+                text: @tr("Recently watched");
+            }
+            VerticalLayout {
+                spacing: 2px;
+                for item[i] in root.recent: RecentRow {
+                    item: item;
+                    clicked => {
+                        root.open-recent(i);
+                    }
+                }
+            }
+            if root.folder-items.length > 0: VerticalLayout {
+                spacing: 12px;
+                padding-top: 20px;
+                HorizontalLayout {
+                    spacing: 8px;
+                    alignment: start;
+                    SectionTitle {
+                        text: @tr("Last folder");
+                    }
+                    Text {
+                        horizontal-stretch: 1;
+                        text: root.folder-name;
+                        color: Theme.text;
+                        font-size: 12px;
+                        font-weight: 600;
+                        overflow: elide;
+                    }
+                }
+                VerticalLayout {
+                    spacing: 0px;
+                    for item[i] in root.folder-items: FolderRow {
+                        item: item;
+                        clicked => {
+                            root.open-folder-item(i);
+                        }
+                    }
+                }
+            }
+            Text {
+                text: @tr("Drop a video anywhere to play it");
+                color: Theme.text-muted;
+                font-size: 12px;
+                horizontal-alignment: center;
+            }
+        }
+    }
+}

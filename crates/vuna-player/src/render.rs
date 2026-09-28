@@ -2,34 +2,47 @@
 //!
 //! The UI toolkit calls [`VideoRenderer::render`] right before it paints its own widgets, so the
 //! video ends up underneath the controls in the same window.
+//!
+//! This talks to `libmpv2_sys` directly because the UI must never wait on mpv: rendering passes
+//! `MPV_RENDER_PARAM_BLOCK_FOR_TARGET_TIME = 0`, which libmpv2's safe wrapper can't express. With
+//! mpv's default (blocking until the frame's display time) every UI repaint — e.g. the seek bar
+//! following the mouse — was held back by video frame pacing.
 
 use crate::{Error, Player};
 use libmpv2::Mpv;
-use libmpv2::render::{OpenGLInitParams, RenderContext, RenderParam, RenderParamApiType};
-use std::ffi::{CStr, CString, c_void};
+use libmpv2_sys as sys;
+use std::ffi::{CStr, CString, c_int, c_void};
+use std::ptr;
 use std::sync::Arc;
 
 /// Resolves OpenGL function names, e.g. `eglGetProcAddress`.
 pub type GetProcAddress<'a> = &'a dyn Fn(&CStr) -> *const c_void;
 
+type UpdateFn = Box<dyn Fn() + Send + 'static>;
+
 pub struct VideoRenderer {
-    // Declared before `_mpv` so it is dropped first: the context borrows the mpv core.
-    ctx: RenderContext<'static>,
+    ctx: *mut sys::mpv_render_context,
+    /// Owned by us, borrowed by mpv as the update callback's context; freed after `ctx`.
+    update: *mut UpdateFn,
+    /// Keeps the mpv core alive while the render context exists.
     _mpv: Arc<Mpv>,
 }
 
-/// Carries the borrowed `get_proc_address` through libmpv2's `'static` context type.
-/// mpv resolves all GL functions inside `mpv_render_context_create`, so the pointer is only
-/// dereferenced while [`VideoRenderer::new`] runs.
-#[derive(Clone, Copy)]
-struct ProcCtx(*const (dyn Fn(&CStr) -> *const c_void + 'static));
+unsafe extern "C" fn get_proc_address(
+    ctx: *mut c_void,
+    name: *const std::ffi::c_char,
+) -> *mut c_void {
+    // SAFETY: `ctx` points at a `GetProcAddress` that lives for the duration of
+    // mpv_render_context_create, the only time mpv calls this (it resolves all GL functions then).
+    let gl = unsafe { &*(ctx as *const GetProcAddress<'_>) };
+    let name = unsafe { CStr::from_ptr(name) };
+    gl(name) as *mut c_void
+}
 
-fn get_proc_address(ctx: &ProcCtx, name: &str) -> *mut c_void {
-    let Ok(name) = CString::new(name) else {
-        return std::ptr::null_mut();
-    };
-    // SAFETY: see `ProcCtx`.
-    unsafe { (*ctx.0)(&name) as *mut c_void }
+unsafe extern "C" fn update_trampoline(ctx: *mut c_void) {
+    // SAFETY: `ctx` is the `update` box, alive until after the render context is freed.
+    let f = unsafe { &*(ctx as *const UpdateFn) };
+    f();
 }
 
 impl VideoRenderer {
@@ -42,35 +55,95 @@ impl VideoRenderer {
         on_update: impl Fn() + Send + 'static,
     ) -> Result<Self, Error> {
         let mpv = player.mpv().clone();
-        // SAFETY: lifetime erasure only; the closure is not used after this function returns.
-        let proc_ctx = ProcCtx(unsafe {
-            std::mem::transmute::<
-                *const (dyn Fn(&CStr) -> *const c_void + '_),
-                *const (dyn Fn(&CStr) -> *const c_void + 'static),
-            >(gl as *const _)
-        });
-        // SAFETY: the context never outlives `mpv`, which this struct keeps alive (drop order).
-        let core: &'static Mpv = unsafe { &*Arc::as_ptr(&mpv) };
-        let mut ctx = core.create_render_context(vec![
-            RenderParam::ApiType(RenderParamApiType::OpenGl),
-            RenderParam::InitParams(OpenGLInitParams {
-                get_proc_address,
-                ctx: proc_ctx,
-            }),
-        ])?;
-        ctx.set_update_callback(on_update);
+        let api = CString::new("opengl").expect("static string");
+        let mut init = sys::mpv_opengl_init_params {
+            get_proc_address: Some(get_proc_address),
+            get_proc_address_ctx: &gl as *const GetProcAddress<'_> as *mut c_void,
+        };
+        let mut params = [
+            sys::mpv_render_param {
+                type_: sys::mpv_render_param_type_MPV_RENDER_PARAM_API_TYPE,
+                data: api.as_ptr() as *mut c_void,
+            },
+            sys::mpv_render_param {
+                type_: sys::mpv_render_param_type_MPV_RENDER_PARAM_OPENGL_INIT_PARAMS,
+                data: &mut init as *mut _ as *mut c_void,
+            },
+            sys::mpv_render_param {
+                type_: 0,
+                data: ptr::null_mut(),
+            },
+        ];
+        let mut ctx: *mut sys::mpv_render_context = ptr::null_mut();
+        // SAFETY: valid handle and a zero-terminated parameter list whose data outlives the call.
+        let err = unsafe {
+            sys::mpv_render_context_create(&mut ctx, mpv.ctx.as_ptr(), params.as_mut_ptr())
+        };
+        if err < 0 || ctx.is_null() {
+            return Err(Error::Other(format!(
+                "mpv_render_context_create failed ({err})"
+            )));
+        }
+        let update: *mut UpdateFn = Box::into_raw(Box::new(Box::new(on_update)));
+        // SAFETY: `update` stays valid until Drop, which unregisters it by freeing the context first.
+        unsafe {
+            sys::mpv_render_context_set_update_callback(
+                ctx,
+                Some(update_trampoline),
+                update as *mut c_void,
+            );
+        }
         player.renderer_attached();
-        Ok(VideoRenderer { ctx, _mpv: mpv })
+        Ok(VideoRenderer {
+            ctx,
+            update,
+            _mpv: mpv,
+        })
     }
 
     /// Draws the current frame into framebuffer `fbo` (0 = the window) of `width`×`height`
-    /// physical pixels.
+    /// physical pixels. Never waits for the frame's display time.
     pub fn render(&self, fbo: i32, width: u32, height: u32) {
-        if let Err(e) = self
-            .ctx
-            .render::<ProcCtx>(fbo, width as i32, height as i32, true)
-        {
-            tracing::warn!("mpv render failed: {e}");
+        let mut target = sys::mpv_opengl_fbo {
+            fbo,
+            w: width as c_int,
+            h: height as c_int,
+            internal_format: 0,
+        };
+        let mut flip_y: c_int = 1;
+        let mut block: c_int = 0;
+        let mut params = [
+            sys::mpv_render_param {
+                type_: sys::mpv_render_param_type_MPV_RENDER_PARAM_OPENGL_FBO,
+                data: &mut target as *mut _ as *mut c_void,
+            },
+            sys::mpv_render_param {
+                type_: sys::mpv_render_param_type_MPV_RENDER_PARAM_FLIP_Y,
+                data: &mut flip_y as *mut _ as *mut c_void,
+            },
+            sys::mpv_render_param {
+                type_: sys::mpv_render_param_type_MPV_RENDER_PARAM_BLOCK_FOR_TARGET_TIME,
+                data: &mut block as *mut _ as *mut c_void,
+            },
+            sys::mpv_render_param {
+                type_: 0,
+                data: ptr::null_mut(),
+            },
+        ];
+        // SAFETY: live context; parameters outlive the call.
+        let err = unsafe { sys::mpv_render_context_render(self.ctx, params.as_mut_ptr()) };
+        if err < 0 {
+            tracing::warn!("mpv render failed ({err})");
+        }
+    }
+}
+
+impl Drop for VideoRenderer {
+    fn drop(&mut self) {
+        // SAFETY: freeing the context also guarantees the update callback is no longer called.
+        unsafe {
+            sys::mpv_render_context_free(self.ctx);
+            drop(Box::from_raw(self.update));
         }
     }
 }

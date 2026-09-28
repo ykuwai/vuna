@@ -127,53 +127,49 @@ impl Player {
                 }
                 Ok(())
             }
-            PlayerCommand::Play => self.mpv.set_property("pause", false),
-            PlayerCommand::Pause => self.mpv.set_property("pause", true),
+            PlayerCommand::Play => self.set_flag_async("pause", false),
+            PlayerCommand::Pause => self.set_flag_async("pause", true),
             PlayerCommand::TogglePause => {
                 // Like YouTube: play from the start again when the video has ended.
                 if self.shared.state().eof {
-                    let _ = self.mpv.command("seek", &["0", "absolute"]);
-                    self.mpv.set_property("pause", false)
+                    let _ = self.command_async(&["seek", "0", "absolute"]);
+                    self.set_flag_async("pause", false)
                 } else {
-                    self.mpv.command("cycle", &["pause"])
+                    self.command_async(&["cycle", "pause"])
                 }
             }
-            PlayerCommand::Stop => self.mpv.command("stop", &[]),
+            PlayerCommand::Stop => self.command_async(&["stop"]),
             PlayerCommand::Seek(target) => {
                 let t = self.resolve(target);
-                self.mpv
-                    .command("seek", &[&format!("{t:.3}"), "absolute+exact"])
+                self.command_async(&["seek", &format!("{t:.3}"), "absolute+exact"])
             }
-            PlayerCommand::FrameStep { forward } => self.mpv.command(
-                if forward {
-                    "frame-step"
-                } else {
-                    "frame-back-step"
-                },
-                &[],
-            ),
-            PlayerCommand::SetSpeed(s) => self.mpv.set_property("speed", s.clamp(0.1, 4.0)),
+            PlayerCommand::FrameStep { forward } => self.command_async(&[if forward {
+                "frame-step"
+            } else {
+                "frame-back-step"
+            }]),
+            PlayerCommand::SetSpeed(s) => self.set_async("speed", s.clamp(0.1, 4.0)),
             PlayerCommand::StepSpeed { faster } => {
                 let current = self.shared.state().speed;
-                self.mpv.set_property("speed", step_speed(current, faster))
+                self.set_async("speed", step_speed(current, faster))
             }
-            PlayerCommand::SetVolume(v) => self.mpv.set_property("volume", v.clamp(0.0, 100.0)),
+            PlayerCommand::SetVolume(v) => self.set_async("volume", v.clamp(0.0, 100.0)),
             PlayerCommand::AdjustVolume(d) => {
                 let v = (self.shared.state().volume + d).clamp(0.0, 100.0);
-                let _ = self.mpv.set_property("mute", false);
-                self.mpv.set_property("volume", v)
+                let _ = self.set_flag_async("mute", false);
+                self.set_async("volume", v)
             }
-            PlayerCommand::SetMute(m) => self.mpv.set_property("mute", m),
-            PlayerCommand::ToggleMute => self.mpv.command("cycle", &["mute"]),
+            PlayerCommand::SetMute(m) => self.set_flag_async("mute", m),
+            PlayerCommand::ToggleMute => self.command_async(&["cycle", "mute"]),
             PlayerCommand::SetSubtitle(sel) => self.select(TrackKind::Subtitle, sel),
-            PlayerCommand::SetSubtitleVisible(v) => self.mpv.set_property("sub-visibility", v),
+            PlayerCommand::SetSubtitleVisible(v) => self.set_flag_async("sub-visibility", v),
             PlayerCommand::ToggleSubtitle => self.toggle_subtitle(),
-            PlayerCommand::CycleSubtitle => self.mpv.command("cycle", &["sub"]),
+            PlayerCommand::CycleSubtitle => self.command_async(&["cycle", "sub"]),
             PlayerCommand::ScaleSubtitle(f) => {
-                self.mpv.command("multiply", &["sub-scale", &f.to_string()])
+                self.command_async(&["multiply", "sub-scale", &f.to_string()])
             }
             PlayerCommand::SetAudio(sel) => self.select(TrackKind::Audio, sel),
-            PlayerCommand::CycleAudio => self.mpv.command("cycle", &["audio"]),
+            PlayerCommand::CycleAudio => self.command_async(&["cycle", "audio"]),
         };
         if let Err(e) = result {
             tracing::warn!("mpv command failed: {e}");
@@ -183,9 +179,7 @@ impl Player {
     /// Fast, approximate seek for dragging the seek bar. Follow it with an exact
     /// [`PlayerCommand::Seek`] when the drag ends.
     pub fn scrub(&self, seconds: f64) {
-        let _ = self
-            .mpv
-            .command("seek", &[&format!("{seconds:.3}"), "absolute+keyframes"]);
+        let _ = self.command_async(&["seek", &format!("{seconds:.3}"), "absolute+keyframes"]);
     }
 
     /// Keeps subtitles clear of controls covering the bottom `fraction` (0..1) of the video,
@@ -194,6 +188,36 @@ impl Player {
         // sub-margin-y is in script pixels of a 720-line canvas; 22 is mpv's default.
         let margin = 22.0 + fraction.clamp(0.0, 0.5) * 720.0;
         let _ = self.mpv.set_property("sub-margin-y", margin.round() as i64);
+    }
+
+    /// `set <name> <value>` without waiting for mpv.
+    fn set_async(&self, name: &str, value: impl std::fmt::Display) -> libmpv2::Result<()> {
+        let value = value.to_string();
+        self.command_async(&["set", name, &value])
+    }
+
+    /// Boolean properties take `yes` / `no`.
+    fn set_flag_async(&self, name: &str, value: bool) -> libmpv2::Result<()> {
+        self.command_async(&["set", name, if value { "yes" } else { "no" }])
+    }
+
+    /// Queues a command without waiting for mpv to run it. The UI thread must never block on the
+    /// mpv core, which can be busy decoding (e.g. while seeking repeatedly during a drag).
+    fn command_async(&self, args: &[&str]) -> libmpv2::Result<()> {
+        let owned: Vec<std::ffi::CString> = args
+            .iter()
+            .map(|a| std::ffi::CString::new(*a))
+            .collect::<Result<_, _>>()
+            .map_err(|_| libmpv2::Error::Null)?;
+        let mut ptrs: Vec<*const std::ffi::c_char> = owned.iter().map(|c| c.as_ptr()).collect();
+        ptrs.push(std::ptr::null());
+        // SAFETY: valid handle; mpv copies the arguments before returning.
+        let err =
+            unsafe { libmpv2_sys::mpv_command_async(self.mpv.ctx.as_ptr(), 0, ptrs.as_mut_ptr()) };
+        if err < 0 {
+            tracing::warn!("mpv async command {:?} failed ({err})", args.first());
+        }
+        Ok(())
     }
 
     /// Loads an external subtitle file for the current video and shows it.

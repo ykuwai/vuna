@@ -5,7 +5,8 @@ use slint::{ComponentHandle, Image, Rgba8Pixel, SharedPixelBuffer};
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use vuna_core::{PlayerCommand, PlayerState, TabId};
+use std::time::Instant;
+use vuna_core::{Bookmark, MediaId, PlayerCommand, PlayerState, TabId};
 use vuna_player::{GetProcAddress, Player, Thumbnail, Thumbnailer, VideoRenderer};
 
 pub struct Tab {
@@ -19,6 +20,18 @@ pub struct Tab {
     thumbnailer: Option<(PathBuf, Thumbnailer)>,
     /// Latest requested thumbnail time (f64 bits); frames for older requests are dropped.
     wanted_thumb: Arc<AtomicU64>,
+
+    /// The file being opened while its fingerprint is computed.
+    pub opening: Option<PathBuf>,
+    /// Content fingerprint of the open file (library key).
+    pub media: Option<MediaId>,
+    pub bookmarks: Vec<Bookmark>,
+    /// The first position save of a viewing counts it as a new play.
+    pub session_started: bool,
+    pub last_saved: Instant,
+    pub saved_while_paused: bool,
+    /// Title and duration have been written to the library for this file.
+    pub details_recorded: bool,
 }
 
 impl Tab {
@@ -46,6 +59,13 @@ impl Tab {
             renderer: None,
             thumbnailer: None,
             wanted_thumb: Arc::new(AtomicU64::new(0)),
+            opening: None,
+            media: None,
+            bookmarks: Vec::new(),
+            session_started: false,
+            last_saved: Instant::now(),
+            saved_while_paused: false,
+            details_recorded: false,
         })
     }
 
@@ -102,6 +122,34 @@ impl Tab {
 
     pub fn reset_thumbnails(&mut self) {
         self.thumbnailer = None;
+    }
+
+    /// Forget everything about the previous file.
+    pub fn reset_media(&mut self) {
+        self.reset_thumbnails();
+        self.opening = None;
+        self.media = None;
+        self.bookmarks.clear();
+        self.session_started = false;
+        self.saved_while_paused = false;
+        self.details_recorded = false;
+    }
+
+    /// Chapter starts and bookmarks, sorted: `(time, title, is_bookmark)`.
+    pub fn markers(&self) -> Vec<(f64, Option<String>, bool)> {
+        let mut m: Vec<(f64, Option<String>, bool)> = self
+            .state
+            .chapters
+            .iter()
+            .map(|c| (c.time, c.title.clone(), false))
+            .chain(
+                self.bookmarks
+                    .iter()
+                    .map(|b| (b.time, b.title.clone(), true)),
+            )
+            .collect();
+        m.sort_by(|a, b| a.0.total_cmp(&b.0));
+        m
     }
 
     fn ensure_thumbnailer(&mut self, ui: &slint::Weak<AppWindow>) {

@@ -7,8 +7,9 @@ import { SeekBar, Segment } from "seekbar.slint";
 import { IconButton, VolumeControl } from "controls.slint";
 import { SidePanel, PanelItem } from "panel.slint";
 import { SettingsMenu, MenuItem } from "settings.slint";
+import { StartScreen, RecentItem } from "start.slint";
 
-export { Theme, Segment, Icons, PanelItem, MenuItem }
+export { Theme, Segment, Icons, PanelItem, MenuItem, RecentItem }
 
 // User-facing strings produced from Rust go through here so they are translated too.
 export global Strings {
@@ -22,6 +23,8 @@ export global Strings {
     out property <string> normal-speed: @tr("Normal");
     out property <string> off: @tr("Off");
     out property <string> external-file: @tr("file");
+    out property <string> bookmark: @tr("Bookmark");
+    out property <string> resume-from: @tr("Continue from");
 }
 
 export component AppWindow inherits Window {
@@ -64,6 +67,10 @@ export component AppWindow inherits Window {
     in property <string> folder-name;
     in property <[PanelItem]> panel-files;
     in property <[PanelItem]> panel-chapters;
+    // Start screen
+    in property <[RecentItem]> recent-items;
+    in property <string> last-folder-name;
+    in property <[PanelItem]> last-folder-items;
     // Settings menu
     in-out property <bool> settings-open;
     in-out property <int> settings-page;
@@ -88,6 +95,8 @@ export component AppWindow inherits Window {
     callback set-volume(float);
     callback open-file;
     callback panel-pick(int, int);
+    callback open-recent(int);
+    callback open-last-folder-item(int);
     callback settings-pick(int, int);
     callback seek-hover(float);
     callback scrub(float);
@@ -115,66 +124,19 @@ export component AppWindow inherits Window {
         }
     }
 
-    // ---- empty state ----
-    if !root.has-media: Rectangle {
-        background: Theme.bg;
-        VerticalLayout {
-            alignment: center;
-            spacing: 20px;
-            HorizontalLayout {
-                alignment: center;
-                Image {
-                    source: Icons.logo;
-                    width: 72px;
-                    height: 72px;
-                }
-            }
-            Text {
-                text: @tr("Drop a video here to play it");
-                color: Theme.text;
-                font-size: 20px;
-                font-weight: 600;
-                horizontal-alignment: center;
-            }
-            HorizontalLayout {
-                alignment: center;
-                open-btn := Rectangle {
-                    width: open-row.preferred-width + 36px;
-                    height: 40px;
-                    border-radius: 20px;
-                    background: open-ta.pressed ? Theme.accent.darker(20%) : open-ta.has-hover ? Theme.accent.brighter(8%) : Theme.accent;
-                    animate background { duration: Theme.quick; }
-                    open-row := HorizontalLayout {
-                        alignment: center;
-                        spacing: 8px;
-                        Image {
-                            source: Icons.open-folder;
-                            width: 20px;
-                            height: 20px;
-                            y: (parent.height - 20px) / 2;
-                            colorize: Theme.bg;
-                        }
-                        Text {
-                            text: @tr("Open a file");
-                            color: Theme.bg;
-                            font-weight: 600;
-                            vertical-alignment: center;
-                        }
-                    }
-                    open-ta := TouchArea {
-                        mouse-cursor: MouseCursor.pointer;
-                        clicked => {
-                            root.open-file();
-                        }
-                    }
-                }
-            }
-            Text {
-                text: @tr("or press Ctrl+O");
-                color: Theme.text-muted;
-                font-size: Theme.font-small;
-                horizontal-alignment: center;
-            }
+    // ---- start screen ----
+    if !root.has-media: StartScreen {
+        recent: root.recent-items;
+        folder-name: root.last-folder-name;
+        folder-items: root.last-folder-items;
+        open-file => {
+            root.open-file();
+        }
+        open-recent(i) => {
+            root.open-recent(i);
+        }
+        open-folder-item(i) => {
+            root.open-last-folder-item(i);
         }
     }
 

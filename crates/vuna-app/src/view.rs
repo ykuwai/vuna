@@ -1,12 +1,12 @@
 //! Copies `PlayerState` into the window's properties.
 
 use crate::app::App;
-use crate::{MenuItem, PanelItem, Segment, Strings};
+use crate::{MenuItem, PanelItem, RecentItem, Segment, Strings};
 use slint::ComponentHandle;
 use slint::{ModelRc, VecModel};
 use vuna_core::Track;
 use vuna_core::command::SPEED_STEPS;
-use vuna_core::{Clock, PlayerState, TrackKind};
+use vuna_core::{Clock, TrackKind};
 
 pub fn sync(app: &App) {
     let ui = app.ui();
@@ -20,7 +20,7 @@ pub fn sync(app: &App) {
         0.0
     });
     ui.set_time_text(format!("{} / {}", Clock(st.position), Clock(duration)).into());
-    ui.set_chapter_title(chapter_at(st, st.position).unwrap_or_default().into());
+    ui.set_chapter_title(marker_at(app, st.position).unwrap_or_default().into());
     ui.set_volume(st.volume as f32);
     ui.set_muted(st.muted);
     let has_subs = st.tracks_of(TrackKind::Subtitle).next().is_some();
@@ -39,6 +39,7 @@ pub fn sync(app: &App) {
             title: crate::folder::file_name(p).into(),
             detail: Default::default(),
             current: Some(i) == current,
+            bookmark: false,
         })
         .collect();
     ui.set_panel_files(ModelRc::new(VecModel::from(items)));
@@ -47,18 +48,26 @@ pub fn sync(app: &App) {
         .and_then(|p| p.parent().map(crate::folder::file_name))
         .unwrap_or_default();
     ui.set_folder_name(folder_name.into());
-    let current_chapter = st
-        .chapters
-        .iter()
-        .rposition(|c| c.time <= st.position + 1e-3);
-    let chapters: Vec<PanelItem> = st
-        .chapters
+    let markers = app.tab().markers();
+    let current_marker = markers.iter().rposition(|m| m.0 <= st.position + 1e-3);
+    let bookmark_word = ui.global::<Strings>().get_bookmark().to_string();
+    let chapters: Vec<PanelItem> = markers
         .iter()
         .enumerate()
-        .map(|(i, c)| PanelItem {
-            title: c.title.clone().unwrap_or_default().into(),
-            detail: Clock(c.time).to_string().into(),
-            current: Some(i) == current_chapter,
+        .map(|(i, (time, title, bookmark))| PanelItem {
+            title: title
+                .clone()
+                .unwrap_or_else(|| {
+                    if *bookmark {
+                        bookmark_word.clone()
+                    } else {
+                        String::new()
+                    }
+                })
+                .into(),
+            detail: Clock(*time).to_string().into(),
+            current: Some(i) == current_marker,
+            bookmark: *bookmark,
         })
         .collect();
     ui.set_panel_chapters(ModelRc::new(VecModel::from(chapters)));
@@ -119,37 +128,46 @@ pub fn sync(app: &App) {
     }));
     ui.set_subtitle_items(ModelRc::new(VecModel::from(subtitle_items)));
 
-    let segments = segments(st);
+    sync_history(app);
+
+    let segments = segments(app);
     if segments_changed(&ui.get_segments(), &segments) {
         ui.set_segments(ModelRc::new(VecModel::from(segments)));
     }
 }
 
-/// One segment per chapter; a single full-length segment when there are none.
-fn segments(st: &PlayerState) -> Vec<Segment> {
-    let duration = st.duration();
-    if duration <= 0.0 || st.chapters.len() < 2 {
-        return vec![Segment {
-            start: 0.0,
-            end: 1.0,
-            bookmark: false,
-        }];
+/// One segment per chapter or bookmark; a single full-length segment when there are none.
+fn segments(app: &App) -> Vec<Segment> {
+    let duration = app.state().duration();
+    let full = vec![Segment {
+        start: 0.0,
+        end: 1.0,
+        bookmark: false,
+    }];
+    if duration <= 0.0 {
+        return full;
     }
-    let mut starts: Vec<f64> = st
-        .chapters
-        .iter()
-        .map(|c| (c.time / duration).clamp(0.0, 1.0))
+    let mut starts: Vec<(f64, bool)> = app
+        .tab()
+        .markers()
+        .into_iter()
+        .map(|(t, _, b)| ((t / duration).clamp(0.0, 1.0), b))
+        .filter(|(t, _)| *t < 1.0)
         .collect();
-    if starts[0] > 0.0 {
-        starts.insert(0, 0.0);
+    starts.dedup_by(|a, b| (a.0 - b.0).abs() < 1e-4);
+    if starts.first().is_none_or(|(t, _)| *t > 0.0) {
+        starts.insert(0, (0.0, false));
+    }
+    if starts.len() < 2 {
+        return full;
     }
     starts
         .iter()
         .enumerate()
-        .map(|(i, &s)| Segment {
+        .map(|(i, &(s, bookmark))| Segment {
             start: s as f32,
-            end: starts.get(i + 1).copied().unwrap_or(1.0) as f32,
-            bookmark: false,
+            end: starts.get(i + 1).map(|n| n.0).unwrap_or(1.0) as f32,
+            bookmark,
         })
         .collect()
 }
@@ -163,13 +181,57 @@ fn segments_changed(current: &ModelRc<Segment>, new: &[Segment]) -> bool {
             .any(|(a, b)| a.start != b.start || a.end != b.end || a.bookmark != b.bookmark)
 }
 
-/// Title of the chapter containing `t` seconds.
-pub fn chapter_at(st: &PlayerState, t: f64) -> Option<String> {
-    st.chapters
-        .iter()
+/// Title of the chapter or bookmark containing `t` seconds.
+pub fn marker_at(app: &App, t: f64) -> Option<String> {
+    let ui = app.ui();
+    app.tab()
+        .markers()
+        .into_iter()
         .rev()
-        .find(|c| c.time <= t + 1e-3)
-        .and_then(|c| c.title.clone())
+        .find(|m| m.0 <= t + 1e-3)
+        .and_then(|(_, title, bookmark)| {
+            title.or_else(|| bookmark.then(|| ui.global::<Strings>().get_bookmark().to_string()))
+        })
+}
+
+/// Start screen: recent videos and the last folder.
+fn sync_history(app: &App) {
+    let ui = app.ui();
+    let slot = app.history.lock().unwrap();
+    let Some(h) = slot.as_ref() else {
+        return;
+    };
+    let strings = ui.global::<Strings>();
+    let recent: Vec<RecentItem> = h
+        .recent
+        .iter()
+        .map(|r| RecentItem {
+            title: r.title.as_str().into(),
+            detail: match r.resume {
+                Some(t) => format!("{} {}", strings.get_resume_from(), Clock(t)),
+                None => r.folder.clone(),
+            }
+            .into(),
+            progress: r.progress,
+        })
+        .collect();
+    ui.set_recent_items(ModelRc::new(VecModel::from(recent)));
+    let (name, files) = match &h.last_folder {
+        Some((dir, files)) => (crate::folder::file_name(dir), files.clone()),
+        None => (String::new(), Vec::new()),
+    };
+    ui.set_last_folder_name(name.into());
+    let last = h.recent.first().map(|r| &r.path);
+    let items: Vec<PanelItem> = files
+        .iter()
+        .map(|p| PanelItem {
+            title: crate::folder::file_name(p).into(),
+            detail: Default::default(),
+            current: last == Some(p),
+            bookmark: false,
+        })
+        .collect();
+    ui.set_last_folder_items(ModelRc::new(VecModel::from(items)));
 }
 
 /// "English 660Hz (eng)", "日本語 (ja) · external", or "Track 2".

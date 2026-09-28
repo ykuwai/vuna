@@ -64,8 +64,8 @@ pub fn handle(app: &mut App, text: &str, ctrl: bool, shift: bool, alt: bool, met
             seek(app, SeekTarget::Relative(10.0));
             app.flash(icons.get_forward(), "");
         }
-        t if is(t, Key::LeftArrow) && chapter_mod => seek(app, SeekTarget::Chapter(-1)),
-        t if is(t, Key::RightArrow) && chapter_mod => seek(app, SeekTarget::Chapter(1)),
+        t if is(t, Key::LeftArrow) && chapter_mod => app.jump_marker(-1),
+        t if is(t, Key::RightArrow) && chapter_mod => app.jump_marker(1),
         t if is(t, Key::LeftArrow) => seek(app, SeekTarget::Relative(-5.0)),
         t if is(t, Key::RightArrow) => seek(app, SeekTarget::Relative(5.0)),
         t if is(t, Key::UpArrow) || is(t, Key::DownArrow) => {
@@ -121,6 +121,14 @@ pub fn handle(app: &mut App, text: &str, ctrl: bool, shift: bool, alt: bool, met
                 app.flash(icons.get_cc_off(), strings.get_subtitles_off());
             } else {
                 app.flash(icons.get_cc_on(), strings.get_subtitles_on());
+            }
+        }
+        "b" => {
+            if let Some(t) = app.add_bookmark() {
+                app.flash(
+                    icons.get_bookmark(),
+                    format!("{} {}", strings.get_bookmark(), vuna_core::Clock(t)),
+                );
             }
         }
         "N" => {

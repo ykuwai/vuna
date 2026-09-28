@@ -8,7 +8,8 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use vuna_core::{Clock, PlayerCommand, PlayerState, TabId};
+use vuna_core::{Bookmark, Clock, MediaId, PlayerCommand, PlayerState, SeekTarget, TabId};
+use vuna_library::Library;
 
 /// Controls stay up this long after the last pointer or key activity while playing.
 pub const CONTROLS_TIMEOUT: Duration = Duration::from_secs(3);
@@ -20,6 +21,18 @@ pub const SUBTITLE_EXTENSIONS: &[&str] = &["srt", "ass", "ssa", "vtt", "sub", "s
 
 /// A folder and the videos in it.
 type FolderListing = (PathBuf, Vec<PathBuf>);
+
+/// How often the position is saved while playing.
+const SAVE_EVERY: Duration = Duration::from_secs(5);
+
+/// Result of the background part of opening a file (fingerprint, resume, bookmarks).
+pub struct OpenReady {
+    tab: TabId,
+    path: PathBuf,
+    media: Option<MediaId>,
+    start: Option<f64>,
+    bookmarks: Vec<Bookmark>,
+}
 
 pub struct App {
     pub ui: slint::Weak<AppWindow>,
@@ -41,6 +54,11 @@ pub struct App {
     subtitles_lifted: bool,
     /// Videos in the current video's folder (listed on a worker thread).
     pub folder: Arc<Mutex<Option<FolderListing>>>,
+    /// `None` if the database could not be opened; vuna then just doesn't remember things.
+    pub library: Option<Arc<Library>>,
+    pending_opens: Arc<Mutex<Vec<OpenReady>>>,
+    /// Start-screen data (recent videos, last folder), built on a worker thread.
+    pub history: Arc<Mutex<Option<crate::history::History>>>,
 }
 
 impl App {
@@ -60,6 +78,15 @@ impl App {
             last_scrub: Instant::now(),
             subtitles_lifted: false,
             folder: Arc::default(),
+            library: match Library::open_default() {
+                Ok(lib) => Some(Arc::new(lib)),
+                Err(e) => {
+                    tracing::warn!("library unavailable: {e}");
+                    None
+                }
+            },
+            pending_opens: Arc::default(),
+            history: Arc::default(),
         })
     }
 
@@ -99,6 +126,8 @@ impl App {
         for tab in &mut self.tabs {
             tab.state = tab.player.state();
         }
+        self.finish_opens();
+        self.record_details();
         self.refresh_folder();
         view::sync(self);
     }
@@ -178,20 +207,166 @@ impl App {
         }
     }
 
-    /// Opens a video in the visible tab (or adds a subtitle file to it).
+    /// Opens a video in the visible tab (or adds a subtitle file to it). The fingerprint is
+    /// computed on a worker thread; playback starts from the saved position when there is one.
     pub fn open(&mut self, path: &Path) {
         if has_extension(path, SUBTITLE_EXTENSIONS) {
             self.tab().player.add_subtitle(path);
             return;
         }
+        self.save_position(true);
+        let path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        let ui = self.ui.clone();
+        let library = self.library.clone();
+        let pending = self.pending_opens.clone();
         let tab = self.tab_mut();
-        tab.reset_thumbnails();
-        tab.apply(PlayerCommand::Open {
-            path: path.to_path_buf(),
-            start: None,
+        tab.reset_media();
+        tab.opening = Some(path.clone());
+        let tab_id = tab.id;
+        std::thread::spawn(move || {
+            let ready = prepare_open(tab_id, path, library.as_deref());
+            pending.lock().unwrap().push(ready);
+            let _ = slint::invoke_from_event_loop(move || {
+                if let Some(ui) = ui.upgrade() {
+                    ui.invoke_sync_tick();
+                }
+            });
         });
         self.ui().set_has_media(true);
         self.poke();
+    }
+
+    /// Applies finished background opens to their tabs.
+    fn finish_opens(&mut self) {
+        let ready: Vec<OpenReady> = std::mem::take(&mut *self.pending_opens.lock().unwrap());
+        for r in ready {
+            let Some(tab) = self.tabs.iter_mut().find(|t| t.id == r.tab) else {
+                continue;
+            };
+            // A newer open in the same tab wins.
+            if tab.opening.as_ref() != Some(&r.path) {
+                continue;
+            }
+            tab.opening = None;
+            tab.media = r.media;
+            tab.bookmarks = r.bookmarks;
+            tab.last_saved = Instant::now();
+            tab.apply(PlayerCommand::Open {
+                path: r.path,
+                start: r.start,
+            });
+        }
+    }
+
+    /// Once the title and duration are known, store them with the file.
+    fn record_details(&mut self) {
+        let Some(lib) = self.library.clone() else {
+            return;
+        };
+        for tab in &mut self.tabs {
+            if tab.details_recorded {
+                continue;
+            }
+            let (Some(id), Some(media)) = (&tab.media, &tab.state.media) else {
+                continue;
+            };
+            let Some(duration) = media.duration.filter(|d| *d > 0.0) else {
+                continue;
+            };
+            if media.path.as_os_str().is_empty() {
+                continue;
+            }
+            if let Err(e) = lib.record_open(id, &media.path, &media.title, Some(duration)) {
+                tracing::warn!("record_open: {e}");
+            }
+            tab.details_recorded = true;
+        }
+    }
+
+    /// Saves the visible tab's position: always when `force`, otherwise every few seconds while
+    /// playing and once when playback pauses.
+    pub fn save_position(&mut self, force: bool) {
+        let Some(lib) = self.library.clone() else {
+            return;
+        };
+        for (i, tab) in self.tabs.iter_mut().enumerate() {
+            if !force && i != self.active {
+                continue;
+            }
+            let Some(id) = tab.media.clone() else {
+                continue;
+            };
+            let st = &tab.state;
+            let Some(duration) = st.media.as_ref().and_then(|m| m.duration) else {
+                continue;
+            };
+            let due = force
+                || (!st.paused && tab.last_saved.elapsed() >= SAVE_EVERY)
+                || (st.paused && !tab.saved_while_paused);
+            if !due || st.position <= 0.0 {
+                continue;
+            }
+            let position = if st.eof { duration } else { st.position };
+            match lib.save_position(&id, position, Some(duration), !tab.session_started) {
+                Ok(()) => {
+                    tab.session_started = true;
+                    tab.last_saved = Instant::now();
+                    tab.saved_while_paused = st.paused;
+                }
+                Err(e) => tracing::warn!("save_position: {e}"),
+            }
+        }
+    }
+
+    /// `b`: bookmark the current moment. Returns the bookmark time.
+    pub fn add_bookmark(&mut self) -> Option<f64> {
+        let lib = self.library.clone()?;
+        let tab = self.tab_mut();
+        let id = tab.media.clone()?;
+        let time = tab.state.position;
+        match lib.add_bookmark(&id, time, None) {
+            Ok(b) => {
+                tab.bookmarks.push(b);
+                tab.bookmarks.sort_by(|a, b| a.time.total_cmp(&b.time));
+                self.sync();
+                Some(time)
+            }
+            Err(e) => {
+                tracing::warn!("add_bookmark: {e}");
+                None
+            }
+        }
+    }
+
+    /// Ctrl+←/→: previous/next chapter or bookmark.
+    pub fn jump_marker(&self, step: i32) {
+        let starts: Vec<f64> = self.tab().markers().iter().map(|m| m.0).collect();
+        let st = self.state();
+        let t = SeekTarget::Chapter(step).resolve(st.position, st.duration(), &starts);
+        self.apply(PlayerCommand::Seek(SeekTarget::Absolute(t)));
+    }
+
+    /// Rebuilds the start screen's recent list on a worker thread.
+    pub fn refresh_history(&self) {
+        let Some(lib) = self.library.clone() else {
+            return;
+        };
+        let slot = self.history.clone();
+        let ui = self.ui.clone();
+        std::thread::spawn(move || {
+            let history = crate::history::History::load(&lib);
+            *slot.lock().unwrap() = Some(history);
+            let _ = slint::invoke_from_event_loop(move || {
+                if let Some(ui) = ui.upgrade() {
+                    ui.invoke_sync_tick();
+                }
+            });
+        });
+    }
+
+    /// Before quitting: save every tab.
+    pub fn shutdown(&mut self) {
+        self.save_position(true);
     }
 
     /// Ctrl+W / ⌘W, like a browser: closes the visible tab. The last tab goes back to the start
@@ -203,9 +378,11 @@ impl App {
             self.active = self.active.min(self.tabs.len() - 1);
             self.sync();
         } else if ui.get_has_media() {
-            self.tab_mut().reset_thumbnails();
+            self.save_position(true);
+            self.tab_mut().reset_media();
             self.apply(PlayerCommand::Stop);
             ui.set_has_media(false);
+            self.refresh_history();
             if ui.window().is_fullscreen() {
                 self.toggle_fullscreen();
             }
@@ -310,7 +487,7 @@ impl App {
     pub fn describe(&self, fraction: f32) -> SharedString {
         let t = fraction as f64 * self.duration();
         let clock = Clock(t).to_string();
-        match view::chapter_at(self.state(), t) {
+        match view::marker_at(self, t) {
             Some(title) => format!("{clock} · {title}").into(),
             None => clock.into(),
         }
@@ -321,4 +498,37 @@ pub fn has_extension(path: &Path, list: &[&str]) -> bool {
     path.extension()
         .and_then(|e| e.to_str())
         .is_some_and(|e| list.iter().any(|x| x.eq_ignore_ascii_case(e)))
+}
+
+/// Worker-thread part of opening: fingerprint, remember the path, look up resume and bookmarks.
+fn prepare_open(tab: TabId, path: PathBuf, library: Option<&Library>) -> OpenReady {
+    let mut ready = OpenReady {
+        tab,
+        path,
+        media: None,
+        start: None,
+        bookmarks: Vec::new(),
+    };
+    let Some(lib) = library else {
+        return ready;
+    };
+    let id = match vuna_library::fingerprint(&ready.path) {
+        Ok(id) => id,
+        Err(e) => {
+            tracing::warn!("fingerprint {}: {e}", ready.path.display());
+            return ready;
+        }
+    };
+    let title = crate::folder::file_name(&ready.path);
+    if let Err(e) = lib.record_open(&id, &ready.path, &title, None) {
+        tracing::warn!("record_open: {e}");
+    }
+    ready.start = lib
+        .playback(&id)
+        .ok()
+        .flatten()
+        .and_then(|rec| vuna_core::resume_position(&rec));
+    ready.bookmarks = lib.bookmarks(&id).unwrap_or_default();
+    ready.media = Some(id);
+    ready
 }

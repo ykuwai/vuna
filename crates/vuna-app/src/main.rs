@@ -3,6 +3,7 @@
 
 mod app;
 mod folder;
+mod history;
 mod keys;
 mod tab;
 mod view;
@@ -135,6 +136,7 @@ fn main() -> Result<(), slint::PlatformError> {
             move || {
                 if let Ok(mut app) = app.try_borrow_mut() {
                     app.update_controls();
+                    app.save_position(false);
                 }
             },
         );
@@ -221,9 +223,8 @@ fn main() -> Result<(), slint::PlatformError> {
                 if let Some(path) = files.get(index) {
                     app.open(path);
                 }
-            } else if let Some(ch) = app.state().chapters.get(index) {
-                let t = ch.time;
-                app.apply(PlayerCommand::Seek(SeekTarget::Absolute(t)));
+            } else if let Some(m) = app.tab().markers().get(index) {
+                app.apply(PlayerCommand::Seek(SeekTarget::Absolute(m.0)));
             }
         });
         let a = app.clone();
@@ -276,6 +277,35 @@ fn main() -> Result<(), slint::PlatformError> {
         });
     }
 
+    // Start-screen history; recent items open like any other file.
+    {
+        let a = app.clone();
+        ui.on_open_recent(move |index| {
+            let path = a
+                .borrow()
+                .history
+                .lock()
+                .unwrap()
+                .as_ref()
+                .and_then(|h| h.recent.get(index as usize).map(|r| r.path.clone()));
+            if let Some(path) = path {
+                a.borrow_mut().open(&path);
+            }
+        });
+        let a = app.clone();
+        ui.on_open_last_folder_item(move |index| {
+            let path = a.borrow().history.lock().unwrap().as_ref().and_then(|h| {
+                h.last_folder
+                    .as_ref()
+                    .and_then(|(_, files)| files.get(index as usize).cloned())
+            });
+            if let Some(path) = path {
+                a.borrow_mut().open(&path);
+            }
+        });
+    }
+    app.borrow().refresh_history();
+
     if let Some(path) = initial_path {
         app.borrow_mut().open(&path);
     }
@@ -294,6 +324,7 @@ fn main() -> Result<(), slint::PlatformError> {
     }
 
     ui.run()?;
+    app.borrow_mut().shutdown();
     drop(controls_timer);
     Ok(())
 }

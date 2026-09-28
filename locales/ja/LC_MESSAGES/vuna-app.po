@@ -126,3 +126,35 @@ msgstr "オフ"
 msgctxt "Strings"
 msgid "file"
 msgstr "外部ファイル"
+
+msgctxt "Strings"
+msgid "Bookmark"
+msgstr "ブックマーク"
+
+msgctxt "Strings"
+msgid "Continue from"
+msgstr "続きから"
+
+msgctxt "OpenButton"
+msgid "Open a file"
+msgstr "ファイルを開く"
+
+msgctxt "StartScreen"
+msgid "Drop a video here to play it"
+msgstr "動画をここにドロップして再生"
+
+msgctxt "StartScreen"
+msgid "or press Ctrl+O"
+msgstr "または Ctrl+O"
+
+msgctxt "StartScreen"
+msgid "Recently watched"
+msgstr "最近見た動画"
+
+msgctxt "StartScreen"
+msgid "Last folder"
+msgstr "前回のフォルダ"
+
+msgctxt "StartScreen"
+msgid "Drop a video anywhere to play it"
+msgstr "動画をドロップすると、すぐに再生できます"
