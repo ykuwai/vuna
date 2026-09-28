@@ -40,6 +40,8 @@ pub struct Tab {
     pub saved_while_paused: bool,
     /// Title and duration have been written to the library for this file.
     pub details_recorded: bool,
+    /// The end of this file was already acted on (queue), until playback leaves the end.
+    pub end_handled: bool,
 }
 
 impl Tab {
@@ -78,6 +80,7 @@ impl Tab {
             last_saved: Instant::now(),
             saved_while_paused: false,
             details_recorded: false,
+            end_handled: false,
         })
     }
 

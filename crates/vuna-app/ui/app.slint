@@ -9,11 +9,11 @@ import { SidePanel, PanelItem } from "panel.slint";
 import { SettingsMenu, MenuItem } from "settings.slint";
 import { StartScreen, RecentItem, FolderSection, SidebarFolder } from "start.slint";
 import { TitleBar, ResizeBorders, TabItem } from "titlebar.slint";
-import { ContextMenu } from "context.slint";
+import { ContextMenu, ContextItem } from "context.slint";
 import { AppSidebar } from "sidebar.slint";
 import { Preferences, AccentChoice } from "prefs.slint";
 
-export { Theme, Segment, Icons, PanelItem, MenuItem, RecentItem, TabItem, AccentChoice, FolderSection, SidebarFolder }
+export { Theme, Segment, Icons, PanelItem, MenuItem, ContextItem, RecentItem, TabItem, AccentChoice, FolderSection, SidebarFolder }
 
 // User-facing strings produced from Rust go through here so they are translated too.
 export global Strings {
@@ -38,6 +38,10 @@ export global Strings {
     out property <string> name-invalid: @tr("That name can't be used");
     out property <string> name-exists: @tr("A file with that name already exists");
     out property <string> resume-from: @tr("Continue from");
+    out property <string> queued: @tr("Added to queue");
+    out property <string> playing-next: @tr("Plays next");
+    out property <string> favorited: @tr("Added to favorites");
+    out property <string> unfavorited: @tr("Removed from favorites");
 }
 
 export component AppWindow inherits Window {
@@ -86,6 +90,7 @@ export component AppWindow inherits Window {
     in property <string> folder-name;
     in property <[PanelItem]> panel-files;
     in property <[PanelItem]> panel-chapters;
+    in property <[PanelItem]> panel-queue;
     // Start screen
     in property <[RecentItem]> recent-items;
     in-out property <int> home-page;          // 0 Home, 1 History, 2 Folder
@@ -142,16 +147,13 @@ export component AppWindow inherits Window {
     callback copy-claude;
     callback copy-json;
     // Right-click menu
-    in-out property <bool> context-open;
-    in-out property <length> context-x;
-    in-out property <length> context-y;
-    in property <string> context-time;
-    callback context-opened;
-    callback context-set-thumbnail;
-    callback context-add-chapter;
-    callback context-copy-time;
-    callback context-copy-path;
-    callback context-reveal;
+    // Right-click menu: an element asks (kind, a, b, x, y); Rust fills the items and opens it.
+    in-out property <bool> menu-open;
+    in-out property <length> menu-x;
+    in-out property <length> menu-y;
+    in property <[ContextItem]> menu-items;
+    callback menu-request(string, int, int, length, length);
+    callback menu-activate(string, int);
     // Chapter panel row to put into rename mode (-1 none)
     in property <int> panel-edit-index: -1;
     callback panel-rename(int, int, string);
@@ -216,10 +218,7 @@ export component AppWindow inherits Window {
             mouse-cursor: root.cursor-hidden ? MouseCursor.none : MouseCursor.default;
             pointer-event(e) => {
                 if e.button == PointerEventButton.right && e.kind == PointerEventKind.up && root.has-media {
-                    root.context-x = min(self.mouse-x, root.width - 290px);
-                    root.context-y = min(self.mouse-y, root.height - 240px);
-                    root.context-opened();
-                    root.context-open = true;
+                    root.menu-request("video", 0, 0, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
                 }
             }
             // Single vs double click is decided in Rust, so a double click never pauses.
@@ -270,6 +269,12 @@ export component AppWindow inherits Window {
         }
         save-page-folder => {
             root.save-page-folder();
+        }
+        item-menu(s, i, x, y) => {
+            root.menu-request("item", s, i, x, y);
+        }
+        folder-menu(s, x, y) => {
+            root.menu-request("home-folder", s, 0, x, y);
         }
         clear-history => {
             root.clear-history();
@@ -493,6 +498,7 @@ export component AppWindow inherits Window {
         folder-name: root.folder-name;
         files: root.panel-files;
         chapters: root.panel-chapters;
+        queue: root.panel-queue;
         pick(tab, index) => {
             root.panel-pick(tab, index);
             keys.focus();
@@ -500,6 +506,9 @@ export component AppWindow inherits Window {
         close => {
             root.panel-open = false;
             keys.focus();
+        }
+        menu(mode, i, x, y) => {
+            root.menu-request("panel", mode, i, x, y);
         }
     }
 
@@ -551,6 +560,9 @@ export component AppWindow inherits Window {
         add-folder => {
             root.add-folder();
         }
+        folder-menu(i, x, y) => {
+            root.menu-request("tree", i, 0, x, y);
+        }
     }
 
     // ---- title bar (replaces the OS frame) ----
@@ -565,6 +577,17 @@ export component AppWindow inherits Window {
         home-active: !root.has-media;
         show-folder: root.has-media;
         folder-active: root.panel-open && root.panel-tab == 0;
+        queue-count: root.has-media ? root.panel-queue.length : 0;
+        queue-active: root.panel-open && root.panel-tab == 2;
+        toggle-queue => {
+            if root.panel-open && root.panel-tab == 2 {
+                root.panel-open = false;
+            } else {
+                root.panel-tab = 2;
+                root.panel-open = true;
+            }
+            keys.focus();
+        }
         go-home => {
             root.go-home();
             keys.focus();
@@ -584,6 +607,9 @@ export component AppWindow inherits Window {
         tab-activate(i) => {
             root.tab-activate(i);
             keys.focus();
+        }
+        tab-menu(i, x, y) => {
+            root.menu-request("tab", i, 0, x, y);
         }
         tab-close(i) => {
             root.tab-close(i);
@@ -615,33 +641,23 @@ export component AppWindow inherits Window {
     }
 
     // ---- right-click menu ----
-    if root.context-open && root.has-media: ContextMenu {
-        x: root.context-x;
-        y: root.context-y;
-        time-text: root.context-time;
-        set-thumbnail => {
-            root.context-open = false;
-            root.context-set-thumbnail();
-            keys.focus();
+    // A click anywhere outside the menu closes it (and does nothing else).
+    if root.menu-open: TouchArea {
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down {
+                root.menu-open = false;
+            }
         }
-        add-chapter => {
-            root.context-open = false;
-            root.context-add-chapter();
-        }
-        copy-time => {
-            root.context-open = false;
-            root.context-copy-time();
+    }
+    if root.menu-open: ContextMenu {
+        // Kept inside the window; flips above the pointer near the bottom edge.
+        x: max(4px, min(root.menu-x, root.width - self.width - 4px));
+        y: root.menu-y + self.height + 4px > root.height ? max(4px, root.menu-y - self.height) : root.menu-y;
+        items: root.menu-items;
+        activate(action, arg) => {
+            root.menu-open = false;
             keys.focus();
-        }
-        copy-path => {
-            root.context-open = false;
-            root.context-copy-path();
-            keys.focus();
-        }
-        reveal => {
-            root.context-open = false;
-            root.context-reveal();
-            keys.focus();
+            root.menu-activate(action, arg);
         }
     }
 

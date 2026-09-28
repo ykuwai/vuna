@@ -1,12 +1,24 @@
-// Right-click menu on the video: moments you want to keep (YouTube's "copy video URL at
-// current time", plus vuna's thumbnail and chapter actions).
+// The right-click menu, shared by every element (video, cards, tabs, folders, panel rows).
+// Rust decides which actions apply to what was clicked; the labels and icons live here so they
+// go through the translation files.
 
 import { Theme, Ease } from "theme.slint";
 import { Icons } from "icons.slint";
 
+export struct ContextItem {
+    action: string,
+    text: string,       // overrides the action's label (a playlist name)
+    hint: string,       // right-aligned: a time or a shortcut
+    separator: bool,    // a divider above this item
+    checked: bool,
+    arg: int,           // which playlist, for "playlist"
+}
+
 component MenuRow inherits Rectangle {
     in property <image> icon;
     in property <string> label;
+    in property <string> hint;
+    in property <bool> checked;
     callback clicked;
     height: 36px;
     border-radius: 8px;
@@ -16,16 +28,24 @@ component MenuRow inherits Rectangle {
         padding-right: 14px;
         spacing: 12px;
         Image {
-            source: root.icon;
+            source: root.checked ? Icons.check : root.icon;
             width: 18px;
             height: 18px;
             y: (parent.height - 18px) / 2;
-            colorize: Theme.text;
+            colorize: root.checked ? Theme.accent : Theme.text;
         }
         Text {
+            horizontal-stretch: 1;
             text: root.label;
             color: Theme.text;
             font-size: 13px;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        if root.hint != "": Text {
+            text: root.hint;
+            color: Theme.text-muted;
+            font-size: 12px;
             vertical-alignment: center;
         }
     }
@@ -38,14 +58,59 @@ component MenuRow inherits Rectangle {
 }
 
 export component ContextMenu inherits Rectangle {
-    in property <string> time-text;     // "12:34" shown in the labels
-    callback set-thumbnail;
-    callback add-chapter;
-    callback copy-time;
-    callback copy-path;
-    callback reveal;
+    in property <[ContextItem]> items;
+    callback activate(string, int);
 
-    width: 280px;
+    pure function label(action: string) -> string {
+        if action == "play" { return @tr("Play"); }
+        if action == "play-new-tab" { return @tr("Open in a new tab"); }
+        if action == "play-next" { return @tr("Play next"); }
+        if action == "queue" { return @tr("Add to queue"); }
+        if action == "unqueue" { return @tr("Remove from queue"); }
+        if action == "favorite" { return @tr("Add to favorites"); }
+        if action == "unfavorite" { return @tr("Remove from favorites"); }
+        if action == "playlists" { return @tr("Add to playlist…"); }
+        if action == "new-playlist" { return @tr("New playlist"); }
+        if action == "thumbnail" { return @tr("Use this moment as the thumbnail"); }
+        if action == "chapter" { return @tr("Add a chapter here"); }
+        if action == "copy-time" { return @tr("Copy the time"); }
+        if action == "copy-path" { return @tr("Copy path"); }
+        if action == "reveal" { return @tr("Show in folder"); }
+        if action == "rename" { return @tr("Rename"); }
+        if action == "remove-history" { return @tr("Remove from history"); }
+        if action == "jump" { return @tr("Jump here"); }
+        if action == "remove-chapter" { return @tr("Delete chapter"); }
+        if action == "open-folder" { return @tr("Open"); }
+        if action == "save-folder" { return @tr("Add to sidebar"); }
+        if action == "unsave-folder" { return @tr("Remove from sidebar"); }
+        if action == "hide-folder" { return @tr("Don't suggest this folder"); }
+        if action == "close-tab" { return @tr("Close tab"); }
+        if action == "close-others" { return @tr("Close other tabs"); }
+        if action == "reopen-tab" { return @tr("Reopen closed tab"); }
+        return action;
+    }
+
+    pure function icon(action: string) -> image {
+        if action == "play" || action == "jump" { return Icons.play; }
+        if action == "open-folder" { return Icons.open-folder; }
+        if action == "play-new-tab" { return Icons.add; }
+        if action == "play-next" { return Icons.queue; }
+        if action == "queue" || action == "unqueue" { return Icons.add-queue; }
+        if action == "favorite" { return Icons.star-outline; }
+        if action == "unfavorite" { return Icons.star; }
+        if action == "playlists" || action == "new-playlist" { return Icons.playlist-add; }
+        if action == "playlist" { return Icons.playlist; }
+        if action == "close-others" { return Icons.close-others; }
+        if action == "thumbnail" { return Icons.image; }
+        if action == "chapter" { return Icons.bookmark; }
+        if action == "copy-time" || action == "copy-path" { return Icons.copy; }
+        if action == "reveal" || action == "save-folder" { return Icons.folder; }
+        if action == "rename" { return Icons.edit; }
+        if action == "reopen-tab" { return Icons.history; }
+        return Icons.close;
+    }
+
+    width: 300px;
     height: col.preferred-height;
     border-radius: 12px;
     background: #1d1d20f5;
@@ -53,49 +118,36 @@ export component ContextMenu inherits Rectangle {
     border-color: #ffffff1a;
     drop-shadow-blur: 20px;
     drop-shadow-color: #00000099;
+    // Opens with a short fade and drop, like a native menu.
+    property <bool> shown;
+    init => {
+        self.shown = true;
+    }
+    opacity: self.shown ? 1 : 0;
+    animate opacity { duration: Theme.quick; easing: Ease.decelerate; }
 
     TouchArea { }
 
     col := VerticalLayout {
         padding: 6px;
         spacing: 2px;
-        MenuRow {
-            icon: Icons.image;
-            label: @tr("Use this moment as the thumbnail");
-            clicked => {
-                root.set-thumbnail();
+        for item in root.items: VerticalLayout {
+            spacing: 2px;
+            if item.separator: Rectangle {
+                height: 9px;
+                Rectangle {
+                    height: 1px;
+                    background: Theme.divider;
+                }
             }
-        }
-        MenuRow {
-            icon: Icons.bookmark;
-            label: @tr("Add a chapter here") + "  " + root.time-text;
-            clicked => {
-                root.add-chapter();
-            }
-        }
-        MenuRow {
-            icon: Icons.copy;
-            label: @tr("Copy the time") + "  " + root.time-text;
-            clicked => {
-                root.copy-time();
-            }
-        }
-        Rectangle {
-            height: 1px;
-            background: Theme.divider;
-        }
-        MenuRow {
-            icon: Icons.copy;
-            label: @tr("Copy path") + "   Ctrl+Shift+C";
-            clicked => {
-                root.copy-path();
-            }
-        }
-        MenuRow {
-            icon: Icons.folder;
-            label: @tr("Show in folder");
-            clicked => {
-                root.reveal();
+            MenuRow {
+                icon: root.icon(item.action);
+                label: item.text != "" ? item.text : root.label(item.action);
+                hint: item.hint;
+                checked: item.checked;
+                clicked => {
+                    root.activate(item.action, item.arg);
+                }
             }
         }
     }

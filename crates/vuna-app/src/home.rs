@@ -37,6 +37,23 @@ pub struct VideoEntry {
     pub thumbnail: Option<PathBuf>,
 }
 
+impl VideoEntry {
+    /// Just the path; [`complete_entry`] fills in the rest.
+    pub fn bare(path: &Path) -> Self {
+        VideoEntry {
+            path: path.to_path_buf(),
+            media: None,
+            title: String::new(),
+            folder: String::new(),
+            duration: None,
+            progress: 0.0,
+            resume: None,
+            thumb_time: None,
+            thumbnail: None,
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct FolderSection {
     pub path: PathBuf,

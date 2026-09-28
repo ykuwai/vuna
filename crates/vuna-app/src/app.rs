@@ -1,5 +1,7 @@
 //! Window-level state: the open tabs and everything about the controls that isn't per video.
 
+mod menu;
+
 use crate::tab::Tab;
 use crate::{AppWindow, view};
 use slint::winit_030::{WinitWindowAccessor, winit};
@@ -77,6 +79,10 @@ pub struct App {
     pub showing_home: bool,
     /// Sidebar folder tree: expanded folders, and subfolder listings (made on a worker thread).
     pub tree_expanded: std::collections::HashSet<PathBuf>,
+    /// Videos to play after the current one (per window, not saved; like YouTube's queue).
+    pub queue: std::collections::VecDeque<PathBuf>,
+    /// What the open right-click menu belongs to.
+    menu_target: Option<menu::Target>,
     pub tree_children: Arc<Mutex<std::collections::HashMap<PathBuf, Vec<PathBuf>>>>,
     /// Paths of the rows currently shown in the sidebar tree (index = row).
     pub tree_rows: std::cell::RefCell<Vec<PathBuf>>,
@@ -129,6 +135,8 @@ impl App {
             sibling_thumbs: Arc::default(),
             tree_expanded: Default::default(),
             tree_children: Arc::default(),
+            queue: Default::default(),
+            menu_target: None,
             tree_rows: Default::default(),
             showing_home: true,
             closed_tabs: Vec::new(),
@@ -173,12 +181,26 @@ impl App {
         for tab in &mut self.tabs {
             tab.state = tab.player.state();
         }
+        self.play_queue_at_end();
         self.finish_opens();
         self.record_details();
         self.drain_scenes();
         self.refresh_folder();
         self.publish_status();
         view::sync(self);
+    }
+
+    /// When the visible video reaches its end, the next queued one plays in the same tab.
+    fn play_queue_at_end(&mut self) {
+        if self.showing_home {
+            return;
+        }
+        let tab = self.tab_mut();
+        let ended = tab.state.eof && tab.loaded && !tab.end_handled;
+        tab.end_handled = tab.state.eof;
+        if ended && !self.queue.is_empty() {
+            self.play_queued(0);
+        }
     }
 
     /// Lists the current video's folder on a worker thread when the folder changes.
@@ -244,17 +266,7 @@ impl App {
                 if !still_here {
                     return;
                 }
-                let mut entry = crate::home::VideoEntry {
-                    path: path.clone(),
-                    media: None,
-                    title: String::new(),
-                    folder: String::new(),
-                    duration: None,
-                    progress: 0.0,
-                    resume: None,
-                    thumb_time: None,
-                    thumbnail: None,
-                };
+                let mut entry = crate::home::VideoEntry::bare(path);
                 crate::home::complete_entry(&lib, &mut entry);
                 thumbs.lock().unwrap().insert(path.clone(), entry);
                 tick(&ui);

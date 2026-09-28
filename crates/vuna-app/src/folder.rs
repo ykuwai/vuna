@@ -32,6 +32,8 @@ pub fn subfolders(dir: &Path) -> Vec<PathBuf> {
         .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
         .map(|e| e.path())
         .filter(|p| !file_name(p).starts_with('.'))
+        // Folders we can't read are left out, like the scanner does.
+        .filter(|p| std::fs::read_dir(p).is_ok())
         .collect();
     dirs.sort_by(|a, b| natural_cmp(&file_name(a), &file_name(b)));
     dirs

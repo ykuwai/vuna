@@ -57,39 +57,45 @@ pub fn sync(app: &App) {
     let (files, current) = app.siblings();
     let infos = app.sibling_thumbs.lock().unwrap();
     let mut images = app.thumb_images.borrow_mut();
+    let mut file_item = |p: &std::path::PathBuf, current: bool, removable: bool| {
+        let info = infos.get(p);
+        let thumb = info.and_then(|e| e.thumbnail.as_ref()).and_then(|png| {
+            if let Some(img) = images.get(png) {
+                return Some(img.clone());
+            }
+            let img = slint::Image::load_from_path(png).ok()?;
+            images.insert(png.clone(), img.clone());
+            Some(img)
+        });
+        PanelItem {
+            title: p
+                .file_stem()
+                .map(|s| s.to_string_lossy().into_owned())
+                .unwrap_or_default()
+                .into(),
+            detail: info
+                .and_then(|e| e.duration)
+                .map(|d| Clock(d).to_string())
+                .unwrap_or_default()
+                .into(),
+            current,
+            bookmark: false,
+            editable: !removable,
+            removable,
+            has_thumb: thumb.is_some(),
+            thumb: thumb.unwrap_or_default(),
+            progress: info.map(|e| e.progress).unwrap_or(0.0),
+        }
+    };
     let items: Vec<PanelItem> = files
         .iter()
         .enumerate()
-        .map(|(i, p)| {
-            let info = infos.get(p);
-            let thumb = info.and_then(|e| e.thumbnail.as_ref()).and_then(|png| {
-                if let Some(img) = images.get(png) {
-                    return Some(img.clone());
-                }
-                let img = slint::Image::load_from_path(png).ok()?;
-                images.insert(png.clone(), img.clone());
-                Some(img)
-            });
-            PanelItem {
-                title: p
-                    .file_stem()
-                    .map(|s| s.to_string_lossy().into_owned())
-                    .unwrap_or_default()
-                    .into(),
-                detail: info
-                    .and_then(|e| e.duration)
-                    .map(|d| Clock(d).to_string())
-                    .unwrap_or_default()
-                    .into(),
-                current: Some(i) == current,
-                bookmark: false,
-                editable: true,
-                removable: false,
-                has_thumb: thumb.is_some(),
-                thumb: thumb.unwrap_or_default(),
-                progress: info.map(|e| e.progress).unwrap_or(0.0),
-            }
-        })
+        .map(|(i, p)| file_item(p, Some(i) == current, false))
+        .collect();
+    let queued: Vec<PanelItem> = app
+        .queue
+        .iter()
+        .map(|p| file_item(p, false, true))
         .collect();
     drop(images);
     drop(infos);
@@ -98,6 +104,16 @@ pub fn sync(app: &App) {
         AppWindow::get_panel_files,
         AppWindow::set_panel_files,
         items,
+    );
+    // The queue panel closes once the last queued video has started.
+    if queued.is_empty() && ui.get_panel_tab() == 2 && ui.get_panel_open() {
+        ui.set_panel_open(false);
+    }
+    set_model(
+        &ui,
+        AppWindow::get_panel_queue,
+        AppWindow::set_panel_queue,
+        queued,
     );
     let folder_name = app
         .current_path()

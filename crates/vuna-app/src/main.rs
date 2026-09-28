@@ -280,9 +280,9 @@ fn main() -> Result<(), slint::PlatformError> {
             let mut app = a.borrow_mut();
             // A click outside an open menu only closes it (YouTube).
             let ui = app.ui();
-            if ui.get_settings_open() || ui.get_context_open() {
+            if ui.get_settings_open() || ui.get_menu_open() {
                 ui.set_settings_open(false);
-                ui.set_context_open(false);
+                ui.set_menu_open(false);
                 return;
             }
             let now = Instant::now();
@@ -371,8 +371,14 @@ fn main() -> Result<(), slint::PlatformError> {
         });
         let a = app.clone();
         ui.on_panel_remove(move |mode, index| {
-            if mode == 1 {
-                a.borrow_mut().remove_marker(index as usize);
+            let mut app = a.borrow_mut();
+            match mode {
+                1 => app.remove_marker(index as usize),
+                2 => {
+                    app.queue.remove(index as usize);
+                    app.sync();
+                }
+                _ => {}
             }
         });
         let a = app.clone();
@@ -388,6 +394,8 @@ fn main() -> Result<(), slint::PlatformError> {
                 if let Some(path) = files.get(index) {
                     app.open(path);
                 }
+            } else if tab == 2 {
+                app.play_queued(index);
             } else if let Some(m) = app.tab().markers().get(index) {
                 app.apply(PlayerCommand::Seek(SeekTarget::Absolute(m.time)));
             }
@@ -661,84 +669,14 @@ fn main() -> Result<(), slint::PlatformError> {
             copy(app.ui().get_mcp_json().to_string(), &app);
         });
     }
-    // Right-click menu: acts on the moment that was right-clicked.
-    {
-        let clicked_at = Rc::new(std::cell::Cell::new(0.0f64));
-        let a = app.clone();
-        let t = clicked_at.clone();
-        ui.on_context_opened(move || {
-            let app = a.borrow();
-            let pos = app.state().position;
-            t.set(pos);
-            app.ui()
-                .set_context_time(vuna_core::Clock(pos).to_string().into());
-        });
-        let a = app.clone();
-        let t = clicked_at.clone();
-        ui.on_context_set_thumbnail(move || {
-            let mut app = a.borrow_mut();
-            if app.set_thumbnail_at(t.get()) {
-                let ui = app.ui();
-                app.flash(
-                    ui.global::<Icons>().get_image(),
-                    ui.global::<Strings>().get_thumbnail_set(),
-                );
-            }
-        });
-        let a = app.clone();
-        let t = clicked_at.clone();
-        ui.on_context_add_chapter(move || {
-            let mut app = a.borrow_mut();
-            if let Some(row) = app.add_chapter_at(t.get()) {
-                let ui = app.ui();
-                ui.set_panel_tab(1);
-                ui.set_panel_open(true);
-                ui.set_panel_edit_index(row as i32);
-                // Back to "none" so the next request triggers again.
-                let weak = ui.as_weak();
-                slint::Timer::single_shot(Duration::from_millis(400), move || {
-                    if let Some(ui) = weak.upgrade() {
-                        ui.set_panel_edit_index(-1);
-                    }
-                });
-            }
-        });
-        let a = app.clone();
-        let t = clicked_at.clone();
-        ui.on_context_copy_time(move || {
-            let app = a.borrow();
-            let ui = app.ui();
-            let name = app
-                .current_path()
-                .map(|p| folder::file_name(&p))
-                .unwrap_or_default();
-            let text = format!("{name} {}", vuna_core::Clock(t.get()));
-            if arboard::Clipboard::new()
-                .and_then(|mut c| c.set_text(text))
-                .is_ok()
-            {
-                app.flash(
-                    ui.global::<Icons>().get_copy(),
-                    ui.global::<Strings>().get_copied(),
-                );
-            }
-        });
-    }
+    // Right-click menus (every element): Rust picks the actions, then runs the chosen one.
     {
         let a = app.clone();
-        ui.on_context_copy_path(move || {
-            let app = a.borrow();
-            if let Some(p) = app.current_path() {
-                app.copy_path(&p);
-            }
+        ui.on_menu_request(move |kind, first, second, x, y| {
+            a.borrow_mut().open_menu(&kind, first, second, x, y);
         });
         let a = app.clone();
-        ui.on_context_reveal(move || {
-            let app = a.borrow();
-            if let Some(p) = app.current_path() {
-                app.reveal(&p);
-            }
-        });
+        ui.on_menu_activate(move |action, arg| a.borrow_mut().menu_action(&action, arg));
     }
     app.borrow().refresh_history();
 

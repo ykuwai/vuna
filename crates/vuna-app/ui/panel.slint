@@ -46,6 +46,7 @@ component Row inherits Rectangle {
     callback clicked;
     callback rename(string);
     callback remove;
+    callback menu(length, length);
     in property <bool> request-edit;
     property <bool> editing;
     changed request-edit => {
@@ -78,6 +79,11 @@ component Row inherits Rectangle {
         clicked => {
             if !root.editing {
                 root.clicked();
+            }
+        }
+        pointer-event(e) => {
+            if e.button == PointerEventButton.right && e.kind == PointerEventKind.up && !root.editing {
+                root.menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
             }
         }
         // Renaming is the pencil button: a double click would first open/seek on the
@@ -208,17 +214,19 @@ component Row inherits Rectangle {
 
 export component SidePanel inherits Rectangle {
     in property <bool> open;
-    in property <int> tab;                 // 0 = same folder, 1 = chapters
+    in property <int> tab;                 // 0 = same folder, 1 = chapters, 2 = queue
     in property <string> folder-name;
     in property <[PanelItem]> files;
     in property <[PanelItem]> chapters;
+    in property <[PanelItem]> queue;
     in property <string> scene-status;     // "" idle, otherwise progress text
-    in property <int> edit-index: -1;      // chapter row to start renaming (set from Rust)
+    in property <int> edit-index: -1;      // row to start renaming (set from Rust)
     callback pick(int, int);               // mode, index
     callback rename(int, int, string);     // mode, index, new name
     callback remove(int, int);             // mode, index
     callback detect-scenes;
     callback close;
+    callback menu(int, int, length, length);   // mode, index, x, y
 
     // A side panel next to the video (not over it), like YouTube's chapter panel. The parent
     // sizes and positions it; the video shrinks to the remaining width.
@@ -241,7 +249,7 @@ export component SidePanel inherits Rectangle {
             spacing: 8px;
             padding-left: 4px;
             Image {
-                source: root.tab == 0 ? Icons.folder : Icons.list;
+                source: root.tab == 0 ? Icons.folder : root.tab == 1 ? Icons.list : Icons.queue;
                 width: 18px;
                 height: 18px;
                 y: (parent.height - 18px) / 2;
@@ -249,7 +257,7 @@ export component SidePanel inherits Rectangle {
             }
             Text {
                 horizontal-stretch: 1;
-                text: root.tab == 0 ? root.folder-name : @tr("Chapters");
+                text: root.tab == 0 ? root.folder-name : root.tab == 1 ? @tr("Chapters") : @tr("Queue");
                 color: Theme.text;
                 font-size: 14px;
                 font-weight: 600;
@@ -314,10 +322,10 @@ export component SidePanel inherits Rectangle {
             list := VerticalLayout {
                 spacing: 2px;
                 alignment: start;
-                for item[i] in (root.tab == 0 ? root.files : root.chapters): Row {
+                for item[i] in (root.tab == 0 ? root.files : root.tab == 1 ? root.chapters : root.queue): Row {
                     item: item;
                     index: i;
-                    request-edit: root.tab == 1 && i == root.edit-index;
+                    request-edit: i == root.edit-index;
                     clicked => {
                         root.pick(root.tab, i);
                     }
@@ -327,10 +335,13 @@ export component SidePanel inherits Rectangle {
                     remove => {
                         root.remove(root.tab, i);
                     }
+                    menu(x, y) => {
+                        root.menu(root.tab, i, x, y);
+                    }
                 }
             }
         }
-        if (root.tab == 0 ? root.files.length : root.chapters.length) == 0: Text {
+        if root.tab != 2 && (root.tab == 0 ? root.files.length : root.chapters.length) == 0: Text {
             text: root.tab == 0 ? @tr("No other videos in this folder") : @tr("This video has no chapters");
             color: Theme.text-muted;
             font-size: 13px;

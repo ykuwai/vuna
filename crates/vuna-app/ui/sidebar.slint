@@ -47,6 +47,7 @@ component TreeRow inherits Rectangle {
     in property <bool> collapsed;
     callback open;
     callback toggle;
+    callback menu(length, length);
     // Fade in when a folder opens.
     property <float> shown: 0;
     opacity: self.shown;
@@ -62,6 +63,11 @@ component TreeRow inherits Rectangle {
         mouse-cursor: MouseCursor.pointer;
         clicked => {
             root.open();
+        }
+        pointer-event(e) => {
+            if e.button == PointerEventButton.right && e.kind == PointerEventKind.up {
+                root.menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            }
         }
     }
     // Indent guides
@@ -119,6 +125,7 @@ export component AppSidebar inherits Rectangle {
     callback open-saved(int);
     callback toggle-folder(int);
     callback add-folder;
+    callback folder-menu(int, length, length);
 
     width: root.collapsed ? 72px : 232px;
     animate width { duration: Theme.hover; easing: Ease.standard; }
@@ -197,6 +204,9 @@ export component AppSidebar inherits Rectangle {
                     }
                     toggle => {
                         root.toggle-folder(i);
+                    }
+                    menu(x, y) => {
+                        root.folder-menu(i, x, y);
                     }
                 }
             }

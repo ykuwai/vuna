@@ -34,6 +34,7 @@ component TabPill inherits Rectangle {
     in property <TabItem> item;
     callback activate;
     callback close;
+    callback menu(length, length);
     height: 28px;
     width: min(220px, max(120px, label.preferred-width + 56px));
     border-radius: 8px;
@@ -47,6 +48,9 @@ component TabPill inherits Rectangle {
         pointer-event(e) => {
             if e.button == PointerEventButton.middle && e.kind == PointerEventKind.up {
                 root.close();
+            }
+            if e.button == PointerEventButton.right && e.kind == PointerEventKind.up {
+                root.menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
             }
         }
     }
@@ -104,11 +108,15 @@ export component TitleBar inherits Rectangle {
     in property <bool> home-active;
     in property <bool> show-folder;
     in property <bool> folder-active;
+    in property <int> queue-count;         // shown as a button with a count when > 0
+    in property <bool> queue-active;
+    callback toggle-queue;
     callback go-home;
     callback toggle-folder;
     callback open-settings;
     callback tab-activate(int);
     callback tab-close(int);
+    callback tab-menu(int, length, length);
     callback new-tab;
     callback drag;
     callback minimize;
@@ -197,6 +205,9 @@ export component TitleBar inherits Rectangle {
                 close => {
                     root.tab-close(i);
                 }
+                menu(x, y) => {
+                    root.tab-menu(i, x, y);
+                }
             }
             new-btn := Rectangle {
                 width: 28px;
@@ -214,6 +225,37 @@ export component TitleBar inherits Rectangle {
                     clicked => {
                         root.new-tab();
                     }
+                }
+            }
+        }
+        // Up next: the queue (only while it has videos).
+        if root.queue-count > 0: Rectangle {
+            width: queue-row.preferred-width + 16px;
+            height: 28px;
+            y: (parent.height - 28px) / 2;
+            border-radius: 8px;
+            background: root.queue-active ? #ffffff1f : queue-ta.has-hover ? #ffffff10 : transparent;
+            queue-row := HorizontalLayout {
+                alignment: center;
+                spacing: 4px;
+                Image {
+                    source: Icons.queue;
+                    width: 18px;
+                    height: 18px;
+                    y: (parent.height - 18px) / 2;
+                    colorize: root.queue-active ? Theme.accent : #ffffffcc;
+                }
+                Text {
+                    text: root.queue-count;
+                    color: root.queue-active ? Theme.accent : #ffffffcc;
+                    font-size: 12px;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                }
+            }
+            queue-ta := TouchArea {
+                clicked => {
+                    root.toggle-queue();
                 }
             }
         }

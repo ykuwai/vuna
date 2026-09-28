@@ -350,3 +350,103 @@ msgstr "フォルダ"
 msgctxt "AppSidebar"
 msgid "Open folder"
 msgstr "フォルダを開く"
+
+msgctxt "ContextMenu"
+msgid "Play"
+msgstr "再生"
+
+msgctxt "ContextMenu"
+msgid "Open in a new tab"
+msgstr "新しいタブで開く"
+
+msgctxt "ContextMenu"
+msgid "Play next"
+msgstr "次に再生"
+
+msgctxt "ContextMenu"
+msgid "Add to queue"
+msgstr "キューに追加"
+
+msgctxt "ContextMenu"
+msgid "Remove from queue"
+msgstr "キューから削除"
+
+msgctxt "ContextMenu"
+msgid "Add to favorites"
+msgstr "お気に入りに追加"
+
+msgctxt "ContextMenu"
+msgid "Remove from favorites"
+msgstr "お気に入りから外す"
+
+msgctxt "ContextMenu"
+msgid "Add to playlist…"
+msgstr "プレイリストに追加…"
+
+msgctxt "ContextMenu"
+msgid "New playlist"
+msgstr "新しいプレイリスト"
+
+msgctxt "ContextMenu"
+msgid "Rename"
+msgstr "名前を変更"
+
+msgctxt "ContextMenu"
+msgid "Remove from history"
+msgstr "履歴から削除"
+
+msgctxt "ContextMenu"
+msgid "Jump here"
+msgstr "ここへ移動"
+
+msgctxt "ContextMenu"
+msgid "Delete chapter"
+msgstr "チャプターを削除"
+
+msgctxt "ContextMenu"
+msgid "Open"
+msgstr "開く"
+
+msgctxt "ContextMenu"
+msgid "Add to sidebar"
+msgstr "サイドバーに追加"
+
+msgctxt "ContextMenu"
+msgid "Remove from sidebar"
+msgstr "サイドバーから外す"
+
+msgctxt "ContextMenu"
+msgid "Don't suggest this folder"
+msgstr "このフォルダを表示しない"
+
+msgctxt "ContextMenu"
+msgid "Close tab"
+msgstr "タブを閉じる"
+
+msgctxt "ContextMenu"
+msgid "Close other tabs"
+msgstr "他のタブを閉じる"
+
+msgctxt "ContextMenu"
+msgid "Reopen closed tab"
+msgstr "閉じたタブを開き直す"
+
+msgctxt "Strings"
+msgid "Added to queue"
+msgstr "キューに追加しました"
+
+msgctxt "Strings"
+msgid "Plays next"
+msgstr "次に再生します"
+
+msgctxt "Strings"
+msgid "Added to favorites"
+msgstr "お気に入りに追加しました"
+
+msgctxt "Strings"
+msgid "Removed from favorites"
+msgstr "お気に入りから外しました"
+
+msgctxt "SidePanel"
+msgid "Queue"
+msgstr "キュー"
