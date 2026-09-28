@@ -43,8 +43,14 @@ pub fn sync(app: &App) {
     let has_subs = st.tracks_of(TrackKind::Subtitle).next().is_some();
     ui.set_has_subtitles(has_subs);
     ui.set_subtitles_on(st.selected(TrackKind::Subtitle).is_some() && st.subtitle_visible);
-    if let Some(media) = &st.media {
-        ui.set_media_title(media.title.as_str().into());
+    // Window title follows the visible tab (Home shows just "vuna").
+    let title = if app.showing_home || !app.tab().loaded {
+        String::new()
+    } else {
+        app.tab().label()
+    };
+    if ui.get_media_title() != title.as_str() {
+        ui.set_media_title(title.into());
     }
 
     // Side panel

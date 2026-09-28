@@ -234,6 +234,9 @@ impl Player {
         if let Some(s) = start {
             let _ = self.set_async("start", format!("{s:.3}"));
         }
+        // A newly opened video plays; `pause` would otherwise carry over from the last file
+        // (e.g. the tab was paused when going Home).
+        let _ = self.set_flag_async("pause", false);
         if let Err(e) = self.command_async(&["loadfile", path, "replace"]) {
             tracing::warn!("loadfile failed: {e}");
         }

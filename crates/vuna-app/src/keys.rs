@@ -22,6 +22,11 @@ pub fn handle(app: &mut App, text: &str, ctrl: bool, shift: bool, alt: bool, met
     // Chapter jumps: Ctrl+←/→ on Windows/Linux, ⌥+←/→ on macOS.
     let chapter_mod = if cfg!(target_os = "macos") { alt } else { ctrl };
 
+    // Ctrl+Shift+T: reopen the last closed tab (Chrome).
+    if cmd && shift && text.eq_ignore_ascii_case("t") {
+        app.reopen_closed_tab();
+        return true;
+    }
     // Ctrl+O / Ctrl+T: while a video is open, another one opens in a new tab (D-012).
     if cmd && (text.eq_ignore_ascii_case("o") || text.eq_ignore_ascii_case("t")) {
         app.open_dialog();

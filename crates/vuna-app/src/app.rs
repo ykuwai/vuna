@@ -59,12 +59,16 @@ pub struct App {
     /// `None` if the database could not be opened; vuna then just doesn't remember things.
     pub library: Option<Arc<Library>>,
     pending_opens: Arc<Mutex<Vec<OpenReady>>>,
+    /// Start position to force for a tab's pending open (Ctrl+Shift+T).
+    pending_start: Option<(TabId, f64)>,
     /// Start-screen data (recent videos, last folder), built on a worker thread.
     pub history: Arc<Mutex<Option<crate::history::History>>>,
     /// Snapshot for the MCP server's `get_status`, refreshed on every sync.
     pub mcp_status: Option<Arc<Mutex<AppStatus>>>,
     /// Decoded Home thumbnails, so a sync doesn't reload PNGs.
     pub thumb_images: std::cell::RefCell<std::collections::HashMap<PathBuf, slint::Image>>,
+    /// Recently closed tabs (path, position), newest last, for Ctrl+Shift+T.
+    closed_tabs: Vec<(PathBuf, f64)>,
     /// The Home page (recent videos) is showing instead of a video tab.
     pub showing_home: bool,
     /// Files to open as tabs, from the file dialog and from later launches (see `instance`).
@@ -99,11 +103,13 @@ impl App {
                 }
             },
             pending_opens: Arc::default(),
+            pending_start: None,
             history: Arc::default(),
             mcp_status: None,
             graveyard: Vec::new(),
             open_queue: Arc::default(),
             showing_home: true,
+            closed_tabs: Vec::new(),
             thumb_images: Default::default(),
         })
     }
@@ -280,13 +286,20 @@ impl App {
             if tab.opening.as_ref() != Some(&r.path) {
                 continue;
             }
+            let start = match self.pending_start {
+                Some((id, t)) if id == tab.id => {
+                    self.pending_start = None;
+                    Some(t)
+                }
+                _ => r.start,
+            };
             tab.opening = None;
             tab.media = r.media;
             tab.bookmarks = r.bookmarks;
             tab.last_saved = Instant::now();
             tab.apply(PlayerCommand::Open {
                 path: r.path,
-                start: r.start,
+                start,
             });
         }
     }
@@ -606,6 +619,13 @@ impl App {
         let old_active = self.active;
         self.active = index;
         self.save_position(true);
+        if let Some(path) = self.tabs[index].path.clone() {
+            let position = self.tabs[index].state.position;
+            self.closed_tabs.push((path, position));
+            if self.closed_tabs.len() > 20 {
+                self.closed_tabs.remove(0);
+            }
+        }
         if self.tabs.len() > 1 {
             let tab = self.tabs.remove(index);
             tab.apply(PlayerCommand::Stop);
@@ -627,6 +647,23 @@ impl App {
             self.tab_mut().reset_media();
             self.apply(PlayerCommand::Stop);
             self.go_home();
+        }
+    }
+
+    /// Ctrl+Shift+T: reopen the most recently closed tab where it was left (like Chrome).
+    pub fn reopen_closed_tab(&mut self) {
+        while let Some((path, position)) = self.closed_tabs.pop() {
+            if !path.is_file() {
+                continue;
+            }
+            self.open_in_new_tab(&path);
+            // open_in_new_tab resumes from the library; the closed tab's spot wins.
+            if let Some(tab) = self.tabs.get_mut(self.active)
+                && tab.opening.as_deref() == Some(path.as_path())
+            {
+                self.pending_start = Some((tab.id, position));
+            }
+            return;
         }
     }
 
