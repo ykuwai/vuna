@@ -714,6 +714,7 @@ impl App {
             }
             // Remove just that row, so the other cards keep their instances and slide into the
             // gap (replacing the whole model would rebuild them in place).
+            use slint::Model as _;
             let ui = self.ui();
             let model = if section == -2 {
                 ui.get_page_videos()
@@ -723,7 +724,7 @@ impl App {
             if let Some(vec) = model
                 .as_any()
                 .downcast_ref::<slint::VecModel<crate::RecentItem>>()
-                && index < slint::Model::row_count(vec)
+                && index < vec.row_count()
             {
                 vec.remove(index);
             }
