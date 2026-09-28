@@ -307,7 +307,8 @@ fn main() -> Result<(), slint::PlatformError> {
                 a.borrow_mut().remove_marker(index as usize);
             }
         });
-        ui.on_detect_scenes(|| {});
+        let a = app.clone();
+        ui.on_detect_scenes(move || a.borrow_mut().detect_scenes());
         let a = app.clone();
         ui.on_new_tab(move || a.borrow().open_dialog());
         let a = app.clone();

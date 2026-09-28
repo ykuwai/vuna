@@ -29,6 +29,8 @@ pub struct Tab {
     pub path: Option<PathBuf>,
     /// Set when the file was renamed in vuna while open (mpv still reports the old name).
     pub title_override: Option<String>,
+    /// A running scene scan ("create chapters"); dropping it cancels.
+    pub scenes: Option<SceneScan>,
     /// Content fingerprint of the open file (library key).
     pub media: Option<MediaId>,
     pub bookmarks: Vec<Bookmark>,
@@ -69,6 +71,7 @@ impl Tab {
             opening: None,
             path: None,
             title_override: None,
+            scenes: None,
             media: None,
             bookmarks: Vec::new(),
             session_started: false,
@@ -139,6 +142,7 @@ impl Tab {
         self.loaded = false;
         self.path = None;
         self.title_override = None;
+        self.scenes = None;
         self.opening = None;
         self.media = None;
         self.bookmarks.clear();
@@ -252,4 +256,13 @@ pub fn marker_labels(markers: &[Marker], bookmark_word: &str, scene_word: &str) 
             m.label(bookmark_word, scene_word, scene)
         })
         .collect()
+}
+
+/// State of a scene scan: events arrive from the detector thread.
+pub struct SceneScan {
+    pub _detector: vuna_player::SceneDetector,
+    pub events: Arc<std::sync::Mutex<Vec<vuna_player::SceneEvent>>>,
+    pub cuts: Vec<f64>,
+    pub progress: f32,
+    pub saved_cuts: usize,
 }

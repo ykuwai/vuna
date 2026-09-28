@@ -258,3 +258,47 @@ msgstr "ほかの MCP クライアント：mcp.json に追加"
 msgctxt "Preferences"
 msgid "The token is private to this computer. Anyone with it can control playback."
 msgstr "トークンはこの PC だけのものです。知っている人は再生を操作できるので、共有しないでください。"
+
+msgctxt "StartScreen"
+msgid "Home"
+msgstr "ホーム"
+
+msgctxt "StartScreen"
+msgid "History"
+msgstr "履歴"
+
+msgctxt "StartScreen"
+msgid "Folders"
+msgstr "フォルダ"
+
+msgctxt "StartScreen"
+msgid "Open folder"
+msgstr "フォルダを開く"
+
+msgctxt "StartScreen"
+msgid "Add to sidebar"
+msgstr "サイドバーに追加"
+
+msgctxt "StartScreen"
+msgid "See all"
+msgstr "もっと見る"
+
+msgctxt "StartScreen"
+msgid "Nothing watched yet"
+msgstr "まだ何も見ていません"
+
+msgctxt "StartScreen"
+msgid "No videos in this folder"
+msgstr "このフォルダに動画はありません"
+
+msgctxt "Strings"
+msgid "videos"
+msgstr "本"
+
+msgctxt "Strings"
+msgid "Finding scenes…"
+msgstr "シーンを検出中…"
+
+msgctxt "Strings"
+msgid "found"
+msgstr "件"

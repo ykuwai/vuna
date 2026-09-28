@@ -161,6 +161,7 @@ impl App {
         }
         self.finish_opens();
         self.record_details();
+        self.drain_scenes();
         self.refresh_folder();
         self.publish_status();
         view::sync(self);
@@ -370,6 +371,94 @@ impl App {
                 }
                 Err(e) => tracing::warn!("save_position: {e}"),
             }
+        }
+    }
+
+    /// "Create chapters from scene changes": scan the visible video in the background. Cuts are
+    /// saved as scene bookmarks while they stream in.
+    pub fn detect_scenes(&mut self) {
+        let tab = self.tab();
+        let (Some(path), Some(_)) = (tab.path.clone(), tab.media.clone()) else {
+            return;
+        };
+        if tab.scenes.is_some() {
+            return;
+        }
+        let events: Arc<Mutex<Vec<vuna_player::SceneEvent>>> = Arc::default();
+        let sink = events.clone();
+        let ui = self.ui.clone();
+        let detector = match vuna_player::SceneDetector::start(&path, move |e| {
+            sink.lock().unwrap().push(e);
+            let ui = ui.clone();
+            let _ = slint::invoke_from_event_loop(move || {
+                if let Some(ui) = ui.upgrade() {
+                    ui.invoke_sync_tick();
+                }
+            });
+        }) {
+            Ok(d) => d,
+            Err(e) => {
+                tracing::warn!("scene detection: {e}");
+                return;
+            }
+        };
+        self.tab_mut().scenes = Some(crate::tab::SceneScan {
+            _detector: detector,
+            events,
+            cuts: Vec::new(),
+            progress: 0.0,
+            saved_cuts: 0,
+        });
+        self.sync();
+    }
+
+    fn drain_scenes(&mut self) {
+        let lib = self.library.clone();
+        let mut reload = false;
+        for tab in &mut self.tabs {
+            let Some(scan) = tab.scenes.as_mut() else {
+                continue;
+            };
+            let events: Vec<vuna_player::SceneEvent> =
+                std::mem::take(&mut *scan.events.lock().unwrap());
+            let mut done = false;
+            for e in events {
+                match e {
+                    vuna_player::SceneEvent::Cut(t) => scan.cuts.push(t),
+                    vuna_player::SceneEvent::Progress(p) => scan.progress = p,
+                    vuna_player::SceneEvent::Done => done = true,
+                }
+            }
+            // Save as they arrive so chapters show up while the scan runs.
+            if (scan.cuts.len() != scan.saved_cuts || done)
+                && let (Some(lib), Some(media)) = (&lib, &tab.media)
+            {
+                match lib.replace_scene_bookmarks(media, &scan.cuts) {
+                    Ok(_) => {
+                        scan.saved_cuts = scan.cuts.len();
+                        tab.bookmarks = lib.bookmarks(media).unwrap_or_default();
+                        reload = true;
+                    }
+                    Err(e) => tracing::warn!("replace_scene_bookmarks: {e}"),
+                }
+            }
+            if done {
+                tab.scenes = None;
+                reload = true;
+            }
+        }
+        let _ = reload;
+    }
+
+    /// Progress text for the chapter panel's scene button ("" when idle).
+    pub fn scene_status(&self, scanning_word: &str, found_word: &str) -> String {
+        match &self.tab().scenes {
+            Some(scan) => format!(
+                "{scanning_word} {:.0}% · {} {found_word}",
+                scan.progress * 100.0,
+                scan.cuts.len()
+            ),
+            None => String::new(),
         }
     }
 

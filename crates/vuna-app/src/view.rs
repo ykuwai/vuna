@@ -102,6 +102,12 @@ pub fn sync(app: &App) {
         chapters,
     );
 
+    // Scene scan progress in the chapter panel
+    let status = app.scene_status(&strings.get_scanning(), &strings.get_scenes_found());
+    if ui.get_scene_status() != status.as_str() {
+        ui.set_scene_status(status.into());
+    }
+
     // Settings menu
     let strings = ui.global::<Strings>();
     let ext = strings.get_external_file().to_string();
