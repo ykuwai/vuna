@@ -1,0 +1,222 @@
+//! Integration tests for scene-cut detection, using the synthetic media from
+//! `cargo xtask testdata`. Each test skips (passes with a note) when its file is missing.
+//!
+//! `scenes.mp4` has 9 shots (8 cuts, times in `scenes.txt`) encoded with default x264 settings;
+//! `scenes-longgop.mp4` is the same picture with a keyframe only every 20 s.
+
+use std::path::{Path, PathBuf};
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
+
+use vuna_player::{SceneDetector, SceneEvent};
+
+const WAIT: Duration = Duration::from_secs(60);
+/// A detected cut matches a true one if it is this close (seconds).
+const TOLERANCE: f64 = 0.5;
+
+fn testdata(name: &str) -> Option<PathBuf> {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../testdata")
+        .join(name);
+    if path.exists() {
+        Some(path)
+    } else {
+        eprintln!(
+            "skipping: {} missing (run `cargo xtask testdata`)",
+            path.display()
+        );
+        None
+    }
+}
+
+struct Scan {
+    cuts: Vec<f64>,
+    elapsed: Duration,
+}
+
+/// Runs a whole scan and checks the event contract along the way.
+fn scan(path: &Path) -> Scan {
+    scan_checked(path, true)
+}
+
+/// `completes`: the file is scannable, so progress must end at 1.0.
+fn scan_checked(path: &Path, completes: bool) -> Scan {
+    let started = Instant::now();
+    let (tx, rx) = mpsc::channel();
+    let detector = SceneDetector::start(path, move |e| {
+        let _ = tx.send(e);
+    })
+    .expect("start scene detection");
+    let mut cuts: Vec<f64> = Vec::new();
+    let mut progress: Vec<f32> = Vec::new();
+    loop {
+        match rx.recv_timeout(WAIT).expect("the scan finishes") {
+            SceneEvent::Cut(t) => {
+                let last = cuts.last().copied().unwrap_or(0.0);
+                assert!(t - last >= 2.0, "cut {t} too close to {last}");
+                cuts.push(t);
+            }
+            SceneEvent::Progress(p) => {
+                assert!((0.0..=1.0).contains(&p), "progress {p}");
+                assert!(progress.last().is_none_or(|&l| p > l), "progress went back");
+                progress.push(p);
+            }
+            SceneEvent::Done => break,
+        }
+    }
+    let elapsed = started.elapsed();
+    drop(detector);
+    assert!(rx.try_recv().is_err(), "nothing after Done");
+    if completes {
+        assert_eq!(progress.last(), Some(&1.0), "progress ends at 1.0");
+    }
+    Scan { cuts, elapsed }
+}
+
+fn truth() -> Option<Vec<f64>> {
+    let text = std::fs::read_to_string(testdata("scenes.txt")?).expect("read scenes.txt");
+    Some(
+        text.lines()
+            .filter(|l| !l.starts_with('#') && !l.trim().is_empty())
+            .map(|l| l.trim().parse().expect("a time"))
+            .collect(),
+    )
+}
+
+/// Returns (true cuts found, false positives) and prints the comparison.
+fn compare(name: &str, found: &[f64], truth: &[f64]) -> (usize, usize) {
+    let hits = truth
+        .iter()
+        .filter(|&&t| found.iter().any(|&f| (f - t).abs() <= TOLERANCE))
+        .count();
+    let false_positives: Vec<f64> = found
+        .iter()
+        .copied()
+        .filter(|&f| !truth.iter().any(|&t| (f - t).abs() <= TOLERANCE))
+        .collect();
+    let errors: Vec<String> = found
+        .iter()
+        .filter_map(|&f| {
+            truth
+                .iter()
+                .find(|&&t| (f - t).abs() <= TOLERANCE)
+                .map(|&t| format!("{:+.3}", f - t))
+        })
+        .collect();
+    eprintln!(
+        "{name}: found {hits}/{} cuts, false positives {false_positives:?}, errors [{}]\n  \
+         detected {found:?}\n  truth    {truth:?}",
+        truth.len(),
+        errors.join(" ")
+    );
+    (hits, false_positives.len())
+}
+
+#[test]
+fn scenes_default_x264() {
+    let (Some(path), Some(truth)) = (testdata("scenes.mp4"), truth()) else {
+        return;
+    };
+    let s = scan(&path);
+    eprintln!("scenes.mp4 scanned in {:?}", s.elapsed);
+    let (hits, false_positives) = compare("scenes.mp4", &s.cuts, &truth);
+    // Keyframe mode finds the cuts x264 marked with a keyframe. It marks 7 of the 8: the cut from
+    // the noisy "life" shot to a plain colour is cheap to code as a P-frame and gets none. The
+    // mandelbrot shot zooms so fast that x264 starts a new keyframe inside it, which differs from
+    // the one before like a cut does: one false positive.
+    assert!(hits >= 7, "only {hits} of {} cuts found", truth.len());
+    assert!(false_positives <= 1, "{false_positives} false positives");
+    // Keyframe times are exact.
+    for cut in &s.cuts {
+        let error = truth
+            .iter()
+            .map(|t| (cut - t).abs())
+            .fold(f64::MAX, f64::min);
+        assert!(
+            error < 0.05 || error > TOLERANCE,
+            "cut {cut} is {error}s off"
+        );
+    }
+}
+
+#[test]
+fn scenes_long_gop_falls_back_to_dense_decoding() {
+    let (Some(path), Some(truth)) = (testdata("scenes-longgop.mp4"), truth()) else {
+        return;
+    };
+    let s = scan(&path);
+    eprintln!("scenes-longgop.mp4 scanned in {:?}", s.elapsed);
+    let (hits, false_positives) = compare("scenes-longgop.mp4", &s.cuts, &truth);
+    assert_eq!(
+        hits,
+        truth.len(),
+        "every cut is found when all frames are decoded"
+    );
+    assert!(false_positives <= 1, "{false_positives} false positives");
+}
+
+#[test]
+fn single_shots_have_no_cuts() {
+    // Continuous testsrc2 shots with periodic keyframes (2 s, and 8.3 s for HEVC).
+    for name in ["clip-1080p.mp4", "clip-4k.mkv", "hevc-10bit.mkv"] {
+        let Some(path) = testdata(name) else { continue };
+        let s = scan(&path);
+        eprintln!("{name}: {:?}, cuts {:?}", s.elapsed, s.cuts);
+        assert!(s.cuts.is_empty(), "{name}: unexpected cuts {:?}", s.cuts);
+    }
+}
+
+#[test]
+fn unusable_files_just_finish() {
+    let missing = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("no-such-video.mp4");
+    let mut paths = vec![missing];
+    paths.extend(testdata("audio-only.flac"));
+    for path in paths {
+        let s = scan_checked(&path, false);
+        assert!(s.cuts.is_empty());
+        assert!(s.elapsed < Duration::from_secs(5), "{:?}", s.elapsed);
+    }
+}
+
+#[test]
+fn drop_cancels_quickly() {
+    // The long-GOP clip takes the slow path, so the scan is surely still running.
+    let Some(path) = testdata("scenes-longgop.mp4") else {
+        return;
+    };
+    for ms in [0, 5, 10, 20, 30, 50, 80, 120, 200, 400, 1000] {
+        let delay = Duration::from_millis(ms);
+        let (tx, rx) = mpsc::channel();
+        let detector = SceneDetector::start(&path, move |e| {
+            let _ = tx.send(e);
+        })
+        .expect("start scene detection");
+        std::thread::sleep(delay);
+        let started = Instant::now();
+        drop(detector);
+        let took = started.elapsed();
+        eprintln!("drop after {delay:?} took {took:?}");
+        // Typically 2-35 ms; the bound leaves room for a busy machine.
+        assert!(took < Duration::from_millis(250), "drop took {took:?}");
+        let events: Vec<SceneEvent> = rx.try_iter().collect();
+        assert!(
+            !events.contains(&SceneEvent::Done),
+            "cancelled scans send no Done"
+        );
+    }
+}
+
+/// Timing harness: `VUNA_SCENE_BENCH=<file> cargo test --release --test scene bench -- --ignored`,
+/// e.g. under `/usr/bin/time -v`.
+#[test]
+#[ignore = "benchmark; needs VUNA_SCENE_BENCH"]
+fn bench() {
+    let path = PathBuf::from(std::env::var_os("VUNA_SCENE_BENCH").expect("VUNA_SCENE_BENCH"));
+    let s = scan(&path);
+    eprintln!(
+        "bench {}: {:.3} s, {} cuts",
+        path.display(),
+        s.elapsed.as_secs_f64(),
+        s.cuts.len()
+    );
+}

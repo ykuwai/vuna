@@ -20,6 +20,44 @@ const DUP_DOWNLOADED_TWICE: &str = "clip-1080p (1).mp4";
 const DUP_REENCODED: &str = "clip-1080p-reencoded.mkv";
 const HEVC_10BIT: &str = "hevc-10bit.mkv";
 const AUDIO_ONLY: &str = "audio-only.flac";
+const SCENES: &str = "scenes.mp4";
+const SCENES_LONG_GOP: &str = "scenes-longgop.mp4";
+const SCENES_TRUTH: &str = "scenes.txt";
+
+/// Frame rate of the scene-cut clips.
+const SCENES_FPS: u32 = 30;
+
+/// The shots of `scenes.mp4`, in order: a lavfi source (already sized and
+/// coloured) and its length in frames. Neighbours differ clearly in layout and
+/// colour; several shots move (testsrc2, mandelbrot zoom, cellauto, life, the
+/// fast gradient) so encoders put extra keyframes inside them, and the last shot
+/// is a long, slowly turning gradient with a sliding box that spans several
+/// periodic keyframes. Neither of those may be reported as a cut.
+const SCENE_SHOTS: [(&str, u32); 9] = [
+    ("testsrc2=s=1920x1080:r=30", 180),
+    ("smptehdbars=s=1920x1080:r=30", 150),
+    ("mandelbrot=s=640x360:r=30", 210),
+    (
+        "cellauto=s=480x270:r=30:rule=110:random_fill_ratio=0.5:scroll=1",
+        120,
+    ),
+    (
+        "life=s=480x270:r=30:mold=10:ratio=0.2:life_color=#40ff40:death_color=#802020:mold_color=#202080",
+        150,
+    ),
+    ("color=c=0xc04020:s=1920x1080:r=30", 90),
+    ("rgbtestsrc=s=1920x1080:r=30", 150),
+    (
+        "gradients=s=1920x1080:r=30:c0=0xffd000:c1=0x00a0ff:speed=0.05:seed=7",
+        150,
+    ),
+    (
+        "gradients=s=1920x1080:r=30:c0=0x303030:c1=0xf0e0c0:c2=0x8040a0:n=3:speed=0.003:seed=3[bg];\
+         color=c=white:s=240x240:r=30[box];\
+         [bg][box]overlay=x='200+t*40':y=420",
+        600,
+    ),
+];
 
 const CHAPTERS: &str = "\
 ;FFMETADATA1
@@ -68,6 +106,9 @@ pub fn expected_files() -> Vec<PathBuf> {
         dup.join(DUP_REENCODED),
         dir.join(HEVC_10BIT),
         dir.join(AUDIO_ONLY),
+        dir.join(SCENES),
+        dir.join(SCENES_LONG_GOP),
+        dir.join(SCENES_TRUTH),
     ]
 }
 
@@ -122,6 +163,16 @@ pub fn run(force: bool) -> Result<()> {
     generator.step(&reencoded, |g, out| g.reencoded(&source, out))?;
     generator.step(&dir.join(HEVC_10BIT), |g, out| g.hevc_10bit(out))?;
     generator.step(&dir.join(AUDIO_ONLY), |g, out| g.audio_only(out))?;
+    // Default x264 settings: keyframes land on scene cuts (and every 250 frames).
+    generator.step(&dir.join(SCENES), |g, out| g.scenes(&[], out))?;
+    // One keyframe every 20 s and none at cuts, as some hardware encoders do.
+    generator.step(&dir.join(SCENES_LONG_GOP), |g, out| {
+        g.scenes(&["-g", "600", "-sc_threshold", "0"], out)
+    })?;
+    generator.step(&dir.join(SCENES_TRUTH), |_, out| {
+        fs::write(out, scene_truth()).context("failed to write scene cut times")?;
+        Ok(Outcome::Created)
+    })?;
 
     generator.print_summary();
     Ok(())
@@ -368,6 +419,32 @@ impl Generator {
         Ok(Outcome::Created)
     }
 
+    /// The shots of [`SCENE_SHOTS`] joined with hard cuts; `x264_args` are
+    /// added to plain libx264 defaults.
+    fn scenes(&self, x264_args: &[&str], out: &Path) -> Result<Outcome> {
+        let mut graph = String::new();
+        let mut labels = String::new();
+        for (i, (source, frames)) in SCENE_SHOTS.iter().enumerate() {
+            graph.push_str(&format!(
+                "{source},trim=end_frame={frames},setpts=PTS-STARTPTS,\
+                 scale=1920:1080:flags=neighbor,setsar=1,format=yuv420p[s{i}];"
+            ));
+            labels.push_str(&format!("[s{i}]"));
+        }
+        graph.push_str(&format!(
+            "{labels}concat=n={}:v=1:a=0,fps={SCENES_FPS}[out]",
+            SCENE_SHOTS.len()
+        ));
+        let mut cmd = self.ffmpeg();
+        cmd.args(["-filter_complex", &graph, "-map", "[out]"])
+            .args(["-c:v", "libx264", "-pix_fmt", "yuv420p"])
+            .args(x264_args)
+            .args(["-movflags", "+faststart"])
+            .arg(out);
+        util::run(&mut cmd)?;
+        Ok(Outcome::Created)
+    }
+
     fn print_summary(&self) {
         let rows: Vec<(String, String, &str)> = self
             .report
@@ -398,6 +475,21 @@ impl Generator {
 const H264: [&str; 10] = [
     "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p", "-g", "60",
 ];
+
+/// The true cut times of `scenes.mp4`: one line per cut, in seconds.
+fn scene_truth() -> String {
+    let mut text =
+        String::from("# Scene cut times of scenes.mp4 and scenes-longgop.mp4 (seconds)\n");
+    let mut frame = 0;
+    for (_, frames) in &SCENE_SHOTS[..SCENE_SHOTS.len() - 1] {
+        frame += frames;
+        text.push_str(&format!(
+            "{:.3}\n",
+            f64::from(frame) / f64::from(SCENES_FPS)
+        ));
+    }
+    text
+}
 
 /// Large `hh:mm:ss.mmm` timecode near the bottom of the frame.
 fn timecode_filter(height: u32) -> String {
