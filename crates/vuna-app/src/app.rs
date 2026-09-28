@@ -63,6 +63,8 @@ pub struct App {
     pub history: Arc<Mutex<Option<crate::history::History>>>,
     /// Snapshot for the MCP server's `get_status`, refreshed on every sync.
     pub mcp_status: Option<Arc<Mutex<AppStatus>>>,
+    /// Files to open as tabs, from the file dialog and from later launches (see `instance`).
+    pub open_queue: Arc<Mutex<Vec<PathBuf>>>,
     /// Closed tabs wait here until the next frame: their mpv render contexts must be freed
     /// while the window's GL context is current.
     pub graveyard: Vec<Tab>,
@@ -96,6 +98,7 @@ impl App {
             history: Arc::default(),
             mcp_status: None,
             graveyard: Vec::new(),
+            open_queue: Arc::default(),
         })
     }
 
@@ -471,6 +474,35 @@ impl App {
         t.bookmarks.sort_by(|a, b| a.time.total_cmp(&b.time));
         self.sync();
         Ok(bookmark)
+    }
+
+    /// Shows the file dialog without blocking the UI: the choice arrives through `open_queue`
+    /// (opened as a new tab while a video is playing, D-012). A modal dialog that ends up behind
+    /// the window would otherwise freeze vuna completely.
+    pub fn open_dialog(&self) {
+        let ui = self.ui();
+        let strings = ui.global::<crate::Strings>();
+        let dialog = rfd::AsyncFileDialog::new()
+            .add_filter(strings.get_video_files().as_str(), crate::VIDEO_EXTENSIONS)
+            .add_filter(strings.get_all_files().as_str(), &["*"]);
+        // Parented to our window so it stays on top of it.
+        let dialog = ui
+            .window()
+            .with_winit_window(|w: &winit::window::Window| dialog.clone().set_parent(w))
+            .unwrap_or(dialog);
+        let future = dialog.pick_file();
+        let queue = self.open_queue.clone();
+        let weak = self.ui.clone();
+        std::thread::spawn(move || {
+            if let Some(file) = pollster::block_on(future) {
+                queue.lock().unwrap().push(file.path().to_path_buf());
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(ui) = weak.upgrade() {
+                        ui.invoke_instance_tick();
+                    }
+                });
+            }
+        });
     }
 
     /// Before quitting: save every tab.

@@ -187,7 +187,7 @@ impl Player {
     pub fn set_bottom_inset(&self, fraction: f64) {
         // sub-margin-y is in script pixels of a 720-line canvas; 22 is mpv's default.
         let margin = 22.0 + fraction.clamp(0.0, 0.5) * 720.0;
-        let _ = self.mpv.set_property("sub-margin-y", margin.round() as i64);
+        let _ = self.set_async("sub-margin-y", margin.round() as i64);
     }
 
     /// `set <name> <value>` without waiting for mpv.
@@ -223,18 +223,18 @@ impl Player {
     /// Loads an external subtitle file for the current video and shows it.
     pub fn add_subtitle(&self, path: &Path) {
         let path = path.to_string_lossy();
-        if let Err(e) = self.mpv.command("sub-add", &[&path, "select"]) {
+        if let Err(e) = self.command_async(&["sub-add", &path, "select"]) {
             tracing::warn!("sub-add failed: {e}");
         }
-        let _ = self.mpv.set_property("sub-visibility", true);
+        let _ = self.set_flag_async("sub-visibility", true);
     }
 
     fn load(&self, path: &str, start: Option<f64>) {
         // `start` is a global option; it is reset after the file is loaded (see event_loop).
         if let Some(s) = start {
-            let _ = self.mpv.set_property("start", format!("{s:.3}"));
+            let _ = self.set_async("start", format!("{s:.3}"));
         }
-        if let Err(e) = self.mpv.command("loadfile", &[path, "replace"]) {
+        if let Err(e) = self.command_async(&["loadfile", path, "replace"]) {
             tracing::warn!("loadfile failed: {e}");
         }
     }
@@ -252,8 +252,8 @@ impl Player {
             TrackKind::Video => "vid",
         };
         match sel {
-            TrackSelection::Off => self.mpv.set_property(prop, "no"),
-            TrackSelection::Id(id) => self.mpv.set_property(prop, id),
+            TrackSelection::Off => self.set_async(prop, "no"),
+            TrackSelection::Id(id) => self.set_async(prop, id),
             TrackSelection::Language(lang) => {
                 let id = self
                     .shared
@@ -268,9 +268,9 @@ impl Player {
                 match id {
                     Some(id) => {
                         if kind == TrackKind::Subtitle {
-                            let _ = self.mpv.set_property("sub-visibility", true);
+                            let _ = self.set_flag_async("sub-visibility", true);
                         }
-                        self.mpv.set_property(prop, id)
+                        self.set_async(prop, id)
                     }
                     None => Ok(()),
                 }
@@ -287,8 +287,8 @@ impl Player {
                 .set_property("sub-visibility", !st.subtitle_visible),
             None => match st.tracks_of(TrackKind::Subtitle).next() {
                 Some(first) => {
-                    self.mpv.set_property("sid", first.id)?;
-                    self.mpv.set_property("sub-visibility", true)
+                    self.set_async("sid", first.id)?;
+                    self.set_flag_async("sub-visibility", true)
                 }
                 None => Ok(()),
             },

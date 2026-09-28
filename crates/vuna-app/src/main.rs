@@ -31,14 +31,6 @@ const VIDEO_EXTENSIONS: &[&str] = &[
     "vob", "ogv", "3gp", "divx", "rmvb",
 ];
 
-fn pick_file(ui: &AppWindow) -> Option<PathBuf> {
-    let strings = ui.global::<Strings>();
-    rfd::FileDialog::new()
-        .add_filter(strings.get_video_files().as_str(), VIDEO_EXTENSIONS)
-        .add_filter(strings.get_all_files().as_str(), &["*"])
-        .pick_file()
-}
-
 fn main() -> Result<(), slint::PlatformError> {
     tracing_subscriber::fmt()
         .with_env_filter(
@@ -239,23 +231,13 @@ fn main() -> Result<(), slint::PlatformError> {
             app.apply(PlayerCommand::SetVolume(v as f64));
         });
         let a = app.clone();
-        ui.on_open_file(move || {
-            let ui = a.borrow().ui();
-            if let Some(path) = pick_file(&ui) {
-                a.borrow_mut().open(&path);
-            }
-        });
+        ui.on_open_file(move || a.borrow().open_dialog());
         let a = app.clone();
         ui.on_tab_activate(move |i| a.borrow_mut().activate_tab(i as usize));
         let a = app.clone();
         ui.on_tab_close(move |i| a.borrow_mut().close_tab_at(i as usize));
         let a = app.clone();
-        ui.on_new_tab(move || {
-            let ui = a.borrow().ui();
-            if let Some(path) = pick_file(&ui) {
-                a.borrow_mut().open_in_new_tab(&path);
-            }
-        });
+        ui.on_new_tab(move || a.borrow().open_dialog());
         let a = app.clone();
         ui.on_panel_pick(move |tab, index| {
             let mut app = a.borrow_mut();
@@ -426,7 +408,7 @@ fn main() -> Result<(), slint::PlatformError> {
 
     // Files from later launches open as new tabs; the window comes to the front.
     {
-        let pending: Arc<std::sync::Mutex<Vec<PathBuf>>> = Arc::default();
+        let pending = app.borrow().open_queue.clone();
         let a = app.clone();
         let queue = pending.clone();
         ui.on_instance_tick(move || {

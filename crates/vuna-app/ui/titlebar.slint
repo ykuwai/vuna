@@ -108,9 +108,23 @@ export component TitleBar inherits Rectangle {
     background: root.solid ? Theme.bg : @linear-gradient(180deg, #000000a6 0%, #00000000 100%);
 
     // Dragging the empty part of the bar moves the window; double-click maximizes.
+    // The move starts only after the pointer travels a few pixels with the button held: asking
+    // the window manager to move on a plain press can leave it stuck in move mode when the
+    // release races the request (seen on GNOME/X11).
     drag-area := TouchArea {
+        property <length> press-x;
+        property <length> press-y;
+        property <bool> dragging;
         pointer-event(e) => {
             if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                self.press-x = self.mouse-x;
+                self.press-y = self.mouse-y;
+                self.dragging = false;
+            }
+        }
+        moved => {
+            if !self.dragging && (abs(self.mouse-x - self.press-x) > 4px || abs(self.mouse-y - self.press-y) > 4px) {
+                self.dragging = true;
                 root.drag();
             }
         }
@@ -194,8 +208,20 @@ export component TitleBar inherits Rectangle {
 component ResizeHandle inherits TouchArea {
     in property <int> direction;
     callback resize(int);
+    property <length> press-x;
+    property <length> press-y;
+    property <bool> resizing;
+    // Same rule as the title bar: start only once the pointer moves with the button held.
     pointer-event(e) => {
         if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+            self.press-x = self.mouse-x;
+            self.press-y = self.mouse-y;
+            self.resizing = false;
+        }
+    }
+    moved => {
+        if !self.resizing && (abs(self.mouse-x - self.press-x) > 2px || abs(self.mouse-y - self.press-y) > 2px) {
+            self.resizing = true;
             root.resize(root.direction);
         }
     }

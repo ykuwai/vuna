@@ -1,7 +1,7 @@
 //! Keyboard shortcuts (docs/ja/shortcuts.md). YouTube's keys first, then vuna's own.
 
 use crate::app::App;
-use crate::{Icons, Strings, pick_file};
+use crate::{Icons, Strings};
 use slint::platform::Key;
 use slint::{ComponentHandle, SharedString};
 use vuna_core::command::VOLUME_STEP;
@@ -24,9 +24,7 @@ pub fn handle(app: &mut App, text: &str, ctrl: bool, shift: bool, alt: bool, met
 
     // Ctrl+O / Ctrl+T: while a video is open, another one opens in a new tab (D-012).
     if cmd && (text.eq_ignore_ascii_case("o") || text.eq_ignore_ascii_case("t")) {
-        if let Some(path) = pick_file(&ui) {
-            app.open_in_new_tab(&path);
-        }
+        app.open_dialog();
         return true;
     }
     if ctrl && (text == "\t" || is(text, Key::Backtab)) {
