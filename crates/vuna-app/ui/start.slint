@@ -50,6 +50,18 @@ component RecentCard inherits Rectangle {
     in property <RecentItem> item;
     callback clicked;
     callback remove;
+    // Fades and shrinks away before the card is really removed (see `gone`).
+    property <bool> leaving;
+    opacity: self.leaving ? 0 : 1;
+    animate opacity { duration: Theme.hover; easing: Ease.accelerate; }
+    gone := Timer {
+        interval: 200ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            root.remove();
+        }
+    }
 
     // The whole card (thumbnail and text) opens the video.
     card-ta := TouchArea {
@@ -140,7 +152,8 @@ component RecentCard inherits Rectangle {
             remove-ta := TouchArea {
                 mouse-cursor: MouseCursor.pointer;
                 clicked => {
-                    root.remove();
+                    root.leaving = true;
+                    gone.running = true;
                 }
             }
         }
@@ -377,6 +390,8 @@ component CardGrid inherits Rectangle {
     for item[i] in root.items: RecentCard {
         x: mod(i, root.columns) * (root.card-width + 16px);
         y: floor(i / root.columns) * (root.card-height + 20px);
+        // Cards slide into the gap when one is removed.
+        animate x, y { duration: 280ms; easing: Ease.standard; }
         width: root.card-width;
         height: root.card-height;
         item: item;
