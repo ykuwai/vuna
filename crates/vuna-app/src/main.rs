@@ -588,19 +588,9 @@ fn main() -> Result<(), slint::PlatformError> {
             a.borrow_mut().show_page(page);
         });
         let a = app.clone();
-        ui.on_open_saved_folder(move |i| {
-            let dir = a
-                .borrow()
-                .home
-                .lock()
-                .unwrap()
-                .saved
-                .get(i as usize)
-                .map(|f| f.0.clone());
-            if let Some(dir) = dir {
-                a.borrow_mut().show_page(home::Page::Folder(dir));
-            }
-        });
+        ui.on_open_saved_folder(move |i| a.borrow_mut().open_tree_row(i as usize));
+        let a = app.clone();
+        ui.on_toggle_tree(move |i| a.borrow_mut().toggle_tree(i as usize));
         let a = app.clone();
         ui.on_more_folder(move |s| {
             let dir = a

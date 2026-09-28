@@ -186,6 +186,9 @@ export struct FolderSection {
 export struct SidebarFolder {
     name: string,
     active: bool,
+    depth: int,          // tree level (0 = a folder the user added)
+    expanded: bool,
+    has-children: bool,
 }
 
 component SectionTitle inherits Text {
@@ -522,10 +525,21 @@ export component StartScreen inherits Rectangle {
                                 y: (parent.height - 20px) / 2;
                                 colorize: Theme.text-muted;
                             }
-                            SectionTitle {
-                                text: section.name;
-                                vertical-alignment: center;
-                                overflow: elide;
+                            // The folder name opens its page (like a channel name on YouTube).
+                            Rectangle {
+                                width: folder-title.preferred-width;
+                                folder-title := SectionTitle {
+                                    text: section.name;
+                                    vertical-alignment: center;
+                                    overflow: elide;
+                                    color: title-ta.has-hover ? Theme.accent : Theme.text;
+                                }
+                                title-ta := TouchArea {
+                                    mouse-cursor: MouseCursor.pointer;
+                                    clicked => {
+                                        root.more-folder(s);
+                                    }
+                                }
                             }
                             Text {
                                 horizontal-stretch: 1;

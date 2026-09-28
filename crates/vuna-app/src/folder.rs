@@ -21,6 +21,22 @@ pub fn videos_in(dir: &Path) -> Vec<PathBuf> {
     files
 }
 
+/// Subfolders of `dir` in natural order, hidden ones skipped. Unreadable folders give an empty
+/// list.
+pub fn subfolders(dir: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut dirs: Vec<PathBuf> = entries
+        .filter_map(|e| e.ok())
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
+        .map(|e| e.path())
+        .filter(|p| !file_name(p).starts_with('.'))
+        .collect();
+    dirs.sort_by(|a, b| natural_cmp(&file_name(a), &file_name(b)));
+    dirs
+}
+
 pub fn file_name(path: &Path) -> String {
     path.file_name()
         .map(|n| n.to_string_lossy().into_owned())

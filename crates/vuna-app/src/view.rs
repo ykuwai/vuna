@@ -55,18 +55,44 @@ pub fn sync(app: &App) {
 
     // Side panel
     let (files, current) = app.siblings();
+    let infos = app.sibling_thumbs.lock().unwrap();
+    let mut images = app.thumb_images.borrow_mut();
     let items: Vec<PanelItem> = files
         .iter()
         .enumerate()
-        .map(|(i, p)| PanelItem {
-            title: crate::folder::file_name(p).into(),
-            detail: Default::default(),
-            current: Some(i) == current,
-            bookmark: false,
-            editable: true,
-            removable: false,
+        .map(|(i, p)| {
+            let info = infos.get(p);
+            let thumb = info.and_then(|e| e.thumbnail.as_ref()).and_then(|png| {
+                if let Some(img) = images.get(png) {
+                    return Some(img.clone());
+                }
+                let img = slint::Image::load_from_path(png).ok()?;
+                images.insert(png.clone(), img.clone());
+                Some(img)
+            });
+            PanelItem {
+                title: p
+                    .file_stem()
+                    .map(|s| s.to_string_lossy().into_owned())
+                    .unwrap_or_default()
+                    .into(),
+                detail: info
+                    .and_then(|e| e.duration)
+                    .map(|d| Clock(d).to_string())
+                    .unwrap_or_default()
+                    .into(),
+                current: Some(i) == current,
+                bookmark: false,
+                editable: true,
+                removable: false,
+                has_thumb: thumb.is_some(),
+                thumb: thumb.unwrap_or_default(),
+                progress: info.map(|e| e.progress).unwrap_or(0.0),
+            }
         })
         .collect();
+    drop(images);
+    drop(infos);
     set_model(
         &ui,
         AppWindow::get_panel_files,
@@ -93,6 +119,9 @@ pub fn sync(app: &App) {
             bookmark: m.bookmark.is_some(),
             editable: m.bookmark.is_some(),
             removable: m.bookmark.is_some(),
+            has_thumb: false,
+            thumb: Default::default(),
+            progress: 0.0,
         })
         .collect();
     set_model(
@@ -179,6 +208,7 @@ pub fn sync(app: &App) {
     );
 
     sync_history(app);
+    sync_tree(app);
 
     let segments = segments(app);
     if segments_changed(&ui.get_segments(), &segments) {
@@ -323,14 +353,6 @@ fn sync_history(app: &App) {
         })
         .collect();
     drop(images);
-    let saved: Vec<crate::SidebarFolder> = home
-        .saved
-        .iter()
-        .map(|(p, name)| crate::SidebarFolder {
-            name: name.as_str().into(),
-            active: app.page == Page::Folder(p.clone()),
-        })
-        .collect();
     let (page, title, saved_here) = match &app.page {
         Page::Home => (0, String::new(), false),
         Page::History => (1, String::new(), false),
@@ -353,12 +375,7 @@ fn sync_history(app: &App) {
         AppWindow::set_page_videos,
         page_videos,
     );
-    set_model(
-        &ui,
-        AppWindow::get_saved_folders,
-        AppWindow::set_saved_folders,
-        saved,
-    );
+
     // Folder sections hold nested models, which don't compare by value: replace when the
     // section count or names change, or when thumbnails arrive (cheap: a few rows).
     ui.set_home_folders(ModelRc::new(VecModel::from(folders)));
@@ -400,4 +417,79 @@ fn set_model<T: Clone + PartialEq + 'static>(
     if !same {
         set(ui, ModelRc::new(VecModel::from(rows)));
     }
+}
+
+/// Sidebar folder tree: saved folders and the subfolders of expanded ones, flattened.
+fn sync_tree(app: &App) {
+    use crate::home::Page;
+    let ui = app.ui();
+    let saved = app.home.lock().unwrap().saved.clone();
+    let children = app.tree_children.lock().unwrap();
+    let current_dir = app
+        .current_path()
+        .filter(|_| ui.get_has_media())
+        .and_then(|p| p.parent().map(|d| d.to_path_buf()));
+    let mut rows: Vec<crate::SidebarFolder> = Vec::new();
+    let mut paths: Vec<std::path::PathBuf> = Vec::new();
+    #[allow(clippy::too_many_arguments)] // a local recursive helper
+    fn walk(
+        dir: &std::path::Path,
+        name: String,
+        depth: i32,
+        app: &App,
+        children: &std::collections::HashMap<std::path::PathBuf, Vec<std::path::PathBuf>>,
+        current_dir: Option<&std::path::Path>,
+        rows: &mut Vec<crate::SidebarFolder>,
+        paths: &mut Vec<std::path::PathBuf>,
+    ) {
+        let expanded = app.tree_expanded.contains(dir);
+        let listed = children.get(dir);
+        let active = match &app.page {
+            Page::Folder(p) if app.showing_home => p == dir,
+            _ => current_dir == Some(dir),
+        };
+        rows.push(crate::SidebarFolder {
+            name: name.into(),
+            active,
+            depth,
+            expanded,
+            // Unknown until listed: show the chevron.
+            has_children: listed.is_none_or(|c| !c.is_empty()),
+        });
+        paths.push(dir.to_path_buf());
+        if expanded && let Some(subs) = listed {
+            for sub in subs {
+                walk(
+                    sub,
+                    crate::folder::file_name(sub),
+                    depth + 1,
+                    app,
+                    children,
+                    current_dir,
+                    rows,
+                    paths,
+                );
+            }
+        }
+    }
+    for (dir, name) in &saved {
+        walk(
+            dir,
+            name.clone(),
+            0,
+            app,
+            &children,
+            current_dir.as_deref(),
+            &mut rows,
+            &mut paths,
+        );
+    }
+    drop(children);
+    *app.tree_rows.borrow_mut() = paths;
+    set_model(
+        &ui,
+        AppWindow::get_saved_folders,
+        AppWindow::set_saved_folders,
+        rows,
+    );
 }

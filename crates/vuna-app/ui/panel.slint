@@ -13,6 +13,9 @@ export struct PanelItem {
     bookmark: bool,   // a user or scene bookmark rather than a chapter from the file
     editable: bool,   // can be renamed here
     removable: bool,  // can be deleted here
+    has-thumb: bool,  // "up next" style row with a thumbnail
+    thumb: image,
+    progress: float,  // watched fraction, drawn under the thumbnail
 }
 
 component RowButton inherits Rectangle {
@@ -58,7 +61,7 @@ component Row inherits Rectangle {
     }
     property <bool> hovered: ta.has-hover || edit-btn.hovered || remove-btn.hovered;
 
-    height: 44px;
+    height: root.item.has-thumb ? 76px : 44px;
     border-radius: 8px;
     background: root.editing || root.hovered ? #ffffff14 : root.item.current ? #ffffff0d : transparent;
     animate background { duration: Theme.quick; }
@@ -94,7 +97,34 @@ component Row inherits Rectangle {
         padding-left: 14px;
         padding-right: 8px;
         spacing: 10px;
-        Rectangle {
+        // "Up next": a thumbnail instead of the number.
+        if root.item.has-thumb: Rectangle {
+            width: 108px;
+            height: 61px;
+            y: (parent.height - 61px) / 2;
+            border-radius: 6px;
+            clip: true;
+            background: Theme.surface-raised;
+            border-width: root.item.current ? 2px : 0px;
+            border-color: Theme.accent;
+            Image {
+                width: parent.width;
+                height: parent.height;
+                source: root.item.thumb;
+                image-fit: cover;
+            }
+            if root.item.progress > 0: Rectangle {
+                y: parent.height - 3px;
+                height: 3px;
+                background: #ffffff40;
+                Rectangle {
+                    x: 0;
+                    width: parent.width * root.item.progress;
+                    background: Theme.accent;
+                }
+            }
+        }
+        if !root.item.has-thumb: Rectangle {
             width: 22px;
             if root.item.bookmark: Image {
                 source: Icons.bookmark;

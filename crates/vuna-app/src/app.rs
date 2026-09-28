@@ -75,6 +75,13 @@ pub struct App {
     pub home_applied: std::cell::Cell<u64>,
     /// The Home page (recent videos) is showing instead of a video tab.
     pub showing_home: bool,
+    /// Sidebar folder tree: expanded folders, and subfolder listings (made on a worker thread).
+    pub tree_expanded: std::collections::HashSet<PathBuf>,
+    pub tree_children: Arc<Mutex<std::collections::HashMap<PathBuf, Vec<PathBuf>>>>,
+    /// Paths of the rows currently shown in the sidebar tree (index = row).
+    pub tree_rows: std::cell::RefCell<Vec<PathBuf>>,
+    /// Thumbnails, durations and progress for the "same folder" list, by file.
+    pub sibling_thumbs: Arc<Mutex<std::collections::HashMap<PathBuf, crate::home::VideoEntry>>>,
     /// The file for which the folder was last re-listed (see `refresh_folder`).
     folder_relisted_for: Option<PathBuf>,
     /// A folder picked in the "Open folder" dialog, waiting for the UI thread.
@@ -119,6 +126,10 @@ impl App {
             open_queue: Arc::default(),
             folder_queue: Arc::default(),
             folder_relisted_for: None,
+            sibling_thumbs: Arc::default(),
+            tree_expanded: Default::default(),
+            tree_children: Arc::default(),
+            tree_rows: Default::default(),
             showing_home: true,
             closed_tabs: Vec::new(),
             thumb_images: Default::default(),
@@ -199,20 +210,55 @@ impl App {
         // Mark as in progress so we don't list twice.
         *self.folder.lock().unwrap() = Some((dir.clone(), Vec::new()));
         let folder = self.folder.clone();
+        let thumbs = self.sibling_thumbs.clone();
+        let library = self.library.clone();
         let ui = self.ui.clone();
         std::thread::spawn(move || {
+            let tick = |ui: &slint::Weak<AppWindow>| {
+                let ui = ui.clone();
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(ui) = ui.upgrade() {
+                        ui.invoke_sync_tick();
+                    }
+                });
+            };
             let files = crate::folder::videos_in(&dir);
             {
                 let mut slot = folder.lock().unwrap();
                 if slot.as_ref().is_some_and(|(d, _)| *d == dir) {
-                    *slot = Some((dir, files));
+                    *slot = Some((dir.clone(), files.clone()));
                 }
             }
-            let _ = slint::invoke_from_event_loop(move || {
-                if let Some(ui) = ui.upgrade() {
-                    ui.invoke_sync_tick();
+            tick(&ui);
+            // "Up next" thumbnails, one by one (cached on disk for next time).
+            let Some(lib) = library else { return };
+            for path in files.iter().take(60) {
+                if thumbs.lock().unwrap().contains_key(path) {
+                    continue;
                 }
-            });
+                let still_here = folder
+                    .lock()
+                    .unwrap()
+                    .as_ref()
+                    .is_some_and(|(d, _)| *d == dir);
+                if !still_here {
+                    return;
+                }
+                let mut entry = crate::home::VideoEntry {
+                    path: path.clone(),
+                    media: None,
+                    title: String::new(),
+                    folder: String::new(),
+                    duration: None,
+                    progress: 0.0,
+                    resume: None,
+                    thumb_time: None,
+                    thumbnail: None,
+                };
+                crate::home::complete_entry(&lib, &mut entry);
+                thumbs.lock().unwrap().insert(path.clone(), entry);
+                tick(&ui);
+            }
         });
     }
 
@@ -523,6 +569,7 @@ impl App {
         let slot = self.home.clone();
         let ui = self.ui.clone();
         let page = self.page.clone();
+        let tree = self.tree_children.clone();
         std::thread::spawn(move || {
             let tick = |ui: &slint::Weak<AppWindow>| {
                 let ui = ui.clone();
@@ -533,6 +580,13 @@ impl App {
                 });
             };
             let mut data = crate::home::HomeData::load(&lib, &page);
+            // Whether saved folders have subfolders decides their chevron in the sidebar.
+            for (dir, _) in &data.saved {
+                if !tree.lock().unwrap().contains_key(dir) {
+                    let subs = crate::folder::subfolders(dir);
+                    tree.lock().unwrap().insert(dir.clone(), subs);
+                }
+            }
             let pending: Vec<crate::home::VideoEntry> = data
                 .all_entries_mut()
                 .filter(|e| e.thumbnail.is_none())
@@ -560,6 +614,48 @@ impl App {
                 tick(&ui);
             }
         });
+    }
+
+    /// Sidebar tree: expand or collapse the folder at `row`, listing its subfolders the first time.
+    pub fn toggle_tree(&mut self, row: usize) {
+        let Some(dir) = self.tree_rows.borrow().get(row).cloned() else {
+            return;
+        };
+        if !self.tree_expanded.remove(&dir) {
+            self.tree_expanded.insert(dir.clone());
+            // Listed on every expand (cheap), so the tree follows changes on disk.
+            {
+                let children = self.tree_children.clone();
+                let ui = self.ui.clone();
+                std::thread::spawn(move || {
+                    // One level further too, so leaf folders show no chevron.
+                    let subs = crate::folder::subfolders(&dir);
+                    let grand: Vec<_> = subs
+                        .iter()
+                        .map(|s| (s.clone(), crate::folder::subfolders(s)))
+                        .collect();
+                    let mut map = children.lock().unwrap();
+                    for (sub, list) in grand {
+                        map.insert(sub, list);
+                    }
+                    map.insert(dir, subs);
+                    let _ = slint::invoke_from_event_loop(move || {
+                        if let Some(ui) = ui.upgrade() {
+                            ui.invoke_sync_tick();
+                        }
+                    });
+                });
+            }
+        }
+        self.sync();
+    }
+
+    /// Opens the folder at sidebar tree `row` (a folder page on Home).
+    pub fn open_tree_row(&mut self, row: usize) {
+        let dir = self.tree_rows.borrow().get(row).cloned();
+        if let Some(dir) = dir {
+            self.show_page(crate::home::Page::Folder(dir));
+        }
     }
 
     /// Switches the Home side to `page` (sidebar, "See all").

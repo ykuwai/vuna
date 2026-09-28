@@ -179,6 +179,7 @@ export component AppWindow inherits Window {
     callback folder-picked;
     callback home-nav(int);
     callback open-saved-folder(int);
+    callback toggle-tree(int);
     callback open-folder-video(int, int);
     callback more-folder(int);
     callback hide-folder(int);
@@ -543,6 +544,9 @@ export component AppWindow inherits Window {
         open-saved(i) => {
             root.open-saved-folder(i);
             keys.focus();
+        }
+        toggle-folder(i) => {
+            root.toggle-tree(i);
         }
         add-folder => {
             root.add-folder();
