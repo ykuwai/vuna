@@ -37,9 +37,17 @@ pub fn handle(app: &mut App, text: &str, ctrl: bool, shift: bool, alt: bool, met
     }
     if cmd && text.len() == 1 && text.as_bytes()[0].is_ascii_digit() && text != "0" {
         let n = (text.as_bytes()[0] - b'1') as usize;
+        let open = app.open_tab_indices();
         // Ctrl+9 is the last tab, like browsers.
-        let index = if n == 8 { app.tab_count() - 1 } else { n };
-        app.activate_tab(index);
+        let pick = if n == 8 { open.last() } else { open.get(n) };
+        if let Some(&index) = pick {
+            app.activate_tab(index);
+        }
+        return true;
+    }
+    // Alt+Home: the Home page (browser convention).
+    if alt && is(text, Key::Home) {
+        app.go_home();
         return true;
     }
     if cmd && text.eq_ignore_ascii_case("w") {

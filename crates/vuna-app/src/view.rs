@@ -14,13 +14,12 @@ pub fn sync(app: &App) {
     let duration = st.duration();
 
     // Tabs (the strip only shows with two or more).
-    let labels = app.tab_labels();
-    let tabs: Vec<TabItem> = labels
+    let tabs: Vec<TabItem> = app
+        .tab_strip()
         .into_iter()
-        .enumerate()
-        .map(|(i, title)| TabItem {
+        .map(|(_, title, active)| TabItem {
             title: title.into(),
-            active: i == app.active_index(),
+            active,
         })
         .collect();
     set_model(
@@ -29,7 +28,7 @@ pub fn sync(app: &App) {
         AppWindow::set_tab_items,
         tabs,
     );
-    ui.set_has_media(app.tab().loaded);
+    ui.set_has_media(app.tab().loaded && !app.showing_home);
 
     ui.set_paused(st.paused || st.eof);
     ui.set_progress(if duration > 0.0 {
@@ -58,6 +57,8 @@ pub fn sync(app: &App) {
             detail: Default::default(),
             current: Some(i) == current,
             bookmark: false,
+            editable: true,
+            removable: false,
         })
         .collect();
     set_model(
@@ -72,25 +73,20 @@ pub fn sync(app: &App) {
         .unwrap_or_default();
     ui.set_folder_name(folder_name.into());
     let markers = app.tab().markers();
-    let current_marker = markers.iter().rposition(|m| m.0 <= st.position + 1e-3);
-    let bookmark_word = ui.global::<Strings>().get_bookmark().to_string();
+    let current_marker = markers.iter().rposition(|m| m.time <= st.position + 1e-3);
+    let strings = ui.global::<Strings>();
+    let labels = crate::tab::marker_labels(&markers, &strings.get_bookmark(), &strings.get_scene());
     let chapters: Vec<PanelItem> = markers
         .iter()
+        .zip(labels)
         .enumerate()
-        .map(|(i, (time, title, bookmark))| PanelItem {
-            title: title
-                .clone()
-                .unwrap_or_else(|| {
-                    if *bookmark {
-                        bookmark_word.clone()
-                    } else {
-                        String::new()
-                    }
-                })
-                .into(),
-            detail: Clock(*time).to_string().into(),
+        .map(|(i, (m, label))| PanelItem {
+            title: label.into(),
+            detail: Clock(m.time).to_string().into(),
             current: Some(i) == current_marker,
-            bookmark: *bookmark,
+            bookmark: m.bookmark.is_some(),
+            editable: m.bookmark.is_some(),
+            removable: m.bookmark.is_some(),
         })
         .collect();
     set_model(
@@ -193,7 +189,7 @@ fn segments(app: &App) -> Vec<Segment> {
         .tab()
         .markers()
         .into_iter()
-        .map(|(t, _, b)| ((t / duration).clamp(0.0, 1.0), b))
+        .map(|m| ((m.time / duration).clamp(0.0, 1.0), m.bookmark.is_some()))
         .filter(|(t, _)| *t < 1.0)
         .collect();
     starts.dedup_by(|a, b| (a.0 - b.0).abs() < 1e-4);
@@ -226,14 +222,11 @@ fn segments_changed(current: &ModelRc<Segment>, new: &[Segment]) -> bool {
 /// Title of the chapter or bookmark containing `t` seconds.
 pub fn marker_at(app: &App, t: f64) -> Option<String> {
     let ui = app.ui();
-    app.tab()
-        .markers()
-        .into_iter()
-        .rev()
-        .find(|m| m.0 <= t + 1e-3)
-        .and_then(|(_, title, bookmark)| {
-            title.or_else(|| bookmark.then(|| ui.global::<Strings>().get_bookmark().to_string()))
-        })
+    let strings = ui.global::<Strings>();
+    let markers = app.tab().markers();
+    let labels = crate::tab::marker_labels(&markers, &strings.get_bookmark(), &strings.get_scene());
+    let i = markers.iter().rposition(|m| m.time <= t + 1e-3)?;
+    Some(labels[i].clone()).filter(|l| !l.is_empty())
 }
 
 /// Start screen: recent videos and the last folder.
@@ -276,6 +269,8 @@ fn sync_history(app: &App) {
             detail: Default::default(),
             current: last == Some(p),
             bookmark: false,
+            editable: false,
+            removable: false,
         })
         .collect();
     set_model(

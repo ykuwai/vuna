@@ -170,3 +170,23 @@ msgstr "Claude Code から vuna を操作するには、ターミナルで次を
 msgctxt "SettingsMenu"
 msgid "Select it and press Ctrl+C to copy."
 msgstr "選択して Ctrl+C でコピーできます。"
+
+msgctxt "AppWindow"
+msgid "Chapters"
+msgstr "チャプター"
+
+msgctxt "SidePanel"
+msgid "Create chapters from scene changes"
+msgstr "シーンの切り替わりからチャプターを作成"
+
+msgctxt "Strings"
+msgid "Scene"
+msgstr "シーン"
+
+msgctxt "Strings"
+msgid "That name can't be used"
+msgstr "その名前は使えません"
+
+msgctxt "Strings"
+msgid "A file with that name already exists"
+msgstr "同じ名前のファイルがすでにあります"

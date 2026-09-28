@@ -160,7 +160,8 @@ fn main() -> Result<(), slint::PlatformError> {
                 E::DroppedFile(path) => {
                     app.ui().set_drop_hover(false);
                     let path = path.clone();
-                    app.open(&path);
+                    // A dropped video opens in a new tab; a subtitle file joins the current one.
+                    app.open_in_new_tab(&path);
                 }
                 _ => {}
             }
@@ -252,9 +253,51 @@ fn main() -> Result<(), slint::PlatformError> {
         let a = app.clone();
         ui.on_open_file(move || a.borrow().open_dialog());
         let a = app.clone();
-        ui.on_tab_activate(move |i| a.borrow_mut().activate_tab(i as usize));
+        // Strip positions map to tab indices (the strip lists only tabs holding a video).
+        ui.on_tab_activate(move |i| {
+            let mut app = a.borrow_mut();
+            if let Some(&index) = app.open_tab_indices().get(i as usize) {
+                app.activate_tab(index);
+            }
+        });
         let a = app.clone();
-        ui.on_tab_close(move |i| a.borrow_mut().close_tab_at(i as usize));
+        ui.on_tab_close(move |i| {
+            let mut app = a.borrow_mut();
+            if let Some(&index) = app.open_tab_indices().get(i as usize) {
+                app.close_tab_at(index);
+            }
+        });
+        let a = app.clone();
+        ui.on_go_home(move || a.borrow_mut().go_home());
+        let a = app.clone();
+        ui.on_panel_rename(move |mode, index, name| {
+            let mut app = a.borrow_mut();
+            let index = index as usize;
+            if mode == 0 {
+                let (files, _) = app.siblings();
+                if let Some(path) = files.get(index).cloned()
+                    && let Err(e) = app.rename_file(&path, &name)
+                {
+                    let ui = app.ui();
+                    let strings = ui.global::<Strings>();
+                    let message = match e {
+                        app::RenameError::Invalid => strings.get_name_invalid().to_string(),
+                        app::RenameError::Exists => strings.get_name_exists().to_string(),
+                        app::RenameError::Io(e) => e,
+                    };
+                    app.flash(ui.global::<Icons>().get_edit(), message);
+                }
+            } else {
+                app.rename_marker(index, &name);
+            }
+        });
+        let a = app.clone();
+        ui.on_panel_remove(move |mode, index| {
+            if mode == 1 {
+                a.borrow_mut().remove_marker(index as usize);
+            }
+        });
+        ui.on_detect_scenes(|| {});
         let a = app.clone();
         ui.on_new_tab(move || a.borrow().open_dialog());
         let a = app.clone();
@@ -267,7 +310,7 @@ fn main() -> Result<(), slint::PlatformError> {
                     app.open(path);
                 }
             } else if let Some(m) = app.tab().markers().get(index) {
-                app.apply(PlayerCommand::Seek(SeekTarget::Absolute(m.0)));
+                app.apply(PlayerCommand::Seek(SeekTarget::Absolute(m.time)));
             }
         });
         let a = app.clone();
@@ -410,7 +453,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 .as_ref()
                 .and_then(|h| h.recent.get(index as usize).map(|r| r.path.clone()));
             if let Some(path) = path {
-                a.borrow_mut().open(&path);
+                a.borrow_mut().open_in_new_tab(&path);
             }
         });
         let a = app.clone();
@@ -421,7 +464,7 @@ fn main() -> Result<(), slint::PlatformError> {
                     .and_then(|(_, files)| files.get(index as usize).cloned())
             });
             if let Some(path) = path {
-                a.borrow_mut().open(&path);
+                a.borrow_mut().open_in_new_tab(&path);
             }
         });
     }

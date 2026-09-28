@@ -27,6 +27,8 @@ pub struct Tab {
     pub opening: Option<PathBuf>,
     /// The file this tab shows (kept after opening, for labels before mpv reports a title).
     pub path: Option<PathBuf>,
+    /// Set when the file was renamed in vuna while open (mpv still reports the old name).
+    pub title_override: Option<String>,
     /// Content fingerprint of the open file (library key).
     pub media: Option<MediaId>,
     pub bookmarks: Vec<Bookmark>,
@@ -66,6 +68,7 @@ impl Tab {
             loaded: false,
             opening: None,
             path: None,
+            title_override: None,
             media: None,
             bookmarks: Vec::new(),
             session_started: false,
@@ -135,6 +138,7 @@ impl Tab {
         self.reset_thumbnails();
         self.loaded = false;
         self.path = None;
+        self.title_override = None;
         self.opening = None;
         self.media = None;
         self.bookmarks.clear();
@@ -145,6 +149,9 @@ impl Tab {
 
     /// Short label for the tab strip.
     pub fn label(&self) -> String {
+        if let Some(t) = &self.title_override {
+            return t.clone();
+        }
         match (&self.state.media, &self.path) {
             (Some(m), _) if !m.title.is_empty() => m.title.clone(),
             (_, Some(p)) => crate::folder::file_name(p),
@@ -152,20 +159,26 @@ impl Tab {
         }
     }
 
-    /// Chapter starts and bookmarks, sorted: `(time, title, is_bookmark)`.
-    pub fn markers(&self) -> Vec<(f64, Option<String>, bool)> {
-        let mut m: Vec<(f64, Option<String>, bool)> = self
+    /// Chapter starts and bookmarks, sorted by time.
+    pub fn markers(&self) -> Vec<Marker> {
+        let mut m: Vec<Marker> = self
             .state
             .chapters
             .iter()
-            .map(|c| (c.time, c.title.clone(), false))
-            .chain(
-                self.bookmarks
-                    .iter()
-                    .map(|b| (b.time, b.title.clone(), true)),
-            )
+            .map(|c| Marker {
+                time: c.time,
+                title: c.title.clone(),
+                bookmark: None,
+                scene: false,
+            })
+            .chain(self.bookmarks.iter().map(|b| Marker {
+                time: b.time,
+                title: b.title.clone(),
+                bookmark: Some(b.id),
+                scene: b.kind == vuna_core::BookmarkKind::Scene,
+            }))
             .collect();
-        m.sort_by(|a, b| a.0.total_cmp(&b.0));
+        m.sort_by(|a, b| a.time.total_cmp(&b.time));
         m
     }
 
@@ -203,4 +216,40 @@ impl Tab {
             Err(e) => tracing::warn!("thumbnails unavailable: {e}"),
         }
     }
+}
+
+/// A chapter from the file, or a bookmark (user or scene) when `bookmark` holds its id.
+#[derive(Debug, Clone)]
+pub struct Marker {
+    pub time: f64,
+    pub title: Option<String>,
+    pub bookmark: Option<i64>,
+    /// Found by scene detection (shown as "Scene N" until renamed).
+    pub scene: bool,
+}
+
+impl Marker {
+    /// Display title: its own, else "Bookmark" / "Scene N" (`scene_number` is 1-based).
+    pub fn label(&self, bookmark_word: &str, scene_word: &str, scene_number: usize) -> String {
+        match (&self.title, self.bookmark, self.scene) {
+            (Some(t), _, _) if !t.is_empty() => t.clone(),
+            (_, Some(_), true) => format!("{scene_word} {scene_number}"),
+            (_, Some(_), false) => bookmark_word.to_owned(),
+            _ => String::new(),
+        }
+    }
+}
+
+/// Labels for all markers in order (scene numbering counts scene markers only).
+pub fn marker_labels(markers: &[Marker], bookmark_word: &str, scene_word: &str) -> Vec<String> {
+    let mut scene = 0;
+    markers
+        .iter()
+        .map(|m| {
+            if m.scene {
+                scene += 1;
+            }
+            m.label(bookmark_word, scene_word, scene)
+        })
+        .collect()
 }

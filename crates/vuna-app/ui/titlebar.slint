@@ -43,6 +43,12 @@ component TabPill inherits Rectangle {
         clicked => {
             root.activate();
         }
+        // Middle click closes the tab, like a browser.
+        pointer-event(e) => {
+            if e.button == PointerEventButton.middle && e.kind == PointerEventKind.up {
+                root.close();
+            }
+        }
     }
     HorizontalLayout {
         padding-left: 12px;
@@ -93,8 +99,13 @@ export component TitleBar inherits Rectangle {
     in property <bool> maximized;
     /// Solid background (start screen) or a gradient over video.
     in property <bool> solid;
-    /// Shown instead of the title when two or more videos are open (D-012).
+    /// Open videos (D-012). The Home button is always first, like Figma's.
     in property <[TabItem]> tabs;
+    in property <bool> home-active;
+    in property <bool> show-folder;
+    in property <bool> folder-active;
+    callback go-home;
+    callback toggle-folder;
     callback tab-activate(int);
     callback tab-close(int);
     callback new-tab;
@@ -134,15 +145,37 @@ export component TitleBar inherits Rectangle {
     }
 
     HorizontalLayout {
-        padding-left: 12px;
-        spacing: 10px;
-        Image {
-            source: Icons.logo;
-            width: 18px;
-            height: 18px;
-            y: (parent.height - 18px) / 2;
+        padding-left: 6px;
+        spacing: 6px;
+        // Home: recently watched and the last folder. Always here, left of the tabs.
+        home-btn := Rectangle {
+            width: 32px;
+            height: 28px;
+            y: (parent.height - 28px) / 2;
+            border-radius: 8px;
+            background: root.home-active ? #ffffff1f : home-ta.has-hover ? #ffffff10 : transparent;
+            Image {
+                source: Icons.home;
+                width: 18px;
+                height: 18px;
+                colorize: root.home-active ? Theme.accent : #ffffffcc;
+            }
+            home-ta := TouchArea {
+                clicked => {
+                    root.go-home();
+                }
+            }
+            Rectangle {
+                visible: root.home-active;
+                x: 8px;
+                y: parent.height - 2px;
+                width: parent.width - 16px;
+                height: 2px;
+                border-radius: 1px;
+                background: Theme.accent;
+            }
         }
-        if root.tabs.length < 2: Text {
+        if root.tabs.length == 0: Text {
             horizontal-stretch: 1;
             text: root.title;
             color: #ffffffcc;
@@ -150,7 +183,7 @@ export component TitleBar inherits Rectangle {
             vertical-alignment: center;
             overflow: elide;
         }
-        if root.tabs.length >= 2: HorizontalLayout {
+        if root.tabs.length > 0: HorizontalLayout {
             horizontal-stretch: 1;
             spacing: 4px;
             alignment: start;
@@ -180,6 +213,25 @@ export component TitleBar inherits Rectangle {
                     clicked => {
                         root.new-tab();
                     }
+                }
+            }
+        }
+        // Videos in the same folder (the side panel's folder mode).
+        if root.show-folder: Rectangle {
+            width: 36px;
+            height: 28px;
+            y: (parent.height - 28px) / 2;
+            border-radius: 8px;
+            background: root.folder-active ? #ffffff1f : folder-ta.has-hover ? #ffffff10 : transparent;
+            Image {
+                source: Icons.folder;
+                width: 18px;
+                height: 18px;
+                colorize: root.folder-active ? Theme.accent : #ffffffcc;
+            }
+            folder-ta := TouchArea {
+                clicked => {
+                    root.toggle-folder();
                 }
             }
         }

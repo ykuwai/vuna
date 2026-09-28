@@ -25,6 +25,9 @@ export global Strings {
     out property <string> off: @tr("Off");
     out property <string> external-file: @tr("file");
     out property <string> bookmark: @tr("Bookmark");
+    out property <string> scene: @tr("Scene");
+    out property <string> name-invalid: @tr("That name can't be used");
+    out property <string> name-exists: @tr("A file with that name already exists");
     out property <string> resume-from: @tr("Continue from");
 }
 
@@ -106,6 +109,11 @@ export component AppWindow inherits Window {
     callback mcp-tick;
     callback instance-tick;
     callback toggle-pause;
+    callback go-home;
+    callback panel-rename(int, int, string);
+    callback panel-remove(int, int);
+    callback detect-scenes;
+    in property <string> scene-status;
     callback tab-activate(int);
     callback tab-close(int);
     callback new-tab;
@@ -307,9 +315,14 @@ export component AppWindow inherits Window {
             }
             IconButton {
                 icon: Icons.list;
-                label: @tr("Same folder and chapters");
+                label: @tr("Chapters");
                 clicked => {
-                    root.panel-open = !root.panel-open;
+                    if root.panel-open && root.panel-tab == 1 {
+                        root.panel-open = false;
+                    } else {
+                        root.panel-tab = 1;
+                        root.panel-open = true;
+                    }
                     keys.focus();
                 }
             }
@@ -362,7 +375,18 @@ export component AppWindow inherits Window {
         y: root.top-inset;
         height: root.height - root.top-inset;
         open: root.panel-open && root.has-media;
-        tab <=> root.panel-tab;
+        tab: root.panel-tab;
+        scene-status: root.scene-status;
+        rename(mode, i, name) => {
+            root.panel-rename(mode, i, name);
+            keys.focus();
+        }
+        remove(mode, i) => {
+            root.panel-remove(mode, i);
+        }
+        detect-scenes => {
+            root.detect-scenes();
+        }
         folder-name: root.folder-name;
         files: root.panel-files;
         chapters: root.panel-chapters;
@@ -404,6 +428,22 @@ export component AppWindow inherits Window {
         // Always a solid bar, like a browser's tab strip; only full screen hides it.
         solid: true;
         tabs: root.tab-items;
+        home-active: !root.has-media;
+        show-folder: root.has-media;
+        folder-active: root.panel-open && root.panel-tab == 0;
+        go-home => {
+            root.go-home();
+            keys.focus();
+        }
+        toggle-folder => {
+            if root.panel-open && root.panel-tab == 0 {
+                root.panel-open = false;
+            } else {
+                root.panel-tab = 0;
+                root.panel-open = true;
+            }
+            keys.focus();
+        }
         tab-activate(i) => {
             root.tab-activate(i);
             keys.focus();

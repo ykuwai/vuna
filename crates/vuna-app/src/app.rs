@@ -63,6 +63,8 @@ pub struct App {
     pub history: Arc<Mutex<Option<crate::history::History>>>,
     /// Snapshot for the MCP server's `get_status`, refreshed on every sync.
     pub mcp_status: Option<Arc<Mutex<AppStatus>>>,
+    /// The Home page (recent videos) is showing instead of a video tab.
+    pub showing_home: bool,
     /// Files to open as tabs, from the file dialog and from later launches (see `instance`).
     pub open_queue: Arc<Mutex<Vec<PathBuf>>>,
     /// Closed tabs wait here until the next frame: their mpv render contexts must be freed
@@ -99,6 +101,7 @@ impl App {
             mcp_status: None,
             graveyard: Vec::new(),
             open_queue: Arc::default(),
+            showing_home: true,
         })
     }
 
@@ -183,6 +186,9 @@ impl App {
     }
 
     pub fn current_path(&self) -> Option<PathBuf> {
+        if let Some(p) = &self.tab().path {
+            return Some(p.clone());
+        }
         self.state()
             .media
             .as_ref()
@@ -255,6 +261,7 @@ impl App {
                 }
             });
         });
+        self.showing_home = false;
         self.ui().set_has_media(true);
         self.poke();
     }
@@ -363,7 +370,7 @@ impl App {
 
     /// Ctrl+←/→: previous/next chapter or bookmark.
     pub fn jump_marker(&self, step: i32) {
-        let starts: Vec<f64> = self.tab().markers().iter().map(|m| m.0).collect();
+        let starts: Vec<f64> = self.tab().markers().iter().map(|m| m.time).collect();
         let st = self.state();
         let t = SeekTarget::Chapter(step).resolve(st.position, st.duration(), &starts);
         self.apply(PlayerCommand::Seek(SeekTarget::Absolute(t)));
@@ -510,61 +517,96 @@ impl App {
         self.save_position(true);
     }
 
-    /// Ctrl+W / ⌘W, like a browser: closes the visible tab. The last tab goes back to the start
-    /// screen instead; on the start screen it closes the window.
+    /// Ctrl+W / ⌘W, like a browser: closes the visible video tab. Closing the last one shows Home.
     pub fn close_tab(&mut self) {
-        self.close_tab_at(self.active);
+        if !self.showing_home {
+            self.close_tab_at(self.active);
+        }
     }
 
     pub fn close_tab_at(&mut self, index: usize) {
-        let ui = self.ui();
         if index >= self.tabs.len() {
             return;
         }
+        let was_active = index == self.active;
+        let old_active = self.active;
+        self.active = index;
+        self.save_position(true);
         if self.tabs.len() > 1 {
-            let old_active = self.active;
-            self.active = index;
-            self.save_position(true);
             let tab = self.tabs.remove(index);
             tab.apply(PlayerCommand::Stop);
             self.graveyard.push(tab);
             self.active = if old_active > index {
                 old_active - 1
-            } else if old_active == index {
+            } else if was_active {
                 index.min(self.tabs.len() - 1)
             } else {
                 old_active
             };
-            self.after_tab_switch();
-        } else if self.tab().loaded {
-            self.save_position(true);
+            if was_active && !self.showing_home {
+                self.after_tab_switch();
+            } else {
+                self.sync();
+            }
+        } else {
+            // The last video: keep an empty tab and go Home.
             self.tab_mut().reset_media();
             self.apply(PlayerCommand::Stop);
-            ui.set_has_media(false);
-            self.refresh_history();
-            if ui.window().is_fullscreen() {
-                self.toggle_fullscreen();
-            }
-            self.sync();
-        } else {
-            let _ = ui.hide();
+            self.go_home();
         }
     }
 
-    /// Opens `path` in a new tab and shows it (D-012).
+    /// The Home page: recent videos and the last folder. The visible video pauses.
+    pub fn go_home(&mut self) {
+        if !self.showing_home {
+            self.pause_active();
+        }
+        self.showing_home = true;
+        let ui = self.ui();
+        if ui.window().is_fullscreen() {
+            self.toggle_fullscreen();
+        }
+        ui.set_panel_open(false);
+        ui.set_settings_open(false);
+        self.refresh_history();
+        self.sync();
+    }
+
+    /// Opens `path` in a tab and shows it (D-012): a tab already showing that file is reused,
+    /// otherwise an empty tab, otherwise a new one.
     pub fn open_in_new_tab(&mut self, path: &Path) {
-        if !self.tab().loaded {
+        if has_extension(path, SUBTITLE_EXTENSIONS) {
             self.open(path);
+            return;
+        }
+        let wanted = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        if let Some(i) = self
+            .tabs
+            .iter()
+            .position(|t| t.loaded && t.path.as_deref() == Some(wanted.as_path()))
+        {
+            self.activate_tab(i);
+            return;
+        }
+        if let Some(i) = self.tabs.iter().position(|t| !t.loaded) {
+            if i != self.active && !self.showing_home {
+                self.pause_active();
+            }
+            self.active = i;
+            self.open(&wanted);
+            self.after_tab_switch();
             return;
         }
         let id = self.next_tab_id;
         self.next_tab_id += 1;
         match Tab::new(id, self.ui.clone(), self.dirty.clone()) {
             Ok(tab) => {
-                self.pause_active();
+                if !self.showing_home {
+                    self.pause_active();
+                }
                 self.tabs.push(tab);
                 self.active = self.tabs.len() - 1;
-                self.open(path);
+                self.open(&wanted);
                 self.after_tab_switch();
             }
             Err(e) => tracing::warn!("new tab: {e}"),
@@ -572,21 +614,36 @@ impl App {
     }
 
     pub fn activate_tab(&mut self, index: usize) {
-        if index >= self.tabs.len() || index == self.active {
+        if index >= self.tabs.len() {
             return;
         }
-        self.pause_active();
+        if index == self.active && !self.showing_home {
+            return;
+        }
+        if !self.showing_home {
+            self.pause_active();
+        }
         self.active = index;
+        self.showing_home = false;
         self.after_tab_switch();
     }
 
-    /// Ctrl+Tab / Ctrl+Shift+Tab.
+    /// Ctrl+Tab / Ctrl+Shift+Tab over the open videos.
     pub fn cycle_tab(&mut self, step: isize) {
-        let n = self.tabs.len() as isize;
-        if n > 1 {
-            let next = (self.active as isize + step).rem_euclid(n) as usize;
-            self.activate_tab(next);
+        let open = self.open_tab_indices();
+        if open.is_empty() {
+            return;
         }
+        let pos = open.iter().position(|&i| i == self.active).unwrap_or(0) as isize;
+        let next = open[(pos + step).rem_euclid(open.len() as isize) as usize];
+        self.activate_tab(next);
+    }
+
+    /// Indices of tabs holding a video, in strip order.
+    pub fn open_tab_indices(&self) -> Vec<usize> {
+        (0..self.tabs.len())
+            .filter(|&i| self.tabs[i].loaded)
+            .collect()
     }
 
     /// A tab going to the background pauses and remembers where it was.
@@ -597,7 +654,7 @@ impl App {
 
     fn after_tab_switch(&mut self) {
         let ui = self.ui();
-        ui.set_has_media(self.tab().loaded);
+        ui.set_has_media(self.tab().loaded && !self.showing_home);
         ui.set_thumbnail_ready(false);
         self.subtitles_lifted = !self.subtitles_lifted; // re-apply for the new tab
         self.sync();
@@ -605,16 +662,124 @@ impl App {
         self.poke();
     }
 
-    pub fn tab_count(&self) -> usize {
-        self.tabs.len()
+    /// Tab strip entries: `(tab index, label, visible)` for tabs holding a video.
+    pub fn tab_strip(&self) -> Vec<(usize, String, bool)> {
+        self.open_tab_indices()
+            .into_iter()
+            .map(|i| {
+                (
+                    i,
+                    self.tabs[i].label(),
+                    i == self.active && !self.showing_home,
+                )
+            })
+            .collect()
     }
 
-    pub fn active_index(&self) -> usize {
-        self.active
+    /// Renames a video file from inside vuna. Tabs showing it keep playing; the library, the
+    /// folder list and Home follow the new name. On Windows an open file can't be renamed, so
+    /// those tabs briefly close the file and reopen it at the same position.
+    pub fn rename_file(&mut self, old: &Path, new_name: &str) -> Result<PathBuf, RenameError> {
+        let new_name = new_name.trim();
+        if new_name.is_empty() || new_name.contains(['/', '\\']) {
+            return Err(RenameError::Invalid);
+        }
+        #[cfg(windows)]
+        if new_name.contains([':', '*', '?', '"', '<', '>', '|']) {
+            return Err(RenameError::Invalid);
+        }
+        // Keep the extension if the user dropped it.
+        let mut new_name = new_name.to_owned();
+        if let Some(ext) = old.extension().and_then(|e| e.to_str())
+            && Path::new(&new_name).extension().is_none()
+        {
+            new_name = format!("{new_name}.{ext}");
+        }
+        let new = old.with_file_name(&new_name);
+        if new == old {
+            return Ok(new);
+        }
+        if new.exists() {
+            return Err(RenameError::Exists);
+        }
+        let holders: Vec<usize> = (0..self.tabs.len())
+            .filter(|&i| self.tabs[i].path.as_deref() == Some(old))
+            .collect();
+        let reopen = cfg!(windows);
+        let mut resume = Vec::new();
+        if reopen {
+            for &i in &holders {
+                let st = &self.tabs[i].state;
+                resume.push((i, st.position, st.paused));
+                self.tabs[i].apply(PlayerCommand::Stop);
+            }
+        }
+        std::fs::rename(old, &new).map_err(|e| RenameError::Io(e.to_string()))?;
+        for &i in &holders {
+            let tab = &mut self.tabs[i];
+            tab.path = Some(new.clone());
+            tab.reset_thumbnails();
+            tab.title_override = new.file_stem().map(|s| s.to_string_lossy().into_owned());
+        }
+        for (i, position, paused) in resume {
+            self.tabs[i].apply(PlayerCommand::Open {
+                path: new.clone(),
+                start: Some(position),
+            });
+            if paused {
+                self.tabs[i].apply(PlayerCommand::Pause);
+            }
+        }
+        if let Some(lib) = &self.library
+            && let Err(e) = lib.rename_path(old, &new)
+        {
+            tracing::warn!("rename_path: {e}");
+        }
+        // Re-list the folder and refresh Home.
+        *self.folder.lock().unwrap() = None;
+        self.refresh_history();
+        self.sync();
+        Ok(new)
     }
 
-    pub fn tab_labels(&self) -> Vec<String> {
-        self.tabs.iter().map(Tab::label).collect()
+    /// Renames the bookmark behind chapter-panel row `index` (chapters from the file can't be).
+    pub fn rename_marker(&mut self, index: usize, title: &str) {
+        let Some(id) = self.tab().markers().get(index).and_then(|m| m.bookmark) else {
+            return;
+        };
+        let Some(lib) = self.library.clone() else {
+            return;
+        };
+        let title = title.trim();
+        let title = (!title.is_empty()).then_some(title);
+        if let Err(e) = lib.update_bookmark(id, title, None) {
+            tracing::warn!("update_bookmark: {e}");
+            return;
+        }
+        self.reload_bookmarks();
+    }
+
+    pub fn remove_marker(&mut self, index: usize) {
+        let Some(id) = self.tab().markers().get(index).and_then(|m| m.bookmark) else {
+            return;
+        };
+        if let Some(lib) = self.library.clone()
+            && let Err(e) = lib.delete_bookmark(id)
+        {
+            tracing::warn!("delete_bookmark: {e}");
+        }
+        self.reload_bookmarks();
+    }
+
+    pub fn reload_bookmarks(&mut self) {
+        let Some(lib) = self.library.clone() else {
+            return;
+        };
+        let tab = self.tab_mut();
+        if let Some(id) = tab.media.clone() {
+            tab.bookmarks = lib.bookmarks(&id).unwrap_or_default();
+        }
+        self.sync();
     }
 
     /// Something happened that should show the controls.
@@ -752,4 +917,11 @@ fn prepare_open(tab: TabId, path: PathBuf, library: Option<&Library>) -> OpenRea
     ready.bookmarks = lib.bookmarks(&id).unwrap_or_default();
     ready.media = Some(id);
     ready
+}
+
+#[derive(Debug)]
+pub enum RenameError {
+    Invalid,
+    Exists,
+    Io(String),
 }

@@ -1,4 +1,7 @@
-// Side panel over the video: videos in the same folder, and chapters (YouTube's chapter panel).
+// Side panel next to the video, in one of two modes:
+//   0 = videos in the same folder (opened from the title bar's folder button)
+//   1 = chapters and bookmarks (opened from the list button under the seek bar)
+// Rows can be renamed in place (files, bookmarks) and bookmarks can be deleted.
 
 import { Theme, Ease } from "theme.slint";
 import { Icons } from "icons.slint";
@@ -7,23 +10,24 @@ export struct PanelItem {
     title: string,
     detail: string,   // e.g. "12:34" for chapters
     current: bool,
-    bookmark: bool,   // a user bookmark rather than a chapter
+    bookmark: bool,   // a user or scene bookmark rather than a chapter from the file
+    editable: bool,   // can be renamed here
+    removable: bool,  // can be deleted here
 }
 
-component PanelTab inherits Rectangle {
-    in property <string> text;
-    in property <bool> selected;
+component RowButton inherits Rectangle {
+    in property <image> icon;
     callback clicked;
-    height: 32px;
-    width: label.preferred-width + 24px;
-    border-radius: 16px;
-    background: root.selected ? #ffffff26 : ta.has-hover ? #ffffff12 : transparent;
-    animate background { duration: Theme.quick; }
-    label := Text {
-        text: root.text;
-        color: root.selected ? Theme.text : Theme.text-muted;
-        font-size: 13px;
-        font-weight: root.selected ? 600 : 400;
+    out property <bool> hovered: ta.has-hover;
+    width: 26px;
+    height: 26px;
+    border-radius: 13px;
+    background: ta.has-hover ? #ffffff26 : transparent;
+    Image {
+        source: root.icon;
+        width: 16px;
+        height: 16px;
+        colorize: ta.has-hover ? Theme.text : Theme.text-muted;
     }
     ta := TouchArea {
         mouse-cursor: MouseCursor.pointer;
@@ -37,10 +41,36 @@ component Row inherits Rectangle {
     in property <PanelItem> item;
     in property <int> index;
     callback clicked;
+    callback rename(string);
+    callback remove;
+    property <bool> editing;
+    property <bool> hovered: ta.has-hover;
+
     height: 44px;
     border-radius: 8px;
-    background: ta.has-hover ? #ffffff14 : root.item.current ? #ffffff0d : transparent;
+    background: root.editing || root.hovered ? #ffffff14 : root.item.current ? #ffffff0d : transparent;
     animate background { duration: Theme.quick; }
+
+    function start-edit() {
+        root.editing = true;
+        input.text = root.item.title;
+        input.focus();
+        input.select-all();
+    }
+
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => {
+            if !root.editing {
+                root.clicked();
+            }
+        }
+        double-clicked => {
+            if root.item.editable {
+                root.start-edit();
+            }
+        }
+    }
 
     // Accent bar on the current item
     Rectangle {
@@ -53,54 +83,97 @@ component Row inherits Rectangle {
     }
     HorizontalLayout {
         padding-left: 14px;
-        padding-right: 12px;
+        padding-right: 8px;
         spacing: 10px;
-        if root.item.bookmark: Image {
+        Rectangle {
             width: 22px;
-            source: Icons.bookmark;
-            height: 16px;
-            y: (parent.height - 16px) / 2;
-            colorize: root.item.current ? Theme.accent : #ffffffb3;
+            if root.item.bookmark: Image {
+                source: Icons.bookmark;
+                width: 16px;
+                height: 16px;
+                colorize: root.item.current ? Theme.accent : #ffffffb3;
+            }
+            if !root.item.bookmark: Text {
+                text: root.item.current ? "▶" : root.index + 1;
+                color: root.item.current ? Theme.accent : Theme.text-muted;
+                font-size: root.item.current ? 10px : 12px;
+            }
         }
-        if !root.item.bookmark: Text {
-            width: 22px;
-            text: root.item.current ? "▶" : root.index + 1;
-            color: root.item.current ? Theme.accent : Theme.text-muted;
-            font-size: root.item.current ? 10px : 12px;
-            vertical-alignment: center;
-            horizontal-alignment: center;
-        }
-        Text {
+        Rectangle {
             horizontal-stretch: 1;
-            text: root.item.title;
-            color: root.item.current ? Theme.accent : Theme.text;
-            font-size: 13px;
-            font-weight: root.item.current ? 600 : 400;
-            vertical-alignment: center;
-            overflow: elide;
+            Text {
+                visible: !root.editing;
+                width: parent.width;
+                text: root.item.title;
+                color: root.item.current ? Theme.accent : Theme.text;
+                font-size: 13px;
+                font-weight: root.item.current ? 600 : 400;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            Rectangle {
+                visible: root.editing;
+                height: 30px;
+                border-radius: 6px;
+                border-width: 1px;
+                border-color: Theme.accent;
+                background: #000000;
+                input := TextInput {
+                    x: 8px;
+                    width: parent.width - 16px;
+                    color: Theme.text;
+                    font-size: 13px;
+                    vertical-alignment: center;
+                    single-line: true;
+                    selection-background-color: #6fd68e55;
+                    accepted => {
+                        root.editing = false;
+                        root.rename(self.text);
+                    }
+                    key-pressed(e) => {
+                        if e.text == Key.Escape {
+                            root.editing = false;
+                            return accept;
+                        }
+                        reject
+                    }
+                }
+            }
         }
-        if root.item.detail != "": Text {
+        if root.item.detail != "" && !root.editing: Text {
             text: root.item.detail;
             color: Theme.text-muted;
             font-size: 12px;
             vertical-alignment: center;
         }
-    }
-    ta := TouchArea {
-        mouse-cursor: MouseCursor.pointer;
-        clicked => {
-            root.clicked();
+        if root.hovered && !root.editing && root.item.editable: RowButton {
+            y: (parent.height - 26px) / 2;
+            icon: Icons.edit;
+            clicked => {
+                root.start-edit();
+            }
+        }
+        if root.hovered && !root.editing && root.item.removable: RowButton {
+            y: (parent.height - 26px) / 2;
+            icon: Icons.close;
+            clicked => {
+                root.remove();
+            }
         }
     }
 }
 
 export component SidePanel inherits Rectangle {
     in property <bool> open;
-    in-out property <int> tab;            // 0 = same folder, 1 = chapters
+    in property <int> tab;                 // 0 = same folder, 1 = chapters
     in property <string> folder-name;
     in property <[PanelItem]> files;
     in property <[PanelItem]> chapters;
-    callback pick(int, int);               // tab, index
+    in property <string> scene-status;     // "" idle, otherwise progress text
+    callback pick(int, int);               // mode, index
+    callback rename(int, int, string);     // mode, index, new name
+    callback remove(int, int);             // mode, index
+    callback detect-scenes;
     callback close;
 
     // A side panel next to the video (not over it), like YouTube's chapter panel. The parent
@@ -108,38 +181,38 @@ export component SidePanel inherits Rectangle {
     background: Theme.surface;
     clip: true;
 
+    // Swallow clicks so they don't reach the video underneath.
+    TouchArea { }
+
     Rectangle {
         x: 0;
         width: 1px;
         background: Theme.divider;
     }
 
-    // Swallow clicks so they don't reach the video underneath.
-    TouchArea { }
-
     VerticalLayout {
         padding: 12px;
         spacing: 8px;
         HorizontalLayout {
-            spacing: 6px;
-            PanelTab {
-                text: @tr("Same folder");
-                selected: root.tab == 0;
-                clicked => {
-                    root.tab = 0;
-                }
+            spacing: 8px;
+            padding-left: 4px;
+            Image {
+                source: root.tab == 0 ? Icons.folder : Icons.list;
+                width: 18px;
+                height: 18px;
+                y: (parent.height - 18px) / 2;
+                colorize: Theme.text-muted;
             }
-            PanelTab {
-                text: @tr("Chapters");
-                selected: root.tab == 1;
-                clicked => {
-                    root.tab = 1;
-                }
+            Text {
+                horizontal-stretch: 1;
+                text: root.tab == 0 ? root.folder-name : @tr("Chapters");
+                color: Theme.text;
+                font-size: 14px;
+                font-weight: 600;
+                vertical-alignment: center;
+                overflow: elide;
             }
             Rectangle {
-                horizontal-stretch: 1;
-            }
-            close-btn := Rectangle {
                 width: 32px;
                 height: 32px;
                 border-radius: 16px;
@@ -158,22 +231,35 @@ export component SidePanel inherits Rectangle {
                 }
             }
         }
-        if root.tab == 0 && root.folder-name != "": HorizontalLayout {
-            padding-left: 4px;
-            spacing: 6px;
-            Image {
-                source: Icons.folder;
-                width: 16px;
-                height: 16px;
-                y: (parent.height - 16px) / 2;
-                colorize: Theme.text-muted;
+        // Chapters: find scene changes (for videos without chapters, or to refresh them).
+        if root.tab == 1: Rectangle {
+            height: 36px;
+            border-radius: 8px;
+            background: root.scene-status != "" ? #ffffff0d : detect-ta.has-hover ? #ffffff1f : #ffffff12;
+            HorizontalLayout {
+                padding-left: 12px;
+                spacing: 8px;
+                Image {
+                    source: Icons.scenes;
+                    width: 18px;
+                    height: 18px;
+                    y: (parent.height - 18px) / 2;
+                    colorize: Theme.accent;
+                }
+                Text {
+                    text: root.scene-status != "" ? root.scene-status : @tr("Create chapters from scene changes");
+                    color: root.scene-status != "" ? Theme.text-muted : Theme.text;
+                    font-size: 13px;
+                    vertical-alignment: center;
+                }
             }
-            Text {
-                text: root.folder-name;
-                color: Theme.text-muted;
-                font-size: 12px;
-                overflow: elide;
-                vertical-alignment: center;
+            detect-ta := TouchArea {
+                mouse-cursor: root.scene-status == "" ? MouseCursor.pointer : MouseCursor.default;
+                clicked => {
+                    if root.scene-status == "" {
+                        root.detect-scenes();
+                    }
+                }
             }
         }
         Flickable {
@@ -189,6 +275,12 @@ export component SidePanel inherits Rectangle {
                     index: i;
                     clicked => {
                         root.pick(root.tab, i);
+                    }
+                    rename(name) => {
+                        root.rename(root.tab, i, name);
+                    }
+                    remove => {
+                        root.remove(root.tab, i);
                     }
                 }
             }
