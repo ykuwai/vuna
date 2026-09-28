@@ -31,6 +31,25 @@ const VIDEO_EXTENSIONS: &[&str] = &[
     "vob", "ogv", "3gp", "divx", "rmvb",
 ];
 
+/// After we hand a move/resize to the window manager, it owns the pointer and our window never
+/// sees the button release. Slint would keep the title bar's touch area "pressed" and route every
+/// later click to it (the window then felt stuck in drag mode). Tell Slint the button went up,
+/// outside the window so it doesn't count as a click.
+fn release_pointer_after_wm_grab(weak: &slint::Weak<AppWindow>) {
+    let weak = weak.clone();
+    slint::Timer::single_shot(Duration::ZERO, move || {
+        if let Some(ui) = weak.upgrade() {
+            ui.window()
+                .dispatch_event(slint::platform::WindowEvent::PointerReleased {
+                    position: slint::LogicalPosition::new(-100.0, -100.0),
+                    button: slint::platform::PointerEventButton::Left,
+                });
+            ui.window()
+                .dispatch_event(slint::platform::WindowEvent::PointerExited);
+        }
+    });
+}
+
 fn main() -> Result<(), slint::PlatformError> {
     tracing_subscriber::fmt()
         .with_env_filter(
@@ -309,6 +328,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 ui.window().with_winit_window(|w: &winit::window::Window| {
                     let _ = w.drag_window();
                 });
+                release_pointer_after_wm_grab(&weak);
             }
         });
         let weak = ui.as_weak();
@@ -325,6 +345,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 _ => D::West,
             };
             if let Some(ui) = weak.upgrade() {
+                release_pointer_after_wm_grab(&weak);
                 ui.window().with_winit_window(|w: &winit::window::Window| {
                     let _ = w.drag_resize_window(direction);
                 });
