@@ -29,6 +29,7 @@ export global Strings {
     out property <string> bookmark: @tr("Bookmark");
     out property <string> scene: @tr("Scene");
     out property <string> copied: @tr("Copied");
+    out property <string> path-copied: @tr("Path copied");
     out property <string> videos-unit: @tr("videos");
     out property <string> scanning: @tr("Finding scenes…");
     out property <string> scenes-found: @tr("found");
@@ -139,6 +140,8 @@ export component AppWindow inherits Window {
     callback context-set-thumbnail;
     callback context-add-chapter;
     callback context-copy-time;
+    callback context-copy-path;
+    callback context-reveal;
     // Chapter panel row to put into rename mode (-1 none)
     in property <int> panel-edit-index: -1;
     callback panel-rename(int, int, string);
@@ -192,7 +195,7 @@ export component AppWindow inherits Window {
             pointer-event(e) => {
                 if e.button == PointerEventButton.right && e.kind == PointerEventKind.up && root.has-media {
                     root.context-x = min(self.mouse-x, root.width - 290px);
-                    root.context-y = min(self.mouse-y, root.height - 140px);
+                    root.context-y = min(self.mouse-y, root.height - 240px);
                     root.context-opened();
                     root.context-open = true;
                 }
@@ -580,6 +583,16 @@ export component AppWindow inherits Window {
         copy-time => {
             root.context-open = false;
             root.context-copy-time();
+            keys.focus();
+        }
+        copy-path => {
+            root.context-open = false;
+            root.context-copy-path();
+            keys.focus();
+        }
+        reveal => {
+            root.context-open = false;
+            root.context-reveal();
             keys.focus();
         }
     }

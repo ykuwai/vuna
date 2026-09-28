@@ -322,3 +322,15 @@ msgstr "キャンセル"
 msgctxt "Preferences"
 msgid "The assistant starts vuna if it isn't running."
 msgstr "vuna が起動していないときは、AI からの操作で自動的に起動します。"
+
+msgctxt "ContextMenu"
+msgid "Copy path"
+msgstr "パスをコピー"
+
+msgctxt "ContextMenu"
+msgid "Show in folder"
+msgstr "フォルダで表示"
+
+msgctxt "Strings"
+msgid "Path copied"
+msgstr "パスをコピーしました"

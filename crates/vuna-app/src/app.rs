@@ -815,6 +815,29 @@ impl App {
         }
     }
 
+    /// Copies a file's full path to the clipboard (Ctrl+Shift+C, right-click menus).
+    pub fn copy_path(&self, path: &Path) {
+        let ui = self.ui();
+        let text = path.to_string_lossy().into_owned();
+        match arboard::Clipboard::new().and_then(|mut c| c.set_text(text)) {
+            Ok(()) => self.flash(
+                ui.global::<crate::Icons>().get_copy(),
+                ui.global::<crate::Strings>().get_path_copied(),
+            ),
+            Err(e) => tracing::warn!("clipboard: {e}"),
+        }
+    }
+
+    /// Shows a file in the system file manager (Explorer, Finder, Files), selected.
+    pub fn reveal(&self, path: &Path) {
+        let path = path.to_path_buf();
+        std::thread::spawn(move || {
+            if let Err(e) = opener::reveal(&path) {
+                tracing::warn!("reveal {}: {e}", path.display());
+            }
+        });
+    }
+
     /// Before quitting: save every tab.
     pub fn shutdown(&mut self) {
         self.save_position(true);

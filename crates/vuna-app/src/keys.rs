@@ -22,6 +22,13 @@ pub fn handle(app: &mut App, text: &str, ctrl: bool, shift: bool, alt: bool, met
     // Chapter jumps: Ctrl+←/→ on Windows/Linux, ⌥+←/→ on macOS.
     let chapter_mod = if cfg!(target_os = "macos") { alt } else { ctrl };
 
+    // Ctrl+Shift+C: copy the playing file's path.
+    if cmd && shift && text.eq_ignore_ascii_case("c") {
+        if let Some(path) = app.current_path().filter(|_| ui.get_has_media()) {
+            app.copy_path(&path);
+        }
+        return true;
+    }
     // Ctrl+Shift+T: reopen the last closed tab (Chrome).
     if cmd && shift && text.eq_ignore_ascii_case("t") {
         app.reopen_closed_tab();
