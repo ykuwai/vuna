@@ -52,18 +52,24 @@ impl Player {
     /// schedule a UI refresh.
     pub fn new(on_change: impl Fn() + Send + Sync + 'static) -> Result<Self, Error> {
         let mpv = Mpv::with_initializer(|init| {
+            // Required: without these vuna does not work as designed.
             init.set_property("vo", "libmpv")?;
-            init.set_property("profile", "gpu-hq")?;
-            init.set_property("hwdec", "auto-safe")?;
             init.set_property("keep-open", "yes")?;
-            init.set_property("sub-auto", "fuzzy")?;
             init.set_property("input-default-bindings", "no")?;
             init.set_property("osc", "no")?;
             init.set_property("ytdl", "no")?;
             init.set_property("config", "no")?;
-            init.set_property("volume-max", 100)?;
+            // Nice to have: a libmpv that rejects one of these still plays, so only warn.
+            // `high-quality` is mpv 0.37's name for the deprecated `gpu-hq` alias.
+            if let Err(e) = init.set_property("profile", "high-quality") {
+                tracing::debug!("mpv profile high-quality unavailable ({e}), trying gpu-hq");
+                set_optional(&init, "profile", "gpu-hq");
+            }
+            set_optional(&init, "hwdec", "auto-safe");
+            set_optional(&init, "sub-auto", "fuzzy");
+            set_optional(&init, "volume-max", 100);
             if let Ok(path) = std::env::var("VUNA_MPV_LOG") {
-                init.set_property("log-file", path.as_str())?;
+                set_optional(&init, "log-file", path.as_str());
             }
             Ok(())
         })?;
@@ -230,16 +236,77 @@ impl Player {
     }
 
     fn load(&self, path: &str, start: Option<f64>) {
-        // `start` is a global option; it is reset after the file is loaded (see event_loop).
-        if let Some(s) = start {
-            let _ = self.set_async("start", format!("{s:.3}"));
-        }
         // A newly opened video plays; `pause` would otherwise carry over from the last file
         // (e.g. the tab was paused when going Home).
         let _ = self.set_flag_async("pause", false);
+        // `start` is passed as a per-file option: mpv restores it when that file ends, however
+        // it ends. (Setting the global option instead leaks it into the next file when a load
+        // fails.) Named arguments, because mpv 0.38 inserted an `index` argument before
+        // `options`, so positional arguments cannot serve both 0.37 and newer.
+        if let Some(s) = start.filter(|s| s.is_finite() && *s > 0.0) {
+            let options = format!("start={s:.3}");
+            match self.command_named_async(&[
+                ("name", "loadfile"),
+                ("url", path),
+                ("flags", "replace"),
+                ("options", &options),
+            ]) {
+                Ok(()) => return,
+                Err(e) => tracing::warn!("loadfile with a start time failed ({e}); from 0"),
+            }
+        }
         if let Err(e) = self.command_async(&["loadfile", path, "replace"]) {
             tracing::warn!("loadfile failed: {e}");
         }
+    }
+
+    /// Queues a command given as named arguments (`name` is the command), without waiting for
+    /// mpv to run it. Unlike [`Player::command_async`], a command mpv cannot parse (an unknown
+    /// argument name, say) is an error.
+    fn command_named_async(&self, args: &[(&str, &str)]) -> Result<(), String> {
+        use libmpv2_sys::{
+            mpv_format_MPV_FORMAT_NODE_MAP, mpv_format_MPV_FORMAT_STRING, mpv_node,
+            mpv_node__bindgen_ty_1, mpv_node_list,
+        };
+        let cstr = |s: &str| std::ffi::CString::new(s).map_err(|_| format!("NUL in {s:?}"));
+        let keys: Vec<std::ffi::CString> = args
+            .iter()
+            .map(|(k, _)| cstr(k))
+            .collect::<Result<_, _>>()?;
+        let values: Vec<std::ffi::CString> = args
+            .iter()
+            .map(|(_, v)| cstr(v))
+            .collect::<Result<_, _>>()?;
+        let mut key_ptrs: Vec<*mut std::ffi::c_char> =
+            keys.iter().map(|k| k.as_ptr().cast_mut()).collect();
+        let mut value_nodes: Vec<mpv_node> = values
+            .iter()
+            .map(|v| mpv_node {
+                u: mpv_node__bindgen_ty_1 {
+                    string: v.as_ptr().cast_mut(),
+                },
+                format: mpv_format_MPV_FORMAT_STRING,
+            })
+            .collect();
+        let mut list = mpv_node_list {
+            num: args.len() as std::ffi::c_int,
+            values: value_nodes.as_mut_ptr(),
+            keys: key_ptrs.as_mut_ptr(),
+        };
+        let mut map = mpv_node {
+            u: mpv_node__bindgen_ty_1 { list: &mut list },
+            format: mpv_format_MPV_FORMAT_NODE_MAP,
+        };
+        // SAFETY: valid handle; every pointer lives until the call returns, and mpv parses the
+        // node into its own command before returning (it neither keeps nor frees our memory).
+        let err =
+            unsafe { libmpv2_sys::mpv_command_node_async(self.mpv.ctx.as_ptr(), 0, &mut map) };
+        if err < 0 {
+            // SAFETY: mpv_error_string returns a static string for any error code.
+            let text = unsafe { std::ffi::CStr::from_ptr(libmpv2_sys::mpv_error_string(err)) };
+            return Err(format!("{} ({err})", text.to_string_lossy()));
+        }
+        Ok(())
     }
 
     fn resolve(&self, target: SeekTarget) -> f64 {
@@ -316,6 +383,13 @@ impl Shared {
     }
 }
 
+/// Sets an option vuna can do without; failure is only logged.
+fn set_optional<T: libmpv2::SetData>(init: &libmpv2::MpvInitializer, name: &str, value: T) {
+    if let Err(e) = init.set_property(name, value) {
+        tracing::warn!("mpv option {name} not applied: {e}");
+    }
+}
+
 fn event_loop(client: Mpv, shared: Arc<Shared>) {
     while !shared.shutdown.load(Ordering::SeqCst) {
         let Some(event) = client.wait_event(0.5) else {
@@ -328,7 +402,6 @@ fn event_loop(client: Mpv, shared: Arc<Shared>) {
                 true
             }
             Ok(Event::FileLoaded) => {
-                let _ = client.set_property("start", "none");
                 shared.state().eof = false;
                 true
             }
@@ -479,6 +552,78 @@ mod tests {
         assert_eq!(tracks.len(), 4);
         assert_eq!(tracks[1].kind, TrackKind::Audio);
         assert!(tracks[3].external);
+    }
+
+    /// A generated clip (FFmpeg's lavfi), so the test needs no media files.
+    const CLIP: &str = "av://lavfi:testsrc=duration=30:size=160x120:rate=10";
+
+    /// A player that loads right away and draws nowhere.
+    fn headless_player() -> Player {
+        let player = Player::new(|| {}).expect("create player");
+        player.mpv().set_property("vo", "null").expect("vo=null");
+        player.renderer_attached();
+        player
+    }
+
+    fn open(player: &Player, path: &str, start: Option<f64>) {
+        player.apply(PlayerCommand::Open {
+            path: path.into(),
+            start,
+        });
+    }
+
+    /// Waits until `CLIP` plays and returns its first position past 0.05 s; `None` on timeout.
+    fn first_position(player: &Player) -> Option<f64> {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while std::time::Instant::now() < deadline {
+            let st = player.state();
+            let playing = st
+                .media
+                .as_ref()
+                .is_some_and(|m| m.path.to_string_lossy().starts_with("av://lavfi"));
+            if playing && st.position > 0.05 {
+                return Some(st.position);
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        None
+    }
+
+    /// Whether this libmpv plays `CLIP` at all (a plain open, on a throwaway player). The tests
+    /// below skip only then; after that, a clip that does not play is a failure.
+    fn lavfi_plays() -> bool {
+        let player = headless_player();
+        open(&player, CLIP, None);
+        let plays = first_position(&player).is_some();
+        if !plays {
+            eprintln!("skipping: {CLIP} did not play (no lavfi in this libmpv?)");
+        }
+        plays
+    }
+
+    #[test]
+    fn open_starts_at_the_given_time() {
+        if !lavfi_plays() {
+            return;
+        }
+        let player = headless_player();
+        open(&player, CLIP, Some(4.0));
+        let pos = first_position(&player).expect("the clip plays from its start time");
+        assert!((3.5..6.0).contains(&pos), "started at {pos}");
+    }
+
+    #[test]
+    fn a_failed_open_does_not_leak_its_start_time() {
+        if !lavfi_plays() {
+            return;
+        }
+        let player = headless_player();
+        open(&player, "/nonexistent/vuna-test/missing.mkv", Some(5.0));
+        // Give the failed load time to end before the next one replaces it.
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        open(&player, CLIP, None);
+        let pos = first_position(&player).expect("the next file plays");
+        assert!(pos < 3.0, "the next file started at {pos}");
     }
 
     #[test]
