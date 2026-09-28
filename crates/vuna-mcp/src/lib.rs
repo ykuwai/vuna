@@ -77,7 +77,6 @@ pub const DEFAULT_PORT: u16 = 47811;
 /// A running server. Dropping it shuts the server down.
 pub struct ServerHandle {
     port: u16,
-    token: String,
     shutdown: CancellationToken,
     thread: Option<JoinHandle<()>>,
 }
@@ -85,18 +84,6 @@ pub struct ServerHandle {
 impl ServerHandle {
     pub fn port(&self) -> u16 {
         self.port
-    }
-
-    /// The HTTP form of the Claude Code command, with the token in it. Superseded by the stdio
-    /// form, [`crate::claude_add_command`] (and [`crate::mcp_json`]), which keeps the token out
-    /// of client configuration.
-    pub fn claude_add_command(&self) -> String {
-        format!(
-            "claude mcp add --transport http vuna http://127.0.0.1:{}{} --header \"Authorization: Bearer {}\"",
-            self.port,
-            http::PATH,
-            self.token
-        )
     }
 }
 
@@ -115,7 +102,6 @@ impl Drop for ServerHandle {
 
 impl std::fmt::Debug for ServerHandle {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        // Never print the token.
         f.debug_struct("ServerHandle")
             .field("port", &self.port)
             .finish_non_exhaustive()
@@ -126,11 +112,9 @@ impl std::fmt::Debug for ServerHandle {
 ///
 /// `config.port == 0` picks a free port; [`ServerHandle::port`] tells which.
 pub fn spawn(host: Arc<dyn Host>, config: ServerConfig) -> Result<ServerHandle, Error> {
-    let token = config.token.clone();
     let running = http::start(host, config)?;
     Ok(ServerHandle {
         port: running.port,
-        token,
         shutdown: running.shutdown,
         thread: Some(running.thread),
     })

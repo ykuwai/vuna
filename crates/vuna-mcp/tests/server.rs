@@ -550,19 +550,6 @@ async fn http_security() {
 }
 
 #[test]
-fn claude_add_command() {
-    let (_host, handle) = start();
-    assert_eq!(
-        handle.claude_add_command(),
-        format!(
-            "claude mcp add --transport http vuna http://127.0.0.1:{}/mcp --header \"Authorization: Bearer {TOKEN}\"",
-            handle.port()
-        )
-    );
-    assert!(!format!("{handle:?}").contains(TOKEN));
-}
-
-#[test]
 fn port_in_use() {
     let taken = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let port = taken.local_addr().unwrap().port();

@@ -269,12 +269,32 @@ impl Bridge {
     }
 }
 
-/// Transport failures are worth one reconnect; anything else is the call's real outcome.
+/// Transport failures are worth one reconnect (for tools that may be retried, see
+/// [`may_retry`]); anything else is the call's real outcome.
 fn is_transport_error(e: &ServiceError) -> bool {
     matches!(
         e,
         ServiceError::TransportSend(_) | ServiceError::TransportClosed
     )
+}
+
+/// Whether a call of `tool` may be sent again after a transport error.
+///
+/// A transport error does not tell whether the app received the call: the connection may have
+/// broken after the tool ran. Sending it again is only safe when running it twice has the same
+/// effect as once, which the tool's annotations state: read-only tools (`get_status`,
+/// `list_bookmarks`, `search_library`) and idempotent ones that set a state (`play`, `pause`,
+/// `set_speed`, `set_volume`, ...). Everything else is sent once: tools that create things
+/// (`add_bookmark`), `open` (reloads the video and starts a new viewing session) and relative
+/// or toggling ones (`toggle_pause`, relative `seek`, chapter steps). New tools follow their
+/// annotations, so a tool must only claim `idempotent_hint` if repeating it is harmless.
+/// Unknown tools are never retried.
+fn may_retry(tool: &str) -> bool {
+    tools::tool_list()
+        .into_iter()
+        .find(|t| t.name == tool)
+        .and_then(|t| t.annotations)
+        .is_some_and(|a| a.read_only_hint == Some(true) || a.idempotent_hint == Some(true))
 }
 
 fn tool_error(message: String) -> CallToolResponse {
@@ -326,8 +346,16 @@ impl ServerHandler for Bridge {
                 Err(ServiceError::McpError(e)) => return Err(e),
                 Err(e) if is_transport_error(&e) => {
                     // Typically: the app quit or restarted since the last call.
-                    tracing::info!("tool call to vuna failed, reconnecting: {e}");
                     self.forget(&client).await;
+                    if !may_retry(&request.name) {
+                        tracing::info!("tool call to vuna failed, not retrying: {e}");
+                        return Ok(tool_error(format!(
+                            "lost the connection to vuna: {e}. The call may or may not have \
+                             taken effect; check (for example with get_status or \
+                             list_bookmarks) before trying again"
+                        )));
+                    }
+                    tracing::info!("tool call to vuna failed, reconnecting: {e}");
                     last_error = Some(e);
                 }
                 Err(e) => return Ok(tool_error(format!("vuna did not answer: {e}"))),
@@ -462,6 +490,37 @@ mod tests {
             text(&result)
         );
         client.cancel().await.unwrap();
+    }
+
+    #[test]
+    fn only_repeatable_tools_are_retried() {
+        for tool in [
+            "get_status",
+            "list_bookmarks",
+            "search_library",
+            "play",
+            "pause",
+        ] {
+            assert!(may_retry(tool), "{tool} should be retried");
+        }
+        for tool in [
+            "add_bookmark",
+            "open",
+            "toggle_pause",
+            "seek",
+            "next_chapter",
+            "nope",
+        ] {
+            assert!(!may_retry(tool), "{tool} must not be retried");
+        }
+        // Every tool is classified on purpose: its annotations say either way.
+        for tool in tools::tool_list() {
+            assert!(
+                tool.annotations.is_some(),
+                "{} has no annotations",
+                tool.name
+            );
+        }
     }
 
     #[test]

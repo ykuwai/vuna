@@ -707,6 +707,25 @@ impl Library {
         tx.commit().map_err(db)
     }
 
+    /// Clears the whole watch history in one transaction: the same as
+    /// [`Library::remove_from_history`] for every media in [`Library::history`]. All recorded
+    /// paths go, and the resume positions of media that had one; bookmarks, favorites, playlist
+    /// membership, the thumbnail choice and saved or hidden folders are kept.
+    pub fn clear_history(&self) -> Result<()> {
+        let mut conn = self.lock();
+        let tx = conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(db)?;
+        // Before the paths go: only media in the history (= with a path) lose their position.
+        tx.execute(
+            "DELETE FROM playback WHERE media IN (SELECT media FROM media_path)",
+            [],
+        )
+        .map_err(db)?;
+        tx.execute("DELETE FROM media_path", []).map_err(db)?;
+        tx.commit().map_err(db)
+    }
+
     /// A file was renamed or moved inside vuna: update the known path (all media rows that
     /// referenced `old`). Missing rows are not an error.
     ///
@@ -787,11 +806,6 @@ impl Library {
         folder_entries(&mut stmt, [limit])
     }
 
-    /// Hides a folder from the recent-folders list (x on Home). Opening a video there later does
-    /// not bring it back; `unhide_folder` does.
-    ///
-    /// Only that exact folder is hidden, not its subfolders; a trailing separator is ignored.
-    /// Idempotent.
     /// Hidden from Home with [`Library::hide_folder`].
     pub fn is_folder_hidden(&self, dir: &Path) -> Result<bool> {
         let conn = self.lock();
@@ -803,6 +817,11 @@ impl Library {
         .map_err(db)
     }
 
+    /// Hides a folder from the recent-folders list (x on Home). Opening a video there later does
+    /// not bring it back; `unhide_folder` does.
+    ///
+    /// Only that exact folder is hidden, not its subfolders; a trailing separator is ignored.
+    /// Idempotent.
     pub fn hide_folder(&self, dir: &Path) -> Result<()> {
         let conn = self.lock();
         conn.execute(
@@ -869,7 +888,6 @@ impl Library {
         })
     }
 
-    /// A folder that is not saved is not an error. Only the entry goes; files are untouched.
     /// Forgets recorded paths whose file now has a different size than the media recorded
     /// for it (the file was replaced, or the path was attached to the wrong media). Missing
     /// files are kept: the drive may just be disconnected. Returns how many were removed.
@@ -906,6 +924,7 @@ impl Library {
         Ok(wrong.len())
     }
 
+    /// A folder that is not saved is not an error. Only the entry goes; files are untouched.
     pub fn remove_saved_folder(&self, dir: &Path) -> Result<()> {
         let conn = self.lock();
         conn.execute("DELETE FROM channel WHERE path = ?1", [dir_to_db(dir)])
