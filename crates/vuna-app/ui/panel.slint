@@ -181,6 +181,8 @@ export component SidePanel inherits Rectangle {
             }
         }
         Flickable {
+            // Wheel scrolling only: drag detection delays presses and swallows quick clicks.
+            interactive: false;
             vertical-stretch: 1;
             content-height: list.preferred-height;
             list := VerticalLayout {

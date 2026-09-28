@@ -191,10 +191,13 @@ export component StartScreen inherits Rectangle {
 
     // With history: recent videos and the last folder.
     if root.recent.length > 0: Flickable {
+        // Wheel scrolling only: drag detection delays presses and swallows quick clicks.
+        interactive: false;
         content-height: page.preferred-height;
         page := VerticalLayout {
             property <length> column: min(760px, root.width - 48px);
-            padding-top: 40px;
+            // Clear of the title bar.
+            padding-top: 76px;
             padding-bottom: 40px;
             padding-left: (root.width - self.column) / 2;
             padding-right: (root.width - self.column) / 2;

@@ -426,6 +426,10 @@ impl App {
         if ui.get_fullscreen() != fullscreen {
             ui.set_fullscreen(fullscreen);
         }
+        let maximized = ui.window().is_maximized();
+        if ui.get_maximized() != maximized {
+            ui.set_maximized(maximized);
+        }
         let paused = self.state().paused;
         let recent = self.last_activity.elapsed() < CONTROLS_TIMEOUT;
         let from_key = self.last_key.elapsed() < CONTROLS_TIMEOUT;

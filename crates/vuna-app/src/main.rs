@@ -277,6 +277,57 @@ fn main() -> Result<(), slint::PlatformError> {
         });
     }
 
+    // Our own title bar: move, resize, minimize, maximize, close.
+    {
+        let weak = ui.as_weak();
+        ui.on_window_drag(move || {
+            if let Some(ui) = weak.upgrade() {
+                ui.window().with_winit_window(|w: &winit::window::Window| {
+                    let _ = w.drag_window();
+                });
+            }
+        });
+        let weak = ui.as_weak();
+        ui.on_window_resize(move |direction| {
+            use winit::window::ResizeDirection as D;
+            let direction = match direction {
+                0 => D::East,
+                1 => D::North,
+                2 => D::NorthEast,
+                3 => D::NorthWest,
+                4 => D::South,
+                5 => D::SouthEast,
+                6 => D::SouthWest,
+                _ => D::West,
+            };
+            if let Some(ui) = weak.upgrade() {
+                ui.window().with_winit_window(|w: &winit::window::Window| {
+                    let _ = w.drag_resize_window(direction);
+                });
+            }
+        });
+        let weak = ui.as_weak();
+        ui.on_window_minimize(move || {
+            if let Some(ui) = weak.upgrade() {
+                ui.window().set_minimized(true);
+            }
+        });
+        let weak = ui.as_weak();
+        ui.on_window_toggle_maximize(move || {
+            if let Some(ui) = weak.upgrade() {
+                let maximized = !ui.window().is_maximized();
+                ui.window().set_maximized(maximized);
+                ui.set_maximized(maximized);
+            }
+        });
+        let weak = ui.as_weak();
+        ui.on_window_close(move || {
+            if let Some(ui) = weak.upgrade() {
+                let _ = ui.hide();
+            }
+        });
+    }
+
     // Start-screen history; recent items open like any other file.
     {
         let a = app.clone();

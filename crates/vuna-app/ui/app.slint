@@ -8,6 +8,7 @@ import { IconButton, VolumeControl } from "controls.slint";
 import { SidePanel, PanelItem } from "panel.slint";
 import { SettingsMenu, MenuItem } from "settings.slint";
 import { StartScreen, RecentItem } from "start.slint";
+import { TitleBar, ResizeBorders } from "titlebar.slint";
 
 export { Theme, Segment, Icons, PanelItem, MenuItem, RecentItem }
 
@@ -31,6 +32,8 @@ export component AppWindow inherits Window {
     title: root.media-title == "" ? "vuna" : root.media-title + " — vuna";
     icon: Icons.logo;
     background: black;
+    // vuna draws its own title bar (D-014).
+    no-frame: true;
     min-width: 480px;
     min-height: 300px;
     preferred-width: 1280px;
@@ -51,6 +54,7 @@ export component AppWindow inherits Window {
     in property <bool> has-subtitles;
     in property <bool> subtitles-on;
     in property <bool> fullscreen;
+    in property <bool> maximized;
     in property <bool> controls-visible: true;
     in property <bool> cursor-hidden;
     in property <bool> drop-hover;          // files are being dragged over the window
@@ -82,12 +86,17 @@ export component AppWindow inherits Window {
     in property <[MenuItem]> subtitle-items;
 
     // ---- to Rust ----
-    out property <bool> pointer-over-controls: controls-ta.has-hover || seek.active || volume.hovered || root.settings-open;
+    out property <bool> pointer-over-controls: controls-ta.has-hover || seek.active || volume.hovered || root.settings-open || titlebar.hovered;
     out property <bool> scrubbing: seek.scrubbing;
 
     callback key(string, bool, bool, bool, bool) -> bool; // text, ctrl, shift, alt, meta
     callback sync-tick;
     callback toggle-pause;
+    callback window-drag;
+    callback window-minimize;
+    callback window-toggle-maximize;
+    callback window-close;
+    callback window-resize(int);
     callback video-clicked;
     callback toggle-fullscreen;
     callback toggle-mute;
@@ -360,6 +369,36 @@ export component AppWindow inherits Window {
         pick(page, index) => {
             root.settings-pick(page, index);
             keys.focus();
+        }
+    }
+
+    // ---- title bar (replaces the OS frame) ----
+    titlebar := TitleBar {
+        y: 0;
+        width: root.width;
+        title: root.media-title == "" ? "vuna" : root.media-title;
+        maximized: root.maximized;
+        solid: !root.has-media;
+        visible: !root.fullscreen && self.opacity > 0;
+        opacity: !root.has-media || root.controls-visible ? 1 : 0;
+        animate opacity { duration: root.controls-visible ? Theme.show : Theme.hide; easing: root.controls-visible ? Ease.decelerate : Ease.accelerate; }
+        drag => {
+            root.window-drag();
+        }
+        minimize => {
+            root.window-minimize();
+        }
+        toggle-maximize => {
+            root.window-toggle-maximize();
+        }
+        close => {
+            root.window-close();
+        }
+    }
+
+    if !root.fullscreen && !root.maximized: ResizeBorders {
+        resize(d) => {
+            root.window-resize(d);
         }
     }
 

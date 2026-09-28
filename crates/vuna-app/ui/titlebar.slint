@@ -1,0 +1,119 @@
+// vuna draws its own title bar (like Chrome) instead of the OS frame: logo, title, and the
+// window buttons. Tabs will live here too.
+
+import { Theme, Ease } from "theme.slint";
+import { Icons } from "icons.slint";
+
+component WindowButton inherits Rectangle {
+    in property <image> icon;
+    in property <bool> danger;   // the close button turns red on hover
+    callback clicked;
+    out property <bool> hovered: ta.has-hover;
+    width: 46px;
+    background: ta.pressed ? (root.danger ? #c42b1c : #ffffff26) : ta.has-hover ? (root.danger ? #e81123 : #ffffff1a) : transparent;
+    animate background { duration: Theme.quick; }
+    Image {
+        source: root.icon;
+        width: 18px;
+        height: 18px;
+        colorize: ta.has-hover && root.danger ? white : #ffffffd9;
+    }
+    ta := TouchArea {
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+export component TitleBar inherits Rectangle {
+    in property <string> title;
+    in property <bool> maximized;
+    /// Solid background (start screen) or a gradient over video.
+    in property <bool> solid;
+    callback drag;
+    callback minimize;
+    callback toggle-maximize;
+    callback close;
+    out property <bool> hovered: drag-area.has-hover || min-btn.hovered || max-btn.hovered || close-btn.hovered;
+
+    height: 36px;
+    background: root.solid ? Theme.bg : @linear-gradient(180deg, #000000a6 0%, #00000000 100%);
+
+    // Dragging the empty part of the bar moves the window; double-click maximizes.
+    drag-area := TouchArea {
+        pointer-event(e) => {
+            if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                root.drag();
+            }
+        }
+        double-clicked => {
+            root.toggle-maximize();
+        }
+    }
+
+    HorizontalLayout {
+        padding-left: 12px;
+        spacing: 10px;
+        Image {
+            source: Icons.logo;
+            width: 18px;
+            height: 18px;
+            y: (parent.height - 18px) / 2;
+        }
+        Text {
+            horizontal-stretch: 1;
+            text: root.title;
+            color: #ffffffcc;
+            font-size: 13px;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        min-btn := WindowButton {
+            icon: Icons.minimize;
+            clicked => {
+                root.minimize();
+            }
+        }
+        max-btn := WindowButton {
+            icon: root.maximized ? Icons.restore : Icons.maximize;
+            clicked => {
+                root.toggle-maximize();
+            }
+        }
+        close-btn := WindowButton {
+            icon: Icons.close;
+            danger: true;
+            clicked => {
+                root.close();
+            }
+        }
+    }
+}
+
+component ResizeHandle inherits TouchArea {
+    in property <int> direction;
+    callback resize(int);
+    pointer-event(e) => {
+        if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+            root.resize(root.direction);
+        }
+    }
+}
+
+// Invisible borders for resizing a frameless window. Directions follow winit's ResizeDirection:
+// 0 E, 1 N, 2 NE, 3 NW, 4 S, 5 SE, 6 SW, 7 W.
+export component ResizeBorders {
+    in property <length> edge: 6px;
+    callback resize(int);
+    width: 100%;
+    height: 100%;
+
+    ResizeHandle { x: 0; y: root.edge; width: root.edge; height: parent.height - 2 * root.edge; direction: 7; mouse-cursor: MouseCursor.ew-resize; resize(d) => { root.resize(d); } }
+    ResizeHandle { x: parent.width - root.edge; y: root.edge; width: root.edge; height: parent.height - 2 * root.edge; direction: 0; mouse-cursor: MouseCursor.ew-resize; resize(d) => { root.resize(d); } }
+    ResizeHandle { x: root.edge; y: 0; width: parent.width - 2 * root.edge; height: root.edge; direction: 1; mouse-cursor: MouseCursor.ns-resize; resize(d) => { root.resize(d); } }
+    ResizeHandle { x: root.edge; y: parent.height - root.edge; width: parent.width - 2 * root.edge; height: root.edge; direction: 4; mouse-cursor: MouseCursor.ns-resize; resize(d) => { root.resize(d); } }
+    ResizeHandle { x: 0; y: 0; width: root.edge * 2; height: root.edge * 2; direction: 3; mouse-cursor: MouseCursor.nwse-resize; resize(d) => { root.resize(d); } }
+    ResizeHandle { x: parent.width - root.edge * 2; y: 0; width: root.edge * 2; height: root.edge * 2; direction: 2; mouse-cursor: MouseCursor.nesw-resize; resize(d) => { root.resize(d); } }
+    ResizeHandle { x: 0; y: parent.height - root.edge * 2; width: root.edge * 2; height: root.edge * 2; direction: 6; mouse-cursor: MouseCursor.nesw-resize; resize(d) => { root.resize(d); } }
+    ResizeHandle { x: parent.width - root.edge * 2; y: parent.height - root.edge * 2; width: root.edge * 2; height: root.edge * 2; direction: 5; mouse-cursor: MouseCursor.nwse-resize; resize(d) => { root.resize(d); } }
+}
