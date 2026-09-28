@@ -3,8 +3,13 @@
 //!
 //! The API below is the contract between this crate and `vuna-app`.
 
+mod http;
+mod tools;
+
 use std::path::PathBuf;
 use std::sync::Arc;
+use std::thread::JoinHandle;
+use tokio_util::sync::CancellationToken;
 use vuna_core::{AppStatus, Bookmark, MediaId, PlayerCommand, TabId};
 
 #[derive(Debug, thiserror::Error)]
@@ -62,21 +67,60 @@ pub const DEFAULT_PORT: u16 = 47811;
 
 /// A running server. Dropping it shuts the server down.
 pub struct ServerHandle {
-    _private: (),
+    port: u16,
+    token: String,
+    shutdown: CancellationToken,
+    thread: Option<JoinHandle<()>>,
 }
 
 impl ServerHandle {
     pub fn port(&self) -> u16 {
-        todo!()
+        self.port
     }
 
     /// The command the user runs once to connect Claude Code.
     pub fn claude_add_command(&self) -> String {
-        todo!()
+        format!(
+            "claude mcp add --transport http vuna http://127.0.0.1:{}{} --header \"Authorization: Bearer {}\"",
+            self.port,
+            http::PATH,
+            self.token
+        )
+    }
+}
+
+impl Drop for ServerHandle {
+    /// Stops accepting connections, gives running requests a moment to finish and joins the
+    /// server thread. Bounded: a `Host` call that never returns is detached, not waited for.
+    fn drop(&mut self) {
+        self.shutdown.cancel();
+        if let Some(thread) = self.thread.take()
+            && thread.join().is_err()
+        {
+            tracing::error!("the MCP server thread panicked");
+        }
+    }
+}
+
+impl std::fmt::Debug for ServerHandle {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        // Never print the token.
+        f.debug_struct("ServerHandle")
+            .field("port", &self.port)
+            .finish_non_exhaustive()
     }
 }
 
 /// Starts the server on its own thread and returns once it is listening.
-pub fn spawn(_host: Arc<dyn Host>, _config: ServerConfig) -> Result<ServerHandle, Error> {
-    todo!()
+///
+/// `config.port == 0` picks a free port; [`ServerHandle::port`] tells which.
+pub fn spawn(host: Arc<dyn Host>, config: ServerConfig) -> Result<ServerHandle, Error> {
+    let token = config.token.clone();
+    let running = http::start(host, config)?;
+    Ok(ServerHandle {
+        port: running.port,
+        token,
+        shutdown: running.shutdown,
+        thread: Some(running.thread),
+    })
 }
