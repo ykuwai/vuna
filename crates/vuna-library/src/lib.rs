@@ -52,6 +52,8 @@ pub struct KnownMedia {
     pub duration: Option<f64>,
     /// Unix seconds.
     pub last_opened: i64,
+    /// Chosen thumbnail moment, if the user picked one.
+    pub thumbnail_time: Option<f64>,
 }
 
 /// How long a writer waits for another connection's lock before giving up.
@@ -201,6 +203,7 @@ impl Library {
                 title: row.get(2)?,
                 note: row.get(3)?,
                 created_at: row.get(4)?,
+                kind: vuna_core::BookmarkKind::User,
             })
         })
         .map_err(db)?
@@ -237,6 +240,7 @@ impl Library {
             title: title.map(str::to_owned),
             note: None,
             created_at: now,
+            kind: vuna_core::BookmarkKind::User,
         })
     }
 
@@ -346,9 +350,53 @@ impl Library {
                 title,
                 duration,
                 last_opened,
+                thumbnail_time: None,
             })
         })
         .collect()
+    }
+
+    /// Adds a bookmark of the given kind (`add_bookmark` adds `BookmarkKind::User`).
+    pub fn add_bookmark_kind(
+        &self,
+        _media: &MediaId,
+        _time: f64,
+        _title: Option<&str>,
+        _kind: vuna_core::BookmarkKind,
+    ) -> Result<Bookmark> {
+        todo!("schema v2")
+    }
+
+    /// Replaces all `Scene` bookmarks of `media` with cuts at `times` (seconds, any order).
+    /// User bookmarks are untouched. Returns the new scene bookmarks sorted by time.
+    pub fn replace_scene_bookmarks(
+        &self,
+        _media: &MediaId,
+        _times: &[f64],
+    ) -> Result<Vec<Bookmark>> {
+        todo!("schema v2")
+    }
+
+    /// The moment the user picked as this video's thumbnail ("use this frame as thumbnail").
+    pub fn set_thumbnail_time(&self, _media: &MediaId, _time: Option<f64>) -> Result<()> {
+        todo!("schema v2")
+    }
+
+    pub fn thumbnail_time(&self, _media: &MediaId) -> Result<Option<f64>> {
+        todo!("schema v2")
+    }
+
+    /// Removes `media` from the watch history: its paths and resume position are forgotten, so
+    /// it disappears from `search` / the start screen. Bookmarks, favorites and the thumbnail
+    /// choice are kept (they reappear if the file is opened again).
+    pub fn remove_from_history(&self, _media: &MediaId) -> Result<()> {
+        todo!("schema v2")
+    }
+
+    /// A file was renamed or moved inside vuna: update the known path (all media rows that
+    /// referenced `old`). Missing rows are not an error.
+    pub fn rename_path(&self, _old: &Path, _new: &Path) -> Result<()> {
+        todo!("schema v2")
     }
 
     /// Paths `media` has been seen at, most recent first.

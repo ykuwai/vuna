@@ -4,6 +4,17 @@
 use crate::media::MediaId;
 use serde::{Deserialize, Serialize};
 
+/// Where a bookmark came from.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BookmarkKind {
+    /// Added by the user (`b`, right-click, MCP).
+    #[default]
+    User,
+    /// Found by automatic scene detection ("create chapters").
+    Scene,
+}
+
 /// A user bookmark: a moment in a video, shown on the seek bar like a chapter.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Bookmark {
@@ -16,6 +27,8 @@ pub struct Bookmark {
     pub note: Option<String>,
     /// Unix time in seconds.
     pub created_at: i64,
+    #[serde(default)]
+    pub kind: BookmarkKind,
 }
 
 /// Where the user left off.

@@ -3,10 +3,12 @@
 
 mod player;
 mod render;
+pub mod scene;
 pub mod thumbnail;
 
 pub use player::Player;
 pub use render::{GetProcAddress, VideoRenderer};
+pub use scene::{SceneDetector, SceneEvent};
 pub use thumbnail::{Thumbnail, Thumbnailer};
 
 #[derive(Debug, thiserror::Error)]
