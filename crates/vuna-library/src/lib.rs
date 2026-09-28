@@ -792,6 +792,17 @@ impl Library {
     ///
     /// Only that exact folder is hidden, not its subfolders; a trailing separator is ignored.
     /// Idempotent.
+    /// Hidden from Home with [`Library::hide_folder`].
+    pub fn is_folder_hidden(&self, dir: &Path) -> Result<bool> {
+        let conn = self.lock();
+        conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM hidden_folder WHERE path = ?1)",
+            [dir_to_db(dir)],
+            |row| row.get(0),
+        )
+        .map_err(db)
+    }
+
     pub fn hide_folder(&self, dir: &Path) -> Result<()> {
         let conn = self.lock();
         conn.execute(

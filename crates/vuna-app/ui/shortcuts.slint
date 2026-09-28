@@ -1,0 +1,184 @@
+// The keyboard shortcut list (`?`), shown over everything like YouTube's.
+// Only keys that work today are listed (docs/ja/shortcuts.md has the plan).
+
+import { Theme, Ease } from "theme.slint";
+import { Icons } from "icons.slint";
+
+struct Shortcut {
+    keys: string,
+    label: string,
+    heading: bool,
+}
+
+component Row inherits Rectangle {
+    in property <Shortcut> item;
+    height: root.item.heading ? 34px : 30px;
+    if root.item.heading: Text {
+        x: 0;
+        width: parent.width;
+        y: parent.height - self.height - 4px;
+        text: root.item.label;
+        color: Theme.accent;
+        font-size: 12px;
+        font-weight: 700;
+    }
+    if !root.item.heading: HorizontalLayout {
+        spacing: 12px;
+        Text {
+            horizontal-stretch: 1;
+            text: root.item.label;
+            color: Theme.text;
+            font-size: 13px;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        Rectangle {
+            width: key-text.preferred-width + 16px;
+            height: 24px;
+            y: (parent.height - 24px) / 2;
+            border-radius: 6px;
+            background: #ffffff12;
+            border-width: 1px;
+            border-color: #ffffff1f;
+            key-text := Text {
+                text: root.item.keys;
+                color: Theme.text;
+                font-size: 12px;
+                font-family: "monospace";
+            }
+        }
+    }
+}
+
+export component ShortcutsOverlay inherits Rectangle {
+    // "Ctrl" or "⌘"
+    in property <string> cmd: "Ctrl";
+    callback close;
+
+    property <[Shortcut]> left: [
+        { heading: true, label: @tr("Playback") },
+        { keys: "k / Space", label: @tr("Play / pause") },
+        { keys: "j / l", label: @tr("Back / forward 10 seconds") },
+        { keys: "← / →", label: @tr("Back / forward 5 seconds") },
+        { keys: "[ / ]", label: @tr("Back / forward 1 minute") },
+        { keys: "0 – 9", label: @tr("Jump to 0% – 90%") },
+        { keys: "Home / End", label: @tr("Start / end") },
+        { keys: ", / .", label: @tr("Previous / next frame (paused)") },
+        { keys: "< / >", label: @tr("Slower / faster") },
+        { heading: true, label: @tr("Chapters and videos") },
+        { keys: root.cmd + " + ← / →", label: @tr("Previous / next chapter") },
+        { keys: "b", label: @tr("Bookmark this moment") },
+        { keys: "s", label: @tr("Add to / remove from favorites") },
+        { keys: "Shift + N / P", label: @tr("Next / previous video in the folder") },
+    ];
+    property <[Shortcut]> right: [
+        { heading: true, label: @tr("Sound and subtitles") },
+        { keys: "↑ / ↓", label: @tr("Volume up / down") },
+        { keys: "m", label: @tr("Mute") },
+        { keys: "a", label: @tr("Next audio track") },
+        { keys: "c", label: @tr("Subtitles on / off") },
+        { keys: "Shift + C", label: @tr("Next subtitle track") },
+        { keys: "+ / -", label: @tr("Bigger / smaller subtitles") },
+        { heading: true, label: @tr("Window and tabs") },
+        { keys: "f", label: @tr("Full screen") },
+        { keys: "Esc", label: @tr("Close menus and panels") },
+        { keys: root.cmd + " + O", label: @tr("Open a file (new tab)") },
+        { keys: root.cmd + " + W", label: @tr("Close tab") },
+        { keys: root.cmd + " + Shift + T", label: @tr("Reopen closed tab") },
+        { keys: root.cmd + " + Tab", label: @tr("Next tab") },
+        { keys: root.cmd + " + 1 – 9", label: @tr("Go to tab") },
+        { keys: "Alt + Home", label: @tr("Home") },
+        { keys: root.cmd + " + B", label: @tr("Sidebar") },
+        { keys: root.cmd + " + Shift + C", label: @tr("Copy the file's path") },
+        { keys: "?", label: @tr("This list") },
+    ];
+
+    background: #000000a6;
+    TouchArea {
+        clicked => {
+            root.close();
+        }
+    }
+
+    // Fades in.
+    property <bool> shown;
+    init => {
+        self.shown = true;
+    }
+    opacity: self.shown ? 1 : 0;
+    animate opacity { duration: Theme.quick; easing: Ease.decelerate; }
+
+    card := Rectangle {
+        width: min(820px, root.width - 48px);
+        height: min(col.preferred-height, root.height - 72px);
+        border-radius: 16px;
+        background: Theme.surface;
+        border-width: 1px;
+        border-color: #ffffff14;
+        drop-shadow-blur: 30px;
+        drop-shadow-color: #00000099;
+        clip: true;
+        TouchArea { }
+
+        Flickable {
+            interactive: false;
+            content-height: col.preferred-height;
+            col := VerticalLayout {
+                padding: 24px;
+                padding-top: 18px;
+                spacing: 8px;
+                HorizontalLayout {
+                    spacing: 10px;
+                    Image {
+                        source: Icons.keyboard;
+                        width: 22px;
+                        height: 22px;
+                        y: (parent.height - 22px) / 2;
+                        colorize: Theme.text-muted;
+                    }
+                    Text {
+                        horizontal-stretch: 1;
+                        text: @tr("Keyboard shortcuts");
+                        color: Theme.text;
+                        font-size: 18px;
+                        font-weight: 700;
+                        vertical-alignment: center;
+                    }
+                    Rectangle {
+                        width: 32px;
+                        height: 32px;
+                        border-radius: 16px;
+                        background: close-ta.has-hover ? #ffffff1a : transparent;
+                        Image {
+                            source: Icons.close;
+                            width: 20px;
+                            height: 20px;
+                            colorize: Theme.text-muted;
+                        }
+                        close-ta := TouchArea {
+                            mouse-cursor: MouseCursor.pointer;
+                            clicked => {
+                                root.close();
+                            }
+                        }
+                    }
+                }
+                HorizontalLayout {
+                    spacing: 36px;
+                    VerticalLayout {
+                        alignment: start;
+                        for s in root.left: Row {
+                            item: s;
+                        }
+                    }
+                    VerticalLayout {
+                        alignment: start;
+                        for s in root.right: Row {
+                            item: s;
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

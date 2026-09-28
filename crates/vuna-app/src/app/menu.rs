@@ -666,6 +666,29 @@ impl App {
         }
     }
 
+    /// `s`: star or unstar the visible video.
+    pub fn toggle_favorite_current(&mut self) {
+        let (Some(lib), Some(media)) = (self.library.clone(), self.tab().media.clone()) else {
+            return;
+        };
+        match lib.toggle_favorite(&media) {
+            Ok(on) => {
+                let ui = self.ui();
+                let strings = ui.global::<Strings>();
+                self.flash(
+                    ui.global::<Icons>().get_star(),
+                    if on {
+                        strings.get_favorited()
+                    } else {
+                        strings.get_unfavorited()
+                    },
+                );
+                self.refresh_history();
+            }
+            Err(e) => tracing::warn!("toggle_favorite: {e}"),
+        }
+    }
+
     /// Opens the side panel on `tab` (0 folder, 1 chapters) with `row` in rename mode.
     pub fn edit_panel_row(&self, tab: i32, row: usize) {
         let ui = self.ui();

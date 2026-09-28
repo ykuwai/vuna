@@ -406,6 +406,7 @@ fn sync_history(app: &App) {
             false,
         ),
     };
+    let home_suggested: Vec<String> = home.suggested.iter().map(|(_, n)| n.clone()).collect();
     drop(home);
     set_model(
         &ui,
@@ -430,6 +431,13 @@ fn sync_history(app: &App) {
         ui.set_home_page_title(title.into());
     }
     ui.set_page_folder_saved(saved_here);
+    let suggested: Vec<slint::SharedString> = home_suggested.into_iter().map(Into::into).collect();
+    set_model(
+        &ui,
+        AppWindow::get_suggested_folders,
+        AppWindow::set_suggested_folders,
+        suggested,
+    );
 }
 
 /// "English 660Hz (eng)", "日本語 (ja) · external", or "Track 2".

@@ -1,0 +1,331 @@
+// Home on a first run: what to do first (drop a file, pick a folder) and what vuna can do.
+// Suggested folders are only names from the OS (Downloads, Desktop, …): nothing is read until
+// the user picks one.
+
+import { Theme, Ease } from "theme.slint";
+import { Icons } from "icons.slint";
+
+component PrimaryButton inherits Rectangle {
+    in property <image> icon;
+    in property <string> text;
+    callback clicked;
+    width: row.preferred-width + 40px;
+    height: 44px;
+    border-radius: 22px;
+    background: ta.pressed ? Theme.accent.darker(20%) : ta.has-hover ? Theme.accent.brighter(8%) : Theme.accent;
+    animate background { duration: Theme.quick; }
+    row := HorizontalLayout {
+        alignment: center;
+        spacing: 8px;
+        Image {
+            source: root.icon;
+            width: 20px;
+            height: 20px;
+            y: (parent.height - 20px) / 2;
+            colorize: Theme.bg;
+        }
+        Text {
+            text: root.text;
+            color: Theme.bg;
+            font-size: 14px;
+            font-weight: 600;
+            vertical-alignment: center;
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+component OutlineButton inherits Rectangle {
+    in property <image> icon;
+    in property <string> text;
+    callback clicked;
+    width: row.preferred-width + 40px;
+    height: 44px;
+    border-radius: 22px;
+    border-width: 1px;
+    border-color: #ffffff2e;
+    background: ta.has-hover ? #ffffff14 : transparent;
+    animate background { duration: Theme.quick; }
+    row := HorizontalLayout {
+        alignment: center;
+        spacing: 8px;
+        Image {
+            source: root.icon;
+            width: 20px;
+            height: 20px;
+            y: (parent.height - 20px) / 2;
+            colorize: Theme.text;
+        }
+        Text {
+            text: root.text;
+            color: Theme.text;
+            font-size: 14px;
+            vertical-alignment: center;
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+// "Downloads  +": adds the folder to the sidebar and shows it.
+component FolderChip inherits Rectangle {
+    in property <string> name;
+    callback clicked;
+    width: row.preferred-width + 28px;
+    height: 40px;
+    border-radius: 20px;
+    background: ta.has-hover ? #ffffff1f : #ffffff0f;
+    border-width: 1px;
+    border-color: ta.has-hover ? Theme.accent : #ffffff14;
+    animate background, border-color { duration: Theme.quick; }
+    row := HorizontalLayout {
+        alignment: center;
+        spacing: 8px;
+        Image {
+            source: Icons.folder;
+            width: 18px;
+            height: 18px;
+            y: (parent.height - 18px) / 2;
+            colorize: Theme.text-muted;
+        }
+        Text {
+            text: root.name;
+            color: Theme.text;
+            font-size: 13px;
+            vertical-alignment: center;
+        }
+        Image {
+            source: Icons.add;
+            width: 18px;
+            height: 18px;
+            y: (parent.height - 18px) / 2;
+            colorize: ta.has-hover ? Theme.accent : Theme.text-muted;
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+export struct IntroItem {
+    icon: image,
+    title: string,
+    body: string,
+    link: string,     // "" for none
+}
+
+component IntroCard inherits Rectangle {
+    in property <IntroItem> item;
+    callback link;
+    border-radius: 14px;
+    background: #ffffff0a;
+    border-width: 1px;
+    border-color: #ffffff12;
+    VerticalLayout {
+        padding: 16px;
+        spacing: 8px;
+        Rectangle {
+            width: 40px;
+            height: 40px;
+            border-radius: 12px;
+            background: Theme.accent.transparentize(80%);
+            Image {
+                source: root.item.icon;
+                width: 22px;
+                height: 22px;
+                colorize: Theme.accent;
+            }
+        }
+        Text {
+            text: root.item.title;
+            color: Theme.text;
+            font-size: 14px;
+            font-weight: 600;
+            wrap: word-wrap;
+        }
+        Text {
+            vertical-stretch: 1;
+            text: root.item.body;
+            color: Theme.text-muted;
+            font-size: 12px;
+            wrap: word-wrap;
+        }
+        if root.item.link != "": Text {
+            text: root.item.link + "  ›";
+            color: link-ta.has-hover ? Theme.accent.brighter(15%) : Theme.accent;
+            font-size: 12px;
+            font-weight: 600;
+            link-ta := TouchArea {
+                mouse-cursor: MouseCursor.pointer;
+                clicked => {
+                    root.link();
+                }
+            }
+        }
+    }
+}
+
+// The big "start here" block for an empty Home.
+export component Hero inherits VerticalLayout {
+    in property <[string]> suggested;
+    callback open-file;
+    callback add-folder;
+    callback add-suggested(int);
+
+    padding-top: 40px;
+    spacing: 16px;
+    Text {
+        text: @tr("Drop a video here to play it");
+        color: Theme.text;
+        font-size: 26px;
+        font-weight: 700;
+        horizontal-alignment: center;
+    }
+    Text {
+        text: @tr("Or open a file, or a folder to browse it like a channel.");
+        color: Theme.text-muted;
+        font-size: 14px;
+        horizontal-alignment: center;
+        wrap: word-wrap;
+    }
+    HorizontalLayout {
+        alignment: center;
+        spacing: 12px;
+        padding-top: 6px;
+        PrimaryButton {
+            icon: Icons.open-folder;
+            text: @tr("Open a file");
+            clicked => {
+                root.open-file();
+            }
+        }
+        OutlineButton {
+            icon: Icons.new-folder;
+            text: @tr("Open a folder");
+            clicked => {
+                root.add-folder();
+            }
+        }
+    }
+    if root.suggested.length > 0: VerticalLayout {
+        padding-top: 18px;
+        spacing: 10px;
+        Text {
+            text: @tr("Your folders");
+            color: Theme.text-muted;
+            font-size: 12px;
+            font-weight: 600;
+            horizontal-alignment: center;
+        }
+        HorizontalLayout {
+            alignment: center;
+            spacing: 10px;
+            for name[i] in root.suggested: FolderChip {
+                name: name;
+                clicked => {
+                    root.add-suggested(i);
+                }
+            }
+        }
+    }
+}
+
+// "What vuna can do" cards; the × hides them for good.
+export component Intro inherits VerticalLayout {
+    callback dismiss;
+    callback show-shortcuts;
+    callback open-settings;
+    property <[IntroItem]> items: [
+        {
+            icon: Icons.file-open,
+            title: @tr("Drag and drop"),
+            body: @tr("Drop a video on the window to play it. While one plays, it opens in a new tab."),
+        },
+        {
+            icon: Icons.keyboard,
+            title: @tr("YouTube's shortcuts"),
+            body: @tr("k, j, l, f, 0–9 and the rest work the same."),
+            link: @tr("See all  ?"),
+        },
+        {
+            icon: Icons.scenes,
+            title: @tr("Chapters from scene changes"),
+            body: @tr("No chapters? vuna finds the scene changes in seconds and makes a table of contents."),
+        },
+        {
+            icon: Icons.bookmark,
+            title: @tr("Bookmarks, favorites, playlists"),
+            body: @tr("b bookmarks the moment, s stars the video. Right-click to add it to a playlist or the queue."),
+        },
+        {
+            icon: Icons.assistant,
+            title: @tr("Control it from an AI assistant"),
+            body: @tr("Claude Code and other MCP clients can play, seek and turn on subtitles. No API key."),
+            link: @tr("Set up"),
+        },
+    ];
+    // 5 in a row, else 3, 2 or 1: never a lonely card on its own row.
+    property <int> fit: floor((self.width + 14px) / (170px + 14px));
+    property <int> columns: self.fit >= 5 ? 5 : self.fit >= 3 ? 3 : max(1, self.fit);
+    property <length> card-width: (self.width - (self.columns - 1) * 14px) / self.columns;
+
+    spacing: 12px;
+    HorizontalLayout {
+        Text {
+            horizontal-stretch: 1;
+            text: @tr("What vuna can do");
+            color: Theme.text;
+            font-size: 16px;
+            font-weight: 700;
+            vertical-alignment: center;
+        }
+        Rectangle {
+            width: 28px;
+            height: 28px;
+            border-radius: 14px;
+            background: hide-ta.has-hover ? #ffffff1a : transparent;
+            Image {
+                source: Icons.close;
+                width: 16px;
+                height: 16px;
+                colorize: Theme.text-muted;
+            }
+            hide-ta := TouchArea {
+                mouse-cursor: MouseCursor.pointer;
+                clicked => {
+                    root.dismiss();
+                }
+            }
+        }
+    }
+    // Positioned by index (Slint has no wrapping layout).
+    Rectangle {
+        height: ceil(root.items.length / root.columns) * (210px + 14px) - 14px;
+        for it[i] in root.items: IntroCard {
+            x: mod(i, root.columns) * (root.card-width + 14px);
+            y: floor(i / root.columns) * (210px + 14px);
+            width: root.card-width;
+            height: 210px;
+            item: it;
+            link => {
+                if i == 1 {
+                    root.show-shortcuts();
+                } else {
+                    root.open-settings();
+                }
+            }
+        }
+    }
+}

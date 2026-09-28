@@ -3,6 +3,7 @@
 import { Theme, Ease } from "theme.slint";
 import { Icons } from "icons.slint";
 import { PanelItem } from "panel.slint";
+import { Hero, Intro } from "welcome.slint";
 
 export struct RecentItem {
     title: string,
@@ -398,7 +399,14 @@ export component StartScreen inherits Rectangle {
     in property <[FolderSection]> folders;
     in property <[RecentItem]> page-videos;
     in property <bool> page-folder-saved;
+    in property <[string]> suggested;         // OS folders to offer (names only)
+    in property <bool> show-intro;
     callback open-file;
+    callback add-folder;
+    callback add-suggested(int);
+    callback dismiss-intro;
+    callback show-shortcuts;
+    callback open-settings;
     callback nav(int);                        // 0 Home, 1 History
     callback open-recent(int);
     callback remove-recent(int);
@@ -483,7 +491,8 @@ export component StartScreen inherits Rectangle {
                             root.save-page-folder();
                         }
                     }
-                    OpenButton {
+                    // The empty Home has its own big buttons.
+                    if !(root.page == 0 && root.recent.length == 0 && root.folders.length == 0): OpenButton {
                         clicked => {
                             root.open-file();
                         }
@@ -491,29 +500,16 @@ export component StartScreen inherits Rectangle {
                 }
 
                 // ---- Home ----
-                if root.page == 0 && root.recent.length == 0 && root.folders.length == 0: VerticalLayout {
-                    padding-top: 60px;
-                    spacing: 14px;
-                    HorizontalLayout {
-                        alignment: center;
-                        Image {
-                            source: Icons.logo;
-                            width: 72px;
-                            height: 72px;
-                        }
+                if root.page == 0 && root.recent.length == 0 && root.folders.length == 0: Hero {
+                    suggested: root.suggested;
+                    open-file => {
+                        root.open-file();
                     }
-                    Text {
-                        text: @tr("Drop a video here to play it");
-                        color: Theme.text;
-                        font-size: 20px;
-                        font-weight: 600;
-                        horizontal-alignment: center;
+                    add-folder => {
+                        root.add-folder();
                     }
-                    Text {
-                        text: @tr("or press Ctrl+O");
-                        color: Theme.text-muted;
-                        font-size: Theme.font-small;
-                        horizontal-alignment: center;
+                    add-suggested(i) => {
+                        root.add-suggested(i);
                     }
                 }
                 if root.page == 0 && root.recent.length > 0: VerticalLayout {
@@ -620,6 +616,18 @@ export component StartScreen inherits Rectangle {
                                 root.item-menu(s, i, x, y);
                             }
                         }
+                    }
+                }
+
+                if root.page == 0 && root.show-intro: Intro {
+                    dismiss => {
+                        root.dismiss-intro();
+                    }
+                    show-shortcuts => {
+                        root.show-shortcuts();
+                    }
+                    open-settings => {
+                        root.open-settings();
                     }
                 }
 

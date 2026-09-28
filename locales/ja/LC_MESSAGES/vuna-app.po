@@ -510,3 +510,211 @@ msgstr "お気に入りはまだありません。動画を右クリックして
 msgctxt "StartScreen"
 msgid "This playlist is empty. Right-click a video to add it."
 msgstr "このプレイリストは空です。動画を右クリックして追加できます。"
+
+msgctxt "ShortcutsOverlay"
+msgid "Playback"
+msgstr "再生"
+
+msgctxt "ShortcutsOverlay"
+msgid "Play / pause"
+msgstr "再生・一時停止"
+
+msgctxt "ShortcutsOverlay"
+msgid "Back / forward 10 seconds"
+msgstr "10 秒戻る / 進む"
+
+msgctxt "ShortcutsOverlay"
+msgid "Back / forward 5 seconds"
+msgstr "5 秒戻る / 進む"
+
+msgctxt "ShortcutsOverlay"
+msgid "Back / forward 1 minute"
+msgstr "1 分戻る / 進む"
+
+msgctxt "ShortcutsOverlay"
+msgid "Jump to 0% – 90%"
+msgstr "0%〜90% の位置へ"
+
+msgctxt "ShortcutsOverlay"
+msgid "Start / end"
+msgstr "先頭 / 最後へ"
+
+msgctxt "ShortcutsOverlay"
+msgid "Previous / next frame (paused)"
+msgstr "1 コマ戻る / 進む（一時停止中）"
+
+msgctxt "ShortcutsOverlay"
+msgid "Slower / faster"
+msgstr "再生速度を下げる / 上げる"
+
+msgctxt "ShortcutsOverlay"
+msgid "Chapters and videos"
+msgstr "チャプターと動画"
+
+msgctxt "ShortcutsOverlay"
+msgid "Previous / next chapter"
+msgstr "前 / 次のチャプター"
+
+msgctxt "ShortcutsOverlay"
+msgid "Bookmark this moment"
+msgstr "今の場面をブックマーク"
+
+msgctxt "ShortcutsOverlay"
+msgid "Add to / remove from favorites"
+msgstr "お気に入りに追加 / 外す"
+
+msgctxt "ShortcutsOverlay"
+msgid "Next / previous video in the folder"
+msgstr "同じフォルダの次 / 前の動画"
+
+msgctxt "ShortcutsOverlay"
+msgid "Sound and subtitles"
+msgstr "音声と字幕"
+
+msgctxt "ShortcutsOverlay"
+msgid "Volume up / down"
+msgstr "音量を上げる / 下げる"
+
+msgctxt "ShortcutsOverlay"
+msgid "Mute"
+msgstr "ミュート"
+
+msgctxt "ShortcutsOverlay"
+msgid "Next audio track"
+msgstr "次の音声トラック"
+
+msgctxt "ShortcutsOverlay"
+msgid "Subtitles on / off"
+msgstr "字幕のオン・オフ"
+
+msgctxt "ShortcutsOverlay"
+msgid "Next subtitle track"
+msgstr "次の字幕トラック"
+
+msgctxt "ShortcutsOverlay"
+msgid "Bigger / smaller subtitles"
+msgstr "字幕を大きく / 小さく"
+
+msgctxt "ShortcutsOverlay"
+msgid "Window and tabs"
+msgstr "ウィンドウとタブ"
+
+msgctxt "ShortcutsOverlay"
+msgid "Full screen"
+msgstr "全画面"
+
+msgctxt "ShortcutsOverlay"
+msgid "Close menus and panels"
+msgstr "メニューやパネルを閉じる"
+
+msgctxt "ShortcutsOverlay"
+msgid "Open a file (new tab)"
+msgstr "ファイルを開く（新しいタブ）"
+
+msgctxt "ShortcutsOverlay"
+msgid "Close tab"
+msgstr "タブを閉じる"
+
+msgctxt "ShortcutsOverlay"
+msgid "Reopen closed tab"
+msgstr "閉じたタブを開き直す"
+
+msgctxt "ShortcutsOverlay"
+msgid "Next tab"
+msgstr "次のタブ"
+
+msgctxt "ShortcutsOverlay"
+msgid "Go to tab"
+msgstr "その番号のタブへ"
+
+msgctxt "ShortcutsOverlay"
+msgid "Home"
+msgstr "ホーム"
+
+msgctxt "ShortcutsOverlay"
+msgid "Sidebar"
+msgstr "サイドバーを畳む / 開く"
+
+msgctxt "ShortcutsOverlay"
+msgid "Copy the file's path"
+msgstr "ファイルのパスをコピー"
+
+msgctxt "ShortcutsOverlay"
+msgid "This list"
+msgstr "この一覧"
+
+msgctxt "ShortcutsOverlay"
+msgid "Keyboard shortcuts"
+msgstr "キーボードショートカット"
+
+msgctxt "Hero"
+msgid "Drop a video here to play it"
+msgstr "動画をここにドロップして再生"
+
+msgctxt "Hero"
+msgid "Or open a file, or a folder to browse it like a channel."
+msgstr "ファイルを開くか、フォルダを開いてチャンネルのように見て回れます。"
+
+msgctxt "Hero"
+msgid "Open a file"
+msgstr "ファイルを開く"
+
+msgctxt "Hero"
+msgid "Open a folder"
+msgstr "フォルダを開く"
+
+msgctxt "Hero"
+msgid "Your folders"
+msgstr "あなたのフォルダ"
+
+msgctxt "Intro"
+msgid "Drag and drop"
+msgstr "ドラッグ＆ドロップ"
+
+msgctxt "Intro"
+msgid "Drop a video on the window to play it. While one plays, it opens in a new tab."
+msgstr "動画をウィンドウに落とすとすぐ再生。再生中なら新しいタブで開きます。"
+
+msgctxt "Intro"
+msgid "YouTube's shortcuts"
+msgstr "YouTube と同じショートカット"
+
+msgctxt "Intro"
+msgid "k, j, l, f, 0–9 and the rest work the same."
+msgstr "k・j・l・f・0〜9 など、YouTube と同じキーで操作できます。"
+
+msgctxt "Intro"
+msgid "See all  ?"
+msgstr "一覧を見る  ?"
+
+msgctxt "Intro"
+msgid "Chapters from scene changes"
+msgstr "シーンから自動チャプター"
+
+msgctxt "Intro"
+msgid "No chapters? vuna finds the scene changes in seconds and makes a table of contents."
+msgstr "チャプターのない動画も、場面の切り替わりから数秒で目次を作ります。"
+
+msgctxt "Intro"
+msgid "Bookmarks, favorites, playlists"
+msgstr "ブックマーク・お気に入り・プレイリスト"
+
+msgctxt "Intro"
+msgid "b bookmarks the moment, s stars the video. Right-click to add it to a playlist or the queue."
+msgstr "b で今の場面をブックマーク、s でお気に入り。右クリックでプレイリストやキューへ。"
+
+msgctxt "Intro"
+msgid "Control it from an AI assistant"
+msgstr "AI アシスタントから操作"
+
+msgctxt "Intro"
+msgid "Claude Code and other MCP clients can play, seek and turn on subtitles. No API key."
+msgstr "Claude Code などの MCP クライアントから再生・シーク・字幕を操作。API キーは不要です。"
+
+msgctxt "Intro"
+msgid "Set up"
+msgstr "設定する"
+
+msgctxt "Intro"
+msgid "What vuna can do"
+msgstr "vuna でできること"

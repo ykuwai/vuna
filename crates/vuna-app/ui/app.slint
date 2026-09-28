@@ -11,6 +11,7 @@ import { StartScreen, RecentItem, FolderSection, SidebarFolder } from "start.sli
 import { TitleBar, ResizeBorders, TabItem } from "titlebar.slint";
 import { ContextMenu, ContextItem } from "context.slint";
 import { AppSidebar, SidebarPlaylist } from "sidebar.slint";
+import { ShortcutsOverlay } from "shortcuts.slint";
 import { Preferences, AccentChoice } from "prefs.slint";
 
 export { Theme, Segment, Icons, PanelItem, MenuItem, ContextItem, RecentItem, TabItem, AccentChoice, FolderSection, SidebarFolder, SidebarPlaylist }
@@ -101,6 +102,12 @@ export component AppWindow inherits Window {
     in property <[FolderSection]> home-folders;
     in property <[SidebarFolder]> saved-folders;
     in property <[SidebarPlaylist]> sidebar-playlists;
+    in property <[string]> suggested-folders;
+    in-out property <bool> show-intro;
+    in-out property <bool> shortcuts-open;
+    in property <string> cmd-key: "Ctrl";
+    callback add-suggested(int);
+    callback dismiss-intro;
     callback open-playlist(int);
     callback play-all;
     in property <[RecentItem]> page-videos;
@@ -284,6 +291,23 @@ export component AppWindow inherits Window {
         }
         play-all => {
             root.play-all();
+        }
+        suggested: root.suggested-folders;
+        show-intro: root.show-intro;
+        add-folder => {
+            root.add-folder();
+        }
+        add-suggested(i) => {
+            root.add-suggested(i);
+        }
+        dismiss-intro => {
+            root.dismiss-intro();
+        }
+        show-shortcuts => {
+            root.shortcuts-open = true;
+        }
+        open-settings => {
+            root.prefs-open = true;
         }
         clear-history => {
             root.clear-history();
@@ -683,6 +707,15 @@ export component AppWindow inherits Window {
         }
         cancel => {
             root.menu-open = false;
+            keys.focus();
+        }
+    }
+
+    // ---- keyboard shortcuts (?) ----
+    if root.shortcuts-open: ShortcutsOverlay {
+        cmd: root.cmd-key;
+        close => {
+            root.shortcuts-open = false;
             keys.focus();
         }
     }

@@ -554,6 +554,24 @@ fn main() -> Result<(), slint::PlatformError> {
             }
         };
         apply(prefs.borrow().accent);
+        ui.set_show_intro(!prefs.borrow().intro_dismissed);
+        ui.set_cmd_key(
+            if cfg!(target_os = "macos") {
+                "⌘"
+            } else {
+                "Ctrl"
+            }
+            .into(),
+        );
+        let p = prefs.clone();
+        let weak = ui.as_weak();
+        ui.on_dismiss_intro(move || {
+            p.borrow_mut().intro_dismissed = true;
+            p.borrow().save();
+            if let Some(ui) = weak.upgrade() {
+                ui.set_show_intro(false);
+            }
+        });
         ui.on_pick_accent(move |i| {
             if let Some(&accent) = vuna_core::Accent::ALL.get(i as usize) {
                 prefs.borrow_mut().accent = accent;
@@ -615,6 +633,20 @@ fn main() -> Result<(), slint::PlatformError> {
         });
         let a = app.clone();
         ui.on_clear_history(move || a.borrow_mut().clear_history());
+        let a = app.clone();
+        ui.on_add_suggested(move |i| {
+            let dir = a
+                .borrow()
+                .home
+                .lock()
+                .unwrap()
+                .suggested
+                .get(i as usize)
+                .map(|(p, _)| p.clone());
+            if let Some(dir) = dir {
+                a.borrow_mut().save_folder(&dir);
+            }
+        });
         let a = app.clone();
         ui.on_hide_folder(move |s| a.borrow_mut().hide_home_folder(s as usize));
         let a = app.clone();

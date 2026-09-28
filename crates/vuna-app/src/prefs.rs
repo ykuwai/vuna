@@ -8,6 +8,8 @@ use vuna_core::Accent;
 #[serde(default)]
 pub struct Prefs {
     pub accent: Accent,
+    /// The "What vuna can do" cards on Home were closed.
+    pub intro_dismissed: bool,
 }
 
 fn path() -> Option<PathBuf> {

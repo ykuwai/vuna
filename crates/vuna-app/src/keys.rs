@@ -71,6 +71,15 @@ pub fn handle(app: &mut App, text: &str, ctrl: bool, shift: bool, alt: bool, met
         app.close_tab();
         return true;
     }
+    // ? (Shift+/ on most layouts): the shortcut list, like YouTube. Works on Home too.
+    if text == "?" {
+        ui.set_shortcuts_open(!ui.get_shortcuts_open());
+        return true;
+    }
+    if ui.get_shortcuts_open() && is(text, Key::Escape) {
+        ui.set_shortcuts_open(false);
+        return true;
+    }
     if !ui.get_has_media() {
         return false;
     }
@@ -181,6 +190,7 @@ pub fn handle(app: &mut App, text: &str, ctrl: bool, shift: bool, alt: bool, met
                 );
             }
         }
+        "s" => app.toggle_favorite_current(),
         "N" => {
             app.open_sibling(1);
         }

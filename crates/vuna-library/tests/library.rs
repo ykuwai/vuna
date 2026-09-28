@@ -1278,3 +1278,14 @@ fn prune_forgets_paths_with_the_wrong_size() {
     assert_eq!(kept, want);
     assert_eq!(lib.prune_mismatched_paths().unwrap(), 0);
 }
+
+#[test]
+fn is_folder_hidden_follows_hide_and_unhide() {
+    let (_dir, lib) = open_temp();
+    let dir = Path::new("/v/course");
+    assert!(!lib.is_folder_hidden(dir).unwrap());
+    lib.hide_folder(Path::new("/v/course/")).unwrap();
+    assert!(lib.is_folder_hidden(dir).unwrap());
+    lib.unhide_folder(dir).unwrap();
+    assert!(!lib.is_folder_hidden(dir).unwrap());
+}

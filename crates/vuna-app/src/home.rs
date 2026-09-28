@@ -74,6 +74,9 @@ pub struct HomeData {
     pub saved: Vec<(PathBuf, String)>,
     /// The user's playlists (sidebar), most recently changed first.
     pub playlists: Vec<vuna_library::Playlist>,
+    /// OS folders offered on an empty Home (Downloads, Desktop, Videos): names only, nothing
+    /// in them is read until the user picks one. Empty once any folder is saved.
+    pub suggested: Vec<(PathBuf, String)>,
     /// The page being shown and its videos (History / Folder).
     pub page: Page,
     pub page_videos: Vec<VideoEntry>,
@@ -88,33 +91,57 @@ impl HomeData {
             .into_iter()
             .take(RECENT_CARDS)
             .collect();
-        let folders = lib
-            .recent_folders(HOME_FOLDERS)
-            .unwrap_or_default()
-            .into_iter()
-            .filter(|f| f.path.is_dir())
-            .map(|f| {
-                let files = videos_in(&f.path);
-                FolderSection {
-                    name: file_name(&f.path),
-                    total: files.len(),
-                    videos: files
-                        .iter()
-                        .take(FOLDER_PREVIEW)
-                        .map(|p| file_entry(lib, p))
-                        .collect(),
-                    path: f.path,
-                }
-            })
-            .filter(|s| s.total > 0)
-            .collect();
-        let saved = lib
+        let section = |path: PathBuf| {
+            let files = videos_in(&path);
+            FolderSection {
+                name: file_name(&path),
+                total: files.len(),
+                videos: files
+                    .iter()
+                    .take(FOLDER_PREVIEW)
+                    .map(|p| file_entry(lib, p))
+                    .collect(),
+                path,
+            }
+        };
+        let saved: Vec<(PathBuf, String)> = lib
             .saved_folders()
             .unwrap_or_default()
             .into_iter()
             .map(|f| (f.path.clone(), file_name(&f.path)))
             .collect();
+        // Folders watched from recently, then the saved ones (so a folder just added shows
+        // up on Home before anything in it was played).
+        let mut folders: Vec<FolderSection> = Vec::new();
+        let candidates = lib
+            .recent_folders(HOME_FOLDERS)
+            .unwrap_or_default()
+            .into_iter()
+            .map(|f| f.path)
+            .chain(
+                saved
+                    .iter()
+                    .map(|(p, _)| p.clone())
+                    .filter(|p| !lib.is_folder_hidden(p).unwrap_or(false)),
+            );
+        for path in candidates {
+            if folders.len() >= HOME_FOLDERS {
+                break;
+            }
+            if folders.iter().any(|f| f.path == path) || !path.is_dir() {
+                continue;
+            }
+            let s = section(path);
+            if s.total > 0 {
+                folders.push(s);
+            }
+        }
         let playlists = lib.playlists().unwrap_or_default();
+        let suggested = if saved.is_empty() {
+            suggested_folders()
+        } else {
+            Vec::new()
+        };
         let page_videos = match page {
             Page::Home => Vec::new(),
             Page::History => known_entries(lib, lib.history(HISTORY_PAGE, 0).unwrap_or_default()),
@@ -127,6 +154,7 @@ impl HomeData {
             folders,
             saved,
             playlists,
+            suggested,
             page: page.clone(),
             page_videos,
             version: 0,
@@ -140,6 +168,26 @@ impl HomeData {
             .chain(self.folders.iter_mut().flat_map(|f| f.videos.iter_mut()))
             .chain(self.page_videos.iter_mut())
     }
+}
+
+/// The user's standard folders that exist (only checked for existence, not listed).
+fn suggested_folders() -> Vec<(PathBuf, String)> {
+    let Some(dirs) = directories::UserDirs::new() else {
+        return Vec::new();
+    };
+    let home = dirs.home_dir().to_path_buf();
+    let mut out: Vec<(PathBuf, String)> = Vec::new();
+    for dir in [dirs.download_dir(), dirs.desktop_dir(), dirs.video_dir()]
+        .into_iter()
+        .flatten()
+    {
+        // XDG falls back to the home folder when a folder isn't set up.
+        if *dir == home || !dir.is_dir() || out.iter().any(|(p, _)| p == dir) {
+            continue;
+        }
+        out.push((dir.to_path_buf(), file_name(dir)));
+    }
+    out
 }
 
 fn known_entries(lib: &Library, known: Vec<vuna_library::KnownMedia>) -> Vec<VideoEntry> {
