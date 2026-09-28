@@ -1,6 +1,7 @@
 //! Keyboard shortcuts (docs/ja/shortcuts.md). YouTube's keys first, then vuna's own.
 
-use crate::{App, Icons, Strings, pick_file};
+use crate::app::App;
+use crate::{Icons, Strings, pick_file};
 use slint::platform::Key;
 use slint::{ComponentHandle, SharedString};
 use vuna_core::command::VOLUME_STEP;
@@ -27,6 +28,10 @@ pub fn handle(app: &mut App, text: &str, ctrl: bool, shift: bool, alt: bool, met
         }
         return true;
     }
+    if cmd && text.eq_ignore_ascii_case("w") {
+        app.close_tab();
+        return true;
+    }
     if !ui.get_has_media() {
         return false;
     }
@@ -40,7 +45,7 @@ pub fn handle(app: &mut App, text: &str, ctrl: bool, shift: bool, alt: bool, met
 
     match text {
         "k" | " " => {
-            let was_paused = app.state.paused || app.state.eof;
+            let was_paused = app.state().paused || app.state().eof;
             app.apply(PlayerCommand::TogglePause);
             app.flash(
                 if was_paused {
@@ -69,7 +74,7 @@ pub fn handle(app: &mut App, text: &str, ctrl: bool, shift: bool, alt: bool, met
             } else {
                 -VOLUME_STEP
             };
-            let v = (app.state.volume + delta).clamp(0.0, 100.0);
+            let v = (app.state().volume + delta).clamp(0.0, 100.0);
             app.apply(PlayerCommand::AdjustVolume(delta));
             let icon = if v <= 0.0 {
                 icons.get_volume_off()
@@ -83,12 +88,12 @@ pub fn handle(app: &mut App, text: &str, ctrl: bool, shift: bool, alt: bool, met
         t if is(t, Key::Home) => seek(app, SeekTarget::Absolute(0.0)),
         t if is(t, Key::End) => seek(app, SeekTarget::Percent(100.0)),
         "m" => {
-            let muting = !app.state.muted;
+            let muting = !app.state().muted;
             app.apply(PlayerCommand::ToggleMute);
             if muting {
                 app.flash(icons.get_volume_off(), strings.get_muted());
             } else {
-                app.flash(icons.get_volume_up(), format!("{:.0}%", app.state.volume));
+                app.flash(icons.get_volume_up(), format!("{:.0}%", app.state().volume));
             }
         }
         "f" => app.toggle_fullscreen(),
@@ -100,13 +105,13 @@ pub fn handle(app: &mut App, text: &str, ctrl: bool, shift: bool, alt: bool, met
             }
         }
         "c" => {
-            let has_subs = app.state.tracks_of(TrackKind::Subtitle).next().is_some();
+            let has_subs = app.state().tracks_of(TrackKind::Subtitle).next().is_some();
             if !has_subs {
                 app.flash(icons.get_cc_off(), strings.get_no_subtitles());
                 return true;
             }
             let on =
-                app.state.selected(TrackKind::Subtitle).is_some() && app.state.subtitle_visible;
+                app.state().selected(TrackKind::Subtitle).is_some() && app.state().subtitle_visible;
             app.apply(PlayerCommand::ToggleSubtitle);
             if on {
                 app.flash(icons.get_cc_off(), strings.get_subtitles_off());
@@ -128,7 +133,7 @@ pub fn handle(app: &mut App, text: &str, ctrl: bool, shift: bool, alt: bool, met
         "." => app.apply(PlayerCommand::FrameStep { forward: true }),
         "<" | ">" => {
             let faster = text == ">";
-            let next = vuna_core::command::step_speed(app.state.speed, faster);
+            let next = vuna_core::command::step_speed(app.state().speed, faster);
             app.apply(PlayerCommand::StepSpeed { faster });
             app.flash(icons.get_speed(), format!("{next}x"));
         }

@@ -1,0 +1,141 @@
+//! One open video: its player, its video renderer, its seek-bar thumbnails.
+
+use crate::AppWindow;
+use slint::{ComponentHandle, Image, Rgba8Pixel, SharedPixelBuffer};
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use vuna_core::{PlayerCommand, PlayerState, TabId};
+use vuna_player::{GetProcAddress, Player, Thumbnail, Thumbnailer, VideoRenderer};
+
+pub struct Tab {
+    #[allow(dead_code)] // read by the MCP host (next step)
+    pub id: TabId,
+    pub player: Arc<Player>,
+    /// Last snapshot of `player.state()`, refreshed on the UI thread.
+    pub state: PlayerState,
+    /// Created lazily inside the rendering notifier, where the window's GL context is current.
+    renderer: Option<VideoRenderer>,
+    thumbnailer: Option<(PathBuf, Thumbnailer)>,
+    /// Latest requested thumbnail time (f64 bits); frames for older requests are dropped.
+    wanted_thumb: Arc<AtomicU64>,
+}
+
+impl Tab {
+    /// `dirty` is shared by all tabs: the first state change schedules one UI refresh.
+    pub fn new(
+        id: TabId,
+        ui: slint::Weak<AppWindow>,
+        dirty: Arc<AtomicBool>,
+    ) -> Result<Self, String> {
+        let player = Player::new(move || {
+            if !dirty.swap(true, Ordering::AcqRel) {
+                let ui = ui.clone();
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(ui) = ui.upgrade() {
+                        ui.invoke_sync_tick();
+                    }
+                });
+            }
+        })
+        .map_err(|e| e.to_string())?;
+        Ok(Tab {
+            id,
+            player: Arc::new(player),
+            state: PlayerState::default(),
+            renderer: None,
+            thumbnailer: None,
+            wanted_thumb: Arc::new(AtomicU64::new(0)),
+        })
+    }
+
+    pub fn apply(&self, cmd: PlayerCommand) {
+        self.player.apply(cmd);
+    }
+
+    pub fn duration(&self) -> f64 {
+        self.state.duration()
+    }
+
+    /// Draws the current frame, creating the renderer on first use.
+    pub fn render(
+        &mut self,
+        gl: GetProcAddress<'_>,
+        ui: &slint::Weak<AppWindow>,
+        width: u32,
+        height: u32,
+    ) {
+        if self.renderer.is_none() {
+            let redraw = ui.clone();
+            match VideoRenderer::new(&self.player, gl, move || {
+                let redraw = redraw.clone();
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(ui) = redraw.upgrade() {
+                        ui.window().request_redraw();
+                    }
+                });
+            }) {
+                Ok(r) => self.renderer = Some(r),
+                Err(e) => {
+                    tracing::error!("video renderer: {e}");
+                    return;
+                }
+            }
+        }
+        if let Some(r) = &self.renderer {
+            r.render(0, width, height);
+        }
+    }
+
+    /// Must run while the GL context is current (rendering teardown).
+    pub fn drop_renderer(&mut self) {
+        self.renderer = None;
+    }
+
+    pub fn request_thumbnail(&mut self, time: f64, ui: &slint::Weak<AppWindow>) {
+        self.ensure_thumbnailer(ui);
+        if let Some((_, t)) = &self.thumbnailer {
+            self.wanted_thumb.store(time.to_bits(), Ordering::Release);
+            t.request(time);
+        }
+    }
+
+    pub fn reset_thumbnails(&mut self) {
+        self.thumbnailer = None;
+    }
+
+    fn ensure_thumbnailer(&mut self, ui: &slint::Weak<AppWindow>) {
+        let Some(path) = self.state.media.as_ref().map(|m| m.path.clone()) else {
+            return;
+        };
+        if path.as_os_str().is_empty() || self.thumbnailer.as_ref().is_some_and(|(p, _)| *p == path)
+        {
+            return;
+        }
+        let weak = ui.clone();
+        let wanted = self.wanted_thumb.clone();
+        let on_ready = move |thumb: Thumbnail| {
+            if thumb.requested.to_bits() != wanted.load(Ordering::Acquire) {
+                return;
+            }
+            let weak = weak.clone();
+            let buffer = SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(
+                &thumb.rgba,
+                thumb.width,
+                thumb.height,
+            );
+            let aspect = thumb.width as f32 / thumb.height.max(1) as f32;
+            let _ = slint::invoke_from_event_loop(move || {
+                if let Some(ui) = weak.upgrade() {
+                    ui.set_thumbnail(Image::from_rgba8(buffer));
+                    ui.set_thumbnail_aspect(aspect);
+                    ui.set_thumbnail_ready(true);
+                }
+            });
+        };
+        match Thumbnailer::new(&path, 320, on_ready) {
+            Ok(t) => self.thumbnailer = Some((path, t)),
+            Err(e) => tracing::warn!("thumbnails unavailable: {e}"),
+        }
+    }
+}

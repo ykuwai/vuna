@@ -1,12 +1,13 @@
 //! Copies `PlayerState` into the window's properties.
 
-use crate::{App, Segment};
+use crate::Segment;
+use crate::app::App;
 use slint::{ModelRc, VecModel};
 use vuna_core::{Clock, PlayerState, TrackKind};
 
 pub fn sync(app: &App) {
     let ui = app.ui();
-    let st = &app.state;
+    let st = app.state();
     let duration = st.duration();
 
     ui.set_paused(st.paused || st.eof);

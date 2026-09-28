@@ -130,8 +130,9 @@ export component SeekBar inherits Rectangle {
             border-radius: 8px;
             clip: true;
             background: #000000;
-            border-width: 1px;
-            border-color: #ffffff2e;
+            // White frame, like YouTube: a dark frame looks too heavy over video.
+            border-width: 2px;
+            border-color: #ffffff;
             drop-shadow-blur: 16px;
             drop-shadow-color: #00000080;
             Image {
