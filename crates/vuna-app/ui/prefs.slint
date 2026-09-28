@@ -188,8 +188,7 @@ export component Preferences inherits Rectangle {
                 Note {
                     text: @tr("While vuna is running, AI assistants can control it: play from 12:34, turn on subtitles, add a bookmark, find a video in your history.");
                 }
-                Note {
-                    visible: root.mcp-status != "";
+                if root.mcp-status != "": Note {
                     text: root.mcp-status;
                     color: #ff9a8a;
                 }

@@ -75,6 +75,8 @@ pub struct App {
     pub home_applied: std::cell::Cell<u64>,
     /// The Home page (recent videos) is showing instead of a video tab.
     pub showing_home: bool,
+    /// The file for which the folder was last re-listed (see `refresh_folder`).
+    folder_relisted_for: Option<PathBuf>,
     /// A folder picked in the "Open folder" dialog, waiting for the UI thread.
     pub folder_queue: Arc<Mutex<Option<PathBuf>>>,
     /// Files to open as tabs, from the file dialog and from later launches (see `instance`).
@@ -116,6 +118,7 @@ impl App {
             graveyard: Vec::new(),
             open_queue: Arc::default(),
             folder_queue: Arc::default(),
+            folder_relisted_for: None,
             showing_home: true,
             closed_tabs: Vec::new(),
             thumb_images: Default::default(),
@@ -175,15 +178,19 @@ impl App {
         else {
             return;
         };
-        if self
-            .folder
-            .lock()
-            .unwrap()
-            .as_ref()
-            .is_some_and(|(d, _)| *d == dir)
-        {
+        let current = self.current_path();
+        // Up to date if it's this folder and it knows the current file. A file added to the
+        // folder later makes it list again, once per file (so an unlisted type can't loop).
+        let fresh = self.folder.lock().unwrap().as_ref().is_some_and(|(d, files)| {
+            *d == dir
+                && (files.is_empty()
+                    || current.as_ref().is_none_or(|c| files.contains(c))
+                    || self.folder_relisted_for == current)
+        });
+        if fresh {
             return;
         }
+        self.folder_relisted_for = current;
         // Mark as in progress so we don't list twice.
         *self.folder.lock().unwrap() = Some((dir.clone(), Vec::new()));
         let folder = self.folder.clone();
