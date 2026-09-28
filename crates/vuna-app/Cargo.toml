@@ -27,6 +27,7 @@ pollster = "0.4"
 png = "0.18"
 arboard = { version = "3", default-features = false }
 glow = "0.16"
+opener = { version = "0.8", features = ["reveal"] }
 tracing.workspace = true
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 

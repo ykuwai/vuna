@@ -732,6 +732,22 @@ fn main() -> Result<(), slint::PlatformError> {
             }
         });
     }
+    {
+        let a = app.clone();
+        ui.on_context_copy_path(move || {
+            let app = a.borrow();
+            if let Some(p) = app.current_path() {
+                app.copy_path(&p);
+            }
+        });
+        let a = app.clone();
+        ui.on_context_reveal(move || {
+            let app = a.borrow();
+            if let Some(p) = app.current_path() {
+                app.reveal(&p);
+            }
+        });
+    }
     app.borrow().refresh_history();
 
     // Files from later launches open as new tabs; the window comes to the front.

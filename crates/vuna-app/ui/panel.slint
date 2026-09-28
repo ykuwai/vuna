@@ -50,6 +50,12 @@ component Row inherits Rectangle {
             self.start-edit();
         }
     }
+    // A row created already requested (e.g. a chapter just added) starts editing right away.
+    init => {
+        if self.request-edit && self.item.editable {
+            self.start-edit();
+        }
+    }
     property <bool> hovered: ta.has-hover || edit-btn.hovered || remove-btn.hovered;
 
     height: 44px;
@@ -71,11 +77,8 @@ component Row inherits Rectangle {
                 root.clicked();
             }
         }
-        double-clicked => {
-            if root.item.editable {
-                root.start-edit();
-            }
-        }
+        // Renaming is the pencil button: a double click would first open/seek on the
+        // first click, and the typed name would land as keyboard shortcuts.
     }
 
     // Accent bar on the current item

@@ -42,6 +42,8 @@ export component ContextMenu inherits Rectangle {
     callback set-thumbnail;
     callback add-chapter;
     callback copy-time;
+    callback copy-path;
+    callback reveal;
 
     width: 280px;
     height: col.preferred-height;
@@ -76,6 +78,24 @@ export component ContextMenu inherits Rectangle {
             label: @tr("Copy the time") + "  " + root.time-text;
             clicked => {
                 root.copy-time();
+            }
+        }
+        Rectangle {
+            height: 1px;
+            background: Theme.divider;
+        }
+        MenuRow {
+            icon: Icons.copy;
+            label: @tr("Copy path") + "   Ctrl+Shift+C";
+            clicked => {
+                root.copy-path();
+            }
+        }
+        MenuRow {
+            icon: Icons.folder;
+            label: @tr("Show in folder");
+            clicked => {
+                root.reveal();
             }
         }
     }
