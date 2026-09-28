@@ -72,6 +72,17 @@ pub struct FolderEntry {
     pub last_used: i64,
 }
 
+/// Every media with a path, joined to its most recent path; the columns [`known_media`] reads.
+/// A macro so the queries can `concat!` their `WHERE` / `ORDER BY` onto it.
+macro_rules! known_media_select {
+    () => {
+        "SELECT m.id, m.title, m.duration, p.path, p.last_seen, m.thumb_time
+         FROM media m
+         JOIN media_path p ON p.rowid = (
+             SELECT rowid FROM media_path WHERE media = m.id ORDER BY seq DESC LIMIT 1)"
+    };
+}
+
 /// Thread-safe handle; cheap to share behind an `Arc`. Used from the UI thread and the MCP thread.
 pub struct Library {
     conn: Mutex<Connection>,
@@ -311,11 +322,9 @@ impl Library {
         let limit = i64::try_from(limit).unwrap_or(i64::MAX);
         let conn = self.lock();
         let mut stmt = conn
-            .prepare_cached(
-                "SELECT m.id, m.title, m.duration, p.path, p.last_seen, m.thumb_time
-                 FROM media m
-                 JOIN media_path p ON p.rowid = (
-                     SELECT rowid FROM media_path WHERE media = m.id ORDER BY seq DESC LIMIT 1)
+            .prepare_cached(concat!(
+                known_media_select!(),
+                "
                  WHERE ?1 = ''
                     OR vuna_contains(m.title, ?1)
                     OR EXISTS (SELECT 1 FROM media_path q
@@ -324,34 +333,11 @@ impl Library {
                     OR EXISTS (SELECT 1 FROM bookmark b
                                WHERE b.media = m.id
                                  AND (vuna_contains(b.title, ?1) OR vuna_contains(b.note, ?1)))
-                 ORDER BY p.seq DESC
-                 LIMIT ?2",
-            )
+                 ORDER BY p.seq DESC, m.id
+                 LIMIT ?2"
+            ))
             .map_err(db)?;
-        let rows = stmt
-            .query_map(params![needle, limit], |row| {
-                Ok((
-                    row.get::<_, String>(0)?,
-                    row.get::<_, String>(1)?,
-                    row.get::<_, Option<f64>>(2)?,
-                    row.get::<_, String>(3)?,
-                    row.get::<_, i64>(4)?,
-                    row.get::<_, Option<f64>>(5)?,
-                ))
-            })
-            .map_err(db)?;
-        rows.map(|row| {
-            let (id, title, duration, path, last_opened, thumbnail_time) = row.map_err(db)?;
-            Ok(KnownMedia {
-                media: parse_id(id)?,
-                path: PathBuf::from(path),
-                title,
-                duration,
-                last_opened,
-                thumbnail_time,
-            })
-        })
-        .collect()
+        known_media(&mut stmt, params![needle, limit])
     }
 
     /// Adds a bookmark of the given kind (`add_bookmark` adds `BookmarkKind::User`) and returns
@@ -497,38 +483,121 @@ impl Library {
 
     /// Watch history, most recently opened first, `limit` items starting at `offset`
     /// (the History page pages through it). Same items as `search("", ..)`.
-    pub fn history(&self, _limit: usize, _offset: usize) -> Result<Vec<KnownMedia>> {
-        todo!("folders round")
+    pub fn history(&self, limit: usize, offset: usize) -> Result<Vec<KnownMedia>> {
+        let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+        let offset = i64::try_from(offset).unwrap_or(i64::MAX);
+        let conn = self.lock();
+        let mut stmt = conn
+            .prepare_cached(concat!(
+                known_media_select!(),
+                "
+                 ORDER BY p.seq DESC, m.id
+                 LIMIT ?1 OFFSET ?2"
+            ))
+            .map_err(db)?;
+        known_media(&mut stmt, params![limit, offset])
     }
 
     /// Folders that recently held opened videos, most recent first, excluding hidden ones.
     /// A folder's time is the latest `last_seen` of any path inside it (direct children only).
-    pub fn recent_folders(&self, _limit: usize) -> Result<Vec<FolderEntry>> {
-        todo!("folders round")
+    ///
+    /// Folders come from the stored path strings with both `/` and `\` as separators, so Windows
+    /// paths group the same way on every OS. A folder has no trailing separator unless it is a
+    /// root (`/`, `C:\`). Equal times go to the folder something was opened in most recently.
+    pub fn recent_folders(&self, limit: usize) -> Result<Vec<FolderEntry>> {
+        let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+        let conn = self.lock();
+        let mut stmt = conn
+            .prepare_cached(
+                "SELECT dir, MAX(last_seen) AS used, MAX(seq) AS recency
+                 FROM (SELECT vuna_parent_dir(path) AS dir, last_seen, seq FROM media_path)
+                 WHERE dir IS NOT NULL
+                 GROUP BY dir
+                 HAVING dir NOT IN (SELECT path FROM hidden_folder)
+                 ORDER BY used DESC, recency DESC, dir
+                 LIMIT ?1",
+            )
+            .map_err(db)?;
+        folder_entries(&mut stmt, [limit])
     }
 
     /// Hides a folder from the recent-folders list (x on Home). Opening a video there later does
     /// not bring it back; `unhide_folder` does.
-    pub fn hide_folder(&self, _dir: &Path) -> Result<()> {
-        todo!("folders round")
+    ///
+    /// Only that exact folder is hidden, not its subfolders; a trailing separator is ignored.
+    /// Idempotent.
+    pub fn hide_folder(&self, dir: &Path) -> Result<()> {
+        let conn = self.lock();
+        conn.execute(
+            "INSERT INTO hidden_folder (path, hidden_at) VALUES (?1, ?2)
+             ON CONFLICT (path) DO NOTHING",
+            params![dir_to_db(dir), now()],
+        )
+        .map_err(db)?;
+        Ok(())
     }
 
-    pub fn unhide_folder(&self, _dir: &Path) -> Result<()> {
-        todo!("folders round")
+    /// A folder that is not hidden is not an error.
+    pub fn unhide_folder(&self, dir: &Path) -> Result<()> {
+        let conn = self.lock();
+        conn.execute(
+            "DELETE FROM hidden_folder WHERE path = ?1",
+            [dir_to_db(dir)],
+        )
+        .map_err(db)?;
+        Ok(())
     }
 
     /// Folders the user added with "Open folder" (the future sidebar channels), in add order.
+    ///
+    /// `FolderEntry.last_used` is the add time (0 for folders registered before schema v3).
     pub fn saved_folders(&self) -> Result<Vec<FolderEntry>> {
-        todo!("folders round")
+        let conn = self.lock();
+        let mut stmt = conn
+            .prepare_cached("SELECT path, created_at FROM channel ORDER BY sort, id")
+            .map_err(db)?;
+        folder_entries(&mut stmt, [])
     }
 
     /// Adds (or re-adds, which also unhides) a folder; returns it.
-    pub fn save_folder(&self, _dir: &Path) -> Result<FolderEntry> {
-        todo!("folders round")
+    ///
+    /// Re-adding a saved folder keeps its place in the list, its add time and its name. The
+    /// path is normalized like [`Library::hide_folder`]'s.
+    pub fn save_folder(&self, dir: &Path) -> Result<FolderEntry> {
+        let dir = dir_to_db(dir);
+        let mut conn = self.lock();
+        let tx = conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(db)?;
+        tx.execute(
+            "INSERT INTO channel (path, name, sort, created_at)
+             VALUES (?1, ?2, (SELECT COALESCE(MAX(sort), 0) + 1 FROM channel), ?3)
+             ON CONFLICT (path) DO NOTHING",
+            params![dir, dir_name(&dir), now()],
+        )
+        .map_err(db)?;
+        tx.execute("DELETE FROM hidden_folder WHERE path = ?1", [&dir])
+            .map_err(db)?;
+        let last_used = tx
+            .query_row(
+                "SELECT created_at FROM channel WHERE path = ?1",
+                [&dir],
+                |row| row.get(0),
+            )
+            .map_err(db)?;
+        tx.commit().map_err(db)?;
+        Ok(FolderEntry {
+            path: PathBuf::from(dir),
+            last_used,
+        })
     }
 
-    pub fn remove_saved_folder(&self, _dir: &Path) -> Result<()> {
-        todo!("folders round")
+    /// A folder that is not saved is not an error. Only the entry goes; files are untouched.
+    pub fn remove_saved_folder(&self, dir: &Path) -> Result<()> {
+        let conn = self.lock();
+        conn.execute("DELETE FROM channel WHERE path = ?1", [dir_to_db(dir)])
+            .map_err(db)?;
+        Ok(())
     }
 
     /// Paths `media` has been seen at, most recent first.
@@ -585,7 +654,106 @@ fn configure(conn: &Connection) -> Result<()> {
         }))
     })
     .map_err(db)?;
+    // vuna_parent_dir(path): the folder of a stored path (see `parent_dir`), NULL if none.
+    conn.create_scalar_function("vuna_parent_dir", 1, flags, |ctx| {
+        let path: Option<String> = ctx.get(0)?;
+        Ok(path.as_deref().and_then(parent_dir))
+    })
+    .map_err(db)?;
     Ok(())
+}
+
+/// Runs a [`known_media_select!`] query.
+fn known_media(
+    stmt: &mut rusqlite::Statement<'_>,
+    params: impl rusqlite::Params,
+) -> Result<Vec<KnownMedia>> {
+    let rows = stmt
+        .query_map(params, |row| {
+            Ok((
+                row.get::<_, String>(0)?,
+                row.get::<_, String>(1)?,
+                row.get::<_, Option<f64>>(2)?,
+                row.get::<_, String>(3)?,
+                row.get::<_, i64>(4)?,
+                row.get::<_, Option<f64>>(5)?,
+            ))
+        })
+        .map_err(db)?;
+    rows.map(|row| {
+        let (id, title, duration, path, last_opened, thumbnail_time) = row.map_err(db)?;
+        Ok(KnownMedia {
+            media: parse_id(id)?,
+            path: PathBuf::from(path),
+            title,
+            duration,
+            last_opened,
+            thumbnail_time,
+        })
+    })
+    .collect()
+}
+
+/// Runs a query whose first two columns are a folder path and a unix time.
+fn folder_entries(
+    stmt: &mut rusqlite::Statement<'_>,
+    params: impl rusqlite::Params,
+) -> Result<Vec<FolderEntry>> {
+    stmt.query_map(params, |row| {
+        Ok(FolderEntry {
+            path: PathBuf::from(row.get::<_, String>(0)?),
+            last_used: row.get(1)?,
+        })
+    })
+    .map_err(db)?
+    .collect::<rusqlite::Result<_>>()
+    .map_err(db)
+}
+
+/// Both separators count on every OS, so a library holding Windows paths reads the same anywhere.
+fn is_separator(c: char) -> bool {
+    c == '/' || c == '\\'
+}
+
+/// The stored form of a folder: trailing separators removed, except that a root keeps one
+/// (`/`, `\`, `C:\`, `\\?\C:\`). Nothing else changes (no case folding, no `..` resolution).
+fn normalize_dir(dir: &str) -> String {
+    let trimmed = dir.trim_end_matches(is_separator);
+    if trimmed.len() == dir.len() {
+        return dir.to_owned();
+    }
+    let last = trimmed.rsplit(is_separator).next().unwrap_or(trimmed);
+    let drive = last.len() == 2 && last.ends_with(':') && last.as_bytes()[0].is_ascii_alphabetic();
+    if trimmed.is_empty() || drive {
+        // Keep the first removed separator (ASCII, so one byte).
+        dir[..=trimmed.len()].to_owned()
+    } else {
+        trimmed.to_owned()
+    }
+}
+
+/// The folder holding a stored file path, normalized like [`normalize_dir`]; `None` for a bare
+/// file name.
+fn parent_dir(path: &str) -> Option<String> {
+    let end = path.rfind(is_separator)?;
+    Some(normalize_dir(&path[..=end]))
+}
+
+/// Display name of a normalized folder: its last component, or the whole path for `/`.
+fn dir_name(dir: &str) -> String {
+    match dir
+        .trim_end_matches(is_separator)
+        .rsplit(is_separator)
+        .next()
+    {
+        Some(name) if !name.is_empty() => name.to_owned(),
+        _ => dir.to_owned(),
+    }
+}
+
+/// Lossy like [`path_to_db`], then [`normalize_dir`].
+fn dir_to_db(dir: &Path) -> String {
+    normalize_dir(&path_to_db(dir))
 }
 
 /// Scene cuts closer than this (seconds) to the previous kept cut are dropped.

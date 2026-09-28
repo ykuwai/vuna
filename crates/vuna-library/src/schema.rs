@@ -66,13 +66,23 @@ CREATE TABLE channel (
 ";
 
 /// Bookmark kinds (user / automatic scene cut) and the user's chosen thumbnail moment.
-const V2: &str = "
+pub(crate) const V2: &str = "
 ALTER TABLE bookmark ADD COLUMN kind TEXT NOT NULL DEFAULT 'user'
     CHECK (kind IN ('user', 'scene'));
 ALTER TABLE media ADD COLUMN thumb_time REAL;
 ";
 
-const MIGRATIONS: &[&str] = &[V1, V2];
+/// Folders hidden from the recent-folders list, and the add time of saved folders (`channel`).
+/// Folder paths are normalized: no trailing separator except on a root (`/`, `C:\`).
+const V3: &str = "
+CREATE TABLE hidden_folder (
+    path      TEXT PRIMARY KEY NOT NULL,
+    hidden_at INTEGER NOT NULL
+);
+ALTER TABLE channel ADD COLUMN created_at INTEGER NOT NULL DEFAULT 0;
+";
+
+const MIGRATIONS: &[&str] = &[V1, V2, V3];
 
 /// The schema version this build writes.
 pub(crate) const LATEST: i64 = MIGRATIONS.len() as i64;
