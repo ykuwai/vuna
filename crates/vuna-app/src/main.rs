@@ -402,23 +402,24 @@ fn main() -> Result<(), slint::PlatformError> {
                 return;
             }
             app.last_click = Some(now);
+            // Like YouTube: show the play/pause icon right away, but only actually toggle once
+            // it is clear this was not the first half of a double click.
+            let ui = app.ui();
+            let icons = ui.global::<Icons>();
+            let was_paused = app.state.paused || app.state.eof;
+            app.flash(
+                if was_paused {
+                    icons.get_play()
+                } else {
+                    icons.get_pause()
+                },
+                "",
+            );
             let a = a.clone();
             click_timer.start(slint::TimerMode::SingleShot, DOUBLE_CLICK, move || {
                 let mut app = a.borrow_mut();
                 app.last_click = None;
-                let ui = app.ui();
-                let icons = ui.global::<Icons>();
-                let was_paused = app.state.paused || app.state.eof;
-                tracing::debug!(was_paused, "single click: toggle pause");
                 app.apply(PlayerCommand::TogglePause);
-                app.flash(
-                    if was_paused {
-                        icons.get_play()
-                    } else {
-                        icons.get_pause()
-                    },
-                    "",
-                );
                 app.poke();
             });
         });

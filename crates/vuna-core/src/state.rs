@@ -75,3 +75,26 @@ impl PlayerState {
         self.tracks_of(kind).find(|t| t.selected)
     }
 }
+
+/// Identifies a tab (one video) across the app, e.g. for MCP tools. Stable while the tab is open.
+pub type TabId = u32;
+
+/// Everything open in the app, for status queries (MCP `get_status`).
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct AppStatus {
+    pub tabs: Vec<TabStatus>,
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct TabStatus {
+    pub tab: TabId,
+    /// The visible tab of the most recently used window; commands without a tab go here.
+    pub active: bool,
+    pub state: PlayerState,
+}
+
+impl AppStatus {
+    pub fn active(&self) -> Option<&TabStatus> {
+        self.tabs.iter().find(|t| t.active)
+    }
+}

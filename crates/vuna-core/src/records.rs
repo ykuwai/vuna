@@ -1,0 +1,65 @@
+//! What vuna remembers about a video, keyed by its [`MediaId`]: resume position and bookmarks.
+//! Stored by `vuna-library`, shown by the app, exposed over MCP.
+
+use crate::media::MediaId;
+use serde::{Deserialize, Serialize};
+
+/// A user bookmark: a moment in a video, shown on the seek bar like a chapter.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Bookmark {
+    /// Database id.
+    pub id: i64,
+    pub media: MediaId,
+    /// Seconds from the start.
+    pub time: f64,
+    pub title: Option<String>,
+    pub note: Option<String>,
+    /// Unix time in seconds.
+    pub created_at: i64,
+}
+
+/// Where the user left off.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PlaybackRecord {
+    pub media: MediaId,
+    /// Seconds.
+    pub position: f64,
+    /// Seconds, if known when the position was saved.
+    pub duration: Option<f64>,
+    /// Unix time in seconds.
+    pub updated_at: i64,
+    pub play_count: u32,
+}
+
+/// Resume only in the middle of a video that is long enough to be worth it (D-013):
+/// at least 60 s long, and the saved position between 3% and 95% of the duration.
+pub fn resume_position(record: &PlaybackRecord) -> Option<f64> {
+    const MIN_DURATION: f64 = 60.0;
+    let duration = record.duration?;
+    let fraction = record.position / duration;
+    (duration >= MIN_DURATION && (0.03..=0.95).contains(&fraction)).then_some(record.position)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn rec(position: f64, duration: Option<f64>) -> PlaybackRecord {
+        PlaybackRecord {
+            media: MediaId::v1(1, 1),
+            position,
+            duration,
+            updated_at: 0,
+            play_count: 1,
+        }
+    }
+
+    #[test]
+    fn resume_rule() {
+        assert_eq!(resume_position(&rec(600.0, Some(3600.0))), Some(600.0));
+        assert_eq!(resume_position(&rec(30.0, Some(3600.0))), None); // < 3%
+        assert_eq!(resume_position(&rec(3500.0, Some(3600.0))), None); // > 95%
+        assert_eq!(resume_position(&rec(20.0, Some(40.0))), None); // too short
+        assert_eq!(resume_position(&rec(600.0, None)), None);
+    }
+}

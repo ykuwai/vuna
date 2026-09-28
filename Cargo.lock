@@ -4926,6 +4926,24 @@ dependencies = [
 ]
 
 [[package]]
+name = "vuna-library"
+version = "0.1.0"
+dependencies = [
+ "thiserror 2.0.21",
+ "tracing",
+ "vuna-core",
+]
+
+[[package]]
+name = "vuna-mcp"
+version = "0.1.0"
+dependencies = [
+ "thiserror 2.0.21",
+ "tracing",
+ "vuna-core",
+]
+
+[[package]]
 name = "vuna-player"
 version = "0.1.0"
 dependencies = [

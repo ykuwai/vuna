@@ -1,0 +1,16 @@
+[package]
+name = "vuna-library"
+description = "vuna's local database: media fingerprints, resume positions, bookmarks, favorites"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+vuna-core.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[lints]
+workspace = true

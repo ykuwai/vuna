@@ -4,11 +4,13 @@
 pub mod appearance;
 pub mod command;
 pub mod media;
+pub mod records;
 pub mod seek;
 pub mod state;
 
 pub use appearance::{Accent, Theme};
 pub use command::{PlayerCommand, TrackSelection};
 pub use media::MediaId;
+pub use records::{Bookmark, PlaybackRecord, resume_position};
 pub use seek::{Clock, SeekTarget};
-pub use state::{Chapter, MediaInfo, PlayerState, Track, TrackKind};
+pub use state::{AppStatus, Chapter, MediaInfo, PlayerState, TabId, TabStatus, Track, TrackKind};

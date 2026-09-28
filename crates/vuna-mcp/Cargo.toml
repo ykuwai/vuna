@@ -1,0 +1,16 @@
+[package]
+name = "vuna-mcp"
+description = "vuna's MCP server: lets AI assistants such as Claude Code control playback"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+vuna-core.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[lints]
+workspace = true
