@@ -22,10 +22,26 @@ pub fn handle(app: &mut App, text: &str, ctrl: bool, shift: bool, alt: bool, met
     // Chapter jumps: Ctrl+←/→ on Windows/Linux, ⌥+←/→ on macOS.
     let chapter_mod = if cfg!(target_os = "macos") { alt } else { ctrl };
 
-    if cmd && text.eq_ignore_ascii_case("o") {
+    // Ctrl+O / Ctrl+T: while a video is open, another one opens in a new tab (D-012).
+    if cmd && (text.eq_ignore_ascii_case("o") || text.eq_ignore_ascii_case("t")) {
         if let Some(path) = pick_file(&ui) {
-            app.open(&path);
+            app.open_in_new_tab(&path);
         }
+        return true;
+    }
+    if ctrl && (text == "\t" || is(text, Key::Backtab)) {
+        app.cycle_tab(if shift || is(text, Key::Backtab) {
+            -1
+        } else {
+            1
+        });
+        return true;
+    }
+    if cmd && text.len() == 1 && text.as_bytes()[0].is_ascii_digit() && text != "0" {
+        let n = (text.as_bytes()[0] - b'1') as usize;
+        // Ctrl+9 is the last tab, like browsers.
+        let index = if n == 8 { app.tab_count() - 1 } else { n };
+        app.activate_tab(index);
         return true;
     }
     if cmd && text.eq_ignore_ascii_case("w") {

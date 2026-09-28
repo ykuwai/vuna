@@ -8,9 +8,9 @@ import { IconButton, VolumeControl } from "controls.slint";
 import { SidePanel, PanelItem } from "panel.slint";
 import { SettingsMenu, MenuItem } from "settings.slint";
 import { StartScreen, RecentItem } from "start.slint";
-import { TitleBar, ResizeBorders } from "titlebar.slint";
+import { TitleBar, ResizeBorders, TabItem } from "titlebar.slint";
 
-export { Theme, Segment, Icons, PanelItem, MenuItem, RecentItem }
+export { Theme, Segment, Icons, PanelItem, MenuItem, RecentItem, TabItem }
 
 // User-facing strings produced from Rust go through here so they are translated too.
 export global Strings {
@@ -55,6 +55,7 @@ export component AppWindow inherits Window {
     in property <bool> subtitles-on;
     in property <bool> fullscreen;
     in property <bool> maximized;
+    in property <[TabItem]> tab-items;
     in property <bool> controls-visible: true;
     in property <bool> cursor-hidden;
     in property <bool> drop-hover;          // files are being dragged over the window
@@ -104,6 +105,9 @@ export component AppWindow inherits Window {
     callback sync-tick;
     callback mcp-tick;
     callback toggle-pause;
+    callback tab-activate(int);
+    callback tab-close(int);
+    callback new-tab;
     callback window-drag;
     callback window-minimize;
     callback window-toggle-maximize;
@@ -397,6 +401,19 @@ export component AppWindow inherits Window {
         title: root.media-title == "" ? "vuna" : root.media-title;
         maximized: root.maximized;
         solid: !root.has-media;
+        tabs: root.tab-items;
+        tab-activate(i) => {
+            root.tab-activate(i);
+            keys.focus();
+        }
+        tab-close(i) => {
+            root.tab-close(i);
+            keys.focus();
+        }
+        new-tab => {
+            root.new-tab();
+            keys.focus();
+        }
         visible: !root.fullscreen && self.opacity > 0;
         opacity: !root.has-media || root.controls-visible ? 1 : 0;
         animate opacity { duration: root.controls-visible ? Theme.show : Theme.hide; easing: root.controls-visible ? Ease.decelerate : Ease.accelerate; }

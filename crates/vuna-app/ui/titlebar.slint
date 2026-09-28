@@ -25,11 +25,79 @@ component WindowButton inherits Rectangle {
     }
 }
 
+export struct TabItem {
+    title: string,
+    active: bool,
+}
+
+component TabPill inherits Rectangle {
+    in property <TabItem> item;
+    callback activate;
+    callback close;
+    height: 28px;
+    width: min(220px, max(120px, label.preferred-width + 56px));
+    border-radius: 8px;
+    background: root.item.active ? #ffffff1f : ta.has-hover ? #ffffff10 : transparent;
+    animate background { duration: Theme.quick; }
+    ta := TouchArea {
+        clicked => {
+            root.activate();
+        }
+    }
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 4px;
+        spacing: 6px;
+        label := Text {
+            horizontal-stretch: 1;
+            text: root.item.title;
+            color: root.item.active ? Theme.text : Theme.text-muted;
+            font-size: 12px;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        close-btn := Rectangle {
+            width: 22px;
+            height: 22px;
+            y: (parent.height - 22px) / 2;
+            border-radius: 11px;
+            opacity: root.item.active || ta.has-hover || close-ta.has-hover ? 1 : 0;
+            background: close-ta.has-hover ? #ffffff26 : transparent;
+            Image {
+                source: Icons.close;
+                width: 14px;
+                height: 14px;
+                colorize: Theme.text;
+            }
+            close-ta := TouchArea {
+                clicked => {
+                    root.close();
+                }
+            }
+        }
+    }
+    // Accent line on the visible tab
+    Rectangle {
+        visible: root.item.active;
+        x: 12px;
+        y: parent.height - 2px;
+        width: parent.width - 24px;
+        height: 2px;
+        border-radius: 1px;
+        background: Theme.accent;
+    }
+}
+
 export component TitleBar inherits Rectangle {
     in property <string> title;
     in property <bool> maximized;
     /// Solid background (start screen) or a gradient over video.
     in property <bool> solid;
+    /// Shown instead of the title when two or more videos are open (D-012).
+    in property <[TabItem]> tabs;
+    callback tab-activate(int);
+    callback tab-close(int);
+    callback new-tab;
     callback drag;
     callback minimize;
     callback toggle-maximize;
@@ -60,13 +128,46 @@ export component TitleBar inherits Rectangle {
             height: 18px;
             y: (parent.height - 18px) / 2;
         }
-        Text {
+        if root.tabs.length < 2: Text {
             horizontal-stretch: 1;
             text: root.title;
             color: #ffffffcc;
             font-size: 13px;
             vertical-alignment: center;
             overflow: elide;
+        }
+        if root.tabs.length >= 2: HorizontalLayout {
+            horizontal-stretch: 1;
+            spacing: 4px;
+            alignment: start;
+            for tab[i] in root.tabs: TabPill {
+                y: (parent.height - 28px) / 2;
+                item: tab;
+                activate => {
+                    root.tab-activate(i);
+                }
+                close => {
+                    root.tab-close(i);
+                }
+            }
+            new-btn := Rectangle {
+                width: 28px;
+                height: 28px;
+                y: (parent.height - 28px) / 2;
+                border-radius: 8px;
+                background: new-ta.has-hover ? #ffffff14 : transparent;
+                Image {
+                    source: Icons.add;
+                    width: 18px;
+                    height: 18px;
+                    colorize: Theme.text-muted;
+                }
+                new-ta := TouchArea {
+                    clicked => {
+                        root.new-tab();
+                    }
+                }
+            }
         }
         min-btn := WindowButton {
             icon: Icons.minimize;

@@ -63,6 +63,9 @@ pub struct App {
     pub history: Arc<Mutex<Option<crate::history::History>>>,
     /// Snapshot for the MCP server's `get_status`, refreshed on every sync.
     pub mcp_status: Option<Arc<Mutex<AppStatus>>>,
+    /// Closed tabs wait here until the next frame: their mpv render contexts must be freed
+    /// while the window's GL context is current.
+    pub graveyard: Vec<Tab>,
 }
 
 impl App {
@@ -92,6 +95,7 @@ impl App {
             pending_opens: Arc::default(),
             history: Arc::default(),
             mcp_status: None,
+            graveyard: Vec::new(),
         })
     }
 
@@ -232,7 +236,9 @@ impl App {
         let pending = self.pending_opens.clone();
         let tab = self.tab_mut();
         tab.reset_media();
+        tab.loaded = true;
         tab.opening = Some(path.clone());
+        tab.path = Some(path.clone());
         let tab_id = tab.id;
         std::thread::spawn(move || {
             let mut ready = prepare_open(tab_id, path, library.as_deref());
@@ -475,12 +481,30 @@ impl App {
     /// Ctrl+W / ⌘W, like a browser: closes the visible tab. The last tab goes back to the start
     /// screen instead; on the start screen it closes the window.
     pub fn close_tab(&mut self) {
+        self.close_tab_at(self.active);
+    }
+
+    pub fn close_tab_at(&mut self, index: usize) {
         let ui = self.ui();
+        if index >= self.tabs.len() {
+            return;
+        }
         if self.tabs.len() > 1 {
-            self.tabs.remove(self.active);
-            self.active = self.active.min(self.tabs.len() - 1);
-            self.sync();
-        } else if ui.get_has_media() {
+            let old_active = self.active;
+            self.active = index;
+            self.save_position(true);
+            let tab = self.tabs.remove(index);
+            tab.apply(PlayerCommand::Stop);
+            self.graveyard.push(tab);
+            self.active = if old_active > index {
+                old_active - 1
+            } else if old_active == index {
+                index.min(self.tabs.len() - 1)
+            } else {
+                old_active
+            };
+            self.after_tab_switch();
+        } else if self.tab().loaded {
             self.save_position(true);
             self.tab_mut().reset_media();
             self.apply(PlayerCommand::Stop);
@@ -489,18 +513,76 @@ impl App {
             if ui.window().is_fullscreen() {
                 self.toggle_fullscreen();
             }
+            self.sync();
         } else {
             let _ = ui.hide();
         }
     }
 
-    #[allow(dead_code)] // used once tabs land
-    pub fn new_tab(&mut self) -> Result<TabId, String> {
+    /// Opens `path` in a new tab and shows it (D-012).
+    pub fn open_in_new_tab(&mut self, path: &Path) {
+        if !self.tab().loaded {
+            self.open(path);
+            return;
+        }
         let id = self.next_tab_id;
         self.next_tab_id += 1;
-        self.tabs
-            .push(Tab::new(id, self.ui.clone(), self.dirty.clone())?);
-        Ok(id)
+        match Tab::new(id, self.ui.clone(), self.dirty.clone()) {
+            Ok(tab) => {
+                self.pause_active();
+                self.tabs.push(tab);
+                self.active = self.tabs.len() - 1;
+                self.open(path);
+                self.after_tab_switch();
+            }
+            Err(e) => tracing::warn!("new tab: {e}"),
+        }
+    }
+
+    pub fn activate_tab(&mut self, index: usize) {
+        if index >= self.tabs.len() || index == self.active {
+            return;
+        }
+        self.pause_active();
+        self.active = index;
+        self.after_tab_switch();
+    }
+
+    /// Ctrl+Tab / Ctrl+Shift+Tab.
+    pub fn cycle_tab(&mut self, step: isize) {
+        let n = self.tabs.len() as isize;
+        if n > 1 {
+            let next = (self.active as isize + step).rem_euclid(n) as usize;
+            self.activate_tab(next);
+        }
+    }
+
+    /// A tab going to the background pauses and remembers where it was.
+    fn pause_active(&mut self) {
+        self.save_position(true);
+        self.apply(PlayerCommand::Pause);
+    }
+
+    fn after_tab_switch(&mut self) {
+        let ui = self.ui();
+        ui.set_has_media(self.tab().loaded);
+        ui.set_thumbnail_ready(false);
+        self.subtitles_lifted = !self.subtitles_lifted; // re-apply for the new tab
+        self.sync();
+        ui.window().request_redraw();
+        self.poke();
+    }
+
+    pub fn tab_count(&self) -> usize {
+        self.tabs.len()
+    }
+
+    pub fn active_index(&self) -> usize {
+        self.active
+    }
+
+    pub fn tab_labels(&self) -> Vec<String> {
+        self.tabs.iter().map(Tab::label).collect()
     }
 
     /// Something happened that should show the controls.

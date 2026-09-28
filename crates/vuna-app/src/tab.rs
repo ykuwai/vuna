@@ -21,8 +21,12 @@ pub struct Tab {
     /// Latest requested thumbnail time (f64 bits); frames for older requests are dropped.
     wanted_thumb: Arc<AtomicU64>,
 
+    /// A video has been opened in this tab (it shows the player, not the start screen).
+    pub loaded: bool,
     /// The file being opened while its fingerprint is computed.
     pub opening: Option<PathBuf>,
+    /// The file this tab shows (kept after opening, for labels before mpv reports a title).
+    pub path: Option<PathBuf>,
     /// Content fingerprint of the open file (library key).
     pub media: Option<MediaId>,
     pub bookmarks: Vec<Bookmark>,
@@ -59,7 +63,9 @@ impl Tab {
             renderer: None,
             thumbnailer: None,
             wanted_thumb: Arc::new(AtomicU64::new(0)),
+            loaded: false,
             opening: None,
+            path: None,
             media: None,
             bookmarks: Vec::new(),
             session_started: false,
@@ -127,12 +133,23 @@ impl Tab {
     /// Forget everything about the previous file.
     pub fn reset_media(&mut self) {
         self.reset_thumbnails();
+        self.loaded = false;
+        self.path = None;
         self.opening = None;
         self.media = None;
         self.bookmarks.clear();
         self.session_started = false;
         self.saved_while_paused = false;
         self.details_recorded = false;
+    }
+
+    /// Short label for the tab strip.
+    pub fn label(&self) -> String {
+        match (&self.state.media, &self.path) {
+            (Some(m), _) if !m.title.is_empty() => m.title.clone(),
+            (_, Some(p)) => crate::folder::file_name(p),
+            _ => "vuna".into(),
+        }
     }
 
     /// Chapter starts and bookmarks, sorted: `(time, title, is_bookmark)`.

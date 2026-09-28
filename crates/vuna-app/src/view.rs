@@ -1,7 +1,7 @@
 //! Copies `PlayerState` into the window's properties.
 
 use crate::app::App;
-use crate::{MenuItem, PanelItem, RecentItem, Segment, Strings};
+use crate::{MenuItem, PanelItem, RecentItem, Segment, Strings, TabItem};
 use slint::ComponentHandle;
 use slint::{ModelRc, VecModel};
 use vuna_core::Track;
@@ -12,6 +12,19 @@ pub fn sync(app: &App) {
     let ui = app.ui();
     let st = app.state();
     let duration = st.duration();
+
+    // Tabs (the strip only shows with two or more).
+    let labels = app.tab_labels();
+    let tabs: Vec<TabItem> = labels
+        .into_iter()
+        .enumerate()
+        .map(|(i, title)| TabItem {
+            title: title.into(),
+            active: i == app.active_index(),
+        })
+        .collect();
+    ui.set_tab_items(ModelRc::new(VecModel::from(tabs)));
+    ui.set_has_media(app.tab().loaded);
 
     ui.set_paused(st.paused || st.eof);
     ui.set_progress(if duration > 0.0 {

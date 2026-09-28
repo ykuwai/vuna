@@ -53,7 +53,8 @@ fn main() -> Result<(), slint::PlatformError> {
         .select()?;
 
     let ui = AppWindow::new()?;
-    let initial_path: Option<PathBuf> = std::env::args_os().nth(1).map(PathBuf::from);
+    // `vuna a.mp4 b.mkv`: the first file opens, the rest open in tabs.
+    let initial_paths: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).collect();
 
     // Player → UI: state changes of any tab are coalesced into one refresh (`sync-tick`).
     let dirty = Arc::new(AtomicBool::new(false));
@@ -88,12 +89,15 @@ fn main() -> Result<(), slint::PlatformError> {
                                 .clamp(1, size.width.max(1));
                             app.tab_mut()
                                 .render(*get_proc_address, &weak, width, size.height);
+                            // Closed tabs free their render contexts while GL is current.
+                            app.graveyard.clear();
                         }
                     }
                     (slint::RenderingState::RenderingTeardown, _) => {
                         for tab in app.tabs_mut() {
                             tab.drop_renderer();
                         }
+                        app.graveyard.clear();
                     }
                     _ => {}
                 }
@@ -218,6 +222,17 @@ fn main() -> Result<(), slint::PlatformError> {
             let ui = a.borrow().ui();
             if let Some(path) = pick_file(&ui) {
                 a.borrow_mut().open(&path);
+            }
+        });
+        let a = app.clone();
+        ui.on_tab_activate(move |i| a.borrow_mut().activate_tab(i as usize));
+        let a = app.clone();
+        ui.on_tab_close(move |i| a.borrow_mut().close_tab_at(i as usize));
+        let a = app.clone();
+        ui.on_new_tab(move || {
+            let ui = a.borrow().ui();
+            if let Some(path) = pick_file(&ui) {
+                a.borrow_mut().open_in_new_tab(&path);
             }
         });
         let a = app.clone();
@@ -388,8 +403,12 @@ fn main() -> Result<(), slint::PlatformError> {
     }
     app.borrow().refresh_history();
 
-    if let Some(path) = initial_path {
-        app.borrow_mut().open(&path);
+    for (i, path) in initial_paths.iter().enumerate() {
+        if i == 0 {
+            app.borrow_mut().open(path);
+        } else {
+            app.borrow_mut().open_in_new_tab(path);
+        }
     }
 
     // Dark title bar on Windows (and wherever the platform honors it).
