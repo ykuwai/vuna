@@ -7,7 +7,7 @@ use rusqlite::{Connection, TransactionBehavior};
 
 /// Conventions: media ids are `MediaId` strings, timestamps are unix seconds, paths are UTF-8
 /// (converted lossily from the OS path).
-const V1: &str = "
+pub(crate) const V1: &str = "
 CREATE TABLE media (
     id         TEXT PRIMARY KEY NOT NULL,
     title      TEXT NOT NULL DEFAULT '',
@@ -65,7 +65,14 @@ CREATE TABLE channel (
 );
 ";
 
-const MIGRATIONS: &[&str] = &[V1];
+/// Bookmark kinds (user / automatic scene cut) and the user's chosen thumbnail moment.
+const V2: &str = "
+ALTER TABLE bookmark ADD COLUMN kind TEXT NOT NULL DEFAULT 'user'
+    CHECK (kind IN ('user', 'scene'));
+ALTER TABLE media ADD COLUMN thumb_time REAL;
+";
+
+const MIGRATIONS: &[&str] = &[V1, V2];
 
 /// The schema version this build writes.
 pub(crate) const LATEST: i64 = MIGRATIONS.len() as i64;
