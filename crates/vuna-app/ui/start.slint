@@ -202,13 +202,11 @@ export component StartScreen inherits Rectangle {
     in property <[RecentItem]> recent;
     in property <string> folder-name;
     in property <[PanelItem]> folder-items;
-    in property <string> mcp-command;
     callback open-file;
     callback open-recent(int);
     callback remove-recent(int);
     callback open-folder-item(int);
-    callback copy-mcp-command;
-    property <bool> mcp-open;
+
 
     background: Theme.bg;
 
@@ -266,37 +264,6 @@ export component StartScreen inherits Rectangle {
                 Rectangle {
                     horizontal-stretch: 1;
                 }
-                ai-btn := Rectangle {
-                    y: (parent.height - 40px) / 2;
-                    width: ai-row.preferred-width + 28px;
-                    height: 40px;
-                    border-radius: 20px;
-                    border-width: 1px;
-                    border-color: #ffffff26;
-                    background: ai-ta.has-hover || root.mcp-open ? #ffffff14 : transparent;
-                    ai-row := HorizontalLayout {
-                        alignment: center;
-                        spacing: 8px;
-                        Image {
-                            source: Icons.assistant;
-                            width: 18px;
-                            height: 18px;
-                            y: (parent.height - 18px) / 2;
-                            colorize: Theme.text;
-                        }
-                        Text {
-                            text: @tr("AI assistant");
-                            color: Theme.text;
-                            vertical-alignment: center;
-                        }
-                    }
-                    ai-ta := TouchArea {
-                        mouse-cursor: MouseCursor.pointer;
-                        clicked => {
-                            root.mcp-open = !root.mcp-open;
-                        }
-                    }
-                }
                 OpenButton {
                     y: (parent.height - 40px) / 2;
                     clicked => {
@@ -306,81 +273,6 @@ export component StartScreen inherits Rectangle {
             }
             Rectangle {
                 height: 16px;
-            }
-            // How to connect an AI assistant (MCP)
-            if root.mcp-open: Rectangle {
-                border-radius: 12px;
-                background: Theme.surface;
-                border-width: 1px;
-                border-color: #ffffff14;
-                height: mcp-col.preferred-height;
-                mcp-col := VerticalLayout {
-                    padding: 16px;
-                    spacing: 10px;
-                    Text {
-                        text: @tr("Let Claude Code control vuna (play from 12:34, turn on subtitles, find a video...). Run this once in a terminal:");
-                        color: Theme.text-muted;
-                        font-size: 13px;
-                        wrap: word-wrap;
-                    }
-                    HorizontalLayout {
-                        spacing: 10px;
-                        Rectangle {
-                            horizontal-stretch: 1;
-                            border-radius: 8px;
-                            background: #000000;
-                            border-width: 1px;
-                            border-color: #ffffff1f;
-                            height: cmd.preferred-height + 16px;
-                            cmd := TextInput {
-                                x: 10px;
-                                width: parent.width - 20px;
-                                text: root.mcp-command;
-                                read-only: true;
-                                wrap: char-wrap;
-                                color: Theme.accent;
-                                font-size: 12px;
-                                font-family: "monospace";
-                                selection-background-color: #6fd68e55;
-                            }
-                        }
-                        copy-btn := Rectangle {
-                            width: copy-row.preferred-width + 24px;
-                            height: 36px;
-                            y: 0;
-                            border-radius: 18px;
-                            background: copy-ta.pressed ? Theme.accent.darker(20%) : Theme.accent;
-                            copy-row := HorizontalLayout {
-                                alignment: center;
-                                spacing: 6px;
-                                Image {
-                                    source: Icons.copy;
-                                    width: 16px;
-                                    height: 16px;
-                                    y: (parent.height - 16px) / 2;
-                                    colorize: Theme.bg;
-                                }
-                                Text {
-                                    text: @tr("Copy");
-                                    color: Theme.bg;
-                                    font-weight: 600;
-                                    vertical-alignment: center;
-                                }
-                            }
-                            copy-ta := TouchArea {
-                                mouse-cursor: MouseCursor.pointer;
-                                clicked => {
-                                    root.copy-mcp-command();
-                                }
-                            }
-                        }
-                    }
-                    Text {
-                        text: @tr("vuna must be running for the assistant to reach it.");
-                        color: Theme.text-muted;
-                        font-size: 12px;
-                    }
-                }
             }
             SectionTitle {
                 text: @tr("Recently watched");

@@ -1,0 +1,238 @@
+// Settings (the gear on the title bar): appearance and connecting AI assistants over MCP.
+
+import { Theme, Ease } from "theme.slint";
+import { Icons } from "icons.slint";
+
+export struct AccentChoice {
+    name: string,
+    color: color,
+    selected: bool,
+}
+
+component CopyButton inherits Rectangle {
+    callback clicked;
+    width: row.preferred-width + 24px;
+    height: 32px;
+    border-radius: 16px;
+    background: ta.pressed ? Theme.accent.darker(20%) : ta.has-hover ? Theme.accent.brighter(8%) : Theme.accent;
+    row := HorizontalLayout {
+        alignment: center;
+        spacing: 6px;
+        Image {
+            source: Icons.copy;
+            width: 16px;
+            height: 16px;
+            y: (parent.height - 16px) / 2;
+            colorize: Theme.bg;
+        }
+        Text {
+            text: @tr("Copy");
+            color: Theme.bg;
+            font-size: 13px;
+            font-weight: 600;
+            vertical-alignment: center;
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+component CodeBlock inherits Rectangle {
+    in property <string> text;
+    border-radius: 8px;
+    background: #000000;
+    border-width: 1px;
+    border-color: #ffffff1f;
+    height: code.preferred-height + 20px;
+    code := TextInput {
+        x: 10px;
+        y: 10px;
+        width: parent.width - 20px;
+        text: root.text;
+        read-only: true;
+        wrap: char-wrap;
+        color: Theme.accent;
+        font-size: 12px;
+        font-family: "monospace";
+        selection-background-color: #6fd68e55;
+    }
+}
+
+component Heading inherits Text {
+    color: Theme.text;
+    font-size: 15px;
+    font-weight: 600;
+}
+
+component Note inherits Text {
+    color: Theme.text-muted;
+    font-size: 12px;
+    wrap: word-wrap;
+}
+
+export component Preferences inherits Rectangle {
+    in property <[AccentChoice]> accents;
+    in property <string> claude-command;
+    in property <string> mcp-json;
+    in property <string> mcp-status;
+    callback pick-accent(int);
+    callback copy-claude;
+    callback copy-json;
+    callback close;
+
+    // Dimmed backdrop; a click outside the card closes it.
+    background: #000000a6;
+    TouchArea {
+        clicked => {
+            root.close();
+        }
+    }
+
+    card := Rectangle {
+        width: min(620px, root.width - 48px);
+        height: min(col.preferred-height, root.height - 96px);
+        border-radius: 16px;
+        background: Theme.surface;
+        border-width: 1px;
+        border-color: #ffffff14;
+        drop-shadow-blur: 30px;
+        drop-shadow-color: #00000099;
+        clip: true;
+        TouchArea { }
+
+        Flickable {
+            interactive: false;
+            content-height: col.preferred-height;
+            col := VerticalLayout {
+                padding: 24px;
+                spacing: 14px;
+                HorizontalLayout {
+                    Text {
+                        horizontal-stretch: 1;
+                        text: @tr("Settings");
+                        color: Theme.text;
+                        font-size: 20px;
+                        font-weight: 700;
+                        vertical-alignment: center;
+                    }
+                    Rectangle {
+                        width: 32px;
+                        height: 32px;
+                        border-radius: 16px;
+                        background: close-ta.has-hover ? #ffffff1a : transparent;
+                        Image {
+                            source: Icons.close;
+                            width: 20px;
+                            height: 20px;
+                            colorize: Theme.text-muted;
+                        }
+                        close-ta := TouchArea {
+                            mouse-cursor: MouseCursor.pointer;
+                            clicked => {
+                                root.close();
+                            }
+                        }
+                    }
+                }
+
+                // ---- Appearance ----
+                Heading {
+                    text: @tr("Accent color");
+                }
+                HorizontalLayout {
+                    spacing: 12px;
+                    alignment: start;
+                    for a[i] in root.accents: VerticalLayout {
+                        spacing: 6px;
+                        Rectangle {
+                            width: 44px;
+                            height: 44px;
+                            border-radius: 22px;
+                            border-width: a.selected ? 3px : 1px;
+                            border-color: a.selected ? Theme.text : #ffffff26;
+                            Rectangle {
+                                width: 32px;
+                                height: 32px;
+                                border-radius: 16px;
+                                background: a.color;
+                            }
+                            TouchArea {
+                                mouse-cursor: MouseCursor.pointer;
+                                clicked => {
+                                    root.pick-accent(i);
+                                }
+                            }
+                        }
+                        Text {
+                            text: a.name;
+                            color: a.selected ? Theme.text : Theme.text-muted;
+                            font-size: 11px;
+                            horizontal-alignment: center;
+                        }
+                    }
+                }
+
+                Rectangle {
+                    height: 1px;
+                    background: Theme.divider;
+                }
+
+                // ---- AI assistants ----
+                Heading {
+                    text: @tr("AI assistant (MCP)");
+                }
+                Note {
+                    text: @tr("While vuna is running, AI assistants can control it: play from 12:34, turn on subtitles, add a bookmark, find a video in your history.");
+                }
+                Note {
+                    visible: root.mcp-status != "";
+                    text: root.mcp-status;
+                    color: #ff9a8a;
+                }
+                Text {
+                    text: @tr("Claude Code: run once in a terminal");
+                    color: Theme.text;
+                    font-size: 13px;
+                }
+                HorizontalLayout {
+                    spacing: 10px;
+                    CodeBlock {
+                        horizontal-stretch: 1;
+                        text: root.claude-command;
+                    }
+                    CopyButton {
+                        y: 0;
+                        clicked => {
+                            root.copy-claude();
+                        }
+                    }
+                }
+                Text {
+                    text: @tr("Other MCP clients: add to your mcp.json");
+                    color: Theme.text;
+                    font-size: 13px;
+                }
+                HorizontalLayout {
+                    spacing: 10px;
+                    CodeBlock {
+                        horizontal-stretch: 1;
+                        text: root.mcp-json;
+                    }
+                    CopyButton {
+                        y: 0;
+                        clicked => {
+                            root.copy-json();
+                        }
+                    }
+                }
+                Note {
+                    text: @tr("The token is private to this computer. Anyone with it can control playback.");
+                }
+            }
+        }
+    }
+}

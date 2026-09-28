@@ -226,3 +226,35 @@ msgstr "ここにチャプターを追加"
 msgctxt "ContextMenu"
 msgid "Copy the time"
 msgstr "時刻をコピー"
+
+msgctxt "CopyButton"
+msgid "Copy"
+msgstr "コピー"
+
+msgctxt "Preferences"
+msgid "Settings"
+msgstr "設定"
+
+msgctxt "Preferences"
+msgid "Accent color"
+msgstr "アクセント色"
+
+msgctxt "Preferences"
+msgid "AI assistant (MCP)"
+msgstr "AI 連携（MCP）"
+
+msgctxt "Preferences"
+msgid "While vuna is running, AI assistants can control it: play from 12:34, turn on subtitles, add a bookmark, find a video in your history."
+msgstr "vuna を起動している間、AI アシスタントから操作できます（「12:34 から再生」「字幕をオン」「ブックマークを追加」「履歴から動画を探す」など）。"
+
+msgctxt "Preferences"
+msgid "Claude Code: run once in a terminal"
+msgstr "Claude Code：ターミナルで一度だけ実行"
+
+msgctxt "Preferences"
+msgid "Other MCP clients: add to your mcp.json"
+msgstr "ほかの MCP クライアント：mcp.json に追加"
+
+msgctxt "Preferences"
+msgid "The token is private to this computer. Anyone with it can control playback."
+msgstr "トークンはこの PC だけのものです。知っている人は再生を操作できるので、共有しないでください。"

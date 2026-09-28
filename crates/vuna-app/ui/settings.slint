@@ -107,13 +107,12 @@ export component SettingsMenu inherits Rectangle {
     in property <[MenuItem]> speeds;
     in property <[MenuItem]> audio-tracks;
     in property <[MenuItem]> subtitle-tracks;
-    in property <string> mcp-command;
     callback pick(int, int);          // page, index
 
     property <[MenuItem]> choices: root.page == 1 ? root.speeds : root.page == 2 ? root.audio-tracks : root.subtitle-tracks;
-    property <string> title: root.page == 1 ? @tr("Playback speed") : root.page == 2 ? @tr("Audio") : root.page == 3 ? @tr("Subtitles") : @tr("AI assistant (MCP)");
+    property <string> title: root.page == 1 ? @tr("Playback speed") : root.page == 2 ? @tr("Audio") : @tr("Subtitles");
 
-    width: root.page == 4 ? 440px : 300px;
+    width: 300px;
     height: content.preferred-height;
     visible: self.opacity > 0;
     opacity: root.open ? 1 : 0;
@@ -157,14 +156,6 @@ export component SettingsMenu inherits Rectangle {
                     root.page = 3;
                 }
             }
-            MainRow {
-                icon: Icons.assistant;
-                label: @tr("AI assistant (MCP)");
-                value: "";
-                clicked => {
-                    root.page = 4;
-                }
-            }
         }
         if root.page != 0: VerticalLayout {
             spacing: 2px;
@@ -201,40 +192,7 @@ export component SettingsMenu inherits Rectangle {
                 height: 1px;
                 background: Theme.divider;
             }
-            if root.page == 4: VerticalLayout {
-                padding: 8px;
-                spacing: 8px;
-                Text {
-                    text: @tr("Run this once in a terminal to let Claude Code control vuna:");
-                    color: Theme.text-muted;
-                    font-size: 12px;
-                    wrap: word-wrap;
-                }
-                Rectangle {
-                    border-radius: 8px;
-                    background: #000000;
-                    border-width: 1px;
-                    border-color: #ffffff1f;
-                    height: cmd.preferred-height + 16px;
-                    cmd := TextInput {
-                        x: 8px;
-                        width: parent.width - 16px;
-                        text: root.mcp-command;
-                        read-only: true;
-                        wrap: char-wrap;
-                        color: Theme.accent;
-                        font-size: 11px;
-                        font-family: "monospace";
-                        selection-background-color: #6fd68e55;
-                    }
-                }
-                Text {
-                    text: @tr("Select it and press Ctrl+C to copy.");
-                    color: Theme.text-muted;
-                    font-size: 11px;
-                }
-            }
-            for item[i] in (root.page == 4 ? [] : root.choices): ChoiceRow {
+            for item[i] in root.choices: ChoiceRow {
                 item: item;
                 clicked => {
                     root.pick(root.page, i);

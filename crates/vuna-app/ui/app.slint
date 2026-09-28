@@ -10,8 +10,9 @@ import { SettingsMenu, MenuItem } from "settings.slint";
 import { StartScreen, RecentItem } from "start.slint";
 import { TitleBar, ResizeBorders, TabItem } from "titlebar.slint";
 import { ContextMenu } from "context.slint";
+import { Preferences, AccentChoice } from "prefs.slint";
 
-export { Theme, Segment, Icons, PanelItem, MenuItem, RecentItem, TabItem }
+export { Theme, Segment, Icons, PanelItem, MenuItem, RecentItem, TabItem, AccentChoice }
 
 // User-facing strings produced from Rust go through here so they are translated too.
 export global Strings {
@@ -113,6 +114,14 @@ export component AppWindow inherits Window {
     callback instance-tick;
     callback toggle-pause;
     callback go-home;
+    // Settings window
+    in-out property <bool> prefs-open;
+    in property <[AccentChoice]> accent-choices;
+    in property <string> mcp-json;
+    in property <string> mcp-status;
+    callback pick-accent(int);
+    callback copy-claude;
+    callback copy-json;
     // Right-click menu
     in-out property <bool> context-open;
     in-out property <length> context-x;
@@ -145,7 +154,6 @@ export component AppWindow inherits Window {
     callback panel-pick(int, int);
     callback open-recent(int);
     callback remove-recent(int);
-    callback copy-mcp-command;
     callback open-last-folder-item(int);
     callback settings-pick(int, int);
     callback seek-hover(float);
@@ -196,10 +204,7 @@ export component AppWindow inherits Window {
         remove-recent(i) => {
             root.remove-recent(i);
         }
-        mcp-command: root.mcp-command;
-        copy-mcp-command => {
-            root.copy-mcp-command();
-        }
+
         open-folder-item(i) => {
             root.open-last-folder-item(i);
         }
@@ -444,7 +449,6 @@ export component AppWindow inherits Window {
         speeds: root.speed-items;
         audio-tracks: root.audio-items;
         subtitle-tracks: root.subtitle-items;
-        mcp-command: root.mcp-command;
         pick(page, index) => {
             root.settings-pick(page, index);
             keys.focus();
@@ -466,6 +470,9 @@ export component AppWindow inherits Window {
         go-home => {
             root.go-home();
             keys.focus();
+        }
+        open-settings => {
+            root.prefs-open = true;
         }
         toggle-folder => {
             if root.panel-open && root.panel-tab == 0 {
@@ -526,6 +533,27 @@ export component AppWindow inherits Window {
         copy-time => {
             root.context-open = false;
             root.context-copy-time();
+            keys.focus();
+        }
+    }
+
+    // ---- settings window ----
+    if root.prefs-open: Preferences {
+        accents: root.accent-choices;
+        claude-command: root.mcp-command;
+        mcp-json: root.mcp-json;
+        mcp-status: root.mcp-status;
+        pick-accent(i) => {
+            root.pick-accent(i);
+        }
+        copy-claude => {
+            root.copy-claude();
+        }
+        copy-json => {
+            root.copy-json();
+        }
+        close => {
+            root.prefs-open = false;
             keys.focus();
         }
     }

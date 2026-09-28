@@ -17,6 +17,8 @@ vuna-core.workspace = true
 vuna-player.workspace = true
 vuna-library = { path = "../vuna-library" }
 vuna-mcp.workspace = true
+serde.workspace = true
+serde_json.workspace = true
 directories = "6"
 getrandom = "0.4"
 slint = { version = "1.18", features = ["unstable-winit-030"] }

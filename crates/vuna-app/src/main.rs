@@ -7,6 +7,7 @@ mod history;
 mod instance;
 mod keys;
 mod mcp_host;
+mod prefs;
 mod tab;
 mod thumbs;
 mod view;
@@ -31,6 +32,13 @@ const VIDEO_EXTENSIONS: &[&str] = &[
     "mp4", "m4v", "mkv", "webm", "mov", "avi", "wmv", "flv", "ts", "m2ts", "mts", "mpg", "mpeg",
     "vob", "ogv", "3gp", "divx", "rmvb",
 ];
+
+/// A generic MCP client configuration (`mcp.json`) for vuna's server.
+fn mcp_json(port: u16, token: &str) -> String {
+    format!(
+        "{{\n  \"mcpServers\": {{\n    \"vuna\": {{\n      \"type\": \"http\",\n      \"url\": \"http://127.0.0.1:{port}/mcp\",\n      \"headers\": {{ \"Authorization\": \"Bearer {token}\" }}\n    }}\n  }}\n}}"
+    )
+}
 
 /// After we hand a move/resize to the window manager, it owns the pointer and our window never
 /// sees the button release. Slint would keep the title bar's touch area "pressed" and route every
@@ -432,16 +440,48 @@ fn main() -> Result<(), slint::PlatformError> {
         match vuna_mcp::spawn(Arc::new(host), config) {
             Ok(handle) => {
                 ui.set_mcp_command(handle.claude_add_command().into());
+                ui.set_mcp_json(mcp_json(handle.port(), &token).into());
                 tracing::info!("MCP server on 127.0.0.1:{}", handle.port());
                 Some(handle)
             }
             Err(e) => {
                 tracing::warn!("MCP server not started: {e}");
-                ui.set_mcp_command(format!("{e}").into());
+                ui.set_mcp_status(format!("MCP server not started: {e}").into());
                 None
             }
         }
     };
+
+    // Accent color (settings), applied now and remembered.
+    {
+        let prefs = Rc::new(RefCell::new(prefs::Prefs::load()));
+        let apply = {
+            let weak = ui.as_weak();
+            move |accent: vuna_core::Accent| {
+                let Some(ui) = weak.upgrade() else { return };
+                let theme = ui.global::<Theme>();
+                theme.set_accent(prefs::color(accent.on_dark()));
+                theme.set_accent_on_light(prefs::color(accent.on_light()));
+                let choices: Vec<AccentChoice> = vuna_core::Accent::ALL
+                    .iter()
+                    .map(|&a| AccentChoice {
+                        name: prefs::accent_name(a).into(),
+                        color: prefs::color(a.on_dark()),
+                        selected: a == accent,
+                    })
+                    .collect();
+                ui.set_accent_choices(slint::ModelRc::new(slint::VecModel::from(choices)));
+            }
+        };
+        apply(prefs.borrow().accent);
+        ui.on_pick_accent(move |i| {
+            if let Some(&accent) = vuna_core::Accent::ALL.get(i as usize) {
+                prefs.borrow_mut().accent = accent;
+                prefs.borrow().save();
+                apply(accent);
+            }
+        });
+    }
 
     // Start-screen history; recent items open like any other file.
     {
@@ -473,11 +513,9 @@ fn main() -> Result<(), slint::PlatformError> {
     {
         let a = app.clone();
         ui.on_remove_recent(move |i| a.borrow_mut().remove_recent(i as usize));
-        let a = app.clone();
-        ui.on_copy_mcp_command(move || {
-            let app = a.borrow();
+        // Settings: clipboard copies of the MCP connection snippets.
+        let copy = |text: String, app: &App| {
             let ui = app.ui();
-            let text = ui.get_mcp_command().to_string();
             match arboard::Clipboard::new().and_then(|mut c| c.set_text(text)) {
                 Ok(()) => app.flash(
                     ui.global::<Icons>().get_copy(),
@@ -485,6 +523,16 @@ fn main() -> Result<(), slint::PlatformError> {
                 ),
                 Err(e) => tracing::warn!("clipboard: {e}"),
             }
+        };
+        let a = app.clone();
+        ui.on_copy_claude(move || {
+            let app = a.borrow();
+            copy(app.ui().get_mcp_command().to_string(), &app);
+        });
+        let a = app.clone();
+        ui.on_copy_json(move || {
+            let app = a.borrow();
+            copy(app.ui().get_mcp_json().to_string(), &app);
         });
     }
     // Right-click menu: acts on the moment that was right-clicked.

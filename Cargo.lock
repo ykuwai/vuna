@@ -5551,6 +5551,8 @@ dependencies = [
  "png",
  "pollster",
  "rfd",
+ "serde",
+ "serde_json",
  "slint",
  "slint-build",
  "tracing",
