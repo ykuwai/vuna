@@ -8,6 +8,7 @@ mod instance;
 mod keys;
 mod mcp_host;
 mod prefs;
+mod surface;
 mod tab;
 mod thumbs;
 mod view;
@@ -104,10 +105,14 @@ fn main() -> Result<(), slint::PlatformError> {
         ui.on_sync_tick(move || app.borrow_mut().sync());
     }
 
-    // Video underlay: the visible tab's mpv draws right before Slint paints the controls.
+    // Video: the visible tab's mpv draws right before Slint paints the controls, either straight
+    // into the window (default) or into an offscreen texture shown as an Image (VUNA_FBO=1).
+    let fbo_mode = std::env::var_os("VUNA_FBO").is_some();
+    ui.set_fbo_mode(fbo_mode);
     {
         let app = app.clone();
         let weak = ui.as_weak();
+        let surface: Rc<RefCell<Option<surface::VideoSurface>>> = Rc::default();
         ui.window()
             .set_rendering_notifier(move |state, api| {
                 let Ok(mut app) = app.try_borrow_mut() else {
@@ -119,17 +124,45 @@ fn main() -> Result<(), slint::PlatformError> {
                         slint::GraphicsAPI::NativeOpenGL { get_proc_address },
                     ) => {
                         if let Some(ui) = weak.upgrade() {
-                            // mpv draws only left of the side panel (GL viewport from the
-                            // bottom-left corner), so video, subtitles and OSD stay beside it.
                             let size = ui.window().size();
                             let scale = ui.window().scale_factor();
                             let width = ((ui.get_video_shown_width() * scale).round() as u32)
                                 .clamp(1, size.width.max(1));
-                            // Below the title bar: the GL viewport starts at the bottom-left.
                             let top = (ui.get_top_inset() * scale).round() as u32;
                             let height = size.height.saturating_sub(top).max(1);
-                            app.tab_mut()
-                                .render(*get_proc_address, &weak, width, height);
+                            if fbo_mode {
+                                let mut slot = surface.borrow_mut();
+                                let s = slot.get_or_insert_with(|| {
+                                    surface::VideoSurface::new(*get_proc_address)
+                                });
+                                if ui.get_has_media() {
+                                    if s.ensure(width, height)
+                                        && let Some(image) = s.image()
+                                    {
+                                        // Not during rendering: next turn of the event loop.
+                                        let weak = weak.clone();
+                                        slint::Timer::single_shot(Duration::ZERO, move || {
+                                            if let Some(ui) = weak.upgrade() {
+                                                ui.set_video_frame(image);
+                                            }
+                                        });
+                                    }
+                                    let (w, h) = s.size();
+                                    app.tab_mut().render_into(
+                                        *get_proc_address,
+                                        &weak,
+                                        s.fbo_id(),
+                                        w,
+                                        h,
+                                        false,
+                                    );
+                                    s.restore_window_target(size.width, size.height);
+                                }
+                            } else {
+                                // Below the title bar: the GL viewport starts at the bottom-left.
+                                app.tab_mut()
+                                    .render(*get_proc_address, &weak, width, height);
+                            }
                             // Closed tabs free their render contexts while GL is current.
                             app.graveyard.clear();
                         }
@@ -139,6 +172,9 @@ fn main() -> Result<(), slint::PlatformError> {
                             tab.drop_renderer();
                         }
                         app.graveyard.clear();
+                        if let Some(mut s) = surface.borrow_mut().take() {
+                            s.release();
+                        }
                     }
                     _ => {}
                 }

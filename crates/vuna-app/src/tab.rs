@@ -97,6 +97,19 @@ impl Tab {
         width: u32,
         height: u32,
     ) {
+        self.render_into(gl, ui, 0, width, height, true);
+    }
+
+    /// Draws into framebuffer `fbo` (0 = window). See `VideoRenderer::render_flipped`.
+    pub fn render_into(
+        &mut self,
+        gl: GetProcAddress<'_>,
+        ui: &slint::Weak<AppWindow>,
+        fbo: i32,
+        width: u32,
+        height: u32,
+        flip_y: bool,
+    ) {
         if self.renderer.is_none() {
             let redraw = ui.clone();
             match VideoRenderer::new(&self.player, gl, move || {
@@ -115,7 +128,7 @@ impl Tab {
             }
         }
         if let Some(r) = &self.renderer {
-            r.render(0, width, height);
+            r.render_flipped(fbo, width, height, flip_y);
         }
     }
 

@@ -104,13 +104,19 @@ impl VideoRenderer {
     /// Draws the current frame into framebuffer `fbo` (0 = the window) of `width`×`height`
     /// physical pixels. Never waits for the frame's display time.
     pub fn render(&self, fbo: i32, width: u32, height: u32) {
+        self.render_flipped(fbo, width, height, true);
+    }
+
+    /// Like [`VideoRenderer::render`]; `flip_y` false renders top-down (for a texture that is
+    /// sampled with a top-left origin).
+    pub fn render_flipped(&self, fbo: i32, width: u32, height: u32, flip_y: bool) {
         let mut target = sys::mpv_opengl_fbo {
             fbo,
             w: width as c_int,
             h: height as c_int,
             internal_format: 0,
         };
-        let mut flip_y: c_int = 1;
+        let mut flip_y: c_int = flip_y.into();
         let mut block: c_int = 0;
         let mut params = [
             sys::mpv_render_param {

@@ -53,6 +53,8 @@ export component AppWindow inherits Window {
 
     // ---- state from Rust ----
     in property <bool> has-media;
+    in property <bool> fbo-mode;
+    in property <image> video-frame;
     in property <string> media-title;
     in property <bool> paused: true;
     in property <float> progress;          // 0..1
@@ -177,6 +179,17 @@ export component AppWindow inherits Window {
     callback scrub(float);
     callback commit-seek(float);
     pure callback describe-position(float) -> string;
+
+    // The video, when rendered offscreen (VUNA_FBO): an ordinary image in the layout, drawn
+    // 1:1 (mpv already scaled it to exactly this size).
+    if root.fbo-mode && root.has-media: Image {
+        x: 0;
+        y: root.top-inset;
+        width: root.video-shown-width;
+        height: root.height - root.top-inset;
+        source: root.video-frame;
+        image-fit: fill;
+    }
 
     keys := FocusScope {
         key-pressed(e) => {
