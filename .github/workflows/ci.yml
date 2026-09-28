@@ -8,13 +8,15 @@ on:
     paths:
       - "crates/**"
       - "xtask/**"
+      - "assets/**"
+      - "locales/**"
       - "Cargo.toml"
       - "Cargo.lock"
       - "rust-toolchain.toml"
       - ".github/workflows/ci.yml"
 
 jobs:
-  check:
+  build:
     strategy:
       fail-fast: false
       matrix:
@@ -23,15 +25,46 @@ jobs:
     defaults:
       run:
         shell: bash
+    env:
+      GITHUB_TOKEN: ${{ github.token }}
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
       - name: Install Rust (from rust-toolchain.toml)
         run: rustup toolchain install && rustc --version
       - uses: Swatinem/rust-cache@v2
+
+      - name: libmpv (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libmpv-dev ffmpeg
+      - name: libmpv (macOS)
+        if: runner.os == 'macOS'
+        run: brew install mpv
+      - name: libmpv (Windows)
+        if: runner.os == 'Windows'
+        run: cargo xtask fetch-libmpv
+
       - name: Format
         if: runner.os == 'Linux'
         run: cargo fmt --all --check
       - name: Clippy
         run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Test media (Linux)
+        if: runner.os == 'Linux'
+        run: cargo xtask testdata
       - name: Test
         run: cargo test --workspace
+
+      - name: Build release
+        run: cargo build --release -p vuna-app
+      - name: Package
+        run: |
+          mkdir -p dist
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            cp target/release/vuna.exe vendor/libmpv/libmpv-2.dll dist/
+          else
+            cp target/release/vuna dist/
+          fi
+      - uses: actions/upload-artifact@v7
+        with:
+          name: vuna-${{ runner.os }}
+          path: dist

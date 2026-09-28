@@ -1,0 +1,80 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: ja\n"
+
+msgctxt "VolumeControl"
+msgid "Unmute"
+msgstr "ミュート解除"
+
+msgctxt "VolumeControl"
+msgid "Mute"
+msgstr "ミュート"
+
+msgctxt "AppWindow"
+msgid "Drop a video here to play it"
+msgstr "動画をここにドロップして再生"
+
+msgctxt "AppWindow"
+msgid "Open a file"
+msgstr "ファイルを開く"
+
+msgctxt "AppWindow"
+msgid "or press Ctrl+O"
+msgstr "または Ctrl+O"
+
+msgctxt "AppWindow"
+msgid "Play"
+msgstr "再生"
+
+msgctxt "AppWindow"
+msgid "Pause"
+msgstr "一時停止"
+
+msgctxt "AppWindow"
+msgid "Subtitles off"
+msgstr "字幕をオフ"
+
+msgctxt "AppWindow"
+msgid "Subtitles on"
+msgstr "字幕をオン"
+
+msgctxt "AppWindow"
+msgid "Exit full screen"
+msgstr "全画面を終了"
+
+msgctxt "AppWindow"
+msgid "Full screen"
+msgstr "全画面"
+
+msgctxt "AppWindow"
+msgid "Drop to play"
+msgstr "ドロップして再生"
+
+msgctxt "Strings"
+msgid "Subtitles on"
+msgstr "字幕 オン"
+
+msgctxt "Strings"
+msgid "Subtitles off"
+msgstr "字幕 オフ"
+
+msgctxt "Strings"
+msgid "No subtitles"
+msgstr "字幕がありません"
+
+msgctxt "Strings"
+msgid "Audio"
+msgstr "音声トラック"
+
+msgctxt "Strings"
+msgid "Muted"
+msgstr "ミュート"
+
+msgctxt "Strings"
+msgid "Videos"
+msgstr "動画"
+
+msgctxt "Strings"
+msgid "All files"
+msgstr "すべてのファイル"

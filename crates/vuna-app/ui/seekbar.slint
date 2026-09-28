@@ -1,0 +1,161 @@
+// The seek bar: chapter segments with gaps, hover preview with a thumbnail, live scrubbing.
+// Proportions follow YouTube's player (docs/ja/design.md §4).
+
+import { Theme, Ease } from "theme.slint";
+
+export struct Segment {
+    start: float,   // 0..1
+    end: float,     // 0..1
+    bookmark: bool, // the segment starts at a user bookmark
+}
+
+export component SeekBar inherits Rectangle {
+    in property <[Segment]> segments: [{ start: 0, end: 1 }];
+    in property <float> progress;      // playback position 0..1
+    in property <image> thumbnail;
+    in property <bool> thumbnail-ready;
+    in property <float> thumbnail-aspect: 16 / 9;
+
+    // "0:34 · Middle part" for a position 0..1
+    pure callback describe(float) -> string;
+    callback hover(float);   // pointer moved over the bar (request a thumbnail)
+    callback scrub(float);   // dragging
+    callback commit(float);  // released
+
+    out property <bool> active: ta.has-hover || ta.pressed;
+    out property <bool> scrubbing: ta.pressed;
+
+    property <length> gap: 4px;
+    property <float> at: clamp(ta.mouse-x / max(1px, root.width), 0, 1);
+    property <float> shown: ta.pressed ? root.at : root.progress;
+    property <length> base: root.active ? 6px : 4px;
+    animate base { duration: Theme.hover; easing: Ease.seek; }
+
+    height: 22px;
+
+    // Track segments
+    for seg[i] in root.segments: Rectangle {
+        property <bool> first: i == 0;
+        property <bool> last: i == root.segments.length - 1;
+        property <bool> hot: root.active && root.at >= seg.start && (root.at < seg.end || (self.last && root.at >= seg.end));
+        property <length> thick: self.hot && root.segments.length > 1 ? 10px : root.base;
+        animate thick { duration: Theme.hover; easing: Ease.seek; }
+        property <length> seg-x: seg.start * root.width + (self.first ? 0 : root.gap / 2);
+        property <length> seg-w: max(0px, (seg.end - seg.start) * root.width - (self.first ? 0 : root.gap / 2) - (self.last ? 0 : root.gap / 2));
+        property <float> fill: clamp((root.shown - seg.start) / max(0.000001, seg.end - seg.start), 0, 1);
+        property <float> hover-fill: root.active ? clamp((root.at - seg.start) / max(0.000001, seg.end - seg.start), 0, 1) : 0;
+
+        x: self.seg-x;
+        width: self.seg-w;
+        y: (root.height - self.thick) / 2;
+        height: self.thick;
+        border-radius: self.thick / 2;
+        background: Theme.track;
+        clip: true;
+
+        // hover highlight (lighter), under the played fill
+        Rectangle {
+            x: 0;
+            width: parent.width * parent.hover-fill;
+            background: Theme.track-hover;
+        }
+        Rectangle {
+            x: 0;
+            width: parent.width * parent.fill;
+            background: Theme.accent;
+        }
+    }
+
+    // Bookmark marks: a small dot above the segment start
+    for seg[i] in root.segments: Rectangle {
+        visible: seg.bookmark;
+        x: seg.start * root.width - 3px;
+        y: root.height / 2 - 11px;
+        width: 6px;
+        height: 6px;
+        border-radius: 3px;
+        background: white;
+        drop-shadow-blur: 2px;
+        drop-shadow-color: #00000080;
+    }
+
+    // Scrubber
+    Rectangle {
+        property <length> d: ta.pressed ? 18px : root.active ? 14px : 0px;
+        animate d { duration: Theme.hover; easing: Ease.seek; }
+        x: root.shown * root.width - self.d / 2;
+        y: (root.height - self.d) / 2;
+        width: self.d;
+        height: self.d;
+        border-radius: self.d / 2;
+        background: Theme.accent;
+        drop-shadow-blur: 4px;
+        drop-shadow-color: #00000066;
+    }
+
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        changed mouse-x => {
+            if self.has-hover {
+                root.hover(root.at);
+            }
+        }
+        moved => {
+            root.scrub(root.at);
+        }
+        pointer-event(e) => {
+            if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                root.scrub(root.at);
+            } else if e.button == PointerEventButton.left && e.kind == PointerEventKind.up {
+                root.commit(root.at);
+            }
+        }
+    }
+
+    // Hover preview: thumbnail + "time · chapter"
+    preview := Rectangle {
+        property <length> tw: 240px;
+        property <length> th: self.tw / root.thumbnail-aspect;
+        visible: self.opacity > 0;
+        opacity: root.active ? 1 : 0;
+        animate opacity { duration: root.active ? Theme.hover : Theme.hide; easing: Ease.seek; }
+        width: self.tw;
+        height: self.th + 34px;
+        x: clamp(root.at * root.width - self.tw / 2, 0, max(0px, root.width - self.tw));
+        y: -self.height - 6px;
+
+        Rectangle {
+            y: 0;
+            height: parent.th;
+            border-radius: 8px;
+            clip: true;
+            background: #000000;
+            border-width: 1px;
+            border-color: #ffffff2e;
+            drop-shadow-blur: 16px;
+            drop-shadow-color: #00000080;
+            Image {
+                width: parent.width;
+                height: parent.height;
+                source: root.thumbnail;
+                image-fit: cover;
+                opacity: root.thumbnail-ready ? 1 : 0;
+                animate opacity { duration: Theme.quick; }
+            }
+        }
+        Rectangle {
+            y: parent.th + 8px;
+            x: (parent.width - self.width) / 2;
+            width: label.preferred-width + 20px;
+            height: 24px;
+            border-radius: 12px;
+            background: Theme.pill;
+            label := Text {
+                text: root.describe(root.at);
+                color: white;
+                font-size: Theme.font-small;
+                vertical-alignment: center;
+            }
+        }
+    }
+}

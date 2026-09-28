@@ -1,13 +1,8 @@
 name: spike-slint-mpv
 
-# macOS minutes are expensive on private repos: run only when the spike changes, or by hand.
+# The spike is superseded by crates/vuna-app; kept runnable by hand for reference.
 on:
   workflow_dispatch:
-  push:
-    paths:
-      - "spikes/slint-mpv/**"
-      - ".github/workflows/spike.yml"
-      - "rust-toolchain.toml"
 
 jobs:
   build:
@@ -20,7 +15,7 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
       - name: Install Rust (from rust-toolchain.toml)
         run: rustup toolchain install && rustc --version
@@ -55,7 +50,7 @@ jobs:
             cp target/release/vuna-spike-slint-mpv dist/
           fi
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: spike-${{ runner.os }}
           path: spikes/slint-mpv/dist

@@ -1,0 +1,401 @@
+// The player window. Video is drawn underneath by mpv (see vuna-player's VideoRenderer);
+// everything here is an overlay.
+
+import { Theme, Ease } from "theme.slint";
+import { Icons } from "icons.slint";
+import { SeekBar, Segment } from "seekbar.slint";
+import { IconButton, VolumeControl } from "controls.slint";
+
+export { Theme, Segment, Icons }
+
+// User-facing strings produced from Rust go through here so they are translated too.
+export global Strings {
+    out property <string> subtitles-on: @tr("Subtitles on");
+    out property <string> subtitles-off: @tr("Subtitles off");
+    out property <string> no-subtitles: @tr("No subtitles");
+    out property <string> audio: @tr("Audio");
+    out property <string> muted: @tr("Muted");
+    out property <string> video-files: @tr("Videos");
+    out property <string> all-files: @tr("All files");
+}
+
+export component AppWindow inherits Window {
+    title: root.media-title == "" ? "vuna" : root.media-title + " — vuna";
+    icon: Icons.logo;
+    background: black;
+    min-width: 480px;
+    min-height: 300px;
+    preferred-width: 1280px;
+    preferred-height: 720px;
+    default-font-size: Theme.font-body;
+    forward-focus: keys;
+
+    // ---- state from Rust ----
+    in property <bool> has-media;
+    in property <string> media-title;
+    in property <bool> paused: true;
+    in property <float> progress;          // 0..1
+    in property <string> time-text;        // "0:26 / 1:00"
+    in property <string> chapter-title;    // current chapter, may be empty
+    in property <[Segment]> segments: [{ start: 0, end: 1 }];
+    in property <float> volume: 100;
+    in property <bool> muted;
+    in property <bool> has-subtitles;
+    in property <bool> subtitles-on;
+    in property <bool> fullscreen;
+    in property <bool> controls-visible: true;
+    in property <bool> cursor-hidden;
+    in property <bool> drop-hover;          // files are being dragged over the window
+    in property <image> thumbnail;
+    in property <bool> thumbnail-ready;
+    in property <float> thumbnail-aspect: 16 / 9;
+    // Center "bezel" feedback after a shortcut
+    in property <image> bezel-icon;
+    in property <string> bezel-text;
+    in property <int> bezel-seq;            // incremented for each new flash
+
+    // ---- to Rust ----
+    out property <bool> pointer-over-controls: controls-ta.has-hover || seek.active || volume.hovered;
+    out property <bool> scrubbing: seek.scrubbing;
+
+    callback key(string, bool, bool, bool, bool) -> bool; // text, ctrl, shift, alt, meta
+    callback sync-tick;
+    callback toggle-pause;
+    callback toggle-fullscreen;
+    callback toggle-mute;
+    callback toggle-subtitles;
+    callback set-volume(float);
+    callback open-file;
+    callback seek-hover(float);
+    callback scrub(float);
+    callback commit-seek(float);
+    pure callback describe-position(float) -> string;
+
+    keys := FocusScope {
+        key-pressed(e) => {
+            if root.key(e.text, e.modifiers.control, e.modifiers.shift, e.modifiers.alt, e.modifiers.meta) {
+                return accept;
+            }
+            reject
+        }
+
+        // Click to play/pause, double-click for full screen (YouTube).
+        TouchArea {
+            mouse-cursor: root.cursor-hidden ? MouseCursor.none : MouseCursor.default;
+            clicked => {
+                keys.focus();
+                if root.has-media {
+                    root.toggle-pause();
+                }
+            }
+            double-clicked => {
+                if root.has-media {
+                    root.toggle-fullscreen();
+                }
+            }
+        }
+    }
+
+    // ---- empty state ----
+    if !root.has-media: Rectangle {
+        background: Theme.bg;
+        VerticalLayout {
+            alignment: center;
+            spacing: 20px;
+            HorizontalLayout {
+                alignment: center;
+                Image {
+                    source: Icons.logo;
+                    width: 72px;
+                    height: 72px;
+                }
+            }
+            Text {
+                text: @tr("Drop a video here to play it");
+                color: Theme.text;
+                font-size: 20px;
+                font-weight: 600;
+                horizontal-alignment: center;
+            }
+            HorizontalLayout {
+                alignment: center;
+                open-btn := Rectangle {
+                    width: open-row.preferred-width + 36px;
+                    height: 40px;
+                    border-radius: 20px;
+                    background: open-ta.pressed ? Theme.accent.darker(20%) : open-ta.has-hover ? Theme.accent.brighter(8%) : Theme.accent;
+                    animate background { duration: Theme.quick; }
+                    open-row := HorizontalLayout {
+                        alignment: center;
+                        spacing: 8px;
+                        Image {
+                            source: Icons.open-folder;
+                            width: 20px;
+                            height: 20px;
+                            y: (parent.height - 20px) / 2;
+                            colorize: Theme.bg;
+                        }
+                        Text {
+                            text: @tr("Open a file");
+                            color: Theme.bg;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                        }
+                    }
+                    open-ta := TouchArea {
+                        mouse-cursor: MouseCursor.pointer;
+                        clicked => {
+                            root.open-file();
+                        }
+                    }
+                }
+            }
+            Text {
+                text: @tr("or press Ctrl+O");
+                color: Theme.text-muted;
+                font-size: Theme.font-small;
+                horizontal-alignment: center;
+            }
+        }
+    }
+
+    // ---- fullscreen title ----
+    Rectangle {
+        visible: root.has-media && root.fullscreen;
+        y: 0;
+        height: 96px;
+        opacity: root.controls-visible ? 1 : 0;
+        animate opacity { duration: root.controls-visible ? Theme.show : Theme.hide; easing: root.controls-visible ? Ease.decelerate : Ease.accelerate; }
+        background: @linear-gradient(180deg, #00000099 0%, #00000000 100%);
+        Text {
+            x: 24px;
+            y: 20px;
+            text: root.media-title;
+            color: white;
+            font-size: 18px;
+            font-weight: 500;
+            overflow: elide;
+            width: parent.width - 48px;
+        }
+    }
+
+    // ---- bottom controls ----
+    Rectangle {
+        visible: root.has-media;
+        y: parent.height - self.height;
+        height: 140px;
+        opacity: root.controls-visible ? 1 : 0;
+        animate opacity { duration: root.controls-visible ? Theme.show : Theme.hide; easing: root.controls-visible ? Ease.decelerate : Ease.accelerate; }
+        background: @linear-gradient(0deg, #000000a6 0%, #00000059 45%, #00000000 100%);
+
+        // Tracks "pointer is over the controls" and behaves like the video for clicks.
+        controls-ta := TouchArea {
+            clicked => {
+                keys.focus();
+                root.toggle-pause();
+            }
+            double-clicked => {
+                root.toggle-fullscreen();
+            }
+        }
+
+        seek := SeekBar {
+            x: 16px;
+            width: parent.width - 32px;
+            y: parent.height - 64px - self.height;
+            segments: root.segments;
+            progress: root.progress;
+            thumbnail: root.thumbnail;
+            thumbnail-ready: root.thumbnail-ready;
+            thumbnail-aspect: root.thumbnail-aspect;
+            describe(p) => {
+                root.describe-position(p)
+            }
+            hover(p) => {
+                root.seek-hover(p);
+            }
+            scrub(p) => {
+                root.scrub(p);
+            }
+            commit(p) => {
+                root.commit-seek(p);
+                keys.focus();
+            }
+        }
+
+        HorizontalLayout {
+            x: 8px;
+            width: parent.width - 16px;
+            y: parent.height - 56px;
+            height: 48px;
+            padding-top: 4px;
+            padding-bottom: 4px;
+            spacing: 4px;
+            alignment: stretch;
+
+            IconButton {
+                icon: root.paused ? Icons.play : Icons.pause;
+                icon-size: 30px;
+                label: root.paused ? @tr("Play") : @tr("Pause");
+                key: "k";
+                clicked => {
+                    root.toggle-pause();
+                    keys.focus();
+                }
+            }
+            volume := VolumeControl {
+                volume: root.volume;
+                muted: root.muted;
+                toggle-mute => {
+                    root.toggle-mute();
+                    keys.focus();
+                }
+                set-volume(v) => {
+                    root.set-volume(v);
+                }
+            }
+            Text {
+                horizontal-stretch: 0;
+                text: root.time-text;
+                color: #ffffffeb;
+                font-size: 13px;
+                vertical-alignment: center;
+            }
+            if root.chapter-title != "": HorizontalLayout {
+                horizontal-stretch: 0;
+                padding-left: 6px;
+                spacing: 2px;
+                Text {
+                    text: "·  " + root.chapter-title;
+                    color: #ffffffd9;
+                    font-size: 13px;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                Image {
+                    source: Icons.chevron-right;
+                    width: 18px;
+                    height: 18px;
+                    y: (parent.height - 18px) / 2;
+                    colorize: #ffffffb3;
+                }
+            }
+            Rectangle {
+                horizontal-stretch: 1;
+            }
+            if root.has-subtitles: IconButton {
+                icon: root.subtitles-on ? Icons.cc-on : Icons.cc-off;
+                label: root.subtitles-on ? @tr("Subtitles off") : @tr("Subtitles on");
+                key: "c";
+                clicked => {
+                    root.toggle-subtitles();
+                    keys.focus();
+                }
+                // Accent underline when subtitles are on (YouTube's red bar).
+                Rectangle {
+                    visible: root.subtitles-on;
+                    x: (parent.width - 18px) / 2;
+                    y: parent.height - 7px;
+                    width: 18px;
+                    height: 2px;
+                    border-radius: 1px;
+                    background: Theme.accent;
+                }
+            }
+            IconButton {
+                icon: root.fullscreen ? Icons.fullscreen-exit : Icons.fullscreen;
+                label: root.fullscreen ? @tr("Exit full screen") : @tr("Full screen");
+                key: "f";
+                tooltip-align-right: true;
+                clicked => {
+                    root.toggle-fullscreen();
+                    keys.focus();
+                }
+            }
+        }
+    }
+
+    // ---- center bezel (shortcut feedback) ----
+    bezel := Rectangle {
+        property <bool> on: false;
+        width: 76px;
+        height: 76px;
+        border-radius: 38px;
+        background: #0000008c;
+        opacity: self.on ? 1 : 0;
+        animate opacity { duration: self.on ? 60ms : 500ms; easing: Ease.decelerate; }
+        Image {
+            source: root.bezel-icon;
+            width: 36px;
+            height: 36px;
+            colorize: white;
+        }
+    }
+    bezel-label := Rectangle {
+        visible: root.bezel-text != "";
+        y: 48px;
+        x: (parent.width - self.width) / 2;
+        width: bezel-text.preferred-width + 28px;
+        height: 36px;
+        border-radius: 18px;
+        background: #000000a6;
+        opacity: bezel.on ? 1 : 0;
+        animate opacity { duration: bezel.on ? 60ms : 500ms; easing: Ease.decelerate; }
+        bezel-text := Text {
+            text: root.bezel-text;
+            color: white;
+            font-size: 15px;
+            font-weight: 500;
+        }
+    }
+    bezel-timer := Timer {
+        interval: 450ms;
+        running: false;
+        triggered => {
+            bezel.on = false;
+            self.running = false;
+        }
+    }
+    changed bezel-seq => {
+        bezel.on = true;
+        bezel-timer.running = false;
+        bezel-timer.running = true;
+    }
+
+    // ---- drop overlay ----
+    Rectangle {
+        visible: self.opacity > 0;
+        opacity: root.drop-hover ? 1 : 0;
+        animate opacity { duration: root.drop-hover ? Theme.show : Theme.hide; }
+        background: #0f0f10cc;
+        Rectangle {
+            x: 20px;
+            y: 20px;
+            width: parent.width - 40px;
+            height: parent.height - 40px;
+            border-radius: 16px;
+            border-width: 2px;
+            border-color: Theme.accent;
+            VerticalLayout {
+                alignment: center;
+                spacing: 12px;
+                HorizontalLayout {
+                    alignment: center;
+                    Image {
+                        source: Icons.movie;
+                        width: 48px;
+                        height: 48px;
+                        colorize: Theme.accent;
+                    }
+                }
+                Text {
+                    text: @tr("Drop to play");
+                    color: Theme.text;
+                    font-size: 18px;
+                    font-weight: 600;
+                    horizontal-alignment: center;
+                }
+            }
+        }
+    }
+}

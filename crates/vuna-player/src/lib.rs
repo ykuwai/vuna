@@ -1,0 +1,18 @@
+//! libmpv playback for vuna: a [`Player`] per video, a [`VideoRenderer`] that draws it with
+//! OpenGL, and a [`Thumbnailer`] for seek-bar previews.
+
+mod player;
+mod render;
+pub mod thumbnail;
+
+pub use player::Player;
+pub use render::{GetProcAddress, VideoRenderer};
+pub use thumbnail::{Thumbnail, Thumbnailer};
+
+#[derive(Debug, thiserror::Error)]
+pub enum Error {
+    #[error("mpv: {0}")]
+    Mpv(#[from] libmpv2::Error),
+    #[error("{0}")]
+    Other(String),
+}

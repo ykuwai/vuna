@@ -1,0 +1,143 @@
+//! Keyboard shortcuts (docs/ja/shortcuts.md). YouTube's keys first, then vuna's own.
+
+use crate::{App, Icons, Strings, pick_file};
+use slint::platform::Key;
+use slint::{ComponentHandle, SharedString};
+use vuna_core::command::VOLUME_STEP;
+use vuna_core::{PlayerCommand, SeekTarget, TrackKind};
+
+fn is(text: &str, key: Key) -> bool {
+    text == SharedString::from(key).as_str()
+}
+
+/// Returns true when the key was handled.
+pub fn handle(app: &mut App, text: &str, ctrl: bool, shift: bool, alt: bool, meta: bool) -> bool {
+    app.last_key = std::time::Instant::now();
+    let ui = app.ui();
+    let icons = ui.global::<Icons>();
+    let strings = ui.global::<Strings>();
+    // Ctrl on Windows/Linux, ⌘ on macOS.
+    let cmd = ctrl || meta;
+    // Chapter jumps: Ctrl+←/→ on Windows/Linux, ⌥+←/→ on macOS.
+    let chapter_mod = if cfg!(target_os = "macos") { alt } else { ctrl };
+
+    if cmd && text.eq_ignore_ascii_case("o") {
+        if let Some(path) = pick_file(&ui) {
+            app.open(&path);
+        }
+        return true;
+    }
+    if !ui.get_has_media() {
+        return false;
+    }
+    if (ctrl || meta || alt)
+        && !(chapter_mod && (is(text, Key::LeftArrow) || is(text, Key::RightArrow)))
+    {
+        return false;
+    }
+
+    let seek = |app: &App, target: SeekTarget| app.apply(PlayerCommand::Seek(target));
+
+    match text {
+        "k" | " " => {
+            let was_paused = app.state.paused || app.state.eof;
+            app.apply(PlayerCommand::TogglePause);
+            app.flash(
+                if was_paused {
+                    icons.get_play()
+                } else {
+                    icons.get_pause()
+                },
+                "",
+            );
+        }
+        "j" => {
+            seek(app, SeekTarget::Relative(-10.0));
+            app.flash(icons.get_replay(), "");
+        }
+        "l" => {
+            seek(app, SeekTarget::Relative(10.0));
+            app.flash(icons.get_forward(), "");
+        }
+        t if is(t, Key::LeftArrow) && chapter_mod => seek(app, SeekTarget::Chapter(-1)),
+        t if is(t, Key::RightArrow) && chapter_mod => seek(app, SeekTarget::Chapter(1)),
+        t if is(t, Key::LeftArrow) => seek(app, SeekTarget::Relative(-5.0)),
+        t if is(t, Key::RightArrow) => seek(app, SeekTarget::Relative(5.0)),
+        t if is(t, Key::UpArrow) || is(t, Key::DownArrow) => {
+            let delta = if is(t, Key::UpArrow) {
+                VOLUME_STEP
+            } else {
+                -VOLUME_STEP
+            };
+            let v = (app.state.volume + delta).clamp(0.0, 100.0);
+            app.apply(PlayerCommand::AdjustVolume(delta));
+            let icon = if v <= 0.0 {
+                icons.get_volume_off()
+            } else if v < 50.0 {
+                icons.get_volume_down()
+            } else {
+                icons.get_volume_up()
+            };
+            app.flash(icon, format!("{v:.0}%"));
+        }
+        t if is(t, Key::Home) => seek(app, SeekTarget::Absolute(0.0)),
+        t if is(t, Key::End) => seek(app, SeekTarget::Percent(100.0)),
+        "m" => {
+            let muting = !app.state.muted;
+            app.apply(PlayerCommand::ToggleMute);
+            if muting {
+                app.flash(icons.get_volume_off(), strings.get_muted());
+            } else {
+                app.flash(icons.get_volume_up(), format!("{:.0}%", app.state.volume));
+            }
+        }
+        "f" => app.toggle_fullscreen(),
+        t if is(t, Key::Escape) => {
+            if ui.window().is_fullscreen() {
+                app.toggle_fullscreen();
+            } else {
+                return false;
+            }
+        }
+        "c" => {
+            let has_subs = app.state.tracks_of(TrackKind::Subtitle).next().is_some();
+            if !has_subs {
+                app.flash(icons.get_cc_off(), strings.get_no_subtitles());
+                return true;
+            }
+            let on =
+                app.state.selected(TrackKind::Subtitle).is_some() && app.state.subtitle_visible;
+            app.apply(PlayerCommand::ToggleSubtitle);
+            if on {
+                app.flash(icons.get_cc_off(), strings.get_subtitles_off());
+            } else {
+                app.flash(icons.get_cc_on(), strings.get_subtitles_on());
+            }
+        }
+        "C" => {
+            app.apply(PlayerCommand::CycleSubtitle);
+            app.flash(icons.get_subtitles(), "");
+        }
+        "+" => app.apply(PlayerCommand::ScaleSubtitle(1.1)),
+        "-" => app.apply(PlayerCommand::ScaleSubtitle(1.0 / 1.1)),
+        "a" => {
+            app.apply(PlayerCommand::CycleAudio);
+            app.flash(icons.get_volume_up(), strings.get_audio());
+        }
+        "," => app.apply(PlayerCommand::FrameStep { forward: false }),
+        "." => app.apply(PlayerCommand::FrameStep { forward: true }),
+        "<" | ">" => {
+            let faster = text == ">";
+            let next = vuna_core::command::step_speed(app.state.speed, faster);
+            app.apply(PlayerCommand::StepSpeed { faster });
+            app.flash(icons.get_speed(), format!("{next}x"));
+        }
+        d if d.len() == 1 && d.as_bytes()[0].is_ascii_digit() && !shift => {
+            let percent = (d.as_bytes()[0] - b'0') as f64 * 10.0;
+            seek(app, SeekTarget::Percent(percent));
+        }
+        _ => return false,
+    }
+    app.poke();
+    true
+}

@@ -1,0 +1,39 @@
+// Design tokens (docs/ja/design.md). Controls drawn over video always use the dark tones.
+
+export global Theme {
+    // Accent pair; set from Rust (vuna_core::Accent). Default: Moss.
+    in property <color> accent: #6fd68e;
+    in property <color> accent-on-light: #1f8a47;
+
+    out property <color> bg: #0f0f10;
+    out property <color> surface: #1a1a1c;
+    out property <color> surface-raised: #26262a;
+    out property <color> text: #f2f2f3;
+    out property <color> text-muted: #a1a1a6;
+    out property <color> divider: #ffffff14;
+
+    // Over video
+    out property <color> track: #ffffff33;
+    out property <color> track-hover: #ffffff4d;
+    out property <color> scrim: #000000;
+    out property <color> pill: #141416c7;
+
+    // Type
+    out property <length> font-small: 12px;
+    out property <length> font-body: 14px;
+    out property <length> font-title: 16px;
+
+    // Motion (Material 3 / YouTube)
+    out property <duration> show: 250ms;
+    out property <duration> hide: 100ms;
+    out property <duration> hover: 200ms;
+    out property <duration> quick: 120ms;
+}
+
+// cubic-bezier curves used across the UI
+export global Ease {
+    out property <easing> decelerate: cubic-bezier(0, 0, 0.2, 1);
+    out property <easing> accelerate: cubic-bezier(0.4, 0, 1, 1);
+    out property <easing> standard: cubic-bezier(0.2, 0, 0, 1);
+    out property <easing> seek: cubic-bezier(0.05, 0, 0, 1);
+}

@@ -1,0 +1,146 @@
+// Buttons and small controls drawn over the video.
+
+import { Theme, Ease } from "theme.slint";
+import { Icons } from "icons.slint";
+
+// A round icon button with a tooltip that shows the shortcut as a keycap (like YouTube).
+export component IconButton inherits Rectangle {
+    in property <image> icon;
+    in property <string> label;
+    in property <string> key;          // shortcut shown in the tooltip, e.g. "k"
+    in property <bool> tooltip-above: true;
+    in property <length> icon-size: 24px;
+    in property <bool> tooltip-align-right: false;
+    callback clicked;
+    out property <bool> hovered: ta.has-hover;
+
+    width: 40px;
+    height: 40px;
+    border-radius: 20px;
+    background: ta.pressed ? #ffffff2e : ta.has-hover ? #ffffff1a : #ffffff00;
+    animate background { duration: Theme.quick; easing: Ease.standard; }
+
+    Image {
+        source: root.icon;
+        width: root.icon-size;
+        height: root.icon-size;
+        colorize: white;
+    }
+
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+
+    tip := Rectangle {
+        visible: self.opacity > 0;
+        opacity: ta.has-hover && !ta.pressed ? 1 : 0;
+        animate opacity {
+            delay: ta.has-hover ? 350ms : 0ms;
+            duration: ta.has-hover ? Theme.show : Theme.hide;
+        }
+        x: root.tooltip-align-right ? root.width - self.width : (root.width - self.width) / 2;
+        y: root.tooltip-above ? -self.height - 10px : root.height + 10px;
+        width: row.preferred-width + 20px;
+        height: 28px;
+        border-radius: 6px;
+        background: Theme.pill;
+        row := HorizontalLayout {
+            padding-left: 10px;
+            padding-right: 10px;
+            spacing: 8px;
+            alignment: center;
+            Text {
+                text: root.label;
+                color: white;
+                font-size: Theme.font-small;
+                vertical-alignment: center;
+            }
+            if root.key != "": Rectangle {
+                y: (parent.height - 18px) / 2;
+                height: 18px;
+                width: max(18px, keytext.preferred-width + 10px);
+                border-radius: 4px;
+                border-width: 1px;
+                border-color: #ffffff59;
+                keytext := Text {
+                    text: root.key;
+                    color: white;
+                    font-size: 11px;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+        }
+    }
+}
+
+// Mute button with a slider that slides out on hover (YouTube).
+export component VolumeControl inherits HorizontalLayout {
+    in property <float> volume;   // 0..100
+    in property <bool> muted;
+    callback toggle-mute;
+    callback set-volume(float);
+    out property <bool> hovered: button.hovered || slider-ta.has-hover || slider-ta.pressed;
+
+    property <bool> open: root.hovered;
+    property <float> level: root.muted ? 0 : root.volume / 100;
+
+    spacing: 0px;
+    alignment: start;
+    horizontal-stretch: 0;
+
+    button := IconButton {
+        icon: root.muted || root.volume <= 0 ? Icons.volume-off : root.volume < 50 ? Icons.volume-down : Icons.volume-up;
+        label: root.muted ? @tr("Unmute") : @tr("Mute");
+        key: "m";
+        clicked => {
+            root.toggle-mute();
+        }
+    }
+
+    slider := Rectangle {
+        width: root.open ? 72px : 0px;
+        animate width { duration: Theme.hover; easing: Ease.standard; }
+        height: 40px;
+        clip: true;
+
+        Rectangle {
+            x: 6px;
+            width: 60px;
+            height: 3px;
+            border-radius: 1.5px;
+            background: #ffffff4d;
+            Rectangle {
+                x: 0;
+                width: parent.width * root.level;
+                background: white;
+                border-radius: 1.5px;
+            }
+            Rectangle {
+                x: parent.width * root.level - 6px;
+                width: 12px;
+                height: 12px;
+                border-radius: 6px;
+                background: white;
+            }
+        }
+        slider-ta := TouchArea {
+            mouse-cursor: MouseCursor.pointer;
+            moved => {
+                root.set-volume(clamp((self.mouse-x - 6px) / 60px, 0, 1) * 100);
+            }
+            pointer-event(e) => {
+                if e.kind == PointerEventKind.down {
+                    root.set-volume(clamp((self.mouse-x - 6px) / 60px, 0, 1) * 100);
+                }
+            }
+            scroll-event(e) => {
+                root.set-volume(clamp(root.volume + (e.delta-y > 0 ? 5 : -5), 0, 100));
+                accept
+            }
+        }
+    }
+}

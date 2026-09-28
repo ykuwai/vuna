@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256">
+  <!-- Provisional logo: a play triangle shaped like a beech leaf (vuna ≈ buna, "beech"). -->
+  <defs>
+    <linearGradient id="leaf" x1="0.15" y1="0.1" x2="0.85" y2="0.95">
+      <stop offset="0" stop-color="#9be8b0"/>
+      <stop offset="1" stop-color="#3fae68"/>
+    </linearGradient>
+    <linearGradient id="bg" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#1b1d20"/>
+      <stop offset="1" stop-color="#0e0f11"/>
+    </linearGradient>
+  </defs>
+  <rect width="256" height="256" rx="58" fill="url(#bg)"/>
+  <path d="M92 66 C92 58 100 54 107 58 L190 118 C197 123 197 133 190 138 L107 198 C100 202 92 198 92 190 Z"
+        fill="url(#leaf)"/>
+  <g fill="none" stroke="#0e0f11" stroke-linecap="round" stroke-opacity="0.45">
+    <path d="M104 128 C130 126 152 127 176 128" stroke-width="6"/>
+    <path d="M110 127 L126 103 M132 127 L148 98 M154 128 L166 110" stroke-width="4"/>
+    <path d="M110 129 L126 153 M132 129 L148 158 M154 128 L166 146" stroke-width="4"/>
+  </g>
+</svg>

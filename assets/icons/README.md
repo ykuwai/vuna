@@ -1,0 +1,5 @@
+# Icons
+
+[Material Symbols](https://fonts.google.com/icons) — Rounded, weight 400, from the npm package
+`@material-symbols/svg-400@0.47.5`. Licensed under the Apache License 2.0 (compatible with GPL-3.0).
+`*-fill.svg` is the filled variant. Only the icons vuna uses are vendored here.
