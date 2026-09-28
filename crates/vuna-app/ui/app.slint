@@ -10,6 +10,7 @@ import { SettingsMenu, MenuItem } from "settings.slint";
 import { StartScreen, RecentItem, FolderSection, SidebarFolder } from "start.slint";
 import { TitleBar, ResizeBorders, TabItem } from "titlebar.slint";
 import { ContextMenu } from "context.slint";
+import { AppSidebar } from "sidebar.slint";
 import { Preferences, AccentChoice } from "prefs.slint";
 
 export { Theme, Segment, Icons, PanelItem, MenuItem, RecentItem, TabItem, AccentChoice, FolderSection, SidebarFolder }
@@ -112,7 +113,14 @@ export component AppWindow inherits Window {
     animate panel-shown { duration: Theme.show; easing: Ease.standard; }
     out property <length> video-width: root.width - root.panel-width;
     // Follows the panel's slide animation; mpv draws into this width.
-    out property <length> video-shown-width: root.width - root.panel-shown;
+    // Left sidebar: expanded on Home (unless collapsed), an icon rail while a video plays
+    // (unless expanded with ≡); hidden in full screen.
+    in-out property <bool> player-sidebar-expanded;
+    property <bool> sidebar-rail: root.has-media ? !root.player-sidebar-expanded : root.sidebar-collapsed;
+    out property <length> left-inset: root.fullscreen ? 0px : root.sidebar-rail ? 72px : 232px;
+    property <length> left-shown: root.left-inset;
+    animate left-shown { duration: Theme.hover; easing: Ease.standard; }
+    out property <length> video-shown-width: root.width - root.left-shown - root.panel-shown;
     out property <length> top-inset: root.fullscreen ? 0px : 36px;
 
     // ---- to Rust ----
@@ -186,7 +194,7 @@ export component AppWindow inherits Window {
     // The video, when rendered offscreen (VUNA_FBO): an ordinary image in the layout, drawn
     // 1:1 (mpv already scaled it to exactly this size).
     if root.fbo-mode && root.has-media: Image {
-        x: 0;
+        x: root.left-shown;
         y: root.top-inset;
         width: root.video-shown-width;
         height: root.height - root.top-inset;
@@ -225,27 +233,21 @@ export component AppWindow inherits Window {
 
     // ---- start screen ----
     if !root.has-media: StartScreen {
+        x: root.left-shown;
+        width: root.width - root.left-shown;
         y: root.top-inset;
         height: root.height - root.top-inset;
         page <=> root.home-page;
-        collapsed <=> root.sidebar-collapsed;
         page-title: root.home-page-title;
         recent: root.recent-items;
         folders: root.home-folders;
-        saved-folders: root.saved-folders;
         page-videos: root.page-videos;
         page-folder-saved: root.page-folder-saved;
         open-file => {
             root.open-file();
         }
-        add-folder => {
-            root.add-folder();
-        }
         nav(p) => {
             root.home-nav(p);
-        }
-        open-saved(i) => {
-            root.open-saved-folder(i);
         }
         open-recent(i) => {
             root.open-recent(i);
@@ -296,8 +298,8 @@ export component AppWindow inherits Window {
     // ---- bottom controls ----
     Rectangle {
         visible: root.has-media;
-        x: 0;
-        width: root.width - root.panel-shown;
+        x: root.left-shown;
+        width: root.width - root.left-shown - root.panel-shown;
         y: parent.height - self.height;
         height: 120px;
         opacity: root.controls-visible ? 1 : 0;
@@ -518,6 +520,35 @@ export component AppWindow inherits Window {
         }
     }
 
+    // ---- left sidebar (Home and player) ----
+    AppSidebar {
+        x: 0;
+        y: root.top-inset;
+        height: root.height - root.top-inset;
+        visible: !root.fullscreen;
+        page: root.has-media ? -1 : root.home-page;
+        collapsed: root.sidebar-rail;
+        saved-folders: root.saved-folders;
+        toggle => {
+            if root.has-media {
+                root.player-sidebar-expanded = !root.player-sidebar-expanded;
+            } else {
+                root.sidebar-collapsed = !root.sidebar-collapsed;
+            }
+        }
+        nav(p) => {
+            root.home-nav(p);
+            keys.focus();
+        }
+        open-saved(i) => {
+            root.open-saved-folder(i);
+            keys.focus();
+        }
+        add-folder => {
+            root.add-folder();
+        }
+    }
+
     // ---- title bar (replaces the OS frame) ----
     titlebar := TitleBar {
         y: 0;
@@ -634,7 +665,7 @@ export component AppWindow inherits Window {
     // ---- center bezel (shortcut feedback) ----
     bezel := Rectangle {
         property <bool> on: false;
-        x: (root.width - root.panel-shown - self.width) / 2;
+        x: root.left-shown + (root.width - root.left-shown - root.panel-shown - self.width) / 2;
         y: root.top-inset + (root.height - root.top-inset - self.height) / 2;
         width: 76px;
         height: 76px;
@@ -652,7 +683,7 @@ export component AppWindow inherits Window {
     bezel-label := Rectangle {
         visible: root.bezel-text != "";
         y: root.top-inset + 48px;
-        x: (root.width - root.panel-shown - self.width) / 2;
+        x: root.left-shown + (root.width - root.left-shown - root.panel-shown - self.width) / 2;
         width: bezel-text.preferred-width + 28px;
         height: 36px;
         border-radius: 18px;

@@ -181,12 +181,17 @@ impl App {
         let current = self.current_path();
         // Up to date if it's this folder and it knows the current file. A file added to the
         // folder later makes it list again, once per file (so an unlisted type can't loop).
-        let fresh = self.folder.lock().unwrap().as_ref().is_some_and(|(d, files)| {
-            *d == dir
-                && (files.is_empty()
-                    || current.as_ref().is_none_or(|c| files.contains(c))
-                    || self.folder_relisted_for == current)
-        });
+        let fresh = self
+            .folder
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|(d, files)| {
+                *d == dir
+                    && (files.is_empty()
+                        || current.as_ref().is_none_or(|c| files.contains(c))
+                        || self.folder_relisted_for == current)
+            });
         if fresh {
             return;
         }

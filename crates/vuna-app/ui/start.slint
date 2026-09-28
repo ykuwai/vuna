@@ -340,41 +340,6 @@ component RelatedRow inherits Rectangle {
     }
 }
 
-component NavItem inherits Rectangle {
-    in property <image> icon;
-    in property <string> text;
-    in property <bool> active;
-    in property <bool> collapsed;
-    callback clicked;
-    height: 40px;
-    border-radius: 10px;
-    background: root.active ? #ffffff1a : ta.has-hover ? #ffffff0d : transparent;
-    HorizontalLayout {
-        padding-left: root.collapsed ? (root.width - 22px) / 2 : 12px;
-        spacing: 14px;
-        Image {
-            source: root.icon;
-            width: 22px;
-            height: 22px;
-            y: (parent.height - 22px) / 2;
-            colorize: root.active ? Theme.accent : Theme.text;
-        }
-        if !root.collapsed: Text {
-            text: root.text;
-            color: Theme.text;
-            font-size: 14px;
-            font-weight: root.active ? 600 : 400;
-            vertical-alignment: center;
-            overflow: elide;
-        }
-    }
-    ta := TouchArea {
-        mouse-cursor: MouseCursor.pointer;
-        clicked => {
-            root.clicked();
-        }
-    }
-}
 
 // A grid of cards, positioned by index (Slint has no wrapping layout).
 component CardGrid inherits Rectangle {
@@ -409,14 +374,10 @@ export component StartScreen inherits Rectangle {
     in property <string> page-title;          // folder name on the Folder page
     in property <[RecentItem]> recent;
     in property <[FolderSection]> folders;
-    in property <[SidebarFolder]> saved-folders;
     in property <[RecentItem]> page-videos;
     in property <bool> page-folder-saved;
-    in-out property <bool> collapsed;
     callback open-file;
-    callback add-folder;
     callback nav(int);                        // 0 Home, 1 History
-    callback open-saved(int);
     callback open-recent(int);
     callback remove-recent(int);
     callback open-folder-video(int, int);     // section, index
@@ -430,81 +391,6 @@ export component StartScreen inherits Rectangle {
     background: Theme.bg;
 
     HorizontalLayout {
-        // ---- sidebar ----
-        sidebar := Rectangle {
-            width: root.collapsed ? 72px : 232px;
-            animate width { duration: Theme.hover; easing: Ease.standard; }
-            background: Theme.bg;
-            VerticalLayout {
-                padding: 10px;
-                padding-top: 12px;
-                spacing: 4px;
-                NavItem {
-                    icon: Icons.menu;
-                    text: "";
-                    collapsed: true;
-                    width: 44px;
-                    clicked => {
-                        root.collapsed = !root.collapsed;
-                    }
-                }
-                Rectangle {
-                    height: 6px;
-                }
-                NavItem {
-                    icon: Icons.home;
-                    text: @tr("Home");
-                    active: root.page == 0;
-                    collapsed: root.collapsed;
-                    clicked => {
-                        root.nav(0);
-                    }
-                }
-                NavItem {
-                    icon: Icons.history;
-                    text: @tr("History");
-                    active: root.page == 1;
-                    collapsed: root.collapsed;
-                    clicked => {
-                        root.nav(1);
-                    }
-                }
-                Rectangle {
-                    height: 1px;
-                    background: Theme.divider;
-                }
-                if !root.collapsed: Text {
-                    text: @tr("Folders");
-                    color: Theme.text-muted;
-                    font-size: 12px;
-                    font-weight: 600;
-                    height: 28px;
-                    vertical-alignment: center;
-                    x: 12px;
-                }
-                for f[i] in root.saved-folders: NavItem {
-                    icon: Icons.folder;
-                    text: f.name;
-                    active: f.active;
-                    collapsed: root.collapsed;
-                    clicked => {
-                        root.open-saved(i);
-                    }
-                }
-                NavItem {
-                    icon: Icons.new-folder;
-                    text: @tr("Open folder");
-                    collapsed: root.collapsed;
-                    clicked => {
-                        root.add-folder();
-                    }
-                }
-                Rectangle {
-                    vertical-stretch: 1;
-                }
-            }
-        }
-
         // ---- content ----
         Flickable {
             horizontal-stretch: 1;

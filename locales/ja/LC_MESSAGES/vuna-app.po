@@ -334,3 +334,19 @@ msgstr "フォルダで表示"
 msgctxt "Strings"
 msgid "Path copied"
 msgstr "パスをコピーしました"
+
+msgctxt "AppSidebar"
+msgid "Home"
+msgstr "ホーム"
+
+msgctxt "AppSidebar"
+msgid "History"
+msgstr "履歴"
+
+msgctxt "AppSidebar"
+msgid "Folders"
+msgstr "フォルダ"
+
+msgctxt "AppSidebar"
+msgid "Open folder"
+msgstr "フォルダを開く"

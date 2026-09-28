@@ -137,7 +137,9 @@ fn main() -> Result<(), slint::PlatformError> {
 
     // Video: the visible tab's mpv draws right before Slint paints the controls, either straight
     // into the window (default) or into an offscreen texture shown as an Image (VUNA_FBO=1).
-    let fbo_mode = std::env::var_os("VUNA_FBO").is_some();
+    // Offscreen texture by default (the video then sits between the sidebars); VUNA_DIRECT=1
+    // falls back to drawing straight into the window.
+    let fbo_mode = std::env::var_os("VUNA_DIRECT").is_none();
     ui.set_fbo_mode(fbo_mode);
     {
         let app = app.clone();
