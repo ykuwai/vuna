@@ -74,7 +74,7 @@ ALTER TABLE media ADD COLUMN thumb_time REAL;
 
 /// Folders hidden from the recent-folders list, and the add time of saved folders (`channel`).
 /// Folder paths are normalized: no trailing separator except on a root (`/`, `C:\`).
-const V3: &str = "
+pub(crate) const V3: &str = "
 CREATE TABLE hidden_folder (
     path      TEXT PRIMARY KEY NOT NULL,
     hidden_at INTEGER NOT NULL
@@ -82,7 +82,28 @@ CREATE TABLE hidden_folder (
 ALTER TABLE channel ADD COLUMN created_at INTEGER NOT NULL DEFAULT 0;
 ";
 
-const MIGRATIONS: &[&str] = &[V1, V2, V3];
+/// Playlists: an ordered list of media (by fingerprint, so renames keep membership). A media is in
+/// a playlist at most once. `position` only orders; it need not be contiguous.
+pub(crate) const V4: &str = "
+CREATE TABLE playlist (
+    id         INTEGER PRIMARY KEY,
+    name       TEXT NOT NULL,
+    created_at INTEGER NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+CREATE TABLE playlist_item (
+    id       INTEGER PRIMARY KEY,
+    playlist INTEGER NOT NULL REFERENCES playlist(id) ON DELETE CASCADE,
+    media    TEXT NOT NULL REFERENCES media(id) ON DELETE CASCADE,
+    position REAL NOT NULL,
+    added_at INTEGER NOT NULL,
+    UNIQUE (playlist, media)
+);
+CREATE INDEX playlist_item_order ON playlist_item(playlist, position);
+CREATE INDEX playlist_item_media ON playlist_item(media);
+";
+
+const MIGRATIONS: &[&str] = &[V1, V2, V3, V4];
 
 /// The schema version this build writes.
 pub(crate) const LATEST: i64 = MIGRATIONS.len() as i64;

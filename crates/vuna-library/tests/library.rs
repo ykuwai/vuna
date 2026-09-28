@@ -960,3 +960,294 @@ fn saving_a_folder_unhides_it() {
     lib.remove_saved_folder(Path::new("/v")).unwrap();
     assert_eq!(lib.recent_folders(10).unwrap(), vec![], "still hidden");
 }
+
+// --- favorites list ---------------------------------------------------------------------------
+
+fn open_all(lib: &Library, media: &[&MediaId]) {
+    for m in media {
+        lib.record_open(m, Path::new(&format!("/v/{}.mkv", m.as_str())), "", None)
+            .unwrap();
+    }
+}
+
+#[test]
+fn favorites_newest_first_and_paged() {
+    let (_dir, lib) = open_temp();
+    let (a, b, c) = (id(1), id(2), id(3));
+    open_all(&lib, &[&a, &b, &c]);
+    assert_eq!(lib.favorites(10, 0).unwrap(), vec![]);
+    lib.set_favorite(&a, true).unwrap();
+    lib.set_favorite(&c, true).unwrap();
+    lib.set_favorite(&b, true).unwrap();
+    lib.set_favorite(&a, true).unwrap(); // Already a favorite: keeps its place.
+    let all = lib.favorites(10, 0).unwrap();
+    assert_eq!(media_of(&all), vec![b.clone(), c.clone(), a.clone()]);
+    assert_eq!(all, lib.favorites(usize::MAX, 0).unwrap());
+    let paged: Vec<KnownMedia> = (0..3)
+        .flat_map(|page| lib.favorites(1, page).unwrap())
+        .collect();
+    assert_eq!(paged, all);
+    assert_eq!(lib.favorites(10, 3).unwrap(), vec![]);
+
+    // Fields are the same as in history.
+    let history = lib.history(10, 0).unwrap();
+    assert!(all.iter().all(|f| history.contains(f)));
+
+    // Unfavorite and favorite again: back on top.
+    lib.set_favorite(&a, false).unwrap();
+    lib.set_favorite(&a, true).unwrap();
+    assert_eq!(media_of(&lib.favorites(10, 0).unwrap()), vec![a, b, c]);
+}
+
+#[test]
+fn favorites_use_the_latest_path_and_skip_pathless_media() {
+    let (_dir, lib) = open_temp();
+    let (a, never_opened) = (id(1), id(2));
+    lib.record_open(&a, Path::new("/v/a.mkv"), "A", None)
+        .unwrap();
+    lib.record_open(&a, Path::new("/nas/a.mkv"), "", None)
+        .unwrap();
+    lib.set_favorite(&a, true).unwrap();
+    lib.set_favorite(&never_opened, true).unwrap();
+    let favorites = lib.favorites(10, 0).unwrap();
+    assert_eq!(media_of(&favorites), vec![a.clone()]);
+    assert_eq!(favorites[0].path, PathBuf::from("/nas/a.mkv"));
+
+    // Forgotten from history: hidden but still a favorite.
+    lib.remove_from_history(&a).unwrap();
+    assert_eq!(lib.favorites(10, 0).unwrap(), vec![]);
+    assert!(lib.is_favorite(&a).unwrap());
+    lib.record_open(&never_opened, Path::new("/v/b.mkv"), "", None)
+        .unwrap();
+    assert_eq!(media_of(&lib.favorites(10, 0).unwrap()), vec![never_opened]);
+}
+
+#[test]
+fn toggle_favorite_returns_the_new_state() {
+    let (_dir, lib) = open_temp();
+    let m = id(1);
+    assert!(lib.toggle_favorite(&m).unwrap());
+    assert!(lib.is_favorite(&m).unwrap());
+    assert!(!lib.toggle_favorite(&m).unwrap());
+    assert!(!lib.is_favorite(&m).unwrap());
+    assert!(lib.toggle_favorite(&m).unwrap());
+    assert!(lib.is_favorite(&m).unwrap());
+}
+
+// --- playlists --------------------------------------------------------------------------------
+
+#[test]
+fn playlist_create_rename_delete() {
+    let (_dir, lib) = open_temp();
+    assert_eq!(lib.playlists().unwrap(), vec![]);
+    let before = now();
+    let list = lib.create_playlist("  Watch later ").unwrap();
+    let playlists = lib.playlists().unwrap();
+    assert_eq!(playlists.len(), 1);
+    let p = &playlists[0];
+    assert_eq!(
+        (p.id, p.name.as_str(), p.count, p.cover.as_ref()),
+        (list, "Watch later", 0, None)
+    );
+    assert!(p.updated_at >= before && p.updated_at <= now());
+
+    for blank in ["", "   ", "\t\n"] {
+        assert!(matches!(
+            lib.create_playlist(blank),
+            Err(Error::InvalidInput(_))
+        ));
+        assert!(matches!(
+            lib.rename_playlist(list, blank),
+            Err(Error::InvalidInput(_))
+        ));
+    }
+    assert_eq!(lib.playlists().unwrap().len(), 1);
+
+    lib.rename_playlist(list, " Later ").unwrap();
+    assert_eq!(lib.playlists().unwrap()[0].name, "Later");
+    // Names need not be unique.
+    let twin = lib.create_playlist("Later").unwrap();
+    assert_ne!(twin, list);
+    assert_eq!(lib.playlists().unwrap().len(), 2);
+
+    lib.delete_playlist(list).unwrap();
+    let ids: Vec<i64> = lib.playlists().unwrap().iter().map(|p| p.id).collect();
+    assert_eq!(ids, vec![twin]);
+    for result in [
+        lib.delete_playlist(list),
+        lib.rename_playlist(list, "x"),
+        lib.add_to_playlist(list, &id(1)),
+        lib.remove_from_playlist(list, &id(1)),
+        lib.move_in_playlist(list, &id(1), 0),
+    ] {
+        assert!(matches!(result, Err(Error::NotFound)), "{result:?}");
+    }
+    assert!(matches!(lib.playlist_items(list), Err(Error::NotFound)));
+}
+
+#[test]
+fn playlist_items_in_order_and_unique() {
+    let (_dir, lib) = open_temp();
+    let (a, b, c) = (id(1), id(2), id(3));
+    open_all(&lib, &[&a, &b, &c]);
+    let list = lib.create_playlist("P").unwrap();
+    let other = lib.create_playlist("Q").unwrap();
+    assert_eq!(lib.playlist_items(list).unwrap(), vec![]);
+    for m in [&b, &a, &c, &a, &b] {
+        lib.add_to_playlist(list, m).unwrap();
+    }
+    lib.add_to_playlist(other, &a).unwrap();
+
+    let items = lib.playlist_items(list).unwrap();
+    assert_eq!(media_of(&items), vec![b.clone(), a.clone(), c.clone()]);
+    let history = lib.history(10, 0).unwrap();
+    assert!(items.iter().all(|i| history.contains(i)));
+
+    let p = lib
+        .playlists()
+        .unwrap()
+        .into_iter()
+        .find(|p| p.id == list)
+        .unwrap();
+    assert_eq!((p.count, p.cover), (3, Some(b.clone())));
+    assert_eq!(lib.playlists_containing(&a).unwrap(), vec![list, other]);
+    assert_eq!(lib.playlists_containing(&c).unwrap(), vec![list]);
+    assert_eq!(lib.playlists_containing(&id(9)).unwrap(), Vec::<i64>::new());
+
+    lib.remove_from_playlist(list, &a).unwrap();
+    lib.remove_from_playlist(list, &a).unwrap(); // Not in it any more: fine.
+    assert_eq!(
+        media_of(&lib.playlist_items(list).unwrap()),
+        vec![b.clone(), c.clone()]
+    );
+    assert_eq!(lib.playlists_containing(&a).unwrap(), vec![other]);
+
+    // Re-adding appends at the end.
+    lib.add_to_playlist(list, &a).unwrap();
+    assert_eq!(media_of(&lib.playlist_items(list).unwrap()), vec![b, c, a]);
+}
+
+#[test]
+fn move_in_playlist_reorders() {
+    let (_dir, lib) = open_temp();
+    let (a, b, c, d) = (id(1), id(2), id(3), id(4));
+    open_all(&lib, &[&a, &b, &c, &d]);
+    let list = lib.create_playlist("P").unwrap();
+    for m in [&a, &b, &c, &d] {
+        lib.add_to_playlist(list, m).unwrap();
+    }
+    let order = |lib: &Library| media_of(&lib.playlist_items(list).unwrap());
+
+    lib.move_in_playlist(list, &d, 0).unwrap();
+    assert_eq!(
+        order(&lib),
+        vec![d.clone(), a.clone(), b.clone(), c.clone()]
+    );
+    lib.move_in_playlist(list, &d, 2).unwrap();
+    assert_eq!(
+        order(&lib),
+        vec![a.clone(), b.clone(), d.clone(), c.clone()]
+    );
+    lib.move_in_playlist(list, &a, 99).unwrap();
+    assert_eq!(
+        order(&lib),
+        vec![b.clone(), d.clone(), c.clone(), a.clone()]
+    );
+    lib.move_in_playlist(list, &c, 2).unwrap();
+    assert_eq!(
+        order(&lib),
+        vec![b.clone(), d.clone(), c.clone(), a.clone()]
+    );
+
+    // Adding after a move still appends.
+    let e = id(5);
+    open_all(&lib, &[&e]);
+    lib.add_to_playlist(list, &e).unwrap();
+    assert_eq!(order(&lib), vec![b, d, c, a, e]);
+
+    assert!(matches!(
+        lib.move_in_playlist(list, &id(9), 0),
+        Err(Error::NotFound)
+    ));
+}
+
+#[test]
+fn playlist_hides_media_without_a_path() {
+    let (_dir, lib) = open_temp();
+    let (a, b, c) = (id(1), id(2), id(3));
+    open_all(&lib, &[&a, &b, &c]);
+    let list = lib.create_playlist("P").unwrap();
+    for m in [&a, &b, &c] {
+        lib.add_to_playlist(list, m).unwrap();
+    }
+    lib.remove_from_history(&a).unwrap();
+    lib.remove_from_history(&b).unwrap();
+    let order = |lib: &Library| media_of(&lib.playlist_items(list).unwrap());
+    assert_eq!(order(&lib), vec![c.clone()]);
+    let p = lib.playlists().unwrap().remove(0);
+    assert_eq!((p.count, p.cover), (1, Some(c.clone())));
+    assert_eq!(lib.playlists_containing(&a).unwrap(), vec![list]);
+
+    // A media added without ever being opened is kept but not listed.
+    let never_opened = id(4);
+    lib.add_to_playlist(list, &never_opened).unwrap();
+    assert_eq!(order(&lib), vec![c.clone()]);
+
+    // Indexes refer to the listed items.
+    lib.record_open(&b, Path::new("/v/b2.mkv"), "", None)
+        .unwrap();
+    assert_eq!(order(&lib), vec![b.clone(), c.clone()]);
+    lib.move_in_playlist(list, &c, 0).unwrap();
+    assert_eq!(order(&lib), vec![c.clone(), b.clone()]);
+    lib.move_in_playlist(list, &c, 1).unwrap();
+    assert_eq!(order(&lib), vec![b.clone(), c.clone()]);
+
+    // Hidden items come back where they were.
+    open_all(&lib, &[&a, &never_opened]);
+    assert_eq!(order(&lib), vec![a, b, c, never_opened]);
+}
+
+#[test]
+fn playlists_follow_renamed_files() {
+    let (_dir, lib) = open_temp();
+    let (a, b) = (id(1), id(2));
+    lib.record_open(&a, Path::new("/v/a.mkv"), "A", None)
+        .unwrap();
+    lib.record_open(&b, Path::new("/v/b.mkv"), "B", None)
+        .unwrap();
+    let list = lib.create_playlist("P").unwrap();
+    lib.add_to_playlist(list, &a).unwrap();
+    lib.add_to_playlist(list, &b).unwrap();
+    lib.set_favorite(&a, true).unwrap();
+
+    lib.rename_path(Path::new("/v/a.mkv"), Path::new("/v/moved/a2.mkv"))
+        .unwrap();
+    let items = lib.playlist_items(list).unwrap();
+    assert_eq!(media_of(&items), vec![a.clone(), b]);
+    assert_eq!(items[0].path, PathBuf::from("/v/moved/a2.mkv"));
+    assert_eq!(lib.playlists_containing(&a).unwrap(), vec![list]);
+    assert_eq!(
+        lib.favorites(10, 0).unwrap()[0].path,
+        PathBuf::from("/v/moved/a2.mkv")
+    );
+}
+
+#[test]
+fn deleting_a_playlist_keeps_media_and_other_playlists() {
+    let (_dir, lib) = open_temp();
+    let a = id(1);
+    open_all(&lib, &[&a]);
+    let (gone, kept) = (
+        lib.create_playlist("Gone").unwrap(),
+        lib.create_playlist("Kept").unwrap(),
+    );
+    lib.add_to_playlist(gone, &a).unwrap();
+    lib.add_to_playlist(kept, &a).unwrap();
+    lib.delete_playlist(gone).unwrap();
+    assert_eq!(lib.playlists_containing(&a).unwrap(), vec![kept]);
+    assert_eq!(
+        media_of(&lib.playlist_items(kept).unwrap()),
+        vec![a.clone()]
+    );
+    assert_eq!(media_of(&lib.history(10, 0).unwrap()), vec![a]);
+}

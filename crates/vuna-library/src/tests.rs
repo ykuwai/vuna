@@ -31,7 +31,7 @@ fn connection_settings() {
     assert_eq!(pragma::<i64>(&lib, "foreign_keys"), 1);
     assert_eq!(pragma::<i64>(&lib, "busy_timeout"), 5000);
     assert_eq!(pragma::<i64>(&lib, "user_version"), schema::LATEST);
-    assert_eq!(schema::LATEST, 3);
+    assert_eq!(schema::LATEST, 4);
 }
 
 #[test]
@@ -356,7 +356,7 @@ fn v2_database_migrates_in_place() {
     }
 
     let lib = Library::open(&path).unwrap();
-    assert_eq!(pragma::<i64>(&lib, "user_version"), 3);
+    assert_eq!(pragma::<i64>(&lib, "user_version"), schema::LATEST);
 
     let old = FolderEntry {
         path: PathBuf::from("/v/pinned"),
@@ -407,8 +407,178 @@ fn v2_database_migrates_in_place() {
     // Reopening a migrated database is a no-op.
     drop(lib);
     let lib = Library::open(&path).unwrap();
-    assert_eq!(pragma::<i64>(&lib, "user_version"), 3);
+    assert_eq!(pragma::<i64>(&lib, "user_version"), schema::LATEST);
     assert_eq!(lib.saved_folders().unwrap().len(), 2);
+}
+
+#[test]
+fn v3_database_migrates_in_place() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(DB_FILE);
+    let (a, b) = (id(1), id(2));
+    {
+        // A database as the v3 build left it: the frozen v1 + v2 + v3 schema.
+        let conn = Connection::open(&path).unwrap();
+        conn.execute_batch(schema::V1).unwrap();
+        conn.execute_batch(schema::V2).unwrap();
+        conn.execute_batch(schema::V3).unwrap();
+        conn.pragma_update(None, "user_version", 3).unwrap();
+        for (media, title, file, seq) in [(&a, "A", "/v/a.mkv", 1), (&b, "B", "/v/b.mkv", 2)] {
+            conn.execute(
+                "INSERT INTO media (id, title, duration, first_seen, thumb_time)
+                 VALUES (?1, ?2, 60.0, 7, 5.0)",
+                params![media.as_str(), title],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO media_path (media, path, last_seen, seq) VALUES (?1, ?2, 8, ?3)",
+                params![media.as_str(), file, seq],
+            )
+            .unwrap();
+        }
+        conn.execute(
+            "INSERT INTO favorite (media, created_at) VALUES (?1, 10)",
+            [a.as_str()],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO bookmark (media, time, title, created_at, kind)
+             VALUES (?1, 12.0, 'kept', 11, 'scene')",
+            [a.as_str()],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO hidden_folder (path, hidden_at) VALUES ('/hidden', 12)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO channel (path, name, sort, created_at) VALUES ('/v', 'v', 1, 13)",
+            [],
+        )
+        .unwrap();
+    }
+
+    let lib = Library::open(&path).unwrap();
+    assert_eq!(pragma::<i64>(&lib, "user_version"), schema::LATEST);
+
+    // Old data is intact.
+    assert_eq!(
+        media_ids(&lib.history(10, 0).unwrap()),
+        vec![b.clone(), a.clone()]
+    );
+    assert_eq!(media_ids(&lib.favorites(10, 0).unwrap()), vec![a.clone()]);
+    let bookmarks = lib.bookmarks(&a).unwrap();
+    assert_eq!(
+        (bookmarks[0].title.as_deref(), bookmarks[0].kind),
+        (Some("kept"), BookmarkKind::Scene)
+    );
+    assert_eq!(
+        lib.saved_folders().unwrap(),
+        vec![FolderEntry {
+            path: PathBuf::from("/v"),
+            last_used: 13
+        }]
+    );
+    lib.save_folder(Path::new("/hidden")).unwrap();
+    assert_eq!(lib.saved_folders().unwrap().len(), 2);
+
+    // The new tables work on the migrated database.
+    let list = lib.create_playlist("Mix").unwrap();
+    lib.add_to_playlist(list, &b).unwrap();
+    lib.add_to_playlist(list, &a).unwrap();
+    assert_eq!(
+        media_ids(&lib.playlist_items(list).unwrap()),
+        vec![b.clone(), a.clone()]
+    );
+    assert_eq!(lib.playlists_containing(&a).unwrap(), vec![list]);
+
+    // Reopening a migrated database is a no-op.
+    drop(lib);
+    let lib = Library::open(&path).unwrap();
+    assert_eq!(pragma::<i64>(&lib, "user_version"), schema::LATEST);
+    assert_eq!(lib.playlist_items(list).unwrap().len(), 2);
+}
+
+fn media_ids(hits: &[KnownMedia]) -> Vec<MediaId> {
+    hits.iter().map(|h| h.media.clone()).collect()
+}
+
+#[test]
+fn playlists_most_recently_updated_first() {
+    let (_dir, lib) = open_temp();
+    let (x, y, z) = (
+        lib.create_playlist("X").unwrap(),
+        lib.create_playlist("Y").unwrap(),
+        lib.create_playlist("Z").unwrap(),
+    );
+    let order =
+        |lib: &Library| -> Vec<i64> { lib.playlists().unwrap().iter().map(|p| p.id).collect() };
+    // Same second: the newest playlist first.
+    assert_eq!(order(&lib), vec![z, y, x]);
+
+    let age = |lib: &Library| {
+        lib.lock()
+            .execute("UPDATE playlist SET updated_at = 100 + id", [])
+            .unwrap();
+    };
+    let updated_at = |lib: &Library, id: i64| -> i64 {
+        lib.lock()
+            .query_row("SELECT updated_at FROM playlist WHERE id = ?1", [id], |r| {
+                r.get(0)
+            })
+            .unwrap()
+    };
+    let media = id(1);
+    lib.record_open(&media, Path::new("/v/a.mkv"), "", None)
+        .unwrap();
+
+    // Each kind of change moves the playlist to the top.
+    age(&lib);
+    lib.add_to_playlist(x, &media).unwrap();
+    assert_eq!(order(&lib), vec![x, z, y]);
+
+    age(&lib);
+    lib.rename_playlist(y, "Why").unwrap();
+    assert_eq!(order(&lib), vec![y, z, x]);
+
+    age(&lib);
+    lib.add_to_playlist(z, &media).unwrap();
+    lib.add_to_playlist(z, &id(2)).unwrap();
+    age(&lib);
+    lib.move_in_playlist(z, &id(2), 0).unwrap();
+    assert_eq!(order(&lib)[0], z);
+
+    age(&lib);
+    lib.remove_from_playlist(x, &media).unwrap();
+    assert_eq!(order(&lib)[0], x);
+
+    // No-ops do not.
+    age(&lib);
+    lib.add_to_playlist(z, &media).unwrap();
+    lib.remove_from_playlist(x, &media).unwrap();
+    assert_eq!(updated_at(&lib, z), 100 + z);
+    assert_eq!(updated_at(&lib, x), 100 + x);
+    assert_eq!(order(&lib), vec![z, y, x]);
+}
+
+#[test]
+fn deleting_media_rows_cascades_to_playlists() {
+    let (_dir, lib) = open_temp();
+    let list = lib.create_playlist("P").unwrap();
+    lib.add_to_playlist(list, &id(1)).unwrap();
+    lib.add_to_playlist(list, &id(2)).unwrap();
+    lib.lock()
+        .execute("DELETE FROM media WHERE id = ?1", [id(1).as_str()])
+        .unwrap();
+    assert_eq!(lib.playlists_containing(&id(1)).unwrap(), Vec::<i64>::new());
+    assert_eq!(lib.playlists_containing(&id(2)).unwrap(), vec![list]);
+    lib.delete_playlist(list).unwrap();
+    let items: i64 = lib
+        .lock()
+        .query_row("SELECT COUNT(*) FROM playlist_item", [], |row| row.get(0))
+        .unwrap();
+    assert_eq!(items, 0);
 }
 
 /// 50k known paths over 1,500 folders (a third Windows-style), 50 of them hidden.
