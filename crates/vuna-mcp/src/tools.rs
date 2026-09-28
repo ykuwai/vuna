@@ -552,10 +552,22 @@ impl VunaServer {
 #[tool_handler(router = self.tool_router)]
 impl ServerHandler for VunaServer {
     fn get_info(&self) -> ServerConfig {
-        ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
-            .with_server_info(Implementation::new("vuna", env!("CARGO_PKG_VERSION")))
-            .with_instructions(INSTRUCTIONS)
+        server_info()
     }
+}
+
+/// What `initialize` answers: name, version, capabilities and instructions. Shared by the HTTP
+/// server and the stdio bridge, which answers it without asking the app.
+pub(crate) fn server_info() -> ServerConfig {
+    ServerConfig::new(ServerCapabilities::builder().enable_tools().build())
+        .with_server_info(Implementation::new("vuna", env!("CARGO_PKG_VERSION")))
+        .with_instructions(INSTRUCTIONS)
+}
+
+/// The tool definitions, straight from the router (no `Host` needed). The stdio bridge lists
+/// these while the app is not running.
+pub(crate) fn tool_list() -> Vec<rmcp::model::Tool> {
+    VunaServer::router().list_all()
 }
 
 fn respond(result: Result<Value, String>) -> CallToolResult {

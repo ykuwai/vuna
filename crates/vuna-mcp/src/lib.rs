@@ -1,10 +1,19 @@
 //! vuna's MCP server (Streamable HTTP on 127.0.0.1). The app implements [`Host`]; the server
 //! translates MCP tool calls into `Host` calls.
 //!
+//! MCP clients don't talk to that endpoint directly: they run `vuna mcp`, a standard stdio MCP
+//! server ([`run_stdio_bridge`]) that forwards to the running app, so no URL or token ends up in
+//! the client's configuration. [`claude_add_command`] and [`mcp_json`] give the snippets.
+//!
 //! The API below is the contract between this crate and `vuna-app`.
 
+mod bridge;
 mod http;
 mod tools;
+
+pub use bridge::{
+    BridgeConfig, LaunchApp, claude_add_command, mcp_json, run_stdio_bridge, serve_bridge,
+};
 
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -78,7 +87,9 @@ impl ServerHandle {
         self.port
     }
 
-    /// The command the user runs once to connect Claude Code.
+    /// The HTTP form of the Claude Code command, with the token in it. Superseded by the stdio
+    /// form, [`crate::claude_add_command`] (and [`crate::mcp_json`]), which keeps the token out
+    /// of client configuration.
     pub fn claude_add_command(&self) -> String {
         format!(
             "claude mcp add --transport http vuna http://127.0.0.1:{}{} --header \"Authorization: Bearer {}\"",

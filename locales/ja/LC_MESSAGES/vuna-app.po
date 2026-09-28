@@ -318,3 +318,7 @@ msgstr "消去"
 msgctxt "StartScreen"
 msgid "Cancel"
 msgstr "キャンセル"
+
+msgctxt "Preferences"
+msgid "The assistant starts vuna if it isn't running."
+msgstr "vuna が起動していないときは、AI からの操作で自動的に起動します。"

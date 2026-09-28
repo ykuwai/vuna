@@ -34,13 +34,6 @@ const VIDEO_EXTENSIONS: &[&str] = &[
     "vob", "ogv", "3gp", "divx", "rmvb",
 ];
 
-/// A generic MCP client configuration (`mcp.json`) for vuna's server.
-fn mcp_json(port: u16, token: &str) -> String {
-    format!(
-        "{{\n  \"mcpServers\": {{\n    \"vuna\": {{\n      \"type\": \"http\",\n      \"url\": \"http://127.0.0.1:{port}/mcp\",\n      \"headers\": {{ \"Authorization\": \"Bearer {token}\" }}\n    }}\n  }}\n}}"
-    )
-}
-
 /// After we hand a move/resize to the window manager, it owns the pointer and our window never
 /// sees the button release. Slint would keep the title bar's touch area "pressed" and route every
 /// later click to it (the window then felt stuck in drag mode). Tell Slint the button went up,
@@ -60,7 +53,44 @@ fn release_pointer_after_wm_grab(weak: &slint::Weak<AppWindow>) {
     });
 }
 
+/// `vuna mcp`: a standard stdio MCP server for AI assistants (Claude Code etc.). It relays to
+/// the running vuna window, starting vuna if needed. Nothing may be printed to stdout here: it
+/// carries the protocol.
+fn run_mcp_bridge() -> Result<(), slint::PlatformError> {
+    tracing_subscriber::fmt()
+        .with_writer(std::io::stderr)
+        .with_env_filter(
+            tracing_subscriber::EnvFilter::try_from_env("VUNA_LOG")
+                .unwrap_or_else(|_| "warn".into()),
+        )
+        .init();
+    let exe = std::env::current_exe().map_err(|e| slint::PlatformError::Other(e.to_string()))?;
+    let launch: vuna_mcp::LaunchApp = Box::new(move || {
+        let mut cmd = std::process::Command::new(&exe);
+        cmd.stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        #[cfg(unix)]
+        {
+            use std::os::unix::process::CommandExt;
+            cmd.process_group(0);
+        }
+        cmd.spawn().map(|_| ())
+    });
+    vuna_mcp::run_stdio_bridge(vuna_mcp::BridgeConfig {
+        port: vuna_mcp::DEFAULT_PORT,
+        token: mcp_host::load_or_create_token(),
+        launch_app: Some(launch),
+    })
+    .map_err(|e| slint::PlatformError::Other(e.to_string()))
+}
+
 fn main() -> Result<(), slint::PlatformError> {
+    // Before anything else (logging to stdout, single-instance forwarding): `vuna mcp`.
+    if std::env::args_os().nth(1).is_some_and(|a| a == "mcp") {
+        return run_mcp_bridge();
+    }
+
     tracing_subscriber::fmt()
         .with_env_filter(
             tracing_subscriber::EnvFilter::try_from_env("VUNA_LOG")
@@ -476,8 +506,11 @@ fn main() -> Result<(), slint::PlatformError> {
         };
         match vuna_mcp::spawn(Arc::new(host), config) {
             Ok(handle) => {
-                ui.set_mcp_command(handle.claude_add_command().into());
-                ui.set_mcp_json(mcp_json(handle.port(), &token).into());
+                // Standard stdio form: the assistant runs `vuna mcp`, which relays to this window.
+                if let Ok(exe) = std::env::current_exe() {
+                    ui.set_mcp_command(vuna_mcp::claude_add_command(&exe).into());
+                    ui.set_mcp_json(vuna_mcp::mcp_json(&exe).into());
+                }
                 tracing::info!("MCP server on 127.0.0.1:{}", handle.port());
                 Some(handle)
             }

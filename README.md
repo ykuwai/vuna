@@ -34,13 +34,17 @@ cargo run --release -p vuna-app -- path/to/video.mkv
 cargo xtask install-desktop  # Linux: app menu entry + dock icon for the release build
 ```
 
-### Connect Claude Code
+### Connect an AI assistant (MCP)
 
-vuna runs an MCP server on `127.0.0.1:47811` while it is open. The settings menu (gear → AI assistant)
-shows the one-time command, which looks like:
+`vuna mcp` is a standard stdio MCP server. It relays to the vuna window (and starts vuna if it
+isn't running). Settings (gear, top right) shows both forms with the real path to copy:
 
 ```sh
-claude mcp add --transport http vuna http://127.0.0.1:47811/mcp --header "Authorization: Bearer <token>"
+claude mcp add vuna -- /path/to/vuna mcp
+```
+
+```json
+{ "mcpServers": { "vuna": { "command": "/path/to/vuna", "args": ["mcp"] } } }
 ```
 
 ## Documentation
