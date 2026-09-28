@@ -57,9 +57,11 @@ const SW_ALIGN: usize = 64;
 const STRIDE: usize = (THUMB_W * 4).next_multiple_of(SW_ALIGN);
 
 /// Median keyframe gap (seconds) above which keyframes cannot mark cuts: switch to dense mode.
-const LONG_GOP: f64 = 10.0;
+/// Well above x264/x265's default maximum (250 frames: 10.4 s at 24 fps), which a static opening
+/// of a film can hit several times in a row.
+const LONG_GOP: f64 = 15.0;
 /// Keyframe gaps to look at before deciding between keyframe and dense mode.
-const GOP_PROBE_GAPS: usize = 4;
+const GOP_PROBE_GAPS: usize = 8;
 /// Two reported cuts are at least this far apart (seconds); flashes and flicker don't spam.
 const MIN_CUT_SPACING: f64 = 2.0;
 /// Keyframe mode: minimum [`score`] between consecutive keyframes for a cut. On the synthetic
@@ -604,6 +606,8 @@ impl Engine {
                 ("sid", "no"),
                 ("keep-open", "no"),
                 ("untimed", "yes"),
+                // Rotation would move the timestamp rows; orientation does not matter here.
+                ("video-rotate", "no"),
                 ("framedrop", "no"),
                 ("config", "no"),
                 ("terminal", "no"),
@@ -1005,11 +1009,20 @@ mod tests {
         assert_eq!(probe.finish(Some(60.0)), Mode::Dense);
 
         let mut probe = GopProbe::default();
-        let verdicts: Vec<_> = [0.0, 6.0, 11.0, 15.8, 18.0]
+        let verdicts: Vec<_> = [0.0, 6.0, 11.0, 15.8, 18.0, 22.0, 30.0, 35.0, 37.9]
             .into_iter()
             .map(|t| probe.push(t))
             .collect();
         assert_eq!(verdicts.last(), Some(&Some(Mode::Keyframes)));
+        assert!(verdicts[..8].iter().all(Option::is_none));
+
+        // A static film opening with x264's default keyint (250 frames at 23.976 fps).
+        let mut probe = GopProbe::default();
+        let verdict = (0..=8)
+            .map(|i| probe.push(f64::from(i) * 250.0 / 23.976))
+            .last()
+            .flatten();
+        assert_eq!(verdict, Some(Mode::Keyframes));
     }
 
     #[test]

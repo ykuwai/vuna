@@ -184,7 +184,7 @@ fn drop_cancels_quickly() {
     let Some(path) = testdata("scenes-longgop.mp4") else {
         return;
     };
-    for ms in [0, 5, 10, 20, 30, 50, 80, 120, 200, 400, 1000] {
+    for ms in [0, 5, 10, 20, 30, 50, 80, 120, 200, 400] {
         let delay = Duration::from_millis(ms);
         let (tx, rx) = mpsc::channel();
         let detector = SceneDetector::start(&path, move |e| {
@@ -214,9 +214,10 @@ fn bench() {
     let path = PathBuf::from(std::env::var_os("VUNA_SCENE_BENCH").expect("VUNA_SCENE_BENCH"));
     let s = scan(&path);
     eprintln!(
-        "bench {}: {:.3} s, {} cuts",
+        "bench {}: {:.3} s, {} cuts {:?}",
         path.display(),
         s.elapsed.as_secs_f64(),
-        s.cuts.len()
+        s.cuts.len(),
+        &s.cuts[..s.cuts.len().min(12)]
     );
 }

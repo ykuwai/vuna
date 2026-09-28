@@ -38,11 +38,11 @@ const SCENE_SHOTS: [(&str, u32); 9] = [
     ("smptehdbars=s=1920x1080:r=30", 150),
     ("mandelbrot=s=640x360:r=30", 210),
     (
-        "cellauto=s=480x270:r=30:rule=110:random_fill_ratio=0.5:scroll=1",
+        "cellauto=s=480x270:r=30:rule=110:random_fill_ratio=0.5:random_seed=11:scroll=1",
         120,
     ),
     (
-        "life=s=480x270:r=30:mold=10:ratio=0.2:life_color=#40ff40:death_color=#802020:mold_color=#202080",
+        "life=s=480x270:r=30:mold=10:ratio=0.2:seed=5:life_color=#40ff40:death_color=#802020:mold_color=#202080",
         150,
     ),
     ("color=c=0xc04020:s=1920x1080:r=30", 90),
