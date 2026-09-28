@@ -4,6 +4,7 @@
 mod app;
 mod folder;
 mod history;
+mod instance;
 mod keys;
 mod mcp_host;
 mod tab;
@@ -46,6 +47,14 @@ fn main() -> Result<(), slint::PlatformError> {
         )
         .init();
 
+    // `vuna a.mp4 b.mkv`: the first file opens, the rest open in tabs. If vuna is already
+    // running, it gets the files (as new tabs) and this process exits.
+    let initial_paths: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).collect();
+    let token = mcp_host::load_or_create_token();
+    if instance::forward_to_running(&initial_paths, &token) {
+        return Ok(());
+    }
+
     // Pin the winit backend: the video underlay and window-event hooks rely on it.
     slint::BackendSelector::new()
         .backend_name("winit".into())
@@ -64,8 +73,6 @@ fn main() -> Result<(), slint::PlatformError> {
         .select()?;
 
     let ui = AppWindow::new()?;
-    // `vuna a.mp4 b.mkv`: the first file opens, the rest open in tabs.
-    let initial_paths: Vec<PathBuf> = std::env::args_os().skip(1).map(PathBuf::from).collect();
 
     // Player → UI: state changes of any tab are coalesced into one refresh (`sync-tick`).
     let dirty = Arc::new(AtomicBool::new(false));
@@ -369,7 +376,7 @@ fn main() -> Result<(), slint::PlatformError> {
         ui.on_mcp_tick(move || mcp_host::drain(&mut a.borrow_mut(), &queue));
         let config = vuna_mcp::ServerConfig {
             port: vuna_mcp::DEFAULT_PORT,
-            token: mcp_host::load_or_create_token(),
+            token: token.clone(),
         };
         match vuna_mcp::spawn(Arc::new(host), config) {
             Ok(handle) => {
@@ -413,6 +420,34 @@ fn main() -> Result<(), slint::PlatformError> {
         });
     }
     app.borrow().refresh_history();
+
+    // Files from later launches open as new tabs; the window comes to the front.
+    {
+        let pending: Arc<std::sync::Mutex<Vec<PathBuf>>> = Arc::default();
+        let a = app.clone();
+        let queue = pending.clone();
+        ui.on_instance_tick(move || {
+            let paths: Vec<PathBuf> = std::mem::take(&mut *queue.lock().unwrap());
+            let mut app = a.borrow_mut();
+            for path in &paths {
+                app.open_in_new_tab(path);
+            }
+            let ui = app.ui();
+            ui.window().set_minimized(false);
+            ui.window()
+                .with_winit_window(|w: &winit::window::Window| w.focus_window());
+        });
+        let weak = ui.as_weak();
+        instance::listen(token.clone(), move |paths| {
+            pending.lock().unwrap().extend(paths);
+            let weak = weak.clone();
+            let _ = slint::invoke_from_event_loop(move || {
+                if let Some(ui) = weak.upgrade() {
+                    ui.invoke_instance_tick();
+                }
+            });
+        });
+    }
 
     for (i, path) in initial_paths.iter().enumerate() {
         if i == 0 {
