@@ -171,6 +171,7 @@ export component AppWindow inherits Window {
     callback hide-folder(int);
     callback open-page-video(int);
     callback save-page-folder;
+    callback clear-history;
     callback settings-pick(int, int);
     callback seek-hover(float);
     callback scrub(float);
@@ -250,6 +251,9 @@ export component AppWindow inherits Window {
         }
         save-page-folder => {
             root.save-page-folder();
+        }
+        clear-history => {
+            root.clear-history();
         }
     }
 

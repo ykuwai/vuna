@@ -302,3 +302,19 @@ msgstr "シーンを検出中…"
 msgctxt "Strings"
 msgid "found"
 msgstr "件"
+
+msgctxt "StartScreen"
+msgid "Clear all history"
+msgstr "履歴をすべて消去"
+
+msgctxt "StartScreen"
+msgid "Clear everything you've watched?"
+msgstr "見た記録をすべて消去しますか？"
+
+msgctxt "StartScreen"
+msgid "Clear"
+msgstr "消去"
+
+msgctxt "StartScreen"
+msgid "Cancel"
+msgstr "キャンセル"

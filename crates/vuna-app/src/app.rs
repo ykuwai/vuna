@@ -717,6 +717,19 @@ impl App {
         }
     }
 
+    /// History page: forget every watched video (bookmarks and favorites stay).
+    pub fn clear_history(&mut self) {
+        let Some(lib) = self.library.clone() else {
+            return;
+        };
+        for k in lib.history(100_000, 0).unwrap_or_default() {
+            if let Err(e) = lib.remove_from_history(&k.media) {
+                tracing::warn!("remove_from_history: {e}");
+            }
+        }
+        self.refresh_history();
+    }
+
     /// x on a folder section: stop suggesting it on Home.
     pub fn hide_home_folder(&mut self, section: usize) {
         let dir = self

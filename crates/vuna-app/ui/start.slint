@@ -409,6 +409,8 @@ export component StartScreen inherits Rectangle {
     callback hide-folder(int);
     callback open-page-video(int);
     callback save-page-folder;
+    callback clear-history;
+    property <bool> confirm-clear;
 
     background: Theme.bg;
 
@@ -509,6 +511,37 @@ export component StartScreen inherits Rectangle {
                         font-weight: 700;
                         vertical-alignment: center;
                         overflow: elide;
+                    }
+                    // History: a quiet "clear all", confirmed in place.
+                    if root.page == 1 && root.page-videos.length > 0 && !root.confirm-clear: LinkButton {
+                        text: @tr("Clear all history");
+                        clicked => {
+                            root.confirm-clear = true;
+                        }
+                    }
+                    if root.page == 1 && root.confirm-clear: HorizontalLayout {
+                        spacing: 8px;
+                        Text {
+                            text: @tr("Clear everything you've watched?");
+                            color: Theme.text-muted;
+                            font-size: 13px;
+                            vertical-alignment: center;
+                        }
+                        GhostButton {
+                            icon: Icons.delete;
+                            text: @tr("Clear");
+                            clicked => {
+                                root.confirm-clear = false;
+                                root.clear-history();
+                            }
+                        }
+                        GhostButton {
+                            icon: Icons.close;
+                            text: @tr("Cancel");
+                            clicked => {
+                                root.confirm-clear = false;
+                            }
+                        }
                     }
                     if root.page == 2 && !root.page-folder-saved: GhostButton {
                         icon: Icons.new-folder;

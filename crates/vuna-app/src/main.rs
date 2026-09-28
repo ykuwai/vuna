@@ -545,6 +545,8 @@ fn main() -> Result<(), slint::PlatformError> {
             }
         });
         let a = app.clone();
+        ui.on_clear_history(move || a.borrow_mut().clear_history());
+        let a = app.clone();
         ui.on_hide_folder(move |s| a.borrow_mut().hide_home_folder(s as usize));
         let a = app.clone();
         ui.on_add_folder(move || a.borrow().add_folder_dialog());
