@@ -10,9 +10,10 @@
 //!   (invalid sequences become U+FFFD), so it is remembered but may not reopen as-is. Paths are
 //!   stored as given: pass absolute, canonical paths so one file is not recorded under several
 //!   spellings.
-//! - Media rows are created on demand: saving a position, a bookmark or a favorite for a media
-//!   that was never passed to [`Library::record_open`] creates an untitled media row without a
-//!   path. Such media never appear in [`Library::search`].
+//! - Media rows are created on demand: saving a position, a bookmark or a favorite, or adding to
+//!   a playlist, for a media that was never passed to [`Library::record_open`] creates an
+//!   untitled media row without a path. Such media never appear in [`Library::search`],
+//!   [`Library::favorites`] or [`Library::playlist_items`] (until they are opened).
 //! - Bookmarks have a kind: `user` (added or renamed by the user) or `scene` (found by scene
 //!   detection and replaced wholesale by [`Library::replace_scene_bookmarks`]).
 
@@ -36,6 +37,8 @@ pub enum Error {
     Io(#[from] std::io::Error),
     #[error("not found")]
     NotFound,
+    #[error("invalid input: {0}")]
+    InvalidInput(String),
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
@@ -70,6 +73,19 @@ pub struct FolderEntry {
     pub path: PathBuf,
     /// Unix seconds: last video opened there (recent folders) or when it was added (saved).
     pub last_used: i64,
+}
+
+/// A user playlist. Items are media (by fingerprint), so they follow renames.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Playlist {
+    pub id: i64,
+    pub name: String,
+    /// Number of items [`Library::playlist_items`] lists (media with a known path).
+    pub count: usize,
+    /// The first listed item, for a cover thumbnail.
+    pub cover: Option<MediaId>,
+    /// Unix seconds: creation, rename or last change of its items.
+    pub updated_at: i64,
 }
 
 /// Every media with a path, joined to its most recent path; the columns [`known_media`] reads.
@@ -311,6 +327,256 @@ impl Library {
         .map_err(db)
     }
 
+    /// Flips the favorite flag and returns the new state.
+    pub fn toggle_favorite(&self, media: &MediaId) -> Result<bool> {
+        let now = now();
+        let mut conn = self.lock();
+        let tx = conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(db)?;
+        let removed = tx
+            .execute("DELETE FROM favorite WHERE media = ?1", [media.as_str()])
+            .map_err(db)?;
+        if removed == 0 {
+            ensure_media(&tx, media, now)?;
+            tx.execute(
+                "INSERT INTO favorite (media, created_at) VALUES (?1, ?2)",
+                params![media.as_str(), now],
+            )
+            .map_err(db)?;
+        }
+        tx.commit().map_err(db)?;
+        Ok(removed == 0)
+    }
+
+    /// Favorites, most recently favorited first, `limit` items starting at `offset`.
+    /// `KnownMedia.path` is the most recently opened path; favorites without a known path are
+    /// skipped.
+    pub fn favorites(&self, limit: usize, offset: usize) -> Result<Vec<KnownMedia>> {
+        let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+        let offset = i64::try_from(offset).unwrap_or(i64::MAX);
+        let conn = self.lock();
+        let mut stmt = conn
+            .prepare_cached(concat!(
+                known_media_select!(),
+                "
+                 JOIN favorite f ON f.media = m.id
+                 ORDER BY f.created_at DESC, f.rowid DESC, m.id
+                 LIMIT ?1 OFFSET ?2"
+            ))
+            .map_err(db)?;
+        known_media(&mut stmt, params![limit, offset])
+    }
+
+    /// All playlists, most recently updated first.
+    pub fn playlists(&self) -> Result<Vec<Playlist>> {
+        let conn = self.lock();
+        let mut stmt = conn
+            .prepare_cached(
+                "SELECT pl.id, pl.name, pl.updated_at,
+                     (SELECT COUNT(*) FROM playlist_item i
+                      WHERE i.playlist = pl.id
+                        AND EXISTS (SELECT 1 FROM media_path p WHERE p.media = i.media)),
+                     (SELECT i.media FROM playlist_item i
+                      WHERE i.playlist = pl.id
+                        AND EXISTS (SELECT 1 FROM media_path p WHERE p.media = i.media)
+                      ORDER BY i.position, i.id LIMIT 1)
+                 FROM playlist pl
+                 ORDER BY pl.updated_at DESC, pl.id DESC",
+            )
+            .map_err(db)?;
+        let rows = stmt
+            .query_map([], |row| {
+                Ok((
+                    row.get::<_, i64>(0)?,
+                    row.get::<_, String>(1)?,
+                    row.get::<_, i64>(2)?,
+                    row.get::<_, i64>(3)?,
+                    row.get::<_, Option<String>>(4)?,
+                ))
+            })
+            .map_err(db)?;
+        rows.map(|row| {
+            let (id, name, updated_at, count, cover) = row.map_err(db)?;
+            Ok(Playlist {
+                id,
+                name,
+                count: usize::try_from(count).unwrap_or(0),
+                cover: cover.map(parse_id).transpose()?,
+                updated_at,
+            })
+        })
+        .collect()
+    }
+
+    /// Creates an empty playlist and returns its id. The name is trimmed; a blank one is
+    /// [`Error::InvalidInput`].
+    pub fn create_playlist(&self, name: &str) -> Result<i64> {
+        let name = playlist_name(name)?;
+        let conn = self.lock();
+        conn.execute(
+            "INSERT INTO playlist (name, created_at, updated_at) VALUES (?1, ?2, ?2)",
+            params![name, now()],
+        )
+        .map_err(db)?;
+        Ok(conn.last_insert_rowid())
+    }
+
+    /// Trimmed like [`Library::create_playlist`]'s. [`Error::NotFound`] if no playlist has
+    /// this id.
+    pub fn rename_playlist(&self, id: i64, name: &str) -> Result<()> {
+        let name = playlist_name(name)?;
+        let conn = self.lock();
+        let changed = conn
+            .execute(
+                "UPDATE playlist SET name = ?2, updated_at = ?3 WHERE id = ?1",
+                params![id, name, now()],
+            )
+            .map_err(db)?;
+        if changed == 0 {
+            return Err(Error::NotFound);
+        }
+        Ok(())
+    }
+
+    /// Deletes the playlist and its item list; the videos themselves are untouched.
+    /// [`Error::NotFound`] if no playlist has this id.
+    pub fn delete_playlist(&self, id: i64) -> Result<()> {
+        let conn = self.lock();
+        let changed = conn
+            .execute("DELETE FROM playlist WHERE id = ?1", [id])
+            .map_err(db)?;
+        if changed == 0 {
+            return Err(Error::NotFound);
+        }
+        Ok(())
+    }
+
+    /// Appends `media` at the end. Already in the playlist: a no-op. [`Error::NotFound`] if no
+    /// playlist has this id.
+    pub fn add_to_playlist(&self, id: i64, media: &MediaId) -> Result<()> {
+        let now = now();
+        let mut conn = self.lock();
+        let tx = conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(db)?;
+        playlist_exists(&tx, id)?;
+        ensure_media(&tx, media, now)?;
+        let added = tx
+            .execute(
+                "INSERT INTO playlist_item (playlist, media, position, added_at)
+                 VALUES (?1, ?2,
+                         (SELECT COALESCE(MAX(position), -1) + 1 FROM playlist_item
+                          WHERE playlist = ?1),
+                         ?3)
+                 ON CONFLICT (playlist, media) DO NOTHING",
+                params![id, media.as_str(), now],
+            )
+            .map_err(db)?;
+        if added > 0 {
+            touch_playlist(&tx, id, now)?;
+        }
+        tx.commit().map_err(db)
+    }
+
+    /// A media that is not in the playlist is not an error. [`Error::NotFound`] if no playlist
+    /// has this id.
+    pub fn remove_from_playlist(&self, id: i64, media: &MediaId) -> Result<()> {
+        let mut conn = self.lock();
+        let tx = conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(db)?;
+        playlist_exists(&tx, id)?;
+        let removed = tx
+            .execute(
+                "DELETE FROM playlist_item WHERE playlist = ?1 AND media = ?2",
+                params![id, media.as_str()],
+            )
+            .map_err(db)?;
+        if removed > 0 {
+            touch_playlist(&tx, id, now())?;
+        }
+        tx.commit().map_err(db)
+    }
+
+    /// Moves `media` to `new_index` in the list [`Library::playlist_items`] returns (past the end
+    /// means last). Items without a known path are kept and keep their place as far as possible.
+    /// [`Error::NotFound`] if the playlist does not exist or does not contain `media`.
+    pub fn move_in_playlist(&self, id: i64, media: &MediaId, new_index: usize) -> Result<()> {
+        let mut conn = self.lock();
+        let tx = conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(db)?;
+        playlist_exists(&tx, id)?;
+        // (media, listed by `playlist_items`) in the current order.
+        let mut items: Vec<(String, bool)> = {
+            let mut stmt = tx
+                .prepare_cached(
+                    "SELECT i.media, EXISTS (SELECT 1 FROM media_path p WHERE p.media = i.media)
+                     FROM playlist_item i
+                     WHERE i.playlist = ?1
+                     ORDER BY i.position, i.id",
+                )
+                .map_err(db)?;
+            stmt.query_map([id], |row| Ok((row.get(0)?, row.get(1)?)))
+                .map_err(db)?
+                .collect::<rusqlite::Result<_>>()
+                .map_err(db)?
+        };
+        let from = items
+            .iter()
+            .position(|(m, _)| m == media.as_str())
+            .ok_or(Error::NotFound)?;
+        let item = items.remove(from);
+        let listed: Vec<usize> = (0..items.len()).filter(|&i| items[i].1).collect();
+        let to = match listed.get(new_index) {
+            Some(&i) => i,
+            None => listed.last().map_or(items.len(), |&i| i + 1),
+        };
+        items.insert(to, item);
+        {
+            let mut stmt = tx
+                .prepare_cached(
+                    "UPDATE playlist_item SET position = ?3 WHERE playlist = ?1 AND media = ?2",
+                )
+                .map_err(db)?;
+            for (position, (m, _)) in items.iter().enumerate() {
+                stmt.execute(params![id, m, position as f64]).map_err(db)?;
+            }
+        }
+        touch_playlist(&tx, id, now())?;
+        tx.commit().map_err(db)
+    }
+
+    /// The playlist's media in order, skipping media without a known path. `KnownMedia.path` is
+    /// the most recently opened path. [`Error::NotFound`] if no playlist has this id.
+    pub fn playlist_items(&self, id: i64) -> Result<Vec<KnownMedia>> {
+        let conn = self.lock();
+        playlist_exists(&conn, id)?;
+        let mut stmt = conn
+            .prepare_cached(concat!(
+                known_media_select!(),
+                "
+                 JOIN playlist_item i ON i.media = m.id
+                 WHERE i.playlist = ?1
+                 ORDER BY i.position, i.id"
+            ))
+            .map_err(db)?;
+        known_media(&mut stmt, [id])
+    }
+
+    /// Ids of the playlists that contain `media`, ascending (checkmarks in "Add to playlist").
+    pub fn playlists_containing(&self, media: &MediaId) -> Result<Vec<i64>> {
+        let conn = self.lock();
+        let mut stmt = conn
+            .prepare_cached("SELECT playlist FROM playlist_item WHERE media = ?1 ORDER BY playlist")
+            .map_err(db)?;
+        stmt.query_map([media.as_str()], |row| row.get(0))
+            .map_err(db)?
+            .collect::<rusqlite::Result<_>>()
+            .map_err(db)
+    }
+
     /// Case-insensitive search over file names, titles and bookmark titles/notes of known media.
     /// Most recently opened first.
     ///
@@ -425,8 +691,8 @@ impl Library {
     }
 
     /// Removes `media` from the watch history: its paths and resume position are forgotten, so
-    /// it disappears from `search` / the start screen. Bookmarks, favorites and the thumbnail
-    /// choice are kept (they reappear if the file is opened again).
+    /// it disappears from `search` / the start screen. Bookmarks, favorites, playlist membership
+    /// and the thumbnail choice are kept (they reappear if the file is opened again).
     ///
     /// Unknown media is not an error.
     pub fn remove_from_history(&self, media: &MediaId) -> Result<()> {
@@ -832,6 +1098,38 @@ fn ensure_media(conn: &Connection, media: &MediaId, now: i64) -> Result<()> {
     )
     .map_err(db)?;
     Ok(())
+}
+
+/// [`Error::NotFound`] if no playlist has this id.
+fn playlist_exists(conn: &Connection, id: i64) -> Result<()> {
+    let exists: bool = conn
+        .query_row(
+            "SELECT EXISTS (SELECT 1 FROM playlist WHERE id = ?1)",
+            [id],
+            |row| row.get(0),
+        )
+        .map_err(db)?;
+    if exists { Ok(()) } else { Err(Error::NotFound) }
+}
+
+/// Marks a playlist as just changed, for the order of [`Library::playlists`].
+fn touch_playlist(conn: &Connection, id: i64, now: i64) -> Result<()> {
+    conn.execute(
+        "UPDATE playlist SET updated_at = ?2 WHERE id = ?1",
+        params![id, now],
+    )
+    .map_err(db)?;
+    Ok(())
+}
+
+/// The trimmed name; [`Error::InvalidInput`] if it is blank.
+fn playlist_name(name: &str) -> Result<&str> {
+    let name = name.trim();
+    if name.is_empty() {
+        Err(Error::InvalidInput("playlist name is empty".to_owned()))
+    } else {
+        Ok(name)
+    }
 }
 
 fn finite(what: &str, value: f64) -> Result<()> {
