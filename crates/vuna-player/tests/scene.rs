@@ -196,7 +196,7 @@ fn drop_cancels_quickly() {
         drop(detector);
         let took = started.elapsed();
         eprintln!("drop after {delay:?} took {took:?}");
-        // Typically 2-35 ms; the bound leaves room for a busy machine.
+        // Typically 2-25 ms; the bound leaves room for a busy machine.
         assert!(took < Duration::from_millis(250), "drop took {took:?}");
         let events: Vec<SceneEvent> = rx.try_iter().collect();
         assert!(

@@ -33,8 +33,8 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
+use libmpv2::Mpv;
 use libmpv2::events::{Event, PropertyData};
-use libmpv2::{Format, Mpv};
 use libmpv2_sys as sys;
 use tracing::{debug, trace, warn};
 
@@ -78,8 +78,11 @@ const DENSE_WINDOW: usize = 31;
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(200);
 /// Give up if mpv neither produces a frame nor ends the file within this time.
 const STALL_TIMEOUT: Duration = Duration::from_secs(15);
-/// `reply_userdata` of the asynchronous `stop` command.
+/// `reply_userdata` of the asynchronous `stop` command and `vo-configured` query.
 const STOP_REPLY: u64 = 1;
+const VO_REPLY: u64 = 2;
+/// `reply_userdata` of the asynchronous `duration` query.
+const DURATION_REPLY: u64 = 3;
 /// When stopping early: how long to wait for mpv to unload the file.
 const QUIESCE_MAX: Duration = Duration::from_millis(100);
 /// Linux nice value of the scan threads (0 = normal, 19 = lowest).
@@ -290,7 +293,7 @@ impl<'a> Output<'a> {
 
 fn scan(shared: &Arc<Shared>, path: &str, out: &mut Output) -> Result<(), Exit> {
     let mut engine = Engine::new(Arc::clone(shared), Mode::Keyframes)?;
-    let duration = engine.open(path)?;
+    engine.open(path)?;
     let mut probe = GopProbe::default();
     let mut cuts = KeyframeCuts::default();
     // Until the keyframe structure is known, cuts are held back and no progress is reported
@@ -300,7 +303,7 @@ fn scan(shared: &Arc<Shared>, path: &str, out: &mut Output) -> Result<(), Exit> 
     while let Some(frame) = engine.next_frame()? {
         let cut = cuts.push(&frame);
         if confirmed {
-            out.progress(frame.time, duration);
+            out.progress(frame.time, engine.duration);
             cut.into_iter().for_each(|cut| out.cut(cut));
             continue;
         }
@@ -310,23 +313,18 @@ fn scan(shared: &Arc<Shared>, path: &str, out: &mut Output) -> Result<(), Exit> 
                 confirmed = true;
                 held.drain(..).for_each(|cut| out.cut(cut));
             }
-            Some(Mode::Dense) => return scan_dense(engine, path, duration, out),
+            Some(Mode::Dense) => return scan_dense(engine, path, out),
             None => {}
         }
     }
-    if !confirmed && probe.finish(duration) == Mode::Dense {
-        return scan_dense(engine, path, duration, out);
+    if !confirmed && probe.finish(engine.duration) == Mode::Dense {
+        return scan_dense(engine, path, out);
     }
     held.into_iter().for_each(|cut| out.cut(cut));
     Ok(())
 }
 
-fn scan_dense(
-    keyframe_engine: Engine,
-    path: &str,
-    duration: Option<f64>,
-    out: &mut Output,
-) -> Result<(), Exit> {
+fn scan_dense(keyframe_engine: Engine, path: &str, out: &mut Output) -> Result<(), Exit> {
     debug!("scene detection: keyframes are sparse, decoding all frames of {path}");
     let shared = Arc::clone(&keyframe_engine.shared);
     drop(keyframe_engine);
@@ -334,7 +332,7 @@ fn scan_dense(
     engine.open(path)?;
     let mut cuts = DenseCuts::default();
     while let Some(frame) = engine.next_frame()? {
-        out.progress(frame.time, duration);
+        out.progress(frame.time, engine.duration);
         if let Some(cut) = cuts.push(&frame) {
             out.cut(cut);
         }
@@ -556,12 +554,12 @@ struct Engine {
     buffer: Vec<u8>,
     /// Frames whose timestamp could not be read (should stay 0).
     unstamped: usize,
+    /// Duration of the file in seconds, once mpv answered.
+    duration: Option<f64>,
     /// `loadfile` was sent.
     load_requested: bool,
     /// The file ended (END_FILE was seen).
     ended: bool,
-    /// Last known value of the observed `vo-configured` property.
-    vo_configured: bool,
 }
 
 impl Drop for Engine {
@@ -657,14 +655,10 @@ impl Engine {
             shared,
             buffer: vec![0; STRIDE * FULL_H + SW_ALIGN],
             unstamped: 0,
+            duration: None,
             load_requested: false,
             ended: false,
-            vo_configured: false,
         };
-        engine
-            .mpv
-            .observe_property("vo-configured", Format::Flag, 0)
-            .map_err(|e| Exit::Failed(format!("observe vo-configured: {e}")))?;
 
         let mut params = [
             sys::mpv_render_param {
@@ -703,8 +697,12 @@ impl Engine {
         Ok(engine)
     }
 
-    /// Loads the file and checks that it has a real video track. Returns the duration.
-    fn open(&mut self, path: &str) -> Result<Option<f64>, Exit> {
+    /// Loads the file and waits until it is open. Files without video simply end without frames.
+    ///
+    /// Everything after `loadfile` talks to mpv asynchronously: right after loading, the core
+    /// waits until its first frame has been rendered, so a synchronous property read here would
+    /// stall until the VO gives up on us (200 ms).
+    fn open(&mut self, path: &str) -> Result<(), Exit> {
         self.mpv
             .command("loadfile", &[path])
             .map_err(|e| Exit::Failed(format!("loadfile: {e}")))?;
@@ -714,40 +712,32 @@ impl Engine {
             self.clear_wakeups();
             while let Some(event) = self.next_event() {
                 match event? {
-                    MpvEvent::FileLoaded => return self.after_load(),
+                    MpvEvent::FileLoaded => {
+                        // SAFETY: valid handle and a NUL-terminated name; the reply arrives as
+                        // an event and is handled in `next_event`.
+                        unsafe {
+                            sys::mpv_get_property_async(
+                                self.mpv.ctx.as_ptr(),
+                                DURATION_REPLY,
+                                c"duration".as_ptr(),
+                                sys::mpv_format_MPV_FORMAT_DOUBLE,
+                            )
+                        };
+                        return Ok(());
+                    }
                     MpvEvent::EndFile => {
                         return Err(Exit::Failed("mpv could not open the file".into()));
                     }
                     MpvEvent::Other => {}
                 }
             }
+            // Keep the VO from waiting on a frame nobody renders.
+            self.poll_frame()?;
             if Instant::now() >= deadline {
                 return Err(Exit::Failed("timed out opening the file".into()));
             }
             self.sleep(deadline)?;
         }
-    }
-
-    fn after_load(&mut self) -> Result<Option<f64>, Exit> {
-        if self
-            .mpv
-            .get_property::<i64>("current-tracks/video/demux-w")
-            .is_err()
-        {
-            return Err(Exit::Failed("no video track".into()));
-        }
-        if self
-            .mpv
-            .get_property::<bool>("current-tracks/video/image")
-            .unwrap_or(false)
-        {
-            return Err(Exit::Failed("the only video track is a still image".into()));
-        }
-        Ok(self
-            .mpv
-            .get_property::<f64>("duration")
-            .ok()
-            .filter(|d| d.is_finite() && *d > 0.0))
     }
 
     /// Renders the next decoded frame, or returns `None` at the end of the file.
@@ -785,9 +775,10 @@ impl Engine {
     /// Stops playback without leaving the VO waiting for a render.
     ///
     /// While a frame (or a redraw) is pending, mpv's VO thread waits up to 200 ms for it to be
-    /// rendered, and freeing the render context waits for the VO thread. So unload the file
-    /// (asynchronously: the core itself may be waiting for a render) and keep rendering until the
-    /// file has ended and the VO is gone.
+    /// rendered, and both destroying the VO (which an idle player does after the file ended) and
+    /// freeing the render context wait for the VO thread. So unload the file (asynchronously: the
+    /// core itself may be waiting for a render) and keep rendering until the core, asked after
+    /// the stop, reports that no VO exists.
     fn quiesce(&mut self) {
         if !self.load_requested {
             return;
@@ -797,36 +788,48 @@ impl Engine {
             // SAFETY: valid handle; a NULL-terminated array of C strings that mpv copies.
             unsafe { sys::mpv_command_async(self.mpv.ctx.as_ptr(), STOP_REPLY, args.as_mut_ptr()) };
         }
+        let mut stopped = self.ended;
+        let mut asked = false;
         let started = Instant::now();
-        let mut stop_done = self.ended;
         while started.elapsed() < QUIESCE_MAX {
             // SAFETY: valid render context, called from the only thread that renders.
             let flags = unsafe { sys::mpv_render_context_update(self.render) };
             if flags & u64::from(sys::mpv_render_update_flag_MPV_RENDER_UPDATE_FRAME) != 0 {
                 let _ = self.render();
             }
+            if stopped && !asked {
+                // SAFETY: valid handle and a NUL-terminated name; the reply arrives as an event.
+                unsafe {
+                    sys::mpv_get_property_async(
+                        self.mpv.ctx.as_ptr(),
+                        VO_REPLY,
+                        c"vo-configured".as_ptr(),
+                        sys::mpv_format_MPV_FORMAT_FLAG,
+                    )
+                };
+                asked = true;
+            }
             while let Some(event) = self.mpv.wait_event(0.0) {
                 match event {
-                    Ok(Event::EndFile(_)) | Err(_) => self.ended = true,
-                    Ok(Event::CommandReply(STOP_REPLY)) => stop_done = true,
-                    Ok(Event::PropertyChange {
-                        name: "vo-configured",
-                        change: PropertyData::Flag(configured),
+                    Ok(Event::EndFile(_) | Event::CommandReply(STOP_REPLY)) | Err(_) => {
+                        stopped = true;
+                    }
+                    Ok(Event::GetPropertyReply {
+                        reply_userdata: VO_REPLY,
+                        result,
                         ..
-                    }) => self.vo_configured = configured,
+                    }) => {
+                        if matches!(result, PropertyData::Flag(false)) {
+                            return;
+                        }
+                        asked = false;
+                    }
                     Ok(_) => {}
                 }
             }
-            // Without a VO the core cannot be waiting for us, so asking it is safe. A stop that
-            // arrived before the file started produces no END_FILE, only an idle player.
-            if !self.vo_configured
-                && (self.ended
-                    || (stop_done && self.mpv.get_property::<bool>("idle-active") == Ok(true)))
-            {
-                break;
-            }
             std::thread::sleep(Duration::from_millis(1));
         }
+        debug!("scene detection: mpv did not release the VO in time");
     }
 
     /// Renders a pending frame. Returns true if it was a new video frame (not a redraw).
@@ -942,12 +945,12 @@ impl Engine {
                 Ok(MpvEvent::EndFile)
             }
             Ok(Event::Shutdown) => Err(Exit::Shutdown),
-            Ok(Event::PropertyChange {
-                name: "vo-configured",
-                change: PropertyData::Flag(configured),
+            Ok(Event::GetPropertyReply {
+                reply_userdata: DURATION_REPLY,
+                result: PropertyData::Double(duration),
                 ..
             }) => {
-                self.vo_configured = configured;
+                self.duration = Some(duration).filter(|d| d.is_finite() && *d > 0.0);
                 Ok(MpvEvent::Other)
             }
             Ok(_) => Ok(MpvEvent::Other),
