@@ -5,12 +5,19 @@ import { Theme, Ease } from "theme.slint";
 import { Icons } from "icons.slint";
 import { SidebarFolder } from "start.slint";
 
+export struct SidebarPlaylist {
+    name: string,
+    count: int,
+    active: bool,
+}
+
 component NavItem inherits Rectangle {
     in property <image> icon;
     in property <string> text;
     in property <bool> active;
     in property <bool> collapsed;
     callback clicked;
+    callback menu(length, length);          // right-click, window coordinates
     height: 40px;
     border-radius: 10px;
     background: root.active ? #ffffff1a : ta.has-hover ? #ffffff0d : transparent;
@@ -37,6 +44,11 @@ component NavItem inherits Rectangle {
         mouse-cursor: MouseCursor.pointer;
         clicked => {
             root.clicked();
+        }
+        pointer-event(e) => {
+            if e.button == PointerEventButton.right && e.kind == PointerEventKind.up {
+                root.menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            }
         }
     }
 }
@@ -119,7 +131,10 @@ component TreeRow inherits Rectangle {
 export component AppSidebar inherits Rectangle {
     in property <int> page;                   // 0 Home, 1 History, 2 Folder, -1 none (playing)
     in property <[SidebarFolder]> saved-folders;
+    in property <[SidebarPlaylist]> playlists;
     in property <bool> collapsed;
+    callback open-playlist(int);
+    callback playlist-menu(int, length, length);
     callback toggle;
     callback nav(int);
     callback open-saved(int);
@@ -170,6 +185,40 @@ export component AppSidebar inherits Rectangle {
             collapsed: root.collapsed;
             clicked => {
                 root.nav(1);
+            }
+        }
+        NavItem {
+            icon: Icons.star;
+            text: @tr("Favorites");
+            active: root.page == 3;
+            collapsed: root.collapsed;
+            clicked => {
+                root.nav(3);
+            }
+        }
+        if root.playlists.length > 0: Rectangle {
+            height: 1px;
+            background: Theme.divider;
+        }
+        if root.playlists.length > 0 && !root.collapsed: Text {
+            text: @tr("Playlists");
+            color: Theme.text-muted;
+            font-size: 12px;
+            font-weight: 600;
+            height: 28px;
+            vertical-alignment: center;
+            x: 12px;
+        }
+        for p[i] in root.playlists: NavItem {
+            icon: Icons.playlist;
+            text: p.name;
+            active: p.active;
+            collapsed: root.collapsed;
+            clicked => {
+                root.open-playlist(i);
+            }
+            menu(x, y) => {
+                root.playlist-menu(i, x, y);
             }
         }
         Rectangle {

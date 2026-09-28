@@ -392,7 +392,7 @@ component CardGrid inherits Rectangle {
 }
 
 export component StartScreen inherits Rectangle {
-    in-out property <int> page;               // 0 Home, 1 History, 2 Folder
+    in-out property <int> page;               // 0 Home, 1 History, 2 Folder, 3 Favorites, 4 Playlist
     in property <string> page-title;          // folder name on the Folder page
     in property <[RecentItem]> recent;
     in property <[FolderSection]> folders;
@@ -408,6 +408,7 @@ export component StartScreen inherits Rectangle {
     callback open-page-video(int);
     callback save-page-folder;
     callback clear-history;
+    callback play-all;
     callback item-menu(int, int, length, length);   // section (-1 recent, -2 page), index, x, y
     callback folder-menu(int, length, length);
     property <bool> confirm-clear;
@@ -430,7 +431,7 @@ export component StartScreen inherits Rectangle {
                     spacing: 10px;
                     Text {
                         horizontal-stretch: 1;
-                        text: root.page == 0 ? "" : root.page == 1 ? @tr("History") : root.page-title;
+                        text: root.page == 0 ? "" : root.page == 1 ? @tr("History") : root.page == 3 ? @tr("Favorites") : root.page-title;
                         color: Theme.text;
                         font-size: 22px;
                         font-weight: 700;
@@ -466,6 +467,13 @@ export component StartScreen inherits Rectangle {
                             clicked => {
                                 root.confirm-clear = false;
                             }
+                        }
+                    }
+                    if (root.page == 3 || root.page == 4) && root.page-videos.length > 0: GhostButton {
+                        icon: Icons.play;
+                        text: @tr("Play all");
+                        clicked => {
+                            root.play-all();
                         }
                     }
                     if root.page == 2 && !root.page-folder-saved: GhostButton {
@@ -632,7 +640,11 @@ export component StartScreen inherits Rectangle {
                     }
                 }
                 if root.page != 0 && root.page-videos.length == 0: Text {
-                    text: root.page == 1 ? @tr("Nothing watched yet") : @tr("No videos in this folder");
+                    text: root.page == 1 ? @tr("Nothing watched yet")
+                        : root.page == 3 ? @tr("No favorites yet. Right-click a video to add it.")
+                        : root.page == 4 ? @tr("This playlist is empty. Right-click a video to add it.")
+                        : @tr("No videos in this folder");
+                    wrap: word-wrap;
                     color: Theme.text-muted;
                     horizontal-alignment: center;
                 }

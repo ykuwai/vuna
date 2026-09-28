@@ -31,12 +31,37 @@ pub enum Target {
     Tab(usize),
     /// A row of the sidebar folder tree.
     Tree(usize),
+    /// A playlist in the sidebar (index into `HomeData::playlists`).
+    Playlist(usize),
+}
+
+/// What the text typed into the menu is for.
+#[derive(Clone, Debug)]
+pub enum Input {
+    /// A new playlist, with the video to put in it first.
+    NewPlaylist(Option<PathBuf>),
+    RenamePlaylist(i64),
 }
 
 fn item(action: &str) -> ContextItem {
     ContextItem {
         action: action.into(),
         ..Default::default()
+    }
+}
+
+fn heading(action: &str) -> ContextItem {
+    ContextItem {
+        kind: 1,
+        ..item(action)
+    }
+}
+
+fn field(action: &str, text: &str) -> ContextItem {
+    ContextItem {
+        kind: 2,
+        text: text.into(),
+        ..item(action)
     }
 }
 
@@ -70,12 +95,14 @@ impl App {
                 None => return,
             },
             "tree" => Target::Tree(first),
+            "playlist" => Target::Playlist(first),
             _ => return,
         };
         let items = self.menu_items(&target);
         if items.is_empty() {
             return;
         }
+        self.menu_input = None;
         let ui = self.ui();
         ui.set_menu_items(ModelRc::new(VecModel::from(items)));
         ui.set_menu_x(x);
@@ -101,6 +128,7 @@ impl App {
             Target::Queued(i) => self.queue.get(i).cloned(),
             Target::Tab(i) => self.tabs.get(i).and_then(|t| t.path.clone()),
             Target::Tree(row) => self.tree_rows.borrow().get(row).cloned(),
+            Target::Playlist(_) => None,
         }
     }
 
@@ -154,6 +182,7 @@ impl App {
         } else {
             "favorite"
         }));
+        items.push(item("playlists"));
         items.push(after_line("copy-path"));
         items.push(item("reveal"));
         items
@@ -193,6 +222,9 @@ impl App {
                 let history = section == -1 || (section == -2 && self.page == Page::History);
                 if history {
                     items.push(after_line("remove-history"));
+                }
+                if section == -2 && matches!(self.page, Page::Playlist(_)) {
+                    items.push(after_line("remove-from-playlist"));
                 }
                 items
             }
@@ -270,6 +302,12 @@ impl App {
                 items.push(item("reveal"));
                 items
             }
+            Target::Playlist(_) => vec![
+                item("open-playlist"),
+                item("play-all"),
+                after_line("rename-playlist"),
+                item("delete-playlist"),
+            ],
             Target::Tree(_) => {
                 let Some(dir) = path else { return Vec::new() };
                 let saved = self
@@ -292,8 +330,108 @@ impl App {
         }
     }
 
+    /// Replaces the open menu's items (a second step: pick a playlist, type a name, confirm).
+    fn reopen_menu(&mut self, target: Target, items: Vec<ContextItem>) {
+        let ui = self.ui();
+        ui.set_menu_items(ModelRc::new(VecModel::from(items)));
+        ui.set_menu_open(true);
+        self.menu_target = Some(target);
+    }
+
+    fn playlist_id(&self, target: &Target) -> Option<i64> {
+        match *target {
+            Target::Playlist(i) => self.home.lock().unwrap().playlists.get(i).map(|p| p.id),
+            _ => match self.page {
+                Page::Playlist(id) => Some(id),
+                _ => None,
+            },
+        }
+    }
+
+    /// Text typed into the menu (Enter).
+    pub fn menu_text(&mut self, text: &str) {
+        let (Some(input), Some(lib)) = (self.menu_input.take(), self.library.clone()) else {
+            return;
+        };
+        match input {
+            Input::NewPlaylist(video) => match lib.create_playlist(text) {
+                Ok(id) => {
+                    if let Some(path) = video {
+                        self.toggle_in_playlist(id, &path);
+                    } else {
+                        self.refresh_history();
+                    }
+                }
+                Err(e) => tracing::warn!("create_playlist: {e}"),
+            },
+            Input::RenamePlaylist(id) => {
+                if let Err(e) = lib.rename_playlist(id, text) {
+                    tracing::warn!("rename_playlist: {e}");
+                }
+                self.refresh_history();
+            }
+        }
+    }
+
+    /// Adds `path` to playlist `id`, or takes it out if it's already there.
+    fn toggle_in_playlist(&mut self, id: i64, path: &std::path::Path) {
+        let (Some(lib), Some(media)) = (self.library.clone(), self.media_of(path)) else {
+            return;
+        };
+        let inside = lib
+            .playlists_containing(&media)
+            .unwrap_or_default()
+            .contains(&id);
+        let result = if inside {
+            lib.remove_from_playlist(id, &media)
+        } else {
+            lib.add_to_playlist(id, &media)
+        };
+        match result {
+            Ok(()) => {
+                let ui = self.ui();
+                let strings = ui.global::<Strings>();
+                self.flash(
+                    ui.global::<Icons>().get_playlist(),
+                    if inside {
+                        strings.get_removed_from_playlist()
+                    } else {
+                        strings.get_added_to_playlist()
+                    },
+                );
+                self.refresh_history();
+            }
+            Err(e) => tracing::warn!("playlist: {e}"),
+        }
+    }
+
+    /// "Play all" on the Favorites or a playlist page: the first video now, the rest queued.
+    pub fn play_all(&mut self) {
+        let videos: Vec<PathBuf> = self
+            .home
+            .lock()
+            .unwrap()
+            .page_videos
+            .iter()
+            .map(|e| e.path.clone())
+            .collect();
+        self.play_paths(&videos);
+    }
+
+    /// Plays the first of `videos` in a tab and queues the rest (replacing the queue).
+    fn play_paths(&mut self, videos: &[PathBuf]) {
+        let Some((first, rest)) = videos.split_first() else {
+            return;
+        };
+        self.queue = rest.iter().cloned().collect();
+        for p in rest {
+            self.ensure_thumb(p);
+        }
+        self.open_in_new_tab(first);
+    }
+
     /// Runs the chosen menu action on the target the menu was opened for.
-    pub fn menu_action(&mut self, action: &str, _arg: i32) {
+    pub fn menu_action(&mut self, action: &str, arg: i32) {
         let Some(target) = self.menu_target.take() else {
             return;
         };
@@ -318,14 +456,17 @@ impl App {
                     && let Some(id) = self.media_of(&p)
                 {
                     match lib.set_favorite(&id, on) {
-                        Ok(()) => self.flash(
-                            icons.get_star(),
-                            if on {
-                                strings.get_favorited()
-                            } else {
-                                strings.get_unfavorited()
-                            },
-                        ),
+                        Ok(()) => {
+                            self.flash(
+                                icons.get_star(),
+                                if on {
+                                    strings.get_favorited()
+                                } else {
+                                    strings.get_unfavorited()
+                                },
+                            );
+                            self.refresh_history();
+                        }
                         Err(e) => tracing::warn!("set_favorite: {e}"),
                     }
                 }
@@ -427,6 +568,100 @@ impl App {
                 }
             }
             ("hide-folder", Target::HomeFolder(s)) => self.hide_home_folder(*s),
+            ("playlists", _) => {
+                let Some(p) = path else { return };
+                let (Some(lib), Some(media)) = (self.library.clone(), self.media_of(&p)) else {
+                    return;
+                };
+                let inside = lib.playlists_containing(&media).unwrap_or_default();
+                let mut items: Vec<ContextItem> = lib
+                    .playlists()
+                    .unwrap_or_default()
+                    .iter()
+                    .map(|pl| ContextItem {
+                        text: pl.name.as_str().into(),
+                        arg: pl.id as i32,
+                        checked: inside.contains(&pl.id),
+                        ..item("playlist")
+                    })
+                    .collect();
+                let first = items.is_empty();
+                items.push(ContextItem {
+                    separator: !first,
+                    ..item("new-playlist")
+                });
+                self.reopen_menu(target, items);
+            }
+            ("playlist", _) => {
+                if let Some(p) = path {
+                    self.toggle_in_playlist(i64::from(arg), &p);
+                }
+            }
+            ("new-playlist", _) => {
+                self.menu_input = Some(Input::NewPlaylist(path));
+                self.reopen_menu(
+                    target,
+                    vec![heading("new-playlist"), field("name-playlist", "")],
+                );
+            }
+            ("open-playlist", _) => {
+                if let Some(id) = self.playlist_id(&target) {
+                    self.show_page(Page::Playlist(id));
+                }
+            }
+            ("play-all", _) => {
+                if let (Some(id), Some(lib)) = (self.playlist_id(&target), self.library.clone()) {
+                    let paths: Vec<PathBuf> = lib
+                        .playlist_items(id)
+                        .unwrap_or_default()
+                        .into_iter()
+                        .map(|k| k.path)
+                        .filter(|p| p.is_file())
+                        .collect();
+                    self.play_paths(&paths);
+                }
+            }
+            ("rename-playlist", _) => {
+                if let Some(id) = self.playlist_id(&target) {
+                    let name = self
+                        .home
+                        .lock()
+                        .unwrap()
+                        .playlists
+                        .iter()
+                        .find(|p| p.id == id)
+                        .map(|p| p.name.clone())
+                        .unwrap_or_default();
+                    self.menu_input = Some(Input::RenamePlaylist(id));
+                    self.reopen_menu(target, vec![field("name-playlist", &name)]);
+                }
+            }
+            ("delete-playlist", _) => {
+                let items = vec![
+                    heading("ask-delete-playlist"),
+                    item("delete-playlist-confirm"),
+                    item("cancel"),
+                ];
+                self.reopen_menu(target, items);
+            }
+            ("delete-playlist-confirm", _) => {
+                if let (Some(id), Some(lib)) = (self.playlist_id(&target), self.library.clone()) {
+                    if let Err(e) = lib.delete_playlist(id) {
+                        tracing::warn!("delete_playlist: {e}");
+                    }
+                    // Leave its page if it's the one on screen; a playing video keeps playing.
+                    if self.page == Page::Playlist(id) {
+                        self.page = Page::Home;
+                    }
+                    self.refresh_history();
+                }
+            }
+            ("remove-from-playlist", _) => {
+                if let (Some(id), Some(p)) = (self.playlist_id(&target), path) {
+                    self.toggle_in_playlist(id, &p);
+                }
+            }
+            ("cancel", _) => {}
             _ => tracing::debug!("menu action {action} does not apply to {target:?}"),
         }
     }

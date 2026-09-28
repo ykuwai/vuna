@@ -588,10 +588,10 @@ fn main() -> Result<(), slint::PlatformError> {
         });
         let a = app.clone();
         ui.on_home_nav(move |p| {
-            let page = if p == 1 {
-                home::Page::History
-            } else {
-                home::Page::Home
+            let page = match p {
+                1 => home::Page::History,
+                3 => home::Page::Favorites,
+                _ => home::Page::Home,
             };
             a.borrow_mut().show_page(page);
         });
@@ -677,6 +677,24 @@ fn main() -> Result<(), slint::PlatformError> {
         });
         let a = app.clone();
         ui.on_menu_activate(move |action, arg| a.borrow_mut().menu_action(&action, arg));
+        let a = app.clone();
+        ui.on_menu_text(move |text| a.borrow_mut().menu_text(&text));
+        let a = app.clone();
+        ui.on_play_all(move || a.borrow_mut().play_all());
+        let a = app.clone();
+        ui.on_open_playlist(move |i| {
+            let id = a
+                .borrow()
+                .home
+                .lock()
+                .unwrap()
+                .playlists
+                .get(i as usize)
+                .map(|p| p.id);
+            if let Some(id) = id {
+                a.borrow_mut().show_page(home::Page::Playlist(id));
+            }
+        });
     }
     app.borrow().refresh_history();
 

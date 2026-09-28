@@ -12,6 +12,7 @@ export struct ContextItem {
     separator: bool,    // a divider above this item
     checked: bool,
     arg: int,           // which playlist, for "playlist"
+    kind: int,          // 0 a command, 1 a heading (not clickable), 2 a text field
 }
 
 component MenuRow inherits Rectangle {
@@ -57,9 +58,58 @@ component MenuRow inherits Rectangle {
     }
 }
 
+// A name field inside the menu (new playlist, rename). Enter submits, Esc cancels.
+component InputRow inherits Rectangle {
+    in property <string> initial;
+    in property <string> placeholder;
+    callback submit(string);
+    callback cancel;
+    height: 40px;
+    border-radius: 8px;
+    background: #00000066;
+    border-width: 1px;
+    border-color: Theme.accent;
+    init => {
+        input.text = root.initial;
+        input.focus();
+        input.select-all();
+    }
+    FocusScope {
+        key-pressed(e) => {
+            if e.text == Key.Escape {
+                root.cancel();
+                return accept;
+            }
+            reject
+        }
+        if input.text == "": Text {
+            x: 12px;
+            text: root.placeholder;
+            color: Theme.text-muted;
+            font-size: 13px;
+            vertical-alignment: center;
+        }
+        input := TextInput {
+            x: 12px;
+            width: parent.width - 24px;
+            color: Theme.text;
+            font-size: 13px;
+            vertical-alignment: center;
+            single-line: true;
+            accepted => {
+                if self.text != "" {
+                    root.submit(self.text);
+                }
+            }
+        }
+    }
+}
+
 export component ContextMenu inherits Rectangle {
     in property <[ContextItem]> items;
     callback activate(string, int);
+    callback submit(string);
+    callback cancel;
 
     pure function label(action: string) -> string {
         if action == "play" { return @tr("Play"); }
@@ -76,7 +126,15 @@ export component ContextMenu inherits Rectangle {
         if action == "copy-time" { return @tr("Copy the time"); }
         if action == "copy-path" { return @tr("Copy path"); }
         if action == "reveal" { return @tr("Show in folder"); }
-        if action == "rename" { return @tr("Rename"); }
+        if action == "rename" || action == "rename-playlist" { return @tr("Rename"); }
+        if action == "open-playlist" { return @tr("Open"); }
+        if action == "play-all" { return @tr("Play all"); }
+        if action == "delete-playlist" { return @tr("Delete playlist"); }
+        if action == "delete-playlist-confirm" { return @tr("Delete"); }
+        if action == "ask-delete-playlist" { return @tr("Delete this playlist? The videos themselves stay."); }
+        if action == "name-playlist" { return @tr("Playlist name"); }
+        if action == "cancel" { return @tr("Cancel"); }
+        if action == "remove-from-playlist" { return @tr("Remove from this playlist"); }
         if action == "remove-history" { return @tr("Remove from history"); }
         if action == "jump" { return @tr("Jump here"); }
         if action == "remove-chapter" { return @tr("Delete chapter"); }
@@ -105,7 +163,11 @@ export component ContextMenu inherits Rectangle {
         if action == "chapter" { return Icons.bookmark; }
         if action == "copy-time" || action == "copy-path" { return Icons.copy; }
         if action == "reveal" || action == "save-folder" { return Icons.folder; }
-        if action == "rename" { return Icons.edit; }
+        if action == "rename" || action == "rename-playlist" { return Icons.edit; }
+        if action == "open-playlist" { return Icons.playlist; }
+        if action == "play-all" { return Icons.play; }
+        if action == "delete-playlist" || action == "delete-playlist-confirm" { return Icons.delete; }
+        if action == "cancel" || action == "remove-from-playlist" { return Icons.close; }
         if action == "reopen-tab" { return Icons.history; }
         return Icons.close;
     }
@@ -140,13 +202,37 @@ export component ContextMenu inherits Rectangle {
                     background: Theme.divider;
                 }
             }
-            MenuRow {
+            if item.kind == 0: MenuRow {
                 icon: root.icon(item.action);
                 label: item.text != "" ? item.text : root.label(item.action);
                 hint: item.hint;
                 checked: item.checked;
                 clicked => {
                     root.activate(item.action, item.arg);
+                }
+            }
+            if item.kind == 1: VerticalLayout {
+                padding-left: 10px;
+                padding-right: 10px;
+                padding-top: 8px;
+                padding-bottom: 6px;
+                Text {
+                    text: item.text != "" ? item.text : root.label(item.action);
+                    color: Theme.text-muted;
+                    font-size: 12px;
+                    wrap: word-wrap;
+                    // A wrapped line isn't counted in the menu's height: room for two lines.
+                    min-height: 34px;
+                }
+            }
+            if item.kind == 2: InputRow {
+                initial: item.text;
+                placeholder: root.label(item.action);
+                submit(text) => {
+                    root.submit(text);
+                }
+                cancel => {
+                    root.cancel();
                 }
             }
         }

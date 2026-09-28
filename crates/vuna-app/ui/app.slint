@@ -10,10 +10,10 @@ import { SettingsMenu, MenuItem } from "settings.slint";
 import { StartScreen, RecentItem, FolderSection, SidebarFolder } from "start.slint";
 import { TitleBar, ResizeBorders, TabItem } from "titlebar.slint";
 import { ContextMenu, ContextItem } from "context.slint";
-import { AppSidebar } from "sidebar.slint";
+import { AppSidebar, SidebarPlaylist } from "sidebar.slint";
 import { Preferences, AccentChoice } from "prefs.slint";
 
-export { Theme, Segment, Icons, PanelItem, MenuItem, ContextItem, RecentItem, TabItem, AccentChoice, FolderSection, SidebarFolder }
+export { Theme, Segment, Icons, PanelItem, MenuItem, ContextItem, RecentItem, TabItem, AccentChoice, FolderSection, SidebarFolder, SidebarPlaylist }
 
 // User-facing strings produced from Rust go through here so they are translated too.
 export global Strings {
@@ -42,6 +42,8 @@ export global Strings {
     out property <string> playing-next: @tr("Plays next");
     out property <string> favorited: @tr("Added to favorites");
     out property <string> unfavorited: @tr("Removed from favorites");
+    out property <string> added-to-playlist: @tr("Added to playlist");
+    out property <string> removed-from-playlist: @tr("Removed from playlist");
 }
 
 export component AppWindow inherits Window {
@@ -98,6 +100,9 @@ export component AppWindow inherits Window {
     in property <string> home-page-title;
     in property <[FolderSection]> home-folders;
     in property <[SidebarFolder]> saved-folders;
+    in property <[SidebarPlaylist]> sidebar-playlists;
+    callback open-playlist(int);
+    callback play-all;
     in property <[RecentItem]> page-videos;
     in property <bool> page-folder-saved;
     // "claude mcp add ..." for connecting an AI assistant (or why the server isn't running)
@@ -154,6 +159,7 @@ export component AppWindow inherits Window {
     in property <[ContextItem]> menu-items;
     callback menu-request(string, int, int, length, length);
     callback menu-activate(string, int);
+    callback menu-text(string);
     // Chapter panel row to put into rename mode (-1 none)
     in property <int> panel-edit-index: -1;
     callback panel-rename(int, int, string);
@@ -275,6 +281,9 @@ export component AppWindow inherits Window {
         }
         folder-menu(s, x, y) => {
             root.menu-request("home-folder", s, 0, x, y);
+        }
+        play-all => {
+            root.play-all();
         }
         clear-history => {
             root.clear-history();
@@ -539,6 +548,14 @@ export component AppWindow inherits Window {
         page: root.has-media ? -1 : root.home-page;
         collapsed: root.sidebar-rail;
         saved-folders: root.saved-folders;
+        playlists: root.sidebar-playlists;
+        open-playlist(i) => {
+            root.open-playlist(i);
+            keys.focus();
+        }
+        playlist-menu(i, x, y) => {
+            root.menu-request("playlist", i, 0, x, y);
+        }
         toggle => {
             if root.has-media {
                 root.player-sidebar-expanded = !root.player-sidebar-expanded;
@@ -658,6 +675,15 @@ export component AppWindow inherits Window {
             root.menu-open = false;
             keys.focus();
             root.menu-activate(action, arg);
+        }
+        submit(text) => {
+            root.menu-open = false;
+            keys.focus();
+            root.menu-text(text);
+        }
+        cancel => {
+            root.menu-open = false;
+            keys.focus();
         }
     }
 

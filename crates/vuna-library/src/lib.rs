@@ -859,6 +859,42 @@ impl Library {
     }
 
     /// A folder that is not saved is not an error. Only the entry goes; files are untouched.
+    /// Forgets recorded paths whose file now has a different size than the media recorded
+    /// for it (the file was replaced, or the path was attached to the wrong media). Missing
+    /// files are kept: the drive may just be disconnected. Returns how many were removed.
+    /// Only database rows are touched.
+    pub fn prune_mismatched_paths(&self) -> Result<usize> {
+        let rows: Vec<(String, String)> = {
+            let conn = self.lock();
+            let mut stmt = conn
+                .prepare("SELECT media, path FROM media_path")
+                .map_err(db)?;
+            stmt.query_map([], |row| Ok((row.get(0)?, row.get(1)?)))
+                .map_err(db)?
+                .collect::<rusqlite::Result<_>>()
+                .map_err(db)?
+        };
+        // Files are checked without holding the lock (a slow drive shouldn't block the app).
+        let wrong: Vec<(String, String)> = rows
+            .into_iter()
+            .filter(|(media, path)| {
+                let Ok(id) = media.parse::<MediaId>() else {
+                    return false;
+                };
+                std::fs::metadata(path).is_ok_and(|m| m.is_file() && m.len() != id.size())
+            })
+            .collect();
+        let conn = self.lock();
+        for (media, path) in &wrong {
+            conn.execute(
+                "DELETE FROM media_path WHERE media = ?1 AND path = ?2",
+                [media, path],
+            )
+            .map_err(db)?;
+        }
+        Ok(wrong.len())
+    }
+
     pub fn remove_saved_folder(&self, dir: &Path) -> Result<()> {
         let conn = self.lock();
         conn.execute("DELETE FROM channel WHERE path = ?1", [dir_to_db(dir)])

@@ -13,6 +13,8 @@ pub const HOME_FOLDERS: usize = 4;
 pub const FOLDER_PREVIEW: usize = 5;
 /// History page size.
 pub const HISTORY_PAGE: usize = 60;
+/// Favorites shown at once.
+pub const LIST_PAGE: usize = 500;
 
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub enum Page {
@@ -20,6 +22,8 @@ pub enum Page {
     Home,
     History,
     Folder(PathBuf),
+    Favorites,
+    Playlist(i64),
 }
 
 #[derive(Clone, Debug)]
@@ -68,6 +72,8 @@ pub struct HomeData {
     pub folders: Vec<FolderSection>,
     /// Folders the user added with "Open folder" (sidebar).
     pub saved: Vec<(PathBuf, String)>,
+    /// The user's playlists (sidebar), most recently changed first.
+    pub playlists: Vec<vuna_library::Playlist>,
     /// The page being shown and its videos (History / Folder).
     pub page: Page,
     pub page_videos: Vec<VideoEntry>,
@@ -108,15 +114,19 @@ impl HomeData {
             .into_iter()
             .map(|f| (f.path.clone(), file_name(&f.path)))
             .collect();
+        let playlists = lib.playlists().unwrap_or_default();
         let page_videos = match page {
             Page::Home => Vec::new(),
             Page::History => known_entries(lib, lib.history(HISTORY_PAGE, 0).unwrap_or_default()),
             Page::Folder(dir) => videos_in(dir).iter().map(|p| file_entry(lib, p)).collect(),
+            Page::Favorites => known_entries(lib, lib.favorites(LIST_PAGE, 0).unwrap_or_default()),
+            Page::Playlist(id) => known_entries(lib, lib.playlist_items(*id).unwrap_or_default()),
         };
         HomeData {
             recent,
             folders,
             saved,
+            playlists,
             page: page.clone(),
             page_videos,
             version: 0,

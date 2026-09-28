@@ -83,6 +83,8 @@ pub struct App {
     pub queue: std::collections::VecDeque<PathBuf>,
     /// What the open right-click menu belongs to.
     menu_target: Option<menu::Target>,
+    /// What text typed into the menu is for (new playlist, rename).
+    menu_input: Option<menu::Input>,
     pub tree_children: Arc<Mutex<std::collections::HashMap<PathBuf, Vec<PathBuf>>>>,
     /// Paths of the rows currently shown in the sidebar tree (index = row).
     pub tree_rows: std::cell::RefCell<Vec<PathBuf>>,
@@ -137,6 +139,7 @@ impl App {
             tree_children: Arc::default(),
             queue: Default::default(),
             menu_target: None,
+            menu_input: None,
             tree_rows: Default::default(),
             showing_home: true,
             closed_tabs: Vec::new(),
@@ -377,6 +380,7 @@ impl App {
             tab.media = r.media;
             tab.bookmarks = r.bookmarks;
             tab.last_saved = Instant::now();
+            tab.mpv_path = Some(r.path.clone());
             tab.apply(PlayerCommand::Open {
                 path: r.path,
                 start,
@@ -390,7 +394,7 @@ impl App {
             return;
         };
         for tab in &mut self.tabs {
-            if tab.details_recorded {
+            if tab.details_recorded || !tab.state_is_current() {
                 continue;
             }
             let (Some(id), Some(media)) = (&tab.media, &tab.state.media) else {
@@ -422,6 +426,9 @@ impl App {
             let Some(id) = tab.media.clone() else {
                 continue;
             };
+            if !tab.state_is_current() {
+                continue;
+            }
             let st = &tab.state;
             let Some(duration) = st.media.as_ref().and_then(|m| m.duration) else {
                 continue;
@@ -591,6 +598,13 @@ impl App {
                     }
                 });
             };
+            // Once per run: drop paths recorded for the wrong media (see `state_is_current`).
+            static PRUNED: std::sync::Once = std::sync::Once::new();
+            PRUNED.call_once(|| match lib.prune_mismatched_paths() {
+                Ok(0) => {}
+                Ok(n) => tracing::info!("forgot {n} paths recorded for the wrong media"),
+                Err(e) => tracing::warn!("prune_mismatched_paths: {e}"),
+            });
             let mut data = crate::home::HomeData::load(&lib, &page);
             // Whether saved folders have subfolders decides their chevron in the sidebar.
             for (dir, _) in &data.saved {
@@ -1056,6 +1070,11 @@ impl App {
             .position(|t| t.loaded && t.path.as_deref() == Some(wanted.as_path()))
         {
             self.activate_tab(i);
+            // A video that was watched to the end starts over, like YouTube.
+            if self.tabs[i].state.eof {
+                self.apply(PlayerCommand::Seek(SeekTarget::Absolute(0.0)));
+                self.apply(PlayerCommand::Play);
+            }
             return;
         }
         if let Some(i) = self.tabs.iter().position(|t| !t.loaded) {
@@ -1192,6 +1211,7 @@ impl App {
             tab.title_override = new.file_stem().map(|s| s.to_string_lossy().into_owned());
         }
         for (i, position, paused) in resume {
+            self.tabs[i].mpv_path = Some(new.clone());
             self.tabs[i].apply(PlayerCommand::Open {
                 path: new.clone(),
                 start: Some(position),

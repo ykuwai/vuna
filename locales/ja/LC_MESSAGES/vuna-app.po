@@ -450,3 +450,63 @@ msgstr "お気に入りから外しました"
 msgctxt "SidePanel"
 msgid "Queue"
 msgstr "キュー"
+
+msgctxt "ContextMenu"
+msgid "Play all"
+msgstr "すべて再生"
+
+msgctxt "ContextMenu"
+msgid "Delete playlist"
+msgstr "プレイリストを削除"
+
+msgctxt "ContextMenu"
+msgid "Delete"
+msgstr "削除"
+
+msgctxt "ContextMenu"
+msgid "Delete this playlist? The videos themselves stay."
+msgstr "このプレイリストを削除しますか？動画ファイルはそのまま残ります。"
+
+msgctxt "ContextMenu"
+msgid "Playlist name"
+msgstr "プレイリストの名前"
+
+msgctxt "ContextMenu"
+msgid "Cancel"
+msgstr "キャンセル"
+
+msgctxt "ContextMenu"
+msgid "Remove from this playlist"
+msgstr "このプレイリストから外す"
+
+msgctxt "Strings"
+msgid "Added to playlist"
+msgstr "プレイリストに追加しました"
+
+msgctxt "Strings"
+msgid "Removed from playlist"
+msgstr "プレイリストから外しました"
+
+msgctxt "AppSidebar"
+msgid "Favorites"
+msgstr "お気に入り"
+
+msgctxt "AppSidebar"
+msgid "Playlists"
+msgstr "プレイリスト"
+
+msgctxt "StartScreen"
+msgid "Favorites"
+msgstr "お気に入り"
+
+msgctxt "StartScreen"
+msgid "Play all"
+msgstr "すべて再生"
+
+msgctxt "StartScreen"
+msgid "No favorites yet. Right-click a video to add it."
+msgstr "お気に入りはまだありません。動画を右クリックして追加できます。"
+
+msgctxt "StartScreen"
+msgid "This playlist is empty. Right-click a video to add it."
+msgstr "このプレイリストは空です。動画を右クリックして追加できます。"

@@ -1251,3 +1251,30 @@ fn deleting_a_playlist_keeps_media_and_other_playlists() {
     );
     assert_eq!(media_of(&lib.history(10, 0).unwrap()), vec![a]);
 }
+
+#[test]
+fn prune_forgets_paths_with_the_wrong_size() {
+    let (dir, lib) = open_temp();
+    let small = dir.path().join("small.mp4");
+    let big = dir.path().join("big.mp4");
+    std::fs::write(&small, vec![0u8; 10]).unwrap();
+    std::fs::write(&big, vec![0u8; 20]).unwrap();
+    let a = MediaId::v1(10, 1);
+    let b = MediaId::v1(20, 2);
+    lib.record_open(&a, &small, "small", Some(1.0)).unwrap();
+    lib.record_open(&b, &big, "big", Some(1.0)).unwrap();
+    // A wrong association: b recorded at small's path.
+    lib.record_open(&b, &small, "small", Some(1.0)).unwrap();
+    // A file that isn't there (a disconnected drive) is kept.
+    let gone = dir.path().join("gone.mp4");
+    lib.record_open(&a, &gone, "gone", Some(1.0)).unwrap();
+
+    assert_eq!(lib.prune_mismatched_paths().unwrap(), 1);
+    assert_eq!(lib.paths(&b).unwrap(), vec![big]);
+    let mut kept = lib.paths(&a).unwrap();
+    kept.sort();
+    let mut want = vec![gone, small];
+    want.sort();
+    assert_eq!(kept, want);
+    assert_eq!(lib.prune_mismatched_paths().unwrap(), 0);
+}

@@ -42,6 +42,8 @@ pub struct Tab {
     pub details_recorded: bool,
     /// The end of this file was already acted on (queue), until playback leaves the end.
     pub end_handled: bool,
+    /// The path last handed to mpv (differs from `path` after a rename that didn't reopen).
+    pub mpv_path: Option<PathBuf>,
 }
 
 impl Tab {
@@ -81,6 +83,7 @@ impl Tab {
             saved_while_paused: false,
             details_recorded: false,
             end_handled: false,
+            mpv_path: None,
         })
     }
 
@@ -168,6 +171,16 @@ impl Tab {
     }
 
     /// Short label for the tab strip.
+    /// mpv's state is about the file this tab holds. Right after a new file is chosen in the
+    /// same tab, the state still describes the previous one for a moment: nothing about the new
+    /// media may be recorded from it then.
+    pub fn state_is_current(&self) -> bool {
+        self.state
+            .media
+            .as_ref()
+            .is_some_and(|m| self.mpv_path.as_ref() == Some(&m.path))
+    }
+
     pub fn label(&self) -> String {
         if let Some(t) = &self.title_override {
             return t.clone();

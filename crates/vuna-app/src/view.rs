@@ -298,7 +298,25 @@ fn sync_history(app: &App) {
             Page::Home => 0,
             Page::History => 1,
             Page::Folder(_) => 2,
+            Page::Favorites => 3,
+            Page::Playlist(_) => 4,
         };
+    // Sidebar playlists: outside the version check, the highlight follows Home/playing.
+    let playlists: Vec<crate::SidebarPlaylist> = home
+        .playlists
+        .iter()
+        .map(|p| crate::SidebarPlaylist {
+            name: p.name.as_str().into(),
+            count: p.count as i32,
+            active: app.showing_home && app.page == Page::Playlist(p.id),
+        })
+        .collect();
+    set_model(
+        &ui,
+        AppWindow::get_sidebar_playlists,
+        AppWindow::set_sidebar_playlists,
+        playlists,
+    );
     if home.version == app.home_applied.get() && home.version != 0 && !page_changed {
         return;
     }
@@ -362,7 +380,7 @@ fn sync_history(app: &App) {
         .map(|e| {
             let d = match (&app.page, e.resume) {
                 (_, Some(t)) => format!("{} {}", strings.get_resume_from(), Clock(t)),
-                (Page::History, None) => e.folder.clone(),
+                (Page::History | Page::Favorites | Page::Playlist(_), None) => e.folder.clone(),
                 _ => String::new(),
             };
             card(e, d)
@@ -376,6 +394,16 @@ fn sync_history(app: &App) {
             2,
             crate::folder::file_name(dir),
             home.saved.iter().any(|(p, _)| p == dir),
+        ),
+        Page::Favorites => (3, String::new(), false),
+        Page::Playlist(id) => (
+            4,
+            home.playlists
+                .iter()
+                .find(|p| p.id == *id)
+                .map(|p| p.name.clone())
+                .unwrap_or_default(),
+            false,
         ),
     };
     drop(home);
