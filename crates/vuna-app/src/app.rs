@@ -497,8 +497,11 @@ impl App {
             self.save_browse_scroll();
         }
         self.save_position(true);
-        self.stop_preview();
-        self.preview_left_at.clear();
+        // A video moving on behind another tab leaves a preview on the page alone.
+        if show {
+            self.stop_preview();
+            self.preview_left_at.clear();
+        }
         let path = dunce::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
         let ui = self.ui.clone();
         let library = self.library.clone();

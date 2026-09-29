@@ -13,7 +13,8 @@ pub struct Next {
     tab: TabId,
     /// The video that ended: the choice is dropped if the tab has left it since.
     from: PathBuf,
-    next: PathBuf,
+    /// `None` when `from` was the last one.
+    next: Option<PathBuf>,
 }
 
 impl App {
@@ -60,6 +61,9 @@ impl App {
         let (Some(from), id) = (tab.path.clone(), tab.id) else {
             return;
         };
+        // The tab stays awake until the choice has been played (see `Tab::may_sleep`).
+        self.tabs[index].autoplay_pending = true;
+        let tab = &self.tabs[index];
         if let Some(ctx) = &tab.context
             && ctx.paths.contains(&from)
         {
@@ -68,6 +72,7 @@ impl App {
             return;
         }
         let Some(dir) = from.parent().map(Path::to_path_buf) else {
+            self.tabs[index].autoplay_pending = false;
             return;
         };
         let sort = self.prefs.borrow().panel_sort(&dir);
@@ -79,25 +84,21 @@ impl App {
             // The listing has already left out the videos marked not interested (D-034).
             let next = folder::next_in_folder(&list.files, &from, Path::is_file, |_| false);
             log_choice(&from, next.as_deref());
-            if let Some(next) = next {
-                pending.lock().unwrap().push(Next {
-                    tab: id,
-                    from,
-                    next,
-                });
-            }
+            pending.lock().unwrap().push(Next {
+                tab: id,
+                from,
+                next,
+            });
             super::tick(&ui);
         });
     }
 
     fn push_chosen(&mut self, tab: TabId, from: PathBuf, next: Option<PathBuf>) {
         log_choice(&from, next.as_deref());
-        if let Some(next) = next {
-            self.pending_autoplay
-                .lock()
-                .unwrap()
-                .push(Next { tab, from, next });
-        }
+        self.pending_autoplay
+            .lock()
+            .unwrap()
+            .push(Next { tab, from, next });
     }
 
     /// Opens the chosen videos in their tabs, in place of the ones that ended.
@@ -107,12 +108,18 @@ impl App {
             let Some(index) = self.tabs.iter().position(|t| t.id == tab) else {
                 continue;
             };
+            self.tabs[index].autoplay_pending = false;
             let t = &self.tabs[index];
-            // The user may have moved on (another video, a seek back) while it was chosen.
-            if t.path.as_deref() != Some(from.as_path()) || !t.state.eof || t.opening.is_some() {
+            let Some(next) = next else {
                 continue;
-            }
-            if !self.autoplay_on() {
+            };
+            // The user may have moved on (another video, a seek back) while it was chosen.
+            if t.path.as_deref() != Some(from.as_path())
+                || !t.state.eof
+                || t.opening.is_some()
+                || t.asleep()
+                || !self.autoplay_on()
+            {
                 continue;
             }
             let show = index == self.active && !self.showing_home;

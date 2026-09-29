@@ -70,6 +70,8 @@ pub struct Tab {
     /// The playlist this video was started from. While it is set, the side panel lists the
     /// playlist instead of the folder and autoplay goes on in the playlist (D-060).
     pub context: Option<PlaylistContext>,
+    /// Autoplay is choosing this tab's next video: the tab stays awake until it is played.
+    pub autoplay_pending: bool,
 }
 
 /// A playlist being played through in a tab: its videos in the playlist's own order, without
@@ -118,6 +120,7 @@ impl Tab {
             end_handled: false,
             mpv_path: None,
             context: None,
+            autoplay_pending: false,
         })
     }
 

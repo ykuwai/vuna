@@ -58,34 +58,31 @@ impl App {
         {
             tracing::warn!("set_folder_order: {e}");
         }
-        // The listing is made again at once, on this thread: the panel never shows an empty
-        // folder in between (a folder can hold a thousand videos, and the sort reads no file
-        // but their dates).
+        // The list is made again on a worker (the disk, and the library for the sort). The old
+        // list stays on the panel until the new one is in, so the panel never flashes empty.
         let sort = self.prefs.borrow().panel_sort(&dir);
         let playing = self.current_path();
-        let list = folder::list_folder(self.library.as_deref(), &dir, sort, playing.as_deref());
-        *self.folder_kept.lock().unwrap() = list.kept_playing;
-        self.folder_custom.store(list.custom, Ordering::Release);
-        {
-            let mut slot = self.folder.lock().unwrap();
-            if slot.as_ref().is_some_and(|(d, _)| *d == dir) {
-                *slot = Some((dir.clone(), list.files.clone()));
-            }
-        }
-        self.stop_preview();
-        self.load_thumbs_for(dir, list.files);
-        self.sync();
-    }
-
-    /// Thumbnails for the first rows of a listing that has changed order.
-    fn load_thumbs_for(&self, dir: PathBuf, files: Vec<PathBuf>) {
-        let folder = self.folder.clone();
-        let thumbs = self.sibling_thumbs.clone();
         let library = self.library.clone();
+        let folder = self.folder.clone();
+        let kept = self.folder_kept.clone();
+        let custom = self.folder_custom.clone();
+        let thumbs = self.sibling_thumbs.clone();
         let ui = self.ui.clone();
+        self.stop_preview();
         std::thread::spawn(move || {
-            super::load_sibling_thumbs(&dir, &files, &folder, &thumbs, library, &ui);
+            let list = folder::list_folder(library.as_deref(), &dir, sort, playing.as_deref());
+            *kept.lock().unwrap() = list.kept_playing;
+            custom.store(list.custom, Ordering::Release);
+            {
+                let mut slot = folder.lock().unwrap();
+                if slot.as_ref().is_some_and(|(d, _)| *d == dir) {
+                    *slot = Some((dir.clone(), list.files.clone()));
+                }
+            }
+            super::tick(&ui);
+            super::load_sibling_thumbs(&dir, &list.files, &folder, &thumbs, library, &ui);
         });
+        self.sync();
     }
 
     /// A row was dragged to a new place: `tab` is the panel's list (0 same folder or

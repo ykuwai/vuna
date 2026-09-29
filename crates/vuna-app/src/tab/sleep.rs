@@ -78,6 +78,7 @@ impl Tab {
             && self.player.is_some()
             && self.waking.is_none()
             && self.opening.is_none()
+            && !self.autoplay_pending
             && self.path.is_some()
             && self.state_is_current()
             && (self.state.paused || self.state.eof)
