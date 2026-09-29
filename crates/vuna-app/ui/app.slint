@@ -238,6 +238,9 @@ export component AppWindow inherits Window {
     changed has-media => {
         if self.has-media {
             keys.focus();
+            // A video came up over the results page: its filter popovers are not open any more.
+            FilterState.open = false;
+            FilterState.sort-open = false;
         }
     }
     in property <bool> page-folder-saved;

@@ -327,7 +327,9 @@ fn escape(app: &mut App) -> bool {
         ui.set_settings_open(false);
     } else if ui.get_panel_open() && ui.get_has_media() {
         ui.set_panel_open(false);
-    } else if ui.global::<FilterState>().get_open() || ui.global::<FilterState>().get_sort_open() {
+    } else if app.on_search_page()
+        && (ui.global::<FilterState>().get_open() || ui.global::<FilterState>().get_sort_open())
+    {
         // The results page's filter panel or sort menu (D-059): closes before the page does.
         ui.global::<FilterState>().invoke_close_all();
     } else if app.on_search_page() {

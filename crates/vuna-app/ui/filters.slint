@@ -134,7 +134,7 @@ component MinuteField inherits Rectangle {
     in property <string> value;
     out property <string> current: input.text;
     callback edited(string);
-    width: 60px;
+    width: 54px;
     height: 30px;
     border-radius: 8px;
     background: Theme.chip;
@@ -168,23 +168,88 @@ component MinuteField inherits Rectangle {
     }
 }
 
-// One line of the panel: a name on the left and its choices beside it.
-component Group inherits HorizontalLayout {
+// One line of the panel: a name on the left and its choices beside it. In a narrow panel the
+// name goes above its choices instead, so the choices get the whole width.
+component Group inherits VerticalLayout {
     in property <string> label;
     in property <bool> fill;    // the choices take the whole width (a list) instead of their own
-    spacing: 10px;
-    Text {
-        width: 76px;
+    in property <bool> stack;   // the name above the choices
+    spacing: 4px;
+    if root.stack && root.label != "": Text {
         text: root.label;
         color: Theme.text-muted;
-        font-size: 13px;
-        vertical-alignment: center;
+        font-size: 12px;
     }
     HorizontalLayout {
-        horizontal-stretch: 1;
-        alignment: root.fill ? LayoutAlignment.stretch : LayoutAlignment.start;
-        spacing: 6px;
-        @children
+        spacing: 10px;
+        if !root.stack: Text {
+            width: 76px;
+            text: root.label;
+            color: Theme.text-muted;
+            font-size: 13px;
+            vertical-alignment: center;
+        }
+        HorizontalLayout {
+            horizontal-stretch: 1;
+            alignment: root.fill ? LayoutAlignment.stretch : LayoutAlignment.start;
+            spacing: 6px;
+            @children
+        }
+    }
+}
+
+export struct ChoiceItem {
+    text: string,
+    selected: bool,
+}
+
+// A group of choices from a list. Wide, they sit in a row beside the name; in a narrow panel the
+// name goes above; in a very narrow one each choice gets a line of its own.
+component ChoiceGroup inherits VerticalLayout {
+    in property <string> label;
+    in property <[ChoiceItem]> items;
+    in property <bool> stack;       // the name above the choices
+    in property <bool> column;      // one choice to a line
+    callback picked(int);
+    spacing: 4px;
+    if root.stack: Text {
+        text: root.label;
+        color: Theme.text-muted;
+        font-size: 12px;
+    }
+    HorizontalLayout {
+        spacing: 10px;
+        if !root.stack: Text {
+            width: 76px;
+            text: root.label;
+            color: Theme.text-muted;
+            font-size: 13px;
+            vertical-alignment: center;
+        }
+        if !root.column: HorizontalLayout {
+            horizontal-stretch: 1;
+            alignment: start;
+            spacing: 6px;
+            for it[i] in root.items: FChip {
+                text: it.text;
+                selected: it.selected;
+                clicked => {
+                    root.picked(i);
+                }
+            }
+        }
+        if root.column: VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: start;
+            spacing: 4px;
+            for it[i] in root.items: FChip {
+                text: it.text;
+                selected: it.selected;
+                clicked => {
+                    root.picked(i);
+                }
+            }
+        }
     }
 }
 
@@ -604,6 +669,10 @@ component FolderRow inherits Rectangle {
 component FilterPanel inherits Rectangle {
     // Height the popover may take (the window's remaining height).
     in property <length> limit-height;
+    // Below this width the names of the groups go above their choices.
+    property <bool> narrow: root.width < 470px;
+    // Narrower still, the choices stand in a column.
+    property <bool> tiny: root.width < 340px;
     // The groups scroll when the window is short; the footer stays in view.
     property <length> footer-h: 30px;
     property <length> body-h: min(col.preferred-height, root.limit-height - 34px - self.footer-h);
@@ -639,31 +708,21 @@ component FilterPanel inherits Rectangle {
                 width: parent.width;
                 height: self.preferred-height;
                 spacing: 10px;
-                Group {
+                ChoiceGroup {
                     label: @tr("Length");
-                    FChip {
-                        text: @tr("Under 4 min");
-                        selected: FilterState.min-minutes < 0 && FilterState.max-minutes == 4;
-                        clicked => {
-                            FilterState.length-preset(1);
-                        }
-                    }
-                    FChip {
-                        text: @tr("4 to 20 min");
-                        selected: FilterState.min-minutes == 4 && FilterState.max-minutes == 20;
-                        clicked => {
-                            FilterState.length-preset(2);
-                        }
-                    }
-                    FChip {
-                        text: @tr("Over 20 min");
-                        selected: FilterState.min-minutes == 20 && FilterState.max-minutes < 0;
-                        clicked => {
-                            FilterState.length-preset(3);
-                        }
+                    stack: root.narrow;
+                    column: root.tiny;
+                    items: [
+                        { text: @tr("Under 4 min"), selected: FilterState.min-minutes < 0 && FilterState.max-minutes == 4 },
+                        { text: @tr("4 to 20 min"), selected: FilterState.min-minutes == 4 && FilterState.max-minutes == 20 },
+                        { text: @tr("Over 20 min"), selected: FilterState.min-minutes == 20 && FilterState.max-minutes < 0 },
+                    ];
+                    picked(i) => {
+                        FilterState.length-preset(i + 1);
                     }
                 }
                 Group {
+                    stack: root.narrow;
                     label: "";
                     min-field := MinuteField {
                         value: FilterState.min-text;
@@ -690,86 +749,48 @@ component FilterPanel inherits Rectangle {
                         vertical-alignment: center;
                     }
                 }
-                Group {
+                ChoiceGroup {
                     label: @tr("Watched");
-                    FChip {
-                        text: @tr("Unwatched");
-                        selected: FilterState.unwatched;
-                        clicked => {
-                            FilterState.toggle-state(0);
-                        }
-                    }
-                    FChip {
-                        text: @tr("In progress");
-                        selected: FilterState.partial;
-                        clicked => {
-                            FilterState.toggle-state(1);
-                        }
-                    }
-                    FChip {
-                        text: @tr("Finished");
-                        selected: FilterState.finished;
-                        clicked => {
-                            FilterState.toggle-state(2);
-                        }
+                    stack: root.narrow;
+                    column: root.tiny;
+                    items: [
+                        { text: @tr("Unwatched"), selected: FilterState.unwatched },
+                        { text: @tr("In progress"), selected: FilterState.partial },
+                        { text: @tr("Finished"), selected: FilterState.finished },
+                    ];
+                    picked(i) => {
+                        FilterState.toggle-state(i);
                     }
                 }
-                Group {
+                ChoiceGroup {
                     label: @tr("Added");
-                    FChip {
-                        text: @tr("Today");
-                        selected: FilterState.added == 1;
-                        clicked => {
-                            FilterState.set-added(1);
-                        }
-                    }
-                    FChip {
-                        text: @tr("This week");
-                        selected: FilterState.added == 2;
-                        clicked => {
-                            FilterState.set-added(2);
-                        }
-                    }
-                    FChip {
-                        text: @tr("This month");
-                        selected: FilterState.added == 3;
-                        clicked => {
-                            FilterState.set-added(3);
-                        }
-                    }
-                    FChip {
-                        text: @tr("This year");
-                        selected: FilterState.added == 4;
-                        clicked => {
-                            FilterState.set-added(4);
-                        }
+                    stack: root.narrow;
+                    column: root.tiny;
+                    items: [
+                        { text: @tr("Today"), selected: FilterState.added == 1 },
+                        { text: @tr("This week"), selected: FilterState.added == 2 },
+                        { text: @tr("This month"), selected: FilterState.added == 3 },
+                        { text: @tr("This year"), selected: FilterState.added == 4 },
+                    ];
+                    picked(i) => {
+                        FilterState.set-added(i + 1);
                     }
                 }
-                Group {
+                ChoiceGroup {
                     label: @tr("Others");
-                    FChip {
-                        text: @tr("Favorites");
-                        selected: FilterState.favorite;
-                        clicked => {
-                            FilterState.toggle-flag(0);
-                        }
-                    }
-                    FChip {
-                        text: @tr("Has chapters");
-                        selected: FilterState.bookmarks;
-                        clicked => {
-                            FilterState.toggle-flag(1);
-                        }
-                    }
-                    FChip {
-                        text: @tr("Leave out not interested");
-                        selected: FilterState.hide-marked;
-                        clicked => {
-                            FilterState.toggle-flag(2);
-                        }
+                    stack: root.narrow;
+                    column: root.tiny;
+                    items: [
+                        { text: @tr("Favorites"), selected: FilterState.favorite },
+                        { text: @tr("Has chapters"), selected: FilterState.bookmarks },
+                        { text: @tr("Leave out not interested"), selected: FilterState.hide-marked },
+                    ];
+                    picked(i) => {
+                        FilterState.toggle-flag(i);
                     }
                 }
                 if FilterState.folders.length > 0 || FilterState.folder-search: Group {
+                    stack: root.narrow;
                     label: @tr("Folder");
                     fill: true;
                     VerticalLayout {
