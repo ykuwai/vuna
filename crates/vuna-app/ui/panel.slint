@@ -1,7 +1,8 @@
 // Side panel next to the video, in one of two modes:
 //   0 = videos in the same folder (opened from the title bar's folder button)
 //   1 = chapters and bookmarks (opened from the list button under the seek bar)
-// Rows can be renamed in place (files, bookmarks) and bookmarks can be deleted.
+// Rows can be renamed in place (files, bookmarks) and bookmarks can be deleted. The panel's
+// left edge can be dragged to resize it.
 
 import { Theme, Ease } from "theme.slint";
 import { Icons } from "icons.slint";
@@ -51,6 +52,7 @@ component Row inherits Rectangle {
     in property <int> index;
     callback clicked;
     callback rename(string);
+    callback cancel-rename;   // Escape: the caller hands the keyboard back to the player
     callback remove;
     callback star;
     callback menu(length, length);
@@ -68,6 +70,9 @@ component Row inherits Rectangle {
         }
     }
     property <bool> hovered: ta.has-hover || edit-btn.hovered || remove-btn.hovered;
+    property <bool> has-buttons: root.item.editable || root.item.removable;
+    property <length> buttons-width: (root.item.editable ? 26px : 0px) + (root.item.removable ? 26px : 0px)
+        + (root.item.editable && root.item.removable ? 2px : 0px);
 
     height: root.item.has-thumb ? 76px : 44px;
     border-radius: 8px;
@@ -88,13 +93,19 @@ component Row inherits Rectangle {
                 root.clicked();
             }
         }
+        // A chapter row renames on a double click. Its first click has already seeked (and
+        // handed the keyboard to the player); the field takes the focus back, so what is typed
+        // goes into the name. File rows keep the pencil only: their click opens the video.
+        double-clicked => {
+            if root.item.bookmark && root.item.editable && !root.editing {
+                root.start-edit();
+            }
+        }
         pointer-event(e) => {
             if e.button == PointerEventButton.right && e.kind == PointerEventKind.up && !root.editing {
                 root.menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
             }
         }
-        // Renaming is the pencil button: a double click would first open/seek on the
-        // first click, and the typed name would land as keyboard shortcuts.
     }
 
     // Accent bar on the current item
@@ -206,35 +217,60 @@ component Row inherits Rectangle {
                     key-pressed(e) => {
                         if e.text == Key.Escape {
                             root.editing = false;
+                            root.cancel-rename();
                             return accept;
                         }
                         reject
                     }
+                    // Focus moved elsewhere (another row's field, the search box): give up the
+                    // edit without taking the focus back.
+                    changed has-focus => {
+                        if !self.has-focus && root.editing {
+                            root.editing = false;
+                        }
+                    }
                 }
             }
         }
-        if root.item.detail != "" && !root.editing: Text {
-            text: root.item.detail;
-            color: Theme.text-muted;
-            font-size: 12px;
-            vertical-alignment: center;
-        }
-        edit-btn := RowButton {
-            visible: root.hovered && !root.editing && root.item.editable;
-            width: self.visible ? 26px : 0px;
-            y: (parent.height - 26px) / 2;
-            icon: Icons.edit;
-            clicked => {
-                root.start-edit();
+        // The time and the row's buttons share one slot whose width doesn't change on hover:
+        // the buttons fade in where the time was, so neither the time nor the title moves.
+        Rectangle {
+            visible: !root.editing && (root.item.detail != "" || root.has-buttons);
+            width: !self.visible ? 0px
+                : root.has-buttons ? max(time.preferred-width, root.buttons-width)
+                : time.preferred-width;
+            time := Text {
+                width: parent.width;
+                text: root.item.detail;
+                color: Theme.text-muted;
+                font-size: 12px;
+                horizontal-alignment: right;
+                vertical-alignment: center;
+                opacity: root.hovered && root.has-buttons ? 0 : 1;
+                animate opacity { duration: Theme.quick; }
             }
-        }
-        remove-btn := RowButton {
-            visible: root.hovered && !root.editing && root.item.removable;
-            width: self.visible ? 26px : 0px;
-            y: (parent.height - 26px) / 2;
-            icon: Icons.close;
-            clicked => {
-                root.remove();
+            Rectangle {
+                opacity: root.hovered ? 1 : 0;
+                animate opacity { duration: Theme.quick; }
+                edit-btn := RowButton {
+                    visible: root.item.editable;
+                    x: parent.width - root.buttons-width;
+                    y: (parent.height - 26px) / 2;
+                    icon: Icons.edit;
+                    clicked => {
+                        root.start-edit();
+                    }
+                }
+                remove-btn := RowButton {
+                    visible: root.item.removable;
+                    x: parent.width - 26px;
+                    y: (parent.height - 26px) / 2;
+                    // A chapter goes to the trash; a queued video is only taken off the queue.
+                    icon: root.item.bookmark ? Icons.delete : Icons.close;
+                    clicked => {
+                        root.remove();
+                    }
+                }
             }
         }
     }
@@ -248,12 +284,18 @@ export component SidePanel inherits Rectangle {
     in property <[PanelItem]> chapters;
     in property <[PanelItem]> queue;
     in property <string> scene-status;     // "" idle, otherwise progress text
+    in property <bool> scenes-done;        // scene detection already ran on this video (once only)
+    in property <bool> resizing;           // the left edge is being dragged
     in property <int> edit-index: -1;      // row to start renaming (set from Rust)
     callback pick(int, int);               // mode, index
     callback rename(int, string, string);  // mode, row id, new name
     callback remove(int, string);          // mode, row id
     callback star(string);                 // chapter row id: star / unstar a detected scene
     callback detect-scenes;
+    callback cancel-rename;
+    callback resize(length);               // the left edge dragged to this x (window coordinates)
+    callback resized;                      // the drag ended
+    callback reset-width;                  // double click on the left edge
     callback close;
     callback menu(int, int, length, length);   // mode, index, x, y
 
@@ -312,34 +354,46 @@ export component SidePanel inherits Rectangle {
                 }
             }
         }
-        // Chapters: find scene changes (for videos without chapters, or to refresh them).
-        if root.tab == 1: Rectangle {
+        // Chapters: find scene changes, once per video (a scan replaces the unstarred scenes,
+        // so running it again would only undo the user's tidying up). Disabled while it runs
+        // and after it has run.
+        if root.tab == 1: detect := Rectangle {
+            property <bool> idle: root.scene-status == "" && !root.scenes-done;
+            property <bool> done: root.scene-status == "" && root.scenes-done;
             height: 36px;
             border-radius: 8px;
-            background: root.scene-status != "" ? Theme.hover-soft : detect-ta.has-hover ? Theme.well-hover : Theme.well;
+            background: root.scene-status != "" ? Theme.hover-soft
+                : self.done ? transparent
+                : detect-ta.has-hover ? Theme.well-hover : Theme.well;
+            border-width: self.done ? 1px : 0px;
+            border-color: Theme.border;
             HorizontalLayout {
                 padding-left: 12px;
+                padding-right: 12px;
                 spacing: 8px;
                 Image {
-                    source: Icons.scenes;
+                    source: detect.done ? Icons.check : Icons.scenes;
                     width: 18px;
                     height: 18px;
                     y: (parent.height - 18px) / 2;
-                    colorize: Theme.accent-ink;
+                    colorize: detect.idle ? Theme.accent-ink : Theme.text-faint;
                 }
                 Text {
-                    text: root.scene-status != "" ? root.scene-status : @tr("Create chapters from scene changes");
-                    color: root.scene-status != "" ? Theme.text-muted : Theme.text;
+                    horizontal-stretch: 1;
+                    text: root.scene-status != "" ? root.scene-status
+                        : root.scenes-done ? @tr("Chapters created from scenes")
+                        : @tr("Create chapters from scene changes");
+                    color: detect.idle ? Theme.text : Theme.text-muted;
                     font-size: 13px;
                     vertical-alignment: center;
+                    overflow: elide;
                 }
             }
             detect-ta := TouchArea {
-                mouse-cursor: root.scene-status == "" ? MouseCursor.pointer : MouseCursor.default;
+                enabled: parent.idle;
+                mouse-cursor: self.enabled ? MouseCursor.pointer : MouseCursor.default;
                 clicked => {
-                    if root.scene-status == "" {
-                        root.detect-scenes();
-                    }
+                    root.detect-scenes();
                 }
             }
         }
@@ -361,6 +415,9 @@ export component SidePanel inherits Rectangle {
                     rename(name) => {
                         root.rename(root.tab, item.id, name);
                     }
+                    cancel-rename => {
+                        root.cancel-rename();
+                    }
                     remove => {
                         root.remove(root.tab, item.id);
                     }
@@ -379,6 +436,34 @@ export component SidePanel inherits Rectangle {
             font-size: 13px;
             horizontal-alignment: center;
             vertical-alignment: center;
+        }
+    }
+
+    // Drag the left edge to resize (the video takes the rest); a double click resets the width.
+    // The new width follows the pointer's x in window coordinates, so no drift accumulates.
+    edge := TouchArea {
+        x: 0;
+        width: 8px;
+        mouse-cursor: MouseCursor.col-resize;
+        // A thin line where the edge can be grabbed.
+        Rectangle {
+            x: 0;
+            width: 2px;
+            background: edge.pressed || root.resizing ? Theme.accent-ink : edge.has-hover ? Theme.accent-ink.transparentize(50%) : transparent;
+            animate background { duration: Theme.quick; }
+        }
+        moved => {
+            if self.pressed {
+                root.resize(self.absolute-position.x + self.mouse-x);
+            }
+        }
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.up {
+                root.resized();
+            }
+        }
+        double-clicked => {
+            root.reset-width();
         }
     }
 }

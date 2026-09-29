@@ -49,6 +49,8 @@ pub struct Tab {
     pub title_override: Option<String>,
     /// A running scene scan ("create chapters"); dropping it cancels.
     pub scenes: Option<SceneScan>,
+    /// Scene detection already ran to the end on this video: it is offered once (D-039).
+    pub scenes_done: bool,
     /// Content fingerprint of the open file (library key).
     pub media: Option<MediaId>,
     pub bookmarks: Vec<Bookmark>,
@@ -90,6 +92,7 @@ impl Tab {
             path: None,
             title_override: None,
             scenes: None,
+            scenes_done: false,
             media: None,
             bookmarks: Vec::new(),
             session_started: false,
@@ -236,6 +239,7 @@ impl Tab {
         self.path = None;
         self.title_override = None;
         self.scenes = None;
+        self.scenes_done = false;
         self.opening = None;
         self.media = None;
         self.bookmarks.clear();

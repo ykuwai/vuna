@@ -151,6 +151,10 @@ msgctxt "SidePanel"
 msgid "Create chapters from scene changes"
 msgstr "シーンの切り替わりからチャプターを作成"
 
+msgctxt "SidePanel"
+msgid "Chapters created from scenes"
+msgstr "シーンからチャプターを作成済み"
+
 msgctxt "Strings"
 msgid "Scene"
 msgstr "シーン"

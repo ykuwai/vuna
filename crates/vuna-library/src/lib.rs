@@ -848,6 +848,35 @@ impl Library {
         Ok(bookmarks)
     }
 
+    /// Records that scene detection ran to the end on `media` (it is offered once per video).
+    pub fn set_scenes_scanned(&self, media: &MediaId) -> Result<()> {
+        let now = now();
+        let mut conn = self.lock();
+        let tx = conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(db)?;
+        ensure_media(&tx, media, now)?;
+        tx.execute(
+            "UPDATE media SET scenes_scanned_at = ?2 WHERE id = ?1",
+            params![media.as_str(), now],
+        )
+        .map_err(db)?;
+        tx.commit().map_err(db)
+    }
+
+    /// Whether scene detection already ran to the end on `media` (false for unknown media).
+    pub fn scenes_scanned(&self, media: &MediaId) -> Result<bool> {
+        let conn = self.lock();
+        conn.query_row(
+            "SELECT scenes_scanned_at IS NOT NULL FROM media WHERE id = ?1",
+            [media.as_str()],
+            |row| row.get::<_, bool>(0),
+        )
+        .optional()
+        .map(|v| v.unwrap_or(false))
+        .map_err(db)
+    }
+
     /// The moment the user picked as this video's thumbnail ("use this frame as thumbnail").
     ///
     /// `None` clears the choice. Fails if the time is not finite.

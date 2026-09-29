@@ -31,7 +31,7 @@ fn connection_settings() {
     assert_eq!(pragma::<i64>(&lib, "foreign_keys"), 1);
     assert_eq!(pragma::<i64>(&lib, "busy_timeout"), 5000);
     assert_eq!(pragma::<i64>(&lib, "user_version"), schema::LATEST);
-    assert_eq!(schema::LATEST, 8);
+    assert_eq!(schema::LATEST, 9);
 }
 
 #[test]
@@ -862,4 +862,63 @@ fn favorite_scenes_survive_detection() {
         lib.set_bookmark_favorite(9999, true),
         Err(crate::Error::NotFound)
     ));
+}
+
+#[test]
+fn scene_scan_is_remembered_per_media() {
+    let (_dir, lib) = open_temp();
+    let (a, b) = (id(1), id(2));
+    assert!(!lib.scenes_scanned(&a).unwrap());
+    lib.set_scenes_scanned(&a).unwrap();
+    assert!(lib.scenes_scanned(&a).unwrap());
+    assert!(!lib.scenes_scanned(&b).unwrap());
+    // Setting it again is fine.
+    lib.set_scenes_scanned(&a).unwrap();
+    assert!(lib.scenes_scanned(&a).unwrap());
+}
+
+#[test]
+fn v8_database_counts_existing_scene_bookmarks_as_scanned() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(DB_FILE);
+    let (a, b) = (id(1), id(2));
+    {
+        let conn = Connection::open(&path).unwrap();
+        for step in [
+            schema::V1,
+            schema::V2,
+            schema::V3,
+            schema::V4,
+            schema::V5,
+            schema::V6,
+            schema::V7,
+            schema::V8,
+        ] {
+            conn.execute_batch(step).unwrap();
+        }
+        conn.pragma_update(None, "user_version", 8).unwrap();
+        for m in [&a, &b] {
+            conn.execute(
+                "INSERT INTO media (id, title, first_seen) VALUES (?1, 'A', 1)",
+                [m.as_str()],
+            )
+            .unwrap();
+        }
+        // `a` was scanned (a scene cut); `b` only has a bookmark of the user's.
+        conn.execute(
+            "INSERT INTO bookmark (media, time, created_at, kind) VALUES (?1, 5.0, 1, 'scene')",
+            [a.as_str()],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO bookmark (media, time, created_at, kind) VALUES (?1, 5.0, 1, 'user')",
+            [b.as_str()],
+        )
+        .unwrap();
+    }
+
+    let lib = Library::open(&path).unwrap();
+    assert_eq!(pragma::<i64>(&lib, "user_version"), schema::LATEST);
+    assert!(lib.scenes_scanned(&a).unwrap());
+    assert!(!lib.scenes_scanned(&b).unwrap());
 }
