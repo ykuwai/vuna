@@ -103,7 +103,12 @@ CREATE INDEX playlist_item_order ON playlist_item(playlist, position);
 CREATE INDEX playlist_item_media ON playlist_item(media);
 ";
 
-const MIGRATIONS: &[&str] = &[V1, V2, V3, V4];
+/// Favorite marks on bookmarks: a scene the user starred survives re-running scene detection.
+pub(crate) const V5: &str = "
+ALTER TABLE bookmark ADD COLUMN favorite INTEGER NOT NULL DEFAULT 0;
+";
+
+const MIGRATIONS: &[&str] = &[V1, V2, V3, V4, V5];
 
 /// The schema version this build writes.
 pub(crate) const LATEST: i64 = MIGRATIONS.len() as i64;

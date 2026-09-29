@@ -166,6 +166,7 @@ fn bookmark(id: i64, time: f64, title: Option<&str>) -> Bookmark {
         note: None,
         created_at: 0,
         kind: Default::default(),
+        favorite: false,
     }
 }
 

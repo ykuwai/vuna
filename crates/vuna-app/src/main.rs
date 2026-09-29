@@ -450,6 +450,12 @@ fn main() -> Result<(), slint::PlatformError> {
             }
         });
         let a = app.clone();
+        ui.on_panel_star(move |id| {
+            if let Ok(id) = id.parse::<i64>() {
+                a.borrow_mut().toggle_bookmark_favorite(id);
+            }
+        });
+        let a = app.clone();
         ui.on_detect_scenes(move || a.borrow_mut().detect_scenes());
         let a = app.clone();
         ui.on_new_tab(move || a.borrow().open_dialog());

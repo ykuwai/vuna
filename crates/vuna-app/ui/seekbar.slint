@@ -6,7 +6,8 @@ import { Theme, Ease } from "theme.slint";
 export struct Segment {
     start: float,   // 0..1
     end: float,     // 0..1
-    bookmark: bool, // the segment starts at a user bookmark
+    bookmark: bool, // the segment starts at a bookmark (user or scene)
+    mine: bool,     // ...one the user added or starred: drawn in the accent color
 }
 
 export component SeekBar inherits Rectangle {
@@ -66,15 +67,17 @@ export component SeekBar inherits Rectangle {
         }
     }
 
-    // Bookmark marks: a small dot above the segment start
+    // Bookmark marks: a dot above the segment start. The user's own are larger and in the
+    // accent color; plain detected scenes stay faint.
     for seg[i] in root.segments: Rectangle {
         visible: seg.bookmark;
-        x: seg.start * root.width - 3px;
-        y: root.height / 2 - 11px;
-        width: 6px;
-        height: 6px;
-        border-radius: 3px;
-        background: white;
+        property <length> d: seg.mine ? 7px : 5px;
+        x: seg.start * root.width - self.d / 2;
+        y: root.height / 2 - 5px - self.d;
+        width: self.d;
+        height: self.d;
+        border-radius: self.d / 2;
+        background: seg.mine ? Theme.accent : #ffffffa6;
         drop-shadow-blur: 2px;
         drop-shadow-color: #00000080;
     }

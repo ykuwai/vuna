@@ -1316,6 +1316,26 @@ impl App {
         self.reload_bookmarks();
     }
 
+    /// The mark in the chapter list: stars a detected scene (it then survives another scene
+    /// scan and is drawn like the user's own bookmarks) or unstars it.
+    pub fn toggle_bookmark_favorite(&mut self, id: i64) {
+        let Some(favorite) = self
+            .tab()
+            .bookmarks
+            .iter()
+            .find(|b| b.id == id)
+            .map(|b| b.favorite)
+        else {
+            return;
+        };
+        if let Some(lib) = self.library.clone()
+            && let Err(e) = lib.set_bookmark_favorite(id, !favorite)
+        {
+            tracing::warn!("set_bookmark_favorite: {e}");
+        }
+        self.reload_bookmarks();
+    }
+
     pub fn reload_bookmarks(&mut self) {
         let Some(lib) = self.library.clone() else {
             return;

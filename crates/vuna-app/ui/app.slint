@@ -173,6 +173,7 @@ export component AppWindow inherits Window {
     in property <int> panel-edit-index: -1;
     callback panel-rename(int, string, string);   // mode, row id, name
     callback panel-remove(int, string);
+    callback panel-star(string);
     callback detect-scenes;
     in property <string> scene-status;
     callback tab-activate(int);
@@ -526,6 +527,9 @@ export component AppWindow inherits Window {
         }
         remove(mode, id) => {
             root.panel-remove(mode, id);
+        }
+        star(id) => {
+            root.panel-star(id);
         }
         detect-scenes => {
             root.detect-scenes();

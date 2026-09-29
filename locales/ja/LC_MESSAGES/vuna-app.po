@@ -404,6 +404,14 @@ msgid "Delete chapter"
 msgstr "チャプターを削除"
 
 msgctxt "ContextMenu"
+msgid "Mark as a favorite chapter"
+msgstr "お気に入りのチャプターにする"
+
+msgctxt "ContextMenu"
+msgid "Unmark this favorite chapter"
+msgstr "お気に入りから外す"
+
+msgctxt "ContextMenu"
 msgid "Open"
 msgstr "開く"
 

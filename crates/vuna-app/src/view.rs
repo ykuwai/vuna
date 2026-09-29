@@ -94,6 +94,8 @@ pub fn sync(app: &App) {
                     .into(),
                 current,
                 bookmark: false,
+                scene: false,
+                mine: false,
                 editable: !removable,
                 removable,
                 has_thumb: thumb.is_some(),
@@ -149,6 +151,8 @@ pub fn sync(app: &App) {
             detail: Clock(m.time).to_string().into(),
             current: Some(i) == current_marker,
             bookmark: m.bookmark.is_some(),
+            scene: m.scene,
+            mine: m.mine,
             editable: m.bookmark.is_some(),
             removable: m.bookmark.is_some(),
             has_thumb: false,
@@ -255,20 +259,35 @@ fn segments(app: &App) -> Vec<Segment> {
         start: 0.0,
         end: 1.0,
         bookmark: false,
+        mine: false,
     }];
     if duration <= 0.0 {
         return full;
     }
-    let mut starts: Vec<(f64, bool)> = app
+    let mut starts: Vec<(f64, bool, bool)> = app
         .tab()
         .markers()
         .into_iter()
-        .map(|m| ((m.time / duration).clamp(0.0, 1.0), m.bookmark.is_some()))
-        .filter(|(t, _)| *t < 1.0)
+        .map(|m| {
+            (
+                (m.time / duration).clamp(0.0, 1.0),
+                m.bookmark.is_some(),
+                m.mine,
+            )
+        })
+        .filter(|(t, ..)| *t < 1.0)
         .collect();
-    starts.dedup_by(|a, b| (a.0 - b.0).abs() < 1e-4);
-    if starts.first().is_none_or(|(t, _)| *t > 0.0) {
-        starts.insert(0, (0.0, false));
+    // Of markers at the same spot, keep the first but let a mark of the user's own win.
+    starts.dedup_by(|a, b| {
+        let same = (a.0 - b.0).abs() < 1e-4;
+        if same {
+            b.1 |= a.1;
+            b.2 |= a.2;
+        }
+        same
+    });
+    if starts.first().is_none_or(|(t, ..)| *t > 0.0) {
+        starts.insert(0, (0.0, false, false));
     }
     if starts.len() < 2 {
         return full;
@@ -276,10 +295,11 @@ fn segments(app: &App) -> Vec<Segment> {
     starts
         .iter()
         .enumerate()
-        .map(|(i, &(s, bookmark))| Segment {
+        .map(|(i, &(s, bookmark, mine))| Segment {
             start: s as f32,
             end: starts.get(i + 1).map(|n| n.0).unwrap_or(1.0) as f32,
             bookmark,
+            mine,
         })
         .collect()
 }
@@ -287,10 +307,9 @@ fn segments(app: &App) -> Vec<Segment> {
 fn segments_changed(current: &ModelRc<Segment>, new: &[Segment]) -> bool {
     use slint::Model;
     current.row_count() != new.len()
-        || current
-            .iter()
-            .zip(new)
-            .any(|(a, b)| a.start != b.start || a.end != b.end || a.bookmark != b.bookmark)
+        || current.iter().zip(new).any(|(a, b)| {
+            a.start != b.start || a.end != b.end || a.bookmark != b.bookmark || a.mine != b.mine
+        })
 }
 
 /// Title of the chapter or bookmark containing `t` seconds.

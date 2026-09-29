@@ -299,6 +299,19 @@ impl App {
                     ..item("jump")
                 }];
                 // Chapters from the file itself can't be changed.
+                let scene = bookmark.and_then(|id| {
+                    self.tab()
+                        .bookmarks
+                        .iter()
+                        .find(|b| b.id == id && b.kind == vuna_core::BookmarkKind::Scene)
+                });
+                if let Some(b) = scene {
+                    items.push(item(if b.favorite {
+                        "unstar-chapter"
+                    } else {
+                        "star-chapter"
+                    }));
+                }
                 if bookmark.is_some() {
                     items.push(item("rename"));
                     items.push(after_line("remove-chapter"));
@@ -560,6 +573,14 @@ impl App {
                 },
             ) => {
                 self.remove_bookmark(*id);
+            }
+            (
+                "star-chapter" | "unstar-chapter",
+                Target::Chapter {
+                    bookmark: Some(id), ..
+                },
+            ) => {
+                self.toggle_bookmark_favorite(*id);
             }
             ("thumbnail", Target::Video { time }) => {
                 if self.set_thumbnail_at(*time) {

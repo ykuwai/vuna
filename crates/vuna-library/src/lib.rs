@@ -228,7 +228,7 @@ impl Library {
         let conn = self.lock();
         let mut stmt = conn
             .prepare_cached(
-                "SELECT id, time, title, note, created_at, kind FROM bookmark
+                "SELECT id, time, title, note, created_at, kind, favorite FROM bookmark
                  WHERE media = ?1 ORDER BY time, id",
             )
             .map_err(db)?;
@@ -241,6 +241,7 @@ impl Library {
                 note: row.get(3)?,
                 created_at: row.get(4)?,
                 kind: kind_from_db(5, &row.get::<_, String>(5)?)?,
+                favorite: row.get(6)?,
             })
         })
         .map_err(db)?
@@ -257,6 +258,22 @@ impl Library {
         title: Option<&str>,
     ) -> Result<Bookmark> {
         self.add_bookmark_kind(media, time, title, BookmarkKind::User)
+    }
+
+    /// Stars or unstars a bookmark (the mark in the chapter list). [`Error::NotFound`] if no
+    /// bookmark has this id.
+    pub fn set_bookmark_favorite(&self, id: i64, favorite: bool) -> Result<()> {
+        let changed = self
+            .lock()
+            .execute(
+                "UPDATE bookmark SET favorite = ?2 WHERE id = ?1",
+                params![id, favorite],
+            )
+            .map_err(db)?;
+        if changed == 0 {
+            return Err(Error::NotFound);
+        }
+        Ok(())
     }
 
     /// Replaces both the title and the note: `None` clears the field. [`Error::NotFound`] if no
@@ -627,12 +644,13 @@ impl Library {
         Ok(bookmark)
     }
 
-    /// Replaces all `Scene` bookmarks of `media` with cuts at `times` (seconds, any order).
-    /// User bookmarks are untouched. Returns the new scene bookmarks sorted by time.
+    /// Replaces the `Scene` bookmarks of `media` with cuts at `times` (seconds, any order).
+    /// User bookmarks and favorite scene bookmarks are untouched. Returns the new scene
+    /// bookmarks sorted by time.
     ///
     /// Times that are not finite or negative are skipped; a time less than 0.25 s after the
-    /// previous kept one is dropped. The new bookmarks have no title. All in one transaction:
-    /// readers see either the old or the new set.
+    /// previous kept one, or that close to a favorite scene, is dropped. The new bookmarks have
+    /// no title. All in one transaction: readers see either the old or the new set.
     pub fn replace_scene_bookmarks(&self, media: &MediaId, times: &[f64]) -> Result<Vec<Bookmark>> {
         let times = scene_times(times);
         let now = now();
@@ -642,12 +660,27 @@ impl Library {
             .map_err(db)?;
         ensure_media(&tx, media, now)?;
         tx.execute(
-            "DELETE FROM bookmark WHERE media = ?1 AND kind = ?2",
+            "DELETE FROM bookmark WHERE media = ?1 AND kind = ?2 AND favorite = 0",
             params![media.as_str(), kind_to_db(BookmarkKind::Scene)],
         )
         .map_err(db)?;
+        let favorites: Vec<f64> = tx
+            .prepare("SELECT time FROM bookmark WHERE media = ?1 AND kind = ?2")
+            .and_then(|mut stmt| {
+                stmt.query_map(
+                    params![media.as_str(), kind_to_db(BookmarkKind::Scene)],
+                    |row| row.get(0),
+                )?
+                .collect()
+            })
+            .map_err(db)?;
         let bookmarks = times
             .into_iter()
+            .filter(|t| {
+                favorites
+                    .iter()
+                    .all(|f| (t - f).abs() >= SCENE_MERGE_WINDOW)
+            })
             .map(|time| insert_bookmark(&tx, media, time, None, BookmarkKind::Scene, now))
             .collect::<Result<Vec<_>>>()?;
         tx.commit().map_err(db)?;
@@ -1133,6 +1166,7 @@ fn insert_bookmark(
         note: None,
         created_at: now,
         kind,
+        favorite: false,
     })
 }
 

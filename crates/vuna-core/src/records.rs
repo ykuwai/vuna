@@ -29,6 +29,10 @@ pub struct Bookmark {
     pub created_at: i64,
     #[serde(default)]
     pub kind: BookmarkKind,
+    /// Starred by the user in the chapter list. A favorite scene bookmark is kept when scene
+    /// detection runs again.
+    #[serde(default)]
+    pub favorite: bool,
 }
 
 /// Where the user left off.

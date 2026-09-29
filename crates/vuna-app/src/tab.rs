@@ -203,12 +203,14 @@ impl Tab {
                 title: c.title.clone(),
                 bookmark: None,
                 scene: false,
+                mine: false,
             })
             .chain(self.bookmarks.iter().map(|b| Marker {
                 time: b.time,
                 title: b.title.clone(),
                 bookmark: Some(b.id),
                 scene: b.kind == vuna_core::BookmarkKind::Scene,
+                mine: b.kind == vuna_core::BookmarkKind::User || b.favorite,
             }))
             .collect();
         m.sort_by(|a, b| a.time.total_cmp(&b.time));
@@ -259,6 +261,8 @@ pub struct Marker {
     pub bookmark: Option<i64>,
     /// Found by scene detection (shown as "Scene N" until renamed).
     pub scene: bool,
+    /// The user's own: added by them, or a scene they starred. Drawn stronger than plain scenes.
+    pub mine: bool,
 }
 
 impl Marker {

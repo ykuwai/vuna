@@ -14,6 +14,8 @@ export struct PanelItem {
     detail: string,   // e.g. "12:34" for chapters
     current: bool,
     bookmark: bool,   // a user or scene bookmark rather than a chapter from the file
+    scene: bool,      // found by scene detection: its mark can be clicked to star it
+    mine: bool,       // added or starred by the user: a filled mark
     editable: bool,   // can be renamed here
     removable: bool,  // can be deleted here
     has-thumb: bool,  // "up next" style row with a thumbnail
@@ -49,6 +51,7 @@ component Row inherits Rectangle {
     callback clicked;
     callback rename(string);
     callback remove;
+    callback star;
     callback menu(length, length);
     in property <bool> request-edit;
     property <bool> editing;
@@ -135,11 +138,27 @@ component Row inherits Rectangle {
         }
         if !root.item.has-thumb: Rectangle {
             width: 22px;
-            if root.item.bookmark: Image {
-                source: Icons.bookmark;
-                width: 16px;
-                height: 16px;
-                colorize: root.item.current ? Theme.accent : #ffffffb3;
+            // The mark: filled for the user's own, an outline for a detected scene. Clicking a
+            // scene's mark stars it (kept when scenes are detected again) or unstars it.
+            if root.item.bookmark: Rectangle {
+                width: 26px;
+                height: 26px;
+                x: -2px;
+                border-radius: 13px;
+                background: root.item.scene && star-ta.has-hover ? #ffffff1f : transparent;
+                Image {
+                    source: root.item.mine || (root.item.scene && star-ta.has-hover) ? Icons.bookmark : Icons.bookmark-outline;
+                    width: 16px;
+                    height: 16px;
+                    colorize: root.item.mine ? Theme.accent : star-ta.has-hover ? #ffffffe6 : #ffffff80;
+                }
+                star-ta := TouchArea {
+                    enabled: root.item.scene && !root.editing;
+                    mouse-cursor: self.enabled ? MouseCursor.pointer : MouseCursor.default;
+                    clicked => {
+                        root.star();
+                    }
+                }
             }
             if !root.item.bookmark: Text {
                 text: root.item.current ? "▶" : root.index + 1;
@@ -227,6 +246,7 @@ export component SidePanel inherits Rectangle {
     callback pick(int, int);               // mode, index
     callback rename(int, string, string);  // mode, row id, new name
     callback remove(int, string);          // mode, row id
+    callback star(string);                 // chapter row id: star / unstar a detected scene
     callback detect-scenes;
     callback close;
     callback menu(int, int, length, length);   // mode, index, x, y
@@ -337,6 +357,9 @@ export component SidePanel inherits Rectangle {
                     }
                     remove => {
                         root.remove(root.tab, item.id);
+                    }
+                    star => {
+                        root.star(item.id);
                     }
                     menu(x, y) => {
                         root.menu(root.tab, i, x, y);

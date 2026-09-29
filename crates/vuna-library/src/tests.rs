@@ -31,7 +31,7 @@ fn connection_settings() {
     assert_eq!(pragma::<i64>(&lib, "foreign_keys"), 1);
     assert_eq!(pragma::<i64>(&lib, "busy_timeout"), 5000);
     assert_eq!(pragma::<i64>(&lib, "user_version"), schema::LATEST);
-    assert_eq!(schema::LATEST, 4);
+    assert_eq!(schema::LATEST, 5);
 }
 
 #[test]
@@ -651,4 +651,35 @@ fn recent_folders_scale() {
     assert!(all.windows(2).all(|w| w[0].last_used > w[1].last_used));
     // Loose bound: only something far worse than a scan (e.g. quadratic) gets near it.
     assert!(full < Duration::from_secs(5), "took {full:?}");
+}
+
+#[test]
+fn favorite_scenes_survive_detection() {
+    let (_dir, lib) = open_temp();
+    let media = id(1);
+    let scenes = lib
+        .replace_scene_bookmarks(&media, &[5.0, 10.0, 20.0])
+        .unwrap();
+    lib.set_bookmark_favorite(scenes[1].id, true).unwrap();
+    // A new scan with a cut right next to the starred one keeps the star and drops the cut.
+    let fresh = lib
+        .replace_scene_bookmarks(&media, &[6.0, 10.1, 30.0])
+        .unwrap();
+    assert_eq!(
+        fresh.iter().map(|b| b.time).collect::<Vec<_>>(),
+        [6.0, 30.0]
+    );
+    let all = lib.bookmarks(&media).unwrap();
+    assert_eq!(
+        all.iter().map(|b| b.time).collect::<Vec<_>>(),
+        [6.0, 10.0, 30.0]
+    );
+    assert!(all[1].favorite && all[1].kind == BookmarkKind::Scene);
+    assert!(!all[0].favorite);
+    lib.set_bookmark_favorite(scenes[1].id, false).unwrap();
+    assert!(!lib.bookmarks(&media).unwrap()[1].favorite);
+    assert!(matches!(
+        lib.set_bookmark_favorite(9999, true),
+        Err(crate::Error::NotFound)
+    ));
 }
