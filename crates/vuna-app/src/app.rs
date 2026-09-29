@@ -1,8 +1,11 @@
 //! Window-level state: the open tabs and everything about the controls that isn't per video.
 
+mod drop;
 mod hover;
 mod menu;
 mod queue;
+
+pub use drop::DropEvent;
 
 use crate::tab::Tab;
 use crate::{AppWindow, view};
@@ -111,6 +114,8 @@ pub struct App {
     /// Closed tabs wait here until the next frame: their mpv render contexts must be freed
     /// while the window's GL context is current.
     pub graveyard: Vec<Tab>,
+    /// Files and folders being dragged onto the window, and the drop in progress.
+    drop: drop::DropState,
 }
 
 impl App {
@@ -143,6 +148,7 @@ impl App {
             page: crate::home::Page::Home,
             mcp_status: None,
             graveyard: Vec::new(),
+            drop: Default::default(),
             open_queue: Arc::default(),
             folder_queue: Arc::default(),
             folder_relisted_for: None,

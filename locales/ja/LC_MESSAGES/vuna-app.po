@@ -746,3 +746,15 @@ msgstr "空のフォルダ"
 msgctxt "StartScreen"
 msgid "Videos"
 msgstr "動画"
+
+msgctxt "AppWindow"
+msgid "Drop to add to your folders"
+msgstr "ドロップしてフォルダに追加"
+
+msgctxt "AppWindow"
+msgid "Drop to open the folder"
+msgstr "ドロップしてフォルダを開く"
+
+msgctxt "Strings"
+msgid "Added to your folders"
+msgstr "フォルダに追加しました"

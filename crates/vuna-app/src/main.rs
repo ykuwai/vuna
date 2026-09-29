@@ -272,7 +272,6 @@ fn main() -> Result<(), slint::PlatformError> {
     // Raw window events: pointer enter/leave/move for the controls, and file drops.
     {
         let app = app.clone();
-        let last_drop = std::cell::Cell::new(None::<std::time::Instant>);
         ui.window().on_winit_window_event(move |_, event| {
             use winit::event::WindowEvent as E;
             let Ok(mut app) = app.try_borrow_mut() else {
@@ -288,24 +287,9 @@ fn main() -> Result<(), slint::PlatformError> {
                     app.poke();
                 }
                 E::CursorLeft { .. } => app.pointer_inside = false,
-                E::HoveredFile(_) => app.ui().set_drop_hover(true),
-                E::HoveredFileCancelled => app.ui().set_drop_hover(false),
-                E::DroppedFile(path) => {
-                    app.ui().set_drop_hover(false);
-                    // winit reports a multi-file drop one file at a time. The first video opens
-                    // in a new tab; the ones right after it join the queue (P15). A subtitle
-                    // file joins the visible video.
-                    let now = std::time::Instant::now();
-                    let same_drop = last_drop
-                        .get()
-                        .is_some_and(|t| now - t < Duration::from_millis(300));
-                    last_drop.set(Some(now));
-                    if same_drop && !app::has_extension(path, app::SUBTITLE_EXTENSIONS) {
-                        app.enqueue(std::slice::from_ref(path));
-                    } else {
-                        app.open_in_new_tab(path);
-                    }
-                }
+                E::HoveredFile(path) => app.drop_event(app::DropEvent::Hovered(path.clone())),
+                E::HoveredFileCancelled => app.drop_event(app::DropEvent::Cancelled),
+                E::DroppedFile(path) => app.drop_event(app::DropEvent::Dropped(path.clone())),
                 _ => {}
             }
             EventResult::Propagate
