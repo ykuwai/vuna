@@ -13,10 +13,10 @@ import { ContextMenu, ContextItem } from "context.slint";
 import { AppSidebar, SidebarPlaylist } from "sidebar.slint";
 import { PlaylistTile } from "library.slint";
 import { ShortcutsOverlay } from "shortcuts.slint";
-import { PreviewState } from "preview.slint";
+import { PreviewState, VideoDrag } from "preview.slint";
 import { Preferences, AccentChoice } from "prefs.slint";
 
-export { Theme, Segment, Icons, PanelItem, MenuItem, ContextItem, RecentItem, TabItem, AccentChoice, FolderSection, SidebarFolder, SidebarPlaylist, PreviewState, FolderTile, Crumb, PlaylistTile }
+export { Theme, Segment, Icons, PanelItem, MenuItem, ContextItem, RecentItem, TabItem, AccentChoice, FolderSection, SidebarFolder, SidebarPlaylist, PreviewState, VideoDrag, FolderTile, Crumb, PlaylistTile }
 
 // User-facing strings produced from Rust go through here so they are translated too.
 export global Strings {
@@ -48,6 +48,12 @@ export global Strings {
     out property <string> favorited: @tr("Added to favorites");
     out property <string> unfavorited: @tr("Removed from favorites");
     out property <string> added-to-playlist: @tr("Added to playlist");
+    public pure function added-to(name: string) -> string {
+        return @tr("Added to “{}”", name);
+    }
+    public pure function already-in(name: string) -> string {
+        return @tr("Already in “{}”", name);
+    }
     out property <string> removed-from-playlist: @tr("Removed from playlist");
     out property <string> folder-added: @tr("Added to your folders");
     // "10 seconds" under the j / l icon, like YouTube.
@@ -91,7 +97,8 @@ export component AppWindow inherits Window {
     in property <bool> controls-visible: true;
     in property <bool> cursor-hidden;
     in property <bool> drop-hover;          // files are being dragged over the window
-    in property <int> drop-mode;            // 0 play, 1 add folders to the sidebar, 2 open a saved folder
+    in property <int> drop-mode;            // 0 play, 1 add folders to the sidebar, 2 open a saved folder, 3 add to the playlist on screen
+    in property <string> drop-playlist;     // its name, for mode 3
     in property <[string]> drop-folders;    // names of the folders a drop would add
     in property <image> thumbnail;
     in property <bool> thumbnail-ready;
@@ -934,6 +941,55 @@ export component AppWindow inherits Window {
         }
     }
 
+    // ---- a video card carried to a playlist: a small copy follows the pointer ----
+    Rectangle {
+        x: VideoDrag.x + 14px;
+        y: VideoDrag.y + 12px;
+        width: 128px;
+        height: ghost-col.preferred-height;
+        visible: VideoDrag.active;
+        ghost-col := VerticalLayout {
+            spacing: 6px;
+            Rectangle {
+                height: 72px;
+                border-radius: 8px;
+                clip: true;
+                background: Theme.surface-raised;
+                border-width: VideoDrag.target >= 0 ? 2px : 0px;
+                border-color: Theme.accent;
+                drop-shadow-blur: 18px;
+                drop-shadow-offset-y: 6px;
+                drop-shadow-color: #000000b0;
+                opacity: 0.92;
+                if VideoDrag.has-thumb: Image {
+                    width: parent.width;
+                    height: parent.height;
+                    source: VideoDrag.thumb;
+                    image-fit: cover;
+                }
+                if !VideoDrag.has-thumb: Image {
+                    source: Icons.movie;
+                    width: 26px;
+                    height: 26px;
+                    colorize: #ffffff55;
+                }
+            }
+            Rectangle {
+                height: 24px;
+                width: min(260px, hint.preferred-width + 20px);
+                border-radius: 12px;
+                background: VideoDrag.target >= 0 ? Theme.accent : Theme.pill;
+                hint := Text {
+                    text: VideoDrag.target >= 0 ? @tr("Add to “{}”", VideoDrag.target-name) : @tr("Drop on a playlist");
+                    color: VideoDrag.target >= 0 ? Theme.bg : white;
+                    font-size: 12px;
+                    font-weight: 600;
+                    overflow: elide;
+                }
+            }
+        }
+    }
+
     // ---- the rail's tooltips: an item's name beside it after a short rest ----
     property <string> tip-text;
     property <length> tip-y;
@@ -1096,7 +1152,7 @@ export component AppWindow inherits Window {
                         border-radius: 44px;
                         background: Theme.accent.transparentize(85%);
                         Image {
-                            source: root.drop-mode == 0 ? Icons.movie : root.drop-mode == 1 ? Icons.new-folder : Icons.open-folder;
+                            source: root.drop-mode == 0 ? Icons.movie : root.drop-mode == 1 ? Icons.new-folder : root.drop-mode == 3 ? Icons.playlist-add : Icons.open-folder;
                             width: 44px;
                             height: 44px;
                             colorize: Theme.accent;
@@ -1106,6 +1162,7 @@ export component AppWindow inherits Window {
                 Text {
                     text: root.drop-mode == 0 ? @tr("Drop to play")
                         : root.drop-mode == 1 ? @tr("Drop to add to your folders")
+                        : root.drop-mode == 3 ? @tr("Drop to add to “{}”", root.drop-playlist)
                         : @tr("Drop to open the folder");
                     color: Theme.text;
                     font-size: 20px;

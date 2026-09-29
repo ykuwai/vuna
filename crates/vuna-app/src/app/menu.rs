@@ -582,6 +582,49 @@ impl App {
         }
     }
 
+    /// Adds the video at `path` to playlist `id` (named `name`), saying so in the center of the
+    /// window; one already there stays where it is. For drops, not the menu's toggle.
+    pub fn add_to_playlist_named(&mut self, id: i64, name: &str, path: &std::path::Path) {
+        let (Some(lib), Some(media)) = (self.library.clone(), self.media_of(path)) else {
+            return;
+        };
+        let inside = lib
+            .playlists_containing(&media)
+            .unwrap_or_default()
+            .contains(&id);
+        let ui = self.ui();
+        let strings = ui.global::<Strings>();
+        let icon = ui.global::<Icons>().get_playlist();
+        if inside {
+            self.flash(icon, strings.invoke_already_in(name.into()));
+            return;
+        }
+        match remember_path(&lib, &media, path).and_then(|()| lib.add_to_playlist(id, &media)) {
+            Ok(()) => {
+                self.flash(icon, strings.invoke_added_to(name.into()));
+                self.refresh_history();
+            }
+            Err(e) => tracing::warn!("playlist: {e}"),
+        }
+    }
+
+    /// A Home card carried onto a sidebar playlist (`row`, in the sidebar's order).
+    pub fn drop_card_on_playlist(&mut self, section: i32, index: usize, row: usize) {
+        let Some(path) = self.home_video(section, index) else {
+            return;
+        };
+        let playlist = self
+            .home
+            .lock()
+            .unwrap()
+            .playlists
+            .get(row)
+            .map(|p| (p.id, p.name.clone()));
+        if let Some((id, name)) = playlist {
+            self.add_to_playlist_named(id, &name, &path);
+        }
+    }
+
     /// Runs the chosen menu action on the target the menu was opened for.
     pub fn menu_action(&mut self, action: &str, arg: i32) {
         let Some(target) = self.menu_target.take() else {

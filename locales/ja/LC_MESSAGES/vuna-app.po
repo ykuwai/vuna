@@ -922,3 +922,23 @@ msgstr "選んだ動画を再生"
 msgctxt "ShortcutsOverlay"
 msgid "Close the search and go back"
 msgstr "検索を閉じて元の画面へ"
+
+msgctxt "AppWindow"
+msgid "Add to “{}”"
+msgstr "「{}」に追加"
+
+msgctxt "AppWindow"
+msgid "Drop on a playlist"
+msgstr "プレイリストに落とすと追加"
+
+msgctxt "Strings"
+msgid "Added to “{}”"
+msgstr "「{}」に追加しました"
+
+msgctxt "Strings"
+msgid "Already in “{}”"
+msgstr "すでに「{}」に入っています"
+
+msgctxt "AppWindow"
+msgid "Drop to add to “{}”"
+msgstr "ドロップして「{}」に追加"

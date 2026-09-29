@@ -714,6 +714,12 @@ fn main() -> Result<(), slint::PlatformError> {
         ui.on_open_recent(move |i| a.borrow_mut().open_card(-1, i as usize));
         let a = app.clone();
         ui.on_open_folder_video(move |s, i| a.borrow_mut().open_card(s, i as usize));
+        let a = app.clone();
+        ui.global::<VideoDrag>()
+            .on_dropped(move |section, index, row| {
+                a.borrow_mut()
+                    .drop_card_on_playlist(section, index as usize, row as usize);
+            });
         let preview = ui.global::<PreviewState>();
         let a = app.clone();
         preview.on_start(move |s, i, w, h| a.borrow_mut().start_preview(s, i as usize, w, h));

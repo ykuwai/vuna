@@ -1,5 +1,6 @@
 //! Files and folders dragged onto the window. Videos play (the first in a new tab, the rest of
-//! the same drop join the queue), subtitles join the visible video, folders join the sidebar.
+//! the same drop join the queue) or, on a playlist's page, join that playlist; subtitles join
+//! the visible video, folders join the sidebar.
 //!
 //! winit tells us what is being dragged (`HoveredFile`, one event per path) but not where the
 //! pointer is, so the whole window is one drop target; the feedback says what will happen.
@@ -89,6 +90,14 @@ impl App {
                     self.drop.opened_video,
                     self.drop.showed_folder,
                 );
+                // On a playlist's page, dropped videos join that playlist instead of playing.
+                if !path.is_dir()
+                    && has_extension(&path, crate::VIDEO_EXTENSIONS)
+                    && let Some((id, name)) = self.shown_playlist()
+                {
+                    self.add_to_playlist_named(id, &name, &path);
+                    return;
+                }
                 match action {
                     DropAction::SaveFolder { show } => {
                         self.drop.showed_folder |= show;
@@ -125,6 +134,26 @@ impl App {
         self.refresh_history();
     }
 
+    /// The playlist whose page is showing (id, name), if any.
+    fn shown_playlist(&self) -> Option<(i64, String)> {
+        let Page::Playlist(id) = self.page else {
+            return None;
+        };
+        if !self.showing_home {
+            return None;
+        }
+        let name = self
+            .home
+            .lock()
+            .unwrap()
+            .playlists
+            .iter()
+            .find(|p| p.id == id)?
+            .name
+            .clone();
+        Some((id, name))
+    }
+
     /// The drop overlay: what dropping now would do, and the folders about to join the sidebar.
     fn show_drop_hover(&self) {
         let ui = self.ui();
@@ -142,14 +171,19 @@ impl App {
             .filter(|p| !saved.contains(p))
             .map(|p| crate::folder::file_name(p).into())
             .collect();
-        // 0 play, 1 add folders to the sidebar, 2 open a folder that is already there.
+        // 0 play, 1 add folders to the sidebar, 2 open a folder that is already there,
+        // 3 add the videos to the playlist on screen.
+        let playlist = self.shown_playlist();
         let mode = if !incoming.is_empty() {
             1
         } else if !folders.is_empty() {
             2
+        } else if playlist.is_some() {
+            3
         } else {
             0
         };
+        ui.set_drop_playlist(playlist.map(|(_, n)| n).unwrap_or_default().into());
         ui.set_drop_mode(mode);
         ui.set_drop_folders(slint::ModelRc::new(slint::VecModel::from(incoming)));
         ui.set_drop_hover(!self.drop.hovering.is_empty());

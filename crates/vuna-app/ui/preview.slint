@@ -32,3 +32,37 @@ export global PreviewState {
     callback toggle-mute();
     callback toggle-captions();
 }
+
+// A video card being carried to a playlist (in the sidebar). The card that was pressed moves
+// the pointer position here; a playlist row under it names itself the target.
+export global VideoDrag {
+    in-out property <bool> active;
+    // Pointer, window coordinates.
+    in-out property <length> x;
+    in-out property <length> y;
+    in-out property <image> thumb;
+    in-out property <bool> has-thumb;
+    // Which card: "section" and "index" as for PreviewState.start.
+    in-out property <int> section;
+    in-out property <int> index;
+    // The sidebar playlist under the pointer (its row), -1 for none, and its name.
+    in-out property <int> target: -1;
+    in-out property <string> target-name;
+    callback dropped(int, int, int);            // section, index, playlist row
+
+    public function begin(section: int, index: int, thumb: image, has-thumb: bool) {
+        self.section = section;
+        self.index = index;
+        self.thumb = thumb;
+        self.has-thumb = has-thumb;
+        self.target = -1;
+        self.active = true;
+    }
+    public function finish() {
+        if self.active && self.target >= 0 {
+            self.dropped(self.section, self.index, self.target);
+        }
+        self.active = false;
+        self.target = -1;
+    }
+}

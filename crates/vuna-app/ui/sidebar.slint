@@ -3,6 +3,7 @@
 
 import { Theme, Ease } from "theme.slint";
 import { Icons } from "icons.slint";
+import { VideoDrag } from "preview.slint";
 import { SidebarFolder } from "start.slint";
 
 export struct SidebarPlaylist {
@@ -16,6 +17,7 @@ component NavItem inherits Rectangle {
     in property <string> text;
     in property <bool> active;
     in property <bool> collapsed;
+    in property <bool> drop-target;         // a video is being carried over it (VideoDrag)
     callback clicked;
     callback menu(length, length);          // right-click, window coordinates
     out property <bool> hovered: ta.has-hover;
@@ -28,7 +30,9 @@ component NavItem inherits Rectangle {
     height: 40px;
     border-radius: 10px;
     clip: true;
-    background: root.active ? #ffffff1a : ta.has-hover ? #ffffff0d : transparent;
+    background: root.drop-target ? Theme.accent.transparentize(80%) : root.active ? #ffffff1a : ta.has-hover ? #ffffff0d : transparent;
+    border-width: root.drop-target ? 1.5px : 0px;
+    border-color: Theme.accent;
     // The icon sits at the same x expanded or as a rail (centered in the rail's 52 px), so
     // collapsing only slides the edge over the text: nothing jumps sideways.
     HorizontalLayout {
@@ -334,6 +338,19 @@ export component AppSidebar inherits Rectangle {
             }
         }
         for p[i] in root.playlists: NavItem {
+            // A video carried over this row (VideoDrag) is added here when released.
+            property <bool> drop-hot: VideoDrag.active
+                && VideoDrag.x >= self.absolute-position.x && VideoDrag.x < self.absolute-position.x + self.width
+                && VideoDrag.y >= self.absolute-position.y && VideoDrag.y < self.absolute-position.y + self.height;
+            changed drop-hot => {
+                if self.drop-hot {
+                    VideoDrag.target = i;
+                    VideoDrag.target-name = p.name;
+                } else if VideoDrag.target == i {
+                    VideoDrag.target = -1;
+                }
+            }
+            drop-target: self.drop-hot;
             hover(on, y) => {
                 root.hint(on, self.text, y);
             }
