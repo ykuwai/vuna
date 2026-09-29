@@ -161,6 +161,12 @@ impl App {
         let Some(path) = self.search.suggest_paths.lock().unwrap().get(row).cloned() else {
             return;
         };
+        if self.background_click() {
+            // A middle click on the row: the video opens in the background, the box and the
+            // list stay for the next one.
+            self.open_in_background(&path, None);
+            return;
+        }
         self.stop_preview();
         self.preview_left_at.clear();
         self.leave_search();

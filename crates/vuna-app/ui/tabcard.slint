@@ -1,0 +1,185 @@
+// The card that floats under a tab after the pointer rests on it for a moment (D-058), like
+// the preview a browser shows: for a video tab the picture at the place where it was left, its
+// name, its folder and the time; for a browse tab its page and location. It is drawn once at
+// the top of the window, as the tips are, so no panel clips it.
+
+import { Theme } from "theme.slint";
+import { Icons } from "icons.slint";
+
+export global TabCard {
+    // The tab being pointed at (its id in Rust) and its rectangle in window coordinates.
+    in-out property <int> id: -1;
+    in-out property <length> ax;
+    in-out property <length> ay;
+    in-out property <length> aw;
+    in-out property <length> ah;
+    // Asked for, and the rest before it shows is still running / over.
+    in-out property <bool> pending;
+    in-out property <bool> shown;
+
+    // What Rust fills in when the card opens. `kind` is 0 for a video tab, else the page's kind
+    // (see TabItem), and `ready` says the fields belong to `id`.
+    in-out property <bool> ready;
+    in-out property <int> kind;
+    in-out property <string> title;
+    in-out property <string> detail;
+    in-out property <string> time;
+    in-out property <image> thumb;
+    in-out property <bool> has-thumb;
+    in-out property <float> aspect: 16 / 9;
+
+    // The card opens for tab `id` (also while moving from one tab to the next with it open).
+    callback opened(int);
+    // The card went away: what Rust made for it can be dropped.
+    callback closed;
+
+    public function enter(id: int, x: length, y: length, w: length, h: length) {
+        root.ax = x;
+        root.ay = y;
+        root.aw = w;
+        root.ah = h;
+        if root.id != id {
+            root.ready = false;
+            root.has-thumb = false;
+        }
+        root.id = id;
+        root.pending = true;
+        if root.shown {
+            root.opened(id);
+        }
+    }
+    // Only the tab whose card it is may end it (a neighbour may have taken over already).
+    public function leave(id: int) {
+        if root.id == id {
+            root.hide();
+        }
+    }
+    public function hide() {
+        if root.pending || root.shown || root.ready {
+            root.closed();
+        }
+        root.pending = false;
+        root.shown = false;
+        root.ready = false;
+        root.has-thumb = false;
+        root.id = -1;
+    }
+}
+
+export component TabCardLayer inherits Rectangle {
+    // Something else has the pointer (a menu, a drag, a resize): no card.
+    in property <bool> blocked;
+    changed blocked => {
+        if self.blocked {
+            TabCard.hide();
+        }
+    }
+
+    Timer {
+        interval: 500ms;
+        running: TabCard.pending && !TabCard.shown && !root.blocked;
+        triggered => {
+            TabCard.shown = true;
+            TabCard.opened(TabCard.id);
+        }
+    }
+
+    card := Rectangle {
+        property <length> w: 248px;
+        property <bool> video: TabCard.kind == 0;
+        property <length> pic-h: self.w * (1 / max(0.5, TabCard.aspect));
+        height: self.video ? self.pic-h + 74px : TabCard.detail == "" ? 48px : 64px;
+        width: self.w;
+        x: max(6px, min(TabCard.ax + TabCard.aw / 2 - self.w / 2, root.width - self.w - 6px));
+        y: min(TabCard.ay + TabCard.ah + 6px, root.height - self.height - 6px);
+        border-radius: 10px;
+        background: Theme.menu;
+        border-width: 1px;
+        border-color: Theme.menu-border;
+        drop-shadow-blur: 18px;
+        drop-shadow-color: Theme.shadow;
+        opacity: TabCard.shown && TabCard.ready && !root.blocked ? 1 : 0;
+        animate opacity { duration: Theme.quick; }
+        visible: self.opacity > 0;
+
+        if card.video: VerticalLayout {
+            padding: 1px;
+            pic := Rectangle {
+                height: card.pic-h;
+                border-radius: 9px;
+                clip: true;
+                background: Theme.surface-raised;
+                if !TabCard.has-thumb: Image {
+                    source: Icons.movie;
+                    width: 30px;
+                    height: 30px;
+                    colorize: Theme.glyph-faint;
+                }
+                if TabCard.has-thumb: Image {
+                    width: parent.width;
+                    height: parent.height;
+                    source: TabCard.thumb;
+                    image-fit: cover;
+                }
+            }
+            VerticalLayout {
+                padding-left: 12px;
+                padding-right: 12px;
+                padding-top: 9px;
+                spacing: 2px;
+                Text {
+                    text: TabCard.title;
+                    color: Theme.text;
+                    font-size: 13px;
+                    font-weight: 500;
+                    wrap: no-wrap;
+                    overflow: elide;
+                }
+                Text {
+                    text: TabCard.detail;
+                    color: Theme.text-muted;
+                    font-size: 12px;
+                    wrap: no-wrap;
+                    overflow: elide;
+                }
+                Text {
+                    text: TabCard.time;
+                    color: Theme.text-muted;
+                    font-size: 12px;
+                    wrap: no-wrap;
+                }
+            }
+        }
+        if !card.video: HorizontalLayout {
+            padding-left: 14px;
+            padding-right: 14px;
+            spacing: 12px;
+            Image {
+                y: (parent.height - self.height) / 2;
+                width: 20px;
+                height: 20px;
+                source: TabCard.kind == 1 ? Icons.home : TabCard.kind == 2 ? Icons.library : TabCard.kind == 3 ? Icons.history : TabCard.kind == 4 ? Icons.star : TabCard.kind == 5 ? Icons.folder : TabCard.kind == 6 ? Icons.playlist : Icons.search;
+                colorize: Theme.text-soft;
+            }
+            VerticalLayout {
+                alignment: center;
+                spacing: 2px;
+                Text {
+                    text: TabCard.title;
+                    color: Theme.text;
+                    font-size: 13px;
+                    font-weight: 500;
+                    wrap: no-wrap;
+                    overflow: elide;
+                }
+                if TabCard.detail != "": Text {
+                    text: TabCard.detail;
+                    color: Theme.text-muted;
+                    font-size: 12px;
+                    wrap: no-wrap;
+                    overflow: elide;
+                }
+            }
+        }
+    }
+}

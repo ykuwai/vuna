@@ -19,6 +19,9 @@ pub struct StripEntry {
     /// 0 for a video tab, otherwise the page's kind (see `browse::page_kind`).
     pub kind: i32,
     pub closable: bool,
+    /// A video tab that is playing sound right now (the speaker mark of the tab).
+    pub playing: bool,
+    pub muted: bool,
 }
 
 impl App {
@@ -103,7 +106,7 @@ impl App {
         }
     }
 
-    /// Shows browse tab `index`, leaving whatever is in front (a video pauses).
+    /// Shows browse tab `index`, leaving whatever is in front (a video plays on, unseen).
     pub fn enter_browse(&mut self, index: usize) {
         if index >= self.browse.len() {
             return;
@@ -111,7 +114,7 @@ impl App {
         if self.showing_home {
             self.save_browse_scroll();
         } else {
-            self.pause_active();
+            self.leave_video();
         }
         self.show_browse(index);
     }
@@ -136,12 +139,33 @@ impl App {
         self.sync();
     }
 
-    /// Opens a new browse tab on `page` and shows it.
-    fn open_browse_tab(&mut self, page: Page) {
+    /// Opens a new browse tab on `page`, at the right end of the strip. `show`: bring it to the
+    /// front (the "+" button); otherwise it opens in the background, like a link opened with
+    /// a middle click.
+    fn open_browse_tab(&mut self, page: Page, show: bool) {
         let id = self.next_tab_id;
         self.next_tab_id += 1;
-        self.browse.push(BrowseTab::new(id, page));
-        self.enter_browse(self.browse.len() - 1);
+        let mut tab = BrowseTab::new(id, page);
+        tab.seq = self.next_strip_seq();
+        self.browse.push(tab);
+        if show {
+            self.enter_browse(self.browse.len() - 1);
+        } else {
+            self.sync();
+        }
+    }
+
+    /// The quiet note over the page after something opened in the background.
+    pub(super) fn note_opened_in_new_tab(&self) {
+        let text = self.ui().global::<Strings>().get_opened_in_new_tab();
+        self.note(text);
+    }
+
+    /// The number that puts a tab at the right end of the strip.
+    pub(super) fn next_strip_seq(&mut self) -> u64 {
+        let seq = self.strip_seq;
+        self.strip_seq += 1;
+        seq
     }
 
     /// The leftmost tab, the permanent Home (Alt+Home).
@@ -149,32 +173,25 @@ impl App {
         self.enter_browse(0);
     }
 
-    /// The "+" button and Ctrl+T: a new browse tab showing Home, unless an untouched one
-    /// exists (then that one is shown). On an untouched Home, only the search box is focused.
+    /// The "+" button and Ctrl+T: always a new browse tab showing Home, at the right end of the
+    /// strip, even when another untouched Home exists (D-058). It does not open the file
+    /// dialog; the search box is focused so typing can start right away.
     pub fn new_browse_tab(&mut self) {
         self.save_browse_scroll();
-        if self.showing_home && self.browse[self.active_browse].is_pristine() {
-            self.focus_search();
-            return;
-        }
-        let active = if self.showing_home {
-            self.active_browse
-        } else {
-            usize::MAX
-        };
-        match browse::pristine_other(&self.browse, active) {
-            Some(i) => self.enter_browse(i),
-            None => self.open_browse_tab(Page::Home),
-        }
+        self.open_browse_tab(Page::Home, true);
     }
 
-    /// Ctrl+click and middle click on a sidebar item or folder card, "open in new tab": a browse
-    /// tab that already shows the location is switched to, otherwise a new one opens.
+    /// Ctrl+click and middle click on a sidebar item or folder card, and "open in new tab" of
+    /// the menus: a new browse tab opens in the background and the front tab stays (D-058). A
+    /// browse tab that already shows the location is switched to instead of opening a second.
     pub fn show_page_in_new_tab(&mut self, page: Page) {
         self.save_browse_scroll();
         match browse::find_same_location(&self.browse, &page) {
             Some(i) => self.enter_browse(i),
-            None => self.open_browse_tab(page),
+            None => {
+                self.open_browse_tab(page, false);
+                self.note_opened_in_new_tab();
+            }
         }
     }
 
@@ -280,9 +297,15 @@ impl App {
         }
     }
 
-    /// Every tab in strip order: the browse tabs, then the videos.
+    /// Every tab in strip order: the order they were created in (D-058).
     pub fn strip_order(&self) -> Vec<TabRef> {
-        browse::strip_order(self.browse.len(), &self.open_tab_indices())
+        let browse: Vec<(usize, u64)> = self.browse.iter().map(|t| t.seq).enumerate().collect();
+        let videos: Vec<(usize, u64)> = self
+            .open_tab_indices()
+            .into_iter()
+            .map(|i| (i, self.tabs[i].seq))
+            .collect();
+        browse::strip_order(&browse, &videos)
     }
 
     pub fn activate_ref(&mut self, tab: TabRef) {
@@ -329,7 +352,7 @@ impl App {
     }
 
     /// Title of a browse tab.
-    fn browse_title(&self, page: &Page) -> String {
+    pub(super) fn browse_title(&self, page: &Page) -> String {
         let ui = self.ui();
         let strings = ui.global::<Strings>();
         match page {
@@ -359,23 +382,37 @@ impl App {
         }
     }
 
-    /// The strip's tabs in order, browse tabs first.
+    /// The strip's tabs in order.
     pub fn strip_entries(&self) -> Vec<StripEntry> {
-        let browse = self.browse.iter().enumerate().map(|(i, t)| StripEntry {
-            id: t.id,
-            title: self.browse_title(t.page()),
-            active: self.showing_home && i == self.active_browse,
-            kind: browse::page_kind(t.page()),
-            closable: i > 0,
-        });
-        let videos = self.open_tab_indices().into_iter().map(|i| StripEntry {
-            id: self.tabs[i].id,
-            title: self.tabs[i].label(),
-            active: i == self.active && !self.showing_home,
-            kind: 0,
-            closable: true,
-        });
-        browse.chain(videos).collect()
+        self.strip_order()
+            .into_iter()
+            .map(|r| match r {
+                TabRef::Browse(i) => {
+                    let t = &self.browse[i];
+                    StripEntry {
+                        id: t.id,
+                        title: self.browse_title(t.page()),
+                        active: self.showing_home && i == self.active_browse,
+                        kind: browse::page_kind(t.page()),
+                        closable: i > 0,
+                        playing: false,
+                        muted: false,
+                    }
+                }
+                TabRef::Video(i) => {
+                    let t = &self.tabs[i];
+                    StripEntry {
+                        id: t.id,
+                        title: t.label(),
+                        active: i == self.active && !self.showing_home,
+                        kind: 0,
+                        closable: true,
+                        playing: t.is_playing(),
+                        muted: t.state.muted,
+                    }
+                }
+            })
+            .collect()
     }
 
     /// Closes the tab in front (Ctrl+W): a video tab, or a browse tab other than the first.

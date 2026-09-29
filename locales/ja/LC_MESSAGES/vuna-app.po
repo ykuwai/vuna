@@ -432,6 +432,14 @@ msgid "Added to queue"
 msgstr "キューに追加しました"
 
 msgctxt "Strings"
+msgid "Opened in a new tab"
+msgstr "新しいタブで開きました"
+
+msgctxt "Strings"
+msgid "Already open in a tab"
+msgstr "すでにタブで開いています"
+
+msgctxt "Strings"
 msgid "Plays next"
 msgstr "次に再生します"
 
@@ -1230,6 +1238,14 @@ msgstr "アプリの設定"
 msgctxt "TabSlot"
 msgid "Close tab"
 msgstr "タブを閉じる"
+
+msgctxt "TabSlot"
+msgid "Mute this tab"
+msgstr "このタブをミュート"
+
+msgctxt "TabSlot"
+msgid "Unmute this tab"
+msgstr "このタブのミュートを解除"
 
 msgctxt "SearchBox"
 msgid "Clear the search"

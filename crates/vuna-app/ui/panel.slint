@@ -8,6 +8,7 @@ import { Theme, Ease } from "theme.slint";
 import { Icons } from "icons.slint";
 import { Tip } from "tip.slint";
 import { PreviewState, HighlightLayer, VideoDrag } from "preview.slint";
+import { ClickIntent } from "intent.slint";
 
 export struct PanelItem {
     // What the row is, independent of its position: a file's path, a bookmark's id. Edits are
@@ -131,6 +132,9 @@ component Row inherits Rectangle {
     property <bool> draggable: root.item.has-thumb && (root.section == -10 || root.section == -12);
     property <bool> carrying;
     property <bool> dropped;
+    property <bool> ctrl-click;
+    // The row of a video, in the same folder or in the queue.
+    property <bool> opens-video: root.section == -10 || root.section == -12;
     ta := TouchArea {
         mouse-cursor: MouseCursor.pointer;
         clicked => {
@@ -140,7 +144,9 @@ component Row inherits Rectangle {
                 root.dropped = true;
                 VideoDrag.finish();
             } else if !root.editing && !root.dropped {
+                ClickIntent.background = root.ctrl-click && root.opens-video;
                 root.clicked();
+                ClickIntent.background = false;
             }
         }
         moved => {
@@ -169,6 +175,13 @@ component Row inherits Rectangle {
             }
             if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
                 root.dropped = false;
+                root.ctrl-click = e.modifiers.control || e.modifiers.meta;
+            }
+            // A middle click on a video of the folder opens it in a background tab (D-058).
+            if e.button == PointerEventButton.middle && e.kind == PointerEventKind.up && root.opens-video && !root.editing {
+                ClickIntent.background = true;
+                root.clicked();
+                ClickIntent.background = false;
             }
             if e.button == PointerEventButton.left && e.kind == PointerEventKind.up && root.carrying {
                 root.carrying = false;

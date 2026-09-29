@@ -275,6 +275,12 @@ impl App {
             .filter(|p| p.key.as_deref() == Some(key.as_str()) && p.shown && !p.is_highlights())
             .and_then(|p| p.position())
             .filter(|_| !from_start);
+        if self.background_click() {
+            // A middle click or Ctrl+click: a tab in the background, the page stays as it is.
+            // The preview's spot carries over as the tab's start, as for a plain click.
+            self.open_in_background(&path, at.or(from_start.then_some(0.0)));
+            return;
+        }
         self.stop_preview();
         // Leaving the page for the video: previews start over next time.
         self.preview_left_at.clear();
