@@ -146,6 +146,8 @@ export component AppWindow inherits Window {
     // A position to give the page (`home-restore-y`), taken when the serial changes.
     in-out property <length> home-restore-y;
     in-out property <int> home-restore-serial;
+    // Bumped when the page in front changes identity (D-063), to fade its content in.
+    in-out property <int> home-fade-serial;
     in property <int> tab-active-row: -1;   // the visible tab's row in tab-items
     in property <bool> controls-visible: true;
     in property <bool> cursor-hidden;
@@ -471,6 +473,7 @@ export component AppWindow inherits Window {
         scroll-y <=> root.home-scroll;
         restore-y: root.home-restore-y;
         restore-serial: root.home-restore-serial;
+        fade-serial: root.home-fade-serial;
         page-title: root.home-page-title;
         recent: root.recent-items;
         next-up: root.next-up-items;

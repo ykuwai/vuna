@@ -123,6 +123,8 @@ pub struct App {
     /// Home data version last pushed to the UI, and the page it was pushed for.
     pub home_applied: std::cell::Cell<u64>,
     pub home_applied_page: std::cell::RefCell<Option<crate::home::Page>>,
+    /// Identity of the page last shown, to fade the content when it changes (D-063).
+    pub page_fade_key: std::cell::RefCell<String>,
     /// A browse tab is in front, instead of a video tab.
     pub showing_home: bool,
     /// Sidebar folder tree: expanded folders, and subfolder listings (made on a worker thread).
@@ -309,6 +311,7 @@ impl App {
             thumb_images: Default::default(),
             home_applied: Default::default(),
             home_applied_page: Default::default(),
+            page_fade_key: Default::default(),
         })
     }
 

@@ -1445,6 +1445,30 @@ export component StartScreen inherits Rectangle {
     in property <length> restore-y;
     in property <int> restore-serial;
     property <bool> restoring;
+    // A soft fade-in of the content when the page changes identity (D-063). Opacity only, so
+    // layout and scroll restore are untouched. The serial change snaps to 0 without animation
+    // and a timer one tick later starts the animated rise (a change made in the same event
+    // would not animate).
+    in property <int> fade-serial;
+    property <bool> fade-snap;
+    property <bool> fade-shown: true;
+    property <float> fade-t: root.fade-shown ? 1 : 0;
+    animate fade-t { duration: root.fade-snap || WindowResize.active ? 0ms : 140ms; easing: Ease.decelerate; }
+    changed fade-serial => {
+        fade-timer.running = false;
+        root.fade-snap = true;
+        root.fade-shown = false;
+        fade-timer.running = true;
+    }
+    fade-timer := Timer {
+        interval: 16ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            root.fade-snap = false;
+            root.fade-shown = true;
+        }
+    }
     function restore() {
         flick.content-y = max(-max(0px, flick.content-height - flick.height), min(0px, root.restore-y));
     }
@@ -1489,6 +1513,7 @@ export component StartScreen inherits Rectangle {
         // ---- content ----
         flick := Flickable {
             horizontal-stretch: 1;
+            opacity: root.fade-t;
             // Wheel scrolling only: drag detection delays presses and swallows quick clicks.
             interactive: false;
             content-height: page-col.preferred-height;

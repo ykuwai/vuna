@@ -531,6 +531,16 @@ fn sync_history(app: &App) {
     let home = app.home.lock().unwrap();
     // Another page (also another folder) is rebuilt at once, before its data has arrived.
     let page_changed = app.home_applied_page.borrow().as_ref() != Some(&app.page);
+    // Fade the content in when the page's identity changes: kind and location, in this tab.
+    // Search results keep one identity while the text or filter changes (D-063).
+    let fade_key = match &app.page {
+        Page::Search(..) => format!("{}:search", app.active_browse),
+        other => format!("{}:{:?}", app.active_browse, other),
+    };
+    if *app.page_fade_key.borrow() != fade_key {
+        *app.page_fade_key.borrow_mut() = fade_key;
+        ui.set_home_fade_serial(ui.get_home_fade_serial() + 1);
+    }
     // Whether the page's own lists are for the page being shown yet. While typing, the
     // results of the previous text stay up until the new ones arrive (no flicker).
     let loaded = home.page == app.page
