@@ -5617,7 +5617,9 @@ dependencies = [
  "vuna-library",
  "vuna-mcp",
  "vuna-player",
+ "windows-sys 0.60.2",
  "winresource",
+ "x11rb",
  "zbus",
 ]
 

@@ -8,6 +8,7 @@ mod home;
 mod instance;
 mod keys;
 mod mcp_host;
+mod pointer;
 mod prefs;
 mod preview;
 mod search;
@@ -739,6 +740,8 @@ fn main() -> Result<(), slint::PlatformError> {
         ui.on_open_recent(move |i| a.borrow_mut().open_card(-1, i as usize));
         let a = app.clone();
         ui.on_open_folder_video(move |s, i| a.borrow_mut().open_card(s, i as usize));
+        let a = app.clone();
+        ui.on_drop_settled(move || a.borrow_mut().settle_sidebar_drop());
         let a = app.clone();
         ui.global::<VideoDrag>()
             .on_dropped(move |section, index, row| {

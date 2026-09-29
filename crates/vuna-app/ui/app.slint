@@ -107,6 +107,9 @@ export component AppWindow inherits Window {
     in property <bool> drop-hover;          // files are being dragged over the window
     in property <int> drop-mode;            // 0 play, 1 add folders to the sidebar, 2 open a saved folder, 3 add to the playlist on screen
     in property <string> drop-playlist;     // its name, for mode 3
+    out property <int> playlist-count: root.sidebar-playlists.length;
+    // A drop from another app over the sidebar: its rows have had a moment to see where.
+    callback drop-settled;
     in property <[string]> drop-folders;    // names of the folders a drop would add
     in property <image> thumbnail;
     in property <bool> thumbnail-ready;
@@ -978,7 +981,8 @@ export component AppWindow inherits Window {
         y: VideoDrag.y + 12px;
         width: 128px;
         height: ghost-col.preferred-height;
-        visible: VideoDrag.active;
+        // Files dropped from another app only borrow the rows' hit test (drop.rs).
+        visible: VideoDrag.active && VideoDrag.section != -99;
         ghost-col := VerticalLayout {
             spacing: 6px;
             Rectangle {

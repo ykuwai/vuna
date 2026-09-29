@@ -9,6 +9,7 @@ use super::{App, SUBTITLE_EXTENSIONS, has_extension};
 use crate::home::Page;
 use crate::{Icons, Strings};
 use slint::ComponentHandle;
+use slint::winit_030::WinitWindowAccessor;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
 
@@ -31,7 +32,16 @@ pub struct DropState {
     /// Whether this drop already opened a video (the next ones are queued) or showed a folder.
     opened_video: bool,
     showed_folder: bool,
+    /// Videos dropped over the sidebar, waiting for its playlist rows to say which one (if any)
+    /// is under the pointer (see `settle_sidebar_drop`).
+    over_sidebar: Option<Vec<PathBuf>>,
 }
+
+/// `VideoDrag.section` for files from another app: no card to draw under the pointer.
+pub const FROM_OUTSIDE: i32 = -99;
+
+/// How long the sidebar rows get to notice a drop position before it's read back.
+const SETTLE: Duration = Duration::from_millis(80);
 
 /// What to do with one dropped path.
 #[derive(Debug, PartialEq, Eq)]
@@ -84,34 +94,115 @@ impl App {
                     self.drop.showed_folder = false;
                 }
                 self.drop.last = Some(now);
-                let action = drop_action(
-                    path.is_dir(),
-                    has_extension(&path, SUBTITLE_EXTENSIONS),
-                    self.drop.opened_video,
-                    self.drop.showed_folder,
-                );
-                // On a playlist's page, dropped videos join that playlist instead of playing.
-                if !path.is_dir()
-                    && has_extension(&path, crate::VIDEO_EXTENSIONS)
-                    && let Some((id, name)) = self.shown_playlist()
-                {
-                    self.add_to_playlist_named(id, &name, &path);
+                if self.drop_over_sidebar(&path) {
                     return;
                 }
-                match action {
-                    DropAction::SaveFolder { show } => {
-                        self.drop.showed_folder |= show;
-                        self.drop_folder(&path, show);
-                    }
-                    DropAction::Open => {
-                        if !has_extension(&path, SUBTITLE_EXTENSIONS) {
-                            self.drop.opened_video = true;
-                        }
-                        self.open_in_new_tab(&path);
-                    }
-                    DropAction::Enqueue => self.enqueue(std::slice::from_ref(&path)),
-                }
+                self.drop_path(path);
             }
+        }
+    }
+
+    /// Videos dropped on the sidebar may be meant for one of its playlists. winit doesn't say
+    /// where a drop lands, so the pointer is asked of the system, handed to the playlist rows
+    /// (the same hit test as a card carried in the app, `VideoDrag`), and read back a moment
+    /// later. True when `path` waits for that.
+    fn drop_over_sidebar(&mut self, path: &Path) -> bool {
+        if path.is_dir() || !has_extension(path, crate::VIDEO_EXTENSIONS) {
+            return false;
+        }
+        if let Some(waiting) = &mut self.drop.over_sidebar {
+            waiting.push(path.to_path_buf());
+            return true;
+        }
+        let ui = self.ui();
+        if ui.get_playlist_count() == 0 {
+            return false;
+        }
+        let scale = f64::from(ui.window().scale_factor());
+        let Some((x, y)) = ui
+            .window()
+            .with_winit_window(|w: &slint::winit_030::winit::window::Window| {
+                crate::pointer::in_window(w)
+            })
+            .flatten()
+            .map(|(x, y)| (x / scale, y / scale))
+        else {
+            return false;
+        };
+        if x >= f64::from(ui.get_left_inset()) {
+            return false;
+        }
+        self.drop.over_sidebar = Some(vec![path.to_path_buf()]);
+        let drag = ui.global::<crate::VideoDrag>();
+        drag.set_section(FROM_OUTSIDE);
+        drag.set_target(-1);
+        drag.set_x(x as f32);
+        drag.set_y(y as f32);
+        drag.set_active(true);
+        let weak = ui.as_weak();
+        slint::Timer::single_shot(SETTLE, move || {
+            if let Some(ui) = weak.upgrade() {
+                ui.invoke_drop_settled();
+            }
+        });
+        true
+    }
+
+    /// The sidebar rows have seen the drop position: into the playlist under it, or, if none,
+    /// what a drop anywhere else would do.
+    pub fn settle_sidebar_drop(&mut self) {
+        let Some(paths) = self.drop.over_sidebar.take() else {
+            return;
+        };
+        let ui = self.ui();
+        let drag = ui.global::<crate::VideoDrag>();
+        let row = drag.get_target();
+        drag.set_active(false);
+        drag.set_target(-1);
+        let playlist = usize::try_from(row).ok().and_then(|row| {
+            self.home
+                .lock()
+                .unwrap()
+                .playlists
+                .get(row)
+                .map(|p| (p.id, p.name.clone()))
+        });
+        for path in paths {
+            match &playlist {
+                Some((id, name)) => self.add_to_playlist_named(*id, name, &path),
+                None => self.drop_path(path),
+            }
+        }
+    }
+
+    /// One dropped path, handled as part of the current drop.
+    fn drop_path(&mut self, path: PathBuf) {
+        let action = drop_action(
+            path.is_dir(),
+            has_extension(&path, SUBTITLE_EXTENSIONS),
+            self.drop.opened_video,
+            self.drop.showed_folder,
+        );
+        // On a playlist's page, dropped videos join that playlist instead of playing.
+        if !path.is_dir()
+            && has_extension(&path, crate::VIDEO_EXTENSIONS)
+            && let Some((id, name)) = self.shown_playlist()
+        {
+            self.add_to_playlist_named(id, &name, &path);
+            return;
+        }
+        match action {
+            DropAction::SaveFolder { show } => {
+                self.drop.showed_folder |= show;
+                self.drop_folder(&path, show);
+            }
+            DropAction::Open => {
+                if !has_extension(&path, SUBTITLE_EXTENSIONS) {
+                    self.drop.opened_video = true;
+                }
+                self.open_in_new_tab(&path);
+            }
+            DropAction::Enqueue => self.enqueue(std::slice::from_ref(&path)),
         }
     }
 
