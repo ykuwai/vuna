@@ -12,7 +12,8 @@ export struct PlaylistTile {
 }
 
 // A playlist, drawn like YouTube's: its first video with two sheets peeking out above, tinted
-// by the cover itself. Hovering the cover offers "Play all"; the title opens the playlist.
+// by the cover itself. Hovering the cover offers "Play all"; the title (and the cover of an empty
+// playlist) opens the playlist.
 // `lifted` is the copy that follows the pointer while the tile is dragged.
 component PlaylistCard inherits Rectangle {
     in property <PlaylistTile> tile;
@@ -40,7 +41,7 @@ component PlaylistCard inherits Rectangle {
                 root.dropped = true;
                 root.drop();
             } else if !root.dropped {
-                if self.mouse-y < 12px + root.cover-height {
+                if self.mouse-y < 12px + root.cover-height && root.tile.count != "" {
                     root.play();
                 } else {
                     root.open();
