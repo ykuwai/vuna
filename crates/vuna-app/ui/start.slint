@@ -1,6 +1,6 @@
 // The start screen: recently watched videos and the last folder, so you can pick up right away.
 
-import { Theme, Ease } from "theme.slint";
+import { Theme, Ease, WindowResize } from "theme.slint";
 import { Icons } from "icons.slint";
 import { PanelItem } from "panel.slint";
 import { Hero, Intro } from "welcome.slint";
@@ -247,9 +247,12 @@ component RecentCard inherits Rectangle {
         // Length, or the time left while previewing (YouTube counts down). It steps up out of
         // the seek bar's way, and hides while the mini window is up.
         if root.item.duration != "": Rectangle {
+            // Only the lift is animated: the thumbnail's height changes with the card's width,
+            // and the badge must stay in its corner meanwhile.
+            property <length> lift: root.previewing ? 18px : 10px;
+            animate lift { duration: Theme.hover; easing: Ease.standard; }
             x: parent.width - self.width - 8px;
-            y: parent.height - self.height - (root.previewing ? 18px : 10px);
-            animate y { duration: Theme.hover; easing: Ease.standard; }
+            y: parent.height - self.height - self.lift;
             width: dur.preferred-width + 10px;
             height: 20px;
             border-radius: 4px;
@@ -719,6 +722,11 @@ component CardGrid inherits Rectangle {
             root.settling = false;
         }
     }
+    // A new number of columns re-flows the cards at once (YouTube does the same): sliding them
+    // to their new rows would send them across the others.
+    changed columns => {
+        root.settling = true;
+    }
     pure function slot-x(slot: int) -> length {
         return mod(slot, root.columns) * (root.card-width + 16px);
     }
@@ -761,11 +769,16 @@ component CardGrid inherits Rectangle {
     }
 
     for item[i] in root.items: RecentCard {
-        x: root.slot-x(root.shown-at(i) - root.first);
-        y: root.slot-y(root.shown-at(i) - root.first);
-        // Cards slide into the gap when one is removed or moved (at once right after a drop:
-        // the list is already in its new order).
-        animate x, y { duration: root.settling ? 0ms : 280ms; easing: Ease.standard; }
+        // The cell, animated: cards slide into the gap when one is removed or moved (at once
+        // right after a drop: the list is already in its new order). The pixels follow the cell
+        // size directly, so a card never lags behind its own width while the grid gets wider or
+        // narrower (the window resized, the sidebar sliding).
+        property <int> slot: root.shown-at(i) - root.first;
+        property <float> cell-x: mod(self.slot, root.columns);
+        property <float> cell-y: floor(self.slot / root.columns);
+        animate cell-x, cell-y { duration: root.settling || WindowResize.active ? 0ms : 280ms; easing: Ease.standard; }
+        x: self.cell-x * (root.card-width + 16px);
+        y: self.cell-y * (root.card-height + 20px);
         width: root.card-width;
         height: root.card-height;
         visible: i >= root.first && i < root.first + root.shown;

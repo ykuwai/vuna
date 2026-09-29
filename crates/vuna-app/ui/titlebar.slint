@@ -1,7 +1,7 @@
 // vuna draws its own title bar (like Chrome) instead of the OS frame: logo, title, and the
 // window buttons, with the video tabs in between.
 
-import { Theme, Ease } from "theme.slint";
+import { Theme, Ease, WindowResize } from "theme.slint";
 import { Icons } from "icons.slint";
 
 component WindowButton inherits Rectangle {
@@ -196,7 +196,8 @@ component SearchBox inherits Rectangle {
 
     property <bool> hovered: ta.has-hover;
     width: root.active ? root.open-width : root.compact ? 28px : root.idle-width;
-    animate width { duration: Theme.hover; easing: Ease.standard; }
+    // The idle width follows the window's: no easing while the window is resized.
+    animate width { duration: WindowResize.active ? 0ms : Theme.hover; easing: Ease.standard; }
     height: 28px;
     border-radius: 14px;
     clip: true;
