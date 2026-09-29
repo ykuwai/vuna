@@ -206,8 +206,8 @@ export component AppWindow inherits Window {
     in property <[string]> suggested-folders;
     in-out property <bool> show-intro;
     in-out property <bool> shortcuts-open;
-    /// Linux draws small round caption buttons; Windows and macOS the flat wide ones.
-    in property <bool> round-caption;
+    /// Linux uses narrower caption cells with smaller glyphs; Windows and macOS the wide ones.
+    in property <bool> narrow-caption;
     in property <string> cmd-key: "Ctrl";
     in property <string> chapter-key: "Ctrl";
     in property <string> alt-key: "Alt";     // "⌥" on macOS
@@ -1088,7 +1088,7 @@ export component AppWindow inherits Window {
         width: root.width;
         title: root.media-title == "" ? "vuna" : root.media-title;
         maximized: root.is-maximized;
-        round-caption: root.round-caption;
+        narrow-caption: root.narrow-caption;
         // Always a solid bar, like a browser's tab strip; only full screen hides it.
         solid: true;
         tabs: root.tab-items;
@@ -1179,6 +1179,8 @@ export component AppWindow inherits Window {
     }
 
     if !root.fullscreen && !root.is-maximized: ResizeBorders {
+        caption-w: titlebar.caption-w;
+        caption-h: titlebar.strip-h;
         resize(d) => {
             root.window-resize(d);
         }
