@@ -135,7 +135,16 @@ CREATE TABLE not_interested (
 );
 ";
 
-const MIGRATIONS: &[&str] = &[V1, V2, V3, V4, V5, V6, V7, V8];
+/// When scene detection ("create chapters from scene changes") last ran to the end on a media
+/// (D-039): it is offered once per video. Videos that already have scene bookmarks count as
+/// scanned.
+pub(crate) const V9: &str = "
+ALTER TABLE media ADD COLUMN scenes_scanned_at INTEGER;
+UPDATE media SET scenes_scanned_at = CAST(strftime('%s', 'now') AS INTEGER)
+    WHERE id IN (SELECT media FROM bookmark WHERE kind = 'scene');
+";
+
+const MIGRATIONS: &[&str] = &[V1, V2, V3, V4, V5, V6, V7, V8, V9];
 
 /// The schema version this build writes.
 pub(crate) const LATEST: i64 = MIGRATIONS.len() as i64;

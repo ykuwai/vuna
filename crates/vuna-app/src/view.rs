@@ -186,6 +186,7 @@ pub fn sync(app: &App) {
     if ui.get_scene_status() != status.as_str() {
         ui.set_scene_status(status.into());
     }
+    ui.set_scenes_done(app.tab().scenes_done);
 
     // Settings menu
     let strings = ui.global::<Strings>();

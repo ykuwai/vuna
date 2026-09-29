@@ -45,6 +45,7 @@ pub struct OpenReady {
     media: Option<MediaId>,
     start: Option<f64>,
     bookmarks: Vec<Bookmark>,
+    scenes_done: bool,
 }
 
 pub struct App {
@@ -473,6 +474,7 @@ impl App {
             tab.opening = None;
             tab.media = r.media;
             tab.bookmarks = r.bookmarks;
+            tab.scenes_done = r.scenes_done;
             tab.last_saved = Instant::now();
             tab.mpv_path = Some(r.path.clone());
             tab.apply(PlayerCommand::Open {
@@ -546,13 +548,13 @@ impl App {
     }
 
     /// "Create chapters from scene changes": scan the visible video in the background. Cuts are
-    /// saved as scene bookmarks while they stream in.
+    /// saved as scene bookmarks while they stream in. Once per video (D-039).
     pub fn detect_scenes(&mut self) {
         let tab = self.tab();
         let (Some(path), Some(_)) = (tab.path.clone(), tab.media.clone()) else {
             return;
         };
-        if tab.scenes.is_some() {
+        if tab.scenes.is_some() || tab.scenes_done {
             return;
         }
         let events: Arc<Mutex<Vec<vuna_player::SceneEvent>>> = Arc::default();
@@ -620,6 +622,12 @@ impl App {
             }
             if done {
                 tab.scenes = None;
+                tab.scenes_done = true;
+                if let (Some(lib), Some(media)) = (&lib, &tab.media)
+                    && let Err(e) = lib.set_scenes_scanned(media)
+                {
+                    tracing::warn!("set_scenes_scanned: {e}");
+                }
                 reload = true;
             }
         }
@@ -1708,6 +1716,7 @@ fn prepare_open(tab: TabId, path: PathBuf, library: Option<&Library>) -> OpenRea
         media: None,
         start: None,
         bookmarks: Vec::new(),
+        scenes_done: false,
     };
     let Some(lib) = library else {
         return ready;
@@ -1729,6 +1738,7 @@ fn prepare_open(tab: TabId, path: PathBuf, library: Option<&Library>) -> OpenRea
         .flatten()
         .and_then(|rec| vuna_core::resume_position(&rec));
     ready.bookmarks = lib.bookmarks(&id).unwrap_or_default();
+    ready.scenes_done = lib.scenes_scanned(&id).unwrap_or(false);
     ready.media = Some(id);
     ready
 }

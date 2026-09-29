@@ -706,6 +706,14 @@ fn main() -> Result<(), slint::PlatformError> {
             p.borrow_mut().sidebar_width = Some(w);
             p.borrow().save();
         });
+        if let Some(w) = prefs.borrow().panel_width {
+            ui.set_panel_size(w.clamp(280.0, 640.0));
+        }
+        let p = prefs.clone();
+        ui.on_panel_resized(move |w| {
+            p.borrow_mut().panel_width = Some(w);
+            p.borrow().save();
+        });
         let p = prefs.clone();
         let weak = ui.as_weak();
         ui.on_toggle_mcp(move || {

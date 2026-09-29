@@ -18,6 +18,8 @@ pub struct Prefs {
     pub mcp_disabled: bool,
     /// Width of the expanded sidebar in logical pixels, if the user dragged it (else 232).
     pub sidebar_width: Option<f32>,
+    /// Width of the side panel (chapters, same folder, queue) if the user dragged it (else 360).
+    pub panel_width: Option<f32>,
     /// Folder pages sorted other than by name, by folder path. Keyed by string (JSON keys
     /// must be; a path that isn't valid Unicode is stored lossily and simply never matches).
     pub folder_sorts: std::collections::BTreeMap<String, crate::home::FolderSort>,

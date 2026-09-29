@@ -399,6 +399,8 @@ impl App {
                 } else {
                     self.video_items(&path, &["play", "play-new-tab"])
                 };
+                // The row renames itself in place; not the menu's own field.
+                items.retain(|i| i.action != "rename-file");
                 items.push(after_line("rename"));
                 items.push(self.not_interested_item(&path));
                 if let Some(first) = items.first_mut() {

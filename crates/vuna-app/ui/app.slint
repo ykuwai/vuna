@@ -208,9 +208,17 @@ export component AppWindow inherits Window {
     in property <[MenuItem]> subtitle-items;
 
     // Side panel geometry: the video and its controls use the width left of the panel.
-    out property <length> panel-width: root.panel-open && root.has-media ? min(360px, root.width * 0.4) : 0px;
+    // Its width is dragged by its left edge and remembered (settings.json); `panel-size` is what
+    // the user chose, `panel-target` that choice kept within 280 to 640 px and, in a narrow
+    // window, to 40% of it (or whatever leaves the video at least 480 px).
+    in-out property <length> panel-size: 360px;
+    property <bool> panel-resizing;
+    callback panel-resized(length);
+    property <length> panel-target: min(max(280px, min(640px, root.panel-size)), max(root.width * 0.4, root.width - root.left-inset - 480px));
+    out property <length> panel-width: root.panel-open && root.has-media ? root.panel-target : 0px;
     property <length> panel-shown: root.panel-width;
-    animate panel-shown { duration: Theme.show; easing: Ease.standard; }
+    // Direct while dragging (the video follows the edge), the usual slide otherwise.
+    animate panel-shown { duration: root.panel-resizing ? 0ms : Theme.show; easing: Ease.standard; }
     out property <length> video-width: root.width - root.panel-width;
     // Follows the panel's slide animation; mpv draws into this width.
     // Left sidebar: expanded on Home (unless collapsed), an icon rail while a video plays
@@ -276,6 +284,7 @@ export component AppWindow inherits Window {
     callback panel-star(string);
     callback detect-scenes;
     in property <string> scene-status;
+    in property <bool> scenes-done;   // scene detection already ran on the visible video
     callback tab-activate(int);             // by tab id
     callback tab-close(int);                // by tab id
     callback new-tab;
@@ -666,7 +675,7 @@ export component AppWindow inherits Window {
 
     // ---- side panel ----
     SidePanel {
-        width: min(360px, root.width * 0.4);
+        width: root.panel-target;
         x: root.width - root.panel-shown;
         visible: root.panel-shown > 0;
         y: root.top-inset;
@@ -674,9 +683,29 @@ export component AppWindow inherits Window {
         open: root.panel-open && root.has-media;
         tab: root.panel-tab;
         scene-status: root.scene-status;
+        scenes-done: root.scenes-done;
         edit-index: root.panel-edit-index;
+        resizing: root.panel-resizing;
+        resize(x) => {
+            root.panel-resizing = true;
+            root.panel-size = max(280px, min(640px, root.width - x));
+        }
+        resized => {
+            if root.panel-resizing {
+                root.panel-resizing = false;
+                root.panel-resized(root.panel-size);
+            }
+        }
+        reset-width => {
+            root.panel-resizing = false;
+            root.panel-size = 360px;
+            root.panel-resized(root.panel-size);
+        }
         rename(mode, id, name) => {
             root.panel-rename(mode, id, name);
+            keys.focus();
+        }
+        cancel-rename => {
             keys.focus();
         }
         remove(mode, id) => {
