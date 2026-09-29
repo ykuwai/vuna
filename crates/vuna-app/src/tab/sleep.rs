@@ -9,7 +9,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use vuna_core::{PlayerCommand, PlayerState, TrackKind};
-use vuna_player::{OpenOptions, Player, VideoRenderer};
+use vuna_player::{OpenOptions, Player, Thumbnailer, VideoRenderer};
 
 /// How long a waking tab keeps showing how it was left when its file doesn't come back as
 /// expected (moved or deleted meanwhile).
@@ -33,25 +33,30 @@ const STOP_TIMEOUT: Duration = Duration::from_secs(2);
 /// What a tab let go of when it fell asleep. Closing an mpv takes 150-450 ms (decoders, GPU
 /// context), too long for the UI thread, so the player is stopped first (mpv closes the file on
 /// its own thread); then the renderer is freed on a frame, where the window's GL context is
-/// current, and the rest of the player on a worker thread.
+/// current, and the rest (the player, the seek-bar thumbnailer's own mpv) on a worker thread.
 pub struct Remains {
     // Dropped in this order: mpv wants its render context freed before the core.
     renderer: Option<VideoRenderer>,
-    player: Arc<Player>,
+    rest: Closing,
     stopped_at: Instant,
+}
+
+/// The parts of a sleeping tab that take long to close and need no GL: drop off the UI thread.
+pub struct Closing {
+    player: Arc<Player>,
+    _thumbnailer: Option<(PathBuf, Thumbnailer)>,
 }
 
 impl Remains {
     /// The file is closed, so freeing the renderer won't wait for the decoders.
     pub fn ready(&self) -> bool {
-        self.player.is_idle() || self.stopped_at.elapsed() >= STOP_TIMEOUT
+        self.rest.player.is_idle() || self.stopped_at.elapsed() >= STOP_TIMEOUT
     }
 
-    /// Frees the renderer (the window's GL context must be current) and returns the player,
-    /// to be dropped off the UI thread.
-    pub fn release(self) -> Arc<Player> {
+    /// Frees the renderer (the window's GL context must be current) and returns the rest.
+    pub fn release(self) -> Closing {
         drop(self.renderer);
-        self.player
+        self.rest
     }
 }
 
@@ -82,10 +87,12 @@ impl Tab {
     pub fn sleep(&mut self) -> Option<Remains> {
         let player = self.player.take()?;
         player.apply(PlayerCommand::Stop);
-        self.reset_thumbnails();
         Some(Remains {
-            player,
             renderer: self.renderer.take(),
+            rest: Closing {
+                player,
+                _thumbnailer: self.thumbnailer.take(),
+            },
             stopped_at: Instant::now(),
         })
     }

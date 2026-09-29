@@ -95,6 +95,7 @@ fn main() -> Result<(), slint::PlatformError> {
     if std::env::args_os().nth(1).is_some_and(|a| a == "mcp") {
         return run_mcp_bridge();
     }
+    app::limit_malloc_arenas();
 
     tracing_subscriber::fmt()
         .with_env_filter(

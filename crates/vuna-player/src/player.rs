@@ -106,7 +106,11 @@ impl Player {
         });
 
         // A second client handle on the same core, so events can be waited for on another thread.
-        let events_client = mpv.create_client(Some("vuna_events"))?;
+        // Unnamed: libmpv2 6.0 (edition 2024) frees the name's CString before mpv reads it. When
+        // the freed bytes started with a NUL, mpv saw an empty name and returned no client,
+        // which libmpv2 doesn't check; the next call crashed (seen in testing, now and then
+        // when opening a tab).
+        let events_client = mpv.create_client(None)?;
         for (id, (name, format)) in OBSERVED.iter().enumerate() {
             events_client.observe_property(name, *format, id as u64)?;
         }

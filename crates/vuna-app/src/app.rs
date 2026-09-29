@@ -7,6 +7,7 @@ mod queue;
 mod sleep;
 
 pub use drop::DropEvent;
+pub use sleep::limit_malloc_arenas;
 
 use crate::tab::Tab;
 use crate::{AppWindow, view};
