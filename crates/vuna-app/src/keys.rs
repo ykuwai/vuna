@@ -70,8 +70,8 @@ pub fn handle(app: &mut App, text: &str, ctrl: bool, shift: bool, alt: bool, met
         }
         return true;
     }
-    // Alt+Home: the Home page (browser convention).
-    if alt && is(text, Key::Home) {
+    // Ctrl+0 (left of the Ctrl+1–9 tabs) and Alt+Home (browser convention): the Home page.
+    if (cmd && text == "0") || (alt && is(text, Key::Home)) {
         app.go_home();
         return true;
     }
