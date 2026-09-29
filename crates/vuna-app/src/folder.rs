@@ -2,8 +2,10 @@
 
 use crate::VIDEO_EXTENSIONS;
 use crate::app::has_extension;
+use crate::home::{FolderSort, NotInterested};
 use std::cmp::Ordering;
 use std::path::{Path, PathBuf};
+use vuna_library::Library;
 
 /// Video files in `dir`, in natural order ("ep2" before "ep10"). Unreadable folders give an
 /// empty list (no error dialogs for folders we may not read).
@@ -79,6 +81,148 @@ pub fn natural_cmp(a: &str, b: &str) -> Ordering {
     }
 }
 
+/// Puts `files` (all in `dir`, in natural name order) in the order `sort` names. Ties keep the
+/// name order. Without a library, lengths are unknown and that sort leaves the order alone.
+pub fn sort_paths(lib: Option<&Library>, dir: &Path, files: &mut [PathBuf], sort: FolderSort) {
+    let modified = |p: &PathBuf| std::fs::metadata(p).ok().and_then(|m| m.modified().ok());
+    match sort {
+        FolderSort::Name => {}
+        FolderSort::Newest => files.sort_by_cached_key(|p| std::cmp::Reverse(modified(p))),
+        FolderSort::Oldest => files.sort_by_cached_key(modified),
+        FolderSort::Size => files
+            .sort_by_cached_key(|p| std::cmp::Reverse(std::fs::metadata(p).ok().map(|m| m.len()))),
+        FolderSort::Length => {
+            let Some(lib) = lib else { return };
+            // Lengths vuna has seen, from the library alone (no file is read for this). The
+            // library records canonical paths, so files are looked up in the canonical folder.
+            let known: std::collections::HashMap<PathBuf, f64> = lib
+                .search("", usize::MAX)
+                .unwrap_or_default()
+                .into_iter()
+                .filter_map(|k| Some((k.path, k.duration.filter(|d| *d > 0.0)?)))
+                .collect();
+            let real = dunce::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+            let length = |p: &PathBuf| {
+                known
+                    .get(p)
+                    .or_else(|| known.get(&real.join(p.file_name()?)))
+                    .copied()
+            };
+            // Longest first, unknown lengths last (the sort is stable).
+            files.sort_by(|a, b| match (length(a), length(b)) {
+                (Some(x), Some(y)) => y.total_cmp(&x),
+                (Some(_), None) => Ordering::Less,
+                (None, Some(_)) => Ordering::Greater,
+                (None, None) => Ordering::Equal,
+            });
+        }
+    }
+}
+
+/// The user's own order laid over `sorted`: the files in `saved` first, in that order, then the
+/// files that are not in it (new ones) in their `sorted` order. Saved paths that are no longer
+/// in the folder drop out.
+pub fn apply_custom(sorted: Vec<PathBuf>, saved: &[PathBuf]) -> Vec<PathBuf> {
+    let present: std::collections::HashSet<&PathBuf> = sorted.iter().collect();
+    let mut placed = std::collections::HashSet::new();
+    let mut out: Vec<PathBuf> = saved
+        .iter()
+        .filter(|p| present.contains(p) && placed.insert((*p).clone()))
+        .cloned()
+        .collect();
+    out.extend(sorted.into_iter().filter(|p| !placed.contains(p)));
+    out
+}
+
+/// The videos of a folder as the side panel lists them (D-060).
+pub struct FolderList {
+    /// In the order shown: the user's own if there is one, else the folder's named sort.
+    pub files: Vec<PathBuf>,
+    /// The files are in an order the user gave by dragging.
+    pub custom: bool,
+    /// Marked "not interested" (D-034) and left out, except the one playing.
+    pub kept_playing: Option<PathBuf>,
+}
+
+/// Lists `dir` for the panel, Shift+N / Shift+P and autoplay, which all follow this one order:
+/// the custom order kept in the library if there is one, else `sort`. Videos marked not
+/// interested are left out, except `playing`. Blocking (the disk and the database): call on a
+/// worker where the folder can be large.
+pub fn list_folder(
+    lib: Option<&Library>,
+    dir: &Path,
+    sort: FolderSort,
+    playing: Option<&Path>,
+) -> FolderList {
+    let mut files = videos_in(dir);
+    sort_paths(lib, dir, &mut files, sort);
+    let mut custom = false;
+    let mut kept_playing = None;
+    if let Some(lib) = lib {
+        let saved = lib.folder_order(dir).unwrap_or_default();
+        if !saved.is_empty() {
+            custom = true;
+            files = apply_custom(files, &saved);
+        }
+        let mut marked = NotInterested::load(lib).in_folder(dir, &files).into_iter();
+        files.retain(|f| {
+            let keep = !marked.next().unwrap_or(false);
+            if !keep && playing == Some(f.as_path()) {
+                kept_playing = Some(f.clone());
+                return true;
+            }
+            keep
+        });
+    }
+    FolderList {
+        files,
+        custom,
+        kept_playing,
+    }
+}
+
+/// Moves the item at `from` to index `to` (the index it has afterwards).
+pub fn move_item<T>(items: &mut Vec<T>, from: usize, to: usize) -> bool {
+    if from >= items.len() || to >= items.len() || from == to {
+        return false;
+    }
+    let item = items.remove(from);
+    items.insert(to, item);
+    true
+}
+
+/// What autoplay plays after `current` in `order` (D-060): the first later file that `skip`
+/// does not turn down. `None` at the end of the list (no wrap) and when `current` is not in it.
+pub fn next_after(
+    order: &[PathBuf],
+    current: &Path,
+    skip: impl Fn(&Path) -> bool,
+) -> Option<PathBuf> {
+    let at = order.iter().position(|p| p == current)?;
+    order[at + 1..].iter().find(|p| !skip(p)).cloned()
+}
+
+/// The next video of a folder: missing files are skipped, and so are the ones marked not
+/// interested (D-034, like Shift+N).
+pub fn next_in_folder(
+    order: &[PathBuf],
+    current: &Path,
+    exists: impl Fn(&Path) -> bool,
+    not_interested: impl Fn(&Path) -> bool,
+) -> Option<PathBuf> {
+    next_after(order, current, |p| !exists(p) || not_interested(p))
+}
+
+/// The next video of a playlist. Only missing files are skipped: what the user put in a
+/// playlist is theirs, not-interested or not (D-034).
+pub fn next_in_playlist(
+    order: &[PathBuf],
+    current: &Path,
+    exists: impl Fn(&Path) -> bool,
+) -> Option<PathBuf> {
+    next_after(order, current, |p| !exists(p))
+}
+
 fn take_number(it: &mut std::iter::Peekable<std::str::Chars<'_>>) -> String {
     let mut s = String::new();
     while let Some(c) = it.peek().copied().filter(|c| c.is_ascii_digit()) {
@@ -114,5 +258,112 @@ mod tests {
                 "ep10.mp4"
             ]
         );
+    }
+
+    fn paths(names: &[&str]) -> Vec<PathBuf> {
+        names
+            .iter()
+            .map(|n| PathBuf::from(format!("/v/{n}")))
+            .collect()
+    }
+
+    #[test]
+    fn custom_order_goes_first_then_new_files_then_gone_ones_drop_out() {
+        let sorted = paths(&["a", "b", "c", "d"]);
+        let saved = paths(&["c", "gone", "a", "c"]);
+        assert_eq!(
+            apply_custom(sorted.clone(), &saved),
+            paths(&["c", "a", "b", "d"])
+        );
+        assert_eq!(apply_custom(sorted.clone(), &[]), sorted);
+    }
+
+    #[test]
+    fn moving_an_item_lands_on_the_target_index() {
+        let mut v = vec![1, 2, 3, 4];
+        assert!(move_item(&mut v, 0, 2));
+        assert_eq!(v, [2, 3, 1, 4]);
+        assert!(move_item(&mut v, 3, 0));
+        assert_eq!(v, [4, 2, 3, 1]);
+        assert!(!move_item(&mut v, 1, 1));
+        assert!(!move_item(&mut v, 1, 9));
+    }
+
+    #[test]
+    fn autoplay_takes_the_next_file_and_stops_at_the_end() {
+        let order = paths(&["a", "b", "c"]);
+        let (there, none) = (|_: &Path| true, |_: &Path| false);
+        assert_eq!(
+            next_in_folder(&order, Path::new("/v/a"), there, none),
+            Some(PathBuf::from("/v/b"))
+        );
+        // The last file has no next one: the list does not wrap.
+        assert_eq!(next_in_folder(&order, Path::new("/v/c"), there, none), None);
+        // A file that is not in the list (renamed, other folder) has none either.
+        assert_eq!(
+            next_in_folder(&order, Path::new("/v/zz"), there, none),
+            None
+        );
+    }
+
+    #[test]
+    fn folder_autoplay_skips_missing_and_not_interested_files() {
+        let order = paths(&["a", "b", "c", "d", "e"]);
+        let exists = |p: &Path| p != Path::new("/v/b");
+        let marked = |p: &Path| p == Path::new("/v/c");
+        assert_eq!(
+            next_in_folder(&order, Path::new("/v/a"), exists, marked),
+            Some(PathBuf::from("/v/d"))
+        );
+        // Everything after it is turned down: the list ends.
+        let all_marked = |p: &Path| p != Path::new("/v/a");
+        assert_eq!(
+            next_in_folder(&order, Path::new("/v/a"), exists, all_marked),
+            None
+        );
+    }
+
+    #[test]
+    fn playlist_autoplay_skips_only_missing_files() {
+        let order = paths(&["a", "b", "c"]);
+        let exists = |p: &Path| p != Path::new("/v/b");
+        assert_eq!(
+            next_in_playlist(&order, Path::new("/v/a"), exists),
+            Some(PathBuf::from("/v/c"))
+        );
+        assert_eq!(next_in_playlist(&order, Path::new("/v/c"), exists), None);
+        // Nothing asks whether a playlist's video is marked not interested.
+        assert_eq!(
+            next_in_playlist(&order, Path::new("/v/a"), |_| true),
+            Some(PathBuf::from("/v/b"))
+        );
+    }
+
+    #[test]
+    fn named_sorts_order_by_time() {
+        let dir = std::env::temp_dir().join(format!("vuna-sort-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let mut files = Vec::new();
+        for (name, secs) in [("a.mp4", 300), ("b.mp4", 100), ("c.mp4", 200)] {
+            let p = dir.join(name);
+            let f = std::fs::File::create(&p).unwrap();
+            f.set_modified(
+                std::time::SystemTime::UNIX_EPOCH
+                    + std::time::Duration::from_secs(1_000_000 + secs),
+            )
+            .unwrap();
+            files.push(p);
+        }
+        let names = |v: &[PathBuf]| v.iter().map(|p| file_name(p)).collect::<Vec<_>>();
+        let mut v = files.clone();
+        sort_paths(None, &dir, &mut v, FolderSort::Newest);
+        assert_eq!(names(&v), ["a.mp4", "c.mp4", "b.mp4"]);
+        let mut v = files.clone();
+        sort_paths(None, &dir, &mut v, FolderSort::Oldest);
+        assert_eq!(names(&v), ["b.mp4", "c.mp4", "a.mp4"]);
+        let mut v = files;
+        sort_paths(None, &dir, &mut v, FolderSort::Name);
+        assert_eq!(names(&v), ["a.mp4", "b.mp4", "c.mp4"]);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

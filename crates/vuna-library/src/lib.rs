@@ -999,6 +999,60 @@ impl Library {
             params![old, new],
         )
         .map_err(db)?;
+        // A renamed file keeps its place in its folder's custom order (D-060). A move to
+        // another folder just leaves the old folder's order.
+        match (parent_dir(&old), parent_dir(&new)) {
+            (Some(a), Some(b)) if a == b => {
+                tx.execute(
+                    "UPDATE OR REPLACE folder_order SET path = ?3 WHERE folder = ?1 AND path = ?2",
+                    params![a, old, new],
+                )
+                .map_err(db)?;
+            }
+            _ => {
+                tx.execute("DELETE FROM folder_order WHERE path = ?1", [&old])
+                    .map_err(db)?;
+            }
+        }
+        tx.commit().map_err(db)
+    }
+
+    /// The order the user gave the videos of `dir` in the player's side panel, first to last
+    /// (D-060). Empty when the folder is in its automatic order. Files removed or renamed
+    /// outside vuna may still be listed; the caller matches them against the folder.
+    pub fn folder_order(&self, dir: &Path) -> Result<Vec<PathBuf>> {
+        let conn = self.lock();
+        let mut stmt = conn
+            .prepare_cached("SELECT path FROM folder_order WHERE folder = ?1 ORDER BY position")
+            .map_err(db)?;
+        stmt.query_map([dir_to_db(dir)], |row| row.get::<_, String>(0))
+            .map_err(db)?
+            .map(|r| r.map(PathBuf::from).map_err(db))
+            .collect()
+    }
+
+    /// Remembers `order` as the order of `dir`'s videos, replacing any earlier one. An empty
+    /// list forgets the order. Idempotent; a path listed twice keeps its first place.
+    pub fn set_folder_order(&self, dir: &Path, order: &[PathBuf]) -> Result<()> {
+        let folder = dir_to_db(dir);
+        let mut conn = self.lock();
+        let tx = conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(db)?;
+        tx.execute("DELETE FROM folder_order WHERE folder = ?1", [&folder])
+            .map_err(db)?;
+        {
+            let mut stmt = tx
+                .prepare_cached(
+                    "INSERT OR IGNORE INTO folder_order (folder, path, position)
+                     VALUES (?1, ?2, ?3)",
+                )
+                .map_err(db)?;
+            for (position, path) in order.iter().enumerate() {
+                stmt.execute(params![folder, path_to_db(path), position as i64])
+                    .map_err(db)?;
+            }
+        }
         tx.commit().map_err(db)
     }
 

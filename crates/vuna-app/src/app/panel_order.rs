@@ -1,0 +1,166 @@
+//! The order of the side panel's lists (D-060). The "same folder" list can be dragged into
+//! any order, which is remembered for the folder, or sorted by name, date, size or length. The
+//! list of a playlist the video was started from follows the playlist and its moves are
+//! saved to the playlist. The queue can be dragged too; it is only kept for the window.
+
+use super::App;
+use crate::folder;
+use crate::home::FolderSort;
+use std::path::PathBuf;
+use std::sync::atomic::Ordering;
+
+impl App {
+    /// The folder of the video shown, when the panel lists a folder (not a playlist).
+    fn panel_folder(&self) -> Option<PathBuf> {
+        if self.panel_in_playlist() {
+            return None;
+        }
+        self.current_path()?.parent().map(PathBuf::from)
+    }
+
+    /// The panel lists the playlist the tab was started from.
+    pub fn panel_in_playlist(&self) -> bool {
+        let Some(ctx) = &self.tab().context else {
+            return false;
+        };
+        self.current_path().is_some_and(|c| ctx.paths.contains(&c))
+    }
+
+    /// What the panel's sort control shows: -1 for the order the user dragged the rows into,
+    /// otherwise the index of the named sort in `FolderSort::ALL`.
+    pub fn panel_sort_index(&self) -> i32 {
+        if self.folder_custom.load(Ordering::Acquire) {
+            return -1;
+        }
+        let sort = self
+            .panel_folder()
+            .map(|dir| self.prefs.borrow().panel_sort(&dir))
+            .unwrap_or_default();
+        FolderSort::ALL.iter().position(|s| *s == sort).unwrap_or(0) as i32
+    }
+
+    /// The sort control: a named sort (index in `FolderSort::ALL`) replaces the order the user
+    /// gave the folder; -1, "back to the original order", drops that order and returns to the
+    /// folder's named sort.
+    pub fn set_panel_sort(&mut self, index: i32) {
+        let Some(dir) = self.panel_folder() else {
+            return;
+        };
+        if index >= 0 {
+            let Some(&sort) = FolderSort::ALL.get(index as usize) else {
+                return;
+            };
+            self.prefs.borrow_mut().set_panel_sort(&dir, sort);
+            self.prefs.borrow().save();
+        }
+        if let Some(lib) = &self.library
+            && let Err(e) = lib.set_folder_order(&dir, &[])
+        {
+            tracing::warn!("set_folder_order: {e}");
+        }
+        // The list is made again on a worker (the disk, and the library for the sort). The old
+        // list stays on the panel until the new one is in, so the panel never flashes empty.
+        let sort = self.prefs.borrow().panel_sort(&dir);
+        let playing = self.current_path();
+        let library = self.library.clone();
+        let folder = self.folder.clone();
+        let kept = self.folder_kept.clone();
+        let custom = self.folder_custom.clone();
+        let thumbs = self.sibling_thumbs.clone();
+        let ui = self.ui.clone();
+        self.stop_preview();
+        std::thread::spawn(move || {
+            let list = folder::list_folder(library.as_deref(), &dir, sort, playing.as_deref());
+            *kept.lock().unwrap() = list.kept_playing;
+            custom.store(list.custom, Ordering::Release);
+            {
+                let mut slot = folder.lock().unwrap();
+                if slot.as_ref().is_some_and(|(d, _)| *d == dir) {
+                    *slot = Some((dir.clone(), list.files.clone()));
+                }
+            }
+            super::tick(&ui);
+            super::load_sibling_thumbs(&dir, &list.files, &folder, &thumbs, library, &ui);
+        });
+        self.sync();
+    }
+
+    /// A row was dragged to a new place: `tab` is the panel's list (0 same folder or
+    /// playlist, 2 queue), `from` and `to` are row indices.
+    pub fn reorder_panel(&mut self, tab: i32, from: usize, to: usize) {
+        // Hover previews are keyed by row, which is about to change.
+        self.stop_preview();
+        match tab {
+            2 => {
+                if from < self.queue.len()
+                    && to < self.queue.len()
+                    && from != to
+                    && let Some(p) = self.queue.remove(from)
+                {
+                    self.queue.insert(to, p);
+                }
+            }
+            0 if self.panel_in_playlist() => self.reorder_playlist(from, to),
+            0 => self.reorder_folder(from, to),
+            _ => return,
+        }
+        self.sync();
+    }
+
+    /// Drags in the folder list: the order shown becomes the folder's own order, kept in the
+    /// library so the next visit, Shift+N and autoplay follow it.
+    fn reorder_folder(&mut self, from: usize, to: usize) {
+        let Some(dir) = self.panel_folder() else {
+            return;
+        };
+        let files = {
+            let mut slot = self.folder.lock().unwrap();
+            let Some((d, files)) = slot.as_mut() else {
+                return;
+            };
+            if *d != dir || !folder::move_item(files, from, to) {
+                return;
+            }
+            files.clone()
+        };
+        self.folder_custom.store(true, Ordering::Release);
+        if let Some(lib) = &self.library
+            && let Err(e) = lib.set_folder_order(&dir, &files)
+        {
+            tracing::warn!("set_folder_order: {e}");
+        }
+    }
+
+    /// Drags in a playlist's list: the playlist itself is reordered, the same as on its page.
+    fn reorder_playlist(&mut self, from: usize, to: usize) {
+        let Some(lib) = self.library.clone() else {
+            return;
+        };
+        let (id, moved, target) = {
+            let Some(ctx) = self.tab_mut().context.as_mut() else {
+                return;
+            };
+            if from >= ctx.paths.len() || to >= ctx.paths.len() || from == to {
+                return;
+            }
+            let moved = ctx.paths[from].clone();
+            let target = ctx.paths[to].clone();
+            folder::move_item(&mut ctx.paths, from, to);
+            (ctx.id, moved, target)
+        };
+        // The playlist counts files that are missing right now too: find the place by the
+        // video it lands on, not by the row number.
+        let items = lib.playlist_items(id).unwrap_or_default();
+        let media = items
+            .iter()
+            .find(|k| k.path == moved)
+            .map(|k| k.media.clone());
+        let index = items.iter().position(|k| k.path == target);
+        if let (Some(media), Some(index)) = (media, index)
+            && let Err(e) = lib.move_in_playlist(id, &media, index)
+        {
+            tracing::warn!("move_in_playlist: {e}");
+        }
+        self.refresh_history();
+    }
+}

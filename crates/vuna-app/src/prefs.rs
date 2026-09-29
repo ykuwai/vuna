@@ -27,6 +27,12 @@ pub struct Prefs {
     /// Folder pages sorted other than by name, by folder path. Keyed by string (JSON keys
     /// must be; a path that isn't valid Unicode is stored lossily and simply never matches).
     pub folder_sorts: std::collections::BTreeMap<String, crate::home::FolderSort>,
+    /// Autoplay switched off (it is on by default): when a video ends, the next one in the
+    /// playlist or folder does not start by itself (D-060).
+    pub autoplay_off: bool,
+    /// The named order of the player's "same folder" list, by folder path, when it is not by
+    /// name. A folder the user reordered by hand has its order in the library instead.
+    pub panel_sorts: std::collections::BTreeMap<String, crate::home::FolderSort>,
 }
 
 impl Prefs {
@@ -44,6 +50,25 @@ impl Prefs {
             self.folder_sorts.remove(&key);
         } else {
             self.folder_sorts.insert(key, sort);
+        }
+    }
+}
+
+impl Prefs {
+    /// How the side panel lists the videos of `dir` when the user has not ordered them by hand.
+    pub fn panel_sort(&self, dir: &std::path::Path) -> crate::home::FolderSort {
+        self.panel_sorts
+            .get(dir.to_string_lossy().as_ref())
+            .copied()
+            .unwrap_or_default()
+    }
+
+    pub fn set_panel_sort(&mut self, dir: &std::path::Path, sort: crate::home::FolderSort) {
+        let key = dir.to_string_lossy().into_owned();
+        if sort == crate::home::FolderSort::default() {
+            self.panel_sorts.remove(&key);
+        } else {
+            self.panel_sorts.insert(key, sort);
         }
     }
 }

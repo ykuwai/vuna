@@ -4,7 +4,7 @@
 // Rows can be renamed in place (files, bookmarks) and bookmarks can be deleted. The panel's
 // left edge can be dragged to resize it.
 
-import { Theme, Ease } from "theme.slint";
+import { Theme, Ease, WindowResize } from "theme.slint";
 import { Icons } from "icons.slint";
 import { Tip } from "tip.slint";
 import { PreviewState, HighlightLayer, VideoDrag } from "preview.slint";
@@ -66,6 +66,16 @@ component Row inherits Rectangle {
     callback remove;
     callback star;
     callback menu(length, length);
+    // Reordering (D-060): a row with a grip is dragged by it. The list moves the rows; this
+    // reports the pointer's offset since the grip was pressed. `lifted` is the copy that
+    // follows the pointer while the real row waits, hidden, where it was.
+    in property <bool> reorderable;
+    in property <bool> lifted;
+    callback grip-begin;
+    callback grip-move(length);
+    callback grip-end;
+    property <bool> on-grip;
+    property <bool> gripping;
     in property <bool> request-edit;
     property <bool> editing;
     changed request-edit => {
@@ -79,7 +89,7 @@ component Row inherits Rectangle {
             self.start-edit();
         }
     }
-    property <bool> hovered: ta.has-hover || edit-btn.hovered || remove-btn.hovered;
+    property <bool> hovered: !root.lifted && (ta.has-hover || root.on-grip || edit-btn.hovered || remove-btn.hovered);
     property <bool> has-buttons: root.item.editable || root.item.removable;
     property <length> buttons-width: (root.item.editable ? 26px : 0px) + (root.item.removable ? 26px : 0px)
         + (root.item.editable && root.item.removable ? 2px : 0px);
@@ -115,9 +125,15 @@ component Row inherits Rectangle {
         }
     }
 
-    height: root.item.frame ? 70px : root.item.has-thumb ? 76px : 44px;
+    // Rows of a list that can be reordered all have one height, thumbnail or not, so they
+    // can swap places at a fixed pitch and do not jump when a thumbnail arrives.
+    height: root.item.frame ? 70px : (root.item.has-thumb || root.reorderable) ? 76px : 44px;
     border-radius: 8px;
-    background: root.editing || root.hovered ? Theme.hover-fill : root.item.current ? Theme.hover-soft : transparent;
+    background: root.lifted ? Theme.surface-raised
+        : root.editing || root.hovered ? Theme.hover-fill : root.item.current ? Theme.hover-soft : transparent;
+    drop-shadow-blur: root.lifted ? 14px : 0px;
+    drop-shadow-color: root.lifted ? Theme.shadow-lift : transparent;
+    drop-shadow-offset-y: 2px;
     animate background { duration: Theme.quick; }
 
     function start-edit() {
@@ -136,6 +152,7 @@ component Row inherits Rectangle {
     // The row of a video, in the same folder or in the queue.
     property <bool> opens-video: root.section == -10 || root.section == -12;
     ta := TouchArea {
+        enabled: !root.lifted;
         mouse-cursor: MouseCursor.pointer;
         clicked => {
             if root.carrying {
@@ -204,7 +221,7 @@ component Row inherits Rectangle {
         background: Theme.accent-ink;
     }
     HorizontalLayout {
-        padding-left: 14px;
+        padding-left: root.reorderable ? 24px : 14px;
         padding-right: 8px;
         spacing: 10px;
         // Chapter: the frame the chapter starts on, YouTube style. Flat until it is made. The
@@ -428,6 +445,94 @@ component Row inherits Rectangle {
             }
         }
     }
+
+    // The grip: three bars at the row's left edge. Faint at rest, clear when the row is
+    // pointed at. Pressing it and moving starts a reorder; the rest of the row still opens
+    // the video or carries it out of the window (VideoDrag).
+    Rectangle {
+        visible: root.reorderable;
+        x: 3px;
+        width: 20px;
+        height: parent.height;
+        Image {
+            source: Icons.grip;
+            width: 18px;
+            height: 18px;
+            colorize: grip.pressed || root.lifted ? Theme.text : Theme.text-muted;
+            opacity: grip.pressed || root.lifted || root.hovered ? 1 : 0.4;
+            animate opacity { duration: Theme.quick; }
+        }
+        grip := TouchArea {
+            enabled: root.reorderable && !root.lifted && !root.editing;
+            mouse-cursor: self.pressed ? MouseCursor.grabbing : MouseCursor.grab;
+            changed has-hover => {
+                root.on-grip = self.has-hover;
+            }
+            pointer-event(e) => {
+                if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                    root.asked = true;
+                    root.end-highlights();
+                }
+            }
+            moved => {
+                if self.pressed && (root.gripping || abs(self.mouse-y - self.pressed-y) > 4px) {
+                    if !root.gripping {
+                        root.gripping = true;
+                        root.grip-begin();
+                    }
+                    root.grip-move(self.mouse-y - self.pressed-y);
+                }
+            }
+            changed pressed => {
+                if !self.pressed && root.gripping {
+                    root.gripping = false;
+                    root.grip-end();
+                }
+            }
+        }
+        Tip {
+            hover: grip.has-hover && !grip.pressed;
+            pressed: grip.pressed;
+            text: @tr("Drag to reorder");
+            side: 2;
+        }
+    }
+}
+
+// A choice in the sort menu: a check mark where it is the current one.
+component SortRow inherits Rectangle {
+    in property <string> text;
+    in property <bool> selected;
+    callback clicked;
+    height: 34px;
+    border-radius: 6px;
+    background: ta.has-hover ? Theme.hover-fill : transparent;
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 12px;
+        spacing: 8px;
+        Image {
+            source: Icons.check;
+            width: 16px;
+            height: 16px;
+            y: (parent.height - 16px) / 2;
+            colorize: Theme.accent-ink;
+            opacity: root.selected ? 1 : 0;
+        }
+        Text {
+            text: root.text;
+            color: Theme.text;
+            font-size: 13px;
+            font-weight: root.selected ? 600 : 400;
+            vertical-alignment: center;
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
 }
 
 export component SidePanel inherits Rectangle {
@@ -437,6 +542,14 @@ export component SidePanel inherits Rectangle {
     in property <[PanelItem]> files;
     in property <[PanelItem]> chapters;
     in property <[PanelItem]> queue;
+    // The same-folder list (D-060): `playlist` when it is the playlist the video was started
+    // from (its own order, no sort control), `sort` -1 for the order the user dragged the
+    // rows into or else the index of a named sort (home::FolderSort::ALL).
+    in property <bool> playlist;
+    in property <int> sort;
+    callback reorder(int, int, int);       // list (0 folder or playlist, 2 queue), from, to
+    callback sort-pick(int);               // -1 back to the original order, else a named sort
+    property <bool> sort-open;
     in property <string> scene-status;     // "" idle, otherwise progress text
     in property <bool> scenes-done;        // scene detection already ran on this video (once only)
     in property <bool> resizing;           // the left edge is being dragged
@@ -448,8 +561,15 @@ export component SidePanel inherits Rectangle {
     changed last-row => { root.rows-moved(); }
     // Opening the list (or switching to it) asks for the frames too: a paused video brings no
     // other refresh that would.
-    changed open => { root.rows-moved(); }
-    changed tab => { root.rows-moved(); }
+    changed open => {
+        root.rows-moved();
+        root.sort-open = false;
+    }
+    changed tab => {
+        root.rows-moved();
+        root.sort-open = false;
+        root.drag-from = -1;
+    }
     callback pick(int, int);               // mode, index
     callback rename(int, string, string);  // mode, row id, new name
     callback remove(int, string);          // mode, row id
@@ -462,6 +582,45 @@ export component SidePanel inherits Rectangle {
     callback close;
     callback rows-moved;                   // the chapter rows in sight changed
     callback menu(int, int, length, length);   // mode, index, x, y
+
+    property <[PanelItem]> rows: root.tab == 0 ? root.files : root.tab == 1 ? root.chapters : root.queue;
+    // A row is 76 px (chapters 70) and 2 px of space.
+    property <length> pitch: root.tab == 1 ? 72px : 78px;
+    // The drag in progress: which row, where it would land, the pointer's offset since the grip
+    // was pressed and how far the list has scrolled by itself meanwhile.
+    property <int> drag-from: -1;
+    property <int> drag-to: -1;
+    property <length> drag-dy;
+    property <length> drag-auto;
+    // Right after a drop the model is already in its new order: rows jump to their places.
+    property <bool> settling;
+    // Where row `i` shows during a drag: those between the dragged row and where it would land
+    // move over by one.
+    pure function shown-at(i: int) -> int {
+        if root.drag-from < 0 || i == root.drag-from {
+            return i;
+        }
+        if root.drag-from < i && i <= root.drag-to {
+            return i - 1;
+        }
+        if root.drag-to <= i && i < root.drag-from {
+            return i + 1;
+        }
+        return i;
+    }
+    // The row the dragged one's middle is over.
+    function landing() -> int {
+        return clamp(floor((root.drag-from * root.pitch + root.drag-dy + root.drag-auto + root.pitch / 2) / root.pitch), 0, root.rows.length - 1);
+    }
+
+    pure function sort-label(index: int) -> string {
+        return index == -1 ? @tr("Your order")
+            : index == 0 ? @tr("Name")
+            : index == 1 ? @tr("Newest")
+            : index == 2 ? @tr("Largest")
+            : index == 3 ? @tr("Longest")
+            : @tr("Oldest");
+    }
 
     // A side panel next to the video (not over it), like YouTube's chapter panel. The parent
     // sizes and positions it; the video shrinks to the remaining width.
@@ -484,7 +643,7 @@ export component SidePanel inherits Rectangle {
             spacing: 8px;
             padding-left: 4px;
             Image {
-                source: root.tab == 0 ? Icons.folder : root.tab == 1 ? Icons.list : Icons.queue;
+                source: root.tab == 0 ? (root.playlist ? Icons.playlist : Icons.folder) : root.tab == 1 ? Icons.list : Icons.queue;
                 width: 18px;
                 height: 18px;
                 y: (parent.height - 18px) / 2;
@@ -498,6 +657,45 @@ export component SidePanel inherits Rectangle {
                 font-weight: 600;
                 vertical-alignment: center;
                 overflow: elide;
+            }
+            // How the folder's videos are ordered (also what autoplay follows).
+            if root.tab == 0 && !root.playlist && root.files.length > 1: Rectangle {
+                width: sort-row.preferred-width + 20px;
+                height: 32px;
+                border-radius: 16px;
+                background: root.sort-open ? Theme.hover-strong : sort-ta.has-hover ? Theme.hover-fill : transparent;
+                animate background { duration: Theme.quick; }
+                sort-row := HorizontalLayout {
+                    x: 12px;
+                    width: parent.width - 20px;
+                    spacing: 2px;
+                    Text {
+                        text: root.sort-label(root.sort);
+                        color: Theme.text-muted;
+                        font-size: 12px;
+                        font-weight: 500;
+                        vertical-alignment: center;
+                    }
+                    Image {
+                        source: Icons.expand-more;
+                        width: 18px;
+                        height: 18px;
+                        y: (parent.height - 18px) / 2;
+                        colorize: Theme.text-muted;
+                    }
+                }
+                sort-ta := TouchArea {
+                    mouse-cursor: MouseCursor.pointer;
+                    clicked => {
+                        root.sort-open = !root.sort-open;
+                    }
+                }
+                Tip {
+                    hover: sort-ta.has-hover && !root.sort-open;
+                    pressed: sort-ta.pressed;
+                    text: @tr("Change the order of the videos");
+                    side: 0;
+                }
             }
             Rectangle {
                 width: 32px;
@@ -571,13 +769,31 @@ export component SidePanel inherits Rectangle {
             // Wheel scrolling only: drag detection delays presses and swallows quick clicks.
             interactive: false;
             vertical-stretch: 1;
-            content-height: list.preferred-height;
-            list := VerticalLayout {
-                spacing: 2px;
-                alignment: start;
-                for item[i] in (root.tab == 0 ? root.files : root.tab == 1 ? root.chapters : root.queue): Row {
+            content-height: root.rows.length * root.pitch;
+            // The rows sit at fixed places (a row and 2 px of space is one `pitch`), so that
+            // while one is dragged the others can slide out of its way.
+            list := Rectangle {
+                width: flick.width;
+                height: root.rows.length * root.pitch;
+                // Where the dragged row will land.
+                if root.drag-from >= 0: Rectangle {
+                    y: root.drag-to * root.pitch;
+                    animate y { duration: root.settling || WindowResize.active ? 0ms : Theme.hover; easing: Ease.standard; }
+                    height: root.pitch - 2px;
+                    border-radius: 8px;
+                    background: Theme.accent-ink.transparentize(90%);
+                    border-width: 2px;
+                    border-color: Theme.accent-ink.transparentize(40%);
+                }
+                for item[i] in root.rows: Row {
+                    property <int> slot: root.shown-at(i);
+                    y: self.slot * root.pitch;
+                    animate y { duration: root.settling || WindowResize.active || root.drag-from < 0 ? 0ms : 200ms; easing: Ease.standard; }
+                    width: parent.width;
+                    opacity: i == root.drag-from ? 0 : 1;
                     item: item;
                     index: i;
+                    reorderable: root.tab != 1;
                     section: root.tab == 0 ? -10 : root.tab == 2 ? -12 : -11;
                     request-edit: i == root.edit-index;
                     clicked => {
@@ -598,7 +814,60 @@ export component SidePanel inherits Rectangle {
                     menu(x, y) => {
                         root.menu(root.tab, i, x, y);
                     }
+                    grip-begin => {
+                        root.drag-from = i;
+                        root.drag-to = i;
+                        root.drag-dy = 0px;
+                        root.drag-auto = 0px;
+                        root.settling = false;
+                    }
+                    grip-move(dy) => {
+                        root.drag-dy = dy;
+                        root.drag-to = root.landing();
+                    }
+                    grip-end => {
+                        root.settling = true;
+                        if root.drag-to != root.drag-from {
+                            root.reorder(root.tab, root.drag-from, root.drag-to);
+                        }
+                        root.drag-from = -1;
+                    }
                 }
+                // The dragged row, lifted, following the pointer (drawn last, so above the rest).
+                if root.drag-from >= 0 && root.drag-from < root.rows.length: Row {
+                    y: root.drag-from * root.pitch + root.drag-dy + root.drag-auto;
+                    width: parent.width;
+                    item: root.rows[root.drag-from];
+                    index: root.drag-from;
+                    reorderable: true;
+                    lifted: true;
+                    section: 0;
+                }
+            }
+        }
+        // While a row is dragged near the top or bottom of the list, the list scrolls.
+        Timer {
+            interval: 16ms;
+            running: root.drag-from >= 0;
+            triggered => {
+                let top = root.drag-from * root.pitch + root.drag-dy + root.drag-auto + flick.content-y;
+                let middle = top + root.pitch / 2;
+                let step = middle < 36px ? min(14px, (36px - middle) / 3 + 2px)
+                    : middle > flick.height - 36px ? -min(14px, (middle - (flick.height - 36px)) / 3 + 2px)
+                    : 0px;
+                if step != 0px {
+                    let target = max(min(0px, flick.height - flick.content-height), min(0px, flick.content-y + step));
+                    root.drag-auto += flick.content-y - target;
+                    flick.content-y = target;
+                    root.drag-to = root.landing();
+                }
+            }
+        }
+        Timer {
+            interval: 80ms;
+            running: root.settling;
+            triggered => {
+                root.settling = false;
             }
         }
         if root.tab != 2 && (root.tab == 0 ? root.files.length : root.chapters.length) == 0: Text {
@@ -607,6 +876,92 @@ export component SidePanel inherits Rectangle {
             font-size: 13px;
             horizontal-alignment: center;
             vertical-alignment: center;
+        }
+    }
+
+    // The sort menu under the header's chip. A click anywhere else closes it.
+    if root.sort-open: TouchArea {
+        clicked => {
+            root.sort-open = false;
+        }
+    }
+    if root.sort-open: Rectangle {
+        x: root.width - 12px - self.width;
+        y: 48px;
+        width: 188px;
+        height: sort-list.preferred-height + 12px;
+        border-radius: 10px;
+        background: Theme.menu;
+        border-width: 1px;
+        border-color: Theme.menu-border;
+        drop-shadow-blur: 16px;
+        drop-shadow-color: Theme.shadow;
+        drop-shadow-offset-y: 4px;
+        sort-list := VerticalLayout {
+            padding: 6px;
+            spacing: 0px;
+            if root.sort == -1: SortRow {
+                text: root.sort-label(-1);
+                selected: true;
+                clicked => {
+                    root.sort-open = false;
+                }
+            }
+            SortRow {
+                text: root.sort-label(0);
+                selected: root.sort == 0;
+                clicked => {
+                    root.sort-open = false;
+                    root.sort-pick(0);
+                }
+            }
+            SortRow {
+                text: root.sort-label(1);
+                selected: root.sort == 1;
+                clicked => {
+                    root.sort-open = false;
+                    root.sort-pick(1);
+                }
+            }
+            SortRow {
+                text: root.sort-label(4);
+                selected: root.sort == 4;
+                clicked => {
+                    root.sort-open = false;
+                    root.sort-pick(4);
+                }
+            }
+            SortRow {
+                text: root.sort-label(2);
+                selected: root.sort == 2;
+                clicked => {
+                    root.sort-open = false;
+                    root.sort-pick(2);
+                }
+            }
+            SortRow {
+                text: root.sort-label(3);
+                selected: root.sort == 3;
+                clicked => {
+                    root.sort-open = false;
+                    root.sort-pick(3);
+                }
+            }
+            if root.sort == -1: Rectangle {
+                height: 9px;
+                Rectangle {
+                    y: 4px;
+                    height: 1px;
+                    background: Theme.divider;
+                }
+            }
+            if root.sort == -1: SortRow {
+                text: @tr("Back to the original order");
+                clicked => {
+                    root.sort-open = false;
+                    root.sort-pick(-1);
+                }
+            }
         }
     }
 

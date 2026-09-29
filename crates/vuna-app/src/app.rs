@@ -1,11 +1,13 @@
 //! Window-level state: the open tabs and everything about the controls that isn't per video.
 
+mod autoplay;
 mod dragout;
 mod drop;
 mod hover;
 mod library;
 mod menu;
 mod palette;
+mod panel_order;
 mod queue;
 mod search;
 mod sleep;
@@ -87,6 +89,8 @@ pub struct App {
     /// `None` if the database could not be opened; vuna then just doesn't remember things.
     pub library: Option<Arc<Library>>,
     pending_opens: Arc<Mutex<Vec<OpenReady>>>,
+    /// Videos autoplay chose for tabs whose video ended, waiting for the UI thread.
+    pending_autoplay: Arc<Mutex<Vec<autoplay::Next>>>,
     /// Start position to force for a tab's pending open (Ctrl+Shift+T).
     pending_start: Option<(TabId, f64)>,
     /// Start-screen data (recent videos, last folder), built on a worker thread.
@@ -143,6 +147,8 @@ pub struct App {
     pub tree_rows: std::cell::RefCell<Vec<PathBuf>>,
     /// Thumbnails, durations and progress for the "same folder" list, by file.
     pub sibling_thumbs: Arc<Mutex<std::collections::HashMap<PathBuf, crate::home::VideoEntry>>>,
+    /// The folder listing is in an order the user gave by dragging (D-060).
+    pub folder_custom: Arc<AtomicBool>,
     /// The file for which the folder was last re-listed (see `refresh_folder`).
     folder_relisted_for: Option<PathBuf>,
     /// A video marked "not interested" that the folder listing kept only because it was
@@ -162,6 +168,46 @@ pub struct App {
     shown_clock: u64,
     /// Files and folders being dragged onto the window, and the drop in progress.
     drop: drop::DropState,
+}
+
+/// Asks the window for a refresh from a worker thread.
+pub(crate) fn tick(ui: &slint::Weak<AppWindow>) {
+    let ui = ui.clone();
+    let _ = slint::invoke_from_event_loop(move || {
+        if let Some(ui) = ui.upgrade() {
+            ui.invoke_sync_tick();
+        }
+    });
+}
+
+/// "Up next" thumbnails for the first files of a folder listing, one by one (cached on disk
+/// for next time). Stops when the panel has moved on to another folder. Worker thread.
+pub(crate) fn load_sibling_thumbs(
+    dir: &Path,
+    files: &[PathBuf],
+    folder: &Mutex<Option<FolderListing>>,
+    thumbs: &Mutex<std::collections::HashMap<PathBuf, crate::home::VideoEntry>>,
+    library: Option<Arc<Library>>,
+    ui: &slint::Weak<AppWindow>,
+) {
+    let Some(lib) = library else { return };
+    for path in files.iter().take(60) {
+        if thumbs.lock().unwrap().contains_key(path) {
+            continue;
+        }
+        let still_here = folder
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|(d, _)| d == dir);
+        if !still_here {
+            return;
+        }
+        let mut entry = crate::home::VideoEntry::bare(path);
+        crate::home::complete_entry(&lib, &mut entry);
+        thumbs.lock().unwrap().insert(path.clone(), entry);
+        tick(ui);
+    }
 }
 
 /// How long a closed tab keeps its player: past the strip's close animation (`Theme.tab-motion`).
@@ -225,6 +271,8 @@ impl App {
             drop: Default::default(),
             open_queue: Arc::default(),
             folder_queue: Arc::default(),
+            folder_custom: Arc::default(),
+            pending_autoplay: Arc::default(),
             folder_relisted_for: None,
             folder_kept: Arc::default(),
             sibling_thumbs: Arc::default(),
@@ -315,32 +363,6 @@ impl App {
         self.check_row_preview(lists != (self.home_applied.get(), self.panel_sig.get()));
     }
 
-    /// When the visible video reaches its end, the next queued one plays in the same tab.
-    fn play_queue_at_end(&mut self) {
-        // A tab in the background that reaches its end does not advance the queue (nothing is
-        // watching); it is marked as handled so that showing it later does not start the queue
-        // for an end that happened long before.
-        let visible = (!self.showing_home).then_some(self.active);
-        for (i, tab) in self.tabs.iter_mut().enumerate() {
-            if Some(i) != visible && !tab.is_waking() {
-                tab.end_handled = tab.state.eof;
-            }
-        }
-        if self.showing_home {
-            return;
-        }
-        let tab = self.tab_mut();
-        // A tab coming back from sleep shows its old state until mpv is where it was.
-        if tab.is_waking() {
-            return;
-        }
-        let ended = tab.state.eof && tab.loaded && !tab.end_handled;
-        tab.end_handled = tab.state.eof;
-        if ended && !self.queue.is_empty() {
-            self.play_queued(0);
-        }
-    }
-
     /// Lists the current video's folder on a worker thread when the folder changes.
     fn refresh_folder(&mut self) {
         let Some(dir) = self
@@ -378,36 +400,20 @@ impl App {
         // Mark as in progress so we don't list twice.
         *self.folder.lock().unwrap() = Some((dir.clone(), Vec::new()));
         let folder = self.folder.clone();
-        let thumbs = self.sibling_thumbs.clone();
         let library = self.library.clone();
         let kept = self.folder_kept.clone();
+        let custom = self.folder_custom.clone();
+        let thumbs = self.sibling_thumbs.clone();
+        let sort = self.prefs.borrow().panel_sort(&dir);
         let ui = self.ui.clone();
         std::thread::spawn(move || {
-            let tick = |ui: &slint::Weak<AppWindow>| {
-                let ui = ui.clone();
-                let _ = slint::invoke_from_event_loop(move || {
-                    if let Some(ui) = ui.upgrade() {
-                        ui.invoke_sync_tick();
-                    }
-                });
-            };
-            let mut files = crate::folder::videos_in(&dir);
-            // Videos marked not interested are skipped (D-034), except the one playing.
-            if let Some(lib) = &library {
-                let mut marked = crate::home::NotInterested::load(lib)
-                    .in_folder(&dir, &files)
-                    .into_iter();
-                let mut kept_playing = None;
-                files.retain(|f| {
-                    let keep = !marked.next().unwrap_or(false);
-                    if !keep && playing.as_ref() == Some(f) {
-                        kept_playing = Some(f.clone());
-                        return true;
-                    }
-                    keep
-                });
-                *kept.lock().unwrap() = kept_playing;
-            }
+            // The custom order or the folder's sort, without the videos marked not interested
+            // (D-034) except the one playing (see `folder::list_folder`).
+            let list =
+                crate::folder::list_folder(library.as_deref(), &dir, sort, playing.as_deref());
+            *kept.lock().unwrap() = list.kept_playing;
+            custom.store(list.custom, Ordering::Release);
+            let files = list.files;
             {
                 let mut slot = folder.lock().unwrap();
                 if slot.as_ref().is_some_and(|(d, _)| *d == dir) {
@@ -415,25 +421,7 @@ impl App {
                 }
             }
             tick(&ui);
-            // "Up next" thumbnails, one by one (cached on disk for next time).
-            let Some(lib) = library else { return };
-            for path in files.iter().take(60) {
-                if thumbs.lock().unwrap().contains_key(path) {
-                    continue;
-                }
-                let still_here = folder
-                    .lock()
-                    .unwrap()
-                    .as_ref()
-                    .is_some_and(|(d, _)| *d == dir);
-                if !still_here {
-                    return;
-                }
-                let mut entry = crate::home::VideoEntry::bare(path);
-                crate::home::complete_entry(&lib, &mut entry);
-                thumbs.lock().unwrap().insert(path.clone(), entry);
-                tick(&ui);
-            }
+            load_sibling_thumbs(&dir, &files, &folder, &thumbs, library, &ui);
         });
     }
 
@@ -450,6 +438,14 @@ impl App {
 
     /// Videos in the current folder and the index of the current one.
     pub fn siblings(&self) -> (Vec<PathBuf>, Option<usize>) {
+        // Started from a playlist: its videos, in the playlist's own order (D-060).
+        if let Some(ctx) = &self.tab().context
+            && let Some(i) = self
+                .current_path()
+                .and_then(|c| ctx.paths.iter().position(|p| *p == c))
+        {
+            return (ctx.paths.clone(), Some(i));
+        }
         let files = self
             .folder
             .lock()
@@ -471,11 +467,19 @@ impl App {
         match usize::try_from(target).ok().and_then(|i| files.get(i)) {
             Some(path) => {
                 let path = path.clone();
-                self.open(&path);
+                self.open_keeping_context(&path);
                 true
             }
             None => false,
         }
+    }
+
+    /// Opens a video of the same list (folder or playlist) in the visible tab: the playlist the
+    /// tab was started from stays its context.
+    pub fn open_keeping_context(&mut self, path: &Path) {
+        let context = self.tab_mut().context.take();
+        self.open(path);
+        self.tab_mut().context = context;
     }
 
     /// Opens a video in the visible tab (or adds a subtitle file to it). The fingerprint is
@@ -486,24 +490,45 @@ impl App {
 
     /// Like [`App::open`], but `start` (seconds) overrides the saved position.
     pub fn open_at(&mut self, path: &Path, start: Option<f64>) {
+        self.open_at_tab(self.active, path, start, true);
+    }
+
+    /// Opens `path` in tab `index`. `show` brings the video to the front (the browse tab that
+    /// was in front goes away); autoplay in a background tab opens without it. The tab
+    /// forgets the playlist it was started from, unless the caller puts it back.
+    pub(super) fn open_at_tab(
+        &mut self,
+        index: usize,
+        path: &Path,
+        start: Option<f64>,
+        show: bool,
+    ) {
         if has_extension(path, SUBTITLE_EXTENSIONS) {
-            self.tab_mut().add_subtitle(path);
+            self.tabs[index].add_subtitle(path);
             return;
         }
-        self.save_browse_scroll();
+        if show {
+            self.save_browse_scroll();
+        }
         self.save_position(true);
-        self.stop_preview();
-        self.preview_left_at.clear();
-        self.start_open(self.active, path, start, false);
-        self.showing_home = false;
-        self.ui().set_has_media(true);
+        // A video moving on behind another tab leaves a preview on the page alone.
+        if show {
+            self.stop_preview();
+            self.preview_left_at.clear();
+        }
+        self.start_open(index, path, start, false);
+        if show {
+            self.showing_home = false;
+            self.ui().set_has_media(true);
+        }
         self.poke();
     }
 
     /// Starts opening `path` in tab `index`: the fingerprint and the resume point are looked up
     /// on a worker thread, and `finish_opens` gives the file to mpv. `background`: the tab is
     /// not shown, so the file waits for mpv (it loads once the tab is first shown) and comes up
-    /// paused, at its resume point.
+    /// paused, at its resume point. The tab forgets the playlist it was started from, unless
+    /// the caller puts it back.
     fn start_open(&mut self, index: usize, path: &Path, start: Option<f64>, background: bool) {
         let path = dunce::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
         let ui = self.ui.clone();
@@ -513,6 +538,7 @@ impl App {
         let seq = (!self.tabs[index].loaded).then(|| self.next_strip_seq());
         let tab = &mut self.tabs[index];
         tab.reset_media();
+        tab.context = None;
         if let Some(seq) = seq {
             tab.seq = seq;
         }
@@ -1679,6 +1705,14 @@ impl App {
             && let Err(e) = lib.rename_path(old, &new)
         {
             tracing::warn!("rename_path: {e}");
+        }
+        // A playlist being played through keeps the file under its new name.
+        for tab in &mut self.tabs {
+            if let Some(ctx) = &mut tab.context {
+                for p in ctx.paths.iter_mut().filter(|p| *p == old) {
+                    *p = new.clone();
+                }
+            }
         }
         // Re-list the folder and refresh Home.
         *self.folder.lock().unwrap() = None;

@@ -11,7 +11,7 @@
 
 use super::App;
 use crate::PreviewState;
-use crate::home::NEXT_UP_SECTION;
+use crate::home::{NEXT_UP_SECTION, Page};
 use crate::preview::Preview;
 use slint::{ComponentHandle, Image, Rgba8Pixel, SharedPixelBuffer};
 use std::sync::Arc;
@@ -285,6 +285,12 @@ impl App {
         // Leaving the page for the video: previews start over next time.
         self.preview_left_at.clear();
         self.open_in_new_tab(&path);
+        // A video picked on a playlist's page goes on through the playlist (D-060).
+        if section == -2
+            && let Page::Playlist(id) = self.page.clone()
+        {
+            self.attach_playlist(id);
+        }
         if let Some(position) = at.or(from_start.then_some(0.0)) {
             let wanted = dunce::canonicalize(&path).unwrap_or(path);
             if let Some(tab) = self.tabs.get(self.active)

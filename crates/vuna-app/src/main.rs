@@ -652,7 +652,7 @@ fn main() -> Result<(), slint::PlatformError> {
                     if app.background_click() {
                         app.open_in_background(path, None);
                     } else {
-                        app.open(path);
+                        app.open_keeping_context(path);
                     }
                 }
             } else if tab == 2 {
@@ -905,6 +905,21 @@ fn main() -> Result<(), slint::PlatformError> {
         ui.on_zoom_reset(move || a.borrow().zoom_reset());
         ui.set_mcp_enabled(!prefs.borrow().mcp_disabled);
         ui.set_ambient_mode(!prefs.borrow().ambient_off);
+        ui.set_autoplay(!prefs.borrow().autoplay_off);
+        let a = app.clone();
+        ui.on_toggle_autoplay(move || {
+            let mut app = a.borrow_mut();
+            let on = !app.autoplay_on();
+            app.set_autoplay(on);
+        });
+        let a = app.clone();
+        ui.on_panel_reorder(move |list, from, to| {
+            if let (Ok(from), Ok(to)) = (usize::try_from(from), usize::try_from(to)) {
+                a.borrow_mut().reorder_panel(list, from, to);
+            }
+        });
+        let a = app.clone();
+        ui.on_panel_sort_pick(move |index| a.borrow_mut().set_panel_sort(index));
         let p = prefs.clone();
         let weak = ui.as_weak();
         ui.on_toggle_ambient(move || {

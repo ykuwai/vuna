@@ -54,15 +54,19 @@ pub enum FolderSort {
     Size,
     /// Longest first; videos whose length vuna doesn't know yet go last.
     Length,
+    /// Last modified, oldest first. Only the player's side panel offers it (D-060); the folder
+    /// page has no chip for it.
+    Oldest,
 }
 
 impl FolderSort {
     /// In the order of the chips on the folder page.
-    pub const ALL: [FolderSort; 4] = [
+    pub const ALL: [FolderSort; 5] = [
         FolderSort::Name,
         FolderSort::Newest,
         FolderSort::Size,
         FolderSort::Length,
+        FolderSort::Oldest,
     ];
 }
 
@@ -579,6 +583,9 @@ fn folder_videos(
         FolderSort::Name => {}
         FolderSort::Newest => entries
             .sort_by_cached_key(|e| std::cmp::Reverse(meta(e).and_then(|m| m.modified().ok()))),
+        FolderSort::Oldest => {
+            entries.sort_by_cached_key(|e| meta(e).and_then(|m| m.modified().ok()))
+        }
         FolderSort::Size => {
             entries.sort_by_cached_key(|e| std::cmp::Reverse(meta(e).map(|m| m.len())))
         }

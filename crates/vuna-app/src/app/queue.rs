@@ -8,6 +8,11 @@ use std::sync::atomic::Ordering;
 impl App {
     /// "Play all" on the Favorites or a playlist page: the first video now, the rest queued.
     pub fn play_all(&mut self) {
+        // A playlist plays through as the tab's context, not through the queue (D-060).
+        if let crate::home::Page::Playlist(id) = self.page.clone() {
+            self.play_playlist(id);
+            return;
+        }
         let videos: Vec<PathBuf> = self
             .home
             .lock()

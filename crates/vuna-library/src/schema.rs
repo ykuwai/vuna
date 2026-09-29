@@ -154,7 +154,20 @@ CREATE TABLE folder_speed (
 );
 ";
 
-const MIGRATIONS: &[&str] = &[V1, V2, V3, V4, V5, V6, V7, V8, V9, V10];
+/// The order the user gave the "same folder" list of the player's side panel (D-060), one row
+/// per file, `position` counting from 0. Folder paths are normalized like `hidden_folder`'s. A
+/// folder in its automatic order has no rows.
+pub(crate) const V11: &str = "
+CREATE TABLE folder_order (
+    folder   TEXT NOT NULL,
+    path     TEXT NOT NULL,
+    position INTEGER NOT NULL,
+    PRIMARY KEY (folder, path)
+);
+CREATE INDEX folder_order_path ON folder_order(path);
+";
+
+const MIGRATIONS: &[&str] = &[V1, V2, V3, V4, V5, V6, V7, V8, V9, V10, V11];
 
 /// The schema version this build writes.
 pub(crate) const LATEST: i64 = MIGRATIONS.len() as i64;

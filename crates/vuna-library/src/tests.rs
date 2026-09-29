@@ -31,7 +31,7 @@ fn connection_settings() {
     assert_eq!(pragma::<i64>(&lib, "foreign_keys"), 1);
     assert_eq!(pragma::<i64>(&lib, "busy_timeout"), 5000);
     assert_eq!(pragma::<i64>(&lib, "user_version"), schema::LATEST);
-    assert_eq!(schema::LATEST, 10);
+    assert_eq!(schema::LATEST, 11);
 }
 
 #[test]
@@ -921,4 +921,103 @@ fn v8_database_counts_existing_scene_bookmarks_as_scanned() {
     assert_eq!(pragma::<i64>(&lib, "user_version"), schema::LATEST);
     assert!(lib.scenes_scanned(&a).unwrap());
     assert!(!lib.scenes_scanned(&b).unwrap());
+}
+
+#[test]
+fn v10_database_gains_the_folder_order_table() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(DB_FILE);
+    let a = id(1);
+    {
+        let conn = Connection::open(&path).unwrap();
+        for step in [
+            schema::V1,
+            schema::V2,
+            schema::V3,
+            schema::V4,
+            schema::V5,
+            schema::V6,
+            schema::V7,
+            schema::V8,
+            schema::V9,
+            schema::V10,
+        ] {
+            conn.execute_batch(step).unwrap();
+        }
+        conn.pragma_update(None, "user_version", 10).unwrap();
+        conn.execute(
+            "INSERT INTO media (id, title, first_seen) VALUES (?1, 'Kept', 1)",
+            [a.as_str()],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO folder_speed (path, speed, updated_at) VALUES ('/v', 1.5, 1)",
+            [],
+        )
+        .unwrap();
+    }
+
+    let lib = Library::open(&path).unwrap();
+    assert_eq!(pragma::<i64>(&lib, "user_version"), schema::LATEST);
+    // Old data is untouched and the new table starts empty.
+    assert_eq!(lib.folder_speed(Path::new("/v")).unwrap(), Some(1.5));
+    assert!(lib.folder_order(Path::new("/v")).unwrap().is_empty());
+    lib.set_folder_order(Path::new("/v"), &[PathBuf::from("/v/b.mp4")])
+        .unwrap();
+    assert_eq!(
+        lib.folder_order(Path::new("/v")).unwrap(),
+        [PathBuf::from("/v/b.mp4")]
+    );
+}
+
+#[test]
+fn folder_order_is_kept_per_folder_in_the_given_order() {
+    let (_dir, lib) = open_temp();
+    let (v, w) = (Path::new("/v"), Path::new("/w/"));
+    let order: Vec<PathBuf> = ["c", "a", "b"]
+        .iter()
+        .map(|n| v.join(format!("{n}.mp4")))
+        .collect();
+    lib.set_folder_order(v, &order).unwrap();
+    lib.set_folder_order(w, &[w.join("z.mp4")]).unwrap();
+    assert_eq!(lib.folder_order(v).unwrap(), order);
+    // A trailing separator names the same folder.
+    assert_eq!(
+        lib.folder_order(Path::new("/w")).unwrap(),
+        [w.join("z.mp4")]
+    );
+
+    // Setting again replaces; a duplicate keeps its first place.
+    let again = [v.join("b.mp4"), v.join("a.mp4"), v.join("b.mp4")];
+    lib.set_folder_order(v, &again).unwrap();
+    assert_eq!(
+        lib.folder_order(v).unwrap(),
+        [v.join("b.mp4"), v.join("a.mp4")]
+    );
+
+    // An empty list forgets the order and leaves other folders alone.
+    lib.set_folder_order(v, &[]).unwrap();
+    assert!(lib.folder_order(v).unwrap().is_empty());
+    assert_eq!(lib.folder_order(w).unwrap().len(), 1);
+}
+
+#[test]
+fn renaming_a_file_keeps_its_place_in_the_folder_order() {
+    let (_dir, lib) = open_temp();
+    let v = Path::new("/v");
+    let order = [v.join("a.mp4"), v.join("b.mp4"), v.join("c.mp4")];
+    lib.set_folder_order(v, &order).unwrap();
+    lib.rename_path(&v.join("b.mp4"), &v.join("bb.mp4"))
+        .unwrap();
+    assert_eq!(
+        lib.folder_order(v).unwrap(),
+        [v.join("a.mp4"), v.join("bb.mp4"), v.join("c.mp4")]
+    );
+    // Moved to another folder: it leaves this folder's order.
+    lib.rename_path(&v.join("c.mp4"), Path::new("/x/c.mp4"))
+        .unwrap();
+    assert_eq!(
+        lib.folder_order(v).unwrap(),
+        [v.join("a.mp4"), v.join("bb.mp4")]
+    );
 }
