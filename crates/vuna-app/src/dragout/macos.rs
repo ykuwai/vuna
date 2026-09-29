@@ -96,7 +96,9 @@ pub fn start(
     // SAFETY: a plain getter on a live event.
     let kind = unsafe { event.r#type() };
     if kind != NSEventType::LeftMouseDragged && kind != NSEventType::LeftMouseDown {
-        return Err("the current event is not a mouse drag".into());
+        // E.g. the `mouseExited` behind winit's `CursorLeft`: not an event a session can start
+        // from. The next `CursorMoved` outside the window is one, and asks again.
+        return Ok(Outcome::Unsupported);
     }
     // SAFETY: as above.
     let at = view.convertPoint_fromView(unsafe { event.locationInWindow() }, None);
