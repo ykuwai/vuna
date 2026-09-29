@@ -1150,6 +1150,8 @@ export component AppWindow inherits Window {
     // ---- center bezel (shortcut feedback) ----
     bezel := Rectangle {
         property <bool> on: false;
+        // Only playback feedback has an icon; a plain note shows its text alone (App::note).
+        visible: root.bezel-icon.width > 0;
         x: root.left-shown + (root.width - root.left-shown - root.panel-shown - self.width) / 2;
         y: root.top-inset + (root.height - root.top-inset - self.height) / 2;
         width: 76px;

@@ -3,7 +3,7 @@
 
 use super::App;
 use crate::home::Page;
-use crate::{ContextItem, Icons, Strings};
+use crate::{ContextItem, Strings};
 use slint::{ComponentHandle, ModelRc, VecModel};
 use std::path::PathBuf;
 use std::time::Duration;
@@ -650,14 +650,11 @@ impl App {
             Ok(()) => {
                 let ui = self.ui();
                 let strings = ui.global::<Strings>();
-                self.flash(
-                    ui.global::<Icons>().get_playlist(),
-                    if inside {
+                self.note(if inside {
                         strings.get_removed_from_playlist()
                     } else {
                         strings.get_added_to_playlist()
-                    },
-                );
+                    });
                 self.refresh_history();
             }
             Err(e) => tracing::warn!("playlist: {e}"),
@@ -676,14 +673,13 @@ impl App {
             .contains(&id);
         let ui = self.ui();
         let strings = ui.global::<Strings>();
-        let icon = ui.global::<Icons>().get_playlist();
         if inside {
-            self.flash(icon, strings.invoke_already_in(name.into()));
+            self.note(strings.invoke_already_in(name.into()));
             return;
         }
         match remember_path(&lib, &media, path).and_then(|()| lib.add_to_playlist(id, &media)) {
             Ok(()) => {
-                self.flash(icon, strings.invoke_added_to(name.into()));
+                self.note(strings.invoke_added_to(name.into()));
                 self.refresh_history();
             }
             Err(e) => tracing::warn!("playlist: {e}"),
@@ -714,7 +710,6 @@ impl App {
         };
         let path = self.target_path(&target);
         let ui = self.ui();
-        let icons = ui.global::<Icons>();
         let strings = ui.global::<Strings>();
         match (action, &target) {
             ("copy-path", _) => {
@@ -761,14 +756,11 @@ impl App {
                     };
                     match result {
                         Ok(()) => {
-                            self.flash(
-                                icons.get_star(),
-                                if on {
+                            self.note(if on {
                                     strings.get_favorited()
                                 } else {
                                     strings.get_unfavorited()
-                                },
-                            );
+                                });
                             self.refresh_history();
                         }
                         Err(e) => tracing::warn!("set_favorite: {e}"),
@@ -789,18 +781,11 @@ impl App {
                     };
                     match result {
                         Ok(()) => {
-                            self.flash(
-                                if on {
-                                    icons.get_thumb_down()
-                                } else {
-                                    icons.get_thumb_down_fill()
-                                },
-                                if on {
+                            self.note(if on {
                                     strings.get_not_interested()
                                 } else {
                                     strings.get_interested_again()
-                                },
-                            );
+                                });
                             // The side panel's folder list leaves it out (or takes it back).
                             *self.folder.lock().unwrap() = None;
                             self.refresh_history();
@@ -816,10 +801,10 @@ impl App {
                     self.ensure_thumb(&p);
                     if action == "play-next" {
                         self.queue.push_front(p);
-                        self.flash(icons.get_queue(), strings.get_playing_next());
+                        self.note(strings.get_playing_next());
                     } else {
                         self.queue.push_back(p);
-                        self.flash(icons.get_add_queue(), strings.get_queued());
+                        self.note(strings.get_queued());
                     }
                     self.sync();
                 }
@@ -899,7 +884,7 @@ impl App {
             }
             ("thumbnail", Target::Video { time }) => {
                 if self.set_thumbnail_at(*time) {
-                    self.flash(icons.get_image(), strings.get_thumbnail_set());
+                    self.note(strings.get_thumbnail_set());
                 }
             }
             ("chapter", Target::Video { time }) => {
@@ -917,7 +902,7 @@ impl App {
                     .and_then(|mut c| c.set_text(text))
                     .is_ok()
                 {
-                    self.flash(icons.get_copy(), strings.get_copied());
+                    self.note(strings.get_copied());
                 }
             }
             ("close-tab", Target::Tab(id)) => {
@@ -1145,14 +1130,11 @@ impl App {
             Ok(on) => {
                 let ui = self.ui();
                 let strings = ui.global::<Strings>();
-                self.flash(
-                    ui.global::<Icons>().get_star(),
-                    if on {
+                self.note(if on {
                         strings.get_favorited()
                     } else {
                         strings.get_unfavorited()
-                    },
-                );
+                    });
                 self.refresh_history();
             }
             Err(e) => tracing::warn!("toggle_favorite: {e}"),

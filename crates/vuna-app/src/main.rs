@@ -968,10 +968,7 @@ fn main() -> Result<(), slint::PlatformError> {
         let copy = |text: String, app: &App| {
             let ui = app.ui();
             match arboard::Clipboard::new().and_then(|mut c| c.set_text(text)) {
-                Ok(()) => app.flash(
-                    ui.global::<Icons>().get_copy(),
-                    ui.global::<Strings>().get_copied(),
-                ),
+                Ok(()) => app.note(ui.global::<Strings>().get_copied()),
                 Err(e) => tracing::warn!("clipboard: {e}"),
             }
         };

@@ -504,14 +504,11 @@ impl App {
                 && self.tabs.get(self.active).is_some_and(|t| t.id == r.tab)
             {
                 let ui = self.ui();
-                self.flash(
-                    ui.global::<crate::Icons>().get_speed(),
-                    format!(
+                self.note(format!(
                         "{} {}x",
                         ui.global::<crate::Strings>().get_folder_speed(),
                         speed
-                    ),
-                );
+                    ));
             }
         }
     }
@@ -1242,10 +1239,7 @@ impl App {
         let ui = self.ui();
         let text = path.to_string_lossy().into_owned();
         match arboard::Clipboard::new().and_then(|mut c| c.set_text(text)) {
-            Ok(()) => self.flash(
-                ui.global::<crate::Icons>().get_copy(),
-                ui.global::<crate::Strings>().get_path_copied(),
-            ),
+            Ok(()) => self.note(ui.global::<crate::Strings>().get_path_copied()),
             Err(e) => tracing::warn!("clipboard: {e}"),
         }
     }
@@ -1501,7 +1495,7 @@ impl App {
                     RenameError::Exists => strings.get_name_exists().to_string(),
                     RenameError::Io(e) => e,
                 };
-                self.flash(ui.global::<crate::Icons>().get_edit(), message);
+                self.note(message);
                 false
             }
         }
@@ -1642,6 +1636,12 @@ impl App {
         ui.window().set_fullscreen(fs);
         ui.set_fullscreen(fs);
         self.poke();
+    }
+
+    /// A short note at the top of the video or page, with no big icon in the middle: for
+    /// what vuna did (added to a playlist, copied, renamed) rather than playback feedback.
+    pub fn note(&self, text: impl Into<SharedString>) {
+        self.flash(Image::default(), text);
     }
 
     pub fn flash(&self, icon: Image, text: impl Into<SharedString>) {

@@ -7,7 +7,7 @@
 
 use super::{App, SUBTITLE_EXTENSIONS, has_extension};
 use crate::home::Page;
-use crate::{Icons, Strings};
+use crate::Strings;
 use slint::ComponentHandle;
 use slint::winit_030::WinitWindowAccessor;
 use std::path::{Path, PathBuf};
@@ -221,7 +221,7 @@ impl App {
         }
         let ui = self.ui();
         let text = ui.global::<Strings>().get_folder_added();
-        self.flash(ui.global::<Icons>().get_folder(), text);
+        self.note(text);
         self.refresh_history();
     }
 
