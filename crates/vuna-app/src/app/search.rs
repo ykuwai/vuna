@@ -82,7 +82,14 @@ impl App {
         if !self.on_search_page() || matches!(&self.page, Page::Search(q) if q.is_empty()) {
             return;
         }
-        self.search.open_when_ready = Some(usize::try_from(row).unwrap_or(0));
+        // The row was picked on the results of an earlier text: those aren't what will open.
+        let current = self.home.lock().unwrap().page == self.page;
+        let row = if current {
+            usize::try_from(row).unwrap_or(0)
+        } else {
+            0
+        };
+        self.search.open_when_ready = Some(row);
         self.open_search_result_when_ready();
     }
 
@@ -121,7 +128,12 @@ impl App {
     /// search started. Esc in the box while a video shows only leaves the box.
     pub fn search_cancel(&mut self) {
         if !self.on_search_page() {
+            // Home underneath goes back too, so it doesn't show results for an empty box.
+            let back = self.search.back.take();
             self.leave_search();
+            if matches!(self.page, Page::Search(_)) {
+                self.page = back.map_or(Page::Home, |b| b.page);
+            }
             return;
         }
         let back = self.search.back.take().unwrap_or(Back {

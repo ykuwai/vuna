@@ -374,8 +374,14 @@ fn folder_videos(lib: &Library, dir: &Path, sort: FolderSort) -> Vec<VideoEntry>
                 .into_iter()
                 .filter_map(|k| Some((k.path, k.duration.filter(|d| *d > 0.0)?)))
                 .collect();
+            // The library records canonical paths (real case, no symlinked folder in between).
+            let real = dunce::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
             for e in &mut entries {
-                e.duration = known.get(&e.path).copied();
+                e.duration = e
+                    .path
+                    .file_name()
+                    .and_then(|name| known.get(&real.join(name)))
+                    .copied();
             }
             by_length(&mut entries);
         }

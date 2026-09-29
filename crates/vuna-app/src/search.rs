@@ -174,18 +174,26 @@ fn walk(roots: &[PathBuf]) -> Vec<Indexed> {
     let started = Instant::now();
     let mut out = Vec::new();
     let mut looked = 0usize;
+    // Paths as the library records them (canonical: the real case on Windows, no symlinked
+    // folder or mapped drive in between), so a video vuna knows is recognised in the index.
+    // The folder keeps the name it has in the sidebar.
+    let mut roots: Vec<(PathBuf, String)> = roots
+        .iter()
+        .map(|r| {
+            let real = dunce::canonicalize(r).unwrap_or_else(|_| r.clone());
+            (real, fold(&file_name(r)))
+        })
+        .collect();
     // A sidebar folder inside another one would be listed twice.
-    let mut roots: Vec<&PathBuf> = roots.iter().collect();
-    roots.sort_by_key(|r| r.components().count());
-    let mut kept: Vec<&PathBuf> = Vec::new();
-    for r in roots {
-        if !kept.iter().any(|k| r.starts_with(k)) {
-            kept.push(r);
+    roots.sort_by_key(|(r, _)| r.components().count());
+    let mut kept: Vec<(PathBuf, String)> = Vec::new();
+    for (r, name) in roots {
+        if !kept.iter().any(|(k, _)| r.starts_with(k)) {
+            kept.push((r, name));
         }
     }
-    'roots: for root in kept {
-        let base = fold(&file_name(root));
-        let mut queue = std::collections::VecDeque::from([(root.clone(), base, 0usize)]);
+    'roots: for (root, base) in kept {
+        let mut queue = std::collections::VecDeque::from([(root, base, 0usize)]);
         while let Some((dir, prefix, depth)) = queue.pop_front() {
             // Unreadable folders are skipped silently (requirement L8).
             let Ok(entries) = std::fs::read_dir(&dir) else {
@@ -269,6 +277,19 @@ mod tests {
         );
         // A folder inside another sidebar folder isn't listed twice.
         assert_eq!(walk(&[root.clone(), root.join("Rust Basics")]).len(), 3);
+        // A sidebar folder reached through a symlink: its files get their real paths (as the
+        // library records them) but keep the sidebar name; symlinks inside aren't followed.
+        #[cfg(unix)]
+        {
+            let link = dir.join("Linked");
+            std::os::unix::fs::symlink(&root, &link).unwrap();
+            std::os::unix::fs::symlink(root.join("Rust Basics"), root.join("loop")).unwrap();
+            let files = walk(std::slice::from_ref(&link));
+            assert_eq!(files.len(), 3);
+            let real = dunce::canonicalize(&root).unwrap();
+            assert!(files.iter().all(|f| f.path.starts_with(&real)));
+            assert!(files.iter().any(|f| f.key == "linked/intro.mp4"));
+        }
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
