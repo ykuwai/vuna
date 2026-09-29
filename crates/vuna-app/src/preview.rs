@@ -2,16 +2,44 @@
 //! drawing into its own texture that the hovered card shows over its thumbnail. It starts muted
 //! (audio track off, so nothing reaches the sound device) and shows subtitles if the viewer
 //! left them on last time.
+//!
+//! The small list rows use the same player for their highlights (D-036): about two seconds
+//! at 10%, 50% and 70% of the video in turn, the picture fading out before each jump and back
+//! in once the new spot plays.
 
 use crate::surface::VideoSurface;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
+use std::time::{Duration, Instant};
 use vuna_core::{PlayerCommand, SeekTarget, TrackKind, TrackSelection};
 use vuna_player::{GetProcAddress, Player, Thumbnailer, VideoRenderer};
 
 /// Subtitle size relative to the player's: a card is a fraction of a window.
 const SUBTITLE_SCALE: f64 = 1.5;
+
+/// Where a row's highlights play, in order (then from the first again), and for how long each.
+pub const HIGHLIGHTS: [f64; 3] = [0.1, 0.5, 0.7];
+const HIGHLIGHT_LENGTH: Duration = Duration::from_millis(2000);
+/// The picture starts fading out this long before each jump (the row's fade takes as long).
+const HIGHLIGHT_FADE: Duration = Duration::from_millis(180);
+/// A jump that doesn't report its new position in this time is shown anyway.
+const HIGHLIGHT_WAIT: Duration = Duration::from_secs(3);
+
+/// Where a row's highlights are: which one, the jump in flight (target seconds, since when),
+/// and when the one playing ends.
+struct Highlights {
+    at: usize,
+    jump: Option<(f64, Instant)>,
+    until: Option<Instant>,
+}
+
+/// What a row previewing highlights shows: which highlight, and whether the picture is faded
+/// out (around a jump).
+pub struct HighlightView {
+    pub at: usize,
+    pub faded: bool,
+}
 
 pub struct Preview {
     player: Arc<Player>,
@@ -40,6 +68,8 @@ pub struct Preview {
     pub thumb_generation: Arc<AtomicU64>,
     /// The latest requested mini-window time (f64 bits): frames for older requests are dropped.
     pub thumb_wanted: Arc<AtomicU64>,
+    /// Set when a small list row plays its highlights instead of a card playing on.
+    highlights: Option<Highlights>,
 }
 
 impl Preview {
@@ -60,6 +90,7 @@ impl Preview {
             thumbnailer: None,
             thumb_generation: Arc::default(),
             thumb_wanted: Arc::default(),
+            highlights: None,
         };
         preview.silence();
         // Subtitles scale with the picture, which is small here: make them larger, and keep
@@ -83,7 +114,9 @@ impl Preview {
     }
 
     /// Starts previewing `path` at `start` for card `key`, drawn at `width`×`height` pixels.
-    /// `captions`: show subtitles once the file's tracks are known.
+    /// `captions`: show subtitles once the file's tracks are known. `highlights`: play the
+    /// row highlights (see [`HIGHLIGHTS`]); `start` is then the first one if the length is
+    /// known, else 0 (the first jump waits for the file to open).
     pub fn start(
         &mut self,
         key: String,
@@ -91,7 +124,13 @@ impl Preview {
         start: f64,
         (width, height): (u32, u32),
         captions: bool,
+        highlights: bool,
     ) {
+        self.highlights = highlights.then(|| Highlights {
+            at: 0,
+            jump: (start > 0.0).then(|| (start, Instant::now())),
+            until: None,
+        });
         self.key = Some(key);
         self.path = Some(path.clone());
         self.start = start;
@@ -124,6 +163,71 @@ impl Preview {
         }
         self.path = None;
         self.shown = false;
+        self.highlights = None;
+    }
+
+    /// Playing a row's highlights rather than a card's preview.
+    pub fn is_highlights(&self) -> bool {
+        self.highlights.is_some()
+    }
+
+    /// Moves a row's highlights along (call on every sync): jumps to the next one when its
+    /// time is up, and says whether the picture should be faded out meanwhile. The first frames
+    /// count as shown only once the first highlight plays. `None` for a card's preview.
+    pub fn tick_highlights(&mut self) -> Option<HighlightView> {
+        let h = self.highlights.as_mut()?;
+        let faded = HighlightView {
+            at: h.at,
+            faded: true,
+        };
+        let st = self.player.state();
+        let loaded = st
+            .media
+            .as_ref()
+            .is_some_and(|m| Some(&m.path) == self.path.as_ref());
+        let duration = st.duration();
+        if !loaded || duration <= 0.0 {
+            return Some(faded);
+        }
+        let now = Instant::now();
+        if let Some((target, since)) = h.jump {
+            let arrived = st.position != self.stale
+                && st.position >= target - 0.3
+                && st.position <= target + 1.5;
+            if !arrived && now.duration_since(since) < HIGHLIGHT_WAIT {
+                return Some(faded);
+            }
+            h.jump = None;
+            h.until = Some(now + HIGHLIGHT_LENGTH);
+            self.shown = true;
+            return Some(HighlightView {
+                at: h.at,
+                faded: false,
+            });
+        }
+        match h.until {
+            Some(until) if now < until => Some(HighlightView {
+                at: h.at,
+                faded: now + HIGHLIGHT_FADE >= until,
+            }),
+            // The first jump, when the length wasn't known: only once this file plays. Right
+            // after the load, the state can still carry the last file's length and position.
+            None if st.position == self.stale || st.position <= 0.05 => Some(faded),
+            until => {
+                if until.is_some() {
+                    h.at = (h.at + 1) % HIGHLIGHTS.len();
+                }
+                let target = duration * HIGHLIGHTS[h.at];
+                h.jump = Some((target, now));
+                h.until = None;
+                self.player
+                    .apply(PlayerCommand::Seek(SeekTarget::Absolute(target)));
+                Some(HighlightView {
+                    at: h.at,
+                    faded: true,
+                })
+            }
+        }
     }
 
     /// Seconds into the file, while previewing.
@@ -212,7 +316,8 @@ impl Preview {
     /// True once the new file is playing past its start, so its frames are the ones drawn (and
     /// its track list is known).
     pub fn check_ready(&mut self) -> bool {
-        if self.shown || self.key.is_none() {
+        // Highlights: shown once the first one plays (see `tick_highlights`).
+        if self.shown || self.key.is_none() || self.highlights.is_some() {
             return self.shown;
         }
         let st = self.player.state();

@@ -4,7 +4,7 @@ import { Theme, Ease } from "theme.slint";
 import { Icons } from "icons.slint";
 import { PanelItem } from "panel.slint";
 import { Hero, Intro } from "welcome.slint";
-import { PreviewState, VideoDrag } from "preview.slint";
+import { PreviewState, VideoDrag, HighlightLayer } from "preview.slint";
 import { PlaylistGrid, PlaylistTile } from "library.slint";
 
 export struct RecentItem {
@@ -551,13 +551,35 @@ component RelatedRow inherits Rectangle {
     callback menu(length, length);
     property <bool> carrying;
     property <bool> dropped;
+    // Highlights (D-036): after the pointer rests a moment, the thumbnail plays a few short
+    // bits of the video, muted. Pressing (to open, drag or get the menu) ends them.
+    property <string> key: "\{root.section}:\{root.index}";
+    property <bool> previewing: PreviewState.ready && PreviewState.key == root.key;
+    property <bool> asked;
+    property <bool> hovered: ta.has-hover;
+    changed hovered => {
+        if !self.hovered && self.asked {
+            self.asked = false;
+            if PreviewState.key == root.key {
+                PreviewState.end();
+            }
+        }
+    }
+    Timer {
+        interval: 350ms;
+        running: root.hovered && !root.asked && !ta.pressed && !VideoDrag.active;
+        triggered => {
+            root.asked = true;
+            PreviewState.start-highlights(root.section, root.index, thumb.width, thumb.height);
+        }
+    }
     height: 94px;
     border-radius: 10px;
     background: ta.has-hover ? Theme.hover-soft : transparent;
     HorizontalLayout {
         padding: 4px;
         spacing: 14px;
-        Rectangle {
+        thumb := Rectangle {
             width: 152px;
             border-radius: 8px;
             clip: true;
@@ -573,6 +595,11 @@ component RelatedRow inherits Rectangle {
                 height: parent.height;
                 source: root.item.thumb;
                 image-fit: cover;
+            }
+            HighlightLayer {
+                width: parent.width;
+                height: parent.height;
+                active: root.previewing && root.hovered;
             }
             if root.item.duration != "": Rectangle {
                 x: parent.width - self.width - 6px;
@@ -638,6 +665,12 @@ component RelatedRow inherits Rectangle {
             }
         }
         pointer-event(e) => {
+            if e.kind == PointerEventKind.down {
+                root.asked = true;
+                if PreviewState.key == root.key {
+                    PreviewState.end();
+                }
+            }
             if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
                 root.dropped = false;
             }

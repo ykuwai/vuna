@@ -4,6 +4,10 @@
 //! corner and a seek bar along the bottom. Hovering the bar shows a small frame of that moment
 //! and its time; a click on the bar only moves the preview, a click on the picture or the title
 //! opens the video for real.
+//!
+//! The small list rows (Home's folder sections, the side panel's "same folder" and queue) play
+//! highlights with the same player instead (D-036): a couple of seconds at a few spots of the
+//! video, without seek bar, mini window or buttons.
 
 use super::App;
 use crate::PreviewState;
@@ -18,10 +22,36 @@ use vuna_player::{Thumbnail, Thumbnailer};
 const MINI_WIDTH: u32 = 320;
 
 impl App {
-    /// The pointer rested on card `index` of `section` (as in [`App::home_video`]); its
-    /// thumbnail is `width`×`height` logical pixels.
-    pub fn start_preview(&mut self, section: i32, index: usize, width: f32, height: f32) {
-        let Some(entry) = self.home_entry(section, index) else {
+    /// The video of a card or row: Home ones as in [`App::home_entry`], -10 the side panel's
+    /// "same folder" rows, -12 its queue rows.
+    fn preview_entry(&self, section: i32, index: usize) -> Option<crate::home::VideoEntry> {
+        let listed = |path: &std::path::PathBuf| {
+            self.sibling_thumbs
+                .lock()
+                .unwrap()
+                .get(path)
+                .cloned()
+                .unwrap_or_else(|| crate::home::VideoEntry::bare(path))
+        };
+        match section {
+            -10 => self.siblings().0.get(index).map(listed),
+            -12 => self.queue.get(index).map(listed),
+            s => self.home_entry(s, index),
+        }
+    }
+
+    /// The pointer rested on card `index` of `section` (see [`App::preview_entry`]); its
+    /// thumbnail is `width`×`height` logical pixels. `highlights`: a small list row, which
+    /// plays a few short bits of the video instead of playing on.
+    pub fn start_preview(
+        &mut self,
+        section: i32,
+        index: usize,
+        width: f32,
+        height: f32,
+        highlights: bool,
+    ) {
+        let Some(entry) = self.preview_entry(section, index) else {
             return;
         };
         if self.preview.is_none() {
@@ -48,8 +78,16 @@ impl App {
         let scale = ui.window().scale_factor();
         let key = format!("{section}:{index}");
         let state = ui.global::<PreviewState>();
-        // From where you left off, like YouTube; otherwise from the start.
-        let start = entry.resume.unwrap_or(0.0);
+        // From where you left off, like YouTube; otherwise from the start. Highlights start at
+        // the first one when the length is known (else once the file has opened).
+        let start = if highlights {
+            entry
+                .duration
+                .map(|d| d * crate::preview::HIGHLIGHTS[0])
+                .unwrap_or(0.0)
+        } else {
+            entry.resume.unwrap_or(0.0)
+        };
         if let Some(p) = self.preview.as_mut() {
             if p.thumbnailer
                 .as_ref()
@@ -66,10 +104,14 @@ impl App {
                     (width * scale).round() as u32,
                     (height * scale).round() as u32,
                 ),
-                state.get_captions(),
+                // No subtitles over a row's small thumbnail (it has no button to hide them).
+                state.get_captions() && !highlights,
+                highlights,
             );
         }
         state.set_ready(false);
+        state.set_faded(highlights);
+        state.set_highlight(0);
         state.set_muted(true);
         state.set_has_subtitles(false);
         state.set_progress(0.0);
@@ -161,6 +203,7 @@ impl App {
         let Some(p) = self.preview.as_mut().filter(|p| p.key.is_some()) else {
             return;
         };
+        let highlight = p.tick_highlights();
         let ready = p.check_ready();
         let progress = p.progress();
         let has_subtitles = p.has_subtitles();
@@ -176,8 +219,47 @@ impl App {
         if state.get_has_subtitles() != has_subtitles {
             state.set_has_subtitles(has_subtitles);
         }
+        if let Some(h) = highlight {
+            if state.get_faded() != h.faded {
+                state.set_faded(h.faded);
+            }
+            if state.get_highlight() != h.at as i32 {
+                state.set_highlight(h.at as i32);
+            }
+        }
         // A new frame: redraw the card (see PreviewState.tick).
         state.set_tick(state.get_tick().wrapping_add(1));
+    }
+
+    /// In `sync`: stops a row's highlights once its row is out of sight (the side panel closed
+    /// with Esc, Home left for a video) while the pointer didn't move, or, when the lists were
+    /// just rebuilt (`rebuilt`), if that row now shows another video.
+    pub(super) fn check_row_preview(&mut self, rebuilt: bool) {
+        let Some(p) = self.preview.as_ref().filter(|p| p.is_highlights()) else {
+            return;
+        };
+        let row = p.key.as_deref().and_then(|k| {
+            let (section, index) = k.split_once(':')?;
+            Some((section.parse::<i32>().ok()?, index.parse::<usize>().ok()?))
+        });
+        let ui = self.ui();
+        let panel =
+            |tab: i32| ui.get_panel_open() && ui.get_has_media() && ui.get_panel_tab() == tab;
+        let keep = row.is_some_and(|(section, index)| {
+            let shown = match section {
+                -10 => panel(0),
+                -12 => panel(2),
+                _ => self.showing_home,
+            };
+            shown
+                && (!rebuilt
+                    || self
+                        .preview_entry(section, index)
+                        .is_some_and(|e| Some(&e.path) == p.path.as_ref()))
+        });
+        if !keep {
+            self.stop_preview();
+        }
     }
 
     /// Opens a Home card. If it was being previewed, the video continues from the preview's
@@ -190,7 +272,7 @@ impl App {
         let at = self
             .preview
             .as_ref()
-            .filter(|p| p.key.as_deref() == Some(key.as_str()) && p.shown)
+            .filter(|p| p.key.as_deref() == Some(key.as_str()) && p.shown && !p.is_highlights())
             .and_then(|p| p.position());
         self.stop_preview();
         self.open_in_new_tab(&path);
