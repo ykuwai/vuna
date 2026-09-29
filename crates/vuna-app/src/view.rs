@@ -633,17 +633,23 @@ fn sync_history(app: &App) {
         })
         .collect();
     // Library page: playlist tiles with their covers.
-    let covers: Vec<Option<RecentItem>> = home
+    let covers: Vec<Vec<RecentItem>> = home
         .playlist_covers
         .iter()
-        .map(|c| c.as_ref().map(|e| card(e, String::new())))
+        .map(|c| c.iter().map(|e| card(e, String::new())).collect())
         .collect();
     let tiles: Vec<crate::PlaylistTile> = home
         .playlists
         .iter()
         .enumerate()
         .map(|(i, p)| {
-            let cover = covers.get(i).cloned().flatten();
+            let shown = covers.get(i).map(Vec::as_slice).unwrap_or_default();
+            let thumb = |n: usize| {
+                shown
+                    .get(n)
+                    .filter(|c| c.has_thumb)
+                    .map(|c| c.thumb.clone())
+            };
             crate::PlaylistTile {
                 name: p.name.as_str().into(),
                 count: if p.count == 0 {
@@ -651,8 +657,19 @@ fn sync_history(app: &App) {
                 } else {
                     format!("{} {}", p.count, strings.get_videos_unit()).into()
                 },
-                has_thumb: cover.as_ref().is_some_and(|c| c.has_thumb),
-                thumb: cover.map(|c| c.thumb).unwrap_or_default(),
+                // Sheets behind the cover: one per further video (two at most); an empty
+                // playlist keeps two blank ones so it still reads as a playlist.
+                sheets: if p.count == 0 {
+                    2
+                } else {
+                    (p.count - 1).min(2) as i32
+                },
+                has_thumb: thumb(0).is_some(),
+                thumb: thumb(0).unwrap_or_default(),
+                has_thumb2: thumb(1).is_some(),
+                thumb2: thumb(1).unwrap_or_default(),
+                has_thumb3: thumb(2).is_some(),
+                thumb3: thumb(2).unwrap_or_default(),
             }
         })
         .collect();
