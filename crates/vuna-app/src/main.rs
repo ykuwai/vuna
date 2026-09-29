@@ -13,11 +13,19 @@ mod mcp_host;
 mod pointer;
 mod prefs;
 mod preview;
+mod resize;
 mod search;
 mod surface;
 mod tab;
 mod thumbs;
 mod view;
+#[cfg(not(any(
+    target_os = "windows",
+    target_vendor = "apple",
+    target_os = "android",
+    target_arch = "wasm32"
+)))]
+mod x11_sync;
 
 use app::App;
 use slint::winit_030::{EventResult, WinitWindowAccessor, winit};
@@ -176,13 +184,40 @@ fn main() -> Result<(), slint::PlatformError> {
     // falls back to drawing straight into the window.
     let fbo_mode = std::env::var_os("VUNA_DIRECT").is_none();
     ui.set_fbo_mode(fbo_mode);
+    // Frame pacing while the window is resized, and the X11 window manager's resize sync.
+    let pacer = resize::Pacer::new(ui.as_weak());
     {
         let app = app.clone();
         let weak = ui.as_weak();
+        let pacer = pacer.clone();
         let surface: Rc<RefCell<Option<surface::VideoSurface>>> = Rc::default();
         let ambient: Rc<RefCell<ambient::Ambient>> = Rc::default();
         ui.window()
             .set_rendering_notifier(move |state, api| {
+                match state {
+                    slint::RenderingState::BeforeRendering => {
+                        if let Some(ui) = weak.upgrade() {
+                            let size = ui.window().size();
+                            pacer.frame_begin((size.width, size.height));
+                        }
+                    }
+                    slint::RenderingState::AfterRendering => {
+                        pacer.frame_end();
+                        if resize::tracing() {
+                            resize::ui_done();
+                            // Runs once the frame has been swapped and control is back on
+                            // the event loop.
+                            let weak = weak.clone();
+                            slint::Timer::single_shot(Duration::ZERO, move || {
+                                if let Some(ui) = weak.upgrade() {
+                                    let size = ui.window().size();
+                                    resize::presented((size.width, size.height));
+                                }
+                            });
+                        }
+                    }
+                    _ => {}
+                }
                 let Ok(mut app) = app.try_borrow_mut() else {
                     return;
                 };
@@ -191,6 +226,7 @@ fn main() -> Result<(), slint::PlatformError> {
                         slint::RenderingState::BeforeRendering,
                         slint::GraphicsAPI::NativeOpenGL { get_proc_address },
                     ) => {
+                        resize::frame_begin();
                         if let Some(ui) = weak.upgrade() {
                             let size = ui.window().size();
                             let scale = ui.window().scale_factor();
@@ -271,6 +307,7 @@ fn main() -> Result<(), slint::PlatformError> {
                             app.retire_closed_tabs(false);
                             app.free_retired();
                         }
+                        resize::video_done();
                     }
                     (slint::RenderingState::RenderingTeardown, _) => {
                         for tab in app.tabs_mut() {
@@ -296,8 +333,12 @@ fn main() -> Result<(), slint::PlatformError> {
         let app = app.clone();
         let weak = ui.as_weak();
         let resize_done = slint::Timer::default();
-        ui.window().on_winit_window_event(move |_, event| {
+        let trace_flush = slint::Timer::default();
+        ui.window().on_winit_window_event(move |window, event| {
             use winit::event::WindowEvent as E;
+            if let EventResult::PreventDefault = pacer.on_window_event(window, event) {
+                return EventResult::PreventDefault;
+            }
             if let E::ThemeChanged(theme) = event {
                 appearance::winit_theme_changed(*theme);
             }
@@ -306,6 +347,13 @@ fn main() -> Result<(), slint::PlatformError> {
             if let E::Resized(_) = event
                 && let Some(ui) = weak.upgrade()
             {
+                if resize::tracing() {
+                    trace_flush.start(
+                        slint::TimerMode::SingleShot,
+                        resize::FLUSH_AFTER,
+                        resize::flush,
+                    );
+                }
                 ui.global::<WindowResize>().set_active(true);
                 let weak = weak.clone();
                 resize_done.start(slint::TimerMode::SingleShot, RESIZE_SETTLE, move || {

@@ -38,8 +38,12 @@ tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 # System). Already in the tree through Slint's winit backend, so nothing new is built.
 [target.'cfg(not(any(target_os = "windows", target_vendor = "apple", target_os = "android", target_arch = "wasm32")))'.dependencies]
 zbus = { version = "5", default-features = false, features = ["async-io", "blocking-api"] }
-# Where the pointer is when files are dropped from another app (winit doesn't say); X11 only.
-x11rb = "0.13"
+# Where the pointer is when files are dropped from another app (winit doesn't say), and the
+# window manager's resize sync (XSync counter); X11 only.
+x11rb = { version = "0.13", features = ["sync"] }
+# The resize sync request reaches only winit's own Xlib connection: read through an Xlib hook
+# (libX11 is loaded at run time, as winit does; already in the tree through winit).
+x11-dl = "2.21"
 
 # The same on Windows.
 [target.'cfg(windows)'.dependencies]
