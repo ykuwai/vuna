@@ -990,3 +990,7 @@ msgstr "ポート {} がほかのアプリで使われているため、AI 連�
 msgctxt "Strings"
 msgid "AI control couldn't start ({})."
 msgstr "AI 連携を始められませんでした（{}）。"
+
+msgctxt "RecentCard"
+msgid "Remove from history"
+msgstr "履歴から削除"
