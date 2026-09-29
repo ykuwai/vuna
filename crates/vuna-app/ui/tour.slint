@@ -132,7 +132,7 @@ component Stage inherits Rectangle {
     // ---- derived state of the mini player ----
     // Scene 0 starts on an empty Home and ends playing; all others play.
     property <float> video-on: root.step == 0
-        ? (root.u < 0.1 ? 1 - Motion.span(root.u, 0, 0.08) : Motion.out(Motion.span(root.u, 0.51, 0.74)))
+        ? (root.u < 0.1 ? 1 - Motion.span(root.u, 0, 0.08) : Motion.out(Motion.span(root.u, 0.505, 0.61)))
         : 1;
     property <float> tab-grow: root.step == 0
         ? (root.u < 0.1 ? 1 - Motion.span(root.u, 0, 0.08) : Motion.back(Motion.span(root.u, 0.58, 0.72)))
