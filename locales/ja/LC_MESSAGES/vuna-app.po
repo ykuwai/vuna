@@ -1459,3 +1459,7 @@ msgstr "ライトテーマ"
 msgctxt "ShortcutsOverlay"
 msgid "Switch light and dark"
 msgstr "ライトとダークを切り替え"
+
+msgctxt "ShortcutsOverlay"
+msgid "Settings"
+msgstr "設定"

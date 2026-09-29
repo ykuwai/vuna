@@ -308,16 +308,13 @@ export component Preferences inherits Rectangle {
     callback copy-json;
     callback close;
 
-    // Fades and settles in on opening and out on closing (the parent keeps it alive while
-    // `closing`).
-    in property <bool> closing;
-    property <bool> shown;
-    init => {
-        self.shown = true;
-    }
-    property <float> t: self.shown && !self.closing ? 1 : 0;
+    // Fades in on opening and out on closing. The sheet always exists and only shows while
+    // `open` or still fading (a sheet created on demand could not be faded out).
+    in property <bool> open;
+    property <float> t: self.open ? 1 : 0;
     animate t { duration: 160ms; easing: Ease.decelerate; }
     opacity: self.t;
+    visible: self.t > 0.001 || self.open;
 
     // Dimmed backdrop; a click outside the card closes it.
     background: Theme.scrim;
@@ -328,7 +325,6 @@ export component Preferences inherits Rectangle {
     }
 
     card := Rectangle {
-        transform-scale: 0.97 + 0.03 * root.t;
         width: min(620px, root.width - 48px);
         height: min(col.preferred-height, root.height - 96px);
         border-radius: 16px;

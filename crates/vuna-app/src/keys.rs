@@ -51,6 +51,12 @@ pub fn handle(app: &mut App, text: &str, ctrl: bool, shift: bool, alt: bool, met
         return escape(app);
     }
 
+    // Ctrl+, (⌘,): the settings, as in most desktop apps.
+    if cmd && !shift && !alt && text == "," {
+        ui.set_prefs_open(!ui.get_prefs_open());
+        return true;
+    }
+
     // Ctrl+K (⌘K): the command palette.
     if palette_key {
         if palette_open {

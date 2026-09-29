@@ -1134,31 +1134,8 @@ export component AppWindow inherits Window {
     }
 
     // ---- keyboard shortcuts (?) ----
-    // The sheets stay for their fade-out after closing (`*-linger`).
-    property <bool> shortcuts-linger;
-    changed shortcuts-open => {
-        self.shortcuts-linger = !self.shortcuts-open;
-    }
-    Timer {
-        interval: 180ms;
-        running: root.shortcuts-linger;
-        triggered => {
-            root.shortcuts-linger = false;
-        }
-    }
-    property <bool> prefs-linger;
-    changed prefs-open => {
-        self.prefs-linger = !self.prefs-open;
-    }
-    Timer {
-        interval: 180ms;
-        running: root.prefs-linger;
-        triggered => {
-            root.prefs-linger = false;
-        }
-    }
-    if root.shortcuts-open || root.shortcuts-linger: ShortcutsOverlay {
-        closing: !root.shortcuts-open;
+    ShortcutsOverlay {
+        open: root.shortcuts-open;
         cmd: root.cmd-key;
         chapter-mod: root.chapter-key;
         alt: root.alt-key;
@@ -1169,8 +1146,8 @@ export component AppWindow inherits Window {
     }
 
     // ---- settings window ----
-    if root.prefs-open || root.prefs-linger: Preferences {
-        closing: !root.prefs-open;
+    Preferences {
+        open: root.prefs-open;
         theme-mode: root.theme-mode;
         pick-theme(m) => {
             root.pick-theme(m);
