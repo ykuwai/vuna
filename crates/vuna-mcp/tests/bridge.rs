@@ -37,8 +37,10 @@ impl Host for MockHost {
     fn status(&self) -> AppStatus {
         AppStatus {
             browse_tabs: Vec::new(),
+            windows: Vec::new(),
             tabs: vec![TabStatus {
                 tab: 1,
+                window: 1,
                 active: true,
                 state: PlayerState {
                     media: Some(MediaInfo {

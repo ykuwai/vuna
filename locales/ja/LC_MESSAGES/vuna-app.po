@@ -1763,3 +1763,27 @@ msgstr "長い順"
 msgctxt "SidePanel"
 msgid "Back to the original order"
 msgstr "元の並びに戻す"
+
+msgctxt "ContextMenu"
+msgid "New window"
+msgstr "新しいウィンドウ"
+
+msgctxt "ContextMenu"
+msgid "Move to a new window"
+msgstr "新しいウィンドウに移す"
+
+msgctxt "PaletteState"
+msgid "New window"
+msgstr "新しいウィンドウ"
+
+msgctxt "PaletteState"
+msgid "Close window"
+msgstr "ウィンドウを閉じる"
+
+msgctxt "ShortcutsOverlay"
+msgid "New window"
+msgstr "新しいウィンドウ"
+
+msgctxt "ShortcutsOverlay"
+msgid "Close window"
+msgstr "ウィンドウを閉じる"

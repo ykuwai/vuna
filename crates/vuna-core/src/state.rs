@@ -76,24 +76,43 @@ impl PlayerState {
     }
 }
 
-/// Identifies a tab (one video) across the app, e.g. for MCP tools. Stable while the tab is open.
+/// Identifies a tab (one video) across the app, e.g. for MCP tools. Stable while the tab is open,
+/// and unique across all windows.
 pub type TabId = u32;
+
+/// Identifies a window of the app (D-062). Stable while the window is open.
+pub type WindowId = u32;
 
 /// Everything open in the app, for status queries (MCP `get_status`).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct AppStatus {
-    /// Video tabs (each has its own player).
+    /// Video tabs (each has its own player), of every window.
     pub tabs: Vec<TabStatus>,
-    /// Browse tabs (pages of the library, folders, playlists, search results), leftmost first.
+    /// Browse tabs (pages of the library, folders, playlists, search results), leftmost first,
+    /// of every window.
     #[serde(default)]
     pub browse_tabs: Vec<BrowseTabStatus>,
+    /// The open windows, oldest first.
+    #[serde(default)]
+    pub windows: Vec<WindowStatus>,
+}
+
+/// A window of the app.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct WindowStatus {
+    pub window: WindowId,
+    /// The most recently used window: commands without a tab go to its tab in front.
+    pub active: bool,
 }
 
 /// A tab that shows a page instead of a video.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct BrowseTabStatus {
     pub tab: TabId,
-    /// The browse tab in front (no video tab is shown then).
+    /// The window the tab is in.
+    #[serde(default)]
+    pub window: WindowId,
+    /// The browse tab in front of the most recently used window (no video tab is shown then).
     pub active: bool,
     /// `home`, `library`, `history`, `favorites`, `folder`, `playlist` or `search`.
     pub kind: String,
@@ -104,6 +123,9 @@ pub struct BrowseTabStatus {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TabStatus {
     pub tab: TabId,
+    /// The window the tab is in.
+    #[serde(default)]
+    pub window: WindowId,
     /// The visible tab of the most recently used window; commands without a tab go here.
     pub active: bool,
     pub state: PlayerState,

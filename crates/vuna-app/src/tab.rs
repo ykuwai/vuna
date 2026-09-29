@@ -294,6 +294,21 @@ impl Tab {
         }
     }
 
+    /// Disposes of the tab of a window that has closed: its renderer went with the window's GL
+    /// context (`RenderingTeardown`), and the rest shuts down as in [`Tab::retire`]. Should the
+    /// renderer still be there, it is leaked rather than freed without its GL context, which
+    /// mpv doesn't allow.
+    pub fn retire_after_teardown(mut self) {
+        if let Some(renderer) = self.renderer.take() {
+            tracing::warn!(
+                "tab {}: render context outlived its window; leaked",
+                self.id
+            );
+            std::mem::forget(renderer);
+        }
+        self.retire();
+    }
+
     pub fn request_thumbnail(&mut self, time: f64, ui: &slint::Weak<AppWindow>) {
         self.ensure_thumbnailer(ui);
         if let Some((_, t)) = &self.thumbnailer {

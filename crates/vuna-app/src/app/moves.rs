@@ -1,0 +1,147 @@
+//! Tabs leaving this window for a new one, arriving from another, and the window closing
+//! (D-062). A tab's player draws into its own window's GL context, so a tab can't be handed to
+//! another window as it is: it closes here and the same video opens there, where it was.
+
+use super::App;
+use crate::home::Page;
+use crate::tab::Tab;
+use crate::windows::{self, MovedVideo, Placement, Start};
+use vuna_core::{PlayerCommand, TabId};
+
+impl App {
+    /// Ctrl+N, the palette: a new window on Home, a little below and to the right of this one.
+    pub fn new_window(&self) {
+        windows::request_open(Start::Home, Placement::Cascade(self.window));
+    }
+
+    /// Ctrl+Shift+W, the palette: closes this window (the last one quits the app).
+    pub fn close_this_window(&self) {
+        windows::request_close(self.window);
+    }
+
+    /// The tab menu's "Move to a new window" (and a tab dragged out of the strip, `at` the
+    /// screen position in physical pixels where it was let go): the tab closes here and opens
+    /// in a new window as it was (D-062).
+    pub fn move_tab_to_new_window(&mut self, id: TabId, at: Option<(i32, i32)>) {
+        let start = if let Some(video) = self.take_video_tab(id) {
+            Start::Video(Box::new(video))
+        } else if let Some(page) = self.take_browse_tab(id) {
+            Start::Page(page)
+        } else {
+            return;
+        };
+        let placement = match at {
+            Some((x, y)) => Placement::At {
+                from: self.window,
+                x,
+                y,
+            },
+            None => Placement::Cascade(self.window),
+        };
+        windows::request_open(start, placement);
+    }
+
+    /// Takes the video tab `id` out of this window, for another: what it shows and how, and the
+    /// tab closes here (it doesn't count as a closed tab for Ctrl+Shift+T).
+    pub fn take_video_tab(&mut self, id: TabId) -> Option<MovedVideo> {
+        let index = self.open_tab_by_id(id)?;
+        let tab = &self.tabs[index];
+        let path = tab.path.clone()?;
+        let st = &tab.state;
+        let known = tab.state_is_current() && tab.opening.is_none();
+        let moved = MovedVideo {
+            path: path.clone(),
+            position: if let Some(at) = tab.waiting_at {
+                Some(at)
+            } else if known && !st.eof {
+                Some(st.position)
+            } else {
+                None
+            },
+            paused: !known || st.paused || st.eof || tab.waiting_at.is_some() || tab.asleep(),
+            volume: st.volume,
+            muted: st.muted,
+            context: tab.context.clone(),
+        };
+        self.close_tab_at(index);
+        if self.closed_tabs.last().is_some_and(|(p, _)| *p == path) {
+            self.closed_tabs.pop();
+        }
+        Some(moved)
+    }
+
+    /// Takes the browse tab `id` out of this window, for another: its page. The permanent Home
+    /// can't leave; its page is copied instead.
+    pub fn take_browse_tab(&mut self, id: TabId) -> Option<Page> {
+        let index = self.browse.iter().position(|t| t.id == id)?;
+        let page = self.browse[index].page().clone();
+        if index > 0 {
+            self.close_browse_at(index);
+        }
+        Some(page)
+    }
+
+    /// A video tab moved here from another window: it opens in a new tab in front, at the same
+    /// moment, playing or paused as it was.
+    pub fn adopt_video(&mut self, video: MovedVideo) {
+        let index = match self.tabs.iter().position(|t| !t.loaded) {
+            Some(i) => i,
+            None => match Tab::new(self.ids.next(), self.ui.clone(), self.dirty.clone()) {
+                Ok(tab) => {
+                    self.tabs.push(tab);
+                    self.tabs.len() - 1
+                }
+                Err(e) => {
+                    tracing::warn!("new tab: {e}");
+                    return;
+                }
+            },
+        };
+        if self.showing_home {
+            self.save_browse_scroll();
+        } else {
+            self.leave_video();
+        }
+        self.stop_preview();
+        self.active = index;
+        // Paused, it loads like a tab opened in the background (paused at that moment); playing,
+        // like any open.
+        self.start_open(index, &video.path, video.position, video.paused);
+        let tab = &mut self.tabs[index];
+        tab.context = video.context;
+        tab.apply(PlayerCommand::SetVolume(video.volume));
+        tab.apply(PlayerCommand::SetMute(video.muted));
+        self.showing_home = false;
+        self.ui().set_has_media(true);
+        self.after_tab_switch();
+    }
+
+    /// A browse tab moved here from another window: the leftmost tab shows its page.
+    pub fn adopt_page(&mut self, page: Page) {
+        self.replace_page(page);
+        self.adopt_front_page();
+        self.refresh_history();
+        self.sync();
+    }
+
+    /// The window is closing: every tab's position is saved, and every player and the hover
+    /// preview stop, so the sound ends at once.
+    pub fn close_window(&mut self) {
+        self.save_position(true);
+        self.stop_preview();
+        for tab in &self.tabs {
+            tab.apply(PlayerCommand::Stop);
+        }
+    }
+
+    /// After the window's GL resources are gone (`RenderingTeardown`): the players shut down on
+    /// threads of their own, so the other windows don't freeze meanwhile.
+    pub fn retire_all_tabs(&mut self) {
+        for tab in self.tabs.drain(..) {
+            tab.retire_after_teardown();
+        }
+        for (_, tab) in self.graveyard.drain(..) {
+            tab.retire_after_teardown();
+        }
+    }
+}

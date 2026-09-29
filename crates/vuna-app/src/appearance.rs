@@ -47,14 +47,24 @@ pub fn mode_from_index(i: i32) -> Option<Mode> {
 }
 
 struct State {
-    ui: slint::Weak<AppWindow>,
+    /// Every window (D-062): the theme is the app's, so all of them show the same.
+    uis: RefCell<Vec<slint::Weak<AppWindow>>>,
     mode: Cell<Mode>,
     /// The OS's setting, when known.
     system_dark: Cell<Option<bool>>,
 }
 
+impl State {
+    /// The windows still open (closed ones are forgotten).
+    fn windows(&self) -> Vec<AppWindow> {
+        let mut uis = self.uis.borrow_mut();
+        uis.retain(|w| w.upgrade().is_some());
+        uis.iter().filter_map(slint::Weak::upgrade).collect()
+    }
+}
+
 thread_local! {
-    // The UI thread's one window. Set by `init`; the portal thread reaches it through
+    // The UI thread's windows. Set by `init`; the portal thread reaches it through
     // `slint::invoke_from_event_loop`.
     static STATE: RefCell<Option<Rc<State>>> = const { RefCell::new(None) };
 }
@@ -66,11 +76,11 @@ fn with_state(f: impl FnOnce(&State)) {
     }
 }
 
-/// Sets up the theme before the window first shows: `mode` from the settings, and on Linux the
+/// Sets up the theme before the first window shows: `mode` from the settings, and on Linux the
 /// portal's answer if it comes quickly (so a light desktop doesn't flash dark at start).
-pub fn init(ui: &AppWindow, mode: Mode) {
+pub fn init(mode: Mode) {
     let state = Rc::new(State {
-        ui: ui.as_weak(),
+        uis: RefCell::default(),
         mode: Cell::new(mode),
         system_dark: Cell::new(None),
     });
@@ -90,20 +100,33 @@ pub fn init(ui: &AppWindow, mode: Mode) {
             with_state(|s| s.system_dark.set(dark));
         }
     }
-    with_state(apply_ui);
+}
+
+/// A new window, before it first shows: it takes the theme showing in the others.
+pub fn add_window(ui: &AppWindow) {
+    with_state(|s| {
+        s.uis.borrow_mut().push(ui.as_weak());
+        apply_ui_to(s, ui);
+    });
 }
 
 /// The window exists: hand it the theme for its own parts, and on Windows and macOS read the
 /// OS's setting from it.
-pub fn window_ready() {
-    with_state(apply_window);
+pub fn window_ready(ui: &AppWindow) {
+    with_state(|s| {
+        apply_window_to(s, ui);
+        apply_ui(s);
+    });
 }
 
-/// Settings → Theme.
+/// Settings → Theme, for every window.
 pub fn set_mode(mode: Mode) {
     with_state(|s| {
         s.mode.set(mode);
-        apply_window(s);
+        for ui in s.windows() {
+            apply_window_to(s, &ui);
+        }
+        apply_ui(s);
     });
 }
 
@@ -135,34 +158,38 @@ fn system_changed(dark: Option<bool>) {
     });
 }
 
-fn apply_window(s: &State) {
-    if let Some(ui) = s.ui.upgrade() {
-        let mode = s.mode.get();
-        ui.window().with_winit_window(|w: &winit::window::Window| {
-            // None: the OS's own (and winit then reports it again, and its changes).
-            w.set_theme(match mode {
-                Mode::System => None,
-                Mode::Light => Some(winit::window::Theme::Light),
-                Mode::Dark => Some(winit::window::Theme::Dark),
-            });
-            if WINIT_KNOWS
-                && mode == Mode::System
-                && let Some(t) = w.theme()
-            {
-                s.system_dark.set(Some(t == winit::window::Theme::Dark));
-            }
+/// The window's own parts (title bar, menus) follow the choice; for System, the OS's setting is
+/// read from it where winit knows it.
+fn apply_window_to(s: &State, ui: &AppWindow) {
+    let mode = s.mode.get();
+    ui.window().with_winit_window(|w: &winit::window::Window| {
+        // None: the OS's own (and winit then reports it again, and its changes).
+        w.set_theme(match mode {
+            Mode::System => None,
+            Mode::Light => Some(winit::window::Theme::Light),
+            Mode::Dark => Some(winit::window::Theme::Dark),
         });
-    }
-    apply_ui(s);
+        if WINIT_KNOWS
+            && mode == Mode::System
+            && let Some(t) = w.theme()
+        {
+            s.system_dark.set(Some(t == winit::window::Theme::Dark));
+        }
+    });
 }
 
+/// Every window's UI shows the theme.
 fn apply_ui(s: &State) {
-    if let Some(ui) = s.ui.upgrade() {
-        let mode = s.mode.get();
-        ui.global::<Theme>()
-            .set_dark(is_dark(mode, s.system_dark.get()));
-        ui.set_theme_mode(mode_index(mode));
+    for ui in s.windows() {
+        apply_ui_to(s, &ui);
     }
+}
+
+fn apply_ui_to(s: &State, ui: &AppWindow) {
+    let mode = s.mode.get();
+    ui.global::<Theme>()
+        .set_dark(is_dark(mode, s.system_dark.get()));
+    ui.set_theme_mode(mode_index(mode));
 }
 
 /// The desktop's color scheme from the XDG settings portal (`org.freedesktop.appearance

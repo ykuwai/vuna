@@ -134,10 +134,12 @@ struct Inner {
     /// Server time at `clock_base`, so we can produce plausible timestamps without X events.
     server_time_base: u32,
     clock_base: Instant,
-    /// Our own top-level window: dropping onto ourselves is not a drag-out.
-    ignore: Vec<Window>,
+    /// The window the drag started from: dropping back onto it is not a drag-out. Set per
+    /// drag, as vuna may have several windows (D-062).
+    ignore: Mutex<Window>,
     state: Mutex<State>,
-    cursor: CursorSink,
+    /// Where the drop target's answer goes: the pointer of the window the drag started from.
+    cursor: Mutex<CursorSink>,
 }
 
 static SOURCE: OnceLock<Arc<Inner>> = OnceLock::new();
@@ -163,10 +165,12 @@ pub fn start(
     let inner = match SOURCE.get() {
         Some(i) => i.clone(),
         None => {
-            let made = Inner::new(vec![own], cursor.clone())?;
+            let made = Inner::new(own, cursor.clone())?;
             SOURCE.get_or_init(|| made).clone()
         }
     };
+    *inner.ignore.lock().unwrap_or_else(PoisonError::into_inner) = own;
+    *inner.cursor.lock().unwrap_or_else(PoisonError::into_inner) = cursor.clone();
     if let Err(e) = inner.begin(paths, thumbnail) {
         inner.abort();
         return Err(e);
@@ -223,7 +227,7 @@ struct Icon {
 }
 
 impl Inner {
-    fn new(ignore: Vec<Window>, cursor: CursorSink) -> Result<Arc<Self>, Error> {
+    fn new(ignore: Window, cursor: CursorSink) -> Result<Arc<Self>, Error> {
         let (conn, screen_num) = RustConnection::connect(None)?;
         let atoms = Atoms::new(&conn)?.reply()?;
         let setup = conn.setup();
@@ -335,7 +339,7 @@ impl Inner {
             esc_keycode,
             server_time_base,
             clock_base: Instant::now(),
-            ignore,
+            ignore: Mutex::new(ignore),
             state: Mutex::new(State {
                 phase: Phase::Idle,
                 uri_list: Vec::new(),
@@ -345,7 +349,7 @@ impl Inner {
                 pending: None,
                 drag_id: 0,
             }),
-            cursor,
+            cursor: Mutex::new(cursor),
         });
         let bg = inner.clone();
         std::thread::Builder::new()
@@ -355,15 +359,20 @@ impl Inner {
     }
 
     fn feedback(&self, f: Feedback) {
+        let cursor = self
+            .cursor
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
         match f {
-            Feedback::Status { accepted } => (self.cursor)(if accepted {
+            Feedback::Status { accepted } => cursor(if accepted {
                 CursorIcon::Copy
             } else {
                 CursorIcon::NoDrop
             }),
             Feedback::Finished => {
                 DRAGGING.store(false, Ordering::Release);
-                (self.cursor)(CursorIcon::Default);
+                cursor(CursorIcon::Default);
             }
         }
     }
@@ -716,7 +725,7 @@ impl Inner {
                 return Ok(None);
             }
             win = child;
-            if self.ignore.contains(&win) {
+            if *self.ignore.lock().unwrap_or_else(PoisonError::into_inner) == win {
                 return Ok(None);
             }
             let aware = self

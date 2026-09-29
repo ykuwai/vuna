@@ -1,0 +1,460 @@
+//! Every window of the app (D-062), like a browser's: each has its own tabs, side panel and
+//! queue (`App`), and they share the library, the settings, the tab ids and the MCP server
+//! (`Shared`). The registry lives on the UI thread.
+//!
+//! Opening and closing are always deferred to the next turn of the event loop: they are asked
+//! for from inside a window's callbacks, while its `App` is borrowed, and a window must not be
+//! dropped from inside its own callback.
+
+use crate::app::App;
+use crate::home::Page;
+use crate::mcp_host::{Request, StatusBoard};
+use crate::prefs::Prefs;
+use crate::tab::PlaylistContext;
+use crate::{AppWindow, window};
+use slint::ComponentHandle;
+use slint::winit_030::{WinitWindowAccessor, winit};
+use std::cell::{Cell, RefCell};
+use std::path::PathBuf;
+use std::rc::Rc;
+use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+use vuna_core::TabId;
+use vuna_library::Library;
+
+pub use vuna_core::WindowId;
+
+/// Tab ids come from one counter for all windows: MCP names tabs by id.
+#[derive(Clone)]
+pub struct TabIds(Rc<Cell<TabId>>);
+
+impl Default for TabIds {
+    fn default() -> Self {
+        TabIds(Rc::new(Cell::new(1)))
+    }
+}
+
+impl TabIds {
+    pub fn next(&self) -> TabId {
+        let id = self.0.get();
+        self.0.set(id + 1);
+        id
+    }
+}
+
+/// Why the MCP server did not start, told in every window's settings.
+#[derive(Clone, Debug)]
+pub enum McpProblem {
+    PortInUse(u16),
+    Other(String),
+}
+
+/// Files from a later launch, and whether it asked for a new window.
+pub type Handoff = (Vec<PathBuf>, bool);
+
+/// What the windows share. UI thread only.
+pub struct Shared {
+    /// `None` if the database could not be opened; vuna then just doesn't remember things.
+    pub library: Option<Arc<Library>>,
+    /// The one copy of the settings: every window reads and saves this one, so none saves a
+    /// stale copy over another's change.
+    pub prefs: Rc<RefCell<Prefs>>,
+    pub ids: TabIds,
+    /// Each window's part of the MCP `get_status`.
+    pub status: Arc<Mutex<StatusBoard>>,
+    /// MCP requests waiting for the UI thread (see `drain_mcp`).
+    pub mcp_queue: Arc<Mutex<Vec<Request>>>,
+    /// Settings → AI assistant.
+    pub mcp_enabled: Arc<AtomicBool>,
+    pub mcp_problem: RefCell<Option<McpProblem>>,
+    /// Files handed over by later launches, and whether they asked for a new window.
+    pub handoff: Arc<Mutex<Vec<Handoff>>>,
+}
+
+/// A video tab moving to another window: it opens there where it was, as it was.
+#[derive(Debug, Clone)]
+pub struct MovedVideo {
+    pub path: PathBuf,
+    /// `None`: where the library says (the video had ended, or was still opening).
+    pub position: Option<f64>,
+    pub paused: bool,
+    pub volume: f64,
+    pub muted: bool,
+    /// The playlist it was played from (D-060).
+    pub context: Option<PlaylistContext>,
+}
+
+/// What a new window starts with.
+pub enum Start {
+    /// Home, like a new browser window.
+    Home,
+    /// Files from the command line or a later launch: the first plays, the rest are queued.
+    Files(Vec<PathBuf>),
+    /// A video tab moved from another window.
+    Video(Box<MovedVideo>),
+    /// A browse tab moved from another window: its leftmost tab shows the page.
+    Page(Page),
+}
+
+/// Where a new window goes.
+#[derive(Clone, Copy, Debug)]
+pub enum Placement {
+    /// Where the system puts it, at the default size (the first window).
+    Default,
+    /// A little below and to the right of window `from`, the same size.
+    Cascade(WindowId),
+    /// With its top left corner at screen position (x, y) in physical pixels, the size of
+    /// window `from` (a tab dragged out of `from`).
+    At { from: WindowId, x: i32, y: i32 },
+}
+
+/// One open window.
+pub struct Entry {
+    pub id: WindowId,
+    pub ui: AppWindow,
+    pub app: Rc<RefCell<App>>,
+    /// Timers that run as long as the window is open.
+    pub timers: Vec<slint::Timer>,
+}
+
+/// The windows in the order they were last used, most recent last.
+#[derive(Debug, Default, Clone, PartialEq)]
+pub struct Recent(Vec<WindowId>);
+
+impl Recent {
+    pub fn touch(&mut self, id: WindowId) {
+        self.0.retain(|w| *w != id);
+        self.0.push(id);
+    }
+
+    pub fn remove(&mut self, id: WindowId) {
+        self.0.retain(|w| *w != id);
+    }
+
+    pub fn latest(&self) -> Option<WindowId> {
+        self.0.last().copied()
+    }
+}
+
+#[derive(Default)]
+struct Registry {
+    shared: Option<Rc<Shared>>,
+    entries: Vec<Rc<Entry>>,
+    recent: Recent,
+    next_id: WindowId,
+}
+
+thread_local! {
+    static REGISTRY: RefCell<Registry> = RefCell::default();
+    /// The window a running drag out of the app (D-046) started from: only its events feed
+    /// the drag.
+    static DRAG_SOURCE: Cell<Option<WindowId>> = const { Cell::new(None) };
+}
+
+pub fn init(shared: Rc<Shared>) {
+    REGISTRY.with(|r| r.borrow_mut().shared = Some(shared));
+}
+
+pub fn shared() -> Rc<Shared> {
+    REGISTRY.with(|r| r.borrow().shared.clone().expect("windows::init"))
+}
+
+/// The open windows (a snapshot: the registry is not borrowed while they are used).
+fn entries() -> Vec<Rc<Entry>> {
+    REGISTRY.with(|r| r.borrow().entries.clone())
+}
+
+fn entry(id: WindowId) -> Option<Rc<Entry>> {
+    REGISTRY.with(|r| r.borrow().entries.iter().find(|e| e.id == id).cloned())
+}
+
+pub fn count() -> usize {
+    REGISTRY.with(|r| r.borrow().entries.len())
+}
+
+/// Runs `f` on every window's UI: for the settings of the app (theme, autoplay, AI control),
+/// which every window shows. Never borrows any window's `App`.
+pub fn each_ui(f: impl Fn(&AppWindow)) {
+    for e in entries() {
+        f(&e.ui);
+    }
+}
+
+/// Runs `f` on every window's `App` that isn't busy (the one whose callback is running is
+/// borrowed already and is skipped: the caller handles it).
+pub fn each_other_app(f: impl Fn(&mut App)) {
+    for e in entries() {
+        if let Ok(mut app) = e.app.try_borrow_mut() {
+            f(&mut app);
+        }
+    }
+}
+
+/// The window used last: MCP commands without a tab and later launches go there.
+pub fn last_active() -> Option<Rc<Entry>> {
+    let (latest, first) = REGISTRY.with(|r| {
+        let r = r.borrow();
+        (r.recent.latest(), r.entries.first().map(|e| e.id))
+    });
+    latest.or(first).and_then(entry)
+}
+
+/// Window `id` got the keyboard focus.
+pub fn activated(id: WindowId) {
+    tracing::debug!("window {id} focused");
+    REGISTRY.with(|r| r.borrow_mut().recent.touch(id));
+    shared().status.lock().unwrap().set_last_active(id);
+}
+
+/// Opens a new window on the next turn of the event loop.
+pub fn request_open(start: Start, placement: Placement) {
+    slint::Timer::single_shot(Duration::ZERO, move || {
+        if let Err(e) = open(start, placement) {
+            tracing::warn!("new window: {e}");
+        }
+    });
+}
+
+/// Opens a window now. Not from inside a window's callback (see `request_open`).
+pub fn open(start: Start, placement: Placement) -> Result<WindowId, slint::PlatformError> {
+    let shared = shared();
+    let id = REGISTRY.with(|r| {
+        let mut r = r.borrow_mut();
+        r.next_id += 1;
+        r.next_id
+    });
+    let entry = Rc::new(window::build(&shared, id)?);
+    place(&entry.ui, placement);
+    REGISTRY.with(|r| {
+        let mut r = r.borrow_mut();
+        r.entries.push(entry.clone());
+        r.recent.touch(id);
+    });
+    shared.status.lock().unwrap().set_last_active(id);
+    entry.ui.show()?;
+    window::ready(&entry);
+    {
+        let mut app = entry.app.borrow_mut();
+        match start {
+            Start::Home => app.sync(),
+            Start::Files(paths) => {
+                app.sync();
+                app.open_many(&paths);
+            }
+            Start::Video(video) => app.adopt_video(*video),
+            Start::Page(page) => app.adopt_page(page),
+        }
+    }
+    tracing::info!("window {id} opened ({} open)", count());
+    Ok(id)
+}
+
+/// Where a window opened from another goes: `step` (physical pixels) down and to the right of
+/// `pos`, the same size, unless the other fills the screen (maximized or full screen): then the
+/// new one keeps its default size.
+pub fn cascade(
+    pos: (i32, i32),
+    size: (u32, u32),
+    filled: bool,
+    step: i32,
+) -> ((i32, i32), Option<(u32, u32)>) {
+    ((pos.0 + step, pos.1 + step), (!filled).then_some(size))
+}
+
+fn place(ui: &AppWindow, placement: Placement) {
+    let (from, at) = match placement {
+        Placement::Default => return,
+        Placement::Cascade(from) => (from, None),
+        Placement::At { from, x, y } => (from, Some((x, y))),
+    };
+    let Some(source) = entry(from) else { return };
+    let window = source.ui.window();
+    let filled = window.is_maximized() || window.is_fullscreen();
+    let pos = window.position();
+    let size = window.size();
+    // 32 logical pixels, like most desktops cascade new windows.
+    let step = (32.0 * window.scale_factor()).round() as i32;
+    let (cascaded, size) = cascade((pos.x, pos.y), (size.width, size.height), filled, step);
+    let (x, y) = at.unwrap_or(cascaded);
+    if let Some((w, h)) = size {
+        ui.window().set_size(slint::PhysicalSize::new(w, h));
+    }
+    ui.window().set_position(slint::PhysicalPosition::new(x, y));
+}
+
+/// Closes window `id` on the next turn of the event loop.
+pub fn request_close(id: WindowId) {
+    slint::Timer::single_shot(Duration::ZERO, move || close(id));
+}
+
+/// Closes window `id`: its videos stop (their positions saved), its GL resources go while its
+/// context is current, and its players shut down on threads of their own. The last window
+/// quits the app.
+pub fn close(id: WindowId) {
+    let Some(entry) = REGISTRY.with(|r| {
+        let mut r = r.borrow_mut();
+        let at = r.entries.iter().position(|e| e.id == id)?;
+        r.recent.remove(id);
+        Some(r.entries.remove(at))
+    }) else {
+        return;
+    };
+    shared().status.lock().unwrap().remove(id);
+    let Ok(entry) = Rc::try_unwrap(entry) else {
+        // Someone still holds it (can't happen outside a callback, which is why this is
+        // deferred): leave it alone rather than tear it down under them.
+        tracing::warn!("window {id} still in use; not closed");
+        return;
+    };
+    let Entry {
+        ui, app, timers, ..
+    } = entry;
+    drop(timers);
+    match app.try_borrow_mut() {
+        Ok(mut app) => app.close_window(),
+        Err(_) => tracing::warn!("window {id}: busy while closing"),
+    }
+    let _ = ui.hide();
+    // The last handle: the component and its renderer go, and the rendering notifier gets
+    // `RenderingTeardown` with the window's GL context current (the tabs' render contexts
+    // are freed there).
+    drop(ui);
+    if let Ok(mut app) = app.try_borrow_mut() {
+        app.retire_all_tabs();
+    }
+    drop(app);
+    let left = count();
+    tracing::info!("window {id} closed ({left} open)");
+    if left == 0 {
+        let _ = slint::quit_event_loop();
+    }
+}
+
+/// After the event loop: saves every window that is still open (none, normally).
+pub fn shutdown() {
+    for e in entries() {
+        if let Ok(mut app) = e.app.try_borrow_mut() {
+            app.shutdown();
+        }
+    }
+}
+
+/// Runs the MCP requests waiting for the UI thread, each in the window holding the tab it
+/// names, or in the window used last.
+pub fn drain_mcp() {
+    let shared = shared();
+    let requests: Vec<Request> = std::mem::take(&mut *shared.mcp_queue.lock().unwrap());
+    for request in requests {
+        let target = request
+            .tab()
+            .and_then(|tab| {
+                entries()
+                    .into_iter()
+                    .find(|e| e.app.try_borrow().is_ok_and(|app| app.has_tab(tab)))
+            })
+            .or_else(last_active);
+        match target {
+            Some(e) => match e.app.try_borrow_mut() {
+                Ok(mut app) => crate::mcp_host::run(&mut app, request),
+                Err(_) => request.refuse("vuna is busy; try again"),
+            },
+            None => request.refuse("vuna has no window open"),
+        }
+    }
+}
+
+/// Files from a later launch (`vuna file.mp4`): they open in the window used last, or in a new
+/// window with `--new-window`, which comes to the front.
+pub fn handoff() {
+    let batches: Vec<Handoff> = std::mem::take(&mut *shared().handoff.lock().unwrap());
+    for (paths, new_window) in batches {
+        let target = if new_window { None } else { last_active() };
+        match target {
+            Some(e) => {
+                if let Ok(mut app) = e.app.try_borrow_mut() {
+                    app.open_many(&paths);
+                }
+                raise(&e.ui);
+            }
+            None => {
+                let placement =
+                    last_active().map_or(Placement::Default, |e| Placement::Cascade(e.id));
+                let start = if paths.is_empty() {
+                    Start::Home
+                } else {
+                    Start::Files(paths)
+                };
+                match open(start, placement) {
+                    Ok(id) => {
+                        if let Some(e) = entry(id) {
+                            raise(&e.ui);
+                        }
+                    }
+                    Err(e) => tracing::warn!("new window: {e}"),
+                }
+            }
+        }
+    }
+}
+
+/// Brings a window to the front (out of the dock or taskbar if it was minimized).
+pub fn raise(ui: &AppWindow) {
+    ui.window().set_minimized(false);
+    ui.window()
+        .with_winit_window(|w: &winit::window::Window| w.focus_window());
+}
+
+/// A drag out of the app started from window `id`, or (None) no drag is running.
+pub fn set_drag_source(id: Option<WindowId>) {
+    DRAG_SOURCE.with(|d| d.set(id));
+}
+
+pub fn drag_source() -> Option<WindowId> {
+    DRAG_SOURCE.with(Cell::get)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tab_ids_are_unique_across_windows() {
+        let ids = TabIds::default();
+        let window_a = ids.clone();
+        let window_b = ids.clone();
+        let got = [
+            window_a.next(),
+            window_b.next(),
+            window_a.next(),
+            ids.next(),
+        ];
+        assert_eq!(got, [1, 2, 3, 4]);
+    }
+
+    #[test]
+    fn the_window_used_last_wins() {
+        let mut recent = Recent::default();
+        assert_eq!(recent.latest(), None);
+        recent.touch(1);
+        recent.touch(2);
+        assert_eq!(recent.latest(), Some(2));
+        recent.touch(1);
+        assert_eq!(recent.latest(), Some(1));
+        // Closing the one used last falls back to the one used before it.
+        recent.remove(1);
+        assert_eq!(recent.latest(), Some(2));
+        recent.remove(2);
+        assert_eq!(recent.latest(), None);
+    }
+
+    #[test]
+    fn new_windows_cascade() {
+        assert_eq!(
+            cascade((100, 50), (1280, 720), false, 32),
+            ((132, 82), Some((1280, 720)))
+        );
+        // From a maximized window: its size would cover the screen, so the default size.
+        assert_eq!(cascade((0, 0), (1920, 1080), true, 32), ((32, 32), None));
+    }
+}

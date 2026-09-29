@@ -433,6 +433,8 @@ impl App {
             "close-tab" => self.close_tab(),
             "reopen-tab" => self.reopen_closed_tab(),
             "new-tab" => self.new_browse_tab(),
+            "new-window" => self.new_window(),
+            "close-window" => self.close_this_window(),
             "tab-switcher" => self.palette_open_tabs(),
             "back" => {
                 self.history_step(false);

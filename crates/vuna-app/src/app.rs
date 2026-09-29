@@ -7,6 +7,7 @@ pub mod filters;
 mod hover;
 mod library;
 mod menu;
+mod moves;
 mod palette;
 mod panel_order;
 mod queue;
@@ -28,6 +29,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use vuna_core::{
     AppStatus, Bookmark, Clock, MediaId, PlayerCommand, PlayerState, SeekTarget, TabId, TabStatus,
+    WindowId,
 };
 use vuna_library::Library;
 
@@ -57,12 +59,17 @@ pub struct OpenReady {
     speed: Option<f64>,
 }
 
+/// One window's state (D-062): its tabs, its side panel, its queue. What all windows share
+/// (the library, the settings, tab ids, the MCP status) comes from `windows::Shared`.
 pub struct App {
     pub ui: slint::Weak<AppWindow>,
+    /// Which window this is.
+    pub window: WindowId,
     /// Always at least one tab.
     tabs: Vec<Tab>,
     active: usize,
-    next_tab_id: TabId,
+    /// Tab ids, unique across all windows.
+    ids: crate::windows::TabIds,
     /// Next number for a tab's place in the strip (0 is the permanent Home).
     strip_seq: u64,
     /// The picture made for the card under a tab (see `tabcard`), and its request counter.
@@ -106,8 +113,9 @@ pub struct App {
     pub active_browse: usize,
     /// A scroll position to give the page once its data is in (see `view::apply_pending_scroll`).
     pub pending_scroll: std::cell::Cell<Option<f32>>,
-    /// Snapshot for the MCP server's `get_status`, refreshed on every sync.
-    pub mcp_status: Option<Arc<Mutex<AppStatus>>>,
+    /// Snapshots for the MCP server's `get_status`: this window's part is refreshed on every
+    /// sync.
+    status_board: Arc<Mutex<crate::mcp_host::StatusBoard>>,
     /// Decoded Home thumbnails, so a sync doesn't reload PNGs.
     pub thumb_images: std::cell::RefCell<std::collections::HashMap<PathBuf, slint::Image>>,
     /// Recently closed tabs (path, position), newest last, for Ctrl+Shift+T.
@@ -230,16 +238,26 @@ impl App {
         self.note(ui.global::<crate::Strings>().invoke_theme_note(to_dark));
     }
 
-    pub fn new(ui: &AppWindow, dirty: Arc<AtomicBool>) -> Result<Self, String> {
-        let first = Tab::new(1, ui.as_weak(), dirty.clone())?;
+    /// The state of a new window, starting on Home. `dirty` is the window's "a player changed"
+    /// flag (see `Tab::new`).
+    pub fn new(
+        ui: &AppWindow,
+        shared: &crate::windows::Shared,
+        window: WindowId,
+        dirty: Arc<AtomicBool>,
+    ) -> Result<Self, String> {
+        let ids = shared.ids.clone();
+        let first = Tab::new(ids.next(), ui.as_weak(), dirty.clone())?;
+        let home = crate::browse::BrowseTab::new(ids.next(), crate::home::Page::Home);
         Ok(App {
             ui: ui.as_weak(),
+            window,
             tabs: vec![first],
             active: 0,
-            browse: vec![crate::browse::BrowseTab::new(2, crate::home::Page::Home)],
+            browse: vec![home],
             active_browse: 0,
             pending_scroll: Default::default(),
-            next_tab_id: 3,
+            ids,
             strip_seq: 1,
             tab_card_frame: None,
             tab_card_generation: tabcard::new_generation(),
@@ -254,18 +272,12 @@ impl App {
             last_scrub: Instant::now(),
             subtitles_lifted: false,
             folder: Arc::default(),
-            library: match Library::open_default() {
-                Ok(lib) => Some(Arc::new(lib)),
-                Err(e) => {
-                    tracing::warn!("library unavailable: {e}");
-                    None
-                }
-            },
+            library: shared.library.clone(),
             pending_opens: Arc::default(),
             pending_start: None,
             home: Arc::default(),
             page: crate::home::Page::Home,
-            mcp_status: None,
+            status_board: shared.status.clone(),
             graveyard: Vec::new(),
             retired: Vec::new(),
             shown_clock: 0,
@@ -284,7 +296,7 @@ impl App {
             thumb_worker: Arc::default(),
             panel_sig: Default::default(),
             home_gen: Arc::default(),
-            prefs: std::rc::Rc::new(std::cell::RefCell::new(crate::prefs::Prefs::load())),
+            prefs: shared.prefs.clone(),
             search: Default::default(),
             palette: Default::default(),
             menu_target: None,
@@ -582,8 +594,7 @@ impl App {
         let index = match self.tabs.iter().position(|t| !t.loaded) {
             Some(i) => i,
             None => {
-                let id = self.next_tab_id;
-                self.next_tab_id += 1;
+                let id = self.ids.next();
                 match Tab::new(id, self.ui.clone(), self.dirty.clone()) {
                     Ok(tab) => {
                         self.tabs.push(tab);
@@ -1113,17 +1124,17 @@ impl App {
         list.get(index).cloned()
     }
 
+    /// This window's part of the MCP status: its tabs, `active` meaning in front here (the
+    /// board decides which window counts, see `StatusBoard::merged`).
     fn publish_status(&self) {
-        let Some(slot) = &self.mcp_status else {
-            return;
-        };
-        let has_media = self.ui().get_has_media();
         let status = AppStatus {
+            // The tabs holding a video, as the strip shows them. The empty tab kept after the
+            // last video closed (or moved to another window) still has mpv's last state.
             tabs: self
                 .tabs
                 .iter()
                 .enumerate()
-                .filter(|(_, t)| has_media || t.state.media.is_some())
+                .filter(|(_, t)| t.loaded)
                 .map(|(i, t)| {
                     let mut state = t.state.clone();
                     if let Some(media) = state.media.as_mut() {
@@ -1131,6 +1142,7 @@ impl App {
                     }
                     TabStatus {
                         tab: t.id,
+                        window: self.window,
                         active: i == self.active && !self.showing_home,
                         state,
                     }
@@ -1141,13 +1153,23 @@ impl App {
                 .into_iter()
                 .map(|(tab, active, kind, location)| vuna_core::BrowseTabStatus {
                     tab,
+                    window: self.window,
                     active,
                     kind: kind.into(),
                     location,
                 })
                 .collect(),
+            windows: Vec::new(),
         };
-        *slot.lock().unwrap() = status;
+        self.status_board
+            .lock()
+            .unwrap()
+            .publish(self.window, status);
+    }
+
+    /// Whether a tab (video or browse) with this id is in this window.
+    pub fn has_tab(&self, id: TabId) -> bool {
+        self.tabs.iter().any(|t| t.id == id) || self.browse.iter().any(|t| t.id == id)
     }
 
     fn tab_index(&self, tab: Option<TabId>) -> Result<usize, String> {
@@ -1560,8 +1582,7 @@ impl App {
             self.after_tab_switch();
             return;
         }
-        let id = self.next_tab_id;
-        self.next_tab_id += 1;
+        let id = self.ids.next();
         match Tab::new(id, self.ui.clone(), self.dirty.clone()) {
             Ok(tab) => {
                 if !self.showing_home {

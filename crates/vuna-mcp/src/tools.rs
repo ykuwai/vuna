@@ -269,7 +269,10 @@ impl VunaServer {
         position and duration (seconds and `12:34` text), paused, speed, volume, mute, the \
         subtitle and audio tracks (available and selected) and the chapters. `browse_tabs` lists the \
         tabs that show a page instead of a video (kind `home`, `library`, `history`, `favorites`, \
-        `folder`, `playlist` or `search`, and the location). Pass `tab` to get just that video tab.",
+        `folder`, `playlist` or `search`, and the location). vuna can have several windows: every \
+        tab names its `window`, and `windows` lists them (`active` is the window used last, whose \
+        tab in front gets the commands that name no tab). Tab ids are unique across windows. Pass \
+        `tab` to get just that video tab.",
         annotations(read_only_hint = true)
     )]
     async fn get_status(&self, Parameters(args): Parameters<TabArgs>) -> CallToolResult {
@@ -289,12 +292,18 @@ impl VunaServer {
                         .map(|b| {
                             json!({
                                 "tab": b.tab,
+                                "window": b.window,
                                 "kind": "browse",
                                 "active": b.active,
                                 "page": b.kind,
                                 "location": b.location,
                             })
                         })
+                        .collect();
+                    out["windows"] = status
+                        .windows
+                        .iter()
+                        .map(|w| json!({ "window": w.window, "active": w.active }))
                         .collect();
                 }
                 if tabs.is_empty() {
@@ -722,6 +731,7 @@ fn tab_json(tab: &TabStatus) -> Value {
     let tracks = |kind| -> Vec<TrackJson<'_>> { s.tracks_of(kind).map(track_json).collect() };
     json!({
         "tab": tab.tab,
+        "window": tab.window,
         "kind": "video",
         "active": tab.active,
         "title": media.map(|m| m.title.as_str()),

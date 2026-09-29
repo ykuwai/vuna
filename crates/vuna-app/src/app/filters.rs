@@ -257,7 +257,10 @@ pub fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
         // can run inside a key handler that holds the app.
         let a = a.clone();
         slint::Timer::single_shot(std::time::Duration::ZERO, move || {
-            if let Ok(app) = a.try_borrow() {
+            // Not once the window has closed (D-062).
+            if let Ok(app) = a.try_borrow()
+                && app.ui.upgrade().is_some()
+            {
                 app.resync_filters();
             }
         });

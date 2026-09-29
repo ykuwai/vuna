@@ -29,7 +29,8 @@ impl App {
         }
         self.prefs.borrow_mut().autoplay_off = !on;
         self.prefs.borrow().save();
-        self.ui().set_autoplay(on);
+        // A setting of the app: every window's switch follows (D-062).
+        crate::windows::each_ui(|ui| ui.set_autoplay(on));
     }
 
     /// Looks at every tab once per sync: a video that just ended plays the queued video (the

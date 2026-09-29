@@ -97,6 +97,16 @@ pub fn handle(app: &mut App, text: &str, ctrl: bool, shift: bool, alt: bool, met
         app.new_browse_tab();
         return true;
     }
+    // Ctrl+N (⌘N): a new window on Home, like a browser (D-062). Ctrl+Shift+N stays unused.
+    if cmd && !shift && !alt && text.eq_ignore_ascii_case("n") {
+        app.new_window();
+        return true;
+    }
+    // Ctrl+Shift+W (⌘⇧W): closes this window, like Chrome. Before Ctrl+W.
+    if cmd && shift && !alt && text.eq_ignore_ascii_case("w") {
+        app.close_this_window();
+        return true;
+    }
     // Ctrl+Tab / Ctrl+Shift+Tab / Ctrl+PageDown / Ctrl+PageUp: over all tabs.
     if ctrl && (text == "\t" || is(text, Key::Backtab)) {
         app.cycle_tab(if shift || is(text, Key::Backtab) {

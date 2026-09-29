@@ -40,7 +40,7 @@ impl App {
     }
 
     /// `App::page`, the search box and the scroll to give follow the browse tab's page.
-    fn adopt_front_page(&mut self) {
+    pub(super) fn adopt_front_page(&mut self) {
         self.stop_preview();
         self.preview_left_at.clear();
         let tab = &self.browse[self.active_browse];
@@ -143,8 +143,7 @@ impl App {
     /// front (the "+" button); otherwise it opens in the background, like a link opened with
     /// a middle click.
     fn open_browse_tab(&mut self, page: Page, show: bool) {
-        let id = self.next_tab_id;
-        self.next_tab_id += 1;
+        let id = self.ids.next();
         let mut tab = BrowseTab::new(id, page);
         tab.seq = self.next_strip_seq();
         self.browse.push(tab);

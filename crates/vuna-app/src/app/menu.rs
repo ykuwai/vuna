@@ -459,6 +459,7 @@ impl App {
                 if !self.closed_tabs.is_empty() {
                     items.push(item("reopen-tab"));
                 }
+                items.push(after_line("move-to-new-window"));
                 if self.tabs.get(i).is_some_and(|t| t.path.is_some()) {
                     items.push(after_line("copy-path"));
                     items.push(item("reveal"));
@@ -467,12 +468,12 @@ impl App {
             }
             Target::BrowseTab(id) => {
                 let mut items = Vec::new();
-                if self
+                let closable = self
                     .browse
                     .iter()
                     .position(|t| t.id == id)
-                    .is_some_and(|i| i > 0)
-                {
+                    .is_some_and(|i| i > 0);
+                if closable {
                     items.push(item("close-tab"));
                 }
                 items.push(if items.is_empty() {
@@ -480,6 +481,11 @@ impl App {
                 } else {
                     after_line("new-tab")
                 });
+                items.push(item("new-window"));
+                // The permanent Home stays in its window.
+                if closable {
+                    items.push(item("move-to-new-window"));
+                }
                 items
             }
             Target::HomeFolder(_) => {
@@ -931,6 +937,10 @@ impl App {
             }
             ("close-tab", Target::BrowseTab(id)) => self.close_by_id(*id),
             ("new-tab", _) => self.new_browse_tab(),
+            ("new-window", _) => self.new_window(),
+            ("move-to-new-window", Target::Tab(id) | Target::BrowseTab(id)) => {
+                self.move_tab_to_new_window(*id, None)
+            }
             ("open-folder-new-tab", _) => {
                 if let Some(dir) = path {
                     self.show_page_in_new_tab(Page::Folder(dir));
