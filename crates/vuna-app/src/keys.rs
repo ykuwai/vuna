@@ -95,8 +95,28 @@ pub fn handle(app: &mut App, text: &str, ctrl: bool, shift: bool, alt: bool, met
         }
         return true;
     }
-    // Ctrl+0 (left of the Ctrl+1–9 tabs) and Alt+Home (browser convention): the Home page.
-    if (cmd && text == "0") || (alt && is(text, Key::Home)) {
+    // Ctrl+Plus / Ctrl+Minus / Ctrl+0: the size of the whole display, like a browser's zoom.
+    // "=" is the unshifted Plus key; Shift may or may not be held for "+" (layouts differ), and
+    // Alt is not (AltGr layouts report Ctrl+Alt). Works on Home and in text fields alike.
+    if cmd && !alt {
+        match text {
+            "+" | "=" => {
+                app.zoom_step(1);
+                return true;
+            }
+            "-" | "_" => {
+                app.zoom_step(-1);
+                return true;
+            }
+            "0" if !shift => {
+                app.zoom_reset();
+                return true;
+            }
+            _ => {}
+        }
+    }
+    // Alt+Home (browser convention): the Home page.
+    if alt && !cmd && is(text, Key::Home) {
         app.go_home();
         return true;
     }

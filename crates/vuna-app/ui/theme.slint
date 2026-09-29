@@ -224,6 +224,37 @@ export global Theme {
     out property <duration> tab-motion: 200ms;
 }
 
+// The size of video cards in every grid (Home, History, Library, folder pages). A card stays
+// within a narrow band (YouTube's grid does the same) and the number of columns changes at
+// fixed widths, so widening a window never makes the cards balloon and snap back. Extra room is
+// shared out as a little more space between the cards, up to `extra-gap`; what is left over
+// stays empty at the right edge.
+export global CardLayout {
+    out property <length> gap: 16px;
+    // Narrowest and widest a card gets while there is room for more than one column.
+    out property <length> min-width: 280px;
+    out property <length> max-width: 360px;
+    out property <length> extra-gap: 24px;
+
+    // As many columns as fit with every card at least `min-width` wide.
+    pure public function columns(available: length) -> int {
+        return max(1, floor((available + CardLayout.gap) / (CardLayout.min-width + CardLayout.gap)));
+    }
+    // The cards fill the row, up to `max-width`.
+    pure public function card-width(available: length, columns: int) -> length {
+        return min(CardLayout.max-width, (available - (columns - 1) * CardLayout.gap) / columns);
+    }
+    // The space between cards: `gap`, plus an even share of the room that is left, up to `extra-gap`.
+    pure public function spacing(available: length, columns: int) -> length {
+        if columns < 2 {
+            return CardLayout.gap;
+        }
+        let card = CardLayout.card-width(available, columns);
+        let left = (available - columns * card - (columns - 1) * CardLayout.gap) / (columns - 1);
+        return CardLayout.gap + max(0px, min(CardLayout.extra-gap, left));
+    }
+}
+
 // True while the window is being resized (set from Rust, cleared shortly after the last size
 // change). Sizes that follow the window then jump straight to their new value instead of
 // animating, so the layout keeps up with the pointer.

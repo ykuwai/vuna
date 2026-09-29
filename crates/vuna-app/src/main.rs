@@ -27,6 +27,7 @@ mod view;
     target_arch = "wasm32"
 )))]
 mod x11_sync;
+mod zoom;
 
 use app::App;
 use slint::winit_030::{EventResult, WinitWindowAccessor, winit};
@@ -182,6 +183,7 @@ fn main() -> Result<(), slint::PlatformError> {
     ));
     // Light or dark, before the window first shows.
     appearance::init(&ui, app.borrow().prefs.borrow().theme);
+    zoom::init(&ui, app.borrow().prefs.borrow().zoom);
     // At most ~30 refreshes a second: mpv reports the position every video frame, and the
     // controls don't need more (the video itself is drawn at full rate by its renderer).
     {
@@ -367,6 +369,7 @@ fn main() -> Result<(), slint::PlatformError> {
         let resize_done = slint::Timer::default();
         let cursor = drag_out_cursor(ui.as_weak());
         let trace_flush = slint::Timer::default();
+        let zoom_modifier = std::cell::Cell::new(false);
         ui.window().on_winit_window_event(move |window, event| {
             use winit::event::WindowEvent as E;
             if let EventResult::PreventDefault = pacer.on_window_event(window, event) {
@@ -393,6 +396,31 @@ fn main() -> Result<(), slint::PlatformError> {
             }
             if let E::ThemeChanged(theme) = event {
                 appearance::winit_theme_changed(*theme);
+            }
+            // The OS's scale factor changed: Slint's is that times the zoom (zoom.rs).
+            if let E::ScaleFactorChanged { scale_factor, .. } = event
+                && zoom::os_scale_changed(*scale_factor)
+            {
+                return EventResult::PreventDefault;
+            }
+            // Ctrl (⌘) + wheel zooms, like a browser. Slint would scroll the page instead.
+            match event {
+                E::ModifiersChanged(m) => {
+                    zoom_modifier.set(m.state().control_key() || m.state().super_key())
+                }
+                E::MouseWheel { delta, .. } if zoom_modifier.get() => {
+                    let y = match delta {
+                        winit::event::MouseScrollDelta::LineDelta(_, y) => *y as f64,
+                        winit::event::MouseScrollDelta::PixelDelta(p) => p.y,
+                    };
+                    if y != 0.0
+                        && let Ok(app) = app.try_borrow()
+                    {
+                        app.zoom_step(if y > 0.0 { 1 } else { -1 });
+                    }
+                    return EventResult::PreventDefault;
+                }
+                _ => {}
             }
             // While the window is being resized, layout that follows its size jumps straight to
             // the new place instead of easing there (it would trail behind the pointer).
@@ -850,6 +878,10 @@ fn main() -> Result<(), slint::PlatformError> {
             }
             a.borrow_mut().set_preview_captions(on);
         });
+        let a = app.clone();
+        ui.on_zoom_step(move |d| a.borrow().zoom_step(d));
+        let a = app.clone();
+        ui.on_zoom_reset(move || a.borrow().zoom_reset());
         ui.set_mcp_enabled(!prefs.borrow().mcp_disabled);
         ui.set_ambient_mode(!prefs.borrow().ambient_off);
         let p = prefs.clone();
@@ -1169,11 +1201,10 @@ fn main() -> Result<(), slint::PlatformError> {
     // Once the window exists: its title bar (Windows) and native menus (macOS) follow the
     // theme, and the OS's own setting is read from it.
     let theme_timer = slint::Timer::default();
-    theme_timer.start(
-        slint::TimerMode::SingleShot,
-        Duration::ZERO,
-        appearance::window_ready,
-    );
+    theme_timer.start(slint::TimerMode::SingleShot, Duration::ZERO, || {
+        appearance::window_ready();
+        zoom::window_ready();
+    });
 
     ui.run()?;
     app.borrow_mut().shutdown();

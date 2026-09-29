@@ -1,6 +1,6 @@
 // Settings (the gear on the title bar): appearance and connecting AI assistants over MCP.
 
-import { Tip } from "tip.slint";
+import { Tip, TipState } from "tip.slint";
 import { Theme, Ease } from "theme.slint";
 import { Icons } from "icons.slint";
 
@@ -62,6 +62,72 @@ component CodeBlock inherits Rectangle {
         font-family: "monospace";
         selection-background-color: Theme.selection;
         selection-foreground-color: Theme.selection-text;
+    }
+}
+
+// A round − or + button for the size of the display.
+component ZoomButton inherits Rectangle {
+    in property <image> icon;
+    in property <bool> enabled: true;
+    in property <string> tip;
+    in property <string> key;
+    callback clicked;
+    width: 32px;
+    height: 32px;
+    border-radius: 16px;
+    border-width: 1px;
+    border-color: Theme.outline;
+    background: root.enabled && ta.has-hover ? Theme.hover-strong : transparent;
+    Image {
+        source: root.icon;
+        width: 20px;
+        height: 20px;
+        colorize: root.enabled ? Theme.text : Theme.text-muted.transparentize(60%);
+    }
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
+        clicked => {
+            root.clicked();
+        }
+    }
+    Tip {
+        hover: ta.has-hover;
+        pressed: ta.pressed;
+        text: root.tip;
+        key: root.key;
+    }
+}
+
+// "Reset" next to the size of the display, a text button like the others in Settings.
+component ResetButton inherits Rectangle {
+    in property <bool> enabled: true;
+    callback clicked;
+    width: label.preferred-width + 24px;
+    height: 32px;
+    border-radius: 16px;
+    border-width: 1px;
+    border-color: Theme.outline;
+    background: root.enabled && ta.has-hover ? Theme.hover-strong : transparent;
+    label := Text {
+        text: @tr("Reset");
+        color: root.enabled ? Theme.text : Theme.text-muted.transparentize(60%);
+        font-size: 13px;
+        vertical-alignment: center;
+        horizontal-alignment: center;
+    }
+    ta := TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
+        clicked => {
+            root.clicked();
+        }
+    }
+    Tip {
+        hover: ta.has-hover;
+        pressed: ta.pressed;
+        text: @tr("Back to 100%");
+        key: TipState.cmd + " + 0";
     }
 }
 
@@ -226,6 +292,9 @@ component ThemeChoice inherits VerticalLayout {
 export component Preferences inherits Rectangle {
     in property <int> theme-mode;             // 0 System, 1 Light, 2 Dark
     callback pick-theme(int);
+    in property <int> zoom-percent: 100;
+    callback zoom-step(int);
+    callback zoom-reset;
     in property <[AccentChoice]> accents;
     in property <string> claude-command;
     in property <string> mcp-json;
@@ -376,6 +445,56 @@ export component Preferences inherits Rectangle {
                             horizontal-alignment: center;
                         }
                     }
+                }
+
+                Rectangle {
+                    height: 1px;
+                    background: Theme.divider;
+                }
+
+                // ---- Size of the display ----
+                HorizontalLayout {
+                    spacing: 8px;
+                    Heading {
+                        horizontal-stretch: 1;
+                        text: @tr("Size of the display");
+                    }
+                    ZoomButton {
+                        icon: Icons.remove;
+                        enabled: root.zoom-percent > 50;
+                        tip: @tr("Smaller");
+                        key: TipState.cmd + " + -";
+                        clicked => {
+                            root.zoom-step(-1);
+                        }
+                    }
+                    Text {
+                        width: 56px;
+                        text: root.zoom-percent + "%";
+                        color: Theme.text;
+                        font-size: 15px;
+                        font-weight: 600;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                    ZoomButton {
+                        icon: Icons.add;
+                        enabled: root.zoom-percent < 300;
+                        tip: @tr("Larger");
+                        key: TipState.cmd + " + +";
+                        clicked => {
+                            root.zoom-step(1);
+                        }
+                    }
+                    ResetButton {
+                        enabled: root.zoom-percent != 100;
+                        clicked => {
+                            root.zoom-reset();
+                        }
+                    }
+                }
+                Note {
+                    text: @tr("Makes text and everything else bigger or smaller. It is kept the next time vuna starts.");
                 }
 
                 Rectangle {

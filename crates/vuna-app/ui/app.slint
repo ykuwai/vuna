@@ -75,6 +75,10 @@ export global Strings {
     out property <string> removed-from-playlist: @tr("Removed from playlist");
     out property <string> folder-added: @tr("Added to your folders");
     // "10 seconds" under the j / l icon, like YouTube.
+    // The note when the whole UI is zoomed, e.g. "Zoom 125%".
+    public pure function zoom-note(percent: int) -> string {
+        return @tr("Zoom {}%", percent);
+    }
     public pure function seconds(n: int) -> string {
         return @tr("{} seconds", n);
     }
@@ -86,8 +90,10 @@ export component AppWindow inherits Window {
     background: Theme.video;
     // vuna draws its own title bar (D-014).
     no-frame: true;
-    min-width: 480px;
-    min-height: 300px;
+    // The window can't be made smaller than this on screen, whatever the zoom: at 300% the
+    // logical minimum is smaller, so the window stays within a laptop screen.
+    min-width: min(480px, 640px * 100 / root.zoom-percent);
+    min-height: min(300px, 400px * 100 / root.zoom-percent);
     preferred-width: 1280px;
     preferred-height: 720px;
     default-font-size: Theme.font-body;
@@ -269,6 +275,10 @@ export component AppWindow inherits Window {
     // Settings → Theme: 0 System, 1 Light, 2 Dark (Theme.dark is what is showing).
     in property <int> theme-mode;
     callback pick-theme(int);
+    // Settings → Size of the display, in percent (see zoom.rs).
+    in-out property <int> zoom-percent: 100;
+    callback zoom-step(int);
+    callback zoom-reset;
     in property <string> mcp-json;
     in property <string> mcp-status;
     in property <bool> mcp-enabled: true;
@@ -1082,6 +1092,13 @@ export component AppWindow inherits Window {
         theme-mode: root.theme-mode;
         pick-theme(m) => {
             root.pick-theme(m);
+        }
+        zoom-percent: root.zoom-percent;
+        zoom-step(d) => {
+            root.zoom-step(d);
+        }
+        zoom-reset => {
+            root.zoom-reset();
         }
         accents: root.accent-choices;
         claude-command: root.mcp-command;

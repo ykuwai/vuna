@@ -1,7 +1,7 @@
 // The start screen: recently watched videos and the last folder, so you can pick up right away.
 
 import { Tip } from "tip.slint";
-import { Theme, Ease, WindowResize } from "theme.slint";
+import { Theme, Ease, WindowResize, CardLayout } from "theme.slint";
 import { Icons } from "icons.slint";
 import { PanelItem } from "panel.slint";
 import { Hero, Intro } from "welcome.slint";
@@ -759,14 +759,14 @@ component CardGrid inherits Rectangle {
     in property <int> max-rows: 0;
     // Which grid this is (-1 recent, -2 a page, -3 the queue), for hover previews.
     in property <int> section;
-    in property <length> min-card: 240px;
     // Only the items from `first`, `count` of them (-1: to the end), laid out as if they were
     // the whole list. Callbacks still report indices into `items`.
     in property <int> first: 0;
     in property <int> count: -1;
     property <int> end: root.count < 0 ? root.items.length : min(root.items.length, root.first + root.count);
-    property <int> columns: max(1, floor((self.width + 16px) / (root.min-card + 16px)));
-    property <length> card-width: (self.width - (self.columns - 1) * 16px) / self.columns;
+    property <int> columns: CardLayout.columns(self.width);
+    property <length> card-width: CardLayout.card-width(self.width, self.columns);
+    property <length> pitch: self.card-width + CardLayout.spacing(self.width, self.columns);
     property <length> card-height: self.card-width * 9 / 16 + 64px;
     property <int> shown: root.max-rows > 0 ? min(root.end - root.first, root.max-rows * root.columns) : root.end - root.first;
     height: ceil(root.shown / self.columns) * (self.card-height + 20px);
@@ -790,7 +790,7 @@ component CardGrid inherits Rectangle {
         root.settling = true;
     }
     pure function slot-x(slot: int) -> length {
-        return mod(slot, root.columns) * (root.card-width + 16px);
+        return mod(slot, root.columns) * root.pitch;
     }
     pure function slot-y(slot: int) -> length {
         return floor(slot / root.columns) * (root.card-height + 20px);
@@ -812,7 +812,7 @@ component CardGrid inherits Rectangle {
         return i;
     }
     pure function landing(i: int, dx: length, dy: length) -> int {
-        let col = clamp(floor((root.slot-x(i) + dx + root.card-width / 2) / (root.card-width + 16px)), 0, root.columns - 1);
+        let col = clamp(floor((root.slot-x(i) + dx + root.card-width / 2) / root.pitch), 0, root.columns - 1);
         let row = max(0, floor((root.slot-y(i) + dy + root.card-height / 2) / (root.card-height + 20px)));
         return clamp(row * root.columns + col, 0, root.items.length - 1);
     }
@@ -839,7 +839,7 @@ component CardGrid inherits Rectangle {
         property <float> cell-x: mod(self.slot, root.columns);
         property <float> cell-y: floor(self.slot / root.columns);
         animate cell-x, cell-y { duration: root.settling || WindowResize.active ? 0ms : 280ms; easing: Ease.standard; }
-        x: self.cell-x * (root.card-width + 16px);
+        x: self.cell-x * root.pitch;
         y: self.cell-y * (root.card-height + 20px);
         width: root.card-width;
         height: root.card-height;
@@ -1022,12 +1022,13 @@ component FolderGrid inherits Rectangle {
     in property <[FolderTile]> tiles;
     callback open(int);
     callback menu(int, length, length);
-    property <int> columns: max(1, floor((self.width + 16px) / (240px + 16px)));
-    property <length> card-width: (self.width - (self.columns - 1) * 16px) / self.columns;
+    property <int> columns: CardLayout.columns(self.width);
+    property <length> card-width: CardLayout.card-width(self.width, self.columns);
+    property <length> pitch: self.card-width + CardLayout.spacing(self.width, self.columns);
     property <length> card-height: self.card-width * 9 / 16 + 12px + 64px;
     height: ceil(root.tiles.length / self.columns) * (self.card-height + 20px);
     for tile[i] in root.tiles: FolderCard {
-        x: mod(i, root.columns) * (root.card-width + 16px);
+        x: mod(i, root.columns) * root.pitch;
         y: floor(i / root.columns) * (root.card-height + 20px);
         width: root.card-width;
         height: root.card-height;
@@ -1704,7 +1705,6 @@ export component StartScreen inherits Rectangle {
                         }
                         PlaylistGrid {
                             tiles: root.playlists;
-                            min-card: 200px;
                             open(i) => {
                                 root.open-playlist(i);
                             }
@@ -1745,7 +1745,6 @@ export component StartScreen inherits Rectangle {
                             items: root.queue;
                             removable: false;
                             max-rows: 1;
-                            min-card: 200px;
                             section: -3;
                             open(i) => {
                                 root.open-queued(i);
@@ -1781,7 +1780,6 @@ export component StartScreen inherits Rectangle {
                             items: root.page-videos;
                             removable: false;
                             max-rows: 1;
-                            min-card: 200px;
                             section: -2;
                             open(i) => {
                                 root.open-page-video(i);
@@ -1815,7 +1813,6 @@ export component StartScreen inherits Rectangle {
                         CardGrid {
                             items: root.recent;
                             max-rows: 1;
-                            min-card: 200px;
                             section: -1;
                             open(i) => {
                                 root.open-recent(i);

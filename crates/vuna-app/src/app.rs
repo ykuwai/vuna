@@ -506,10 +506,10 @@ impl App {
             {
                 let ui = self.ui();
                 self.note(format!(
-                        "{} {}x",
-                        ui.global::<crate::Strings>().get_folder_speed(),
-                        speed
-                    ));
+                    "{} {}x",
+                    ui.global::<crate::Strings>().get_folder_speed(),
+                    speed
+                ));
             }
         }
     }

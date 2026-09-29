@@ -651,10 +651,10 @@ impl App {
                 let ui = self.ui();
                 let strings = ui.global::<Strings>();
                 self.note(if inside {
-                        strings.get_removed_from_playlist()
-                    } else {
-                        strings.get_added_to_playlist()
-                    });
+                    strings.get_removed_from_playlist()
+                } else {
+                    strings.get_added_to_playlist()
+                });
                 self.refresh_history();
             }
             Err(e) => tracing::warn!("playlist: {e}"),
@@ -757,10 +757,10 @@ impl App {
                     match result {
                         Ok(()) => {
                             self.note(if on {
-                                    strings.get_favorited()
-                                } else {
-                                    strings.get_unfavorited()
-                                });
+                                strings.get_favorited()
+                            } else {
+                                strings.get_unfavorited()
+                            });
                             self.refresh_history();
                         }
                         Err(e) => tracing::warn!("set_favorite: {e}"),
@@ -782,10 +782,10 @@ impl App {
                     match result {
                         Ok(()) => {
                             self.note(if on {
-                                    strings.get_not_interested()
-                                } else {
-                                    strings.get_interested_again()
-                                });
+                                strings.get_not_interested()
+                            } else {
+                                strings.get_interested_again()
+                            });
                             // The side panel's folder list leaves it out (or takes it back).
                             *self.folder.lock().unwrap() = None;
                             self.refresh_history();
@@ -1131,10 +1131,10 @@ impl App {
                 let ui = self.ui();
                 let strings = ui.global::<Strings>();
                 self.note(if on {
-                        strings.get_favorited()
-                    } else {
-                        strings.get_unfavorited()
-                    });
+                    strings.get_favorited()
+                } else {
+                    strings.get_unfavorited()
+                });
                 self.refresh_history();
             }
             Err(e) => tracing::warn!("toggle_favorite: {e}"),
