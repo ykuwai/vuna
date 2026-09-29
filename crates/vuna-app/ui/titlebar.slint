@@ -1,5 +1,5 @@
-// vuna draws its own title bar (like Chrome) instead of the OS frame: logo, title, and the
-// window buttons, with the video tabs in between.
+// vuna draws its own title bar (like Chrome) instead of the OS frame, in two rows (D-057): the
+// tab strip with the window buttons on top, and below it the toolbar (search, queue, settings).
 
 import { Theme, Ease, WindowResize } from "theme.slint";
 import { Icons } from "icons.slint";
@@ -102,16 +102,31 @@ component TabSlot inherits Rectangle {
     }
 
     width: root.slot * root.shown;
+    // The tab's shape is a rounded box taller than the strip; the slot clips its bottom, so
+    // only the top corners are round and the visible tab runs straight down into the toolbar
+    // row (D-057). The active one has the toolbar's color; the others sit on the strip.
+    clip: true;
 
+    shape := Rectangle {
+        x: 0;
+        y: 0;
+        width: root.full * root.shown;
+        height: parent.height + 10px;
+        border-radius: min(9px, self.width / 2);
+        background: root.item.active ? Theme.bg : ta.has-hover || close-ta.has-hover ? Theme.strip-hover : transparent;
+        animate background { duration: Theme.quick; }
+        opacity: root.item.closing ? 0 : 1;
+        animate opacity {
+            duration: Theme.tab-motion;
+            easing: Ease.decelerate;
+        }
+    }
     pill := Rectangle {
         x: 0;
-        y: (parent.height - 28px) / 2;
+        y: 0;
         width: root.full * root.shown;
-        height: 28px;
-        border-radius: min(8px, self.width / 2);
+        height: parent.height;
         clip: true;
-        background: root.item.active ? Theme.bar-selected : ta.has-hover || close-ta.has-hover ? Theme.bar-hover : transparent;
-        animate background { duration: Theme.quick; }
         opacity: root.item.closing ? 0 : 1;
         animate opacity {
             duration: Theme.tab-motion;
@@ -192,8 +207,8 @@ component TabSlot inherits Rectangle {
         // Accent line on the visible tab (not on a closing one: the next tab already has it)
         Rectangle {
             visible: root.item.active && !root.item.closing;
-            x: root.narrow ? 6px : root.browse ? 10px : 12px;
-            y: parent.height - 2px;
+            x: root.narrow ? 8px : 10px;
+            y: 0px;
             width: max(0px, root.full - 2 * self.x);
             height: 2px;
             border-radius: 1px;
@@ -278,10 +293,27 @@ export component TitleBar inherits Rectangle {
     callback close;
     out property <bool> hovered: drag-area.has-hover || min-btn.hovered || max-btn.hovered || close-btn.hovered;
 
-    height: 52px;
-    background: root.solid ? Theme.bg : @linear-gradient(180deg, Theme.over-scrim 0%, transparent 100%);
+    // Two rows, like a browser (D-057): the tab strip on top with the window buttons, and
+    // below it the toolbar with the search box in the middle and the buttons at the right.
+    // The active tab has the toolbar's color, so it runs into the toolbar row.
+    out property <length> strip-h: 36px;
+    out property <length> tool-h: 48px;
+    height: root.strip-h + root.tool-h;
+    background: Theme.strip;
 
-    // Dragging the empty part of the bar moves the window; double-click maximizes.
+    toolbar-bg := Rectangle {
+        y: root.strip-h;
+        height: root.tool-h;
+        background: Theme.bg;
+        // A hairline under the toolbar, so it reads as a bar over the page.
+        Rectangle {
+            y: parent.height - 1px;
+            height: 1px;
+            background: Theme.rule;
+        }
+    }
+
+    // Dragging the empty part of either row moves the window; double-click maximizes.
     drag-area := MoveArea {
         drag => {
             root.drag();
@@ -291,32 +323,34 @@ export component TitleBar inherits Rectangle {
         }
     }
 
-    // Bar geometry (D-048, D-053). `right-w` is the icons and window buttons at the right edge.
-    // The search box is centered on the window. Idle it is narrow and grows with the window
-    // (`idle-w`); focused it widens over the tab strip (`wide-w`), which does not move. The tab
-    // zone keeps at least 120px and 12px separates it from the idle box.
-    property <length> right-w: right-row.preferred-width;
-    property <length> box-avail: root.width - 2 * max(44px + 120px + 12px, root.right-w + 12px);
-    // Under 180px there is no box, only the magnifier button next to the icons.
+    // Toolbar geometry (D-053, D-057). `right-w` is the buttons at the right end of the toolbar.
+    // The search box is centered on the window and can only be squeezed by those buttons: idle
+    // it is narrow and grows with the window (`idle-w`), focused it widens (`wide-w`). Under
+    // 180px there is no box, only the magnifier button next to the buttons.
+    property <length> right-w: tool-row.preferred-width + 12px;
+    property <length> box-avail: root.width - 2 * (root.right-w + 8px);
     property <bool> search-compact: root.box-avail < 180px;
-    property <length> idle-w: min(root.box-avail, clamp(root.width * 0.25, 220px, 300px));
-    // Widened: half the window up to 560px, but never over the icons at the right.
-    property <length> wide-w: max(root.idle-w, min(clamp(root.width * 0.5, 360px, 560px), root.width - 2 * (root.right-w + 12px)));
-    // While focused, the compact button opens a box over the tab strip's right end.
-    property <length> open-w: clamp(root.width - root.right-w - 60px, 200px, 360px);
+    property <length> idle-w: min(root.box-avail, clamp(root.width * 0.3, 220px, 340px));
+    // Widened: half the window up to 560px, but never over the buttons at the right.
+    property <length> wide-w: max(root.idle-w, min(clamp(root.width * 0.5, 360px, 560px), root.width - 2 * (root.right-w + 8px)));
+    // While focused, the compact button opens a box in the toolbar's middle.
+    property <length> open-w: clamp(root.width - root.right-w - 24px, 160px, 360px);
     property <length> search-w: !root.search-compact ? (search.active ? root.wide-w : root.idle-w) : search.active ? root.open-w : 34px;
-    property <length> search-x: !root.search-compact ? (root.width - root.search-w) / 2 : root.width - root.right-w - 4px - root.search-w;
-    // Left of the tabs' end: everything up to the idle box (or its button).
-    property <length> left-w: !root.search-compact ? (root.width - root.idle-w) / 2 - 12px : root.width - root.right-w - 4px - 34px - 8px;
+    property <length> search-x: !root.search-compact ? (root.width - root.search-w) / 2 : max(8px, root.width - root.right-w - 4px - root.search-w);
     // Where the suggestions popup goes: under the box, as wide as the box (at least 280px).
     out property <length> box-x: search.x;
     out property <length> box-width: search.width;
     out property <length> box-bottom: search.y + search.height;
+    // The window buttons at the right end of the strip.
+    property <length> caption-w: caption-row.preferred-width;
 
+    // The strip: the tabs take the whole width up to the window buttons (they sit in the
+    // bottom 30px of the row; the 6px above stay the window's top resize edge).
     HorizontalLayout {
         x: 0px;
-        width: root.left-w;
-        height: parent.height;
+        y: root.strip-h - 30px;
+        width: root.width - root.caption-w - 4px;
+        height: 30px;
         padding-left: 6px;
         spacing: 6px;
         if root.tabs.length == 0: Text {
@@ -442,15 +476,19 @@ export component TitleBar inherits Rectangle {
         }
     }
 
-    right-row := HorizontalLayout {
-        x: root.width - root.right-w;
-        width: root.right-w;
-        height: parent.height;
+    // The toolbar's right end: the queue (only while it has videos), the same-folder panel and
+    // the settings.
+    tool-row := HorizontalLayout {
+        x: root.width - self.preferred-width - 12px;
+        y: root.strip-h;
+        width: self.preferred-width;
+        height: root.tool-h;
+        spacing: 4px;
         // Up next: the queue (only while it has videos).
         if root.queue-count > 0: Rectangle {
-            width: queue-row.preferred-width + 16px;
-            height: 28px;
-            y: (parent.height - 28px) / 2;
+            width: queue-row.preferred-width + 20px;
+            height: 32px;
+            y: (parent.height - 32px) / 2;
             border-radius: 8px;
             background: root.queue-active ? Theme.bar-selected : queue-ta.has-hover ? Theme.bar-hover : transparent;
             queue-row := HorizontalLayout {
@@ -458,9 +496,9 @@ export component TitleBar inherits Rectangle {
                 spacing: 4px;
                 Image {
                     source: Icons.queue;
-                    width: 18px;
-                    height: 18px;
-                    y: (parent.height - 18px) / 2;
+                    width: 20px;
+                    height: 20px;
+                    y: (parent.height - 20px) / 2;
                     colorize: root.queue-active ? Theme.accent-ink : Theme.text-soft;
                 }
                 Text {
@@ -484,15 +522,15 @@ export component TitleBar inherits Rectangle {
         }
         // Videos in the same folder (the side panel's folder mode).
         if root.show-folder: Rectangle {
-            width: 36px;
-            height: 28px;
-            y: (parent.height - 28px) / 2;
+            width: 40px;
+            height: 32px;
+            y: (parent.height - 32px) / 2;
             border-radius: 8px;
             background: root.folder-active ? Theme.bar-selected : folder-ta.has-hover ? Theme.bar-hover : transparent;
             Image {
                 source: Icons.folder;
-                width: 18px;
-                height: 18px;
+                width: 20px;
+                height: 20px;
                 colorize: root.folder-active ? Theme.accent-ink : Theme.text-soft;
             }
             folder-ta := TouchArea {
@@ -508,15 +546,15 @@ export component TitleBar inherits Rectangle {
         }
         // App settings (appearance, AI assistants)
         gear-btn := Rectangle {
-            width: 36px;
-            height: 28px;
-            y: (parent.height - 28px) / 2;
+            width: 40px;
+            height: 32px;
+            y: (parent.height - 32px) / 2;
             border-radius: 8px;
             background: gear-ta.has-hover ? Theme.bar-hover : transparent;
             Image {
                 source: Icons.settings;
-                width: 18px;
-                height: 18px;
+                width: 20px;
+                height: 20px;
                 colorize: Theme.text-soft;
             }
             gear-ta := TouchArea {
@@ -530,9 +568,13 @@ export component TitleBar inherits Rectangle {
                 text: @tr("App settings");
             }
         }
-        Rectangle {
-            width: 6px;
-        }
+    }
+    // The window buttons, at the right end of the tab strip.
+    caption-row := HorizontalLayout {
+        x: root.width - self.preferred-width;
+        y: 0px;
+        width: self.preferred-width;
+        height: root.strip-h;
         min-btn := WindowButton {
             round: root.round-caption;
             icon: Icons.minimize;
@@ -558,9 +600,12 @@ export component TitleBar inherits Rectangle {
                 root.close();
             }
         }
+        Rectangle {
+            width: root.round-caption ? 6px : 0px;
+        }
     }
     search := SearchBox {
-        y: (parent.height - self.height) / 2;
+        y: root.strip-h + (root.tool-h - self.height) / 2;
         x: root.search-x;
         width: root.search-w;
         // The bar follows the window's size: no easing while it is resized.

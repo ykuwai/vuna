@@ -282,7 +282,8 @@ export component AppWindow inherits Window {
     // Almost direct while dragging (a snap to the rail still glides), the usual ease otherwise.
     animate left-shown { duration: root.sidebar-resizing ? 60ms : Theme.hover; easing: Ease.standard; }
     out property <length> video-shown-width: root.width - root.left-shown - root.panel-shown;
-    out property <length> top-inset: root.fullscreen ? 0px : 52px;
+    // The title bar's two rows: tabs (36px) and toolbar (48px), D-057.
+    out property <length> top-inset: root.fullscreen ? 0px : titlebar.height;
 
     // ---- to Rust ----
     out property <bool> pointer-over-controls: controls-ta.has-hover || seek.active || volume.hovered || root.settings-open;
