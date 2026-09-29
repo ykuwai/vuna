@@ -15,6 +15,8 @@ export struct SidebarPlaylist {
 
 component NavItem inherits Rectangle {
     in property <image> icon;
+    // Shown instead of `icon` while the item is not the current one (outline until selected).
+    in property <image> icon-off;
     in property <string> text;
     in property <bool> active;
     in property <bool> collapsed;
@@ -40,7 +42,7 @@ component NavItem inherits Rectangle {
         padding-left: 15px;
         spacing: 14px;
         Image {
-            source: root.icon;
+            source: root.active || root.icon-off.width == 0 ? root.icon : root.icon-off;
             width: 22px;
             height: 22px;
             y: (parent.height - 22px) / 2;
@@ -288,6 +290,7 @@ export component AppSidebar inherits Rectangle {
         }
         NavItem {
             icon: Icons.home;
+            icon-off: Icons.home-outline;
             text: @tr("Home");
             active: root.page == 0;
             collapsed: root.collapsed;
@@ -300,6 +303,7 @@ export component AppSidebar inherits Rectangle {
         }
         NavItem {
             icon: Icons.library;
+            icon-off: Icons.library-outline;
             text: @tr("Library");
             active: root.page == 5;
             collapsed: root.collapsed;
@@ -324,6 +328,7 @@ export component AppSidebar inherits Rectangle {
         }
         NavItem {
             icon: Icons.star;
+            icon-off: Icons.star-outline;
             text: @tr("Favorites");
             active: root.page == 3;
             collapsed: root.collapsed;
