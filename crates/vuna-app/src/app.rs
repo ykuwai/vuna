@@ -506,10 +506,10 @@ impl App {
             {
                 let ui = self.ui();
                 self.note(format!(
-                        "{} {}x",
-                        ui.global::<crate::Strings>().get_folder_speed(),
-                        speed
-                    ));
+                    "{} {}x",
+                    ui.global::<crate::Strings>().get_folder_speed(),
+                    speed
+                ));
             }
         }
     }
@@ -1094,12 +1094,10 @@ impl App {
         let dialog = rfd::AsyncFileDialog::new()
             .add_filter(strings.get_video_files().as_str(), crate::VIDEO_EXTENSIONS)
             .add_filter(strings.get_all_files().as_str(), &["*"]);
-        // Parented to our window so it stays on top of it.
-        let dialog = ui
-            .window()
-            .with_winit_window(|w: &winit::window::Window| dialog.clone().set_parent(w))
-            .unwrap_or(dialog);
+        // Parented to our window and raised when it shows (see `dialog`).
+        let (dialog, parent) = crate::dialog::parented(&ui, dialog);
         let future = dialog.pick_file();
+        crate::dialog::raise_when_shown(parent);
         let queue = self.open_queue.clone();
         let weak = self.ui.clone();
         std::thread::spawn(move || {
@@ -1197,11 +1195,9 @@ impl App {
     pub fn add_folder_dialog(&self) {
         let dialog = rfd::AsyncFileDialog::new();
         let ui = self.ui();
-        let dialog = ui
-            .window()
-            .with_winit_window(|w: &winit::window::Window| dialog.clone().set_parent(w))
-            .unwrap_or(dialog);
+        let (dialog, parent) = crate::dialog::parented(&ui, dialog);
         let future = dialog.pick_folder();
+        crate::dialog::raise_when_shown(parent);
         let queue = self.folder_queue.clone();
         let weak = self.ui.clone();
         std::thread::spawn(move || {

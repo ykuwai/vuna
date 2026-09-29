@@ -5,6 +5,7 @@ mod ambient;
 mod app;
 mod appearance;
 mod chapter_thumbs;
+mod dialog;
 mod dragout;
 mod folder;
 mod home;
