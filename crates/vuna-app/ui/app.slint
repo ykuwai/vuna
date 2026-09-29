@@ -724,6 +724,17 @@ export component AppWindow inherits Window {
         folder-menu(i, x, y) => {
             root.menu-request("tree", i, 0, x, y);
         }
+        hint(on, text, y) => {
+            if on && text != "" && root.sidebar-rail {
+                root.tip-text = text;
+                root.tip-y = y;
+                tip-timer.running = false;
+                tip-timer.running = true;
+            } else if !on && text == root.tip-text {
+                tip-timer.running = false;
+                root.tip-shown = false;
+            }
+        }
         folders-menu(x, y) => {
             if !root.menu-open {
                 root.menu-request("rail-folders", 0, 0, x, y);
@@ -871,6 +882,37 @@ export component AppWindow inherits Window {
         close => {
             root.prefs-open = false;
             keys.focus();
+        }
+    }
+
+    // ---- the rail's tooltips: an item's name beside it after a short rest ----
+    property <string> tip-text;
+    property <length> tip-y;
+    property <bool> tip-shown;
+    tip-timer := Timer {
+        interval: 450ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            root.tip-shown = root.sidebar-rail && !root.menu-open;
+        }
+    }
+    Rectangle {
+        x: root.left-shown + 6px;
+        y: root.tip-y - self.height / 2;
+        width: tip.preferred-width + 20px;
+        height: 28px;
+        border-radius: 8px;
+        background: #2b2b30;
+        drop-shadow-blur: 10px;
+        drop-shadow-color: #00000080;
+        opacity: root.tip-shown && root.sidebar-rail ? 1 : 0;
+        animate opacity { duration: Theme.quick; }
+        visible: self.opacity > 0;
+        tip := Text {
+            text: root.tip-text;
+            color: Theme.text;
+            font-size: 12px;
         }
     }
 

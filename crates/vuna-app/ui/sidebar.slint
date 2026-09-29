@@ -19,6 +19,12 @@ component NavItem inherits Rectangle {
     callback clicked;
     callback menu(length, length);          // right-click, window coordinates
     out property <bool> hovered: ta.has-hover;
+    // For the rail's tooltip: the pointer came onto or left this item (y: its middle, window
+    // coordinates).
+    callback hover(bool, length);
+    changed hovered => {
+        root.hover(self.hovered, self.absolute-position.y + self.height / 2);
+    }
     height: 40px;
     border-radius: 10px;
     clip: true;
@@ -205,6 +211,7 @@ export component AppSidebar inherits Rectangle {
     callback add-folder(length, length);    // where to open the "add a folder" menu
     callback folder-menu(int, length, length);
     callback folders-menu(length, length);    // the rail's folder button: saved folders, add one
+    callback hint(bool, string, length);      // a rail item's name to show beside it
 
     width: root.collapsed ? 72px : root.expanded-width;
     animate width { duration: root.resizing ? 60ms : Theme.hover; easing: Ease.standard; }
@@ -222,6 +229,9 @@ export component AppSidebar inherits Rectangle {
         padding-top: 12px;
         spacing: 4px;
         NavItem {
+            hover(on, y) => {
+                root.hint(on, self.text, y);
+            }
             icon: Icons.menu;
             text: "";
             collapsed: true;
@@ -234,6 +244,9 @@ export component AppSidebar inherits Rectangle {
             height: 6px;
         }
         NavItem {
+            hover(on, y) => {
+                root.hint(on, self.text, y);
+            }
             icon: Icons.home;
             text: @tr("Home");
             active: root.page == 0;
@@ -243,6 +256,9 @@ export component AppSidebar inherits Rectangle {
             }
         }
         NavItem {
+            hover(on, y) => {
+                root.hint(on, self.text, y);
+            }
             icon: Icons.library;
             text: @tr("Library");
             active: root.page == 5;
@@ -252,6 +268,9 @@ export component AppSidebar inherits Rectangle {
             }
         }
         NavItem {
+            hover(on, y) => {
+                root.hint(on, self.text, y);
+            }
             icon: Icons.history;
             text: @tr("History");
             active: root.page == 1;
@@ -261,6 +280,9 @@ export component AppSidebar inherits Rectangle {
             }
         }
         NavItem {
+            hover(on, y) => {
+                root.hint(on, self.text, y);
+            }
             icon: Icons.star;
             text: @tr("Favorites");
             active: root.page == 3;
@@ -312,6 +334,9 @@ export component AppSidebar inherits Rectangle {
             }
         }
         for p[i] in root.playlists: NavItem {
+            hover(on, y) => {
+                root.hint(on, self.text, y);
+            }
             icon: Icons.playlist;
             text: p.name;
             active: p.active;
