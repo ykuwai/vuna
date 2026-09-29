@@ -1,7 +1,12 @@
 //! One open video: its player, its video renderer, its seek-bar thumbnails.
 
+mod sleep;
+
+pub use sleep::{Remains, SleepCandidate, tabs_to_sleep};
+
 use crate::AppWindow;
 use slint::{ComponentHandle, Image, Rgba8Pixel, SharedPixelBuffer};
+use std::cell::RefCell;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -12,9 +17,22 @@ use vuna_player::{GetProcAddress, Player, Thumbnail, Thumbnailer, VideoRenderer}
 pub struct Tab {
     #[allow(dead_code)] // read by the MCP host (next step)
     pub id: TabId,
-    pub player: Arc<Player>,
-    /// Last snapshot of `player.state()`, refreshed on the UI thread.
+    /// `None` while the tab sleeps: its mpv was closed to save memory (see `sleep`).
+    player: Option<Arc<Player>>,
+    /// For making the player again when the tab wakes.
+    ui: slint::Weak<AppWindow>,
+    dirty: Arc<AtomicBool>,
+    /// Last snapshot of `player.state()`, refreshed on the UI thread. While the tab sleeps or
+    /// wakes, it keeps showing how the tab was left.
     pub state: PlayerState,
+    /// Set while the file is being loaded again after sleeping.
+    waking: Option<sleep::Waking>,
+    /// Commands given while waking, run once the file is back.
+    queued: RefCell<Vec<PlayerCommand>>,
+    /// Subtitle files added to this video by hand (loaded again when the tab wakes).
+    added_subtitles: Vec<PathBuf>,
+    /// When the tab was last shown (the app's counter); the longest unseen sleep first.
+    pub last_shown: u64,
     /// Created lazily inside the rendering notifier, where the window's GL context is current.
     renderer: Option<VideoRenderer>,
     thumbnailer: Option<(PathBuf, Thumbnailer)>,
@@ -53,21 +71,17 @@ impl Tab {
         ui: slint::Weak<AppWindow>,
         dirty: Arc<AtomicBool>,
     ) -> Result<Self, String> {
-        let player = Player::new(move || {
-            if !dirty.swap(true, Ordering::AcqRel) {
-                let ui = ui.clone();
-                let _ = slint::invoke_from_event_loop(move || {
-                    if let Some(ui) = ui.upgrade() {
-                        ui.invoke_sync_tick();
-                    }
-                });
-            }
-        })
-        .map_err(|e| e.to_string())?;
+        let player = new_player(&ui, &dirty)?;
         Ok(Tab {
             id,
-            player: Arc::new(player),
+            player: Some(Arc::new(player)),
+            ui,
+            dirty,
             state: PlayerState::default(),
+            waking: None,
+            queued: RefCell::default(),
+            added_subtitles: Vec::new(),
+            last_shown: 0,
             renderer: None,
             thumbnailer: None,
             wanted_thumb: Arc::new(AtomicU64::new(0)),
@@ -87,8 +101,42 @@ impl Tab {
         })
     }
 
+    /// Runs a command, or keeps it until the file is back when the tab sleeps or wakes (mpv
+    /// drops a seek that comes before the file is loaded). Opening another file or stopping
+    /// needs no wait (a stop left waiting would undo the open that follows it on a rename).
     pub fn apply(&self, cmd: PlayerCommand) {
-        self.player.apply(cmd);
+        let now = matches!(cmd, PlayerCommand::Open { .. } | PlayerCommand::Stop);
+        match &self.player {
+            Some(p) if self.waking.is_none() || now => p.apply(cmd),
+            _ => self.queued.borrow_mut().push(cmd),
+        }
+    }
+
+    /// Adds a subtitle file to the video and shows it.
+    pub fn add_subtitle(&mut self, path: &std::path::Path) {
+        self.added_subtitles.push(path.to_path_buf());
+        match (&self.player, &mut self.waking) {
+            (Some(p), None) => p.add_subtitle(path),
+            // Loaded with the others once the file is back.
+            (_, Some(waking)) => waking.subtitles.push((path.to_path_buf(), true)),
+            (None, None) => {}
+        }
+    }
+
+    /// See `Player::set_bottom_inset`.
+    pub fn set_bottom_inset(&self, fraction: f64) {
+        if let Some(p) = &self.player {
+            p.set_bottom_inset(fraction);
+        }
+    }
+
+    /// See `Player::scrub`.
+    pub fn scrub(&self, seconds: f64) {
+        if let Some(p) = &self.player
+            && self.waking.is_none()
+        {
+            p.scrub(seconds);
+        }
     }
 
     pub fn duration(&self) -> f64 {
@@ -116,9 +164,12 @@ impl Tab {
         height: u32,
         flip_y: bool,
     ) {
+        let Some(player) = &self.player else {
+            return;
+        };
         if self.renderer.is_none() {
             let redraw = ui.clone();
-            match VideoRenderer::new(&self.player, gl, move || {
+            match VideoRenderer::new(player, gl, move || {
                 let redraw = redraw.clone();
                 let _ = slint::invoke_from_event_loop(move || {
                     if let Some(ui) = redraw.upgrade() {
@@ -149,7 +200,8 @@ impl Tab {
     /// the tab strip's close animation.
     pub fn retire(mut self) {
         self.drop_renderer();
-        let player = Arc::clone(&self.player);
+        // A sleeping tab has no player left to close.
+        let player = self.player.take();
         let thumbnailer = self.thumbnailer.take();
         let scenes = self.scenes.take().map(|s| s._detector);
         drop(self);
@@ -190,6 +242,10 @@ impl Tab {
         self.session_started = false;
         self.saved_while_paused = false;
         self.details_recorded = false;
+        self.added_subtitles.clear();
+        // A new file replaces the one being brought back.
+        self.waking = None;
+        self.queued.borrow_mut().clear();
     }
 
     /// mpv's state is about the file this tab holds. Right after a new file is chosen in the
@@ -277,6 +333,23 @@ impl Tab {
             Err(e) => tracing::warn!("thumbnails unavailable: {e}"),
         }
     }
+}
+
+/// An mpv for a tab. `dirty` is shared by all tabs: the first state change schedules one UI
+/// refresh.
+fn new_player(ui: &slint::Weak<AppWindow>, dirty: &Arc<AtomicBool>) -> Result<Player, String> {
+    let (ui, dirty) = (ui.clone(), dirty.clone());
+    Player::new(move || {
+        if !dirty.swap(true, Ordering::AcqRel) {
+            let ui = ui.clone();
+            let _ = slint::invoke_from_event_loop(move || {
+                if let Some(ui) = ui.upgrade() {
+                    ui.invoke_sync_tick();
+                }
+            });
+        }
+    })
+    .map_err(|e| e.to_string())
 }
 
 /// A chapter from the file, or a bookmark (user or scene) when `bookmark` holds its id.

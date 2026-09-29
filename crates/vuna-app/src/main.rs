@@ -92,6 +92,7 @@ fn main() -> Result<(), slint::PlatformError> {
     if std::env::args_os().nth(1).is_some_and(|a| a == "mcp") {
         return run_mcp_bridge();
     }
+    app::limit_malloc_arenas();
 
     tracing_subscriber::fmt()
         .with_env_filter(
@@ -247,6 +248,7 @@ fn main() -> Result<(), slint::PlatformError> {
                             // Closed tabs free their render contexts while GL is current, once
                             // the tab strip has animated them away.
                             app.retire_closed_tabs(false);
+                            app.free_retired();
                         }
                     }
                     (slint::RenderingState::RenderingTeardown, _) => {
@@ -257,6 +259,7 @@ fn main() -> Result<(), slint::PlatformError> {
                             p.release_gl();
                         }
                         app.retire_closed_tabs(true);
+                        app.retired.clear();
                         if let Some(mut s) = surface.borrow_mut().take() {
                             s.release();
                         }
