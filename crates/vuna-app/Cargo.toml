@@ -22,6 +22,8 @@ serde.workspace = true
 serde_json.workspace = true
 directories = "6"
 getrandom = "0.4"
+# NFC for search: macOS stores file names decomposed (already in the tree through idna).
+icu_normalizer = { version = "2", default-features = false, features = ["compiled_data"] }
 slint = { version = "1.18", features = ["unstable-winit-030"] }
 rfd = "0.17"
 pollster = "0.4"

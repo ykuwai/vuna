@@ -173,6 +173,135 @@ component MoveArea inherits TouchArea {
     }
 }
 
+// The search box (`/`), a pill like YouTube's. It widens while focused; in a narrow window it
+// is only its icon until then. Keys that belong to the results (↑ ↓ Enter Esc) are taken here
+// before the text field sees them; everything else is typing (IME composition included), and
+// the player's shortcuts never see it because focus is in the field.
+component SearchBox inherits Rectangle {
+    in-out property <string> text;
+    in property <bool> compact;
+    in property <length> idle-width: 240px;
+    in property <length> open-width: 360px;
+    out property <bool> active: input.has-focus;
+    callback edited(string);
+    callback submit;
+    callback cancel;
+    callback step(int);
+    callback focused;
+
+    public function focus-input() {
+        input.focus();
+        input.select-all();
+    }
+
+    property <bool> hovered: ta.has-hover;
+    width: root.active ? root.open-width : root.compact ? 28px : root.idle-width;
+    animate width { duration: Theme.hover; easing: Ease.standard; }
+    height: 28px;
+    border-radius: 14px;
+    clip: true;
+    background: root.active ? #000000 : root.hovered ? #ffffff1c : #ffffff12;
+    border-width: 1px;
+    border-color: root.active ? Theme.accent.transparentize(35%) : #ffffff0f;
+    animate background, border-color { duration: Theme.quick; }
+
+    // A click anywhere on the pill goes to the field.
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.text;
+        clicked => {
+            input.focus();
+        }
+    }
+    Image {
+        x: root.compact && !root.active ? (parent.width - self.width) / 2 : 10px;
+        source: Icons.search;
+        width: 16px;
+        height: 16px;
+        colorize: root.active ? Theme.text : #ffffffb3;
+    }
+    if root.text == "" && !(root.compact && !root.active): Text {
+        x: 34px;
+        text: @tr("Search");
+        color: Theme.text-muted;
+        font-size: 13px;
+        vertical-alignment: center;
+    }
+    keys := FocusScope {
+        x: 34px;
+        width: parent.width - 34px - (root.text != "" ? 30px : 10px);
+        visible: !(root.compact && !root.active);
+        capture-key-pressed(e) => {
+            if e.text == Key.Escape {
+                root.cancel();
+                return accept;
+            }
+            if e.text == Key.DownArrow {
+                root.step(1);
+                return accept;
+            }
+            if e.text == Key.UpArrow {
+                root.step(-1);
+                return accept;
+            }
+            if e.text == Key.Return {
+                root.submit();
+                return accept;
+            }
+            reject
+        }
+        input := TextInput {
+            text <=> root.text;
+            color: Theme.text;
+            font-size: 13px;
+            vertical-alignment: center;
+            single-line: true;
+            selection-background-color: Theme.accent.transparentize(55%);
+            edited => {
+                root.edited(self.text);
+            }
+            changed has-focus => {
+                if self.has-focus {
+                    root.focused();
+                }
+            }
+        }
+    }
+    // "/" says how to get here, like GitHub's search box.
+    if root.text == "" && !root.active && !root.compact: Rectangle {
+        x: parent.width - self.width - 8px;
+        width: 18px;
+        height: 18px;
+        border-radius: 4px;
+        border-width: 1px;
+        border-color: #ffffff29;
+        Text {
+            text: "/";
+            color: Theme.text-muted;
+            font-size: 11px;
+        }
+    }
+    if root.text != "": Rectangle {
+        x: parent.width - self.width - 5px;
+        width: 22px;
+        height: 22px;
+        border-radius: 11px;
+        background: clear-ta.has-hover ? #ffffff26 : transparent;
+        Image {
+            source: Icons.close;
+            width: 14px;
+            height: 14px;
+            colorize: Theme.text;
+        }
+        clear-ta := TouchArea {
+            clicked => {
+                root.text = "";
+                root.edited("");
+                input.focus();
+            }
+        }
+    }
+}
+
 export component TitleBar inherits Rectangle {
     in property <string> title;
     in property <bool> maximized;
@@ -187,6 +316,16 @@ export component TitleBar inherits Rectangle {
     in property <bool> folder-active;
     in property <int> queue-count;         // shown as a button with a count when > 0
     in property <bool> queue-active;
+    in-out property <string> search-text;
+    out property <bool> search-active: search.active;
+    callback search-edited(string);
+    callback search-submit;
+    callback search-cancel;
+    callback search-step(int);
+    callback search-focused;
+    public function focus-search() {
+        search.focus-input();
+    }
     callback toggle-queue;
     callback go-home;
     callback toggle-folder;
@@ -332,6 +471,28 @@ export component TitleBar inherits Rectangle {
                         }
                     }
                 }
+            }
+        }
+        search := SearchBox {
+            y: (parent.height - 28px) / 2;
+            compact: root.width < 760px;
+            idle-width: clamp(root.width * 0.2, 180px, 280px);
+            open-width: clamp(root.width * 0.34, 200px, 440px);
+            text <=> root.search-text;
+            edited(t) => {
+                root.search-edited(t);
+            }
+            submit => {
+                root.search-submit();
+            }
+            cancel => {
+                root.search-cancel();
+            }
+            step(d) => {
+                root.search-step(d);
+            }
+            focused => {
+                root.search-focused();
             }
         }
         // Up next: the queue (only while it has videos).

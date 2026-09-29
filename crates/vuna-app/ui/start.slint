@@ -936,8 +936,205 @@ component Breadcrumb inherits HorizontalLayout {
     }
 }
 
+// A search result, laid out like YouTube's: a large thumbnail on the left, the title and where
+// the video is on the right. The row picked with ↑ ↓ is lit (Enter opens it). Hovering the
+// thumbnail plays a muted preview, as on Home cards.
+component SearchRow inherits Rectangle {
+    in property <RecentItem> item;
+    in property <int> index;
+    in property <bool> selected;
+    in property <bool> keyboard;           // the search box has focus: show how to open it
+    in property <length> thumb-width;
+    callback clicked;
+    callback menu(length, length);
+    // The row became the picked one: its place in the window, so the page can scroll to it.
+    callback reveal(length, length);
+    changed selected => {
+        if self.selected {
+            root.reveal(self.absolute-position.y, self.height);
+        }
+    }
+
+    property <bool> previewing: PreviewState.ready && PreviewState.key == "-2:\{root.index}";
+    property <bool> asked;
+    property <bool> hovered: ta.has-hover;
+    changed hovered => {
+        if !self.hovered && self.asked {
+            self.asked = false;
+            PreviewState.end();
+        }
+    }
+    Timer {
+        interval: 600ms;
+        running: root.hovered && !root.asked && !ta.pressed;
+        triggered => {
+            root.asked = true;
+            PreviewState.start(-2, root.index, thumb.width, thumb.height);
+        }
+    }
+
+    height: root.thumb-width * 9 / 16 + 16px;
+    border-radius: 16px;
+    background: root.selected ? #ffffff17 : ta.has-hover ? #ffffff0a : transparent;
+    animate background { duration: Theme.quick; }
+
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => {
+            root.clicked();
+        }
+        pointer-event(e) => {
+            if e.button == PointerEventButton.right && e.kind == PointerEventKind.up {
+                root.menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            }
+        }
+    }
+
+    HorizontalLayout {
+        padding: 8px;
+        spacing: 16px;
+        thumb := Rectangle {
+            width: root.thumb-width;
+            border-radius: 12px;
+            clip: true;
+            background: Theme.surface-raised;
+            if !root.item.has-thumb: Image {
+                source: Icons.movie;
+                width: 32px;
+                height: 32px;
+                colorize: #ffffff33;
+            }
+            if root.item.has-thumb: Image {
+                width: parent.width;
+                height: parent.height;
+                source: root.item.thumb;
+                image-fit: cover;
+            }
+            Image {
+                x: root.previewing ? mod(PreviewState.tick, 2) * 0.01px : 0;
+                width: parent.width;
+                height: parent.height;
+                source: root.previewing ? PreviewState.frame : @image-url("");
+                image-fit: fill;
+                opacity: root.previewing ? 1 : 0;
+                animate opacity { duration: Theme.hover; easing: Ease.decelerate; }
+            }
+            if root.item.duration != "": Rectangle {
+                x: parent.width - self.width - 8px;
+                y: parent.height - self.height - 10px;
+                width: d.preferred-width + 10px;
+                height: 20px;
+                border-radius: 4px;
+                background: #000000c7;
+                d := Text {
+                    text: root.previewing && PreviewState.time-left != "" ? PreviewState.time-left : root.item.duration;
+                    color: white;
+                    font-size: 11px;
+                    font-weight: 600;
+                }
+            }
+            // Watched so far, or the preview's position.
+            if root.item.progress > 0 || root.previewing: Rectangle {
+                y: parent.height - 4px;
+                height: 4px;
+                background: #ffffff40;
+                Rectangle {
+                    x: 0;
+                    width: parent.width * (root.previewing ? PreviewState.progress : root.item.progress);
+                    background: Theme.accent;
+                }
+            }
+        }
+        VerticalLayout {
+            alignment: start;
+            padding-top: 4px;
+            spacing: 8px;
+            Text {
+                text: root.item.title;
+                color: Theme.text;
+                font-size: 18px;
+                font-weight: 500;
+                wrap: word-wrap;
+                overflow: elide;
+                max-height: 50px;
+            }
+            HorizontalLayout {
+                spacing: 6px;
+                Image {
+                    source: Icons.folder;
+                    width: 14px;
+                    height: 14px;
+                    y: (parent.height - 14px) / 2;
+                    colorize: Theme.text-muted;
+                }
+                Text {
+                    text: root.item.detail;
+                    color: Theme.text-muted;
+                    font-size: 12px;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+            }
+            if root.selected && root.keyboard: HorizontalLayout {
+                alignment: start;
+                spacing: 6px;
+                Rectangle {
+                    width: enter-text.preferred-width + 10px;
+                    height: 20px;
+                    border-radius: 4px;
+                    border-width: 1px;
+                    border-color: #ffffff29;
+                    enter-text := Text {
+                        text: "Enter";
+                        color: Theme.text-muted;
+                        font-size: 11px;
+                    }
+                }
+                Text {
+                    text: @tr("to play");
+                    color: Theme.text-muted;
+                    font-size: 12px;
+                    vertical-alignment: center;
+                }
+            }
+        }
+    }
+}
+
+// A YouTube chip: the folder page's order. The chosen one is light on dark.
+component SortChip inherits Rectangle {
+    in property <string> text;
+    in property <bool> selected;
+    callback clicked;
+    width: label.preferred-width + 24px;
+    height: 32px;
+    border-radius: 8px;
+    background: root.selected ? #f1f1f1 : ta.pressed ? #ffffff33 : ta.has-hover ? #ffffff26 : #ffffff1a;
+    animate background { duration: Theme.quick; }
+    label := Text {
+        text: root.text;
+        color: root.selected ? #0f0f0f : Theme.text;
+        font-size: 14px;
+        font-weight: 500;
+    }
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        accessible-role: button;
+        accessible-label: root.text;
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
 export component StartScreen inherits Rectangle {
-    in-out property <int> page;               // 0 Home, 1 History, 2 Folder, 3 Favorites, 4 Playlist, 5 Library
+    in-out property <int> page;               // 0 Home, 1 History, 2 Folder, 3 Favorites, 4 Playlist, 5 Library, 6 Search
+    // Search results page: the row picked with ↑ ↓, and whether the search box has focus.
+    in property <int> search-selected;
+    in property <bool> search-active;
+    // Folder page: the videos' order (home::FolderSort::ALL), and a chip picked.
+    in property <int> folder-sort;
+    callback sort-folder(int);
     in property <string> page-title;          // folder name on the Folder page
     in property <[RecentItem]> recent;
     in property <[FolderSection]> folders;
@@ -984,12 +1181,28 @@ export component StartScreen inherits Rectangle {
     callback open-subfolder(int);
     callback subfolder-menu(int, length, length);
     property <bool> confirm-clear;
+    // Search results: thumbnail width (as YouTube's, up to 360px), and scrolling a row picked
+    // with the keyboard into view (the page scrolls by wheel only, so it has to be done here).
+    property <length> result-thumb: clamp((root.width - 56px) * 0.34, 160px, 360px);
+    function reveal(y: length, h: length) {
+        let top = y - flick.absolute-position.y;
+        if top < 8px {
+            flick.content-y = min(0px, flick.content-y - top + 8px);
+        } else if top + h > flick.height - 8px {
+            flick.content-y = max(flick.height - flick.content-height, flick.content-y - (top + h - flick.height + 8px));
+        }
+    }
+    changed page-title => {
+        if self.page == 6 {
+            flick.content-y = 0;
+        }
+    }
 
     background: Theme.bg;
 
     HorizontalLayout {
         // ---- content ----
-        Flickable {
+        flick := Flickable {
             horizontal-stretch: 1;
             // Wheel scrolling only: drag detection delays presses and swallows quick clicks.
             interactive: false;
@@ -1010,7 +1223,8 @@ export component StartScreen inherits Rectangle {
                     }
                     if root.page != 2: Text {
                         horizontal-stretch: 1;
-                        text: root.page == 0 ? "" : root.page == 1 ? @tr("History") : root.page == 3 ? @tr("Favorites") : root.page == 5 ? @tr("Library") : root.page-title;
+                        text: root.page == 0 ? "" : root.page == 1 ? @tr("History") : root.page == 3 ? @tr("Favorites") : root.page == 5 ? @tr("Library")
+                            : root.page == 6 ? (root.page-title == "" ? @tr("Search") : @tr("Results for “{}”", root.page-title)) : root.page-title;
                         color: Theme.text;
                         font-size: 22px;
                         font-weight: 700;
@@ -1399,9 +1613,95 @@ export component StartScreen inherits Rectangle {
                 if root.page == 2 && root.page-folders.length > 0 && root.page-videos.length > 0: SectionTitle {
                     text: @tr("Videos");
                 }
+                // The videos' order, as chips (YouTube's channel pages). Folders stay by name.
+                if root.page == 2 && root.page-videos.length > 1: HorizontalLayout {
+                    alignment: start;
+                    spacing: 12px;
+                    SortChip {
+                        text: @tr("Name");
+                        selected: root.folder-sort == 0;
+                        clicked => {
+                            root.sort-folder(0);
+                        }
+                    }
+                    SortChip {
+                        text: @tr("Newest");
+                        selected: root.folder-sort == 1;
+                        clicked => {
+                            root.sort-folder(1);
+                        }
+                    }
+                    SortChip {
+                        text: @tr("Largest");
+                        selected: root.folder-sort == 2;
+                        clicked => {
+                            root.sort-folder(2);
+                        }
+                    }
+                    SortChip {
+                        text: @tr("Longest");
+                        selected: root.folder-sort == 3;
+                        clicked => {
+                            root.sort-folder(3);
+                        }
+                    }
+                }
+
+                // ---- Search results ----
+                if root.page == 6: VerticalLayout {
+                    spacing: 4px;
+                    for item[i] in root.page-videos: SearchRow {
+                        item: item;
+                        index: i;
+                        selected: root.search-active && i == root.search-selected;
+                        keyboard: root.search-active;
+                        thumb-width: root.result-thumb;
+                        clicked => {
+                            root.open-page-video(i);
+                        }
+                        menu(x, y) => {
+                            root.item-menu(-2, i, x, y);
+                        }
+                        reveal(y, h) => {
+                            if i == 0 {
+                                flick.content-y = 0;
+                            } else {
+                                root.reveal(y, h);
+                            }
+                        }
+                    }
+                }
+                if root.page == 6 && !root.page-loading && root.page-videos.length == 0: VerticalLayout {
+                    padding-top: 72px;
+                    spacing: 12px;
+                    Rectangle {
+                        height: 56px;
+                        Image {
+                            source: Icons.search;
+                            width: 56px;
+                            height: 56px;
+                            colorize: #ffffff2e;
+                        }
+                    }
+                    Text {
+                        text: root.page-title == "" ? @tr("Type to search your videos") : @tr("No videos match “{}”", root.page-title);
+                        color: Theme.text;
+                        font-size: 18px;
+                        font-weight: 600;
+                        horizontal-alignment: center;
+                        wrap: word-wrap;
+                    }
+                    Text {
+                        text: @tr("File names, titles and bookmark notes of the videos you've opened, and every video in your sidebar folders");
+                        color: Theme.text-muted;
+                        font-size: 13px;
+                        horizontal-alignment: center;
+                        wrap: word-wrap;
+                    }
+                }
 
                 // ---- History / Folder pages ----
-                if root.page != 0 && root.page != 5: CardGrid {
+                if root.page != 0 && root.page != 5 && root.page != 6: CardGrid {
                     items: root.page-videos;
                     removable: root.page == 1;
                     reorderable: root.page == 4;
@@ -1421,7 +1721,7 @@ export component StartScreen inherits Rectangle {
                     }
                     section: -2;
                 }
-                if root.page != 0 && root.page != 5 && !root.page-loading && root.page-videos.length == 0 && root.page-folders.length == 0: Text {
+                if root.page != 0 && root.page != 5 && root.page != 6 && !root.page-loading && root.page-videos.length == 0 && root.page-folders.length == 0: Text {
                     text: root.page == 1 ? @tr("Nothing watched yet")
                         : root.page == 3 ? @tr("No favorites yet. Right-click a video to add it.")
                         : root.page == 4 ? @tr("This playlist is empty. Right-click a video to add it.")

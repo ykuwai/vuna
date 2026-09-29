@@ -858,3 +858,67 @@ msgstr "フォルダ"
 msgctxt "ContextMenu"
 msgid "Add a folder"
 msgstr "フォルダを追加"
+
+msgctxt "SearchBox"
+msgid "Search"
+msgstr "検索"
+
+msgctxt "SearchRow"
+msgid "to play"
+msgstr "で再生"
+
+msgctxt "StartScreen"
+msgid "Search"
+msgstr "検索"
+
+msgctxt "StartScreen"
+msgid "Results for “{}”"
+msgstr "「{}」の検索結果"
+
+msgctxt "StartScreen"
+msgid "Type to search your videos"
+msgstr "キーワードを入れて動画を探す"
+
+msgctxt "StartScreen"
+msgid "No videos match “{}”"
+msgstr "「{}」に一致する動画はありません"
+
+msgctxt "StartScreen"
+msgid "File names, titles and bookmark notes of the videos you've opened, and every video in your sidebar folders"
+msgstr "開いたことのある動画の名前やタイトル、ブックマークのメモと、サイドバーのフォルダにあるすべての動画から探します"
+
+msgctxt "StartScreen"
+msgid "Name"
+msgstr "名前順"
+
+msgctxt "StartScreen"
+msgid "Newest"
+msgstr "新しい順"
+
+msgctxt "StartScreen"
+msgid "Largest"
+msgstr "大きい順"
+
+msgctxt "StartScreen"
+msgid "Longest"
+msgstr "長い順"
+
+msgctxt "ShortcutsOverlay"
+msgid "Search"
+msgstr "検索"
+
+msgctxt "ShortcutsOverlay"
+msgid "Search your videos"
+msgstr "動画を検索"
+
+msgctxt "ShortcutsOverlay"
+msgid "Choose a result"
+msgstr "検索結果を選ぶ"
+
+msgctxt "ShortcutsOverlay"
+msgid "Play the chosen result"
+msgstr "選んだ動画を再生"
+
+msgctxt "ShortcutsOverlay"
+msgid "Close the search and go back"
+msgstr "検索を閉じて元の画面へ"

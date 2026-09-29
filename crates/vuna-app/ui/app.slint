@@ -139,6 +139,25 @@ export component AppWindow inherits Window {
     in property <[FolderTile]> page-folders;
     in property <[Crumb]> page-crumbs;
     in property <bool> page-loading;
+    // Search (`/`): the box's text, the results row picked with ↑ ↓, and the folder page's
+    // order (index into home::FolderSort::ALL).
+    in-out property <string> search-text;
+    in-out property <int> search-selected;
+    in property <int> folder-sort;
+    callback search-edited(string);
+    callback search-submit(string, int);    // text, picked row
+    callback search-cancel;
+    callback search-focused;
+    callback sort-folder(int);
+    public function focus-search() {
+        titlebar.focus-search();
+    }
+    // Whenever a video comes up (a search result, a card, a tab), keys go to the player again.
+    changed has-media => {
+        if self.has-media {
+            keys.focus();
+        }
+    }
     in property <bool> page-folder-saved;
     callback open-crumb(int);
     callback open-subfolder(int);
@@ -298,6 +317,12 @@ export component AppWindow inherits Window {
         page-folders: root.page-folders;
         page-crumbs: root.page-crumbs;
         page-loading: root.page-loading;
+        search-selected: root.search-selected;
+        search-active: titlebar.search-active;
+        folder-sort: root.folder-sort;
+        sort-folder(i) => {
+            root.sort-folder(i);
+        }
         open-crumb(i) => {
             root.open-crumb(i);
         }
@@ -799,6 +824,30 @@ export component AppWindow inherits Window {
             keys.focus();
         }
         visible: !root.fullscreen;
+        search-text <=> root.search-text;
+        search-edited(t) => {
+            root.search-edited(t);
+        }
+        search-submit => {
+            root.search-submit(root.search-text, root.search-selected);
+        }
+        search-cancel => {
+            // A right-click menu opened over the results closes first.
+            if root.menu-open {
+                root.menu-open = false;
+            } else {
+                root.search-cancel();
+                keys.focus();
+            }
+        }
+        search-step(d) => {
+            if !root.has-media && root.home-page == 6 && root.page-videos.length > 0 {
+                root.search-selected = max(0, min(root.page-videos.length - 1, root.search-selected + d));
+            }
+        }
+        search-focused => {
+            root.search-focused();
+        }
         drag => {
             root.window-drag();
         }

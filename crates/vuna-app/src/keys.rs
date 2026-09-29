@@ -100,6 +100,17 @@ pub fn handle(app: &mut App, text: &str, ctrl: bool, shift: bool, alt: bool, met
         ui.set_shortcuts_open(false);
         return true;
     }
+    // / : the search box, like YouTube (also while a video plays). The keys inside the box
+    // (↑ ↓ Enter Esc) are handled by the box itself.
+    if text == "/" && !cmd && !alt {
+        app.focus_search();
+        return true;
+    }
+    // Esc on the search results: back to where the search started.
+    if is(text, Key::Escape) && app.on_search_page() && !ui.get_menu_open() {
+        app.search_cancel();
+        return true;
+    }
     if !ui.get_has_media() {
         return false;
     }

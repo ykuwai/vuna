@@ -28,6 +28,33 @@ pub enum Page {
     Playlist(i64),
     /// Playlists (managed here), the queue, favorites and history at a glance.
     Library,
+    /// Search results for what's typed in the title bar's search box (`/`).
+    Search(String),
+}
+
+/// How a folder page orders its videos (subfolders are always by name). Remembered per folder.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum FolderSort {
+    /// Natural order, "ep2" before "ep10".
+    #[default]
+    Name,
+    /// Last modified, newest first.
+    Newest,
+    /// Largest first.
+    Size,
+    /// Longest first; videos whose length vuna doesn't know yet go last.
+    Length,
+}
+
+impl FolderSort {
+    /// In the order of the chips on the folder page.
+    pub const ALL: [FolderSort; 4] = [
+        FolderSort::Name,
+        FolderSort::Newest,
+        FolderSort::Size,
+        FolderSort::Length,
+    ];
 }
 
 #[derive(Clone, Debug)]
@@ -108,8 +135,9 @@ pub struct HomeData {
 }
 
 impl HomeData {
-    /// Blocking (database + directory listings): call on a worker thread.
-    pub fn load(lib: &Library, page: &Page) -> Self {
+    /// Blocking (database + directory listings): call on a worker thread. `sort` orders a
+    /// folder page's videos.
+    pub fn load(lib: &Library, page: &Page, sort: FolderSort) -> Self {
         let recent = known_entries(lib, lib.history(RECENT_CARDS * 3, 0).unwrap_or_default())
             .into_iter()
             .take(RECENT_CARDS)
@@ -175,7 +203,7 @@ impl HomeData {
         let page_videos = match page {
             Page::Home => Vec::new(),
             Page::History => known_entries(lib, lib.history(HISTORY_PAGE, 0).unwrap_or_default()),
-            Page::Folder(dir) => videos_in(dir).iter().map(|p| file_entry(lib, p)).collect(),
+            Page::Folder(dir) => folder_videos(lib, dir, sort),
             Page::Favorites => known_entries(lib, lib.favorites(LIST_PAGE, 0).unwrap_or_default()),
             Page::Playlist(id) => known_entries(lib, lib.playlist_items(*id).unwrap_or_default()),
             Page::Library => {
@@ -187,6 +215,13 @@ impl HomeData {
                     .collect();
                 favorites_total = favorites.len();
                 known_entries(lib, favorites.into_iter().take(LIBRARY_STRIP).collect())
+            }
+            Page::Search(query) => {
+                let roots: Vec<PathBuf> = saved.iter().map(|(p, _)| p.clone()).collect();
+                let found = crate::search::find(lib, query, &roots);
+                let mut videos = known_entries(lib, found.known);
+                videos.extend(found.files.iter().map(|p| file_entry(lib, p)));
+                videos
             }
         };
         let page_folders = match page {
@@ -319,6 +354,51 @@ fn known_entries(lib: &Library, known: Vec<vuna_library::KnownMedia>) -> Vec<Vid
         .collect()
 }
 
+/// A folder page's videos in the chosen order (ties keep the natural name order).
+fn folder_videos(lib: &Library, dir: &Path, sort: FolderSort) -> Vec<VideoEntry> {
+    let files = videos_in(dir);
+    let mut entries: Vec<VideoEntry> = files.iter().map(|p| file_entry(lib, p)).collect();
+    let meta = |e: &VideoEntry| std::fs::metadata(&e.path).ok();
+    match sort {
+        FolderSort::Name => {}
+        FolderSort::Newest => entries
+            .sort_by_cached_key(|e| std::cmp::Reverse(meta(e).and_then(|m| m.modified().ok()))),
+        FolderSort::Size => {
+            entries.sort_by_cached_key(|e| std::cmp::Reverse(meta(e).map(|m| m.len())))
+        }
+        FolderSort::Length => {
+            // Lengths vuna has seen, from the library alone (no file is read for this).
+            let known: std::collections::HashMap<PathBuf, f64> = lib
+                .search("", usize::MAX)
+                .unwrap_or_default()
+                .into_iter()
+                .filter_map(|k| Some((k.path, k.duration.filter(|d| *d > 0.0)?)))
+                .collect();
+            // The library records canonical paths (real case, no symlinked folder in between).
+            let real = dunce::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+            for e in &mut entries {
+                e.duration = e
+                    .path
+                    .file_name()
+                    .and_then(|name| known.get(&real.join(name)))
+                    .copied();
+            }
+            by_length(&mut entries);
+        }
+    }
+    entries
+}
+
+/// Longest first; unknown lengths last, in the order they were in.
+fn by_length(entries: &mut [VideoEntry]) {
+    entries.sort_by(|a, b| match (a.duration, b.duration) {
+        (Some(x), Some(y)) => y.total_cmp(&x),
+        (Some(_), None) => std::cmp::Ordering::Less,
+        (None, Some(_)) => std::cmp::Ordering::Greater,
+        (None, None) => std::cmp::Ordering::Equal,
+    });
+}
+
 /// A file in a folder listing. Only what's cheap now; the fingerprint (for thumbnails and
 /// progress) is computed later on the thumbnail worker.
 fn file_entry(_lib: &Library, path: &Path) -> VideoEntry {
@@ -392,6 +472,31 @@ mod tests {
         // Outside every saved folder, and a name that merely starts the same way.
         assert_eq!(breadcrumb(&p("/v/other"), &saved), [p("/v/other")]);
         assert_eq!(breadcrumb(&p("/v/courses2"), &saved), [p("/v/courses2")]);
+    }
+
+    #[test]
+    fn longest_first_and_unknown_lengths_last() {
+        let entry = |name: &str, d: Option<f64>| VideoEntry {
+            duration: d,
+            ..VideoEntry::bare(Path::new(name))
+        };
+        let mut v = vec![
+            entry("a", None),
+            entry("b", Some(60.0)),
+            entry("c", None),
+            entry("d", Some(600.0)),
+        ];
+        by_length(&mut v);
+        let names: Vec<_> = v.iter().map(|e| e.path.to_str().unwrap()).collect();
+        assert_eq!(names, ["d", "b", "a", "c"]);
+    }
+
+    #[test]
+    fn folder_sort_is_saved_by_name() {
+        assert_eq!(
+            serde_json::to_string(&FolderSort::Newest).unwrap(),
+            "\"newest\""
+        );
     }
 
     #[test]

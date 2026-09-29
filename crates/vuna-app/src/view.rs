@@ -470,8 +470,18 @@ fn sync_history(app: &App) {
     let home = app.home.lock().unwrap();
     // Another page (also another folder) is rebuilt at once, before its data has arrived.
     let page_changed = app.home_applied_page.borrow().as_ref() != Some(&app.page);
-    // Whether the page's own lists are for the page being shown yet.
-    let loaded = home.page == app.page;
+    // Whether the page's own lists are for the page being shown yet. While typing, the
+    // results of the previous text stay up until the new ones arrive (no flicker).
+    let loaded = home.page == app.page
+        || (matches!(home.page, Page::Search(_)) && matches!(app.page, Page::Search(_)));
+    // The folder page's order: outside the version check, so a chip lights up at once.
+    let sort = crate::home::FolderSort::ALL
+        .iter()
+        .position(|s| *s == app.folder_sort())
+        .unwrap_or(0) as i32;
+    if ui.get_folder_sort() != sort {
+        ui.set_folder_sort(sort);
+    }
     // Sidebar playlists: outside the version check, the highlight follows Home/playing.
     let playlists: Vec<crate::SidebarPlaylist> = home
         .playlists
@@ -552,6 +562,11 @@ fn sync_history(app: &App) {
         .filter(|_| loaded)
         .map(|e| {
             let d = match (&app.page, e.resume) {
+                // Search results say where each one is (and where it was left off).
+                (Page::Search(_), Some(t)) => {
+                    format!("{} · {} {}", e.folder, strings.get_resume_from(), Clock(t))
+                }
+                (Page::Search(_), None) => e.folder.clone(),
                 (_, Some(t)) => format!("{} {}", strings.get_resume_from(), Clock(t)),
                 (Page::History | Page::Favorites | Page::Playlist(_) | Page::Library, None) => {
                     e.folder.clone()
@@ -629,6 +644,11 @@ fn sync_history(app: &App) {
             false,
         ),
         Page::Library => (5, String::new(), false),
+        // The text the results on screen are for (see `loaded`).
+        Page::Search(query) => match &home.page {
+            Page::Search(shown) => (6, shown.clone(), false),
+            _ => (6, query.clone(), false),
+        },
     };
     let home_suggested: Vec<String> = home.suggested.iter().map(|(_, n)| n.clone()).collect();
     drop(home);
