@@ -803,6 +803,14 @@ export component AppWindow inherits Window {
                 root.tip-shown = false;
             }
         }
+        playlists-menu(x, y) => {
+            if !root.menu-open {
+                root.menu-request("rail-playlists", 0, 0, x, y);
+            }
+        }
+        create-playlist(x, y) => {
+            root.menu-request("create-playlist", 0, 0, x, y);
+        }
         folders-menu(x, y) => {
             if !root.menu-open {
                 root.menu-request("rail-folders", 0, 0, x, y);

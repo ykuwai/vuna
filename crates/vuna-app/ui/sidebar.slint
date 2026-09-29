@@ -215,6 +215,8 @@ export component AppSidebar inherits Rectangle {
     callback add-folder(length, length);    // where to open the "add a folder" menu
     callback folder-menu(int, length, length);
     callback folders-menu(length, length);    // the rail's folder button: saved folders, add one
+    callback playlists-menu(length, length);  // the rail's playlist button: the playlists, a new one
+    callback create-playlist(length, length); // the + beside "Playlists"
     callback hint(bool, string, length);      // a rail item's name to show beside it
 
     width: root.collapsed ? 72px : root.expanded-width;
@@ -295,49 +297,79 @@ export component AppSidebar inherits Rectangle {
                 root.nav(3);
             }
         }
-        if root.playlists.length > 0: Rectangle {
+        Rectangle {
             height: 1px;
             background: Theme.divider;
         }
-        // "Playlists ›" opens the Library, where they are managed. In the rail it folds away
-        // (height and fade) rather than vanishing, so the rows below glide up.
-        if root.playlists.length > 0: Rectangle {
+        // "Playlists ›" opens the Library, where they are managed; the + beside it names a new
+        // one. In the rail the heading and the rows fold away (height and fade) and one button
+        // lists the playlists instead.
+        Rectangle {
             height: root.collapsed ? 0px : 28px;
             animate height { duration: Theme.hover; easing: Ease.standard; }
             clip: true;
-            border-radius: 8px;
-            background: heading-ta.has-hover ? Theme.hover-soft : transparent;
-            animate background { duration: Theme.quick; }
             HorizontalLayout {
-                padding-left: 12px;
-                spacing: 2px;
-                alignment: start;
                 opacity: root.collapsed ? 0 : 1;
                 animate opacity { duration: Theme.hover; }
-                Text {
-                    text: @tr("Playlists");
-                    color: heading-ta.has-hover ? Theme.text : Theme.text-muted;
-                    font-size: 12px;
-                    font-weight: 600;
-                    vertical-alignment: center;
+                Rectangle {
+                    horizontal-stretch: 1;
+                    border-radius: 8px;
+                    background: heading-ta.has-hover ? Theme.hover-soft : transparent;
+                    animate background { duration: Theme.quick; }
+                    HorizontalLayout {
+                        padding-left: 12px;
+                        spacing: 2px;
+                        alignment: start;
+                        Text {
+                            text: @tr("Playlists");
+                            color: heading-ta.has-hover ? Theme.text : Theme.text-muted;
+                            font-size: 12px;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                        }
+                        Image {
+                            source: Icons.chevron-right;
+                            width: 16px;
+                            height: 16px;
+                            y: (parent.height - 16px) / 2;
+                            colorize: heading-ta.has-hover ? Theme.text : Theme.text-muted;
+                        }
+                    }
+                    heading-ta := TouchArea {
+                        enabled: !root.collapsed;
+                        mouse-cursor: MouseCursor.pointer;
+                        clicked => {
+                            root.nav(5);
+                        }
+                    }
                 }
-                Image {
-                    source: Icons.chevron-right;
-                    width: 16px;
-                    height: 16px;
-                    y: (parent.height - 16px) / 2;
-                    colorize: heading-ta.has-hover ? Theme.text : Theme.text-muted;
-                }
-            }
-            heading-ta := TouchArea {
-                enabled: !root.collapsed;
-                mouse-cursor: MouseCursor.pointer;
-                clicked => {
-                    root.nav(5);
+                new-playlist := Rectangle {
+                    width: 28px;
+                    height: 28px;
+                    border-radius: 14px;
+                    background: new-ta.pressed ? Theme.pressed : new-ta.has-hover ? Theme.hover-strong : transparent;
+                    animate background { duration: Theme.quick; }
+                    Image {
+                        source: Icons.add;
+                        width: 18px;
+                        height: 18px;
+                        colorize: new-ta.has-hover ? Theme.text : Theme.text-muted;
+                    }
+                    new-ta := TouchArea {
+                        enabled: !root.collapsed;
+                        mouse-cursor: MouseCursor.pointer;
+                        clicked => {
+                            root.create-playlist(new-playlist.absolute-position.x, new-playlist.absolute-position.y + new-playlist.height + 4px);
+                        }
+                    }
                 }
             }
         }
         for p[i] in root.playlists: NavItem {
+            height: root.collapsed ? 0px : 40px;
+            animate height { duration: Theme.hover; easing: Ease.standard; }
+            opacity: root.collapsed ? 0 : 1;
+            animate opacity { duration: Theme.hover; }
             // A video carried over this row (VideoDrag) is added here when released.
             property <bool> drop-hot: VideoDrag.active
                 && VideoDrag.x >= self.absolute-position.x && VideoDrag.x < self.absolute-position.x + self.width
@@ -363,6 +395,28 @@ export component AppSidebar inherits Rectangle {
             }
             menu(x, y) => {
                 root.playlist-menu(i, x, y);
+            }
+        }
+        // The rail's playlist button: resting on it (or a click) lists the playlists beside it.
+        rail-playlists := NavItem {
+            height: root.collapsed && root.playlists.length > 0 ? 40px : 0px;
+            animate height { duration: Theme.hover; easing: Ease.standard; }
+            opacity: root.collapsed ? 1 : 0;
+            animate opacity { duration: Theme.hover; }
+            icon: Icons.playlist;
+            text: @tr("Playlists");
+            active: root.page == 4;
+            collapsed: true;
+            clicked => {
+                root.playlists-menu(self.absolute-position.x + self.width + 8px, self.absolute-position.y);
+            }
+        }
+        Timer {
+            interval: 220ms;
+            running: root.collapsed && rail-playlists.hovered;
+            triggered => {
+                self.running = false;
+                root.playlists-menu(rail-playlists.absolute-position.x + rail-playlists.width + 8px, rail-playlists.absolute-position.y);
             }
         }
         Rectangle {

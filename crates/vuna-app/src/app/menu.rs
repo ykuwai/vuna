@@ -41,6 +41,10 @@ pub enum Target {
     AddFolder(Vec<PathBuf>),
     /// The folder button of the icon rail: the saved folders it listed.
     RailFolders(Vec<PathBuf>),
+    /// The playlist button of the icon rail: the playlists it listed.
+    RailPlaylists(Vec<i64>),
+    /// The + next to "Playlists": a name for a new, empty playlist.
+    CreatePlaylist,
 }
 
 /// What the text typed into the menu is for.
@@ -175,6 +179,16 @@ impl App {
                 }
                 Target::AddFolder(suggested)
             }
+            "rail-playlists" => Target::RailPlaylists(
+                self.home
+                    .lock()
+                    .unwrap()
+                    .playlists
+                    .iter()
+                    .map(|p| p.id)
+                    .collect(),
+            ),
+            "create-playlist" => Target::CreatePlaylist,
             "rail-folders" => Target::RailFolders(
                 self.home
                     .lock()
@@ -190,7 +204,10 @@ impl App {
         if items.is_empty() {
             return;
         }
-        self.menu_input = None;
+        self.menu_input = match target {
+            Target::CreatePlaylist => Some(Input::NewPlaylist(None)),
+            _ => None,
+        };
         let ui = self.ui();
         ui.set_menu_items(ModelRc::new(VecModel::from(items)));
         ui.set_menu_x(x);
@@ -212,7 +229,9 @@ impl App {
             Target::Chapter { .. }
             | Target::Playlist(_)
             | Target::AddFolder(_)
-            | Target::RailFolders(_) => None,
+            | Target::RailFolders(_)
+            | Target::RailPlaylists(_)
+            | Target::CreatePlaylist => None,
         }
     }
 
@@ -503,6 +522,33 @@ impl App {
                     ..item("add-suggested")
                 }));
                 items.push(after_line("choose-folder"));
+                items
+            }
+            Target::CreatePlaylist => vec![heading("new-playlist"), field("name-playlist", "")],
+            Target::RailPlaylists(ref ids) => {
+                let home = self.home.lock().unwrap();
+                let mut items = vec![ContextItem {
+                    kind: 3,
+                    ..item("playlists-heading")
+                }];
+                items.extend(ids.iter().enumerate().filter_map(|(i, id)| {
+                    let p = home.playlists.iter().find(|p| p.id == *id)?;
+                    Some(ContextItem {
+                        text: p.name.as_str().into(),
+                        arg: i as i32,
+                        checked: self.showing_home && self.page == Page::Playlist(*id),
+                        ..item("open-playlist-row")
+                    })
+                }));
+                let new = item("new-playlist");
+                items.push(if ids.is_empty() {
+                    new
+                } else {
+                    ContextItem {
+                        separator: true,
+                        ..new
+                    }
+                });
                 items
             }
             Target::RailFolders(ref dirs) => {
@@ -888,6 +934,11 @@ impl App {
                 }
             }
             ("choose-folder", _) => self.add_folder_dialog(),
+            ("open-playlist-row", Target::RailPlaylists(ids)) => {
+                if let Some(&id) = usize::try_from(arg).ok().and_then(|i| ids.get(i)) {
+                    self.show_page(Page::Playlist(id));
+                }
+            }
             ("open-saved", Target::RailFolders(dirs)) => {
                 if let Some(dir) = usize::try_from(arg).ok().and_then(|i| dirs.get(i)) {
                     self.show_page(Page::Folder(dir.clone()));
