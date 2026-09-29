@@ -23,22 +23,9 @@ use vuna_player::{Thumbnail, Thumbnailer};
 const MINI_WIDTH: u32 = 320;
 
 impl App {
-    /// The video of a card or row: Home ones as in [`App::home_entry`], -10 the side panel's
-    /// "same folder" rows, -12 its queue rows.
+    /// The video of a card or row: see [`App::home_entry`].
     fn preview_entry(&self, section: i32, index: usize) -> Option<crate::home::VideoEntry> {
-        let listed = |path: &std::path::PathBuf| {
-            self.sibling_thumbs
-                .lock()
-                .unwrap()
-                .get(path)
-                .cloned()
-                .unwrap_or_else(|| crate::home::VideoEntry::bare(path))
-        };
-        match section {
-            -10 => self.siblings().0.get(index).map(listed),
-            -12 => self.queue.get(index).map(listed),
-            s => self.home_entry(s, index),
-        }
+        self.home_entry(section, index)
     }
 
     /// The pointer rested on card `index` of `section` (see [`App::preview_entry`]); its

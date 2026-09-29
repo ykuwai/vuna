@@ -6,7 +6,7 @@
 
 import { Theme, Ease } from "theme.slint";
 import { Icons } from "icons.slint";
-import { PreviewState, HighlightLayer } from "preview.slint";
+import { PreviewState, HighlightLayer, VideoDrag } from "preview.slint";
 
 export struct PanelItem {
     // What the row is, independent of its position: a file's path, a bookmark's id. Edits are
@@ -119,11 +119,32 @@ component Row inherits Rectangle {
         input.select-all();
     }
 
+    // The video rows (same folder, queue) can be carried, like a Home card (see VideoDrag):
+    // out of the window into another app, or to a playlist.
+    property <bool> draggable: root.item.has-thumb && (root.section == -10 || root.section == -12);
+    property <bool> carrying;
+    property <bool> dropped;
     ta := TouchArea {
         mouse-cursor: MouseCursor.pointer;
         clicked => {
-            if !root.editing {
+            if root.carrying {
+                // The release may come before or after this: a carried row never plays.
+                root.carrying = false;
+                root.dropped = true;
+                VideoDrag.finish();
+            } else if !root.editing && !root.dropped {
                 root.clicked();
+            }
+        }
+        moved => {
+            if self.pressed && !root.editing && root.draggable
+                && (root.carrying || abs(self.mouse-x - self.pressed-x) > 8px || abs(self.mouse-y - self.pressed-y) > 8px) {
+                if !root.carrying {
+                    root.carrying = true;
+                    VideoDrag.begin(root.section, root.index, root.item.thumb, root.item.has-thumb);
+                }
+                VideoDrag.x = self.absolute-position.x + self.mouse-x;
+                VideoDrag.y = self.absolute-position.y + self.mouse-y;
             }
         }
         // A chapter row renames on a double click. Its first click has already seeked (and
@@ -138,6 +159,14 @@ component Row inherits Rectangle {
             if e.kind == PointerEventKind.down {
                 root.asked = true;
                 root.end-highlights();
+            }
+            if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                root.dropped = false;
+            }
+            if e.button == PointerEventButton.left && e.kind == PointerEventKind.up && root.carrying {
+                root.carrying = false;
+                root.dropped = true;
+                VideoDrag.finish();
             }
             if e.button == PointerEventButton.right && e.kind == PointerEventKind.up && !root.editing {
                 root.menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
