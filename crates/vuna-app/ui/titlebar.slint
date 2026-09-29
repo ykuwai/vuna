@@ -217,6 +217,12 @@ component TabSlot inherits Rectangle {
                 clicked => {
                     root.toggle-mute();
                 }
+                // A middle click closes the tab wherever it lands on it.
+                pointer-event(e) => {
+                    if e.button == PointerEventButton.middle && e.kind == PointerEventKind.up {
+                        root.close(true);
+                    }
+                }
             }
             Tip {
                 hover: mute-ta.has-hover;
@@ -243,6 +249,11 @@ component TabSlot inherits Rectangle {
                 enabled: !root.item.closing && root.item.closable;
                 clicked => {
                     root.close(true);
+                }
+                pointer-event(e) => {
+                    if e.button == PointerEventButton.middle && e.kind == PointerEventKind.up && root.item.closable {
+                        root.close(true);
+                    }
                 }
             }
             Tip {

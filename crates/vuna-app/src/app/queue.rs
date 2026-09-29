@@ -76,6 +76,16 @@ impl App {
             }
         });
     }
+    /// A click on queue entry `i`: it plays (see `play_queued`), or with a middle click or Ctrl+click
+    /// it opens in a tab in the background and the queue stays as it is (D-058).
+    pub fn play_queued_or_background(&mut self, i: usize) {
+        if !self.background_click() {
+            self.play_queued(i);
+        } else if let Some(path) = self.queue.get(i).cloned() {
+            self.open_in_background(&path, None);
+        }
+    }
+
     /// Plays queue entry `i` in the visible tab; the ones before it are dropped (YouTube).
     pub fn play_queued(&mut self, i: usize) {
         if i >= self.queue.len() {

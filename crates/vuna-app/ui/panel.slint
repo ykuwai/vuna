@@ -133,8 +133,8 @@ component Row inherits Rectangle {
     property <bool> carrying;
     property <bool> dropped;
     property <bool> ctrl-click;
-    // The row of a video in the same folder (the queue's rows keep their own order).
-    property <bool> opens-video: root.section == -10;
+    // The row of a video, in the same folder or in the queue.
+    property <bool> opens-video: root.section == -10 || root.section == -12;
     ta := TouchArea {
         mouse-cursor: MouseCursor.pointer;
         clicked => {

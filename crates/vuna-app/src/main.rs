@@ -656,7 +656,7 @@ fn main() -> Result<(), slint::PlatformError> {
                     }
                 }
             } else if tab == 2 {
-                app.play_queued(index);
+                app.play_queued_or_background(index);
             } else if let Some(m) = app.tab().markers().get(index) {
                 app.apply(PlayerCommand::Seek(SeekTarget::Absolute(m.time)));
             }
@@ -1202,8 +1202,10 @@ fn main() -> Result<(), slint::PlatformError> {
         let a = app.clone();
         ui.on_open_queued(move |i| {
             let mut app = a.borrow_mut();
-            app.stop_preview();
-            app.play_queued(i as usize);
+            if !app.background_click() {
+                app.stop_preview();
+            }
+            app.play_queued_or_background(i as usize);
         });
     }
     app.borrow().refresh_history();

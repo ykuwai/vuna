@@ -1403,6 +1403,7 @@ export component StartScreen inherits Rectangle {
     in property <[RecentItem]> queue;
     in property <int> favorites-total;
     callback open-playlist(int);
+    callback open-playlist-new(int);          // Ctrl+click or middle click: in a background tab
     callback play-playlist(int);
     callback playlist-menu(int, length, length);
     callback create-playlist(string);
@@ -1787,6 +1788,9 @@ export component StartScreen inherits Rectangle {
                             tiles: root.playlists;
                             open(i) => {
                                 root.open-playlist(i);
+                            }
+                            open-new(i) => {
+                                root.open-playlist-new(i);
                             }
                             play(i) => {
                                 root.play-playlist(i);
