@@ -14,11 +14,21 @@ export component IconButton inherits Rectangle {
     callback clicked;
     out property <bool> hovered: ta.has-hover;
 
-    width: 40px;
+    in property <length> button-width: 40px;
+
+    width: root.button-width;
     height: 40px;
-    border-radius: 20px;
-    background: ta.pressed ? Theme.over-pressed : ta.has-hover ? Theme.over-hover : Theme.over-clear;
-    animate background { duration: Theme.quick; easing: Ease.standard; }
+
+    // The hover highlight sits inside the plate, inset 4px like YouTube's.
+    Rectangle {
+        x: 4px;
+        y: 4px;
+        width: parent.width - 8px;
+        height: parent.height - 8px;
+        border-radius: self.height / 2;
+        background: ta.pressed ? Theme.over-pressed : ta.has-hover ? Theme.over-hover : Theme.over-clear;
+        animate background { duration: Theme.quick; easing: Ease.standard; }
+    }
 
     Image {
         source: root.icon;

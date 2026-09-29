@@ -52,14 +52,14 @@ export component SeekBar inherits Rectangle {
         y: (root.height - self.thick) / 2;
         height: self.thick;
         border-radius: self.thick / 2;
-        background: Theme.track;
+        background: Theme.over-track-dark;
         clip: true;
 
         // hover highlight (lighter), under the played fill
         Rectangle {
             x: 0;
             width: parent.width * parent.hover-fill;
-            background: Theme.track-hover;
+            background: Theme.over-track-hot;
         }
         Rectangle {
             x: 0;
@@ -85,7 +85,7 @@ export component SeekBar inherits Rectangle {
 
     // Scrubber
     Rectangle {
-        property <length> d: ta.pressed ? 18px : root.active ? 14px : 0px;
+        property <length> d: ta.pressed ? 16px : root.active ? 12px : 0px;
         animate d { duration: Theme.hover; easing: Ease.seek; }
         x: root.shown * root.width - self.d / 2;
         y: (root.height - self.d) / 2;

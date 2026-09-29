@@ -532,7 +532,7 @@ export component AppWindow inherits Window {
     }
 
     // ---- bottom controls ----
-    Rectangle {
+    bottom-bar := Rectangle {
         visible: root.has-media;
         x: root.left-shown;
         width: root.width - root.left-shown - root.panel-shown;
@@ -540,7 +540,6 @@ export component AppWindow inherits Window {
         height: 120px;
         opacity: root.controls-visible ? 1 : 0;
         animate opacity { duration: root.controls-visible ? Theme.show : Theme.hide; easing: root.controls-visible ? Ease.decelerate : Ease.accelerate; }
-        background: @linear-gradient(0deg, Theme.over-scrim 0%, Theme.over-shade-mid 45%, transparent 100%);
 
         // Tracks "pointer is over the controls" and behaves like the video for clicks.
         controls-ta := TouchArea {
@@ -551,10 +550,10 @@ export component AppWindow inherits Window {
         }
 
         seek := SeekBar {
-            x: 16px;
-            width: parent.width - 32px;
-            // Bar sits just above the button row, as low as YouTube's.
-            y: parent.height - 41px - self.height;
+            x: 12px;
+            width: parent.width - 24px;
+            // Bar sits just above the plates, inset 12px like YouTube's.
+            y: parent.height - 69px;
             segments: root.segments;
             progress: root.progress;
             thumbnail: root.thumbnail;
@@ -575,130 +574,183 @@ export component AppWindow inherits Window {
             }
         }
 
+        // Control groups float on the video, each on its own translucent round plate.
         HorizontalLayout {
-            x: 8px;
-            width: parent.width - 16px;
-            y: parent.height - 48px;
-            height: 48px;
-            padding-top: 4px;
-            padding-bottom: 4px;
-            spacing: 4px;
+            x: 12px;
+            width: parent.width - 24px;
+            y: parent.height - 52px;
+            height: 40px;
+            spacing: 8px;
             alignment: stretch;
 
-            IconButton {
-                icon: root.paused ? Icons.play : Icons.pause;
-                icon-size: 30px;
-                label: root.paused ? @tr("Play") : @tr("Pause");
-                key: "k";
-                clicked => {
-                    root.toggle-pause();
-                    keys.focus();
-                }
-            }
-            volume := VolumeControl {
-                volume: root.volume;
-                muted: root.muted;
-                toggle-mute => {
-                    root.toggle-mute();
-                    keys.focus();
-                }
-                set-volume(v) => {
-                    root.set-volume(v);
-                }
-            }
-            Text {
+            // Play/pause: its own circle.
+            Rectangle {
                 horizontal-stretch: 0;
-                text: root.time-text;
-                color: Theme.over-time;
-                font-size: 13px;
-                vertical-alignment: center;
-            }
-            // "· Chapter ›" opens the chapter list, like YouTube's chapter button.
-            if root.chapter-title != "": Rectangle {
-                horizontal-stretch: 0;
-                width: chapter-row.preferred-width;
-                border-radius: 16px;
-                background: chapter-ta.has-hover ? Theme.over-hover : transparent;
-                chapter-row := HorizontalLayout {
-                    padding-left: 8px;
-                    padding-right: 4px;
-                    spacing: 2px;
-                    Text {
-                        text: "·  " + root.chapter-title;
-                        color: Theme.over-chapter;
-                        font-size: 13px;
-                        vertical-alignment: center;
-                        overflow: elide;
-                    }
-                    Image {
-                        source: Icons.chevron-right;
-                        width: 18px;
-                        height: 18px;
-                        y: (parent.height - 18px) / 2;
-                        colorize: Theme.over-chevron;
-                    }
-                }
-                chapter-ta := TouchArea {
-                    mouse-cursor: MouseCursor.pointer;
+                width: 40px;
+                border-radius: 20px;
+                background: Theme.over-plate;
+                IconButton {
+                    icon: root.paused ? Icons.play : Icons.pause;
+                    icon-size: 30px;
+                    label: root.paused ? @tr("Play") : @tr("Pause");
+                    key: "k";
                     clicked => {
-                        root.panel-tab = 1;
-                        root.panel-open = true;
+                        root.toggle-pause();
                         keys.focus();
+                    }
+                }
+            }
+            // Volume: a pill whose slider opens inside it on hover.
+            Rectangle {
+                // Dropped on very narrow bars so the groups never overlap.
+                visible: bottom-bar.width >= 340px;
+                horizontal-stretch: 0;
+                min-width: bottom-bar.width >= 340px ? volume.min-width : 0px;
+                max-width: bottom-bar.width >= 340px ? 10000px : 0px;
+                preferred-width: bottom-bar.width >= 340px ? volume.preferred-width : 0px;
+                border-radius: 20px;
+                background: Theme.over-plate;
+                volume := VolumeControl {
+                    volume: root.volume;
+                    muted: root.muted;
+                    toggle-mute => {
+                        root.toggle-mute();
+                        keys.focus();
+                    }
+                    set-volume(v) => {
+                        root.set-volume(v);
+                    }
+                }
+            }
+            // Time, with "· Chapter ›" opening the chapter list like YouTube's chapter button.
+            Rectangle {
+                horizontal-stretch: 0;
+                preferred-width: time-row.preferred-width;
+                border-radius: 20px;
+                background: Theme.over-plate;
+                time-row := HorizontalLayout {
+                    padding-left: 16px;
+                    padding-right: root.chapter-title != "" && bottom-bar.width >= 600px ? 6px : 16px;
+                    spacing: 0px;
+                    Text {
+                        horizontal-stretch: 0;
+                        text: root.time-text;
+                        color: Theme.over-time;
+                        font-size: 14px;
+                        font-weight: 500;
+                        vertical-alignment: center;
+                    }
+                    if root.chapter-title != "" && bottom-bar.width >= 600px: Rectangle {
+                        horizontal-stretch: 0;
+                        preferred-width: chapter-row.preferred-width + 4px;
+                        chapter-row := HorizontalLayout {
+                            x: 4px;
+                            padding-left: 8px;
+                            padding-right: 4px;
+                            spacing: 2px;
+                            Text {
+                                text: "·  " + root.chapter-title;
+                                color: Theme.over-chapter;
+                                font-size: 13px;
+                                vertical-alignment: center;
+                                overflow: elide;
+                            }
+                            Image {
+                                source: Icons.chevron-right;
+                                width: 18px;
+                                height: 18px;
+                                y: (parent.height - 18px) / 2;
+                                colorize: Theme.over-chevron;
+                            }
+                        }
+                        Rectangle {
+                            x: 4px;
+                            y: 4px;
+                            width: parent.width - 4px;
+                            height: parent.height - 8px;
+                            border-radius: 16px;
+                            background: chapter-ta.has-hover ? Theme.over-hover : transparent;
+                            chapter-ta := TouchArea {
+                                mouse-cursor: MouseCursor.pointer;
+                                clicked => {
+                                    root.panel-tab = 1;
+                                    root.panel-open = true;
+                                    keys.focus();
+                                }
+                            }
+                        }
                     }
                 }
             }
             Rectangle {
                 horizontal-stretch: 1;
             }
-            IconButton {
-                icon: Icons.list;
-                label: @tr("Chapters");
-                clicked => {
-                    if root.panel-open && root.panel-tab == 1 {
-                        root.panel-open = false;
-                    } else {
-                        root.panel-tab = 1;
-                        root.panel-open = true;
+            // Right group: one pill for chapters, subtitles, settings and full screen.
+            Rectangle {
+                horizontal-stretch: 0;
+                preferred-width: right-row.preferred-width;
+                min-width: right-row.min-width;
+                border-radius: 20px;
+                background: Theme.over-plate;
+                right-row := HorizontalLayout {
+                    padding-left: 4px;
+                    padding-right: 4px;
+                    spacing: 0px;
+                    if bottom-bar.width >= 440px: IconButton {
+                        button-width: 48px;
+                        icon: Icons.list;
+                        label: @tr("Chapters");
+                        clicked => {
+                            if root.panel-open && root.panel-tab == 1 {
+                                root.panel-open = false;
+                            } else {
+                                root.panel-tab = 1;
+                                root.panel-open = true;
+                            }
+                            keys.focus();
+                        }
                     }
-                    keys.focus();
-                }
-            }
-            if root.has-subtitles: IconButton {
-                icon: root.subtitles-on ? Icons.cc-on : Icons.cc-off;
-                label: root.subtitles-on ? @tr("Subtitles off") : @tr("Subtitles on");
-                key: "c";
-                clicked => {
-                    root.toggle-subtitles();
-                    keys.focus();
-                }
-                // Accent underline when subtitles are on (YouTube's red bar).
-                Rectangle {
-                    visible: root.subtitles-on;
-                    x: (parent.width - 18px) / 2;
-                    y: parent.height - 7px;
-                    width: 18px;
-                    height: 2px;
-                    border-radius: 1px;
-                    background: Theme.accent;
-                }
-            }
-            IconButton {
-                icon: Icons.settings;
-                label: @tr("Settings");
-                clicked => {
-                    root.settings-page = 0;
-                    root.settings-open = !root.settings-open;
-                    keys.focus();
-                }
-            }
-            IconButton {
-                icon: root.fullscreen ? Icons.fullscreen-exit : Icons.fullscreen;
-                label: root.fullscreen ? @tr("Exit full screen") : @tr("Full screen");
-                key: "f";
-                tooltip-align-right: true;
-                clicked => {
-                    root.toggle-fullscreen();
-                    keys.focus();
+                    if root.has-subtitles && bottom-bar.width >= 400px: IconButton {
+                        button-width: 48px;
+                        icon: root.subtitles-on ? Icons.cc-on : Icons.cc-off;
+                        label: root.subtitles-on ? @tr("Subtitles off") : @tr("Subtitles on");
+                        key: "c";
+                        clicked => {
+                            root.toggle-subtitles();
+                            keys.focus();
+                        }
+                        // Accent underline when subtitles are on (YouTube's red bar).
+                        Rectangle {
+                            visible: root.subtitles-on;
+                            x: (parent.width - 18px) / 2;
+                            y: parent.height - 7px;
+                            width: 18px;
+                            height: 2px;
+                            border-radius: 1px;
+                            background: Theme.accent;
+                        }
+                    }
+                    IconButton {
+                        button-width: 48px;
+                        icon: Icons.settings;
+                        label: @tr("Settings");
+                        clicked => {
+                            root.settings-page = 0;
+                            root.settings-open = !root.settings-open;
+                            keys.focus();
+                        }
+                    }
+                    IconButton {
+                        button-width: 48px;
+                        icon: root.fullscreen ? Icons.fullscreen-exit : Icons.fullscreen;
+                        label: root.fullscreen ? @tr("Exit full screen") : @tr("Full screen");
+                        key: "f";
+                        tooltip-align-right: true;
+                        clicked => {
+                            root.toggle-fullscreen();
+                            keys.focus();
+                        }
+                    }
                 }
             }
         }
