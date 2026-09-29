@@ -69,13 +69,13 @@ export global Theme {
     // The search box's magnifier at rest.
     out property <color> icon-muted: root.dark ? #ffffffb3 : #0f0f0fa6;
     // The tour's features that aren't playing (and hovered).
-    out property <color> text-faint: root.dark ? #7a7a82 : #8e8e94;
+    out property <color> text-faint: root.dark ? #7a7a82 : #86868c;
     out property <color> text-faint-hover: root.dark ? #d0d0d4 : #3a3a3f;
     // Placeholder icons: on an empty thumbnail, and big ones on empty covers and pages.
     out property <color> glyph-faint: root.dark ? #ffffff33 : #00000038;
     out property <color> glyph-ghost: root.dark ? #ffffff2e : #0000002e;
     // An outlined scene bookmark (not starred, not the user's own).
-    out property <color> mark: root.dark ? #ffffff80 : #00000061;
+    out property <color> mark: root.dark ? #ffffff80 : #00000073;
     // Favorite chapters on the page (the seek bar uses `star`).
     out property <color> star-ink: root.dark ? #ffc940 : #e8a300;
     out property <color> star-hint: root.dark ? #ffc940b3 : #e8a300b3;
@@ -107,7 +107,7 @@ export global Theme {
     out property <color> pressed: root.dark ? #ffffff26 : #0000001f;
     // The current page in the sidebar, the visible tab, a result picked with the keys.
     out property <color> selected: root.dark ? #ffffff1a : #00000012;
-    out property <color> bar-selected: root.dark ? #ffffff1f : #00000014;
+    out property <color> bar-selected: root.dark ? #ffffff1f : #00000017;
     out property <color> row-selected: root.dark ? #ffffff17 : #0000000f;
     // Resting fills: keycaps, the scene button, the search box, folder chips.
     out property <color> well: root.dark ? #ffffff12 : #0000000a;
@@ -150,6 +150,16 @@ export global Theme {
     out property <color> keycap-down: root.dark ? #2f3a33 : #eef4f0;
     out property <color> keycap-border: root.dark ? #ffffff24 : #00000026;
     out property <color> keycap-shadow: root.dark ? #000000b0 : #00000038;
+
+    // ---- Settings → Theme: small pictures of each theme (fixed, whatever is showing) ----
+    out property <color> sample-dark-bg: #0f0f10;
+    out property <color> sample-dark-bar: #1a1a1c;
+    out property <color> sample-dark-card: #2c2c31;
+    out property <color> sample-dark-line: #ffffff2e;
+    out property <color> sample-light-bg: #ffffff;
+    out property <color> sample-light-bar: #f2f2f3;
+    out property <color> sample-light-card: #e4e4e8;
+    out property <color> sample-light-line: #0000002e;
 
     // ---- over video and thumbnails: the same in both themes ----
     out property <color> video: #000000;
