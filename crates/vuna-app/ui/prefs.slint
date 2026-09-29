@@ -303,6 +303,8 @@ export component Preferences inherits Rectangle {
     callback toggle-mcp;
     in property <bool> ambient-mode: true;
     callback toggle-ambient;
+    in property <bool> autoplay: true;
+    callback toggle-autoplay;
     callback pick-accent(int);
     callback copy-claude;
     callback copy-json;
@@ -507,6 +509,30 @@ export component Preferences inherits Rectangle {
                 }
                 Note {
                     text: @tr("Makes text and everything else bigger or smaller. It is kept the next time vuna starts.");
+                }
+
+                Rectangle {
+                    height: 1px;
+                    background: Theme.divider;
+                }
+
+                // ---- Autoplay ----
+                HorizontalLayout {
+                    spacing: 12px;
+                    Heading {
+                        horizontal-stretch: 1;
+                        text: @tr("Autoplay");
+                    }
+                    Toggle {
+                        y: (parent.height - self.height) / 2;
+                        on: root.autoplay;
+                        toggled => {
+                            root.toggle-autoplay();
+                        }
+                    }
+                }
+                Note {
+                    text: @tr("When a video ends, the next one in the same folder or playlist plays by itself. The switch is also on the control bar.");
                 }
 
                 Rectangle {

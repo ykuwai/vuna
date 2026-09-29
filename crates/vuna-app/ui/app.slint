@@ -4,7 +4,7 @@
 import { Theme, Ease, WindowResize } from "theme.slint";
 import { Icons } from "icons.slint";
 import { SeekBar, Segment } from "seekbar.slint";
-import { IconButton, VolumeControl } from "controls.slint";
+import { IconButton, VolumeControl, AutoplaySwitch } from "controls.slint";
 import { SidePanel, PanelItem } from "panel.slint";
 import { SettingsMenu, MenuItem } from "settings.slint";
 import { StartScreen, RecentItem, FolderSection, SidebarFolder, FolderTile, Crumb } from "start.slint";
@@ -168,6 +168,16 @@ export component AppWindow inherits Window {
     out property <int> panel-first-row: side-panel.first-row;
     out property <int> panel-last-row: side-panel.last-row;
     in property <[PanelItem]> panel-queue;
+    // The same-folder list's order: -1 the one the user dragged the rows into, otherwise the
+    // index of a named sort (home::FolderSort::ALL). `panel-playlist`: the list is the playlist
+    // the video was started from (no sort control, its own order).
+    in property <int> panel-sort;
+    in property <bool> panel-playlist;
+    callback panel-reorder(int, int, int);   // list (0 folder or playlist, 2 queue), from, to
+    callback panel-sort-pick(int);           // -1 back to the original order, or a named sort
+    // Autoplay (D-060): the next video plays when one ends.
+    in-out property <bool> autoplay: true;
+    callback toggle-autoplay;
     // Start screen
     in property <[RecentItem]> recent-items;
     in property <[RecentItem]> next-up-items;
@@ -768,6 +778,13 @@ export component AppWindow inherits Window {
                             keys.focus();
                         }
                     }
+                    if bottom-bar.width >= 460px: AutoplaySwitch {
+                        on: root.autoplay;
+                        clicked => {
+                            root.toggle-autoplay();
+                            keys.focus();
+                        }
+                    }
                     if root.has-subtitles && bottom-bar.width >= 400px: IconButton {
                         button-width: 48px;
                         icon: root.subtitles-on ? Icons.cc-on : Icons.cc-off;
@@ -858,6 +875,14 @@ export component AppWindow inherits Window {
             root.detect-scenes();
         }
         folder-name: root.folder-name;
+        playlist: root.panel-playlist;
+        sort: root.panel-sort;
+        reorder(list, from, to) => {
+            root.panel-reorder(list, from, to);
+        }
+        sort-pick(index) => {
+            root.panel-sort-pick(index);
+        }
         files: root.panel-files;
         chapters: root.panel-chapters;
         rows-moved => {
@@ -1189,6 +1214,10 @@ export component AppWindow inherits Window {
         ambient-mode: root.ambient-mode;
         toggle-ambient => {
             root.toggle-ambient();
+        }
+        autoplay: root.autoplay;
+        toggle-autoplay => {
+            root.toggle-autoplay();
         }
         mcp-enabled: root.mcp-enabled;
         toggle-mcp => {

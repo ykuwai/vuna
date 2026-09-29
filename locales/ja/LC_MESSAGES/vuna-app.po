@@ -1459,3 +1459,71 @@ msgstr "ライトテーマ"
 msgctxt "ShortcutsOverlay"
 msgid "Switch light and dark"
 msgstr "ライトとダークを切り替え"
+
+msgctxt "AutoplaySwitch"
+msgid "Autoplay on"
+msgstr "自動再生 オン"
+
+msgctxt "AutoplaySwitch"
+msgid "Autoplay off"
+msgstr "自動再生 オフ"
+
+msgctxt "AutoplaySwitch"
+msgid "Autoplay on. The next video plays by itself"
+msgstr "自動再生 オン。次の動画を自動で再生します"
+
+msgctxt "AutoplaySwitch"
+msgid "Autoplay off. The video stops when it ends"
+msgstr "自動再生 オフ。動画が終わると止まります"
+
+msgctxt "Preferences"
+msgid "Autoplay"
+msgstr "自動再生"
+
+msgctxt "Preferences"
+msgid "When a video ends, the next one in the same folder or playlist plays by itself. The switch is also on the control bar."
+msgstr "動画が終わると、同じフォルダやプレイリストの次の動画を自動で再生します。スイッチはコントロールバーにもあります。"
+
+msgctxt "PaletteState"
+msgid "Turn autoplay on"
+msgstr "自動再生をオンにする"
+
+msgctxt "PaletteState"
+msgid "Turn autoplay off"
+msgstr "自動再生をオフにする"
+
+msgctxt "Row"
+msgid "Drag to reorder"
+msgstr "ドラッグで並べ替え"
+
+msgctxt "SidePanel"
+msgid "Change the order of the videos"
+msgstr "動画の並び順を変える"
+
+msgctxt "SidePanel"
+msgid "Your order"
+msgstr "並び替えた順"
+
+msgctxt "SidePanel"
+msgid "Name"
+msgstr "名前順"
+
+msgctxt "SidePanel"
+msgid "Newest"
+msgstr "新しい順"
+
+msgctxt "SidePanel"
+msgid "Oldest"
+msgstr "古い順"
+
+msgctxt "SidePanel"
+msgid "Largest"
+msgstr "大きい順"
+
+msgctxt "SidePanel"
+msgid "Longest"
+msgstr "長い順"
+
+msgctxt "SidePanel"
+msgid "Back to the original order"
+msgstr "元の並びに戻す"

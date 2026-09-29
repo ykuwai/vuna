@@ -127,3 +127,68 @@ export component VolumeControl inherits HorizontalLayout {
         }
     }
 }
+
+// YouTube's autoplay switch, in the right group of the control bar: a slim track with a round
+// knob that carries a play mark. On, the knob sits at the right end and the track takes the
+// accent; off, it sits at the left on a pale track. The whole 48 x 40 button is the target.
+export component AutoplaySwitch inherits Rectangle {
+    in property <bool> on;
+    callback clicked;
+    out property <bool> hovered: ta.has-hover;
+    width: 52px;
+    height: 40px;
+
+    // The hover highlight sits inside the plate like the other buttons'.
+    Rectangle {
+        x: 4px;
+        y: 4px;
+        width: parent.width - 8px;
+        height: parent.height - 8px;
+        border-radius: self.height / 2;
+        background: ta.pressed ? Theme.over-pressed : ta.has-hover ? Theme.over-hover : Theme.over-clear;
+        animate background { duration: Theme.quick; easing: Ease.standard; }
+    }
+    // The track: 34 x 14.
+    Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        width: 34px;
+        height: 14px;
+        border-radius: 7px;
+        background: root.on ? Theme.accent : Theme.over-track-lit;
+        animate background { duration: Theme.hover; }
+    }
+    // The knob: 20 px, wider than the track, with a play mark.
+    Rectangle {
+        x: (parent.width - 34px) / 2 + (root.on ? 34px - self.width + 1px : -1px);
+        y: (parent.height - self.height) / 2;
+        animate x { duration: Theme.hover; easing: Ease.standard; }
+        width: 20px;
+        height: 20px;
+        border-radius: 10px;
+        background: root.on ? Theme.over-fg : Theme.over-text-muted;
+        drop-shadow-blur: 3px;
+        drop-shadow-color: Theme.over-shadow-soft;
+        Image {
+            source: Icons.play;
+            width: 14px;
+            height: 14px;
+            colorize: Theme.video;
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        accessible-role: checkbox;
+        accessible-checked: root.on;
+        accessible-label: root.on ? @tr("Autoplay on") : @tr("Autoplay off");
+        clicked => {
+            root.clicked();
+        }
+    }
+    Tip {
+        hover: ta.has-hover;
+        pressed: ta.pressed;
+        text: root.on ? @tr("Autoplay on. The next video plays by itself") : @tr("Autoplay off. The video stops when it ends");
+        side: 1;
+    }
+}

@@ -20,19 +20,49 @@ impl App {
         }
     }
 
-    /// Plays playlist `id` from the start, the rest queued (the Library's "Play all").
-    pub fn play_playlist(&mut self, id: i64) {
-        let Some(lib) = self.library.clone() else {
-            return;
+    /// The videos of playlist `id` that are there now, in the playlist's order.
+    fn playlist_paths(&self, id: i64) -> Vec<PathBuf> {
+        let Some(lib) = &self.library else {
+            return Vec::new();
         };
-        let paths: Vec<PathBuf> = lib
-            .playlist_items(id)
+        lib.playlist_items(id)
             .unwrap_or_default()
             .into_iter()
             .map(|k| k.path)
             .filter(|p| p.is_file())
-            .collect();
-        self.play_paths(&paths);
+            .collect()
+    }
+
+    /// Plays playlist `id` from the start (the Library's "Play all"). The tab keeps the
+    /// playlist as its context: the side panel lists it and autoplay goes through it (D-060).
+    pub fn play_playlist(&mut self, id: i64) {
+        let paths = self.playlist_paths(id);
+        let Some(first) = paths.first() else {
+            return;
+        };
+        self.queue.clear();
+        self.open_in_new_tab(first);
+        self.attach_playlist(id);
+    }
+
+    /// Makes playlist `id` the visible tab's context (the tab shows one of its videos).
+    pub(super) fn attach_playlist(&mut self, id: i64) {
+        let paths = self.playlist_paths(id);
+        let name = {
+            let home = self.home.lock().unwrap();
+            home.playlists
+                .iter()
+                .find(|p| p.id == id)
+                .map(|p| p.name.clone())
+        };
+        for p in &paths {
+            self.ensure_thumb(p);
+        }
+        self.tab_mut().context = Some(crate::tab::PlaylistContext {
+            id,
+            name: name.unwrap_or_default(),
+            paths,
+        });
     }
 
     /// The id of the playlist at `index` in the sidebar / Library order.

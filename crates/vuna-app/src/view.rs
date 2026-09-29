@@ -46,8 +46,8 @@ pub fn sync(app: &App) {
     let panel_sig = {
         use std::hash::{Hash, Hasher};
         let mut h = std::collections::hash_map::DefaultHasher::new();
-        files.len().hash(&mut h);
-        files.first().hash(&mut h);
+        // The whole list, not just its ends: dragging rows changes only the order (D-060).
+        files.hash(&mut h);
         current.hash(&mut h);
         app.sibling_thumbs.lock().unwrap().len().hash(&mut h);
         app.queue.hash(&mut h);
@@ -146,11 +146,26 @@ pub fn sync(app: &App) {
             queued,
         );
     }
-    let folder_name = app
-        .current_path()
-        .and_then(|p| p.parent().map(crate::folder::file_name))
-        .unwrap_or_default();
+    // The panel's title: the playlist the video was started from, else its folder.
+    let in_playlist = app.panel_in_playlist();
+    let folder_name = match &app.tab().context {
+        Some(ctx) if in_playlist => ctx.name.clone(),
+        _ => app
+            .current_path()
+            .and_then(|p| p.parent().map(crate::folder::file_name))
+            .unwrap_or_default(),
+    };
     ui.set_folder_name(folder_name.into());
+    if ui.get_panel_playlist() != in_playlist {
+        ui.set_panel_playlist(in_playlist);
+    }
+    let sort = app.panel_sort_index();
+    if ui.get_panel_sort() != sort {
+        ui.set_panel_sort(sort);
+    }
+    if ui.get_autoplay() != app.autoplay_on() {
+        ui.set_autoplay(app.autoplay_on());
+    }
     let markers = app.tab().markers();
     let current_marker = markers.iter().rposition(|m| m.time <= st.position + 1e-3);
     let strings = ui.global::<Strings>();

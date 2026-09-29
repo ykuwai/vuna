@@ -67,6 +67,18 @@ pub struct Tab {
     pub end_handled: bool,
     /// The path last handed to mpv (differs from `path` after a rename that didn't reopen).
     pub mpv_path: Option<PathBuf>,
+    /// The playlist this video was started from. While it is set, the side panel lists the
+    /// playlist instead of the folder and autoplay goes on in the playlist (D-060).
+    pub context: Option<PlaylistContext>,
+}
+
+/// A playlist being played through in a tab: its videos in the playlist's own order, without
+/// the files that were missing when it started.
+#[derive(Clone, Debug)]
+pub struct PlaylistContext {
+    pub id: i64,
+    pub name: String,
+    pub paths: Vec<PathBuf>,
 }
 
 impl Tab {
@@ -105,6 +117,7 @@ impl Tab {
             details_recorded: false,
             end_handled: false,
             mpv_path: None,
+            context: None,
         })
     }
 
@@ -255,6 +268,18 @@ impl Tab {
         // A new file replaces the one being brought back.
         self.waking = None;
         self.queued.borrow_mut().clear();
+    }
+
+    /// The video reached its end just now and nothing has dealt with it yet (autoplay and the
+    /// queue call this once per ending; playback leaving the end arms it again). A tab that is
+    /// waking, or opening another file, has an old snapshot and never ends.
+    pub fn take_ended(&mut self) -> bool {
+        if self.is_waking() || self.opening.is_some() {
+            return false;
+        }
+        let ended = self.state.eof && self.loaded && !self.end_handled && self.state_is_current();
+        self.end_handled = self.state.eof;
+        ended
     }
 
     /// mpv's state is about the file this tab holds. Right after a new file is chosen in the
