@@ -108,7 +108,17 @@ pub(crate) const V5: &str = "
 ALTER TABLE bookmark ADD COLUMN favorite INTEGER NOT NULL DEFAULT 0;
 ";
 
-const MIGRATIONS: &[&str] = &[V1, V2, V3, V4, V5];
+/// The user's order of playlists (the Library page and the sidebar), ascending. Existing
+/// playlists keep the order they were shown in until now: most recently changed first.
+pub(crate) const V6: &str = "
+ALTER TABLE playlist ADD COLUMN sort REAL NOT NULL DEFAULT 0;
+UPDATE playlist SET sort = (
+    SELECT COUNT(*) FROM playlist q
+    WHERE q.updated_at > playlist.updated_at
+       OR (q.updated_at = playlist.updated_at AND q.id > playlist.id));
+";
+
+const MIGRATIONS: &[&str] = &[V1, V2, V3, V4, V5, V6];
 
 /// The schema version this build writes.
 pub(crate) const LATEST: i64 = MIGRATIONS.len() as i64;

@@ -5,6 +5,7 @@ import { Icons } from "icons.slint";
 import { PanelItem } from "panel.slint";
 import { Hero, Intro } from "welcome.slint";
 import { PreviewState } from "preview.slint";
+import { PlaylistGrid, PlaylistTile } from "library.slint";
 
 export struct RecentItem {
     title: string,
@@ -59,6 +60,15 @@ component RecentCard inherits Rectangle {
     // `section` and `index` name the card (see PreviewState.key).
     in property <int> section;
     in property <int> index;
+    // Drag to reorder (a playlist's videos): `drag` reports the pointer's offset since the press,
+    // `drop` the release. `lifted` is the copy that follows the pointer.
+    in property <bool> reorderable;
+    in property <bool> lifted;
+    in property <bool> interactive: true;
+    callback drag(length, length);
+    callback drop;
+    property <bool> dragging;
+    property <bool> dropped;
     property <bool> previewing: PreviewState.ready && PreviewState.key == "\{root.section}:\{root.index}";
     // Every touch area of the card: moving between them keeps the preview going.
     property <bool> hovered: card-ta.has-hover || remove-ta.has-hover || bar-ta.has-hover || mute-ta.has-hover || cc-ta.has-hover;
@@ -74,7 +84,7 @@ component RecentCard inherits Rectangle {
     }
     Timer {
         interval: 600ms;
-        running: root.hovered && !root.asked && !root.leaving;
+        running: root.hovered && !root.asked && !root.leaving && !card-ta.pressed;
         triggered => {
             root.asked = true;
             PreviewState.start(root.section, root.index, thumb.width, thumb.height);
@@ -95,11 +105,40 @@ component RecentCard inherits Rectangle {
 
     // The whole card (thumbnail and text) opens the video.
     card-ta := TouchArea {
-        mouse-cursor: MouseCursor.pointer;
+        enabled: root.interactive;
+        mouse-cursor: root.dragging ? MouseCursor.grabbing : MouseCursor.pointer;
+        // Whichever of the release and the click comes first ends a drag; the other one must
+        // not also open the video.
         clicked => {
-            root.clicked();
+            if root.dragging {
+                root.dragging = false;
+                root.dropped = true;
+                root.drop();
+            } else if !root.dropped {
+                root.clicked();
+            }
+        }
+        moved => {
+            if root.reorderable && self.pressed {
+                if root.dragging || abs(self.mouse-x - self.pressed-x) > 6px || abs(self.mouse-y - self.pressed-y) > 6px {
+                    if !root.dragging && root.asked {
+                        root.asked = false;
+                        PreviewState.end();
+                    }
+                    root.dragging = true;
+                    root.drag(self.mouse-x - self.pressed-x, self.mouse-y - self.pressed-y);
+                }
+            }
         }
         pointer-event(e) => {
+            if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                root.dropped = false;
+            }
+            if e.button == PointerEventButton.left && e.kind == PointerEventKind.up && root.dragging {
+                root.dragging = false;
+                root.dropped = true;
+                root.drop();
+            }
             if e.button == PointerEventButton.right && e.kind == PointerEventKind.up {
                 root.menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
             }
@@ -114,6 +153,9 @@ component RecentCard inherits Rectangle {
         border-radius: 10px;
         clip: true;
         background: Theme.surface-raised;
+        drop-shadow-blur: root.lifted ? 28px : 0px;
+        drop-shadow-offset-y: root.lifted ? 10px : 0px;
+        drop-shadow-color: root.lifted ? #000000cc : transparent;
         if !root.item.has-thumb: Image {
             source: Icons.movie;
             width: 36px;
@@ -551,29 +593,95 @@ component RelatedRow inherits Rectangle {
 }
 
 
-// A grid of cards, positioned by index (Slint has no wrapping layout).
+// A grid of cards, positioned by index (Slint has no wrapping layout). With `reorderable`, a card
+// can be dragged to another place: the others make room, and `reorder` reports the move.
 component CardGrid inherits Rectangle {
     in property <[RecentItem]> items;
     in property <length> column-width;
     callback open(int);
     callback remove(int);
     callback menu(int, length, length);
+    callback reorder(int, int);            // from, to
     in property <bool> removable: true;
-    // Which grid this is (-1 recent, -2 a page), for hover previews.
+    in property <bool> reorderable;
+    // Only this many rows (0 = all): a strip on the Library page.
+    in property <int> max-rows: 0;
+    // Which grid this is (-1 recent, -2 a page, -3 the queue), for hover previews.
     in property <int> section;
-    property <int> columns: max(1, floor((self.width + 16px) / (240px + 16px)));
+    in property <length> min-card: 240px;
+    property <int> columns: max(1, floor((self.width + 16px) / (root.min-card + 16px)));
     property <length> card-width: (self.width - (self.columns - 1) * 16px) / self.columns;
     property <length> card-height: self.card-width * 9 / 16 + 64px;
-    height: ceil(root.items.length / self.columns) * (self.card-height + 20px);
+    property <int> shown: root.max-rows > 0 ? min(root.items.length, root.max-rows * root.columns) : root.items.length;
+    height: ceil(root.shown / self.columns) * (self.card-height + 20px);
+
+    // The drag in progress (see PlaylistGrid, which works the same way).
+    property <int> drag-from: -1;
+    property <int> drag-to: -1;
+    property <length> drag-dx;
+    property <length> drag-dy;
+    property <bool> settling;
+    Timer {
+        interval: 80ms;
+        running: root.settling;
+        triggered => {
+            root.settling = false;
+        }
+    }
+    pure function slot-x(slot: int) -> length {
+        return mod(slot, root.columns) * (root.card-width + 16px);
+    }
+    pure function slot-y(slot: int) -> length {
+        return floor(slot / root.columns) * (root.card-height + 20px);
+    }
+    pure function shown-at(i: int) -> int {
+        if root.drag-from < 0 {
+            return i;
+        }
+        if i == root.drag-from {
+            // The dragged one stays put (hidden): its pointer offsets are measured from there.
+            return i;
+        }
+        if root.drag-from < i && i <= root.drag-to {
+            return i - 1;
+        }
+        if root.drag-to <= i && i < root.drag-from {
+            return i + 1;
+        }
+        return i;
+    }
+    pure function landing(i: int, dx: length, dy: length) -> int {
+        let col = clamp(floor((root.slot-x(i) + dx + root.card-width / 2) / (root.card-width + 16px)), 0, root.columns - 1);
+        let row = max(0, floor((root.slot-y(i) + dy + root.card-height / 2) / (root.card-height + 20px)));
+        return clamp(row * root.columns + col, 0, root.items.length - 1);
+    }
+
+    // Where the dragged card will land.
+    if root.drag-from >= 0: Rectangle {
+        x: root.slot-x(root.drag-to);
+        y: root.slot-y(root.drag-to);
+        animate x, y { duration: Theme.hover; easing: Ease.standard; }
+        width: root.card-width;
+        height: root.card-width * 9 / 16;
+        border-radius: 10px;
+        background: Theme.accent.transparentize(90%);
+        border-width: 2px;
+        border-color: Theme.accent.transparentize(40%);
+    }
+
     for item[i] in root.items: RecentCard {
-        x: mod(i, root.columns) * (root.card-width + 16px);
-        y: floor(i / root.columns) * (root.card-height + 20px);
-        // Cards slide into the gap when one is removed.
-        animate x, y { duration: 280ms; easing: Ease.standard; }
+        x: root.slot-x(root.shown-at(i));
+        y: root.slot-y(root.shown-at(i));
+        // Cards slide into the gap when one is removed or moved (at once right after a drop:
+        // the list is already in its new order).
+        animate x, y { duration: root.settling ? 0ms : 280ms; easing: Ease.standard; }
         width: root.card-width;
         height: root.card-height;
+        visible: i < root.shown;
+        opacity: i == root.drag-from ? 0 : 1;
         item: item;
         removable: root.removable;
+        reorderable: root.reorderable;
         clicked => {
             root.open(i);
         }
@@ -583,8 +691,35 @@ component CardGrid inherits Rectangle {
         menu(x, y) => {
             root.menu(i, x, y);
         }
+        drag(dx, dy) => {
+            root.drag-from = i;
+            root.drag-dx = dx;
+            root.drag-dy = dy;
+            root.drag-to = root.landing(i, dx, dy);
+        }
+        drop => {
+            root.settling = true;
+            if root.drag-to != root.drag-from {
+                root.reorder(root.drag-from, root.drag-to);
+            }
+            root.drag-from = -1;
+        }
         section: root.section;
         index: i;
+    }
+
+    // The dragged card, lifted, following the pointer (drawn last, so above the others).
+    if root.drag-from >= 0: RecentCard {
+        x: root.slot-x(root.drag-from) + root.drag-dx;
+        y: root.slot-y(root.drag-from) + root.drag-dy;
+        width: root.card-width;
+        height: root.card-height;
+        item: root.items[root.drag-from];
+        removable: false;
+        lifted: true;
+        interactive: false;
+        section: -100;
+        index: -1;
     }
 }
 
@@ -789,7 +924,7 @@ component Breadcrumb inherits HorizontalLayout {
 }
 
 export component StartScreen inherits Rectangle {
-    in-out property <int> page;               // 0 Home, 1 History, 2 Folder, 3 Favorites, 4 Playlist
+    in-out property <int> page;               // 0 Home, 1 History, 2 Folder, 3 Favorites, 4 Playlist, 5 Library
     in property <string> page-title;          // folder name on the Folder page
     in property <[RecentItem]> recent;
     in property <[FolderSection]> folders;
@@ -800,13 +935,26 @@ export component StartScreen inherits Rectangle {
     in property <bool> page-folder-saved;     // the folder page is (inside) a sidebar folder
     in property <[string]> suggested;         // OS folders to offer (names only)
     in property <bool> show-intro;
+    // Library page: the playlists, the window's queue (page-videos holds recent favorites).
+    in property <[PlaylistTile]> playlists;
+    in property <[RecentItem]> queue;
+    in property <int> favorites-total;
+    callback open-playlist(int);
+    callback play-playlist(int);
+    callback playlist-menu(int, length, length);
+    callback create-playlist(string);
+    callback move-playlist(int, int);
+    callback done-editing;
+    callback open-queued(int);
+    callback reorder-video(int, int);         // a playlist page's videos: from, to
+    callback page-menu(length, length);       // the playlist page's more button
     callback open-file;
     callback add-folder;
     callback add-suggested(int);
     callback dismiss-intro;
     callback show-shortcuts;
     callback open-settings;
-    callback nav(int);                        // 0 Home, 1 History
+    callback nav(int);                        // as `page`
     callback open-recent(int);
     callback remove-recent(int);
     callback open-folder-video(int, int);     // section, index
@@ -848,7 +996,7 @@ export component StartScreen inherits Rectangle {
                     }
                     if root.page != 2: Text {
                         horizontal-stretch: 1;
-                        text: root.page == 0 ? "" : root.page == 1 ? @tr("History") : root.page == 3 ? @tr("Favorites") : root.page-title;
+                        text: root.page == 0 ? "" : root.page == 1 ? @tr("History") : root.page == 3 ? @tr("Favorites") : root.page == 5 ? @tr("Library") : root.page-title;
                         color: Theme.text;
                         font-size: 22px;
                         font-weight: 700;
@@ -891,6 +1039,27 @@ export component StartScreen inherits Rectangle {
                         text: @tr("Play all");
                         clicked => {
                             root.play-all();
+                        }
+                    }
+                    // The playlist's own menu: rename, move, delete.
+                    if root.page == 4: Rectangle {
+                        width: 40px;
+                        height: 40px;
+                        border-radius: 20px;
+                        background: page-more-ta.has-hover ? #ffffff14 : transparent;
+                        Image {
+                            source: Icons.more;
+                            width: 22px;
+                            height: 22px;
+                            colorize: Theme.text;
+                        }
+                        page-more-ta := TouchArea {
+                            mouse-cursor: MouseCursor.pointer;
+                            accessible-role: button;
+                            accessible-label: @tr("More actions");
+                            clicked => {
+                                root.page-menu(self.absolute-position.x, self.absolute-position.y + self.height + 4px);
+                            }
                         }
                     }
                     if root.page == 2 && !root.page-folder-saved: GhostButton {
@@ -1041,6 +1210,161 @@ export component StartScreen inherits Rectangle {
                     }
                 }
 
+                // ---- Library: playlists, the queue, favorites and history at a glance ----
+                if root.page == 5: VerticalLayout {
+                    spacing: 36px;
+                    VerticalLayout {
+                        spacing: 14px;
+                        HorizontalLayout {
+                            spacing: 10px;
+                            SectionTitle {
+                                text: @tr("Playlists");
+                                vertical-alignment: center;
+                            }
+                            if root.playlists.length > 0: Text {
+                                text: root.playlists.length;
+                                color: Theme.text-muted;
+                                font-size: 13px;
+                                vertical-alignment: center;
+                            }
+                            Rectangle {
+                                horizontal-stretch: 1;
+                            }
+                            if root.playlists.length > 1: Text {
+                                text: @tr("Drag to reorder");
+                                color: Theme.text-muted;
+                                font-size: 12px;
+                                vertical-alignment: center;
+                            }
+                        }
+                        PlaylistGrid {
+                            tiles: root.playlists;
+                            min-card: 200px;
+                            open(i) => {
+                                root.open-playlist(i);
+                            }
+                            play(i) => {
+                                root.play-playlist(i);
+                            }
+                            menu(i, x, y) => {
+                                root.playlist-menu(i, x, y);
+                            }
+                            create(name) => {
+                                root.create-playlist(name);
+                            }
+                            done-editing => {
+                                root.done-editing();
+                            }
+                            move(from, to) => {
+                                root.move-playlist(from, to);
+                            }
+                        }
+                    }
+                    if root.queue.length > 0: VerticalLayout {
+                        spacing: 12px;
+                        HorizontalLayout {
+                            spacing: 10px;
+                            SectionTitle {
+                                text: @tr("Queue");
+                                vertical-alignment: center;
+                            }
+                            Text {
+                                horizontal-stretch: 1;
+                                text: @tr("{} up next in this window", root.queue.length);
+                                color: Theme.text-muted;
+                                font-size: 13px;
+                                vertical-alignment: center;
+                            }
+                        }
+                        CardGrid {
+                            items: root.queue;
+                            removable: false;
+                            max-rows: 1;
+                            min-card: 200px;
+                            section: -3;
+                            open(i) => {
+                                root.open-queued(i);
+                            }
+                            menu(i, x, y) => {
+                                root.item-menu(-3, i, x, y);
+                            }
+                        }
+                    }
+                    VerticalLayout {
+                        spacing: 12px;
+                        HorizontalLayout {
+                            spacing: 10px;
+                            SectionTitle {
+                                text: @tr("Favorites");
+                                vertical-alignment: center;
+                            }
+                            Text {
+                                horizontal-stretch: 1;
+                                text: root.favorites-total > 0 ? root.favorites-total : "";
+                                color: Theme.text-muted;
+                                font-size: 13px;
+                                vertical-alignment: center;
+                            }
+                            if root.favorites-total > 0: LinkButton {
+                                text: @tr("See all");
+                                clicked => {
+                                    root.nav(3);
+                                }
+                            }
+                        }
+                        if root.page-videos.length > 0: CardGrid {
+                            items: root.page-videos;
+                            removable: false;
+                            max-rows: 1;
+                            min-card: 200px;
+                            section: -2;
+                            open(i) => {
+                                root.open-page-video(i);
+                            }
+                            menu(i, x, y) => {
+                                root.item-menu(-2, i, x, y);
+                            }
+                        }
+                        if root.page-videos.length == 0 && !root.page-loading: Text {
+                            text: @tr("Press s while watching, or right-click a video, to add it here.");
+                            color: Theme.text-muted;
+                            font-size: 13px;
+                            wrap: word-wrap;
+                        }
+                    }
+                    if root.recent.length > 0: VerticalLayout {
+                        spacing: 12px;
+                        HorizontalLayout {
+                            SectionTitle {
+                                horizontal-stretch: 1;
+                                text: @tr("History");
+                                vertical-alignment: center;
+                            }
+                            LinkButton {
+                                text: @tr("See all");
+                                clicked => {
+                                    root.nav(1);
+                                }
+                            }
+                        }
+                        CardGrid {
+                            items: root.recent;
+                            max-rows: 1;
+                            min-card: 200px;
+                            section: -1;
+                            open(i) => {
+                                root.open-recent(i);
+                            }
+                            remove(i) => {
+                                root.remove-recent(i);
+                            }
+                            menu(i, x, y) => {
+                                root.item-menu(-1, i, x, y);
+                            }
+                        }
+                    }
+                }
+
                 // ---- Folder page: subfolders first ----
                 if root.page == 2 && root.page-folders.length > 0: SectionTitle {
                     text: @tr("Folders");
@@ -1059,9 +1383,13 @@ export component StartScreen inherits Rectangle {
                 }
 
                 // ---- History / Folder pages ----
-                if root.page != 0: CardGrid {
+                if root.page != 0 && root.page != 5: CardGrid {
                     items: root.page-videos;
                     removable: root.page == 1;
+                    reorderable: root.page == 4;
+                    reorder(from, to) => {
+                        root.reorder-video(from, to);
+                    }
                     open(i) => {
                         root.open-page-video(i);
                     }
@@ -1075,7 +1403,7 @@ export component StartScreen inherits Rectangle {
                     }
                     section: -2;
                 }
-                if root.page != 0 && !root.page-loading && root.page-videos.length == 0 && root.page-folders.length == 0: Text {
+                if root.page != 0 && root.page != 5 && !root.page-loading && root.page-videos.length == 0 && root.page-folders.length == 0: Text {
                     text: root.page == 1 ? @tr("Nothing watched yet")
                         : root.page == 3 ? @tr("No favorites yet. Right-click a video to add it.")
                         : root.page == 4 ? @tr("This playlist is empty. Right-click a video to add it.")

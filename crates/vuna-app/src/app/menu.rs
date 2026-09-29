@@ -71,6 +71,19 @@ fn field(action: &str, text: &str) -> ContextItem {
     }
 }
 
+/// "Move up" / "Move down" for the item at `at` of `count`, where it can move.
+fn move_items(at: Option<usize>, count: usize) -> Vec<ContextItem> {
+    let Some(at) = at else { return Vec::new() };
+    let mut items = Vec::new();
+    if at > 0 {
+        items.push(item("move-up"));
+    }
+    if at + 1 < count {
+        items.push(item("move-down"));
+    }
+    items
+}
+
 /// An item with a divider above it.
 fn after_line(action: &str) -> ContextItem {
     ContextItem {
@@ -88,6 +101,11 @@ impl App {
         let target = match kind {
             "video" => Target::Video {
                 time: self.state().position,
+            },
+            // The Library page's queue strip: the same actions as the queue panel.
+            "item" if a == -3 => match self.queue.get(index) {
+                Some(p) => Target::Queued(p.clone()),
+                None => return,
             },
             "item" => match self.home_video(a, index) {
                 Some(path) => Target::HomeVideo { section: a, path },
@@ -128,9 +146,14 @@ impl App {
                 Some(f) => Target::Tree(f.path.clone()),
                 None => return,
             },
-            "playlist" => match self.home.lock().unwrap().playlists.get(first) {
-                Some(p) => Target::Playlist(p.id),
+            "playlist" => match self.playlist_at(first) {
+                Some(id) => Target::Playlist(id),
                 None => return,
+            },
+            // The more button on a playlist's page.
+            "this-playlist" => match self.page {
+                Page::Playlist(id) => Target::Playlist(id),
+                _ => return,
             },
             "add-folder" => {
                 let suggested: Vec<PathBuf> = self
@@ -286,6 +309,16 @@ impl App {
                     items.push(after_line("remove-history"));
                 }
                 if section == -2 && matches!(self.page, Page::Playlist(_)) {
+                    let (at, count) = {
+                        let home = self.home.lock().unwrap();
+                        let at = home.page_videos.iter().position(|e| e.path == path);
+                        (at, home.page_videos.len())
+                    };
+                    let mut moves = move_items(at, count);
+                    if let Some(first) = moves.first_mut() {
+                        first.separator = true;
+                    }
+                    items.extend(moves);
                     items.push(after_line("remove-from-playlist"));
                 }
                 items
@@ -313,6 +346,7 @@ impl App {
                     } else {
                         "favorite"
                     }),
+                    item("playlists"),
                     after_line("copy-path"),
                     item("reveal"),
                 ]
@@ -370,12 +404,29 @@ impl App {
                 items.push(item("reveal"));
                 items
             }
-            Target::Playlist(_) => vec![
-                item("open-playlist"),
-                item("play-all"),
-                after_line("rename-playlist"),
-                item("delete-playlist"),
-            ],
+            Target::Playlist(id) => {
+                let (at, count, empty) = {
+                    let home = self.home.lock().unwrap();
+                    let at = home.playlists.iter().position(|p| p.id == id);
+                    let empty = at.is_some_and(|i| home.playlists[i].count == 0);
+                    (at, home.playlists.len(), empty)
+                };
+                let mut items = Vec::new();
+                // On its own page, "Open" would do nothing.
+                if !(self.showing_home && self.page == Page::Playlist(id)) {
+                    items.push(item("open-playlist"));
+                }
+                if !empty {
+                    items.push(item("play-all"));
+                }
+                items.push(after_line("rename-playlist"));
+                if let Some(first) = items.first_mut() {
+                    first.separator = false;
+                }
+                items.extend(move_items(at, count));
+                items.push(after_line("delete-playlist"));
+                items
+            }
             Target::Tree(_) => {
                 let Some(dir) = path else { return Vec::new() };
                 let saved = self
@@ -734,15 +785,42 @@ impl App {
                 }
             }
             ("play-all", _) => {
-                if let (Some(id), Some(lib)) = (self.playlist_id(&target), self.library.clone()) {
-                    let paths: Vec<PathBuf> = lib
-                        .playlist_items(id)
-                        .unwrap_or_default()
-                        .into_iter()
-                        .map(|k| k.path)
-                        .filter(|p| p.is_file())
-                        .collect();
-                    self.play_paths(&paths);
+                if let Some(id) = self.playlist_id(&target) {
+                    self.play_playlist(id);
+                }
+            }
+            ("move-up" | "move-down", Target::Playlist(id)) => {
+                let at = self
+                    .home
+                    .lock()
+                    .unwrap()
+                    .playlists
+                    .iter()
+                    .position(|p| p.id == *id);
+                if let Some(at) = at {
+                    let to = if action == "move-up" {
+                        at.saturating_sub(1)
+                    } else {
+                        at + 1
+                    };
+                    self.move_playlist(at, to);
+                }
+            }
+            ("move-up" | "move-down", Target::HomeVideo { path, .. }) => {
+                let at = self
+                    .home
+                    .lock()
+                    .unwrap()
+                    .page_videos
+                    .iter()
+                    .position(|e| e.path == *path);
+                if let Some(at) = at {
+                    let to = if action == "move-up" {
+                        at.saturating_sub(1)
+                    } else {
+                        at + 1
+                    };
+                    self.move_page_video(at, to);
                 }
             }
             ("rename-playlist", _) => {
@@ -773,9 +851,10 @@ impl App {
                     if let Err(e) = lib.delete_playlist(id) {
                         tracing::warn!("delete_playlist: {e}");
                     }
-                    // Leave its page if it's the one on screen; a playing video keeps playing.
+                    // Leave its page for the Library if it's the one on screen; a playing video
+                    // keeps playing.
                     if self.page == Page::Playlist(id) {
-                        self.page = Page::Home;
+                        self.page = Page::Library;
                     }
                     self.refresh_history();
                 }

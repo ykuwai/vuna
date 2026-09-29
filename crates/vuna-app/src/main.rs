@@ -722,6 +722,7 @@ fn main() -> Result<(), slint::PlatformError> {
             let page = match p {
                 1 => home::Page::History,
                 3 => home::Page::Favorites,
+                5 => home::Page::Library,
                 _ => home::Page::Home,
             };
             a.borrow_mut().show_page(page);
@@ -790,7 +791,8 @@ fn main() -> Result<(), slint::PlatformError> {
     {
         let a = app.clone();
         ui.on_remove_recent(move |i| {
-            let section = if a.borrow().ui().get_home_page() == 0 {
+            // Home and the Library page remove from their history row; History from its grid.
+            let section = if matches!(a.borrow().ui().get_home_page(), 0 | 5) {
                 -1
             } else {
                 -2
@@ -833,17 +835,38 @@ fn main() -> Result<(), slint::PlatformError> {
         ui.on_play_all(move || a.borrow_mut().play_all());
         let a = app.clone();
         ui.on_open_playlist(move |i| {
-            let id = a
-                .borrow()
-                .home
-                .lock()
-                .unwrap()
-                .playlists
-                .get(i as usize)
-                .map(|p| p.id);
+            let id = a.borrow().playlist_at(i as usize);
             if let Some(id) = id {
                 a.borrow_mut().show_page(home::Page::Playlist(id));
             }
+        });
+        // Library page
+        let a = app.clone();
+        ui.on_play_playlist(move |i| {
+            let id = a.borrow().playlist_at(i as usize);
+            if let Some(id) = id {
+                a.borrow_mut().play_playlist(id);
+            }
+        });
+        let a = app.clone();
+        ui.on_create_playlist(move |name| a.borrow_mut().create_playlist(&name));
+        let a = app.clone();
+        ui.on_move_playlist(move |from, to| {
+            if let (Ok(from), Ok(to)) = (usize::try_from(from), usize::try_from(to)) {
+                a.borrow_mut().move_playlist(from, to);
+            }
+        });
+        let a = app.clone();
+        ui.on_reorder_video(move |from, to| {
+            if let (Ok(from), Ok(to)) = (usize::try_from(from), usize::try_from(to)) {
+                a.borrow_mut().move_page_video(from, to);
+            }
+        });
+        let a = app.clone();
+        ui.on_open_queued(move |i| {
+            let mut app = a.borrow_mut();
+            app.stop_preview();
+            app.play_queued(i as usize);
         });
     }
     app.borrow().refresh_history();

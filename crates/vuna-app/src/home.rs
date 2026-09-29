@@ -15,6 +15,8 @@ pub const FOLDER_PREVIEW: usize = 5;
 pub const HISTORY_PAGE: usize = 60;
 /// Favorites shown at once.
 pub const LIST_PAGE: usize = 500;
+/// Favorites in the Library page's strip (it shows one row of them).
+pub const LIBRARY_STRIP: usize = 12;
 
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub enum Page {
@@ -24,6 +26,8 @@ pub enum Page {
     Folder(PathBuf),
     Favorites,
     Playlist(i64),
+    /// Playlists (managed here), the queue, favorites and history at a glance.
+    Library,
 }
 
 #[derive(Clone, Debug)]
@@ -84,13 +88,18 @@ pub struct HomeData {
     pub folders: Vec<FolderSection>,
     /// Folders the user added with "Open folder" (sidebar).
     pub saved: Vec<(PathBuf, String)>,
-    /// The user's playlists (sidebar), most recently changed first.
+    /// The user's playlists (sidebar, Library), in the user's order.
     pub playlists: Vec<vuna_library::Playlist>,
+    /// Library page: each playlist's first video (its cover), parallel to `playlists`.
+    pub playlist_covers: Vec<Option<VideoEntry>>,
+    /// Library page: how many favorites there are (`page_videos` holds only the newest).
+    pub favorites_total: usize,
     /// OS folders offered for the sidebar (Downloads, Desktop, Videos) that aren't saved yet:
     /// names only, nothing in them is read until the user picks one. Shown on an empty Home
     /// and in the sidebar's "add a folder" menu.
     pub suggested: Vec<(PathBuf, String)>,
-    /// The videos of the page being shown (History, a folder, Favorites, a playlist).
+    /// The videos of the page being shown (History, a folder, Favorites, a playlist; the
+    /// newest favorites on the Library page).
     pub page_videos: Vec<VideoEntry>,
     /// A folder page's subfolders (unreadable ones left out).
     pub page_folders: Vec<SubfolderEntry>,
@@ -152,12 +161,33 @@ impl HomeData {
         }
         let playlists = lib.playlists().unwrap_or_default();
         let suggested = unsaved(suggested_folders(), &saved);
+        let (mut playlist_covers, mut favorites_total) = (Vec::new(), 0);
+        if *page == Page::Library {
+            playlist_covers = playlists
+                .iter()
+                .map(|p| {
+                    let items = lib.playlist_items(p.id).unwrap_or_default();
+                    let first = items.into_iter().find(|k| k.path.is_file())?;
+                    known_entries(lib, vec![first]).pop()
+                })
+                .collect();
+        }
         let page_videos = match page {
             Page::Home => Vec::new(),
             Page::History => known_entries(lib, lib.history(HISTORY_PAGE, 0).unwrap_or_default()),
             Page::Folder(dir) => videos_in(dir).iter().map(|p| file_entry(lib, p)).collect(),
             Page::Favorites => known_entries(lib, lib.favorites(LIST_PAGE, 0).unwrap_or_default()),
             Page::Playlist(id) => known_entries(lib, lib.playlist_items(*id).unwrap_or_default()),
+            Page::Library => {
+                let favorites: Vec<_> = lib
+                    .favorites(LIST_PAGE, 0)
+                    .unwrap_or_default()
+                    .into_iter()
+                    .filter(|k| k.path.is_file())
+                    .collect();
+                favorites_total = favorites.len();
+                known_entries(lib, favorites.into_iter().take(LIBRARY_STRIP).collect())
+            }
         };
         let page_folders = match page {
             Page::Folder(dir) => subfolders(dir)
@@ -181,6 +211,8 @@ impl HomeData {
             folders,
             saved,
             playlists,
+            playlist_covers,
+            favorites_total,
             suggested,
             page_videos,
             page_folders,
@@ -194,6 +226,7 @@ impl HomeData {
         self.page_folders
             .iter_mut()
             .filter_map(|f| f.cover.as_mut())
+            .chain(self.playlist_covers.iter_mut().flatten())
             .chain(self.page_videos.iter_mut())
             .chain(self.recent.iter_mut())
             .chain(self.folders.iter_mut().flat_map(|f| f.videos.iter_mut()))
