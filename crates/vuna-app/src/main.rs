@@ -734,6 +734,7 @@ fn main() -> Result<(), slint::PlatformError> {
         };
         apply(prefs.borrow().accent);
         ui.set_show_intro(!prefs.borrow().intro_dismissed);
+        ui.set_round_caption(cfg!(target_os = "linux"));
         ui.set_cmd_key(
             if cfg!(target_os = "macos") {
                 "⌘"

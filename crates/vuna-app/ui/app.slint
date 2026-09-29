@@ -164,6 +164,8 @@ export component AppWindow inherits Window {
     in property <[string]> suggested-folders;
     in-out property <bool> show-intro;
     in-out property <bool> shortcuts-open;
+    /// Linux draws small round caption buttons; Windows and macOS the flat wide ones.
+    in property <bool> round-caption;
     in property <string> cmd-key: "Ctrl";
     in property <string> chapter-key: "Ctrl";
     in property <string> alt-key: "Alt";     // "⌥" on macOS
@@ -248,7 +250,7 @@ export component AppWindow inherits Window {
     // Almost direct while dragging (a snap to the rail still glides), the usual ease otherwise.
     animate left-shown { duration: root.sidebar-resizing ? 60ms : Theme.hover; easing: Ease.standard; }
     out property <length> video-shown-width: root.width - root.left-shown - root.panel-shown;
-    out property <length> top-inset: root.fullscreen ? 0px : 36px;
+    out property <length> top-inset: root.fullscreen ? 0px : 52px;
 
     // ---- to Rust ----
     out property <bool> pointer-over-controls: controls-ta.has-hover || seek.active || volume.hovered || root.settings-open;
@@ -889,6 +891,7 @@ export component AppWindow inherits Window {
         width: root.width;
         title: root.media-title == "" ? "vuna" : root.media-title;
         maximized: root.is-maximized;
+        round-caption: root.round-caption;
         // Always a solid bar, like a browser's tab strip; only full screen hides it.
         solid: true;
         tabs: root.tab-items;
