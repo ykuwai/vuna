@@ -48,13 +48,16 @@ impl WindowSync {
     fn attach(_: &winit::window::Window) -> Option<Self> {
         None
     }
-    fn take_request(&self) -> Option<u64> {
+    fn take_request(&self) -> Option<(u64, Instant)> {
         None
     }
     fn answer(&self, _: u64) {}
 }
 
-/// While resizing, a redraw this soon after a frame of the same size is dropped.
+/// While resizing, a redraw this soon after the end of a frame of the same size is dropped.
+/// Counted from the end, so that the window manager's next size (which it sends a few ms after
+/// the sync answer) finds the renderer idle instead of busy repeating the last size, e.g. for a
+/// new video frame; the video frame is drawn with the next size anyway.
 const MIN_REPEAT: Duration = Duration::from_millis(16);
 /// A sync request is answered at the latest this long after it arrived, drawn or not (e.g. the
 /// frame was skipped): a window manager that waits too long gives up on the protocol.
@@ -72,7 +75,7 @@ pub struct Pacer {
     armed: Cell<Option<(u64, Instant, bool)>>,
     answer_queued: Cell<bool>,
     fallback: slint::Timer,
-    /// Start and size of the last frame.
+    /// End and size of the last frame (its start while it is being drawn).
     last_frame: Cell<Option<(Instant, (u32, u32))>>,
 }
 
@@ -99,9 +102,12 @@ impl Pacer {
     ) -> EventResult {
         use winit::event::WindowEvent as E;
         if !self.attached.replace(true) {
-            window.with_winit_window(|w: &winit::window::Window| {
-                *self.sync.borrow_mut() = WindowSync::attach(w);
-            });
+            // `VUNA_RESIZE_SYNC=0` leaves the protocol off (for comparing, or a misbehaving WM).
+            if std::env::var_os("VUNA_RESIZE_SYNC").is_none_or(|v| v != "0") {
+                window.with_winit_window(|w: &winit::window::Window| {
+                    *self.sync.borrow_mut() = WindowSync::attach(w);
+                });
+            }
             let on = self.sync.borrow().is_some();
             note(|| format!("window manager resize sync: {}", if on { "on" } else { "off" }));
         }
@@ -148,11 +154,17 @@ impl Pacer {
 
     /// Moves a request noted by the Xlib hook over to us.
     fn collect_request(self: &Rc<Self>) {
-        let Some(value) = self.sync.borrow().as_ref().and_then(WindowSync::take_request) else {
+        let Some((value, read)) = self.sync.borrow().as_ref().and_then(WindowSync::take_request)
+        else {
             return;
         };
-        let now = Instant::now();
-        note(|| format!("sync request {value}"));
+        let now = read;
+        note(|| {
+            format!(
+                "sync request {value} (read by Xlib {:.1} ms ago)",
+                ms(read.elapsed())
+            )
+        });
         // One request is outstanding at a time; an older one still here was never drawn.
         if let Some((old, _, _)) = self.armed.take() {
             self.answer(old, "superseded");
@@ -177,6 +189,9 @@ impl Pacer {
 
     /// The renderer finished a frame; it is swapped right after this returns.
     pub fn frame_end(self: &Rc<Self>) {
+        if let Some((_, size)) = self.last_frame.get() {
+            self.last_frame.set(Some((Instant::now(), size)));
+        }
         if !self.armed.get().is_some_and(|(_, _, drawn)| drawn) || self.answer_queued.replace(true)
         {
             return;

@@ -14,6 +14,7 @@
 
 use slint::winit_030::winit;
 use std::sync::{Mutex, OnceLock};
+use std::time::Instant;
 use x11_dl::xlib;
 use x11rb::connection::{Connection, RequestConnection};
 use x11rb::protocol::sync::{self, ConnectionExt as _};
@@ -21,8 +22,9 @@ use x11rb::protocol::xproto::{self, ConnectionExt as _};
 use x11rb::rust_connection::RustConnection;
 use x11rb::wrapper::ConnectionExt as _;
 
-/// The latest sync request per window, `(window, value)`, written by the Xlib hook.
-static REQUESTS: Mutex<Vec<(u32, u64)>> = Mutex::new(Vec::new());
+/// The latest sync request per window, `(window, value, when Xlib read it)`, written by the
+/// Xlib hook.
+static REQUESTS: Mutex<Vec<(u32, u64, Instant)>> = Mutex::new(Vec::new());
 /// What the hook needs: the atoms it matches and the converter it wraps.
 static HOOK: OnceLock<Hook> = OnceLock::new();
 
@@ -58,8 +60,8 @@ unsafe extern "C" fn on_client_message(
             let hi = message.data.get_long(3) as u64 & 0xffff_ffff;
             let window = message.window as u32;
             if let Ok(mut requests) = REQUESTS.lock() {
-                requests.retain(|(w, _)| *w != window);
-                requests.push((window, hi << 32 | lo));
+                requests.retain(|(w, _, _)| *w != window);
+                requests.push((window, hi << 32 | lo, Instant::now()));
             }
         }
     }
@@ -180,11 +182,12 @@ impl WindowSync {
         })
     }
 
-    /// The value of the window manager's latest unanswered request, if any.
-    pub fn take_request(&self) -> Option<u64> {
+    /// The value of the window manager's latest unanswered request and when Xlib read it.
+    pub fn take_request(&self) -> Option<(u64, Instant)> {
         let mut requests = REQUESTS.lock().ok()?;
-        let at = requests.iter().position(|(w, _)| *w == self.window)?;
-        Some(requests.swap_remove(at).1)
+        let at = requests.iter().position(|(w, _, _)| *w == self.window)?;
+        let (_, value, read) = requests.swap_remove(at);
+        Some((value, read))
     }
 
     /// Tells the window manager the frame for request `value` is on screen.
