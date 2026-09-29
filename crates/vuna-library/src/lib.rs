@@ -16,10 +16,11 @@
 //!   [`Library::favorites`] or [`Library::playlist_items`] until a path is known for them
 //!   (opened, or remembered with [`Library::remember_path`]).
 //! - A known path is either watched (the file was opened there: it is in the watch history) or
-//!   only remembered (where a media that is in a playlist or the favorites lives). The history,
-//!   `search("")` and the recent folders list only watched paths; favorites, playlists and
-//!   non-empty searches use any known path. A media in neither the history nor a playlist nor
-//!   the favorites keeps no path.
+//!   only remembered (where a media that is in a playlist, the favorites or marked not
+//!   interested lives). The history, `search("")` and the recent folders list only watched
+//!   paths; favorites, playlists, the not-interested marks and non-empty searches use any known
+//!   path. A media in neither the history nor a playlist nor the favorites, and not marked not
+//!   interested, keeps no path.
 //! - Bookmarks have a kind: `user` (added or renamed by the user) or `scene` (found by scene
 //!   detection and replaced wholesale by [`Library::replace_scene_bookmarks`]).
 
@@ -186,13 +187,13 @@ impl Library {
     }
 
     /// Remembers that `path` holds `media` without opening it: call it with adding a file to a
-    /// playlist or the favorites, so they can list a video that was never played. The media
-    /// does not enter the watch history.
+    /// playlist or the favorites, or marking it not interested, so they can find a video that
+    /// was never played. The media does not enter the watch history.
     ///
     /// A path already known for `media` is left as it is (watched or not, same recency). A new
     /// one becomes the most recently seen path, which favorites and playlists show. Paths only
     /// remembered are forgotten again once the media is in neither a playlist nor the
-    /// favorites.
+    /// favorites and not marked not interested.
     pub fn remember_path(&self, media: &MediaId, path: &Path) -> Result<()> {
         let now = now();
         let mut conn = self.lock();
@@ -411,6 +412,74 @@ impl Library {
         }
         tx.commit().map_err(db)?;
         Ok(removed == 0)
+    }
+
+    /// Marks `media` as "not interested" (D-034) or takes the mark away. Idempotent in both
+    /// directions. Pair marking with [`Library::remember_path`], so the app can tell the file
+    /// by its path in folder listings without fingerprinting every file.
+    pub fn set_not_interested(&self, media: &MediaId, on: bool) -> Result<()> {
+        let now = now();
+        let mut conn = self.lock();
+        let tx = conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(db)?;
+        if on {
+            ensure_media(&tx, media, now)?;
+            tx.execute(
+                "INSERT OR IGNORE INTO not_interested (media, created_at) VALUES (?1, ?2)",
+                params![media.as_str(), now],
+            )
+            .map_err(db)?;
+        } else {
+            tx.execute(
+                "DELETE FROM not_interested WHERE media = ?1",
+                [media.as_str()],
+            )
+            .map_err(db)?;
+            forget_unused_paths(&tx, Some(media))?;
+        }
+        tx.commit().map_err(db)
+    }
+
+    pub fn is_not_interested(&self, media: &MediaId) -> Result<bool> {
+        let conn = self.lock();
+        conn.query_row(
+            "SELECT EXISTS (SELECT 1 FROM not_interested WHERE media = ?1)",
+            [media.as_str()],
+            |row| row.get(0),
+        )
+        .map_err(db)
+    }
+
+    /// Every media marked not interested, most recently marked first.
+    pub fn not_interested(&self) -> Result<Vec<MediaId>> {
+        let conn = self.lock();
+        let mut stmt = conn
+            .prepare_cached("SELECT media FROM not_interested ORDER BY created_at DESC, rowid DESC")
+            .map_err(db)?;
+        let ids: Vec<String> = stmt
+            .query_map([], |row| row.get(0))
+            .map_err(db)?
+            .collect::<rusqlite::Result<_>>()
+            .map_err(db)?;
+        ids.into_iter().map(parse_id).collect()
+    }
+
+    /// Every path (opened or remembered) of the media marked not interested: how a folder
+    /// listing recognizes them without fingerprinting its files.
+    pub fn not_interested_paths(&self) -> Result<Vec<PathBuf>> {
+        let conn = self.lock();
+        let mut stmt = conn
+            .prepare_cached(
+                "SELECT p.path FROM media_path p
+                 JOIN not_interested n ON n.media = p.media
+                 ORDER BY p.seq DESC",
+            )
+            .map_err(db)?;
+        stmt.query_map([], |row| row.get::<_, String>(0).map(PathBuf::from))
+            .map_err(db)?
+            .collect::<rusqlite::Result<_>>()
+            .map_err(db)
     }
 
     /// Favorites, most recently favorited first, `limit` items starting at `offset`.
@@ -817,10 +886,10 @@ impl Library {
 
     /// Removes `media` from the watch history: its resume position is forgotten and it
     /// disappears from [`Library::history`], `search("")`, the start screen and the recent
-    /// folders. Its paths are forgotten too, unless it is in a playlist or the favorites: then
-    /// they are kept as only remembered, so it stays listed there. Bookmarks, favorites,
-    /// playlist membership and the thumbnail choice are kept (they reappear if the file is
-    /// opened again).
+    /// folders. Its paths are forgotten too, unless it is in a playlist or the favorites or
+    /// marked not interested: then they are kept as only remembered, so it stays listed there
+    /// (and recognized). Bookmarks, favorites, playlist membership, the not-interested mark and
+    /// the thumbnail choice are kept (they reappear if the file is opened again).
     ///
     /// Unknown media is not an error.
     pub fn remove_from_history(&self, media: &MediaId) -> Result<()> {
@@ -842,8 +911,9 @@ impl Library {
     /// Clears the whole watch history in one transaction: the same as
     /// [`Library::remove_from_history`] for every media in [`Library::history`]. The resume
     /// positions of media in the history go, and every path except those of media in a
-    /// playlist or the favorites (kept as only remembered); bookmarks, favorites, playlist
-    /// membership, the thumbnail choice and saved or hidden folders are kept.
+    /// playlist or the favorites or marked not interested (kept as only remembered); bookmarks,
+    /// favorites, playlist membership, not-interested marks, the thumbnail choice and saved or
+    /// hidden folders are kept.
     pub fn clear_history(&self) -> Result<()> {
         let mut conn = self.lock();
         let tx = conn
@@ -1309,15 +1379,16 @@ fn ensure_media(conn: &Connection, media: &MediaId, now: i64) -> Result<()> {
 }
 
 /// Forgets the only remembered paths (`watched = 0`) of media that are now in neither a
-/// playlist nor the favorites: of `media`, or of every media when `None`. Such a path was
-/// kept only so those lists could show the video.
+/// playlist nor the favorites and not marked not interested: of `media`, or of every media
+/// when `None`. Such a path was kept only so those lists could show (or recognize) the video.
 fn forget_unused_paths(conn: &Connection, media: Option<&MediaId>) -> Result<()> {
     conn.execute(
         "DELETE FROM media_path
          WHERE watched = 0
            AND (?1 IS NULL OR media = ?1)
            AND NOT EXISTS (SELECT 1 FROM favorite f WHERE f.media = media_path.media)
-           AND NOT EXISTS (SELECT 1 FROM playlist_item i WHERE i.media = media_path.media)",
+           AND NOT EXISTS (SELECT 1 FROM playlist_item i WHERE i.media = media_path.media)
+           AND NOT EXISTS (SELECT 1 FROM not_interested n WHERE n.media = media_path.media)",
         [media.map(MediaId::as_str)],
     )
     .map_err(db)?;

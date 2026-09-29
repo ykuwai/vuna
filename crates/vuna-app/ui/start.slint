@@ -14,6 +14,7 @@ export struct RecentItem {
     thumb: image,
     has-thumb: bool,
     duration: string, // "12:34"
+    dimmed: bool,     // marked "not interested" (D-034): faded until pointed at
 }
 
 component OpenButton inherits Rectangle {
@@ -72,8 +73,9 @@ component RecentCard inherits Rectangle {
     // Carried out of the grid towards a playlist (see VideoDrag), when not reordering.
     property <bool> carrying;
     property <bool> previewing: PreviewState.ready && PreviewState.key == "\{root.section}:\{root.index}";
-    // Every touch area of the card: moving between them keeps the preview going.
-    property <bool> hovered: card-ta.has-hover || remove-ta.has-hover || bar-ta.has-hover || mute-ta.has-hover || cc-ta.has-hover;
+    // Every touch area of the card: moving between them keeps the preview going. Also read by
+    // CardGrid, which fades a card marked "not interested" until it is pointed at.
+    out property <bool> hovered: card-ta.has-hover || remove-ta.has-hover || bar-ta.has-hover || mute-ta.has-hover || cc-ta.has-hover;
     // The pointer is on the preview's seek bar: it thickens and the mini window shows.
     property <bool> bar-hot: root.previewing && bar-ta.has-hover;
     // Like YouTube: while the preview just plays, a thin translucent line flush with the bottom
@@ -668,10 +670,15 @@ component CardGrid inherits Rectangle {
     // Which grid this is (-1 recent, -2 a page, -3 the queue), for hover previews.
     in property <int> section;
     in property <length> min-card: 240px;
+    // Only the items from `first`, `count` of them (-1: to the end), laid out as if they were
+    // the whole list. Callbacks still report indices into `items`.
+    in property <int> first: 0;
+    in property <int> count: -1;
+    property <int> end: root.count < 0 ? root.items.length : min(root.items.length, root.first + root.count);
     property <int> columns: max(1, floor((self.width + 16px) / (root.min-card + 16px)));
     property <length> card-width: (self.width - (self.columns - 1) * 16px) / self.columns;
     property <length> card-height: self.card-width * 9 / 16 + 64px;
-    property <int> shown: root.max-rows > 0 ? min(root.items.length, root.max-rows * root.columns) : root.items.length;
+    property <int> shown: root.max-rows > 0 ? min(root.end - root.first, root.max-rows * root.columns) : root.end - root.first;
     height: ceil(root.shown / self.columns) * (self.card-height + 20px);
 
     // The drag in progress (see PlaylistGrid, which works the same way).
@@ -729,15 +736,15 @@ component CardGrid inherits Rectangle {
     }
 
     for item[i] in root.items: RecentCard {
-        x: root.slot-x(root.shown-at(i));
-        y: root.slot-y(root.shown-at(i));
+        x: root.slot-x(root.shown-at(i) - root.first);
+        y: root.slot-y(root.shown-at(i) - root.first);
         // Cards slide into the gap when one is removed or moved (at once right after a drop:
         // the list is already in its new order).
         animate x, y { duration: root.settling ? 0ms : 280ms; easing: Ease.standard; }
         width: root.card-width;
         height: root.card-height;
-        visible: i < root.shown;
-        opacity: i == root.drag-from ? 0 : 1;
+        visible: i >= root.first && i < root.first + root.shown;
+        opacity: i == root.drag-from ? 0 : item.dimmed && !self.hovered ? 0.45 : 1;
         item: item;
         removable: root.removable;
         reorderable: root.reorderable;
@@ -1023,6 +1030,9 @@ component SearchRow inherits Rectangle {
     border-radius: 16px;
     background: root.selected ? #ffffff17 : ta.has-hover ? #ffffff0a : transparent;
     animate background { duration: Theme.quick; }
+    // Marked "not interested": listed after the others, faded until pointed at or picked.
+    opacity: root.item.dimmed && !root.hovered && !root.selected ? 0.45 : 1;
+    animate opacity { duration: Theme.hover; }
 
     ta := TouchArea {
         mouse-cursor: MouseCursor.pointer;
@@ -1148,6 +1158,45 @@ component SearchRow inherits Rectangle {
 }
 
 // A YouTube chip: the folder page's order. The chosen one is light on dark.
+// The folded row at the bottom of a folder page that holds the videos marked "not interested"
+// (D-034). Quiet on purpose: muted text, no box, a line above it.
+component HiddenFold inherits Rectangle {
+    in property <int> count;
+    in-out property <bool> open;
+    height: 44px;
+    Rectangle {
+        y: 0;
+        height: 1px;
+        background: Theme.divider;
+    }
+    Image {
+        x: 0;
+        y: (root.height - self.height) / 2;
+        source: root.open ? Icons.expand-less : Icons.expand-more;
+        width: 20px;
+        height: 20px;
+        colorize: fold-ta.has-hover ? Theme.text : Theme.text-muted;
+    }
+    label := Text {
+        x: 26px;
+        height: root.height;
+        text: @tr("Videos marked not interested ({})", root.count);
+        color: fold-ta.has-hover ? Theme.text : Theme.text-muted;
+        font-size: 13px;
+        vertical-alignment: center;
+    }
+    fold-ta := TouchArea {
+        // Only the chevron and the words, not the whole width of the page.
+        x: 0;
+        width: label.x + label.preferred-width + 8px;
+        mouse-cursor: MouseCursor.pointer;
+        accessible-role: button;
+        clicked => {
+            root.open = !root.open;
+        }
+    }
+}
+
 component SortChip inherits Rectangle {
     in property <string> text;
     in property <bool> selected;
@@ -1188,6 +1237,10 @@ export component StartScreen inherits Rectangle {
     in property <[FolderTile]> page-folders;  // a folder page's subfolders
     in property <[Crumb]> page-crumbs;        // a folder page's breadcrumb
     in property <bool> page-loading;          // the page's lists are still being read
+    // Folder page: the last `page-hidden` of page-videos are marked "not interested"; they sit
+    // folded at the bottom, shown when `page-hidden-open`.
+    in property <int> page-hidden;
+    in-out property <bool> page-hidden-open;
     in property <bool> page-folder-saved;     // the folder page is (inside) a sidebar folder
     in property <[string]> suggested;         // OS folders to offer (names only)
     in property <bool> show-intro;
@@ -1751,6 +1804,7 @@ export component StartScreen inherits Rectangle {
                 // ---- History / Folder pages ----
                 if root.page != 0 && root.page != 5 && root.page != 6: CardGrid {
                     items: root.page-videos;
+                    count: root.page == 2 ? root.page-videos.length - root.page-hidden : -1;
                     removable: root.page == 1;
                     reorderable: root.page == 4;
                     reorder(from, to) => {
@@ -1763,6 +1817,23 @@ export component StartScreen inherits Rectangle {
                         if root.page == 1 {
                             root.remove-recent(i);
                         }
+                    }
+                    menu(i, x, y) => {
+                        root.item-menu(-2, i, x, y);
+                    }
+                    section: -2;
+                }
+                // Folder page: what the user marked not interested, folded away at the bottom.
+                if root.page == 2 && root.page-hidden > 0: HiddenFold {
+                    count: root.page-hidden;
+                    open <=> root.page-hidden-open;
+                }
+                if root.page == 2 && root.page-hidden > 0 && root.page-hidden-open: CardGrid {
+                    items: root.page-videos;
+                    first: root.page-videos.length - root.page-hidden;
+                    removable: false;
+                    open(i) => {
+                        root.open-page-video(i);
                     }
                     menu(i, x, y) => {
                         root.item-menu(-2, i, x, y);

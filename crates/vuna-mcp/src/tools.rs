@@ -506,7 +506,9 @@ impl VunaServer {
 
     #[tool(
         description = "Search the user's video library by file name, folder name and bookmark \
-        notes. Returns paths that can be passed to `open`.",
+        notes. Returns paths that can be passed to `open`. `not_interested: true` marks a video \
+        the user set aside in vuna (\"Not interested\"): still theirs to open, but prefer others \
+        when suggesting what to watch.",
         annotations(read_only_hint = true)
     )]
     async fn search_library(&self, Parameters(args): Parameters<SearchArgs>) -> CallToolResult {
@@ -690,6 +692,7 @@ fn hit_json(h: &SearchHit) -> Value {
         "media_id": h.media.as_ref().map(|id| id.as_str()),
         "duration": h.duration.map(secs),
         "duration_text": h.duration.map(|d| Clock(d).to_string()),
+        "not_interested": h.not_interested,
     })
 }
 

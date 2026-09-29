@@ -31,7 +31,7 @@ fn connection_settings() {
     assert_eq!(pragma::<i64>(&lib, "foreign_keys"), 1);
     assert_eq!(pragma::<i64>(&lib, "busy_timeout"), 5000);
     assert_eq!(pragma::<i64>(&lib, "user_version"), schema::LATEST);
-    assert_eq!(schema::LATEST, 7);
+    assert_eq!(schema::LATEST, 8);
 }
 
 #[test]
@@ -694,6 +694,52 @@ fn v6_database_migrates_in_place() {
     lib.remove_from_history(&b).unwrap();
     assert_eq!(media_ids(&lib.history(10, 0).unwrap()), vec![a]);
     assert_eq!(media_ids(&lib.playlist_items(1).unwrap()), vec![b]);
+}
+
+#[test]
+fn v7_database_migrates_in_place() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(DB_FILE);
+    let a = id(1);
+    {
+        let conn = Connection::open(&path).unwrap();
+        for step in [
+            schema::V1,
+            schema::V2,
+            schema::V3,
+            schema::V4,
+            schema::V5,
+            schema::V6,
+            schema::V7,
+        ] {
+            conn.execute_batch(step).unwrap();
+        }
+        conn.pragma_update(None, "user_version", 7).unwrap();
+        conn.execute(
+            "INSERT INTO media (id, title, first_seen) VALUES (?1, 'A', 1)",
+            [a.as_str()],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO media_path (media, path, last_seen, seq) VALUES (?1, '/v/a.mkv', 1, 1)",
+            [a.as_str()],
+        )
+        .unwrap();
+    }
+
+    let lib = Library::open(&path).unwrap();
+    assert_eq!(pragma::<i64>(&lib, "user_version"), schema::LATEST);
+    // Nothing is marked after the upgrade; marking works and deleting the media drops it.
+    assert_eq!(lib.not_interested().unwrap(), Vec::<MediaId>::new());
+    lib.set_not_interested(&a, true).unwrap();
+    assert_eq!(
+        lib.not_interested_paths().unwrap(),
+        [PathBuf::from("/v/a.mkv")]
+    );
+    lib.lock()
+        .execute("DELETE FROM media WHERE id = ?1", [a.as_str()])
+        .unwrap();
+    assert!(!lib.is_not_interested(&a).unwrap());
 }
 
 #[test]

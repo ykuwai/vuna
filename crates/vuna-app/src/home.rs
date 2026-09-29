@@ -2,6 +2,7 @@
 //! history and a folder's videos. Built on worker threads; thumbnails are filled in afterwards.
 
 use crate::folder::{file_name, subfolders, videos_in};
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use vuna_core::MediaId;
 use vuna_library::Library;
@@ -70,6 +71,8 @@ pub struct VideoEntry {
     pub resume: Option<f64>,
     pub thumb_time: Option<f64>,
     pub thumbnail: Option<PathBuf>,
+    /// Marked "not interested" (D-034): shown dimmed where it is still listed.
+    pub not_interested: bool,
 }
 
 impl VideoEntry {
@@ -85,7 +88,67 @@ impl VideoEntry {
             resume: None,
             thumb_time: None,
             thumbnail: None,
+            not_interested: false,
         }
+    }
+}
+
+/// The videos marked "not interested" (D-034), read once per load: by fingerprint, and by
+/// every path vuna knows them at (a folder listing has no fingerprints).
+#[derive(Default)]
+pub struct NotInterested {
+    media: HashSet<MediaId>,
+    paths: HashSet<PathBuf>,
+}
+
+impl NotInterested {
+    pub fn load(lib: &Library) -> Self {
+        NotInterested {
+            media: lib
+                .not_interested()
+                .unwrap_or_default()
+                .into_iter()
+                .collect(),
+            paths: lib
+                .not_interested_paths()
+                .unwrap_or_default()
+                .into_iter()
+                .collect(),
+        }
+    }
+
+    pub fn has_media(&self, media: &MediaId) -> bool {
+        self.media.contains(media)
+    }
+
+    /// `path` is a known path of a marked video. The library records canonical paths (real
+    /// case, no symlinked folder in between), so the file is looked up in its folder's
+    /// canonical form too. Nothing is read from the file.
+    pub fn has_path(&self, path: &Path) -> bool {
+        match path.parent() {
+            Some(dir) => self.in_folder(dir, &[path.to_path_buf()])[0],
+            None => self.paths.contains(path),
+        }
+    }
+
+    /// Which of `files` (all in `dir`) are marked, with one canonicalization of the folder.
+    pub fn in_folder(&self, dir: &Path, files: &[PathBuf]) -> Vec<bool> {
+        if self.paths.is_empty() {
+            return vec![false; files.len()];
+        }
+        let real = dunce::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+        files
+            .iter()
+            .map(|p| {
+                self.paths.contains(p)
+                    || p.file_name()
+                        .is_some_and(|name| self.paths.contains(&real.join(name)))
+            })
+            .collect()
+    }
+
+    pub fn has_entry(&self, e: &VideoEntry) -> bool {
+        e.media.as_ref().is_some_and(|m| self.has_media(m)) || self.has_path(&e.path)
     }
 }
 
@@ -138,12 +201,27 @@ impl HomeData {
     /// Blocking (database + directory listings): call on a worker thread. `sort` orders a
     /// folder page's videos.
     pub fn load(lib: &Library, page: &Page, sort: FolderSort) -> Self {
-        let recent = known_entries(lib, lib.history(RECENT_CARDS * 3, 0).unwrap_or_default())
-            .into_iter()
-            .take(RECENT_CARDS)
-            .collect();
+        let hidden = NotInterested::load(lib);
+        // Home leaves out what the user marked not interested; the Library page's history
+        // strip is a record, so it keeps them, dimmed.
+        let history_strip = *page == Page::Library;
+        let recent = known_entries(
+            lib,
+            lib.history(RECENT_CARDS * 3 + hidden.media.len(), 0)
+                .unwrap_or_default(),
+        )
+        .into_iter()
+        .map(|mut e| {
+            e.not_interested = hidden.has_entry(&e);
+            e
+        })
+        .filter(|e| history_strip || !e.not_interested)
+        .take(RECENT_CARDS)
+        .collect();
         let section = |path: PathBuf| {
-            let files = videos_in(&path);
+            let mut files = videos_in(&path);
+            let mut marked = hidden.in_folder(&path, &files).into_iter();
+            files.retain(|_| !marked.next().unwrap_or(false));
             FolderSection {
                 name: file_name(&path),
                 total: files.len(),
@@ -202,8 +280,15 @@ impl HomeData {
         }
         let page_videos = match page {
             Page::Home => Vec::new(),
-            Page::History => known_entries(lib, lib.history(HISTORY_PAGE, 0).unwrap_or_default()),
-            Page::Folder(dir) => folder_videos(lib, dir, sort),
+            Page::History => {
+                let mut videos =
+                    known_entries(lib, lib.history(HISTORY_PAGE, 0).unwrap_or_default());
+                for e in &mut videos {
+                    e.not_interested = hidden.has_entry(e);
+                }
+                videos
+            }
+            Page::Folder(dir) => folder_videos(lib, dir, sort, &hidden),
             Page::Favorites => known_entries(lib, lib.favorites(LIST_PAGE, 0).unwrap_or_default()),
             Page::Playlist(id) => known_entries(lib, lib.playlist_items(*id).unwrap_or_default()),
             Page::Library => {
@@ -221,6 +306,11 @@ impl HomeData {
                 let found = crate::search::find(lib, query, &roots);
                 let mut videos = known_entries(lib, found.known);
                 videos.extend(found.files.iter().map(|p| file_entry(lib, p)));
+                // Marked ones last, dimmed (still found: the user may be looking for one).
+                for e in &mut videos {
+                    e.not_interested = hidden.has_entry(e);
+                }
+                videos.sort_by_key(|e| e.not_interested);
                 videos
             }
         };
@@ -229,11 +319,19 @@ impl HomeData {
                 .into_iter()
                 .map(|sub| {
                     let videos = videos_in(&sub);
+                    // The cover is a video the user still wants to see, if there is one.
+                    let marked = hidden.in_folder(&sub, &videos);
+                    let cover = videos
+                        .iter()
+                        .zip(&marked)
+                        .find(|(_, m)| !**m)
+                        .map(|(p, _)| p)
+                        .or(videos.first());
                     SubfolderEntry {
                         name: file_name(&sub),
                         videos: videos.len(),
                         folders: subfolders(&sub).len(),
-                        cover: videos.first().map(|p| file_entry(lib, p)),
+                        cover: cover.map(|p| file_entry(lib, p)),
                         path: sub,
                     }
                 })
@@ -349,15 +447,30 @@ fn known_entries(lib: &Library, known: Vec<vuna_library::KnownMedia>) -> Vec<Vid
                 resume: record.as_ref().and_then(vuna_core::resume_position),
                 media: Some(k.media),
                 path: k.path,
+                not_interested: false,
             }
         })
         .collect()
 }
 
-/// A folder page's videos in the chosen order (ties keep the natural name order).
-fn folder_videos(lib: &Library, dir: &Path, sort: FolderSort) -> Vec<VideoEntry> {
+/// A folder page's videos in the chosen order (ties keep the natural name order), the ones
+/// marked not interested gathered at the end in the same order.
+fn folder_videos(
+    lib: &Library,
+    dir: &Path,
+    sort: FolderSort,
+    hidden: &NotInterested,
+) -> Vec<VideoEntry> {
     let files = videos_in(dir);
-    let mut entries: Vec<VideoEntry> = files.iter().map(|p| file_entry(lib, p)).collect();
+    let marked = hidden.in_folder(dir, &files);
+    let mut entries: Vec<VideoEntry> = files
+        .iter()
+        .zip(marked)
+        .map(|(p, m)| VideoEntry {
+            not_interested: m,
+            ..file_entry(lib, p)
+        })
+        .collect();
     let meta = |e: &VideoEntry| std::fs::metadata(&e.path).ok();
     match sort {
         FolderSort::Name => {}
@@ -386,6 +499,8 @@ fn folder_videos(lib: &Library, dir: &Path, sort: FolderSort) -> Vec<VideoEntry>
             by_length(&mut entries);
         }
     }
+    // Stable: each part keeps the chosen order.
+    entries.sort_by_key(|e| e.not_interested);
     entries
 }
 
@@ -415,6 +530,7 @@ fn file_entry(_lib: &Library, path: &Path) -> VideoEntry {
         resume: None,
         thumb_time: None,
         thumbnail: None,
+        not_interested: false,
     }
 }
 

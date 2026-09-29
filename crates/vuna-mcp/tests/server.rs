@@ -163,6 +163,7 @@ impl Host for MockHost {
             title: "kyoto".into(),
             media: None,
             duration: Some(95.5),
+            not_interested: true,
         }])
     }
 }
@@ -446,6 +447,7 @@ async fn tools_over_mcp() {
     assert_eq!(found["count"], 1);
     assert_eq!(found["results"][0]["path"], "/videos/travel/2023/kyoto.mp4");
     assert_eq!(found["results"][0]["duration_text"], "1:35");
+    assert_eq!(found["results"][0]["not_interested"], true);
     ok_json(
         &call(
             &client,
