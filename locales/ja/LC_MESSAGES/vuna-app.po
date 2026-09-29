@@ -1447,3 +1447,15 @@ msgstr "表示の大きさを 100% に戻す"
 msgctxt "SuggestPopup"
 msgid "See all results for “{}”"
 msgstr "「{}」のすべての結果を見る"
+
+msgctxt "Strings"
+msgid "Dark theme"
+msgstr "ダークテーマ"
+
+msgctxt "Strings"
+msgid "Light theme"
+msgstr "ライトテーマ"
+
+msgctxt "ShortcutsOverlay"
+msgid "Switch light and dark"
+msgstr "ライトとダークを切り替え"

@@ -104,6 +104,7 @@ export component ShortcutsOverlay inherits Rectangle {
         { keys: root.alt + " + ← / →", label: @tr("Back / forward (pages)") },
         { keys: root.alt + " + ↑", label: @tr("Folder above (folder page)") },
         { keys: root.cmd + " + B", label: @tr("Sidebar") },
+        { keys: root.cmd + " + Shift + L", label: @tr("Switch light and dark") },
         { keys: root.cmd + " + + / " + root.cmd + " + -", label: @tr("Larger / smaller display") },
         { keys: root.cmd + " + 0", label: @tr("Size of the display back to 100%") },
         { keys: root.cmd + " + Shift + C", label: @tr("Copy the file's path") },
@@ -118,15 +119,19 @@ export component ShortcutsOverlay inherits Rectangle {
         }
     }
 
-    // Fades in.
+    // Fades and settles in on opening and out on closing (the parent keeps it alive while
+    // `closing`).
+    in property <bool> closing;
     property <bool> shown;
     init => {
         self.shown = true;
     }
-    opacity: self.shown ? 1 : 0;
-    animate opacity { duration: Theme.quick; easing: Ease.decelerate; }
+    property <float> t: self.shown && !self.closing ? 1 : 0;
+    animate t { duration: 160ms; easing: Ease.decelerate; }
+    opacity: self.t;
 
     card := Rectangle {
+        transform-scale: 0.97 + 0.03 * root.t;
         width: min(820px, root.width - 48px);
         height: min(col.preferred-height, root.height - 72px);
         border-radius: 16px;

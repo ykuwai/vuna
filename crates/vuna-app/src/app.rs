@@ -162,6 +162,21 @@ pub struct App {
 const RETIRE_AFTER: Duration = Duration::from_millis(300);
 
 impl App {
+    /// Ctrl+Shift+L: the opposite of the theme showing now, saved as the user's choice.
+    pub fn toggle_theme(&mut self) {
+        let ui = self.ui();
+        let to_dark = !ui.global::<crate::Theme>().get_dark();
+        let mode = if to_dark {
+            vuna_core::Theme::Dark
+        } else {
+            vuna_core::Theme::Light
+        };
+        self.prefs.borrow_mut().theme = mode;
+        self.prefs.borrow().save();
+        crate::appearance::set_mode(mode);
+        self.note(ui.global::<crate::Strings>().invoke_theme_note(to_dark));
+    }
+
     pub fn new(ui: &AppWindow, dirty: Arc<AtomicBool>) -> Result<Self, String> {
         let first = Tab::new(1, ui.as_weak(), dirty.clone())?;
         Ok(App {

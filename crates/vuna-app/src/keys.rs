@@ -67,6 +67,11 @@ pub fn handle(app: &mut App, text: &str, ctrl: bool, shift: bool, alt: bool, met
         }
         return true;
     }
+    // Ctrl+Shift+L: flip light and dark (Notion). From System it flips what is showing now.
+    if cmd && shift && text.eq_ignore_ascii_case("l") {
+        app.toggle_theme();
+        return true;
+    }
     // Ctrl+Shift+T: reopen the last closed tab (Chrome).
     if cmd && shift && text.eq_ignore_ascii_case("t") {
         app.reopen_closed_tab();
