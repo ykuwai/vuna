@@ -155,6 +155,11 @@ component RecentCard inherits Rectangle {
                 root.dragging = false;
                 root.dropped = true;
                 root.drop();
+            } else if root.carrying {
+                // Carried towards a playlist: letting go never plays it, wherever it lands.
+                root.carrying = false;
+                root.dropped = true;
+                VideoDrag.finish();
             } else if !root.dropped {
                 root.clicked();
             }
@@ -721,7 +726,12 @@ component RelatedRow inherits Rectangle {
     ta := TouchArea {
         mouse-cursor: MouseCursor.pointer;
         clicked => {
-            if !root.dropped {
+            // The release may come before or after this: a carried row never plays.
+            if root.carrying {
+                root.carrying = false;
+                root.dropped = true;
+                VideoDrag.finish();
+            } else if !root.dropped {
                 root.clicked();
             }
         }
