@@ -1,7 +1,6 @@
-// The pill at the top right of a playing video (D-061): the same-folder list and the queue,
-// on a translucent round plate like the bottom control groups (D-050). The title bar's
-// toolbar row is gone while a video is in front, so these two live here and appear with the
-// controls.
+// The pill at the top right of a playing video (D-061): the queue button, on a translucent
+// round plate like the bottom control groups (D-050). It appears with the controls and only
+// while the queue holds videos. The same-folder button moved to the control bar (D-064).
 
 import { Theme, Ease } from "theme.slint";
 import { Icons } from "icons.slint";
@@ -63,11 +62,9 @@ component PillButton inherits Rectangle {
 
 export component VideoCornerPill inherits Rectangle {
     in property <int> queue-count;
-    in property <bool> folder-active;
     in property <bool> queue-active;
-    callback toggle-folder;
     callback toggle-queue;
-    out property <bool> hovered: folder.hovered || queue.hovered;
+    out property <bool> hovered: queue.hovered;
 
     height: 40px;
     width: row.preferred-width;
@@ -76,14 +73,6 @@ export component VideoCornerPill inherits Rectangle {
 
     row := HorizontalLayout {
         spacing: 0px;
-        folder := PillButton {
-            icon: Icons.folder;
-            active: root.folder-active;
-            label: root.folder-active ? @tr("Close videos in the same folder") : @tr("Show videos in the same folder");
-            clicked => {
-                root.toggle-folder();
-            }
-        }
         // Only while the queue has videos: it takes no room and no clicks otherwise.
         queue := PillButton {
             visible: root.queue-count > 0;

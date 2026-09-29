@@ -10,6 +10,8 @@ export component IconButton inherits Rectangle {
     in property <string> label;
     in property <string> key;          // shortcut shown in the tooltip, e.g. "k"
     in property <bool> tooltip-above: true;
+    // Keeps the highlight on, like an open panel's button.
+    in property <bool> active;
     in property <length> icon-size: 24px;
     callback clicked;
     out property <bool> hovered: ta.has-hover;
@@ -26,7 +28,7 @@ export component IconButton inherits Rectangle {
         width: parent.width - 8px;
         height: parent.height - 8px;
         border-radius: self.height / 2;
-        background: ta.pressed ? Theme.over-pressed : ta.has-hover ? Theme.over-hover : Theme.over-clear;
+        background: ta.pressed || root.active ? Theme.over-pressed : ta.has-hover ? Theme.over-hover : Theme.over-clear;
         animate background { duration: Theme.quick; easing: Ease.standard; }
     }
 
@@ -57,11 +59,13 @@ export component IconButton inherits Rectangle {
 export component VolumeControl inherits HorizontalLayout {
     in property <float> volume;   // 0..100
     in property <bool> muted;
+    // False on narrow bars, where the slider opening would push the right group off the edge.
+    in property <bool> can-open: true;
     callback toggle-mute;
     callback set-volume(float);
     out property <bool> hovered: button.hovered || slider-ta.has-hover || slider-ta.pressed;
 
-    property <bool> open: root.hovered;
+    property <bool> open: root.hovered && root.can-open;
     property <float> level: root.muted ? 0 : root.volume / 100;
 
     spacing: 0px;
