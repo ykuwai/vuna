@@ -13,6 +13,7 @@ import { ContextMenu, ContextItem } from "context.slint";
 import { AppSidebar, SidebarPlaylist } from "sidebar.slint";
 import { PlaylistTile } from "library.slint";
 import { ShortcutsOverlay } from "shortcuts.slint";
+import { CommandPalette, PaletteState, PaletteRow, PaletteCommand } from "palette.slint";
 import { PreviewState, VideoDrag, CardEdit } from "preview.slint";
 import { Preferences, AccentChoice } from "prefs.slint";
 // Inter for Latin letters and digits (times, sizes, names); characters it lacks (Japanese)
@@ -22,7 +23,7 @@ import "../../../assets/fonts/Inter-Medium.ttf";
 import "../../../assets/fonts/Inter-SemiBold.ttf";
 import "../../../assets/fonts/Inter-Bold.ttf";
 
-export { Theme, WindowResize, Segment, Icons, PanelItem, MenuItem, ContextItem, RecentItem, TabItem, AccentChoice, FolderSection, SidebarFolder, SidebarPlaylist, PreviewState, VideoDrag, CardEdit, FolderTile, Crumb, PlaylistTile }
+export { Theme, WindowResize, Segment, Icons, PanelItem, MenuItem, ContextItem, RecentItem, TabItem, AccentChoice, FolderSection, SidebarFolder, SidebarPlaylist, PreviewState, VideoDrag, CardEdit, FolderTile, Crumb, PlaylistTile, PaletteState, PaletteRow, PaletteCommand }
 
 // User-facing strings produced from Rust go through here so they are translated too.
 export global Strings {
@@ -155,6 +156,7 @@ export component AppWindow inherits Window {
     in property <string> cmd-key: "Ctrl";
     in property <string> chapter-key: "Ctrl";
     in property <string> alt-key: "Alt";     // "⌥" on macOS
+    callback palette-closed;
     callback add-suggested(int);
     callback dismiss-intro;
     callback restore-intro;
@@ -1025,6 +1027,13 @@ export component AppWindow inherits Window {
         close => {
             root.prefs-open = false;
             keys.focus();
+        }
+    }
+
+    // ---- command palette (Ctrl+K): frontmost of all ----
+    if PaletteState.open: CommandPalette {
+        close => {
+            root.palette-closed();
         }
     }
 

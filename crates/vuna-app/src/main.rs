@@ -353,6 +353,16 @@ fn main() -> Result<(), slint::PlatformError> {
         ui.on_key(move |text, ctrl, shift, alt, meta| {
             keys::handle(&mut a.borrow_mut(), &text, ctrl, shift, alt, meta)
         });
+        // Command palette (Ctrl+K).
+        let palette = ui.global::<PaletteState>();
+        let a = app.clone();
+        palette.on_edited(move |text| a.borrow_mut().palette_filter(&text));
+        let a = app.clone();
+        palette.on_step(move |d| a.borrow_mut().palette_step(d));
+        let a = app.clone();
+        palette.on_run(move |row| a.borrow_mut().palette_run(row));
+        let a = app.clone();
+        ui.on_palette_closed(move || a.borrow_mut().palette_close());
         let a = app.clone();
         ui.on_toggle_pause(move || a.borrow().apply(PlayerCommand::TogglePause));
         let a = app.clone();
@@ -667,6 +677,13 @@ fn main() -> Result<(), slint::PlatformError> {
             }
             .into(),
         );
+        // The palette's shortcut hints use the same names.
+        {
+            let palette = ui.global::<PaletteState>();
+            let mac = cfg!(target_os = "macos");
+            palette.set_cmd(if mac { "⌘" } else { "Ctrl" }.into());
+            palette.set_alt(if mac { "⌥" } else { "Alt" }.into());
+        }
         ui.set_chapter_key(
             if cfg!(target_os = "macos") {
                 "⌥"
