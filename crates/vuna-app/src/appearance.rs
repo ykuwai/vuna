@@ -122,6 +122,12 @@ pub fn winit_theme_changed(theme: winit::window::Theme) {
 }
 
 /// The OS's setting changed (from the portal on Linux).
+#[cfg(not(any(
+    target_os = "windows",
+    target_vendor = "apple",
+    target_os = "android",
+    target_arch = "wasm32"
+)))]
 fn system_changed(dark: Option<bool>) {
     with_state(|s| {
         s.system_dark.set(dark);

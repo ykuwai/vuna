@@ -226,6 +226,13 @@ export component AppWindow inherits Window {
     in-out property <length> menu-y;
     in property <[ContextItem]> menu-items;
     callback menu-request(string, int, int, length, length);
+    // The open menu came from the video (it is dark then, like the gear menu). Reset on close.
+    property <bool> menu-over-video;
+    changed menu-open => {
+        if !self.menu-open {
+            self.menu-over-video = false;
+        }
+    }
     callback menu-activate(string, int);
     callback menu-text(string);
     // Chapter panel row to put into rename mode (-1 none)
@@ -293,6 +300,7 @@ export component AppWindow inherits Window {
             mouse-cursor: root.cursor-hidden ? MouseCursor.none : MouseCursor.default;
             pointer-event(e) => {
                 if e.button == PointerEventButton.right && e.kind == PointerEventKind.up && root.has-media {
+                    root.menu-over-video = true;
                     root.menu-request("video", 0, 0, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
                 }
             }
@@ -885,6 +893,7 @@ export component AppWindow inherits Window {
         x: max(4px, min(root.menu-x, root.width - self.width - 4px));
         y: root.menu-y + self.height + 4px > root.height ? max(4px, root.menu-y - self.height) : root.menu-y;
         items: root.menu-items;
+        over-video: root.menu-over-video;
         activate(action, arg) => {
             root.menu-open = false;
             keys.focus();
