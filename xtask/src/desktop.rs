@@ -67,16 +67,14 @@ pub fn install() -> Result<()> {
         ),
     )?;
 
-    // Refresh caches when the tools exist; harmless if they don't.
+    // Refresh the MIME cache when the tool exists; harmless if it doesn't. No icon cache: a
+    // user's hicolor folder has no index.theme, gtk-update-icon-cache then fails and leaves a
+    // temporary file behind, and GTK finds the icon without a cache anyway.
     let _ = Command::new("update-desktop-database").arg(&apps).status();
-    let _ = Command::new("gtk-update-icon-cache")
-        .args(["-f", "-t"])
-        .arg(data.join("icons/hicolor"))
-        .status();
 
     println!("installed {}", desktop.display());
     println!(
-        "vuna now appears in the application menu with its icon, and its window uses that icon in the dock."
+        "vuna now appears in the application menu with its icon, and its window uses that icon in the dock (restart vuna if it is running)."
     );
     println!(
         "To make it the default video player: xdg-mime default vuna.desktop video/mp4 video/x-matroska"
