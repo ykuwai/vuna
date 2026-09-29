@@ -12,6 +12,8 @@ pub struct Prefs {
     pub intro_dismissed: bool,
     /// Hover previews on Home show subtitles (the CC button on the card, like YouTube's).
     pub preview_captions: bool,
+    /// Settings → AI assistant switched off: MCP calls are refused.
+    pub mcp_disabled: bool,
 }
 
 fn path() -> Option<PathBuf> {

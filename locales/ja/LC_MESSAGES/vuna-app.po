@@ -742,3 +742,11 @@ msgstr "ミュート解除"
 msgctxt "RecentCard"
 msgid "Mute"
 msgstr "ミュート"
+
+msgctxt "Preferences"
+msgid "Off: vuna refuses every request from AI assistants, including reading what is playing or your history."
+msgstr "オフの間は、AI アシスタントからの依頼をすべて断ります。再生中の動画や履歴を読むことも含みます。"
+
+msgctxt "AppWindow"
+msgid "An AI assistant made a change"
+msgstr "AI アシスタントが操作しました"

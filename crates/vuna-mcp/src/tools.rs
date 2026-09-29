@@ -180,6 +180,7 @@ impl VunaServer {
         &self,
         f: impl FnOnce(&dyn Host) -> T + Send + 'static,
     ) -> Result<T, String> {
+        self.host.allowed()?;
         let host = Arc::clone(&self.host);
         tokio::task::spawn_blocking(move || f(&*host))
             .await

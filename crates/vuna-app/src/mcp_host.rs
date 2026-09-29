@@ -3,6 +3,7 @@
 
 use crate::AppWindow;
 use crate::app::App;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -31,15 +32,19 @@ pub struct AppHost {
     /// Refreshed by the UI thread on every sync.
     pub status: Arc<Mutex<AppStatus>>,
     library: Option<Arc<Library>>,
+    /// Settings → AI assistant. Off refuses every tool call; the server keeps running so the
+    /// assistant hears why instead of trying to start vuna.
+    pub enabled: Arc<AtomicBool>,
 }
 
 impl AppHost {
-    pub fn new(ui: slint::Weak<AppWindow>, library: Option<Arc<Library>>) -> Self {
+    pub fn new(ui: slint::Weak<AppWindow>, library: Option<Arc<Library>>, enabled: bool) -> Self {
         AppHost {
             ui,
             queue: Arc::default(),
             status: Arc::default(),
             library,
+            enabled: Arc::new(AtomicBool::new(enabled)),
         }
     }
 
@@ -66,6 +71,18 @@ impl AppHost {
 }
 
 impl Host for AppHost {
+    fn allowed(&self) -> Result<(), String> {
+        if self.enabled.load(Ordering::Acquire) {
+            Ok(())
+        } else {
+            Err(
+                "AI control is turned off in vuna. The user can turn it on in vuna's \
+                 Settings, under AI assistant."
+                    .into(),
+            )
+        }
+    }
+
     fn status(&self) -> AppStatus {
         self.status.lock().unwrap().clone()
     }
@@ -115,16 +132,31 @@ pub fn drain(app: &mut App, queue: &Mutex<Vec<Request>>) {
     for request in requests {
         match request {
             Request::Apply(tab, cmd, tx) => {
-                let _ = tx.send(app.mcp_apply(tab, cmd));
+                let result = app.mcp_apply(tab, cmd);
+                if result.is_ok() {
+                    noticed(app);
+                }
+                let _ = tx.send(result);
             }
             Request::Bookmarks(tab, tx) => {
                 let _ = tx.send(app.mcp_bookmarks(tab));
             }
             Request::AddBookmark(tab, time, title, tx) => {
-                let _ = tx.send(app.mcp_add_bookmark(tab, time, title));
+                let result = app.mcp_add_bookmark(tab, time, title);
+                if result.is_ok() {
+                    noticed(app);
+                }
+                let _ = tx.send(result);
             }
         }
     }
+}
+
+/// An assistant changed something: the window shows a quiet note for a moment, so a change the
+/// user didn't make isn't a mystery.
+fn noticed(app: &App) {
+    let ui = app.ui();
+    ui.set_ai_seq(ui.get_ai_seq().wrapping_add(1));
 }
 
 /// The token Claude Code must send; created once and kept in the config directory.

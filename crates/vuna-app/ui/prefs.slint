@@ -74,11 +74,38 @@ component Note inherits Text {
     wrap: word-wrap;
 }
 
+// An on/off switch, drawn like the platform ones.
+component Toggle inherits Rectangle {
+    in property <bool> on;
+    callback toggled;
+    width: 40px;
+    height: 22px;
+    border-radius: 11px;
+    background: root.on ? Theme.accent : #ffffff2e;
+    animate background { duration: Theme.hover; }
+    Rectangle {
+        x: root.on ? parent.width - self.width - 3px : 3px;
+        animate x { duration: Theme.hover; easing: Ease.standard; }
+        width: 16px;
+        height: 16px;
+        border-radius: 8px;
+        background: root.on ? #0f0f10 : Theme.text;
+    }
+    TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => {
+            root.toggled();
+        }
+    }
+}
+
 export component Preferences inherits Rectangle {
     in property <[AccentChoice]> accents;
     in property <string> claude-command;
     in property <string> mcp-json;
     in property <string> mcp-status;
+    in property <bool> mcp-enabled: true;
+    callback toggle-mcp;
     callback pick-accent(int);
     callback copy-claude;
     callback copy-json;
@@ -182,11 +209,24 @@ export component Preferences inherits Rectangle {
                 }
 
                 // ---- AI assistants ----
-                Heading {
-                    text: @tr("AI assistant (MCP)");
+                HorizontalLayout {
+                    spacing: 12px;
+                    Heading {
+                        horizontal-stretch: 1;
+                        text: @tr("AI assistant (MCP)");
+                    }
+                    Toggle {
+                        y: (parent.height - self.height) / 2;
+                        on: root.mcp-enabled;
+                        toggled => {
+                            root.toggle-mcp();
+                        }
+                    }
                 }
                 Note {
-                    text: @tr("While vuna is running, AI assistants can control it: play from 12:34, turn on subtitles, add a bookmark, find a video in your history.");
+                    text: root.mcp-enabled
+                        ? @tr("While vuna is running, AI assistants can control it: play from 12:34, turn on subtitles, add a bookmark, find a video in your history.")
+                        : @tr("Off: vuna refuses every request from AI assistants, including reading what is playing or your history.");
                 }
                 if root.mcp-status != "": Note {
                     text: root.mcp-status;

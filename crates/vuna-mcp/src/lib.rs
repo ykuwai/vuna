@@ -50,6 +50,11 @@ pub struct SearchHit {
 /// are purely mpv (seek, pause, volume, tracks, ...) may call `Player::apply` directly.
 /// Errors are human-readable strings shown to the AI as tool errors.
 pub trait Host: Send + Sync + 'static {
+    /// Checked before every tool call: `Err` refuses it with that message (e.g. the user turned
+    /// AI control off in the app's settings). Must not block.
+    fn allowed(&self) -> Result<(), String> {
+        Ok(())
+    }
     fn status(&self) -> AppStatus;
     fn apply(&self, tab: Option<TabId>, cmd: PlayerCommand) -> Result<(), String>;
     fn bookmarks(&self, tab: Option<TabId>) -> Result<Vec<Bookmark>, String>;

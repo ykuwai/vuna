@@ -32,6 +32,8 @@ enum Call {
 struct MockHost {
     calls: Mutex<Vec<Call>>,
     slow_call_started: AtomicBool,
+    /// The user turned AI control off.
+    refused: AtomicBool,
 }
 
 /// Tab that makes `apply` fail, to test error reporting.
@@ -62,6 +64,14 @@ fn track(id: i64, kind: TrackKind, lang: &str, selected: bool) -> Track {
 }
 
 impl Host for MockHost {
+    fn allowed(&self) -> Result<(), String> {
+        if self.refused.load(Ordering::SeqCst) {
+            Err("AI control is turned off".into())
+        } else {
+            Ok(())
+        }
+    }
+
     fn status(&self) -> AppStatus {
         AppStatus {
             tabs: vec![
@@ -636,4 +646,28 @@ fn drop_does_not_wait_for_a_stuck_host() {
     let elapsed = started.elapsed();
     assert!(elapsed < Duration::from_secs(5), "drop took {elapsed:?}");
     drop(pending);
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn refused_while_turned_off() {
+    let (host, handle) = start();
+    let client = connect(handle.port()).await;
+    host.refused.store(true, Ordering::SeqCst);
+    for (tool, args) in [
+        ("get_status", json!({})),
+        ("seek", json!({ "time": "1:00" })),
+        ("search_library", json!({ "query": "kyoto" })),
+    ] {
+        let result = call(&client, tool, args).await;
+        assert!(is_error(&result), "{tool} must be refused");
+        assert!(
+            text(&result).contains("turned off"),
+            "{tool}: {}",
+            text(&result)
+        );
+    }
+    assert!(host.take_calls().is_empty(), "nothing reached the app");
+    host.refused.store(false, Ordering::SeqCst);
+    ok_json(&call(&client, "get_status", json!({})).await);
+    let _ = client.cancel().await;
 }

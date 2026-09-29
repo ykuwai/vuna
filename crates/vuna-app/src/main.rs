@@ -578,8 +578,14 @@ fn main() -> Result<(), slint::PlatformError> {
     }
 
     // MCP server: lets Claude Code and other assistants control playback.
+    let mcp_enabled;
     let _mcp = {
-        let host = mcp_host::AppHost::new(ui.as_weak(), app.borrow().library.clone());
+        let host = mcp_host::AppHost::new(
+            ui.as_weak(),
+            app.borrow().library.clone(),
+            !prefs::Prefs::load().mcp_disabled,
+        );
+        mcp_enabled = host.enabled.clone();
         app.borrow_mut().mcp_status = Some(host.status.clone());
         let queue = host.queue();
         let a = app.clone();
@@ -668,6 +674,18 @@ fn main() -> Result<(), slint::PlatformError> {
                 ui.global::<PreviewState>().set_captions(on);
             }
             a.borrow_mut().set_preview_captions(on);
+        });
+        ui.set_mcp_enabled(!prefs.borrow().mcp_disabled);
+        let p = prefs.clone();
+        let weak = ui.as_weak();
+        ui.on_toggle_mcp(move || {
+            let on = p.borrow().mcp_disabled;
+            p.borrow_mut().mcp_disabled = !on;
+            p.borrow().save();
+            mcp_enabled.store(on, std::sync::atomic::Ordering::Release);
+            if let Some(ui) = weak.upgrade() {
+                ui.set_mcp_enabled(on);
+            }
         });
         ui.on_pick_accent(move |i| {
             if let Some(&accent) = vuna_core::Accent::ALL.get(i as usize) {
