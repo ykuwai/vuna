@@ -1,0 +1,148 @@
+// The suggestions under the search box (D-053): up to five videos that match what is typed,
+// then a row that opens all the results. Drawn once at the top of the window (app.slint), so
+// nothing clips it. Keys stay with the search box; this only shows the rows and takes the
+// pointer.
+
+import { Theme, Ease } from "theme.slint";
+import { Icons } from "icons.slint";
+
+export struct SuggestItem {
+    title: string,
+    /// Where it lives: the name of its folder.
+    folder: string,
+    thumb: image,
+    has-thumb: bool,
+    /// Marked "not interested" (D-034): shown last and dimmed.
+    dimmed: bool,
+}
+
+export component SuggestPopup inherits Rectangle {
+    in property <[SuggestItem]> items;
+    in property <int> selected;
+    in property <string> query;
+    callback hover(int);
+    callback pick(int);
+
+    height: col.preferred-height;
+    border-radius: 14px;
+    background: Theme.menu;
+    border-width: 1px;
+    border-color: Theme.menu-border;
+    drop-shadow-blur: 20px;
+    drop-shadow-color: Theme.shadow;
+
+    // Takes clicks on the popup's own background, so they don't reach what is behind.
+    TouchArea { }
+
+    col := VerticalLayout {
+        padding: 6px;
+        spacing: 2px;
+        for item[i] in root.items: Rectangle {
+            height: 52px;
+            border-radius: 8px;
+            background: i == root.selected ? Theme.hover-fill : transparent;
+            animate background { duration: Theme.quick; }
+            HorizontalLayout {
+                padding-left: 6px;
+                padding-right: 12px;
+                spacing: 12px;
+                thumb := Rectangle {
+                    y: (parent.height - self.height) / 2;
+                    width: 64px;
+                    height: 36px;
+                    border-radius: 5px;
+                    clip: true;
+                    background: Theme.surface-raised;
+                    opacity: item.dimmed ? 0.55 : 1;
+                    if !item.has-thumb: Image {
+                        source: Icons.movie;
+                        width: 18px;
+                        height: 18px;
+                        colorize: Theme.glyph-faint;
+                    }
+                    if item.has-thumb: Image {
+                        width: parent.width;
+                        height: parent.height;
+                        source: item.thumb;
+                        image-fit: cover;
+                    }
+                }
+                VerticalLayout {
+                    alignment: center;
+                    spacing: 1px;
+                    opacity: item.dimmed ? 0.55 : 1;
+                    Text {
+                        text: item.title;
+                        color: Theme.text;
+                        font-size: 13px;
+                        font-weight: 500;
+                        wrap: no-wrap;
+                        overflow: elide;
+                    }
+                    Text {
+                        text: item.folder;
+                        color: Theme.text-muted;
+                        font-size: 12px;
+                        wrap: no-wrap;
+                        overflow: elide;
+                    }
+                }
+            }
+            row-ta := TouchArea {
+                mouse-cursor: MouseCursor.pointer;
+                moved => {
+                    root.hover(i);
+                }
+                clicked => {
+                    root.pick(i);
+                }
+            }
+        }
+        if root.items.length > 0: Rectangle {
+            height: 9px;
+            Rectangle {
+                height: 1px;
+                background: Theme.divider;
+            }
+        }
+        // The last row: every result, on the results page.
+        Rectangle {
+            height: 40px;
+            border-radius: 8px;
+            background: root.selected == root.items.length ? Theme.hover-fill : transparent;
+            animate background { duration: Theme.quick; }
+            HorizontalLayout {
+                padding-left: 6px;
+                padding-right: 12px;
+                spacing: 12px;
+                Rectangle {
+                    width: 64px;
+                    Image {
+                        source: Icons.search;
+                        width: 18px;
+                        height: 18px;
+                        colorize: Theme.icon-muted;
+                    }
+                }
+                Text {
+                    horizontal-stretch: 1;
+                    text: @tr("See all results for “{}”", root.query);
+                    color: Theme.text;
+                    font-size: 13px;
+                    vertical-alignment: center;
+                    wrap: no-wrap;
+                    overflow: elide;
+                }
+            }
+            all-ta := TouchArea {
+                mouse-cursor: MouseCursor.pointer;
+                moved => {
+                    root.hover(root.items.length);
+                }
+                clicked => {
+                    root.pick(root.items.length);
+                }
+            }
+        }
+    }
+}

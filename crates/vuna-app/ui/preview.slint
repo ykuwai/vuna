@@ -27,10 +27,13 @@ export global PreviewState {
     in-out property <float> thumb-aspect: 16 / 9;
     in-out property <string> hover-time;
 
-    // Small list rows play highlights instead (D-036): which one (0..2), and whether the
-    // picture is faded out around a jump.
-    in-out property <int> highlight;
+    // Small list rows play highlights instead (D-036, D-054). `faded`: no spot has played yet
+    // (the row still shows its thumbnail). `covered`: the last picture of the spot that ended
+    // (`snapshot`, a copy of the frame) is laid over the live picture while the next spot loads,
+    // and dissolves away once it plays.
     in-out property <bool> faded;
+    in-out property <bool> covered;
+    in-out property <image> snapshot;
 
     callback start(int, int, length, length);   // section, index, thumbnail size
     callback start-highlights(int, int, length, length);   // the same, for a small list row
@@ -84,16 +87,14 @@ export global CardEdit {
     callback cancel();
 }
 
-// Over a small list row's thumbnail while it plays its highlights (D-036): the video, which
-// fades out before each jump and back in once the new spot plays, over the video background
-// (so a jump dips to dark rather than back to the thumbnail), and a dot per highlight.
+// Over a small list row's thumbnail while it plays its highlights (D-036, D-054). The first
+// spot fades in over the thumbnail. From then on the row only ever shows video: a jump keeps
+// the last picture of the old spot on top (the snapshot) until the new spot has drawn its
+// first picture, and the snapshot then fades out, so the old spot dissolves into the new.
 export component HighlightLayer inherits Rectangle {
     in property <bool> active;
     opacity: root.active ? 1 : 0;
     animate opacity { duration: Theme.hover; easing: Ease.decelerate; }
-    if root.active: Rectangle {
-        background: Theme.video;
-    }
     Image {
         x: root.active ? mod(PreviewState.tick, 2) * 0.01px : 0;
         width: parent.width;
@@ -103,24 +104,14 @@ export component HighlightLayer inherits Rectangle {
         opacity: root.active && !PreviewState.faded ? 1 : 0;
         animate opacity { duration: 180ms; easing: Ease.standard; }
     }
-    if root.active: Rectangle {
-        x: 6px;
-        y: parent.height - self.height - 8px;
-        width: dots.preferred-width + 10px;
-        height: 14px;
-        border-radius: 7px;
-        background: Theme.over-badge;
-        dots := HorizontalLayout {
-            alignment: center;
-            spacing: 4px;
-            for n in 3: Rectangle {
-                y: (parent.height - 5px) / 2;
-                width: 5px;
-                height: 5px;
-                border-radius: 2.5px;
-                background: n == PreviewState.highlight ? Theme.over-fg : Theme.over-track-lit;
-                animate background { duration: Theme.hover; }
-            }
-        }
+    Image {
+        x: root.active ? mod(PreviewState.tick, 2) * 0.01px : 0;
+        width: parent.width;
+        height: parent.height;
+        source: root.active ? PreviewState.snapshot : @image-url("");
+        image-fit: fill;
+        // Laid on at once, dissolved away slowly.
+        opacity: root.active && PreviewState.covered ? 1 : 0;
+        animate opacity { duration: PreviewState.covered ? 0ms : 400ms; easing: Ease.standard; }
     }
 }

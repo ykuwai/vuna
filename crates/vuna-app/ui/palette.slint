@@ -59,7 +59,7 @@ export global PaletteState {
 
     out property <[PaletteCommand]> commands: [
         { id: "open-file", label: @tr("Open a file"), alias: "open file video", hint: root.cmd + " + O", icon: Icons.file-open },
-        { id: "home", label: @tr("Go to Home"), alias: "home start", hint: root.cmd + " + 0", icon: Icons.home },
+        { id: "home", label: @tr("Go to Home"), alias: "home start", hint: root.alt + " + Home", icon: Icons.home },
         { id: "history", label: @tr("Go to History"), alias: "history recent watched", hint: "", icon: Icons.history },
         { id: "library", label: @tr("Go to Library"), alias: "library playlists queue", hint: "", icon: Icons.library },
         { id: "favorites", label: @tr("Go to Favorites"), alias: "favorites favourites starred", hint: "", icon: Icons.star },
@@ -69,6 +69,9 @@ export global PaletteState {
         { id: "theme-system", label: @tr("Use the system theme"), alias: "theme appearance system auto", hint: "", icon: Icons.theme-system },
         { id: "theme-light", label: @tr("Use the light theme"), alias: "theme appearance light bright", hint: "", icon: Icons.theme-light },
         { id: "theme-dark", label: @tr("Use the dark theme"), alias: "theme appearance dark night", hint: "", icon: Icons.theme-dark },
+        { id: "zoom-in", label: @tr("Make everything larger"), alias: "zoom in bigger larger magnify display size text", hint: root.cmd + " + +", icon: Icons.add },
+        { id: "zoom-out", label: @tr("Make everything smaller"), alias: "zoom out smaller shrink display size text", hint: root.cmd + " + -", icon: Icons.remove },
+        { id: "zoom-reset", label: @tr("Reset the size of the display"), alias: "zoom reset default actual size 100", hint: root.cmd + " + 0", icon: Icons.remove },
         { id: "shortcuts", label: @tr("Show keyboard shortcuts"), alias: "shortcuts keys keyboard help", hint: "?", icon: Icons.keyboard },
         { id: "fullscreen", label: @tr("Full screen"), alias: "fullscreen full screen", hint: "f", icon: Icons.fullscreen },
         { id: "play-pause", label: @tr("Play or pause"), alias: "play pause resume stop", hint: "k", icon: Icons.play },

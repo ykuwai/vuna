@@ -6,6 +6,7 @@ mod app;
 mod appearance;
 mod browse;
 mod chapter_thumbs;
+mod dialog;
 mod dragout;
 mod folder;
 mod home;
@@ -28,6 +29,7 @@ mod view;
     target_arch = "wasm32"
 )))]
 mod x11_sync;
+mod zoom;
 
 use app::App;
 use slint::winit_030::{EventResult, WinitWindowAccessor, winit};
@@ -183,6 +185,7 @@ fn main() -> Result<(), slint::PlatformError> {
     ));
     // Light or dark, before the window first shows.
     appearance::init(&ui, app.borrow().prefs.borrow().theme);
+    zoom::init(&ui, app.borrow().prefs.borrow().zoom);
     // At most ~30 refreshes a second: mpv reports the position every video frame, and the
     // controls don't need more (the video itself is drawn at full rate by its renderer).
     {
@@ -326,11 +329,17 @@ fn main() -> Result<(), slint::PlatformError> {
                                     },
                                     (size.width, size.height),
                                 );
-                                if let Some(image) = fresh {
+                                if let Some(images) = fresh {
                                     let weak = weak.clone();
                                     slint::Timer::single_shot(Duration::ZERO, move || {
                                         if let Some(ui) = weak.upgrade() {
-                                            ui.global::<PreviewState>().set_frame(image);
+                                            let state = ui.global::<PreviewState>();
+                                            if let Some(image) = images.frame {
+                                                state.set_frame(image);
+                                            }
+                                            if let Some(image) = images.snapshot {
+                                                state.set_snapshot(image);
+                                            }
                                         }
                                     });
                                 }
@@ -368,6 +377,7 @@ fn main() -> Result<(), slint::PlatformError> {
         let resize_done = slint::Timer::default();
         let cursor = drag_out_cursor(ui.as_weak());
         let trace_flush = slint::Timer::default();
+        let zoom_modifier = std::cell::Cell::new(false);
         ui.window().on_winit_window_event(move |window, event| {
             use winit::event::WindowEvent as E;
             if let EventResult::PreventDefault = pacer.on_window_event(window, event) {
@@ -394,6 +404,31 @@ fn main() -> Result<(), slint::PlatformError> {
             }
             if let E::ThemeChanged(theme) = event {
                 appearance::winit_theme_changed(*theme);
+            }
+            // The OS's scale factor changed: Slint's is that times the zoom (zoom.rs).
+            if let E::ScaleFactorChanged { scale_factor, .. } = event
+                && zoom::os_scale_changed(*scale_factor)
+            {
+                return EventResult::PreventDefault;
+            }
+            // Ctrl (⌘) + wheel zooms, like a browser. Slint would scroll the page instead.
+            match event {
+                E::ModifiersChanged(m) => {
+                    zoom_modifier.set(m.state().control_key() || m.state().super_key())
+                }
+                E::MouseWheel { delta, .. } if zoom_modifier.get() => {
+                    let y = match delta {
+                        winit::event::MouseScrollDelta::LineDelta(_, y) => *y as f64,
+                        winit::event::MouseScrollDelta::PixelDelta(p) => p.y,
+                    };
+                    if y != 0.0
+                        && let Ok(app) = app.try_borrow()
+                    {
+                        app.zoom_step(if y > 0.0 { 1 } else { -1 });
+                    }
+                    return EventResult::PreventDefault;
+                }
+                _ => {}
             }
             // While the window is being resized, layout that follows its size jumps straight to
             // the new place instead of easing there (it would trail behind the pointer).
@@ -852,6 +887,10 @@ fn main() -> Result<(), slint::PlatformError> {
             }
             a.borrow_mut().set_preview_captions(on);
         });
+        let a = app.clone();
+        ui.on_zoom_step(move |d| a.borrow().zoom_step(d));
+        let a = app.clone();
+        ui.on_zoom_reset(move || a.borrow().zoom_reset());
         ui.set_mcp_enabled(!prefs.borrow().mcp_disabled);
         ui.set_ambient_mode(!prefs.borrow().ambient_off);
         let p = prefs.clone();
@@ -959,21 +998,33 @@ fn main() -> Result<(), slint::PlatformError> {
         preview.on_toggle_mute(move || a.borrow_mut().toggle_preview_mute());
         let a = app.clone();
         ui.on_open_page_video(move |i| a.borrow_mut().open_card(-2, i as usize));
-        // Search: results follow the typing once it pauses for a moment (the search runs on
-        // the Home worker thread); Enter doesn't wait for that.
-        const SEARCH_DEBOUNCE: Duration = Duration::from_millis(150);
+        // Search: suggestions (or, on the results page, the results) follow the typing once it
+        // pauses for a moment (the search runs on a worker thread); Enter doesn't wait for that.
+        const SEARCH_DEBOUNCE: Duration = Duration::from_millis(80);
         let search_timer = Rc::new(slint::Timer::default());
         let (a, timer) = (app.clone(), search_timer.clone());
         ui.on_search_edited(move |text| {
             let a = a.clone();
             timer.start(slint::TimerMode::SingleShot, SEARCH_DEBOUNCE, move || {
-                a.borrow_mut().search_typed(&text);
+                a.borrow_mut().search_edited(&text);
             });
         });
         let (a, timer) = (app.clone(), search_timer.clone());
         ui.on_search_submit(move |text, row| {
             timer.stop();
             a.borrow_mut().search_submit(&text, row);
+        });
+        let (a, timer) = (app.clone(), search_timer.clone());
+        ui.on_search_show(move |text| {
+            timer.stop();
+            a.borrow_mut().search_show(&text);
+        });
+        let (a, timer) = (app.clone(), search_timer.clone());
+        ui.on_suggest_pick(move |row| {
+            timer.stop();
+            if let Ok(row) = usize::try_from(row) {
+                a.borrow_mut().search_open_suggestion(row);
+            }
         });
         let (a, timer) = (app.clone(), search_timer);
         ui.on_search_cancel(move || {
@@ -1177,11 +1228,10 @@ fn main() -> Result<(), slint::PlatformError> {
     // Once the window exists: its title bar (Windows) and native menus (macOS) follow the
     // theme, and the OS's own setting is read from it.
     let theme_timer = slint::Timer::default();
-    theme_timer.start(
-        slint::TimerMode::SingleShot,
-        Duration::ZERO,
-        appearance::window_ready,
-    );
+    theme_timer.start(slint::TimerMode::SingleShot, Duration::ZERO, || {
+        appearance::window_ready();
+        zoom::window_ready();
+    });
 
     ui.run()?;
     app.borrow_mut().shutdown();

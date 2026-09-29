@@ -1395,3 +1395,55 @@ msgstr "タブを切り替える"
 msgctxt "ShortcutsOverlay"
 msgid "Back / forward (pages)"
 msgstr "戻る / 進む（ページ）"
+
+msgctxt "Strings"
+msgid "Zoom {}%"
+msgstr "表示の大きさ {}%"
+
+msgctxt "Preferences"
+msgid "Size of the display"
+msgstr "表示の大きさ"
+
+msgctxt "Preferences"
+msgid "Smaller"
+msgstr "小さくする"
+
+msgctxt "Preferences"
+msgid "Larger"
+msgstr "大きくする"
+
+msgctxt "ResetButton"
+msgid "Reset"
+msgstr "元に戻す"
+
+msgctxt "ResetButton"
+msgid "Back to 100%"
+msgstr "100% に戻す"
+
+msgctxt "Preferences"
+msgid "Makes text and everything else bigger or smaller. It is kept the next time vuna starts."
+msgstr "文字も画面の中身もまとめて大きく、または小さくします。次に起動したときも、この大きさで開きます。"
+
+msgctxt "PaletteState"
+msgid "Make everything larger"
+msgstr "表示を大きくする"
+
+msgctxt "PaletteState"
+msgid "Make everything smaller"
+msgstr "表示を小さくする"
+
+msgctxt "PaletteState"
+msgid "Reset the size of the display"
+msgstr "表示の大きさを 100% に戻す"
+
+msgctxt "ShortcutsOverlay"
+msgid "Larger / smaller display"
+msgstr "表示を大きく / 小さく"
+
+msgctxt "ShortcutsOverlay"
+msgid "Size of the display back to 100%"
+msgstr "表示の大きさを 100% に戻す"
+
+msgctxt "SuggestPopup"
+msgid "See all results for “{}”"
+msgstr "「{}」のすべての結果を見る"

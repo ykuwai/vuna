@@ -125,6 +125,46 @@ impl VideoSurface {
         Some(pixels)
     }
 
+    /// Copies the whole picture into `dst` (which must be the same size, see
+    /// [`VideoSurface::ensure`]) with a framebuffer blit. Returns false when this context
+    /// can't blit (before OpenGL 3.0) or the sizes differ. Call with the window's GL context
+    /// current, before mpv draws the next frame.
+    pub fn copy_to(&self, dst: &VideoSurface) -> bool {
+        let (Some(src_fbo), Some(dst_fbo)) = (self.fbo, dst.fbo) else {
+            return false;
+        };
+        if self.size != dst.size || !self.can_sample() {
+            return false;
+        }
+        // SAFETY: plain GL calls on the current context, on objects we created; the scissor
+        // test that a blit is subject to and the bindings are put back as they were found.
+        unsafe {
+            let gl = &self.gl;
+            let scissor = gl.is_enabled(glow::SCISSOR_TEST);
+            gl.disable(glow::SCISSOR_TEST);
+            gl.bind_framebuffer(glow::READ_FRAMEBUFFER, Some(src_fbo));
+            gl.bind_framebuffer(glow::DRAW_FRAMEBUFFER, Some(dst_fbo));
+            let (w, h) = (self.size.0 as i32, self.size.1 as i32);
+            gl.blit_framebuffer(
+                0,
+                0,
+                w,
+                h,
+                0,
+                0,
+                w,
+                h,
+                glow::COLOR_BUFFER_BIT,
+                glow::NEAREST,
+            );
+            gl.bind_framebuffer(glow::FRAMEBUFFER, None);
+            if scissor {
+                gl.enable(glow::SCISSOR_TEST);
+            }
+        }
+        true
+    }
+
     /// The framebuffer of scratch target `slot`, at least `w`×`h`.
     ///
     /// # Safety

@@ -105,7 +105,8 @@ export component TipLayer inherits Rectangle {
     }
 
     bubble := Rectangle {
-        property <length> w: row.preferred-width + 20px;
+        // The row already includes its own left and right padding.
+        property <length> w: row.preferred-width;
         property <length> h: 28px;
         property <length> below: TipState.ay + TipState.ah + 8px;
         property <length> above: TipState.ay - self.h - 8px;

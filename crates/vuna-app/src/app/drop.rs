@@ -6,8 +6,8 @@
 //! pointer is, so the whole window is one drop target; the feedback says what will happen.
 
 use super::{App, SUBTITLE_EXTENSIONS, has_extension};
-use crate::home::Page;
 use crate::Strings;
+use crate::home::Page;
 use slint::ComponentHandle;
 use slint::winit_030::WinitWindowAccessor;
 use std::path::{Path, PathBuf};

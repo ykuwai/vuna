@@ -105,14 +105,29 @@ pub fn handle(app: &mut App, text: &str, ctrl: bool, shift: bool, alt: bool, met
         app.activate_nth((n != 8).then_some(n));
         return true;
     }
-    // Alt+Home (browser convention): the leftmost tab, the permanent Home.
-    if alt && is(text, Key::Home) {
-        app.activate_home_tab();
-        return true;
+    // Ctrl+Plus / Ctrl+Minus / Ctrl+0: the size of the whole display, like a browser's zoom.
+    // "=" is the unshifted Plus key; Shift may or may not be held for "+" (layouts differ), and
+    // Alt is not (AltGr layouts report Ctrl+Alt). Works on Home and in text fields alike.
+    if cmd && !alt {
+        match text {
+            "+" | "=" => {
+                app.zoom_step(1);
+                return true;
+            }
+            "-" | "_" => {
+                app.zoom_step(-1);
+                return true;
+            }
+            "0" if !shift => {
+                app.zoom_reset();
+                return true;
+            }
+            _ => {}
+        }
     }
-    // Ctrl+0: back to the browse tabs (another agent may reassign it to zoom reset).
-    if cmd && text == "0" {
-        app.go_home();
+    // Alt+Home (browser convention): the leftmost tab, the permanent Home.
+    if alt && !cmd && is(text, Key::Home) {
+        app.activate_home_tab();
         return true;
     }
     // Alt+Left / Alt+Right (⌘[ and ⌘] on a Mac) on a browse tab: back and forward through the

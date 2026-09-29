@@ -10,6 +10,8 @@ pub struct Prefs {
     /// Settings → Theme: System (follow the OS), Light or Dark.
     pub theme: vuna_core::Theme,
     pub accent: Accent,
+    /// Settings → Size of the display, in percent (0 or missing: 100). See `zoom`.
+    pub zoom: u32,
     /// The "What vuna can do" tour on Home was minimized.
     pub intro_dismissed: bool,
     /// Hover previews on Home show subtitles (the CC button on the card, like YouTube's).
