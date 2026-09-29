@@ -103,10 +103,6 @@ msgctxt "SettingsMenu"
 msgid "Subtitles"
 msgstr "字幕"
 
-msgctxt "AppWindow"
-msgid "Settings"
-msgstr "設定"
-
 msgctxt "Strings"
 msgid "Normal"
 msgstr "標準"
@@ -150,10 +146,6 @@ msgstr "次のエピソード"
 msgctxt "SettingsMenu"
 msgid "AI assistant (MCP)"
 msgstr "AI 連携（MCP）"
-
-msgctxt "AppWindow"
-msgid "Chapters"
-msgstr "チャプター"
 
 msgctxt "SidePanel"
 msgid "Create chapters from scene changes"
@@ -682,10 +674,6 @@ msgstr "フォルダを開く"
 msgctxt "Hero"
 msgid "Folder suggestions"
 msgstr "フォルダの候補"
-
-msgctxt "RecentCard"
-msgid "Subtitles"
-msgstr "字幕"
 
 msgctxt "RecentCard"
 msgid "Unmute"
@@ -1346,3 +1334,4 @@ msgstr "閉じる"
 msgctxt "ShortcutsOverlay"
 msgid "Close"
 msgstr "閉じる"
+
