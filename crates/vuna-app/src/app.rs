@@ -254,7 +254,11 @@ impl App {
         self.rest_tabs();
         self.publish_status();
         self.open_search_result_when_ready();
+        let lists = (self.home_applied.get(), self.panel_sig.get());
         view::sync(self);
+        // A row playing highlights may be out of sight, or show another video once Home or the
+        // side panel was rebuilt.
+        self.check_row_preview(lists != (self.home_applied.get(), self.panel_sig.get()));
     }
 
     /// When the visible video reaches its end, the next queued one plays in the same tab.

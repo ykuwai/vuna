@@ -776,7 +776,12 @@ fn main() -> Result<(), slint::PlatformError> {
             });
         let preview = ui.global::<PreviewState>();
         let a = app.clone();
-        preview.on_start(move |s, i, w, h| a.borrow_mut().start_preview(s, i as usize, w, h));
+        preview
+            .on_start(move |s, i, w, h| a.borrow_mut().start_preview(s, i as usize, w, h, false));
+        let a = app.clone();
+        preview.on_start_highlights(move |s, i, w, h| {
+            a.borrow_mut().start_preview(s, i as usize, w, h, true)
+        });
         let a = app.clone();
         preview.on_end(move || a.borrow_mut().stop_preview());
         let a = app.clone();

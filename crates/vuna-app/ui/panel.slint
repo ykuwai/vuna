@@ -6,6 +6,7 @@
 
 import { Theme, Ease } from "theme.slint";
 import { Icons } from "icons.slint";
+import { PreviewState, HighlightLayer } from "preview.slint";
 
 export struct PanelItem {
     // What the row is, independent of its position: a file's path, a bookmark's id. Edits are
@@ -73,6 +74,37 @@ component Row inherits Rectangle {
     property <bool> has-buttons: root.item.editable || root.item.removable;
     property <length> buttons-width: (root.item.editable ? 26px : 0px) + (root.item.removable ? 26px : 0px)
         + (root.item.editable && root.item.removable ? 2px : 0px);
+    // Rows with a thumbnail (same folder, queue) play highlights after the pointer rests a
+    // moment (D-036). `section` names the list for PreviewState. Pressing anything on the row,
+    // or renaming it, ends them.
+    in property <int> section;
+    property <string> key: "\{root.section}:\{root.index}";
+    property <bool> previewing: PreviewState.ready && PreviewState.key == root.key;
+    property <bool> asked;
+    function end-highlights() {
+        if PreviewState.key == root.key {
+            PreviewState.end();
+        }
+    }
+    changed hovered => {
+        if !self.hovered && self.asked {
+            self.asked = false;
+            root.end-highlights();
+        }
+    }
+    changed editing => {
+        if self.editing {
+            root.end-highlights();
+        }
+    }
+    Timer {
+        interval: 350ms;
+        running: root.item.has-thumb && root.hovered && !root.asked && !root.editing && !ta.pressed;
+        triggered => {
+            root.asked = true;
+            PreviewState.start-highlights(root.section, root.index, 108px, 61px);
+        }
+    }
 
     height: root.item.has-thumb ? 76px : 44px;
     border-radius: 8px;
@@ -102,6 +134,10 @@ component Row inherits Rectangle {
             }
         }
         pointer-event(e) => {
+            if e.kind == PointerEventKind.down {
+                root.asked = true;
+                root.end-highlights();
+            }
             if e.button == PointerEventButton.right && e.kind == PointerEventKind.up && !root.editing {
                 root.menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
             }
@@ -136,6 +172,11 @@ component Row inherits Rectangle {
                 height: parent.height;
                 source: root.item.thumb;
                 image-fit: cover;
+            }
+            HighlightLayer {
+                width: parent.width;
+                height: parent.height;
+                active: root.previewing && root.hovered;
             }
             if root.item.progress > 0: Rectangle {
                 y: parent.height - 3px;
@@ -408,6 +449,7 @@ export component SidePanel inherits Rectangle {
                 for item[i] in (root.tab == 0 ? root.files : root.tab == 1 ? root.chapters : root.queue): Row {
                     item: item;
                     index: i;
+                    section: root.tab == 0 ? -10 : root.tab == 2 ? -12 : -11;
                     request-edit: i == root.edit-index;
                     clicked => {
                         root.pick(root.tab, i);

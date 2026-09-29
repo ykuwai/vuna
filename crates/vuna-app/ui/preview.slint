@@ -1,6 +1,8 @@
 // Hover previews on Home cards (see src/preview.rs). A global, so any card can read it without
 // passing properties through every layer.
 
+import { Theme, Ease } from "theme.slint";
+
 export global PreviewState {
     // "section:index" of the card being previewed, "" for none.
     in-out property <string> key;
@@ -25,7 +27,13 @@ export global PreviewState {
     in-out property <float> thumb-aspect: 16 / 9;
     in-out property <string> hover-time;
 
+    // Small list rows play highlights instead (D-036): which one (0..2), and whether the
+    // picture is faded out around a jump.
+    in-out property <int> highlight;
+    in-out property <bool> faded;
+
     callback start(int, int, length, length);   // section, index, thumbnail size
+    callback start-highlights(int, int, length, length);   // the same, for a small list row
     callback end();
     callback hover(float);                       // 0..1 along the seek bar: ask for its frame
     callback seek(float);                        // a click on the seek bar: the preview jumps
@@ -74,4 +82,45 @@ export global CardEdit {
     in-out property <string> text;
     callback commit(int, int, string);          // section, index, the new name
     callback cancel();
+}
+
+// Over a small list row's thumbnail while it plays its highlights (D-036): the video, which
+// fades out before each jump and back in once the new spot plays, over the video background
+// (so a jump dips to dark rather than back to the thumbnail), and a dot per highlight.
+export component HighlightLayer inherits Rectangle {
+    in property <bool> active;
+    opacity: root.active ? 1 : 0;
+    animate opacity { duration: Theme.hover; easing: Ease.decelerate; }
+    if root.active: Rectangle {
+        background: Theme.video;
+    }
+    Image {
+        x: root.active ? mod(PreviewState.tick, 2) * 0.01px : 0;
+        width: parent.width;
+        height: parent.height;
+        source: root.active ? PreviewState.frame : @image-url("");
+        image-fit: fill;
+        opacity: root.active && !PreviewState.faded ? 1 : 0;
+        animate opacity { duration: 180ms; easing: Ease.standard; }
+    }
+    if root.active: Rectangle {
+        x: 6px;
+        y: parent.height - self.height - 8px;
+        width: dots.preferred-width + 10px;
+        height: 14px;
+        border-radius: 7px;
+        background: Theme.over-badge;
+        dots := HorizontalLayout {
+            alignment: center;
+            spacing: 4px;
+            for n in 3: Rectangle {
+                y: (parent.height - 5px) / 2;
+                width: 5px;
+                height: 5px;
+                border-radius: 2.5px;
+                background: n == PreviewState.highlight ? Theme.over-fg : Theme.over-track-lit;
+                animate background { duration: Theme.hover; }
+            }
+        }
+    }
 }
