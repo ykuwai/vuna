@@ -38,6 +38,9 @@ pub struct SearchHit {
     pub title: String,
     pub media: Option<MediaId>,
     pub duration: Option<f64>,
+    /// The user marked it "not interested" in vuna: it stays findable, the assistant only
+    /// learns that the user set it aside.
+    pub not_interested: bool,
 }
 
 /// Implemented by the app. Called from the server's own (tokio) thread.

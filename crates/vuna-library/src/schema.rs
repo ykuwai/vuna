@@ -126,7 +126,16 @@ pub(crate) const V7: &str = "
 ALTER TABLE media_path ADD COLUMN watched INTEGER NOT NULL DEFAULT 1;
 ";
 
-const MIGRATIONS: &[&str] = &[V1, V2, V3, V4, V5, V6, V7];
+/// Videos the user marked "not interested" (D-034): left off Home and gathered at the bottom of
+/// folder pages. Keyed by fingerprint like the favorites, so the mark follows the file.
+pub(crate) const V8: &str = "
+CREATE TABLE not_interested (
+    media      TEXT PRIMARY KEY NOT NULL REFERENCES media(id) ON DELETE CASCADE,
+    created_at INTEGER NOT NULL
+);
+";
+
+const MIGRATIONS: &[&str] = &[V1, V2, V3, V4, V5, V6, V7, V8];
 
 /// The schema version this build writes.
 pub(crate) const LATEST: i64 = MIGRATIONS.len() as i64;

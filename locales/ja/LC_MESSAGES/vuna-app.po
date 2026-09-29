@@ -328,6 +328,14 @@ msgid "Remove from favorites"
 msgstr "お気に入りから外す"
 
 msgctxt "ContextMenu"
+msgid "Not interested"
+msgstr "興味なし"
+
+msgctxt "ContextMenu"
+msgid "Undo not interested"
+msgstr "興味なしを取り消す"
+
+msgctxt "ContextMenu"
 msgid "Add to playlist…"
 msgstr "プレイリストに追加…"
 
@@ -402,6 +410,18 @@ msgstr "お気に入りに追加しました"
 msgctxt "Strings"
 msgid "Removed from favorites"
 msgstr "お気に入りから外しました"
+
+msgctxt "Strings"
+msgid "Marked as not interested"
+msgstr "興味なしにしました"
+
+msgctxt "Strings"
+msgid "No longer marked as not interested"
+msgstr "興味なしを取り消しました"
+
+msgctxt "HiddenFold"
+msgid "Videos marked not interested ({})"
+msgstr "興味なしにした動画（{} 本）"
 
 msgctxt "SidePanel"
 msgid "Queue"

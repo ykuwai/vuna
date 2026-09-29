@@ -261,6 +261,29 @@ impl App {
         }
     }
 
+    /// For the menu's label, like [`App::is_favorite`], but also by path: a folder page's files
+    /// have no fingerprint until their thumbnail is made, and the path of a marked video is
+    /// remembered when it is marked.
+    fn is_not_interested(&self, path: &std::path::Path) -> bool {
+        let Some(lib) = &self.library else {
+            return false;
+        };
+        let marked = crate::home::NotInterested::load(lib);
+        self.known_media(path)
+            .is_some_and(|id| marked.has_media(&id))
+            || marked.has_path(path)
+    }
+
+    /// "Not interested" or its undo, in a group of its own at the end: rarely wanted, never
+    /// in the way (D-034).
+    fn not_interested_item(&self, path: &std::path::Path) -> ContextItem {
+        after_line(if self.is_not_interested(path) {
+            "interested"
+        } else {
+            "not-interested"
+        })
+    }
+
     /// Anything is playing (or paused) in a tab, so a queue makes sense.
     pub(super) fn has_player(&self) -> bool {
         !self.open_tab_indices().is_empty()
@@ -317,15 +340,12 @@ impl App {
                         ..item("copy-path")
                     },
                     item("reveal"),
+                    self.not_interested_item(&path),
                 ]
             }
             Target::HomeVideo { section, .. } => {
                 let Some(path) = path else { return Vec::new() };
                 let mut items = self.video_items(&path, &["play"]);
-                let history = section == -1 || (section == -2 && self.page == Page::History);
-                if history {
-                    items.push(after_line("remove-history"));
-                }
                 if section == -2 && matches!(self.page, Page::Playlist(_)) {
                     let (at, count) = {
                         let home = self.home.lock().unwrap();
@@ -339,6 +359,12 @@ impl App {
                     items.extend(moves);
                     items.push(after_line("remove-from-playlist"));
                 }
+                items.push(self.not_interested_item(&path));
+                // Together, the two ways to see less of a video.
+                let history = section == -1 || (section == -2 && self.page == Page::History);
+                if history {
+                    items.push(item("remove-history"));
+                }
                 items
             }
             Target::PanelFile(_) => {
@@ -349,6 +375,7 @@ impl App {
                     self.video_items(&path, &["play", "play-new-tab"])
                 };
                 items.push(after_line("rename"));
+                items.push(self.not_interested_item(&path));
                 if let Some(first) = items.first_mut() {
                     first.separator = false;
                 }
@@ -367,6 +394,7 @@ impl App {
                     item("playlists"),
                     after_line("copy-path"),
                     item("reveal"),
+                    self.not_interested_item(&path),
                 ]
             }
             Target::Chapter { time, bookmark } => {
@@ -635,6 +663,41 @@ impl App {
                             self.refresh_history();
                         }
                         Err(e) => tracing::warn!("set_favorite: {e}"),
+                    }
+                }
+            }
+            ("not-interested" | "interested", _) => {
+                let on = action == "not-interested";
+                if let (Some(p), Some(lib)) = (path, self.library.clone())
+                    && let Some(id) = self.media_of(&p)
+                {
+                    // The path is remembered so folder pages recognize the file by it.
+                    let result = if on {
+                        remember_path(&lib, &id, &p)
+                            .and_then(|()| lib.set_not_interested(&id, true))
+                    } else {
+                        lib.set_not_interested(&id, false)
+                    };
+                    match result {
+                        Ok(()) => {
+                            self.flash(
+                                if on {
+                                    icons.get_thumb_down()
+                                } else {
+                                    icons.get_thumb_down_fill()
+                                },
+                                if on {
+                                    strings.get_not_interested()
+                                } else {
+                                    strings.get_interested_again()
+                                },
+                            );
+                            // The side panel's folder list leaves it out (or takes it back).
+                            *self.folder.lock().unwrap() = None;
+                            self.refresh_history();
+                            self.sync();
+                        }
+                        Err(e) => tracing::warn!("set_not_interested: {e}"),
                     }
                 }
             }

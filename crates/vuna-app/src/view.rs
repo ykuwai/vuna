@@ -118,6 +118,8 @@ pub fn sync(app: &App) {
                 thumb: row.thumb.clone(),
                 has_thumb: row.has_thumb,
                 duration: row.detail.clone(),
+                // The queue keeps what the user put there, as it is.
+                dimmed: false,
             })
             .collect();
         set_model(
@@ -524,6 +526,7 @@ fn sync_history(app: &App) {
                 .map(|d| Clock(d).to_string())
                 .unwrap_or_default()
                 .into(),
+            dimmed: e.not_interested,
         }
     };
     let resume_detail = |e: &VideoEntry| match e.resume {
@@ -556,6 +559,12 @@ fn sync_history(app: &App) {
             has_more: f.total > f.videos.len(),
         })
         .collect();
+    // A folder page's videos marked not interested: the tail of the list (see
+    // `home::folder_videos`), folded away at the bottom.
+    let page_hidden = match app.page {
+        Page::Folder(_) if loaded => home.page_videos.iter().filter(|e| e.not_interested).count(),
+        _ => 0,
+    } as i32;
     let page_videos: Vec<RecentItem> = home
         .page_videos
         .iter()
@@ -678,6 +687,11 @@ fn sync_history(app: &App) {
         crumbs,
     );
     ui.set_page_loading(!loaded);
+    ui.set_page_hidden(page_hidden);
+    // The folded row starts closed on every page.
+    if page_changed {
+        ui.set_page_hidden_open(false);
+    }
     set_model(
         &ui,
         AppWindow::get_library_playlists,

@@ -110,9 +110,12 @@ impl Host for AppHost {
             .as_ref()
             .ok_or("the library is not available")?;
         let found = lib.search(query, limit).map_err(|e| e.to_string())?;
+        // Reported, not hidden: the assistant decides what to do with it (D-034).
+        let marked = crate::home::NotInterested::load(lib);
         Ok(found
             .into_iter()
             .map(|k| SearchHit {
+                not_interested: marked.has_media(&k.media),
                 title: if k.title.is_empty() {
                     crate::folder::file_name(&k.path)
                 } else {

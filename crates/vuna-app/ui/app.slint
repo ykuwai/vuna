@@ -47,6 +47,8 @@ export global Strings {
     out property <string> playing-next: @tr("Plays next");
     out property <string> favorited: @tr("Added to favorites");
     out property <string> unfavorited: @tr("Removed from favorites");
+    out property <string> not-interested: @tr("Marked as not interested");
+    out property <string> interested-again: @tr("No longer marked as not interested");
     out property <string> added-to-playlist: @tr("Added to playlist");
     out property <string> removed-from-playlist: @tr("Removed from playlist");
     out property <string> folder-added: @tr("Added to your folders");
@@ -139,6 +141,11 @@ export component AppWindow inherits Window {
     in property <[FolderTile]> page-folders;
     in property <[Crumb]> page-crumbs;
     in property <bool> page-loading;
+    // A folder page's videos marked "not interested": the last this many of page-videos, in a
+    // row of their own at the bottom, opened by clicking it (D-034). Rust closes it again when
+    // another page is shown.
+    in property <int> page-hidden;
+    in-out property <bool> page-hidden-open;
     // Search (`/`): the box's text, the results row picked with ↑ ↓, and the folder page's
     // order (index into home::FolderSort::ALL).
     in-out property <string> search-text;
@@ -317,6 +324,8 @@ export component AppWindow inherits Window {
         page-folders: root.page-folders;
         page-crumbs: root.page-crumbs;
         page-loading: root.page-loading;
+        page-hidden: root.page-hidden;
+        page-hidden-open <=> root.page-hidden-open;
         search-selected: root.search-selected;
         search-active: titlebar.search-active;
         folder-sort: root.folder-sort;

@@ -276,6 +276,7 @@ impl App {
         if fresh {
             return;
         }
+        let playing = current.clone();
         self.folder_relisted_for = current;
         // Mark as in progress so we don't list twice.
         *self.folder.lock().unwrap() = Some((dir.clone(), Vec::new()));
@@ -292,7 +293,14 @@ impl App {
                     }
                 });
             };
-            let files = crate::folder::videos_in(&dir);
+            let mut files = crate::folder::videos_in(&dir);
+            // Videos marked not interested are skipped (D-034), except the one playing.
+            if let Some(lib) = &library {
+                let mut marked = crate::home::NotInterested::load(lib)
+                    .in_folder(&dir, &files)
+                    .into_iter();
+                files.retain(|f| !marked.next().unwrap_or(false) || playing.as_ref() == Some(f));
+            }
             {
                 let mut slot = folder.lock().unwrap();
                 if slot.as_ref().is_some_and(|(d, _)| *d == dir) {

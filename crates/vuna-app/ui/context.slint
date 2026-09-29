@@ -139,6 +139,8 @@ export component ContextMenu inherits Rectangle {
         if action == "move-up" { return @tr("Move up"); }
         if action == "move-down" { return @tr("Move down"); }
         if action == "remove-history" { return @tr("Remove from history"); }
+        if action == "not-interested" { return @tr("Not interested"); }
+        if action == "interested" { return @tr("Undo not interested"); }
         if action == "jump" { return @tr("Jump here"); }
         if action == "remove-chapter" { return @tr("Delete chapter"); }
         if action == "star-chapter" { return @tr("Mark as a favorite chapter"); }
@@ -184,6 +186,8 @@ export component ContextMenu inherits Rectangle {
         if action == "reopen-tab" { return Icons.history; }
         if action == "move-up" { return Icons.move-up; }
         if action == "move-down" { return Icons.move-down; }
+        if action == "not-interested" { return Icons.thumb-down; }
+        if action == "interested" { return Icons.thumb-down-fill; }
         return Icons.close;
     }
 
