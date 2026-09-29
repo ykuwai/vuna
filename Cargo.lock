@@ -5622,6 +5622,7 @@ dependencies = [
  "vuna-player",
  "windows-sys 0.60.2",
  "winresource",
+ "x11-dl",
  "x11rb",
  "zbus",
 ]
