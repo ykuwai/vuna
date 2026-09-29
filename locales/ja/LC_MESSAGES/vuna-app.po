@@ -628,8 +628,8 @@ msgid "Open a folder"
 msgstr "フォルダを開く"
 
 msgctxt "Hero"
-msgid "Your folders"
-msgstr "あなたのフォルダ"
+msgid "Folder suggestions"
+msgstr "フォルダの候補"
 
 msgctxt "RecentCard"
 msgid "Subtitles"
@@ -854,3 +854,7 @@ msgstr "後ろへ移動"
 msgctxt "ContextMenu"
 msgid "File name"
 msgstr "ファイル名"
+
+msgctxt "Tour"
+msgid "Watch again"
+msgstr "もう一度見る"

@@ -132,6 +132,7 @@ export component AppWindow inherits Window {
     in property <string> alt-key: "Alt";     // "⌥" on macOS
     callback add-suggested(int);
     callback dismiss-intro;
+    callback restore-intro;
     callback open-playlist(int);
     callback play-all;
     in property <[RecentItem]> page-videos;
@@ -382,6 +383,9 @@ export component AppWindow inherits Window {
         }
         dismiss-intro => {
             root.dismiss-intro();
+        }
+        restore-intro => {
+            root.restore-intro();
         }
         show-shortcuts => {
             root.shortcuts-open = true;

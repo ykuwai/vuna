@@ -850,9 +850,11 @@ component Feature inherits Rectangle {
     }
 }
 
-// The whole section. Same interface as the old card row.
+// The whole section. Minimized, only its heading stays, with a button to watch it again.
 export component Tour inherits VerticalLayout {
-    callback dismiss;
+    in property <bool> minimized;
+    callback dismiss;                       // minimize (remembered)
+    callback restore;                       // show it again
     callback show-shortcuts;
     callback open-settings;
 
@@ -878,6 +880,13 @@ export component Tour inherits VerticalLayout {
         // Start just after the first scene's reset, on the empty Home.
         root.run-from(0.1 * root.step-ms);
     }
+    changed minimized => {
+        if !self.minimized {
+            root.run-from(0.1 * root.step-ms);
+            rest.running = false;
+            rest.running = true;
+        }
+    }
     // Two rounds, then rest on a playing video (no redraws while nobody watches).
     rest := Timer {
         interval: 2 * 5 * 5600ms;
@@ -901,28 +910,46 @@ export component Tour inherits VerticalLayout {
             letter-spacing: 1px;
             vertical-alignment: center;
         }
+        // Minimize (a chevron), or "Watch again" when minimized.
         Rectangle {
-            width: 28px;
-            height: 28px;
-            border-radius: 14px;
-            background: hide-ta.has-hover ? #ffffff1a : transparent;
-            Image {
-                source: Icons.close;
-                width: 16px;
-                height: 16px;
-                colorize: Theme.text-muted;
+            width: toggle-row.preferred-width + (root.minimized ? 24px : 8px);
+            height: 30px;
+            border-radius: 15px;
+            background: toggle-ta.pressed ? #ffffff26 : toggle-ta.has-hover ? #ffffff1a : root.minimized ? #ffffff0f : transparent;
+            animate background { duration: Theme.quick; }
+            toggle-row := HorizontalLayout {
+                alignment: center;
+                spacing: 6px;
+                if root.minimized: Text {
+                    text: @tr("Watch again");
+                    color: Theme.text;
+                    font-size: 12px;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                }
+                Image {
+                    source: root.minimized ? Icons.expand-more : Icons.expand-less;
+                    width: 18px;
+                    height: 18px;
+                    y: (parent.height - 18px) / 2;
+                    colorize: toggle-ta.has-hover || root.minimized ? Theme.text : Theme.text-muted;
+                }
             }
-            hide-ta := TouchArea {
+            toggle-ta := TouchArea {
                 mouse-cursor: MouseCursor.pointer;
                 clicked => {
-                    root.dismiss();
+                    if root.minimized {
+                        root.restore();
+                    } else {
+                        root.dismiss();
+                    }
                 }
             }
         }
     }
 
     // Stage on the left, features on the right (stacked when narrow).
-    Rectangle {
+    if !root.minimized: Rectangle {
         property <length> stage-w: root.wide ? min(self.width * 0.58, 640px) : min(self.width, 640px);
         property <length> stage-h: self.stage-w * 360 / 640;
         property <length> list-x: root.wide ? self.stage-w + 44px : 0px;

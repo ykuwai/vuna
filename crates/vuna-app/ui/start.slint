@@ -952,6 +952,7 @@ export component StartScreen inherits Rectangle {
     callback add-folder;
     callback add-suggested(int);
     callback dismiss-intro;
+    callback restore-intro;
     callback show-shortcuts;
     callback open-settings;
     callback nav(int);                        // as `page`
@@ -1198,9 +1199,13 @@ export component StartScreen inherits Rectangle {
                     }
                 }
 
-                if root.page == 0 && root.show-intro: Intro {
+                if root.page == 0: Intro {
+                    minimized: !root.show-intro;
                     dismiss => {
                         root.dismiss-intro();
+                    }
+                    restore => {
+                        root.restore-intro();
                     }
                     show-shortcuts => {
                         root.show-shortcuts();

@@ -8,7 +8,7 @@ use vuna_core::Accent;
 #[serde(default)]
 pub struct Prefs {
     pub accent: Accent,
-    /// The "What vuna can do" cards on Home were closed.
+    /// The "What vuna can do" tour on Home was minimized.
     pub intro_dismissed: bool,
     /// Hover previews on Home show subtitles (the CC button on the card, like YouTube's).
     pub preview_captions: bool,

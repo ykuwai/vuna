@@ -653,6 +653,15 @@ fn main() -> Result<(), slint::PlatformError> {
                 ui.set_show_intro(false);
             }
         });
+        let p = prefs.clone();
+        let weak = ui.as_weak();
+        ui.on_restore_intro(move || {
+            p.borrow_mut().intro_dismissed = false;
+            p.borrow().save();
+            if let Some(ui) = weak.upgrade() {
+                ui.set_show_intro(true);
+            }
+        });
         // Hover previews show subtitles if they were left on last time.
         let preview = ui.global::<PreviewState>();
         preview.set_captions(prefs.borrow().preview_captions);
