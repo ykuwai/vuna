@@ -81,7 +81,13 @@ component TabSlot inherits Rectangle {
     callback close(bool);           // true when closed with the pointer (close button, middle click)
     callback menu(length, length);
     callback toggle-mute;
+    // The tab was dragged out of the strip and let go there (D-062): it leaves for a new window.
+    // The pointer's position in the window.
+    callback tear-off(length, length);
     out property <bool> hovered: ta.has-hover || close-ta.has-hover || mute-ta.has-hover;
+    // Dragged far enough above or below the strip that letting go moves the tab to a new window.
+    // The permanent Home never leaves its window.
+    property <bool> tearing;
 
     property <length> full: max(0px, root.slot - 4px);
     pure function kind-icon(kind: int) -> image {
@@ -144,7 +150,8 @@ component TabSlot inherits Rectangle {
         width: root.full * root.shown;
         height: parent.height;
         clip: true;
-        opacity: root.item.closing ? 0 : 1;
+        // Faded while it is being torn off: letting go now takes it to a new window.
+        opacity: root.item.closing ? 0 : root.tearing ? 0.45 : 1;
         animate opacity {
             duration: Theme.tab-motion;
             easing: Ease.decelerate;
@@ -153,8 +160,16 @@ component TabSlot inherits Rectangle {
             x: 0;
             width: root.full;
             enabled: !root.item.closing;
+            mouse-cursor: root.tearing ? MouseCursor.grabbing : MouseCursor.default;
             clicked => {
                 root.activate();
+            }
+            // Out of the strip by more than 40px, up or down, with the button held: tearing.
+            // Coming back cancels it.
+            moved => {
+                if self.pressed && root.item.closable {
+                    root.tearing = self.mouse-y > root.height + 40px || self.mouse-y < -40px;
+                }
             }
             // A press ends the card until the pointer has left and come back.
             changed pressed => {
@@ -167,6 +182,13 @@ component TabSlot inherits Rectangle {
             pointer-event(e) => {
                 if e.button == PointerEventButton.middle && e.kind == PointerEventKind.up {
                     root.close(true);
+                }
+                if e.button == PointerEventButton.left && e.kind == PointerEventKind.up && root.tearing {
+                    root.tearing = false;
+                    root.tear-off(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                }
+                if e.kind == PointerEventKind.cancel {
+                    root.tearing = false;
                 }
                 if e.button == PointerEventButton.right && e.kind == PointerEventKind.up {
                     root.menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
@@ -359,6 +381,7 @@ export component TitleBar inherits Rectangle {
     callback tab-close(int);
     callback tab-menu(int, length, length);
     callback tab-mute(int);
+    callback tab-tear-off(int, length, length);   // by tab id, where the pointer let go
     callback new-tab;
     callback drag;
     callback minimize;
@@ -511,6 +534,9 @@ export component TitleBar inherits Rectangle {
                             }
                             toggle-mute => {
                                 root.tab-mute(tab.id);
+                            }
+                            tear-off(x, y) => {
+                                root.tab-tear-off(tab.id, x, y);
                             }
                         }
                     }

@@ -504,6 +504,20 @@ pub fn build(shared: &Rc<Shared>, id: WindowId) -> Result<Entry, slint::Platform
         ui.on_tab_close(move |id| a.borrow_mut().close_by_id(id as TabId));
         let a = app.clone();
         ui.on_tab_mute(move |id| a.borrow_mut().toggle_tab_mute(id as TabId));
+        // A tab dragged out of the strip and let go: a new window where it was let go (D-062).
+        let a = app.clone();
+        let weak = ui.as_weak();
+        ui.on_tab_tear_off(move |id, x, y| {
+            let Some(ui) = weak.upgrade() else { return };
+            let window = ui.window();
+            let (scale, origin) = (window.scale_factor(), window.position());
+            // The new window's tab strip comes under the pointer.
+            let at = (
+                origin.x + ((x - 120.0) * scale).round() as i32,
+                origin.y + ((y - 18.0) * scale).round() as i32,
+            );
+            a.borrow_mut().move_tab_to_new_window(id as TabId, Some(at));
+        });
         let a = app.clone();
         let card = ui.global::<TabCard>();
         card.on_opened(move |id| a.borrow_mut().tab_card_open(id as TabId));

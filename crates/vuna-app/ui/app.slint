@@ -371,6 +371,7 @@ export component AppWindow inherits Window {
     callback tab-activate(int);             // by tab id
     callback tab-close(int);                // by tab id
     callback tab-mute(int);                 // by tab id: the speaker mark of a playing tab
+    callback tab-tear-off(int, length, length); // by tab id: dragged out of the strip, let go at x, y (D-062)
     callback new-tab;
     // Ctrl+click or middle click on a sidebar item or folder card: the place opens in a new
     // browse tab. Kinds: 0 a page as in `home-nav`, 1 a playlist (row), 2 a saved folder (tree
@@ -1108,6 +1109,10 @@ export component AppWindow inherits Window {
         }
         tab-mute(i) => {
             root.tab-mute(i);
+            keys.focus();
+        }
+        tab-tear-off(i, x, y) => {
+            root.tab-tear-off(i, x, y);
             keys.focus();
         }
         new-tab => {
