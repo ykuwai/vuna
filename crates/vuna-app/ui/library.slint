@@ -10,10 +10,15 @@ export struct PlaylistTile {
     count: string,       // "12 videos" (empty for an empty playlist)
     thumb: image,        // its first video
     has-thumb: bool,
+    thumb2: image,       // the second and third videos, on the sheets behind the cover
+    has-thumb2: bool,
+    thumb3: image,
+    has-thumb3: bool,
+    sheets: int,         // how many sheets to draw behind the cover (0 to 2)
 }
 
-// A playlist, drawn like YouTube's: its first video with two sheets peeking out above, tinted
-// by the cover itself. Hovering the cover offers "Play all"; the title (and the cover of an empty
+// A playlist, drawn like YouTube's: its first video with two sheets peeking out above, showing
+// the second and third videos (dimmed). Hovering the cover offers "Play all"; the title (and the cover of an empty
 // playlist) opens the playlist.
 // `lifted` is the copy that follows the pointer while the tile is dragged.
 component PlaylistCard inherits Rectangle {
@@ -28,7 +33,7 @@ component PlaylistCard inherits Rectangle {
     callback drop;
     property <length> cover-height: self.width * 9 / 16;
     property <bool> hovered: ((ta.has-hover || more-ta.has-hover) && !ta.pressed) || root.lifted;
-    property <bool> on-cover: ta.has-hover && ta.mouse-y < 12px + root.cover-height;
+    property <bool> on-cover: ta.has-hover && ta.mouse-y < 16px + root.cover-height;
     // Guards: whichever of the release and the click comes first ends a drag, the other one
     // must not also open the playlist.
     property <bool> dragging;
@@ -43,7 +48,7 @@ component PlaylistCard inherits Rectangle {
                 root.dropped = true;
                 root.drop();
             } else if !root.dropped {
-                if self.mouse-y < 12px + root.cover-height && root.tile.count != "" {
+                if self.mouse-y < 16px + root.cover-height && root.tile.count != "" {
                     root.play();
                 } else {
                     root.open();
@@ -76,13 +81,14 @@ component PlaylistCard inherits Rectangle {
     VerticalLayout {
         spacing: 10px;
         Rectangle {
-            height: root.cover-height + 12px;
-            // Two sheets behind the cover. With a thumbnail they show the cover's own colors,
-            // darkened (YouTube tints them the same way).
+            height: root.cover-height + 16px;
+            // Up to two sheets behind the cover, showing the playlist's 2nd and 3rd videos,
+            // darkened. A video without a thumbnail yet leaves its sheet plain.
             for sheet in [
-                { inset: 18px, top: 0px, lift: -3px, shade: 0.7, plain: Theme.sheet-plain-far },
-                { inset: 9px, top: 6px, lift: 3px, shade: 0.5, plain: Theme.sheet-plain-near },
+                { n: 2, inset: 18px, top: 0px, lift: -3px, shade: 0.6, plain: Theme.sheet-plain-far, has: root.tile.has-thumb3, thumb: root.tile.thumb3 },
+                { n: 1, inset: 9px, top: 8px, lift: 5px, shade: 0.4, plain: Theme.sheet-plain-near, has: root.tile.has-thumb2, thumb: root.tile.thumb2 },
             ]: Rectangle {
+                visible: root.tile.sheets >= sheet.n;
                 x: sheet.inset;
                 y: root.hovered ? sheet.lift : sheet.top;
                 animate y { duration: Theme.hover; easing: Ease.standard; }
@@ -90,18 +96,18 @@ component PlaylistCard inherits Rectangle {
                 height: 24px;
                 border-radius: 8px;
                 clip: true;
-                background: root.tile.has-thumb ? Theme.video : sheet.plain;
-                if root.tile.has-thumb: Image {
+                background: sheet.has ? Theme.video : sheet.plain;
+                if sheet.has: Image {
                     y: 0;
                     width: parent.width;
                     height: root.cover-height;
-                    source: root.tile.thumb;
+                    source: sheet.thumb;
                     image-fit: cover;
                     opacity: 1 - sheet.shade;
                 }
             }
             Rectangle {
-                y: 12px;
+                y: 16px;
                 height: root.cover-height;
                 border-radius: 10px;
                 clip: true;
@@ -223,7 +229,7 @@ component PlaylistCard inherits Rectangle {
     // Where a carried video would land: an accent outline around the cover.
     Rectangle {
         y: 0;
-        height: root.cover-height + 12px;
+        height: root.cover-height + 16px;
         border-radius: 12px;
         border-width: root.drop-target ? 2.5px : 0px;
         border-color: Theme.accent-ink;
@@ -262,7 +268,7 @@ component NewPlaylistCard inherits Rectangle {
     VerticalLayout {
         spacing: 10px;
         Rectangle {
-            height: root.cover-height + 12px;
+            height: root.cover-height + 16px;
             Rectangle {
                 x: 18px;
                 y: 0;
@@ -273,14 +279,14 @@ component NewPlaylistCard inherits Rectangle {
             }
             Rectangle {
                 x: 9px;
-                y: 6px;
+                y: 8px;
                 width: parent.width - 18px;
                 height: 24px;
                 border-radius: 8px;
                 background: Theme.sheet-new-near;
             }
             Rectangle {
-                y: 12px;
+                y: 16px;
                 height: root.cover-height;
                 border-radius: 10px;
                 background: root.editing ? Theme.accent-ink.transparentize(86%) : root.hovered ? Theme.tile-hover : Theme.tile;
@@ -384,7 +390,7 @@ export component PlaylistGrid inherits Rectangle {
     in property <length> min-card: 240px;
     property <int> columns: max(1, floor((self.width + 16px) / (root.min-card + 16px)));
     property <length> card-width: (self.width - (self.columns - 1) * 16px) / self.columns;
-    property <length> card-height: self.card-width * 9 / 16 + 12px + 64px;
+    property <length> card-height: self.card-width * 9 / 16 + 16px + 64px;
     height: ceil((root.tiles.length + 1) / self.columns) * (self.card-height + 20px);
 
     // The drag in progress: which tile, where it would land, and the pointer's offset.
@@ -455,7 +461,7 @@ export component PlaylistGrid inherits Rectangle {
     // Where the dragged tile will land.
     if root.drag-from >= 0: Rectangle {
         x: root.slot-x(root.drag-to + 1);
-        y: root.slot-y(root.drag-to + 1) + 12px;
+        y: root.slot-y(root.drag-to + 1) + 16px;
         animate x, y { duration: Theme.hover; easing: Ease.standard; }
         width: root.card-width;
         height: root.card-width * 9 / 16;

@@ -178,6 +178,9 @@ pub struct SubfolderEntry {
     pub cover: Option<VideoEntry>,
 }
 
+/// How many of a playlist's videos its Library tile shows (cover plus two sheets behind it).
+pub const PLAYLIST_PREVIEW: usize = 3;
+
 #[derive(Default, Clone, Debug)]
 pub struct HomeData {
     /// The page this was loaded for (the page's own lists belong to it).
@@ -191,8 +194,9 @@ pub struct HomeData {
     pub saved: Vec<(PathBuf, String)>,
     /// The user's playlists (sidebar, Library), in the user's order.
     pub playlists: Vec<vuna_library::Playlist>,
-    /// Library page: each playlist's first video (its cover), parallel to `playlists`.
-    pub playlist_covers: Vec<Option<VideoEntry>>,
+    /// Library page: each playlist's first [`PLAYLIST_PREVIEW`] videos (the cover and the two
+    /// sheets behind it), parallel to `playlists`.
+    pub playlist_covers: Vec<Vec<VideoEntry>>,
     /// Library page: how many favorites there are (`page_videos` holds only the newest).
     pub favorites_total: usize,
     /// OS folders offered for the sidebar (Downloads, Desktop, Videos) that aren't saved yet:
@@ -289,8 +293,12 @@ impl HomeData {
                 .iter()
                 .map(|p| {
                     let items = lib.playlist_items(p.id).unwrap_or_default();
-                    let first = items.into_iter().find(|k| k.path.is_file())?;
-                    known_entries(lib, vec![first]).pop()
+                    let first: Vec<_> = items
+                        .into_iter()
+                        .filter(|k| k.path.is_file())
+                        .take(PLAYLIST_PREVIEW)
+                        .collect();
+                    known_entries(lib, first)
                 })
                 .collect();
         }
