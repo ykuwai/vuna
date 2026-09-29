@@ -994,3 +994,11 @@ msgstr "AI 連携を始められませんでした（{}）。"
 msgctxt "RecentCard"
 msgid "Remove from history"
 msgstr "履歴から削除"
+
+msgctxt "Tour"
+msgid "Show"
+msgstr "表示する"
+
+msgctxt "Tour"
+msgid "Hide"
+msgstr "隠す"

@@ -902,43 +902,41 @@ export component Tour inherits VerticalLayout {
     property <bool> wide: self.width >= 720px;
     spacing: 14px;
 
+    // The heading itself folds the tour away and back: its name with a small chevron right
+    // after it, the whole pill clickable.
     HorizontalLayout {
-        Text {
-            horizontal-stretch: 1;
-            text: @tr("What vuna can do");
-            color: Theme.text-muted;
-            font-size: 12px;
-            font-weight: 700;
-            letter-spacing: 1px;
-            vertical-alignment: center;
-        }
-        // Minimize (a chevron), or "Watch again" when minimized.
+        alignment: start;
         Rectangle {
-            width: toggle-row.preferred-width + (root.minimized ? 24px : 8px);
+            width: heading-row.preferred-width + 20px;
             height: 30px;
             border-radius: 15px;
-            background: toggle-ta.pressed ? Theme.pressed : toggle-ta.has-hover ? Theme.hover-strong : root.minimized ? Theme.well-soft : transparent;
+            background: heading-ta.pressed ? Theme.pressed : heading-ta.has-hover ? Theme.hover-strong : transparent;
             animate background { duration: Theme.quick; }
-            toggle-row := HorizontalLayout {
-                alignment: center;
-                spacing: 6px;
-                if root.minimized: Text {
-                    text: @tr("Watch again");
-                    color: Theme.text;
+            heading-row := HorizontalLayout {
+                x: 10px;
+                spacing: 4px;
+                Text {
+                    text: @tr("What vuna can do");
+                    color: heading-ta.has-hover ? Theme.text : Theme.text-muted;
                     font-size: 12px;
-                    font-weight: 600;
+                    font-weight: 700;
+                    letter-spacing: 1px;
                     vertical-alignment: center;
                 }
                 Image {
-                    source: root.minimized ? Icons.expand-more : Icons.expand-less;
+                    source: Icons.expand-less;
                     width: 18px;
                     height: 18px;
                     y: (parent.height - 18px) / 2;
-                    colorize: toggle-ta.has-hover || root.minimized ? Theme.text : Theme.text-muted;
+                    colorize: heading-ta.has-hover ? Theme.text : Theme.text-muted;
+                    transform-rotation: root.minimized ? 180deg : 0deg;
+                    animate transform-rotation { duration: Theme.hover; easing: Ease.standard; }
                 }
             }
-            toggle-ta := TouchArea {
+            heading-ta := TouchArea {
                 mouse-cursor: MouseCursor.pointer;
+                accessible-role: button;
+                accessible-label: root.minimized ? @tr("Show") : @tr("Hide");
                 clicked => {
                     if root.minimized {
                         root.restore();
