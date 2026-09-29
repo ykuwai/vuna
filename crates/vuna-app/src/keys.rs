@@ -66,6 +66,14 @@ pub fn handle(app: &mut App, text: &str, ctrl: bool, shift: bool, alt: bool, met
         }
         return true;
     }
+    // Ctrl+C (⌘C): copy the frame on screen as an image. Text fields take their own Ctrl+C
+    // before it gets here.
+    if cmd && !shift && !alt && text.eq_ignore_ascii_case("c") {
+        if ui.get_has_media() {
+            app.copy_frame();
+        }
+        return true;
+    }
     // Ctrl+Shift+C: copy the playing file's path.
     if cmd && shift && text.eq_ignore_ascii_case("c") {
         if let Some(path) = app.current_path().filter(|_| ui.get_has_media()) {

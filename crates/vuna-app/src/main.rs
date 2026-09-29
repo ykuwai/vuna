@@ -6,6 +6,7 @@ mod app;
 mod appearance;
 mod browse;
 mod chapter_thumbs;
+mod clipboard;
 mod dialog;
 mod dragout;
 mod folder;

@@ -355,6 +355,15 @@ impl App {
                         hint: at.into(),
                         ..item("copy-time")
                     },
+                    ContextItem {
+                        hint: if cfg!(target_os = "macos") {
+                            "⌘C"
+                        } else {
+                            "Ctrl+C"
+                        }
+                        .into(),
+                        ..item("copy-frame")
+                    },
                     after_line(if self.is_favorite(&path) {
                         "unfavorite"
                     } else {
@@ -927,6 +936,7 @@ impl App {
                     self.edit_panel_row(1, row);
                 }
             }
+            ("copy-frame", Target::Video { .. }) => self.copy_frame(),
             ("copy-time", Target::Video { time }) => {
                 let name = self
                     .current_path()

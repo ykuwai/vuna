@@ -156,6 +156,7 @@ export component ContextMenu inherits Rectangle {
         if action == "thumbnail" { return @tr("Use this moment as the thumbnail"); }
         if action == "chapter" { return @tr("Add a chapter here"); }
         if action == "copy-time" { return @tr("Copy the time"); }
+        if action == "copy-frame" { return @tr("Copy this scene as an image"); }
         if action == "copy-path" { return @tr("Copy path"); }
         if action == "reveal" { return @tr("Show in file manager"); }
         if action == "rename" || action == "rename-playlist" || action == "rename-file" { return @tr("Rename"); }
@@ -217,7 +218,7 @@ export component ContextMenu inherits Rectangle {
         if action == "chapter" { return Icons.bookmark; }
         if action == "star-chapter" { return Icons.star-outline; }
         if action == "unstar-chapter" { return Icons.star; }
-        if action == "copy-time" || action == "copy-path" { return Icons.copy; }
+        if action == "copy-time" || action == "copy-path" || action == "copy-frame" { return Icons.copy; }
         if action == "reveal" || action == "save-folder" || action == "add-suggested" { return Icons.folder; }
         if action == "choose-folder" || action == "add-folder-more" { return Icons.new-folder; }
         if action == "open-saved" { return Icons.folder; }
