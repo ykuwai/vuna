@@ -67,7 +67,7 @@ export global Strings {
 export component AppWindow inherits Window {
     title: root.media-title == "" ? "vuna" : root.media-title + " — vuna";
     icon: Icons.logo;
-    background: black;
+    background: Theme.video;
     // vuna draws its own title bar (D-014).
     no-frame: true;
     min-width: 480px;
@@ -221,6 +221,9 @@ export component AppWindow inherits Window {
     // Settings window
     in-out property <bool> prefs-open;
     in property <[AccentChoice]> accent-choices;
+    // Settings → Theme: 0 System, 1 Light, 2 Dark (Theme.dark is what is showing).
+    in property <int> theme-mode;
+    callback pick-theme(int);
     in property <string> mcp-json;
     in property <string> mcp-status;
     in property <bool> mcp-enabled: true;
@@ -237,6 +240,13 @@ export component AppWindow inherits Window {
     in-out property <length> menu-y;
     in property <[ContextItem]> menu-items;
     callback menu-request(string, int, int, length, length);
+    // The open menu came from the video (it is dark then, like the gear menu). Reset on close.
+    property <bool> menu-over-video;
+    changed menu-open => {
+        if !self.menu-open {
+            self.menu-over-video = false;
+        }
+    }
     callback menu-activate(string, int);
     callback menu-text(string);
     // Chapter panel row to put into rename mode (-1 none)
@@ -304,6 +314,7 @@ export component AppWindow inherits Window {
             mouse-cursor: root.cursor-hidden ? MouseCursor.none : MouseCursor.default;
             pointer-event(e) => {
                 if e.button == PointerEventButton.right && e.kind == PointerEventKind.up && root.has-media {
+                    root.menu-over-video = true;
                     root.menu-request("video", 0, 0, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
                 }
             }
@@ -447,12 +458,12 @@ export component AppWindow inherits Window {
         height: 96px;
         opacity: root.controls-visible ? 1 : 0;
         animate opacity { duration: root.controls-visible ? Theme.show : Theme.hide; easing: root.controls-visible ? Ease.decelerate : Ease.accelerate; }
-        background: @linear-gradient(180deg, #00000099 0%, #00000000 100%);
+        background: @linear-gradient(180deg, Theme.over-shade 0%, transparent 100%);
         Text {
             x: 24px;
             y: 20px;
             text: root.media-title;
-            color: white;
+            color: Theme.over-fg;
             font-size: 18px;
             font-weight: 500;
             overflow: elide;
@@ -469,7 +480,7 @@ export component AppWindow inherits Window {
         height: 120px;
         opacity: root.controls-visible ? 1 : 0;
         animate opacity { duration: root.controls-visible ? Theme.show : Theme.hide; easing: root.controls-visible ? Ease.decelerate : Ease.accelerate; }
-        background: @linear-gradient(0deg, #000000a6 0%, #00000059 45%, #00000000 100%);
+        background: @linear-gradient(0deg, Theme.over-scrim 0%, Theme.over-shade-mid 45%, transparent 100%);
 
         // Tracks "pointer is over the controls" and behaves like the video for clicks.
         controls-ta := TouchArea {
@@ -538,7 +549,7 @@ export component AppWindow inherits Window {
             Text {
                 horizontal-stretch: 0;
                 text: root.time-text;
-                color: #ffffffeb;
+                color: Theme.over-time;
                 font-size: 13px;
                 vertical-alignment: center;
             }
@@ -547,14 +558,14 @@ export component AppWindow inherits Window {
                 horizontal-stretch: 0;
                 width: chapter-row.preferred-width;
                 border-radius: 16px;
-                background: chapter-ta.has-hover ? #ffffff1a : transparent;
+                background: chapter-ta.has-hover ? Theme.over-hover : transparent;
                 chapter-row := HorizontalLayout {
                     padding-left: 8px;
                     padding-right: 4px;
                     spacing: 2px;
                     Text {
                         text: "·  " + root.chapter-title;
-                        color: #ffffffd9;
+                        color: Theme.over-chapter;
                         font-size: 13px;
                         vertical-alignment: center;
                         overflow: elide;
@@ -564,7 +575,7 @@ export component AppWindow inherits Window {
                         width: 18px;
                         height: 18px;
                         y: (parent.height - 18px) / 2;
-                        colorize: #ffffffb3;
+                        colorize: Theme.over-chevron;
                     }
                 }
                 chapter-ta := TouchArea {
@@ -898,6 +909,7 @@ export component AppWindow inherits Window {
         x: max(4px, min(root.menu-x, root.width - self.width - 4px));
         y: root.menu-y + self.height + 4px > root.height ? max(4px, root.menu-y - self.height) : root.menu-y;
         items: root.menu-items;
+        over-video: root.menu-over-video;
         activate(action, arg) => {
             root.menu-open = false;
             keys.focus();
@@ -927,6 +939,10 @@ export component AppWindow inherits Window {
 
     // ---- settings window ----
     if root.prefs-open: Preferences {
+        theme-mode: root.theme-mode;
+        pick-theme(m) => {
+            root.pick-theme(m);
+        }
         accents: root.accent-choices;
         claude-command: root.mcp-command;
         mcp-json: root.mcp-json;
@@ -965,10 +981,10 @@ export component AppWindow inherits Window {
                 clip: true;
                 background: Theme.surface-raised;
                 border-width: VideoDrag.target >= 0 ? 2px : 0px;
-                border-color: Theme.accent;
+                border-color: Theme.accent-ink;
                 drop-shadow-blur: 18px;
                 drop-shadow-offset-y: 6px;
-                drop-shadow-color: #000000b0;
+                drop-shadow-color: Theme.shadow;
                 opacity: 0.92;
                 if VideoDrag.has-thumb: Image {
                     width: parent.width;
@@ -980,17 +996,17 @@ export component AppWindow inherits Window {
                     source: Icons.movie;
                     width: 26px;
                     height: 26px;
-                    colorize: #ffffff55;
+                    colorize: Theme.glyph-faint;
                 }
             }
             Rectangle {
                 height: 24px;
                 width: min(260px, hint.preferred-width + 20px);
                 border-radius: 12px;
-                background: VideoDrag.target >= 0 ? Theme.accent : Theme.pill;
+                background: VideoDrag.target >= 0 ? Theme.accent-fill : Theme.pill;
                 hint := Text {
                     text: VideoDrag.target >= 0 ? @tr("Add to “{}”", VideoDrag.target-name) : @tr("Drop on a playlist");
-                    color: VideoDrag.target >= 0 ? Theme.bg : white;
+                    color: VideoDrag.target >= 0 ? Theme.on-accent : white;
                     font-size: 12px;
                     font-weight: 600;
                     overflow: elide;
@@ -1017,15 +1033,15 @@ export component AppWindow inherits Window {
         width: tip.preferred-width + 20px;
         height: 28px;
         border-radius: 8px;
-        background: #2b2b30;
+        background: Theme.tooltip;
         drop-shadow-blur: 10px;
-        drop-shadow-color: #00000080;
+        drop-shadow-color: Theme.shadow-soft;
         opacity: root.tip-shown && root.sidebar-rail ? 1 : 0;
         animate opacity { duration: Theme.quick; }
         visible: self.opacity > 0;
         tip := Text {
             text: root.tip-text;
-            color: Theme.text;
+            color: Theme.tooltip-text;
             font-size: 12px;
         }
     }
@@ -1038,14 +1054,14 @@ export component AppWindow inherits Window {
         width: 76px;
         height: 76px;
         border-radius: 38px;
-        background: #0000008c;
+        background: Theme.over-bezel;
         opacity: self.on ? 1 : 0;
         animate opacity { duration: self.on ? 60ms : 500ms; easing: Ease.decelerate; }
         Image {
             source: root.bezel-icon;
             width: 36px;
             height: 36px;
-            colorize: white;
+            colorize: Theme.over-fg;
         }
     }
     bezel-label := Rectangle {
@@ -1055,12 +1071,12 @@ export component AppWindow inherits Window {
         width: bezel-text.preferred-width + 28px;
         height: 36px;
         border-radius: 18px;
-        background: #000000a6;
+        background: Theme.over-scrim;
         opacity: bezel.on ? 1 : 0;
         animate opacity { duration: bezel.on ? 60ms : 500ms; easing: Ease.decelerate; }
         bezel-text := Text {
             text: root.bezel-text;
-            color: white;
+            color: Theme.over-fg;
             font-size: 15px;
             font-weight: 500;
         }
@@ -1090,7 +1106,7 @@ export component AppWindow inherits Window {
         border-radius: 16px;
         background: Theme.pill;
         border-width: 1px;
-        border-color: #ffffff1a;
+        border-color: Theme.over-edge;
         opacity: self.on ? 1 : 0;
         visible: self.opacity > 0;
         animate opacity { duration: self.on ? Theme.show : 600ms; easing: Ease.decelerate; }
@@ -1107,7 +1123,7 @@ export component AppWindow inherits Window {
             }
             Text {
                 text: @tr("An AI assistant made a change");
-                color: Theme.text;
+                color: Theme.over-text;
                 font-size: 12px;
                 vertical-alignment: center;
             }
@@ -1132,6 +1148,9 @@ export component AppWindow inherits Window {
     // with the folders about to join it (see AppSidebar.incoming).
     property <bool> drop-folder-mode: root.drop-mode != 0;
     property <length> drop-left: root.drop-folder-mode && !root.fullscreen ? root.left-shown : 0px;
+    property <bool> drop-over-video: root.has-media;
+    property <color> drop-accent: root.drop-over-video ? Theme.accent : Theme.accent-ink;
+    property <color> drop-text: root.drop-over-video ? Theme.over-text : Theme.text;
     Rectangle {
         x: root.drop-left;
         y: root.drop-folder-mode ? root.top-inset : 0px;
@@ -1140,7 +1159,7 @@ export component AppWindow inherits Window {
         visible: self.opacity > 0;
         opacity: root.drop-hover ? 1 : 0;
         animate opacity { duration: root.drop-hover ? Theme.show : Theme.hide; }
-        background: #0f0f10eb;
+        background: root.drop-over-video ? Theme.over-veil : Theme.veil;
         drop-frame := Rectangle {
             x: 20px;
             y: 20px;
@@ -1148,8 +1167,8 @@ export component AppWindow inherits Window {
             height: parent.height - 40px;
             border-radius: 16px;
             border-width: 2px;
-            border-color: Theme.accent;
-            background: Theme.accent.transparentize(96%);
+            border-color: root.drop-accent;
+            background: root.drop-accent.transparentize(96%);
             VerticalLayout {
                 alignment: center;
                 spacing: 14px;
@@ -1159,12 +1178,12 @@ export component AppWindow inherits Window {
                         width: 88px;
                         height: 88px;
                         border-radius: 44px;
-                        background: Theme.accent.transparentize(85%);
+                        background: root.drop-accent.transparentize(85%);
                         Image {
                             source: root.drop-mode == 0 ? Icons.movie : root.drop-mode == 1 ? Icons.new-folder : root.drop-mode == 3 ? Icons.playlist-add : Icons.open-folder;
                             width: 44px;
                             height: 44px;
-                            colorize: Theme.accent;
+                            colorize: root.drop-accent;
                         }
                     }
                 }
@@ -1173,7 +1192,7 @@ export component AppWindow inherits Window {
                         : root.drop-mode == 1 ? @tr("Drop to add to your folders")
                         : root.drop-mode == 3 ? @tr("Drop to add to “{}”", root.drop-playlist)
                         : @tr("Drop to open the folder");
-                    color: Theme.text;
+                    color: root.drop-text;
                     font-size: 20px;
                     font-weight: 700;
                     horizontal-alignment: center;
@@ -1187,7 +1206,7 @@ export component AppWindow inherits Window {
                         width: self.visible ? chip.preferred-width + 24px : 0px;
                         height: 34px;
                         border-radius: 17px;
-                        background: #ffffff14;
+                        background: root.drop-over-video ? Theme.over-row-hover : Theme.hover-fill;
                         chip := HorizontalLayout {
                             alignment: center;
                             spacing: 6px;
@@ -1196,11 +1215,11 @@ export component AppWindow inherits Window {
                                 width: 16px;
                                 height: 16px;
                                 y: (parent.height - 16px) / 2;
-                                colorize: Theme.accent;
+                                colorize: root.drop-accent;
                             }
                             Text {
                                 text: i == 3 && root.drop-folders.length > 4 ? "+\{root.drop-folders.length - 3}" : name;
-                                color: Theme.text;
+                                color: root.drop-text;
                                 font-size: 13px;
                                 vertical-alignment: center;
                             }

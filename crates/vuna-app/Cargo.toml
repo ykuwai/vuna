@@ -34,6 +34,11 @@ opener = { version = "0.8", features = ["reveal"] }
 tracing.workspace = true
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 
+# Linux and the BSDs: the desktop's light/dark setting from the XDG portal (Settings → Theme →
+# System). Already in the tree through Slint's winit backend, so nothing new is built.
+[target.'cfg(not(any(target_os = "windows", target_vendor = "apple", target_os = "android", target_arch = "wasm32")))'.dependencies]
+zbus = { version = "5", default-features = false, features = ["async-io", "blocking-api"] }
+
 [build-dependencies]
 slint-build = "1.18"
 

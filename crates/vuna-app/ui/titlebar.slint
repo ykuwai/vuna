@@ -10,13 +10,13 @@ component WindowButton inherits Rectangle {
     callback clicked;
     out property <bool> hovered: ta.has-hover;
     width: 46px;
-    background: ta.pressed ? (root.danger ? #c42b1c : #ffffff26) : ta.has-hover ? (root.danger ? #e81123 : #ffffff1a) : transparent;
+    background: ta.pressed ? (root.danger ? Theme.close-pressed : Theme.pressed) : ta.has-hover ? (root.danger ? Theme.close-hover : Theme.hover-strong) : transparent;
     animate background { duration: Theme.quick; }
     Image {
         source: root.icon;
         width: 18px;
         height: 18px;
-        colorize: ta.has-hover && root.danger ? white : #ffffffd9;
+        colorize: ta.has-hover && root.danger ? Theme.close-glyph : Theme.window-glyph;
     }
     ta := TouchArea {
         clicked => {
@@ -73,7 +73,7 @@ component TabSlot inherits Rectangle {
         height: 28px;
         border-radius: min(8px, self.width / 2);
         clip: true;
-        background: root.item.active ? #ffffff1f : ta.has-hover || close-ta.has-hover ? #ffffff10 : transparent;
+        background: root.item.active ? Theme.bar-selected : ta.has-hover || close-ta.has-hover ? Theme.bar-hover : transparent;
         animate background { duration: Theme.quick; }
         opacity: root.item.closing ? 0 : 1;
         animate opacity {
@@ -118,7 +118,7 @@ component TabSlot inherits Rectangle {
             height: 22px;
             border-radius: 11px;
             opacity: root.item.active || ta.has-hover || close-ta.has-hover ? 1 : 0;
-            background: close-ta.has-hover ? #ffffff26 : transparent;
+            background: close-ta.has-hover ? Theme.pressed : transparent;
             Image {
                 source: Icons.close;
                 width: 14px;
@@ -140,7 +140,7 @@ component TabSlot inherits Rectangle {
             width: max(0px, root.full - 2 * self.x);
             height: 2px;
             border-radius: 1px;
-            background: Theme.accent;
+            background: Theme.accent-ink;
         }
     }
 }
@@ -200,9 +200,9 @@ component SearchBox inherits Rectangle {
     height: 28px;
     border-radius: 14px;
     clip: true;
-    background: root.active ? #000000 : root.hovered ? #ffffff1c : #ffffff12;
+    background: root.active ? Theme.field : root.hovered ? Theme.field-hover : Theme.well;
     border-width: 1px;
-    border-color: root.active ? Theme.accent.transparentize(35%) : #ffffff0f;
+    border-color: root.active ? Theme.accent-ink.transparentize(35%) : Theme.field-border;
     animate background, border-color { duration: Theme.quick; }
 
     // A click anywhere on the pill goes to the field.
@@ -217,7 +217,7 @@ component SearchBox inherits Rectangle {
         source: Icons.search;
         width: 16px;
         height: 16px;
-        colorize: root.active ? Theme.text : #ffffffb3;
+        colorize: root.active ? Theme.text : Theme.icon-muted;
     }
     if root.text == "" && !(root.compact && !root.active): Text {
         x: 34px;
@@ -255,7 +255,8 @@ component SearchBox inherits Rectangle {
             font-size: 13px;
             vertical-alignment: center;
             single-line: true;
-            selection-background-color: Theme.accent.transparentize(55%);
+            selection-background-color: Theme.selection;
+            selection-foreground-color: Theme.selection-text;
             edited => {
                 root.edited(self.text);
             }
@@ -273,7 +274,7 @@ component SearchBox inherits Rectangle {
         height: 18px;
         border-radius: 4px;
         border-width: 1px;
-        border-color: #ffffff29;
+        border-color: Theme.key-border;
         Text {
             text: "/";
             color: Theme.text-muted;
@@ -285,7 +286,7 @@ component SearchBox inherits Rectangle {
         width: 22px;
         height: 22px;
         border-radius: 11px;
-        background: clear-ta.has-hover ? #ffffff26 : transparent;
+        background: clear-ta.has-hover ? Theme.pressed : transparent;
         Image {
             source: Icons.close;
             width: 14px;
@@ -342,7 +343,7 @@ export component TitleBar inherits Rectangle {
     out property <bool> hovered: drag-area.has-hover || min-btn.hovered || max-btn.hovered || close-btn.hovered;
 
     height: 36px;
-    background: root.solid ? Theme.bg : @linear-gradient(180deg, #000000a6 0%, #00000000 100%);
+    background: root.solid ? Theme.bg : @linear-gradient(180deg, Theme.over-scrim 0%, transparent 100%);
 
     // Dragging the empty part of the bar moves the window; double-click maximizes.
     drag-area := MoveArea {
@@ -363,12 +364,12 @@ export component TitleBar inherits Rectangle {
             height: 28px;
             y: (parent.height - 28px) / 2;
             border-radius: 8px;
-            background: root.home-active ? #ffffff1f : home-ta.has-hover ? #ffffff10 : transparent;
+            background: root.home-active ? Theme.bar-selected : home-ta.has-hover ? Theme.bar-hover : transparent;
             Image {
                 source: Icons.home;
                 width: 18px;
                 height: 18px;
-                colorize: root.home-active ? Theme.accent : #ffffffcc;
+                colorize: root.home-active ? Theme.accent-ink : Theme.text-soft;
             }
             home-ta := TouchArea {
                 clicked => {
@@ -382,13 +383,13 @@ export component TitleBar inherits Rectangle {
                 width: parent.width - 16px;
                 height: 2px;
                 border-radius: 1px;
-                background: Theme.accent;
+                background: Theme.accent-ink;
             }
         }
         if root.tabs.length == 0: Text {
             horizontal-stretch: 1;
             text: root.title;
-            color: #ffffffcc;
+            color: Theme.text-soft;
             font-size: 13px;
             vertical-alignment: center;
             overflow: elide;
@@ -457,7 +458,7 @@ export component TitleBar inherits Rectangle {
                             duration: Theme.tab-motion;
                             easing: Ease.decelerate;
                         }
-                        background: new-ta.has-hover ? #ffffff14 : transparent;
+                        background: new-ta.has-hover ? Theme.hover-fill : transparent;
                         Image {
                             source: Icons.add;
                             width: 18px;
@@ -501,7 +502,7 @@ export component TitleBar inherits Rectangle {
             height: 28px;
             y: (parent.height - 28px) / 2;
             border-radius: 8px;
-            background: root.queue-active ? #ffffff1f : queue-ta.has-hover ? #ffffff10 : transparent;
+            background: root.queue-active ? Theme.bar-selected : queue-ta.has-hover ? Theme.bar-hover : transparent;
             queue-row := HorizontalLayout {
                 alignment: center;
                 spacing: 4px;
@@ -510,11 +511,11 @@ export component TitleBar inherits Rectangle {
                     width: 18px;
                     height: 18px;
                     y: (parent.height - 18px) / 2;
-                    colorize: root.queue-active ? Theme.accent : #ffffffcc;
+                    colorize: root.queue-active ? Theme.accent-ink : Theme.text-soft;
                 }
                 Text {
                     text: root.queue-count;
-                    color: root.queue-active ? Theme.accent : #ffffffcc;
+                    color: root.queue-active ? Theme.accent-ink : Theme.text-soft;
                     font-size: 12px;
                     font-weight: 600;
                     vertical-alignment: center;
@@ -532,12 +533,12 @@ export component TitleBar inherits Rectangle {
             height: 28px;
             y: (parent.height - 28px) / 2;
             border-radius: 8px;
-            background: root.folder-active ? #ffffff1f : folder-ta.has-hover ? #ffffff10 : transparent;
+            background: root.folder-active ? Theme.bar-selected : folder-ta.has-hover ? Theme.bar-hover : transparent;
             Image {
                 source: Icons.folder;
                 width: 18px;
                 height: 18px;
-                colorize: root.folder-active ? Theme.accent : #ffffffcc;
+                colorize: root.folder-active ? Theme.accent-ink : Theme.text-soft;
             }
             folder-ta := TouchArea {
                 clicked => {
@@ -551,12 +552,12 @@ export component TitleBar inherits Rectangle {
             height: 28px;
             y: (parent.height - 28px) / 2;
             border-radius: 8px;
-            background: gear-ta.has-hover ? #ffffff10 : transparent;
+            background: gear-ta.has-hover ? Theme.bar-hover : transparent;
             Image {
                 source: Icons.settings;
                 width: 18px;
                 height: 18px;
-                colorize: #ffffffcc;
+                colorize: Theme.text-soft;
             }
             gear-ta := TouchArea {
                 clicked => {

@@ -51,13 +51,14 @@ impl Accent {
         }
     }
 
-    /// Tone for light theme surfaces.
+    /// Tone for light theme surfaces: text, icons and lines on white, and filled buttons with
+    /// white text, so it keeps 4.5:1 against white.
     pub fn on_light(self) -> Rgb {
         match self {
             Accent::Iris => 0x4454d6,
             Accent::Tide => 0x0b7d8c,
-            Accent::Ember => 0xc65410,
-            Accent::Moss => 0x2f9e5a,
+            Accent::Ember => 0xc25210,
+            Accent::Moss => 0x1c8446,
             Accent::Rose => 0xc62a5a,
             Accent::Gold => 0x9a6a00,
         }
@@ -99,6 +100,14 @@ mod tests {
     }
 
     #[test]
+    fn theme_is_stored_by_name() {
+        assert_eq!(Theme::default(), Theme::System);
+        assert_eq!(serde_json::to_string(&Theme::Light).unwrap(), r#""light""#);
+        let t: Theme = serde_json::from_str(r#""dark""#).unwrap();
+        assert_eq!(t, Theme::Dark);
+    }
+
+    #[test]
     fn default_is_moss() {
         assert_eq!(Accent::default(), Accent::Moss);
         assert_eq!(serde_json::to_string(&Accent::Moss).unwrap(), r#""moss""#);
@@ -114,7 +123,8 @@ mod tests {
             let dark = contrast(a.on_dark(), DARK_BG);
             let light = contrast(a.on_light(), LIGHT_BG);
             assert!(dark >= 3.0, "{a:?} on dark: {dark:.2}");
-            assert!(light >= 3.0, "{a:?} on light: {light:.2}");
+            // On light the deep tone is also used for text and under white button labels.
+            assert!(light >= 4.5, "{a:?} on light: {light:.2}");
         }
     }
 }

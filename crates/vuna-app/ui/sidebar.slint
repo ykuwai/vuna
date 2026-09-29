@@ -30,9 +30,9 @@ component NavItem inherits Rectangle {
     height: 40px;
     border-radius: 10px;
     clip: true;
-    background: root.drop-target ? Theme.accent.transparentize(80%) : root.active ? #ffffff1a : ta.has-hover ? #ffffff0d : transparent;
+    background: root.drop-target ? Theme.accent-ink.transparentize(80%) : root.active ? Theme.selected : ta.has-hover ? Theme.hover-soft : transparent;
     border-width: root.drop-target ? 1.5px : 0px;
-    border-color: Theme.accent;
+    border-color: Theme.accent-ink;
     // The icon sits at the same x expanded or as a rail (centered in the rail's 52 px), so
     // collapsing only slides the edge over the text: nothing jumps sideways.
     HorizontalLayout {
@@ -43,7 +43,7 @@ component NavItem inherits Rectangle {
             width: 22px;
             height: 22px;
             y: (parent.height - 22px) / 2;
-            colorize: root.active ? Theme.accent : Theme.text;
+            colorize: root.active ? Theme.accent-ink : Theme.text;
         }
         Text {
             text: root.text;
@@ -86,7 +86,7 @@ component TreeRow inherits Rectangle {
     height: 36px;
     border-radius: 10px;
     clip: true;
-    background: root.folder.active ? #ffffff1a : ta.has-hover ? #ffffff0d : transparent;
+    background: root.folder.active ? Theme.selected : ta.has-hover ? Theme.hover-soft : transparent;
     animate background { duration: Theme.quick; }
     // Rail: the folder icon lands where the nav icons are (15 px in), the chevron and indent
     // folding away smoothly instead of switching layouts.
@@ -143,7 +143,7 @@ component TreeRow inherits Rectangle {
             width: 20px;
             height: 20px;
             y: (parent.height - 20px) / 2;
-            colorize: root.folder.active ? Theme.accent : Theme.text-muted;
+            colorize: root.folder.active ? Theme.accent-ink : Theme.text-muted;
         }
         Text {
             text: root.folder.name;
@@ -170,8 +170,8 @@ component IncomingRow inherits Rectangle {
     height: 36px;
     border-radius: 10px;
     border-width: 1.5px;
-    border-color: Theme.accent.transparentize(0.5 + 0.35 * (0.5 + 0.5 * sin(animation-tick() / 900ms * 360deg)));
-    background: Theme.accent.transparentize(88%);
+    border-color: Theme.accent-ink.transparentize(0.5 + 0.35 * (0.5 + 0.5 * sin(animation-tick() / 900ms * 360deg)));
+    background: Theme.accent-ink.transparentize(88%);
     opacity: self.shown ? 1 : 0;
     animate opacity { duration: Theme.show; easing: Ease.decelerate; }
     HorizontalLayout {
@@ -182,7 +182,7 @@ component IncomingRow inherits Rectangle {
             width: 20px;
             height: 20px;
             y: (parent.height - 20px) / 2;
-            colorize: Theme.accent;
+            colorize: Theme.accent-ink;
         }
         if !root.collapsed: Text {
             text: root.name;
@@ -306,7 +306,7 @@ export component AppSidebar inherits Rectangle {
             animate height { duration: Theme.hover; easing: Ease.standard; }
             clip: true;
             border-radius: 8px;
-            background: heading-ta.has-hover ? #ffffff0d : transparent;
+            background: heading-ta.has-hover ? Theme.hover-soft : transparent;
             animate background { duration: Theme.quick; }
             HorizontalLayout {
                 padding-left: 12px;
@@ -391,7 +391,7 @@ export component AppSidebar inherits Rectangle {
                 width: 28px;
                 height: 28px;
                 border-radius: 14px;
-                background: plus-ta.pressed ? #ffffff26 : plus-ta.has-hover ? #ffffff14 : transparent;
+                background: plus-ta.pressed ? Theme.pressed : plus-ta.has-hover ? Theme.hover-fill : transparent;
                 animate background { duration: Theme.quick; }
                 Image {
                     source: Icons.add;
@@ -478,7 +478,7 @@ export component AppSidebar inherits Rectangle {
         Rectangle {
             x: 3px;
             width: 2px;
-            background: edge.pressed ? Theme.accent : edge.has-hover ? Theme.accent.transparentize(50%) : transparent;
+            background: edge.pressed ? Theme.accent-ink : edge.has-hover ? Theme.accent-ink.transparentize(50%) : transparent;
             animate background { duration: Theme.quick; }
         }
         moved => {

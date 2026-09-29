@@ -5618,6 +5618,7 @@ dependencies = [
  "vuna-mcp",
  "vuna-player",
  "winresource",
+ "zbus",
 ]
 
 [[package]]

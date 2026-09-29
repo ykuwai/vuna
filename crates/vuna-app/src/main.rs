@@ -2,6 +2,7 @@
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
 mod app;
+mod appearance;
 mod folder;
 mod home;
 mod instance;
@@ -133,6 +134,8 @@ fn main() -> Result<(), slint::PlatformError> {
     let app = Rc::new(RefCell::new(
         App::new(&ui, dirty).map_err(slint::PlatformError::Other)?,
     ));
+    // Light or dark, before the window first shows.
+    appearance::init(&ui, app.borrow().prefs.borrow().theme);
     // At most ~30 refreshes a second: mpv reports the position every video frame, and the
     // controls don't need more (the video itself is drawn at full rate by its renderer).
     {
@@ -275,6 +278,9 @@ fn main() -> Result<(), slint::PlatformError> {
         let app = app.clone();
         ui.window().on_winit_window_event(move |_, event| {
             use winit::event::WindowEvent as E;
+            if let E::ThemeChanged(theme) = event {
+                appearance::winit_theme_changed(*theme);
+            }
             let Ok(mut app) = app.try_borrow_mut() else {
                 return EventResult::Propagate;
             };
@@ -617,6 +623,7 @@ fn main() -> Result<(), slint::PlatformError> {
                     .map(|&a| AccentChoice {
                         name: prefs::accent_name(a).into(),
                         color: prefs::color(a.on_dark()),
+                        ink: prefs::color(a.on_light()),
                         selected: a == accent,
                     })
                     .collect();
@@ -700,6 +707,14 @@ fn main() -> Result<(), slint::PlatformError> {
             mcp_enabled.store(on, std::sync::atomic::Ordering::Release);
             if let Some(ui) = weak.upgrade() {
                 ui.set_mcp_enabled(on);
+            }
+        });
+        let p = prefs.clone();
+        ui.on_pick_theme(move |i| {
+            if let Some(mode) = appearance::mode_from_index(i) {
+                p.borrow_mut().theme = mode;
+                p.borrow().save();
+                appearance::set_mode(mode);
             }
         });
         ui.on_pick_accent(move |i| {
@@ -948,18 +963,14 @@ fn main() -> Result<(), slint::PlatformError> {
     // Files from the command line (or "Open with"): the first plays, the rest are queued.
     app.borrow_mut().open_many(&initial_paths);
 
-    // Dark title bar on Windows (and wherever the platform honors it).
+    // Once the window exists: its title bar (Windows) and native menus (macOS) follow the
+    // theme, and the OS's own setting is read from it.
     let theme_timer = slint::Timer::default();
-    {
-        let weak = ui.as_weak();
-        theme_timer.start(slint::TimerMode::SingleShot, Duration::ZERO, move || {
-            if let Some(ui) = weak.upgrade() {
-                ui.window().with_winit_window(|w: &winit::window::Window| {
-                    w.set_theme(Some(winit::window::Theme::Dark));
-                });
-            }
-        });
-    }
+    theme_timer.start(
+        slint::TimerMode::SingleShot,
+        Duration::ZERO,
+        appearance::window_ready,
+    );
 
     ui.run()?;
     app.borrow_mut().shutdown();

@@ -80,8 +80,8 @@ component PlaylistCard inherits Rectangle {
             // Two sheets behind the cover. With a thumbnail they show the cover's own colors,
             // darkened (YouTube tints them the same way).
             for sheet in [
-                { inset: 18px, top: 0px, lift: -3px, shade: 0.7, plain: #ffffff1c },
-                { inset: 9px, top: 6px, lift: 3px, shade: 0.5, plain: #ffffff33 },
+                { inset: 18px, top: 0px, lift: -3px, shade: 0.7, plain: Theme.sheet-plain-far },
+                { inset: 9px, top: 6px, lift: 3px, shade: 0.5, plain: Theme.sheet-plain-near },
             ]: Rectangle {
                 x: sheet.inset;
                 y: root.hovered ? sheet.lift : sheet.top;
@@ -90,7 +90,7 @@ component PlaylistCard inherits Rectangle {
                 height: 24px;
                 border-radius: 8px;
                 clip: true;
-                background: root.tile.has-thumb ? #000000 : sheet.plain;
+                background: root.tile.has-thumb ? Theme.video : sheet.plain;
                 if root.tile.has-thumb: Image {
                     y: 0;
                     width: parent.width;
@@ -105,15 +105,15 @@ component PlaylistCard inherits Rectangle {
                 height: root.cover-height;
                 border-radius: 10px;
                 clip: true;
-                background: @linear-gradient(145deg, #2c2c31 0%, #1b1b1e 100%);
+                background: @linear-gradient(145deg, Theme.cover-top 0%, Theme.cover-bottom 100%);
                 drop-shadow-blur: root.lifted ? 28px : 0px;
                 drop-shadow-offset-y: root.lifted ? 10px : 0px;
-                drop-shadow-color: root.lifted ? #000000cc : transparent;
+                drop-shadow-color: root.lifted ? Theme.shadow-lift : transparent;
                 if !root.tile.has-thumb: Image {
                     source: Icons.playlist;
                     width: 48px;
                     height: 48px;
-                    colorize: #ffffff2e;
+                    colorize: Theme.glyph-ghost;
                 }
                 if root.tile.has-thumb: Image {
                     width: parent.width;
@@ -123,7 +123,7 @@ component PlaylistCard inherits Rectangle {
                 }
                 // "Play all" over the cover on hover (YouTube).
                 Rectangle {
-                    background: #000000;
+                    background: Theme.video;
                     opacity: root.on-cover && root.tile.count != "" && !root.lifted ? 0.62 : 0;
                     animate opacity { duration: Theme.hover; easing: Ease.standard; }
                 }
@@ -137,11 +137,11 @@ component PlaylistCard inherits Rectangle {
                         width: 24px;
                         height: 24px;
                         y: (parent.height - 24px) / 2;
-                        colorize: white;
+                        colorize: Theme.over-fg;
                     }
                     Text {
                         text: @tr("Play all");
-                        color: white;
+                        color: Theme.over-fg;
                         font-size: 14px;
                         font-weight: 600;
                         vertical-alignment: center;
@@ -153,7 +153,7 @@ component PlaylistCard inherits Rectangle {
                     width: badge.preferred-width + 14px;
                     height: 22px;
                     border-radius: 6px;
-                    background: #000000c7;
+                    background: Theme.over-badge;
                     badge := HorizontalLayout {
                         alignment: center;
                         spacing: 4px;
@@ -162,11 +162,11 @@ component PlaylistCard inherits Rectangle {
                             width: 15px;
                             height: 15px;
                             y: (parent.height - 15px) / 2;
-                            colorize: white;
+                            colorize: Theme.over-fg;
                         }
                         Text {
                             text: root.tile.count;
-                            color: white;
+                            color: Theme.over-fg;
                             font-size: 11px;
                             font-weight: 600;
                             vertical-alignment: center;
@@ -199,7 +199,7 @@ component PlaylistCard inherits Rectangle {
                 width: 32px;
                 height: 32px;
                 border-radius: 16px;
-                background: more-ta.has-hover ? #ffffff1a : transparent;
+                background: more-ta.has-hover ? Theme.hover-strong : transparent;
                 opacity: root.hovered && !root.lifted ? 1 : 0;
                 animate opacity { duration: Theme.quick; }
                 Image {
@@ -226,8 +226,8 @@ component PlaylistCard inherits Rectangle {
         height: root.cover-height + 12px;
         border-radius: 12px;
         border-width: root.drop-target ? 2.5px : 0px;
-        border-color: Theme.accent;
-        background: root.drop-target ? Theme.accent.transparentize(85%) : transparent;
+        border-color: Theme.accent-ink;
+        background: root.drop-target ? Theme.accent-ink.transparentize(85%) : transparent;
         animate background { duration: Theme.quick; }
     }
 }
@@ -269,7 +269,7 @@ component NewPlaylistCard inherits Rectangle {
                 width: parent.width - 36px;
                 height: 24px;
                 border-radius: 8px;
-                background: #ffffff0f;
+                background: Theme.sheet-new-far;
             }
             Rectangle {
                 x: 9px;
@@ -277,13 +277,13 @@ component NewPlaylistCard inherits Rectangle {
                 width: parent.width - 18px;
                 height: 24px;
                 border-radius: 8px;
-                background: #ffffff17;
+                background: Theme.sheet-new-near;
             }
             Rectangle {
                 y: 12px;
                 height: root.cover-height;
                 border-radius: 10px;
-                background: root.editing ? Theme.accent.transparentize(86%) : root.hovered ? #232327 : #1a1a1d;
+                background: root.editing ? Theme.accent-ink.transparentize(86%) : root.hovered ? Theme.tile-hover : Theme.tile;
                 animate background { duration: Theme.hover; }
                 Rectangle {
                     property <length> d: root.hovered || root.editing ? 60px : 52px;
@@ -291,12 +291,12 @@ component NewPlaylistCard inherits Rectangle {
                     width: self.d;
                     height: self.d;
                     border-radius: self.d / 2;
-                    background: Theme.accent;
+                    background: Theme.accent-fill;
                     Image {
                         source: Icons.add;
                         width: parent.d * 0.55;
                         height: parent.d * 0.55;
-                        colorize: Theme.bg;
+                        colorize: Theme.on-accent;
                     }
                 }
             }
@@ -338,6 +338,8 @@ component NewPlaylistCard inherits Rectangle {
                         font-weight: 600;
                         vertical-alignment: center;
                         single-line: true;
+                        selection-background-color: Theme.selection;
+                        selection-foreground-color: Theme.selection-text;
                         accepted => {
                             if self.text != "" {
                                 root.create(self.text);
@@ -356,7 +358,7 @@ component NewPlaylistCard inherits Rectangle {
                     visible: root.editing;
                     y: parent.height + 1px;
                     height: 2px;
-                    background: Theme.accent;
+                    background: Theme.accent-ink;
                 }
             }
             Text {
@@ -454,9 +456,9 @@ export component PlaylistGrid inherits Rectangle {
         width: root.card-width;
         height: root.card-width * 9 / 16;
         border-radius: 10px;
-        background: Theme.accent.transparentize(90%);
+        background: Theme.accent-ink.transparentize(90%);
         border-width: 2px;
-        border-color: Theme.accent.transparentize(40%);
+        border-color: Theme.accent-ink.transparentize(40%);
     }
 
     for tile[i] in root.tiles: PlaylistCard {

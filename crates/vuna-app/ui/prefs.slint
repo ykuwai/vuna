@@ -5,7 +5,8 @@ import { Icons } from "icons.slint";
 
 export struct AccentChoice {
     name: string,
-    color: color,
+    color: color,     // the bright tone (dark theme)
+    ink: color,       // the deep tone (light theme)
     selected: bool,
 }
 
@@ -14,7 +15,7 @@ component CopyButton inherits Rectangle {
     width: row.preferred-width + 24px;
     height: 32px;
     border-radius: 16px;
-    background: ta.pressed ? Theme.accent.darker(20%) : ta.has-hover ? Theme.accent.brighter(8%) : Theme.accent;
+    background: ta.pressed ? Theme.accent-fill-pressed : ta.has-hover ? Theme.accent-fill-hover : Theme.accent-fill;
     row := HorizontalLayout {
         alignment: center;
         spacing: 6px;
@@ -23,11 +24,11 @@ component CopyButton inherits Rectangle {
             width: 16px;
             height: 16px;
             y: (parent.height - 16px) / 2;
-            colorize: Theme.bg;
+            colorize: Theme.on-accent;
         }
         Text {
             text: @tr("Copy");
-            color: Theme.bg;
+            color: Theme.on-accent;
             font-size: 13px;
             font-weight: 600;
             vertical-alignment: center;
@@ -44,9 +45,9 @@ component CopyButton inherits Rectangle {
 component CodeBlock inherits Rectangle {
     in property <string> text;
     border-radius: 8px;
-    background: #000000;
+    background: Theme.code;
     border-width: 1px;
-    border-color: #ffffff1f;
+    border-color: Theme.edge;
     height: code.preferred-height + 20px;
     code := TextInput {
         x: 10px;
@@ -55,10 +56,11 @@ component CodeBlock inherits Rectangle {
         text: root.text;
         read-only: true;
         wrap: char-wrap;
-        color: Theme.accent;
+        color: Theme.accent-ink;
         font-size: 12px;
         font-family: "monospace";
-        selection-background-color: #6fd68e55;
+        selection-background-color: Theme.selection;
+        selection-foreground-color: Theme.selection-text;
     }
 }
 
@@ -81,7 +83,7 @@ component Toggle inherits Rectangle {
     width: 40px;
     height: 22px;
     border-radius: 11px;
-    background: root.on ? Theme.accent : #ffffff2e;
+    background: root.on ? Theme.accent-fill : Theme.toggle-off;
     animate background { duration: Theme.hover; }
     Rectangle {
         x: root.on ? parent.width - self.width - 3px : 3px;
@@ -89,7 +91,7 @@ component Toggle inherits Rectangle {
         width: 16px;
         height: 16px;
         border-radius: 8px;
-        background: root.on ? #0f0f10 : Theme.text;
+        background: root.on ? Theme.on-accent : Theme.text;
     }
     TouchArea {
         mouse-cursor: MouseCursor.pointer;
@@ -99,7 +101,130 @@ component Toggle inherits Rectangle {
     }
 }
 
+// A tiny vuna window in one theme: title bar, sidebar, a heading and two cards.
+component ThemeSample inherits Rectangle {
+    in property <bool> dark;
+    property <color> bar: root.dark ? Theme.sample-dark-bar : Theme.sample-light-bar;
+    property <color> card: root.dark ? Theme.sample-dark-card : Theme.sample-light-card;
+    property <color> line: root.dark ? Theme.sample-dark-line : Theme.sample-light-line;
+    background: root.dark ? Theme.sample-dark-bg : Theme.sample-light-bg;
+    // Title bar
+    Rectangle {
+        y: 0;
+        height: 11px;
+        background: root.bar;
+        Rectangle {
+            x: 6px;
+            width: 5px;
+            height: 5px;
+            border-radius: 2.5px;
+            background: root.dark ? Theme.accent : Theme.accent-on-light;
+        }
+    }
+    // Sidebar
+    for i in 3: Rectangle {
+        x: 6px;
+        y: 18px + i * 8px;
+        width: i == 0 ? 18px : 14px;
+        height: 4px;
+        border-radius: 2px;
+        background: i == 0 ? (root.dark ? Theme.accent : Theme.accent-on-light) : root.line;
+    }
+    Rectangle {
+        x: 30px;
+        y: 11px;
+        width: 1px;
+        height: parent.height - 11px;
+        background: root.line;
+    }
+    // Page: a heading and two cards
+    Rectangle {
+        x: 37px;
+        y: 18px;
+        width: 30px;
+        height: 4px;
+        border-radius: 2px;
+        background: root.line;
+    }
+    for i in 2: Rectangle {
+        x: 37px + i * ((parent.width - 44px) / 2 + 3px);
+        y: 28px;
+        width: (parent.width - 44px) / 2 - 3px;
+        height: self.width * 9 / 16;
+        border-radius: 3px;
+        background: root.card;
+    }
+}
+
+// One theme choice: its picture, then an icon and the name. `mode` 0 System, 1 Light, 2 Dark.
+component ThemeChoice inherits VerticalLayout {
+    in property <int> mode;
+    in property <string> label;
+    in property <image> icon;
+    in property <bool> selected;
+    callback picked;
+    spacing: 8px;
+    frame := Rectangle {
+        width: 132px;
+        height: 82px;
+        border-radius: 12px;
+        border-width: root.selected ? 2px : 1px;
+        border-color: root.selected ? Theme.accent-ink : ta.has-hover ? Theme.outline-strong : Theme.outline;
+        animate border-color { duration: Theme.quick; }
+        // The picture sits inside the ring with a small gap, like the accent swatches.
+        pic := Rectangle {
+            x: 4px;
+            y: 4px;
+            width: parent.width - 8px;
+            height: parent.height - 8px;
+            border-radius: 8px;
+            clip: true;
+            ThemeSample {
+                dark: root.mode == 2;
+            }
+            // System: light on the left, dark on the right.
+            if root.mode == 0: Rectangle {
+                x: parent.width / 2;
+                width: parent.width / 2;
+                clip: true;
+                ThemeSample {
+                    x: -parent.x;
+                    width: pic.width;
+                    height: parent.height;
+                    dark: true;
+                }
+            }
+        }
+        ta := TouchArea {
+            mouse-cursor: MouseCursor.pointer;
+            clicked => {
+                root.picked();
+            }
+        }
+    }
+    HorizontalLayout {
+        alignment: center;
+        spacing: 6px;
+        Image {
+            source: root.icon;
+            width: 16px;
+            height: 16px;
+            y: (parent.height - 16px) / 2;
+            colorize: root.selected ? Theme.accent-ink : Theme.text-muted;
+        }
+        Text {
+            text: root.label;
+            color: root.selected ? Theme.text : Theme.text-muted;
+            font-size: 12px;
+            font-weight: root.selected ? 600 : 400;
+            vertical-alignment: center;
+        }
+    }
+}
+
 export component Preferences inherits Rectangle {
+    in property <int> theme-mode;             // 0 System, 1 Light, 2 Dark
+    callback pick-theme(int);
     in property <[AccentChoice]> accents;
     in property <string> claude-command;
     in property <string> mcp-json;
@@ -112,7 +237,7 @@ export component Preferences inherits Rectangle {
     callback close;
 
     // Dimmed backdrop; a click outside the card closes it.
-    background: #000000a6;
+    background: Theme.scrim;
     TouchArea {
         clicked => {
             root.close();
@@ -125,9 +250,9 @@ export component Preferences inherits Rectangle {
         border-radius: 16px;
         background: Theme.surface;
         border-width: 1px;
-        border-color: #ffffff14;
+        border-color: Theme.border;
         drop-shadow-blur: 30px;
-        drop-shadow-color: #00000099;
+        drop-shadow-color: Theme.shadow;
         clip: true;
         TouchArea { }
 
@@ -150,7 +275,7 @@ export component Preferences inherits Rectangle {
                         width: 32px;
                         height: 32px;
                         border-radius: 16px;
-                        background: close-ta.has-hover ? #ffffff1a : transparent;
+                        background: close-ta.has-hover ? Theme.hover-strong : transparent;
                         Image {
                             source: Icons.close;
                             width: 20px;
@@ -168,6 +293,47 @@ export component Preferences inherits Rectangle {
 
                 // ---- Appearance ----
                 Heading {
+                    text: @tr("Theme");
+                }
+                HorizontalLayout {
+                    spacing: 14px;
+                    alignment: start;
+                    ThemeChoice {
+                        mode: 0;
+                        label: @tr("System");
+                        icon: Icons.theme-system;
+                        selected: root.theme-mode == 0;
+                        picked => {
+                            root.pick-theme(0);
+                        }
+                    }
+                    ThemeChoice {
+                        mode: 1;
+                        label: @tr("Light");
+                        icon: Icons.theme-light;
+                        selected: root.theme-mode == 1;
+                        picked => {
+                            root.pick-theme(1);
+                        }
+                    }
+                    ThemeChoice {
+                        mode: 2;
+                        label: @tr("Dark");
+                        icon: Icons.theme-dark;
+                        selected: root.theme-mode == 2;
+                        picked => {
+                            root.pick-theme(2);
+                        }
+                    }
+                }
+                // Always shown, so the dialog doesn't change height (and jump) when picking.
+                Note {
+                    text: @tr("System follows the light or dark setting of your computer.");
+                }
+                Rectangle {
+                    height: 2px;
+                }
+                Heading {
                     text: @tr("Accent color");
                 }
                 HorizontalLayout {
@@ -180,12 +346,12 @@ export component Preferences inherits Rectangle {
                             height: 44px;
                             border-radius: 22px;
                             border-width: a.selected ? 3px : 1px;
-                            border-color: a.selected ? Theme.text : #ffffff26;
+                            border-color: a.selected ? Theme.text : Theme.outline;
                             Rectangle {
                                 width: 32px;
                                 height: 32px;
                                 border-radius: 16px;
-                                background: a.color;
+                                background: Theme.dark ? a.color : a.ink;
                             }
                             TouchArea {
                                 mouse-cursor: MouseCursor.pointer;
@@ -230,7 +396,7 @@ export component Preferences inherits Rectangle {
                 }
                 if root.mcp-status != "": Note {
                     text: root.mcp-status;
-                    color: #ff9a8a;
+                    color: Theme.danger-text;
                 }
                 Text {
                     text: @tr("Claude Code: run once in a terminal");

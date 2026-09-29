@@ -15,7 +15,7 @@ component MainRow inherits Rectangle {
     callback clicked;
     height: 40px;
     border-radius: 8px;
-    background: ta.has-hover ? #ffffff14 : transparent;
+    background: ta.has-hover ? Theme.over-row-hover : transparent;
     animate background { duration: Theme.quick; }
     HorizontalLayout {
         padding-left: 12px;
@@ -26,18 +26,18 @@ component MainRow inherits Rectangle {
             width: 20px;
             height: 20px;
             y: (parent.height - 20px) / 2;
-            colorize: Theme.text;
+            colorize: Theme.over-text;
         }
         Text {
             horizontal-stretch: 1;
             text: root.label;
-            color: Theme.text;
+            color: Theme.over-text;
             font-size: 13px;
             vertical-alignment: center;
         }
         Text {
             text: root.value;
-            color: Theme.text-muted;
+            color: Theme.over-text-muted;
             font-size: 13px;
             vertical-alignment: center;
             overflow: elide;
@@ -48,7 +48,7 @@ component MainRow inherits Rectangle {
             width: 20px;
             height: 20px;
             y: (parent.height - 20px) / 2;
-            colorize: Theme.text-muted;
+            colorize: Theme.over-text-muted;
         }
     }
     ta := TouchArea {
@@ -64,7 +64,7 @@ component ChoiceRow inherits Rectangle {
     callback clicked;
     height: 36px;
     border-radius: 8px;
-    background: ta.has-hover ? #ffffff14 : transparent;
+    background: ta.has-hover ? Theme.over-row-hover : transparent;
     animate background { duration: Theme.quick; }
     HorizontalLayout {
         padding-left: 10px;
@@ -83,7 +83,7 @@ component ChoiceRow inherits Rectangle {
         Text {
             horizontal-stretch: 1;
             text: root.item.label;
-            color: root.item.selected ? Theme.text : #ffffffcc;
+            color: root.item.selected ? Theme.over-text : Theme.over-text-soft;
             font-weight: root.item.selected ? 600 : 400;
             font-size: 13px;
             vertical-alignment: center;
@@ -118,11 +118,11 @@ export component SettingsMenu inherits Rectangle {
     opacity: root.open ? 1 : 0;
     animate opacity { duration: root.open ? Theme.show : Theme.hide; easing: root.open ? Ease.decelerate : Ease.accelerate; }
     border-radius: 12px;
-    background: #17171af2;
+    background: Theme.over-menu;
     border-width: 1px;
-    border-color: #ffffff14;
+    border-color: Theme.over-border;
     drop-shadow-blur: 24px;
-    drop-shadow-color: #00000080;
+    drop-shadow-color: Theme.over-shadow;
     clip: true;
 
     TouchArea { }
@@ -162,7 +162,7 @@ export component SettingsMenu inherits Rectangle {
             back := Rectangle {
                 height: 40px;
                 border-radius: 8px;
-                background: back-ta.has-hover ? #ffffff14 : transparent;
+                background: back-ta.has-hover ? Theme.over-row-hover : transparent;
                 HorizontalLayout {
                     padding-left: 8px;
                     spacing: 10px;
@@ -171,11 +171,11 @@ export component SettingsMenu inherits Rectangle {
                         width: 20px;
                         height: 20px;
                         y: (parent.height - 20px) / 2;
-                        colorize: Theme.text;
+                        colorize: Theme.over-text;
                     }
                     Text {
                         text: root.title;
-                        color: Theme.text;
+                        color: Theme.over-text;
                         font-size: 13px;
                         font-weight: 600;
                         vertical-alignment: center;
@@ -190,7 +190,7 @@ export component SettingsMenu inherits Rectangle {
             }
             Rectangle {
                 height: 1px;
-                background: Theme.divider;
+                background: Theme.over-divider;
             }
             for item[i] in root.choices: ChoiceRow {
                 item: item;

@@ -15,7 +15,19 @@ export struct ContextItem {
     kind: int,          // 0 a command, 1 a heading (not clickable), 2 a text field, 3 a one-line heading
 }
 
+// The menu's colors: the page's, or dark ones when it opens over the video (like the gear menu,
+// and YouTube's player menu), whatever the theme.
+struct MenuColors {
+    text: color,
+    muted: color,
+    hover: color,
+    accent: color,
+    field: color,
+    selection: color,
+}
+
 component MenuRow inherits Rectangle {
+    in property <MenuColors> colors;
     in property <image> icon;
     in property <string> label;
     in property <string> hint;
@@ -23,7 +35,7 @@ component MenuRow inherits Rectangle {
     callback clicked;
     height: 36px;
     border-radius: 8px;
-    background: ta.has-hover ? #ffffff14 : transparent;
+    background: ta.has-hover ? root.colors.hover : transparent;
     HorizontalLayout {
         padding-left: 10px;
         padding-right: 14px;
@@ -33,19 +45,19 @@ component MenuRow inherits Rectangle {
             width: 18px;
             height: 18px;
             y: (parent.height - 18px) / 2;
-            colorize: root.checked ? Theme.accent : Theme.text;
+            colorize: root.checked ? root.colors.accent : root.colors.text;
         }
         Text {
             horizontal-stretch: 1;
             text: root.label;
-            color: Theme.text;
+            color: root.colors.text;
             font-size: 13px;
             vertical-alignment: center;
             overflow: elide;
         }
         if root.hint != "": Text {
             text: root.hint;
-            color: Theme.text-muted;
+            color: root.colors.muted;
             font-size: 12px;
             vertical-alignment: center;
         }
@@ -60,15 +72,16 @@ component MenuRow inherits Rectangle {
 
 // A name field inside the menu (new playlist, rename). Enter submits, Esc cancels.
 component InputRow inherits Rectangle {
+    in property <MenuColors> colors;
     in property <string> initial;
     in property <string> placeholder;
     callback submit(string);
     callback cancel;
     height: 40px;
     border-radius: 8px;
-    background: #00000066;
+    background: root.colors.field;
     border-width: 1px;
-    border-color: Theme.accent;
+    border-color: root.colors.accent;
     init => {
         input.text = root.initial;
         input.focus();
@@ -85,17 +98,19 @@ component InputRow inherits Rectangle {
         if input.text == "": Text {
             x: 12px;
             text: root.placeholder;
-            color: Theme.text-muted;
+            color: root.colors.muted;
             font-size: 13px;
             vertical-alignment: center;
         }
         input := TextInput {
             x: 12px;
             width: parent.width - 24px;
-            color: Theme.text;
+            color: root.colors.text;
             font-size: 13px;
             vertical-alignment: center;
             single-line: true;
+            selection-background-color: root.colors.selection;
+            selection-foreground-color: Theme.selection-text;
             accepted => {
                 if self.text != "" {
                     root.submit(self.text);
@@ -107,6 +122,23 @@ component InputRow inherits Rectangle {
 
 export component ContextMenu inherits Rectangle {
     in property <[ContextItem]> items;
+    // Opened by right-clicking the video: dark in both themes.
+    in property <bool> over-video;
+    property <MenuColors> colors: root.over-video ? {
+        text: Theme.over-text,
+        muted: Theme.over-text-muted,
+        hover: Theme.over-row-hover,
+        accent: Theme.accent,
+        field: Theme.over-field,
+        selection: Theme.accent.transparentize(55%),
+    } : {
+        text: Theme.text,
+        muted: Theme.text-muted,
+        hover: Theme.hover-fill,
+        accent: Theme.accent-ink,
+        field: Theme.field-sunken,
+        selection: Theme.selection,
+    };
     callback activate(string, int);
     callback submit(string);
     callback cancel;
@@ -194,11 +226,11 @@ export component ContextMenu inherits Rectangle {
     width: 300px;
     height: col.preferred-height;
     border-radius: 12px;
-    background: #1d1d20f5;
+    background: root.over-video ? Theme.over-context-menu : Theme.menu;
     border-width: 1px;
-    border-color: #ffffff1a;
+    border-color: root.over-video ? Theme.over-edge : Theme.menu-border;
     drop-shadow-blur: 20px;
-    drop-shadow-color: #00000099;
+    drop-shadow-color: root.over-video ? Theme.over-shade : Theme.shadow;
     // Opens with a short fade and drop, like a native menu.
     property <bool> shown;
     init => {
@@ -218,10 +250,11 @@ export component ContextMenu inherits Rectangle {
                 height: 9px;
                 Rectangle {
                     height: 1px;
-                    background: Theme.divider;
+                    background: root.over-video ? Theme.over-divider : Theme.divider;
                 }
             }
             if item.kind == 0: MenuRow {
+                colors: root.colors;
                 icon: root.icon(item.action);
                 label: item.text != "" ? item.text : root.label(item.action);
                 hint: item.hint;
@@ -237,7 +270,7 @@ export component ContextMenu inherits Rectangle {
                 padding-bottom: 6px;
                 Text {
                     text: item.text != "" ? item.text : root.label(item.action);
-                    color: Theme.text-muted;
+                    color: root.colors.muted;
                     font-size: 12px;
                     wrap: word-wrap;
                     // A wrapped line isn't counted in the menu's height: room for two lines.
@@ -245,6 +278,7 @@ export component ContextMenu inherits Rectangle {
                 }
             }
             if item.kind == 2: InputRow {
+                colors: root.colors;
                 initial: item.text;
                 placeholder: root.label(item.action);
                 submit(text) => {

@@ -18,7 +18,7 @@ component Row inherits Rectangle {
         width: parent.width;
         y: parent.height - self.height - 4px;
         text: root.item.label;
-        color: Theme.accent;
+        color: Theme.accent-ink;
         font-size: 12px;
         font-weight: 700;
     }
@@ -37,9 +37,9 @@ component Row inherits Rectangle {
             height: 24px;
             y: (parent.height - 24px) / 2;
             border-radius: 6px;
-            background: #ffffff12;
+            background: Theme.well;
             border-width: 1px;
-            border-color: #ffffff1f;
+            border-color: Theme.edge;
             key-text := Text {
                 text: root.item.keys;
                 color: Theme.text;
@@ -103,7 +103,7 @@ export component ShortcutsOverlay inherits Rectangle {
         { keys: "?", label: @tr("This list") },
     ];
 
-    background: #000000a6;
+    background: Theme.scrim;
     TouchArea {
         clicked => {
             root.close();
@@ -124,9 +124,9 @@ export component ShortcutsOverlay inherits Rectangle {
         border-radius: 16px;
         background: Theme.surface;
         border-width: 1px;
-        border-color: #ffffff14;
+        border-color: Theme.border;
         drop-shadow-blur: 30px;
-        drop-shadow-color: #00000099;
+        drop-shadow-color: Theme.shadow;
         clip: true;
         TouchArea { }
 
@@ -158,7 +158,7 @@ export component ShortcutsOverlay inherits Rectangle {
                         width: 32px;
                         height: 32px;
                         border-radius: 16px;
-                        background: close-ta.has-hover ? #ffffff1a : transparent;
+                        background: close-ta.has-hover ? Theme.hover-strong : transparent;
                         Image {
                             source: Icons.close;
                             width: 20px;
