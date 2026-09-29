@@ -228,12 +228,12 @@ msgid "While vuna is running, AI assistants can control it: play from 12:34, tur
 msgstr "vuna を起動している間、AI アシスタントから操作できます（「12:34 から再生」「字幕をオン」「ブックマークを追加」「履歴から動画を探す」など）。"
 
 msgctxt "Preferences"
-msgid "Claude Code: run once in a terminal"
-msgstr "Claude Code：ターミナルで一度だけ実行"
+msgid "In Claude Code, run this once in a terminal"
+msgstr "Claude Code では、ターミナルで一度だけ次を実行します"
 
 msgctxt "Preferences"
-msgid "Other MCP clients: add to your mcp.json"
-msgstr "ほかの MCP クライアント：mcp.json に追加"
+msgid "For other MCP clients, add this to mcp.json"
+msgstr "ほかの MCP クライアントでは、mcp.json に次を追加します"
 
 msgctxt "StartScreen"
 msgid "Home"
@@ -982,3 +982,11 @@ msgstr "すでに「{}」に入っています"
 msgctxt "AppWindow"
 msgid "Drop to add to “{}”"
 msgstr "ドロップして「{}」に追加"
+
+msgctxt "Strings"
+msgid "AI control couldn't start because port {} is used by another app."
+msgstr "ポート {} がほかのアプリで使われているため、AI 連携を始められませんでした。"
+
+msgctxt "Strings"
+msgid "AI control couldn't start ({})."
+msgstr "AI 連携を始められませんでした（{}）。"

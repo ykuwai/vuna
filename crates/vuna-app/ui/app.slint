@@ -50,6 +50,12 @@ export global Strings {
     out property <string> not-interested: @tr("Marked as not interested");
     out property <string> interested-again: @tr("No longer marked as not interested");
     out property <string> added-to-playlist: @tr("Added to playlist");
+    public pure function mcp-port-taken(port: int) -> string {
+        return @tr("AI control couldn't start because port {} is used by another app.", port);
+    }
+    public pure function mcp-failed(reason: string) -> string {
+        return @tr("AI control couldn't start ({}).", reason);
+    }
     public pure function added-to(name: string) -> string {
         return @tr("Added to “{}”", name);
     }

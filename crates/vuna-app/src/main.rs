@@ -589,19 +589,26 @@ fn main() -> Result<(), slint::PlatformError> {
             port: vuna_mcp::DEFAULT_PORT,
             token: token.clone(),
         };
+        // Standard stdio form: the assistant runs `vuna mcp`, which relays to this window. Shown
+        // even if the server can't start now (the setup stays the same once the port is free).
+        if let Ok(exe) = std::env::current_exe() {
+            ui.set_mcp_command(vuna_mcp::claude_add_command(&exe).into());
+            ui.set_mcp_json(vuna_mcp::mcp_json(&exe).into());
+        }
         match vuna_mcp::spawn(Arc::new(host), config) {
             Ok(handle) => {
-                // Standard stdio form: the assistant runs `vuna mcp`, which relays to this window.
-                if let Ok(exe) = std::env::current_exe() {
-                    ui.set_mcp_command(vuna_mcp::claude_add_command(&exe).into());
-                    ui.set_mcp_json(vuna_mcp::mcp_json(&exe).into());
-                }
                 tracing::info!("MCP server on 127.0.0.1:{}", handle.port());
                 Some(handle)
             }
             Err(e) => {
                 tracing::warn!("MCP server not started: {e}");
-                ui.set_mcp_status(format!("MCP server not started: {e}").into());
+                let strings = ui.global::<Strings>();
+                ui.set_mcp_status(match &e {
+                    vuna_mcp::Error::PortInUse(port) => {
+                        strings.invoke_mcp_port_taken(i32::from(*port))
+                    }
+                    vuna_mcp::Error::Other(reason) => strings.invoke_mcp_failed(reason.into()),
+                });
                 None
             }
         }
