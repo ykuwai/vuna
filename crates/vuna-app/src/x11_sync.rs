@@ -29,7 +29,7 @@ static REQUESTS: Mutex<Vec<(u32, u64, Instant)>> = Mutex::new(Vec::new());
 static HOOK: OnceLock<Hook> = OnceLock::new();
 
 struct Hook {
-    wm_protocols: u64,
+    wm_protocols: std::ffi::c_ulong,
     sync_request: u64,
     previous: unsafe extern "C" fn(*mut xlib::Display, *mut xlib::XEvent, *mut xlib::xEvent) -> i32,
     /// Keeps libX11 loaded for the function pointers (winit has it open as well).
@@ -52,7 +52,7 @@ unsafe extern "C" fn on_client_message(
         // SAFETY: Xlib just filled `event` in; for this event number it is a client message.
         let message: &xlib::XClientMessageEvent = unsafe { (*event).as_ref() };
         if message.type_ == xlib::ClientMessage
-            && message.message_type as u64 == hook.wm_protocols
+            && message.message_type == hook.wm_protocols
             && message.format == 32
             && message.data.get_long(0) as u64 & 0xffff_ffff == hook.sync_request
         {
@@ -100,7 +100,10 @@ impl WindowSync {
         }
     }
 
-    fn set_up(display: *mut xlib::Display, window: u32) -> Result<Self, Box<dyn std::error::Error>> {
+    fn set_up(
+        display: *mut xlib::Display,
+        window: u32,
+    ) -> Result<Self, Box<dyn std::error::Error>> {
         let x = xlib::Xlib::open()?;
         // Our own connection, to the same server as winit's display.
         // SAFETY: `display` is winit's live Xlib display; XDisplayString only reads its name.
@@ -134,7 +137,7 @@ impl WindowSync {
                 return Err("no previous ClientMessage converter".into());
             };
             let _ = HOOK.set(Hook {
-                wm_protocols: u64::from(wm_protocols),
+                wm_protocols: wm_protocols.into(),
                 sync_request: u64::from(sync_request),
                 previous,
                 _xlib: x,

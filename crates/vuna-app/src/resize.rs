@@ -114,7 +114,12 @@ impl Pacer {
                 });
             }
             let on = self.sync.borrow().is_some();
-            note(|| format!("window manager resize sync: {}", if on { "on" } else { "off" }));
+            note(|| {
+                format!(
+                    "window manager resize sync: {}",
+                    if on { "on" } else { "off" }
+                )
+            });
         }
         self.collect_request();
         match event {
@@ -148,10 +153,9 @@ impl Pacer {
                                 }
                                 if let Some(ui) = p.ui.upgrade() {
                                     p.catching_up.set(true);
-                                    ui.window()
-                                        .with_winit_window(|w: &winit::window::Window| {
-                                            w.request_redraw()
-                                        });
+                                    ui.window().with_winit_window(|w: &winit::window::Window| {
+                                        w.request_redraw()
+                                    });
                                 }
                             });
                     }
@@ -189,7 +193,11 @@ impl Pacer {
 
     /// Moves a request noted by the Xlib hook over to us.
     fn collect_request(self: &Rc<Self>) {
-        let Some((value, read)) = self.sync.borrow().as_ref().and_then(WindowSync::take_request)
+        let Some((value, read)) = self
+            .sync
+            .borrow()
+            .as_ref()
+            .and_then(WindowSync::take_request)
         else {
             return;
         };
@@ -239,7 +247,10 @@ impl Pacer {
                 if let Some((value, at, true)) = p.armed.get() {
                     p.armed.set(None);
                     p.fallback.stop();
-                    p.answer(value, &format!("{:.1} ms after the request", ms(at.elapsed())));
+                    p.answer(
+                        value,
+                        &format!("{:.1} ms after the request", ms(at.elapsed())),
+                    );
                 }
             }
         });
