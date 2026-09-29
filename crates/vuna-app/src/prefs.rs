@@ -7,6 +7,8 @@ use vuna_core::Accent;
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Prefs {
+    /// Settings → Theme: System (follow the OS), Light or Dark.
+    pub theme: vuna_core::Theme,
     pub accent: Accent,
     /// The "What vuna can do" tour on Home was minimized.
     pub intro_dismissed: bool,

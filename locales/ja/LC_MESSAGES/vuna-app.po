@@ -196,6 +196,26 @@ msgid "Settings"
 msgstr "設定"
 
 msgctxt "Preferences"
+msgid "Theme"
+msgstr "テーマ"
+
+msgctxt "Preferences"
+msgid "System"
+msgstr "システム"
+
+msgctxt "Preferences"
+msgid "Light"
+msgstr "ライト"
+
+msgctxt "Preferences"
+msgid "Dark"
+msgstr "ダーク"
+
+msgctxt "Preferences"
+msgid "System follows the light or dark setting of your computer."
+msgstr "システムを選ぶと、パソコンのライトとダークの設定に合わせて切り替わります。"
+
+msgctxt "Preferences"
 msgid "Accent color"
 msgstr "アクセント色"
 

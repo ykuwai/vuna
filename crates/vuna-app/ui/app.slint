@@ -207,6 +207,9 @@ export component AppWindow inherits Window {
     // Settings window
     in-out property <bool> prefs-open;
     in property <[AccentChoice]> accent-choices;
+    // Settings → Theme: 0 System, 1 Light, 2 Dark (Theme.dark is what is showing).
+    in property <int> theme-mode;
+    callback pick-theme(int);
     in property <string> mcp-json;
     in property <string> mcp-status;
     in property <bool> mcp-enabled: true;
@@ -911,6 +914,10 @@ export component AppWindow inherits Window {
 
     // ---- settings window ----
     if root.prefs-open: Preferences {
+        theme-mode: root.theme-mode;
+        pick-theme(m) => {
+            root.pick-theme(m);
+        }
         accents: root.accent-choices;
         claude-command: root.mcp-command;
         mcp-json: root.mcp-json;
