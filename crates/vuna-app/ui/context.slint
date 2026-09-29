@@ -12,7 +12,7 @@ export struct ContextItem {
     separator: bool,    // a divider above this item
     checked: bool,
     arg: int,           // which playlist, for "playlist"
-    kind: int,          // 0 a command, 1 a heading (not clickable), 2 a text field
+    kind: int,          // 0 a command, 1 a heading (not clickable), 2 a text field, 3 a one-line heading
 }
 
 component MenuRow inherits Rectangle {
@@ -144,6 +144,8 @@ export component ContextMenu inherits Rectangle {
         if action == "save-folder" { return @tr("Add to sidebar"); }
         if action == "unsave-folder" { return @tr("Remove from sidebar"); }
         if action == "hide-folder" { return @tr("Don't suggest this folder"); }
+        if action == "suggested-folders" { return @tr("Add to your folders"); }
+        if action == "choose-folder" { return @tr("Choose a folder…"); }
         if action == "close-tab" { return @tr("Close tab"); }
         if action == "close-others" { return @tr("Close other tabs"); }
         if action == "reopen-tab" { return @tr("Reopen closed tab"); }
@@ -165,7 +167,8 @@ export component ContextMenu inherits Rectangle {
         if action == "chapter" || action == "star-chapter" { return Icons.bookmark; }
         if action == "unstar-chapter" { return Icons.bookmark-outline; }
         if action == "copy-time" || action == "copy-path" { return Icons.copy; }
-        if action == "reveal" || action == "save-folder" { return Icons.folder; }
+        if action == "reveal" || action == "save-folder" || action == "add-suggested" { return Icons.folder; }
+        if action == "choose-folder" { return Icons.new-folder; }
         if action == "rename" || action == "rename-playlist" { return Icons.edit; }
         if action == "open-playlist" { return Icons.playlist; }
         if action == "play-all" { return Icons.play; }
@@ -214,7 +217,7 @@ export component ContextMenu inherits Rectangle {
                     root.activate(item.action, item.arg);
                 }
             }
-            if item.kind == 1: VerticalLayout {
+            if item.kind == 1 || item.kind == 3: VerticalLayout {
                 padding-left: 10px;
                 padding-right: 10px;
                 padding-top: 8px;
@@ -225,7 +228,7 @@ export component ContextMenu inherits Rectangle {
                     font-size: 12px;
                     wrap: word-wrap;
                     // A wrapped line isn't counted in the menu's height: room for two lines.
-                    min-height: 34px;
+                    min-height: item.kind == 1 ? 34px : 0px;
                 }
             }
             if item.kind == 2: InputRow {

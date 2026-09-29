@@ -1,7 +1,7 @@
 //! Data for the Home side of the app (sidebar pages): recent videos, recent folders, the full
 //! history and a folder's videos. Built on worker threads; thumbnails are filled in afterwards.
 
-use crate::folder::{file_name, videos_in};
+use crate::folder::{file_name, subfolders, videos_in};
 use std::path::{Path, PathBuf};
 use vuna_core::MediaId;
 use vuna_library::Library;
@@ -66,19 +66,34 @@ pub struct FolderSection {
     pub total: usize,
 }
 
+/// A subfolder on a folder page: counts and the first video (its thumbnail is the cover).
+#[derive(Clone, Debug)]
+pub struct SubfolderEntry {
+    pub path: PathBuf,
+    pub name: String,
+    pub videos: usize,
+    pub folders: usize,
+    pub cover: Option<VideoEntry>,
+}
+
 #[derive(Default, Clone, Debug)]
 pub struct HomeData {
+    /// The page this was loaded for (the page's own lists belong to it).
+    pub page: Page,
     pub recent: Vec<VideoEntry>,
     pub folders: Vec<FolderSection>,
     /// Folders the user added with "Open folder" (sidebar).
     pub saved: Vec<(PathBuf, String)>,
     /// The user's playlists (sidebar), most recently changed first.
     pub playlists: Vec<vuna_library::Playlist>,
-    /// OS folders offered on an empty Home (Downloads, Desktop, Videos): names only, nothing
-    /// in them is read until the user picks one. Empty once any folder is saved.
+    /// OS folders offered for the sidebar (Downloads, Desktop, Videos) that aren't saved yet:
+    /// names only, nothing in them is read until the user picks one. Shown on an empty Home
+    /// and in the sidebar's "add a folder" menu.
     pub suggested: Vec<(PathBuf, String)>,
     /// The videos of the page being shown (History, a folder, Favorites, a playlist).
     pub page_videos: Vec<VideoEntry>,
+    /// A folder page's subfolders (unreadable ones left out).
+    pub page_folders: Vec<SubfolderEntry>,
     /// Bumped on every change, so the UI only rebuilds its lists when something changed.
     pub version: u64,
 }
@@ -136,11 +151,7 @@ impl HomeData {
             }
         }
         let playlists = lib.playlists().unwrap_or_default();
-        let suggested = if saved.is_empty() {
-            suggested_folders()
-        } else {
-            Vec::new()
-        };
+        let suggested = unsaved(suggested_folders(), &saved);
         let page_videos = match page {
             Page::Home => Vec::new(),
             Page::History => known_entries(lib, lib.history(HISTORY_PAGE, 0).unwrap_or_default()),
@@ -148,24 +159,68 @@ impl HomeData {
             Page::Favorites => known_entries(lib, lib.favorites(LIST_PAGE, 0).unwrap_or_default()),
             Page::Playlist(id) => known_entries(lib, lib.playlist_items(*id).unwrap_or_default()),
         };
+        let page_folders = match page {
+            Page::Folder(dir) => subfolders(dir)
+                .into_iter()
+                .map(|sub| {
+                    let videos = videos_in(&sub);
+                    SubfolderEntry {
+                        name: file_name(&sub),
+                        videos: videos.len(),
+                        folders: subfolders(&sub).len(),
+                        cover: videos.first().map(|p| file_entry(lib, p)),
+                        path: sub,
+                    }
+                })
+                .collect(),
+            _ => Vec::new(),
+        };
         HomeData {
+            page: page.clone(),
             recent,
             folders,
             saved,
             playlists,
             suggested,
             page_videos,
+            page_folders,
             version: 0,
         }
     }
 
     /// Every entry that still needs a thumbnail, as (media, path, time, entry keys).
+    /// The page's own entries come first, so its thumbnails are made first.
     pub fn all_entries_mut(&mut self) -> impl Iterator<Item = &mut VideoEntry> {
-        self.recent
+        self.page_folders
             .iter_mut()
-            .chain(self.folders.iter_mut().flat_map(|f| f.videos.iter_mut()))
+            .filter_map(|f| f.cover.as_mut())
             .chain(self.page_videos.iter_mut())
+            .chain(self.recent.iter_mut())
+            .chain(self.folders.iter_mut().flat_map(|f| f.videos.iter_mut()))
     }
+}
+
+/// The folders from the saved folder that contains `dir` down to `dir` itself: the folder
+/// page's breadcrumb. Never above a saved folder (browsing stays inside what the user added);
+/// a folder outside every saved one is just itself. With saved folders inside saved folders,
+/// the outermost one is the root, so the way back up stays open.
+pub fn breadcrumb(dir: &Path, saved: &[PathBuf]) -> Vec<PathBuf> {
+    let Some(root) = saved
+        .iter()
+        .filter(|r| dir.starts_with(r))
+        .min_by_key(|r| r.components().count())
+    else {
+        return vec![dir.to_path_buf()];
+    };
+    let mut crumbs = vec![root.clone()];
+    let mut at = root.clone();
+    if let Ok(rest) = dir.strip_prefix(root) {
+        for part in rest.components() {
+            at.push(part);
+            crumbs.push(at.clone());
+        }
+    }
+    crumbs
 }
 
 /// The user's standard folders that exist (only checked for existence, not listed).
@@ -186,6 +241,17 @@ fn suggested_folders() -> Vec<(PathBuf, String)> {
         out.push((dir.to_path_buf(), file_name(dir)));
     }
     out
+}
+
+/// `suggested` without the folders already in the sidebar.
+fn unsaved(
+    suggested: Vec<(PathBuf, String)>,
+    saved: &[(PathBuf, String)],
+) -> Vec<(PathBuf, String)> {
+    suggested
+        .into_iter()
+        .filter(|(p, _)| !saved.iter().any(|(s, _)| s == p))
+        .collect()
 }
 
 fn known_entries(lib: &Library, known: Vec<vuna_library::KnownMedia>) -> Vec<VideoEntry> {
@@ -261,5 +327,47 @@ pub fn complete_entry(lib: &Library, e: &mut VideoEntry) {
         && let (Some(id), Some(t)) = (&e.media, e.thumb_time)
     {
         e.thumbnail = crate::thumbs::ensure(id, &e.path, t);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn breadcrumb_starts_at_the_saved_folder() {
+        let saved = vec![
+            PathBuf::from("/v/courses"),
+            PathBuf::from("/v/courses/a/deep"),
+        ];
+        let p = |s: &str| PathBuf::from(s);
+        assert_eq!(
+            breadcrumb(&p("/v/courses/a/b"), &saved),
+            [p("/v/courses"), p("/v/courses/a"), p("/v/courses/a/b")]
+        );
+        assert_eq!(breadcrumb(&p("/v/courses"), &saved), [p("/v/courses")]);
+        // A saved folder inside another one: the outer one is the root.
+        assert_eq!(
+            breadcrumb(&p("/v/courses/a/deep/x"), &saved),
+            [
+                p("/v/courses"),
+                p("/v/courses/a"),
+                p("/v/courses/a/deep"),
+                p("/v/courses/a/deep/x")
+            ]
+        );
+        // Outside every saved folder, and a name that merely starts the same way.
+        assert_eq!(breadcrumb(&p("/v/other"), &saved), [p("/v/other")]);
+        assert_eq!(breadcrumb(&p("/v/courses2"), &saved), [p("/v/courses2")]);
+    }
+
+    #[test]
+    fn saved_folders_are_not_suggested_again() {
+        let p = |s: &str| (PathBuf::from(s), file_name(Path::new(s)));
+        let suggested = vec![p("/h/Downloads"), p("/h/Desktop"), p("/h/Videos")];
+        assert_eq!(
+            unsaved(suggested, &[p("/h/Desktop")]),
+            [p("/h/Downloads"), p("/h/Videos")]
+        );
     }
 }

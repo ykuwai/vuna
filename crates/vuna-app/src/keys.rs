@@ -78,6 +78,10 @@ pub fn handle(app: &mut App, text: &str, ctrl: bool, shift: bool, alt: bool, met
         app.go_home();
         return true;
     }
+    // Alt+Up on a folder page: the folder above (file manager convention).
+    if alt && is(text, Key::UpArrow) && app.folder_up() {
+        return true;
+    }
     // Ctrl+B: sidebar (VS Code convention).
     if cmd && text.eq_ignore_ascii_case("b") {
         ui.set_sidebar_collapsed(!ui.get_sidebar_collapsed());

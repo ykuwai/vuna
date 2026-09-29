@@ -7,7 +7,7 @@ import { SeekBar, Segment } from "seekbar.slint";
 import { IconButton, VolumeControl } from "controls.slint";
 import { SidePanel, PanelItem } from "panel.slint";
 import { SettingsMenu, MenuItem } from "settings.slint";
-import { StartScreen, RecentItem, FolderSection, SidebarFolder } from "start.slint";
+import { StartScreen, RecentItem, FolderSection, SidebarFolder, FolderTile, Crumb } from "start.slint";
 import { TitleBar, ResizeBorders, TabItem } from "titlebar.slint";
 import { ContextMenu, ContextItem } from "context.slint";
 import { AppSidebar, SidebarPlaylist } from "sidebar.slint";
@@ -15,7 +15,7 @@ import { ShortcutsOverlay } from "shortcuts.slint";
 import { PreviewState } from "preview.slint";
 import { Preferences, AccentChoice } from "prefs.slint";
 
-export { Theme, Segment, Icons, PanelItem, MenuItem, ContextItem, RecentItem, TabItem, AccentChoice, FolderSection, SidebarFolder, SidebarPlaylist, PreviewState }
+export { Theme, Segment, Icons, PanelItem, MenuItem, ContextItem, RecentItem, TabItem, AccentChoice, FolderSection, SidebarFolder, SidebarPlaylist, PreviewState, FolderTile, Crumb }
 
 // User-facing strings produced from Rust go through here so they are translated too.
 export global Strings {
@@ -34,6 +34,8 @@ export global Strings {
     out property <string> copied: @tr("Copied");
     out property <string> path-copied: @tr("Path copied");
     out property <string> videos-unit: @tr("videos");
+    out property <string> folders-unit: @tr("folders");
+    out property <string> empty-folder: @tr("Empty");
     out property <string> scanning: @tr("Finding scenes…");
     out property <string> scenes-found: @tr("found");
     out property <string> thumbnail-set: @tr("Set as thumbnail");
@@ -46,6 +48,7 @@ export global Strings {
     out property <string> unfavorited: @tr("Removed from favorites");
     out property <string> added-to-playlist: @tr("Added to playlist");
     out property <string> removed-from-playlist: @tr("Removed from playlist");
+    out property <string> folder-added: @tr("Added to your folders");
     // "10 seconds" under the j / l icon, like YouTube.
     public pure function seconds(n: int) -> string {
         return @tr("{} seconds", n);
@@ -85,6 +88,8 @@ export component AppWindow inherits Window {
     in property <bool> controls-visible: true;
     in property <bool> cursor-hidden;
     in property <bool> drop-hover;          // files are being dragged over the window
+    in property <int> drop-mode;            // 0 play, 1 add folders to the sidebar, 2 open a saved folder
+    in property <[string]> drop-folders;    // names of the folders a drop would add
     in property <image> thumbnail;
     in property <bool> thumbnail-ready;
     in property <float> thumbnail-aspect: 16 / 9;
@@ -117,7 +122,13 @@ export component AppWindow inherits Window {
     callback open-playlist(int);
     callback play-all;
     in property <[RecentItem]> page-videos;
+    in property <[FolderTile]> page-folders;
+    in property <[Crumb]> page-crumbs;
+    in property <bool> page-loading;
     in property <bool> page-folder-saved;
+    callback open-crumb(int);
+    callback open-subfolder(int);
+    callback tree-click(int);
     // "claude mcp add ..." for connecting an AI assistant (or why the server isn't running)
     in property <string> mcp-command;
     // Settings menu
@@ -266,6 +277,18 @@ export component AppWindow inherits Window {
         recent: root.recent-items;
         folders: root.home-folders;
         page-videos: root.page-videos;
+        page-folders: root.page-folders;
+        page-crumbs: root.page-crumbs;
+        page-loading: root.page-loading;
+        open-crumb(i) => {
+            root.open-crumb(i);
+        }
+        open-subfolder(i) => {
+            root.open-subfolder(i);
+        }
+        subfolder-menu(i, x, y) => {
+            root.menu-request("subfolder", i, 0, x, y);
+        }
         page-folder-saved: root.page-folder-saved;
         open-file => {
             root.open-file();
@@ -587,6 +610,7 @@ export component AppWindow inherits Window {
         collapsed: root.sidebar-rail;
         saved-folders: root.saved-folders;
         playlists: root.sidebar-playlists;
+        incoming: root.drop-hover ? root.drop-folders : [];
         open-playlist(i) => {
             root.open-playlist(i);
             keys.focus();
@@ -609,11 +633,15 @@ export component AppWindow inherits Window {
             root.open-saved-folder(i);
             keys.focus();
         }
+        click-folder(i) => {
+            root.tree-click(i);
+            keys.focus();
+        }
         toggle-folder(i) => {
             root.toggle-tree(i);
         }
-        add-folder => {
-            root.add-folder();
+        add-folder(x, y) => {
+            root.menu-request("add-folder", 0, 0, x, y);
         }
         folder-menu(i, x, y) => {
             root.menu-request("tree", i, 0, x, y);
@@ -858,12 +886,20 @@ export component AppWindow inherits Window {
     }
 
     // ---- drop overlay ----
+    // Videos: the whole window. Folders: the content area only, so the sidebar stays in view
+    // with the folders about to join it (see AppSidebar.incoming).
+    property <bool> drop-folder-mode: root.drop-mode != 0;
+    property <length> drop-left: root.drop-folder-mode && !root.fullscreen ? root.left-shown : 0px;
     Rectangle {
+        x: root.drop-left;
+        y: root.drop-folder-mode ? root.top-inset : 0px;
+        width: root.width - self.x;
+        height: root.height - self.y;
         visible: self.opacity > 0;
         opacity: root.drop-hover ? 1 : 0;
         animate opacity { duration: root.drop-hover ? Theme.show : Theme.hide; }
-        background: #0f0f10cc;
-        Rectangle {
+        background: #0f0f10eb;
+        drop-frame := Rectangle {
             x: 20px;
             y: 20px;
             width: parent.width - 40px;
@@ -871,24 +907,62 @@ export component AppWindow inherits Window {
             border-radius: 16px;
             border-width: 2px;
             border-color: Theme.accent;
+            background: Theme.accent.transparentize(96%);
             VerticalLayout {
                 alignment: center;
-                spacing: 12px;
+                spacing: 14px;
                 HorizontalLayout {
                     alignment: center;
-                    Image {
-                        source: Icons.movie;
-                        width: 48px;
-                        height: 48px;
-                        colorize: Theme.accent;
+                    Rectangle {
+                        width: 88px;
+                        height: 88px;
+                        border-radius: 44px;
+                        background: Theme.accent.transparentize(85%);
+                        Image {
+                            source: root.drop-mode == 0 ? Icons.movie : root.drop-mode == 1 ? Icons.new-folder : Icons.open-folder;
+                            width: 44px;
+                            height: 44px;
+                            colorize: Theme.accent;
+                        }
                     }
                 }
                 Text {
-                    text: @tr("Drop to play");
+                    text: root.drop-mode == 0 ? @tr("Drop to play")
+                        : root.drop-mode == 1 ? @tr("Drop to add to your folders")
+                        : @tr("Drop to open the folder");
                     color: Theme.text;
-                    font-size: 18px;
-                    font-weight: 600;
+                    font-size: 20px;
+                    font-weight: 700;
                     horizontal-alignment: center;
+                }
+                // The folders by name, as they will appear in the sidebar.
+                if root.drop-mode == 1: HorizontalLayout {
+                    alignment: center;
+                    spacing: 8px;
+                    for name[i] in root.drop-folders: Rectangle {
+                        visible: i < 4;
+                        width: self.visible ? chip.preferred-width + 24px : 0px;
+                        height: 34px;
+                        border-radius: 17px;
+                        background: #ffffff14;
+                        chip := HorizontalLayout {
+                            alignment: center;
+                            spacing: 6px;
+                            Image {
+                                source: Icons.folder;
+                                width: 16px;
+                                height: 16px;
+                                y: (parent.height - 16px) / 2;
+                                colorize: Theme.accent;
+                            }
+                            Text {
+                                text: i == 3 && root.drop-folders.length > 4 ? "+\{root.drop-folders.length - 3}" : name;
+                                color: Theme.text;
+                                font-size: 13px;
+                                vertical-alignment: center;
+                            }
+                        }
+                    }
                 }
             }
         }

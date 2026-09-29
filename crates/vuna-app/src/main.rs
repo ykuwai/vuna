@@ -30,6 +30,10 @@ slint::include_modules!();
 /// A second click within this time makes a double click (full screen) instead of play/pause.
 const DOUBLE_CLICK: Duration = Duration::from_millis(280);
 
+/// A click on an expanded sidebar folder collapses it after this long, unless a second click
+/// makes it a double click (which opens the folder's page instead).
+const TREE_COLLAPSE_DELAY: Duration = Duration::from_millis(320);
+
 pub const VIDEO_EXTENSIONS: &[&str] = &[
     "mp4", "m4v", "mkv", "webm", "mov", "avi", "wmv", "flv", "ts", "m2ts", "mts", "mpg", "mpeg",
     "vob", "ogv", "3gp", "divx", "rmvb",
@@ -268,7 +272,6 @@ fn main() -> Result<(), slint::PlatformError> {
     // Raw window events: pointer enter/leave/move for the controls, and file drops.
     {
         let app = app.clone();
-        let last_drop = std::cell::Cell::new(None::<std::time::Instant>);
         ui.window().on_winit_window_event(move |_, event| {
             use winit::event::WindowEvent as E;
             let Ok(mut app) = app.try_borrow_mut() else {
@@ -284,24 +287,9 @@ fn main() -> Result<(), slint::PlatformError> {
                     app.poke();
                 }
                 E::CursorLeft { .. } => app.pointer_inside = false,
-                E::HoveredFile(_) => app.ui().set_drop_hover(true),
-                E::HoveredFileCancelled => app.ui().set_drop_hover(false),
-                E::DroppedFile(path) => {
-                    app.ui().set_drop_hover(false);
-                    // winit reports a multi-file drop one file at a time. The first video opens
-                    // in a new tab; the ones right after it join the queue (P15). A subtitle
-                    // file joins the visible video.
-                    let now = std::time::Instant::now();
-                    let same_drop = last_drop
-                        .get()
-                        .is_some_and(|t| now - t < Duration::from_millis(300));
-                    last_drop.set(Some(now));
-                    if same_drop && !app::has_extension(path, app::SUBTITLE_EXTENSIONS) {
-                        app.enqueue(std::slice::from_ref(path));
-                    } else {
-                        app.open_in_new_tab(path);
-                    }
-                }
+                E::HoveredFile(path) => app.drop_event(app::DropEvent::Hovered(path.clone())),
+                E::HoveredFileCancelled => app.drop_event(app::DropEvent::Cancelled),
+                E::DroppedFile(path) => app.drop_event(app::DropEvent::Dropped(path.clone())),
                 _ => {}
             }
             EventResult::Propagate
@@ -724,10 +712,38 @@ fn main() -> Result<(), slint::PlatformError> {
             };
             a.borrow_mut().show_page(page);
         });
+        // Sidebar folders: a click expands or collapses, a double click opens the page. The
+        // collapse waits out the double-click time, so a double click never folds the tree.
+        let collapse = Rc::new(slint::Timer::default());
         let a = app.clone();
-        ui.on_open_saved_folder(move |i| a.borrow_mut().open_tree_row(i as usize));
+        let c = collapse.clone();
+        ui.on_open_saved_folder(move |i| {
+            c.stop();
+            a.borrow_mut().open_tree_row(i as usize);
+        });
+        let a = app.clone();
+        let c = collapse.clone();
+        ui.on_tree_click(move |i| {
+            let click = a.borrow_mut().tree_click(i as usize);
+            if let Some(app::TreeClick::Collapse(dir)) = click
+                && !c.running()
+            {
+                let a = a.clone();
+                c.start(
+                    slint::TimerMode::SingleShot,
+                    TREE_COLLAPSE_DELAY,
+                    move || {
+                        a.borrow_mut().set_tree_expanded(&dir, false);
+                    },
+                );
+            }
+        });
         let a = app.clone();
         ui.on_toggle_tree(move |i| a.borrow_mut().toggle_tree(i as usize));
+        let a = app.clone();
+        ui.on_open_crumb(move |i| a.borrow_mut().open_crumb(i as usize));
+        let a = app.clone();
+        ui.on_open_subfolder(move |i| a.borrow_mut().open_subfolder(i as usize));
         let a = app.clone();
         ui.on_more_folder(move |s| {
             let dir = a
