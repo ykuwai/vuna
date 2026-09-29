@@ -1,0 +1,146 @@
+// The cue for a skip (J / L, the arrow keys, [ and ]), drawn like YouTube's: white chevrons and
+// the total, at the edge of the video on the side the skip went to, with no plate behind them.
+// One component serves both sides. It never takes input, and it does nothing (no tick, no
+// redraw) while it is faded out.
+
+import { Theme, Ease } from "theme.slint";
+
+// One "<" or ">" made of a round-capped stroke, with a soft dark copy under it. femtovg has no
+// cheap blurred shadow, so the shadow is the same stroke a little thicker, offset by a pixel,
+// at low alpha.
+component Chevron inherits Rectangle {
+    in property <bool> forward;
+    in property <length> unit;
+    in property <float> level;
+    property <string> shape: root.forward ? "M 4 4 L 16 16 L 4 28" : "M 18 4 L 6 16 L 18 28";
+
+    width: 22 * root.unit;
+    height: 28 * root.unit;
+    opacity: root.level;
+
+    Path {
+        y: 1px + 0.5 * root.unit;
+        width: parent.width;
+        height: parent.height;
+        viewbox-width: 22;
+        viewbox-height: 32;
+        commands: root.shape;
+        stroke: Theme.over-cue-shadow;
+        stroke-width: 5.5 * root.unit;
+        stroke-line-cap: round;
+        stroke-line-join: round;
+    }
+    Path {
+        width: parent.width;
+        height: parent.height;
+        viewbox-width: 22;
+        viewbox-height: 32;
+        commands: root.shape;
+        stroke: Theme.over-cue;
+        stroke-width: 4 * root.unit;
+        stroke-line-cap: round;
+        stroke-line-join: round;
+    }
+}
+
+// Fills the video area (the parent places it). `forward` is the side it sits on. `label` is
+// the running total ("30 seconds"); an empty label switches the cue off at once. `seq` goes up
+// with every press, which shows the cue and holds it for another moment.
+export component SkipCue inherits Rectangle {
+    in property <bool> forward;
+    in property <bool> active;
+    in property <string> label;
+    in property <int> seq;
+
+    property <bool> on: false;
+    property <string> shown;
+    // Everything is sized from the height of the video: 1 at 720px, larger in full screen.
+    property <length> unit: clamp(self.height / 720px, 0.85, 1.8) * 1px;
+    property <length> pitch: 12 * root.unit;
+    property <length> chevrons-width: 2 * root.pitch + 22 * root.unit;
+    // YouTube keeps the cue 3.7% of the width in from the edge.
+    property <length> edge: max(24px, self.width * 0.037);
+
+    visible: cue.opacity > 0.001;
+
+    changed seq => {
+        if root.active && root.label != "" {
+            root.shown = root.label;
+            root.on = true;
+            hold.running = false;
+            hold.running = true;
+        }
+    }
+    changed label => {
+        if root.label == "" {
+            root.on = false;
+            hold.running = false;
+        } else {
+            root.shown = root.label;
+        }
+    }
+    changed active => {
+        if !root.active {
+            root.on = false;
+            hold.running = false;
+        }
+    }
+    // YouTube holds the cue for about 1.2s after the last press, the last 0.2s being the fade.
+    hold := Timer {
+        interval: 1000ms;
+        running: false;
+        triggered => {
+            root.on = false;
+            self.running = false;
+        }
+    }
+
+    cue := Rectangle {
+        // Slides 20px towards the edge while it fades in (YouTube's arrow does).
+        property <length> slide: root.on ? 0px : (root.forward ? -20 : 20) * root.unit;
+        property <float> phase: mod(animation-tick() / 1ms, 720) / 720;
+        width: max(root.chevrons-width, word.preferred-width);
+        height: 34 * root.unit + word.preferred-height;
+        y: (root.height - self.height) / 2;
+        x: (root.forward ? root.width - self.width - root.edge : root.edge) + self.slide;
+        opacity: root.on ? 1 : 0;
+        animate opacity {
+            duration: root.on ? 250ms : 200ms;
+            easing: root.on ? Ease.decelerate : linear;
+        }
+        animate slide {
+            duration: root.on ? 333ms : 0ms;
+            easing: Ease.seek;
+        }
+
+        // Three chevrons lighting up one after another towards the edge, then over again.
+        for k in 3: Chevron {
+            property <int> at: root.forward ? k : 2 - k;
+            forward: root.forward;
+            unit: root.unit;
+            x: (cue.width - root.chevrons-width) / 2 + k * root.pitch;
+            y: 0px;
+            level: 0.3 + 0.7 * max(0, 1 - abs(cue.phase - (0.12 + self.at * 0.2)) / 0.24);
+        }
+
+        // The total, under the chevrons: the shadow first, then the white on top.
+        Text {
+            y: 34 * root.unit + 1px;
+            width: cue.width;
+            text: root.shown;
+            color: Theme.over-cue-shadow;
+            font-size: 24 * root.unit;
+            font-weight: 700;
+            horizontal-alignment: center;
+        }
+        word := Text {
+            y: 34 * root.unit;
+            width: cue.width;
+            text: root.shown;
+            color: Theme.over-cue;
+            font-size: 24 * root.unit;
+            font-weight: 700;
+            horizontal-alignment: center;
+        }
+    }
+}

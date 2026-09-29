@@ -45,6 +45,8 @@ pub const SUBTITLE_EXTENSIONS: &[&str] = &["srt", "ass", "ssa", "vtt", "sub", "s
 type FolderListing = (PathBuf, Vec<PathBuf>);
 
 /// How often the position is saved while playing.
+/// Skips closer together than this add up in the skip cue (it stays for a little less, then fades).
+const SKIP_STREAK: Duration = Duration::from_millis(1200);
 const SAVE_EVERY: Duration = Duration::from_secs(5);
 
 /// Result of the background part of opening a file (fingerprint, resume, bookmarks).
@@ -79,7 +81,7 @@ pub struct App {
     dirty: Arc<AtomicBool>,
 
     pub last_activity: Instant,
-    /// j / l pressed in a row: seconds jumped so far (signed) and when, so the bezel counts up
+    /// Skips pressed in a row: seconds jumped so far (signed) and when, so the skip cue counts up
     /// "10 seconds", "20 seconds"... like YouTube.
     pub jump_streak: (f64, Instant),
     pub last_key: Instant,
@@ -1637,6 +1639,7 @@ impl App {
     }
 
     fn after_tab_switch(&mut self) {
+        self.clear_skip_cue();
         let ui = self.ui();
         ui.set_has_media(self.tab().loaded && !self.showing_home);
         ui.set_thumbnail_ready(false);
@@ -1818,6 +1821,40 @@ impl App {
     /// what vuna did (added to a playlist, copied, renamed) rather than playback feedback.
     pub fn note(&self, text: impl Into<SharedString>) {
         self.flash(Image::default(), text);
+    }
+
+    /// The cue for a skip of `step` seconds (negative goes back): chevrons and the running total
+    /// at the edge of the video on that side. Skips in a row in the same direction add up; the
+    /// other direction starts over on its own side (YouTube does the same).
+    pub fn skip_cue(&mut self, step: f64) {
+        let (total, at) = self.jump_streak;
+        let total = if at.elapsed() < SKIP_STREAK && total * step > 0.0 {
+            total + step
+        } else {
+            step
+        };
+        self.jump_streak = (total, Instant::now());
+        let ui = self.ui();
+        let text = ui
+            .global::<crate::Strings>()
+            .invoke_seconds(total.abs().round() as i32);
+        if step > 0.0 {
+            ui.set_skip_left_label("".into());
+            ui.set_skip_right_label(text);
+            ui.set_skip_right_seq(ui.get_skip_right_seq().wrapping_add(1));
+        } else {
+            ui.set_skip_right_label("".into());
+            ui.set_skip_left_label(text);
+            ui.set_skip_left_seq(ui.get_skip_left_seq().wrapping_add(1));
+        }
+    }
+
+    /// Switches the skip cue off (another tab came to the front).
+    pub fn clear_skip_cue(&mut self) {
+        let ui = self.ui();
+        ui.set_skip_left_label("".into());
+        ui.set_skip_right_label("".into());
+        self.jump_streak = (0.0, Instant::now());
     }
 
     pub fn flash(&self, icon: Image, text: impl Into<SharedString>) {

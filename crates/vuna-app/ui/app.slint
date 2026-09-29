@@ -13,6 +13,7 @@ import { SuggestPopup, SuggestItem } from "suggest.slint";
 import { ContextMenu, ContextItem } from "context.slint";
 import { AppSidebar, SidebarPlaylist } from "sidebar.slint";
 import { VideoCornerPill } from "videopill.slint";
+import { SkipCue } from "skipcue.slint";
 import { PlaylistTile } from "library.slint";
 import { ShortcutsOverlay } from "shortcuts.slint";
 import { CommandPalette, PaletteState, PaletteRow, PaletteCommand } from "palette.slint";
@@ -165,6 +166,11 @@ export component AppWindow inherits Window {
     in property <image> bezel-icon;
     in property <string> bezel-text;
     in property <int> bezel-seq;            // incremented for each new flash
+    // The skip cue (J / L, arrows) on each side; an empty label means it is off (see skipcue.slint)
+    in property <string> skip-left-label;
+    in property <int> skip-left-seq;
+    in property <string> skip-right-label;
+    in property <int> skip-right-seq;
     // Side panel
     in-out property <bool> panel-open;
     in-out property <int> panel-tab;        // 0 = same folder, 1 = chapters
@@ -1378,6 +1384,18 @@ export component AppWindow inherits Window {
         bezel.on = true;
         bezel-timer.running = false;
         bezel-timer.running = true;
+    }
+
+    // ---- skip cue: chevrons and the total at the edge of the video, no input taken ----
+    for right in [false, true]: SkipCue {
+        x: root.left-shown;
+        y: root.top-inset;
+        width: root.video-shown-width;
+        height: root.height - root.top-inset;
+        forward: right;
+        active: root.has-media;
+        label: right ? root.skip-right-label : root.skip-left-label;
+        seq: right ? root.skip-right-seq : root.skip-left-seq;
     }
 
     // ---- "an AI assistant did this" (MCP): a quiet note at the top right ----
