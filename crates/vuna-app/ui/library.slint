@@ -418,7 +418,7 @@ export component PlaylistGrid inherits Rectangle {
         root.settling = true;
     }
 
-    // Grid position of a slot (slot 0 is the "new playlist" tile).
+    // Grid position of a slot (the "new playlist" tile comes after the last playlist).
     pure function slot-x(slot: int) -> length {
         return mod(slot, root.columns) * root.pitch;
     }
@@ -446,14 +446,14 @@ export component PlaylistGrid inherits Rectangle {
 
     // The tile index under the dragged tile's center.
     pure function landing(i: int, dx: length, dy: length) -> int {
-        let col = clamp(floor((root.slot-x(i + 1) + dx + root.card-width / 2) / root.pitch), 0, root.columns - 1);
-        let row = max(0, floor((root.slot-y(i + 1) + dy + root.card-height / 2) / (root.card-height + 20px)));
-        return clamp(row * root.columns + col - 1, 0, root.tiles.length - 1);
+        let col = clamp(floor((root.slot-x(i) + dx + root.card-width / 2) / root.pitch), 0, root.columns - 1);
+        let row = max(0, floor((root.slot-y(i) + dy + root.card-height / 2) / (root.card-height + 20px)));
+        return clamp(row * root.columns + col, 0, root.tiles.length - 1);
     }
 
     NewPlaylistCard {
-        x: 0;
-        y: 0;
+        x: root.slot-x(root.tiles.length);
+        y: root.slot-y(root.tiles.length);
         width: root.card-width;
         height: root.card-height;
         create(name) => {
@@ -466,8 +466,8 @@ export component PlaylistGrid inherits Rectangle {
 
     // Where the dragged tile will land.
     if root.drag-from >= 0: Rectangle {
-        x: root.slot-x(root.drag-to + 1);
-        y: root.slot-y(root.drag-to + 1) + 16px;
+        x: root.slot-x(root.drag-to);
+        y: root.slot-y(root.drag-to) + 16px;
         animate x, y { duration: Theme.hover; easing: Ease.standard; }
         width: root.card-width;
         height: root.card-width * 9 / 16;
@@ -493,7 +493,7 @@ export component PlaylistGrid inherits Rectangle {
         drop-target: self.drop-hot;
         // The cell is animated, not the pixels: a tile never lags behind its own width while
         // the grid gets wider or narrower (see CardGrid).
-        property <int> slot: root.shown-at(i) + 1;
+        property <int> slot: root.shown-at(i);
         property <float> cell-x: mod(self.slot, root.columns);
         property <float> cell-y: floor(self.slot / root.columns);
         animate cell-x, cell-y { duration: root.settling || WindowResize.active ? 0ms : 260ms; easing: Ease.standard; }
@@ -529,8 +529,8 @@ export component PlaylistGrid inherits Rectangle {
 
     // The dragged tile, lifted, following the pointer (drawn last, so above the others).
     if root.drag-from >= 0: PlaylistCard {
-        x: root.slot-x(root.drag-from + 1) + root.drag-dx;
-        y: root.slot-y(root.drag-from + 1) + root.drag-dy;
+        x: root.slot-x(root.drag-from) + root.drag-dx;
+        y: root.slot-y(root.drag-from) + root.drag-dy;
         width: root.card-width;
         height: root.card-height;
         tile: root.tiles[root.drag-from];
