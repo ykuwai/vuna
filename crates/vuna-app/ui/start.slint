@@ -74,7 +74,12 @@ component RecentCard inherits Rectangle {
     property <bool> hovered: card-ta.has-hover || remove-ta.has-hover || bar-ta.has-hover || mute-ta.has-hover || cc-ta.has-hover;
     // The pointer is on the preview's seek bar: it thickens and the mini window shows.
     property <bool> bar-hot: root.previewing && bar-ta.has-hover;
-    property <float> bar-at: clamp(bar-ta.mouse-x / max(1px, thumb.width), 0, 1);
+    // Like YouTube: while the preview just plays, a thin translucent line flush with the bottom
+    // edge, no knob, barely in the way. With the pointer on it, the bar steps in from the
+    // rounded corners, thickens, takes the accent color and shows its knob.
+    property <length> bar-inset: root.bar-hot ? 10px : 0px;
+    animate bar-inset { duration: Theme.hover; easing: Ease.seek; }
+    property <float> bar-at: clamp((bar-ta.mouse-x - root.bar-inset) / max(1px, thumb.width - 2 * root.bar-inset), 0, 1);
     property <bool> asked;
     changed hovered => {
         if !self.hovered && self.asked {
@@ -220,34 +225,42 @@ component RecentCard inherits Rectangle {
                 background: Theme.accent;
             }
         }
-        // The preview's seek bar along the bottom edge: the played part in the accent color and
-        // a round knob that grows out as the preview starts.
+        // The preview's seek bar (see bar-inset).
         Rectangle {
             property <length> line: root.bar-hot ? 5px : 3px;
             animate line { duration: Theme.hover; easing: Ease.seek; }
-            property <length> mid: self.height - 6px;
+            property <length> mid: root.bar-hot ? self.height - 10px : self.height - self.line / 2;
+            animate mid { duration: Theme.hover; easing: Ease.seek; }
+            property <length> track: self.width - 2 * root.bar-inset;
             opacity: root.previewing ? 1 : 0;
             animate opacity { duration: Theme.hover; easing: Ease.decelerate; }
             Rectangle {
+                x: root.bar-inset;
+                width: parent.track;
                 y: parent.mid - parent.line / 2;
                 height: parent.line;
-                background: #ffffff40;
+                border-radius: root.bar-hot ? parent.line / 2 : 0px;
+                background: root.bar-hot ? #ffffff40 : #ffffff2e;
+                animate background { duration: Theme.hover; }
                 // Up to the pointer, a little lighter (as on the player's bar).
                 Rectangle {
                     x: 0;
                     width: root.bar-hot ? parent.width * root.bar-at : 0;
+                    border-radius: parent.border-radius;
                     background: #ffffff59;
                 }
                 Rectangle {
                     x: 0;
                     width: parent.width * PreviewState.progress;
-                    background: Theme.accent;
+                    border-radius: parent.border-radius;
+                    background: root.bar-hot ? Theme.accent : #ffffffcc;
+                    animate background { duration: Theme.hover; }
                 }
             }
             Rectangle {
-                property <length> d: !root.previewing ? 0 : root.bar-hot ? 13px : 11px;
-                animate d { duration: Theme.show; easing: Ease.seek; }
-                x: parent.width * PreviewState.progress - self.d / 2;
+                property <length> d: root.previewing && root.bar-hot ? 13px : 0px;
+                animate d { duration: Theme.hover; easing: Ease.seek; }
+                x: root.bar-inset + parent.track * PreviewState.progress - self.d / 2;
                 y: parent.mid - self.d / 2;
                 width: self.d;
                 height: self.d;
@@ -279,7 +292,7 @@ component RecentCard inherits Rectangle {
             property <length> mh: self.mw / PreviewState.thumb-aspect;
             width: self.mw;
             height: self.mh + 26px;
-            x: clamp(root.bar-at * parent.width - self.mw / 2, 6px, max(6px, parent.width - self.mw - 6px));
+            x: clamp(root.bar-inset + root.bar-at * (parent.width - 2 * root.bar-inset) - self.mw / 2, 6px, max(6px, parent.width - self.mw - 6px));
             y: parent.height - 16px - self.height;
             opacity: root.bar-hot ? 1 : 0;
             animate opacity { duration: root.bar-hot ? Theme.quick : Theme.hide; easing: Ease.seek; }
