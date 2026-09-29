@@ -1464,6 +1464,222 @@ msgctxt "SuggestPopup"
 msgid "See all results for “{}”"
 msgstr "「{}」のすべての結果を見る"
 
+msgctxt "FilterState"
+msgid "Recently watched"
+msgstr "最近見た順"
+
+msgctxt "FilterState"
+msgid "Recently added or changed"
+msgstr "追加・更新が新しい順"
+
+msgctxt "FilterState"
+msgid "Shortest first"
+msgstr "短い順"
+
+msgctxt "FilterState"
+msgid "Longest first"
+msgstr "長い順"
+
+msgctxt "FilterState"
+msgid "Title"
+msgstr "タイトル順"
+
+msgctxt "FilterState"
+msgid "Largest first"
+msgstr "サイズが大きい順"
+
+msgctxt "FilterState"
+msgid "Relevance"
+msgstr "関連度"
+
+msgctxt "ActiveChip"
+msgid "Remove {}"
+msgstr "{} を外す"
+
+msgctxt "FilterBar"
+msgid "{} to {} min"
+msgstr "{} 〜 {} 分"
+
+msgctxt "FilterBar"
+msgid "{} min or shorter"
+msgstr "{} 分以下"
+
+msgctxt "FilterBar"
+msgid "{} min or longer"
+msgstr "{} 分以上"
+
+msgctxt "FilterBar"
+msgid "Added or changed today"
+msgstr "今日に追加・更新"
+
+msgctxt "FilterBar"
+msgid "Added or changed this week"
+msgstr "今週に追加・更新"
+
+msgctxt "FilterBar"
+msgid "Added or changed this month"
+msgstr "今月に追加・更新"
+
+msgctxt "FilterBar"
+msgid "Added or changed this year"
+msgstr "今年に追加・更新"
+
+msgctxt "FilterBar"
+msgid "Unwatched"
+msgstr "未視聴"
+
+msgctxt "FilterBar"
+msgid "In progress"
+msgstr "途中まで"
+
+msgctxt "FilterBar"
+msgid "Finished"
+msgstr "見終わった"
+
+msgctxt "FilterBar"
+msgid "{} folders"
+msgstr "フォルダ {} 件"
+
+msgctxt "FilterBar"
+msgid "Favorites"
+msgstr "お気に入り"
+
+msgctxt "FilterBar"
+msgid "Has chapters"
+msgstr "チャプターあり"
+
+msgctxt "FilterBar"
+msgid "Not interested left out"
+msgstr "興味なしを除く"
+
+msgctxt "FilterBar"
+msgid "Clear all conditions"
+msgstr "条件をクリア"
+
+msgctxt "FilterBar"
+msgid "Filter"
+msgstr "絞り込み"
+
+msgctxt "FilterBar"
+msgid "Narrow down the results"
+msgstr "検索結果を絞り込む"
+
+msgctxt "FilterBar"
+msgid "Sort"
+msgstr "並べ替え"
+
+msgctxt "FilterBar"
+msgid "Change the order"
+msgstr "並べ替えを変える"
+
+msgctxt "FilterBar"
+msgid "{} videos"
+msgstr "{} 本"
+
+msgctxt "FilterBar"
+msgid "{} videos, the first {} shown"
+msgstr "{} 本（先頭の {} 本を表示）"
+
+msgctxt "FilterBar"
+msgid "{} videos whose length is not known yet are left out"
+msgstr "長さがまだ分からない {} 本は含まれていません"
+
+msgctxt "FilterPanel"
+msgid "Length"
+msgstr "長さ"
+
+msgctxt "FilterPanel"
+msgid "Under 4 min"
+msgstr "4 分以内"
+
+msgctxt "FilterPanel"
+msgid "4 to 20 min"
+msgstr "4 〜 20 分"
+
+msgctxt "FilterPanel"
+msgid "Over 20 min"
+msgstr "20 分以上"
+
+msgctxt "FilterPanel"
+msgid "min to"
+msgstr "分から"
+
+msgctxt "FilterPanel"
+msgid "min"
+msgstr "分まで"
+
+msgctxt "FilterPanel"
+msgid "Watched"
+msgstr "見た状態"
+
+msgctxt "FilterPanel"
+msgid "Unwatched"
+msgstr "未視聴"
+
+msgctxt "FilterPanel"
+msgid "In progress"
+msgstr "途中まで"
+
+msgctxt "FilterPanel"
+msgid "Finished"
+msgstr "見終わった"
+
+msgctxt "FilterPanel"
+msgid "Added"
+msgstr "追加・更新"
+
+msgctxt "FilterPanel"
+msgid "Today"
+msgstr "今日"
+
+msgctxt "FilterPanel"
+msgid "This week"
+msgstr "今週"
+
+msgctxt "FilterPanel"
+msgid "This month"
+msgstr "今月"
+
+msgctxt "FilterPanel"
+msgid "This year"
+msgstr "今年"
+
+msgctxt "FilterPanel"
+msgid "Others"
+msgstr "そのほか"
+
+msgctxt "FilterPanel"
+msgid "Favorites"
+msgstr "お気に入り"
+
+msgctxt "FilterPanel"
+msgid "Has chapters"
+msgstr "チャプターあり"
+
+msgctxt "FilterPanel"
+msgid "Leave out not interested"
+msgstr "興味なしを除く"
+
+msgctxt "FilterPanel"
+msgid "Search folders"
+msgstr "フォルダを探す"
+
+msgctxt "FilterPanel"
+msgid "Folder"
+msgstr "フォルダ"
+
+msgctxt "FilterPanel"
+msgid "Clear all conditions"
+msgstr "条件をクリア"
+
+msgctxt "FilterPanel"
+msgid "Show {} videos"
+msgstr "{} 本を表示"
+
+msgctxt "StartScreen"
+msgid "No videos match these conditions"
+msgstr "この条件に合う動画がありません"
+
 msgctxt "Strings"
 msgid "Dark theme"
 msgstr "ダークテーマ"

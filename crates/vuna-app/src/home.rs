@@ -5,7 +5,7 @@ use crate::folder::{file_name, subfolders, videos_in};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use vuna_core::MediaId;
-use vuna_library::Library;
+use vuna_library::{Library, SearchFilter};
 
 /// Cards in Home's "recently watched" row.
 pub const RECENT_CARDS: usize = 6;
@@ -37,8 +37,10 @@ pub enum Page {
     Playlist(i64),
     /// Playlists (managed here), the queue, favorites and history at a glance.
     Library,
-    /// Search results for what's typed in the title bar's search box (`/`).
-    Search(String),
+    /// Search results for what's typed in the title bar's search box (`/`), narrowed and
+    /// ordered by the filter (D-059). Both belong to the page, so back and forward and tab
+    /// switches keep them.
+    Search(String, SearchFilter),
 }
 
 /// How a folder page orders its videos (subfolders are always by name). Remembered per folder.
@@ -212,6 +214,8 @@ pub struct HomeData {
     pub page_videos: Vec<VideoEntry>,
     /// A folder page's subfolders (unreadable ones left out).
     pub page_folders: Vec<SubfolderEntry>,
+    /// Search page: what the results say about the whole match (D-059).
+    pub search: crate::search::SearchSummary,
     /// Bumped on every change, so the UI only rebuilds its lists when something changed.
     pub version: u64,
 }
@@ -306,6 +310,7 @@ impl HomeData {
                 })
                 .collect();
         }
+        let mut search = crate::search::SearchSummary::default();
         let page_videos = match page {
             Page::Home => Vec::new(),
             Page::History => {
@@ -329,16 +334,12 @@ impl HomeData {
                 favorites_total = favorites.len();
                 known_entries(lib, favorites.into_iter().take(LIBRARY_STRIP).collect())
             }
-            Page::Search(query) => {
+            Page::Search(query, filter) => {
                 let roots: Vec<PathBuf> = saved.iter().map(|(p, _)| p.clone()).collect();
-                let found = crate::search::find(lib, query, &roots);
-                let mut videos = known_entries(lib, found.known);
-                videos.extend(found.files.iter().map(|p| file_entry(lib, p)));
-                // Marked ones last, dimmed (still found: the user may be looking for one).
-                for e in &mut videos {
-                    e.not_interested = hidden.has_entry(e);
-                }
-                videos.sort_by_key(|e| e.not_interested);
+                // Marked ones last, dimmed (still found: the user may be looking for one),
+                // unless the filter leaves them out.
+                let (videos, summary) = crate::search::results(lib, query, filter, &roots);
+                search = summary;
                 videos
             }
         };
@@ -378,6 +379,7 @@ impl HomeData {
             suggested,
             page_videos,
             page_folders,
+            search,
             version: 0,
         }
     }

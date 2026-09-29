@@ -16,7 +16,7 @@ use vuna_core::{
     AppStatus, Bookmark, Chapter, MediaId, MediaInfo, PlayerCommand, PlayerState, SeekTarget,
     TabId, TabStatus, Track, TrackKind, TrackSelection,
 };
-use vuna_mcp::{Error, Host, SearchHit, ServerConfig, ServerHandle};
+use vuna_mcp::{Error, Host, SearchHit, SearchOptions, ServerConfig, ServerHandle};
 
 const TOKEN: &str = "test-token-0123456789";
 
@@ -25,7 +25,7 @@ enum Call {
     Apply(Option<TabId>, PlayerCommand),
     Bookmarks(Option<TabId>),
     AddBookmark(Option<TabId>, Option<f64>, Option<String>),
-    Search(String, usize),
+    Search(String, usize, SearchOptions),
 }
 
 #[derive(Default)]
@@ -162,8 +162,13 @@ impl Host for MockHost {
         })
     }
 
-    fn search(&self, query: &str, limit: usize) -> Result<Vec<SearchHit>, String> {
-        self.record(Call::Search(query.into(), limit));
+    fn search(
+        &self,
+        query: &str,
+        limit: usize,
+        options: &SearchOptions,
+    ) -> Result<Vec<SearchHit>, String> {
+        self.record(Call::Search(query.into(), limit, options.clone()));
         Ok(vec![SearchHit {
             path: PathBuf::from("/videos/travel/2023/kyoto.mp4"),
             title: "kyoto".into(),
@@ -474,9 +479,50 @@ async fn tools_over_mcp() {
     assert_eq!(
         host.take_calls(),
         [
-            Call::Search("travel 2023".into(), 20),
-            Call::Search("x".into(), 100)
+            Call::Search("travel 2023".into(), 20, SearchOptions::default()),
+            Call::Search("x".into(), 100, SearchOptions::default())
         ]
+    );
+
+    // Filters and an order (D-059) reach the app checked; wrong values are refused.
+    ok_json(
+        &call(
+            &client,
+            "search_library",
+            json!({
+                "query": "clip",
+                "min_duration_sec": 600,
+                "max_duration_sec": 3600,
+                "folder": "/videos/travel",
+                "watch_state": "in_progress",
+                "favorite": true,
+                "sort": "longest"
+            }),
+        )
+        .await,
+    );
+    for bad in [
+        json!({ "query": "clip", "sort": "newest" }),
+        json!({ "query": "clip", "watch_state": "seen" }),
+        json!({ "query": "clip", "min_duration_sec": 90, "max_duration_sec": 30 }),
+        json!({ "query": "clip", "folder": " " }),
+    ] {
+        assert!(is_error(&call(&client, "search_library", bad).await));
+    }
+    assert_eq!(
+        host.take_calls(),
+        [Call::Search(
+            "clip".into(),
+            20,
+            SearchOptions {
+                min_duration_sec: Some(600),
+                max_duration_sec: Some(3600),
+                folder: Some(PathBuf::from("/videos/travel")),
+                watch_state: Some("in_progress".into()),
+                favorite: true,
+                sort: Some("longest".into()),
+            }
+        )]
     );
 
     client.cancel().await.unwrap();

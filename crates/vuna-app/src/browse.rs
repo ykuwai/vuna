@@ -66,8 +66,8 @@ impl BrowseTab {
             self.history[self.at].scroll = 0.0;
             return false;
         }
-        let on_search = matches!(self.page(), Page::Search(_));
-        if on_search && matches!(page, Page::Search(_)) {
+        let on_search = matches!(self.page(), Page::Search(..));
+        if on_search && matches!(page, Page::Search(..)) {
             self.history[self.at] = Entry { page, scroll: 0.0 };
             return true;
         }
@@ -122,7 +122,7 @@ pub enum TabRef {
 /// A browse tab already showing `page`, so a request for a new tab can switch to it instead.
 /// Search results never count: each search is its own thing.
 pub fn find_same_location(tabs: &[BrowseTab], page: &Page) -> Option<usize> {
-    if matches!(page, Page::Search(_)) {
+    if matches!(page, Page::Search(..)) {
         return None;
     }
     tabs.iter().position(|t| t.page() == page)
@@ -188,7 +188,7 @@ pub fn page_kind(page: &Page) -> i32 {
         Page::Favorites => 4,
         Page::Folder(_) => 5,
         Page::Playlist(_) => 6,
-        Page::Search(_) => 7,
+        Page::Search(..) => 7,
     }
 }
 
@@ -233,8 +233,11 @@ mod tests {
 
     #[test]
     fn search_results_are_never_shared() {
-        let tabs = [tab(1, Page::Search("cat".into()), 0)];
-        assert_eq!(find_same_location(&tabs, &Page::Search("cat".into())), None);
+        let tabs = [tab(1, Page::Search("cat".into(), Default::default()), 0)];
+        assert_eq!(
+            find_same_location(&tabs, &Page::Search("cat".into(), Default::default())),
+            None
+        );
     }
 
     #[test]
@@ -359,7 +362,10 @@ mod tests {
     fn kinds_tell_the_icon() {
         assert_eq!(page_kind(&Page::Home), 1);
         assert_eq!(page_kind(&folder("/a")), 5);
-        assert_eq!(page_kind(&Page::Search(String::new())), 7);
+        assert_eq!(
+            page_kind(&Page::Search(String::new(), Default::default())),
+            7
+        );
     }
 
     #[test]
@@ -417,9 +423,9 @@ mod tests {
     fn typing_a_search_refines_one_entry_and_leaving_it_steps_back() {
         let mut t = BrowseTab::new(1, folder("/a"));
         t.set_scroll(-120.0);
-        t.navigate(Page::Search("c".into()));
-        t.navigate(Page::Search("ca".into()));
-        t.navigate(Page::Search("cat".into()));
+        t.navigate(Page::Search("c".into(), Default::default()));
+        t.navigate(Page::Search("ca".into(), Default::default()));
+        t.navigate(Page::Search("cat".into(), Default::default()));
         // One entry for the whole search: back is the folder, at its place.
         assert!(t.go_back());
         assert_eq!(*t.page(), folder("/a"));
@@ -455,5 +461,34 @@ mod tests {
         assert_eq!(*t.page(), Page::Library);
         assert!(t.go_back());
         assert_eq!(*t.page(), Page::Home);
+    }
+
+    #[test]
+    fn a_search_keeps_its_conditions_in_its_history_entry() {
+        use vuna_library::{SearchFilter, SearchSort};
+        let mut t = BrowseTab::new(1, Page::Home);
+        t.navigate(Page::Search("cat".into(), SearchFilter::default()));
+        let long = SearchFilter {
+            min_secs: Some(1200),
+            sort: SearchSort::Shortest,
+            ..SearchFilter::default()
+        };
+        // Changing the conditions refines the entry in place (no page is added)...
+        assert!(t.navigate(Page::Search("cat".into(), long.clone())));
+        assert_eq!(t.page(), &Page::Search("cat".into(), long.clone()));
+        // ...and the same text with other conditions is another page.
+        assert_ne!(
+            Page::Search("cat".into(), long.clone()),
+            Page::Search("cat".into(), SearchFilter::default())
+        );
+        // Leaving for a video's folder and coming back finds them again.
+        t.navigate(Page::Folder(PathBuf::from("/v")));
+        assert!(t.go_back());
+        assert_eq!(t.page(), &Page::Search("cat".into(), long.clone()));
+        assert!(t.go_back());
+        assert_eq!(t.page(), &Page::Home);
+        assert!(!t.can_go_back());
+        assert!(t.go_forward());
+        assert_eq!(t.page(), &Page::Search("cat".into(), long));
     }
 }

@@ -15,7 +15,7 @@ use std::time::Duration;
 use vuna_core::{
     AppStatus, Bookmark, MediaInfo, PlayerCommand, PlayerState, SeekTarget, TabId, TabStatus,
 };
-use vuna_mcp::{BridgeConfig, Host, SearchHit, ServerConfig, ServerHandle};
+use vuna_mcp::{BridgeConfig, Host, SearchHit, SearchOptions, ServerConfig, ServerHandle};
 
 const TOKEN: &str = "bridge-test-token-42";
 const BROKEN_TAB: TabId = 99;
@@ -77,7 +77,12 @@ impl Host for MockHost {
         Err("read-only mock".into())
     }
 
-    fn search(&self, _query: &str, _limit: usize) -> Result<Vec<SearchHit>, String> {
+    fn search(
+        &self,
+        _query: &str,
+        _limit: usize,
+        _options: &SearchOptions,
+    ) -> Result<Vec<SearchHit>, String> {
         Ok(Vec::new())
     }
 }

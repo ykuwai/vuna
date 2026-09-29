@@ -8,6 +8,7 @@ import { Hero, Intro } from "welcome.slint";
 import { PreviewState, VideoDrag, CardEdit, HighlightLayer } from "preview.slint";
 import { PlaylistGrid, PlaylistTile } from "library.slint";
 import { ClickIntent } from "intent.slint";
+import { FilterBar, FilterOverlay, FilterState } from "filters.slint";
 
 export struct RecentItem {
     title: string,
@@ -1965,6 +1966,8 @@ export component StartScreen inherits Rectangle {
                 }
 
                 // ---- Search results ----
+                // Sorting and narrowing (D-059; ui/filters.slint).
+                if root.page == 6 && root.page-title != "": FilterBar { }
                 if root.page == 6: VerticalLayout {
                     spacing: 4px;
                     for item[i] in root.page-videos: SearchRow {
@@ -2001,14 +2004,16 @@ export component StartScreen inherits Rectangle {
                         }
                     }
                     Text {
-                        text: root.page-title == "" ? @tr("Type to search your videos") : @tr("No videos match “{}”", root.page-title);
+                        text: root.page-title == "" ? @tr("Type to search your videos")
+                            : FilterState.active > 0 ? @tr("No videos match these conditions")
+                            : @tr("No videos match “{}”", root.page-title);
                         color: Theme.text;
                         font-size: 18px;
                         font-weight: 600;
                         horizontal-alignment: center;
                         wrap: word-wrap;
                     }
-                    Text {
+                    if FilterState.active == 0: Text {
                         text: @tr("File names, titles and bookmark notes of the videos you've opened, and every video in your sidebar folders");
                         color: Theme.text-muted;
                         font-size: 13px;
@@ -2067,5 +2072,11 @@ export component StartScreen inherits Rectangle {
                 }
             }
         }
+    }
+
+    // The filter panel and the sort menu, over the results page.
+    if root.page == 6 && (FilterState.open || FilterState.sort-open): FilterOverlay {
+        width: root.width;
+        height: root.height;
     }
 }

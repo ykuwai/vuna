@@ -12,6 +12,7 @@ use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use vuna_core::{PlayerCommand, TabId};
+use vuna_library::SearchFilter;
 
 /// Suggestions under the box (D-053).
 const SUGGESTIONS: usize = 5;
@@ -195,15 +196,21 @@ impl App {
                 (self.tab().id, !st.paused && !st.eof)
             });
             let page = match &self.page {
-                Page::Search(_) => Page::Home,
+                Page::Search(..) => Page::Home,
                 p => p.clone(),
             };
             self.search.back = Some(Back { tab, page });
-        } else if self.page == Page::Search(query.clone()) {
+        }
+        // Typing keeps the conditions and the order chosen for this search (D-059).
+        let filter = match &self.page {
+            Page::Search(_, f) if on_page => f.clone(),
+            _ => SearchFilter::default(),
+        };
+        if on_page && self.page == Page::Search(query.clone(), filter.clone()) {
             return;
         }
         self.ui().set_search_selected(0);
-        self.show_page(Page::Search(query));
+        self.show_page(Page::Search(query, filter));
     }
 
     /// Enter in the box with no suggestion picked. Away from the results page it opens the
@@ -215,7 +222,7 @@ impl App {
             return;
         }
         self.search_typed(text);
-        if !self.on_search_page() || matches!(&self.page, Page::Search(q) if q.is_empty()) {
+        if !self.on_search_page() || matches!(&self.page, Page::Search(q, _) if q.is_empty()) {
             return;
         }
         // The row was picked on the results of an earlier text: those aren't what will open.
@@ -267,7 +274,7 @@ impl App {
             // Home underneath goes back too, so it doesn't show results for an empty box.
             let back = self.search.back.take();
             self.leave_search();
-            if matches!(self.page, Page::Search(_)) {
+            if matches!(self.page, Page::Search(..)) {
                 self.replace_page(back.map_or(Page::Home, |b| b.page));
             }
             return;
@@ -289,7 +296,7 @@ impl App {
 
     /// The results page is showing.
     pub fn on_search_page(&self) -> bool {
-        self.showing_home && matches!(self.page, Page::Search(_))
+        self.showing_home && matches!(self.page, Page::Search(..))
     }
 
     /// Another page was opened: the search is over.

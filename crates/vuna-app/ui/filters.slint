@@ -1,0 +1,986 @@
+// The search results page's sorting and filters (D-059).
+//
+// A slim bar above the results: a "Filter" button, a "Sort" button, the number of videos, and
+// under them one chip for every condition that is on (each with a × to take it off). The
+// button opens a small popover with the conditions; the sort button opens a short menu. Both
+// are drawn over the page by `FilterOverlay`, so the scrolling page never clips them.
+//
+// The conditions live in Rust, in the results page's history entry (so Back, Forward and tab
+// switches keep them). This file only shows them (`FilterState`, filled from Rust) and reports
+// what was clicked.
+
+import { Theme, Ease } from "theme.slint";
+import { Icons } from "icons.slint";
+import { Tip } from "tip.slint";
+
+export struct FolderOpt {
+    key: string,        // the folder's path, what Rust is told when it is picked
+    name: string,
+    count: int,
+    selected: bool,
+}
+
+export global FilterState {
+    // ---- the page's conditions, set from Rust ----
+    in-out property <int> min-minutes: -1;      // -1 when there is no lower limit
+    in-out property <int> max-minutes: -1;
+    in-out property <string> min-text;          // what the two number fields show
+    in-out property <string> max-text;
+    in-out property <int> folders-selected;
+    in-out property <string> folder-name;       // the first chosen folder
+    in-out property <bool> unwatched;
+    in-out property <bool> partial;
+    in-out property <bool> finished;
+    in-out property <bool> favorite;
+    in-out property <bool> bookmarks;
+    in-out property <bool> hide-marked;         // videos marked "not interested" left out
+    in-out property <int> added: 0;             // 0 any time, 1 today, 2 this week, 3 this month, 4 this year
+    in-out property <int> sort: 0;              // index into SearchSort::ALL
+    in-out property <int> active: 0;            // how many groups of conditions are on
+    in-out property <int> total: 0;             // videos found
+    in-out property <int> shown: 0;             // videos listed (the first ones)
+    in-out property <int> unknown-length: 0;    // left out by a length condition, length unknown
+    in-out property <[FolderOpt]> folders;
+    // With many folders the list can be narrowed by name: whether the field shows, and what
+    // was typed (the list Rust sets is already narrowed by it).
+    in-out property <bool> folder-search;
+    in-out property <string> folder-query;
+
+    // ---- the popovers ----
+    in-out property <bool> open;                // the filter panel
+    in-out property <bool> sort-open;           // the sort menu
+    // The button that opened it, in window coordinates.
+    in-out property <length> anchor-x;
+    in-out property <length> anchor-y;
+    in-out property <length> anchor-h;
+
+    // ---- what was clicked; Rust changes the page's conditions ----
+    callback set-sort(int);
+    callback length-preset(int);                // 1 short, 2 middle, 3 long
+    callback custom-length(string, string);     // the two fields, in minutes
+    callback toggle-state(int);                 // 0 unwatched, 1 partial, 2 finished
+    callback toggle-flag(int);                  // 0 favorite, 1 bookmarks, 2 hide marked
+    callback set-added(int);
+    callback toggle-folder(string);
+    callback remove-group(int);                 // 0 length, 1 folders, 2 states, 3 favorite, 4 bookmarks, 5 added, 6 hide marked
+    callback clear;
+    callback folder-query-edited;
+    // A popover went away: the keys go back to the page.
+    callback closed;
+
+    public pure function sort-label(i: int) -> string {
+        return i == 1 ? @tr("Recently watched")
+            : i == 2 ? @tr("Recently added or changed")
+            : i == 3 ? @tr("Shortest first")
+            : i == 4 ? @tr("Longest first")
+            : i == 5 ? @tr("Title")
+            : i == 6 ? @tr("Largest first")
+            : @tr("Relevance");
+    }
+
+    public function close-all() {
+        if root.open || root.sort-open {
+            root.open = false;
+            root.sort-open = false;
+            root.folder-query = "";
+            root.closed();
+        }
+    }
+}
+
+// ---- small parts ----
+
+// A choice in the panel. Reachable with Tab, Enter and Space act like a click.
+component FChip inherits Rectangle {
+    in property <string> text;
+    in property <bool> selected;
+    callback clicked;
+    width: label.preferred-width + 24px;
+    height: 30px;
+    border-radius: 8px;
+    background: root.selected ? Theme.chip-selected : ta.pressed ? Theme.chip-pressed : ta.has-hover ? Theme.chip-hover : Theme.chip;
+    border-width: fs.has-focus ? 2px : 0px;
+    border-color: Theme.accent-ink;
+    animate background { duration: Theme.quick; }
+    label := Text {
+        text: root.text;
+        color: root.selected ? Theme.chip-selected-text : Theme.text;
+        font-size: 13px;
+        font-weight: 500;
+    }
+    fs := FocusScope {
+        key-pressed(e) => {
+            if e.text == Key.Return || e.text == " " {
+                root.clicked();
+                return accept;
+            }
+            reject
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        accessible-role: button;
+        accessible-label: root.text;
+        accessible-checkable: true;
+        accessible-checked: root.selected;
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+// A whole number of minutes. Enter or leaving the field applies it.
+component MinuteField inherits Rectangle {
+    in property <string> value;
+    out property <string> current: input.text;
+    callback edited(string);
+    width: 54px;
+    height: 30px;
+    border-radius: 8px;
+    background: Theme.chip;
+    border-width: 1px;
+    border-color: input.has-focus ? Theme.accent-ink : Theme.field-border;
+    init => {
+        input.text = root.value;
+    }
+    changed value => {
+        input.text = root.value;
+    }
+    input := TextInput {
+        x: 10px;
+        width: parent.width - 20px;
+        color: Theme.text;
+        font-size: 13px;
+        vertical-alignment: center;
+        horizontal-alignment: center;
+        single-line: true;
+        input-type: number;
+        selection-background-color: Theme.selection;
+        selection-foreground-color: Theme.selection-text;
+        accepted => {
+            root.edited(self.text);
+        }
+        changed has-focus => {
+            if !self.has-focus {
+                root.edited(self.text);
+            }
+        }
+    }
+}
+
+// One line of the panel: a name on the left and its choices beside it. In a narrow panel the
+// name goes above its choices instead, so the choices get the whole width.
+component Group inherits VerticalLayout {
+    in property <string> label;
+    in property <bool> fill;    // the choices take the whole width (a list) instead of their own
+    in property <bool> stack;   // the name above the choices
+    spacing: 4px;
+    if root.stack && root.label != "": Text {
+        text: root.label;
+        color: Theme.text-muted;
+        font-size: 12px;
+    }
+    HorizontalLayout {
+        spacing: 10px;
+        if !root.stack: Text {
+            width: 76px;
+            text: root.label;
+            color: Theme.text-muted;
+            font-size: 13px;
+            vertical-alignment: center;
+        }
+        HorizontalLayout {
+            horizontal-stretch: 1;
+            alignment: root.fill ? LayoutAlignment.stretch : LayoutAlignment.start;
+            spacing: 6px;
+            @children
+        }
+    }
+}
+
+export struct ChoiceItem {
+    text: string,
+    selected: bool,
+}
+
+// A group of choices from a list. Wide, they sit in a row beside the name; in a narrow panel the
+// name goes above; in a very narrow one each choice gets a line of its own.
+component ChoiceGroup inherits VerticalLayout {
+    in property <string> label;
+    in property <[ChoiceItem]> items;
+    in property <bool> stack;       // the name above the choices
+    in property <bool> column;      // one choice to a line
+    callback picked(int);
+    spacing: 4px;
+    if root.stack: Text {
+        text: root.label;
+        color: Theme.text-muted;
+        font-size: 12px;
+    }
+    HorizontalLayout {
+        spacing: 10px;
+        if !root.stack: Text {
+            width: 76px;
+            text: root.label;
+            color: Theme.text-muted;
+            font-size: 13px;
+            vertical-alignment: center;
+        }
+        if !root.column: HorizontalLayout {
+            horizontal-stretch: 1;
+            alignment: start;
+            spacing: 6px;
+            for it[i] in root.items: FChip {
+                text: it.text;
+                selected: it.selected;
+                clicked => {
+                    root.picked(i);
+                }
+            }
+        }
+        if root.column: VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: start;
+            spacing: 4px;
+            for it[i] in root.items: FChip {
+                text: it.text;
+                selected: it.selected;
+                clicked => {
+                    root.picked(i);
+                }
+            }
+        }
+    }
+}
+
+// A condition that is on, with a × to take it off.
+component ActiveChip inherits Rectangle {
+    in property <bool> on;
+    in property <string> text;
+    in property <image> icon;
+    callback remove;
+    width: root.on ? row.preferred-width : 0px;
+    height: root.on ? 30px : 0px;
+    visible: root.on;
+    border-radius: 8px;
+    background: Theme.chip;
+    row := HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 4px;
+        spacing: 6px;
+        if root.icon.width > 0: Image {
+            source: root.icon;
+            width: 16px;
+            height: 16px;
+            y: (parent.height - 16px) / 2;
+            colorize: Theme.text-muted;
+        }
+        Text {
+            text: root.text;
+            color: Theme.text;
+            font-size: 13px;
+            font-weight: 500;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        x-button := Rectangle {
+            width: 22px;
+            height: 22px;
+            y: (parent.height - 22px) / 2;
+            border-radius: 11px;
+            background: x-fs.has-focus ? Theme.pressed : x-ta.has-hover ? Theme.hover-strong : transparent;
+            Image {
+                source: Icons.close;
+                width: 14px;
+                height: 14px;
+                colorize: Theme.text-muted;
+            }
+            x-fs := FocusScope {
+                key-pressed(e) => {
+                    if e.text == Key.Return || e.text == " " {
+                        root.remove();
+                        return accept;
+                    }
+                    reject
+                }
+            }
+            x-ta := TouchArea {
+                mouse-cursor: MouseCursor.pointer;
+                accessible-role: button;
+                accessible-label: @tr("Remove {}", root.text);
+                clicked => {
+                    root.remove();
+                }
+            }
+        }
+    }
+}
+
+// A button of the bar: an icon, a text, and (for the filter button) how many groups are on.
+component BarButton inherits Rectangle {
+    in property <string> text;
+    in property <image> icon;
+    in property <string> detail;        // after the text, quieter: what is chosen
+    in property <bool> icon-after;
+    in property <int> badge;
+    in property <bool> pressed-on;      // its popover is open
+    in property <string> tip;
+    callback clicked;
+    width: row.preferred-width;
+    height: 34px;
+    border-radius: 17px;
+    background: root.pressed-on ? Theme.chip-selected : ta.pressed ? Theme.chip-pressed : ta.has-hover ? Theme.chip-hover : Theme.chip;
+    border-width: fs.has-focus ? 2px : 0px;
+    border-color: Theme.accent-ink;
+    animate background { duration: Theme.quick; }
+    row := HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        spacing: 6px;
+        if root.icon.width > 0 && !root.icon-after: Image {
+            source: root.icon;
+            width: 18px;
+            height: 18px;
+            y: (parent.height - 18px) / 2;
+            colorize: root.pressed-on ? Theme.chip-selected-text : Theme.text;
+        }
+        Text {
+            text: root.text;
+            color: root.pressed-on ? Theme.chip-selected-text : root.detail != "" ? Theme.text-muted : Theme.text;
+            font-size: 14px;
+            font-weight: 500;
+            vertical-alignment: center;
+        }
+        if root.detail != "": Text {
+            text: root.detail;
+            color: root.pressed-on ? Theme.chip-selected-text : Theme.text;
+            font-size: 14px;
+            font-weight: 600;
+            vertical-alignment: center;
+        }
+        if root.icon.width > 0 && root.icon-after: Image {
+            source: root.icon;
+            width: 18px;
+            height: 18px;
+            y: (parent.height - 18px) / 2;
+            colorize: root.pressed-on ? Theme.chip-selected-text : Theme.text;
+        }
+        if root.badge > 0: Rectangle {
+            width: 20px;
+            height: 20px;
+            y: (parent.height - 20px) / 2;
+            border-radius: 10px;
+            background: Theme.accent-fill;
+            Text {
+                text: root.badge;
+                color: Theme.on-accent;
+                font-size: 11px;
+                font-weight: 700;
+            }
+        }
+    }
+    fs := FocusScope {
+        key-pressed(e) => {
+            if e.text == Key.Return || e.text == " " {
+                root.clicked();
+                return accept;
+            }
+            reject
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        accessible-role: button;
+        accessible-label: root.text;
+        clicked => {
+            root.clicked();
+        }
+    }
+    Tip {
+        hover: ta.has-hover;
+        pressed: ta.pressed;
+        text: root.tip;
+    }
+}
+
+// ---- the bar on the results page ----
+
+export component FilterBar inherits VerticalLayout {
+    spacing: 10px;
+
+    pure function length-text(min: int, max: int) -> string {
+        return min >= 0 && max >= 0 ? @tr("{} to {} min", min, max)
+            : max >= 0 ? @tr("{} min or shorter", max)
+            : @tr("{} min or longer", min);
+    }
+    pure function added-text(i: int) -> string {
+        return i == 1 ? @tr("Added or changed today")
+            : i == 2 ? @tr("Added or changed this week")
+            : i == 3 ? @tr("Added or changed this month")
+            : @tr("Added or changed this year");
+    }
+    property <bool> length-on: FilterState.min-minutes >= 0 || FilterState.max-minutes >= 0;
+    property <bool> states-on: FilterState.unwatched || FilterState.partial || FilterState.finished;
+    property <string> states-text: (FilterState.unwatched ? @tr("Unwatched") : "")
+        + (FilterState.unwatched && (FilterState.partial || FilterState.finished) ? "・" : "")
+        + (FilterState.partial ? @tr("In progress") : "")
+        + (FilterState.partial && FilterState.finished ? "・" : "")
+        + (FilterState.finished ? @tr("Finished") : "");
+
+    // Where the chips go: as many to a row as fit, then the next row. Every chip is placed after
+    // the one before it, and a chip that is off takes no room.
+    property <length> gap: 8px;
+    property <length> avail: chips.width;
+    pure function next-x(px: length, pw: length, w: length, avail: length) -> length {
+        return px + pw + (pw > 0 ? 8px : 0px) + w > avail && px + pw > 0 ? 0px : px + pw + (pw > 0 ? 8px : 0px);
+    }
+    pure function next-y(px: length, pw: length, py: length, ph: length, w: length, avail: length) -> length {
+        return px + pw + (pw > 0 ? 8px : 0px) + w > avail && px + pw > 0 ? py + ph + 8px : py;
+    }
+    property <bool> any: FilterState.active > 0;
+
+    HorizontalLayout {
+        spacing: 8px;
+        filter-button := BarButton {
+            icon: Icons.tune;
+            text: @tr("Filter");
+            badge: FilterState.active;
+            pressed-on: FilterState.open;
+            tip: @tr("Narrow down the results");
+            clicked => {
+                FilterState.anchor-x = self.absolute-position.x;
+                FilterState.anchor-y = self.absolute-position.y;
+                FilterState.anchor-h = self.height;
+                FilterState.sort-open = false;
+                FilterState.open = !FilterState.open;
+                if !FilterState.open {
+                    FilterState.closed();
+                }
+            }
+        }
+        sort-button := BarButton {
+            text: @tr("Sort");
+            detail: FilterState.sort-label(FilterState.sort);
+            icon: Icons.expand-more;
+            icon-after: true;
+            pressed-on: FilterState.sort-open;
+            tip: @tr("Change the order");
+            clicked => {
+                FilterState.anchor-x = self.absolute-position.x;
+                FilterState.anchor-y = self.absolute-position.y;
+                FilterState.anchor-h = self.height;
+                FilterState.open = false;
+                FilterState.sort-open = !FilterState.sort-open;
+                if !FilterState.sort-open {
+                    FilterState.closed();
+                }
+            }
+        }
+        Text {
+            horizontal-stretch: 1;
+            horizontal-alignment: right;
+            vertical-alignment: center;
+            overflow: elide;
+            color: Theme.text-muted;
+            font-size: 13px;
+            text: FilterState.total > FilterState.shown ? @tr("{} videos, the first {} shown", FilterState.total, FilterState.shown) : @tr("{} videos", FilterState.total);
+        }
+    }
+
+    // The conditions that are on.
+    chips := Rectangle {
+        height: root.any ? c-clear.y + c-clear.height : 0px;
+        visible: root.any;
+        c-length := ActiveChip {
+            on: root.length-on;
+            text: root.length-text(FilterState.min-minutes, FilterState.max-minutes);
+            x: 0px;
+            y: 0px;
+            remove => {
+                FilterState.remove-group(0);
+            }
+        }
+        c-folders := ActiveChip {
+            on: FilterState.folders-selected > 0;
+            icon: Icons.folder;
+            text: FilterState.folders-selected == 1 ? FilterState.folder-name : @tr("{} folders", FilterState.folders-selected);
+            x: root.next-x(c-length.x, c-length.width, self.width, root.avail);
+            y: root.next-y(c-length.x, c-length.width, c-length.y, c-length.height, self.width, root.avail);
+            remove => {
+                FilterState.remove-group(1);
+            }
+        }
+        c-states := ActiveChip {
+            on: root.states-on;
+            text: root.states-text;
+            x: root.next-x(c-folders.x, c-folders.width, self.width, root.avail);
+            y: root.next-y(c-folders.x, c-folders.width, c-folders.y, c-folders.height, self.width, root.avail);
+            remove => {
+                FilterState.remove-group(2);
+            }
+        }
+        c-favorite := ActiveChip {
+            on: FilterState.favorite;
+            icon: Icons.star;
+            text: @tr("Favorites");
+            x: root.next-x(c-states.x, c-states.width, self.width, root.avail);
+            y: root.next-y(c-states.x, c-states.width, c-states.y, c-states.height, self.width, root.avail);
+            remove => {
+                FilterState.remove-group(3);
+            }
+        }
+        c-bookmarks := ActiveChip {
+            on: FilterState.bookmarks;
+            icon: Icons.bookmark;
+            text: @tr("Has chapters");
+            x: root.next-x(c-favorite.x, c-favorite.width, self.width, root.avail);
+            y: root.next-y(c-favorite.x, c-favorite.width, c-favorite.y, c-favorite.height, self.width, root.avail);
+            remove => {
+                FilterState.remove-group(4);
+            }
+        }
+        c-added := ActiveChip {
+            on: FilterState.added > 0;
+            text: root.added-text(FilterState.added);
+            x: root.next-x(c-bookmarks.x, c-bookmarks.width, self.width, root.avail);
+            y: root.next-y(c-bookmarks.x, c-bookmarks.width, c-bookmarks.y, c-bookmarks.height, self.width, root.avail);
+            remove => {
+                FilterState.remove-group(5);
+            }
+        }
+        c-marked := ActiveChip {
+            on: FilterState.hide-marked;
+            icon: Icons.thumb-down;
+            text: @tr("Not interested left out");
+            x: root.next-x(c-added.x, c-added.width, self.width, root.avail);
+            y: root.next-y(c-added.x, c-added.width, c-added.y, c-added.height, self.width, root.avail);
+            remove => {
+                FilterState.remove-group(6);
+            }
+        }
+        // Takes every condition off.
+        c-clear := Rectangle {
+            property <length> w: clear-text.preferred-width + 24px;
+            width: root.any ? self.w : 0px;
+            height: root.any ? 30px : 0px;
+            x: root.next-x(c-marked.x, c-marked.width, self.w, root.avail);
+            y: root.next-y(c-marked.x, c-marked.width, c-marked.y, c-marked.height, self.w, root.avail);
+            border-radius: 8px;
+            background: clear-ta.has-hover ? Theme.hover-fill : transparent;
+            border-width: clear-fs.has-focus ? 2px : 0px;
+            border-color: Theme.accent-ink;
+            clear-text := Text {
+                text: @tr("Clear all conditions");
+                color: Theme.text-muted;
+                font-size: 13px;
+                font-weight: 500;
+            }
+            clear-fs := FocusScope {
+                key-pressed(e) => {
+                    if e.text == Key.Return || e.text == " " {
+                        FilterState.clear();
+                        return accept;
+                    }
+                    reject
+                }
+            }
+            clear-ta := TouchArea {
+                mouse-cursor: MouseCursor.pointer;
+                accessible-role: button;
+                accessible-label: @tr("Clear all conditions");
+                clicked => {
+                    FilterState.clear();
+                }
+            }
+        }
+    }
+
+    // Length is only known for videos that were opened once; say so when that matters.
+    if FilterState.unknown-length > 0: Text {
+        text: @tr("{} videos whose length is not known yet are left out", FilterState.unknown-length);
+        color: Theme.text-faint;
+        font-size: 12px;
+        wrap: word-wrap;
+    }
+}
+
+// ---- the popovers ----
+
+component FolderRow inherits Rectangle {
+    in property <FolderOpt> opt;
+    callback clicked;
+    height: 32px;
+    border-radius: 8px;
+    background: fs.has-focus ? Theme.hover-fill : ta.has-hover ? Theme.hover-soft : transparent;
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 10px;
+        spacing: 10px;
+        Rectangle {
+            width: 18px;
+            height: 18px;
+            y: (parent.height - 18px) / 2;
+            border-radius: 4px;
+            border-width: 2px;
+            border-color: root.opt.selected ? Theme.accent-ink : Theme.text-faint;
+            background: root.opt.selected ? Theme.accent-fill : transparent;
+            if root.opt.selected: Image {
+                source: Icons.check;
+                width: 14px;
+                height: 14px;
+                colorize: Theme.on-accent;
+            }
+        }
+        Text {
+            horizontal-stretch: 1;
+            text: root.opt.name;
+            color: Theme.text;
+            font-size: 13px;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        Text {
+            text: root.opt.count;
+            color: Theme.text-muted;
+            font-size: 12px;
+            vertical-alignment: center;
+        }
+    }
+    fs := FocusScope {
+        key-pressed(e) => {
+            if e.text == Key.Return || e.text == " " {
+                root.clicked();
+                return accept;
+            }
+            reject
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        accessible-role: checkbox;
+        accessible-label: root.opt.name;
+        accessible-checked: root.opt.selected;
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+component FilterPanel inherits Rectangle {
+    // Height the popover may take (the window's remaining height).
+    in property <length> limit-height;
+    // Below this width the names of the groups go above their choices.
+    property <bool> narrow: root.width < 470px;
+    // Narrower still, the choices stand in a column.
+    property <bool> tiny: root.width < 340px;
+    // The groups scroll when the window is short; the footer stays in view.
+    property <length> footer-h: 30px;
+    property <length> body-h: min(col.preferred-height, root.limit-height - 34px - self.footer-h);
+    height: root.body-h + 34px + root.footer-h;
+    border-radius: 14px;
+    background: Theme.surface;
+    border-width: 1px;
+    border-color: Theme.menu-border;
+    drop-shadow-blur: 20px;
+    drop-shadow-color: Theme.shadow;
+
+    // Takes clicks on the popover's own background, and the keys while it is open: Esc closes it.
+    panel-fs := FocusScope {
+        init => {
+            self.focus();
+        }
+        key-pressed(e) => {
+            if e.text == Key.Escape {
+                FilterState.close-all();
+                return accept;
+            }
+            reject
+        }
+        TouchArea { }
+        Flickable {
+            x: 12px;
+            y: 12px;
+            width: parent.width - 24px;
+            height: root.body-h;
+            interactive: false;
+            content-height: col.preferred-height;
+            col := VerticalLayout {
+                width: parent.width;
+                height: self.preferred-height;
+                spacing: 10px;
+                ChoiceGroup {
+                    label: @tr("Length");
+                    stack: root.narrow;
+                    column: root.tiny;
+                    items: [
+                        { text: @tr("Under 4 min"), selected: FilterState.min-minutes < 0 && FilterState.max-minutes == 4 },
+                        { text: @tr("4 to 20 min"), selected: FilterState.min-minutes == 4 && FilterState.max-minutes == 20 },
+                        { text: @tr("Over 20 min"), selected: FilterState.min-minutes == 20 && FilterState.max-minutes < 0 },
+                    ];
+                    picked(i) => {
+                        FilterState.length-preset(i + 1);
+                    }
+                }
+                Group {
+                    stack: root.narrow;
+                    label: "";
+                    min-field := MinuteField {
+                        value: FilterState.min-text;
+                        edited(t) => {
+                            FilterState.custom-length(t, max-field.current);
+                        }
+                    }
+                    Text {
+                        text: @tr("min to");
+                        color: Theme.text-muted;
+                        font-size: 13px;
+                        vertical-alignment: center;
+                    }
+                    max-field := MinuteField {
+                        value: FilterState.max-text;
+                        edited(t) => {
+                            FilterState.custom-length(min-field.current, t);
+                        }
+                    }
+                    Text {
+                        text: @tr("min");
+                        color: Theme.text-muted;
+                        font-size: 13px;
+                        vertical-alignment: center;
+                    }
+                }
+                ChoiceGroup {
+                    label: @tr("Watched");
+                    stack: root.narrow;
+                    column: root.tiny;
+                    items: [
+                        { text: @tr("Unwatched"), selected: FilterState.unwatched },
+                        { text: @tr("In progress"), selected: FilterState.partial },
+                        { text: @tr("Finished"), selected: FilterState.finished },
+                    ];
+                    picked(i) => {
+                        FilterState.toggle-state(i);
+                    }
+                }
+                ChoiceGroup {
+                    label: @tr("Added");
+                    stack: root.narrow;
+                    column: root.tiny;
+                    items: [
+                        { text: @tr("Today"), selected: FilterState.added == 1 },
+                        { text: @tr("This week"), selected: FilterState.added == 2 },
+                        { text: @tr("This month"), selected: FilterState.added == 3 },
+                        { text: @tr("This year"), selected: FilterState.added == 4 },
+                    ];
+                    picked(i) => {
+                        FilterState.set-added(i + 1);
+                    }
+                }
+                ChoiceGroup {
+                    label: @tr("Others");
+                    stack: root.narrow;
+                    column: root.tiny;
+                    items: [
+                        { text: @tr("Favorites"), selected: FilterState.favorite },
+                        { text: @tr("Has chapters"), selected: FilterState.bookmarks },
+                        { text: @tr("Leave out not interested"), selected: FilterState.hide-marked },
+                    ];
+                    picked(i) => {
+                        FilterState.toggle-flag(i);
+                    }
+                }
+                if FilterState.folders.length > 0 || FilterState.folder-search: Group {
+                    stack: root.narrow;
+                    label: @tr("Folder");
+                    fill: true;
+                    VerticalLayout {
+                        horizontal-stretch: 1;
+                        spacing: 6px;
+                        if FilterState.folder-search: Rectangle {
+                            height: 30px;
+                            border-radius: 8px;
+                            background: Theme.chip;
+                            border-width: 1px;
+                            border-color: query-input.has-focus ? Theme.accent-ink : Theme.field-border;
+                            if query-input.text == "": Text {
+                                x: 10px;
+                                text: @tr("Search folders");
+                                color: Theme.text-faint;
+                                font-size: 13px;
+                                vertical-alignment: center;
+                            }
+                            query-input := TextInput {
+                                x: 10px;
+                                width: parent.width - 20px;
+                                color: Theme.text;
+                                font-size: 13px;
+                                vertical-alignment: center;
+                                single-line: true;
+                                selection-background-color: Theme.selection;
+                                selection-foreground-color: Theme.selection-text;
+                                text <=> FilterState.folder-query;
+                                edited => {
+                                    FilterState.folder-query-edited();
+                                }
+                            }
+                        }
+                        Flickable {
+                            height: min(FilterState.folders.length * 32px, 160px);
+                            interactive: false;
+                            content-height: FilterState.folders.length * 32px;
+                            VerticalLayout {
+                                for opt in FilterState.folders: FolderRow {
+                                    opt: opt;
+                                    clicked => {
+                                        FilterState.toggle-folder(opt.key);
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        HorizontalLayout {
+            x: 12px;
+            y: root.body-h + 22px;
+            width: parent.width - 24px;
+            height: root.footer-h;
+            alignment: end;
+            spacing: 8px;
+            if FilterState.active > 0: FChip {
+                text: @tr("Clear all conditions");
+                clicked => {
+                    FilterState.clear();
+                }
+            }
+            Rectangle {
+                width: done-text.preferred-width + 32px;
+                height: 30px;
+                border-radius: 15px;
+                background: done-ta.pressed ? Theme.accent-fill-pressed : done-ta.has-hover ? Theme.accent-fill-hover : Theme.accent-fill;
+                border-width: done-fs.has-focus ? 2px : 0px;
+                border-color: Theme.text;
+                done-text := Text {
+                    text: @tr("Show {} videos", FilterState.total);
+                    color: Theme.on-accent;
+                    font-size: 13px;
+                    font-weight: 600;
+                }
+                done-fs := FocusScope {
+                    key-pressed(e) => {
+                        if e.text == Key.Return || e.text == " " {
+                            FilterState.close-all();
+                            return accept;
+                        }
+                        reject
+                    }
+                }
+                done-ta := TouchArea {
+                    mouse-cursor: MouseCursor.pointer;
+                    accessible-role: button;
+                    clicked => {
+                        FilterState.close-all();
+                    }
+                }
+            }
+        }
+    }
+}
+
+// The sort menu: one FocusScope, so ↑ ↓ move, Enter picks and Esc closes.
+component SortMenu inherits Rectangle {
+    property <int> cur: FilterState.sort;
+    width: 240px;
+    height: 7 * 36px + 12px;
+    border-radius: 14px;
+    background: Theme.surface;
+    border-width: 1px;
+    border-color: Theme.menu-border;
+    drop-shadow-blur: 20px;
+    drop-shadow-color: Theme.shadow;
+
+    menu-fs := FocusScope {
+        init => {
+            self.focus();
+        }
+        key-pressed(e) => {
+            if e.text == Key.Escape {
+                FilterState.close-all();
+                return accept;
+            } else if e.text == Key.DownArrow {
+                root.cur = min(6, root.cur + 1);
+                return accept;
+            } else if e.text == Key.UpArrow {
+                root.cur = max(0, root.cur - 1);
+                return accept;
+            } else if e.text == Key.Return || e.text == " " {
+                FilterState.set-sort(root.cur);
+                FilterState.close-all();
+                return accept;
+            }
+            reject
+        }
+        TouchArea { }
+        VerticalLayout {
+            padding: 6px;
+            for i in [0, 1, 2, 3, 4, 5, 6]: Rectangle {
+                height: 36px;
+                border-radius: 8px;
+                background: i == root.cur ? Theme.hover-fill : ta.has-hover ? Theme.hover-soft : transparent;
+                HorizontalLayout {
+                    padding-left: 10px;
+                    padding-right: 14px;
+                    spacing: 12px;
+                    Image {
+                        source: Icons.check;
+                        width: 18px;
+                        height: 18px;
+                        y: (parent.height - 18px) / 2;
+                        colorize: Theme.accent-ink;
+                        opacity: i == FilterState.sort ? 1 : 0;
+                    }
+                    Text {
+                        horizontal-stretch: 1;
+                        text: FilterState.sort-label(i);
+                        color: Theme.text;
+                        font-size: 13px;
+                        vertical-alignment: center;
+                    }
+                }
+                ta := TouchArea {
+                    mouse-cursor: MouseCursor.pointer;
+                    accessible-role: button;
+                    accessible-label: FilterState.sort-label(i);
+                    clicked => {
+                        FilterState.set-sort(i);
+                        FilterState.close-all();
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Fills the results page while a popover is open: a click outside closes it, and the popover
+// sits under the button that opened it.
+export component FilterOverlay inherits Rectangle {
+    changed width => {
+        FilterState.close-all();
+    }
+    TouchArea {
+        clicked => {
+            FilterState.close-all();
+        }
+    }
+    if FilterState.open: FilterPanel {
+        width: min(500px, root.width - 16px);
+        x: max(8px, min(FilterState.anchor-x - root.absolute-position.x, root.width - self.width - 8px));
+        y: FilterState.anchor-y - root.absolute-position.y + FilterState.anchor-h + 6px;
+        limit-height: max(200px, root.height - self.y - 12px);
+    }
+    if FilterState.sort-open: SortMenu {
+        x: max(8px, min(FilterState.anchor-x - root.absolute-position.x, root.width - self.width - 8px));
+        y: FilterState.anchor-y - root.absolute-position.y + FilterState.anchor-h + 6px;
+    }
+}

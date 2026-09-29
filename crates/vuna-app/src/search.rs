@@ -8,10 +8,11 @@
 use crate::VIDEO_EXTENSIONS;
 use crate::app::has_extension;
 use crate::folder::{file_name, natural_cmp};
+use crate::home::{NotInterested, VideoEntry, file_entry, known_entries};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use vuna_library::{KnownMedia, Library};
+use vuna_library::{Candidate, Facts, KnownMedia, Library, SearchFilter};
 
 /// Results shown at most.
 pub const MAX_RESULTS: usize = 120;
@@ -72,8 +73,29 @@ pub struct Found {
     pub files: Vec<PathBuf>,
 }
 
+/// Most known videos, and most videos in all, [`find_all`] looks at.
+const POOL_KNOWN: usize = 2_000;
+const POOL_ALL: usize = 22_000;
+
 /// Blocking (database and, the first time, a walk of the sidebar folders): call on a worker.
 pub fn find(lib: &Library, query: &str, roots: &[PathBuf]) -> Found {
+    find_within(lib, query, roots, MAX_RESULTS, MAX_RESULTS)
+}
+
+/// Like [`find`], but without stopping at the first [`MAX_RESULTS`]: the results page filters and
+/// orders everything that matches (D-059) and only then cuts the list. Blocking, like `find`.
+pub fn find_all(lib: &Library, query: &str, roots: &[PathBuf]) -> Found {
+    find_within(lib, query, roots, POOL_KNOWN, POOL_ALL)
+}
+
+/// At most `known_cap` known videos and `cap` videos in all.
+fn find_within(
+    lib: &Library,
+    query: &str,
+    roots: &[PathBuf],
+    known_cap: usize,
+    cap: usize,
+) -> Found {
     let words = terms(query);
     if words.is_empty() {
         return Found {
@@ -81,7 +103,7 @@ pub fn find(lib: &Library, query: &str, roots: &[PathBuf]) -> Found {
             files: Vec::new(),
         };
     }
-    let known = known_matching(lib, &words);
+    let known = known_matching(lib, &words, known_cap);
     let seen: std::collections::HashSet<&Path> = known.iter().map(|k| k.path.as_path()).collect();
     let index = index_for(roots);
     let mut by_name: Vec<&Indexed> = Vec::new();
@@ -99,7 +121,7 @@ pub fn find(lib: &Library, query: &str, roots: &[PathBuf]) -> Found {
     let order = |a: &&Indexed, b: &&Indexed| natural_cmp(&a.key, &b.key);
     by_name.sort_by(order);
     by_folder.sort_by(order);
-    let room = MAX_RESULTS.saturating_sub(known.len());
+    let room = cap.saturating_sub(known.len());
     let files = by_name
         .into_iter()
         .chain(by_folder)
@@ -109,9 +131,172 @@ pub fn find(lib: &Library, query: &str, roots: &[PathBuf]) -> Found {
     Found { known, files }
 }
 
+/// What the results page says about the whole match, next to the rows it lists (D-059).
+#[derive(Default, Clone, Debug)]
+pub struct SearchSummary {
+    /// Videos passing the conditions. Only the first [`MAX_RESULTS`] are listed.
+    pub total: usize,
+    /// Videos a length condition left out only because their length isn't known (it is known
+    /// for opened videos alone, and no file is read to find it out).
+    pub unknown_length: usize,
+    /// Folders the results can be narrowed to, with how many videos each holds.
+    pub folders: Vec<FolderOption>,
+}
+
+/// A folder offered in the filter panel.
+#[derive(Clone, Debug)]
+pub struct FolderOption {
+    /// A sidebar folder as it is in the sidebar, or the folder of videos found outside those.
+    pub path: PathBuf,
+    pub name: String,
+    /// Videos in it (and below) that pass every other condition.
+    pub count: usize,
+}
+
+/// Most folders offered besides the sidebar's own.
+const OTHER_FOLDERS: usize = 12;
+
+/// The results page: everything `query` finds, narrowed and ordered by `filter`, with the
+/// first [`MAX_RESULTS`] made into rows. Blocking: call on a worker.
+pub fn results(
+    lib: &Library,
+    query: &str,
+    filter: &SearchFilter,
+    roots: &[PathBuf],
+) -> (Vec<VideoEntry>, SearchSummary) {
+    let found = find_all(lib, query, roots);
+    let hidden = NotInterested::load(lib);
+    let paths: Vec<PathBuf> = found
+        .known
+        .iter()
+        .map(|k| k.path.clone())
+        .chain(found.files.iter().cloned())
+        .collect();
+    let facts = lib.path_facts(&paths).unwrap_or_default();
+    let mut items: Vec<Candidate> = found
+        .known
+        .iter()
+        .map(|k| Candidate {
+            path: k.path.clone(),
+            title: if k.title.is_empty() {
+                file_name(&k.path)
+            } else {
+                k.title.clone()
+            },
+            facts: facts.get(&k.path).cloned().unwrap_or_else(|| Facts {
+                media: Some(k.media.clone()),
+                duration: k.duration,
+                ..Facts::default()
+            }),
+            ..Candidate::default()
+        })
+        .chain(found.files.iter().map(|p| {
+            Candidate {
+                path: p.clone(),
+                title: p
+                    .file_stem()
+                    .map(|s| s.to_string_lossy().into_owned())
+                    .unwrap_or_default(),
+                facts: facts.get(p).cloned().unwrap_or_default(),
+                ..Candidate::default()
+            }
+        }))
+        .collect();
+
+    // The folders are matched against canonical paths, which is how the library and the
+    // index record them.
+    let mut filter = filter.clone();
+    filter.folders = filter.folders.iter().map(|d| real(d)).collect();
+    let wide = filter.without_length().without_folders();
+    if filter.needs_file_meta() {
+        for c in items.iter_mut().filter(|c| wide.matches_without_file(c)) {
+            c.read_file_meta();
+        }
+    }
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64);
+    let picked = vuna_library::select(&filter, &items, now);
+
+    let unknown_length = if filter.min_secs.is_some() || filter.max_secs.is_some() {
+        let no_length = filter.without_length();
+        items
+            .iter()
+            .filter(|c| c.facts.duration.is_none() && no_length.matches(c, now))
+            .count()
+    } else {
+        0
+    };
+    let summary = SearchSummary {
+        total: picked.len(),
+        unknown_length,
+        folders: folder_options(&items, &filter.without_folders(), now, roots),
+    };
+
+    let mut entries = Vec::new();
+    for &i in picked.iter().take(MAX_RESULTS) {
+        let entry = match found.known.get(i) {
+            Some(k) => known_entries(lib, vec![k.clone()]).pop(),
+            None => Some(file_entry(lib, &found.files[i - found.known.len()])),
+        };
+        if let Some(mut e) = entry {
+            e.not_interested = items[i].facts.not_interested || hidden.has_entry(&e);
+            entries.push(e);
+        }
+    }
+    (entries, summary)
+}
+
+fn real(dir: &Path) -> PathBuf {
+    dunce::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf())
+}
+
+/// The folders to offer: every sidebar folder that holds a match (in the sidebar's order),
+/// then the folders of matches outside them (most first). `narrowed` is the filter without its
+/// folder condition, so a count is what choosing that folder would show.
+fn folder_options(
+    items: &[Candidate],
+    narrowed: &SearchFilter,
+    now: i64,
+    roots: &[PathBuf],
+) -> Vec<FolderOption> {
+    let real_roots: Vec<PathBuf> = roots.iter().map(|r| real(r)).collect();
+    let mut counts = vec![0usize; roots.len()];
+    let mut others: Vec<(PathBuf, usize)> = Vec::new();
+    for c in items.iter().filter(|c| narrowed.matches(c, now)) {
+        let mut inside = false;
+        for (i, root) in real_roots.iter().enumerate() {
+            if c.path.starts_with(root) {
+                counts[i] += 1;
+                inside = true;
+            }
+        }
+        if !inside && let Some(dir) = c.path.parent() {
+            match others.iter_mut().find(|(d, _)| d == dir) {
+                Some((_, n)) => *n += 1,
+                None => others.push((dir.to_path_buf(), 1)),
+            }
+        }
+    }
+    others.sort_by_key(|(_, n)| std::cmp::Reverse(*n));
+    others.truncate(OTHER_FOLDERS);
+    let option = |path: &Path, count: usize| FolderOption {
+        name: file_name(path),
+        path: path.to_path_buf(),
+        count,
+    };
+    roots
+        .iter()
+        .zip(counts)
+        .filter(|(_, n)| *n > 0)
+        .map(|(r, n)| option(r, n))
+        .chain(others.iter().map(|(d, n)| option(d, *n)))
+        .collect()
+}
+
 /// Known videos matching every word. The library matches one phrase at a time, so each word is
 /// looked up and only videos found for all of them are kept (in the first word's order).
-fn known_matching(lib: &Library, words: &[String]) -> Vec<KnownMedia> {
+fn known_matching(lib: &Library, words: &[String], cap: usize) -> Vec<KnownMedia> {
     const PER_WORD: usize = 2_000;
     let mut found: Option<Vec<KnownMedia>> = None;
     for word in words {
@@ -139,7 +324,7 @@ fn known_matching(lib: &Library, words: &[String]) -> Vec<KnownMedia> {
     let mut known = found.unwrap_or_default();
     // Files that moved away or sit on a disconnected drive can't be opened.
     known.retain(|k| k.path.is_file());
-    known.truncate(MAX_RESULTS);
+    known.truncate(cap);
     known
 }
 
@@ -290,6 +475,94 @@ mod tests {
             assert!(files.iter().all(|f| f.path.starts_with(&real)));
             assert!(files.iter().any(|f| f.key == "linked/intro.mp4"));
         }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn results_are_filtered_and_ordered_before_they_are_cut() {
+        use vuna_core::MediaId;
+        use vuna_library::{SearchFilter, SearchSort};
+        let dir = std::env::temp_dir().join(format!("vuna-results-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("Clips/sub")).unwrap();
+        std::fs::create_dir_all(dir.join("Other")).unwrap();
+        let root = dunce::canonicalize(dir.join("Clips")).unwrap();
+        let other = dunce::canonicalize(dir.join("Other")).unwrap();
+        for f in ["a.mp4", "b.mp4", "c.mp4", "sub/d.mp4"] {
+            std::fs::write(root.join(f), vec![0u8; 10]).unwrap();
+        }
+        std::fs::write(other.join("e.mp4"), b"x").unwrap();
+        let lib = Library::open(&dir.join("library.sqlite3")).unwrap();
+        // a: 15 min, b: 1 min, d: 30 min and a favorite, e: 5 min outside the sidebar folder;
+        // c was never opened (no known length).
+        for (n, (path, secs)) in [
+            (root.join("a.mp4"), 900.0),
+            (root.join("b.mp4"), 60.0),
+            (root.join("sub/d.mp4"), 1800.0),
+            (other.join("e.mp4"), 300.0),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let id = MediaId::v1(n as u64 + 1, n as u128 + 1);
+            lib.record_open(&id, &path, "", Some(secs)).unwrap();
+            if n == 2 {
+                lib.set_favorite(&id, true).unwrap();
+            }
+        }
+        let roots = [root.clone()];
+        let names = |entries: &[VideoEntry]| -> Vec<String> {
+            entries.iter().map(|e| e.title.clone()).collect()
+        };
+
+        let (entries, summary) = results(&lib, "mp4", &SearchFilter::default(), &roots);
+        assert_eq!(summary.total, 5);
+        assert_eq!(entries.len(), 5);
+        assert_eq!(summary.unknown_length, 0);
+        // The sidebar folder first (with what is inside its subfolder), then the folder outside.
+        let folders: Vec<(String, usize)> = summary
+            .folders
+            .iter()
+            .map(|f| (f.name.clone(), f.count))
+            .collect();
+        assert_eq!(folders, [("Clips".into(), 4), ("Other".into(), 1)]);
+
+        // At least 10 minutes: c has no known length and is left out, and the note says so.
+        let long = SearchFilter {
+            min_secs: Some(600),
+            ..SearchFilter::default()
+        };
+        let (entries, summary) = results(&lib, "mp4", &long, &roots);
+        assert_eq!(summary.total, 2);
+        assert_eq!(summary.unknown_length, 1);
+        let mut got = names(&entries);
+        got.sort();
+        assert_eq!(got, ["a.mp4", "d.mp4"]);
+        // The folder counts ignore the folder choice but keep the other conditions.
+        assert_eq!(summary.folders.len(), 1);
+        assert_eq!(summary.folders[0].count, 2);
+
+        // Longest first: unknown lengths last.
+        let longest = SearchFilter {
+            sort: SearchSort::Longest,
+            ..SearchFilter::default()
+        };
+        let (entries, _) = results(&lib, "mp4", &longest, &roots);
+        let got = names(&entries);
+        assert_eq!(&got[..4], ["d.mp4", "a.mp4", "e.mp4", "b.mp4"]);
+        assert_eq!(got[4], "c");
+
+        // A folder (the sidebar one as the sidebar spells it) and favorites together.
+        let mixed = SearchFilter {
+            folders: vec![root.clone()],
+            favorite: true,
+            ..SearchFilter::default()
+        };
+        let (entries, summary) = results(&lib, "mp4", &mixed, &roots);
+        assert_eq!(names(&entries), ["d.mp4"]);
+        assert_eq!(summary.total, 1);
+        // Only folders holding a favorite are offered.
+        assert_eq!(summary.folders.len(), 1);
         std::fs::remove_dir_all(&dir).unwrap();
     }
 }
