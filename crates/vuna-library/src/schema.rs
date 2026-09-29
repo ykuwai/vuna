@@ -118,7 +118,15 @@ UPDATE playlist SET sort = (
        OR (q.updated_at = playlist.updated_at AND q.id > playlist.id));
 ";
 
-const MIGRATIONS: &[&str] = &[V1, V2, V3, V4, V5, V6];
+/// Known locations are separate from the watch history. A `media_path` row with `watched = 0`
+/// only says where a media lives (it was added to a playlist or the favorites without being
+/// opened, or it was removed from the history while still in one); `seq` then orders when the
+/// path was last seen. Every existing row came from opening the file.
+pub(crate) const V7: &str = "
+ALTER TABLE media_path ADD COLUMN watched INTEGER NOT NULL DEFAULT 1;
+";
+
+const MIGRATIONS: &[&str] = &[V1, V2, V3, V4, V5, V6, V7];
 
 /// The schema version this build writes.
 pub(crate) const LATEST: i64 = MIGRATIONS.len() as i64;

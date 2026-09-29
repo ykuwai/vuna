@@ -13,7 +13,13 @@
 //! - Media rows are created on demand: saving a position, a bookmark or a favorite, or adding to
 //!   a playlist, for a media that was never passed to [`Library::record_open`] creates an
 //!   untitled media row without a path. Such media never appear in [`Library::search`],
-//!   [`Library::favorites`] or [`Library::playlist_items`] (until they are opened).
+//!   [`Library::favorites`] or [`Library::playlist_items`] until a path is known for them
+//!   (opened, or remembered with [`Library::remember_path`]).
+//! - A known path is either watched (the file was opened there: it is in the watch history) or
+//!   only remembered (where a media that is in a playlist or the favorites lives). The history,
+//!   `search("")` and the recent folders list only watched paths; favorites, playlists and
+//!   non-empty searches use any known path. A media in neither the history nor a playlist nor
+//!   the favorites keeps no path.
 //! - Bookmarks have a kind: `user` (added or renamed by the user) or `scene` (found by scene
 //!   detection and replaced wholesale by [`Library::replace_scene_bookmarks`]).
 
@@ -55,7 +61,8 @@ pub struct KnownMedia {
     pub path: PathBuf,
     pub title: String,
     pub duration: Option<f64>,
-    /// Unix seconds.
+    /// Unix seconds: when `path` was last opened, or, for a path that was only remembered
+    /// ([`Library::remember_path`]), when it was remembered.
     pub last_opened: i64,
     /// Chosen thumbnail moment, if the user picked one.
     pub thumbnail_time: Option<f64>,
@@ -88,14 +95,24 @@ pub struct Playlist {
     pub updated_at: i64,
 }
 
-/// Every media with a path, joined to its most recent path; the columns [`known_media`] reads.
-/// A macro so the queries can `concat!` their `WHERE` / `ORDER BY` onto it.
+/// Every media with a known path, joined to its most recently seen path (opened or
+/// remembered); the columns [`known_media`] reads. `known_media_select!(watched)` keeps only
+/// the watch history: media opened at least once since they last left the history, joined to
+/// the most recently opened path. A macro so the queries can `concat!` their `WHERE` /
+/// `ORDER BY` onto it.
 macro_rules! known_media_select {
     () => {
         "SELECT m.id, m.title, m.duration, p.path, p.last_seen, m.thumb_time
          FROM media m
          JOIN media_path p ON p.rowid = (
              SELECT rowid FROM media_path WHERE media = m.id ORDER BY seq DESC LIMIT 1)"
+    };
+    (watched) => {
+        "SELECT m.id, m.title, m.duration, p.path, p.last_seen, m.thumb_time
+         FROM media m
+         JOIN media_path p ON p.rowid = (
+             SELECT rowid FROM media_path WHERE media = m.id AND watched = 1
+             ORDER BY seq DESC LIMIT 1)"
     };
 }
 
@@ -131,8 +148,9 @@ impl Library {
 
     /// Remembers that `path` holds `media` (a file can be known under several paths = duplicates).
     ///
-    /// Marks `path` as the most recently opened one. `first_seen` is kept from the first call.
-    /// An empty `title` or a `None` duration keeps what is already stored.
+    /// Marks `path` as the most recently opened one and puts the media in the watch history
+    /// (a path that was only remembered becomes watched). `first_seen` is kept from the first
+    /// call. An empty `title` or a `None` duration keeps what is already stored.
     pub fn record_open(
         &self,
         media: &MediaId,
@@ -155,11 +173,37 @@ impl Library {
         )
         .map_err(db)?;
         tx.execute(
-            "INSERT INTO media_path (media, path, last_seen, seq)
-             VALUES (?1, ?2, ?3, (SELECT COALESCE(MAX(seq), 0) + 1 FROM media_path))
+            "INSERT INTO media_path (media, path, last_seen, seq, watched)
+             VALUES (?1, ?2, ?3, (SELECT COALESCE(MAX(seq), 0) + 1 FROM media_path), 1)
              ON CONFLICT (media, path) DO UPDATE SET
                  last_seen = excluded.last_seen,
-                 seq = excluded.seq",
+                 seq = excluded.seq,
+                 watched = 1",
+            params![media.as_str(), path_to_db(path), now],
+        )
+        .map_err(db)?;
+        tx.commit().map_err(db)
+    }
+
+    /// Remembers that `path` holds `media` without opening it: call it with adding a file to a
+    /// playlist or the favorites, so they can list a video that was never played. The media
+    /// does not enter the watch history.
+    ///
+    /// A path already known for `media` is left as it is (watched or not, same recency). A new
+    /// one becomes the most recently seen path, which favorites and playlists show. Paths only
+    /// remembered are forgotten again once the media is in neither a playlist nor the
+    /// favorites.
+    pub fn remember_path(&self, media: &MediaId, path: &Path) -> Result<()> {
+        let now = now();
+        let mut conn = self.lock();
+        let tx = conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(db)?;
+        ensure_media(&tx, media, now)?;
+        tx.execute(
+            "INSERT INTO media_path (media, path, last_seen, seq, watched)
+             VALUES (?1, ?2, ?3, (SELECT COALESCE(MAX(seq), 0) + 1 FROM media_path), 0)
+             ON CONFLICT (media, path) DO NOTHING",
             params![media.as_str(), path_to_db(path), now],
         )
         .map_err(db)?;
@@ -330,6 +374,7 @@ impl Library {
         } else {
             tx.execute("DELETE FROM favorite WHERE media = ?1", [media.as_str()])
                 .map_err(db)?;
+            forget_unused_paths(&tx, Some(media))?;
         }
         tx.commit().map_err(db)
     }
@@ -361,14 +406,17 @@ impl Library {
                 params![media.as_str(), now],
             )
             .map_err(db)?;
+        } else {
+            forget_unused_paths(&tx, Some(media))?;
         }
         tx.commit().map_err(db)?;
         Ok(removed == 0)
     }
 
     /// Favorites, most recently favorited first, `limit` items starting at `offset`.
-    /// `KnownMedia.path` is the most recently opened path; favorites without a known path are
-    /// skipped.
+    /// `KnownMedia.path` is the most recently seen path, opened or remembered (see
+    /// [`Library::remember_path`]); favorites without a known path are skipped. Removing a
+    /// favorite from the watch history keeps it here.
     pub fn favorites(&self, limit: usize, offset: usize) -> Result<Vec<KnownMedia>> {
         let limit = i64::try_from(limit).unwrap_or(i64::MAX);
         let offset = i64::try_from(offset).unwrap_or(i64::MAX);
@@ -492,14 +540,18 @@ impl Library {
     /// Deletes the playlist and its item list; the videos themselves are untouched.
     /// [`Error::NotFound`] if no playlist has this id.
     pub fn delete_playlist(&self, id: i64) -> Result<()> {
-        let conn = self.lock();
-        let changed = conn
+        let mut conn = self.lock();
+        let tx = conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(db)?;
+        let changed = tx
             .execute("DELETE FROM playlist WHERE id = ?1", [id])
             .map_err(db)?;
         if changed == 0 {
             return Err(Error::NotFound);
         }
-        Ok(())
+        forget_unused_paths(&tx, None)?;
+        tx.commit().map_err(db)
     }
 
     /// Appends `media` at the end. Already in the playlist: a no-op. [`Error::NotFound`] if no
@@ -545,6 +597,7 @@ impl Library {
             .map_err(db)?;
         if removed > 0 {
             touch_playlist(&tx, id, now())?;
+            forget_unused_paths(&tx, Some(media))?;
         }
         tx.commit().map_err(db)
     }
@@ -599,7 +652,9 @@ impl Library {
     }
 
     /// The playlist's media in order, skipping media without a known path. `KnownMedia.path` is
-    /// the most recently opened path. [`Error::NotFound`] if no playlist has this id.
+    /// the most recently seen path, opened or remembered (see [`Library::remember_path`]), so a
+    /// video added without being played is listed, and so is one removed from the watch
+    /// history. [`Error::NotFound`] if no playlist has this id.
     pub fn playlist_items(&self, id: i64) -> Result<Vec<KnownMedia>> {
         let conn = self.lock();
         playlist_exists(&conn, id)?;
@@ -627,22 +682,26 @@ impl Library {
             .map_err(db)
     }
 
-    /// Case-insensitive search over file names, titles and bookmark titles/notes of known media.
-    /// Most recently opened first.
+    /// Case-insensitive search over file names, titles and bookmark titles/notes of known media:
+    /// the watch history plus media that are only in a playlist or the favorites (a path was
+    /// remembered for them, see [`Library::remember_path`]). Most recently seen first.
     ///
-    /// "File name" is the last component of any path the media was seen at (folders do not
-    /// match). Case folding is Unicode lowercase. An empty or blank query returns the most
-    /// recently opened media. `KnownMedia.path` is the most recently opened path.
+    /// "File name" is the last component of any path the media is known at (folders do not
+    /// match). Case folding is Unicode lowercase. `KnownMedia.path` is the most recently seen
+    /// path. An empty or blank query returns the watch history instead, like
+    /// [`Library::history`].
     pub fn search(&self, query: &str, limit: usize) -> Result<Vec<KnownMedia>> {
         let needle = query.trim().to_lowercase();
+        if needle.is_empty() {
+            return self.history(limit, 0);
+        }
         let limit = i64::try_from(limit).unwrap_or(i64::MAX);
         let conn = self.lock();
         let mut stmt = conn
             .prepare_cached(concat!(
                 known_media_select!(),
                 "
-                 WHERE ?1 = ''
-                    OR vuna_contains(m.title, ?1)
+                 WHERE vuna_contains(m.title, ?1)
                     OR EXISTS (SELECT 1 FROM media_path q
                                WHERE q.media = m.id
                                  AND vuna_contains(vuna_file_name(q.path), ?1))
@@ -756,9 +815,12 @@ impl Library {
         .map_err(db)
     }
 
-    /// Removes `media` from the watch history: its paths and resume position are forgotten, so
-    /// it disappears from `search` / the start screen. Bookmarks, favorites, playlist membership
-    /// and the thumbnail choice are kept (they reappear if the file is opened again).
+    /// Removes `media` from the watch history: its resume position is forgotten and it
+    /// disappears from [`Library::history`], `search("")`, the start screen and the recent
+    /// folders. Its paths are forgotten too, unless it is in a playlist or the favorites: then
+    /// they are kept as only remembered, so it stays listed there. Bookmarks, favorites,
+    /// playlist membership and the thumbnail choice are kept (they reappear if the file is
+    /// opened again).
     ///
     /// Unknown media is not an error.
     pub fn remove_from_history(&self, media: &MediaId) -> Result<()> {
@@ -766,29 +828,37 @@ impl Library {
         let tx = conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(db)?;
-        tx.execute("DELETE FROM media_path WHERE media = ?1", [media.as_str()])
-            .map_err(db)?;
+        tx.execute(
+            "UPDATE media_path SET watched = 0 WHERE media = ?1",
+            [media.as_str()],
+        )
+        .map_err(db)?;
+        forget_unused_paths(&tx, Some(media))?;
         tx.execute("DELETE FROM playback WHERE media = ?1", [media.as_str()])
             .map_err(db)?;
         tx.commit().map_err(db)
     }
 
     /// Clears the whole watch history in one transaction: the same as
-    /// [`Library::remove_from_history`] for every media in [`Library::history`]. All recorded
-    /// paths go, and the resume positions of media that had one; bookmarks, favorites, playlist
+    /// [`Library::remove_from_history`] for every media in [`Library::history`]. The resume
+    /// positions of media in the history go, and every path except those of media in a
+    /// playlist or the favorites (kept as only remembered); bookmarks, favorites, playlist
     /// membership, the thumbnail choice and saved or hidden folders are kept.
     pub fn clear_history(&self) -> Result<()> {
         let mut conn = self.lock();
         let tx = conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
             .map_err(db)?;
-        // Before the paths go: only media in the history (= with a path) lose their position.
+        // Before the rows change: only media in the history lose their position.
         tx.execute(
-            "DELETE FROM playback WHERE media IN (SELECT media FROM media_path)",
+            "DELETE FROM playback
+             WHERE media IN (SELECT media FROM media_path WHERE watched = 1)",
             [],
         )
         .map_err(db)?;
-        tx.execute("DELETE FROM media_path", []).map_err(db)?;
+        tx.execute("UPDATE media_path SET watched = 0 WHERE watched = 1", [])
+            .map_err(db)?;
+        forget_unused_paths(&tx, None)?;
         tx.commit().map_err(db)
     }
 
@@ -796,7 +866,7 @@ impl Library {
     /// referenced `old`). Missing rows are not an error.
     ///
     /// If a media already knows `new` as well, the two entries are merged, keeping the newer
-    /// `last_seen` and recency of the two.
+    /// `last_seen` and recency of the two; the merged path is watched if either was.
     pub fn rename_path(&self, old: &Path, new: &Path) -> Result<()> {
         let (old, new) = (path_to_db(old), path_to_db(new));
         if old == new {
@@ -810,7 +880,8 @@ impl Library {
         tx.execute(
             "UPDATE media_path AS n SET
                  last_seen = MAX(n.last_seen, o.last_seen),
-                 seq = MAX(n.seq, o.seq)
+                 seq = MAX(n.seq, o.seq),
+                 watched = MAX(n.watched, o.watched)
              FROM media_path AS o
              WHERE n.path = ?2 AND o.path = ?1 AND o.media = n.media",
             params![old, new],
@@ -833,14 +904,16 @@ impl Library {
     }
 
     /// Watch history, most recently opened first, `limit` items starting at `offset`
-    /// (the History page pages through it). Same items as `search("", ..)`.
+    /// (the History page pages through it). Same items as `search("", ..)`. Media that were
+    /// only remembered ([`Library::remember_path`]) are not in it; `KnownMedia.path` is the
+    /// most recently opened path.
     pub fn history(&self, limit: usize, offset: usize) -> Result<Vec<KnownMedia>> {
         let limit = i64::try_from(limit).unwrap_or(i64::MAX);
         let offset = i64::try_from(offset).unwrap_or(i64::MAX);
         let conn = self.lock();
         let mut stmt = conn
             .prepare_cached(concat!(
-                known_media_select!(),
+                known_media_select!(watched),
                 "
                  ORDER BY p.seq DESC, m.id
                  LIMIT ?1 OFFSET ?2"
@@ -850,7 +923,8 @@ impl Library {
     }
 
     /// Folders that recently held opened videos, most recent first, excluding hidden ones.
-    /// A folder's time is the latest `last_seen` of any path inside it (direct children only).
+    /// A folder's time is the latest `last_seen` of any watched path inside it (direct children
+    /// only); paths that were only remembered do not count.
     ///
     /// Folders come from the stored path strings with both `/` and `\` as separators, so Windows
     /// paths group the same way on every OS. A folder has no trailing separator unless it is a
@@ -861,7 +935,8 @@ impl Library {
         let mut stmt = conn
             .prepare_cached(
                 "SELECT dir, MAX(last_seen) AS used, MAX(seq) AS recency
-                 FROM (SELECT vuna_parent_dir(path) AS dir, last_seen, seq FROM media_path)
+                 FROM (SELECT vuna_parent_dir(path) AS dir, last_seen, seq FROM media_path
+                       WHERE watched = 1)
                  WHERE dir IS NOT NULL
                  GROUP BY dir
                  HAVING dir NOT IN (SELECT path FROM hidden_folder)
@@ -957,7 +1032,7 @@ impl Library {
     /// Forgets recorded paths whose file now has a different size than the media recorded
     /// for it (the file was replaced, or the path was attached to the wrong media). Missing
     /// files are kept: the drive may just be disconnected. Returns how many were removed.
-    /// Only database rows are touched.
+    /// Watched and only remembered paths alike. Only database rows are touched.
     pub fn prune_mismatched_paths(&self) -> Result<usize> {
         let rows: Vec<(String, String)> = {
             let conn = self.lock();
@@ -998,7 +1073,7 @@ impl Library {
         Ok(())
     }
 
-    /// Paths `media` has been seen at, most recent first.
+    /// Paths `media` is known at (opened or remembered), most recently seen first.
     pub fn paths(&self, media: &MediaId) -> Result<Vec<PathBuf>> {
         let conn = self.lock();
         let mut stmt = conn
@@ -1228,6 +1303,22 @@ fn ensure_media(conn: &Connection, media: &MediaId, now: i64) -> Result<()> {
     conn.execute(
         "INSERT OR IGNORE INTO media (id, first_seen) VALUES (?1, ?2)",
         params![media.as_str(), now],
+    )
+    .map_err(db)?;
+    Ok(())
+}
+
+/// Forgets the only remembered paths (`watched = 0`) of media that are now in neither a
+/// playlist nor the favorites: of `media`, or of every media when `None`. Such a path was
+/// kept only so those lists could show the video.
+fn forget_unused_paths(conn: &Connection, media: Option<&MediaId>) -> Result<()> {
+    conn.execute(
+        "DELETE FROM media_path
+         WHERE watched = 0
+           AND (?1 IS NULL OR media = ?1)
+           AND NOT EXISTS (SELECT 1 FROM favorite f WHERE f.media = media_path.media)
+           AND NOT EXISTS (SELECT 1 FROM playlist_item i WHERE i.media = media_path.media)",
+        [media.map(MediaId::as_str)],
     )
     .map_err(db)?;
     Ok(())

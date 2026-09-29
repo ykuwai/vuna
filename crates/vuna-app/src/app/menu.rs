@@ -517,7 +517,7 @@ impl App {
         let result = if inside {
             lib.remove_from_playlist(id, &media)
         } else {
-            lib.add_to_playlist(id, &media)
+            remember_path(&lib, &media, path).and_then(|()| lib.add_to_playlist(id, &media))
         };
         match result {
             Ok(()) => {
@@ -562,7 +562,12 @@ impl App {
                 if let (Some(p), Some(lib)) = (path, self.library.clone())
                     && let Some(id) = self.media_of(&p)
                 {
-                    match lib.set_favorite(&id, on) {
+                    let result = if on {
+                        remember_path(&lib, &id, &p).and_then(|()| lib.set_favorite(&id, true))
+                    } else {
+                        lib.set_favorite(&id, false)
+                    };
+                    match result {
                         Ok(()) => {
                             self.flash(
                                 icons.get_star(),
@@ -874,7 +879,14 @@ impl App {
         let (Some(lib), Some(media)) = (self.library.clone(), self.tab().media.clone()) else {
             return;
         };
-        match lib.toggle_favorite(&media) {
+        let path = self.tab().path.clone();
+        match lib.toggle_favorite(&media).and_then(|on| {
+            // In case it left the history while playing.
+            if let (true, Some(path)) = (on, &path) {
+                remember_path(&lib, &media, path)?;
+            }
+            Ok(on)
+        }) {
             Ok(on) => {
                 let ui = self.ui();
                 let strings = ui.global::<Strings>();
@@ -906,4 +918,16 @@ impl App {
             }
         });
     }
+}
+
+/// Records where a video added to a playlist or the favorites lives, so those lists show it
+/// even if it was never opened. Canonicalized like `App::open_at` does before recording an
+/// open, so adding a file and opening it later store one path, not two spellings of it.
+fn remember_path(
+    lib: &vuna_library::Library,
+    media: &MediaId,
+    path: &std::path::Path,
+) -> vuna_library::Result<()> {
+    let path = dunce::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    lib.remember_path(media, &path)
 }
