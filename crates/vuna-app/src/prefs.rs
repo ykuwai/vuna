@@ -16,6 +16,8 @@ pub struct Prefs {
     pub preview_captions: bool,
     /// Settings → AI assistant switched off: MCP calls are refused.
     pub mcp_disabled: bool,
+    /// Settings → Ambient mode switched off (it is on by default): no glow in the letterbox bars.
+    pub ambient_off: bool,
     /// Width of the expanded sidebar in logical pixels, if the user dragged it (else 232).
     pub sidebar_width: Option<f32>,
     /// Width of the side panel (chapters, same folder, queue) if the user dragged it (else 360).

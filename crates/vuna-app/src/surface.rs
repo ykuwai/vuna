@@ -20,6 +20,15 @@ pub struct VideoSurface {
     /// Replaced textures, kept for a few frames: Slint still shows the old image until the new
     /// one is set on the next turn of the event loop, and must not draw a deleted texture.
     retired: Vec<(glow::Framebuffer, glow::Texture, u8)>,
+    /// Two ping-pong targets for [`VideoSurface::sample`] (grown on demand).
+    scratch: [Option<Scratch>; 2],
+}
+
+/// A small offscreen target that `sample` halves the picture into.
+struct Scratch {
+    fbo: glow::Framebuffer,
+    texture: glow::Texture,
+    size: (u32, u32),
 }
 
 impl VideoSurface {
@@ -37,6 +46,133 @@ impl VideoSurface {
             wanted: (0, 0),
             wanted_since: Instant::now(),
             retired: Vec::new(),
+            scratch: [None, None],
+        }
+    }
+
+    /// Whether [`VideoSurface::sample`] can work here (framebuffer blits need OpenGL 3.0 or
+    /// OpenGL ES 3.0; an older context simply gets no ambient glow).
+    pub fn can_sample(&self) -> bool {
+        self.gl.version().major >= 3
+    }
+
+    /// Averages the `(x, y, w, h)` part of the picture (texture pixels, `y` counted from the
+    /// picture's top) down to `out` pixels and reads them back as tightly packed RGBA, top row
+    /// first. The picture is halved by linear blits until it is `out` big, so every pixel is
+    /// a fair average of its part (a single blit would only look at 2x2 pixels of it). Call
+    /// right after mpv drew, with the window's GL context current; a few tiny blits and one
+    /// read of `out.0 * out.1 * 4` bytes, no shaders.
+    pub fn sample(&mut self, rect: (u32, u32, u32, u32), out: (u32, u32)) -> Option<Vec<u8>> {
+        let mut src_fbo = self.fbo?;
+        let (mut sx, mut sy, mut sw, mut sh) = rect;
+        let (tw, th) = self.size;
+        if sw == 0 || sh == 0 || sx + sw > tw || sy + sh > th {
+            return None;
+        }
+        let mut pixels = vec![0u8; (out.0 * out.1 * 4) as usize];
+        // SAFETY: plain GL calls on the current context, on objects we created; the bindings and
+        // the scissor test that a blit is subject to are put back as they were found.
+        unsafe {
+            let scissor = self.gl.is_enabled(glow::SCISSOR_TEST);
+            self.gl.disable(glow::SCISSOR_TEST);
+            let mut slot = 0;
+            loop {
+                let nw = (sw / 2).max(out.0);
+                let nh = (sh / 2).max(out.1);
+                let Some(target) = self.scratch_at(slot, nw, nh) else {
+                    self.gl.bind_framebuffer(glow::FRAMEBUFFER, None);
+                    return None;
+                };
+                let gl = &self.gl;
+                gl.bind_framebuffer(glow::READ_FRAMEBUFFER, Some(src_fbo));
+                gl.bind_framebuffer(glow::DRAW_FRAMEBUFFER, Some(target));
+                gl.blit_framebuffer(
+                    sx as i32,
+                    sy as i32,
+                    (sx + sw) as i32,
+                    (sy + sh) as i32,
+                    0,
+                    0,
+                    nw as i32,
+                    nh as i32,
+                    glow::COLOR_BUFFER_BIT,
+                    glow::LINEAR,
+                );
+                src_fbo = target;
+                (sx, sy, sw, sh) = (0, 0, nw, nh);
+                slot ^= 1;
+                if (nw, nh) == out {
+                    break;
+                }
+            }
+            let gl = &self.gl;
+            gl.bind_framebuffer(glow::FRAMEBUFFER, Some(src_fbo));
+            gl.pixel_store_i32(glow::PACK_ALIGNMENT, 1);
+            gl.read_pixels(
+                0,
+                0,
+                out.0 as i32,
+                out.1 as i32,
+                glow::RGBA,
+                glow::UNSIGNED_BYTE,
+                glow::PixelPackData::Slice(Some(&mut pixels)),
+            );
+            gl.bind_framebuffer(glow::FRAMEBUFFER, None);
+            if scissor {
+                gl.enable(glow::SCISSOR_TEST);
+            }
+        }
+        Some(pixels)
+    }
+
+    /// The framebuffer of scratch target `slot`, at least `w`×`h`.
+    ///
+    /// # Safety
+    /// GL must be current.
+    unsafe fn scratch_at(&mut self, slot: usize, w: u32, h: u32) -> Option<glow::Framebuffer> {
+        if let Some(s) = &self.scratch[slot]
+            && s.size.0 >= w
+            && s.size.1 >= h
+        {
+            return Some(s.fbo);
+        }
+        let gl = &self.gl;
+        // SAFETY: as documented on the function.
+        unsafe {
+            if let Some(old) = self.scratch[slot].take() {
+                gl.delete_framebuffer(old.fbo);
+                gl.delete_texture(old.texture);
+            }
+            let texture = gl.create_texture().ok()?;
+            gl.bind_texture(glow::TEXTURE_2D, Some(texture));
+            gl.tex_image_2d(
+                glow::TEXTURE_2D,
+                0,
+                glow::RGBA8 as i32,
+                w as i32,
+                h as i32,
+                0,
+                glow::RGBA,
+                glow::UNSIGNED_BYTE,
+                glow::PixelUnpackData::Slice(None),
+            );
+            gl.bind_texture(glow::TEXTURE_2D, None);
+            let fbo = gl.create_framebuffer().ok()?;
+            gl.bind_framebuffer(glow::FRAMEBUFFER, Some(fbo));
+            gl.framebuffer_texture_2d(
+                glow::FRAMEBUFFER,
+                glow::COLOR_ATTACHMENT0,
+                glow::TEXTURE_2D,
+                Some(texture),
+                0,
+            );
+            gl.bind_framebuffer(glow::FRAMEBUFFER, None);
+            self.scratch[slot] = Some(Scratch {
+                fbo,
+                texture,
+                size: (w, h),
+            });
+            Some(fbo)
         }
     }
 
@@ -205,6 +341,10 @@ impl VideoSurface {
             for (fbo, texture, _) in self.retired.drain(..) {
                 self.gl.delete_framebuffer(fbo);
                 self.gl.delete_texture(texture);
+            }
+            for s in self.scratch.iter_mut().filter_map(Option::take) {
+                self.gl.delete_framebuffer(s.fbo);
+                self.gl.delete_texture(s.texture);
             }
             if let Some(fbo) = self.fbo.take() {
                 self.gl.delete_framebuffer(fbo);

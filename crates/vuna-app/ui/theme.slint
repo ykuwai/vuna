@@ -163,6 +163,9 @@ export global Theme {
 
     // ---- over video and thumbnails: the same in both themes ----
     out property <color> video: #000000;
+    // How strong the ambient glow in the letterbox bars is (a glow on black, so it looks the
+    // same in both themes; light gets a little less, its window around the picture is bright).
+    out property <float> ambient-opacity: root.dark ? 0.75 : 0.6;
     out property <color> over-fg: #ffffff;                 // icons and labels on a picture
     out property <color> over-text: #f2f2f3;               // menus and notes over video
     out property <color> over-text-muted: #a1a1a6;
