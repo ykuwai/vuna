@@ -87,6 +87,7 @@ pub fn sync(app: &App) {
                 editable: !removable,
                 removable,
                 has_thumb: thumb.is_some(),
+                frame: false,
                 thumb: thumb.unwrap_or_default(),
                 progress: info.map(|e| e.progress).unwrap_or(0.0),
             }
@@ -154,11 +155,26 @@ pub fn sync(app: &App) {
     let current_marker = markers.iter().rposition(|m| m.time <= st.position + 1e-3);
     let strings = ui.global::<Strings>();
     let labels = crate::tab::marker_labels(&markers, &strings.get_bookmark(), &strings.get_scene());
+    // Start frames: made in the background, rows on screen first, only while the list is open.
+    let times: Vec<f64> = markers.iter().map(|m| m.time).collect();
+    let listed = ui.get_panel_open() && ui.get_panel_tab() == 1 && !app.showing_home;
+    let order = listed.then(|| {
+        let first = (ui.get_panel_first_row().max(0) as usize).min(times.len());
+        let last = (ui.get_panel_last_row().max(0) as usize).min(times.len().saturating_sub(1));
+        // The rows in sight, then the rest downwards, then what lies above.
+        (first..=last.max(first))
+            .chain(last + 1..times.len())
+            .chain(0..first)
+            .filter(|i| *i < times.len())
+            .collect::<Vec<usize>>()
+    });
+    let frames = app.tab().chapter_frames(&times, order.as_deref());
     let chapters: Vec<PanelItem> = markers
         .iter()
         .zip(labels)
+        .zip(frames)
         .enumerate()
-        .map(|(i, (m, label))| PanelItem {
+        .map(|(i, ((m, label), frame))| PanelItem {
             id: m.bookmark.map(|b| b.to_string()).unwrap_or_default().into(),
             title: label.into(),
             detail: Clock(m.time).to_string().into(),
@@ -170,7 +186,8 @@ pub fn sync(app: &App) {
             editable: m.bookmark.is_some(),
             removable: m.bookmark.is_some(),
             has_thumb: false,
-            thumb: Default::default(),
+            frame: true,
+            thumb: frame.unwrap_or_default(),
             progress: 0.0,
         })
         .collect();

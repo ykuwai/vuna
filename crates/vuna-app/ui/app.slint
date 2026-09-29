@@ -131,6 +131,9 @@ export component AppWindow inherits Window {
     in property <string> folder-name;
     in property <[PanelItem]> panel-files;
     in property <[PanelItem]> panel-chapters;
+    // The chapter rows in sight (for making their start frames first).
+    out property <int> panel-first-row: side-panel.first-row;
+    out property <int> panel-last-row: side-panel.last-row;
     in property <[PanelItem]> panel-queue;
     // Start screen
     in property <[RecentItem]> recent-items;
@@ -679,7 +682,7 @@ export component AppWindow inherits Window {
     }
 
     // ---- side panel ----
-    SidePanel {
+    side-panel := SidePanel {
         width: root.panel-target;
         x: root.width - root.panel-shown;
         visible: root.panel-shown > 0;
@@ -725,6 +728,9 @@ export component AppWindow inherits Window {
         folder-name: root.folder-name;
         files: root.panel-files;
         chapters: root.panel-chapters;
+        rows-moved => {
+            root.sync-tick();
+        }
         queue: root.panel-queue;
         pick(tab, index) => {
             root.panel-pick(tab, index);

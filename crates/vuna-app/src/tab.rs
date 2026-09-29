@@ -5,6 +5,7 @@ mod sleep;
 pub use sleep::{Remains, SleepCandidate, tabs_to_sleep};
 
 use crate::AppWindow;
+use crate::chapter_thumbs::ChapterThumbs;
 use slint::{ComponentHandle, Image, Rgba8Pixel, SharedPixelBuffer};
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -38,6 +39,8 @@ pub struct Tab {
     thumbnailer: Option<(PathBuf, Thumbnailer)>,
     /// Latest requested thumbnail time (f64 bits); frames for older requests are dropped.
     wanted_thumb: Arc<AtomicU64>,
+    /// Start frames of the chapter list, made in the background while the list is open.
+    chapter_thumbs: RefCell<Option<ChapterThumbs>>,
 
     /// A video has been opened in this tab (it shows the player, not the start screen).
     pub loaded: bool,
@@ -87,6 +90,7 @@ impl Tab {
             renderer: None,
             thumbnailer: None,
             wanted_thumb: Arc::new(AtomicU64::new(0)),
+            chapter_thumbs: RefCell::new(None),
             loaded: false,
             opening: None,
             path: None,
@@ -230,6 +234,7 @@ impl Tab {
 
     pub fn reset_thumbnails(&mut self) {
         self.thumbnailer = None;
+        *self.chapter_thumbs.get_mut() = None;
     }
 
     /// Forget everything about the previous file.
@@ -301,6 +306,46 @@ impl Tab {
             .collect();
         m.sort_by(|a, b| a.time.total_cmp(&b.time));
         m
+    }
+
+    /// Start frames for the chapter list, one per time. `order` holds the indexes into `times`
+    /// most urgent first while the list is on screen, and `None` while it is not (the worker
+    /// then rests). Frames not made yet come back as `None`.
+    pub fn chapter_frames(&self, times: &[f64], order: Option<&[usize]>) -> Vec<Option<Image>> {
+        let none = || vec![None; times.len()];
+        let mut slot = self.chapter_thumbs.borrow_mut();
+        let (Some(order), Some(media), Some(state_media)) =
+            (order, self.media.as_ref(), self.state.media.as_ref())
+        else {
+            if let Some(t) = slot.as_ref() {
+                t.idle();
+            }
+            return none();
+        };
+        let path = &state_media.path;
+        if path.as_os_str().is_empty() || !self.state_is_current() {
+            return none();
+        }
+        if !slot.as_ref().is_some_and(|t| t.is_for(path)) {
+            let ui = self.ui.clone();
+            *slot = Some(ChapterThumbs::new(media.clone(), path, move || {
+                let ui = ui.clone();
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(ui) = ui.upgrade() {
+                        ui.invoke_sync_tick();
+                    }
+                });
+            }));
+        }
+        let Some(thumbs) = slot.as_ref() else {
+            return none();
+        };
+        let urgent: Vec<f64> = order
+            .iter()
+            .filter_map(|&i| times.get(i).copied())
+            .collect();
+        thumbs.want(&urgent);
+        thumbs.images_for(times)
     }
 
     fn ensure_thumbnailer(&mut self, ui: &slint::Weak<AppWindow>) {
