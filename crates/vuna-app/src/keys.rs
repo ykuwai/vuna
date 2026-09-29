@@ -7,9 +7,6 @@ use slint::{ComponentHandle, SharedString};
 use vuna_core::command::VOLUME_STEP;
 use vuna_core::{PlayerCommand, SeekTarget, TrackKind};
 
-/// j / l presses closer together than this count up in the center bezel.
-const STREAK_WINDOW: std::time::Duration = std::time::Duration::from_millis(1000);
-
 fn is(text: &str, key: Key) -> bool {
     text == SharedString::from(key).as_str()
 }
@@ -226,34 +223,27 @@ pub fn handle(app: &mut App, text: &str, ctrl: bool, shift: bool, alt: bool, met
         "j" | "l" => {
             let step = if text == "j" { -10.0 } else { 10.0 };
             seek(app, SeekTarget::Relative(step));
-            // Presses in quick succession in the same direction add up, as on YouTube.
-            let (total, at) = app.jump_streak;
-            let total = if at.elapsed() < STREAK_WINDOW && total * step > 0.0 {
-                total + step
-            } else {
-                step
-            };
-            app.jump_streak = (total, std::time::Instant::now());
-            let icon = if step < 0.0 {
-                icons.get_replay()
-            } else {
-                icons.get_forward()
-            };
-            app.flash(icon, strings.invoke_seconds(total.abs() as i32));
+            app.skip_cue(step);
         }
         // vuna: [ / ] jump a minute (YouTube has no minute keys).
         "[" => {
             seek(app, SeekTarget::Relative(-60.0));
-            app.flash(icons.get_replay(), "-1:00");
+            app.skip_cue(-60.0);
         }
         "]" => {
             seek(app, SeekTarget::Relative(60.0));
-            app.flash(icons.get_forward(), "+1:00");
+            app.skip_cue(60.0);
         }
         t if is(t, Key::LeftArrow) && chapter_mod => app.jump_marker(-1),
         t if is(t, Key::RightArrow) && chapter_mod => app.jump_marker(1),
-        t if is(t, Key::LeftArrow) => seek(app, SeekTarget::Relative(-5.0)),
-        t if is(t, Key::RightArrow) => seek(app, SeekTarget::Relative(5.0)),
+        t if is(t, Key::LeftArrow) => {
+            seek(app, SeekTarget::Relative(-5.0));
+            app.skip_cue(-5.0);
+        }
+        t if is(t, Key::RightArrow) => {
+            seek(app, SeekTarget::Relative(5.0));
+            app.skip_cue(5.0);
+        }
         t if is(t, Key::UpArrow) || is(t, Key::DownArrow) => {
             let delta = if is(t, Key::UpArrow) {
                 VOLUME_STEP

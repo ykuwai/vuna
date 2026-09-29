@@ -122,6 +122,7 @@ impl App {
     /// The part of `enter_browse` after the old tab is put away.
     pub(super) fn show_browse(&mut self, index: usize) {
         let switching = !self.showing_home || index != self.active_browse;
+        self.clear_skip_cue();
         self.active_browse = index;
         self.showing_home = true;
         self.shown_clock += 1;
