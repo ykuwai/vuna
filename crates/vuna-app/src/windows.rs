@@ -200,11 +200,18 @@ pub fn last_active() -> Option<Rc<Entry>> {
     latest.or(first).and_then(entry)
 }
 
-/// Window `id` got the keyboard focus.
-pub fn activated(id: WindowId) {
+/// Window `id` got the keyboard focus. True when another window of the app was the one used
+/// last (what it changed, this one may not show yet).
+pub fn activated(id: WindowId) -> bool {
     tracing::debug!("window {id} focused");
-    REGISTRY.with(|r| r.borrow_mut().recent.touch(id));
+    let before = REGISTRY.with(|r| {
+        let mut r = r.borrow_mut();
+        let before = r.recent.latest();
+        r.recent.touch(id);
+        before
+    });
     shared().status.lock().unwrap().set_last_active(id);
+    before.is_some_and(|w| w != id)
 }
 
 /// Opens a new window on the next turn of the event loop.
@@ -293,18 +300,34 @@ pub fn request_close(id: WindowId) {
 /// quits the app.
 pub fn close(id: WindowId) {
     let Some(entry) = REGISTRY.with(|r| {
-        let mut r = r.borrow_mut();
-        let at = r.entries.iter().position(|e| e.id == id)?;
-        r.recent.remove(id);
-        Some(r.entries.remove(at))
+        let r = r.borrow();
+        r.entries.iter().find(|e| e.id == id).cloned()
     }) else {
         return;
     };
-    shared().status.lock().unwrap().remove(id);
-    let Ok(entry) = Rc::try_unwrap(entry) else {
-        // Someone still holds it (can't happen outside a callback, which is why this is
-        // deferred): leave it alone rather than tear it down under them.
+    // The registry's handle and ours: nobody else may hold it while it is torn down (can't
+    // happen outside a callback, which is why closing is deferred). Else it stays open.
+    if Rc::strong_count(&entry) > 2 {
         tracing::warn!("window {id} still in use; not closed");
+        return;
+    }
+    let latest = REGISTRY.with(|r| {
+        let mut r = r.borrow_mut();
+        r.entries.retain(|e| e.id != id);
+        r.recent.remove(id);
+        r.recent.latest()
+    });
+    {
+        // The window used before this one takes the commands without a tab, here and in
+        // `drain_mcp` alike.
+        let shared = shared();
+        let mut board = shared.status.lock().unwrap();
+        board.remove(id);
+        if let Some(latest) = latest {
+            board.set_last_active(latest);
+        }
+    }
+    let Ok(entry) = Rc::try_unwrap(entry) else {
         return;
     };
     let Entry {

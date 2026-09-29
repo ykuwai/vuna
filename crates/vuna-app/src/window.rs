@@ -314,13 +314,13 @@ pub fn build(shared: &Rc<Shared>, id: WindowId) -> Result<Entry, slint::Platform
                 return EventResult::PreventDefault;
             }
             // The window used last gets later launches' files and MCP commands without a tab
-            // (D-062). Its Home catches up with what the other windows changed meanwhile
-            // (favorites, playlists, history).
-            if let E::Focused(true) = event {
-                windows::activated(id);
-                if let Ok(app) = app.try_borrow() {
-                    app.refresh_history();
-                }
+            // (D-062). Coming from another window of the app, its Home catches up with what
+            // was changed there meanwhile (favorites, playlists, history).
+            if let E::Focused(true) = event
+                && windows::activated(id)
+                && let Ok(app) = app.try_borrow()
+            {
+                app.refresh_history();
             }
             // Ctrl (⌘) + wheel zooms, like a browser. Slint would scroll the page instead.
             match event {

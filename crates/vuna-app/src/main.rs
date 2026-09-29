@@ -33,7 +33,6 @@ mod windows;
 mod x11_sync;
 mod zoom;
 
-use slint::winit_030::winit;
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -111,8 +110,8 @@ fn main() -> Result<(), slint::PlatformError> {
             // Linux docks match windows to vuna.desktop by WM_CLASS / app id.
             #[cfg(target_os = "linux")]
             let attributes = {
-                use winit::platform::wayland::WindowAttributesExtWayland;
-                use winit::platform::x11::WindowAttributesExtX11;
+                use slint::winit_030::winit::platform::wayland::WindowAttributesExtWayland;
+                use slint::winit_030::winit::platform::x11::WindowAttributesExtX11;
                 let attributes = WindowAttributesExtX11::with_name(attributes, "vuna", "vuna");
                 WindowAttributesExtWayland::with_name(attributes, "vuna", "vuna")
             };
