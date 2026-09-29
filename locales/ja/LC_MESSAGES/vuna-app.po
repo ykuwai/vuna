@@ -679,58 +679,6 @@ msgctxt "Hero"
 msgid "Your folders"
 msgstr "あなたのフォルダ"
 
-msgctxt "Intro"
-msgid "Drag and drop"
-msgstr "ドラッグ＆ドロップ"
-
-msgctxt "Intro"
-msgid "Drop a video on the window to play it. While one plays, it opens in a new tab."
-msgstr "動画をウィンドウに落とすとすぐ再生。再生中なら新しいタブで開きます。"
-
-msgctxt "Intro"
-msgid "YouTube's shortcuts"
-msgstr "YouTube と同じショートカット"
-
-msgctxt "Intro"
-msgid "k, j, l, f, 0–9 and the rest work the same."
-msgstr "k・j・l・f・0〜9 など、YouTube と同じキーで操作できます。"
-
-msgctxt "Intro"
-msgid "See all  ?"
-msgstr "一覧を見る  ?"
-
-msgctxt "Intro"
-msgid "Chapters from scene changes"
-msgstr "シーンから自動チャプター"
-
-msgctxt "Intro"
-msgid "No chapters? vuna finds the scene changes in seconds and makes a table of contents."
-msgstr "チャプターのない動画も、場面の切り替わりから数秒で目次を作ります。"
-
-msgctxt "Intro"
-msgid "Bookmarks, favorites, playlists"
-msgstr "ブックマーク・お気に入り・プレイリスト"
-
-msgctxt "Intro"
-msgid "b bookmarks the moment, s stars the video. Right-click to add it to a playlist or the queue."
-msgstr "b で今の場面をブックマーク、s でお気に入り。右クリックでプレイリストやキューへ。"
-
-msgctxt "Intro"
-msgid "Control it from an AI assistant"
-msgstr "AI アシスタントから操作"
-
-msgctxt "Intro"
-msgid "Claude Code and other MCP clients can play, seek and turn on subtitles. No API key."
-msgstr "Claude Code などの MCP クライアントから再生・シーク・字幕を操作。API キーは不要です。"
-
-msgctxt "Intro"
-msgid "Set up"
-msgstr "設定する"
-
-msgctxt "Intro"
-msgid "What vuna can do"
-msgstr "vuna でできること"
-
 msgctxt "RecentCard"
 msgid "Subtitles"
 msgstr "字幕"
@@ -786,3 +734,95 @@ msgstr "フォルダに追加しました"
 msgctxt "ShortcutsOverlay"
 msgid "Folder above (folder page)"
 msgstr "ひとつ上のフォルダ（フォルダページ）"
+
+msgctxt "Tour"
+msgid "What vuna can do"
+msgstr "vuna でできること"
+
+msgctxt "Tour"
+msgid "Drop to play"
+msgstr "ドロップで再生"
+
+msgctxt "Tour"
+msgid "Drop a video on the window and it starts. While another one plays, it opens in a new tab."
+msgstr "動画をウィンドウに落とすと、そのまま再生が始まります。別の動画を再生中なら、新しいタブで開きます。"
+
+msgctxt "Tour"
+msgid "YouTube's keys"
+msgstr "YouTube と同じキー"
+
+msgctxt "Tour"
+msgid "K pauses, J and L jump 10 seconds, F goes full screen. The same keys you already know."
+msgstr "K で一時停止、J と L で 10 秒ずつ移動、F で全画面。いつものキーがそのまま使えます。"
+
+msgctxt "Tour"
+msgid "All shortcuts"
+msgstr "ショートカットの一覧"
+
+msgctxt "Tour"
+msgid "Chapters from scene changes"
+msgstr "シーンからチャプター"
+
+msgctxt "Tour"
+msgid "A video without chapters gets them in seconds, from where the scenes change."
+msgstr "チャプターのない動画でも、場面の切り替わりを見つけて数秒で目次を作ります。"
+
+msgctxt "Tour"
+msgid "Bookmarks and favorites"
+msgstr "ブックマークとお気に入り"
+
+msgctxt "Tour"
+msgid "B marks the moment. Star the chapters you like and they stay when scenes are found again."
+msgstr "B でその場面をブックマークできます。気に入ったチャプターに星を付けると、シーンを探し直しても残ります。"
+
+msgctxt "Tour"
+msgid "Control from an AI assistant"
+msgstr "AI アシスタントから操作"
+
+msgctxt "Tour"
+msgid "Claude Code and other MCP clients can play, seek and turn on subtitles. No API key needed."
+msgstr "Claude Code などの MCP クライアントから、再生や移動、字幕の切り替えができます。API キーは要りません。"
+
+msgctxt "Tour"
+msgid "Set up"
+msgstr "設定する"
+
+msgctxt "Stage"
+msgid "The road along the coast goes on for a while."
+msgstr "海沿いの道は、まだしばらく続きます。"
+
+msgctxt "Stage"
+msgid "10 seconds"
+msgstr "10 秒"
+
+msgctxt "Stage"
+msgid "An AI assistant made a change"
+msgstr "AI アシスタントが操作しました"
+
+msgctxt "Stage"
+msgid "Drop to play"
+msgstr "ドロップして再生"
+
+msgctxt "Stage"
+msgid "Chapters"
+msgstr "チャプター"
+
+msgctxt "Stage"
+msgid "Finding scenes…"
+msgstr "シーンを探しています…"
+
+msgctxt "Stage"
+msgid "Create chapters from scene changes"
+msgstr "シーンの切り替わりからチャプターを作成"
+
+msgctxt "Stage"
+msgid "Scene {}"
+msgstr "シーン {}"
+
+msgctxt "Stage"
+msgid "Bookmark"
+msgstr "ブックマーク"
+
+msgctxt "Stage"
+msgid "Turn on subtitles and go back two minutes"
+msgstr "字幕をつけて、2 分戻して"
