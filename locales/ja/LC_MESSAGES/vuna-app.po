@@ -1383,3 +1383,7 @@ msgstr "表示を大きく / 小さく"
 msgctxt "ShortcutsOverlay"
 msgid "Size of the display back to 100%"
 msgstr "表示の大きさを 100% に戻す"
+
+msgctxt "SuggestPopup"
+msgid "See all results for “{}”"
+msgstr "「{}」のすべての結果を見る"

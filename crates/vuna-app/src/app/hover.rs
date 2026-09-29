@@ -104,7 +104,7 @@ impl App {
         }
         state.set_ready(false);
         state.set_faded(highlights);
-        state.set_highlight(0);
+        state.set_covered(false);
         state.set_muted(true);
         state.set_has_subtitles(false);
         state.set_progress(0.0);
@@ -221,8 +221,8 @@ impl App {
             if state.get_faded() != h.faded {
                 state.set_faded(h.faded);
             }
-            if state.get_highlight() != h.at as i32 {
-                state.set_highlight(h.at as i32);
+            if state.get_covered() != h.covered {
+                state.set_covered(h.covered);
             }
         }
         // A new frame: redraw the card (see PreviewState.tick).
