@@ -711,9 +711,22 @@ fn history_snapshot(lib: &Library) -> String {
         "saved={saved:?} hidden={} history={:?} recent={:?}\n",
         lib.is_folder_hidden(Path::new("/hidden")).unwrap(),
         media_of(&lib.history(usize::MAX, 0).unwrap()),
-        lib.recent_folders(10).unwrap(),
+        recent_paths(lib),
     );
     out
+}
+
+/// The recent folders without their times or order: two libraries filled the same way a
+/// second apart differ in those (the test compared them and failed now and then).
+fn recent_paths(lib: &Library) -> Vec<PathBuf> {
+    let mut paths: Vec<PathBuf> = lib
+        .recent_folders(10)
+        .unwrap()
+        .into_iter()
+        .map(|f| f.path)
+        .collect();
+    paths.sort();
+    paths
 }
 
 /// A library with a bit of everything: media with several paths, positions, bookmarks,
