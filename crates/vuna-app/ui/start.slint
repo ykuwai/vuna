@@ -909,15 +909,28 @@ export struct Crumb {
 component FolderCard inherits Rectangle {
     in property <FolderTile> tile;
     callback clicked;
+    callback open-new;                      // Ctrl+click or middle click: in a new browse tab
     callback menu(length, length);
     property <bool> hovered: ta.has-hover;
+    property <bool> new-tab-click;
 
     ta := TouchArea {
         mouse-cursor: MouseCursor.pointer;
         clicked => {
-            root.clicked();
+            if root.new-tab-click {
+                root.new-tab-click = false;
+                root.open-new();
+            } else {
+                root.clicked();
+            }
         }
         pointer-event(e) => {
+            if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                root.new-tab-click = e.modifiers.control || e.modifiers.meta;
+            }
+            if e.button == PointerEventButton.middle && e.kind == PointerEventKind.up {
+                root.open-new();
+            }
             if e.button == PointerEventButton.right && e.kind == PointerEventKind.up {
                 root.menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
             }
@@ -1021,6 +1034,7 @@ component FolderCard inherits Rectangle {
 component FolderGrid inherits Rectangle {
     in property <[FolderTile]> tiles;
     callback open(int);
+    callback open-new(int);
     callback menu(int, length, length);
     property <int> columns: max(1, floor((self.width + 16px) / (240px + 16px)));
     property <length> card-width: (self.width - (self.columns - 1) * 16px) / self.columns;
@@ -1034,6 +1048,9 @@ component FolderGrid inherits Rectangle {
         tile: tile;
         clicked => {
             root.open(i);
+        }
+        open-new => {
+            root.open-new(i);
         }
         menu(x, y) => {
             root.menu(i, x, y);
@@ -1381,8 +1398,38 @@ export component StartScreen inherits Rectangle {
     callback folder-menu(int, length, length);
     callback open-crumb(int);
     callback open-subfolder(int);
+    callback open-subfolder-new(int);
     callback subfolder-menu(int, length, length);
     property <bool> confirm-clear;
+    // How far the page is scrolled (zero or negative), so a browse tab can keep its place.
+    in-out property <length> scroll-y <=> flick.content-y;
+    // A browse tab coming back asks for its place: `restore-y` is taken (kept inside the page)
+    // when `restore-serial` changes, and again a moment later when the content has been laid
+    // out. A page made after the request (coming back from a video) takes it at once.
+    in property <length> restore-y;
+    in property <int> restore-serial;
+    property <bool> restoring;
+    function restore() {
+        flick.content-y = max(-max(0px, flick.content-height - flick.height), min(0px, root.restore-y));
+    }
+    changed restore-serial => {
+        root.restore();
+        root.restoring = true;
+    }
+    init => {
+        if root.restore-serial > 0 {
+            root.restore();
+            root.restoring = true;
+        }
+    }
+    Timer {
+        interval: 60ms;
+        running: root.restoring;
+        triggered => {
+            root.restoring = false;
+            root.restore();
+        }
+    }
     // Search results: thumbnail width (as YouTube's, up to 360px), and scrolling a row picked
     // with the keyboard into view (the page scrolls by wheel only, so it has to be done here).
     property <length> result-thumb: clamp((root.width - 56px) * 0.34, 160px, 360px);
@@ -1838,6 +1885,9 @@ export component StartScreen inherits Rectangle {
                     tiles: root.page-folders;
                     open(i) => {
                         root.open-subfolder(i);
+                    }
+                    open-new(i) => {
+                        root.open-subfolder-new(i);
                     }
                     menu(i, x, y) => {
                         root.subfolder-menu(i, x, y);

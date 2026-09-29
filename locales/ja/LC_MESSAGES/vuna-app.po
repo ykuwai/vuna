@@ -1208,14 +1208,6 @@ msgid "Close vuna"
 msgstr "vuna を閉じる"
 
 msgctxt "TitleBar"
-msgid "Go to Home"
-msgstr "ホームを表示"
-
-msgctxt "TitleBar"
-msgid "Open a file in a new tab"
-msgstr "ファイルを新しいタブで開く"
-
-msgctxt "TitleBar"
 msgid "Close the queue"
 msgstr "再生キューを閉じる"
 
@@ -1335,3 +1327,71 @@ msgctxt "ShortcutsOverlay"
 msgid "Close"
 msgstr "閉じる"
 
+
+msgctxt "TitleBar"
+msgid "New tab"
+msgstr "新しいタブ"
+
+msgctxt "Strings"
+msgid "Home"
+msgstr "ホーム"
+
+msgctxt "Strings"
+msgid "Library"
+msgstr "ライブラリ"
+
+msgctxt "Strings"
+msgid "History"
+msgstr "履歴"
+
+msgctxt "Strings"
+msgid "Favorites"
+msgstr "お気に入り"
+
+msgctxt "Strings"
+msgid "Search"
+msgstr "検索"
+
+msgctxt "Strings"
+msgid "Playlist"
+msgstr "プレイリスト"
+
+msgctxt "ContextMenu"
+msgid "New tab"
+msgstr "新しいタブ"
+
+msgctxt "ContextMenu"
+msgid "Open in new tab"
+msgstr "新しいタブで開く"
+
+msgctxt "PaletteState"
+msgid "New tab"
+msgstr "新しいタブ"
+
+msgctxt "PaletteState"
+msgid "Switch tabs"
+msgstr "タブを切り替える"
+
+msgctxt "PaletteState"
+msgid "Go back"
+msgstr "前のページへ戻る"
+
+msgctxt "PaletteState"
+msgid "Go forward"
+msgstr "次のページへ進む"
+
+msgctxt "ShortcutsOverlay"
+msgid "New tab"
+msgstr "新しいタブ"
+
+msgctxt "ShortcutsOverlay"
+msgid "Previous tab"
+msgstr "前のタブ"
+
+msgctxt "ShortcutsOverlay"
+msgid "Switch tabs"
+msgstr "タブを切り替える"
+
+msgctxt "ShortcutsOverlay"
+msgid "Back / forward (pages)"
+msgstr "戻る / 進む（ページ）"

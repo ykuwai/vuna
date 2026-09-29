@@ -58,7 +58,7 @@ export global PaletteState {
     out property <string> nothing: @tr("Nothing found");
 
     out property <[PaletteCommand]> commands: [
-        { id: "open-file", label: @tr("Open a file"), alias: "open file video new tab", hint: root.cmd + " + O", icon: Icons.file-open },
+        { id: "open-file", label: @tr("Open a file"), alias: "open file video", hint: root.cmd + " + O", icon: Icons.file-open },
         { id: "home", label: @tr("Go to Home"), alias: "home start", hint: root.cmd + " + 0", icon: Icons.home },
         { id: "history", label: @tr("Go to History"), alias: "history recent watched", hint: "", icon: Icons.history },
         { id: "library", label: @tr("Go to Library"), alias: "library playlists queue", hint: "", icon: Icons.library },
@@ -86,6 +86,10 @@ export global PaletteState {
         { id: "next-video", label: @tr("Next video in the folder"), alias: "next video skip", hint: "Shift + N", icon: Icons.skip-next },
         { id: "prev-video", label: @tr("Previous video in the folder"), alias: "previous video back", hint: "Shift + P", icon: Icons.skip-next },
         { id: "copy-path", label: @tr("Copy the file's path"), alias: "copy path file location", hint: root.cmd + " + Shift + C", icon: Icons.copy },
+        { id: "new-tab", label: @tr("New tab"), alias: "new tab browse", hint: root.cmd + " + T", icon: Icons.add },
+        { id: "tab-switcher", label: @tr("Switch tabs"), alias: "switch tabs list find window", hint: root.cmd + " + Shift + A", icon: Icons.list },
+        { id: "back", label: @tr("Go back"), alias: "back previous page history", hint: "Alt + ←", icon: Icons.back },
+        { id: "forward", label: @tr("Go forward"), alias: "forward next page history", hint: "Alt + →", icon: Icons.chevron-right },
         { id: "close-tab", label: @tr("Close tab"), alias: "close tab", hint: root.cmd + " + W", icon: Icons.close },
         { id: "reopen-tab", label: @tr("Reopen closed tab"), alias: "reopen closed tab undo", hint: root.cmd + " + Shift + T", icon: Icons.restore },
         { id: "ai-on", label: @tr("Turn AI control on"), alias: "ai mcp control assistant claude enable", hint: "", icon: Icons.assistant },

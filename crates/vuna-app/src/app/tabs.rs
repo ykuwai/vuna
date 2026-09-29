@@ -1,0 +1,413 @@
+//! Browse tabs (D-056) and the tab strip as a whole: opening, reusing, switching, closing.
+//!
+//! A browse tab shows a page of the Home view. The page in front lives in `App::page` (many
+//! parts of the app read it); each browse tab keeps a history of pages with their scroll positions, and the page of the
+//! tab in front is copied into `App::page` when the tab comes to the front or navigates.
+
+use super::App;
+use crate::Strings;
+use crate::browse::{self, BrowseTab, TabRef};
+use crate::home::Page;
+use slint::ComponentHandle;
+use vuna_core::TabId;
+
+/// A tab as the strip and the palette list it.
+pub struct StripEntry {
+    pub id: TabId,
+    pub title: String,
+    pub active: bool,
+    /// 0 for a video tab, otherwise the page's kind (see `browse::page_kind`).
+    pub kind: i32,
+    pub closable: bool,
+}
+
+impl App {
+    /// Goes to `page` in the browse tab in front (or the one seen last while a video shows), as
+    /// a new entry of its history. The caller brings the tab forward.
+    pub(super) fn navigate_front(&mut self, page: Page) {
+        self.save_browse_scroll();
+        self.browse[self.active_browse].navigate(page);
+        self.adopt_front_page();
+    }
+
+    /// Changes the page showing without making history (the playlist it showed is gone).
+    pub(super) fn replace_page(&mut self, page: Page) {
+        self.browse[self.active_browse].replace(page.clone());
+        self.page = page;
+    }
+
+    /// `App::page`, the search box and the scroll to give follow the browse tab's page.
+    fn adopt_front_page(&mut self) {
+        self.stop_preview();
+        self.preview_left_at.clear();
+        let tab = &self.browse[self.active_browse];
+        let (page, scroll) = (tab.page().clone(), tab.scroll());
+        let ui = self.ui();
+        match &page {
+            // The box shows what the results are for (not touched while typing: it holds the
+            // text as typed, the query is trimmed).
+            Page::Search(q) => {
+                if ui.get_search_text().trim() != q.as_str() {
+                    ui.set_search_text(q.as_str().into());
+                }
+            }
+            _ => self.leave_search(),
+        }
+        self.page = page;
+        self.pending_scroll.set(Some(scroll));
+    }
+
+    /// Alt+Left / Alt+Right on a browse tab: the page before or after in its history. Returns
+    /// false when a video tab is in front (the keys keep their meaning there).
+    pub fn history_step(&mut self, forward: bool) -> bool {
+        if !self.showing_home {
+            return false;
+        }
+        self.save_browse_scroll();
+        let tab = &mut self.browse[self.active_browse];
+        let moved = if forward {
+            tab.go_forward()
+        } else {
+            tab.go_back()
+        };
+        if moved {
+            self.adopt_front_page();
+            self.refresh_history();
+            self.sync();
+        }
+        true
+    }
+
+    /// Whether the browse tab in front has a page to go back or forward to.
+    pub fn can_step_history(&self, forward: bool) -> bool {
+        self.showing_home
+            && self.browse.get(self.active_browse).is_some_and(|t| {
+                if forward {
+                    t.can_go_forward()
+                } else {
+                    t.can_go_back()
+                }
+            })
+    }
+
+    /// Remembers where the page in front is scrolled to (its start view is destroyed while a
+    /// video shows, so this runs before leaving it).
+    pub(super) fn save_browse_scroll(&mut self) {
+        if !self.showing_home {
+            return;
+        }
+        let Some(ui) = self.ui.upgrade() else { return };
+        let y = ui.get_home_scroll();
+        if let Some(tab) = self.browse.get_mut(self.active_browse) {
+            tab.set_scroll(y);
+        }
+    }
+
+    /// Shows browse tab `index`, leaving whatever is in front (a video pauses).
+    pub fn enter_browse(&mut self, index: usize) {
+        if index >= self.browse.len() {
+            return;
+        }
+        if self.showing_home {
+            self.save_browse_scroll();
+        } else {
+            self.pause_active();
+        }
+        self.show_browse(index);
+    }
+
+    /// The part of `enter_browse` after the old tab is put away.
+    pub(super) fn show_browse(&mut self, index: usize) {
+        let switching = !self.showing_home || index != self.active_browse;
+        self.active_browse = index;
+        self.showing_home = true;
+        self.shown_clock += 1;
+        self.browse[index].last_shown = self.shown_clock;
+        if switching {
+            self.adopt_front_page();
+        }
+        let ui = self.ui();
+        if ui.window().is_fullscreen() {
+            self.toggle_fullscreen();
+        }
+        ui.set_panel_open(false);
+        ui.set_settings_open(false);
+        self.refresh_history();
+        self.sync();
+    }
+
+    /// Opens a new browse tab on `page` and shows it.
+    fn open_browse_tab(&mut self, page: Page) {
+        let id = self.next_tab_id;
+        self.next_tab_id += 1;
+        self.browse.push(BrowseTab::new(id, page));
+        self.enter_browse(self.browse.len() - 1);
+    }
+
+    /// The leftmost tab, the permanent Home (Alt+Home).
+    pub fn activate_home_tab(&mut self) {
+        self.enter_browse(0);
+    }
+
+    /// The "+" button and Ctrl+T: a new browse tab showing Home, unless an untouched one
+    /// exists (then that one is shown). On an untouched Home, only the search box is focused.
+    pub fn new_browse_tab(&mut self) {
+        self.save_browse_scroll();
+        if self.showing_home && self.browse[self.active_browse].is_pristine() {
+            self.focus_search();
+            return;
+        }
+        let active = if self.showing_home {
+            self.active_browse
+        } else {
+            usize::MAX
+        };
+        match browse::pristine_other(&self.browse, active) {
+            Some(i) => self.enter_browse(i),
+            None => self.open_browse_tab(Page::Home),
+        }
+    }
+
+    /// Ctrl+click and middle click on a sidebar item or folder card, "open in new tab": a browse
+    /// tab that already shows the location is switched to, otherwise a new one opens.
+    pub fn show_page_in_new_tab(&mut self, page: Page) {
+        self.save_browse_scroll();
+        match browse::find_same_location(&self.browse, &page) {
+            Some(i) => self.enter_browse(i),
+            None => self.open_browse_tab(page),
+        }
+    }
+
+    /// The `open-in-new-tab` callback of the window (see app.slint for the kinds).
+    pub fn open_place_in_new_tab(&mut self, kind: i32, index: usize) {
+        let page = match kind {
+            0 => Some(match index {
+                1 => Page::History,
+                3 => Page::Favorites,
+                5 => Page::Library,
+                _ => Page::Home,
+            }),
+            1 => self.playlist_at(index).map(Page::Playlist),
+            2 => self
+                .tree_rows
+                .borrow()
+                .get(index)
+                .cloned()
+                .map(Page::Folder),
+            3 => self
+                .home
+                .lock()
+                .unwrap()
+                .page_folders
+                .get(index)
+                .map(|f| Page::Folder(f.path.clone())),
+            _ => None,
+        };
+        if let Some(page) = page {
+            self.show_page_in_new_tab(page);
+        }
+    }
+
+    /// Closes browse tab `index` (never the permanent Home). If it was in front, the tab that
+    /// was in front before it comes back.
+    pub fn close_browse_at(&mut self, index: usize) {
+        if index == 0 || index >= self.browse.len() {
+            return;
+        }
+        let in_front = self.showing_home && index == self.active_browse;
+        let target = in_front
+            .then(|| self.previous_tab_id(TabRef::Browse(index)))
+            .flatten();
+        let hidden_front = !self.showing_home && index == self.active_browse;
+        self.browse.remove(index);
+        if index < self.active_browse {
+            self.active_browse -= 1;
+        } else if index == self.active_browse {
+            // The one in front (or the last one that was) is gone: the one seen last takes
+            // its place, and `page` follows.
+            let latest = (0..self.browse.len())
+                .max_by_key(|&i| (self.browse[i].last_shown, usize::MAX - i))
+                .unwrap_or(0);
+            self.active_browse = latest;
+            self.page = self.browse[latest].page().clone();
+            if hidden_front {
+                self.refresh_history();
+                self.sync();
+                return;
+            }
+        }
+        if !in_front {
+            self.sync();
+            return;
+        }
+        match target.and_then(|id| self.tab_ref_by_id(id)) {
+            Some(TabRef::Video(i)) => {
+                self.showing_home = false;
+                self.active = i;
+                self.after_tab_switch();
+            }
+            Some(TabRef::Browse(i)) => self.show_browse(i),
+            None => self.show_browse(0),
+        }
+    }
+
+    /// The tab in front before `closing` was, by id (indexes move when tabs close).
+    pub(super) fn previous_tab_id(&self, closing: TabRef) -> Option<TabId> {
+        let videos: Vec<(usize, u64)> = (0..self.tabs.len())
+            .filter(|&i| self.tabs[i].loaded)
+            .map(|i| (i, self.tabs[i].last_shown))
+            .collect();
+        browse::previous_tab(&self.browse, &videos, closing).map(|r| match r {
+            TabRef::Browse(i) => self.browse[i].id,
+            TabRef::Video(i) => self.tabs[i].id,
+        })
+    }
+
+    /// Where the tab with this id is now.
+    pub(super) fn tab_ref_by_id(&self, id: TabId) -> Option<TabRef> {
+        if let Some(i) = self.browse.iter().position(|t| t.id == id) {
+            return Some(TabRef::Browse(i));
+        }
+        self.open_tab_by_id(id).map(TabRef::Video)
+    }
+
+    /// The tab in front.
+    fn front_tab(&self) -> TabRef {
+        if self.showing_home {
+            TabRef::Browse(self.active_browse)
+        } else {
+            TabRef::Video(self.active)
+        }
+    }
+
+    /// Every tab in strip order: the browse tabs, then the videos.
+    pub fn strip_order(&self) -> Vec<TabRef> {
+        browse::strip_order(self.browse.len(), &self.open_tab_indices())
+    }
+
+    pub fn activate_ref(&mut self, tab: TabRef) {
+        match tab {
+            TabRef::Browse(i) => self.enter_browse(i),
+            TabRef::Video(i) => self.activate_tab(i),
+        }
+    }
+
+    /// A click on a tab in the strip (they are named by id).
+    pub fn activate_by_id(&mut self, id: TabId) {
+        if let Some(tab) = self.tab_ref_by_id(id) {
+            self.activate_ref(tab);
+        }
+    }
+
+    /// The close button, middle click or menu of a tab in the strip.
+    pub fn close_by_id(&mut self, id: TabId) {
+        match self.tab_ref_by_id(id) {
+            Some(TabRef::Browse(i)) => self.close_browse_at(i),
+            Some(TabRef::Video(i)) => self.close_tab_at(i),
+            None => {}
+        }
+    }
+
+    /// Ctrl+Tab / Ctrl+Shift+Tab / Ctrl+PageDown / Ctrl+PageUp over every tab.
+    pub fn cycle_tab(&mut self, step: isize) {
+        let order = self.strip_order();
+        if let Some(next) = browse::cycle(&order, Some(self.front_tab()), step) {
+            self.activate_ref(next);
+        }
+    }
+
+    /// Ctrl+1 to 9: the n-th tab of the strip (`None` = the last, Ctrl+9).
+    pub fn activate_nth(&mut self, n: Option<usize>) {
+        let order = self.strip_order();
+        let pick = match n {
+            Some(n) => order.get(n),
+            None => order.last(),
+        };
+        if let Some(&tab) = pick {
+            self.activate_ref(tab);
+        }
+    }
+
+    /// Title of a browse tab.
+    fn browse_title(&self, page: &Page) -> String {
+        let ui = self.ui();
+        let strings = ui.global::<Strings>();
+        match page {
+            Page::Home => strings.get_tab_home().into(),
+            Page::Library => strings.get_tab_library().into(),
+            Page::History => strings.get_tab_history().into(),
+            Page::Favorites => strings.get_tab_favorites().into(),
+            Page::Folder(dir) => {
+                let name = crate::folder::file_name(dir);
+                if name.is_empty() {
+                    dir.display().to_string()
+                } else {
+                    name
+                }
+            }
+            Page::Playlist(id) => self
+                .home
+                .lock()
+                .unwrap()
+                .playlists
+                .iter()
+                .find(|p| p.id == *id)
+                .map(|p| p.name.clone())
+                .unwrap_or_else(|| strings.get_tab_playlist().into()),
+            Page::Search(q) if q.is_empty() => strings.get_tab_search().into(),
+            Page::Search(q) => q.clone(),
+        }
+    }
+
+    /// The strip's tabs in order, browse tabs first.
+    pub fn strip_entries(&self) -> Vec<StripEntry> {
+        let browse = self.browse.iter().enumerate().map(|(i, t)| StripEntry {
+            id: t.id,
+            title: self.browse_title(t.page()),
+            active: self.showing_home && i == self.active_browse,
+            kind: browse::page_kind(t.page()),
+            closable: i > 0,
+        });
+        let videos = self.open_tab_indices().into_iter().map(|i| StripEntry {
+            id: self.tabs[i].id,
+            title: self.tabs[i].label(),
+            active: i == self.active && !self.showing_home,
+            kind: 0,
+            closable: true,
+        });
+        browse.chain(videos).collect()
+    }
+
+    /// Closes the tab in front (Ctrl+W): a video tab, or a browse tab other than the first.
+    pub fn close_front_tab(&mut self) {
+        match self.front_tab() {
+            TabRef::Browse(i) => self.close_browse_at(i),
+            TabRef::Video(i) => self.close_tab_at(i),
+        }
+    }
+
+    /// Where each browse tab is, for the MCP status: `(id, active, kind, location)`.
+    pub fn browse_locations(&self) -> Vec<(TabId, bool, &'static str, String)> {
+        self.browse
+            .iter()
+            .enumerate()
+            .map(|(i, t)| {
+                let (kind, location) = match t.page() {
+                    Page::Home => ("home", String::new()),
+                    Page::Library => ("library", String::new()),
+                    Page::History => ("history", String::new()),
+                    Page::Favorites => ("favorites", String::new()),
+                    Page::Folder(d) => ("folder", d.display().to_string()),
+                    Page::Playlist(id) => ("playlist", id.to_string()),
+                    Page::Search(q) => ("search", q.clone()),
+                };
+                (
+                    t.id,
+                    self.showing_home && i == self.active_browse,
+                    kind,
+                    location,
+                )
+            })
+            .collect()
+    }
+}

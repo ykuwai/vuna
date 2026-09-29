@@ -35,6 +35,8 @@ pub enum Target {
     },
     Queued(PathBuf),
     Tab(TabId),
+    /// A browse tab in the strip (D-056).
+    BrowseTab(TabId),
     /// A folder in the sidebar tree.
     Tree(PathBuf),
     /// A playlist in the sidebar.
@@ -149,6 +151,9 @@ impl App {
             // The strip names tabs by id (see `view::sync_tabs`).
             "tab" => match self.open_tab_by_id(a as TabId) {
                 Some(i) => Target::Tab(self.tabs[i].id),
+                None if self.browse.iter().any(|t| t.id == a as TabId) => {
+                    Target::BrowseTab(a as TabId)
+                }
                 None => return,
             },
             "tree" => match self.tree_rows.borrow().get(first) {
@@ -234,6 +239,7 @@ impl App {
             Target::Tab(id) => self.tab_by_id(*id).and_then(|i| self.tabs[i].path.clone()),
             Target::Chapter { .. }
             | Target::Playlist(_)
+            | Target::BrowseTab(_)
             | Target::AddFolder(_)
             | Target::RailFolders(_)
             | Target::RailPlaylists(_)
@@ -459,6 +465,23 @@ impl App {
                 }
                 items
             }
+            Target::BrowseTab(id) => {
+                let mut items = Vec::new();
+                if self
+                    .browse
+                    .iter()
+                    .position(|t| t.id == id)
+                    .is_some_and(|i| i > 0)
+                {
+                    items.push(item("close-tab"));
+                }
+                items.push(if items.is_empty() {
+                    item("new-tab")
+                } else {
+                    after_line("new-tab")
+                });
+                items
+            }
             Target::HomeFolder(_) => {
                 let Some(dir) = path else { return Vec::new() };
                 let saved = self
@@ -468,7 +491,7 @@ impl App {
                     .saved
                     .iter()
                     .any(|(p, _)| *p == dir);
-                let mut items = vec![item("open-folder")];
+                let mut items = vec![item("open-folder"), item("open-folder-new-tab")];
                 if !saved {
                     items.push(item("save-folder"));
                 }
@@ -489,6 +512,7 @@ impl App {
                 if !(self.showing_home && self.page == Page::Playlist(id)) {
                     items.push(item("open-playlist"));
                 }
+                items.push(item("open-playlist-new-tab"));
                 if !empty {
                     items.push(item("play-all"));
                 }
@@ -509,7 +533,7 @@ impl App {
                     .saved
                     .iter()
                     .any(|(p, _)| *p == dir);
-                let mut items = vec![item("open-folder")];
+                let mut items = vec![item("open-folder"), item("open-folder-new-tab")];
                 if saved {
                     items.push(item("unsave-folder"));
                 } else {
@@ -905,6 +929,18 @@ impl App {
                     self.note(strings.get_copied());
                 }
             }
+            ("close-tab", Target::BrowseTab(id)) => self.close_by_id(*id),
+            ("new-tab", _) => self.new_browse_tab(),
+            ("open-folder-new-tab", _) => {
+                if let Some(dir) = path {
+                    self.show_page_in_new_tab(Page::Folder(dir));
+                }
+            }
+            ("open-playlist-new-tab", _) => {
+                if let Some(id) = self.playlist_id(&target) {
+                    self.show_page_in_new_tab(Page::Playlist(id));
+                }
+            }
             ("close-tab", Target::Tab(id)) => {
                 if let Some(i) = self.tab_by_id(*id) {
                     self.close_tab_at(i);
@@ -1099,7 +1135,7 @@ impl App {
                     // Leave its page for the Library if it's the one on screen; a playing video
                     // keeps playing.
                     if self.page == Page::Playlist(id) {
-                        self.page = Page::Library;
+                        self.replace_page(Page::Library);
                     }
                     self.refresh_history();
                 }

@@ -52,10 +52,16 @@ export struct TabItem {
     active: bool,
     /// Already closed in Rust: the row shrinks to nothing, then Rust removes it. Not clickable.
     closing: bool,
+    /// 0 for a video tab; otherwise a browse tab (D-056) showing 1 Home, 2 Library, 3 History,
+    /// 4 Favorites, 5 a folder, 6 a playlist, 7 search results. These come first in the strip.
+    kind: int,
+    /// False for the permanent Home.
+    closable: bool,
 }
 
-// One tab plus the gap after it, like Chrome's: all tabs share one width (`slot`), shrinking
-// as more open. A new tab grows in from nothing; a closed one shrinks away while its
+// One tab plus the gap after it, like Chrome's: the tabs of a kind share one width (`slot`),
+// shrinking as more open. Browse tabs are compact (an icon and a short name, only the icon when
+// narrow); video tabs show their title. A new tab grows in from nothing; a closed one shrinks away while its
 // neighbours slide into the gap. The contents are laid out for the settled width and only
 // clipped while the tab grows or shrinks, so the title doesn't reflow during the motion.
 component TabSlot inherits Rectangle {
@@ -66,9 +72,20 @@ component TabSlot inherits Rectangle {
     callback menu(length, length);
 
     property <length> full: max(0px, root.slot - 4px);
-    // Too narrow for a title and a close button: an inactive tab shows only its title, the
-    // active one only its close button (as in Chrome).
-    property <bool> narrow: root.full < 72px;
+    property <bool> browse: root.item.kind > 0;
+    pure function kind-icon(kind: int) -> image {
+        if kind == 1 { return Icons.home; }
+        if kind == 2 { return Icons.library; }
+        if kind == 3 { return Icons.history; }
+        if kind == 4 { return Icons.star; }
+        if kind == 5 { return Icons.folder; }
+        if kind == 6 { return Icons.playlist; }
+        return Icons.search;
+    }
+    // Too narrow for a title and a close button: an inactive video tab shows only its title, the
+    // active one only its close button (as in Chrome). A browse tab shows only its icon (it
+    // closes with a middle click or from its menu then).
+    property <bool> narrow: root.browse ? root.full < 108px : root.full < 72px;
     property <bool> tiny: root.full < 40px;
     property <bool> born;
     property <float> shown: root.born && !root.item.closing ? 1 : 0;
@@ -122,10 +139,18 @@ component TabSlot inherits Rectangle {
             pressed: ta.pressed;
             text: root.item.title;
         }
+        if root.browse: Image {
+            x: root.narrow ? (root.full - self.width) / 2 : 10px;
+            y: (parent.height - self.height) / 2;
+            width: 16px;
+            height: 16px;
+            source: root.kind-icon(root.item.kind);
+            colorize: root.item.active ? Theme.accent-ink : Theme.text-soft;
+        }
         label := Text {
-            visible: !(root.narrow && root.item.active);
-            x: root.tiny ? 5px : root.narrow ? 8px : 12px;
-            width: max(0px, root.full - self.x - (root.narrow ? 5px : 30px));
+            visible: root.browse ? !root.narrow : !(root.narrow && root.item.active);
+            x: root.browse ? 32px : root.tiny ? 5px : root.narrow ? 8px : 12px;
+            width: max(0px, root.full - self.x - (root.browse ? (root.item.closable ? 28px : 10px) : root.narrow ? 5px : 30px));
             height: parent.height;
             text: root.item.title;
             color: root.item.active ? Theme.text : Theme.text-muted;
@@ -136,7 +161,7 @@ component TabSlot inherits Rectangle {
         }
         close-btn := Rectangle {
             // Hidden (and so not clickable) on narrow inactive tabs: clicks there activate.
-            visible: !root.narrow || root.item.active;
+            visible: root.item.closable && (root.browse ? !root.narrow : (!root.narrow || root.item.active));
             x: root.narrow ? (root.full - 22px) / 2 : root.full - 26px;
             y: (parent.height - 22px) / 2;
             width: 22px;
@@ -166,7 +191,7 @@ component TabSlot inherits Rectangle {
         // Accent line on the visible tab (not on a closing one: the next tab already has it)
         Rectangle {
             visible: root.item.active && !root.item.closing;
-            x: root.narrow ? 6px : 12px;
+            x: root.narrow ? 6px : root.browse ? 10px : 12px;
             y: parent.height - 2px;
             width: max(0px, root.full - 2 * self.x);
             height: 2px;
@@ -351,11 +376,11 @@ export component TitleBar inherits Rectangle {
     in property <bool> maximized;
     /// Solid background (start screen) or a gradient over video.
     in property <bool> solid;
-    /// Open videos (D-012). The Home button is always first, like Figma's.
+    /// Browse tabs first (the leftmost is the permanent Home), then open videos (D-012, D-056).
     in property <[TabItem]> tabs;
-    in property <int> tab-count;           // open tabs, not counting ones shrinking away
-    in property <int> active-row: -1;      // row of the visible tab in `tabs`, -1 on Home
-    in property <bool> home-active;
+    in property <int> tab-count;           // video tabs, not counting ones shrinking away
+    in property <int> browse-count;        // browse tabs
+    in property <int> active-row: -1;      // row of the visible tab in `tabs`, -1 when none
     in property <bool> show-folder;
     in property <bool> folder-active;
     /// Round GNOME-style caption buttons (Linux) instead of Windows-style rectangles.
@@ -373,7 +398,6 @@ export component TitleBar inherits Rectangle {
         search.focus-input();
     }
     callback toggle-queue;
-    callback go-home;
     callback toggle-folder;
     callback open-settings;
     // Tabs are named by id (TabItem.id).
@@ -421,40 +445,6 @@ export component TitleBar inherits Rectangle {
         height: parent.height;
         padding-left: 6px;
         spacing: 6px;
-        // Home: recently watched and the last folder. Always here, left of the tabs.
-        home-btn := Rectangle {
-            width: 32px;
-            height: 28px;
-            y: (parent.height - 28px) / 2;
-            border-radius: 8px;
-            background: root.home-active ? Theme.bar-selected : home-ta.has-hover ? Theme.bar-hover : transparent;
-            Image {
-                source: Icons.home;
-                width: 18px;
-                height: 18px;
-                colorize: root.home-active ? Theme.accent-ink : Theme.text-soft;
-            }
-            home-ta := TouchArea {
-                clicked => {
-                    root.go-home();
-                }
-            }
-            Tip {
-                hover: home-ta.has-hover;
-                pressed: home-ta.pressed;
-                text: @tr("Go to Home");
-                key: TipState.cmd + " + 0";
-            }
-            Rectangle {
-                visible: root.home-active;
-                x: 8px;
-                y: parent.height - 2px;
-                width: parent.width - 16px;
-                height: 2px;
-                border-radius: 1px;
-                background: Theme.accent-ink;
-            }
-        }
         if root.tabs.length == 0: Text {
             horizontal-stretch: 1;
             text: root.title;
@@ -469,8 +459,8 @@ export component TitleBar inherits Rectangle {
             min-width: 0px;
             preferred-width: 0px;
             clip: true;
-            // While tabs are closed with the pointer, the others keep their width (as if the
-            // closed ones were still counted) so the next close button lands under the
+            // While video tabs are closed with the pointer, the others keep their width (as if
+            // the closed ones were still counted) so the next close button lands under the
             // pointer, like Chrome. Leaving the strip lets them spread out again.
             property <int> held-count;
             property <float> count: max(1, max(self.held-count, root.tab-count));
@@ -478,13 +468,26 @@ export component TitleBar inherits Rectangle {
                 duration: Theme.tab-motion;
                 easing: Ease.tab;
             }
-            // Width of one tab with its gap; 32px is the new-tab button and its gap.
-            property <length> slot: clamp((self.width - 32px) / self.count, 28px, 204px);
+            property <float> bcount: max(1, root.browse-count);
+            animate bcount {
+                duration: Theme.tab-motion;
+                easing: Ease.tab;
+            }
+            // 32px is the new-tab button and its gap. Browse tabs are compact: up to 136px
+            // each, and together at most half of the strip while videos are open. Video tabs
+            // share the rest as before, up to 204px.
+            property <length> avail: max(0px, self.width - 32px);
+            property <length> bslot: clamp((root.tab-count > 0 ? self.avail * 0.5 : self.avail) / self.bcount, 36px, 136px);
+            property <length> vslot: clamp((self.avail - self.bcount * self.bslot) / self.count, 28px, 204px);
+            // The right end of the visible tab, for keeping it in view.
+            property <length> active-end: root.active-row < 0 ? 0px
+                : root.active-row < root.browse-count ? (root.active-row + 1) * self.bslot
+                : root.browse-count * self.bslot + 32px + (root.active-row + 1 - root.browse-count) * self.vslot;
             // The gaps between and around the tabs still move the window, as the empty bar does.
             strip := MoveArea {
                 // Even at their narrowest the tabs may not fit (a small window): the strip then
                 // shifts left as far as needed to keep the visible tab in view.
-                x: self.width <= parent.width ? 0px : max(parent.width - self.width, min(0px, parent.width - 32px - (root.active-row + 1) * zone.slot));
+                x: self.width <= parent.width ? 0px : max(parent.width - self.width, min(0px, parent.width - 8px - zone.active-end));
                 // Only as wide as the tabs: the empty bar to the right still moves the window.
                 width: row.preferred-width;
                 changed has-hover => {
@@ -500,16 +503,16 @@ export component TitleBar inherits Rectangle {
                 }
                 row := HorizontalLayout {
                     alignment: start;
+                    // Browse tabs, then the new-tab button (it makes browse tabs), then videos.
+                    // Each list holds every tab; the ones of the other kind are zero wide.
                     for tab in root.tabs: TabSlot {
+                        visible: tab.kind > 0;
                         item: tab;
-                        slot: zone.slot;
+                        slot: tab.kind > 0 ? zone.bslot : 0px;
                         activate => {
                             root.tab-activate(tab.id);
                         }
                         close(pointer) => {
-                            if pointer && zone.held-count == 0 {
-                                zone.held-count = root.tab-count;
-                            }
                             root.tab-close(tab.id);
                         }
                         menu(x, y) => {
@@ -521,12 +524,6 @@ export component TitleBar inherits Rectangle {
                         height: 28px;
                         y: (parent.height - 28px) / 2;
                         border-radius: 8px;
-                        // Fades with the last tab (the strip then gives way to the title).
-                        opacity: root.tab-count > 0 ? 1 : 0;
-                        animate opacity {
-                            duration: Theme.tab-motion;
-                            easing: Ease.decelerate;
-                        }
                         background: new-ta.has-hover ? Theme.hover-fill : transparent;
                         Image {
                             source: Icons.add;
@@ -542,8 +539,28 @@ export component TitleBar inherits Rectangle {
                         Tip {
                             hover: new-ta.has-hover;
                             pressed: new-ta.pressed;
-                            text: @tr("Open a file in a new tab");
+                            text: @tr("New tab");
                             key: TipState.cmd + " + T";
+                        }
+                    }
+                    Rectangle {
+                        width: 4px;
+                    }
+                    for tab in root.tabs: TabSlot {
+                        visible: tab.kind == 0;
+                        item: tab;
+                        slot: tab.kind == 0 ? zone.vslot : 0px;
+                        activate => {
+                            root.tab-activate(tab.id);
+                        }
+                        close(pointer) => {
+                            if pointer && zone.held-count == 0 {
+                                zone.held-count = root.tab-count;
+                            }
+                            root.tab-close(tab.id);
+                        }
+                        menu(x, y) => {
+                            root.tab-menu(tab.id, x, y);
                         }
                     }
                 }

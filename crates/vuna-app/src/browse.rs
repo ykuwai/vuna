@@ -1,0 +1,450 @@
+//! Browse tabs (D-056): tabs that show a page of the Home view (Home, Library, History,
+//! Favorites, a folder, a playlist, search results). Each keeps its own history of pages with
+//! a scroll position for each. The pure rules for them (history, which tab to reuse, which to
+//! show after a close) live here so they can be tested without a window.
+
+use crate::home::Page;
+use vuna_core::TabId;
+
+/// Most pages a browse tab remembers for going back.
+const HISTORY_LIMIT: usize = 100;
+
+/// One page in a browse tab's history, with where it was scrolled to.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Entry {
+    pub page: Page,
+    /// Slint's `content-y` (zero or negative), saved when the page is left.
+    pub scroll: f32,
+}
+
+/// One browse tab. The leftmost one is the permanent Home and is never closed. Like a browser
+/// tab it keeps a history of pages, each with its own scroll position: going to a new page
+/// starts at the top and drops the pages ahead; back and forward bring a page back where it
+/// was left.
+#[derive(Debug, Clone)]
+pub struct BrowseTab {
+    pub id: TabId,
+    history: Vec<Entry>,
+    /// The page showing, an index into `history`.
+    at: usize,
+    /// The app's tab-switch counter when the tab was last in front.
+    pub last_shown: u64,
+}
+
+impl BrowseTab {
+    pub fn new(id: TabId, page: Page) -> Self {
+        BrowseTab {
+            id,
+            history: vec![Entry { page, scroll: 0.0 }],
+            at: 0,
+            last_shown: 0,
+        }
+    }
+
+    pub fn page(&self) -> &Page {
+        &self.history[self.at].page
+    }
+
+    pub fn scroll(&self) -> f32 {
+        self.history[self.at].scroll
+    }
+
+    /// Remembers where the page showing is scrolled to.
+    pub fn set_scroll(&mut self, y: f32) {
+        self.history[self.at].scroll = y;
+    }
+
+    /// Still an untouched Home: showing Home at the top.
+    pub fn is_pristine(&self) -> bool {
+        *self.page() == Page::Home && self.scroll().abs() < 1.0
+    }
+
+    /// Goes to `page`, starting at its top. Returns false (and only sends the scroll back to
+    /// the top) when it is the page already showing. Search results refine in place while
+    /// typing, and leaving the results for the page they came from steps back.
+    pub fn navigate(&mut self, page: Page) -> bool {
+        if *self.page() == page {
+            self.history[self.at].scroll = 0.0;
+            return false;
+        }
+        let on_search = matches!(self.page(), Page::Search(_));
+        if on_search && matches!(page, Page::Search(_)) {
+            self.history[self.at] = Entry { page, scroll: 0.0 };
+            return true;
+        }
+        if on_search && self.at > 0 && self.history[self.at - 1].page == page {
+            self.at -= 1;
+            return true;
+        }
+        self.history.truncate(self.at + 1);
+        self.history.push(Entry { page, scroll: 0.0 });
+        if self.history.len() > HISTORY_LIMIT {
+            self.history.remove(0);
+        }
+        self.at = self.history.len() - 1;
+        true
+    }
+
+    /// Changes the page showing without making history (the page it was is gone).
+    pub fn replace(&mut self, page: Page) {
+        self.history[self.at] = Entry { page, scroll: 0.0 };
+    }
+
+    pub fn can_go_back(&self) -> bool {
+        self.at > 0
+    }
+
+    pub fn can_go_forward(&self) -> bool {
+        self.at + 1 < self.history.len()
+    }
+
+    pub fn go_back(&mut self) -> bool {
+        self.can_go_back() && {
+            self.at -= 1;
+            true
+        }
+    }
+
+    pub fn go_forward(&mut self) -> bool {
+        self.can_go_forward() && {
+            self.at += 1;
+            true
+        }
+    }
+}
+
+/// Identifies a tab in the strip by kind and index into its own list.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TabRef {
+    Browse(usize),
+    Video(usize),
+}
+
+/// A browse tab already showing `page`, so a request for a new tab can switch to it instead.
+/// Search results never count: each search is its own thing.
+pub fn find_same_location(tabs: &[BrowseTab], page: &Page) -> Option<usize> {
+    if matches!(page, Page::Search(_)) {
+        return None;
+    }
+    tabs.iter().position(|t| t.page() == page)
+}
+
+/// An untouched Home tab other than `active`.
+pub fn pristine_other(tabs: &[BrowseTab], active: usize) -> Option<usize> {
+    tabs.iter()
+        .enumerate()
+        .position(|(i, t)| i != active && t.is_pristine())
+}
+
+/// The tab that was in front most recently before `closing` (browse tabs, then the video tabs
+/// as `(index, last_shown)` pairs). `None` when there is nothing else.
+pub fn previous_tab(
+    browse: &[BrowseTab],
+    videos: &[(usize, u64)],
+    closing: TabRef,
+) -> Option<TabRef> {
+    let browse = browse
+        .iter()
+        .enumerate()
+        .map(|(i, t)| (TabRef::Browse(i), t.last_shown));
+    let videos = videos.iter().map(|&(i, t)| (TabRef::Video(i), t));
+    browse
+        .chain(videos)
+        .filter(|(r, _)| *r != closing)
+        // The latest wins; on a tie (never shown) the leftmost.
+        .max_by_key(|(r, shown)| {
+            let left = match r {
+                TabRef::Browse(i) => usize::MAX - i,
+                TabRef::Video(i) => usize::MAX / 2 - i,
+            };
+            (*shown, left)
+        })
+        .map(|(r, _)| r)
+}
+
+/// The tab `step` places from `current` in the strip order (wrapping around).
+pub fn cycle(order: &[TabRef], current: Option<TabRef>, step: isize) -> Option<TabRef> {
+    if order.is_empty() {
+        return None;
+    }
+    let at = current
+        .and_then(|c| order.iter().position(|&r| r == c))
+        .unwrap_or(0) as isize;
+    Some(order[(at + step).rem_euclid(order.len() as isize) as usize])
+}
+
+/// The strip's order: every browse tab, then every video tab (`videos` video tabs).
+pub fn strip_order(browse: usize, videos: &[usize]) -> Vec<TabRef> {
+    (0..browse)
+        .map(TabRef::Browse)
+        .chain(videos.iter().map(|&i| TabRef::Video(i)))
+        .collect()
+}
+
+/// The page's kind, for the tab's icon: 1 Home, 2 Library, 3 History, 4 Favorites, 5 folder,
+/// 6 playlist, 7 search (0 is a video tab).
+pub fn page_kind(page: &Page) -> i32 {
+    match page {
+        Page::Home => 1,
+        Page::Library => 2,
+        Page::History => 3,
+        Page::Favorites => 4,
+        Page::Folder(_) => 5,
+        Page::Playlist(_) => 6,
+        Page::Search(_) => 7,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    fn tab(id: TabId, page: Page, shown: u64) -> BrowseTab {
+        BrowseTab {
+            last_shown: shown,
+            ..BrowseTab::new(id, page)
+        }
+    }
+
+    fn folder(name: &str) -> Page {
+        Page::Folder(PathBuf::from(name))
+    }
+
+    fn scrolled(mut tab: BrowseTab, y: f32) -> BrowseTab {
+        tab.set_scroll(y);
+        tab
+    }
+
+    #[test]
+    fn a_location_already_open_is_found() {
+        let tabs = [
+            tab(1, Page::Home, 0),
+            tab(2, folder("/a"), 0),
+            tab(3, Page::Playlist(7), 0),
+        ];
+        assert_eq!(find_same_location(&tabs, &folder("/a")), Some(1));
+        assert_eq!(find_same_location(&tabs, &Page::Playlist(7)), Some(2));
+        assert_eq!(find_same_location(&tabs, &Page::Home), Some(0));
+        assert_eq!(find_same_location(&tabs, &folder("/b")), None);
+        assert_eq!(find_same_location(&tabs, &Page::History), None);
+    }
+
+    #[test]
+    fn a_tab_is_found_by_the_page_showing_not_by_its_past() {
+        let mut t = tab(1, Page::Home, 0);
+        t.navigate(folder("/a"));
+        let tabs = [t];
+        assert_eq!(find_same_location(&tabs, &Page::Home), None);
+        assert_eq!(find_same_location(&tabs, &folder("/a")), Some(0));
+    }
+
+    #[test]
+    fn search_results_are_never_shared() {
+        let tabs = [tab(1, Page::Search("cat".into()), 0)];
+        assert_eq!(find_same_location(&tabs, &Page::Search("cat".into())), None);
+    }
+
+    #[test]
+    fn pristine_home_needs_the_top_of_home() {
+        let t = tab(1, Page::Home, 0);
+        assert!(t.is_pristine());
+        assert!(!scrolled(t, -240.0).is_pristine());
+        assert!(!tab(1, Page::Library, 0).is_pristine());
+    }
+
+    #[test]
+    fn pristine_other_skips_the_active_tab() {
+        let tabs = [
+            tab(1, Page::Home, 0),
+            tab(2, folder("/a"), 0),
+            scrolled(tab(3, Page::Home, 0), -50.0),
+        ];
+        // On the first Home: nothing else is untouched (the third was scrolled).
+        assert_eq!(pristine_other(&tabs, 0), None);
+        // On the folder tab: the permanent Home is the one to go to.
+        assert_eq!(pristine_other(&tabs, 1), Some(0));
+        let tabs = [tab(1, folder("/a"), 0), tab(2, Page::Home, 0)];
+        assert_eq!(pristine_other(&tabs, 0), Some(1));
+        assert_eq!(pristine_other(&tabs, 1), None);
+    }
+
+    #[test]
+    fn closing_shows_the_tab_seen_last() {
+        let browse = [tab(1, Page::Home, 3), tab(2, folder("/a"), 5)];
+        let videos = [(0, 4), (1, 9)];
+        // A video was in front more recently than either browse tab.
+        assert_eq!(
+            previous_tab(&browse, &videos, TabRef::Browse(1)),
+            Some(TabRef::Video(1))
+        );
+        // Closing that video goes back to the browse tab seen last.
+        assert_eq!(
+            previous_tab(&browse, &videos, TabRef::Video(1)),
+            Some(TabRef::Browse(1))
+        );
+        assert_eq!(
+            previous_tab(&browse[..1], &[], TabRef::Browse(0)),
+            None,
+            "nothing else open"
+        );
+    }
+
+    #[test]
+    fn ties_go_to_the_leftmost_browse_tab() {
+        let browse = [tab(1, Page::Home, 0), tab(2, Page::Library, 0)];
+        assert_eq!(
+            previous_tab(&browse, &[(0, 0)], TabRef::Video(0)),
+            Some(TabRef::Browse(0))
+        );
+    }
+
+    #[test]
+    fn cycling_goes_through_every_tab_in_strip_order_and_wraps() {
+        // Two browse tabs (the first is Home) and two videos.
+        let order = strip_order(2, &[0, 1]);
+        assert_eq!(
+            order,
+            [
+                TabRef::Browse(0),
+                TabRef::Browse(1),
+                TabRef::Video(0),
+                TabRef::Video(1)
+            ]
+        );
+        let mut at = Some(TabRef::Browse(0));
+        let mut seen = Vec::new();
+        for _ in 0..order.len() {
+            at = cycle(&order, at, 1);
+            seen.push(at.unwrap());
+        }
+        // Forward from Home: the other browse tab, both videos, then around to Home.
+        assert_eq!(
+            seen,
+            [
+                TabRef::Browse(1),
+                TabRef::Video(0),
+                TabRef::Video(1),
+                TabRef::Browse(0)
+            ]
+        );
+        // Backward from Home wraps to the last video; forward from it wraps to Home.
+        assert_eq!(
+            cycle(&order, Some(TabRef::Browse(0)), -1),
+            Some(TabRef::Video(1))
+        );
+        assert_eq!(
+            cycle(&order, Some(TabRef::Video(1)), 1),
+            Some(TabRef::Browse(0))
+        );
+        assert_eq!(cycle(&[], None, 1), None);
+        // Only Home: cycling stays there.
+        let only = strip_order(1, &[]);
+        assert_eq!(
+            cycle(&only, Some(TabRef::Browse(0)), 1),
+            Some(TabRef::Browse(0))
+        );
+    }
+
+    #[test]
+    fn kinds_tell_the_icon() {
+        assert_eq!(page_kind(&Page::Home), 1);
+        assert_eq!(page_kind(&folder("/a")), 5);
+        assert_eq!(page_kind(&Page::Search(String::new())), 7);
+    }
+
+    #[test]
+    fn a_new_page_starts_at_the_top_and_the_old_one_keeps_its_place() {
+        let mut t = BrowseTab::new(1, Page::Home);
+        t.set_scroll(-300.0);
+        assert!(t.navigate(Page::Library));
+        assert_eq!(t.scroll(), 0.0);
+        t.set_scroll(-80.0);
+        assert!(t.go_back());
+        assert_eq!(*t.page(), Page::Home);
+        assert_eq!(t.scroll(), -300.0);
+        assert!(t.go_forward());
+        assert_eq!(*t.page(), Page::Library);
+        assert_eq!(t.scroll(), -80.0);
+    }
+
+    #[test]
+    fn going_to_the_page_showing_only_scrolls_to_the_top() {
+        let mut t = BrowseTab::new(1, Page::Home);
+        t.set_scroll(-300.0);
+        assert!(!t.navigate(Page::Home));
+        assert_eq!(t.scroll(), 0.0);
+        assert!(!t.can_go_back());
+    }
+
+    #[test]
+    fn navigating_drops_the_pages_ahead() {
+        let mut t = BrowseTab::new(1, Page::Home);
+        t.navigate(Page::Library);
+        t.navigate(Page::History);
+        t.go_back();
+        assert!(t.can_go_forward());
+        t.navigate(Page::Favorites);
+        assert!(!t.can_go_forward());
+        assert!(t.go_back());
+        assert_eq!(*t.page(), Page::Library);
+        assert!(t.go_back());
+        assert_eq!(*t.page(), Page::Home);
+    }
+
+    #[test]
+    fn back_and_forward_stop_at_the_ends() {
+        let mut t = BrowseTab::new(1, Page::Home);
+        assert!(!t.go_back());
+        assert!(!t.go_forward());
+        t.navigate(Page::Library);
+        assert!(!t.go_forward());
+        assert!(t.go_back());
+        assert!(!t.go_back());
+        assert_eq!(*t.page(), Page::Home);
+    }
+
+    #[test]
+    fn typing_a_search_refines_one_entry_and_leaving_it_steps_back() {
+        let mut t = BrowseTab::new(1, folder("/a"));
+        t.set_scroll(-120.0);
+        t.navigate(Page::Search("c".into()));
+        t.navigate(Page::Search("ca".into()));
+        t.navigate(Page::Search("cat".into()));
+        // One entry for the whole search: back is the folder, at its place.
+        assert!(t.go_back());
+        assert_eq!(*t.page(), folder("/a"));
+        assert_eq!(t.scroll(), -120.0);
+        assert!(!t.go_back());
+        // Esc out of the results (navigating to where the search began) is a step back too.
+        t.go_forward();
+        assert!(t.navigate(folder("/a")));
+        assert_eq!(*t.page(), folder("/a"));
+        assert_eq!(t.scroll(), -120.0);
+        assert!(t.can_go_forward());
+    }
+
+    #[test]
+    fn history_is_capped() {
+        let mut t = BrowseTab::new(1, Page::Home);
+        for i in 0..(HISTORY_LIMIT as i64 + 20) {
+            t.navigate(Page::Playlist(i));
+        }
+        let mut steps = 0;
+        while t.go_back() {
+            steps += 1;
+        }
+        assert_eq!(steps, HISTORY_LIMIT - 1);
+    }
+
+    #[test]
+    fn replacing_a_page_makes_no_history() {
+        let mut t = BrowseTab::new(1, Page::Home);
+        t.navigate(Page::Playlist(3));
+        t.replace(Page::Library);
+        assert_eq!(*t.page(), Page::Library);
+        assert_eq!(*t.page(), Page::Library);
+        assert!(t.go_back());
+        assert_eq!(*t.page(), Page::Home);
+    }
+}

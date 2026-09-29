@@ -9,6 +9,7 @@ mod palette;
 mod queue;
 mod search;
 mod sleep;
+mod tabs;
 
 pub use drop::DropEvent;
 pub use sleep::limit_malloc_arenas;
@@ -84,8 +85,16 @@ pub struct App {
     pending_start: Option<(TabId, f64)>,
     /// Start-screen data (recent videos, last folder), built on a worker thread.
     pub home: Arc<Mutex<crate::home::HomeData>>,
-    /// Which Home page is showing (Home, History, a folder).
+    /// Which Home page is showing (Home, History, a folder): always the page of the browse tab
+    /// in front (or the one that was in front last, while a video tab shows). Change it with
+    /// `navigate_front` or `replace_page`, which keep the browse tab's history in step.
     pub page: crate::home::Page,
+    /// Browse tabs (D-056), leftmost first. The first is the permanent Home. Never empty.
+    pub browse: Vec<crate::browse::BrowseTab>,
+    /// The browse tab in front, or the one that was in front last while a video tab shows.
+    pub active_browse: usize,
+    /// A scroll position to give the page once its data is in (see `view::apply_pending_scroll`).
+    pub pending_scroll: std::cell::Cell<Option<f32>>,
     /// Snapshot for the MCP server's `get_status`, refreshed on every sync.
     pub mcp_status: Option<Arc<Mutex<AppStatus>>>,
     /// Decoded Home thumbnails, so a sync doesn't reload PNGs.
@@ -95,7 +104,7 @@ pub struct App {
     /// Home data version last pushed to the UI, and the page it was pushed for.
     pub home_applied: std::cell::Cell<u64>,
     pub home_applied_page: std::cell::RefCell<Option<crate::home::Page>>,
-    /// The Home page (recent videos) is showing instead of a video tab.
+    /// A browse tab is in front, instead of a video tab.
     pub showing_home: bool,
     /// Sidebar folder tree: expanded folders, and subfolder listings (made on a worker thread).
     pub tree_expanded: std::collections::HashSet<PathBuf>,
@@ -159,7 +168,10 @@ impl App {
             ui: ui.as_weak(),
             tabs: vec![first],
             active: 0,
-            next_tab_id: 2,
+            browse: vec![crate::browse::BrowseTab::new(2, crate::home::Page::Home)],
+            active_browse: 0,
+            pending_scroll: Default::default(),
+            next_tab_id: 3,
             dirty,
             last_activity: Instant::now(),
             jump_streak: (0.0, Instant::now()),
@@ -440,6 +452,7 @@ impl App {
             self.tab_mut().add_subtitle(path);
             return;
         }
+        self.save_browse_scroll();
         self.save_position(true);
         self.stop_preview();
         self.preview_left_at.clear();
@@ -922,14 +935,16 @@ impl App {
         }
     }
 
-    /// Switches the Home side to `page` (sidebar, "See all").
+    /// Navigates the browse tab in front to `page` (sidebar, "See all"), like a link in a
+    /// browser. While a video tab shows, the browse tab seen last is navigated and brought
+    /// forward.
     pub fn show_page(&mut self, page: crate::home::Page) {
         self.stop_preview();
         self.preview_left_at.clear();
         if !matches!(page, crate::home::Page::Search(_)) {
             self.leave_search();
         }
-        self.page = page;
+        self.navigate_front(page);
         if !self.showing_home {
             self.go_home();
         } else {
@@ -990,9 +1005,19 @@ impl App {
                     }
                     TabStatus {
                         tab: t.id,
-                        active: i == self.active,
+                        active: i == self.active && !self.showing_home,
                         state,
                     }
+                })
+                .collect(),
+            browse_tabs: self
+                .browse_locations()
+                .into_iter()
+                .map(|(tab, active, kind, location)| vuna_core::BrowseTabStatus {
+                    tab,
+                    active,
+                    kind: kind.into(),
+                    location,
                 })
                 .collect(),
         };
@@ -1265,11 +1290,9 @@ impl App {
         self.save_position(true);
     }
 
-    /// Ctrl+W / ⌘W, like a browser: closes the visible video tab. Closing the last one shows Home.
+    /// Ctrl+W / ⌘W, like a browser: closes the tab in front (the permanent Home stays).
     pub fn close_tab(&mut self) {
-        if !self.showing_home {
-            self.close_tab_at(self.active);
-        }
+        self.close_front_tab();
     }
 
     pub fn close_tab_at(&mut self, index: usize) {
@@ -1278,6 +1301,10 @@ impl App {
         }
         let was_active = index == self.active;
         let old_active = self.active;
+        // The tab in front before this one comes back (by id: the indexes are about to move).
+        let back = (was_active && !self.showing_home)
+            .then(|| self.previous_tab_id(crate::browse::TabRef::Video(index)))
+            .flatten();
         self.active = index;
         self.save_position(true);
         if let Some(path) = self.tabs[index].path.clone() {
@@ -1306,12 +1333,19 @@ impl App {
                 old_active
             };
             if was_active && !self.showing_home {
-                self.after_tab_switch();
+                match back.and_then(|id| self.tab_ref_by_id(id)) {
+                    Some(crate::browse::TabRef::Browse(i)) => self.show_browse(i),
+                    Some(crate::browse::TabRef::Video(i)) => {
+                        self.active = i;
+                        self.after_tab_switch();
+                    }
+                    None => self.after_tab_switch(),
+                }
             } else {
                 self.sync();
             }
         } else {
-            // The last video: keep an empty tab and go Home.
+            // The last video: keep an empty tab and go back to the browse tabs.
             self.tab_mut().reset_media();
             self.apply(PlayerCommand::Stop);
             self.go_home();
@@ -1354,20 +1388,9 @@ impl App {
         }
     }
 
-    /// The Home page: recent videos and the last folder. The visible video pauses.
+    /// Back to the browse tabs: the one seen last comes forward. The visible video pauses.
     pub fn go_home(&mut self) {
-        if !self.showing_home {
-            self.pause_active();
-        }
-        self.showing_home = true;
-        let ui = self.ui();
-        if ui.window().is_fullscreen() {
-            self.toggle_fullscreen();
-        }
-        ui.set_panel_open(false);
-        ui.set_settings_open(false);
-        self.refresh_history();
-        self.sync();
+        self.enter_browse(self.active_browse);
     }
 
     /// Opens `path` in a tab and shows it (D-012): a tab already showing that file is reused,
@@ -1423,23 +1446,14 @@ impl App {
         if index == self.active && !self.showing_home {
             return;
         }
-        if !self.showing_home {
+        if self.showing_home {
+            self.save_browse_scroll();
+        } else {
             self.pause_active();
         }
         self.active = index;
         self.showing_home = false;
         self.after_tab_switch();
-    }
-
-    /// Ctrl+Tab / Ctrl+Shift+Tab over the open videos.
-    pub fn cycle_tab(&mut self, step: isize) {
-        let open = self.open_tab_indices();
-        if open.is_empty() {
-            return;
-        }
-        let pos = open.iter().position(|&i| i == self.active).unwrap_or(0) as isize;
-        let next = open[(pos + step).rem_euclid(open.len() as isize) as usize];
-        self.activate_tab(next);
     }
 
     /// Indices of tabs holding a video, in strip order.
@@ -1469,20 +1483,6 @@ impl App {
         self.sync();
         ui.window().request_redraw();
         self.poke();
-    }
-
-    /// Tab strip entries: `(tab id, label, visible)` for tabs holding a video.
-    pub fn tab_strip(&self) -> Vec<(TabId, String, bool)> {
-        self.open_tab_indices()
-            .into_iter()
-            .map(|i| {
-                (
-                    self.tabs[i].id,
-                    self.tabs[i].label(),
-                    i == self.active && !self.showing_home,
-                )
-            })
-            .collect()
     }
 
     /// Renames a video file from inside vuna. Tabs showing it keep playing; the library, the

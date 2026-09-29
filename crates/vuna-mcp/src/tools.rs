@@ -212,10 +212,11 @@ impl VunaServer {
 #[tool_router]
 impl VunaServer {
     #[tool(
-        description = "What vuna is showing: for every open tab, the video (title, path), \
+        description = "What vuna is showing: for every open video tab, the video (title, path), \
         position and duration (seconds and `12:34` text), paused, speed, volume, mute, the \
-        subtitle and audio tracks (available and selected) and the chapters. Pass `tab` to get \
-        just that tab.",
+        subtitle and audio tracks (available and selected) and the chapters. `browse_tabs` lists the \
+        tabs that show a page instead of a video (kind `home`, `library`, `history`, `favorites`, \
+        `folder`, `playlist` or `search`, and the location). Pass `tab` to get just that video tab.",
         annotations(read_only_hint = true)
     )]
     async fn get_status(&self, Parameters(args): Parameters<TabArgs>) -> CallToolResult {
@@ -228,6 +229,21 @@ impl VunaServer {
                 };
                 let mut out =
                     json!({ "tabs": tabs.iter().map(|t| tab_json(t)).collect::<Vec<_>>() });
+                if args.tab.is_none() {
+                    out["browse_tabs"] = status
+                        .browse_tabs
+                        .iter()
+                        .map(|b| {
+                            json!({
+                                "tab": b.tab,
+                                "kind": "browse",
+                                "active": b.active,
+                                "page": b.kind,
+                                "location": b.location,
+                            })
+                        })
+                        .collect();
+                }
                 if tabs.is_empty() {
                     out["note"] = "No video is open.".into();
                 }
@@ -651,6 +667,7 @@ fn tab_json(tab: &TabStatus) -> Value {
     let tracks = |kind| -> Vec<TrackJson<'_>> { s.tracks_of(kind).map(track_json).collect() };
     json!({
         "tab": tab.tab,
+        "kind": "video",
         "active": tab.active,
         "title": media.map(|m| m.title.as_str()),
         "path": media.map(|m| m.path.display().to_string()),

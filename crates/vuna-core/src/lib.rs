@@ -13,4 +13,6 @@ pub use command::{PlayerCommand, TrackSelection};
 pub use media::MediaId;
 pub use records::{Bookmark, BookmarkKind, PlaybackRecord, resume_position};
 pub use seek::{Clock, SeekTarget};
-pub use state::{AppStatus, Chapter, MediaInfo, PlayerState, TabId, TabStatus, Track, TrackKind};
+pub use state::{
+    AppStatus, BrowseTabStatus, Chapter, MediaInfo, PlayerState, TabId, TabStatus, Track, TrackKind,
+};

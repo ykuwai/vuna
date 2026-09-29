@@ -4,6 +4,7 @@
 mod ambient;
 mod app;
 mod appearance;
+mod browse;
 mod chapter_thumbs;
 mod dragout;
 mod folder;
@@ -435,6 +436,17 @@ fn main() -> Result<(), slint::PlatformError> {
                     app.pointer_inside = false;
                     app.pointer.set(None);
                 }
+                // The mouse's back and forward buttons walk the browse tab's history (D-056).
+                E::MouseInput {
+                    state: winit::event::ElementState::Pressed,
+                    button: button @ (winit::event::MouseButton::Back
+                    | winit::event::MouseButton::Forward),
+                    ..
+                } => {
+                    if app.history_step(*button == winit::event::MouseButton::Forward) {
+                        return EventResult::PreventDefault;
+                    }
+                }
                 E::HoveredFile(path) => app.drop_event(app::DropEvent::Hovered(path.clone())),
                 E::HoveredFileCancelled => app.drop_event(app::DropEvent::Cancelled),
                 E::DroppedFile(path) => app.drop_event(app::DropEvent::Dropped(path.clone())),
@@ -541,21 +553,11 @@ fn main() -> Result<(), slint::PlatformError> {
         let a = app.clone();
         // The strip names tabs by id: a closed tab keeps its row while it shrinks away, so
         // strip positions don't map to tab indices. A tab already gone is ignored.
-        ui.on_tab_activate(move |id| {
-            let mut app = a.borrow_mut();
-            if let Some(index) = app.open_tab_by_id(id as TabId) {
-                app.activate_tab(index);
-            }
-        });
+        ui.on_tab_activate(move |id| a.borrow_mut().activate_by_id(id as TabId));
         let a = app.clone();
-        ui.on_tab_close(move |id| {
-            let mut app = a.borrow_mut();
-            if let Some(index) = app.open_tab_by_id(id as TabId) {
-                app.close_tab_at(index);
-            }
-        });
+        ui.on_tab_close(move |id| a.borrow_mut().close_by_id(id as TabId));
         let a = app.clone();
-        ui.on_go_home(move || a.borrow_mut().go_home());
+        ui.on_go_home(move || a.borrow_mut().activate_home_tab());
         let a = app.clone();
         ui.on_panel_rename(move |mode, id, name| {
             let mut app = a.borrow_mut();
@@ -596,7 +598,7 @@ fn main() -> Result<(), slint::PlatformError> {
         let a = app.clone();
         ui.on_detect_scenes(move || a.borrow_mut().detect_scenes());
         let a = app.clone();
-        ui.on_new_tab(move || a.borrow().open_dialog());
+        ui.on_new_tab(move || a.borrow_mut().new_browse_tab());
         let a = app.clone();
         ui.on_panel_pick(move |tab, index| {
             let mut app = a.borrow_mut();
@@ -995,6 +997,12 @@ fn main() -> Result<(), slint::PlatformError> {
                 _ => home::Page::Home,
             };
             a.borrow_mut().show_page(page);
+        });
+        let a = app.clone();
+        ui.on_open_in_new_tab(move |kind, i| {
+            if let Ok(i) = usize::try_from(i) {
+                a.borrow_mut().open_place_in_new_tab(kind, i);
+            }
         });
         // Sidebar folders: a click on the name opens the folder's page; the chevron expands it.
         let a = app.clone();

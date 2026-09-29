@@ -82,7 +82,23 @@ pub type TabId = u32;
 /// Everything open in the app, for status queries (MCP `get_status`).
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct AppStatus {
+    /// Video tabs (each has its own player).
     pub tabs: Vec<TabStatus>,
+    /// Browse tabs (pages of the library, folders, playlists, search results), leftmost first.
+    #[serde(default)]
+    pub browse_tabs: Vec<BrowseTabStatus>,
+}
+
+/// A tab that shows a page instead of a video.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct BrowseTabStatus {
+    pub tab: TabId,
+    /// The browse tab in front (no video tab is shown then).
+    pub active: bool,
+    /// `home`, `library`, `history`, `favorites`, `folder`, `playlist` or `search`.
+    pub kind: String,
+    /// The folder path, the playlist id or the search text; empty for the other kinds.
+    pub location: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]

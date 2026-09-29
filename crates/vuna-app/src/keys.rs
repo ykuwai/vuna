@@ -72,11 +72,21 @@ pub fn handle(app: &mut App, text: &str, ctrl: bool, shift: bool, alt: bool, met
         app.reopen_closed_tab();
         return true;
     }
-    // Ctrl+O / Ctrl+T: while a video is open, another one opens in a new tab (D-012).
-    if cmd && (text.eq_ignore_ascii_case("o") || text.eq_ignore_ascii_case("t")) {
+    // Ctrl+Shift+A: the tab switcher (Chrome).
+    if cmd && shift && text.eq_ignore_ascii_case("a") {
+        app.palette_open_tabs();
+        return true;
+    }
+    // Ctrl+O: pick a file to open in a new tab (D-012). Ctrl+T is a new browse tab (D-056).
+    if cmd && text.eq_ignore_ascii_case("o") {
         app.open_dialog();
         return true;
     }
+    if cmd && !shift && text.eq_ignore_ascii_case("t") {
+        app.new_browse_tab();
+        return true;
+    }
+    // Ctrl+Tab / Ctrl+Shift+Tab / Ctrl+PageDown / Ctrl+PageUp: over all tabs.
     if ctrl && (text == "\t" || is(text, Key::Backtab)) {
         app.cycle_tab(if shift || is(text, Key::Backtab) {
             -1
@@ -85,20 +95,35 @@ pub fn handle(app: &mut App, text: &str, ctrl: bool, shift: bool, alt: bool, met
         });
         return true;
     }
-    if cmd && text.len() == 1 && text.as_bytes()[0].is_ascii_digit() && text != "0" {
-        let n = (text.as_bytes()[0] - b'1') as usize;
-        let open = app.open_tab_indices();
-        // Ctrl+9 is the last tab, like browsers.
-        let pick = if n == 8 { open.last() } else { open.get(n) };
-        if let Some(&index) = pick {
-            app.activate_tab(index);
-        }
+    if ctrl && (is(text, Key::PageDown) || is(text, Key::PageUp)) {
+        app.cycle_tab(if is(text, Key::PageUp) { -1 } else { 1 });
         return true;
     }
-    // Ctrl+0 (left of the Ctrl+1–9 tabs) and Alt+Home (browser convention): the Home page.
-    if (cmd && text == "0") || (alt && is(text, Key::Home)) {
+    // Ctrl+1 to 8 pick a tab of the strip, Ctrl+9 the last (like browsers).
+    if cmd && text.len() == 1 && text.as_bytes()[0].is_ascii_digit() && text != "0" {
+        let n = (text.as_bytes()[0] - b'1') as usize;
+        app.activate_nth((n != 8).then_some(n));
+        return true;
+    }
+    // Alt+Home (browser convention): the leftmost tab, the permanent Home.
+    if alt && is(text, Key::Home) {
+        app.activate_home_tab();
+        return true;
+    }
+    // Ctrl+0: back to the browse tabs (another agent may reassign it to zoom reset).
+    if cmd && text == "0" {
         app.go_home();
         return true;
+    }
+    // Alt+Left / Alt+Right (⌘[ and ⌘] on a Mac) on a browse tab: back and forward through the
+    // pages it showed. On a video tab Alt+arrows keep their meaning (chapters on a Mac).
+    if (alt && !ctrl && (is(text, Key::LeftArrow) || is(text, Key::RightArrow)))
+        || (meta && (text == "[" || text == "]"))
+    {
+        let forward = is(text, Key::RightArrow) || text == "]";
+        if app.history_step(forward) {
+            return true;
+        }
     }
     // Alt+Up on a folder page: the folder above (file manager convention).
     if alt && is(text, Key::UpArrow) && app.folder_up() {

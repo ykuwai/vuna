@@ -125,6 +125,8 @@ pub struct Palette {
     entries: Vec<Entry>,
     /// What each row of the list does (`None` for section labels).
     shown: Vec<Option<Action>>,
+    /// The tab switcher (Ctrl+Shift+A): only the tabs, all of them before anything is typed.
+    tabs_only: bool,
 }
 
 impl App {
@@ -134,6 +136,23 @@ impl App {
         ui.set_menu_open(false);
         let entries = self.palette_entries();
         self.palette.entries = entries;
+        let state = ui.global::<PaletteState>();
+        state.set_query("".into());
+        state.set_open(true);
+        self.palette_filter("");
+    }
+
+    /// Ctrl+Shift+A: the palette with only the tabs in it, to find one and switch to it.
+    pub fn palette_open_tabs(&mut self) {
+        let ui = self.ui();
+        ui.set_menu_open(false);
+        let mut entries = self.palette_entries();
+        entries.retain(|e| e.group == Group::Tab);
+        self.palette = Palette {
+            entries,
+            tabs_only: true,
+            ..Palette::default()
+        };
         let state = ui.global::<PaletteState>();
         state.set_query("".into());
         state.set_open(true);
@@ -212,11 +231,7 @@ impl App {
         self.palette_close();
         match action {
             Action::Command(id) => self.palette_command(&id),
-            Action::Tab(id) => {
-                if let Some(index) = self.open_tab_by_id(id) {
-                    self.activate_tab(index);
-                }
-            }
+            Action::Tab(id) => self.activate_by_id(id),
             Action::Playlist(id) => self.show_page(Page::Playlist(id)),
             Action::Folder(dir) => self.show_page(Page::Folder(dir)),
             Action::Video(path) => self.open_in_new_tab(&path),
@@ -243,6 +258,8 @@ impl App {
             | "next-video" | "prev-video" | "copy-path" | "close-tab" => media,
             "scenes" => media && !ui.get_scenes_done(),
             "reopen-tab" => !self.closed_tabs.is_empty(),
+            "back" => self.can_step_history(false),
+            "forward" => self.can_step_history(true),
             "theme-system" => ui.get_theme_mode() != 0,
             "theme-light" => ui.get_theme_mode() != 1,
             "theme-dark" => ui.get_theme_mode() != 2,
@@ -274,7 +291,18 @@ impl App {
             });
         }
 
-        for (n, (id, label, _)) in self.tab_strip().into_iter().enumerate() {
+        for (n, tab) in self.strip_entries().into_iter().enumerate() {
+            let (id, label) = (tab.id, tab.title);
+            let icon = match tab.kind {
+                1 => icons.get_home(),
+                2 => icons.get_library(),
+                3 => icons.get_history(),
+                4 => icons.get_star(),
+                5 => icons.get_folder(),
+                6 => icons.get_playlist(),
+                7 => icons.get_search(),
+                _ => icons.get_movie(),
+            };
             out.push(Entry {
                 group: Group::Tab,
                 fields: vec![loose(&label)],
@@ -286,7 +314,7 @@ impl App {
                 } else {
                     String::new()
                 },
-                icon: icons.get_movie(),
+                icon,
                 action: Action::Tab(id),
             });
         }
@@ -394,6 +422,14 @@ impl App {
             "copy-path" => key(self, "c", true, true),
             "close-tab" => self.close_tab(),
             "reopen-tab" => self.reopen_closed_tab(),
+            "new-tab" => self.new_browse_tab(),
+            "tab-switcher" => self.palette_open_tabs(),
+            "back" => {
+                self.history_step(false);
+            }
+            "forward" => {
+                self.history_step(true);
+            }
             "ai-on" | "ai-off" => ui.invoke_toggle_mcp(),
             other => tracing::warn!("palette: unknown command {other}"),
         }
@@ -436,7 +472,8 @@ impl Palette {
                             .take(IDLE_COMMANDS)
                             .collect();
                     }
-                    Group::Tab => picked.truncate(IDLE_TABS),
+                    Group::Tab if !self.tabs_only => picked.truncate(IDLE_TABS),
+                    Group::Tab => {}
                     Group::Video => picked.truncate(IDLE_VIDEOS),
                     Group::Playlist | Group::Folder => picked.clear(),
                 }
@@ -762,6 +799,7 @@ mod tests {
                 entry(Group::Command, "Open settings"),
             ],
             shown: Vec::new(),
+            tabs_only: false,
         };
         let labels = ["C", "T", "P", "F", "V"].map(String::from);
         let (rows, shown, height) = palette.rank("hist", &[], &labels);

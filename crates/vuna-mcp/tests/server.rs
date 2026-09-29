@@ -74,6 +74,12 @@ impl Host for MockHost {
 
     fn status(&self) -> AppStatus {
         AppStatus {
+            browse_tabs: vec![vuna_core::BrowseTabStatus {
+                tab: 9,
+                active: false,
+                kind: "folder".into(),
+                location: "/videos".into(),
+            }],
             tabs: vec![
                 TabStatus {
                     tab: 1,
@@ -313,6 +319,12 @@ async fn tools_over_mcp() {
     assert_eq!(tab["subtitle_tracks"][1]["id"], 2);
     assert_eq!(tab["chapters"][1]["time_text"], "10:00");
     assert_eq!(tabs[1]["title"], Value::Null);
+    assert_eq!(tab["kind"], "video");
+    let browse = status["browse_tabs"].as_array().unwrap();
+    assert_eq!(browse.len(), 1);
+    assert_eq!(browse[0]["kind"], "browse");
+    assert_eq!(browse[0]["page"], "folder");
+    assert_eq!(browse[0]["location"], "/videos");
     let only = ok_json(&call(&client, "get_status", json!({ "tab": 2 })).await);
     assert_eq!(only["tabs"].as_array().unwrap().len(), 1);
     assert!(is_error(

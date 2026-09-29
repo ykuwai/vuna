@@ -132,7 +132,7 @@ impl App {
             let back = self.search.back.take();
             self.leave_search();
             if matches!(self.page, Page::Search(_)) {
-                self.page = back.map_or(Page::Home, |b| b.page);
+                self.replace_page(back.map_or(Page::Home, |b| b.page));
             }
             return;
         }

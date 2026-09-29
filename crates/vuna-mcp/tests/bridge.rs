@@ -36,6 +36,7 @@ impl MockHost {
 impl Host for MockHost {
     fn status(&self) -> AppStatus {
         AppStatus {
+            browse_tabs: Vec::new(),
             tabs: vec![TabStatus {
                 tab: 1,
                 active: true,

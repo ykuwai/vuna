@@ -276,6 +276,7 @@ pub fn sync(app: &App) {
     );
 
     sync_history(app);
+    apply_pending_scroll(app);
     sync_tree(app);
 
     let segments = segments(app);
@@ -296,16 +297,23 @@ fn sync_tabs(app: &App) {
     use slint::Model;
     let ui = app.ui();
     let rows: Vec<TabItem> = app
-        .tab_strip()
+        .strip_entries()
         .into_iter()
-        .map(|(id, title, active)| TabItem {
-            id: id as i32,
-            title: title.into(),
-            active,
+        .map(|e| TabItem {
+            id: e.id as i32,
+            title: e.title.into(),
+            active: e.active,
             closing: false,
+            kind: e.kind,
+            closable: e.closable,
         })
         .collect();
-    let count = rows.len() as i32;
+    // Browse tabs and video tabs are laid out and counted apart (D-056).
+    let browse_count = rows.iter().filter(|r| r.kind > 0).count() as i32;
+    let count = rows.len() as i32 - browse_count;
+    if ui.get_browse_count() != browse_count {
+        ui.set_browse_count(browse_count);
+    }
     let current = ui.get_tab_items();
     let Some(model) = current.as_any().downcast_ref::<VecModel<TabItem>>() else {
         ui.set_tab_items(ModelRc::new(VecModel::from(rows)));
@@ -480,6 +488,27 @@ pub fn marker_at(app: &App, t: f64) -> Option<String> {
     let labels = crate::tab::marker_labels(&markers, &strings.get_bookmark(), &strings.get_scene());
     let i = markers.iter().rposition(|m| m.time <= t + 1e-3)?;
     Some(labels[i].clone()).filter(|l| !l.is_empty())
+}
+
+/// A browse tab that comes to the front gets its scroll position back, once the data of its
+/// page is in the window (before that the page is too short to scroll to it).
+fn apply_pending_scroll(app: &App) {
+    let Some(y) = app.pending_scroll.get() else {
+        return;
+    };
+    if !app.showing_home {
+        return;
+    }
+    let loaded = app.home.lock().unwrap().page == app.page
+        && app.home_applied_page.borrow().as_ref() == Some(&app.page);
+    if !loaded && app.library.is_some() {
+        return;
+    }
+    app.pending_scroll.set(None);
+    let ui = app.ui();
+    // The start view clamps it to the page's height (and again once its content is laid out).
+    ui.set_home_restore_y(y);
+    ui.set_home_restore_serial(ui.get_home_restore_serial() + 1);
 }
 
 /// Home pages: recent cards, folder sections, the sidebar's saved folders, History/folder page.
@@ -920,6 +949,8 @@ mod tests {
             title: format!("tab {id}").into(),
             active,
             closing: false,
+            kind: 0,
+            closable: true,
         }
     }
 

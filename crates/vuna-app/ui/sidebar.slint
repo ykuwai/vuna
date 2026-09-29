@@ -20,8 +20,10 @@ component NavItem inherits Rectangle {
     in property <bool> collapsed;
     in property <bool> drop-target;         // a video is being carried over it (VideoDrag)
     callback clicked;
+    callback open-new;                      // Ctrl+click or middle click: in a new browse tab
     callback menu(length, length);          // right-click, window coordinates
     out property <bool> hovered: ta.has-hover;
+    property <bool> new-tab-click;
     // Named beside the item once it is a bare icon (the rail); `tip` names one that has no
     // label of its own, and `tip-key` its shortcut.
     in property <string> tip;
@@ -58,9 +60,20 @@ component NavItem inherits Rectangle {
     ta := TouchArea {
         mouse-cursor: MouseCursor.pointer;
         clicked => {
-            root.clicked();
+            if root.new-tab-click {
+                root.new-tab-click = false;
+                root.open-new();
+            } else {
+                root.clicked();
+            }
         }
         pointer-event(e) => {
+            if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                root.new-tab-click = e.modifiers.control || e.modifiers.meta;
+            }
+            if e.button == PointerEventButton.middle && e.kind == PointerEventKind.up {
+                root.open-new();
+            }
             if e.button == PointerEventButton.right && e.kind == PointerEventKind.up {
                 root.menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
             }
@@ -80,8 +93,10 @@ component TreeRow inherits Rectangle {
     in property <SidebarFolder> folder;
     in property <bool> collapsed;
     callback open;                          // a click on the row: the folder's page
+    callback open-new;                      // Ctrl+click or middle click: in a new browse tab
     callback toggle;                        // the chevron: expand or collapse
     callback menu(length, length);
+    property <bool> new-tab-click;
     // Fade in when a folder opens.
     property <float> shown: 0;
     opacity: self.shown;
@@ -103,9 +118,20 @@ component TreeRow inherits Rectangle {
         // The row opens the folder's page; expanding is the chevron's job (like VS Code), so
         // a folder with subfolders can still be opened with one click.
         clicked => {
-            root.open();
+            if root.new-tab-click {
+                root.new-tab-click = false;
+                root.open-new();
+            } else {
+                root.open();
+            }
         }
         pointer-event(e) => {
+            if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                root.new-tab-click = e.modifiers.control || e.modifiers.meta;
+            }
+            if e.button == PointerEventButton.middle && e.kind == PointerEventKind.up {
+                root.open-new();
+            }
             if e.button == PointerEventButton.right && e.kind == PointerEventKind.up {
                 root.menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
             }
@@ -222,6 +248,7 @@ export component AppSidebar inherits Rectangle {
     callback playlist-menu(int, length, length);
     callback toggle;
     callback nav(int);
+    callback open-new(int, int);            // kind (0 page, 1 playlist, 2 folder), and which
     callback open-saved(int);
     callback toggle-folder(int);
     callback add-folder(length, length);    // where to open the "add a folder" menu
@@ -267,6 +294,9 @@ export component AppSidebar inherits Rectangle {
             clicked => {
                 root.nav(0);
             }
+            open-new => {
+                root.open-new(0, 0);
+            }
         }
         NavItem {
             icon: Icons.library;
@@ -275,6 +305,9 @@ export component AppSidebar inherits Rectangle {
             collapsed: root.collapsed;
             clicked => {
                 root.nav(5);
+            }
+            open-new => {
+                root.open-new(0, 5);
             }
         }
         NavItem {
@@ -285,6 +318,9 @@ export component AppSidebar inherits Rectangle {
             clicked => {
                 root.nav(1);
             }
+            open-new => {
+                root.open-new(0, 1);
+            }
         }
         NavItem {
             icon: Icons.star;
@@ -293,6 +329,9 @@ export component AppSidebar inherits Rectangle {
             collapsed: root.collapsed;
             clicked => {
                 root.nav(3);
+            }
+            open-new => {
+                root.open-new(0, 3);
             }
         }
         Rectangle {
@@ -398,6 +437,9 @@ export component AppSidebar inherits Rectangle {
             clicked => {
                 root.open-playlist(i);
             }
+            open-new => {
+                root.open-new(1, i);
+            }
             menu(x, y) => {
                 root.playlist-menu(i, x, y);
             }
@@ -489,6 +531,9 @@ export component AppSidebar inherits Rectangle {
                     collapsed: root.collapsed;
                     open => {
                         root.open-saved(i);
+                    }
+                    open-new => {
+                        root.open-new(2, i);
                     }
                     toggle => {
                         root.toggle-folder(i);

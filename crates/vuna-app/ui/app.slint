@@ -54,6 +54,13 @@ export global Strings {
     out property <string> name-exists: @tr("A file with that name already exists");
     out property <string> resume-from: @tr("Continue from");
     out property <string> queued: @tr("Added to queue");
+    // Names of the browse tabs (D-056).
+    out property <string> tab-home: @tr("Home");
+    out property <string> tab-library: @tr("Library");
+    out property <string> tab-history: @tr("History");
+    out property <string> tab-favorites: @tr("Favorites");
+    out property <string> tab-search: @tr("Search");
+    out property <string> tab-playlist: @tr("Playlist");
     out property <string> playing-next: @tr("Plays next");
     out property <string> favorited: @tr("Added to favorites");
     out property <string> unfavorited: @tr("Removed from favorites");
@@ -116,7 +123,13 @@ export component AppWindow inherits Window {
     in property <bool> fullscreen;
     in property <bool> is-maximized;
     in property <[TabItem]> tab-items;
-    in property <int> tab-count;            // tab-items that aren't shrinking away
+    in property <int> tab-count;            // video tabs in tab-items that aren't shrinking away
+    in property <int> browse-count;         // browse tabs in tab-items (they come first)
+    // How far the page of the browse tab in front is scrolled (Rust keeps it per tab).
+    in-out property <length> home-scroll;
+    // A position to give the page (`home-restore-y`), taken when the serial changes.
+    in-out property <length> home-restore-y;
+    in-out property <int> home-restore-serial;
     in property <int> tab-active-row: -1;   // the visible tab's row in tab-items
     in property <bool> controls-visible: true;
     in property <bool> cursor-hidden;
@@ -305,6 +318,10 @@ export component AppWindow inherits Window {
     callback tab-activate(int);             // by tab id
     callback tab-close(int);                // by tab id
     callback new-tab;
+    // Ctrl+click or middle click on a sidebar item or folder card: the place opens in a new
+    // browse tab. Kinds: 0 a page as in `home-nav`, 1 a playlist (row), 2 a saved folder (tree
+    // row), 3 a subfolder tile on a folder page.
+    callback open-in-new-tab(int, int);
     callback window-drag;
     callback window-minimize;
     callback window-toggle-maximize;
@@ -396,6 +413,9 @@ export component AppWindow inherits Window {
         y: root.top-inset;
         height: root.height - root.top-inset;
         page <=> root.home-page;
+        scroll-y <=> root.home-scroll;
+        restore-y: root.home-restore-y;
+        restore-serial: root.home-restore-serial;
         page-title: root.home-page-title;
         recent: root.recent-items;
         next-up: root.next-up-items;
@@ -417,6 +437,9 @@ export component AppWindow inherits Window {
         }
         open-subfolder(i) => {
             root.open-subfolder(i);
+        }
+        open-subfolder-new(i) => {
+            root.open-in-new-tab(3, i);
         }
         subfolder-menu(i, x, y) => {
             root.menu-request("subfolder", i, 0, x, y);
@@ -905,6 +928,10 @@ export component AppWindow inherits Window {
             root.home-nav(p);
             keys.focus();
         }
+        open-new(kind, i) => {
+            root.open-in-new-tab(kind, i);
+            keys.focus();
+        }
         open-saved(i) => {
             root.open-saved-folder(i);
             keys.focus();
@@ -944,8 +971,8 @@ export component AppWindow inherits Window {
         solid: true;
         tabs: root.tab-items;
         tab-count: root.tab-count;
+        browse-count: root.browse-count;
         active-row: root.tab-active-row;
-        home-active: !root.has-media;
         show-folder: root.has-media;
         folder-active: root.panel-open && root.panel-tab == 0;
         queue-count: root.has-media ? root.panel-queue.length : 0;
@@ -957,10 +984,6 @@ export component AppWindow inherits Window {
                 root.panel-tab = 2;
                 root.panel-open = true;
             }
-            keys.focus();
-        }
-        go-home => {
-            root.go-home();
             keys.focus();
         }
         open-settings => {
