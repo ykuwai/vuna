@@ -5,7 +5,7 @@
 // progress `u` (0..1): no timers to keep in step. The clock stops while the pointer rests on the
 // tour and after two rounds, so an idle Home doesn't keep redrawing.
 
-import { Theme, Ease } from "theme.slint";
+import { Theme, Ease, WindowResize } from "theme.slint";
 import { Icons } from "icons.slint";
 
 // ---- timing helpers (pure functions of a 0..1 progress) ----
@@ -804,7 +804,8 @@ component Feature inherits Rectangle {
         // Grows open for the current feature.
         Rectangle {
             height: root.current ? body-col.preferred-height : 0px;
-            animate height { duration: 360ms; easing: Ease.standard; }
+            // The text rewraps as the window is resized: follow it at once then.
+            animate height { duration: WindowResize.active ? 0ms : 360ms; easing: Ease.standard; }
             clip: true;
             body-col := VerticalLayout {
                 y: 0;

@@ -1,7 +1,7 @@
 // The player window. Video is drawn underneath by mpv (see vuna-player's VideoRenderer);
 // everything here is an overlay.
 
-import { Theme, Ease } from "theme.slint";
+import { Theme, Ease, WindowResize } from "theme.slint";
 import { Icons } from "icons.slint";
 import { SeekBar, Segment } from "seekbar.slint";
 import { IconButton, VolumeControl } from "controls.slint";
@@ -22,7 +22,7 @@ import "../../../assets/fonts/Inter-Medium.ttf";
 import "../../../assets/fonts/Inter-SemiBold.ttf";
 import "../../../assets/fonts/Inter-Bold.ttf";
 
-export { Theme, Segment, Icons, PanelItem, MenuItem, ContextItem, RecentItem, TabItem, AccentChoice, FolderSection, SidebarFolder, SidebarPlaylist, PreviewState, VideoDrag, CardEdit, FolderTile, Crumb, PlaylistTile }
+export { Theme, WindowResize, Segment, Icons, PanelItem, MenuItem, ContextItem, RecentItem, TabItem, AccentChoice, FolderSection, SidebarFolder, SidebarPlaylist, PreviewState, VideoDrag, CardEdit, FolderTile, Crumb, PlaylistTile }
 
 // User-facing strings produced from Rust go through here so they are translated too.
 export global Strings {
@@ -217,8 +217,9 @@ export component AppWindow inherits Window {
     property <length> panel-target: min(max(280px, min(640px, root.panel-size)), max(root.width * 0.4, root.width - root.left-inset - 480px));
     out property <length> panel-width: root.panel-open && root.has-media ? root.panel-target : 0px;
     property <length> panel-shown: root.panel-width;
-    // Direct while dragging (the video follows the edge), the usual slide otherwise.
-    animate panel-shown { duration: root.panel-resizing ? 0ms : Theme.show; easing: Ease.standard; }
+    // Direct while its edge is dragged or the window resized (the video follows), the usual
+    // slide otherwise.
+    animate panel-shown { duration: root.panel-resizing || WindowResize.active ? 0ms : Theme.show; easing: Ease.standard; }
     out property <length> video-width: root.width - root.panel-width;
     // Follows the panel's slide animation; mpv draws into this width.
     // Left sidebar: expanded on Home (unless collapsed), an icon rail while a video plays
@@ -320,13 +321,17 @@ export component AppWindow inherits Window {
     pure callback describe-position(float) -> string;
 
     // The video, when rendered offscreen (VUNA_FBO): an ordinary image in the layout, drawn
-    // 1:1 (mpv already scaled it to exactly this size).
+    // 1:1 (mpv already scaled it to exactly this size). The texture can be larger than the
+    // video (it is not re-created on every step of a resize): mpv draws into its top-left
+    // corner, this many device pixels, computed the same way as in Rust (main.rs).
     if root.fbo-mode && root.has-media: Image {
         x: root.left-shown;
         y: root.top-inset;
         width: root.video-shown-width;
         height: root.height - root.top-inset;
         source: root.video-frame;
+        source-clip-width: min(root.video-frame.width, max(1, round(root.video-shown-width / 1phx)));
+        source-clip-height: min(root.video-frame.height, max(1, round(root.height / 1phx) - round(root.top-inset / 1phx)));
         image-fit: fill;
     }
 

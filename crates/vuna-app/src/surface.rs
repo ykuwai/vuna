@@ -4,12 +4,19 @@
 
 use glow::HasContext;
 use std::num::NonZeroU32;
+use std::time::{Duration, Instant};
+
+/// How long the wanted size must stay the same before a roomy texture is shrunk to fit.
+const SETTLE: Duration = Duration::from_millis(250);
 
 pub struct VideoSurface {
     gl: glow::Context,
     fbo: Option<glow::Framebuffer>,
     texture: Option<glow::Texture>,
     size: (u32, u32),
+    /// The size last asked of [`VideoSurface::ensure_room`], and since when.
+    wanted: (u32, u32),
+    wanted_since: Instant,
     /// Replaced textures, kept for a few frames: Slint still shows the old image until the new
     /// one is set on the next turn of the event loop, and must not draw a deleted texture.
     retired: Vec<(glow::Framebuffer, glow::Texture, u8)>,
@@ -27,8 +34,52 @@ impl VideoSurface {
             fbo: None,
             texture: None,
             size: (0, 0),
+            wanted: (0, 0),
+            wanted_since: Instant::now(),
             retired: Vec::new(),
         }
+    }
+
+    /// Like [`VideoSurface::ensure`], but the texture may be larger than `width`×`height`: the
+    /// caller draws into its top-left corner and shows only that part. While the size keeps
+    /// changing (the window or the sidebar being resized) the texture is only ever grown, with
+    /// room to spare, instead of being re-created on every step; once the size has settled, a
+    /// texture much larger than needed is shrunk to fit. Returns true if it was (re)created.
+    pub fn ensure_room(&mut self, width: u32, height: u32) -> bool {
+        let (width, height) = (width.max(1), height.max(1));
+        let now = Instant::now();
+        let was_steady = now.duration_since(self.wanted_since) >= SETTLE;
+        if self.wanted != (width, height) {
+            self.wanted = (width, height);
+            self.wanted_since = now;
+        }
+        let steady = now.duration_since(self.wanted_since) >= SETTLE;
+        let (tw, th) = self.size;
+        let fits = self.texture.is_some() && tw >= width && th >= height;
+        let wasteful = u64::from(tw) * u64::from(th) > u64::from(width) * u64::from(height) * 3 / 2;
+        let size = if !fits {
+            if was_steady || self.texture.is_none() {
+                // The first texture, or a single change (full screen, a maximize): exactly
+                // what is needed.
+                (width, height)
+            } else {
+                // Still changing: grow with room for the next steps.
+                let roomy = |want: u32, have: u32| {
+                    if want <= have {
+                        have
+                    } else {
+                        (want + (want / 4).max(256)).next_multiple_of(64)
+                    }
+                };
+                (roomy(width, tw), roomy(height, th))
+            }
+        } else if steady && wasteful {
+            (width, height)
+        } else {
+            self.age_retired();
+            return false;
+        };
+        self.ensure(size.0, size.1)
     }
 
     /// Makes sure the texture is `width`×`height`. Returns true if it was (re)created, in which

@@ -218,6 +218,13 @@ export global Theme {
     out property <duration> tab-motion: 200ms;
 }
 
+// True while the window is being resized (set from Rust, cleared shortly after the last size
+// change). Sizes that follow the window then jump straight to their new value instead of
+// animating, so the layout keeps up with the pointer.
+export global WindowResize {
+    in property <bool> active;
+}
+
 // cubic-bezier curves used across the UI
 export global Ease {
     out property <easing> decelerate: cubic-bezier(0, 0, 0.2, 1);

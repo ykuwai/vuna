@@ -30,6 +30,9 @@ use vuna_core::{PlayerCommand, SeekTarget, TabId};
 
 slint::include_modules!();
 
+/// The window counts as being resized until this long after its last size change.
+const RESIZE_SETTLE: Duration = Duration::from_millis(150);
+
 /// A second click within this time makes a double click (full screen) instead of play/pause.
 const DOUBLE_CLICK: Duration = Duration::from_millis(280);
 
@@ -198,7 +201,9 @@ fn main() -> Result<(), slint::PlatformError> {
                                     surface::VideoSurface::new(*get_proc_address)
                                 });
                                 if ui.get_has_media() {
-                                    if s.ensure(width, height)
+                                    // The texture may be larger than the video: mpv draws into
+                                    // its top-left corner, which the Image clips out.
+                                    if s.ensure_room(width, height)
                                         && let Some(image) = s.image()
                                     {
                                         // Not during rendering: next turn of the event loop.
@@ -209,13 +214,12 @@ fn main() -> Result<(), slint::PlatformError> {
                                             }
                                         });
                                     }
-                                    let (w, h) = s.size();
                                     app.tab_mut().render_into(
                                         *get_proc_address,
                                         &weak,
                                         s.fbo_id(),
-                                        w,
-                                        h,
+                                        width,
+                                        height,
                                         false,
                                     );
                                     s.restore_window_target(size.width, size.height);
@@ -277,10 +281,25 @@ fn main() -> Result<(), slint::PlatformError> {
     // Raw window events: pointer enter/leave/move for the controls, and file drops.
     {
         let app = app.clone();
+        let weak = ui.as_weak();
+        let resize_done = slint::Timer::default();
         ui.window().on_winit_window_event(move |_, event| {
             use winit::event::WindowEvent as E;
             if let E::ThemeChanged(theme) = event {
                 appearance::winit_theme_changed(*theme);
+            }
+            // While the window is being resized, layout that follows its size jumps straight to
+            // the new place instead of easing there (it would trail behind the pointer).
+            if let E::Resized(_) = event
+                && let Some(ui) = weak.upgrade()
+            {
+                ui.global::<WindowResize>().set_active(true);
+                let weak = weak.clone();
+                resize_done.start(slint::TimerMode::SingleShot, RESIZE_SETTLE, move || {
+                    if let Some(ui) = weak.upgrade() {
+                        ui.global::<WindowResize>().set_active(false);
+                    }
+                });
             }
             let Ok(mut app) = app.try_borrow_mut() else {
                 return EventResult::Propagate;
