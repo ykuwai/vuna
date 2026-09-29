@@ -77,6 +77,7 @@ pub struct Pacer {
     fallback: slint::Timer,
     /// Redraws after a dropped repeat, if no frame came in the meantime.
     catch_up: slint::Timer,
+    catching_up: Cell<bool>,
     /// End and size of the last frame (its start while it is being drawn).
     last_frame: Cell<Option<(Instant, (u32, u32))>>,
 }
@@ -92,6 +93,7 @@ impl Pacer {
             answer_queued: Cell::new(false),
             fallback: slint::Timer::default(),
             catch_up: slint::Timer::default(),
+            catching_up: Cell::new(false),
             last_frame: Cell::new(None),
         })
     }
@@ -127,25 +129,32 @@ impl Pacer {
             }
             E::RedrawRequested => {
                 on_redraw_requested();
+                // The catch-up redraw below always draws.
+                if self.catching_up.take() {
+                    return EventResult::Propagate;
+                }
                 if let Some(wait) = self.repeat_wait(window) {
                     note(|| "dropped a repeat redraw".into());
                     // Whatever changed still gets drawn: ask again once the wait is over,
                     // unless a frame comes first (the next size).
-                    let frame = self.last_frame.get().map(|(at, _)| at);
-                    let pacer = Rc::downgrade(self);
-                    self.catch_up
-                        .start(slint::TimerMode::SingleShot, wait, move || {
-                            let Some(p) = pacer.upgrade() else { return };
-                            if p.last_frame.get().map(|(at, _)| at) != frame {
-                                return;
-                            }
-                            if let Some(ui) = p.ui.upgrade() {
-                                ui.window()
-                                    .with_winit_window(|w: &winit::window::Window| {
-                                        w.request_redraw()
-                                    });
-                            }
-                        });
+                    if !self.catch_up.running() {
+                        let frame = self.last_frame.get().map(|(at, _)| at);
+                        let pacer = Rc::downgrade(self);
+                        self.catch_up
+                            .start(slint::TimerMode::SingleShot, wait, move || {
+                                let Some(p) = pacer.upgrade() else { return };
+                                if p.last_frame.get().map(|(at, _)| at) != frame {
+                                    return;
+                                }
+                                if let Some(ui) = p.ui.upgrade() {
+                                    p.catching_up.set(true);
+                                    ui.window()
+                                        .with_winit_window(|w: &winit::window::Window| {
+                                            w.request_redraw()
+                                        });
+                                }
+                            });
+                    }
                     return EventResult::PreventDefault;
                 }
             }
