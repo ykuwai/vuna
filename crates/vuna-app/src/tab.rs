@@ -204,13 +204,15 @@ impl Tab {
                 bookmark: None,
                 scene: false,
                 mine: false,
+                favorite: false,
             })
             .chain(self.bookmarks.iter().map(|b| Marker {
                 time: b.time,
                 title: b.title.clone(),
                 bookmark: Some(b.id),
                 scene: b.kind == vuna_core::BookmarkKind::Scene,
-                mine: b.kind == vuna_core::BookmarkKind::User || b.favorite,
+                mine: b.kind == vuna_core::BookmarkKind::User,
+                favorite: b.favorite,
             }))
             .collect();
         m.sort_by(|a, b| a.time.total_cmp(&b.time));
@@ -261,8 +263,10 @@ pub struct Marker {
     pub bookmark: Option<i64>,
     /// Found by scene detection (shown as "Scene N" until renamed).
     pub scene: bool,
-    /// The user's own: added by them, or a scene they starred. Drawn stronger than plain scenes.
+    /// Added by the user (not found by scene detection): a filled mark.
     pub mine: bool,
+    /// Starred in the chapter list: a yellow star.
+    pub favorite: bool,
 }
 
 impl Marker {
@@ -291,6 +295,42 @@ pub fn marker_labels(markers: &[Marker], bookmark_word: &str, scene_word: &str) 
         .collect()
 }
 
+/// Scene cuts worth a chapter: every chapter lasts at least a hundredth of the video, kept
+/// between 5 and 30 seconds, so a flurry of cuts (a montage, flashes) doesn't make chapters a
+/// couple of seconds long. Earlier cuts win; a cut too close to the end is dropped too.
+/// `fixed` are marks that stay whatever happens (the user's bookmarks, starred scenes): no cut
+/// is kept that close to one of them either. `duration` 0 (unknown yet) uses the 5-second floor.
+pub fn chapter_cuts(cuts: &[f64], duration: f64, fixed: &[f64]) -> Vec<f64> {
+    let min_len = (duration / 100.0).clamp(5.0, 30.0);
+    let mut sorted: Vec<f64> = cuts.iter().copied().filter(|t| t.is_finite()).collect();
+    sorted.sort_by(f64::total_cmp);
+    let mut kept = Vec::new();
+    let mut last = 0.0;
+    for t in sorted {
+        let before_end = duration <= 0.0 || duration - t >= min_len;
+        let clear_of_fixed = fixed.iter().all(|f| (t - f).abs() >= min_len);
+        let after = fixed
+            .iter()
+            .copied()
+            .filter(|f| *f <= t)
+            .fold(last, f64::max);
+        if t - after >= min_len && before_end && clear_of_fixed {
+            kept.push(t);
+            last = t;
+        }
+    }
+    kept
+}
+
+/// Times of the bookmarks a new scene scan keeps: the user's own and starred scenes.
+pub fn kept_marks(bookmarks: &[vuna_core::Bookmark]) -> Vec<f64> {
+    bookmarks
+        .iter()
+        .filter(|b| b.kind == vuna_core::BookmarkKind::User || b.favorite)
+        .map(|b| b.time)
+        .collect()
+}
+
 /// State of a scene scan: events arrive from the detector thread.
 pub struct SceneScan {
     pub _detector: vuna_player::SceneDetector,
@@ -298,4 +338,32 @@ pub struct SceneScan {
     pub cuts: Vec<f64>,
     pub progress: f32,
     pub saved_cuts: usize,
+}
+
+#[cfg(test)]
+mod chapter_tests {
+    use super::chapter_cuts;
+
+    #[test]
+    fn short_chapters_are_merged() {
+        // A one-minute video: at least 5 s per chapter.
+        let cuts = [2.0, 6.0, 8.0, 9.5, 15.0, 17.0, 40.0, 57.0];
+        assert_eq!(chapter_cuts(&cuts, 60.0, &[]), [6.0, 15.0, 40.0]);
+    }
+
+    #[test]
+    fn kept_marks_count_as_chapter_starts() {
+        // A starred scene at 15 s: no cut within 5 s of it, and the next one counts from it.
+        let cuts = [6.0, 12.0, 18.0, 21.0, 30.0];
+        assert_eq!(chapter_cuts(&cuts, 60.0, &[15.0]), [6.0, 21.0, 30.0]);
+    }
+
+    #[test]
+    fn scales_with_length() {
+        // Two hours: 30 s (the cap), not 72.
+        let cuts = [20.0, 45.0, 70.0, 120.0];
+        assert_eq!(chapter_cuts(&cuts, 7200.0, &[]), [45.0, 120.0]);
+        // Unknown duration: the 5 s floor, nothing dropped at the end.
+        assert_eq!(chapter_cuts(&[3.0, 6.0, 7.0, 99.0], 0.0, &[]), [6.0, 99.0]);
+    }
 }

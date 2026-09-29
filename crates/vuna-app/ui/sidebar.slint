@@ -340,17 +340,14 @@ export component AppSidebar inherits Rectangle {
                 }
             }
         }
-        open-item := NavItem {
+        // The rail has no "Folders" heading with its +, so it gets its own button (opening the
+        // same menu beside the rail).
+        if root.collapsed: NavItem {
             icon: Icons.new-folder;
             text: @tr("Open folder");
-            collapsed: root.collapsed;
+            collapsed: true;
             clicked => {
-                // Beside the rail, under the row when expanded.
-                if root.collapsed {
-                    root.add-folder(open-item.absolute-position.x + open-item.width + 8px, open-item.absolute-position.y);
-                } else {
-                    root.add-folder(open-item.absolute-position.x + 8px, open-item.absolute-position.y + open-item.height + 4px);
-                }
+                root.add-folder(self.absolute-position.x + self.width + 8px, self.absolute-position.y);
             }
         }
         Rectangle {

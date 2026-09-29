@@ -322,13 +322,8 @@ impl App {
                     ..item("jump")
                 }];
                 // Chapters from the file itself can't be changed.
-                let scene = bookmark.and_then(|id| {
-                    self.tab()
-                        .bookmarks
-                        .iter()
-                        .find(|b| b.id == id && b.kind == vuna_core::BookmarkKind::Scene)
-                });
-                if let Some(b) = scene {
+                let mark = bookmark.and_then(|id| self.tab().bookmarks.iter().find(|b| b.id == id));
+                if let Some(b) = mark {
                     items.push(item(if b.favorite {
                         "unstar-chapter"
                     } else {

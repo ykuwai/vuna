@@ -96,6 +96,7 @@ pub fn sync(app: &App) {
                 bookmark: false,
                 scene: false,
                 mine: false,
+                favorite: false,
                 editable: !removable,
                 removable,
                 has_thumb: thumb.is_some(),
@@ -153,6 +154,7 @@ pub fn sync(app: &App) {
             bookmark: m.bookmark.is_some(),
             scene: m.scene,
             mine: m.mine,
+            favorite: m.favorite,
             editable: m.bookmark.is_some(),
             removable: m.bookmark.is_some(),
             has_thumb: false,
@@ -260,11 +262,12 @@ fn segments(app: &App) -> Vec<Segment> {
         end: 1.0,
         bookmark: false,
         mine: false,
+        favorite: false,
     }];
     if duration <= 0.0 {
         return full;
     }
-    let mut starts: Vec<(f64, bool, bool)> = app
+    let mut starts: Vec<(f64, bool, bool, bool)> = app
         .tab()
         .markers()
         .into_iter()
@@ -273,6 +276,7 @@ fn segments(app: &App) -> Vec<Segment> {
                 (m.time / duration).clamp(0.0, 1.0),
                 m.bookmark.is_some(),
                 m.mine,
+                m.favorite,
             )
         })
         .filter(|(t, ..)| *t < 1.0)
@@ -283,11 +287,12 @@ fn segments(app: &App) -> Vec<Segment> {
         if same {
             b.1 |= a.1;
             b.2 |= a.2;
+            b.3 |= a.3;
         }
         same
     });
     if starts.first().is_none_or(|(t, ..)| *t > 0.0) {
-        starts.insert(0, (0.0, false, false));
+        starts.insert(0, (0.0, false, false, false));
     }
     if starts.len() < 2 {
         return full;
@@ -295,11 +300,12 @@ fn segments(app: &App) -> Vec<Segment> {
     starts
         .iter()
         .enumerate()
-        .map(|(i, &(s, bookmark, mine))| Segment {
+        .map(|(i, &(s, bookmark, mine, favorite))| Segment {
             start: s as f32,
             end: starts.get(i + 1).map(|n| n.0).unwrap_or(1.0) as f32,
             bookmark,
             mine,
+            favorite,
         })
         .collect()
 }
@@ -308,7 +314,11 @@ fn segments_changed(current: &ModelRc<Segment>, new: &[Segment]) -> bool {
     use slint::Model;
     current.row_count() != new.len()
         || current.iter().zip(new).any(|(a, b)| {
-            a.start != b.start || a.end != b.end || a.bookmark != b.bookmark || a.mine != b.mine
+            a.start != b.start
+                || a.end != b.end
+                || a.bookmark != b.bookmark
+                || a.mine != b.mine
+                || a.favorite != b.favorite
         })
 }
 

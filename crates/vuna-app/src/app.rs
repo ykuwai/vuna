@@ -540,7 +540,12 @@ impl App {
             if (scan.cuts.len() != scan.saved_cuts || done)
                 && let (Some(lib), Some(media)) = (&lib, &tab.media)
             {
-                match lib.replace_scene_bookmarks(media, &scan.cuts) {
+                let cuts = crate::tab::chapter_cuts(
+                    &scan.cuts,
+                    tab.state.duration(),
+                    &crate::tab::kept_marks(&tab.bookmarks),
+                );
+                match lib.replace_scene_bookmarks(media, &cuts) {
                     Ok(_) => {
                         scan.saved_cuts = scan.cuts.len();
                         tab.bookmarks = lib.bookmarks(media).unwrap_or_default();
@@ -563,7 +568,12 @@ impl App {
             Some(scan) => format!(
                 "{scanning_word} {:.0}% · {} {found_word}",
                 scan.progress * 100.0,
-                scan.cuts.len()
+                crate::tab::chapter_cuts(
+                    &scan.cuts,
+                    self.tab().state.duration(),
+                    &crate::tab::kept_marks(&self.tab().bookmarks)
+                )
+                .len()
             ),
             None => String::new(),
         }
@@ -1409,8 +1419,8 @@ impl App {
         self.reload_bookmarks();
     }
 
-    /// The mark in the chapter list: stars a detected scene (it then survives another scene
-    /// scan and is drawn like the user's own bookmarks) or unstars it.
+    /// The mark in the chapter list: stars a bookmark (a yellow star; a starred scene survives
+    /// another scene scan) or unstars it.
     pub fn toggle_bookmark_favorite(&mut self, id: i64) {
         let Some(favorite) = self
             .tab()

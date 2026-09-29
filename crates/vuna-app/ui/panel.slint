@@ -15,7 +15,8 @@ export struct PanelItem {
     current: bool,
     bookmark: bool,   // a user or scene bookmark rather than a chapter from the file
     scene: bool,      // found by scene detection: its mark can be clicked to star it
-    mine: bool,       // added or starred by the user: a filled mark
+    mine: bool,       // added by the user: a filled mark
+    favorite: bool,   // starred: a yellow star
     editable: bool,   // can be renamed here
     removable: bool,  // can be deleted here
     has-thumb: bool,  // "up next" style row with a thumbnail
@@ -138,22 +139,26 @@ component Row inherits Rectangle {
         }
         if !root.item.has-thumb: Rectangle {
             width: 22px;
-            // The mark: filled for the user's own, an outline for a detected scene. Clicking a
-            // scene's mark stars it (kept when scenes are detected again) or unstars it.
+            // The mark: an outline bookmark for a detected scene, a filled one for a bookmark the
+            // user added, a yellow star once starred. Hovering the mark previews the star;
+            // clicking stars or unstars (a starred scene is kept when scenes are detected again).
             if root.item.bookmark: Rectangle {
                 width: 26px;
                 height: 26px;
                 x: -2px;
                 border-radius: 13px;
-                background: root.item.scene && star-ta.has-hover ? #ffffff1f : transparent;
+                background: star-ta.has-hover ? #ffffff1f : transparent;
                 Image {
-                    source: root.item.mine || (root.item.scene && star-ta.has-hover) ? Icons.bookmark : Icons.bookmark-outline;
+                    source: root.item.favorite || star-ta.has-hover ? Icons.star
+                        : root.item.mine ? Icons.bookmark : Icons.bookmark-outline;
                     width: 16px;
                     height: 16px;
-                    colorize: root.item.mine ? Theme.accent : star-ta.has-hover ? #ffffffe6 : #ffffff80;
+                    colorize: root.item.favorite ? Theme.star
+                        : star-ta.has-hover ? #ffc940b3
+                        : root.item.mine ? Theme.accent : #ffffff80;
                 }
                 star-ta := TouchArea {
-                    enabled: root.item.scene && !root.editing;
+                    enabled: !root.editing;
                     mouse-cursor: self.enabled ? MouseCursor.pointer : MouseCursor.default;
                     clicked => {
                         root.star();

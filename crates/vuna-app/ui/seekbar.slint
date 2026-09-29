@@ -7,7 +7,8 @@ export struct Segment {
     start: float,   // 0..1
     end: float,     // 0..1
     bookmark: bool, // the segment starts at a bookmark (user or scene)
-    mine: bool,     // ...one the user added or starred: drawn in the accent color
+    mine: bool,     // ...one the user added: drawn in the accent color
+    favorite: bool, // ...a starred one: drawn in the star yellow
 }
 
 export component SeekBar inherits Rectangle {
@@ -71,13 +72,13 @@ export component SeekBar inherits Rectangle {
     // accent color; plain detected scenes stay faint.
     for seg[i] in root.segments: Rectangle {
         visible: seg.bookmark;
-        property <length> d: seg.mine ? 7px : 5px;
+        property <length> d: seg.favorite || seg.mine ? 7px : 5px;
         x: seg.start * root.width - self.d / 2;
         y: root.height / 2 - 5px - self.d;
         width: self.d;
         height: self.d;
         border-radius: self.d / 2;
-        background: seg.mine ? Theme.accent : #ffffffa6;
+        background: seg.favorite ? Theme.star : seg.mine ? Theme.accent : #ffffffa6;
         drop-shadow-blur: 2px;
         drop-shadow-color: #00000080;
     }

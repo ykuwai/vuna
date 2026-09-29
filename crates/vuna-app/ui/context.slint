@@ -164,8 +164,9 @@ export component ContextMenu inherits Rectangle {
         if action == "playlist" { return Icons.playlist; }
         if action == "close-others" { return Icons.close-others; }
         if action == "thumbnail" { return Icons.image; }
-        if action == "chapter" || action == "star-chapter" { return Icons.bookmark; }
-        if action == "unstar-chapter" { return Icons.bookmark-outline; }
+        if action == "chapter" { return Icons.bookmark; }
+        if action == "star-chapter" { return Icons.star-outline; }
+        if action == "unstar-chapter" { return Icons.star; }
         if action == "copy-time" || action == "copy-path" { return Icons.copy; }
         if action == "reveal" || action == "save-folder" || action == "add-suggested" { return Icons.folder; }
         if action == "choose-folder" { return Icons.new-folder; }
