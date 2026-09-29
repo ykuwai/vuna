@@ -3,6 +3,7 @@
 
 mod app;
 mod appearance;
+mod chapter_thumbs;
 mod folder;
 mod home;
 mod instance;
