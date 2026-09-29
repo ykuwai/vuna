@@ -38,6 +38,11 @@ pub fn handle(app: &mut App, text: &str, ctrl: bool, shift: bool, alt: bool, met
     // Chapter jumps: Ctrl+←/→ on Windows/Linux, ⌥+←/→ on macOS.
     let chapter_mod = if cfg!(target_os = "macos") { alt } else { ctrl };
 
+    // Esc closes one thing at a time, the one in front first: on Home as well as over a video.
+    if is(text, Key::Escape) {
+        return escape(app);
+    }
+
     // Ctrl+Shift+C: copy the playing file's path.
     if cmd && shift && text.eq_ignore_ascii_case("c") {
         if let Some(path) = app.current_path().filter(|_| ui.get_has_media()) {
@@ -96,19 +101,10 @@ pub fn handle(app: &mut App, text: &str, ctrl: bool, shift: bool, alt: bool, met
         ui.set_shortcuts_open(!ui.get_shortcuts_open());
         return true;
     }
-    if ui.get_shortcuts_open() && is(text, Key::Escape) {
-        ui.set_shortcuts_open(false);
-        return true;
-    }
     // / : the search box, like YouTube (also while a video plays). The keys inside the box
     // (↑ ↓ Enter Esc) are handled by the box itself.
     if text == "/" && !cmd && !alt {
         app.focus_search();
-        return true;
-    }
-    // Esc on the search results: back to where the search started.
-    if is(text, Key::Escape) && app.on_search_page() && !ui.get_menu_open() {
-        app.search_cancel();
         return true;
     }
     if !ui.get_has_media() {
@@ -195,19 +191,6 @@ pub fn handle(app: &mut App, text: &str, ctrl: bool, shift: bool, alt: bool, met
             }
         }
         "f" => app.toggle_fullscreen(),
-        t if is(t, Key::Escape) => {
-            if ui.get_menu_open() {
-                ui.set_menu_open(false);
-            } else if ui.get_settings_open() {
-                ui.set_settings_open(false);
-            } else if ui.get_panel_open() {
-                ui.set_panel_open(false);
-            } else if ui.window().is_fullscreen() {
-                app.toggle_fullscreen();
-            } else {
-                return false;
-            }
-        }
         "c" => {
             let has_subs = app.state().tracks_of(TrackKind::Subtitle).next().is_some();
             if !has_subs {
@@ -263,5 +246,32 @@ pub fn handle(app: &mut App, text: &str, ctrl: bool, shift: bool, alt: bool, met
         _ => return false,
     }
     app.poke();
+    true
+}
+
+/// Esc: closes the frontmost open thing and only that one, so pressing it again works through
+/// the layers (a menu, then settings or the shortcut list, the player's settings menu, the side
+/// panel, the search results, full screen). Text fields (the search box, a name being typed in
+/// a menu) handle their own Esc before this.
+fn escape(app: &mut App) -> bool {
+    let ui = app.ui();
+    if ui.get_menu_open() {
+        ui.set_menu_open(false);
+    } else if ui.get_prefs_open() {
+        // Settings are drawn over the shortcut list.
+        ui.set_prefs_open(false);
+    } else if ui.get_shortcuts_open() {
+        ui.set_shortcuts_open(false);
+    } else if ui.get_settings_open() && ui.get_has_media() {
+        ui.set_settings_open(false);
+    } else if ui.get_panel_open() && ui.get_has_media() {
+        ui.set_panel_open(false);
+    } else if app.on_search_page() {
+        app.search_cancel();
+    } else if ui.window().is_fullscreen() {
+        app.toggle_fullscreen();
+    } else {
+        return false;
+    }
     true
 }
