@@ -609,27 +609,43 @@ fn thumbnail_time_round_trip() {
 // --- history edits ----------------------------------------------------------------------------
 
 #[test]
-fn remove_from_history_forgets_paths_and_position_only() {
+fn remove_from_history_forgets_position_and_unused_paths() {
     let (_dir, lib) = open_temp();
-    let (m, other) = (id(1), id(2));
+    let (m, other, plain) = (id(1), id(2), id(3));
     lib.record_open(&m, Path::new("/v/a.mkv"), "Keep me", Some(600.0))
         .unwrap();
     lib.record_open(&m, Path::new("/nas/a.mkv"), "", None)
         .unwrap();
     lib.record_open(&other, Path::new("/v/b.mkv"), "Other", None)
         .unwrap();
+    lib.record_open(&plain, Path::new("/w/c.mkv"), "Plain", None)
+        .unwrap();
     lib.save_position(&m, 100.0, None, true).unwrap();
     lib.save_position(&other, 5.0, None, true).unwrap();
+    lib.save_position(&plain, 9.0, None, true).unwrap();
     let bm = lib.add_bookmark(&m, 50.0, Some("chapter")).unwrap();
     lib.set_favorite(&m, true).unwrap();
     lib.set_thumbnail_time(&m, Some(42.0)).unwrap();
 
     lib.remove_from_history(&m).unwrap();
+    lib.remove_from_history(&plain).unwrap();
+    // Both leave the history, the recent folders and their resume position.
     assert_eq!(media_of(&lib.search("", 10).unwrap()), vec![other.clone()]);
-    assert_eq!(lib.search("keep", 10).unwrap(), vec![]);
-    assert_eq!(lib.search("chapter", 10).unwrap(), vec![]);
-    assert_eq!(lib.paths(&m).unwrap(), Vec::<PathBuf>::new());
+    assert_eq!(media_of(&lib.history(10, 0).unwrap()), vec![other.clone()]);
+    assert_eq!(folders(&lib.recent_folders(10).unwrap()), paths(&["/v"]));
     assert_eq!(lib.playback(&m).unwrap(), None);
+    assert_eq!(lib.playback(&plain).unwrap(), None);
+    // A media in neither a playlist nor the favorites keeps no path: it cannot be found.
+    assert_eq!(lib.paths(&plain).unwrap(), Vec::<PathBuf>::new());
+    assert_eq!(lib.search("plain", 10).unwrap(), vec![]);
+    // A favorite keeps where it lives, so the favorites still list it and a search finds it.
+    assert_eq!(lib.paths(&m).unwrap(), paths(&["/nas/a.mkv", "/v/a.mkv"]));
+    assert_eq!(media_of(&lib.favorites(10, 0).unwrap()), vec![m.clone()]);
+    assert_eq!(media_of(&lib.search("keep", 10).unwrap()), vec![m.clone()]);
+    assert_eq!(
+        media_of(&lib.search("chapter", 10).unwrap()),
+        vec![m.clone()]
+    );
     assert_eq!(lib.bookmarks(&m).unwrap(), vec![bm.clone()]);
     assert!(lib.is_favorite(&m).unwrap());
     assert_eq!(lib.thumbnail_time(&m).unwrap(), Some(42.0));
@@ -640,23 +656,31 @@ fn remove_from_history_forgets_paths_and_position_only() {
     // Idempotent, and unknown media is fine.
     lib.remove_from_history(&m).unwrap();
     lib.remove_from_history(&id(9)).unwrap();
+    assert_eq!(media_of(&lib.history(10, 0).unwrap()), vec![other.clone()]);
 
     // Opening it again brings it back with what was kept.
     lib.record_open(&m, Path::new("/v/a.mkv"), "", None)
         .unwrap();
     let hit = lib.search("", 10).unwrap().remove(0);
     assert_eq!(hit.media, m);
+    assert_eq!(hit.path, PathBuf::from("/v/a.mkv"));
     assert_eq!(hit.title, "Keep me");
     assert_eq!(hit.duration, Some(600.0));
     assert_eq!(hit.thumbnail_time, Some(42.0));
     assert_eq!(lib.bookmarks(&m).unwrap(), vec![bm]);
     assert_eq!(lib.playback(&m).unwrap(), None);
+
+    // Out of the history and no longer a favorite: nothing keeps its paths.
+    lib.remove_from_history(&m).unwrap();
+    lib.set_favorite(&m, false).unwrap();
+    assert_eq!(lib.paths(&m).unwrap(), Vec::<PathBuf>::new());
+    assert_eq!(lib.search("keep", 10).unwrap(), vec![]);
 }
 
-/// Everything `clear_history` may touch or must keep, for media 1..=5.
+/// Everything `clear_history` may touch or must keep, for media 1..=6.
 fn history_snapshot(lib: &Library) -> String {
     let mut out = String::new();
-    for n in 1..=5 {
+    for n in 1..=6 {
         let m = id(n);
         let playback = lib
             .playback(&m)
@@ -693,9 +717,12 @@ fn history_snapshot(lib: &Library) -> String {
 }
 
 /// A library with a bit of everything: media with several paths, positions, bookmarks,
-/// favorites, a playlist, a thumbnail choice, folders, and a media with a position but no path.
+/// favorites, a playlist, a thumbnail choice, folders, a media with a position but no path, and
+/// one watched media in neither a playlist nor the favorites.
 fn populated() -> (tempfile::TempDir, Library) {
     let (dir, lib) = open_temp();
+    lib.record_open(&id(6), Path::new("/x/f.mkv"), "F", None)
+        .unwrap();
     lib.record_open(&id(1), Path::new("/v/a.mkv"), "A", Some(600.0))
         .unwrap();
     lib.record_open(&id(1), Path::new("/nas/a.mkv"), "", None)
@@ -749,6 +776,20 @@ fn clear_history_is_remove_from_history_for_every_item() {
     assert_eq!(cleared.playlists_containing(&id(1)).unwrap().len(), 1);
     assert_eq!(cleared.saved_folders().unwrap().len(), 1);
     assert!(cleared.is_folder_hidden(Path::new("/hidden")).unwrap());
+    // Media in a playlist or the favorites keep their paths and stay listed there; the rest
+    // keep none.
+    assert_eq!(
+        cleared.paths(&id(1)).unwrap(),
+        paths(&["/nas/a.mkv", "/v/a.mkv"])
+    );
+    assert_eq!(cleared.paths(&id(6)).unwrap(), Vec::<PathBuf>::new());
+    assert_eq!(cleared.search("f.mkv", 10).unwrap(), vec![]);
+    let list = cleared.playlists().unwrap()[0].id;
+    assert_eq!(
+        media_of(&cleared.playlist_items(list).unwrap()),
+        vec![id(1), id(3)]
+    );
+    assert_eq!(media_of(&cleared.favorites(10, 0).unwrap()), vec![id(2)]);
 
     // Idempotent, also on an empty library.
     cleared.clear_history().unwrap();
@@ -1125,13 +1166,19 @@ fn favorites_use_the_latest_path_and_skip_pathless_media() {
     assert_eq!(media_of(&favorites), vec![a.clone()]);
     assert_eq!(favorites[0].path, PathBuf::from("/nas/a.mkv"));
 
-    // Forgotten from history: hidden but still a favorite.
+    // Forgotten from history: out of it, but still listed at the same path.
     lib.remove_from_history(&a).unwrap();
-    assert_eq!(lib.favorites(10, 0).unwrap(), vec![]);
-    assert!(lib.is_favorite(&a).unwrap());
-    lib.record_open(&never_opened, Path::new("/v/b.mkv"), "", None)
+    assert_eq!(lib.history(10, 0).unwrap(), vec![]);
+    let favorites = lib.favorites(10, 0).unwrap();
+    assert_eq!(media_of(&favorites), vec![a.clone()]);
+    assert_eq!(favorites[0].path, PathBuf::from("/nas/a.mkv"));
+    // A path remembered without opening the file lists it too.
+    lib.remember_path(&never_opened, Path::new("/v/b.mkv"))
         .unwrap();
-    assert_eq!(media_of(&lib.favorites(10, 0).unwrap()), vec![never_opened]);
+    assert_eq!(
+        media_of(&lib.favorites(10, 0).unwrap()),
+        vec![never_opened, a]
+    );
 }
 
 #[test]
@@ -1287,27 +1334,29 @@ fn move_in_playlist_reorders() {
 fn playlist_hides_media_without_a_path() {
     let (_dir, lib) = open_temp();
     let (a, b, c) = (id(1), id(2), id(3));
-    open_all(&lib, &[&a, &b, &c]);
+    open_all(&lib, &[&c]);
     let list = lib.create_playlist("P").unwrap();
     for m in [&a, &b, &c] {
         lib.add_to_playlist(list, m).unwrap();
     }
-    lib.remove_from_history(&a).unwrap();
-    lib.remove_from_history(&b).unwrap();
+    // Neither opened nor remembered: kept but not listed.
     let order = |lib: &Library| media_of(&lib.playlist_items(list).unwrap());
     assert_eq!(order(&lib), vec![c.clone()]);
     let p = lib.playlists().unwrap().remove(0);
     assert_eq!((p.count, p.cover), (1, Some(c.clone())));
     assert_eq!(lib.playlists_containing(&a).unwrap(), vec![list]);
 
-    // A media added without ever being opened is kept but not listed.
+    // Leaving the history does not hide a listed item.
+    lib.remove_from_history(&c).unwrap();
+    assert_eq!(lib.history(10, 0).unwrap(), vec![]);
+    assert_eq!(order(&lib), vec![c.clone()]);
+
     let never_opened = id(4);
     lib.add_to_playlist(list, &never_opened).unwrap();
     assert_eq!(order(&lib), vec![c.clone()]);
 
     // Indexes refer to the listed items.
-    lib.record_open(&b, Path::new("/v/b2.mkv"), "", None)
-        .unwrap();
+    lib.remember_path(&b, Path::new("/v/b2.mkv")).unwrap();
     assert_eq!(order(&lib), vec![b.clone(), c.clone()]);
     lib.move_in_playlist(list, &c, 0).unwrap();
     assert_eq!(order(&lib), vec![c.clone(), b.clone()]);
@@ -1317,6 +1366,135 @@ fn playlist_hides_media_without_a_path() {
     // Hidden items come back where they were.
     open_all(&lib, &[&a, &never_opened]);
     assert_eq!(order(&lib), vec![a, b, c, never_opened]);
+}
+
+#[test]
+fn remembered_media_are_listed_but_not_watched() {
+    let (_dir, lib) = open_temp();
+    let (x, watched) = (id(1), id(2));
+    lib.record_open(&watched, Path::new("/v/w.mkv"), "W", None)
+        .unwrap();
+    // Added from a folder page without being opened.
+    let list = lib.create_playlist("P").unwrap();
+    lib.remember_path(&x, Path::new("/dl/clip.mkv")).unwrap();
+    lib.add_to_playlist(list, &x).unwrap();
+    lib.set_favorite(&x, true).unwrap();
+
+    let items = lib.playlist_items(list).unwrap();
+    assert_eq!(media_of(&items), vec![x.clone()]);
+    assert_eq!(items[0].path, PathBuf::from("/dl/clip.mkv"));
+    assert_eq!(items[0].title, "");
+    let p = lib.playlists().unwrap().remove(0);
+    assert_eq!((p.count, p.cover), (1, Some(x.clone())));
+    assert_eq!(media_of(&lib.favorites(10, 0).unwrap()), vec![x.clone()]);
+    // Not watched: not in the history, `search("")` or the recent folders...
+    assert_eq!(
+        media_of(&lib.history(10, 0).unwrap()),
+        vec![watched.clone()]
+    );
+    assert_eq!(
+        media_of(&lib.search("", 10).unwrap()),
+        vec![watched.clone()]
+    );
+    assert_eq!(folders(&lib.recent_folders(10).unwrap()), paths(&["/v"]));
+    // ...but part of the library, so a search finds it.
+    assert_eq!(media_of(&lib.search("clip", 10).unwrap()), vec![x.clone()]);
+    assert_eq!(lib.playback(&x).unwrap(), None);
+
+    // Opening it puts it in the history.
+    lib.record_open(&x, Path::new("/dl/clip.mkv"), "Clip", None)
+        .unwrap();
+    assert_eq!(media_of(&lib.history(10, 0).unwrap()), vec![x, watched]);
+    assert_eq!(
+        folders(&lib.recent_folders(10).unwrap()),
+        paths(&["/dl", "/v"])
+    );
+}
+
+#[test]
+fn remember_path_leaves_known_paths_alone() {
+    let (_dir, lib) = open_temp();
+    let (a, b) = (id(1), id(2));
+    lib.record_open(&a, Path::new("/v/a.mkv"), "A", None)
+        .unwrap();
+    lib.record_open(&b, Path::new("/v/b.mkv"), "B", None)
+        .unwrap();
+    let before = lib.history(10, 0).unwrap();
+    assert_eq!(media_of(&before), vec![b.clone(), a.clone()]);
+
+    // A path already opened stays watched and keeps its recency.
+    lib.remember_path(&a, Path::new("/v/a.mkv")).unwrap();
+    assert_eq!(lib.history(10, 0).unwrap(), before);
+
+    // A new place (the file was moved outside vuna): the history keeps the opened path, while
+    // the favorites show where the file was seen last.
+    lib.remember_path(&a, Path::new("/moved/a.mkv")).unwrap();
+    lib.set_favorite(&a, true).unwrap();
+    assert_eq!(lib.history(10, 0).unwrap(), before);
+    assert_eq!(
+        lib.favorites(10, 0).unwrap()[0].path,
+        PathBuf::from("/moved/a.mkv")
+    );
+    assert_eq!(lib.paths(&a).unwrap(), paths(&["/moved/a.mkv", "/v/a.mkv"]));
+    assert_eq!(folders(&lib.recent_folders(10).unwrap()), paths(&["/v"]));
+
+    // Remembering again changes nothing.
+    lib.remember_path(&a, Path::new("/v/a.mkv")).unwrap();
+    assert_eq!(lib.paths(&a).unwrap(), paths(&["/moved/a.mkv", "/v/a.mkv"]));
+}
+
+#[test]
+fn remembered_paths_go_when_nothing_lists_the_media() {
+    let (_dir, lib) = open_temp();
+    let (x, y, z, w) = (id(1), id(2), id(3), id(4));
+    let (list, other) = (
+        lib.create_playlist("P").unwrap(),
+        lib.create_playlist("Q").unwrap(),
+    );
+    for (m, path) in [(&x, "/dl/x.mkv"), (&y, "/dl/y.mkv"), (&z, "/dl/z.mkv")] {
+        lib.remember_path(m, Path::new(path)).unwrap();
+    }
+    lib.add_to_playlist(list, &x).unwrap();
+    lib.set_favorite(&x, true).unwrap();
+    lib.add_to_playlist(other, &y).unwrap();
+    assert!(lib.toggle_favorite(&z).unwrap());
+    // Watched media keep their paths whatever the lists do.
+    lib.record_open(&w, Path::new("/v/w.mkv"), "", None)
+        .unwrap();
+    lib.add_to_playlist(list, &w).unwrap();
+
+    // Still a favorite: kept.
+    lib.remove_from_playlist(list, &x).unwrap();
+    assert_eq!(lib.paths(&x).unwrap(), paths(&["/dl/x.mkv"]));
+    lib.set_favorite(&x, false).unwrap();
+    assert_eq!(lib.paths(&x).unwrap(), Vec::<PathBuf>::new());
+    assert_eq!(lib.search("x.mkv", 10).unwrap(), vec![]);
+
+    lib.delete_playlist(other).unwrap();
+    assert_eq!(lib.paths(&y).unwrap(), Vec::<PathBuf>::new());
+
+    assert!(!lib.toggle_favorite(&z).unwrap());
+    assert_eq!(lib.paths(&z).unwrap(), Vec::<PathBuf>::new());
+
+    lib.remove_from_playlist(list, &w).unwrap();
+    assert_eq!(lib.paths(&w).unwrap(), paths(&["/v/w.mkv"]));
+    assert_eq!(media_of(&lib.history(10, 0).unwrap()), vec![w]);
+}
+
+#[test]
+fn rename_merges_a_remembered_path_into_a_watched_one() {
+    let (_dir, lib) = open_temp();
+    let m = id(1);
+    lib.remember_path(&m, Path::new("/v/new.mkv")).unwrap();
+    lib.set_favorite(&m, true).unwrap();
+    lib.record_open(&m, Path::new("/v/old.mkv"), "M", None)
+        .unwrap();
+    lib.rename_path(Path::new("/v/old.mkv"), Path::new("/v/new.mkv"))
+        .unwrap();
+    assert_eq!(lib.paths(&m).unwrap(), paths(&["/v/new.mkv"]));
+    let history = lib.history(10, 0).unwrap();
+    assert_eq!(media_of(&history), vec![m]);
+    assert_eq!(history[0].path, PathBuf::from("/v/new.mkv"));
 }
 
 #[test]

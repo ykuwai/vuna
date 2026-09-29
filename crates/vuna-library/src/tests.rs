@@ -31,7 +31,7 @@ fn connection_settings() {
     assert_eq!(pragma::<i64>(&lib, "foreign_keys"), 1);
     assert_eq!(pragma::<i64>(&lib, "busy_timeout"), 5000);
     assert_eq!(pragma::<i64>(&lib, "user_version"), schema::LATEST);
-    assert_eq!(schema::LATEST, 6);
+    assert_eq!(schema::LATEST, 7);
 }
 
 #[test]
@@ -609,6 +609,91 @@ fn v5_database_migrates_in_place() {
     drop(lib);
     let lib = Library::open(&path).unwrap();
     assert_eq!(order(&lib), vec![1, new, 2, 4, 3]);
+}
+
+#[test]
+fn v6_database_migrates_in_place() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(DB_FILE);
+    let (a, b) = (id(1), id(2));
+    {
+        // A database as the v6 build left it: every known path came from opening the file.
+        let conn = Connection::open(&path).unwrap();
+        for step in [
+            schema::V1,
+            schema::V2,
+            schema::V3,
+            schema::V4,
+            schema::V5,
+            schema::V6,
+        ] {
+            conn.execute_batch(step).unwrap();
+        }
+        conn.pragma_update(None, "user_version", 6).unwrap();
+        for (m, title) in [(&a, "A"), (&b, "B")] {
+            conn.execute(
+                "INSERT INTO media (id, title, first_seen) VALUES (?1, ?2, 1)",
+                params![m.as_str(), title],
+            )
+            .unwrap();
+        }
+        for (m, file, seen, seq) in [
+            (&a, "/v/a.mkv", 10, 1),
+            (&b, "/w/b.mkv", 20, 2),
+            (&a, "/nas/a.mkv", 30, 3),
+        ] {
+            conn.execute(
+                "INSERT INTO media_path (media, path, last_seen, seq) VALUES (?1, ?2, ?3, ?4)",
+                params![m.as_str(), file, seen, seq],
+            )
+            .unwrap();
+        }
+        conn.execute(
+            "INSERT INTO playlist (id, name, created_at, updated_at) VALUES (1, 'P', 1, 1)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO playlist_item (playlist, media, position, added_at) VALUES (1, ?1, 0, 1)",
+            [b.as_str()],
+        )
+        .unwrap();
+    }
+
+    let lib = Library::open(&path).unwrap();
+    assert_eq!(pragma::<i64>(&lib, "user_version"), schema::LATEST);
+    let unwatched: i64 = lib
+        .lock()
+        .query_row(
+            "SELECT COUNT(*) FROM media_path WHERE watched <> 1",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(unwatched, 0, "every existing path was opened");
+    // The history and the recent folders read as before.
+    let history = lib.history(10, 0).unwrap();
+    assert_eq!(media_ids(&history), vec![a.clone(), b.clone()]);
+    assert_eq!(history[0].path, PathBuf::from("/nas/a.mkv"));
+    let folders: Vec<PathBuf> = lib
+        .recent_folders(10)
+        .unwrap()
+        .into_iter()
+        .map(|f| f.path)
+        .collect();
+    assert_eq!(
+        folders,
+        vec![
+            PathBuf::from("/nas"),
+            PathBuf::from("/w"),
+            PathBuf::from("/v")
+        ]
+    );
+
+    // A playlist item leaves the history but stays listed.
+    lib.remove_from_history(&b).unwrap();
+    assert_eq!(media_ids(&lib.history(10, 0).unwrap()), vec![a]);
+    assert_eq!(media_ids(&lib.playlist_items(1).unwrap()), vec![b]);
 }
 
 #[test]
