@@ -57,8 +57,9 @@ component NavItem inherits Rectangle {
 component TreeRow inherits Rectangle {
     in property <SidebarFolder> folder;
     in property <bool> collapsed;
-    callback open;
-    callback toggle;
+    callback click;                         // expands, or collapses unless a double click follows
+    callback open;                          // double click: the folder's page
+    callback toggle;                        // the chevron
     callback menu(length, length);
     // Fade in when a folder opens.
     property <float> shown: 0;
@@ -73,8 +74,18 @@ component TreeRow inherits Rectangle {
     animate background { duration: Theme.quick; }
     ta := TouchArea {
         mouse-cursor: MouseCursor.pointer;
+        // In the rail there is no tree to expand: a click opens the folder.
         clicked => {
-            root.open();
+            if root.collapsed {
+                root.open();
+            } else {
+                root.click();
+            }
+        }
+        double-clicked => {
+            if !root.collapsed {
+                root.open();
+            }
         }
         pointer-event(e) => {
             if e.button == PointerEventButton.right && e.kind == PointerEventKind.up {
@@ -138,8 +149,9 @@ export component AppSidebar inherits Rectangle {
     callback toggle;
     callback nav(int);
     callback open-saved(int);
+    callback click-folder(int);
     callback toggle-folder(int);
-    callback add-folder;
+    callback add-folder(length, length);    // where to open the "add a folder" menu
     callback folder-menu(int, length, length);
 
     width: root.collapsed ? 72px : 232px;
@@ -225,14 +237,37 @@ export component AppSidebar inherits Rectangle {
             height: 1px;
             background: Theme.divider;
         }
-        if !root.collapsed: Text {
-            text: @tr("Folders");
-            color: Theme.text-muted;
-            font-size: 12px;
-            font-weight: 600;
+        // "Folders" and a + that offers the OS folders not added yet, then "Choose a folder…".
+        if !root.collapsed: HorizontalLayout {
             height: 28px;
-            vertical-alignment: center;
-            x: 12px;
+            padding-left: 12px;
+            Text {
+                horizontal-stretch: 1;
+                text: @tr("Folders");
+                color: Theme.text-muted;
+                font-size: 12px;
+                font-weight: 600;
+                vertical-alignment: center;
+            }
+            plus := Rectangle {
+                width: 28px;
+                height: 28px;
+                border-radius: 14px;
+                background: plus-ta.pressed ? #ffffff26 : plus-ta.has-hover ? #ffffff14 : transparent;
+                animate background { duration: Theme.quick; }
+                Image {
+                    source: Icons.add;
+                    width: 18px;
+                    height: 18px;
+                    colorize: plus-ta.has-hover ? Theme.text : Theme.text-muted;
+                }
+                plus-ta := TouchArea {
+                    mouse-cursor: MouseCursor.pointer;
+                    clicked => {
+                        root.add-folder(plus.absolute-position.x, plus.absolute-position.y + plus.height + 4px);
+                    }
+                }
+            }
         }
         // Folder tree (only top-level folders in the rail)
         Flickable {
@@ -251,6 +286,9 @@ export component AppSidebar inherits Rectangle {
                     open => {
                         root.open-saved(i);
                     }
+                    click => {
+                        root.click-folder(i);
+                    }
                     toggle => {
                         root.toggle-folder(i);
                     }
@@ -260,12 +298,17 @@ export component AppSidebar inherits Rectangle {
                 }
             }
         }
-        NavItem {
+        open-item := NavItem {
             icon: Icons.new-folder;
             text: @tr("Open folder");
             collapsed: root.collapsed;
             clicked => {
-                root.add-folder();
+                // Beside the rail, under the row when expanded.
+                if root.collapsed {
+                    root.add-folder(open-item.absolute-position.x + open-item.width + 8px, open-item.absolute-position.y);
+                } else {
+                    root.add-folder(open-item.absolute-position.x + 8px, open-item.absolute-position.y + open-item.height + 4px);
+                }
             }
         }
         Rectangle {

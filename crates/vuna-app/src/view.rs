@@ -328,14 +328,10 @@ fn sync_history(app: &App) {
     let ui = app.ui();
     let strings = ui.global::<Strings>();
     let home = app.home.lock().unwrap();
-    let page_changed = ui.get_home_page()
-        != match app.page {
-            Page::Home => 0,
-            Page::History => 1,
-            Page::Folder(_) => 2,
-            Page::Favorites => 3,
-            Page::Playlist(_) => 4,
-        };
+    // Another page (also another folder) is rebuilt at once, before its data has arrived.
+    let page_changed = app.home_applied_page.borrow().as_ref() != Some(&app.page);
+    // Whether the page's own lists are for the page being shown yet.
+    let loaded = home.page == app.page;
     // Sidebar playlists: outside the version check, the highlight follows Home/playing.
     let playlists: Vec<crate::SidebarPlaylist> = home
         .playlists
@@ -356,6 +352,7 @@ fn sync_history(app: &App) {
         return;
     }
     app.home_applied.set(home.version);
+    *app.home_applied_page.borrow_mut() = Some(app.page.clone());
     let mut images = app.thumb_images.borrow_mut();
     let mut card = |e: &VideoEntry, detail: String| -> RecentItem {
         let thumb = e.thumbnail.as_ref().and_then(|p| {
@@ -412,6 +409,7 @@ fn sync_history(app: &App) {
     let page_videos: Vec<RecentItem> = home
         .page_videos
         .iter()
+        .filter(|_| loaded)
         .map(|e| {
             let d = match (&app.page, e.resume) {
                 (_, Some(t)) => format!("{} {}", strings.get_resume_from(), Clock(t)),
@@ -421,6 +419,29 @@ fn sync_history(app: &App) {
             card(e, d)
         })
         .collect();
+    let count = |n: usize, unit: &slint::SharedString| format!("{n} {unit}");
+    let (videos_unit, folders_unit) = (strings.get_videos_unit(), strings.get_folders_unit());
+    let page_folders: Vec<crate::FolderTile> = home
+        .page_folders
+        .iter()
+        .filter(|_| loaded)
+        .map(|f| {
+            let cover = f.cover.as_ref().map(|e| card(e, String::new()));
+            let (badge, detail) = match (f.videos, f.folders) {
+                (0, 0) => (String::new(), strings.get_empty_folder().to_string()),
+                (0, n) => (count(n, &folders_unit), String::new()),
+                (v, 0) => (count(v, &videos_unit), String::new()),
+                (v, n) => (count(v, &videos_unit), count(n, &folders_unit)),
+            };
+            crate::FolderTile {
+                name: f.name.as_str().into(),
+                badge: badge.into(),
+                detail: detail.into(),
+                has_thumb: cover.as_ref().is_some_and(|c| c.has_thumb),
+                thumb: cover.map(|c| c.thumb).unwrap_or_default(),
+            }
+        })
+        .collect();
     drop(images);
     let (page, title, saved_here) = match &app.page {
         Page::Home => (0, String::new(), false),
@@ -428,7 +449,7 @@ fn sync_history(app: &App) {
         Page::Folder(dir) => (
             2,
             crate::folder::file_name(dir),
-            home.saved.iter().any(|(p, _)| p == dir),
+            home.saved.iter().any(|(p, _)| dir.starts_with(p)),
         ),
         Page::Favorites => (3, String::new(), false),
         Page::Playlist(id) => (
@@ -443,6 +464,7 @@ fn sync_history(app: &App) {
     };
     let home_suggested: Vec<String> = home.suggested.iter().map(|(_, n)| n.clone()).collect();
     drop(home);
+    let crumbs = crumb_items(&app.crumbs());
     set_model(
         &ui,
         AppWindow::get_recent_items,
@@ -455,6 +477,19 @@ fn sync_history(app: &App) {
         AppWindow::set_page_videos,
         page_videos,
     );
+    set_model(
+        &ui,
+        AppWindow::get_page_folders,
+        AppWindow::set_page_folders,
+        page_folders,
+    );
+    set_model(
+        &ui,
+        AppWindow::get_page_crumbs,
+        AppWindow::set_page_crumbs,
+        crumbs,
+    );
+    ui.set_page_loading(!loaded);
 
     // Folder sections hold nested models, which don't compare by value: replace when the
     // section count or names change, or when thumbnails arrive (cheap: a few rows).
@@ -473,6 +508,28 @@ fn sync_history(app: &App) {
         AppWindow::set_suggested_folders,
         suggested,
     );
+}
+
+/// Breadcrumb steps for the UI. A deep path keeps its first step and the last two, with "…"
+/// in between (standing for, and opening, the step just above the last two).
+fn crumb_items(crumbs: &[std::path::PathBuf]) -> Vec<crate::Crumb> {
+    let step = |i: usize| crate::Crumb {
+        name: crate::folder::file_name(&crumbs[i]).into(),
+        index: i as i32,
+    };
+    let n = crumbs.len();
+    if n <= 4 {
+        return (0..n).map(step).collect();
+    }
+    vec![
+        step(0),
+        crate::Crumb {
+            name: "…".into(),
+            index: (n - 3) as i32,
+        },
+        step(n - 2),
+        step(n - 1),
+    ]
 }
 
 /// "English 660Hz (eng)", "日本語 (ja) · external", or "Track 2".
@@ -532,26 +589,20 @@ fn sync_tree(app: &App) {
         .and_then(|p| p.parent().map(|d| d.to_path_buf()));
     let mut rows: Vec<crate::SidebarFolder> = Vec::new();
     let mut paths: Vec<std::path::PathBuf> = Vec::new();
-    #[allow(clippy::too_many_arguments)] // a local recursive helper
     fn walk(
         dir: &std::path::Path,
         name: String,
         depth: i32,
         app: &App,
         children: &std::collections::HashMap<std::path::PathBuf, Vec<std::path::PathBuf>>,
-        current_dir: Option<&std::path::Path>,
         rows: &mut Vec<crate::SidebarFolder>,
         paths: &mut Vec<std::path::PathBuf>,
     ) {
         let expanded = app.tree_expanded.contains(dir);
         let listed = children.get(dir);
-        let active = match &app.page {
-            Page::Folder(p) if app.showing_home => p == dir,
-            _ => current_dir == Some(dir),
-        };
         rows.push(crate::SidebarFolder {
             name: name.into(),
-            active,
+            active: false,
             depth,
             expanded,
             // Unknown until listed: show the chevron.
@@ -566,7 +617,6 @@ fn sync_tree(app: &App) {
                     depth + 1,
                     app,
                     children,
-                    current_dir,
                     rows,
                     paths,
                 );
@@ -574,18 +624,26 @@ fn sync_tree(app: &App) {
         }
     }
     for (dir, name) in &saved {
-        walk(
-            dir,
-            name.clone(),
-            0,
-            app,
-            &children,
-            current_dir.as_deref(),
-            &mut rows,
-            &mut paths,
-        );
+        walk(dir, name.clone(), 0, app, &children, &mut rows, &mut paths);
     }
     drop(children);
+    // Highlight the folder being shown, or the deepest one shown in the tree that contains it
+    // (a subfolder page, or a video, deeper than the tree is expanded).
+    let target = match &app.page {
+        Page::Folder(p) if app.showing_home => Some(p.clone()),
+        _ if app.showing_home => None,
+        _ => current_dir.clone(),
+    };
+    if let Some(target) = target
+        && let Some(best) = paths
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| target.starts_with(p))
+            .max_by_key(|(_, p)| p.components().count())
+            .map(|(i, _)| i)
+    {
+        rows[best].active = true;
+    }
     *app.tree_rows.borrow_mut() = paths;
     set_model(
         &ui,

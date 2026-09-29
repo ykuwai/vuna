@@ -726,3 +726,23 @@ msgstr "設定する"
 msgctxt "Intro"
 msgid "What vuna can do"
 msgstr "vuna でできること"
+
+msgctxt "ContextMenu"
+msgid "Add to your folders"
+msgstr "フォルダに追加"
+
+msgctxt "ContextMenu"
+msgid "Choose a folder…"
+msgstr "フォルダを選ぶ…"
+
+msgctxt "Strings"
+msgid "folders"
+msgstr "フォルダ"
+
+msgctxt "Strings"
+msgid "Empty"
+msgstr "空のフォルダ"
+
+msgctxt "StartScreen"
+msgid "Videos"
+msgstr "動画"

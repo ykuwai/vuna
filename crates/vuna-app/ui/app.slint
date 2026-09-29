@@ -7,7 +7,7 @@ import { SeekBar, Segment } from "seekbar.slint";
 import { IconButton, VolumeControl } from "controls.slint";
 import { SidePanel, PanelItem } from "panel.slint";
 import { SettingsMenu, MenuItem } from "settings.slint";
-import { StartScreen, RecentItem, FolderSection, SidebarFolder } from "start.slint";
+import { StartScreen, RecentItem, FolderSection, SidebarFolder, FolderTile, Crumb } from "start.slint";
 import { TitleBar, ResizeBorders, TabItem } from "titlebar.slint";
 import { ContextMenu, ContextItem } from "context.slint";
 import { AppSidebar, SidebarPlaylist } from "sidebar.slint";
@@ -15,7 +15,7 @@ import { ShortcutsOverlay } from "shortcuts.slint";
 import { PreviewState } from "preview.slint";
 import { Preferences, AccentChoice } from "prefs.slint";
 
-export { Theme, Segment, Icons, PanelItem, MenuItem, ContextItem, RecentItem, TabItem, AccentChoice, FolderSection, SidebarFolder, SidebarPlaylist, PreviewState }
+export { Theme, Segment, Icons, PanelItem, MenuItem, ContextItem, RecentItem, TabItem, AccentChoice, FolderSection, SidebarFolder, SidebarPlaylist, PreviewState, FolderTile, Crumb }
 
 // User-facing strings produced from Rust go through here so they are translated too.
 export global Strings {
@@ -34,6 +34,8 @@ export global Strings {
     out property <string> copied: @tr("Copied");
     out property <string> path-copied: @tr("Path copied");
     out property <string> videos-unit: @tr("videos");
+    out property <string> folders-unit: @tr("folders");
+    out property <string> empty-folder: @tr("Empty");
     out property <string> scanning: @tr("Finding scenes…");
     out property <string> scenes-found: @tr("found");
     out property <string> thumbnail-set: @tr("Set as thumbnail");
@@ -113,7 +115,13 @@ export component AppWindow inherits Window {
     callback open-playlist(int);
     callback play-all;
     in property <[RecentItem]> page-videos;
+    in property <[FolderTile]> page-folders;
+    in property <[Crumb]> page-crumbs;
+    in property <bool> page-loading;
     in property <bool> page-folder-saved;
+    callback open-crumb(int);
+    callback open-subfolder(int);
+    callback tree-click(int);
     // "claude mcp add ..." for connecting an AI assistant (or why the server isn't running)
     in property <string> mcp-command;
     // Settings menu
@@ -258,6 +266,18 @@ export component AppWindow inherits Window {
         recent: root.recent-items;
         folders: root.home-folders;
         page-videos: root.page-videos;
+        page-folders: root.page-folders;
+        page-crumbs: root.page-crumbs;
+        page-loading: root.page-loading;
+        open-crumb(i) => {
+            root.open-crumb(i);
+        }
+        open-subfolder(i) => {
+            root.open-subfolder(i);
+        }
+        subfolder-menu(i, x, y) => {
+            root.menu-request("subfolder", i, 0, x, y);
+        }
         page-folder-saved: root.page-folder-saved;
         open-file => {
             root.open-file();
@@ -601,11 +621,15 @@ export component AppWindow inherits Window {
             root.open-saved-folder(i);
             keys.focus();
         }
+        click-folder(i) => {
+            root.tree-click(i);
+            keys.focus();
+        }
         toggle-folder(i) => {
             root.toggle-tree(i);
         }
-        add-folder => {
-            root.add-folder();
+        add-folder(x, y) => {
+            root.menu-request("add-folder", 0, 0, x, y);
         }
         folder-menu(i, x, y) => {
             root.menu-request("tree", i, 0, x, y);

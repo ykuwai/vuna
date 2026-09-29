@@ -75,8 +75,9 @@ pub struct App {
     pub thumb_images: std::cell::RefCell<std::collections::HashMap<PathBuf, slint::Image>>,
     /// Recently closed tabs (path, position), newest last, for Ctrl+Shift+T.
     closed_tabs: Vec<(PathBuf, f64)>,
-    /// Home data version last pushed to the UI.
+    /// Home data version last pushed to the UI, and the page it was pushed for.
     pub home_applied: std::cell::Cell<u64>,
+    pub home_applied_page: std::cell::RefCell<Option<crate::home::Page>>,
     /// The Home page (recent videos) is showing instead of a video tab.
     pub showing_home: bool,
     /// Sidebar folder tree: expanded folders, and subfolder listings (made on a worker thread).
@@ -161,6 +162,7 @@ impl App {
             closed_tabs: Vec::new(),
             thumb_images: Default::default(),
             home_applied: Default::default(),
+            home_applied_page: Default::default(),
         })
     }
 
@@ -681,38 +683,116 @@ impl App {
         });
     }
 
-    /// Sidebar tree: expand or collapse the folder at `row`, listing its subfolders the first time.
+    /// Sidebar tree: expand or collapse the folder at `row` (its chevron).
     pub fn toggle_tree(&mut self, row: usize) {
         let Some(dir) = self.tree_rows.borrow().get(row).cloned() else {
             return;
         };
-        if !self.tree_expanded.remove(&dir) {
-            self.tree_expanded.insert(dir.clone());
+        let expand = !self.tree_expanded.contains(&dir);
+        self.set_tree_expanded(&dir, expand);
+    }
+
+    /// Expands (listing its subfolders on a worker thread) or collapses a sidebar folder.
+    pub fn set_tree_expanded(&mut self, dir: &Path, expand: bool) {
+        if !expand {
+            self.tree_expanded.remove(dir);
+        } else if self.tree_expanded.insert(dir.to_path_buf()) {
             // Listed on every expand (cheap), so the tree follows changes on disk.
-            {
-                let children = self.tree_children.clone();
-                let ui = self.ui.clone();
-                std::thread::spawn(move || {
-                    // One level further too, so leaf folders show no chevron.
-                    let subs = crate::folder::subfolders(&dir);
-                    let grand: Vec<_> = subs
-                        .iter()
-                        .map(|s| (s.clone(), crate::folder::subfolders(s)))
-                        .collect();
-                    let mut map = children.lock().unwrap();
-                    for (sub, list) in grand {
-                        map.insert(sub, list);
+            let children = self.tree_children.clone();
+            let ui = self.ui.clone();
+            let dir = dir.to_path_buf();
+            std::thread::spawn(move || {
+                // One level further too, so leaf folders show no chevron.
+                let subs = crate::folder::subfolders(&dir);
+                let grand: Vec<_> = subs
+                    .iter()
+                    .map(|s| (s.clone(), crate::folder::subfolders(s)))
+                    .collect();
+                let mut map = children.lock().unwrap();
+                for (sub, list) in grand {
+                    map.insert(sub, list);
+                }
+                map.insert(dir, subs);
+                let _ = slint::invoke_from_event_loop(move || {
+                    if let Some(ui) = ui.upgrade() {
+                        ui.invoke_sync_tick();
                     }
-                    map.insert(dir, subs);
-                    let _ = slint::invoke_from_event_loop(move || {
-                        if let Some(ui) = ui.upgrade() {
-                            ui.invoke_sync_tick();
-                        }
-                    });
                 });
-            }
+            });
         }
         self.sync();
+    }
+
+    /// The sidebar folder at `row` and what a single click on it does. A click expands a
+    /// folder right away; collapsing waits for the double-click time (the caller's timer), since
+    /// the click may be the first of a double click that opens the folder's page. A folder
+    /// known to have no subfolders opens its page instead.
+    pub fn tree_click(&mut self, row: usize) -> Option<TreeClick> {
+        let dir = self.tree_rows.borrow().get(row).cloned()?;
+        if self.tree_expanded.contains(&dir) {
+            return Some(TreeClick::Collapse(dir));
+        }
+        let leaf = self
+            .tree_children
+            .lock()
+            .unwrap()
+            .get(&dir)
+            .is_some_and(|c| c.is_empty());
+        if leaf {
+            if !(self.showing_home && self.page == crate::home::Page::Folder(dir.clone())) {
+                self.show_page(crate::home::Page::Folder(dir));
+            }
+        } else {
+            self.set_tree_expanded(&dir, true);
+        }
+        None
+    }
+
+    /// The breadcrumb of the folder page being shown (empty on other pages).
+    pub fn crumbs(&self) -> Vec<PathBuf> {
+        let crate::home::Page::Folder(dir) = &self.page else {
+            return Vec::new();
+        };
+        let saved: Vec<PathBuf> = self
+            .home
+            .lock()
+            .unwrap()
+            .saved
+            .iter()
+            .map(|(p, _)| p.clone())
+            .collect();
+        crate::home::breadcrumb(dir, &saved)
+    }
+
+    /// A breadcrumb step on the folder page.
+    pub fn open_crumb(&mut self, index: usize) {
+        if let Some(dir) = self.crumbs().get(index).cloned() {
+            self.show_page(crate::home::Page::Folder(dir));
+        }
+    }
+
+    /// Alt+Up on a folder page: the folder above, as long as it's inside a sidebar folder.
+    pub fn folder_up(&mut self) -> bool {
+        let crumbs = self.crumbs();
+        if !self.showing_home || crumbs.len() < 2 {
+            return false;
+        }
+        self.show_page(crate::home::Page::Folder(crumbs[crumbs.len() - 2].clone()));
+        true
+    }
+
+    /// A subfolder tile on the folder page.
+    pub fn open_subfolder(&mut self, index: usize) {
+        let dir = self
+            .home
+            .lock()
+            .unwrap()
+            .page_folders
+            .get(index)
+            .map(|f| f.path.clone());
+        if let Some(dir) = dir {
+            self.show_page(crate::home::Page::Folder(dir));
+        }
     }
 
     /// Opens the folder at sidebar tree `row` (a folder page on Home).
@@ -1473,6 +1553,12 @@ pub fn renamed_file_name(old: &Path, typed: &str, windows: bool) -> Result<Strin
     } else {
         format!("{typed}.{ext}")
     })
+}
+
+/// What a single click on a sidebar folder asks the caller to do later.
+pub enum TreeClick {
+    /// Collapse this folder, unless the click turns out to be a double click.
+    Collapse(PathBuf),
 }
 
 pub fn has_extension(path: &Path, list: &[&str]) -> bool {

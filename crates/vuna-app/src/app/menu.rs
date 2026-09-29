@@ -37,6 +37,8 @@ pub enum Target {
     Tree(PathBuf),
     /// A playlist in the sidebar.
     Playlist(i64),
+    /// The sidebar's "add a folder" button: the suggested folders it offered.
+    AddFolder(Vec<PathBuf>),
 }
 
 /// What the text typed into the menu is for.
@@ -120,10 +122,31 @@ impl App {
                 Some(p) => Target::Tree(p.clone()),
                 None => return,
             },
+            // A subfolder tile on a folder page: the same actions as in the tree.
+            "subfolder" => match self.home.lock().unwrap().page_folders.get(first) {
+                Some(f) => Target::Tree(f.path.clone()),
+                None => return,
+            },
             "playlist" => match self.home.lock().unwrap().playlists.get(first) {
                 Some(p) => Target::Playlist(p.id),
                 None => return,
             },
+            "add-folder" => {
+                let suggested: Vec<PathBuf> = self
+                    .home
+                    .lock()
+                    .unwrap()
+                    .suggested
+                    .iter()
+                    .map(|(p, _)| p.clone())
+                    .collect();
+                // Nothing left to suggest: straight to the folder picker.
+                if suggested.is_empty() {
+                    self.add_folder_dialog();
+                    return;
+                }
+                Target::AddFolder(suggested)
+            }
             _ => return,
         };
         let items = self.menu_items(&target);
@@ -149,7 +172,7 @@ impl App {
             | Target::Queued(path)
             | Target::Tree(path) => Some(path.clone()),
             Target::Tab(id) => self.tab_by_id(*id).and_then(|i| self.tabs[i].path.clone()),
-            Target::Chapter { .. } | Target::Playlist(_) => None,
+            Target::Chapter { .. } | Target::Playlist(_) | Target::AddFolder(_) => None,
         }
     }
 
@@ -374,6 +397,19 @@ impl App {
                 }
                 items.push(after_line("copy-path"));
                 items.push(item("reveal"));
+                items
+            }
+            Target::AddFolder(ref dirs) => {
+                let mut items = vec![ContextItem {
+                    kind: 3,
+                    ..item("suggested-folders")
+                }];
+                items.extend(dirs.iter().enumerate().map(|(i, dir)| ContextItem {
+                    text: crate::folder::file_name(dir).into(),
+                    arg: i as i32,
+                    ..item("add-suggested")
+                }));
+                items.push(after_line("choose-folder"));
                 items
             }
         }
@@ -633,6 +669,12 @@ impl App {
                     self.save_folder(&dir);
                 }
             }
+            ("add-suggested", Target::AddFolder(dirs)) => {
+                if let Some(dir) = usize::try_from(arg).ok().and_then(|i| dirs.get(i)) {
+                    self.save_folder(dir);
+                }
+            }
+            ("choose-folder", _) => self.add_folder_dialog(),
             ("unsave-folder", _) => {
                 if let (Some(dir), Some(lib)) = (path, self.library.clone()) {
                     if let Err(e) = lib.remove_saved_folder(&dir) {

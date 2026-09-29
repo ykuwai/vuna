@@ -30,6 +30,10 @@ slint::include_modules!();
 /// A second click within this time makes a double click (full screen) instead of play/pause.
 const DOUBLE_CLICK: Duration = Duration::from_millis(280);
 
+/// A click on an expanded sidebar folder collapses it after this long, unless a second click
+/// makes it a double click (which opens the folder's page instead).
+const TREE_COLLAPSE_DELAY: Duration = Duration::from_millis(320);
+
 pub const VIDEO_EXTENSIONS: &[&str] = &[
     "mp4", "m4v", "mkv", "webm", "mov", "avi", "wmv", "flv", "ts", "m2ts", "mts", "mpg", "mpeg",
     "vob", "ogv", "3gp", "divx", "rmvb",
@@ -687,10 +691,38 @@ fn main() -> Result<(), slint::PlatformError> {
             };
             a.borrow_mut().show_page(page);
         });
+        // Sidebar folders: a click expands or collapses, a double click opens the page. The
+        // collapse waits out the double-click time, so a double click never folds the tree.
+        let collapse = Rc::new(slint::Timer::default());
         let a = app.clone();
-        ui.on_open_saved_folder(move |i| a.borrow_mut().open_tree_row(i as usize));
+        let c = collapse.clone();
+        ui.on_open_saved_folder(move |i| {
+            c.stop();
+            a.borrow_mut().open_tree_row(i as usize);
+        });
+        let a = app.clone();
+        let c = collapse.clone();
+        ui.on_tree_click(move |i| {
+            let click = a.borrow_mut().tree_click(i as usize);
+            if let Some(app::TreeClick::Collapse(dir)) = click
+                && !c.running()
+            {
+                let a = a.clone();
+                c.start(
+                    slint::TimerMode::SingleShot,
+                    TREE_COLLAPSE_DELAY,
+                    move || {
+                        a.borrow_mut().set_tree_expanded(&dir, false);
+                    },
+                );
+            }
+        });
         let a = app.clone();
         ui.on_toggle_tree(move |i| a.borrow_mut().toggle_tree(i as usize));
+        let a = app.clone();
+        ui.on_open_crumb(move |i| a.borrow_mut().open_crumb(i as usize));
+        let a = app.clone();
+        ui.on_open_subfolder(move |i| a.borrow_mut().open_subfolder(i as usize));
         let a = app.clone();
         ui.on_more_folder(move |s| {
             let dir = a
