@@ -120,7 +120,8 @@ pub fn handle(app: &mut App, text: &str, ctrl: bool, shift: bool, alt: bool, met
     }
     // / : the search box, like YouTube (also while a video plays). The keys inside the box
     // (↑ ↓ Enter Esc) are handled by the box itself.
-    if text == "/" && !cmd && !alt {
+    // Ctrl+F (⌘F) too, the "find" of every other app.
+    if (text == "/" && !cmd && !alt) || (cmd && !shift && text.eq_ignore_ascii_case("f")) {
         app.focus_search();
         return true;
     }
