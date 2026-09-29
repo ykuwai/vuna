@@ -452,7 +452,12 @@ impl App {
             }
             Target::Tab(id) => {
                 let i = self.tab_by_id(id).unwrap_or(usize::MAX);
-                let mut items = vec![item("close-tab")];
+                // Per-tab mute (the tab keeps playing, D-058); the state is that tab's mpv `mute`.
+                let muted = self.tabs.get(i).is_some_and(|t| t.state.muted);
+                let mut items = vec![
+                    item(if muted { "unmute-tab" } else { "mute-tab" }),
+                    after_line("close-tab"),
+                ];
                 if self.open_tab_indices().len() > 1 {
                     items.push(item("close-others"));
                 }
@@ -949,6 +954,13 @@ impl App {
             ("open-playlist-new-tab", _) => {
                 if let Some(id) = self.playlist_id(&target) {
                     self.show_page_in_new_tab(Page::Playlist(id));
+                }
+            }
+            ("mute-tab" | "unmute-tab", Target::Tab(id)) => {
+                let (id, mute) = (*id, action == "mute-tab");
+                if let Some(i) = self.tab_by_id(id) {
+                    self.tabs[i].apply(PlayerCommand::SetMute(mute));
+                    self.poke();
                 }
             }
             ("close-tab", Target::Tab(id)) => {

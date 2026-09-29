@@ -187,6 +187,8 @@ export component ContextMenu inherits Rectangle {
         if action == "playlists-heading" { return @tr("Playlists"); }
         if action == "add-folder-more" { return @tr("Add a folder"); }
         if action == "close-tab" { return @tr("Close tab"); }
+        if action == "mute-tab" { return @tr("Mute tab"); }
+        if action == "unmute-tab" { return @tr("Unmute tab"); }
         if action == "new-tab" { return @tr("New tab"); }
         if action == "open-folder-new-tab" || action == "open-playlist-new-tab" { return @tr("Open in new tab"); }
         if action == "close-others" { return @tr("Close other tabs"); }
@@ -207,6 +209,8 @@ export component ContextMenu inherits Rectangle {
         if action == "playlists" || action == "new-playlist" { return Icons.playlist-add; }
         if action == "playlist" { return Icons.playlist; }
         if action == "close-others" { return Icons.close-others; }
+        if action == "mute-tab" { return Icons.volume-off; }
+        if action == "unmute-tab" { return Icons.volume-up; }
         if action == "new-window" { return Icons.new-window; }
         if action == "move-to-new-window" { return Icons.open-in-new; }
         if action == "thumbnail" { return Icons.image; }

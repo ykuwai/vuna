@@ -61,7 +61,8 @@ export struct TabItem {
     /// False for the permanent Home.
     closable: bool,
     /// A video tab that plays sound (also while it is in the background, D-058): the speaker
-    /// mark, which mutes it when clicked. `muted` shows the crossed speaker.
+    /// mark, which mutes it when clicked. `muted` shows the crossed speaker, also
+    /// while the tab is paused (a muted tab keeps its mark so it can be unmuted).
     playing: bool,
     muted: bool,
 }
@@ -101,7 +102,7 @@ component TabSlot inherits Rectangle {
         return Icons.search;
     }
     // Room on the right of the title: the close button, and the speaker when there is one.
-    property <length> right-w: (root.item.closable ? 28px : 8px) + (root.item.playing ? 24px : 0px);
+    property <length> right-w: (root.item.closable ? 28px : 8px) + (root.item.playing || root.item.muted ? 24px : 0px);
     property <bool> born;
     property <float> shown: root.born && !root.item.closing ? 1 : 0;
     animate shown {
@@ -222,7 +223,7 @@ component TabSlot inherits Rectangle {
         }
         // The speaker of a tab that plays sound, in the background too. A click mutes it.
         mute-btn := Rectangle {
-            visible: root.item.playing;
+            visible: root.item.playing || root.item.muted;
             x: root.full - (root.item.closable ? 28px : 8px) - 22px;
             y: (parent.height - 22px) / 2;
             width: 22px;
@@ -236,7 +237,7 @@ component TabSlot inherits Rectangle {
                 colorize: root.item.muted ? Theme.text-faint : Theme.accent-ink;
             }
             mute-ta := TouchArea {
-                enabled: root.item.playing && !root.item.closing;
+                enabled: (root.item.playing || root.item.muted) && !root.item.closing;
                 clicked => {
                     root.toggle-mute();
                 }

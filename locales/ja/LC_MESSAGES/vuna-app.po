@@ -420,6 +420,14 @@ msgid "Close tab"
 msgstr "タブを閉じる"
 
 msgctxt "ContextMenu"
+msgid "Mute tab"
+msgstr "タブをミュート"
+
+msgctxt "ContextMenu"
+msgid "Unmute tab"
+msgstr "ミュートを解除"
+
+msgctxt "ContextMenu"
 msgid "Close other tabs"
 msgstr "ほかのタブを閉じる"
 
@@ -1241,11 +1249,11 @@ msgstr "タブを閉じる"
 
 msgctxt "TabSlot"
 msgid "Mute this tab"
-msgstr "このタブをミュート"
+msgstr "タブをミュート"
 
 msgctxt "TabSlot"
 msgid "Unmute this tab"
-msgstr "このタブのミュートを解除"
+msgstr "ミュートを解除"
 
 msgctxt "SearchBox"
 msgid "Clear the search"
