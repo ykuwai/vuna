@@ -46,6 +46,8 @@ pub struct OpenReady {
     start: Option<f64>,
     bookmarks: Vec<Bookmark>,
     scenes_done: bool,
+    /// The speed remembered for the file's folder (D-044); `None` means normal speed.
+    speed: Option<f64>,
 }
 
 pub struct App {
@@ -234,7 +236,13 @@ impl App {
     }
 
     pub fn apply(&self, cmd: PlayerCommand) {
-        self.tab().apply(cmd);
+        match cmd {
+            // Remembered for the folder (D-044).
+            PlayerCommand::SetSpeed(_) | PlayerCommand::StepSpeed { .. } => {
+                self.change_speed(self.active, cmd)
+            }
+            cmd => self.tab().apply(cmd),
+        }
     }
 
     /// Refresh every tab's state snapshot and the window (after `sync-tick`).
@@ -481,10 +489,47 @@ impl App {
             tab.scenes_done = r.scenes_done;
             tab.last_saved = Instant::now();
             tab.mpv_path = Some(r.path.clone());
+            // mpv's speed belongs to the player, not the file: every open sets the folder's
+            // speed, or normal speed, so one folder's speed never leaks into another (D-044).
+            tab.apply(PlayerCommand::SetSpeed(r.speed.unwrap_or(1.0)));
             tab.apply(PlayerCommand::Open {
                 path: r.path,
                 start,
             });
+            if let Some(speed) = r.speed
+                && self.tabs.get(self.active).is_some_and(|t| t.id == r.tab)
+            {
+                let ui = self.ui();
+                self.flash(
+                    ui.global::<crate::Icons>().get_speed(),
+                    format!(
+                        "{} {}x",
+                        ui.global::<crate::Strings>().get_folder_speed(),
+                        speed
+                    ),
+                );
+            }
+        }
+    }
+
+    /// The user (keys, the speed menu) or an assistant changed the speed of tab `index`: it
+    /// applies now, and is remembered for the video's folder so the next video opened there
+    /// starts at it. Normal speed forgets the folder's speed (D-044).
+    pub fn change_speed(&self, index: usize, cmd: PlayerCommand) {
+        let tab = &self.tabs[index];
+        let target = match cmd {
+            PlayerCommand::SetSpeed(s) => s,
+            PlayerCommand::StepSpeed { faster } => {
+                vuna_core::command::step_speed(tab.state.speed, faster)
+            }
+            other => return tab.apply(other),
+        }
+        .clamp(0.1, 4.0);
+        tab.apply(PlayerCommand::SetSpeed(target));
+        if let (Some(lib), Some(dir)) = (&self.library, tab.path.as_deref().and_then(Path::parent))
+            && let Err(e) = lib.set_folder_speed(dir, target)
+        {
+            tracing::warn!("set_folder_speed: {e}");
         }
     }
 
@@ -897,7 +942,7 @@ impl App {
     }
 
     /// A card on Home: `section` -1 is "recently watched", -2 the page's grid, -3 the queue
-    /// (Library page), 0.. a folder.
+    /// (Library page), -4 "next episodes", 0.. a folder.
     pub fn home_entry(&self, section: i32, index: usize) -> Option<crate::home::VideoEntry> {
         if section == -3 {
             let path = self.queue.get(index)?;
@@ -914,6 +959,7 @@ impl App {
         let list = match section {
             -1 => &home.recent,
             -2 => &home.page_videos,
+            -4 => &home.next_up,
             s => &home.folders.get(usize::try_from(s).ok()?)?.videos,
         };
         list.get(index).cloned()
@@ -997,6 +1043,9 @@ impl App {
             // Bookmarks count as chapters.
             PlayerCommand::Seek(SeekTarget::Chapter(n)) if index == self.active => {
                 self.jump_marker(n)
+            }
+            PlayerCommand::SetSpeed(_) | PlayerCommand::StepSpeed { .. } => {
+                self.change_speed(index, cmd)
             }
             cmd => tab.apply(cmd),
         }
@@ -1721,10 +1770,15 @@ fn prepare_open(tab: TabId, path: PathBuf, library: Option<&Library>) -> OpenRea
         start: None,
         bookmarks: Vec::new(),
         scenes_done: false,
+        speed: None,
     };
     let Some(lib) = library else {
         return ready;
     };
+    ready.speed = ready
+        .path
+        .parent()
+        .and_then(|dir| lib.folder_speed(dir).ok().flatten());
     let id = match vuna_library::fingerprint(&ready.path) {
         Ok(id) => id,
         Err(e) => {

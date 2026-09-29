@@ -1172,6 +1172,61 @@ impl Library {
         Ok(())
     }
 
+    /// The playback speed remembered for videos in `dir` (D-044), or `None` for normal speed.
+    /// The folder is normalized like [`Library::hide_folder`]'s.
+    pub fn folder_speed(&self, dir: &Path) -> Result<Option<f64>> {
+        let conn = self.lock();
+        conn.query_row(
+            "SELECT speed FROM folder_speed WHERE path = ?1",
+            [dir_to_db(dir)],
+            |row| row.get(0),
+        )
+        .optional()
+        .map_err(db)
+    }
+
+    /// Remembers `speed` for `dir`. Normal speed (1.0), or anything that is not a positive
+    /// finite number, forgets it. Idempotent.
+    pub fn set_folder_speed(&self, dir: &Path, speed: f64) -> Result<()> {
+        let conn = self.lock();
+        if !speed.is_finite() || speed <= 0.0 || (speed - 1.0).abs() < 1e-6 {
+            conn.execute("DELETE FROM folder_speed WHERE path = ?1", [dir_to_db(dir)])
+                .map_err(db)?;
+        } else {
+            conn.execute(
+                "INSERT INTO folder_speed (path, speed, updated_at) VALUES (?1, ?2, ?3)
+                 ON CONFLICT (path) DO UPDATE SET
+                     speed = excluded.speed, updated_at = excluded.updated_at",
+                params![dir_to_db(dir), speed, now()],
+            )
+            .map_err(db)?;
+        }
+        Ok(())
+    }
+
+    /// Every path of the videos watched to the end, or nearly (at least `min_fraction` of their
+    /// length), with the unix time the position was last saved. Newest first, at most `limit`
+    /// rows. A video known at several paths appears once per path.
+    pub fn finished_paths(&self, min_fraction: f64, limit: usize) -> Result<Vec<(PathBuf, i64)>> {
+        let limit = i64::try_from(limit).unwrap_or(i64::MAX);
+        let conn = self.lock();
+        let mut stmt = conn
+            .prepare_cached(
+                "SELECT p.path, b.updated_at
+                 FROM playback b JOIN media_path p ON p.media = b.media
+                 WHERE b.duration > 0 AND b.position >= ?1 * b.duration
+                 ORDER BY b.updated_at DESC, p.seq DESC
+                 LIMIT ?2",
+            )
+            .map_err(db)?;
+        let rows = stmt
+            .query_map(params![min_fraction, limit], |row| {
+                Ok((PathBuf::from(row.get::<_, String>(0)?), row.get(1)?))
+            })
+            .map_err(db)?;
+        rows.collect::<rusqlite::Result<_>>().map_err(db)
+    }
+
     /// Paths `media` is known at (opened or remembered), most recently seen first.
     pub fn paths(&self, media: &MediaId) -> Result<Vec<PathBuf>> {
         let conn = self.lock();

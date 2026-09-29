@@ -1347,6 +1347,7 @@ export component StartScreen inherits Rectangle {
     callback sort-folder(int);
     in property <string> page-title;          // folder name on the Folder page
     in property <[RecentItem]> recent;
+    in property <[RecentItem]> next-up;       // Home: the next episode of each series being watched
     in property <[FolderSection]> folders;
     in property <[RecentItem]> page-videos;
     in property <[FolderTile]> page-folders;  // a folder page's subfolders
@@ -1559,6 +1560,25 @@ export component StartScreen inherits Rectangle {
                             root.item-menu(-1, i, x, y);
                         }
                         section: -1;
+                    }
+                }
+                // ---- The next episode of each series being watched (D-044) ----
+                if root.page == 0 && root.next-up.length > 0: VerticalLayout {
+                    spacing: 12px;
+                    SectionTitle {
+                        text: @tr("Next episodes");
+                    }
+                    CardGrid {
+                        items: root.next-up;
+                        removable: false;
+                        max-rows: 1;
+                        open(i) => {
+                            root.open-folder-video(-4, i);
+                        }
+                        menu(i, x, y) => {
+                            root.item-menu(-4, i, x, y);
+                        }
+                        section: -4;
                     }
                 }
                 if root.page == 0: VerticalLayout {

@@ -34,6 +34,7 @@ export global Strings {
     out property <string> video-files: @tr("Videos");
     out property <string> all-files: @tr("All files");
     out property <string> normal-speed: @tr("Normal");
+    out property <string> folder-speed: @tr("Speed in this folder");
     out property <string> off: @tr("Off");
     out property <string> external-file: @tr("file");
     out property <string> bookmark: @tr("Bookmark");
@@ -134,7 +135,8 @@ export component AppWindow inherits Window {
     in property <[PanelItem]> panel-queue;
     // Start screen
     in property <[RecentItem]> recent-items;
-    in-out property <int> home-page;          // 0 Home, 1 History, 2 Folder
+    in property <[RecentItem]> next-up-items;
+    in-out property <int> home-page;         // 0 Home, 1 History, 2 Folder
     in-out property <bool> sidebar-collapsed;
     in property <string> home-page-title;
     in property <[FolderSection]> home-folders;
@@ -371,6 +373,7 @@ export component AppWindow inherits Window {
         page <=> root.home-page;
         page-title: root.home-page-title;
         recent: root.recent-items;
+        next-up: root.next-up-items;
         folders: root.home-folders;
         page-videos: root.page-videos;
         page-folders: root.page-folders;

@@ -11,6 +11,7 @@
 
 use super::App;
 use crate::PreviewState;
+use crate::home::NEXT_UP_SECTION;
 use crate::preview::Preview;
 use slint::{ComponentHandle, Image, Rgba8Pixel, SharedPixelBuffer};
 use std::sync::Arc;
@@ -279,16 +280,19 @@ impl App {
             return;
         };
         let key = format!("{section}:{index}");
+        // A next episode plays from its start (D-044), whatever the preview reached.
+        let from_start = section == NEXT_UP_SECTION;
         let at = self
             .preview
             .as_ref()
             .filter(|p| p.key.as_deref() == Some(key.as_str()) && p.shown && !p.is_highlights())
-            .and_then(|p| p.position());
+            .and_then(|p| p.position())
+            .filter(|_| !from_start);
         self.stop_preview();
         // Leaving the page for the video: previews start over next time.
         self.preview_left_at.clear();
         self.open_in_new_tab(&path);
-        if let Some(position) = at {
+        if let Some(position) = at.or(from_start.then_some(0.0)) {
             let wanted = dunce::canonicalize(&path).unwrap_or(path);
             if let Some(tab) = self.tabs.get(self.active)
                 && tab.opening.as_deref() == Some(wanted.as_path())
