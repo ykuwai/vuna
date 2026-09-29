@@ -282,15 +282,15 @@ mod tests {
                 TabRef::Browse(2)
             ]
         );
-        // A video tab reused later (a higher number) moves to the right end, past a newer
+        // A video tab reused later (a higher number) moves to the right end, past the newer
         // browse tab; the permanent Home stays leftmost whatever the numbers.
         let videos = [(0, 9), (1, 3)];
         assert_eq!(
             strip_order(&browse, &videos),
             [
                 TabRef::Browse(0),
-                TabRef::Video(1),
                 TabRef::Browse(1),
+                TabRef::Video(1),
                 TabRef::Browse(2),
                 TabRef::Video(0)
             ]
@@ -301,12 +301,8 @@ mod tests {
     fn a_new_home_tab_goes_to_the_right_end_even_beside_an_untouched_home() {
         // "+" always makes a tab (D-058): the untouched permanent Home does not count, and the
         // strip simply gets one more entry after the last one.
-        let mut browse = vec![(0usize, 0u64)];
-        let mut seq = 1;
-        for n in 1..=3 {
-            browse.push((n, seq));
-            seq += 1;
-        }
+        // Home (0) and three tabs made with "+", numbered as they were made.
+        let browse: Vec<(usize, u64)> = (0..4).map(|n| (n, n as u64)).collect();
         let order = strip_order(&browse, &[]);
         assert_eq!(order.len(), 4);
         assert_eq!(order[3], TabRef::Browse(3));

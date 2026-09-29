@@ -280,6 +280,9 @@ impl App {
         for (i, tab) in self.tabs.iter_mut().enumerate() {
             tab.set_visible(Some(i) == front);
             tab.refresh();
+            if tab.state_is_current() {
+                tab.waiting_at = None;
+            }
         }
         self.play_queue_at_end();
         self.sync_preview();
@@ -1069,11 +1072,6 @@ impl App {
     }
 
     fn publish_status(&self) {
-        // TABTRACE-TEMP
-        if std::env::var_os("VUNA_TABTRACE").is_some() {
-            let line: Vec<String> = self.tabs.iter().enumerate().map(|(i, t)| format!("[{} id{} loaded={} asleep={} cur={} paused={} eof={} pos={:.1} home={} act={}]", i, t.id, t.loaded, t.asleep(), t.state_is_current(), t.state.paused, t.state.eof, t.state.position, self.showing_home, self.active == i)).collect();
-            eprintln!("TT {}", line.join(" "));
-        }
         let Some(slot) = &self.mcp_status else {
             return;
         };
@@ -1495,6 +1493,14 @@ impl App {
             .iter()
             .position(|t| t.loaded && t.path.as_deref() == Some(wanted.as_path()))
         {
+            // Opened in the background and never shown: asked for now, it plays (the open that
+            // waits for the tab's first frame is replaced by one that isn't paused).
+            if let Some(start) = self.tabs[i].waiting_at.take() {
+                self.tabs[i].apply(PlayerCommand::Open {
+                    path: wanted.clone(),
+                    start: Some(start),
+                });
+            }
             self.activate_tab(i);
             // A video that was watched to the end starts over, like YouTube.
             if self.tabs[i].state.eof {

@@ -188,7 +188,11 @@ impl Tab {
             && self.state_is_current()
             && !self.state.paused
             && !self.state.eof
-            && self.state.tracks_of(vuna_core::TrackKind::Audio).next().is_some()
+            && self
+                .state
+                .tracks_of(vuna_core::TrackKind::Audio)
+                .next()
+                .is_some()
     }
 
     /// Draws the current frame, creating the renderer on first use.
