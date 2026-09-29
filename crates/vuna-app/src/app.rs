@@ -5,6 +5,7 @@ mod hover;
 mod library;
 mod menu;
 mod queue;
+mod search;
 
 pub use drop::DropEvent;
 
@@ -98,6 +99,10 @@ pub struct App {
     thumb_worker: Arc<AtomicBool>,
     /// What the side panel's file and queue rows were last built from (see `view::sync`).
     pub panel_sig: std::cell::Cell<u64>,
+    /// Settings (shared with main.rs, so neither side saves a stale copy over the other).
+    pub prefs: std::rc::Rc<std::cell::RefCell<crate::prefs::Prefs>>,
+    /// The search box and its results page (see `app/search.rs`).
+    pub search: search::SearchState,
     /// Bumped by every `refresh_history`; see there.
     home_gen: Arc<std::sync::atomic::AtomicU64>,
     /// What the open right-click menu belongs to.
@@ -172,6 +177,8 @@ impl App {
             thumb_worker: Arc::default(),
             panel_sig: Default::default(),
             home_gen: Arc::default(),
+            prefs: std::rc::Rc::new(std::cell::RefCell::new(crate::prefs::Prefs::load())),
+            search: Default::default(),
             menu_target: None,
             menu_input: None,
             preview: None,
@@ -227,6 +234,7 @@ impl App {
         self.drain_scenes();
         self.refresh_folder();
         self.publish_status();
+        self.open_search_result_when_ready();
         view::sync(self);
     }
 
@@ -636,6 +644,7 @@ impl App {
         let slot = self.home.clone();
         let ui = self.ui.clone();
         let page = self.page.clone();
+        let sort = self.folder_sort();
         let tree = self.tree_children.clone();
         // Only the newest refresh may write: an older one finishing late would bring back what
         // was just removed.
@@ -651,7 +660,7 @@ impl App {
                     }
                 });
             };
-            let mut data = crate::home::HomeData::load(&lib, &page);
+            let mut data = crate::home::HomeData::load(&lib, &page, sort);
             // Whether saved folders have subfolders decides their chevron in the sidebar.
             for (dir, _) in &data.saved {
                 if !tree.lock().unwrap().contains_key(dir) {
@@ -683,7 +692,7 @@ impl App {
             });
             if pruned > 0 {
                 tracing::info!("forgot {pruned} paths recorded for the wrong media");
-                let mut again = crate::home::HomeData::load(&lib, &page);
+                let mut again = crate::home::HomeData::load(&lib, &page, sort);
                 let mut home = slot.lock().unwrap();
                 if !latest() {
                     return;
@@ -809,6 +818,9 @@ impl App {
     /// Switches the Home side to `page` (sidebar, "See all").
     pub fn show_page(&mut self, page: crate::home::Page) {
         self.stop_preview();
+        if !matches!(page, crate::home::Page::Search(_)) {
+            self.leave_search();
+        }
         self.page = page;
         if !self.showing_home {
             self.go_home();

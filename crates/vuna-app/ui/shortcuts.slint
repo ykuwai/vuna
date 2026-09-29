@@ -72,6 +72,11 @@ export component ShortcutsOverlay inherits Rectangle {
         { keys: "b", label: @tr("Bookmark this moment") },
         { keys: "s", label: @tr("Add to / remove from favorites") },
         { keys: "Shift + N / P", label: @tr("Next / previous video in the folder") },
+        { heading: true, label: @tr("Search") },
+        { keys: "/", label: @tr("Search your videos") },
+        { keys: "↑ / ↓", label: @tr("Choose a result") },
+        { keys: "Enter", label: @tr("Play the chosen result") },
+        { keys: "Esc", label: @tr("Close the search and go back") },
     ];
     property <[Shortcut]> right: [
         { heading: true, label: @tr("Sound and subtitles") },

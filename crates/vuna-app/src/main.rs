@@ -9,6 +9,7 @@ mod keys;
 mod mcp_host;
 mod prefs;
 mod preview;
+mod search;
 mod surface;
 mod tab;
 mod thumbs;
@@ -608,7 +609,8 @@ fn main() -> Result<(), slint::PlatformError> {
 
     // Accent color (settings), applied now and remembered.
     {
-        let prefs = Rc::new(RefCell::new(prefs::Prefs::load()));
+        // The one copy of the settings, shared with App (folder page order).
+        let prefs = app.borrow().prefs.clone();
         let apply = {
             let weak = ui.as_weak();
             move |accent: vuna_core::Accent| {
@@ -717,6 +719,35 @@ fn main() -> Result<(), slint::PlatformError> {
         preview.on_toggle_mute(move || a.borrow_mut().toggle_preview_mute());
         let a = app.clone();
         ui.on_open_page_video(move |i| a.borrow_mut().open_card(-2, i as usize));
+        // Search: results follow the typing once it pauses for a moment (the search runs on
+        // the Home worker thread); Enter doesn't wait for that.
+        const SEARCH_DEBOUNCE: Duration = Duration::from_millis(150);
+        let search_timer = Rc::new(slint::Timer::default());
+        let (a, timer) = (app.clone(), search_timer.clone());
+        ui.on_search_edited(move |text| {
+            let a = a.clone();
+            timer.start(slint::TimerMode::SingleShot, SEARCH_DEBOUNCE, move || {
+                a.borrow_mut().search_typed(&text);
+            });
+        });
+        let (a, timer) = (app.clone(), search_timer.clone());
+        ui.on_search_submit(move |text, row| {
+            timer.stop();
+            a.borrow_mut().search_submit(&text, row);
+        });
+        let (a, timer) = (app.clone(), search_timer);
+        ui.on_search_cancel(move || {
+            timer.stop();
+            a.borrow_mut().search_cancel();
+        });
+        let a = app.clone();
+        ui.on_search_focused(move || a.borrow().warm_search());
+        let a = app.clone();
+        ui.on_sort_folder(move |i| {
+            if let Ok(i) = usize::try_from(i) {
+                a.borrow_mut().set_folder_sort(i);
+            }
+        });
         let a = app.clone();
         ui.on_home_nav(move |p| {
             let page = match p {

@@ -16,6 +16,28 @@ pub struct Prefs {
     pub mcp_disabled: bool,
     /// Width of the expanded sidebar in logical pixels, if the user dragged it (else 232).
     pub sidebar_width: Option<f32>,
+    /// Folder pages sorted other than by name, by folder path. Keyed by string (JSON keys
+    /// must be; a path that isn't valid Unicode is stored lossily and simply never matches).
+    pub folder_sorts: std::collections::BTreeMap<String, crate::home::FolderSort>,
+}
+
+impl Prefs {
+    /// How the folder page of `dir` is sorted (by name unless the user picked another order).
+    pub fn folder_sort(&self, dir: &std::path::Path) -> crate::home::FolderSort {
+        self.folder_sorts
+            .get(dir.to_string_lossy().as_ref())
+            .copied()
+            .unwrap_or_default()
+    }
+
+    pub fn set_folder_sort(&mut self, dir: &std::path::Path, sort: crate::home::FolderSort) {
+        let key = dir.to_string_lossy().into_owned();
+        if sort == crate::home::FolderSort::default() {
+            self.folder_sorts.remove(&key);
+        } else {
+            self.folder_sorts.insert(key, sort);
+        }
+    }
 }
 
 fn path() -> Option<PathBuf> {
