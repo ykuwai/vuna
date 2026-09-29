@@ -78,9 +78,9 @@ export component SeekBar inherits Rectangle {
         width: self.d;
         height: self.d;
         border-radius: self.d / 2;
-        background: seg.favorite ? Theme.star : seg.mine ? Theme.accent : #ffffffa6;
+        background: seg.favorite ? Theme.star : seg.mine ? Theme.accent : Theme.over-dot;
         drop-shadow-blur: 2px;
-        drop-shadow-color: #00000080;
+        drop-shadow-color: Theme.over-shadow;
     }
 
     // Scrubber
@@ -94,7 +94,7 @@ export component SeekBar inherits Rectangle {
         border-radius: self.d / 2;
         background: Theme.accent;
         drop-shadow-blur: 4px;
-        drop-shadow-color: #00000066;
+        drop-shadow-color: Theme.over-shadow-soft;
     }
 
     ta := TouchArea {
@@ -133,12 +133,12 @@ export component SeekBar inherits Rectangle {
             height: parent.th;
             border-radius: 8px;
             clip: true;
-            background: #000000;
+            background: Theme.video;
             // White frame, like YouTube: a dark frame looks too heavy over video.
             border-width: 2px;
-            border-color: #ffffff;
+            border-color: Theme.over-fg;
             drop-shadow-blur: 16px;
-            drop-shadow-color: #00000080;
+            drop-shadow-color: Theme.over-shadow;
             Image {
                 width: parent.width;
                 height: parent.height;
@@ -157,7 +157,7 @@ export component SeekBar inherits Rectangle {
             background: Theme.pill;
             label := Text {
                 text: root.describe(root.at);
-                color: white;
+                color: Theme.over-fg;
                 font-size: Theme.font-small;
                 vertical-alignment: center;
             }

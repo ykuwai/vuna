@@ -40,31 +40,31 @@ component KeyCap inherits Rectangle {
     border-radius: 7px;
     y: self.down ? 2px : 0px;
     animate y { duration: 70ms; }
-    background: self.down ? #2f3a33 : #2c2c31;
+    background: self.down ? Theme.keycap-down : Theme.keycap;
     animate background { duration: 70ms; }
     border-width: 1px;
-    border-color: self.down ? Theme.accent : #ffffff24;
+    border-color: self.down ? Theme.accent-ink : Theme.keycap-border;
     drop-shadow-offset-y: self.down ? 1px : 3px;
     drop-shadow-blur: self.down ? 2px : 6px;
-    drop-shadow-color: #000000b0;
+    drop-shadow-color: Theme.keycap-shadow;
     Text {
         text: root.label;
-        color: root.down ? Theme.accent : Theme.text;
+        color: root.down ? Theme.accent-ink : Theme.text;
         font-size: 13px;
         font-weight: 700;
         font-family: "monospace";
     }
 }
 
-// The mouse pointer.
+// The mouse pointer (white with a black edge, as on every desktop).
 component Pointer inherits Path {
     width: 14px;
     height: 20px;
     viewbox-width: 14;
     viewbox-height: 20;
     commands: "M 1 1 L 1 16 L 4.8 12.4 L 7.6 18.6 L 10 17.6 L 7.3 11.5 L 12.4 11.5 Z";
-    fill: white;
-    stroke: #000000;
+    fill: Theme.over-fg;
+    stroke: Theme.video;
     stroke-width: 1px;
 }
 
@@ -171,17 +171,17 @@ component Stage inherits Rectangle {
         border-radius: 12px;
         background: Theme.bg;
         border-width: 1px;
-        border-color: #ffffff17;
+        border-color: Theme.mini-border;
         drop-shadow-blur: 36px;
         drop-shadow-offset-y: 14px;
-        drop-shadow-color: #000000c0;
+        drop-shadow-color: Theme.mini-shadow;
         clip: true;
 
         // Title bar: home, the tab (grows in when the video opens), settings.
         Rectangle {
             y: -26px * root.full;
             height: 26px;
-            background: #141416;
+            background: Theme.mini-title;
             Image {
                 x: 10px;
                 width: 13px;
@@ -195,7 +195,7 @@ component Stage inherits Rectangle {
                 width: 120px * root.tab-grow;
                 height: 19px;
                 border-radius: 6px;
-                background: #26262a;
+                background: Theme.mini-tab;
                 clip: true;
                 opacity: min(1, root.tab-grow * 1.5);
                 Text {
@@ -211,7 +211,7 @@ component Stage inherits Rectangle {
                     width: parent.width - 16px;
                     height: 2px;
                     border-radius: 1px;
-                    background: Theme.accent;
+                    background: Theme.accent-ink;
                 }
             }
             Image {
@@ -229,14 +229,14 @@ component Stage inherits Rectangle {
             y: root.bar;
             width: 44px;
             height: root.height - root.bar;
-            background: #111113;
+            background: Theme.mini-rail;
             for icon[i] in [Icons.home, Icons.history, Icons.star, Icons.folder]: Image {
                 x: 15px;
                 y: 14px + i * 30px;
                 width: 14px;
                 height: 14px;
                 source: icon;
-                colorize: i == 0 && root.video-on < 0.5 ? Theme.text : #ffffff70;
+                colorize: i == 0 && root.video-on < 0.5 ? Theme.text : Theme.mini-glyph;
             }
         }
 
@@ -247,7 +247,7 @@ component Stage inherits Rectangle {
             width: root.vw;
             height: root.vh;
             clip: true;
-            background: #000000;
+            background: Theme.video;
 
             // An empty-ish Home: a heading and a row of cards.
             Rectangle {
@@ -259,7 +259,7 @@ component Stage inherits Rectangle {
                     width: 120px;
                     height: 10px;
                     border-radius: 5px;
-                    background: #ffffff24;
+                    background: Theme.mini-line;
                 }
                 for c[i] in [0, 1, 2]: Rectangle {
                     x: 22px + i * ((parent.width - 60px) / 3 + 8px);
@@ -267,6 +267,7 @@ component Stage inherits Rectangle {
                     width: (parent.width - 60px) / 3;
                     height: self.width * 9 / 16;
                     border-radius: 8px;
+                    // Thumbnails: pictures, the same in both themes.
                     background: i == 0 ? @linear-gradient(160deg, #2b3a4a, #182028)
                         : i == 1 ? @linear-gradient(160deg, #3a2f45, #1d1824)
                         : @linear-gradient(160deg, #2c3b33, #16201b);
@@ -277,7 +278,7 @@ component Stage inherits Rectangle {
                     width: (parent.width - 60px) / 3 * 0.7;
                     height: 7px;
                     border-radius: 3.5px;
-                    background: #ffffff1c;
+                    background: Theme.mini-line-soft;
                 }
             }
 
@@ -299,10 +300,10 @@ component Stage inherits Rectangle {
                 width: sub.preferred-width + 16px;
                 height: 20px;
                 border-radius: 3px;
-                background: #000000b8;
+                background: Theme.over-badge;
                 sub := Text {
                     text: @tr("The road along the coast goes on for a while.");
-                    color: white;
+                    color: Theme.over-fg;
                     font-size: 10px;
                 }
             }
@@ -312,7 +313,7 @@ component Stage inherits Rectangle {
                 y: parent.height - 44px;
                 height: 44px;
                 opacity: root.video-on;
-                background: @linear-gradient(180deg, #00000000 0%, #000000a8 100%);
+                background: @linear-gradient(180deg, transparent 0%, Theme.over-scrim 100%);
             }
             seek := Rectangle {
                 x: 12px;
@@ -322,7 +323,7 @@ component Stage inherits Rectangle {
                 opacity: root.video-on;
                 // Track, then the played part.
                 Rectangle {
-                    background: #ffffff38;
+                    background: Theme.track;
                     border-radius: 1.5px;
                 }
                 Rectangle {
@@ -336,7 +337,7 @@ component Stage inherits Rectangle {
                     property <float> open: Motion.out(Motion.span(root.sweep, c - 0.01, c + 0.06));
                     x: parent.width * c - self.width / 2;
                     width: 3px * self.open;
-                    background: #000000;
+                    background: Theme.video;
                 }
                 // The scanning glint.
                 Rectangle {
@@ -346,7 +347,7 @@ component Stage inherits Rectangle {
                     width: 40px;
                     height: 9px;
                     border-radius: 4.5px;
-                    background: @linear-gradient(90deg, #6fd68e00 0%, #b8f5c8 50%, #6fd68e00 100%);
+                    background: @linear-gradient(90deg, Theme.accent.transparentize(100%) 0%, Theme.accent.mix(Theme.over-fg, 50%) 50%, Theme.accent.transparentize(100%) 100%);
                     opacity: 0.8;
                 }
                 // Chapter dots; the starred one turns yellow with a pop.
@@ -360,7 +361,7 @@ component Stage inherits Rectangle {
                     height: self.d;
                     border-radius: self.d / 2;
                     opacity: self.shown;
-                    background: self.star ? Theme.star : #ffffffa6;
+                    background: self.star ? Theme.star : Theme.over-dot;
                 }
                 // A bookmark dropped with b (scene 3): falls onto the bar.
                 Rectangle {
@@ -395,11 +396,11 @@ component Stage inherits Rectangle {
                     height: 12px;
                     y: 3px;
                     source: root.paused ? Icons.play : Icons.pause;
-                    colorize: white;
+                    colorize: Theme.over-fg;
                 }
                 Text {
                     text: root.step == 0 ? "0:12 / 12:40" : root.step == 4 ? "6:05 / 12:40" : "4:18 / 12:40";
-                    color: #ffffffd9;
+                    color: Theme.over-chapter;
                     font-size: 9px;
                     vertical-alignment: center;
                 }
@@ -412,14 +413,14 @@ component Stage inherits Rectangle {
                 width: 46px;
                 height: 46px;
                 border-radius: 23px;
-                background: #0000008c;
+                background: Theme.over-bezel;
                 opacity: 1 - Motion.span(self.t, 0.45, 1);
                 transform-scale: 0.8 + 0.2 * Motion.out(Motion.span(self.t, 0, 0.3));
                 Image {
                     width: 22px;
                     height: 22px;
                     source: i == 0 ? Icons.pause : i == 1 ? Icons.replay : i == 2 ? Icons.forward : Icons.play;
-                    colorize: white;
+                    colorize: Theme.over-fg;
                 }
             }
             // "10 秒" above the bezel for j / l.
@@ -430,11 +431,11 @@ component Stage inherits Rectangle {
                 width: ten.preferred-width + 16px;
                 height: 20px;
                 border-radius: 10px;
-                background: #000000a6;
+                background: Theme.over-scrim;
                 opacity: 1 - Motion.span(self.t, 0.45, 1);
                 ten := Text {
                     text: @tr("10 seconds");
-                    color: white;
+                    color: Theme.over-fg;
                     font-size: 9px;
                 }
             }
@@ -447,9 +448,9 @@ component Stage inherits Rectangle {
                 width: ai-row.preferred-width + 16px;
                 height: 20px;
                 border-radius: 10px;
-                background: #141416d9;
+                background: Theme.pill;
                 border-width: 1px;
-                border-color: #ffffff1a;
+                border-color: Theme.over-edge;
                 opacity: self.on;
                 ai-row := HorizontalLayout {
                     padding-left: 8px;
@@ -464,7 +465,7 @@ component Stage inherits Rectangle {
                     }
                     Text {
                         text: @tr("An AI assistant made a change");
-                        color: Theme.text;
+                        color: Theme.over-text;
                         font-size: 8px;
                         vertical-alignment: center;
                     }
@@ -475,7 +476,7 @@ component Stage inherits Rectangle {
             Rectangle {
                 property <float> on: root.step == 0 ? Motion.span(root.u, 0.28, 0.36) * (1 - Motion.span(root.u, 0.48, 0.54)) : 0;
                 opacity: self.on;
-                background: #0f0f10b8;
+                background: Theme.veil-soft;
                 Rectangle {
                     x: 8px;
                     y: 8px;
@@ -483,7 +484,7 @@ component Stage inherits Rectangle {
                     height: parent.height - 16px;
                     border-radius: 10px;
                     border-width: 1.5px;
-                    border-color: Theme.accent;
+                    border-color: Theme.accent-ink;
                     // Low in the frame, clear of the file being dropped in the middle.
                     VerticalLayout {
                         alignment: end;
@@ -492,7 +493,7 @@ component Stage inherits Rectangle {
                         Image {
                             height: 22px;
                             source: Icons.movie;
-                            colorize: Theme.accent;
+                            colorize: Theme.accent-ink;
                             image-fit: contain;
                         }
                         Text {
@@ -533,7 +534,7 @@ component Stage inherits Rectangle {
                 width: parent.width - 20px;
                 height: 22px;
                 border-radius: 6px;
-                background: #ffffff12;
+                background: Theme.well;
                 Text {
                     x: 8px;
                     text: root.step == 2 && root.sweep < 1 ? @tr("Finding scenes…") : @tr("Create chapters from scene changes");
@@ -551,14 +552,14 @@ component Stage inherits Rectangle {
                 height: 24px;
                 border-radius: 5px;
                 opacity: self.enter;
-                background: i == 2 && root.step == 3 && root.u > 0.26 && root.u < 0.5 ? #ffffff14 : transparent;
+                background: i == 2 && root.step == 3 && root.u > 0.26 && root.u < 0.5 ? Theme.hover-fill : transparent;
                 Image {
                     x: 6px;
                     width: 11px;
                     height: 11px;
                     transform-scale: parent.star ? Motion.back(root.star-pop) : 1;
                     source: parent.star || (i == 2 && root.step == 3 && root.u > 0.32) ? Icons.star : Icons.bookmark-outline;
-                    colorize: parent.star ? Theme.star : i == 2 && root.step == 3 && root.u > 0.32 ? #ffc940b3 : #ffffff80;
+                    colorize: parent.star ? Theme.star-ink : i == 2 && root.step == 3 && root.u > 0.32 ? Theme.star-hint : Theme.mark;
                 }
                 Text {
                     x: 24px;
@@ -588,7 +589,7 @@ component Stage inherits Rectangle {
                     width: 11px;
                     height: 11px;
                     source: Icons.bookmark;
-                    colorize: Theme.accent;
+                    colorize: Theme.accent-ink;
                 }
                 Text {
                     x: 24px;
@@ -630,10 +631,10 @@ component Stage inherits Rectangle {
             height: 54px;
             border-radius: 6px;
             border-width: 2px;
-            border-color: #ffffffe6;
+            border-color: Theme.over-fg;
             drop-shadow-blur: 16px - 12px * parent.gone;
             drop-shadow-offset-y: 7px * (1 - parent.gone);
-            drop-shadow-color: #000000a8;
+            drop-shadow-color: Theme.shadow-lift;
             clip: true;
             Landscape {
                 sway: 0;
@@ -645,11 +646,12 @@ component Stage inherits Rectangle {
             width: name.preferred-width + 10px;
             height: 13px;
             border-radius: 4px;
+            // A selected file's name, in a file manager's selection blue.
             background: #2f6fd0;
             opacity: 1 - parent.gone;
             name := Text {
                 text: "sunset-drive.mp4";
-                color: white;
+                color: Theme.over-fg;
                 font-size: 8px;
                 font-weight: 600;
             }
@@ -721,12 +723,12 @@ component Stage inherits Rectangle {
         width: 236px;
         height: 58px;
         border-radius: 12px;
-        background: #1d1d20f2;
+        background: Theme.menu;
         border-width: 1px;
-        border-color: #ffffff1f;
+        border-color: Theme.edge;
         drop-shadow-blur: 20px;
         drop-shadow-offset-y: 6px;
-        drop-shadow-color: #000000a0;
+        drop-shadow-color: Theme.shadow;
         opacity: self.on;
         HorizontalLayout {
             x: 12px;
@@ -738,11 +740,11 @@ component Stage inherits Rectangle {
                 height: 11px;
                 y: 1.5px;
                 source: Icons.assistant;
-                colorize: Theme.accent;
+                colorize: Theme.accent-ink;
             }
             Text {
                 text: "Claude Code";
-                color: Theme.accent;
+                color: Theme.accent-ink;
                 font-size: 9px;
                 font-weight: 700;
                 vertical-alignment: center;
@@ -793,7 +795,7 @@ component Feature inherits Rectangle {
         spacing: 6px;
         Text {
             text: root.title;
-            color: root.current ? Theme.text : ta.has-hover ? #d0d0d4 : #7a7a82;
+            color: root.current ? Theme.text : ta.has-hover ? Theme.text-faint-hover : Theme.text-faint;
             animate color { duration: 300ms; }
             font-size: 18px;
             font-weight: 700;
@@ -817,7 +819,7 @@ component Feature inherits Rectangle {
                 }
                 if root.link != "": Text {
                     text: root.link + "  ›";
-                    color: link-ta.has-hover ? Theme.accent.brighter(15%) : Theme.accent;
+                    color: link-ta.has-hover ? (Theme.dark ? Theme.accent-ink.brighter(15%) : Theme.accent-ink.darker(15%)) : Theme.accent-ink;
                     font-size: 12px;
                     font-weight: 600;
                     link-ta := TouchArea {
@@ -833,12 +835,12 @@ component Feature inherits Rectangle {
         Rectangle {
             height: 2px;
             border-radius: 1px;
-            background: root.current ? #ffffff1a : transparent;
+            background: root.current ? Theme.rule : transparent;
             Rectangle {
                 x: 0;
                 width: parent.width * (root.current ? root.progress : 0);
                 border-radius: 1px;
-                background: Theme.accent;
+                background: Theme.accent-ink;
             }
         }
     }
@@ -915,7 +917,7 @@ export component Tour inherits VerticalLayout {
             width: toggle-row.preferred-width + (root.minimized ? 24px : 8px);
             height: 30px;
             border-radius: 15px;
-            background: toggle-ta.pressed ? #ffffff26 : toggle-ta.has-hover ? #ffffff1a : root.minimized ? #ffffff0f : transparent;
+            background: toggle-ta.pressed ? Theme.pressed : toggle-ta.has-hover ? Theme.hover-strong : root.minimized ? Theme.well-soft : transparent;
             animate background { duration: Theme.quick; }
             toggle-row := HorizontalLayout {
                 alignment: center;

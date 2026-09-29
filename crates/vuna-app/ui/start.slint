@@ -21,7 +21,7 @@ component OpenButton inherits Rectangle {
     width: row.preferred-width + 36px;
     height: 40px;
     border-radius: 20px;
-    background: ta.pressed ? Theme.accent.darker(20%) : ta.has-hover ? Theme.accent.brighter(8%) : Theme.accent;
+    background: ta.pressed ? Theme.accent-fill-pressed : ta.has-hover ? Theme.accent-fill-hover : Theme.accent-fill;
     animate background { duration: Theme.quick; }
     row := HorizontalLayout {
         alignment: center;
@@ -31,11 +31,11 @@ component OpenButton inherits Rectangle {
             width: 20px;
             height: 20px;
             y: (parent.height - 20px) / 2;
-            colorize: Theme.bg;
+            colorize: Theme.on-accent;
         }
         Text {
             text: @tr("Open a file");
-            color: Theme.bg;
+            color: Theme.on-accent;
             font-weight: 600;
             vertical-alignment: center;
         }
@@ -160,12 +160,12 @@ component RecentCard inherits Rectangle {
         background: Theme.surface-raised;
         drop-shadow-blur: root.lifted ? 28px : 0px;
         drop-shadow-offset-y: root.lifted ? 10px : 0px;
-        drop-shadow-color: root.lifted ? #000000cc : transparent;
+        drop-shadow-color: root.lifted ? Theme.shadow-lift : transparent;
         if !root.item.has-thumb: Image {
             source: Icons.movie;
             width: 36px;
             height: 36px;
-            colorize: #ffffff33;
+            colorize: Theme.glyph-faint;
         }
         if root.item.has-thumb: Image {
             width: parent.width;
@@ -188,7 +188,7 @@ component RecentCard inherits Rectangle {
         Rectangle {
             y: parent.height - self.height;
             height: 48px;
-            background: @linear-gradient(180deg, #00000000 0%, #00000073 100%);
+            background: @linear-gradient(180deg, transparent 0%, Theme.over-shade-soft 100%);
             opacity: root.previewing ? 1 : 0;
             animate opacity { duration: Theme.hover; easing: Ease.decelerate; }
         }
@@ -201,12 +201,12 @@ component RecentCard inherits Rectangle {
             width: dur.preferred-width + 10px;
             height: 20px;
             border-radius: 4px;
-            background: #000000c7;
+            background: Theme.over-badge;
             opacity: root.bar-hot ? 0 : 1;
             animate opacity { duration: Theme.quick; }
             dur := Text {
                 text: root.previewing && PreviewState.time-left != "" ? PreviewState.time-left : root.item.duration;
-                color: white;
+                color: Theme.over-fg;
                 font-size: 11px;
                 font-weight: 600;
             }
@@ -216,7 +216,7 @@ component RecentCard inherits Rectangle {
         if root.item.progress > 0: Rectangle {
             y: parent.height - 4px;
             height: 4px;
-            background: #ffffff40;
+            background: Theme.over-track-soft;
             opacity: root.previewing ? 0 : 1;
             animate opacity { duration: Theme.hover; }
             Rectangle {
@@ -240,20 +240,20 @@ component RecentCard inherits Rectangle {
                 y: parent.mid - parent.line / 2;
                 height: parent.line;
                 border-radius: root.bar-hot ? parent.line / 2 : 0px;
-                background: root.bar-hot ? #ffffff40 : #ffffff2e;
+                background: root.bar-hot ? Theme.over-track-soft : Theme.over-track-faint;
                 animate background { duration: Theme.hover; }
                 // Up to the pointer, a little lighter (as on the player's bar).
                 Rectangle {
                     x: 0;
                     width: root.bar-hot ? parent.width * root.bar-at : 0;
                     border-radius: parent.border-radius;
-                    background: #ffffff59;
+                    background: Theme.over-track-lit;
                 }
                 Rectangle {
                     x: 0;
                     width: parent.width * PreviewState.progress;
                     border-radius: parent.border-radius;
-                    background: root.bar-hot ? Theme.accent : #ffffffcc;
+                    background: root.bar-hot ? Theme.accent : Theme.over-bar;
                     animate background { duration: Theme.hover; }
                 }
             }
@@ -267,7 +267,7 @@ component RecentCard inherits Rectangle {
                 border-radius: self.d / 2;
                 background: Theme.accent;
                 drop-shadow-blur: 3px;
-                drop-shadow-color: #00000059;
+                drop-shadow-color: Theme.over-shade-mid;
             }
         }
         // Hovering the bar shows that moment; a click moves the preview there (the video
@@ -302,9 +302,9 @@ component RecentCard inherits Rectangle {
                 height: parent.mh;
                 border-radius: 6px;
                 clip: true;
-                background: #000000;
+                background: Theme.video;
                 drop-shadow-blur: 10px;
-                drop-shadow-color: #00000080;
+                drop-shadow-color: Theme.over-shadow;
                 Image {
                     width: parent.width;
                     height: parent.height;
@@ -317,7 +317,7 @@ component RecentCard inherits Rectangle {
                 Rectangle {
                     border-radius: 6px;
                     border-width: 2px;
-                    border-color: #ffffff;
+                    border-color: Theme.over-fg;
                 }
             }
             Rectangle {
@@ -329,7 +329,7 @@ component RecentCard inherits Rectangle {
                 background: Theme.pill;
                 at := Text {
                     text: PreviewState.hover-time;
-                    color: white;
+                    color: Theme.over-fg;
                     font-size: 12px;
                     font-weight: 600;
                     vertical-alignment: center;
@@ -346,14 +346,14 @@ component RecentCard inherits Rectangle {
             width: 32px;
             height: 32px;
             border-radius: 16px;
-            background: cc-ta.has-hover ? #000000e6 : #000000a6;
+            background: cc-ta.has-hover ? Theme.over-button-hover : Theme.over-button;
             opacity: root.previewing ? 1 : 0;
             animate opacity { duration: Theme.hover; easing: Ease.decelerate; }
             Image {
                 source: PreviewState.captions ? Icons.cc-on : Icons.cc-off;
                 width: 20px;
                 height: 20px;
-                colorize: white;
+                colorize: Theme.over-fg;
             }
             cc-ta := TouchArea {
                 enabled: root.previewing;
@@ -371,14 +371,14 @@ component RecentCard inherits Rectangle {
             width: 32px;
             height: 32px;
             border-radius: 16px;
-            background: mute-ta.has-hover ? #000000e6 : #000000a6;
+            background: mute-ta.has-hover ? Theme.over-button-hover : Theme.over-button;
             opacity: root.previewing ? 1 : 0;
             animate opacity { duration: Theme.hover; easing: Ease.decelerate; }
             Image {
                 source: PreviewState.muted ? Icons.volume-off : Icons.volume-up;
                 width: 20px;
                 height: 20px;
-                colorize: white;
+                colorize: Theme.over-fg;
             }
             mute-ta := TouchArea {
                 enabled: root.previewing;
@@ -398,12 +398,12 @@ component RecentCard inherits Rectangle {
             width: 32px;
             height: 32px;
             border-radius: 16px;
-            background: remove-ta.has-hover ? #000000e6 : #000000a6;
+            background: remove-ta.has-hover ? Theme.over-button-hover : Theme.over-button;
             Image {
                 source: Icons.close;
                 width: 18px;
                 height: 18px;
-                colorize: white;
+                colorize: Theme.over-fg;
             }
             remove-ta := TouchArea {
                 mouse-cursor: MouseCursor.pointer;
@@ -459,7 +459,7 @@ component LinkButton inherits Rectangle {
     width: row.preferred-width + 16px;
     height: 28px;
     border-radius: 14px;
-    background: ta.has-hover ? #ffffff14 : transparent;
+    background: ta.has-hover ? Theme.hover-fill : transparent;
     row := HorizontalLayout {
         alignment: center;
         spacing: 2px;
@@ -493,8 +493,8 @@ component GhostButton inherits Rectangle {
     height: 40px;
     border-radius: 20px;
     border-width: 1px;
-    border-color: #ffffff26;
-    background: ta.has-hover ? #ffffff14 : transparent;
+    border-color: Theme.outline;
+    background: ta.has-hover ? Theme.hover-fill : transparent;
     row := HorizontalLayout {
         alignment: center;
         spacing: 8px;
@@ -526,7 +526,7 @@ component RelatedRow inherits Rectangle {
     callback menu(length, length);
     height: 94px;
     border-radius: 10px;
-    background: ta.has-hover ? #ffffff0d : transparent;
+    background: ta.has-hover ? Theme.hover-soft : transparent;
     HorizontalLayout {
         padding: 4px;
         spacing: 14px;
@@ -539,7 +539,7 @@ component RelatedRow inherits Rectangle {
                 source: Icons.movie;
                 width: 26px;
                 height: 26px;
-                colorize: #ffffff33;
+                colorize: Theme.glyph-faint;
             }
             if root.item.has-thumb: Image {
                 width: parent.width;
@@ -553,10 +553,10 @@ component RelatedRow inherits Rectangle {
                 width: d.preferred-width + 8px;
                 height: 18px;
                 border-radius: 4px;
-                background: #000000c7;
+                background: Theme.over-badge;
                 d := Text {
                     text: root.item.duration;
-                    color: white;
+                    color: Theme.over-fg;
                     font-size: 10px;
                     font-weight: 600;
                 }
@@ -564,7 +564,7 @@ component RelatedRow inherits Rectangle {
             if root.item.progress > 0: Rectangle {
                 y: parent.height - 3px;
                 height: 3px;
-                background: #ffffff40;
+                background: Theme.over-track-soft;
                 Rectangle {
                     x: 0;
                     width: parent.width * root.item.progress;
@@ -677,9 +677,9 @@ component CardGrid inherits Rectangle {
         width: root.card-width;
         height: root.card-width * 9 / 16;
         border-radius: 10px;
-        background: Theme.accent.transparentize(90%);
+        background: Theme.accent-ink.transparentize(90%);
         border-width: 2px;
-        border-color: Theme.accent.transparentize(40%);
+        border-color: Theme.accent-ink.transparentize(40%);
     }
 
     for item[i] in root.items: RecentCard {
@@ -782,7 +782,7 @@ component FolderCard inherits Rectangle {
                 width: parent.width - 36px;
                 height: 24px;
                 border-radius: 8px;
-                background: root.hovered ? #ffffff38 : #ffffff21;
+                background: root.hovered ? Theme.sheet-far-hover : Theme.sheet-far;
                 animate y, background { duration: Theme.hover; easing: Ease.standard; }
             }
             Rectangle {
@@ -791,7 +791,7 @@ component FolderCard inherits Rectangle {
                 width: parent.width - 18px;
                 height: 24px;
                 border-radius: 9px;
-                background: root.hovered ? #ffffff5c : #ffffff3d;
+                background: root.hovered ? Theme.sheet-near-hover : Theme.sheet-near;
                 animate y, background { duration: Theme.hover; easing: Ease.standard; }
             }
             Rectangle {
@@ -799,12 +799,12 @@ component FolderCard inherits Rectangle {
                 height: parent.height - 12px;
                 border-radius: 10px;
                 clip: true;
-                background: @linear-gradient(145deg, #2c2c31 0%, #1b1b1e 100%);
+                background: @linear-gradient(145deg, Theme.cover-top 0%, Theme.cover-bottom 100%);
                 if !root.tile.has-thumb: Image {
                     source: Icons.folder;
                     width: 44px;
                     height: 44px;
-                    colorize: root.hovered ? Theme.accent.transparentize(30%) : #ffffff2e;
+                    colorize: root.hovered ? Theme.accent-ink.transparentize(30%) : Theme.glyph-ghost;
                     animate colorize { duration: Theme.hover; }
                 }
                 if root.tile.has-thumb: Image {
@@ -817,7 +817,7 @@ component FolderCard inherits Rectangle {
                 Rectangle {
                     y: parent.height * 0.55;
                     height: parent.height * 0.45;
-                    background: @linear-gradient(180deg, #00000000 0%, #00000059 100%);
+                    background: @linear-gradient(180deg, transparent 0%, Theme.over-shade-mid 100%);
                     opacity: root.tile.has-thumb ? 1 : 0;
                 }
                 if root.tile.badge != "": Rectangle {
@@ -826,7 +826,7 @@ component FolderCard inherits Rectangle {
                     width: badge-row.preferred-width + 14px;
                     height: 22px;
                     border-radius: 6px;
-                    background: #000000c7;
+                    background: Theme.over-badge;
                     badge-row := HorizontalLayout {
                         alignment: center;
                         spacing: 4px;
@@ -835,11 +835,11 @@ component FolderCard inherits Rectangle {
                             width: 14px;
                             height: 14px;
                             y: (parent.height - 14px) / 2;
-                            colorize: white;
+                            colorize: Theme.over-fg;
                         }
                         Text {
                             text: root.tile.badge;
-                            color: white;
+                            color: Theme.over-fg;
                             font-size: 11px;
                             font-weight: 600;
                             vertical-alignment: center;
@@ -913,7 +913,7 @@ component Breadcrumb inherits HorizontalLayout {
             preferred-width: label.preferred-width + 2 * self.pad;
             height: 38px;
             border-radius: 10px;
-            background: self.link && crumb-ta.has-hover ? #ffffff14 : transparent;
+            background: self.link && crumb-ta.has-hover ? Theme.hover-fill : transparent;
             animate background { duration: Theme.quick; }
             label := Text {
                 x: parent.pad;
@@ -975,7 +975,7 @@ component SearchRow inherits Rectangle {
 
     height: root.thumb-width * 9 / 16 + 16px;
     border-radius: 16px;
-    background: root.selected ? #ffffff17 : ta.has-hover ? #ffffff0a : transparent;
+    background: root.selected ? Theme.row-selected : ta.has-hover ? Theme.hover-faint : transparent;
     animate background { duration: Theme.quick; }
 
     ta := TouchArea {
@@ -1002,7 +1002,7 @@ component SearchRow inherits Rectangle {
                 source: Icons.movie;
                 width: 32px;
                 height: 32px;
-                colorize: #ffffff33;
+                colorize: Theme.glyph-faint;
             }
             if root.item.has-thumb: Image {
                 width: parent.width;
@@ -1025,10 +1025,10 @@ component SearchRow inherits Rectangle {
                 width: d.preferred-width + 10px;
                 height: 20px;
                 border-radius: 4px;
-                background: #000000c7;
+                background: Theme.over-badge;
                 d := Text {
                     text: root.previewing && PreviewState.time-left != "" ? PreviewState.time-left : root.item.duration;
-                    color: white;
+                    color: Theme.over-fg;
                     font-size: 11px;
                     font-weight: 600;
                 }
@@ -1037,7 +1037,7 @@ component SearchRow inherits Rectangle {
             if root.item.progress > 0 || root.previewing: Rectangle {
                 y: parent.height - 4px;
                 height: 4px;
-                background: #ffffff40;
+                background: Theme.over-track-soft;
                 Rectangle {
                     x: 0;
                     width: parent.width * (root.previewing ? PreviewState.progress : root.item.progress);
@@ -1083,7 +1083,7 @@ component SearchRow inherits Rectangle {
                     height: 20px;
                     border-radius: 4px;
                     border-width: 1px;
-                    border-color: #ffffff29;
+                    border-color: Theme.key-border;
                     enter-text := Text {
                         text: "Enter";
                         color: Theme.text-muted;
@@ -1109,11 +1109,11 @@ component SortChip inherits Rectangle {
     width: label.preferred-width + 24px;
     height: 32px;
     border-radius: 8px;
-    background: root.selected ? #f1f1f1 : ta.pressed ? #ffffff33 : ta.has-hover ? #ffffff26 : #ffffff1a;
+    background: root.selected ? Theme.chip-selected : ta.pressed ? Theme.chip-pressed : ta.has-hover ? Theme.chip-hover : Theme.chip;
     animate background { duration: Theme.quick; }
     label := Text {
         text: root.text;
-        color: root.selected ? #0f0f0f : Theme.text;
+        color: root.selected ? Theme.chip-selected-text : Theme.text;
         font-size: 14px;
         font-weight: 500;
     }
@@ -1274,7 +1274,7 @@ export component StartScreen inherits Rectangle {
                         width: 40px;
                         height: 40px;
                         border-radius: 20px;
-                        background: page-more-ta.has-hover ? #ffffff14 : transparent;
+                        background: page-more-ta.has-hover ? Theme.hover-fill : transparent;
                         Image {
                             source: Icons.more;
                             width: 22px;
@@ -1367,7 +1367,7 @@ export component StartScreen inherits Rectangle {
                                     text: section.name;
                                     vertical-alignment: center;
                                     overflow: elide;
-                                    color: title-ta.has-hover ? Theme.accent : Theme.text;
+                                    color: title-ta.has-hover ? Theme.accent-ink : Theme.text;
                                 }
                                 title-ta := TouchArea {
                                     mouse-cursor: MouseCursor.pointer;
@@ -1399,7 +1399,7 @@ export component StartScreen inherits Rectangle {
                                 width: 28px;
                                 height: 28px;
                                 border-radius: 14px;
-                                background: hide-ta.has-hover ? #ffffff1a : transparent;
+                                background: hide-ta.has-hover ? Theme.hover-strong : transparent;
                                 Image {
                                     source: Icons.close;
                                     width: 16px;
@@ -1680,7 +1680,7 @@ export component StartScreen inherits Rectangle {
                             source: Icons.search;
                             width: 56px;
                             height: 56px;
-                            colorize: #ffffff2e;
+                            colorize: Theme.glyph-ghost;
                         }
                     }
                     Text {

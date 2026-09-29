@@ -12,7 +12,7 @@ component PrimaryButton inherits Rectangle {
     width: row.preferred-width + 40px;
     height: 44px;
     border-radius: 22px;
-    background: ta.pressed ? Theme.accent.darker(20%) : ta.has-hover ? Theme.accent.brighter(8%) : Theme.accent;
+    background: ta.pressed ? Theme.accent-fill-pressed : ta.has-hover ? Theme.accent-fill-hover : Theme.accent-fill;
     animate background { duration: Theme.quick; }
     row := HorizontalLayout {
         alignment: center;
@@ -22,11 +22,11 @@ component PrimaryButton inherits Rectangle {
             width: 20px;
             height: 20px;
             y: (parent.height - 20px) / 2;
-            colorize: Theme.bg;
+            colorize: Theme.on-accent;
         }
         Text {
             text: root.text;
-            color: Theme.bg;
+            color: Theme.on-accent;
             font-size: 14px;
             font-weight: 600;
             vertical-alignment: center;
@@ -48,8 +48,8 @@ component OutlineButton inherits Rectangle {
     height: 44px;
     border-radius: 22px;
     border-width: 1px;
-    border-color: #ffffff2e;
-    background: ta.has-hover ? #ffffff14 : transparent;
+    border-color: Theme.outline-strong;
+    background: ta.has-hover ? Theme.hover-fill : transparent;
     animate background { duration: Theme.quick; }
     row := HorizontalLayout {
         alignment: center;
@@ -83,9 +83,9 @@ component FolderChip inherits Rectangle {
     width: row.preferred-width + 28px;
     height: 40px;
     border-radius: 20px;
-    background: ta.has-hover ? #ffffff1f : #ffffff0f;
+    background: ta.has-hover ? Theme.well-hover : Theme.well-soft;
     border-width: 1px;
-    border-color: ta.has-hover ? Theme.accent : #ffffff14;
+    border-color: ta.has-hover ? Theme.accent-ink : Theme.divider;
     animate background, border-color { duration: Theme.quick; }
     row := HorizontalLayout {
         alignment: center;
@@ -108,7 +108,7 @@ component FolderChip inherits Rectangle {
             width: 18px;
             height: 18px;
             y: (parent.height - 18px) / 2;
-            colorize: ta.has-hover ? Theme.accent : Theme.text-muted;
+            colorize: ta.has-hover ? Theme.accent-ink : Theme.text-muted;
         }
     }
     ta := TouchArea {

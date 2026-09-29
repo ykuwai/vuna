@@ -1,23 +1,194 @@
-// Design tokens (docs/ja/design.md). Controls drawn over video always use the dark tones.
+// Design tokens (docs/ja/design.md §2). Every color in the UI comes from here.
+//
+// Page tokens have a dark and a light value, switched by `dark` (set from Rust: Settings →
+// Theme, or the OS when that is System). Tokens starting with `over-` are for things drawn over
+// video or over thumbnails (controls, seek bar, bezels, badges): they stay dark in both themes,
+// because a light UI floating over a picture looks wrong.
 
 export global Theme {
+    // Light or dark. Set from Rust; dark until then.
+    in property <bool> dark: true;
+
     // Accent pair; set from Rust (vuna_core::Accent). Default: Moss.
     in property <color> accent: #6fd68e;
-    in property <color> accent-on-light: #1f8a47;
+    in property <color> accent-on-light: #1c8446;
 
-    out property <color> bg: #0f0f10;
-    out property <color> surface: #1a1a1c;
-    out property <color> surface-raised: #26262a;
-    out property <color> text: #f2f2f3;
-    out property <color> text-muted: #a1a1a6;
-    out property <color> divider: #ffffff14;
+    // ---- accent ----
+    // `accent` is the bright tone: over video and thumbnails. `accent-ink` is the accent for
+    // text, icons, lines and outlines on the page: the deeper tone in light, readable on white.
+    out property <color> accent-ink: root.dark ? root.accent : root.accent-on-light;
+    // Filled accent buttons, and the text and icons on them.
+    out property <color> accent-fill: root.accent-ink;
+    out property <color> accent-fill-hover: root.dark ? root.accent.brighter(8%) : root.accent-on-light.brighter(12%);
+    out property <color> accent-fill-pressed: root.dark ? root.accent.darker(20%) : root.accent-on-light.darker(18%);
+    out property <color> on-accent: root.dark ? #0f0f10 : #ffffff;
+    // Selected text in text fields.
+    out property <color> selection: root.dark ? root.accent.transparentize(55%) : root.accent-on-light.transparentize(72%);
+    out property <color> selection-text: #000000;
+
+    // ---- page: surfaces ----
+    out property <color> bg: root.dark ? #0f0f10 : #ffffff;
+    // Side panel, dialogs.
+    out property <color> surface: root.dark ? #1a1a1c : #ffffff;
+    // An empty thumbnail (no picture yet).
+    out property <color> surface-raised: root.dark ? #26262a : #ececef;
+    // Context menus.
+    out property <color> menu: root.dark ? #1d1d20f5 : #ffffff;
+    out property <color> menu-border: root.dark ? #ffffff1a : #00000014;
+    // The rail's tooltips: dark in both themes, as on YouTube.
+    out property <color> tooltip: root.dark ? #2b2b30 : #3c3c41;
+    out property <color> tooltip-text: root.dark ? #f2f2f3 : #ffffff;
+    // Behind dialogs (settings, shortcuts).
+    out property <color> scrim: root.dark ? #000000a6 : #00000066;
+    // Over the page while files are dragged in.
+    out property <color> veil: root.dark ? #0f0f10eb : #ffffffeb;
+    out property <color> veil-soft: root.dark ? #0f0f10b8 : #ffffffb8;
+    // A covered tile with no picture (folder, playlist), top-left to bottom-right.
+    out property <color> cover-top: root.dark ? #2c2c31 : #f0f0f2;
+    out property <color> cover-bottom: root.dark ? #1b1b1e : #e2e2e6;
+    // The "new playlist" tile.
+    out property <color> tile: root.dark ? #1a1a1d : #f4f4f6;
+    out property <color> tile-hover: root.dark ? #232327 : #ebebee;
+    // Sheets peeking out behind a stacked cover (folders, playlists), farther then nearer.
+    out property <color> sheet-far: root.dark ? #ffffff21 : #00000012;
+    out property <color> sheet-far-hover: root.dark ? #ffffff38 : #0000001f;
+    out property <color> sheet-near: root.dark ? #ffffff3d : #0000001f;
+    out property <color> sheet-near-hover: root.dark ? #ffffff5c : #0000002e;
+    out property <color> sheet-plain-far: root.dark ? #ffffff1c : #0000000f;
+    out property <color> sheet-plain-near: root.dark ? #ffffff33 : #0000001c;
+    out property <color> sheet-new-far: root.dark ? #ffffff0f : #0000000a;
+    out property <color> sheet-new-near: root.dark ? #ffffff17 : #00000012;
+    // Code shown in the settings.
+    out property <color> code: root.dark ? #000000 : #f5f5f7;
+
+    // ---- page: text and icons ----
+    out property <color> text: root.dark ? #f2f2f3 : #0f0f0f;
+    out property <color> text-muted: root.dark ? #a1a1a6 : #606066;
+    // Title bar icons and title.
+    out property <color> text-soft: root.dark ? #ffffffcc : #0f0f0fcc;
+    // The search box's magnifier at rest.
+    out property <color> icon-muted: root.dark ? #ffffffb3 : #0f0f0fa6;
+    // The tour's features that aren't playing (and hovered).
+    out property <color> text-faint: root.dark ? #7a7a82 : #8e8e94;
+    out property <color> text-faint-hover: root.dark ? #d0d0d4 : #3a3a3f;
+    // Placeholder icons: on an empty thumbnail, and big ones on empty covers and pages.
+    out property <color> glyph-faint: root.dark ? #ffffff33 : #00000038;
+    out property <color> glyph-ghost: root.dark ? #ffffff2e : #0000002e;
+    // An outlined scene bookmark (not starred, not the user's own).
+    out property <color> mark: root.dark ? #ffffff80 : #00000061;
+    // Favorite chapters on the page (the seek bar uses `star`).
+    out property <color> star-ink: root.dark ? #ffc940 : #e8a300;
+    out property <color> star-hint: root.dark ? #ffc940b3 : #e8a300b3;
+    out property <color> danger-text: root.dark ? #ff9a8a : #c5221f;
+
+    // ---- page: lines ----
+    out property <color> divider: root.dark ? #ffffff14 : #0000001a;
+    // Outline of dialogs.
+    out property <color> border: root.dark ? #ffffff14 : #0000000f;
+    // Keycaps, code blocks.
+    out property <color> edge: root.dark ? #ffffff1f : #0000001a;
+    // Ghost buttons, unselected accent swatches.
+    out property <color> outline: root.dark ? #ffffff26 : #00000029;
+    // The big outline button on an empty Home.
+    out property <color> outline-strong: root.dark ? #ffffff2e : #0000002e;
+    // "/" and "Enter" key hints.
+    out property <color> key-border: root.dark ? #ffffff29 : #00000026;
+    // A thin track on the page (the tour's progress).
+    out property <color> rule: root.dark ? #ffffff1a : #00000014;
+
+    // ---- page: fills for states ----
+    // From faintest to strongest. On light they are black at a lower alpha: the same step
+    // reads stronger on white.
+    out property <color> hover-faint: root.dark ? #ffffff0a : #00000008;   // search results
+    out property <color> hover-soft: root.dark ? #ffffff0d : #0000000a;    // nav and list rows
+    out property <color> bar-hover: root.dark ? #ffffff10 : #0000000d;     // title bar buttons
+    out property <color> hover-fill: root.dark ? #ffffff14 : #0000000f;    // buttons, menu rows
+    out property <color> hover-strong: root.dark ? #ffffff1a : #00000014;  // round icon buttons
+    out property <color> pressed: root.dark ? #ffffff26 : #0000001f;
+    // The current page in the sidebar, the visible tab, a result picked with the keys.
+    out property <color> selected: root.dark ? #ffffff1a : #00000012;
+    out property <color> bar-selected: root.dark ? #ffffff1f : #00000014;
+    out property <color> row-selected: root.dark ? #ffffff17 : #0000000f;
+    // Resting fills: keycaps, the scene button, the search box, folder chips.
+    out property <color> well: root.dark ? #ffffff12 : #0000000a;
+    out property <color> well-hover: root.dark ? #ffffff1f : #00000012;
+    out property <color> well-soft: root.dark ? #ffffff0f : #00000008;
+    // Text fields while typing, the search box when hovered, and its resting outline.
+    out property <color> field: root.dark ? #000000 : #ffffff;
+    out property <color> field-hover: root.dark ? #ffffff1c : #00000012;
+    out property <color> field-border: root.dark ? #ffffff0f : #0000001a;
+    out property <color> field-sunken: root.dark ? #00000066 : #0000000a;
+    // YouTube's chips (folder page order). The chosen one is inverted.
+    out property <color> chip: root.dark ? #ffffff1a : #0000000d;
+    out property <color> chip-hover: root.dark ? #ffffff26 : #0000001a;
+    out property <color> chip-pressed: root.dark ? #ffffff33 : #00000026;
+    out property <color> chip-selected: root.dark ? #f1f1f1 : #0f0f0f;
+    out property <color> chip-selected-text: root.dark ? #0f0f0f : #ffffff;
+    out property <color> toggle-off: root.dark ? #ffffff2e : #00000029;
+
+    // ---- page: shadows ----
+    out property <color> shadow: root.dark ? #00000099 : #00000033;        // dialogs, menus
+    out property <color> shadow-soft: root.dark ? #00000080 : #0000002e;   // tooltips
+    out property <color> shadow-lift: root.dark ? #000000cc : #00000040;   // a dragged card
+
+    // ---- title bar window buttons ----
+    out property <color> window-glyph: root.dark ? #ffffffd9 : #0f0f0fd9;
+    out property <color> close-hover: #e81123;
+    out property <color> close-pressed: #c42b1c;
+    out property <color> close-glyph: #ffffff;
+
+    // ---- the tour's scaled-down vuna window (its video picture keeps its own colors) ----
+    out property <color> mini-title: root.dark ? #141416 : #f7f7f8;
+    out property <color> mini-rail: root.dark ? #111113 : #fafafb;
+    out property <color> mini-tab: root.dark ? #26262a : #ebebee;
+    out property <color> mini-glyph: root.dark ? #ffffff70 : #00000061;
+    out property <color> mini-line: root.dark ? #ffffff24 : #0000001a;
+    out property <color> mini-line-soft: root.dark ? #ffffff1c : #00000012;
+    out property <color> mini-border: root.dark ? #ffffff17 : #00000014;
+    out property <color> mini-shadow: root.dark ? #000000c0 : #00000038;
+    out property <color> keycap: root.dark ? #2c2c31 : #ffffff;
+    out property <color> keycap-down: root.dark ? #2f3a33 : #eef4f0;
+    out property <color> keycap-border: root.dark ? #ffffff24 : #00000026;
+    out property <color> keycap-shadow: root.dark ? #000000b0 : #00000038;
+
+    // ---- over video and thumbnails: the same in both themes ----
+    out property <color> video: #000000;
+    out property <color> over-fg: #ffffff;                 // icons and labels on a picture
+    out property <color> over-text: #f2f2f3;               // menus and notes over video
+    out property <color> over-text-muted: #a1a1a6;
+    out property <color> over-text-soft: #ffffffcc;
+    out property <color> over-time: #ffffffeb;
+    out property <color> over-chapter: #ffffffd9;
+    out property <color> over-chevron: #ffffffb3;
+    out property <color> over-clear: #ffffff00;            // a button at rest (fades to white)
+    out property <color> over-hover: #ffffff1a;
+    out property <color> over-pressed: #ffffff2e;
+    out property <color> over-row-hover: #ffffff14;
+    out property <color> over-divider: #ffffff14;
+    out property <color> over-menu: #17171af2;
+    out property <color> over-border: #ffffff14;
+    out property <color> over-edge: #ffffff1a;
+    out property <color> over-keycap: #ffffff59;
+    out property <color> over-dot: #ffffffa6;              // scene marks on the seek bar
+    out property <color> over-track-soft: #ffffff40;       // watched bar under thumbnails
+    out property <color> over-track-faint: #ffffff2e;      // the preview's bar at rest
+    out property <color> over-track-lit: #ffffff59;        // ...up to the pointer
+    out property <color> over-bar: #ffffffcc;              // ...its progress at rest
+    out property <color> over-badge: #000000c7;            // duration and count badges
+    out property <color> over-button: #000000a6;           // round buttons on a thumbnail
+    out property <color> over-button-hover: #000000e6;
+    out property <color> over-scrim: #000000a6;
+    out property <color> over-veil: #0f0f10eb;             // files dragged in over a video
+    out property <color> over-bezel: #0000008c;
+    out property <color> over-shade: #00000099;
+    out property <color> over-shade-mid: #00000059;
+    out property <color> over-shade-soft: #00000073;
+    out property <color> over-shadow: #00000080;
+    out property <color> over-shadow-soft: #00000066;
     // Favorite chapters: a yellow star, apart from the accent so they stand out on the bar.
     out property <color> star: #ffc940;
-
-    // Over video
     out property <color> track: #ffffff33;
     out property <color> track-hover: #ffffff4d;
-    out property <color> scrim: #000000;
     out property <color> pill: #141416c7;
 
     // Type

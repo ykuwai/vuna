@@ -31,7 +31,7 @@ component RowButton inherits Rectangle {
     width: 26px;
     height: 26px;
     border-radius: 13px;
-    background: ta.has-hover ? #ffffff26 : transparent;
+    background: ta.has-hover ? Theme.pressed : transparent;
     Image {
         source: root.icon;
         width: 16px;
@@ -71,7 +71,7 @@ component Row inherits Rectangle {
 
     height: root.item.has-thumb ? 76px : 44px;
     border-radius: 8px;
-    background: root.editing || root.hovered ? #ffffff14 : root.item.current ? #ffffff0d : transparent;
+    background: root.editing || root.hovered ? Theme.hover-fill : root.item.current ? Theme.hover-soft : transparent;
     animate background { duration: Theme.quick; }
 
     function start-edit() {
@@ -104,7 +104,7 @@ component Row inherits Rectangle {
         width: 3px;
         height: 20px;
         border-radius: 1.5px;
-        background: Theme.accent;
+        background: Theme.accent-ink;
     }
     HorizontalLayout {
         padding-left: 14px;
@@ -119,7 +119,7 @@ component Row inherits Rectangle {
             clip: true;
             background: Theme.surface-raised;
             border-width: root.item.current ? 2px : 0px;
-            border-color: Theme.accent;
+            border-color: Theme.accent-ink;
             Image {
                 width: parent.width;
                 height: parent.height;
@@ -129,7 +129,7 @@ component Row inherits Rectangle {
             if root.item.progress > 0: Rectangle {
                 y: parent.height - 3px;
                 height: 3px;
-                background: #ffffff40;
+                background: Theme.over-track-soft;
                 Rectangle {
                     x: 0;
                     width: parent.width * root.item.progress;
@@ -147,15 +147,15 @@ component Row inherits Rectangle {
                 height: 26px;
                 x: -2px;
                 border-radius: 13px;
-                background: star-ta.has-hover ? #ffffff1f : transparent;
+                background: star-ta.has-hover ? Theme.well-hover : transparent;
                 Image {
                     source: root.item.favorite || star-ta.has-hover ? Icons.star
                         : root.item.mine ? Icons.bookmark : Icons.bookmark-outline;
                     width: 16px;
                     height: 16px;
-                    colorize: root.item.favorite ? Theme.star
-                        : star-ta.has-hover ? #ffc940b3
-                        : root.item.mine ? Theme.accent : #ffffff80;
+                    colorize: root.item.favorite ? Theme.star-ink
+                        : star-ta.has-hover ? Theme.star-hint
+                        : root.item.mine ? Theme.accent-ink : Theme.mark;
                 }
                 star-ta := TouchArea {
                     enabled: !root.editing;
@@ -167,7 +167,7 @@ component Row inherits Rectangle {
             }
             if !root.item.bookmark: Text {
                 text: root.item.current ? "▶" : root.index + 1;
-                color: root.item.current ? Theme.accent : Theme.text-muted;
+                color: root.item.current ? Theme.accent-ink : Theme.text-muted;
                 font-size: root.item.current ? 10px : 12px;
             }
         }
@@ -177,7 +177,7 @@ component Row inherits Rectangle {
                 visible: !root.editing;
                 width: parent.width;
                 text: root.item.title;
-                color: root.item.current ? Theme.accent : Theme.text;
+                color: root.item.current ? Theme.accent-ink : Theme.text;
                 font-size: 13px;
                 font-weight: root.item.current ? 600 : 400;
                 vertical-alignment: center;
@@ -188,8 +188,8 @@ component Row inherits Rectangle {
                 height: 30px;
                 border-radius: 6px;
                 border-width: 1px;
-                border-color: Theme.accent;
-                background: #000000;
+                border-color: Theme.accent-ink;
+                background: Theme.field;
                 input := TextInput {
                     x: 8px;
                     width: parent.width - 16px;
@@ -197,7 +197,8 @@ component Row inherits Rectangle {
                     font-size: 13px;
                     vertical-alignment: center;
                     single-line: true;
-                    selection-background-color: #6fd68e55;
+                    selection-background-color: Theme.selection;
+                    selection-foreground-color: Theme.selection-text;
                     accepted => {
                         root.editing = false;
                         root.rename(self.text);
@@ -296,7 +297,7 @@ export component SidePanel inherits Rectangle {
                 width: 32px;
                 height: 32px;
                 border-radius: 16px;
-                background: close-ta.has-hover ? #ffffff1a : transparent;
+                background: close-ta.has-hover ? Theme.hover-strong : transparent;
                 Image {
                     source: Icons.close;
                     width: 20px;
@@ -315,7 +316,7 @@ export component SidePanel inherits Rectangle {
         if root.tab == 1: Rectangle {
             height: 36px;
             border-radius: 8px;
-            background: root.scene-status != "" ? #ffffff0d : detect-ta.has-hover ? #ffffff1f : #ffffff12;
+            background: root.scene-status != "" ? Theme.hover-soft : detect-ta.has-hover ? Theme.well-hover : Theme.well;
             HorizontalLayout {
                 padding-left: 12px;
                 spacing: 8px;
@@ -324,7 +325,7 @@ export component SidePanel inherits Rectangle {
                     width: 18px;
                     height: 18px;
                     y: (parent.height - 18px) / 2;
-                    colorize: Theme.accent;
+                    colorize: Theme.accent-ink;
                 }
                 Text {
                     text: root.scene-status != "" ? root.scene-status : @tr("Create chapters from scene changes");
