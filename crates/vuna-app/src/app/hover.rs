@@ -48,8 +48,14 @@ impl App {
         let scale = ui.window().scale_factor();
         let key = format!("{section}:{index}");
         let state = ui.global::<PreviewState>();
-        // From where you left off, like YouTube; otherwise from the start.
-        let start = entry.resume.unwrap_or(0.0);
+        // Where this card's preview was left on this page; else where you left off watching,
+        // like YouTube; else the start.
+        let start = self
+            .preview_left_at
+            .get(&entry.path)
+            .copied()
+            .or(entry.resume)
+            .unwrap_or(0.0);
         if let Some(p) = self.preview.as_mut() {
             if p.thumbnailer
                 .as_ref()
@@ -80,6 +86,11 @@ impl App {
 
     pub fn stop_preview(&mut self) {
         if let Some(p) = self.preview.as_mut() {
+            if p.shown
+                && let (Some(path), Some(at)) = (p.path.clone(), p.position())
+            {
+                self.preview_left_at.insert(path, at);
+            }
             p.stop();
         }
         let ui = self.ui();
@@ -193,6 +204,8 @@ impl App {
             .filter(|p| p.key.as_deref() == Some(key.as_str()) && p.shown)
             .and_then(|p| p.position());
         self.stop_preview();
+        // Leaving the page for the video: previews start over next time.
+        self.preview_left_at.clear();
         self.open_in_new_tab(&path);
         if let Some(position) = at {
             let wanted = dunce::canonicalize(&path).unwrap_or(path);

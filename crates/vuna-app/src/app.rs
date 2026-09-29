@@ -113,6 +113,9 @@ pub struct App {
     menu_input: Option<menu::Input>,
     /// Hover previews on Home cards (created on first hover).
     pub preview: Option<crate::preview::Preview>,
+    /// Where each card's preview was left, so hovering it again carries on from there (the
+    /// user may have moved it with the card's bar). Forgotten when the page changes.
+    pub preview_left_at: std::collections::HashMap<PathBuf, f64>,
     pub tree_children: Arc<Mutex<std::collections::HashMap<PathBuf, Vec<PathBuf>>>>,
     /// Paths of the rows currently shown in the sidebar tree (index = row).
     pub tree_rows: std::cell::RefCell<Vec<PathBuf>>,
@@ -194,6 +197,7 @@ impl App {
             menu_target: None,
             menu_input: None,
             preview: None,
+            preview_left_at: Default::default(),
             tree_rows: Default::default(),
             showing_home: true,
             closed_tabs: Vec::new(),
@@ -420,6 +424,7 @@ impl App {
         }
         self.save_position(true);
         self.stop_preview();
+        self.preview_left_at.clear();
         let path = dunce::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
         let ui = self.ui.clone();
         let library = self.library.clone();
@@ -861,6 +866,7 @@ impl App {
     /// Switches the Home side to `page` (sidebar, "See all").
     pub fn show_page(&mut self, page: crate::home::Page) {
         self.stop_preview();
+        self.preview_left_at.clear();
         if !matches!(page, crate::home::Page::Search(_)) {
             self.leave_search();
         }
