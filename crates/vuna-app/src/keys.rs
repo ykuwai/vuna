@@ -1,7 +1,7 @@
 //! Keyboard shortcuts (docs/ja/shortcuts.md). YouTube's keys first, then vuna's own.
 
 use crate::app::App;
-use crate::{Icons, Strings};
+use crate::{Icons, PaletteState, Strings};
 use slint::platform::Key;
 use slint::{ComponentHandle, SharedString};
 use vuna_core::command::VOLUME_STEP;
@@ -38,11 +38,28 @@ pub fn handle(app: &mut App, text: &str, ctrl: bool, shift: bool, alt: bool, met
     // Chapter jumps: Ctrl+←/→ on Windows/Linux, ⌥+←/→ on macOS.
     let chapter_mod = if cfg!(target_os = "macos") { alt } else { ctrl };
 
+    // The command palette has the keyboard while it is open: its field takes the typing itself,
+    // and nothing here fires behind it (only Ctrl+K and Esc, which close it).
+    let palette_open = ui.global::<PaletteState>().get_open();
+    let palette_key = cmd && !shift && !alt && text.eq_ignore_ascii_case("k");
+    if palette_open && !palette_key && !is(text, Key::Escape) {
+        return true;
+    }
+
     // Esc closes one thing at a time, the one in front first: on Home as well as over a video.
     if is(text, Key::Escape) {
         return escape(app);
     }
 
+    // Ctrl+K (⌘K): the command palette.
+    if palette_key {
+        if palette_open {
+            app.palette_close();
+        } else {
+            app.palette_open();
+        }
+        return true;
+    }
     // Ctrl+Shift+C: copy the playing file's path.
     if cmd && shift && text.eq_ignore_ascii_case("c") {
         if let Some(path) = app.current_path().filter(|_| ui.get_has_media()) {
@@ -255,7 +272,10 @@ pub fn handle(app: &mut App, text: &str, ctrl: bool, shift: bool, alt: bool, met
 /// a menu) handle their own Esc before this.
 fn escape(app: &mut App) -> bool {
     let ui = app.ui();
-    if ui.get_menu_open() {
+    if ui.global::<PaletteState>().get_open() {
+        // Frontmost: over the menus, settings and the shortcut list.
+        app.palette_close();
+    } else if ui.get_menu_open() {
         ui.set_menu_open(false);
     } else if ui.get_prefs_open() {
         // Settings are drawn over the shortcut list.

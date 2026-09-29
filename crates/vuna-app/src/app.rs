@@ -4,6 +4,7 @@ mod drop;
 mod hover;
 mod library;
 mod menu;
+mod palette;
 mod queue;
 mod search;
 mod sleep;
@@ -108,6 +109,8 @@ pub struct App {
     pub prefs: std::rc::Rc<std::cell::RefCell<crate::prefs::Prefs>>,
     /// The search box and its results page (see `app/search.rs`).
     pub search: search::SearchState,
+    /// The command palette's rows while it is open (see `app/palette.rs`).
+    palette: palette::Palette,
     /// Bumped by every `refresh_history`; see there.
     home_gen: Arc<std::sync::atomic::AtomicU64>,
     /// What the open right-click menu belongs to.
@@ -197,6 +200,7 @@ impl App {
             home_gen: Arc::default(),
             prefs: std::rc::Rc::new(std::cell::RefCell::new(crate::prefs::Prefs::load())),
             search: Default::default(),
+            palette: Default::default(),
             menu_target: None,
             menu_input: None,
             preview: None,

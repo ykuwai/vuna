@@ -1,0 +1,352 @@
+// The command palette (Ctrl+K, ⌘K on macOS): a floating box over the window with a text field
+// and one list of commands, open tabs, playlists, folders and videos (D-042).
+//
+// The catalogue of commands lives here, so the labels go through the translation files and the
+// shortcut hints follow the platform (`cmd`, `alt`). Which of them apply right now, the fuzzy
+// matching and what each one does are in Rust (src/app/palette.rs); Rust fills `rows` and
+// this file only draws them and forwards the keys.
+
+import { Theme, Ease } from "theme.slint";
+import { Icons } from "icons.slint";
+
+export struct PaletteCommand {
+    id: string,
+    label: string,
+    // Extra words to find it by (English), whatever the UI language is.
+    alias: string,
+    // Its shortcut, "Ctrl + O".
+    hint: string,
+    icon: image,
+}
+
+export struct PaletteRow {
+    // 0 a section label (not selectable), 1 a command, 2 a tab, 3 a playlist, 4 a folder, 5 a video
+    kind: int,
+    label: string,
+    detail: string,
+    hint: string,
+    icon: image,
+    // Where the row sits in the list (Rust lays the list out: `RowHeights` below).
+    top: length,
+    // How far above `top` its section label starts (0 when the row has none).
+    lead: length,
+}
+
+export global PaletteState {
+    in-out property <bool> open;
+    // What is typed. Rust empties it when the palette opens.
+    in-out property <string> query;
+    in property <[PaletteRow]> rows;
+    // Index into `rows` of the highlighted row, -1 when there is none.
+    in-out property <int> selected: -1;
+    // Height of all rows together.
+    in property <length> content-height;
+    // "Ctrl" or "⌘"; "Alt" or "⌥". Set from Rust with the shortcut list's.
+    in property <string> cmd: "Ctrl";
+    in property <string> alt: "Alt";
+
+    callback edited(string);
+    callback run(int);
+    callback step(int);
+
+    // Section labels (Rust picks them).
+    out property <string> section-commands: @tr("Commands");
+    out property <string> section-tabs: @tr("Open tabs");
+    out property <string> section-playlists: @tr("Playlists");
+    out property <string> section-folders: @tr("Folders");
+    out property <string> section-videos: @tr("Videos");
+    out property <string> nothing: @tr("Nothing found");
+
+    out property <[PaletteCommand]> commands: [
+        { id: "open-file", label: @tr("Open a file"), alias: "open file video new tab", hint: root.cmd + " + O", icon: Icons.file-open },
+        { id: "home", label: @tr("Go to Home"), alias: "home start", hint: root.cmd + " + 0", icon: Icons.home },
+        { id: "history", label: @tr("Go to History"), alias: "history recent watched", hint: "", icon: Icons.history },
+        { id: "library", label: @tr("Go to Library"), alias: "library playlists queue", hint: "", icon: Icons.library },
+        { id: "favorites", label: @tr("Go to Favorites"), alias: "favorites favourites starred", hint: "", icon: Icons.star },
+        { id: "add-folder", label: @tr("Add a folder to the sidebar"), alias: "add folder open folder", hint: "", icon: Icons.new-folder },
+        { id: "settings", label: @tr("Open settings"), alias: "settings preferences options", hint: "", icon: Icons.settings },
+        { id: "sidebar", label: @tr("Show or hide the sidebar"), alias: "sidebar toggle collapse", hint: root.cmd + " + B", icon: Icons.menu },
+        { id: "theme-system", label: @tr("Use the system theme"), alias: "theme appearance system auto", hint: "", icon: Icons.theme-system },
+        { id: "theme-light", label: @tr("Use the light theme"), alias: "theme appearance light bright", hint: "", icon: Icons.theme-light },
+        { id: "theme-dark", label: @tr("Use the dark theme"), alias: "theme appearance dark night", hint: "", icon: Icons.theme-dark },
+        { id: "shortcuts", label: @tr("Show keyboard shortcuts"), alias: "shortcuts keys keyboard help", hint: "?", icon: Icons.keyboard },
+        { id: "fullscreen", label: @tr("Full screen"), alias: "fullscreen full screen", hint: "f", icon: Icons.fullscreen },
+        { id: "play-pause", label: @tr("Play or pause"), alias: "play pause resume stop", hint: "k", icon: Icons.play },
+        { id: "mute", label: @tr("Mute or unmute"), alias: "mute unmute sound volume", hint: "m", icon: Icons.volume-off },
+        { id: "speed-up", label: @tr("Play faster"), alias: "speed faster increase", hint: ">", icon: Icons.speed },
+        { id: "speed-down", label: @tr("Play slower"), alias: "speed slower decrease", hint: "<", icon: Icons.speed },
+        { id: "speed-normal", label: @tr("Normal speed"), alias: "speed normal reset 1x", hint: "", icon: Icons.speed },
+        { id: "subtitles", label: @tr("Subtitles on or off"), alias: "subtitles captions cc", hint: "c", icon: Icons.cc-on },
+        { id: "subtitle-track", label: @tr("Next subtitle track"), alias: "subtitles captions track language", hint: "Shift + C", icon: Icons.subtitles },
+        { id: "audio-track", label: @tr("Next audio track"), alias: "audio track language dub", hint: "a", icon: Icons.audio },
+        { id: "bookmark", label: @tr("Bookmark this moment"), alias: "bookmark chapter mark", hint: "b", icon: Icons.bookmark },
+        { id: "favorite", label: @tr("Add to or remove from favorites"), alias: "favorite favourite star like", hint: "s", icon: Icons.star-outline },
+        { id: "scenes", label: @tr("Detect scenes"), alias: "scenes chapters detect scan", hint: "", icon: Icons.scenes },
+        { id: "chapters", label: @tr("Show chapters"), alias: "chapters panel bookmarks list", hint: "", icon: Icons.list },
+        { id: "next-video", label: @tr("Next video in the folder"), alias: "next video skip", hint: "Shift + N", icon: Icons.skip-next },
+        { id: "prev-video", label: @tr("Previous video in the folder"), alias: "previous video back", hint: "Shift + P", icon: Icons.skip-next },
+        { id: "copy-path", label: @tr("Copy the file's path"), alias: "copy path file location", hint: root.cmd + " + Shift + C", icon: Icons.copy },
+        { id: "close-tab", label: @tr("Close tab"), alias: "close tab", hint: root.cmd + " + W", icon: Icons.close },
+        { id: "reopen-tab", label: @tr("Reopen closed tab"), alias: "reopen closed tab undo", hint: root.cmd + " + Shift + T", icon: Icons.restore },
+        { id: "ai-on", label: @tr("Turn AI control on"), alias: "ai mcp control assistant claude enable", hint: "", icon: Icons.assistant },
+        { id: "ai-off", label: @tr("Turn AI control off"), alias: "ai mcp control assistant claude disable", hint: "", icon: Icons.assistant },
+    ];
+}
+
+// Rust lays the rows out with the same numbers.
+global RowHeights {
+    out property <length> item: 38px;
+    out property <length> section: 30px;
+}
+
+component PaletteRowView inherits Rectangle {
+    in property <PaletteRow> item;
+    in property <bool> selected;
+    callback hovered;
+    callback clicked;
+
+    height: root.item.kind == 0 ? RowHeights.section : RowHeights.item;
+
+    if root.item.kind == 0: Text {
+        x: 20px;
+        y: parent.height - self.height - 5px;
+        text: root.item.label;
+        color: Theme.text-muted;
+        font-size: 11px;
+        font-weight: 700;
+    }
+    if root.item.kind != 0: Rectangle {
+        x: 6px;
+        width: parent.width - 12px;
+        border-radius: 8px;
+        background: root.selected ? Theme.accent-ink.transparentize(84%) : transparent;
+        HorizontalLayout {
+            padding-left: 12px;
+            padding-right: 12px;
+            spacing: 12px;
+            Image {
+                source: root.item.icon;
+                width: 18px;
+                height: 18px;
+                y: (parent.height - 18px) / 2;
+                colorize: root.selected ? Theme.accent-ink : Theme.text-muted;
+            }
+            Text {
+                horizontal-stretch: 0;
+                text: root.item.label;
+                color: Theme.text;
+                font-size: 13.5px;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            Text {
+                horizontal-stretch: 1;
+                text: root.item.detail;
+                color: Theme.text-muted;
+                font-size: 12px;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            if root.item.hint != "": Text {
+                text: root.item.hint;
+                color: Theme.text-muted;
+                font-size: 11.5px;
+                font-family: "monospace";
+                vertical-alignment: center;
+            }
+        }
+        TouchArea {
+            mouse-cursor: MouseCursor.pointer;
+            // Only real movement moves the highlight: a list that scrolls under a resting
+            // pointer must not steal it from the keys.
+            pointer-event(e) => {
+                if e.kind == PointerEventKind.move {
+                    root.hovered();
+                }
+            }
+            clicked => {
+                root.clicked();
+            }
+        }
+    }
+}
+
+export component CommandPalette inherits Rectangle {
+    callback close;
+
+    background: Theme.scrim.transparentize(55%);
+    TouchArea {
+        clicked => {
+            root.close();
+        }
+    }
+
+    property <bool> shown;
+    init => {
+        self.shown = true;
+        input.focus();
+    }
+    opacity: self.shown ? 1 : 0;
+    animate opacity { duration: Theme.quick; easing: Ease.decelerate; }
+
+    property <length> list-max: max(120px, min(400px, root.height - 200px));
+    property <length> list-height: PaletteState.rows.length == 0 ? 64px : min(PaletteState.content-height + 8px, root.list-max);
+
+    // Keeps the highlighted row (and its section label) in view.
+    property <length> sel-top: PaletteState.selected >= 0 ? PaletteState.rows[PaletteState.selected].top - PaletteState.rows[PaletteState.selected].lead : 0px;
+    property <length> sel-bottom: PaletteState.selected >= 0 ? PaletteState.rows[PaletteState.selected].top + RowHeights.item : 0px;
+    function reveal() {
+        if PaletteState.selected < 0 {
+            return;
+        }
+        if root.sel-top < -list.content-y {
+            list.content-y = -root.sel-top;
+        } else if root.sel-bottom + 8px > -list.content-y + list.height {
+            list.content-y = -(root.sel-bottom + 8px - list.height);
+        }
+    }
+    changed sel-top => {
+        root.reveal();
+    }
+    changed sel-bottom => {
+        root.reveal();
+    }
+
+    panel := Rectangle {
+        width: min(640px, root.width - 32px);
+        x: (root.width - self.width) / 2;
+        y: (root.shown ? 0px : -8px) + (root.height > 560px ? 88px : 44px);
+        animate y { duration: Theme.quick; easing: Ease.decelerate; }
+        height: 54px + 1px + root.list-height;
+        border-radius: 14px;
+        background: Theme.surface;
+        border-width: 1px;
+        border-color: Theme.menu-border;
+        drop-shadow-blur: 40px;
+        drop-shadow-offset-y: 12px;
+        drop-shadow-color: Theme.shadow;
+        clip: true;
+        // A click on the panel is not a click outside it.
+        TouchArea { }
+
+        VerticalLayout {
+            Rectangle {
+                height: 54px;
+                HorizontalLayout {
+                    padding-left: 18px;
+                    padding-right: 16px;
+                    spacing: 12px;
+                    Image {
+                        source: Icons.search;
+                        width: 18px;
+                        height: 18px;
+                        y: (parent.height - 18px) / 2;
+                        colorize: Theme.text-muted;
+                    }
+                    Rectangle {
+                        horizontal-stretch: 1;
+                        if PaletteState.query == "": Text {
+                            text: @tr("Type a command or search your videos");
+                            x: 0;
+                            width: parent.width;
+                            color: Theme.text-muted;
+                            font-size: 15px;
+                            vertical-alignment: center;
+                        }
+                        // Keys that belong to the list are taken before the field sees them;
+                        // everything else is typing, composition of an IME included.
+                        FocusScope {
+                            capture-key-pressed(e) => {
+                                if e.text == Key.Escape {
+                                    root.close();
+                                    return accept;
+                                }
+                                if (e.modifiers.control || e.modifiers.meta) && e.text.to-lowercase() == "k" {
+                                    root.close();
+                                    return accept;
+                                }
+                                if e.text == Key.DownArrow {
+                                    PaletteState.step(1);
+                                    return accept;
+                                }
+                                if e.text == Key.UpArrow {
+                                    PaletteState.step(-1);
+                                    return accept;
+                                }
+                                if e.text == Key.PageDown {
+                                    PaletteState.step(6);
+                                    return accept;
+                                }
+                                if e.text == Key.PageUp {
+                                    PaletteState.step(-6);
+                                    return accept;
+                                }
+                                if e.text == Key.Return {
+                                    PaletteState.run(PaletteState.selected);
+                                    return accept;
+                                }
+                                reject
+                            }
+                            input := TextInput {
+                                text <=> PaletteState.query;
+                                color: Theme.text;
+                                font-size: 15px;
+                                vertical-alignment: center;
+                                single-line: true;
+                                selection-background-color: Theme.selection;
+                                selection-foreground-color: Theme.selection-text;
+                                edited => {
+                                    PaletteState.edited(self.text);
+                                }
+                            }
+                        }
+                    }
+                    Rectangle {
+                        width: esc-text.preferred-width + 12px;
+                        height: 20px;
+                        y: (parent.height - 20px) / 2;
+                        border-radius: 5px;
+                        border-width: 1px;
+                        border-color: Theme.key-border;
+                        esc-text := Text {
+                            text: "Esc";
+                            color: Theme.text-muted;
+                            font-size: 11px;
+                        }
+                    }
+                }
+            }
+            Rectangle {
+                height: 1px;
+                background: Theme.divider;
+            }
+            Rectangle {
+                height: root.list-height;
+                if PaletteState.rows.length == 0: Text {
+                    text: PaletteState.nothing;
+                    color: Theme.text-muted;
+                    font-size: 13px;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                list := Flickable {
+                    content-height: PaletteState.content-height + 8px;
+                    for r[i] in PaletteState.rows: PaletteRowView {
+                        y: r.top + 4px;
+                        width: list.width;
+                        item: r;
+                        selected: i == PaletteState.selected;
+                        hovered => {
+                            if r.kind != 0 && PaletteState.selected != i {
+                                PaletteState.selected = i;
+                            }
+                        }
+                        clicked => {
+                            PaletteState.run(i);
+                        }
+                    }
+                }
+            }
+        }
+    }
+}

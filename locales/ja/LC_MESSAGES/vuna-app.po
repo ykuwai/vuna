@@ -1026,3 +1026,163 @@ msgstr "隠す"
 msgctxt "ContextMenu"
 msgid "Playlists"
 msgstr "プレイリスト"
+
+msgctxt "PaletteState"
+msgid "Commands"
+msgstr "コマンド"
+
+msgctxt "PaletteState"
+msgid "Open tabs"
+msgstr "開いているタブ"
+
+msgctxt "PaletteState"
+msgid "Playlists"
+msgstr "プレイリスト"
+
+msgctxt "PaletteState"
+msgid "Folders"
+msgstr "フォルダ"
+
+msgctxt "PaletteState"
+msgid "Videos"
+msgstr "動画"
+
+msgctxt "PaletteState"
+msgid "Nothing found"
+msgstr "見つかりませんでした"
+
+msgctxt "PaletteState"
+msgid "Open a file"
+msgstr "ファイルを開く"
+
+msgctxt "PaletteState"
+msgid "Go to Home"
+msgstr "ホームへ移動"
+
+msgctxt "PaletteState"
+msgid "Go to History"
+msgstr "履歴へ移動"
+
+msgctxt "PaletteState"
+msgid "Go to Library"
+msgstr "ライブラリへ移動"
+
+msgctxt "PaletteState"
+msgid "Go to Favorites"
+msgstr "お気に入りへ移動"
+
+msgctxt "PaletteState"
+msgid "Add a folder to the sidebar"
+msgstr "サイドバーにフォルダを追加"
+
+msgctxt "PaletteState"
+msgid "Open settings"
+msgstr "設定を開く"
+
+msgctxt "PaletteState"
+msgid "Show or hide the sidebar"
+msgstr "サイドバーの表示・非表示"
+
+msgctxt "PaletteState"
+msgid "Use the system theme"
+msgstr "テーマをシステムに合わせる"
+
+msgctxt "PaletteState"
+msgid "Use the light theme"
+msgstr "ライトテーマにする"
+
+msgctxt "PaletteState"
+msgid "Use the dark theme"
+msgstr "ダークテーマにする"
+
+msgctxt "PaletteState"
+msgid "Show keyboard shortcuts"
+msgstr "ショートカット一覧を表示"
+
+msgctxt "PaletteState"
+msgid "Full screen"
+msgstr "全画面"
+
+msgctxt "PaletteState"
+msgid "Play or pause"
+msgstr "再生・一時停止"
+
+msgctxt "PaletteState"
+msgid "Mute or unmute"
+msgstr "ミュート・ミュート解除"
+
+msgctxt "PaletteState"
+msgid "Play faster"
+msgstr "再生速度を上げる"
+
+msgctxt "PaletteState"
+msgid "Play slower"
+msgstr "再生速度を下げる"
+
+msgctxt "PaletteState"
+msgid "Normal speed"
+msgstr "通常の再生速度"
+
+msgctxt "PaletteState"
+msgid "Subtitles on or off"
+msgstr "字幕のオン・オフ"
+
+msgctxt "PaletteState"
+msgid "Next subtitle track"
+msgstr "次の字幕トラック"
+
+msgctxt "PaletteState"
+msgid "Next audio track"
+msgstr "次の音声トラック"
+
+msgctxt "PaletteState"
+msgid "Bookmark this moment"
+msgstr "この場面をブックマーク"
+
+msgctxt "PaletteState"
+msgid "Add to or remove from favorites"
+msgstr "お気に入りに追加・削除"
+
+msgctxt "PaletteState"
+msgid "Detect scenes"
+msgstr "シーンを検出"
+
+msgctxt "PaletteState"
+msgid "Show chapters"
+msgstr "チャプターを表示"
+
+msgctxt "PaletteState"
+msgid "Next video in the folder"
+msgstr "フォルダの次の動画"
+
+msgctxt "PaletteState"
+msgid "Previous video in the folder"
+msgstr "フォルダの前の動画"
+
+msgctxt "PaletteState"
+msgid "Copy the file's path"
+msgstr "ファイルのパスをコピー"
+
+msgctxt "PaletteState"
+msgid "Close tab"
+msgstr "タブを閉じる"
+
+msgctxt "PaletteState"
+msgid "Reopen closed tab"
+msgstr "閉じたタブを開き直す"
+
+msgctxt "PaletteState"
+msgid "Turn AI control on"
+msgstr "AI 連携をオンにする"
+
+msgctxt "PaletteState"
+msgid "Turn AI control off"
+msgstr "AI 連携をオフにする"
+
+msgctxt "CommandPalette"
+msgid "Type a command or search your videos"
+msgstr "コマンドや動画を検索"
+
+msgctxt "ShortcutsOverlay"
+msgid "Command palette"
+msgstr "コマンドパレット"
