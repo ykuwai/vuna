@@ -15,6 +15,12 @@ import { PlaylistTile } from "library.slint";
 import { ShortcutsOverlay } from "shortcuts.slint";
 import { PreviewState, VideoDrag } from "preview.slint";
 import { Preferences, AccentChoice } from "prefs.slint";
+// Inter for Latin letters and digits (times, sizes, names); characters it lacks (Japanese)
+// come from the system's fonts as before. SIL Open Font License, see assets/fonts.
+import "../../../assets/fonts/Inter-Regular.ttf";
+import "../../../assets/fonts/Inter-Medium.ttf";
+import "../../../assets/fonts/Inter-SemiBold.ttf";
+import "../../../assets/fonts/Inter-Bold.ttf";
 
 export { Theme, Segment, Icons, PanelItem, MenuItem, ContextItem, RecentItem, TabItem, AccentChoice, FolderSection, SidebarFolder, SidebarPlaylist, PreviewState, VideoDrag, FolderTile, Crumb, PlaylistTile }
 
@@ -81,6 +87,7 @@ export component AppWindow inherits Window {
     preferred-width: 1280px;
     preferred-height: 720px;
     default-font-size: Theme.font-body;
+    default-font-family: "Inter";
     forward-focus: keys;
 
     // ---- state from Rust ----
