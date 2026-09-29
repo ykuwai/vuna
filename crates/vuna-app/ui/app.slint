@@ -724,6 +724,11 @@ export component AppWindow inherits Window {
         folder-menu(i, x, y) => {
             root.menu-request("tree", i, 0, x, y);
         }
+        folders-menu(x, y) => {
+            if !root.menu-open {
+                root.menu-request("rail-folders", 0, 0, x, y);
+            }
+        }
     }
 
     // ---- title bar (replaces the OS frame) ----

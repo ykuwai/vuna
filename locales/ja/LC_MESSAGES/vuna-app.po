@@ -228,10 +228,6 @@ msgid "Folders"
 msgstr "フォルダ"
 
 msgctxt "StartScreen"
-msgid "Open folder"
-msgstr "フォルダを開く"
-
-msgctxt "StartScreen"
 msgid "Add to sidebar"
 msgstr "サイドバーに追加"
 
@@ -302,10 +298,6 @@ msgstr "履歴"
 msgctxt "AppSidebar"
 msgid "Folders"
 msgstr "フォルダ"
-
-msgctxt "AppSidebar"
-msgid "Open folder"
-msgstr "フォルダを開く"
 
 msgctxt "ContextMenu"
 msgid "Play"
@@ -858,3 +850,11 @@ msgstr "ファイル名"
 msgctxt "Tour"
 msgid "Watch again"
 msgstr "もう一度見る"
+
+msgctxt "ContextMenu"
+msgid "Folders"
+msgstr "フォルダ"
+
+msgctxt "ContextMenu"
+msgid "Add a folder"
+msgstr "フォルダを追加"

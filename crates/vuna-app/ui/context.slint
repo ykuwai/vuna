@@ -149,6 +149,8 @@ export component ContextMenu inherits Rectangle {
         if action == "hide-folder" { return @tr("Don't suggest this folder"); }
         if action == "suggested-folders" { return @tr("Add to your folders"); }
         if action == "choose-folder" { return @tr("Choose a folder…"); }
+        if action == "saved-folders" { return @tr("Folders"); }
+        if action == "add-folder-more" { return @tr("Add a folder"); }
         if action == "close-tab" { return @tr("Close tab"); }
         if action == "close-others" { return @tr("Close other tabs"); }
         if action == "reopen-tab" { return @tr("Reopen closed tab"); }
@@ -172,7 +174,8 @@ export component ContextMenu inherits Rectangle {
         if action == "unstar-chapter" { return Icons.star; }
         if action == "copy-time" || action == "copy-path" { return Icons.copy; }
         if action == "reveal" || action == "save-folder" || action == "add-suggested" { return Icons.folder; }
-        if action == "choose-folder" { return Icons.new-folder; }
+        if action == "choose-folder" || action == "add-folder-more" { return Icons.new-folder; }
+        if action == "open-saved" { return Icons.folder; }
         if action == "rename" || action == "rename-playlist" || action == "rename-file" { return Icons.edit; }
         if action == "open-playlist" { return Icons.playlist; }
         if action == "play-all" { return Icons.play; }

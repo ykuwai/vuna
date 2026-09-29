@@ -18,6 +18,7 @@ component NavItem inherits Rectangle {
     in property <bool> collapsed;
     callback clicked;
     callback menu(length, length);          // right-click, window coordinates
+    out property <bool> hovered: ta.has-hover;
     height: 40px;
     border-radius: 10px;
     clip: true;
@@ -203,6 +204,7 @@ export component AppSidebar inherits Rectangle {
     callback toggle-folder(int);
     callback add-folder(length, length);    // where to open the "add a folder" menu
     callback folder-menu(int, length, length);
+    callback folders-menu(length, length);    // the rail's folder button: saved folders, add one
 
     width: root.collapsed ? 72px : root.expanded-width;
     animate width { duration: root.resizing ? 60ms : Theme.hover; easing: Ease.standard; }
@@ -374,8 +376,8 @@ export component AppSidebar inherits Rectangle {
                 spacing: 2px;
                 alignment: start;
                 for f[i] in root.saved-folders: TreeRow {
-                    // Subfolders fold away in the rail (only top-level folders stay).
-                    height: !root.collapsed || f.depth == 0 ? 36px : 0px;
+                    // The rail folds the tree away: its folder button lists them instead.
+                    height: root.collapsed ? 0px : 36px;
                     animate height { duration: Theme.hover; easing: Ease.standard; }
                     folder: f;
                     collapsed: root.collapsed;
@@ -395,18 +397,27 @@ export component AppSidebar inherits Rectangle {
                 }
             }
         }
-        // The rail has no "Folders" heading with its +, so it gets its own button (opening the
-        // same menu beside the rail).
-        NavItem {
+        // The rail shows one folder button instead of the tree: resting on it (or a click)
+        // opens a menu beside it with the saved folders and "Add a folder".
+        rail-folders := NavItem {
             height: root.collapsed ? 40px : 0px;
             animate height { duration: Theme.hover; easing: Ease.standard; }
             opacity: root.collapsed ? 1 : 0;
             animate opacity { duration: Theme.hover; }
-            icon: Icons.new-folder;
-            text: @tr("Open folder");
+            icon: Icons.folder;
+            text: @tr("Folders");
+            active: root.page == 2;
             collapsed: true;
             clicked => {
-                root.add-folder(self.absolute-position.x + self.width + 8px, self.absolute-position.y);
+                root.folders-menu(self.absolute-position.x + self.width + 8px, self.absolute-position.y);
+            }
+        }
+        Timer {
+            interval: 220ms;
+            running: root.collapsed && rail-folders.hovered;
+            triggered => {
+                self.running = false;
+                root.folders-menu(rail-folders.absolute-position.x + rail-folders.width + 8px, rail-folders.absolute-position.y);
             }
         }
         Rectangle {

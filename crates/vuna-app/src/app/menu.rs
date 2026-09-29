@@ -39,6 +39,8 @@ pub enum Target {
     Playlist(i64),
     /// The sidebar's "add a folder" button: the suggested folders it offered.
     AddFolder(Vec<PathBuf>),
+    /// The folder button of the icon rail: the saved folders it listed.
+    RailFolders(Vec<PathBuf>),
 }
 
 /// What the text typed into the menu is for.
@@ -173,6 +175,15 @@ impl App {
                 }
                 Target::AddFolder(suggested)
             }
+            "rail-folders" => Target::RailFolders(
+                self.home
+                    .lock()
+                    .unwrap()
+                    .saved
+                    .iter()
+                    .map(|(p, _)| p.clone())
+                    .collect(),
+            ),
             _ => return,
         };
         let items = self.menu_items(&target);
@@ -198,7 +209,10 @@ impl App {
             | Target::Queued(path)
             | Target::Tree(path) => Some(path.clone()),
             Target::Tab(id) => self.tab_by_id(*id).and_then(|i| self.tabs[i].path.clone()),
-            Target::Chapter { .. } | Target::Playlist(_) | Target::AddFolder(_) => None,
+            Target::Chapter { .. }
+            | Target::Playlist(_)
+            | Target::AddFolder(_)
+            | Target::RailFolders(_) => None,
         }
     }
 
@@ -461,6 +475,28 @@ impl App {
                     ..item("add-suggested")
                 }));
                 items.push(after_line("choose-folder"));
+                items
+            }
+            Target::RailFolders(ref dirs) => {
+                let mut items = vec![ContextItem {
+                    kind: 3,
+                    ..item("saved-folders")
+                }];
+                items.extend(dirs.iter().enumerate().map(|(i, dir)| ContextItem {
+                    text: crate::folder::file_name(dir).into(),
+                    arg: i as i32,
+                    checked: self.showing_home && self.page == Page::Folder(dir.clone()),
+                    ..item("open-saved")
+                }));
+                let add = item("add-folder-more");
+                items.push(if dirs.is_empty() {
+                    add
+                } else {
+                    ContextItem {
+                        separator: true,
+                        ..add
+                    }
+                });
                 items
             }
         }
@@ -746,6 +782,29 @@ impl App {
                 }
             }
             ("choose-folder", _) => self.add_folder_dialog(),
+            ("open-saved", Target::RailFolders(dirs)) => {
+                if let Some(dir) = usize::try_from(arg).ok().and_then(|i| dirs.get(i)) {
+                    self.show_page(Page::Folder(dir.clone()));
+                }
+            }
+            // From the rail's folder menu: the same choices as the + in the expanded sidebar.
+            ("add-folder-more", _) => {
+                let suggested: Vec<PathBuf> = self
+                    .home
+                    .lock()
+                    .unwrap()
+                    .suggested
+                    .iter()
+                    .map(|(p, _)| p.clone())
+                    .collect();
+                if suggested.is_empty() {
+                    self.add_folder_dialog();
+                } else {
+                    let target = Target::AddFolder(suggested);
+                    let items = self.menu_items(&target);
+                    self.reopen_menu(target, items);
+                }
+            }
             ("unsave-folder", _) => {
                 if let (Some(dir), Some(lib)) = (path, self.library.clone()) {
                     if let Err(e) = lib.remove_saved_folder(&dir) {
