@@ -10,6 +10,8 @@ pub struct Prefs {
     pub accent: Accent,
     /// The "What vuna can do" cards on Home were closed.
     pub intro_dismissed: bool,
+    /// Hover previews on Home show subtitles (the CC button on the card, like YouTube's).
+    pub preview_captions: bool,
 }
 
 fn path() -> Option<PathBuf> {

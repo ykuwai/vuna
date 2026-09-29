@@ -1,11 +1,17 @@
-//! Hover previews on Home cards, like YouTube: one muted player, created on first use and
-//! reused, drawing into its own texture that the hovered card shows over its thumbnail.
+//! Hover previews on Home cards, like YouTube: one player, created on first use and reused,
+//! drawing into its own texture that the hovered card shows over its thumbnail. It starts muted
+//! (audio track off, so nothing reaches the sound device) and shows subtitles if the viewer
+//! left them on last time.
 
 use crate::surface::VideoSurface;
 use std::path::PathBuf;
 use std::sync::Arc;
-use vuna_core::{PlayerCommand, SeekTarget, TrackSelection};
-use vuna_player::{GetProcAddress, Player, VideoRenderer};
+use std::sync::atomic::AtomicU64;
+use vuna_core::{PlayerCommand, SeekTarget, TrackKind, TrackSelection};
+use vuna_player::{GetProcAddress, Player, Thumbnailer, VideoRenderer};
+
+/// Subtitle size relative to the player's: a card is a fraction of a window.
+const SUBTITLE_SCALE: f64 = 1.5;
 
 pub struct Preview {
     player: Arc<Player>,
@@ -16,47 +22,104 @@ pub struct Preview {
     pub path: Option<PathBuf>,
     /// Where the preview started; the card shows it once playback moved past it.
     start: f64,
+    /// The player's position when this preview was asked for. mpv doesn't report a position
+    /// going away (between files), so until it changes it still describes the last file.
+    stale: f64,
     /// Texture size in physical pixels.
     size: (u32, u32),
     /// A frame of this file is on screen (until then the card keeps its thumbnail).
     pub shown: bool,
+    /// Sound is on (every preview starts muted).
+    muted: bool,
+    /// Subtitles are wanted (the viewer's last choice, kept in the prefs).
+    captions: bool,
+    /// Frames for the mini window over the card's seek bar: one file at a time, kept after the
+    /// hover ends (starting a thumbnailer costs a file open) and replaced for another file.
+    pub thumbnailer: Option<(PathBuf, Thumbnailer)>,
+    /// Bumped for every new thumbnailer: frames of an older one are dropped.
+    pub thumb_generation: Arc<AtomicU64>,
+    /// The latest requested mini-window time (f64 bits): frames for older requests are dropped.
+    pub thumb_wanted: Arc<AtomicU64>,
 }
 
 impl Preview {
     pub fn new(on_change: impl Fn() + Send + Sync + 'static) -> Result<Self, String> {
         let player = Player::new(on_change).map_err(|e| e.to_string())?;
-        player.apply(PlayerCommand::SetMute(true));
-        player.apply(PlayerCommand::SetSubtitle(TrackSelection::Off));
-        Ok(Preview {
+        let preview = Preview {
             player: Arc::new(player),
             renderer: None,
             surface: None,
             key: None,
             path: None,
             start: 0.0,
+            stale: 0.0,
             size: (1, 1),
             shown: false,
-        })
+            muted: true,
+            captions: false,
+            thumbnailer: None,
+            thumb_generation: Arc::default(),
+            thumb_wanted: Arc::default(),
+        };
+        preview.silence();
+        // Subtitles scale with the picture, which is small here: make them larger, and keep
+        // them clear of the card's seek bar.
+        preview
+            .player
+            .apply(PlayerCommand::ScaleSubtitle(SUBTITLE_SCALE));
+        preview.player.set_bottom_inset(0.06);
+        // A short clip starts over instead of stopping on its last frame, and the bar can
+        // still move it.
+        preview.player.set_looping(true);
+        Ok(preview)
+    }
+
+    /// Mute, and no audio track at all. `aid` and `sid` are options as much as properties: set
+    /// before a load they apply to the next file too, so a preview never starts with sound.
+    fn silence(&self) {
+        self.player.apply(PlayerCommand::SetMute(true));
+        self.player
+            .apply(PlayerCommand::SetAudio(TrackSelection::Off));
     }
 
     /// Starts previewing `path` at `start` for card `key`, drawn at `width`×`height` pixels.
-    pub fn start(&mut self, key: String, path: PathBuf, start: f64, width: u32, height: u32) {
+    /// `captions`: show subtitles once the file's tracks are known.
+    pub fn start(
+        &mut self,
+        key: String,
+        path: PathBuf,
+        start: f64,
+        (width, height): (u32, u32),
+        captions: bool,
+    ) {
         self.key = Some(key);
         self.path = Some(path.clone());
         self.start = start;
+        self.stale = self.player.state().position;
         self.size = (width.max(1), height.max(1));
         self.shown = false;
+        self.muted = true;
+        self.captions = captions;
+        self.silence();
+        // Chosen before the load (as options, see `silence`), so the first frames already have
+        // them. Track 1 is the first subtitle track, the one the player's `c` turns on.
+        self.player.apply(PlayerCommand::SetSubtitle(if captions {
+            TrackSelection::Id(1)
+        } else {
+            TrackSelection::Off
+        }));
+        self.player.apply(PlayerCommand::SetSubtitleVisible(true));
         self.player.apply(PlayerCommand::Open {
             path,
             start: Some(start),
         });
-        self.player
-            .apply(PlayerCommand::SetAudio(TrackSelection::Off));
         self.player.apply(PlayerCommand::Play);
     }
 
     pub fn stop(&mut self) {
         if self.key.take().is_some() {
+            // Sound stops with the hover, and doesn't carry over to the next preview.
+            self.silence();
             self.player.apply(PlayerCommand::Stop);
         }
         self.path = None;
@@ -69,8 +132,29 @@ impl Preview {
         Some(self.player.state().position)
     }
 
-    /// Jumps to `fraction` (0..1) of the file: hovering along the card's bar.
-    pub fn scrub(&self, fraction: f32) {
+    /// Position and duration in seconds, once the preview is on screen.
+    pub fn progress(&self) -> Option<(f64, f64)> {
+        if !self.shown {
+            return None;
+        }
+        let st = self.player.state();
+        let duration = st.duration();
+        (duration > 0.0).then_some((st.position, duration))
+    }
+
+    /// The file has subtitle tracks (known once the preview is on screen).
+    pub fn has_subtitles(&self) -> bool {
+        self.shown
+            && self
+                .player
+                .state()
+                .tracks_of(TrackKind::Subtitle)
+                .next()
+                .is_some()
+    }
+
+    /// Jumps to `fraction` (0..1) of the file: a click on the card's seek bar.
+    pub fn seek(&self, fraction: f32) {
         if self.key.is_none() {
             return;
         }
@@ -82,7 +166,51 @@ impl Preview {
         }
     }
 
-    /// True once the new file is playing past its start, so its frames are the ones drawn.
+    /// Sound on or off. Sound on brings back the file's audio track (the default one if marked,
+    /// else the first).
+    pub fn set_muted(&mut self, muted: bool) {
+        self.muted = muted;
+        if !self.shown {
+            return;
+        }
+        if muted {
+            self.player.apply(PlayerCommand::SetMute(true));
+            return;
+        }
+        let st = self.player.state();
+        let track = st
+            .selected(TrackKind::Audio)
+            .or_else(|| st.tracks_of(TrackKind::Audio).next())
+            .map(|t| t.id);
+        if let Some(id) = track {
+            self.player
+                .apply(PlayerCommand::SetAudio(TrackSelection::Id(id)));
+        }
+        self.player.apply(PlayerCommand::SetMute(false));
+        tracing::info!("preview: sound on (audio track {track:?})");
+    }
+
+    /// Subtitles on (the first track, as the player's `c` does) or off.
+    pub fn set_captions(&mut self, on: bool) {
+        self.captions = on;
+        if !self.shown {
+            return;
+        }
+        if !on {
+            self.player
+                .apply(PlayerCommand::SetSubtitle(TrackSelection::Off));
+            return;
+        }
+        let st = self.player.state();
+        if let Some(t) = st.tracks_of(TrackKind::Subtitle).next() {
+            self.player
+                .apply(PlayerCommand::SetSubtitle(TrackSelection::Id(t.id)));
+            self.player.apply(PlayerCommand::SetSubtitleVisible(true));
+        }
+    }
+
+    /// True once the new file is playing past its start, so its frames are the ones drawn (and
+    /// its track list is known).
     pub fn check_ready(&mut self) -> bool {
         if self.shown || self.key.is_none() {
             return self.shown;
@@ -92,7 +220,7 @@ impl Preview {
             .media
             .as_ref()
             .is_some_and(|m| Some(&m.path) == self.path.as_ref());
-        if same && st.position > self.start + 0.05 {
+        if same && st.position != self.stale && st.position > self.start + 0.05 {
             self.shown = true;
         }
         self.shown

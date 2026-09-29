@@ -196,6 +196,11 @@ impl Player {
         let _ = self.set_async("sub-margin-y", margin.round() as i64);
     }
 
+    /// Plays every file over and over (`loop-file`), for previews: they never run out.
+    pub fn set_looping(&self, on: bool) {
+        let _ = self.set_async("loop-file", if on { "inf" } else { "no" });
+    }
+
     /// `set <name> <value>` without waiting for mpv.
     fn set_async(&self, name: &str, value: impl std::fmt::Display) -> libmpv2::Result<()> {
         let value = value.to_string();

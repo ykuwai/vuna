@@ -726,3 +726,15 @@ msgstr "設定する"
 msgctxt "Intro"
 msgid "What vuna can do"
 msgstr "vuna でできること"
+
+msgctxt "RecentCard"
+msgid "Subtitles"
+msgstr "字幕"
+
+msgctxt "RecentCard"
+msgid "Unmute"
+msgstr "ミュート解除"
+
+msgctxt "RecentCard"
+msgid "Mute"
+msgstr "ミュート"

@@ -1,10 +1,21 @@
 //! Hover previews on Home cards (see `crate::preview`), and opening a card where its preview is.
+//!
+//! Like YouTube's Home: the video plays muted right away with mute and subtitle buttons in the
+//! corner and a seek bar along the bottom. Hovering the bar shows a small frame of that moment
+//! and its time; a click on the bar only moves the preview, a click on the picture or the title
+//! opens the video for real.
 
 use super::App;
 use crate::PreviewState;
 use crate::preview::Preview;
-use slint::ComponentHandle;
-use std::sync::atomic::Ordering;
+use slint::{ComponentHandle, Image, Rgba8Pixel, SharedPixelBuffer};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicU64, Ordering};
+use vuna_core::Clock;
+use vuna_player::{Thumbnail, Thumbnailer};
+
+/// Width in pixels of the frames decoded for the mini window over a card's seek bar.
+const MINI_WIDTH: u32 = 320;
 
 impl App {
     /// The pointer rested on card `index` of `section` (as in [`App::home_video`]); its
@@ -36,19 +47,33 @@ impl App {
         let ui = self.ui();
         let scale = ui.window().scale_factor();
         let key = format!("{section}:{index}");
+        let state = ui.global::<PreviewState>();
         // From where you left off, like YouTube; otherwise from the start.
         let start = entry.resume.unwrap_or(0.0);
         if let Some(p) = self.preview.as_mut() {
+            if p.thumbnailer
+                .as_ref()
+                .is_some_and(|(f, _)| *f != entry.path)
+            {
+                // Another file's frames must not flash up in the mini window.
+                state.set_thumb_ready(false);
+            }
             p.start(
                 key.clone(),
                 entry.path,
                 start,
-                (width * scale).round() as u32,
-                (height * scale).round() as u32,
+                (
+                    (width * scale).round() as u32,
+                    (height * scale).round() as u32,
+                ),
+                state.get_captions(),
             );
         }
-        let state = ui.global::<PreviewState>();
         state.set_ready(false);
+        state.set_muted(true);
+        state.set_has_subtitles(false);
+        state.set_progress(0.0);
+        state.set_time_left("".into());
         state.set_key(key.into());
         ui.window().request_redraw();
     }
@@ -63,22 +88,93 @@ impl App {
         state.set_key("".into());
     }
 
-    pub fn scrub_preview(&self, fraction: f32) {
+    /// A click on the card's seek bar: the preview jumps there (the video doesn't open).
+    pub fn seek_preview(&self, fraction: f32) {
         if let Some(p) = &self.preview {
-            p.scrub(fraction);
+            p.seek(fraction);
         }
     }
 
-    /// In `sync`: show the preview once its first frames are drawn.
+    pub fn toggle_preview_mute(&mut self) {
+        let ui = self.ui();
+        let state = ui.global::<PreviewState>();
+        let muted = !state.get_muted();
+        if let Some(p) = self.preview.as_mut() {
+            p.set_muted(muted);
+        }
+        state.set_muted(muted);
+    }
+
+    /// Subtitles on or off in the preview (the choice itself is kept by the caller).
+    pub fn set_preview_captions(&mut self, on: bool) {
+        if let Some(p) = self.preview.as_mut() {
+            p.set_captions(on);
+        }
+    }
+
+    /// The pointer moved along the card's seek bar, at `fraction` (0..1): the mini window over
+    /// the bar shows that moment and its time.
+    pub fn hover_preview_bar(&mut self, fraction: f32) {
+        let ui = self.ui();
+        let weak = self.ui.clone();
+        let Some(p) = self.preview.as_mut() else {
+            return;
+        };
+        let (Some(path), Some((_, duration))) = (p.path.clone(), p.progress()) else {
+            return;
+        };
+        let time = duration * f64::from(fraction.clamp(0.0, 1.0));
+        let state = ui.global::<PreviewState>();
+        state.set_hover_time(Clock(time).to_string().into());
+
+        if p.thumbnailer.as_ref().is_none_or(|(f, _)| *f != path) {
+            // One file at a time. Dropping a thumbnailer joins its thread, which may be in the
+            // middle of a seek: let that happen off the UI thread.
+            if let Some(old) = p.thumbnailer.take() {
+                let _ = std::thread::Builder::new()
+                    .name("vuna-thumbnail-drop".into())
+                    .spawn(move || drop(old));
+            }
+            state.set_thumb_ready(false);
+            p.thumb_generation.fetch_add(1, Ordering::AcqRel);
+            match new_mini_thumbnailer(
+                &path,
+                weak,
+                p.thumb_generation.clone(),
+                p.thumb_wanted.clone(),
+            ) {
+                Ok(t) => p.thumbnailer = Some((path, t)),
+                Err(e) => {
+                    tracing::warn!("preview thumbnails unavailable: {e}");
+                    return;
+                }
+            }
+        }
+        if let Some((_, t)) = &p.thumbnailer {
+            p.thumb_wanted.store(time.to_bits(), Ordering::Release);
+            t.request(time);
+        }
+    }
+
+    /// In `sync`: show the preview once its first frames are drawn, and move its seek bar.
     pub(super) fn sync_preview(&mut self) {
         let Some(p) = self.preview.as_mut().filter(|p| p.key.is_some()) else {
             return;
         };
         let ready = p.check_ready();
+        let progress = p.progress();
+        let has_subtitles = p.has_subtitles();
         let ui = self.ui();
         let state = ui.global::<PreviewState>();
         if ready && !state.get_ready() {
             state.set_ready(true);
+        }
+        if let Some((position, duration)) = progress {
+            state.set_progress((position / duration).clamp(0.0, 1.0) as f32);
+            state.set_time_left(Clock((duration - position).max(0.0)).to_string().into());
+        }
+        if state.get_has_subtitles() != has_subtitles {
+            state.set_has_subtitles(has_subtitles);
         }
         // A new frame: redraw the card (see PreviewState.tick).
         state.set_tick(state.get_tick().wrapping_add(1));
@@ -107,4 +203,39 @@ impl App {
             }
         }
     }
+}
+
+/// A thumbnailer whose frames go to the mini window, as long as they are for the latest request
+/// (`wanted`, f64 bits) of the latest thumbnailer (`generation` still `generation` at creation).
+fn new_mini_thumbnailer(
+    path: &std::path::Path,
+    ui: slint::Weak<crate::AppWindow>,
+    generation: Arc<AtomicU64>,
+    wanted: Arc<AtomicU64>,
+) -> Result<Thumbnailer, vuna_player::Error> {
+    let mine = generation.load(Ordering::Acquire);
+    Thumbnailer::new(path, MINI_WIDTH, move |thumb: Thumbnail| {
+        if thumb.requested.to_bits() != wanted.load(Ordering::Acquire) {
+            return;
+        }
+        let buffer = SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(
+            &thumb.rgba,
+            thumb.width,
+            thumb.height,
+        );
+        let aspect = thumb.width as f32 / thumb.height.max(1) as f32;
+        let ui = ui.clone();
+        let generation = generation.clone();
+        let _ = slint::invoke_from_event_loop(move || {
+            if generation.load(Ordering::Acquire) != mine {
+                return;
+            }
+            if let Some(ui) = ui.upgrade() {
+                let state = ui.global::<PreviewState>();
+                state.set_thumb(Image::from_rgba8(buffer));
+                state.set_thumb_aspect(aspect);
+                state.set_thumb_ready(true);
+            }
+        });
+    })
 }

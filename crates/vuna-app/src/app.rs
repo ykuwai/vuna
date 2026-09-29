@@ -884,6 +884,9 @@ impl App {
 
     /// Forget a video from the watch history (x on its card). `section` as in `home_video`.
     pub fn remove_recent(&mut self, section: i32, index: usize) {
+        // Previews are named by card index, and the cards after this one move up: a running
+        // preview would otherwise carry on under the next card's title.
+        self.stop_preview();
         let media = {
             let home = self.home.lock().unwrap();
             let list = if section == -2 {
