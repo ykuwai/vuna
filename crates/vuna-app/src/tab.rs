@@ -34,8 +34,13 @@ pub struct Tab {
     added_subtitles: Vec<PathBuf>,
     /// When the tab was last shown (the app's counter); the longest unseen sleep first.
     pub last_shown: u64,
+    /// Where the tab sits in the strip: set when a video is first opened in it (D-058).
+    pub seq: u64,
     /// Created lazily inside the rendering notifier, where the window's GL context is current.
     renderer: Option<VideoRenderer>,
+    /// The tab's video is on screen. A tab playing in the background (D-058) gets new frames
+    /// from mpv all the time; only a visible one asks the window to redraw for them.
+    visible: Arc<AtomicBool>,
     thumbnailer: Option<(PathBuf, Thumbnailer)>,
     /// Latest requested thumbnail time (f64 bits); frames for older requests are dropped.
     wanted_thumb: Arc<AtomicU64>,
@@ -65,6 +70,10 @@ pub struct Tab {
     pub details_recorded: bool,
     /// The end of this file was already acted on (queue), until playback leaves the end.
     pub end_handled: bool,
+    /// Opened in the background (D-058): the file is handed to mpv paused.
+    pub open_paused: bool,
+    /// Where a tab opened in the background waits, until mpv loads it (its resume point).
+    pub waiting_at: Option<f64>,
     /// The path last handed to mpv (differs from `path` after a rename that didn't reopen).
     pub mpv_path: Option<PathBuf>,
 }
@@ -87,7 +96,9 @@ impl Tab {
             queued: RefCell::default(),
             added_subtitles: Vec::new(),
             last_shown: 0,
+            seq: 0,
             renderer: None,
+            visible: Arc::new(AtomicBool::new(false)),
             thumbnailer: None,
             wanted_thumb: Arc::new(AtomicU64::new(0)),
             chapter_thumbs: RefCell::new(None),
@@ -104,6 +115,8 @@ impl Tab {
             saved_while_paused: false,
             details_recorded: false,
             end_handled: false,
+            open_paused: false,
+            waiting_at: None,
             mpv_path: None,
         })
     }
@@ -116,6 +129,21 @@ impl Tab {
         match &self.player {
             Some(p) if self.waking.is_none() || now => p.apply(cmd),
             _ => self.queued.borrow_mut().push(cmd),
+        }
+    }
+
+    /// Loads `path` paused at `start` (a video opened in the background). Like any open, mpv
+    /// starts it once the tab has a renderer, that is, once the tab is first shown.
+    pub fn open_paused_at(&self, path: &std::path::Path, start: Option<f64>) {
+        if let Some(p) = &self.player {
+            p.open_with(
+                path,
+                vuna_player::OpenOptions {
+                    start,
+                    paused: true,
+                    ..Default::default()
+                },
+            );
         }
     }
 
@@ -150,6 +178,19 @@ impl Tab {
         self.state.duration()
     }
 
+    /// The video is playing and has sound (the speaker mark on its tab, like a browser's tab
+    /// playing audio). Not while it is being loaded, paused, ended or asleep.
+    pub fn is_playing(&self) -> bool {
+        self.loaded
+            && self.player.is_some()
+            && self.waking.is_none()
+            && self.opening.is_none()
+            && self.state_is_current()
+            && !self.state.paused
+            && !self.state.eof
+            && self.state.tracks_of(vuna_core::TrackKind::Audio).next().is_some()
+    }
+
     /// Draws the current frame, creating the renderer on first use.
     pub fn render(
         &mut self,
@@ -176,7 +217,11 @@ impl Tab {
         };
         if self.renderer.is_none() {
             let redraw = ui.clone();
+            let visible = self.visible.clone();
             match VideoRenderer::new(player, gl, move || {
+                if !visible.load(Ordering::Relaxed) {
+                    return;
+                }
                 let redraw = redraw.clone();
                 let _ = slint::invoke_from_event_loop(move || {
                     if let Some(ui) = redraw.upgrade() {
@@ -194,6 +239,11 @@ impl Tab {
         if let Some(r) = &self.renderer {
             r.render_flipped(fbo, width, height, flip_y);
         }
+    }
+
+    /// Tells the tab whether its video is on screen (see `visible`).
+    pub fn set_visible(&self, visible: bool) {
+        self.visible.store(visible, Ordering::Relaxed);
     }
 
     /// Must run while the GL context is current (rendering teardown).
@@ -252,6 +302,8 @@ impl Tab {
         self.saved_while_paused = false;
         self.details_recorded = false;
         self.added_subtitles.clear();
+        self.open_paused = false;
+        self.waiting_at = None;
         // A new file replaces the one being brought back.
         self.waking = None;
         self.queued.borrow_mut().clear();

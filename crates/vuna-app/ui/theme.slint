@@ -28,10 +28,15 @@ export global Theme {
 
     // ---- page: surfaces ----
     out property <color> bg: root.dark ? #0f0f10 : #ffffff;
-    // The tab strip above the toolbar (D-057): a step darker than the page, so the active tab
-    // (which has the page's color) stands out and joins the toolbar.
-    out property <color> strip: root.dark ? #050506 : #e9ebef;
-    out property <color> strip-hover: root.dark ? #ffffff14 : #00000012;
+    // The tab strip above the toolbar (D-057, D-058). The toolbar and the tab in front share one
+    // surface, clearly lighter than the strip in the dark theme (about 12% against 1% lightness),
+    // so the front tab reads as a tab and joins the toolbar; the page below is darker again.
+    out property <color> toolbar: root.dark ? #202024 : #ffffff;
+    out property <color> strip: root.dark ? #060607 : #e3e6eb;
+    // A resting tab under the pointer: a soft pill on the strip.
+    out property <color> tab-hover: root.dark ? #ffffff1c : #0000001a;
+    // The thin line between two resting tabs.
+    out property <color> tab-separator: root.dark ? #a1a1a666 : #60606666;
     // Side panel, dialogs.
     out property <color> surface: root.dark ? #1a1a1c : #ffffff;
     // An empty thumbnail (no picture yet).

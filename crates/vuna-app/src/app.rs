@@ -9,6 +9,7 @@ mod palette;
 mod queue;
 mod search;
 mod sleep;
+mod tabcard;
 mod tabs;
 
 pub use drop::DropEvent;
@@ -59,6 +60,11 @@ pub struct App {
     tabs: Vec<Tab>,
     active: usize,
     next_tab_id: TabId,
+    /// Next number for a tab's place in the strip (0 is the permanent Home).
+    strip_seq: u64,
+    /// The picture made for the card under a tab (see `tabcard`), and its request counter.
+    tab_card_frame: Option<tabcard::CardFrame>,
+    tab_card_generation: Arc<std::sync::atomic::AtomicU64>,
     /// Shared "a player changed" flag, see `Tab::new`.
     dirty: Arc<AtomicBool>,
 
@@ -172,6 +178,9 @@ impl App {
             active_browse: 0,
             pending_scroll: Default::default(),
             next_tab_id: 3,
+            strip_seq: 1,
+            tab_card_frame: None,
+            tab_card_generation: tabcard::new_generation(),
             dirty,
             last_activity: Instant::now(),
             jump_streak: (0.0, Instant::now()),
@@ -267,7 +276,9 @@ impl App {
         self.dirty
             .store(false, std::sync::atomic::Ordering::Release);
         self.wake_active();
-        for tab in &mut self.tabs {
+        let front = (!self.showing_home).then_some(self.active);
+        for (i, tab) in self.tabs.iter_mut().enumerate() {
+            tab.set_visible(Some(i) == front);
             tab.refresh();
         }
         self.play_queue_at_end();
@@ -288,6 +299,15 @@ impl App {
 
     /// When the visible video reaches its end, the next queued one plays in the same tab.
     fn play_queue_at_end(&mut self) {
+        // A tab in the background that reaches its end does not advance the queue (nothing is
+        // watching); it is marked as handled so that showing it later does not start the queue
+        // for an end that happened long before.
+        let visible = (!self.showing_home).then_some(self.active);
+        for (i, tab) in self.tabs.iter_mut().enumerate() {
+            if Some(i) != visible && !tab.is_waking() {
+                tab.end_handled = tab.state.eof;
+            }
+        }
         if self.showing_home {
             return;
         }
@@ -456,15 +476,32 @@ impl App {
         self.save_position(true);
         self.stop_preview();
         self.preview_left_at.clear();
+        self.start_open(self.active, path, start, false);
+        self.showing_home = false;
+        self.ui().set_has_media(true);
+        self.poke();
+    }
+
+    /// Starts opening `path` in tab `index`: the fingerprint and the resume point are looked up
+    /// on a worker thread, and `finish_opens` gives the file to mpv. `background`: the tab is
+    /// not shown, so the file waits for mpv (it loads once the tab is first shown) and comes up
+    /// paused, at its resume point.
+    fn start_open(&mut self, index: usize, path: &Path, start: Option<f64>, background: bool) {
         let path = dunce::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
         let ui = self.ui.clone();
         let library = self.library.clone();
         let pending = self.pending_opens.clone();
-        let tab = self.tab_mut();
+        // A video newly opened in a tab that showed none takes the right end of the strip.
+        let seq = (!self.tabs[index].loaded).then(|| self.next_strip_seq());
+        let tab = &mut self.tabs[index];
         tab.reset_media();
+        if let Some(seq) = seq {
+            tab.seq = seq;
+        }
         tab.loaded = true;
         tab.opening = Some(path.clone());
         tab.path = Some(path.clone());
+        tab.open_paused = background;
         let tab_id = tab.id;
         std::thread::spawn(move || {
             let mut ready = prepare_open(tab_id, path, library.as_deref());
@@ -478,9 +515,51 @@ impl App {
                 }
             });
         });
-        self.showing_home = false;
-        self.ui().set_has_media(true);
-        self.poke();
+    }
+
+    /// Opens `path` in a new tab without switching to it, like a middle click on a link
+    /// (D-058). The video waits paused at its resume point until the tab is first shown. A
+    /// video already open in a tab is left alone (the note says so).
+    pub fn open_in_background(&mut self, path: &Path, start: Option<f64>) {
+        if has_extension(path, SUBTITLE_EXTENSIONS) {
+            return;
+        }
+        let wanted = dunce::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        if self
+            .tabs
+            .iter()
+            .any(|t| t.loaded && t.path.as_deref() == Some(wanted.as_path()))
+        {
+            let text = self.ui().global::<crate::Strings>().get_already_open();
+            self.note(text);
+            return;
+        }
+        let index = match self.tabs.iter().position(|t| !t.loaded) {
+            Some(i) => i,
+            None => {
+                let id = self.next_tab_id;
+                self.next_tab_id += 1;
+                match Tab::new(id, self.ui.clone(), self.dirty.clone()) {
+                    Ok(tab) => {
+                        self.tabs.push(tab);
+                        self.tabs.len() - 1
+                    }
+                    Err(e) => {
+                        tracing::warn!("new tab: {e}");
+                        return;
+                    }
+                }
+            }
+        };
+        self.start_open(index, &wanted, start, true);
+        self.note_opened_in_new_tab();
+        self.sync();
+    }
+
+    /// The click being handled was a middle click or one with Ctrl (⌘) held: what it points at
+    /// opens in a new tab in the background (see `ClickIntent` in intent.slint).
+    pub fn background_click(&self) -> bool {
+        self.ui().global::<crate::ClickIntent>().get_background()
     }
 
     /// Applies finished background opens to their tabs.
@@ -510,10 +589,15 @@ impl App {
             // mpv's speed belongs to the player, not the file: every open sets the folder's
             // speed, or normal speed, so one folder's speed never leaks into another (D-044).
             tab.apply(PlayerCommand::SetSpeed(r.speed.unwrap_or(1.0)));
-            tab.apply(PlayerCommand::Open {
-                path: r.path,
-                start,
-            });
+            if std::mem::take(&mut tab.open_paused) {
+                tab.waiting_at = Some(start.unwrap_or(0.0));
+                tab.open_paused_at(&r.path, start);
+            } else {
+                tab.apply(PlayerCommand::Open {
+                    path: r.path,
+                    start,
+                });
+            }
             if let Some(speed) = r.speed
                 && self.tabs.get(self.active).is_some_and(|t| t.id == r.tab)
             {
@@ -573,16 +657,13 @@ impl App {
         }
     }
 
-    /// Saves the visible tab's position: always when `force`, otherwise every few seconds while
-    /// playing and once when playback pauses.
+    /// Saves the position of every tab: always when `force`, otherwise every few seconds while
+    /// a tab plays (in the background too) and once when its playback pauses.
     pub fn save_position(&mut self, force: bool) {
         let Some(lib) = self.library.clone() else {
             return;
         };
-        for (i, tab) in self.tabs.iter_mut().enumerate() {
-            if !force && i != self.active {
-                continue;
-            }
+        for tab in self.tabs.iter_mut() {
             let Some(id) = tab.media.clone() else {
                 continue;
             };
@@ -988,6 +1069,11 @@ impl App {
     }
 
     fn publish_status(&self) {
+        // TABTRACE-TEMP
+        if std::env::var_os("VUNA_TABTRACE").is_some() {
+            let line: Vec<String> = self.tabs.iter().enumerate().map(|(i, t)| format!("[{} id{} loaded={} asleep={} cur={} paused={} eof={} pos={:.1} home={} act={}]", i, t.id, t.loaded, t.asleep(), t.state_is_current(), t.state.paused, t.state.eof, t.state.position, self.showing_home, self.active == i)).collect();
+            eprintln!("TT {}", line.join(" "));
+        }
         let Some(slot) = &self.mcp_status else {
             return;
         };
@@ -1053,13 +1139,20 @@ impl App {
                 return Ok(());
             }
             if index != self.active {
-                // Switch properly: the previous tab pauses instead of playing on unseen.
+                // Switch properly, so the tab is in front (and woken) before the file opens.
                 self.activate_tab(index);
             }
             self.open_at(&path, start);
             return Ok(());
         }
-        if !self.ui().get_has_media() {
+        // Without a tab named, the command is for the video in front; a named tab may play in
+        // the background (D-058).
+        let has_video = if tab.is_some() {
+            self.tabs[index].loaded
+        } else {
+            self.ui().get_has_media()
+        };
+        if !has_video {
             return Err("no video is open; use `open` first".into());
         }
         if self.tabs[index].asleep() && index != self.active {
@@ -1384,7 +1477,7 @@ impl App {
         }
     }
 
-    /// Back to the browse tabs: the one seen last comes forward. The visible video pauses.
+    /// Back to the browse tabs: the one seen last comes forward. The visible video plays on.
     pub fn go_home(&mut self) {
         self.enter_browse(self.active_browse);
     }
@@ -1412,7 +1505,7 @@ impl App {
         }
         if let Some(i) = self.tabs.iter().position(|t| !t.loaded) {
             if i != self.active && !self.showing_home {
-                self.pause_active();
+                self.leave_video();
             }
             self.active = i;
             self.open(&wanted);
@@ -1424,7 +1517,7 @@ impl App {
         match Tab::new(id, self.ui.clone(), self.dirty.clone()) {
             Ok(tab) => {
                 if !self.showing_home {
-                    self.pause_active();
+                    self.leave_video();
                 }
                 self.tabs.push(tab);
                 self.active = self.tabs.len() - 1;
@@ -1445,7 +1538,7 @@ impl App {
         if self.showing_home {
             self.save_browse_scroll();
         } else {
-            self.pause_active();
+            self.leave_video();
         }
         self.active = index;
         self.showing_home = false;
@@ -1464,10 +1557,11 @@ impl App {
         self.tabs.iter().position(|t| t.id == id && t.loaded)
     }
 
-    /// A tab going to the background pauses and remembers where it was.
-    fn pause_active(&mut self) {
+    /// A tab going to the background keeps playing (D-058: the sound of a video goes on while
+    /// another tab is browsed), only its position is saved. Playing tabs are saved again every
+    /// few seconds by `save_position`, whichever tab is in front.
+    pub(super) fn leave_video(&mut self) {
         self.save_position(true);
-        self.apply(PlayerCommand::Pause);
     }
 
     fn after_tab_switch(&mut self) {

@@ -14,6 +14,10 @@ pub const AWAKE_TABS: usize = 4;
 impl App {
     /// The visible tab always has its player (it may have slept in the background).
     pub(super) fn wake_active(&mut self) {
+        // Behind a browse tab nothing draws, so there is nothing to bring back yet.
+        if self.showing_home {
+            return;
+        }
         let tab = &mut self.tabs[self.active];
         if !tab.asleep() {
             return;

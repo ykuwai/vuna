@@ -19,6 +19,8 @@ import { PreviewState, VideoDrag, CardEdit } from "preview.slint";
 import { Preferences, AccentChoice } from "prefs.slint";
 import { AmbientGlow } from "ambient.slint";
 import { Tip, TipState, TipLayer } from "tip.slint";
+import { ClickIntent } from "intent.slint";
+import { TabCard, TabCardLayer } from "tabcard.slint";
 // Inter for Latin letters and digits (times, sizes, names); characters it lacks (Japanese)
 // come from the system's fonts as before. SIL Open Font License, see assets/fonts.
 import "../../../assets/fonts/Inter-Regular.ttf";
@@ -26,7 +28,7 @@ import "../../../assets/fonts/Inter-Medium.ttf";
 import "../../../assets/fonts/Inter-SemiBold.ttf";
 import "../../../assets/fonts/Inter-Bold.ttf";
 
-export { Theme, WindowResize, Segment, Icons, PanelItem, MenuItem, ContextItem, RecentItem, TabItem, AccentChoice, FolderSection, SidebarFolder, SidebarPlaylist, PreviewState, VideoDrag, CardEdit, FolderTile, Crumb, PlaylistTile, PaletteState, PaletteRow, PaletteCommand, TipState, SuggestItem }
+export { ClickIntent, TabCard, Theme, WindowResize, Segment, Icons, PanelItem, MenuItem, ContextItem, RecentItem, TabItem, AccentChoice, FolderSection, SidebarFolder, SidebarPlaylist, PreviewState, VideoDrag, CardEdit, FolderTile, Crumb, PlaylistTile, PaletteState, PaletteRow, PaletteCommand, TipState, SuggestItem }
 
 // User-facing strings produced from Rust go through here so they are translated too.
 export global Strings {
@@ -55,6 +57,8 @@ export global Strings {
     out property <string> name-exists: @tr("A file with that name already exists");
     out property <string> resume-from: @tr("Continue from");
     out property <string> queued: @tr("Added to queue");
+    out property <string> opened-in-new-tab: @tr("Opened in a new tab");
+    out property <string> already-open: @tr("Already open in a tab");
     // Names of the browse tabs (D-056).
     out property <string> tab-home: @tr("Home");
     out property <string> tab-library: @tr("Library");
@@ -130,8 +134,7 @@ export component AppWindow inherits Window {
     in property <bool> fullscreen;
     in property <bool> is-maximized;
     in property <[TabItem]> tab-items;
-    in property <int> tab-count;            // video tabs in tab-items that aren't shrinking away
-    in property <int> browse-count;         // browse tabs in tab-items (they come first)
+    in property <int> tab-count;            // tabs in tab-items that aren't shrinking away
     // How far the page of the browse tab in front is scrolled (Rust keeps it per tab).
     in-out property <length> home-scroll;
     // A position to give the page (`home-restore-y`), taken when the serial changes.
@@ -340,6 +343,7 @@ export component AppWindow inherits Window {
     in property <bool> scenes-done;   // scene detection already ran on the visible video
     callback tab-activate(int);             // by tab id
     callback tab-close(int);                // by tab id
+    callback tab-mute(int);                 // by tab id: the speaker mark of a playing tab
     callback new-tab;
     // Ctrl+click or middle click on a sidebar item or folder card: the place opens in a new
     // browse tab. Kinds: 0 a page as in `home-nav`, 1 a playlist (row), 2 a saved folder (tree
@@ -994,7 +998,6 @@ export component AppWindow inherits Window {
         solid: true;
         tabs: root.tab-items;
         tab-count: root.tab-count;
-        browse-count: root.browse-count;
         active-row: root.tab-active-row;
         show-folder: root.has-media;
         folder-active: root.panel-open && root.panel-tab == 0;
@@ -1030,6 +1033,10 @@ export component AppWindow inherits Window {
         }
         tab-close(i) => {
             root.tab-close(i);
+            keys.focus();
+        }
+        tab-mute(i) => {
+            root.tab-mute(i);
             keys.focus();
         }
         new-tab => {
@@ -1446,7 +1453,10 @@ export component AppWindow inherits Window {
             pick(i) => {
                 if i < root.suggestions.length {
                     root.suggest-pick(i);
-                    keys.focus();
+                    // Opened in the background: the list and the box stay as they are.
+                    if !ClickIntent.background {
+                        keys.focus();
+                    }
                 } else {
                     root.search-show(root.search-text);
                 }
@@ -1459,5 +1469,11 @@ export component AppWindow inherits Window {
         width: root.width;
         height: root.height;
         blocked: root.menu-open || PaletteState.open || VideoDrag.active || WindowResize.active || seek.scrubbing || (root.has-media && !root.controls-visible);
+    }
+    // ---- the card under a tab pointed at (D-058): no card while something else has the pointer ----
+    TabCardLayer {
+        width: root.width;
+        height: root.height;
+        blocked: root.menu-open || PaletteState.open || VideoDrag.active || WindowResize.active || root.prefs-open || root.shortcuts-open || root.suggest-open;
     }
 }

@@ -306,14 +306,11 @@ fn sync_tabs(app: &App) {
             closing: false,
             kind: e.kind,
             closable: e.closable,
+            playing: e.playing,
+            muted: e.muted,
         })
         .collect();
-    // Browse tabs and video tabs are laid out and counted apart (D-056).
-    let browse_count = rows.iter().filter(|r| r.kind > 0).count() as i32;
-    let count = rows.len() as i32 - browse_count;
-    if ui.get_browse_count() != browse_count {
-        ui.set_browse_count(browse_count);
-    }
+    let count = rows.len() as i32;
     let current = ui.get_tab_items();
     let Some(model) = current.as_any().downcast_ref::<VecModel<TabItem>>() else {
         ui.set_tab_items(ModelRc::new(VecModel::from(rows)));
@@ -951,6 +948,8 @@ mod tests {
             closing: false,
             kind: 0,
             closable: true,
+            playing: false,
+            muted: false,
         }
     }
 

@@ -5,6 +5,7 @@
 
 import { Theme, Ease } from "theme.slint";
 import { Icons } from "icons.slint";
+import { ClickIntent } from "intent.slint";
 
 export struct SuggestItem {
     title: string,
@@ -89,12 +90,26 @@ export component SuggestPopup inherits Rectangle {
                 }
             }
             row-ta := TouchArea {
+                property <bool> ctrl-click;
                 mouse-cursor: MouseCursor.pointer;
                 moved => {
                     root.hover(i);
                 }
                 clicked => {
+                    ClickIntent.background = self.ctrl-click;
                     root.pick(i);
+                    ClickIntent.background = false;
+                }
+                pointer-event(e) => {
+                    if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                        self.ctrl-click = e.modifiers.control || e.modifiers.meta;
+                    }
+                    // A middle click opens the video in a background tab and keeps the list.
+                    if e.button == PointerEventButton.middle && e.kind == PointerEventKind.up {
+                        ClickIntent.background = true;
+                        root.pick(i);
+                        ClickIntent.background = false;
+                    }
                 }
             }
         }

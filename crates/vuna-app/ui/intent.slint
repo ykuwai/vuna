@@ -1,0 +1,7 @@
+// How the click that is being handled was made (D-058). A middle click, or a click with Ctrl
+// (⌘ on a Mac) held, opens what it points at in a new tab in the background, like a link in a
+// browser. Rows and cards raise `background` around the callback they already have for a plain
+// click (callbacks run synchronously), and Rust reads it in that handler.
+export global ClickIntent {
+    in-out property <bool> background;
+}

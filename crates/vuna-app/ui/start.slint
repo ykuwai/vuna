@@ -7,6 +7,7 @@ import { PanelItem } from "panel.slint";
 import { Hero, Intro } from "welcome.slint";
 import { PreviewState, VideoDrag, CardEdit, HighlightLayer } from "preview.slint";
 import { PlaylistGrid, PlaylistTile } from "library.slint";
+import { ClickIntent } from "intent.slint";
 
 export struct RecentItem {
     title: string,
@@ -106,6 +107,8 @@ component RecentCard inherits Rectangle {
     callback drop;
     property <bool> dragging;
     property <bool> dropped;
+    // Ctrl (⌘) was held when the button went down.
+    property <bool> ctrl-click;
     // Carried out of the grid towards a playlist (see VideoDrag), when not reordering.
     property <bool> carrying;
     // Its title is being renamed in place (see CardEdit).
@@ -167,7 +170,10 @@ component RecentCard inherits Rectangle {
                 root.dropped = true;
                 VideoDrag.finish();
             } else if !root.dropped {
+                // Ctrl (⌘) held at the press opens it in a background tab (D-058).
+                ClickIntent.background = root.ctrl-click;
                 root.clicked();
+                ClickIntent.background = false;
             }
         }
         moved => {
@@ -198,6 +204,13 @@ component RecentCard inherits Rectangle {
         pointer-event(e) => {
             if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
                 root.dropped = false;
+                root.ctrl-click = e.modifiers.control || e.modifiers.meta;
+            }
+            // A middle click opens it in a new tab in the background, like a link.
+            if e.button == PointerEventButton.middle && e.kind == PointerEventKind.up && root.interactive {
+                ClickIntent.background = true;
+                root.clicked();
+                ClickIntent.background = false;
             }
             if e.button == PointerEventButton.left && e.kind == PointerEventKind.up && root.carrying {
                 root.carrying = false;
@@ -601,6 +614,7 @@ component RelatedRow inherits Rectangle {
     callback menu(length, length);
     property <bool> carrying;
     property <bool> dropped;
+    property <bool> ctrl-click;
     // Highlights (D-036): after the pointer rests a moment, the thumbnail plays a few short
     // bits of the video, muted. Pressing (to open, drag or get the menu) ends them.
     property <string> key: "\{root.section}:\{root.index}";
@@ -707,7 +721,9 @@ component RelatedRow inherits Rectangle {
                 root.dropped = true;
                 VideoDrag.finish();
             } else if !root.dropped {
+                ClickIntent.background = root.ctrl-click;
                 root.clicked();
+                ClickIntent.background = false;
             }
         }
         // Dragged a little: carried towards a playlist (see VideoDrag).
@@ -730,6 +746,12 @@ component RelatedRow inherits Rectangle {
             }
             if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
                 root.dropped = false;
+                root.ctrl-click = e.modifiers.control || e.modifiers.meta;
+            }
+            if e.button == PointerEventButton.middle && e.kind == PointerEventKind.up {
+                ClickIntent.background = true;
+                root.clicked();
+                ClickIntent.background = false;
             }
             if e.button == PointerEventButton.left && e.kind == PointerEventKind.up && root.carrying {
                 root.carrying = false;
@@ -1127,6 +1149,7 @@ component SearchRow inherits Rectangle {
     }
 
     property <bool> previewing: PreviewState.ready && PreviewState.key == "-2:\{root.index}";
+    property <bool> ctrl-click;
     property <bool> asked;
     property <bool> hovered: ta.has-hover;
     changed hovered => {
@@ -1155,9 +1178,19 @@ component SearchRow inherits Rectangle {
     ta := TouchArea {
         mouse-cursor: MouseCursor.pointer;
         clicked => {
+            ClickIntent.background = root.ctrl-click;
             root.clicked();
+            ClickIntent.background = false;
         }
         pointer-event(e) => {
+            if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                root.ctrl-click = e.modifiers.control || e.modifiers.meta;
+            }
+            if e.button == PointerEventButton.middle && e.kind == PointerEventKind.up {
+                ClickIntent.background = true;
+                root.clicked();
+                ClickIntent.background = false;
+            }
             if e.button == PointerEventButton.right && e.kind == PointerEventKind.up {
                 root.menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
             }

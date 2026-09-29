@@ -592,6 +592,14 @@ fn main() -> Result<(), slint::PlatformError> {
         let a = app.clone();
         ui.on_tab_close(move |id| a.borrow_mut().close_by_id(id as TabId));
         let a = app.clone();
+        ui.on_tab_mute(move |id| a.borrow_mut().toggle_tab_mute(id as TabId));
+        let a = app.clone();
+        let card = ui.global::<TabCard>();
+        card.on_opened(move |id| a.borrow_mut().tab_card_open(id as TabId));
+        let a = app.clone();
+        ui.global::<TabCard>()
+            .on_closed(move || a.borrow_mut().tab_card_release());
+        let a = app.clone();
         ui.on_go_home(move || a.borrow_mut().activate_home_tab());
         let a = app.clone();
         ui.on_panel_rename(move |mode, id, name| {
@@ -641,7 +649,11 @@ fn main() -> Result<(), slint::PlatformError> {
             if tab == 0 {
                 let (files, _) = app.siblings();
                 if let Some(path) = files.get(index) {
-                    app.open(path);
+                    if app.background_click() {
+                        app.open_in_background(path, None);
+                    } else {
+                        app.open(path);
+                    }
                 }
             } else if tab == 2 {
                 app.play_queued(index);

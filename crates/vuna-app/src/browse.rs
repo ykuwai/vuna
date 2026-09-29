@@ -1,7 +1,7 @@
 //! Browse tabs (D-056): tabs that show a page of the Home view (Home, Library, History,
 //! Favorites, a folder, a playlist, search results). Each keeps its own history of pages with
 //! a scroll position for each. The pure rules for them (history, which tab to reuse, which to
-//! show after a close) live here so they can be tested without a window.
+//! show after a close, the strip's order) live here so they can be tested without a window.
 
 use crate::home::Page;
 use vuna_core::TabId;
@@ -29,6 +29,9 @@ pub struct BrowseTab {
     at: usize,
     /// The app's tab-switch counter when the tab was last in front.
     pub last_shown: u64,
+    /// Where the tab sits in the strip: the order tabs were created in, browse and video tabs
+    /// alike (D-058). The permanent Home has 0.
+    pub seq: u64,
 }
 
 impl BrowseTab {
@@ -38,6 +41,7 @@ impl BrowseTab {
             history: vec![Entry { page, scroll: 0.0 }],
             at: 0,
             last_shown: 0,
+            seq: 0,
         }
     }
 
@@ -52,11 +56,6 @@ impl BrowseTab {
     /// Remembers where the page showing is scrolled to.
     pub fn set_scroll(&mut self, y: f32) {
         self.history[self.at].scroll = y;
-    }
-
-    /// Still an untouched Home: showing Home at the top.
-    pub fn is_pristine(&self) -> bool {
-        *self.page() == Page::Home && self.scroll().abs() < 1.0
     }
 
     /// Goes to `page`, starting at its top. Returns false (and only sends the scroll back to
@@ -129,13 +128,6 @@ pub fn find_same_location(tabs: &[BrowseTab], page: &Page) -> Option<usize> {
     tabs.iter().position(|t| t.page() == page)
 }
 
-/// An untouched Home tab other than `active`.
-pub fn pristine_other(tabs: &[BrowseTab], active: usize) -> Option<usize> {
-    tabs.iter()
-        .enumerate()
-        .position(|(i, t)| i != active && t.is_pristine())
-}
-
 /// The tab that was in front most recently before `closing` (browse tabs, then the video tabs
 /// as `(index, last_shown)` pairs). `None` when there is nothing else.
 pub fn previous_tab(
@@ -173,12 +165,17 @@ pub fn cycle(order: &[TabRef], current: Option<TabRef>, step: isize) -> Option<T
     Some(order[(at + step).rem_euclid(order.len() as isize) as usize])
 }
 
-/// The strip's order: every browse tab, then every video tab (`videos` video tabs).
-pub fn strip_order(browse: usize, videos: &[usize]) -> Vec<TabRef> {
-    (0..browse)
-        .map(TabRef::Browse)
-        .chain(videos.iter().map(|&i| TabRef::Video(i)))
-        .collect()
+/// The strip's order (D-058): every tab, browse and video alike, in the order they were
+/// created; each list holds `(index, seq)` pairs. The permanent Home (seq 0) is always first.
+pub fn strip_order(browse: &[(usize, u64)], videos: &[(usize, u64)]) -> Vec<TabRef> {
+    let mut all: Vec<(u64, TabRef)> = browse
+        .iter()
+        .map(|&(i, seq)| (seq, TabRef::Browse(i)))
+        .chain(videos.iter().map(|&(i, seq)| (seq, TabRef::Video(i))))
+        .collect();
+    // Stable: tabs with the same number (never numbered) keep browse before video.
+    all.sort_by_key(|&(seq, _)| seq);
+    all.into_iter().map(|(_, r)| r).collect()
 }
 
 /// The page's kind, for the tab's icon: 1 Home, 2 Library, 3 History, 4 Favorites, 5 folder,
@@ -211,11 +208,6 @@ mod tests {
         Page::Folder(PathBuf::from(name))
     }
 
-    fn scrolled(mut tab: BrowseTab, y: f32) -> BrowseTab {
-        tab.set_scroll(y);
-        tab
-    }
-
     #[test]
     fn a_location_already_open_is_found() {
         let tabs = [
@@ -243,30 +235,6 @@ mod tests {
     fn search_results_are_never_shared() {
         let tabs = [tab(1, Page::Search("cat".into()), 0)];
         assert_eq!(find_same_location(&tabs, &Page::Search("cat".into())), None);
-    }
-
-    #[test]
-    fn pristine_home_needs_the_top_of_home() {
-        let t = tab(1, Page::Home, 0);
-        assert!(t.is_pristine());
-        assert!(!scrolled(t, -240.0).is_pristine());
-        assert!(!tab(1, Page::Library, 0).is_pristine());
-    }
-
-    #[test]
-    fn pristine_other_skips_the_active_tab() {
-        let tabs = [
-            tab(1, Page::Home, 0),
-            tab(2, folder("/a"), 0),
-            scrolled(tab(3, Page::Home, 0), -50.0),
-        ];
-        // On the first Home: nothing else is untouched (the third was scrolled).
-        assert_eq!(pristine_other(&tabs, 0), None);
-        // On the folder tab: the permanent Home is the one to go to.
-        assert_eq!(pristine_other(&tabs, 1), Some(0));
-        let tabs = [tab(1, folder("/a"), 0), tab(2, Page::Home, 0)];
-        assert_eq!(pristine_other(&tabs, 0), Some(1));
-        assert_eq!(pristine_other(&tabs, 1), None);
     }
 
     #[test]
@@ -300,15 +268,60 @@ mod tests {
     }
 
     #[test]
+    fn the_strip_is_in_creation_order_with_both_kinds_mixed() {
+        // Home (0), a video (1), a browse tab (2), another video (3), a browse tab (4).
+        let browse = [(0, 0), (1, 2), (2, 4)];
+        let videos = [(0, 1), (1, 3)];
+        assert_eq!(
+            strip_order(&browse, &videos),
+            [
+                TabRef::Browse(0),
+                TabRef::Video(0),
+                TabRef::Browse(1),
+                TabRef::Video(1),
+                TabRef::Browse(2)
+            ]
+        );
+        // A video tab reused later (a higher number) moves to the right end, past a newer
+        // browse tab; the permanent Home stays leftmost whatever the numbers.
+        let videos = [(0, 9), (1, 3)];
+        assert_eq!(
+            strip_order(&browse, &videos),
+            [
+                TabRef::Browse(0),
+                TabRef::Video(1),
+                TabRef::Browse(1),
+                TabRef::Browse(2),
+                TabRef::Video(0)
+            ]
+        );
+    }
+
+    #[test]
+    fn a_new_home_tab_goes_to_the_right_end_even_beside_an_untouched_home() {
+        // "+" always makes a tab (D-058): the untouched permanent Home does not count, and the
+        // strip simply gets one more entry after the last one.
+        let mut browse = vec![(0usize, 0u64)];
+        let mut seq = 1;
+        for n in 1..=3 {
+            browse.push((n, seq));
+            seq += 1;
+        }
+        let order = strip_order(&browse, &[]);
+        assert_eq!(order.len(), 4);
+        assert_eq!(order[3], TabRef::Browse(3));
+    }
+
+    #[test]
     fn cycling_goes_through_every_tab_in_strip_order_and_wraps() {
-        // Two browse tabs (the first is Home) and two videos.
-        let order = strip_order(2, &[0, 1]);
+        // Home, a video, a browse tab, a video: the order they were opened in.
+        let order = strip_order(&[(0, 0), (1, 2)], &[(0, 1), (1, 3)]);
         assert_eq!(
             order,
             [
                 TabRef::Browse(0),
-                TabRef::Browse(1),
                 TabRef::Video(0),
+                TabRef::Browse(1),
                 TabRef::Video(1)
             ]
         );
@@ -318,17 +331,17 @@ mod tests {
             at = cycle(&order, at, 1);
             seen.push(at.unwrap());
         }
-        // Forward from Home: the other browse tab, both videos, then around to Home.
+        // Forward from Home, one tab at a time, then around to Home.
         assert_eq!(
             seen,
             [
-                TabRef::Browse(1),
                 TabRef::Video(0),
+                TabRef::Browse(1),
                 TabRef::Video(1),
                 TabRef::Browse(0)
             ]
         );
-        // Backward from Home wraps to the last video; forward from it wraps to Home.
+        // Backward from Home wraps to the last tab; forward from it wraps to Home.
         assert_eq!(
             cycle(&order, Some(TabRef::Browse(0)), -1),
             Some(TabRef::Video(1))
@@ -339,7 +352,7 @@ mod tests {
         );
         assert_eq!(cycle(&[], None, 1), None);
         // Only Home: cycling stays there.
-        let only = strip_order(1, &[]);
+        let only = strip_order(&[(0, 0)], &[]);
         assert_eq!(
             cycle(&only, Some(TabRef::Browse(0)), 1),
             Some(TabRef::Browse(0))
