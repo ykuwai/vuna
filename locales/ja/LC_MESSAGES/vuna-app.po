@@ -112,6 +112,10 @@ msgid "Normal"
 msgstr "標準"
 
 msgctxt "Strings"
+msgid "Speed in this folder"
+msgstr "このフォルダの速度"
+
+msgctxt "Strings"
 msgid "Off"
 msgstr "オフ"
 
@@ -138,6 +142,10 @@ msgstr "動画をここにドロップして再生"
 msgctxt "StartScreen"
 msgid "Recently watched"
 msgstr "最近見た動画"
+
+msgctxt "StartScreen"
+msgid "Next episodes"
+msgstr "続きの回"
 
 msgctxt "SettingsMenu"
 msgid "AI assistant (MCP)"

@@ -144,7 +144,17 @@ UPDATE media SET scenes_scanned_at = CAST(strftime('%s', 'now') AS INTEGER)
     WHERE id IN (SELECT media FROM bookmark WHERE kind = 'scene');
 ";
 
-const MIGRATIONS: &[&str] = &[V1, V2, V3, V4, V5, V6, V7, V8, V9];
+/// Playback speed remembered per folder (D-044): the next video opened from the folder starts at
+/// it. Folder paths are normalized like `hidden_folder`'s. A folder at normal speed has no row.
+pub(crate) const V10: &str = "
+CREATE TABLE folder_speed (
+    path       TEXT PRIMARY KEY NOT NULL,
+    speed      REAL NOT NULL,
+    updated_at INTEGER NOT NULL
+);
+";
+
+const MIGRATIONS: &[&str] = &[V1, V2, V3, V4, V5, V6, V7, V8, V9, V10];
 
 /// The schema version this build writes.
 pub(crate) const LATEST: i64 = MIGRATIONS.len() as i64;

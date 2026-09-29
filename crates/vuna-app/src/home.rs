@@ -2,7 +2,7 @@
 //! history and a folder's videos. Built on worker threads; thumbnails are filled in afterwards.
 
 use crate::folder::{file_name, subfolders, videos_in};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use vuna_core::MediaId;
 use vuna_library::Library;
@@ -12,6 +12,14 @@ pub const RECENT_CARDS: usize = 6;
 /// Recent folders on Home, and videos shown per folder before "more".
 pub const HOME_FOLDERS: usize = 4;
 pub const FOLDER_PREVIEW: usize = 5;
+/// Folders in Home's "next episodes" row (D-044).
+pub const NEXT_UP_CARDS: usize = 8;
+/// The card section number the UI uses for that row (see `App::home_entry`).
+pub const NEXT_UP_SECTION: i32 = -4;
+/// A video counts as watched to the end from this fraction of its length.
+const FINISHED_FRACTION: f64 = 0.9;
+/// Only folders where something was finished within this many days get a next episode.
+const NEXT_UP_DAYS: i64 = 30;
 /// History page size.
 pub const HISTORY_PAGE: usize = 60;
 /// Favorites shown at once.
@@ -175,6 +183,9 @@ pub struct HomeData {
     /// The page this was loaded for (the page's own lists belong to it).
     pub page: Page,
     pub recent: Vec<VideoEntry>,
+    /// Home: for each folder where an episode was watched to the end lately, the next one
+    /// (D-044), newest activity first.
+    pub next_up: Vec<VideoEntry>,
     pub folders: Vec<FolderSection>,
     /// Folders the user added with "Open folder" (sidebar).
     pub saved: Vec<(PathBuf, String)>,
@@ -265,6 +276,11 @@ impl HomeData {
                 folders.push(s);
             }
         }
+        let next_up = if *page == Page::Home {
+            next_up(lib, &hidden)
+        } else {
+            Vec::new()
+        };
         let playlists = lib.playlists().unwrap_or_default();
         let suggested = unsaved(suggested_folders(), &saved);
         let (mut playlist_covers, mut favorites_total) = (Vec::new(), 0);
@@ -341,6 +357,7 @@ impl HomeData {
         HomeData {
             page: page.clone(),
             recent,
+            next_up,
             folders,
             saved,
             playlists,
@@ -362,8 +379,86 @@ impl HomeData {
             .chain(self.playlist_covers.iter_mut().flatten())
             .chain(self.page_videos.iter_mut())
             .chain(self.recent.iter_mut())
+            .chain(self.next_up.iter_mut())
             .chain(self.folders.iter_mut().flat_map(|f| f.videos.iter_mut()))
     }
+}
+
+/// Home's "next episodes" (D-044): one video per folder where a video was watched to the end (or
+/// nearly) in the last [`NEXT_UP_DAYS`] days, at most [`NEXT_UP_CARDS`], the folder with the
+/// latest activity first. Blocking (database and directory listings).
+fn next_up(lib: &Library, hidden: &NotInterested) -> Vec<VideoEntry> {
+    let finished = lib
+        .finished_paths(FINISHED_FRACTION, 2000)
+        .unwrap_or_default();
+    let since = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64)
+        - NEXT_UP_DAYS * 24 * 3600;
+    // Per folder: the video finished last (the rows come newest first), and every finished one.
+    struct Folder {
+        last: PathBuf,
+        at: i64,
+        finished: HashSet<PathBuf>,
+    }
+    let mut order: Vec<PathBuf> = Vec::new();
+    let mut folders: HashMap<PathBuf, Folder> = HashMap::new();
+    for (path, at) in finished {
+        let Some(dir) = path.parent().map(Path::to_path_buf) else {
+            continue;
+        };
+        folders
+            .entry(dir.clone())
+            .or_insert_with(|| {
+                order.push(dir);
+                Folder {
+                    last: path.clone(),
+                    at,
+                    finished: HashSet::new(),
+                }
+            })
+            .finished
+            .insert(path);
+    }
+    let mut out = Vec::new();
+    for dir in order {
+        if out.len() >= NEXT_UP_CARDS {
+            break;
+        }
+        let folder = &folders[&dir];
+        if folder.at < since || lib.is_folder_hidden(&dir).unwrap_or(false) {
+            continue;
+        }
+        let files = videos_in(&dir);
+        let marked = hidden.in_folder(&dir, &files);
+        let Some(next) = next_after(&files, &folder.last, &folder.finished, &marked) else {
+            continue;
+        };
+        // Not readable (no permission, a drive that went away): leave the folder out.
+        if std::fs::File::open(next).is_err() {
+            continue;
+        }
+        out.push(file_entry(lib, next));
+    }
+    out
+}
+
+/// The first of `files` (in natural order) after `last` that is not among the `finished` ones
+/// and not `marked` not interested. `None` when `last` is not listed (it moved) or nothing
+/// follows it.
+fn next_after<'a>(
+    files: &'a [PathBuf],
+    last: &Path,
+    finished: &HashSet<PathBuf>,
+    marked: &[bool],
+) -> Option<&'a PathBuf> {
+    let at = files.iter().position(|f| f == last)?;
+    files
+        .iter()
+        .zip(marked)
+        .skip(at + 1)
+        .find(|(f, m)| !**m && !finished.contains(*f))
+        .map(|(f, _)| f)
 }
 
 /// The folders from the saved folder that contains `dir` down to `dir` itself: the folder
@@ -588,6 +683,38 @@ mod tests {
         // Outside every saved folder, and a name that merely starts the same way.
         assert_eq!(breadcrumb(&p("/v/other"), &saved), [p("/v/other")]);
         assert_eq!(breadcrumb(&p("/v/courses2"), &saved), [p("/v/courses2")]);
+    }
+
+    #[test]
+    fn next_episode_skips_watched_and_not_interested() {
+        let files: Vec<PathBuf> = ["ep1", "ep2", "ep9", "ep10", "ep11", "ep12"]
+            .iter()
+            .map(|n| PathBuf::from(format!("/s/{n}.mp4")))
+            .collect();
+        let set = |names: &[usize]| -> HashSet<PathBuf> {
+            names.iter().map(|&i| files[i].clone()).collect()
+        };
+        let none = vec![false; files.len()];
+        // ep9 finished: ep10 is next (files are in natural order).
+        assert_eq!(
+            next_after(&files, &files[2], &set(&[0, 1, 2]), &none),
+            Some(&files[3])
+        );
+        // ep10 finished before, ep11 marked: ep12.
+        let mut marked = none.clone();
+        marked[4] = true;
+        assert_eq!(
+            next_after(&files, &files[2], &set(&[2, 3]), &marked),
+            Some(&files[5])
+        );
+        // The last file finished, or a finished file that moved away: nothing.
+        assert_eq!(next_after(&files, &files[5], &set(&[5]), &none), None);
+        assert_eq!(
+            next_after(&files, Path::new("/s/gone.mp4"), &set(&[]), &none),
+            None
+        );
+        // Everything after is watched.
+        assert_eq!(next_after(&files, &files[3], &set(&[3, 4, 5]), &none), None);
     }
 
     #[test]

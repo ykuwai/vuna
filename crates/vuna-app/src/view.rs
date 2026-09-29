@@ -556,6 +556,12 @@ fn sync_history(app: &App) {
         .iter()
         .map(|e| card(e, resume_detail(e)))
         .collect();
+    // The next episode says which series it is (the folder), not where it was left off.
+    let next_up: Vec<RecentItem> = home
+        .next_up
+        .iter()
+        .map(|e| card(e, e.folder.clone()))
+        .collect();
     let folders: Vec<crate::FolderSection> = home
         .folders
         .iter()
@@ -685,6 +691,12 @@ fn sync_history(app: &App) {
         AppWindow::get_recent_items,
         AppWindow::set_recent_items,
         recent,
+    );
+    set_model(
+        &ui,
+        AppWindow::get_next_up_items,
+        AppWindow::set_next_up_items,
+        next_up,
     );
     set_model(
         &ui,
