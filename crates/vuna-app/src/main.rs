@@ -749,6 +749,9 @@ fn main() -> Result<(), slint::PlatformError> {
             let mac = cfg!(target_os = "macos");
             palette.set_cmd(if mac { "⌘" } else { "Ctrl" }.into());
             palette.set_alt(if mac { "⌥" } else { "Alt" }.into());
+            let tips = ui.global::<TipState>();
+            tips.set_cmd(if mac { "⌘" } else { "Ctrl" }.into());
+            tips.set_alt(if mac { "⌥" } else { "Alt" }.into());
         }
         ui.set_chapter_key(
             if cfg!(target_os = "macos") {

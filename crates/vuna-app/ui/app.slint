@@ -17,6 +17,7 @@ import { CommandPalette, PaletteState, PaletteRow, PaletteCommand } from "palett
 import { PreviewState, VideoDrag, CardEdit } from "preview.slint";
 import { Preferences, AccentChoice } from "prefs.slint";
 import { AmbientGlow } from "ambient.slint";
+import { Tip, TipState, TipLayer } from "tip.slint";
 // Inter for Latin letters and digits (times, sizes, names); characters it lacks (Japanese)
 // come from the system's fonts as before. SIL Open Font License, see assets/fonts.
 import "../../../assets/fonts/Inter-Regular.ttf";
@@ -24,7 +25,7 @@ import "../../../assets/fonts/Inter-Medium.ttf";
 import "../../../assets/fonts/Inter-SemiBold.ttf";
 import "../../../assets/fonts/Inter-Bold.ttf";
 
-export { Theme, WindowResize, Segment, Icons, PanelItem, MenuItem, ContextItem, RecentItem, TabItem, AccentChoice, FolderSection, SidebarFolder, SidebarPlaylist, PreviewState, VideoDrag, CardEdit, FolderTile, Crumb, PlaylistTile, PaletteState, PaletteRow, PaletteCommand }
+export { Theme, WindowResize, Segment, Icons, PanelItem, MenuItem, ContextItem, RecentItem, TabItem, AccentChoice, FolderSection, SidebarFolder, SidebarPlaylist, PreviewState, VideoDrag, CardEdit, FolderTile, Crumb, PlaylistTile, PaletteState, PaletteRow, PaletteCommand, TipState }
 
 // User-facing strings produced from Rust go through here so they are translated too.
 export global Strings {
@@ -362,6 +363,7 @@ export component AppWindow inherits Window {
 
     keys := FocusScope {
         key-pressed(e) => {
+            TipState.hide();
             if root.key(e.text, e.modifiers.control, e.modifiers.shift, e.modifiers.alt, e.modifiers.meta) {
                 return accept;
             }
@@ -678,6 +680,12 @@ export component AppWindow inherits Window {
                                     keys.focus();
                                 }
                             }
+                            Tip {
+                                hover: chapter-ta.has-hover;
+                                pressed: chapter-ta.pressed;
+                                text: @tr("Show the chapter list");
+                                side: 1;
+                            }
                         }
                     }
                 }
@@ -699,7 +707,7 @@ export component AppWindow inherits Window {
                     if bottom-bar.width >= 440px: IconButton {
                         button-width: 48px;
                         icon: Icons.list;
-                        label: @tr("Chapters");
+                        label: root.panel-open && root.panel-tab == 1 ? @tr("Close the chapter list") : @tr("Show the chapter list");
                         clicked => {
                             if root.panel-open && root.panel-tab == 1 {
                                 root.panel-open = false;
@@ -733,7 +741,7 @@ export component AppWindow inherits Window {
                     IconButton {
                         button-width: 48px;
                         icon: Icons.settings;
-                        label: @tr("Settings");
+                        label: @tr("Playback settings");
                         clicked => {
                             root.settings-page = 0;
                             root.settings-open = !root.settings-open;
@@ -745,7 +753,6 @@ export component AppWindow inherits Window {
                         icon: root.fullscreen ? Icons.fullscreen-exit : Icons.fullscreen;
                         label: root.fullscreen ? @tr("Exit full screen") : @tr("Full screen");
                         key: "f";
-                        tooltip-align-right: true;
                         clicked => {
                             root.toggle-fullscreen();
                             keys.focus();
@@ -910,17 +917,6 @@ export component AppWindow inherits Window {
         }
         folder-menu(i, x, y) => {
             root.menu-request("tree", i, 0, x, y);
-        }
-        hint(on, text, y) => {
-            if on && text != "" && root.sidebar-rail {
-                root.tip-text = text;
-                root.tip-y = y;
-                tip-timer.running = false;
-                tip-timer.running = true;
-            } else if !on && text == root.tip-text {
-                tip-timer.running = false;
-                root.tip-shown = false;
-            }
         }
         playlists-menu(x, y) => {
             if !root.menu-open {
@@ -1171,37 +1167,6 @@ export component AppWindow inherits Window {
         }
     }
 
-    // ---- the rail's tooltips: an item's name beside it after a short rest ----
-    property <string> tip-text;
-    property <length> tip-y;
-    property <bool> tip-shown;
-    tip-timer := Timer {
-        interval: 450ms;
-        running: false;
-        triggered => {
-            self.running = false;
-            root.tip-shown = root.sidebar-rail && !root.menu-open;
-        }
-    }
-    Rectangle {
-        x: root.left-shown + 6px;
-        y: root.tip-y - self.height / 2;
-        width: tip.preferred-width + 20px;
-        height: 28px;
-        border-radius: 8px;
-        background: Theme.tooltip;
-        drop-shadow-blur: 10px;
-        drop-shadow-color: Theme.shadow-soft;
-        opacity: root.tip-shown && root.sidebar-rail ? 1 : 0;
-        animate opacity { duration: Theme.quick; }
-        visible: self.opacity > 0;
-        tip := Text {
-            text: root.tip-text;
-            color: Theme.tooltip-text;
-            font-size: 12px;
-        }
-    }
-
     // ---- center bezel (shortcut feedback) ----
     bezel := Rectangle {
         property <bool> on: false;
@@ -1386,5 +1351,12 @@ export component AppWindow inherits Window {
                 }
             }
         }
+    }
+
+    // ---- hover tooltips: frontmost, so dialogs get them too ----
+    TipLayer {
+        width: root.width;
+        height: root.height;
+        blocked: root.menu-open || PaletteState.open || VideoDrag.active || WindowResize.active || seek.scrubbing || (root.has-media && !root.controls-visible);
     }
 }

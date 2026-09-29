@@ -3,6 +3,7 @@
 
 import { Theme, Ease } from "theme.slint";
 import { Icons } from "icons.slint";
+import { Tip, TipState } from "tip.slint";
 import { VideoDrag } from "preview.slint";
 import { SidebarFolder } from "start.slint";
 
@@ -21,12 +22,10 @@ component NavItem inherits Rectangle {
     callback clicked;
     callback menu(length, length);          // right-click, window coordinates
     out property <bool> hovered: ta.has-hover;
-    // For the rail's tooltip: the pointer came onto or left this item (y: its middle, window
-    // coordinates).
-    callback hover(bool, length);
-    changed hovered => {
-        root.hover(self.hovered, self.absolute-position.y + self.height / 2);
-    }
+    // Named beside the item once it is a bare icon (the rail); `tip` names one that has no
+    // label of its own, and `tip-key` its shortcut.
+    in property <string> tip;
+    in property <string> tip-key;
     height: 40px;
     border-radius: 10px;
     clip: true;
@@ -66,6 +65,13 @@ component NavItem inherits Rectangle {
                 root.menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
             }
         }
+    }
+    Tip {
+        hover: ta.has-hover && root.height > 20px;
+        pressed: ta.pressed;
+        text: root.tip != "" ? root.tip : root.collapsed ? root.text : "";
+        key: root.tip-key;
+        side: 2;
     }
 }
 
@@ -127,7 +133,7 @@ component TreeRow inherits Rectangle {
                 transform-rotation: root.folder.expanded ? 90deg : 0deg;
                 animate transform-rotation { duration: Theme.hover; easing: Ease.standard; }
             }
-            TouchArea {
+            chev-ta := TouchArea {
                 mouse-cursor: MouseCursor.pointer;
                 clicked => {
                     if root.folder.has-children {
@@ -136,6 +142,12 @@ component TreeRow inherits Rectangle {
                         root.open();
                     }
                 }
+            }
+            Tip {
+                hover: chev-ta.has-hover && root.folder.has-children && !root.collapsed;
+                pressed: chev-ta.pressed;
+                text: root.folder.expanded ? @tr("Hide subfolders") : @tr("Show subfolders");
+                side: 1;
             }
         }
         Image {
@@ -217,7 +229,6 @@ export component AppSidebar inherits Rectangle {
     callback folders-menu(length, length);    // the rail's folder button: saved folders, add one
     callback playlists-menu(length, length);  // the rail's playlist button: the playlists, a new one
     callback create-playlist(length, length); // the + beside "Playlists"
-    callback hint(bool, string, length);      // a rail item's name to show beside it
 
     width: root.collapsed ? 72px : root.expanded-width;
     animate width { duration: root.resizing ? 60ms : Theme.hover; easing: Ease.standard; }
@@ -235,10 +246,9 @@ export component AppSidebar inherits Rectangle {
         padding-top: 12px;
         spacing: 4px;
         NavItem {
-            hover(on, y) => {
-                root.hint(on, self.text, y);
-            }
             icon: Icons.menu;
+            tip: root.collapsed ? @tr("Open the sidebar") : @tr("Close the sidebar");
+            tip-key: TipState.cmd + " + B";
             text: "";
             collapsed: true;
             width: 52px;
@@ -250,9 +260,6 @@ export component AppSidebar inherits Rectangle {
             height: 6px;
         }
         NavItem {
-            hover(on, y) => {
-                root.hint(on, self.text, y);
-            }
             icon: Icons.home;
             text: @tr("Home");
             active: root.page == 0;
@@ -262,9 +269,6 @@ export component AppSidebar inherits Rectangle {
             }
         }
         NavItem {
-            hover(on, y) => {
-                root.hint(on, self.text, y);
-            }
             icon: Icons.library;
             text: @tr("Library");
             active: root.page == 5;
@@ -274,9 +278,6 @@ export component AppSidebar inherits Rectangle {
             }
         }
         NavItem {
-            hover(on, y) => {
-                root.hint(on, self.text, y);
-            }
             icon: Icons.history;
             text: @tr("History");
             active: root.page == 1;
@@ -286,9 +287,6 @@ export component AppSidebar inherits Rectangle {
             }
         }
         NavItem {
-            hover(on, y) => {
-                root.hint(on, self.text, y);
-            }
             icon: Icons.star;
             text: @tr("Favorites");
             active: root.page == 3;
@@ -342,6 +340,11 @@ export component AppSidebar inherits Rectangle {
                             root.nav(5);
                         }
                     }
+                    Tip {
+                        hover: heading-ta.has-hover && !root.collapsed;
+                        pressed: heading-ta.pressed;
+                        text: @tr("Manage your playlists");
+                    }
                 }
                 new-playlist := Rectangle {
                     width: 28px;
@@ -361,6 +364,11 @@ export component AppSidebar inherits Rectangle {
                         clicked => {
                             root.create-playlist(new-playlist.absolute-position.x, new-playlist.absolute-position.y + new-playlist.height + 4px);
                         }
+                    }
+                    Tip {
+                        hover: new-ta.has-hover && !root.collapsed;
+                        pressed: new-ta.pressed;
+                        text: @tr("Create a playlist");
                     }
                 }
             }
@@ -383,9 +391,6 @@ export component AppSidebar inherits Rectangle {
                 }
             }
             drop-target: self.drop-hot;
-            hover(on, y) => {
-                root.hint(on, self.text, y);
-            }
             icon: Icons.playlist;
             text: p.name;
             active: p.active;
@@ -458,6 +463,11 @@ export component AppSidebar inherits Rectangle {
                     clicked => {
                         root.add-folder(plus.absolute-position.x, plus.absolute-position.y + plus.height + 4px);
                     }
+                }
+                Tip {
+                    hover: plus-ta.has-hover && !root.collapsed;
+                    pressed: plus-ta.pressed;
+                    text: @tr("Add a folder to the sidebar");
                 }
             }
         }
@@ -547,6 +557,12 @@ export component AppSidebar inherits Rectangle {
         }
         double-clicked => {
             root.reset-width();
+        }
+        Tip {
+            hover: edge.has-hover;
+            pressed: edge.pressed;
+            text: @tr("Drag to resize, double-click to reset");
+            side: 2;
         }
     }
 }

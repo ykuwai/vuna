@@ -3,6 +3,7 @@
 
 import { Theme, Ease, WindowResize } from "theme.slint";
 import { Icons } from "icons.slint";
+import { Tip, TipState } from "tip.slint";
 
 // Window caption button. Windows and macOS get the wide, flat rectangle as tall as the bar
 // with a thin 10px glyph (Windows 11); Linux gets a small round button like GNOME's.
@@ -10,6 +11,7 @@ component WindowButton inherits Rectangle {
     in property <image> icon;
     in property <bool> danger;   // the close button turns red on hover
     in property <bool> round;
+    in property <string> tip;
     callback clicked;
     out property <bool> hovered: ta.has-hover;
     width: root.round ? 32px : 46px;
@@ -34,6 +36,11 @@ component WindowButton inherits Rectangle {
         clicked => {
             root.clicked();
         }
+    }
+    Tip {
+        hover: ta.has-hover;
+        pressed: ta.pressed;
+        text: root.tip;
     }
 }
 
@@ -109,6 +116,12 @@ component TabSlot inherits Rectangle {
                 }
             }
         }
+        // The full title, for a tab whose name is cut off.
+        Tip {
+            hover: ta.has-hover && !close-ta.has-hover && !root.item.closing;
+            pressed: ta.pressed;
+            text: root.item.title;
+        }
         label := Text {
             visible: !(root.narrow && root.item.active);
             x: root.tiny ? 5px : root.narrow ? 8px : 12px;
@@ -142,6 +155,12 @@ component TabSlot inherits Rectangle {
                 clicked => {
                     root.close(true);
                 }
+            }
+            Tip {
+                hover: close-ta.has-hover;
+                pressed: close-ta.pressed;
+                text: @tr("Close tab");
+                key: root.item.active ? TipState.cmd + " + W" : "";
             }
         }
         // Accent line on the visible tab (not on a closing one: the next tab already has it)
@@ -220,6 +239,13 @@ component SearchBox inherits Rectangle {
         clicked => {
             input.focus();
         }
+    }
+    // Only the small button that stands in for the box says what it is.
+    Tip {
+        hover: ta.has-hover && root.compact && !root.active;
+        pressed: ta.pressed;
+        text: @tr("Search your videos");
+        key: "/";
     }
     Image {
         x: root.compact && !root.active ? (parent.width - self.width) / 2 : 14px;
@@ -311,6 +337,11 @@ component SearchBox inherits Rectangle {
                 root.edited("");
                 input.focus();
             }
+        }
+        Tip {
+            hover: clear-ta.has-hover;
+            pressed: clear-ta.pressed;
+            text: @tr("Clear the search");
         }
     }
 }
@@ -408,6 +439,12 @@ export component TitleBar inherits Rectangle {
                     root.go-home();
                 }
             }
+            Tip {
+                hover: home-ta.has-hover;
+                pressed: home-ta.pressed;
+                text: @tr("Go to Home");
+                key: TipState.cmd + " + 0";
+            }
             Rectangle {
                 visible: root.home-active;
                 x: 8px;
@@ -502,6 +539,12 @@ export component TitleBar inherits Rectangle {
                                 root.new-tab();
                             }
                         }
+                        Tip {
+                            hover: new-ta.has-hover;
+                            pressed: new-ta.pressed;
+                            text: @tr("Open a file in a new tab");
+                            key: TipState.cmd + " + T";
+                        }
                     }
                 }
             }
@@ -542,6 +585,11 @@ export component TitleBar inherits Rectangle {
                     root.toggle-queue();
                 }
             }
+            Tip {
+                hover: queue-ta.has-hover;
+                pressed: queue-ta.pressed;
+                text: root.queue-active ? @tr("Close the queue") : @tr("Show the queue");
+            }
         }
         // Videos in the same folder (the side panel's folder mode).
         if root.show-folder: Rectangle {
@@ -560,6 +608,11 @@ export component TitleBar inherits Rectangle {
                 clicked => {
                     root.toggle-folder();
                 }
+            }
+            Tip {
+                hover: folder-ta.has-hover;
+                pressed: folder-ta.pressed;
+                text: root.folder-active ? @tr("Close videos in the same folder") : @tr("Show videos in the same folder");
             }
         }
         // App settings (appearance, AI assistants)
@@ -580,6 +633,11 @@ export component TitleBar inherits Rectangle {
                     root.open-settings();
                 }
             }
+            Tip {
+                hover: gear-ta.has-hover;
+                pressed: gear-ta.pressed;
+                text: @tr("App settings");
+            }
         }
         Rectangle {
             width: 6px;
@@ -587,6 +645,7 @@ export component TitleBar inherits Rectangle {
         min-btn := WindowButton {
             round: root.round-caption;
             icon: Icons.minimize;
+            tip: @tr("Minimize");
             clicked => {
                 root.minimize();
             }
@@ -594,6 +653,7 @@ export component TitleBar inherits Rectangle {
         max-btn := WindowButton {
             round: root.round-caption;
             icon: root.maximized ? Icons.restore : Icons.maximize;
+            tip: root.maximized ? @tr("Restore down") : @tr("Maximize");
             clicked => {
                 root.toggle-maximize();
             }
@@ -601,6 +661,7 @@ export component TitleBar inherits Rectangle {
         close-btn := WindowButton {
             round: root.round-caption;
             icon: Icons.close;
+            tip: @tr("Close vuna");
             danger: true;
             clicked => {
                 root.close();

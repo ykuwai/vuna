@@ -1,6 +1,7 @@
 // The Library page's playlists (D-023): YouTube-style playlist tiles with a stacked cover, a
 // "new playlist" tile that names the playlist in place, and drag-and-drop reordering.
 
+import { Tip } from "tip.slint";
 import { Theme, Ease, WindowResize } from "theme.slint";
 import { Icons } from "icons.slint";
 import { VideoDrag } from "preview.slint";
@@ -222,6 +223,11 @@ component PlaylistCard inherits Rectangle {
                     clicked => {
                         root.menu(more.absolute-position.x, more.absolute-position.y + more.height + 4px);
                     }
+                }
+                Tip {
+                    hover: more-ta.has-hover && root.interactive;
+                    pressed: more-ta.pressed;
+                    text: @tr("Rename, move or delete this playlist");
                 }
             }
         }

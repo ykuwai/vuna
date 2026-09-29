@@ -1,6 +1,7 @@
 // The keyboard shortcut list (`?`), shown over everything like YouTube's.
 // Only keys that work today are listed (docs/ja/shortcuts.md has the plan).
 
+import { Tip } from "tip.slint";
 import { Theme, Ease } from "theme.slint";
 import { Icons } from "icons.slint";
 
@@ -171,6 +172,12 @@ export component ShortcutsOverlay inherits Rectangle {
                             clicked => {
                                 root.close();
                             }
+                        }
+                        Tip {
+                            hover: close-ta.has-hover;
+                            pressed: close-ta.pressed;
+                            text: @tr("Close");
+                            key: "Esc";
                         }
                     }
                 }

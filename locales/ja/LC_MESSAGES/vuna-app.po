@@ -320,8 +320,8 @@ msgid "Copy path"
 msgstr "パスをコピー"
 
 msgctxt "ContextMenu"
-msgid "Show in folder"
-msgstr "フォルダで表示"
+msgid "Show in file manager"
+msgstr "ファイルマネージャーで表示"
 
 msgctxt "Strings"
 msgid "Path copied"
@@ -1186,3 +1186,163 @@ msgstr "コマンドや動画を検索"
 msgctxt "ShortcutsOverlay"
 msgid "Command palette"
 msgstr "コマンドパレット"
+
+msgctxt "AppWindow"
+msgid "Close the chapter list"
+msgstr "チャプター一覧を閉じる"
+
+msgctxt "AppWindow"
+msgid "Show the chapter list"
+msgstr "チャプター一覧を表示"
+
+msgctxt "AppWindow"
+msgid "Playback settings"
+msgstr "再生の設定"
+
+msgctxt "VolumeControl"
+msgid "Volume"
+msgstr "音量"
+
+msgctxt "TitleBar"
+msgid "Minimize"
+msgstr "最小化"
+
+msgctxt "TitleBar"
+msgid "Restore down"
+msgstr "元のサイズに戻す"
+
+msgctxt "TitleBar"
+msgid "Maximize"
+msgstr "最大化"
+
+msgctxt "TitleBar"
+msgid "Close vuna"
+msgstr "vuna を閉じる"
+
+msgctxt "TitleBar"
+msgid "Go to Home"
+msgstr "ホームを表示"
+
+msgctxt "TitleBar"
+msgid "Open a file in a new tab"
+msgstr "ファイルを新しいタブで開く"
+
+msgctxt "TitleBar"
+msgid "Close the queue"
+msgstr "再生キューを閉じる"
+
+msgctxt "TitleBar"
+msgid "Show the queue"
+msgstr "再生キューを表示"
+
+msgctxt "TitleBar"
+msgid "Close videos in the same folder"
+msgstr "同じフォルダの動画を閉じる"
+
+msgctxt "TitleBar"
+msgid "Show videos in the same folder"
+msgstr "同じフォルダの動画を表示"
+
+msgctxt "TitleBar"
+msgid "App settings"
+msgstr "アプリの設定"
+
+msgctxt "TabSlot"
+msgid "Close tab"
+msgstr "タブを閉じる"
+
+msgctxt "SearchBox"
+msgid "Clear the search"
+msgstr "検索欄を空にする"
+
+msgctxt "SearchBox"
+msgid "Search your videos"
+msgstr "動画を検索"
+
+msgctxt "SidePanel"
+msgid "Close the panel"
+msgstr "パネルを閉じる"
+
+msgctxt "SidePanel"
+msgid "Drag to resize, double-click to reset"
+msgstr "ドラッグで幅を変更、ダブルクリックで元の幅に戻す"
+
+msgctxt "Row"
+msgid "Rename"
+msgstr "名前を変更"
+
+msgctxt "Row"
+msgid "Delete this chapter"
+msgstr "このチャプターを削除"
+
+msgctxt "Row"
+msgid "Remove from queue"
+msgstr "キューから削除"
+
+msgctxt "Row"
+msgid "Remove the star"
+msgstr "星を外す"
+
+msgctxt "Row"
+msgid "Star this chapter"
+msgstr "チャプターに星を付ける"
+
+msgctxt "AppSidebar"
+msgid "Open the sidebar"
+msgstr "サイドバーを開く"
+
+msgctxt "AppSidebar"
+msgid "Close the sidebar"
+msgstr "サイドバーを閉じる"
+
+msgctxt "AppSidebar"
+msgid "Manage your playlists"
+msgstr "プレイリストの一覧を開く"
+
+msgctxt "AppSidebar"
+msgid "Create a playlist"
+msgstr "プレイリストを作成"
+
+msgctxt "AppSidebar"
+msgid "Add a folder to the sidebar"
+msgstr "サイドバーにフォルダを追加"
+
+msgctxt "AppSidebar"
+msgid "Drag to resize, double-click to reset"
+msgstr "ドラッグで幅を変更、ダブルクリックで元の幅に戻す"
+
+msgctxt "TreeRow"
+msgid "Hide subfolders"
+msgstr "サブフォルダを隠す"
+
+msgctxt "TreeRow"
+msgid "Show subfolders"
+msgstr "サブフォルダを表示"
+
+msgctxt "RecentCard"
+msgid "Turn subtitles off"
+msgstr "字幕をオフにする"
+
+msgctxt "RecentCard"
+msgid "Turn subtitles on"
+msgstr "字幕をオンにする"
+
+msgctxt "StartScreen"
+msgid "Rename, move or delete this playlist"
+msgstr "プレイリストの名前変更、移動、削除"
+
+msgctxt "StartScreen"
+msgid "Stop showing this folder on Home"
+msgstr "このフォルダをホームに表示しない"
+
+msgctxt "PlaylistCard"
+msgid "Rename, move or delete this playlist"
+msgstr "プレイリストの名前変更、移動、削除"
+
+msgctxt "Preferences"
+msgid "Close"
+msgstr "閉じる"
+
+msgctxt "ShortcutsOverlay"
+msgid "Close"
+msgstr "閉じる"

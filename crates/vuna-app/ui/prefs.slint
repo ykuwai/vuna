@@ -1,5 +1,6 @@
 // Settings (the gear on the title bar): appearance and connecting AI assistants over MCP.
 
+import { Tip } from "tip.slint";
 import { Theme, Ease } from "theme.slint";
 import { Icons } from "icons.slint";
 
@@ -289,6 +290,12 @@ export component Preferences inherits Rectangle {
                             clicked => {
                                 root.close();
                             }
+                        }
+                        Tip {
+                            hover: close-ta.has-hover;
+                            pressed: close-ta.pressed;
+                            text: @tr("Close");
+                            key: "Esc";
                         }
                     }
                 }

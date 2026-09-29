@@ -1,0 +1,157 @@
+// Hover tooltips. Every button that needs one holds a `Tip` and feeds it its hover and press
+// state; the tip itself is drawn by one `TipLayer` at the top of the window, so it is never
+// clipped by a panel, never lands inside a layout, and can be kept inside the window.
+
+import { Theme } from "theme.slint";
+
+export global TipState {
+    // "Ctrl" or "⌘", "Alt" or "⌥": set from Rust, like the shortcut list's.
+    in-out property <string> cmd: "Ctrl";
+    in-out property <string> alt: "Alt";
+
+    // The tip being asked for: its text, its shortcut, and the button's rectangle in window
+    // coordinates. `side` is where it prefers to sit: 0 below, 1 above, 2 to the right.
+    in-out property <string> text;
+    in-out property <string> key;
+    in-out property <length> ax;
+    in-out property <length> ay;
+    in-out property <length> aw;
+    in-out property <length> ah;
+    in-out property <int> side;
+    // Asked for, and the rest before it shows is still running / over.
+    in-out property <bool> pending;
+    in-out property <bool> shown;
+
+    public function enter(text: string, key: string, x: length, y: length, w: length, h: length, side: int) {
+        root.text = text;
+        root.key = key;
+        root.ax = x;
+        root.ay = y;
+        root.aw = w;
+        root.ah = h;
+        root.side = side;
+        root.pending = true;
+    }
+    // Only the tip that is showing may end it (a neighbour may have taken over already).
+    public function leave(x: length, y: length) {
+        if root.ax == x && root.ay == y {
+            root.hide();
+        }
+    }
+    // The text of a toggle changed while it is pointed at.
+    public function update(text: string, key: string, x: length, y: length) {
+        if root.pending && root.ax == x && root.ay == y {
+            root.text = text;
+            root.key = key;
+        }
+    }
+    public function hide() {
+        root.pending = false;
+        root.shown = false;
+    }
+}
+
+// Placed inside a button (not in a layout), it fills the button and takes no clicks.
+// `hover` and `pressed` come from the button's TouchArea. A click dismisses the tip until the
+// pointer has left and come back.
+export component Tip inherits Rectangle {
+    in property <bool> hover;
+    in property <bool> pressed;
+    in property <string> text;
+    in property <string> key;
+    in property <int> side: 0;
+    property <bool> dismissed;
+    property <bool> on: root.hover && !root.dismissed && root.text != "";
+    changed hover => {
+        if !self.hover {
+            self.dismissed = false;
+        }
+    }
+    changed pressed => {
+        if self.pressed {
+            self.dismissed = true;
+        }
+    }
+    changed on => {
+        if self.on {
+            TipState.enter(root.text, root.key, root.absolute-position.x, root.absolute-position.y, root.width, root.height, root.side);
+        } else {
+            TipState.leave(root.absolute-position.x, root.absolute-position.y);
+        }
+    }
+    changed text => {
+        TipState.update(root.text, root.key, root.absolute-position.x, root.absolute-position.y);
+    }
+    changed key => {
+        TipState.update(root.text, root.key, root.absolute-position.x, root.absolute-position.y);
+    }
+}
+
+export component TipLayer inherits Rectangle {
+    // Something else has the pointer (a menu, a drag, a resize): no tips.
+    in property <bool> blocked;
+    changed blocked => {
+        if self.blocked {
+            TipState.hide();
+        }
+    }
+
+    Timer {
+        interval: 500ms;
+        running: TipState.pending && !TipState.shown && !root.blocked;
+        triggered => {
+            TipState.shown = true;
+        }
+    }
+
+    bubble := Rectangle {
+        property <length> w: row.preferred-width + 20px;
+        property <length> h: 28px;
+        property <length> below: TipState.ay + TipState.ah + 8px;
+        property <length> above: TipState.ay - self.h - 8px;
+        // Flips to the other side when it would leave the window.
+        property <bool> flip: TipState.side == 0 ? self.below + self.h > root.height - 6px
+            : TipState.side == 1 ? self.above < 6px
+            : TipState.ax + TipState.aw + 8px + self.w > root.width - 6px;
+        width: self.w;
+        height: self.h;
+        x: TipState.side <= 1 ? max(6px, min(TipState.ax + TipState.aw / 2 - self.w / 2, root.width - self.w - 6px))
+            : self.flip ? max(6px, TipState.ax - 8px - self.w) : TipState.ax + TipState.aw + 8px;
+        y: TipState.side <= 1 ? ((TipState.side == 0) != self.flip ? self.below : self.above)
+            : max(6px, min(TipState.ay + TipState.ah / 2 - self.h / 2, root.height - self.h - 6px));
+        border-radius: 6px;
+        background: Theme.tooltip;
+        drop-shadow-blur: 10px;
+        drop-shadow-color: Theme.shadow-soft;
+        opacity: TipState.shown && !root.blocked ? 1 : 0;
+        animate opacity { duration: Theme.quick; }
+        visible: self.opacity > 0;
+        row := HorizontalLayout {
+            padding-left: 10px;
+            padding-right: 10px;
+            spacing: 8px;
+            alignment: center;
+            Text {
+                text: TipState.text;
+                color: Theme.tooltip-text;
+                font-size: 12px;
+                vertical-alignment: center;
+            }
+            if TipState.key != "": Rectangle {
+                y: (parent.height - 18px) / 2;
+                height: 18px;
+                width: max(18px, keytext.preferred-width + 10px);
+                border-radius: 4px;
+                border-width: 1px;
+                border-color: Theme.tooltip-text.transparentize(60%);
+                keytext := Text {
+                    text: TipState.key;
+                    color: Theme.tooltip-text;
+                    font-size: 11px;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+            }
+        }
+    }
+}

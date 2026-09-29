@@ -1,5 +1,6 @@
 // The start screen: recently watched videos and the last folder, so you can pick up right away.
 
+import { Tip } from "tip.slint";
 import { Theme, Ease, WindowResize } from "theme.slint";
 import { Icons } from "icons.slint";
 import { PanelItem } from "panel.slint";
@@ -77,6 +78,11 @@ component CornerButton inherits Rectangle {
         clicked => {
             root.clicked();
         }
+    }
+    Tip {
+        hover: ta.has-hover && root.enabled;
+        pressed: ta.pressed;
+        text: root.tip;
     }
 }
 
@@ -410,7 +416,7 @@ component RecentCard inherits Rectangle {
             opacity: root.previewing ? 1 : 0;
             enabled: root.previewing;
             icon: PreviewState.captions ? Icons.cc-on : Icons.cc-off;
-            tip: @tr("Subtitles");
+            tip: PreviewState.captions ? @tr("Turn subtitles off") : @tr("Turn subtitles on");
             clicked => {
                 PreviewState.toggle-captions();
             }
@@ -433,41 +439,6 @@ component RecentCard inherits Rectangle {
             clicked => {
                 root.leaving = true;
                 gone.running = true;
-            }
-        }
-        // The name of the corner button under the pointer, after a short rest.
-        property <length> tip-right: remove-btn.hovered ? remove-btn.x + remove-btn.width
-            : mute-btn.hovered ? mute-btn.x + mute-btn.width
-            : cc-btn.x + cc-btn.width;
-        property <string> tip-text: remove-btn.hovered && remove-btn.visible ? remove-btn.tip
-            : mute-btn.hovered && root.previewing ? mute-btn.tip
-            : cc-btn.hovered && cc-btn.visible && root.previewing ? cc-btn.tip
-            : "";
-        property <bool> tip-shown;
-        changed tip-text => {
-            self.tip-shown = false;
-        }
-        Timer {
-            interval: 450ms;
-            running: parent.tip-text != "" && !parent.tip-shown;
-            triggered => {
-                parent.tip-shown = true;
-            }
-        }
-        Rectangle {
-            x: max(6px, parent.tip-right - self.width);
-            y: 6px + 26px + 6px;
-            width: tip-label.preferred-width + 16px;
-            height: 22px;
-            border-radius: 6px;
-            background: Theme.pill;
-            opacity: parent.tip-shown && parent.tip-text != "" ? 1 : 0;
-            animate opacity { duration: Theme.quick; }
-            visible: self.opacity > 0;
-            tip-label := Text {
-                text: thumb.tip-text;
-                color: Theme.over-fg;
-                font-size: 11px;
             }
         }
     }
@@ -1520,6 +1491,11 @@ export component StartScreen inherits Rectangle {
                                 root.page-menu(self.absolute-position.x, self.absolute-position.y + self.height + 4px);
                             }
                         }
+                        Tip {
+                            hover: page-more-ta.has-hover;
+                            pressed: page-more-ta.pressed;
+                            text: @tr("Rename, move or delete this playlist");
+                        }
                     }
                     if root.page == 2 && !root.page-folder-saved: GhostButton {
                         icon: Icons.new-folder;
@@ -1661,6 +1637,11 @@ export component StartScreen inherits Rectangle {
                                     clicked => {
                                         root.hide-folder(s);
                                     }
+                                }
+                                Tip {
+                                    hover: hide-ta.has-hover;
+                                    pressed: hide-ta.pressed;
+                                    text: @tr("Stop showing this folder on Home");
                                 }
                             }
                         }

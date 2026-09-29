@@ -6,6 +6,7 @@
 
 import { Theme, Ease } from "theme.slint";
 import { Icons } from "icons.slint";
+import { Tip } from "tip.slint";
 import { PreviewState, HighlightLayer, VideoDrag } from "preview.slint";
 
 export struct PanelItem {
@@ -29,6 +30,7 @@ export struct PanelItem {
 
 component RowButton inherits Rectangle {
     in property <image> icon;
+    in property <string> tip;
     callback clicked;
     out property <bool> hovered: ta.has-hover;
     width: 26px;
@@ -46,6 +48,11 @@ component RowButton inherits Rectangle {
         clicked => {
             root.clicked();
         }
+    }
+    Tip {
+        hover: ta.has-hover;
+        pressed: ta.pressed;
+        text: root.tip;
     }
 }
 
@@ -229,6 +236,11 @@ component Row inherits Rectangle {
                         root.star();
                     }
                 }
+                Tip {
+                    hover: star-ta-f.has-hover;
+                    pressed: star-ta-f.pressed;
+                    text: root.item.favorite ? @tr("Remove the star") : @tr("Star this chapter");
+                }
             }
             if !root.item.bookmark: Text {
                 x: 5px;
@@ -296,6 +308,11 @@ component Row inherits Rectangle {
                     clicked => {
                         root.star();
                     }
+                }
+                Tip {
+                    hover: star-ta.has-hover;
+                    pressed: star-ta.pressed;
+                    text: root.item.favorite ? @tr("Remove the star") : @tr("Star this chapter");
                 }
             }
             if !root.item.bookmark: Text {
@@ -379,6 +396,7 @@ component Row inherits Rectangle {
                     x: parent.width - root.buttons-width;
                     y: (parent.height - 26px) / 2;
                     icon: Icons.edit;
+                    tip: @tr("Rename");
                     clicked => {
                         root.start-edit();
                     }
@@ -389,6 +407,7 @@ component Row inherits Rectangle {
                     y: (parent.height - 26px) / 2;
                     // A chapter goes to the trash; a queued video is only taken off the queue.
                     icon: root.item.bookmark ? Icons.delete : Icons.close;
+                    tip: root.item.bookmark ? @tr("Delete this chapter") : @tr("Remove from queue");
                     clicked => {
                         root.remove();
                     }
@@ -483,6 +502,12 @@ export component SidePanel inherits Rectangle {
                     clicked => {
                         root.close();
                     }
+                }
+                Tip {
+                    hover: close-ta.has-hover;
+                    pressed: close-ta.pressed;
+                    text: @tr("Close the panel");
+                    key: "Esc";
                 }
             }
         }
@@ -597,6 +622,12 @@ export component SidePanel inherits Rectangle {
         }
         double-clicked => {
             root.reset-width();
+        }
+        Tip {
+            hover: edge.has-hover;
+            pressed: edge.pressed;
+            text: @tr("Drag to resize, double-click to reset");
+            side: 2;
         }
     }
 }

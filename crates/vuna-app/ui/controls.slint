@@ -2,6 +2,7 @@
 
 import { Theme, Ease } from "theme.slint";
 import { Icons } from "icons.slint";
+import { Tip } from "tip.slint";
 
 // A round icon button with a tooltip that shows the shortcut as a keycap (like YouTube).
 export component IconButton inherits Rectangle {
@@ -10,7 +11,6 @@ export component IconButton inherits Rectangle {
     in property <string> key;          // shortcut shown in the tooltip, e.g. "k"
     in property <bool> tooltip-above: true;
     in property <length> icon-size: 24px;
-    in property <bool> tooltip-align-right: false;
     callback clicked;
     out property <bool> hovered: ta.has-hover;
 
@@ -44,46 +44,12 @@ export component IconButton inherits Rectangle {
         }
     }
 
-    tip := Rectangle {
-        visible: self.opacity > 0;
-        opacity: ta.has-hover && !ta.pressed ? 1 : 0;
-        animate opacity {
-            delay: ta.has-hover ? 350ms : 0ms;
-            duration: ta.has-hover ? Theme.show : Theme.hide;
-        }
-        x: root.tooltip-align-right ? root.width - self.width : (root.width - self.width) / 2;
-        y: root.tooltip-above ? -self.height - 10px : root.height + 10px;
-        width: row.preferred-width + 20px;
-        height: 28px;
-        border-radius: 6px;
-        background: Theme.pill;
-        row := HorizontalLayout {
-            padding-left: 10px;
-            padding-right: 10px;
-            spacing: 8px;
-            alignment: center;
-            Text {
-                text: root.label;
-                color: Theme.over-fg;
-                font-size: Theme.font-small;
-                vertical-alignment: center;
-            }
-            if root.key != "": Rectangle {
-                y: (parent.height - 18px) / 2;
-                height: 18px;
-                width: max(18px, keytext.preferred-width + 10px);
-                border-radius: 4px;
-                border-width: 1px;
-                border-color: Theme.over-keycap;
-                keytext := Text {
-                    text: root.key;
-                    color: Theme.over-fg;
-                    font-size: 11px;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
-                }
-            }
-        }
+    Tip {
+        hover: ta.has-hover;
+        pressed: ta.pressed;
+        text: root.label;
+        key: root.key;
+        side: root.tooltip-above ? 1 : 0;
     }
 }
 
@@ -151,6 +117,13 @@ export component VolumeControl inherits HorizontalLayout {
                 root.set-volume(clamp(root.volume + (e.delta-y > 0 ? 5 : -5), 0, 100));
                 accept
             }
+        }
+        Tip {
+            hover: slider-ta.has-hover;
+            pressed: slider-ta.pressed;
+            text: @tr("Volume");
+            key: "↑ ↓";
+            side: 1;
         }
     }
 }
