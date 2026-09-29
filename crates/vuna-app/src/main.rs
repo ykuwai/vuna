@@ -5,6 +5,7 @@ mod ambient;
 mod app;
 mod appearance;
 mod chapter_thumbs;
+mod dragout;
 mod folder;
 mod home;
 mod instance;
@@ -60,6 +61,37 @@ fn release_pointer_after_wm_grab(weak: &slint::Weak<AppWindow>) {
                 .dispatch_event(slint::platform::WindowEvent::PointerExited);
         }
     });
+}
+
+/// The pointer went outside the window's client area (or winit says it left).
+fn pointer_left_window(window: &slint::Window, event: &winit::event::WindowEvent) -> bool {
+    use winit::event::WindowEvent as E;
+    match event {
+        E::CursorLeft { .. } => true,
+        E::CursorMoved { position, .. } => {
+            let size = window.size();
+            position.x < 0.0
+                || position.y < 0.0
+                || position.x >= f64::from(size.width)
+                || position.y >= f64::from(size.height)
+        }
+        _ => false,
+    }
+}
+
+/// What a drag out of the window (dragout.rs) does to the pointer while it runs: the drop
+/// target's answer, as a cursor. May be called from any thread.
+fn drag_out_cursor(weak: slint::Weak<AppWindow>) -> dragout::CursorSink {
+    let weak = std::sync::Mutex::new(weak);
+    std::sync::Arc::new(move |icon| {
+        let weak = weak.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let _ = slint::invoke_from_event_loop(move || {
+            if let Some(ui) = weak.upgrade() {
+                ui.window()
+                    .with_winit_window(|w: &winit::window::Window| w.set_cursor(icon));
+            }
+        });
+    })
 }
 
 /// `vuna mcp`: a standard stdio MCP server for AI assistants (Claude Code etc.). It relays to
@@ -296,8 +328,28 @@ fn main() -> Result<(), slint::PlatformError> {
         let app = app.clone();
         let weak = ui.as_weak();
         let resize_done = slint::Timer::default();
-        ui.window().on_winit_window_event(move |_, event| {
+        let cursor = drag_out_cursor(ui.as_weak());
+        ui.window().on_winit_window_event(move |window, event| {
             use winit::event::WindowEvent as E;
+            // A card carried out of the window is dragged on into other apps (D-046).
+            if dragout::running() {
+                dragout::window_event(event);
+            } else if pointer_left_window(window, event) {
+                let carried = app.try_borrow().ok().and_then(|a| a.carried_files());
+                if let Some(carried) = carried {
+                    let outcome = window
+                        .with_winit_window(|w: &winit::window::Window| {
+                            dragout::start(w, &carried.paths, carried.thumbnail.as_deref(), &cursor)
+                        })
+                        .unwrap_or(dragout::Outcome::Unsupported);
+                    if outcome != dragout::Outcome::Unsupported {
+                        if let Ok(app) = app.try_borrow() {
+                            app.end_carry();
+                        }
+                        release_pointer_after_wm_grab(&weak);
+                    }
+                }
+            }
             if let E::ThemeChanged(theme) = event {
                 appearance::winit_theme_changed(*theme);
             }

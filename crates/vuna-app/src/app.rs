@@ -1,5 +1,6 @@
 //! Window-level state: the open tabs and everything about the controls that isn't per video.
 
+mod dragout;
 mod drop;
 mod hover;
 mod library;
@@ -943,17 +944,22 @@ impl App {
     }
 
     /// A card on Home: `section` -1 is "recently watched", -2 the page's grid, -3 the queue
-    /// (Library page), -4 "next episodes", 0.. a folder.
+    /// (Library page), -4 "next episodes", 0.. a folder. The side panel's rows count too: -10
+    /// is the videos in the same folder, -12 the queue.
     pub fn home_entry(&self, section: i32, index: usize) -> Option<crate::home::VideoEntry> {
-        if section == -3 {
-            let path = self.queue.get(index)?;
+        if matches!(section, -3 | -10 | -12) {
+            let path = if section == -10 {
+                self.siblings().0.get(index).cloned()?
+            } else {
+                self.queue.get(index).cloned()?
+            };
             return Some(
                 self.sibling_thumbs
                     .lock()
                     .unwrap()
-                    .get(path)
+                    .get(&path)
                     .cloned()
-                    .unwrap_or_else(|| crate::home::VideoEntry::bare(path)),
+                    .unwrap_or_else(|| crate::home::VideoEntry::bare(&path)),
             );
         }
         let home = self.home.lock().unwrap();
