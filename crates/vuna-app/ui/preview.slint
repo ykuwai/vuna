@@ -10,7 +10,25 @@ export global PreviewState {
     // Bumped for every video frame. The texture changes behind Slint's back, and a card's
     // rounded, clipped thumbnail is cached as a layer: reading this invalidates that cache.
     in-out property <int> tick;
+
+    // Playback position 0..1 and the time left ("8:54"), for the card's seek bar and badge.
+    in-out property <float> progress;
+    in-out property <string> time-left;
+    // Every preview starts muted; subtitles follow the viewer's last choice.
+    in-out property <bool> muted: true;
+    in-out property <bool> captions;
+    in-out property <bool> has-subtitles;
+
+    // The mini window over the seek bar: a frame of the hovered moment and its time.
+    in-out property <image> thumb;
+    in-out property <bool> thumb-ready;
+    in-out property <float> thumb-aspect: 16 / 9;
+    in-out property <string> hover-time;
+
     callback start(int, int, length, length);   // section, index, thumbnail size
     callback end();
-    callback scrub(float);                       // 0..1 along the thumbnail's bottom edge
+    callback hover(float);                       // 0..1 along the seek bar: ask for its frame
+    callback seek(float);                        // a click on the seek bar: the preview jumps
+    callback toggle-mute();
+    callback toggle-captions();
 }

@@ -654,6 +654,21 @@ fn main() -> Result<(), slint::PlatformError> {
                 ui.set_show_intro(false);
             }
         });
+        // Hover previews show subtitles if they were left on last time.
+        let preview = ui.global::<PreviewState>();
+        preview.set_captions(prefs.borrow().preview_captions);
+        let p = prefs.clone();
+        let a = app.clone();
+        let weak = ui.as_weak();
+        preview.on_toggle_captions(move || {
+            let on = !p.borrow().preview_captions;
+            p.borrow_mut().preview_captions = on;
+            p.borrow().save();
+            if let Some(ui) = weak.upgrade() {
+                ui.global::<PreviewState>().set_captions(on);
+            }
+            a.borrow_mut().set_preview_captions(on);
+        });
         ui.on_pick_accent(move |i| {
             if let Some(&accent) = vuna_core::Accent::ALL.get(i as usize) {
                 prefs.borrow_mut().accent = accent;
@@ -675,7 +690,11 @@ fn main() -> Result<(), slint::PlatformError> {
         let a = app.clone();
         preview.on_end(move || a.borrow_mut().stop_preview());
         let a = app.clone();
-        preview.on_scrub(move |f| a.borrow().scrub_preview(f));
+        preview.on_hover(move |f| a.borrow_mut().hover_preview_bar(f));
+        let a = app.clone();
+        preview.on_seek(move |f| a.borrow().seek_preview(f));
+        let a = app.clone();
+        preview.on_toggle_mute(move || a.borrow_mut().toggle_preview_mute());
         let a = app.clone();
         ui.on_open_page_video(move |i| a.borrow_mut().open_card(-2, i as usize));
         let a = app.clone();

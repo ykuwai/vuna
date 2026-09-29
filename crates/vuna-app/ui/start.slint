@@ -60,7 +60,11 @@ component RecentCard inherits Rectangle {
     in property <int> section;
     in property <int> index;
     property <bool> previewing: PreviewState.ready && PreviewState.key == "\{root.section}:\{root.index}";
-    property <bool> hovered: card-ta.has-hover || remove-ta.has-hover || scrub-ta.has-hover;
+    // Every touch area of the card: moving between them keeps the preview going.
+    property <bool> hovered: card-ta.has-hover || remove-ta.has-hover || bar-ta.has-hover || mute-ta.has-hover || cc-ta.has-hover;
+    // The pointer is on the preview's seek bar: it thickens and the mini window shows.
+    property <bool> bar-hot: root.previewing && bar-ta.has-hover;
+    property <float> bar-at: clamp(bar-ta.mouse-x / max(1px, thumb.width), 0, 1);
     property <bool> asked;
     changed hovered => {
         if !self.hovered && self.asked {
@@ -133,87 +137,217 @@ component RecentCard inherits Rectangle {
             opacity: root.previewing ? 1 : 0;
             animate opacity { duration: Theme.hover; easing: Ease.decelerate; }
         }
-        // Hover veil with a play glyph (until the preview starts)
+        // A soft shade behind the seek bar, so it reads over bright video.
         Rectangle {
-            background: #00000059;
-            opacity: card-ta.has-hover && !root.previewing ? 1 : 0;
-            animate opacity { duration: Theme.quick; }
-            Rectangle {
-                width: 48px;
-                height: 48px;
-                border-radius: 24px;
-                background: #000000a6;
-                Image {
-                    source: Icons.play;
-                    width: 28px;
-                    height: 28px;
-                    colorize: white;
-                }
-            }
+            y: parent.height - self.height;
+            height: 48px;
+            background: @linear-gradient(180deg, #00000000 0%, #00000073 100%);
+            opacity: root.previewing ? 1 : 0;
+            animate opacity { duration: Theme.hover; easing: Ease.decelerate; }
         }
+        // Length, or the time left while previewing (YouTube counts down). It steps up out of
+        // the seek bar's way, and hides while the mini window is up.
         if root.item.duration != "": Rectangle {
             x: parent.width - self.width - 8px;
-            y: parent.height - self.height - 10px;
+            y: parent.height - self.height - (root.previewing ? 18px : 10px);
+            animate y { duration: Theme.hover; easing: Ease.standard; }
             width: dur.preferred-width + 10px;
             height: 20px;
             border-radius: 4px;
             background: #000000c7;
+            opacity: root.bar-hot ? 0 : 1;
+            animate opacity { duration: Theme.quick; }
             dur := Text {
-                text: root.item.duration;
+                text: root.previewing && PreviewState.time-left != "" ? PreviewState.time-left : root.item.duration;
                 color: white;
                 font-size: 11px;
                 font-weight: 600;
             }
         }
-        // Watched progress, like the bar under YouTube thumbnails.
+        // Watched progress, like the bar under YouTube thumbnails (the preview's own bar
+        // takes its place).
         if root.item.progress > 0: Rectangle {
             y: parent.height - 4px;
             height: 4px;
             background: #ffffff40;
+            opacity: root.previewing ? 0 : 1;
+            animate opacity { duration: Theme.hover; }
             Rectangle {
                 x: 0;
                 width: parent.width * root.item.progress;
                 background: Theme.accent;
             }
         }
-        // Hovering along the bottom edge scrubs the preview; a click opens the video there.
-        scrub-ta := TouchArea {
-            y: parent.height - 22px;
-            height: 22px;
-            visible: root.previewing;
+        // The preview's seek bar along the bottom edge: the played part in the accent color and
+        // a round knob that grows out as the preview starts.
+        Rectangle {
+            property <length> line: root.bar-hot ? 5px : 3px;
+            animate line { duration: Theme.hover; easing: Ease.seek; }
+            property <length> mid: self.height - 6px;
+            opacity: root.previewing ? 1 : 0;
+            animate opacity { duration: Theme.hover; easing: Ease.decelerate; }
+            Rectangle {
+                y: parent.mid - parent.line / 2;
+                height: parent.line;
+                background: #ffffff40;
+                // Up to the pointer, a little lighter (as on the player's bar).
+                Rectangle {
+                    x: 0;
+                    width: root.bar-hot ? parent.width * root.bar-at : 0;
+                    background: #ffffff59;
+                }
+                Rectangle {
+                    x: 0;
+                    width: parent.width * PreviewState.progress;
+                    background: Theme.accent;
+                }
+            }
+            Rectangle {
+                property <length> d: !root.previewing ? 0 : root.bar-hot ? 13px : 11px;
+                animate d { duration: Theme.show; easing: Ease.seek; }
+                x: parent.width * PreviewState.progress - self.d / 2;
+                y: parent.mid - self.d / 2;
+                width: self.d;
+                height: self.d;
+                border-radius: self.d / 2;
+                background: Theme.accent;
+                drop-shadow-blur: 3px;
+                drop-shadow-color: #00000059;
+            }
+        }
+        // Hovering the bar shows that moment; a click moves the preview there (the video
+        // itself opens from the picture or the title).
+        bar-ta := TouchArea {
+            y: parent.height - self.height;
+            height: 20px;
+            enabled: root.previewing;
             mouse-cursor: MouseCursor.pointer;
             changed mouse-x => {
-                if self.has-hover {
-                    PreviewState.scrub(self.mouse-x / self.width);
+                if self.has-hover && root.previewing {
+                    PreviewState.hover(root.bar-at);
                 }
             }
             clicked => {
-                root.clicked();
+                PreviewState.seek(root.bar-at);
             }
         }
-        if root.previewing && scrub-ta.has-hover: Rectangle {
-            y: parent.height - 5px;
-            height: 5px;
-            background: #ffffff40;
+        // The mini window: a frame of the hovered moment with its time under it.
+        Rectangle {
+            property <length> mw: clamp(parent.width * 0.4, 96px, 168px);
+            property <length> mh: self.mw / PreviewState.thumb-aspect;
+            width: self.mw;
+            height: self.mh + 26px;
+            x: clamp(root.bar-at * parent.width - self.mw / 2, 6px, max(6px, parent.width - self.mw - 6px));
+            y: parent.height - 16px - self.height;
+            opacity: root.bar-hot ? 1 : 0;
+            animate opacity { duration: root.bar-hot ? Theme.quick : Theme.hide; easing: Ease.seek; }
+            visible: self.opacity > 0;
             Rectangle {
-                x: 0;
-                width: scrub-ta.mouse-x;
-                background: Theme.accent;
+                y: 0;
+                height: parent.mh;
+                border-radius: 6px;
+                clip: true;
+                background: #000000;
+                drop-shadow-blur: 10px;
+                drop-shadow-color: #00000080;
+                Image {
+                    width: parent.width;
+                    height: parent.height;
+                    source: PreviewState.thumb;
+                    image-fit: cover;
+                    opacity: PreviewState.thumb-ready ? 1 : 0;
+                    animate opacity { duration: Theme.quick; }
+                }
+                // White frame over the picture, like YouTube's.
+                Rectangle {
+                    border-radius: 6px;
+                    border-width: 2px;
+                    border-color: #ffffff;
+                }
+            }
+            Rectangle {
+                y: parent.mh + 4px;
+                x: (parent.width - self.width) / 2;
+                width: at.preferred-width + 12px;
+                height: 20px;
+                border-radius: 10px;
+                background: Theme.pill;
+                at := Text {
+                    text: PreviewState.hover-time;
+                    color: white;
+                    font-size: 12px;
+                    font-weight: 600;
+                    vertical-alignment: center;
+                }
+            }
+        }
+        // Corner buttons. The × (history only) keeps its place; sound and subtitles come in to
+        // its left once the preview plays, so a click aimed at the × never lands on them.
+        property <length> corner: root.removable ? self.width - 8px - 32px - 6px : self.width - 8px;
+        Rectangle {
+            visible: PreviewState.has-subtitles;
+            x: parent.corner - self.width;
+            y: 8px;
+            width: 32px;
+            height: 32px;
+            border-radius: 16px;
+            background: cc-ta.has-hover ? #000000e6 : #000000a6;
+            opacity: root.previewing ? 1 : 0;
+            animate opacity { duration: Theme.hover; easing: Ease.decelerate; }
+            Image {
+                source: PreviewState.captions ? Icons.cc-on : Icons.cc-off;
+                width: 20px;
+                height: 20px;
+                colorize: white;
+            }
+            cc-ta := TouchArea {
+                enabled: root.previewing;
+                mouse-cursor: MouseCursor.pointer;
+                accessible-role: button;
+                accessible-label: @tr("Subtitles");
+                clicked => {
+                    PreviewState.toggle-captions();
+                }
+            }
+        }
+        Rectangle {
+            x: parent.corner - (PreviewState.has-subtitles ? 32px + 6px : 0) - self.width;
+            y: 8px;
+            width: 32px;
+            height: 32px;
+            border-radius: 16px;
+            background: mute-ta.has-hover ? #000000e6 : #000000a6;
+            opacity: root.previewing ? 1 : 0;
+            animate opacity { duration: Theme.hover; easing: Ease.decelerate; }
+            Image {
+                source: PreviewState.muted ? Icons.volume-off : Icons.volume-up;
+                width: 20px;
+                height: 20px;
+                colorize: white;
+            }
+            mute-ta := TouchArea {
+                enabled: root.previewing;
+                mouse-cursor: MouseCursor.pointer;
+                accessible-role: button;
+                accessible-label: PreviewState.muted ? @tr("Unmute") : @tr("Mute");
+                clicked => {
+                    PreviewState.toggle-mute();
+                }
             }
         }
         // Remove from history (appears on hover)
         Rectangle {
-            visible: root.removable && (card-ta.has-hover || remove-ta.has-hover);
+            visible: root.removable && root.hovered;
             x: parent.width - self.width - 8px;
             y: 8px;
-            width: 28px;
-            height: 28px;
-            border-radius: 14px;
+            width: 32px;
+            height: 32px;
+            border-radius: 16px;
             background: remove-ta.has-hover ? #000000e6 : #000000a6;
             Image {
                 source: Icons.close;
-                width: 16px;
-                height: 16px;
+                width: 18px;
+                height: 18px;
                 colorize: white;
             }
             remove-ta := TouchArea {
