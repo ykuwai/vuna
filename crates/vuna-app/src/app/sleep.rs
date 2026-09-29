@@ -2,12 +2,13 @@
 //! their mpv open. The others sleep (see `tab::sleep`) and wake when shown again.
 
 use super::App;
-use crate::tab::{SleepCandidate, tabs_to_sleep};
+use crate::tab::{Remains, SleepCandidate, tabs_to_sleep};
 use slint::ComponentHandle;
+use std::time::Instant;
 
-/// Tabs whose mpv stays open, the visible one included. A 1080p tab takes about 200 MB and a
-/// 4K one about 500 MB with software decoding, so this keeps a window of tabs near 1-2 GB,
-/// while switching among the last few stays instant.
+/// Tabs whose mpv stays open, the visible one included. A 1080p tab took about 200 MB and a
+/// 4K one about 500 MB (Linux; other systems and GPUs differ), so four keeps a window near
+/// 1-2 GB on any of them, while switching among the last few tabs stays instant.
 pub const AWAKE_TABS: usize = 4;
 
 impl App {
@@ -17,12 +18,14 @@ impl App {
         if !tab.asleep() {
             return;
         }
+        let started = Instant::now();
         match tab.wake() {
             Ok(()) => tracing::info!(
-                "tab {} woke up at {:.1}s{}",
+                "tab {} woke up at {:.1}s{} ({:?})",
                 tab.id,
                 tab.state.position,
-                if tab.state.eof { " (ended)" } else { "" }
+                if tab.state.eof { " (ended)" } else { "" },
+                started.elapsed()
             ),
             Err(e) => tracing::warn!("tab {} could not wake: {e}", tab.id),
         }
@@ -57,9 +60,69 @@ impl App {
         }
     }
 
+    /// Frees the renderers of tabs that fell asleep once their players have closed the file
+    /// (must run while the window's GL context is current, in the rendering notifier) and
+    /// closes those players on a worker thread.
+    pub fn free_retired(&mut self) {
+        if self.retired.is_empty() {
+            return;
+        }
+        let (ready, waiting): (Vec<Remains>, Vec<Remains>) =
+            self.retired.drain(..).partition(Remains::ready);
+        self.retired = waiting;
+        if !self.retired.is_empty() {
+            // Look again shortly (a paused window may not draw by itself).
+            let ui = self.ui.clone();
+            slint::Timer::single_shot(std::time::Duration::from_millis(100), move || {
+                if let Some(ui) = ui.upgrade() {
+                    ui.window().request_redraw();
+                }
+            });
+        }
+        if ready.is_empty() {
+            return;
+        }
+        let started = Instant::now();
+        let players: Vec<_> = ready.into_iter().map(Remains::release).collect();
+        let renderers = started.elapsed();
+        let closing = std::thread::Builder::new()
+            .name("close-players".into())
+            .spawn(move || {
+                let started = Instant::now();
+                drop(players);
+                let closed = started.elapsed();
+                return_freed_memory();
+                tracing::debug!(
+                    "players closed in {closed:?}, memory returned in {:?}",
+                    started.elapsed() - closed
+                );
+            });
+        if let Err(e) = closing {
+            tracing::warn!("closing players on the UI thread: {e}");
+        }
+        tracing::debug!("renderers freed in {renderers:?}");
+    }
+
     /// Marks the visible tab as just seen.
     pub(super) fn mark_shown(&mut self) {
         self.shown_clock += 1;
         self.tabs[self.active].last_shown = self.shown_clock;
+    }
+}
+
+/// Hands memory freed by a closed player back to the system. mpv decodes on many threads, and
+/// glibc keeps what they freed in per-thread arenas: without this, putting tabs to sleep and
+/// waking them again grew the process by ~30 MB each time (a 6-tab round of Ctrl+Tab went
+/// from 1.5 to 2.4 GB) instead of saving memory.
+fn return_freed_memory() {
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    {
+        unsafe extern "C" {
+            fn malloc_trim(pad: usize) -> std::ffi::c_int;
+        }
+        // SAFETY: glibc's malloc_trim only releases free memory; any thread may call it.
+        unsafe {
+            malloc_trim(0);
+        }
     }
 }

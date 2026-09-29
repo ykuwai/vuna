@@ -27,12 +27,32 @@ pub(super) struct Waking {
     pub(super) subtitles: Vec<(PathBuf, bool)>,
 }
 
-/// What a tab let go of when it fell asleep. The renderer must be freed while the window's GL
-/// context is current, so these wait for the next frame like closed tabs do.
+/// Longest wait for a stopped player to close its file before its renderer is freed anyway.
+const STOP_TIMEOUT: Duration = Duration::from_secs(2);
+
+/// What a tab let go of when it fell asleep. Closing an mpv takes 150-450 ms (decoders, GPU
+/// context), too long for the UI thread, so the player is stopped first (mpv closes the file on
+/// its own thread); then the renderer is freed on a frame, where the window's GL context is
+/// current, and the rest of the player on a worker thread.
 pub struct Remains {
-    // Declared (and so dropped) in the same order as in `Tab`.
-    _player: Arc<Player>,
-    _renderer: Option<VideoRenderer>,
+    // Dropped in this order: mpv wants its render context freed before the core.
+    renderer: Option<VideoRenderer>,
+    player: Arc<Player>,
+    stopped_at: Instant,
+}
+
+impl Remains {
+    /// The file is closed, so freeing the renderer won't wait for the decoders.
+    pub fn ready(&self) -> bool {
+        self.player.is_idle() || self.stopped_at.elapsed() >= STOP_TIMEOUT
+    }
+
+    /// Frees the renderer (the window's GL context must be current) and returns the player,
+    /// to be dropped off the UI thread.
+    pub fn release(self) -> Arc<Player> {
+        drop(self.renderer);
+        self.player
+    }
 }
 
 impl Tab {
@@ -61,10 +81,12 @@ impl Tab {
     /// Closes the player; `state` stays as the record of where the tab was.
     pub fn sleep(&mut self) -> Option<Remains> {
         let player = self.player.take()?;
+        player.apply(PlayerCommand::Stop);
         self.reset_thumbnails();
         Some(Remains {
-            _player: player,
-            _renderer: self.renderer.take(),
+            player,
+            renderer: self.renderer.take(),
+            stopped_at: Instant::now(),
         })
     }
 

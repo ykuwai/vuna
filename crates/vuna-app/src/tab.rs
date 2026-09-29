@@ -102,12 +102,12 @@ impl Tab {
     }
 
     /// Runs a command, or keeps it until the file is back when the tab sleeps or wakes (mpv
-    /// drops a seek that comes before the file is loaded). Opening another file needs no wait.
+    /// drops a seek that comes before the file is loaded). Opening another file or stopping
+    /// needs no wait (a stop left waiting would undo the open that follows it on a rename).
     pub fn apply(&self, cmd: PlayerCommand) {
+        let now = matches!(cmd, PlayerCommand::Open { .. } | PlayerCommand::Stop);
         match &self.player {
-            Some(p) if self.waking.is_none() || matches!(cmd, PlayerCommand::Open { .. }) => {
-                p.apply(cmd)
-            }
+            Some(p) if self.waking.is_none() || now => p.apply(cmd),
             _ => self.queued.borrow_mut().push(cmd),
         }
     }

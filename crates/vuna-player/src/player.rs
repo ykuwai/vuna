@@ -29,6 +29,8 @@ const OBSERVED: &[(&str, Format)] = &[
     ("path", Format::String),
     ("dwidth", Format::Int64),
     ("dheight", Format::Int64),
+    // Not part of `PlayerState`: see `Player::is_idle`.
+    ("idle-active", Format::Flag),
 ];
 
 /// How to load a file: from where, paused or playing, which tracks. Track choices are per-file
@@ -56,6 +58,8 @@ struct Shared {
     /// that arrives earlier waits here.
     pending_open: Mutex<Option<(String, OpenOptions)>>,
     renderer_attached: AtomicBool,
+    /// No file is loaded (mpv's `idle-active`).
+    idle: AtomicBool,
     shutdown: AtomicBool,
     on_change: Box<dyn Fn() + Send + Sync>,
 }
@@ -96,6 +100,7 @@ impl Player {
             }),
             pending_open: Mutex::new(None),
             renderer_attached: AtomicBool::new(false),
+            idle: AtomicBool::new(true),
             shutdown: AtomicBool::new(false),
             on_change: Box::new(on_change),
         });
@@ -117,6 +122,12 @@ impl Player {
             shared,
             events: Some(events),
         })
+    }
+
+    /// No file is loaded: before the first open, or once a `Stop` has taken effect (the
+    /// decoders are closed by then, which makes freeing the renderer quick).
+    pub fn is_idle(&self) -> bool {
+        self.shared.idle.load(Ordering::SeqCst)
     }
 
     pub fn state(&self) -> PlayerState {
@@ -448,6 +459,15 @@ fn event_loop(client: Mpv, shared: Arc<Shared>) {
         };
         let changed = match event {
             Ok(Event::Shutdown) => break,
+            Ok(Event::PropertyChange {
+                name: "idle-active",
+                change,
+                ..
+            }) => {
+                let idle = matches!(change, PropertyData::Flag(true));
+                shared.idle.store(idle, Ordering::SeqCst);
+                false
+            }
             Ok(Event::PropertyChange { name, change, .. }) => {
                 apply_property(&mut shared.state(), name, change);
                 true
@@ -612,6 +632,8 @@ mod tests {
     fn headless_player() -> Player {
         let player = Player::new(|| {}).expect("create player");
         player.mpv().set_property("vo", "null").expect("vo=null");
+        // Silent, and the same everywhere: without a device mpv would drop the audio track.
+        player.mpv().set_property("ao", "null").expect("ao=null");
         player.renderer_attached();
         player
     }
@@ -737,24 +759,48 @@ mod tests {
         if !lavfi_plays() {
             return;
         }
-        // Video plus a sine tone: one audio track.
-        let clip =
-            "av://lavfi:testsrc=duration=30:size=160x120:rate=10[out0];sine=duration=30[out1]";
+        // Video plus two sine tones: two audio tracks (played to the null output).
+        let clip = "av://lavfi:testsrc=duration=30:size=160x120:rate=10[out0];\
+            sine=f=440:duration=30[out1];sine=f=660:duration=30[out2]";
         let player = headless_player();
-        let audio_selected = |st: &PlayerState| st.selected(TrackKind::Audio).is_some();
-        let has_audio = |st: &PlayerState| st.tracks_of(TrackKind::Audio).next().is_some();
-        let how = OpenOptions {
+        let audio = |st: &PlayerState| st.selected(TrackKind::Audio).map(|t| t.id);
+        let loaded = |st: &PlayerState| st.tracks_of(TrackKind::Audio).count() == 2;
+        let second = OpenOptions {
+            audio: Some(Some(2)),
+            ..OpenOptions::default()
+        };
+        player.open_with(Path::new(clip), second);
+        assert!(wait_for(&player, |st| loaded(st) && audio(st) == Some(2)));
+        let off = OpenOptions {
             audio: Some(None),
             ..OpenOptions::default()
         };
-        player.open_with(Path::new(clip), how);
-        assert!(wait_for(&player, |st| has_audio(st) && st.position > 0.3));
-        assert!(!audio_selected(&player.state()), "audio off as asked");
+        player.open_with(Path::new(clip), off);
+        assert!(wait_for(&player, |st| loaded(st) && st.position > 0.3));
+        assert_eq!(audio(&player.state()), None, "audio off as asked");
         open(&player, clip, None);
         assert!(
-            wait_for(&player, audio_selected),
-            "the next file picks its audio again"
+            wait_for(&player, |st| audio(st) == Some(1)),
+            "the next file picks its audio again: {:?}",
+            player.state().tracks
         );
+    }
+
+    #[test]
+    fn idle_until_open_and_again_after_stop() {
+        if !lavfi_plays() {
+            return;
+        }
+        let player = headless_player();
+        open(&player, CLIP, None);
+        assert!(first_position(&player).is_some());
+        assert!(!player.is_idle(), "playing");
+        player.apply(PlayerCommand::Stop);
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while !player.is_idle() && std::time::Instant::now() < deadline {
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        assert!(player.is_idle(), "idle after stop");
     }
 
     #[test]

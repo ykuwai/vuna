@@ -249,7 +249,7 @@ fn main() -> Result<(), slint::PlatformError> {
                             }
                             // Closed tabs free their render contexts while GL is current.
                             app.graveyard.clear();
-                            app.retired.clear();
+                            app.free_retired();
                         }
                     }
                     (slint::RenderingState::RenderingTeardown, _) => {
