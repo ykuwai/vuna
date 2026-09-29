@@ -50,6 +50,9 @@ pub struct App {
     dirty: Arc<AtomicBool>,
 
     pub last_activity: Instant,
+    /// j / l pressed in a row: seconds jumped so far (signed) and when, so the bezel counts up
+    /// "10 seconds", "20 seconds"... like YouTube.
+    pub jump_streak: (f64, Instant),
     pub last_key: Instant,
     pub pointer_inside: bool,
     pub last_click: Option<Instant>,
@@ -122,6 +125,7 @@ impl App {
             next_tab_id: 2,
             dirty,
             last_activity: Instant::now(),
+            jump_streak: (0.0, Instant::now()),
             last_key: Instant::now() - CONTROLS_TIMEOUT,
             pointer_inside: false,
             last_click: None,

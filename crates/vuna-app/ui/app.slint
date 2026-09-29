@@ -46,6 +46,10 @@ export global Strings {
     out property <string> unfavorited: @tr("Removed from favorites");
     out property <string> added-to-playlist: @tr("Added to playlist");
     out property <string> removed-from-playlist: @tr("Removed from playlist");
+    // "10 seconds" under the j / l icon, like YouTube.
+    public pure function seconds(n: int) -> string {
+        return @tr("{} seconds", n);
+    }
 }
 
 export component AppWindow inherits Window {
