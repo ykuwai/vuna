@@ -55,6 +55,8 @@ export component ShortcutsOverlay inherits Rectangle {
     in property <string> cmd: "Ctrl";
     // Chapter jumps: Ctrl on Windows/Linux, ⌥ on macOS.
     in property <string> chapter-mod: "Ctrl";
+    // Alt, shown as ⌥ (Option) on macOS.
+    in property <string> alt: "Alt";
     callback close;
 
     property <[Shortcut]> left: [
@@ -89,8 +91,8 @@ export component ShortcutsOverlay inherits Rectangle {
         { keys: root.cmd + " + Shift + T", label: @tr("Reopen closed tab") },
         { keys: "Ctrl + Tab", label: @tr("Next tab") },
         { keys: root.cmd + " + 1 – 9", label: @tr("Go to tab") },
-        { keys: root.cmd + " + 0 / Alt + Home", label: @tr("Home") },
-        { keys: "Alt + ↑", label: @tr("Folder above (folder page)") },
+        { keys: root.cmd + " + 0 / " + root.alt + " + Home", label: @tr("Home") },
+        { keys: root.alt + " + ↑", label: @tr("Folder above (folder page)") },
         { keys: root.cmd + " + B", label: @tr("Sidebar") },
         { keys: root.cmd + " + Shift + C", label: @tr("Copy the file's path") },
         { keys: "?", label: @tr("This list") },

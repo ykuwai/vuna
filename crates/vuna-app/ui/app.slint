@@ -129,6 +129,7 @@ export component AppWindow inherits Window {
     in-out property <bool> shortcuts-open;
     in property <string> cmd-key: "Ctrl";
     in property <string> chapter-key: "Ctrl";
+    in property <string> alt-key: "Alt";     // "⌥" on macOS
     callback add-suggested(int);
     callback dismiss-intro;
     callback open-playlist(int);
@@ -812,6 +813,7 @@ export component AppWindow inherits Window {
     if root.shortcuts-open: ShortcutsOverlay {
         cmd: root.cmd-key;
         chapter-mod: root.chapter-key;
+        alt: root.alt-key;
         close => {
             root.shortcuts-open = false;
             keys.focus();

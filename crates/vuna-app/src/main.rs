@@ -645,6 +645,7 @@ fn main() -> Result<(), slint::PlatformError> {
             }
             .into(),
         );
+        ui.set_alt_key(if cfg!(target_os = "macos") { "⌥" } else { "Alt" }.into());
         let p = prefs.clone();
         let weak = ui.as_weak();
         ui.on_dismiss_intro(move || {

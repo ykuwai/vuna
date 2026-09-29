@@ -20,10 +20,6 @@ msgid "Open a file"
 msgstr "ファイルを開く"
 
 msgctxt "AppWindow"
-msgid "or press Ctrl+O"
-msgstr "または Ctrl+O"
-
-msgctxt "AppWindow"
 msgid "Play"
 msgstr "再生"
 
@@ -84,10 +80,6 @@ msgid "All files"
 msgstr "すべてのファイル"
 
 msgctxt "SidePanel"
-msgid "Same folder"
-msgstr "同じフォルダ"
-
-msgctxt "SidePanel"
 msgid "Chapters"
 msgstr "チャプター"
 
@@ -98,10 +90,6 @@ msgstr "このフォルダにほかの動画はありません"
 msgctxt "SidePanel"
 msgid "This video has no chapters"
 msgstr "この動画にはチャプターがありません"
-
-msgctxt "AppWindow"
-msgid "Same folder and chapters"
-msgstr "同じフォルダとチャプター"
 
 msgctxt "SettingsMenu"
 msgid "Playback speed"
@@ -148,32 +136,12 @@ msgid "Drop a video here to play it"
 msgstr "動画をここにドロップして再生"
 
 msgctxt "StartScreen"
-msgid "or press Ctrl+O"
-msgstr "または Ctrl+O"
-
-msgctxt "StartScreen"
 msgid "Recently watched"
 msgstr "最近見た動画"
-
-msgctxt "StartScreen"
-msgid "Last folder"
-msgstr "前回のフォルダ"
-
-msgctxt "StartScreen"
-msgid "Drop a video anywhere to play it"
-msgstr "動画をドロップすると、すぐに再生できます"
 
 msgctxt "SettingsMenu"
 msgid "AI assistant (MCP)"
 msgstr "AI 連携（MCP）"
-
-msgctxt "SettingsMenu"
-msgid "Run this once in a terminal to let Claude Code control vuna:"
-msgstr "Claude Code から vuna を操作するには、ターミナルで次を一度だけ実行します："
-
-msgctxt "SettingsMenu"
-msgid "Select it and press Ctrl+C to copy."
-msgstr "選択して Ctrl+C でコピーできます。"
 
 msgctxt "AppWindow"
 msgid "Chapters"
@@ -196,20 +164,8 @@ msgid "A file with that name already exists"
 msgstr "同じ名前のファイルがすでにあります"
 
 msgctxt "StartScreen"
-msgid "AI assistant"
-msgstr "AI 連携"
-
-msgctxt "StartScreen"
-msgid "Let Claude Code control vuna (play from 12:34, turn on subtitles, find a video...). Run this once in a terminal:"
-msgstr "Claude Code から vuna を操作できます（「12:34 から再生」「字幕をオン」「動画を探す」など）。ターミナルで次を一度だけ実行してください："
-
-msgctxt "StartScreen"
 msgid "Copy"
 msgstr "コピー"
-
-msgctxt "StartScreen"
-msgid "vuna must be running for the assistant to reach it."
-msgstr "AI が操作できるのは、vuna を起動している間です。"
 
 msgctxt "Strings"
 msgid "Copied"
@@ -258,10 +214,6 @@ msgstr "Claude Code：ターミナルで一度だけ実行"
 msgctxt "Preferences"
 msgid "Other MCP clients: add to your mcp.json"
 msgstr "ほかの MCP クライアント：mcp.json に追加"
-
-msgctxt "Preferences"
-msgid "The token is private to this computer. Anyone with it can control playback."
-msgstr "トークンはこの PC だけのものです。知っている人は再生を操作できるので、共有しないでください。"
 
 msgctxt "StartScreen"
 msgid "Home"
