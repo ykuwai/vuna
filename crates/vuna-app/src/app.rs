@@ -118,6 +118,9 @@ pub struct App {
     pub sibling_thumbs: Arc<Mutex<std::collections::HashMap<PathBuf, crate::home::VideoEntry>>>,
     /// The file for which the folder was last re-listed (see `refresh_folder`).
     folder_relisted_for: Option<PathBuf>,
+    /// A video marked "not interested" that the folder listing kept only because it was
+    /// playing; once another one plays, the folder is listed again without it (D-034).
+    folder_kept: Arc<Mutex<Option<PathBuf>>>,
     /// A folder picked in the "Open folder" dialog, waiting for the UI thread.
     pub folder_queue: Arc<Mutex<Option<PathBuf>>>,
     /// Files to open as tabs, from the file dialog and from later launches (see `instance`).
@@ -169,6 +172,7 @@ impl App {
             open_queue: Arc::default(),
             folder_queue: Arc::default(),
             folder_relisted_for: None,
+            folder_kept: Arc::default(),
             sibling_thumbs: Arc::default(),
             tree_expanded: Default::default(),
             tree_children: Arc::default(),
@@ -273,9 +277,16 @@ impl App {
                         || current.as_ref().is_none_or(|c| files.contains(c))
                         || self.folder_relisted_for == current)
             });
-        if fresh {
+        let kept_elsewhere = self
+            .folder_kept
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|k| current.as_ref() != Some(k));
+        if fresh && !kept_elsewhere {
             return;
         }
+        *self.folder_kept.lock().unwrap() = None;
         let playing = current.clone();
         self.folder_relisted_for = current;
         // Mark as in progress so we don't list twice.
@@ -283,6 +294,7 @@ impl App {
         let folder = self.folder.clone();
         let thumbs = self.sibling_thumbs.clone();
         let library = self.library.clone();
+        let kept = self.folder_kept.clone();
         let ui = self.ui.clone();
         std::thread::spawn(move || {
             let tick = |ui: &slint::Weak<AppWindow>| {
@@ -299,7 +311,16 @@ impl App {
                 let mut marked = crate::home::NotInterested::load(lib)
                     .in_folder(&dir, &files)
                     .into_iter();
-                files.retain(|f| !marked.next().unwrap_or(false) || playing.as_ref() == Some(f));
+                let mut kept_playing = None;
+                files.retain(|f| {
+                    let keep = !marked.next().unwrap_or(false);
+                    if !keep && playing.as_ref() == Some(f) {
+                        kept_playing = Some(f.clone());
+                        return true;
+                    }
+                    keep
+                });
+                *kept.lock().unwrap() = kept_playing;
             }
             {
                 let mut slot = folder.lock().unwrap();
