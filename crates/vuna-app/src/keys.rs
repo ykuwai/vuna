@@ -1,7 +1,7 @@
 //! Keyboard shortcuts (docs/ja/shortcuts.md). YouTube's keys first, then vuna's own.
 
 use crate::app::App;
-use crate::{Icons, PaletteState, Strings};
+use crate::{FilterState, Icons, PaletteState, Strings};
 use slint::platform::Key;
 use slint::{ComponentHandle, SharedString};
 use vuna_core::command::VOLUME_STEP;
@@ -327,6 +327,9 @@ fn escape(app: &mut App) -> bool {
         ui.set_settings_open(false);
     } else if ui.get_panel_open() && ui.get_has_media() {
         ui.set_panel_open(false);
+    } else if ui.global::<FilterState>().get_open() || ui.global::<FilterState>().get_sort_open() {
+        // The results page's filter panel or sort menu (D-059): closes before the page does.
+        ui.global::<FilterState>().invoke_close_all();
     } else if app.on_search_page() {
         app.search_cancel();
     } else if ui.window().is_fullscreen() {

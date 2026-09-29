@@ -2,6 +2,7 @@
 
 mod dragout;
 mod drop;
+pub mod filters;
 mod hover;
 mod library;
 mod menu;
@@ -941,7 +942,7 @@ impl App {
     pub fn show_page(&mut self, page: crate::home::Page) {
         self.stop_preview();
         self.preview_left_at.clear();
-        if !matches!(page, crate::home::Page::Search(_)) {
+        if !matches!(page, crate::home::Page::Search(..)) {
             self.leave_search();
         }
         self.navigate_front(page);

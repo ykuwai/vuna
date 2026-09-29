@@ -31,9 +31,13 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use vuna_core::{Bookmark, BookmarkKind, MediaId, PlaybackRecord};
 
+mod filter;
 pub mod fingerprint;
 mod schema;
 
+pub use filter::{
+    AddedWithin, Candidate, Facts, SearchFilter, SearchSort, WatchState, WatchStates, select,
+};
 pub use fingerprint::fingerprint;
 
 #[derive(Debug, thiserror::Error)]

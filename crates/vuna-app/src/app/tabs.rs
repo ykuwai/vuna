@@ -46,7 +46,7 @@ impl App {
         match &page {
             // The box shows what the results are for (not touched while typing: it holds the
             // text as typed, the query is trimmed).
-            Page::Search(q) => {
+            Page::Search(q, _) => {
                 if ui.get_search_text().trim() != q.as_str() {
                     ui.set_search_text(q.as_str().into());
                 }
@@ -354,8 +354,8 @@ impl App {
                 .find(|p| p.id == *id)
                 .map(|p| p.name.clone())
                 .unwrap_or_else(|| strings.get_tab_playlist().into()),
-            Page::Search(q) if q.is_empty() => strings.get_tab_search().into(),
-            Page::Search(q) => q.clone(),
+            Page::Search(q, _) if q.is_empty() => strings.get_tab_search().into(),
+            Page::Search(q, _) => q.clone(),
         }
     }
 
@@ -399,7 +399,7 @@ impl App {
                     Page::Favorites => ("favorites", String::new()),
                     Page::Folder(d) => ("folder", d.display().to_string()),
                     Page::Playlist(id) => ("playlist", id.to_string()),
-                    Page::Search(q) => ("search", q.clone()),
+                    Page::Search(q, _) => ("search", q.clone()),
                 };
                 (
                     t.id,

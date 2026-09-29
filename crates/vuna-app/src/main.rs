@@ -1033,6 +1033,7 @@ fn main() -> Result<(), slint::PlatformError> {
         });
         let a = app.clone();
         ui.on_search_focused(move || a.borrow().warm_search());
+        app::filters::wire(&ui, &app);
         let a = app.clone();
         ui.on_sort_folder(move |i| {
             if let Ok(i) = usize::try_from(i) {

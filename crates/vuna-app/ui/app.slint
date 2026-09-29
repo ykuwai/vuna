@@ -16,6 +16,7 @@ import { PlaylistTile } from "library.slint";
 import { ShortcutsOverlay } from "shortcuts.slint";
 import { CommandPalette, PaletteState, PaletteRow, PaletteCommand } from "palette.slint";
 import { PreviewState, VideoDrag, CardEdit } from "preview.slint";
+import { FilterState, FolderOpt } from "filters.slint";
 import { Preferences, AccentChoice } from "prefs.slint";
 import { AmbientGlow } from "ambient.slint";
 import { Tip, TipState, TipLayer } from "tip.slint";
@@ -26,7 +27,7 @@ import "../../../assets/fonts/Inter-Medium.ttf";
 import "../../../assets/fonts/Inter-SemiBold.ttf";
 import "../../../assets/fonts/Inter-Bold.ttf";
 
-export { Theme, WindowResize, Segment, Icons, PanelItem, MenuItem, ContextItem, RecentItem, TabItem, AccentChoice, FolderSection, SidebarFolder, SidebarPlaylist, PreviewState, VideoDrag, CardEdit, FolderTile, Crumb, PlaylistTile, PaletteState, PaletteRow, PaletteCommand, TipState, SuggestItem }
+export { Theme, WindowResize, Segment, Icons, PanelItem, MenuItem, ContextItem, RecentItem, TabItem, AccentChoice, FolderSection, SidebarFolder, SidebarPlaylist, PreviewState, VideoDrag, CardEdit, FolderTile, Crumb, PlaylistTile, PaletteState, PaletteRow, PaletteCommand, TipState, SuggestItem, FilterState, FolderOpt }
 
 // User-facing strings produced from Rust go through here so they are translated too.
 export global Strings {

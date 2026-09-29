@@ -31,6 +31,37 @@ pub enum Error {
     Other(String),
 }
 
+/// Optional narrowing and ordering of `search_library` (D-059). Every field off is the plain
+/// search. The values are already checked: `sort` is one of [`SEARCH_SORTS`] and `watch_state`
+/// one of [`WATCH_STATES`].
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct SearchOptions {
+    /// Only videos at least this long (seconds). Videos of unknown length are left out.
+    pub min_duration_sec: Option<u32>,
+    /// Only videos at most this long (seconds).
+    pub max_duration_sec: Option<u32>,
+    /// Only videos in this folder or below.
+    pub folder: Option<PathBuf>,
+    pub watch_state: Option<String>,
+    /// Only the user's favorites.
+    pub favorite: bool,
+    pub sort: Option<String>,
+}
+
+/// The orders `search_library` accepts for `sort`; the first is the default.
+pub const SEARCH_SORTS: [&str; 7] = [
+    "relevance",
+    "last_watched",
+    "modified",
+    "shortest",
+    "longest",
+    "title",
+    "largest",
+];
+
+/// The values `search_library` accepts for `watch_state`.
+pub const WATCH_STATES: [&str; 3] = ["unwatched", "in_progress", "finished"];
+
 /// A search result for `search_library`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SearchHit {
@@ -68,7 +99,12 @@ pub trait Host: Send + Sync + 'static {
         time: Option<f64>,
         title: Option<String>,
     ) -> Result<Bookmark, String>;
-    fn search(&self, query: &str, limit: usize) -> Result<Vec<SearchHit>, String>;
+    fn search(
+        &self,
+        query: &str,
+        limit: usize,
+        options: &SearchOptions,
+    ) -> Result<Vec<SearchHit>, String>;
 }
 
 #[derive(Debug, Clone)]

@@ -2,13 +2,14 @@
 //! a short JSON text. Failures (bad arguments, errors from the app) become tool errors
 //! (`isError: true`) so the model can read the message and try again.
 
-use crate::{Host, SearchHit};
+use crate::{Host, SEARCH_SORTS, SearchHit, SearchOptions, WATCH_STATES};
 use rmcp::handler::server::{router::tool::ToolRouter, wrapper::Parameters};
 use rmcp::model::{CallToolResult, ContentBlock, Implementation, ServerCapabilities, ServerConfig};
 use rmcp::{ServerHandler, tool, tool_handler, tool_router};
 use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use std::path::PathBuf;
 use std::sync::Arc;
 use vuna_core::{
     AppStatus, Bookmark, Chapter, Clock, PlayerCommand, SeekTarget, TabId, TabStatus, Track,
@@ -156,6 +157,58 @@ pub(crate) struct SearchArgs {
     query: String,
     #[schemars(description = "Maximum number of results, 1 to 100. Default 20.")]
     limit: Option<u32>,
+    #[schemars(
+        description = "Only videos at least this long, in seconds. Videos whose length vuna \
+        does not know yet (never opened) are left out."
+    )]
+    min_duration_sec: Option<u32>,
+    #[schemars(description = "Only videos at most this long, in seconds.")]
+    max_duration_sec: Option<u32>,
+    #[schemars(description = "Only videos inside this folder (an absolute path), or below it.")]
+    folder: Option<String>,
+    #[schemars(
+        description = "Only videos in this state: `unwatched`, `in_progress` or `finished`."
+    )]
+    watch_state: Option<String>,
+    #[schemars(description = "true: only the user's favorites.")]
+    favorite: Option<bool>,
+    #[schemars(
+        description = "Order of the results: `relevance` (default, newest opened first), \
+        `last_watched`, `modified` (file date), `shortest`, `longest`, `title` or `largest` \
+        (file size). Videos with an unknown value come last."
+    )]
+    sort: Option<String>,
+}
+
+impl SearchArgs {
+    /// The narrowing and ordering asked for, checked.
+    fn options(&self) -> Result<SearchOptions, String> {
+        if let (Some(min), Some(max)) = (self.min_duration_sec, self.max_duration_sec)
+            && min > max
+        {
+            return Err("min_duration_sec must not be greater than max_duration_sec".into());
+        }
+        let checked = |name: &str, value: &Option<String>, allowed: &[&str]| match value {
+            Some(v) if !allowed.contains(&v.as_str()) => Err(format!(
+                "{name} must be one of {}, not `{v}`",
+                allowed.join(", ")
+            )),
+            v => Ok(v.clone()),
+        };
+        let folder = match self.folder.as_deref().map(str::trim) {
+            Some("") => return Err("folder must not be empty".into()),
+            Some(f) => Some(PathBuf::from(f)),
+            None => None,
+        };
+        Ok(SearchOptions {
+            min_duration_sec: self.min_duration_sec,
+            max_duration_sec: self.max_duration_sec,
+            folder,
+            watch_state: checked("watch_state", &self.watch_state, &WATCH_STATES)?,
+            favorite: self.favorite.unwrap_or(false),
+            sort: checked("sort", &self.sort, &SEARCH_SORTS)?,
+        })
+    }
 }
 
 /// The MCP server handler. Cheap to clone; one is created per HTTP request (stateless mode).
@@ -522,7 +575,8 @@ impl VunaServer {
 
     #[tool(
         description = "Search the user's video library by file name, folder name and bookmark \
-        notes. Returns paths that can be passed to `open`. `not_interested: true` marks a video \
+        notes. Returns paths that can be passed to `open`. Optionally narrow by length, folder, \
+        watch state and favorites, and choose the order (all filters must hold). `not_interested: true` marks a video \
         the user set aside in vuna (\"Not interested\"): still theirs to open, but prefer others \
         when suggesting what to watch.",
         annotations(read_only_hint = true)
@@ -538,8 +592,9 @@ impl VunaServer {
                     .limit
                     .map_or(SEARCH_LIMIT_DEFAULT, |l| l as usize)
                     .clamp(1, SEARCH_LIMIT_MAX);
+                let options = args.options()?;
                 let hits = self
-                    .host_call(move |host| host.search(&query, limit))
+                    .host_call(move |host| host.search(&query, limit, &options))
                     .await??;
                 let results: Vec<Value> = hits.iter().take(limit).map(hit_json).collect();
                 Ok(json!({ "count": results.len(), "results": results }))

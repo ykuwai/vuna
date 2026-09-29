@@ -8,8 +8,8 @@ use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use vuna_core::{AppStatus, Bookmark, PlayerCommand, TabId};
-use vuna_library::Library;
-use vuna_mcp::{Host, SearchHit};
+use vuna_library::{Library, SearchFilter, SearchSort};
+use vuna_mcp::{Host, SearchHit, SearchOptions};
 
 /// How long an MCP call waits for the UI thread.
 const UI_TIMEOUT: Duration = Duration::from_secs(5);
@@ -104,12 +104,19 @@ impl Host for AppHost {
         self.call(|tx| Request::AddBookmark(tab, time, title, tx))
     }
 
-    fn search(&self, query: &str, limit: usize) -> Result<Vec<SearchHit>, String> {
+    fn search(
+        &self,
+        query: &str,
+        limit: usize,
+        options: &SearchOptions,
+    ) -> Result<Vec<SearchHit>, String> {
         let lib = self
             .library
             .as_ref()
             .ok_or("the library is not available")?;
-        let found = lib.search(query, limit).map_err(|e| e.to_string())?;
+        let found = lib
+            .search_filtered(query, &search_filter(options), limit)
+            .map_err(|e| e.to_string())?;
         // Reported, not hidden: the assistant decides what to do with it (D-034).
         let marked = crate::home::NotInterested::load(lib);
         Ok(found
@@ -127,6 +134,30 @@ impl Host for AppHost {
             })
             .collect())
     }
+}
+
+/// The library's filter for what `search_library` asked for (values are checked by vuna-mcp).
+fn search_filter(options: &SearchOptions) -> SearchFilter {
+    let mut filter = SearchFilter {
+        min_secs: options.min_duration_sec,
+        max_secs: options.max_duration_sec,
+        folders: options.folder.iter().cloned().collect(),
+        favorite: options.favorite,
+        sort: options
+            .sort
+            .as_deref()
+            .and_then(SearchSort::from_name)
+            .unwrap_or_default(),
+        ..SearchFilter::default()
+    };
+    match options.watch_state.as_deref() {
+        Some("unwatched") => filter.states.unwatched = true,
+        Some("in_progress") => filter.states.partial = true,
+        Some("finished") => filter.states.finished = true,
+        _ => {}
+    }
+    filter.normalize();
+    filter
 }
 
 /// Runs queued MCP requests on the UI thread.
