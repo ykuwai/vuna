@@ -1,5 +1,6 @@
 // vuna draws its own title bar (like Chrome) instead of the OS frame, in two rows (D-057): the
-// tab strip with the window buttons on top, and below it the toolbar (search, queue, settings).
+// tab strip with the window buttons on top, and below it the toolbar (search, settings). While a
+// video is in front only the strip remains (D-061).
 
 import { Theme, Ease, WindowResize } from "theme.slint";
 import { Icons } from "icons.slint";
@@ -330,12 +331,10 @@ export component TitleBar inherits Rectangle {
     in property <[TabItem]> tabs;
     in property <int> tab-count;           // tabs, not counting ones shrinking away
     in property <int> active-row: -1;      // row of the visible tab in `tabs`, -1 when none
-    in property <bool> show-folder;
-    in property <bool> folder-active;
+    /// A video is in front: the toolbar row is left out and only the tab strip remains (D-061).
+    in property <bool> compact;
     /// Round GNOME-style caption buttons (Linux) instead of Windows-style rectangles.
     in property <bool> round-caption;
-    in property <int> queue-count;         // shown as a button with a count when > 0
-    in property <bool> queue-active;
     in-out property <string> search-text;
     out property <bool> search-active: search.active;
     // The suggestions popup (D-053): showing, its row count (videos and "see all"), the row
@@ -354,8 +353,6 @@ export component TitleBar inherits Rectangle {
     public function focus-search() {
         search.focus-input();
     }
-    callback toggle-queue;
-    callback toggle-folder;
     callback open-settings;
     // Tabs are named by id (TabItem.id).
     callback tab-activate(int);
@@ -374,10 +371,11 @@ export component TitleBar inherits Rectangle {
     // The active tab has the toolbar's color, so it runs into the toolbar row.
     out property <length> strip-h: 36px;
     out property <length> tool-h: 48px;
-    height: root.strip-h + root.tool-h;
+    height: root.strip-h + (root.compact ? 0px : root.tool-h);
     background: Theme.strip;
 
     toolbar-bg := Rectangle {
+        visible: !root.compact;
         y: root.strip-h;
         height: root.tool-h;
         background: Theme.toolbar;
@@ -549,74 +547,15 @@ export component TitleBar inherits Rectangle {
         }
     }
 
-    // The toolbar's right end: the queue (only while it has videos), the same-folder panel and
-    // the settings.
+    // The toolbar's right end: the settings. (The queue and the same-folder list moved to the
+    // pill over the video, D-061.)
     tool-row := HorizontalLayout {
+        visible: !root.compact;
         x: root.width - self.preferred-width - 12px;
         y: root.strip-h;
         width: self.preferred-width;
         height: root.tool-h;
         spacing: 4px;
-        // Up next: the queue (only while it has videos).
-        if root.queue-count > 0: Rectangle {
-            width: queue-row.preferred-width + 20px;
-            height: 32px;
-            y: (parent.height - 32px) / 2;
-            border-radius: 8px;
-            background: root.queue-active ? Theme.bar-selected : queue-ta.has-hover ? Theme.bar-hover : transparent;
-            queue-row := HorizontalLayout {
-                alignment: center;
-                spacing: 4px;
-                Image {
-                    source: Icons.queue;
-                    width: 20px;
-                    height: 20px;
-                    y: (parent.height - 20px) / 2;
-                    colorize: root.queue-active ? Theme.accent-ink : Theme.text-soft;
-                }
-                Text {
-                    text: root.queue-count;
-                    color: root.queue-active ? Theme.accent-ink : Theme.text-soft;
-                    font-size: 12px;
-                    font-weight: 600;
-                    vertical-alignment: center;
-                }
-            }
-            queue-ta := TouchArea {
-                clicked => {
-                    root.toggle-queue();
-                }
-            }
-            Tip {
-                hover: queue-ta.has-hover;
-                pressed: queue-ta.pressed;
-                text: root.queue-active ? @tr("Close the queue") : @tr("Show the queue");
-            }
-        }
-        // Videos in the same folder (the side panel's folder mode).
-        if root.show-folder: Rectangle {
-            width: 40px;
-            height: 32px;
-            y: (parent.height - 32px) / 2;
-            border-radius: 8px;
-            background: root.folder-active ? Theme.bar-selected : folder-ta.has-hover ? Theme.bar-hover : transparent;
-            Image {
-                source: Icons.folder;
-                width: 20px;
-                height: 20px;
-                colorize: root.folder-active ? Theme.accent-ink : Theme.text-soft;
-            }
-            folder-ta := TouchArea {
-                clicked => {
-                    root.toggle-folder();
-                }
-            }
-            Tip {
-                hover: folder-ta.has-hover;
-                pressed: folder-ta.pressed;
-                text: root.folder-active ? @tr("Close videos in the same folder") : @tr("Show videos in the same folder");
-            }
-        }
         // App settings (appearance, AI assistants)
         gear-btn := Rectangle {
             width: 40px;
@@ -678,6 +617,7 @@ export component TitleBar inherits Rectangle {
         }
     }
     search := SearchBox {
+        visible: !root.compact;
         y: root.strip-h + (root.tool-h - self.height) / 2;
         x: root.search-x;
         width: root.search-w;

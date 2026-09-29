@@ -12,6 +12,7 @@ import { TitleBar, ResizeBorders, TabItem } from "titlebar.slint";
 import { SuggestPopup, SuggestItem } from "suggest.slint";
 import { ContextMenu, ContextItem } from "context.slint";
 import { AppSidebar, SidebarPlaylist } from "sidebar.slint";
+import { VideoCornerPill } from "videopill.slint";
 import { PlaylistTile } from "library.slint";
 import { ShortcutsOverlay } from "shortcuts.slint";
 import { CommandPalette, PaletteState, PaletteRow, PaletteCommand } from "palette.slint";
@@ -253,6 +254,7 @@ export component AppWindow inherits Window {
     }
     // Whenever a video comes up (a search result, a card, a tab), keys go to the player again.
     changed has-media => {
+        root.video-sidebar-open = false;
         if self.has-media {
             keys.focus();
             // A video came up over the results page: its filter popovers are not open any more.
@@ -290,24 +292,32 @@ export component AppWindow inherits Window {
     animate panel-shown { duration: root.panel-resizing || WindowResize.active ? 0ms : Theme.show; easing: Ease.standard; }
     out property <length> video-width: root.width - root.panel-width;
     // Follows the panel's slide animation; mpv draws into this width.
-    // Left sidebar: expanded on Home (unless collapsed), an icon rail while a video plays
-    // (unless expanded with ≡); hidden in full screen.
-    in-out property <bool> player-sidebar-expanded;
-    property <bool> sidebar-rail: root.has-media ? !root.player-sidebar-expanded : root.sidebar-collapsed;
+    // Left sidebar: on a browse tab it takes room from the page, expanded or as an icon rail
+    // (Ctrl+B). Over a video it takes none (D-061): it slides over the picture from the left
+    // when Ctrl+B asks, with a scrim behind, and goes again on Esc, a click outside or a
+    // change of tab. Hidden in full screen.
+    in-out property <bool> video-sidebar-open;
+    property <bool> video-sidebar-on: root.has-media && root.video-sidebar-open && !root.fullscreen;
+    property <bool> sidebar-rail: root.has-media ? false : root.sidebar-collapsed;
     // Width of the expanded sidebar: dragged by its edge, remembered (settings.json).
     in-out property <length> sidebar-width: 232px;
     property <bool> sidebar-resizing;
     callback sidebar-resized(length);
-    out property <length> left-inset: root.fullscreen ? 0px : root.sidebar-rail ? 72px : root.sidebar-width;
-    property <length> left-shown: root.left-inset;
+    // The room the sidebar takes from the page: none over a video.
+    property <length> browse-inset: root.fullscreen ? 0px : root.sidebar-rail ? 72px : root.sidebar-width;
+    out property <length> left-inset: root.has-media ? 0px : root.browse-inset;
+    property <length> browse-shown: root.browse-inset;
     // Almost direct while dragging (a snap to the rail still glides), the usual ease otherwise.
-    animate left-shown { duration: root.sidebar-resizing ? 60ms : Theme.hover; easing: Ease.standard; }
+    animate browse-shown { duration: root.sidebar-resizing ? 60ms : Theme.hover; easing: Ease.standard; }
+    // A switch to or from a video tab is direct, so the video never resizes step by step.
+    property <length> left-shown: root.has-media ? 0px : root.browse-shown;
     out property <length> video-shown-width: root.width - root.left-shown - root.panel-shown;
-    // The title bar's two rows: tabs (36px) and toolbar (48px), D-057.
+    // The title bar's two rows: tabs (36px) and toolbar (48px), D-057. A video tab leaves out
+    // the toolbar row (D-061), so the picture reaches up to the tabs.
     out property <length> top-inset: root.fullscreen ? 0px : titlebar.height;
 
     // ---- to Rust ----
-    out property <bool> pointer-over-controls: controls-ta.has-hover || seek.active || volume.hovered || root.settings-open;
+    out property <bool> pointer-over-controls: controls-ta.has-hover || seek.active || volume.hovered || root.settings-open || corner-pill.hovered;
     out property <bool> scrubbing: seek.scrubbing;
 
     callback key(string, bool, bool, bool, bool) -> bool; // text, ctrl, shift, alt, meta
@@ -600,7 +610,7 @@ export component AppWindow inherits Window {
             font-size: 18px;
             font-weight: 500;
             overflow: elide;
-            width: parent.width - 48px;
+            width: parent.width - 48px - 140px;
         }
     }
 
@@ -931,12 +941,62 @@ export component AppWindow inherits Window {
         }
     }
 
-    // ---- left sidebar (Home and player) ----
-    AppSidebar {
-        x: 0;
+    // ---- top-right pill over a video: same-folder list and queue (D-061) ----
+    corner-pill := VideoCornerPill {
+        visible: root.has-media && (root.controls-visible || self.opacity > 0);
+        x: root.width - root.panel-shown - self.width - 12px;
+        y: root.top-inset + 12px;
+        opacity: root.controls-visible ? 1 : 0;
+        animate opacity { duration: root.controls-visible ? Theme.show : Theme.hide; easing: root.controls-visible ? Ease.decelerate : Ease.accelerate; }
+        queue-count: root.panel-queue.length;
+        folder-active: root.panel-open && root.panel-tab == 0;
+        queue-active: root.panel-open && root.panel-tab == 2;
+        toggle-folder => {
+            if root.panel-open && root.panel-tab == 0 {
+                root.panel-open = false;
+            } else {
+                root.panel-tab = 0;
+                root.panel-open = true;
+            }
+            keys.focus();
+        }
+        toggle-queue => {
+            if root.panel-open && root.panel-tab == 2 {
+                root.panel-open = false;
+            } else {
+                root.panel-tab = 2;
+                root.panel-open = true;
+            }
+            keys.focus();
+        }
+    }
+
+    // ---- scrim behind the sidebar while it is over a video ----
+    sidebar-scrim := Rectangle {
+        visible: root.has-media && (root.video-sidebar-on || self.opacity > 0);
         y: root.top-inset;
         height: root.height - root.top-inset;
-        visible: !root.fullscreen;
+        background: Theme.over-scrim.transparentize(0.4);
+        opacity: root.video-sidebar-on ? 1 : 0;
+        animate opacity { duration: Theme.hover; easing: Ease.standard; }
+        TouchArea {
+            pointer-event(e) => {
+                if e.kind == PointerEventKind.down {
+                    root.video-sidebar-open = false;
+                    keys.focus();
+                }
+            }
+        }
+    }
+
+    // ---- left sidebar (Home; over the video on Ctrl+B) ----
+    sidebar := AppSidebar {
+        // Over a video it sits left of the window until asked for, then slides over the picture.
+        x: root.has-media && !root.video-sidebar-on ? -self.width - 12px : 0px;
+        animate x { duration: Theme.hover; easing: Ease.standard; }
+        y: root.top-inset;
+        height: root.height - root.top-inset;
+        visible: !root.fullscreen && (!root.has-media || self.x > -self.width - 12px);
         page: root.has-media ? -1 : root.home-page;
         collapsed: root.sidebar-rail;
         expanded-width: root.sidebar-width;
@@ -945,9 +1005,7 @@ export component AppWindow inherits Window {
             root.sidebar-resizing = true;
             // Past halfway between the rail and the narrowest sidebar: the rail.
             let rail = x < 136px;
-            if root.has-media {
-                root.player-sidebar-expanded = !rail;
-            } else {
+            if !root.has-media {
                 root.sidebar-collapsed = rail;
             }
             if !rail {
@@ -957,9 +1015,7 @@ export component AppWindow inherits Window {
         reset-width => {
             root.sidebar-resizing = false;
             root.sidebar-width = 232px;
-            if root.has-media {
-                root.player-sidebar-expanded = true;
-            } else {
+            if !root.has-media {
                 root.sidebar-collapsed = false;
             }
             root.sidebar-resized(root.sidebar-width);
@@ -982,7 +1038,7 @@ export component AppWindow inherits Window {
         }
         toggle => {
             if root.has-media {
-                root.player-sidebar-expanded = !root.player-sidebar-expanded;
+                root.video-sidebar-open = false;
             } else {
                 root.sidebar-collapsed = !root.sidebar-collapsed;
             }
@@ -1035,32 +1091,12 @@ export component AppWindow inherits Window {
         tabs: root.tab-items;
         tab-count: root.tab-count;
         active-row: root.tab-active-row;
-        show-folder: root.has-media;
-        folder-active: root.panel-open && root.panel-tab == 0;
-        queue-count: root.has-media ? root.panel-queue.length : 0;
-        queue-active: root.panel-open && root.panel-tab == 2;
-        toggle-queue => {
-            if root.panel-open && root.panel-tab == 2 {
-                root.panel-open = false;
-            } else {
-                root.panel-tab = 2;
-                root.panel-open = true;
-            }
-            keys.focus();
-        }
+        compact: root.has-media;
         open-settings => {
             root.prefs-open = true;
         }
-        toggle-folder => {
-            if root.panel-open && root.panel-tab == 0 {
-                root.panel-open = false;
-            } else {
-                root.panel-tab = 0;
-                root.panel-open = true;
-            }
-            keys.focus();
-        }
         tab-activate(i) => {
+            root.video-sidebar-open = false;
             root.tab-activate(i);
             keys.focus();
         }
@@ -1341,7 +1377,7 @@ export component AppWindow inherits Window {
     ai-note := Rectangle {
         property <bool> on: false;
         x: root.width - root.panel-shown - self.width - 16px;
-        y: root.top-inset + 12px + (self.on ? 0px : -6px);
+        y: root.top-inset + (root.has-media ? 60px : 12px) + (self.on ? 0px : -6px);
         animate y { duration: Theme.show; easing: Ease.decelerate; }
         width: ai-row.preferred-width + 24px;
         height: 32px;
