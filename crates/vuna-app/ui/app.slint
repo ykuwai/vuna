@@ -172,6 +172,10 @@ export component AppWindow inherits Window {
     in-out property <int> panel-tab;        // 0 = same folder, 1 = chapters
     in property <string> folder-name;
     in property <[PanelItem]> panel-files;
+    // Where the playing video sits in `panel-files`, and a counter that goes up whenever the
+    // list should scroll to it again (the video or the list changed).
+    in property <int> panel-current: -1;
+    in property <int> panel-reveal;
     in property <[PanelItem]> panel-chapters;
     // The chapter rows in sight (for making their start frames first).
     out property <int> panel-first-row: side-panel.first-row;
@@ -699,6 +703,8 @@ export component AppWindow inherits Window {
                 border-radius: 20px;
                 background: Theme.over-plate;
                 volume := VolumeControl {
+                    // The slider's 72px would not fit beside the right group below this.
+                    can-open: bottom-bar.width >= 560px;
                     volume: root.volume;
                     muted: root.muted;
                     toggle-mute => {
@@ -779,7 +785,8 @@ export component AppWindow inherits Window {
             Rectangle {
                 horizontal-stretch: 1;
             }
-            // Right group: one pill for chapters, subtitles, settings and full screen.
+            // Right group: one pill for autoplay, the same-folder list, chapters, subtitles, settings and
+            // full screen (D-064).
             Rectangle {
                 horizontal-stretch: 0;
                 preferred-width: right-row.preferred-width;
@@ -790,6 +797,28 @@ export component AppWindow inherits Window {
                     padding-left: 4px;
                     padding-right: 4px;
                     spacing: 0px;
+                    if bottom-bar.width >= 520px: AutoplaySwitch {
+                        on: root.autoplay;
+                        clicked => {
+                            root.toggle-autoplay();
+                            keys.focus();
+                        }
+                    }
+                    if bottom-bar.width >= 480px: IconButton {
+                        button-width: 48px;
+                        icon: Icons.folder;
+                        label: root.panel-open && root.panel-tab == 0 ? @tr("Close videos in the same folder") : @tr("Show videos in the same folder");
+                        active: root.panel-open && root.panel-tab == 0;
+                        clicked => {
+                            if root.panel-open && root.panel-tab == 0 {
+                                root.panel-open = false;
+                            } else {
+                                root.panel-tab = 0;
+                                root.panel-open = true;
+                            }
+                            keys.focus();
+                        }
+                    }
                     if bottom-bar.width >= 440px: IconButton {
                         button-width: 48px;
                         icon: Icons.list;
@@ -801,13 +830,6 @@ export component AppWindow inherits Window {
                                 root.panel-tab = 1;
                                 root.panel-open = true;
                             }
-                            keys.focus();
-                        }
-                    }
-                    if bottom-bar.width >= 520px: AutoplaySwitch {
-                        on: root.autoplay;
-                        clicked => {
-                            root.toggle-autoplay();
                             keys.focus();
                         }
                     }
@@ -910,6 +932,8 @@ export component AppWindow inherits Window {
             root.panel-sort-pick(index);
         }
         files: root.panel-files;
+        current-row: root.panel-current;
+        reveal: root.panel-reveal;
         chapters: root.panel-chapters;
         rows-moved => {
             root.sync-tick();
@@ -946,25 +970,15 @@ export component AppWindow inherits Window {
         }
     }
 
-    // ---- top-right pill over a video: same-folder list and queue (D-061) ----
+    // ---- top-right pill over a video: the queue (D-061, D-064) ----
     corner-pill := VideoCornerPill {
-        visible: root.has-media && (root.controls-visible || self.opacity > 0);
+        visible: root.has-media && root.panel-queue.length > 0 && (root.controls-visible || self.opacity > 0);
         x: root.width - root.panel-shown - self.width - 12px;
         y: root.top-inset + 12px;
         opacity: root.controls-visible ? 1 : 0;
         animate opacity { duration: root.controls-visible ? Theme.show : Theme.hide; easing: root.controls-visible ? Ease.decelerate : Ease.accelerate; }
         queue-count: root.panel-queue.length;
-        folder-active: root.panel-open && root.panel-tab == 0;
         queue-active: root.panel-open && root.panel-tab == 2;
-        toggle-folder => {
-            if root.panel-open && root.panel-tab == 0 {
-                root.panel-open = false;
-            } else {
-                root.panel-tab = 0;
-                root.panel-open = true;
-            }
-            keys.focus();
-        }
         toggle-queue => {
             if root.panel-open && root.panel-tab == 2 {
                 root.panel-open = false;

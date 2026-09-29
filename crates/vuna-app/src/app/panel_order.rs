@@ -104,7 +104,9 @@ impl App {
             0 => self.reorder_folder(from, to),
             _ => return,
         }
+        self.reveal_quiet.set(true);
         self.sync();
+        self.reveal_quiet.set(false);
     }
 
     /// Drags in the folder list: the order shown becomes the folder's own order, kept in the

@@ -136,6 +136,10 @@ pub struct App {
     thumb_worker: Arc<AtomicBool>,
     /// What the side panel's file and queue rows were last built from (see `view::sync`).
     pub panel_sig: std::cell::Cell<u64>,
+    /// Hash of the same-folder list and the playing video, for scrolling the panel to it.
+    pub reveal_sig: std::cell::Cell<u64>,
+    /// Set while the user's own drag-and-drop reorder is applied: the list must not jump.
+    pub reveal_quiet: std::cell::Cell<bool>,
     /// Settings (shared with main.rs, so neither side saves a stale copy over the other).
     pub prefs: std::rc::Rc<std::cell::RefCell<crate::prefs::Prefs>>,
     /// The search box and its results page (see `app/search.rs`).
@@ -297,6 +301,8 @@ impl App {
             thumb_jobs: Arc::default(),
             thumb_worker: Arc::default(),
             panel_sig: Default::default(),
+            reveal_sig: Default::default(),
+            reveal_quiet: Default::default(),
             home_gen: Arc::default(),
             prefs: shared.prefs.clone(),
             search: Default::default(),

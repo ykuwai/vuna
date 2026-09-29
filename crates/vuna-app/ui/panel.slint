@@ -564,11 +564,36 @@ export component SidePanel inherits Rectangle {
     changed open => {
         root.rows-moved();
         root.sort-open = false;
+        // Opening jumps, without an animation, to the playing video.
+        if root.open {
+            root.reveal-current(false);
+        }
     }
     changed tab => {
         root.rows-moved();
         root.sort-open = false;
         root.drag-from = -1;
+        root.reveal-current(false);
+    }
+    // The same-folder list scrolls so that the playing video is the second row (the one before
+    // it is at the top). `reveal` is bumped from Rust when the playing video or the list
+    // itself changed, never for thumbnails or the sync tick, so the user's own scrolling is left
+    // alone. Not while a row is dragged; Rust does not bump it for the user's own drop.
+    in property <int> current-row: -1;
+    in property <int> reveal;
+    property <bool> smooth-scroll;
+    changed reveal => {
+        if root.drag-from < 0 {
+            root.reveal-current(root.open);
+        }
+    }
+    function reveal-current(smooth: bool) {
+        if root.tab != 0 {
+            return;
+        }
+        root.smooth-scroll = smooth;
+        flick.content-y = min(0px, max(flick.height - flick.content-height, -max(0, root.current-row - 1) * root.pitch));
+        root.smooth-scroll = false;
     }
     callback pick(int, int);               // mode, index
     callback rename(int, string, string);  // mode, row id, new name
@@ -770,6 +795,7 @@ export component SidePanel inherits Rectangle {
             interactive: false;
             vertical-stretch: 1;
             content-height: root.rows.length * root.pitch;
+            animate content-y { duration: root.smooth-scroll ? 200ms : 0ms; easing: Ease.standard; }
             // The rows sit at fixed places (a row and 2 px of space is one `pitch`), so that
             // while one is dragged the others can slide out of its way.
             list := Rectangle {

@@ -146,6 +146,23 @@ pub fn sync(app: &App) {
             queued,
         );
     }
+    // The same-folder list scrolls to the playing video when this changes: the list or the
+    // video, not the thumbnails or the queue, which come and go while the user scrolls.
+    let reveal_sig = {
+        use std::hash::{Hash, Hasher};
+        let mut h = std::collections::hash_map::DefaultHasher::new();
+        files.hash(&mut h);
+        current.hash(&mut h);
+        h.finish()
+    };
+    if reveal_sig != app.reveal_sig.get() {
+        app.reveal_sig.set(reveal_sig);
+        ui.set_panel_current(current.map_or(-1, |i| i as i32));
+        // A drag the user just dropped moves rows, not the list under the pointer.
+        if !app.reveal_quiet.get() {
+            ui.set_panel_reveal(ui.get_panel_reveal().wrapping_add(1));
+        }
+    }
     // The panel's title: the playlist the video was started from, else its folder.
     let in_playlist = app.panel_in_playlist();
     let folder_name = match &app.tab().context {

@@ -1231,11 +1231,11 @@ msgctxt "VideoCornerPill"
 msgid "Show the queue"
 msgstr "再生キューを表示"
 
-msgctxt "VideoCornerPill"
+msgctxt "AppWindow"
 msgid "Close videos in the same folder"
 msgstr "同じフォルダの動画を閉じる"
 
-msgctxt "VideoCornerPill"
+msgctxt "AppWindow"
 msgid "Show videos in the same folder"
 msgstr "同じフォルダの動画を表示"
 
