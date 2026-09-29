@@ -21,6 +21,8 @@ pub enum Target {
     /// A card or row on Home: `section` as in [`App::home_video`].
     HomeVideo {
         section: i32,
+        /// Its card, for renaming in place (see CardEdit).
+        index: usize,
         path: PathBuf,
     },
     /// A folder section on Home.
@@ -116,7 +118,11 @@ impl App {
                 None => return,
             },
             "item" => match self.home_video(a, index) {
-                Some(path) => Target::HomeVideo { section: a, path },
+                Some(path) => Target::HomeVideo {
+                    section: a,
+                    index,
+                    path,
+                },
                 None => return,
             },
             "home-folder" => match self.home.lock().unwrap().folders.get(first) {
@@ -719,6 +725,18 @@ impl App {
                     self.reveal(&p);
                 }
             }
+            // A Home card: its title turns into the field, in place.
+            ("rename-file", Target::HomeVideo { section, index, .. }) => {
+                if let Some(p) = path {
+                    let stem = p
+                        .file_stem()
+                        .map(|s| s.to_string_lossy().into_owned())
+                        .unwrap_or_default();
+                    let edit = ui.global::<crate::CardEdit>();
+                    edit.set_text(stem.into());
+                    edit.set_key(format!("{section}:{index}").into());
+                }
+            }
             ("rename-file", _) => {
                 if let Some(p) = path {
                     let stem = p
@@ -823,7 +841,7 @@ impl App {
                     self.open_in_new_tab(&p);
                 }
             }
-            ("remove-history", Target::HomeVideo { section, path }) => {
+            ("remove-history", Target::HomeVideo { section, path, .. }) => {
                 // Where the card is now (the list may have changed since the menu opened).
                 let index = {
                     let home = self.home.lock().unwrap();

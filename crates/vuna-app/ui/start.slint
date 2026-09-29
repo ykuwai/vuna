@@ -4,7 +4,7 @@ import { Theme, Ease } from "theme.slint";
 import { Icons } from "icons.slint";
 import { PanelItem } from "panel.slint";
 import { Hero, Intro } from "welcome.slint";
-import { PreviewState, VideoDrag } from "preview.slint";
+import { PreviewState, VideoDrag, CardEdit } from "preview.slint";
 import { PlaylistGrid, PlaylistTile } from "library.slint";
 
 export struct RecentItem {
@@ -102,6 +102,8 @@ component RecentCard inherits Rectangle {
     property <bool> dropped;
     // Carried out of the grid towards a playlist (see VideoDrag), when not reordering.
     property <bool> carrying;
+    // Its title is being renamed in place (see CardEdit).
+    property <bool> renaming: CardEdit.key == "\{root.section}:\{root.index}";
     property <bool> previewing: PreviewState.ready && PreviewState.key == "\{root.section}:\{root.index}";
     // Every touch area of the card: moving between them keeps the preview going. Also read by
     // CardGrid, which fades a card marked "not interested" until it is pointed at.
@@ -461,7 +463,8 @@ component RecentCard inherits Rectangle {
             }
         }
     }
-    Text {
+    // The title, or a field in its place while it's renamed (right-click, Rename).
+    if !root.renaming: Text {
         text: root.item.title;
         color: Theme.text;
         font-size: 14px;
@@ -469,6 +472,47 @@ component RecentCard inherits Rectangle {
         wrap: word-wrap;
         overflow: elide;
         max-height: 40px;
+    }
+    if root.renaming: Rectangle {
+        height: 32px;
+        border-radius: 6px;
+        border-width: 1.5px;
+        border-color: Theme.accent-ink;
+        background: Theme.field;
+        name-input := TextInput {
+            x: 8px;
+            width: parent.width - 16px;
+            text: CardEdit.text;
+            color: Theme.text;
+            font-size: 14px;
+            font-weight: 500;
+            single-line: true;
+            vertical-alignment: center;
+            selection-background-color: Theme.accent-ink.transparentize(60%);
+            init => {
+                self.focus();
+                self.select-all();
+            }
+            accepted => {
+                CardEdit.key = "";
+                CardEdit.commit(root.section, root.index, self.text);
+            }
+            key-pressed(e) => {
+                if e.text == Key.Escape {
+                    CardEdit.key = "";
+                    CardEdit.cancel();
+                    return accept;
+                }
+                reject
+            }
+            // Clicking elsewhere keeps what was typed, like a file manager.
+            changed has-focus => {
+                if !self.has-focus && root.renaming {
+                    CardEdit.key = "";
+                    CardEdit.commit(root.section, root.index, self.text);
+                }
+            }
+        }
     }
     Text {
         text: root.item.detail;

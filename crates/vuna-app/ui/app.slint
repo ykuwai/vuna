@@ -13,7 +13,7 @@ import { ContextMenu, ContextItem } from "context.slint";
 import { AppSidebar, SidebarPlaylist } from "sidebar.slint";
 import { PlaylistTile } from "library.slint";
 import { ShortcutsOverlay } from "shortcuts.slint";
-import { PreviewState, VideoDrag } from "preview.slint";
+import { PreviewState, VideoDrag, CardEdit } from "preview.slint";
 import { Preferences, AccentChoice } from "prefs.slint";
 // Inter for Latin letters and digits (times, sizes, names); characters it lacks (Japanese)
 // come from the system's fonts as before. SIL Open Font License, see assets/fonts.
@@ -22,7 +22,7 @@ import "../../../assets/fonts/Inter-Medium.ttf";
 import "../../../assets/fonts/Inter-SemiBold.ttf";
 import "../../../assets/fonts/Inter-Bold.ttf";
 
-export { Theme, Segment, Icons, PanelItem, MenuItem, ContextItem, RecentItem, TabItem, AccentChoice, FolderSection, SidebarFolder, SidebarPlaylist, PreviewState, VideoDrag, FolderTile, Crumb, PlaylistTile }
+export { Theme, Segment, Icons, PanelItem, MenuItem, ContextItem, RecentItem, TabItem, AccentChoice, FolderSection, SidebarFolder, SidebarPlaylist, PreviewState, VideoDrag, CardEdit, FolderTile, Crumb, PlaylistTile }
 
 // User-facing strings produced from Rust go through here so they are translated too.
 export global Strings {
@@ -179,6 +179,10 @@ export component AppWindow inherits Window {
     callback search-cancel;
     callback search-focused;
     callback sort-folder(int);
+    // Keys back to the player / Home shortcuts (after typing in a field).
+    public function focus-keys() {
+        keys.focus();
+    }
     public function focus-search() {
         titlebar.focus-search();
     }

@@ -66,3 +66,12 @@ export global VideoDrag {
         self.target = -1;
     }
 }
+
+// A Home card whose title is being renamed in place (right-click, Rename): "section:index" as
+// for PreviewState.key, "" for none, and the name to start from.
+export global CardEdit {
+    in-out property <string> key;
+    in-out property <string> text;
+    callback commit(int, int, string);          // section, index, the new name
+    callback cancel();
+}

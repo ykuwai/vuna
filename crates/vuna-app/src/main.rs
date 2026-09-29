@@ -741,6 +741,24 @@ fn main() -> Result<(), slint::PlatformError> {
         let a = app.clone();
         ui.on_open_folder_video(move |s, i| a.borrow_mut().open_card(s, i as usize));
         let a = app.clone();
+        let edit = ui.global::<CardEdit>();
+        edit.on_commit(move |section, index, name| {
+            let mut app = a.borrow_mut();
+            let ui = app.ui();
+            if let Some(path) = app.home_video(section, index as usize)
+                && app.rename_file_or_explain(&path, &name)
+            {
+                app.refresh_history();
+            }
+            ui.invoke_focus_keys();
+        });
+        let weak = ui.as_weak();
+        edit.on_cancel(move || {
+            if let Some(ui) = weak.upgrade() {
+                ui.invoke_focus_keys();
+            }
+        });
+        let a = app.clone();
         ui.on_drop_settled(move || a.borrow_mut().settle_sidebar_drop());
         let a = app.clone();
         ui.global::<VideoDrag>()
