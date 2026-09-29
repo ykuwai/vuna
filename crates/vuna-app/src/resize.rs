@@ -2,9 +2,9 @@
 //! opt-in timing trace (`VUNA_RESIZE_TRACE=1`).
 //!
 //! Pacing: every new size is drawn right away, in the same turn of the event loop, instead of
-//! waiting for the next tick of Slint's 60 Hz redraw timer; and while a resize is going on, a
-//! redraw that would only repeat the frame just drawn at the same size is dropped (the next
-//! size or the next timer tick draws). Each size then costs one frame instead of two, and with
+//! waiting for the next tick of Slint's 60 Hz redraw timer; and on X11, while a resize is going
+//! on, a redraw that would only repeat the frame just drawn at the same size is postponed (the
+//! next size usually draws first). Each size then costs one frame instead of two, and with
 //! the X11 sync protocol ([`crate::x11_sync`]) the window manager waits for exactly that frame.
 //!
 //! Trace: every line goes to stderr with the time since the first size of the current resize
@@ -75,6 +75,8 @@ pub struct Pacer {
     armed: Cell<Option<(u64, Instant, bool)>>,
     answer_queued: Cell<bool>,
     fallback: slint::Timer,
+    /// Redraws after a dropped repeat, if no frame came in the meantime.
+    catch_up: slint::Timer,
     /// End and size of the last frame (its start while it is being drawn).
     last_frame: Cell<Option<(Instant, (u32, u32))>>,
 }
@@ -89,6 +91,7 @@ impl Pacer {
             armed: Cell::new(None),
             answer_queued: Cell::new(false),
             fallback: slint::Timer::default(),
+            catch_up: slint::Timer::default(),
             last_frame: Cell::new(None),
         })
     }
@@ -124,8 +127,25 @@ impl Pacer {
             }
             E::RedrawRequested => {
                 on_redraw_requested();
-                if self.is_repeat(window) {
+                if let Some(wait) = self.repeat_wait(window) {
                     note(|| "dropped a repeat redraw".into());
+                    // Whatever changed still gets drawn: ask again once the wait is over,
+                    // unless a frame comes first (the next size).
+                    let frame = self.last_frame.get().map(|(at, _)| at);
+                    let pacer = Rc::downgrade(self);
+                    self.catch_up
+                        .start(slint::TimerMode::SingleShot, wait, move || {
+                            let Some(p) = pacer.upgrade() else { return };
+                            if p.last_frame.get().map(|(at, _)| at) != frame {
+                                return;
+                            }
+                            if let Some(ui) = p.ui.upgrade() {
+                                ui.window()
+                                    .with_winit_window(|w: &winit::window::Window| {
+                                        w.request_redraw()
+                                    });
+                            }
+                        });
                     return EventResult::PreventDefault;
                 }
             }
@@ -135,21 +155,27 @@ impl Pacer {
     }
 
     /// Whether a redraw now would only draw the frame just drawn again, mid-resize.
-    fn is_repeat(&self, window: &slint::Window) -> bool {
-        let Some(ui) = self.ui.upgrade() else {
-            return false;
-        };
+    /// If so, how long until it may draw.
+    ///
+    /// Only with the X11 sync protocol: there, X's Expose events and Slint's 60 Hz redraw timer
+    /// both ask for frames, and a repeat frame delays the WM's next size. Wayland paces redraws
+    /// with frame callbacks, and Windows and macOS drive live resizing themselves.
+    fn repeat_wait(&self, window: &slint::Window) -> Option<Duration> {
+        if self.sync.borrow().is_none() {
+            return None;
+        }
+        let ui = self.ui.upgrade()?;
         if !ui.global::<WindowResize>().get_active() {
-            return false;
+            return None;
         }
         // A size change waiting for its frame always draws.
         if self.armed.get().is_some_and(|(_, _, drawn)| !drawn) {
-            return false;
+            return None;
         }
         let size = window.size();
-        self.last_frame.get().is_some_and(|(at, drawn)| {
-            drawn == (size.width, size.height) && at.elapsed() < MIN_REPEAT
-        })
+        let (at, drawn) = self.last_frame.get()?;
+        let since = at.elapsed();
+        (drawn == (size.width, size.height) && since < MIN_REPEAT).then(|| MIN_REPEAT - since)
     }
 
     /// Moves a request noted by the Xlib hook over to us.
