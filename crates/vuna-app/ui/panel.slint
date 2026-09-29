@@ -385,6 +385,10 @@ export component SidePanel inherits Rectangle {
     out property <int> last-row: max(0, Math.floor((-flick.content-y + flick.height) / 72px));
     changed first-row => { root.rows-moved(); }
     changed last-row => { root.rows-moved(); }
+    // Opening the list (or switching to it) asks for the frames too: a paused video brings no
+    // other refresh that would.
+    changed open => { root.rows-moved(); }
+    changed tab => { root.rows-moved(); }
     callback pick(int, int);               // mode, index
     callback rename(int, string, string);  // mode, row id, new name
     callback remove(int, string);          // mode, row id
