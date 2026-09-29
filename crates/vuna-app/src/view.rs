@@ -471,8 +471,11 @@ pub fn track_label(t: &Track, external_mark: &str) -> String {
     label
 }
 
-/// Replaces a list model only when its rows changed. `sync` runs on every position update;
-/// rebuilding list rows that often would drop clicks that straddle a rebuild and flicker hovers.
+/// Brings a list model up to `rows`, touching only the rows that changed. `sync` runs on every
+/// position update; replacing the model would rebuild every row's elements, dropping a click
+/// that straddles the rebuild and flickering hovers. Rows are updated in place for that reason,
+/// and also because `slint::Image` never compares equal when empty, so a row holding one always
+/// looks changed.
 fn set_model<T: Clone + PartialEq + 'static>(
     ui: &AppWindow,
     get: fn(&AppWindow) -> ModelRc<T>,
@@ -481,9 +484,20 @@ fn set_model<T: Clone + PartialEq + 'static>(
 ) {
     use slint::Model;
     let current = get(ui);
-    let same = current.row_count() == rows.len() && current.iter().zip(&rows).all(|(a, b)| a == *b);
-    if !same {
+    let Some(model) = current.as_any().downcast_ref::<VecModel<T>>() else {
         set(ui, ModelRc::new(VecModel::from(rows)));
+        return;
+    };
+    let len = rows.len();
+    for (i, row) in rows.into_iter().enumerate() {
+        if i >= model.row_count() {
+            model.push(row);
+        } else if model.row_data(i).as_ref() != Some(&row) {
+            model.set_row_data(i, row);
+        }
+    }
+    while model.row_count() > len {
+        model.remove(model.row_count() - 1);
     }
 }
 
