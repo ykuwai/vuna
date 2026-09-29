@@ -758,3 +758,7 @@ msgstr "ドロップしてフォルダを開く"
 msgctxt "Strings"
 msgid "Added to your folders"
 msgstr "フォルダに追加しました"
+
+msgctxt "ShortcutsOverlay"
+msgid "Folder above (folder page)"
+msgstr "ひとつ上のフォルダ（フォルダページ）"
