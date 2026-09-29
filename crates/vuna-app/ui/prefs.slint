@@ -231,6 +231,8 @@ export component Preferences inherits Rectangle {
     in property <string> mcp-status;
     in property <bool> mcp-enabled: true;
     callback toggle-mcp;
+    in property <bool> ambient-mode: true;
+    callback toggle-ambient;
     callback pick-accent(int);
     callback copy-claude;
     callback copy-json;
@@ -367,6 +369,30 @@ export component Preferences inherits Rectangle {
                             horizontal-alignment: center;
                         }
                     }
+                }
+
+                Rectangle {
+                    height: 1px;
+                    background: Theme.divider;
+                }
+
+                // ---- Ambient mode ----
+                HorizontalLayout {
+                    spacing: 12px;
+                    Heading {
+                        horizontal-stretch: 1;
+                        text: @tr("Ambient mode");
+                    }
+                    Toggle {
+                        y: (parent.height - self.height) / 2;
+                        on: root.ambient-mode;
+                        toggled => {
+                            root.toggle-ambient();
+                        }
+                    }
+                }
+                Note {
+                    text: @tr("The colors of the picture softly light the black bars around a video. Not in full screen.");
                 }
 
                 Rectangle {

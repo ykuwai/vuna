@@ -1,0 +1,105 @@
+// Ambient mode: a soft glow of the picture's colors in the letterbox bars around the video
+// (see src/ambient.rs). Drawn over the black bars only, under the controls.
+
+import { Theme } from "theme.slint";
+
+// One bar: the glow image is placed over the bar's neighborhood and clipped to the bar, then
+// darkened toward the window's edge so the light reads as falling off with distance.
+component Bar inherits Rectangle {
+    in property <image> frame;
+    // The glow image's rectangle, in the parent's coordinates.
+    in property <length> gx;
+    in property <length> gy;
+    in property <length> gw;
+    in property <length> gh;
+    // Gradient angle that runs from the picture's edge (transparent) outward (dark).
+    in property <angle> away;
+    clip: true;
+    visible: self.width > 0.5px && self.height > 0.5px;
+
+    Image {
+        x: root.gx - root.x;
+        y: root.gy - root.y;
+        width: root.gw;
+        height: root.gh;
+        source: root.frame;
+        image-fit: fill;
+    }
+    Rectangle {
+        background: @linear-gradient(root.away, Theme.video.transparentize(1) 0%, Theme.video.transparentize(0.2) 100%);
+    }
+}
+
+export component AmbientGlow inherits Rectangle {
+    in property <image> frame;
+    // Width over height of the picture, 0 when there is nothing to light.
+    in property <float> aspect;
+    in property <bool> active;
+
+    // Where the picture sits (mpv fits it and centers it).
+    property <length> vw: root.aspect > 0 ? min(root.width, root.height * root.aspect) : root.width;
+    property <length> vh: root.aspect > 0 ? min(root.height, root.width / root.aspect) : root.height;
+    property <length> bar-x: (root.width - root.vw) / 2;
+    property <length> bar-y: (root.height - root.vh) / 2;
+    // The glow image is the picture stretched past its edges by the thickest bar, so every bar
+    // is covered by light that is the picture's own colors, very blurred.
+    property <length> reach: max(root.bar-x, root.bar-y);
+    property <length> gx: root.bar-x - root.reach;
+    property <length> gy: root.bar-y - root.reach;
+    property <length> gw: root.vw + 2 * root.reach;
+    property <length> gh: root.vh + 2 * root.reach;
+
+    background: transparent;
+    opacity: root.active && root.aspect > 0 ? Theme.ambient-opacity : 0;
+    animate opacity { duration: 600ms; easing: ease-in-out; }
+    visible: self.opacity > 0.005;
+
+    Bar {   // top
+        x: 0px;
+        y: 0px;
+        width: root.width;
+        height: root.bar-y;
+        frame: root.frame;
+        gx: root.gx;
+        gy: root.gy;
+        gw: root.gw;
+        gh: root.gh;
+        away: 0deg;
+    }
+    Bar {   // bottom
+        x: 0px;
+        y: root.height - root.bar-y - 1px;   // 1px over the picture: mpv rounds its edge
+        width: root.width;
+        height: root.bar-y + 1px;
+        frame: root.frame;
+        gx: root.gx;
+        gy: root.gy;
+        gw: root.gw;
+        gh: root.gh;
+        away: 180deg;
+    }
+    Bar {   // left
+        x: 0px;
+        y: root.bar-y;
+        width: root.bar-x;
+        height: root.vh;
+        frame: root.frame;
+        gx: root.gx;
+        gy: root.gy;
+        gw: root.gw;
+        gh: root.gh;
+        away: 270deg;
+    }
+    Bar {   // right
+        x: root.width - root.bar-x - 1px;
+        y: root.bar-y;
+        width: root.bar-x + 1px;
+        height: root.vh;
+        frame: root.frame;
+        gx: root.gx;
+        gy: root.gy;
+        gw: root.gw;
+        gh: root.gh;
+        away: 90deg;
+    }
+}

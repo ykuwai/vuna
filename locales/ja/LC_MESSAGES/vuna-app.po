@@ -304,6 +304,14 @@ msgid "Cancel"
 msgstr "キャンセル"
 
 msgctxt "Preferences"
+msgid "Ambient mode"
+msgstr "アンビエントモード"
+
+msgctxt "Preferences"
+msgid "The colors of the picture softly light the black bars around a video. Not in full screen."
+msgstr "映像の色が、動画のまわりの黒い帯をやわらかく照らします。全画面では働きません。"
+
+msgctxt "Preferences"
 msgid "The assistant starts vuna if it isn't running."
 msgstr "vuna が起動していないときは、AI からの操作で自動的に起動します。"
 

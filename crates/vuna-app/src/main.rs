@@ -1,6 +1,7 @@
 // No console window on Windows release builds.
 #![cfg_attr(all(windows, not(debug_assertions)), windows_subsystem = "windows")]
 
+mod ambient;
 mod app;
 mod appearance;
 mod chapter_thumbs;
@@ -179,6 +180,7 @@ fn main() -> Result<(), slint::PlatformError> {
         let app = app.clone();
         let weak = ui.as_weak();
         let surface: Rc<RefCell<Option<surface::VideoSurface>>> = Rc::default();
+        let ambient: Rc<RefCell<ambient::Ambient>> = Rc::default();
         ui.window()
             .set_rendering_notifier(move |state, api| {
                 let Ok(mut app) = app.try_borrow_mut() else {
@@ -222,6 +224,16 @@ fn main() -> Result<(), slint::PlatformError> {
                                         width,
                                         height,
                                         false,
+                                    );
+                                    let aspect = app.tab().state.media.as_ref().and_then(|m| {
+                                        Some(m.width? as f32 / m.height?.max(1) as f32)
+                                    });
+                                    ambient.borrow_mut().frame(
+                                        s,
+                                        &ui,
+                                        &weak,
+                                        aspect,
+                                        (width, height),
                                     );
                                     s.restore_window_target(size.width, size.height);
                                 }
@@ -718,6 +730,18 @@ fn main() -> Result<(), slint::PlatformError> {
             a.borrow_mut().set_preview_captions(on);
         });
         ui.set_mcp_enabled(!prefs.borrow().mcp_disabled);
+        ui.set_ambient_mode(!prefs.borrow().ambient_off);
+        let p = prefs.clone();
+        let weak = ui.as_weak();
+        ui.on_toggle_ambient(move || {
+            let on = p.borrow().ambient_off;
+            p.borrow_mut().ambient_off = !on;
+            p.borrow().save();
+            if let Some(ui) = weak.upgrade() {
+                ui.set_ambient_mode(on);
+                ui.window().request_redraw();
+            }
+        });
         if let Some(w) = prefs.borrow().sidebar_width {
             ui.set_sidebar_width(w.clamp(200.0, 400.0));
         }
