@@ -65,6 +65,18 @@ impl App {
         }
         ui.set_menu_open(false);
         ui.set_settings_open(false);
+        if ui.get_has_media() {
+            // A video tab has no search box (D-061): go to the browse tab last in front, and
+            // focus the box once the title bar has grown its toolbar row back.
+            self.enter_browse(self.active_browse);
+            let weak = self.ui.clone();
+            slint::Timer::single_shot(std::time::Duration::ZERO, move || {
+                if let Some(ui) = weak.upgrade() {
+                    ui.invoke_focus_search();
+                }
+            });
+            return;
+        }
         ui.invoke_focus_search();
     }
 

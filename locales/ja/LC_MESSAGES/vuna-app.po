@@ -1215,19 +1215,19 @@ msgctxt "TitleBar"
 msgid "Close vuna"
 msgstr "vuna を閉じる"
 
-msgctxt "TitleBar"
+msgctxt "VideoCornerPill"
 msgid "Close the queue"
 msgstr "再生キューを閉じる"
 
-msgctxt "TitleBar"
+msgctxt "VideoCornerPill"
 msgid "Show the queue"
 msgstr "再生キューを表示"
 
-msgctxt "TitleBar"
+msgctxt "VideoCornerPill"
 msgid "Close videos in the same folder"
 msgstr "同じフォルダの動画を閉じる"
 
-msgctxt "TitleBar"
+msgctxt "VideoCornerPill"
 msgid "Show videos in the same folder"
 msgstr "同じフォルダの動画を表示"
 

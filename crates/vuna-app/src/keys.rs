@@ -156,8 +156,13 @@ pub fn handle(app: &mut App, text: &str, ctrl: bool, shift: bool, alt: bool, met
         return true;
     }
     // Ctrl+B: sidebar (VS Code convention).
+    // Over a video the sidebar takes no room: it slides over the picture and goes again (D-061).
     if cmd && text.eq_ignore_ascii_case("b") {
-        ui.set_sidebar_collapsed(!ui.get_sidebar_collapsed());
+        if ui.get_has_media() {
+            ui.set_video_sidebar_open(!ui.get_video_sidebar_open());
+        } else {
+            ui.set_sidebar_collapsed(!ui.get_sidebar_collapsed());
+        }
         return true;
     }
     if cmd && text.eq_ignore_ascii_case("w") {
@@ -336,6 +341,8 @@ fn escape(app: &mut App) -> bool {
         ui.set_shortcuts_open(false);
     } else if ui.get_settings_open() && ui.get_has_media() {
         ui.set_settings_open(false);
+    } else if ui.get_video_sidebar_open() && ui.get_has_media() {
+        ui.set_video_sidebar_open(false);
     } else if ui.get_panel_open() && ui.get_has_media() {
         ui.set_panel_open(false);
     } else if app.on_search_page() {
