@@ -58,6 +58,8 @@ pub struct App {
     pub jump_streak: (f64, Instant),
     pub last_key: Instant,
     pub pointer_inside: bool,
+    /// Where the pointer is in the window (logical), while it is inside.
+    pub pointer: std::rc::Rc<std::cell::Cell<Option<slint::LogicalPosition>>>,
     pub last_click: Option<Instant>,
     /// Clicks are ignored until then, right after a double click: the window switching to
     /// full screen can deliver one more release event.
@@ -114,12 +116,16 @@ pub struct App {
     pub folder_queue: Arc<Mutex<Option<PathBuf>>>,
     /// Files to open as tabs, from the file dialog and from later launches (see `instance`).
     pub open_queue: Arc<Mutex<Vec<PathBuf>>>,
-    /// Closed tabs wait here until the next frame: their mpv render contexts must be freed
-    /// while the window's GL context is current.
-    pub graveyard: Vec<Tab>,
+    /// Closed tabs (and when they closed) wait here: their mpv render contexts must be freed
+    /// while the window's GL context is current, which stalls the UI thread for a moment, so
+    /// it waits until the tab strip's close animation has played (see `retire_closed_tabs`).
+    graveyard: Vec<(Instant, Tab)>,
     /// Files and folders being dragged onto the window, and the drop in progress.
     drop: drop::DropState,
 }
+
+/// How long a closed tab keeps its player: past the strip's close animation (`Theme.tab-motion`).
+const RETIRE_AFTER: Duration = Duration::from_millis(300);
 
 impl App {
     pub fn new(ui: &AppWindow, dirty: Arc<AtomicBool>) -> Result<Self, String> {
@@ -134,6 +140,7 @@ impl App {
             jump_streak: (0.0, Instant::now()),
             last_key: Instant::now() - CONTROLS_TIMEOUT,
             pointer_inside: false,
+            pointer: Default::default(),
             last_click: None,
             ignore_clicks_until: Instant::now(),
             last_scrub: Instant::now(),
@@ -1161,7 +1168,14 @@ impl App {
         if self.tabs.len() > 1 {
             let tab = self.tabs.remove(index);
             tab.apply(PlayerCommand::Stop);
-            self.graveyard.push(tab);
+            self.graveyard.push((Instant::now(), tab));
+            // A frame after the animation, so that the tab is retired even when nothing moves.
+            let ui = self.ui.clone();
+            slint::Timer::single_shot(RETIRE_AFTER + Duration::from_millis(20), move || {
+                if let Some(ui) = ui.upgrade() {
+                    ui.window().request_redraw();
+                }
+            });
             self.active = if old_active > index {
                 old_active - 1
             } else if was_active {
@@ -1179,6 +1193,25 @@ impl App {
             self.tab_mut().reset_media();
             self.apply(PlayerCommand::Stop);
             self.go_home();
+        }
+    }
+
+    /// Disposes of closed tabs; call with the window's GL context current. Tabs closed less than
+    /// `RETIRE_AFTER` ago wait unless `all` (the window is going away).
+    pub fn retire_closed_tabs(&mut self, all: bool) {
+        if self.graveyard.is_empty() {
+            return;
+        }
+        let (due, wait): (Vec<_>, Vec<_>) = std::mem::take(&mut self.graveyard)
+            .into_iter()
+            .partition(|(closed, _)| all || closed.elapsed() >= RETIRE_AFTER);
+        self.graveyard = wait;
+        for (_, tab) in due {
+            if all {
+                drop(tab);
+            } else {
+                tab.retire();
+            }
         }
     }
 
@@ -1294,6 +1327,11 @@ impl App {
             .collect()
     }
 
+    /// Index of the tab with this id, if it is still open and holds a video (a strip entry).
+    pub fn open_tab_by_id(&self, id: TabId) -> Option<usize> {
+        self.tabs.iter().position(|t| t.id == id && t.loaded)
+    }
+
     /// A tab going to the background pauses and remembers where it was.
     fn pause_active(&mut self) {
         self.save_position(true);
@@ -1310,13 +1348,13 @@ impl App {
         self.poke();
     }
 
-    /// Tab strip entries: `(tab index, label, visible)` for tabs holding a video.
-    pub fn tab_strip(&self) -> Vec<(usize, String, bool)> {
+    /// Tab strip entries: `(tab id, label, visible)` for tabs holding a video.
+    pub fn tab_strip(&self) -> Vec<(TabId, String, bool)> {
         self.open_tab_indices()
             .into_iter()
             .map(|i| {
                 (
-                    i,
+                    self.tabs[i].id,
                     self.tabs[i].label(),
                     i == self.active && !self.showing_home,
                 )

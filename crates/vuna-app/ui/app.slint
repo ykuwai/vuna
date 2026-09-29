@@ -85,6 +85,8 @@ export component AppWindow inherits Window {
     in property <bool> fullscreen;
     in property <bool> is-maximized;
     in property <[TabItem]> tab-items;
+    in property <int> tab-count;            // tab-items that aren't shrinking away
+    in property <int> tab-active-row: -1;   // the visible tab's row in tab-items
     in property <bool> controls-visible: true;
     in property <bool> cursor-hidden;
     in property <bool> drop-hover;          // files are being dragged over the window
@@ -195,8 +197,8 @@ export component AppWindow inherits Window {
     callback panel-star(string);
     callback detect-scenes;
     in property <string> scene-status;
-    callback tab-activate(int);
-    callback tab-close(int);
+    callback tab-activate(int);             // by tab id
+    callback tab-close(int);                // by tab id
     callback new-tab;
     callback window-drag;
     callback window-minimize;
@@ -657,6 +659,8 @@ export component AppWindow inherits Window {
         // Always a solid bar, like a browser's tab strip; only full screen hides it.
         solid: true;
         tabs: root.tab-items;
+        tab-count: root.tab-count;
+        active-row: root.tab-active-row;
         home-active: !root.has-media;
         show-folder: root.has-media;
         folder-active: root.panel-open && root.panel-tab == 0;

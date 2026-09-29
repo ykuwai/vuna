@@ -23,7 +23,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::{Duration, Instant};
-use vuna_core::{PlayerCommand, SeekTarget};
+use vuna_core::{PlayerCommand, SeekTarget, TabId};
 
 slint::include_modules!();
 
@@ -247,8 +247,9 @@ fn main() -> Result<(), slint::PlatformError> {
                                     });
                                 }
                             }
-                            // Closed tabs free their render contexts while GL is current.
-                            app.graveyard.clear();
+                            // Closed tabs free their render contexts while GL is current, once
+                            // the tab strip has animated them away.
+                            app.retire_closed_tabs(false);
                         }
                     }
                     (slint::RenderingState::RenderingTeardown, _) => {
@@ -258,7 +259,7 @@ fn main() -> Result<(), slint::PlatformError> {
                         if let Some(p) = app.preview.as_mut() {
                             p.release_gl();
                         }
-                        app.graveyard.clear();
+                        app.retire_closed_tabs(true);
                         if let Some(mut s) = surface.borrow_mut().take() {
                             s.release();
                         }
@@ -278,15 +279,23 @@ fn main() -> Result<(), slint::PlatformError> {
                 return EventResult::Propagate;
             };
             match event {
-                E::CursorMoved { .. } => {
+                E::CursorMoved { position, .. } => {
                     app.pointer_inside = true;
+                    let scale = app.ui().window().scale_factor();
+                    app.pointer.set(Some(slint::LogicalPosition::new(
+                        position.x as f32 / scale,
+                        position.y as f32 / scale,
+                    )));
                     app.poke();
                 }
                 E::CursorEntered { .. } => {
                     app.pointer_inside = true;
                     app.poke();
                 }
-                E::CursorLeft { .. } => app.pointer_inside = false,
+                E::CursorLeft { .. } => {
+                    app.pointer_inside = false;
+                    app.pointer.set(None);
+                }
                 E::HoveredFile(path) => app.drop_event(app::DropEvent::Hovered(path.clone())),
                 E::HoveredFileCancelled => app.drop_event(app::DropEvent::Cancelled),
                 E::DroppedFile(path) => app.drop_event(app::DropEvent::Dropped(path.clone())),
@@ -381,17 +390,18 @@ fn main() -> Result<(), slint::PlatformError> {
         let a = app.clone();
         ui.on_open_file(move || a.borrow().open_dialog());
         let a = app.clone();
-        // Strip positions map to tab indices (the strip lists only tabs holding a video).
-        ui.on_tab_activate(move |i| {
+        // The strip names tabs by id: a closed tab keeps its row while it shrinks away, so
+        // strip positions don't map to tab indices. A tab already gone is ignored.
+        ui.on_tab_activate(move |id| {
             let mut app = a.borrow_mut();
-            if let Some(&index) = app.open_tab_indices().get(i as usize) {
+            if let Some(index) = app.open_tab_by_id(id as TabId) {
                 app.activate_tab(index);
             }
         });
         let a = app.clone();
-        ui.on_tab_close(move |i| {
+        ui.on_tab_close(move |id| {
             let mut app = a.borrow_mut();
-            if let Some(&index) = app.open_tab_indices().get(i as usize) {
+            if let Some(index) = app.open_tab_by_id(id as TabId) {
                 app.close_tab_at(index);
             }
         });
