@@ -4,18 +4,30 @@
 import { Theme, Ease, WindowResize } from "theme.slint";
 import { Icons } from "icons.slint";
 
+// Window caption button. Windows and macOS get the wide, flat rectangle as tall as the bar
+// with a thin 10px glyph (Windows 11); Linux gets a small round button like GNOME's.
 component WindowButton inherits Rectangle {
     in property <image> icon;
     in property <bool> danger;   // the close button turns red on hover
+    in property <bool> round;
     callback clicked;
     out property <bool> hovered: ta.has-hover;
-    width: 46px;
-    background: ta.pressed ? (root.danger ? Theme.close-pressed : Theme.pressed) : ta.has-hover ? (root.danger ? Theme.close-hover : Theme.hover-strong) : transparent;
-    animate background { duration: Theme.quick; }
+    width: root.round ? 32px : 46px;
+    Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+        width: root.round ? 24px : parent.width;
+        height: root.round ? 24px : parent.height;
+        border-radius: root.round ? 12px : 0px;
+        background: ta.pressed ? (root.danger ? Theme.close-pressed : Theme.pressed) : ta.has-hover ? (root.danger ? Theme.close-hover : Theme.hover-strong) : transparent;
+        animate background { duration: Theme.quick; }
+    }
     Image {
         source: root.icon;
-        width: 18px;
-        height: 18px;
+        // The icon files leave a margin around the glyph, so the box is about twice the
+        // glyph: 10px glyphs on Windows, smaller ones in the round buttons.
+        width: root.round ? 16px : 20px;
+        height: self.width;
         colorize: ta.has-hover && root.danger ? Theme.close-glyph : Theme.window-glyph;
     }
     ta := TouchArea {
@@ -173,15 +185,14 @@ component MoveArea inherits TouchArea {
     }
 }
 
-// The search box (`/`), a pill like YouTube's. It widens while focused; in a narrow window it
-// is only its icon until then. Keys that belong to the results (↑ ↓ Enter Esc) are taken here
+// The search box (`/`), a pill like YouTube's, centered in the bar (D-048). The magnifier is
+// always visible. Its width and position come from the title bar. When the bar is too narrow
+// for a box it is only the magnifier (`compact`) until focused. Keys that belong to the results (↑ ↓ Enter Esc) are taken here
 // before the text field sees them; everything else is typing (IME composition included), and
 // the player's shortcuts never see it because focus is in the field.
 component SearchBox inherits Rectangle {
     in-out property <string> text;
     in property <bool> compact;
-    in property <length> idle-width: 240px;
-    in property <length> open-width: 360px;
     out property <bool> active: input.has-focus;
     callback edited(string);
     callback submit;
@@ -195,11 +206,8 @@ component SearchBox inherits Rectangle {
     }
 
     property <bool> hovered: ta.has-hover;
-    width: root.active ? root.open-width : root.compact ? 28px : root.idle-width;
-    // The idle width follows the window's: no easing while the window is resized.
-    animate width { duration: WindowResize.active ? 0ms : Theme.hover; easing: Ease.standard; }
-    height: 28px;
-    border-radius: 14px;
+    height: 40px;
+    border-radius: 20px;
     clip: true;
     background: root.active ? Theme.field : root.hovered ? Theme.field-hover : Theme.well;
     border-width: 1px;
@@ -214,22 +222,23 @@ component SearchBox inherits Rectangle {
         }
     }
     Image {
-        x: root.compact && !root.active ? (parent.width - self.width) / 2 : 10px;
+        x: root.compact && !root.active ? (parent.width - self.width) / 2 : 14px;
+        y: (parent.height - self.height) / 2;
         source: Icons.search;
-        width: 16px;
-        height: 16px;
+        width: 20px;
+        height: 20px;
         colorize: root.active ? Theme.text : Theme.icon-muted;
     }
     if root.text == "" && !(root.compact && !root.active): Text {
-        x: 34px;
+        x: 44px;
         text: @tr("Search");
         color: Theme.text-muted;
-        font-size: 13px;
+        font-size: 14px;
         vertical-alignment: center;
     }
     keys := FocusScope {
-        x: 34px;
-        width: parent.width - 34px - (root.text != "" ? 30px : 10px);
+        x: 44px;
+        width: parent.width - 44px - (root.text != "" ? 34px : 14px);
         visible: !(root.compact && !root.active);
         capture-key-pressed(e) => {
             if e.text == Key.Escape {
@@ -253,7 +262,7 @@ component SearchBox inherits Rectangle {
         input := TextInput {
             text <=> root.text;
             color: Theme.text;
-            font-size: 13px;
+            font-size: 14px;
             vertical-alignment: center;
             single-line: true;
             selection-background-color: Theme.selection;
@@ -270,10 +279,11 @@ component SearchBox inherits Rectangle {
     }
     // "/" says how to get here, like GitHub's search box.
     if root.text == "" && !root.active && !root.compact: Rectangle {
-        x: parent.width - self.width - 8px;
-        width: 18px;
-        height: 18px;
-        border-radius: 4px;
+        x: parent.width - self.width - 14px;
+        y: (parent.height - self.height) / 2;
+        width: 20px;
+        height: 20px;
+        border-radius: 5px;
         border-width: 1px;
         border-color: Theme.key-border;
         Text {
@@ -283,10 +293,11 @@ component SearchBox inherits Rectangle {
         }
     }
     if root.text != "": Rectangle {
-        x: parent.width - self.width - 5px;
-        width: 22px;
-        height: 22px;
-        border-radius: 11px;
+        x: parent.width - self.width - 8px;
+        y: (parent.height - self.height) / 2;
+        width: 26px;
+        height: 26px;
+        border-radius: 13px;
         background: clear-ta.has-hover ? Theme.pressed : transparent;
         Image {
             source: Icons.close;
@@ -316,6 +327,8 @@ export component TitleBar inherits Rectangle {
     in property <bool> home-active;
     in property <bool> show-folder;
     in property <bool> folder-active;
+    /// Round GNOME-style caption buttons (Linux) instead of Windows-style rectangles.
+    in property <bool> round-caption;
     in property <int> queue-count;         // shown as a button with a count when > 0
     in property <bool> queue-active;
     in-out property <string> search-text;
@@ -343,7 +356,7 @@ export component TitleBar inherits Rectangle {
     callback close;
     out property <bool> hovered: drag-area.has-hover || min-btn.hovered || max-btn.hovered || close-btn.hovered;
 
-    height: 36px;
+    height: 52px;
     background: root.solid ? Theme.bg : @linear-gradient(180deg, Theme.over-scrim 0%, transparent 100%);
 
     // Dragging the empty part of the bar moves the window; double-click maximizes.
@@ -356,7 +369,25 @@ export component TitleBar inherits Rectangle {
         }
     }
 
+    // Bar geometry (D-048). `right-w` is the icons and window buttons at the right edge. The
+    // search box is centered on the window and shrinks as the tabs and those buttons need
+    // room: the tab zone keeps at least 120px, and 12px separates it from the box.
+    property <length> right-w: right-row.preferred-width;
+    property <length> box-avail: root.width - 2 * max(44px + 120px + 12px, root.right-w + 12px);
+    // Under 200px there is no box, only the magnifier button next to the icons.
+    property <bool> search-compact: root.box-avail < 200px;
+    property <length> box-w: min(560px, root.box-avail);
+    // While focused, the compact button opens a box over the tab strip's right end.
+    property <length> open-w: clamp(root.width - root.right-w - 60px, 200px, 360px);
+    property <length> search-w: !root.search-compact ? root.box-w : search.active ? root.open-w : 40px;
+    property <length> search-x: !root.search-compact ? (root.width - root.box-w) / 2 : root.width - root.right-w - 4px - root.search-w;
+    // Left of the tabs' end: everything up to the box (or its button).
+    property <length> left-w: !root.search-compact ? root.search-x - 12px : root.width - root.right-w - 4px - 40px - 8px;
+
     HorizontalLayout {
+        x: 0px;
+        width: root.left-w;
+        height: parent.height;
         padding-left: 6px;
         spacing: 6px;
         // Home: recently watched and the last folder. Always here, left of the tabs.
@@ -475,28 +506,12 @@ export component TitleBar inherits Rectangle {
                 }
             }
         }
-        search := SearchBox {
-            y: (parent.height - 28px) / 2;
-            compact: root.width < 760px;
-            idle-width: clamp(root.width * 0.2, 180px, 280px);
-            open-width: clamp(root.width * 0.34, 200px, 440px);
-            text <=> root.search-text;
-            edited(t) => {
-                root.search-edited(t);
-            }
-            submit => {
-                root.search-submit();
-            }
-            cancel => {
-                root.search-cancel();
-            }
-            step(d) => {
-                root.search-step(d);
-            }
-            focused => {
-                root.search-focused();
-            }
-        }
+    }
+
+    right-row := HorizontalLayout {
+        x: root.width - root.right-w;
+        width: root.right-w;
+        height: parent.height;
         // Up next: the queue (only while it has videos).
         if root.queue-count > 0: Rectangle {
             width: queue-row.preferred-width + 16px;
@@ -570,23 +585,50 @@ export component TitleBar inherits Rectangle {
             width: 6px;
         }
         min-btn := WindowButton {
+            round: root.round-caption;
             icon: Icons.minimize;
             clicked => {
                 root.minimize();
             }
         }
         max-btn := WindowButton {
+            round: root.round-caption;
             icon: root.maximized ? Icons.restore : Icons.maximize;
             clicked => {
                 root.toggle-maximize();
             }
         }
         close-btn := WindowButton {
+            round: root.round-caption;
             icon: Icons.close;
             danger: true;
             clicked => {
                 root.close();
             }
+        }
+    }
+    search := SearchBox {
+        y: (parent.height - 28px) / 2;
+        x: root.search-x;
+        width: root.search-w;
+        // The bar follows the window's size: no easing while it is resized.
+        animate x, width { duration: WindowResize.active ? 0ms : Theme.hover; easing: Ease.standard; }
+        compact: root.search-compact;
+        text <=> root.search-text;
+        edited(t) => {
+            root.search-edited(t);
+        }
+        submit => {
+            root.search-submit();
+        }
+        cancel => {
+            root.search-cancel();
+        }
+        step(d) => {
+            root.search-step(d);
+        }
+        focused => {
+            root.search-focused();
         }
     }
 }
