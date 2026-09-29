@@ -148,6 +148,13 @@ impl Tab {
         }
     }
 
+    /// The player, when a video is loaded in it (not asleep, not idle).
+    pub fn player(&self) -> Option<&Arc<Player>> {
+        self.player
+            .as_ref()
+            .filter(|p| self.waking.is_none() && !p.is_idle())
+    }
+
     /// Loads `path` paused at `start` (a video opened in the background). Like any open, mpv
     /// starts it once the tab has a renderer, that is, once the tab is first shown.
     pub fn open_paused_at(&self, path: &std::path::Path, start: Option<f64>) {

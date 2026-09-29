@@ -238,6 +238,19 @@ impl Player {
         self.command_async(&["set", name, &value])
     }
 
+    /// Takes the frame now on screen at full source resolution (subtitles on it, no OSD) on a
+    /// background thread and hands it to `done` there. Never blocks the caller, and playback
+    /// carries on meanwhile.
+    pub fn grab_frame(&self, done: impl FnOnce(Result<crate::Frame, Error>) + Send + 'static) {
+        let mpv = self.mpv.clone();
+        let spawned = std::thread::Builder::new()
+            .name("vuna-frame-grab".into())
+            .spawn(move || done(crate::frame::grab(&mpv)));
+        if let Err(e) = spawned {
+            tracing::warn!("frame grab not started: {e}");
+        }
+    }
+
     /// Boolean properties take `yes` / `no`.
     fn set_flag_async(&self, name: &str, value: bool) -> libmpv2::Result<()> {
         self.command_async(&["set", name, if value { "yes" } else { "no" }])

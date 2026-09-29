@@ -1787,3 +1787,19 @@ msgstr "新しいウィンドウ"
 msgctxt "ShortcutsOverlay"
 msgid "Close window"
 msgstr "ウィンドウを閉じる"
+
+msgctxt "ShortcutsOverlay"
+msgid "Copy this scene as an image"
+msgstr "この場面を画像としてコピー"
+
+msgctxt "ContextMenu"
+msgid "Copy this scene as an image"
+msgstr "この場面を画像としてコピー"
+
+msgctxt "Strings"
+msgid "Copied this scene"
+msgstr "この場面をコピーしました"
+
+msgctxt "Strings"
+msgid "Could not copy"
+msgstr "コピーできませんでした"

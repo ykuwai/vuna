@@ -1429,6 +1429,35 @@ impl App {
         }
     }
 
+    /// Copies the frame now on screen to the clipboard as an image (full source resolution,
+    /// subtitles included, no OSD). The grab and the copy run on a worker thread, so playback
+    /// never waits; the note appears when it is done.
+    pub fn copy_frame(&self) {
+        let Some(player) = self.tab().player() else {
+            return;
+        };
+        let ui = self.ui.clone();
+        player.grab_frame(move |grabbed| {
+            let copied = grabbed
+                .map_err(|e| e.to_string())
+                .and_then(|f| crate::clipboard::set_image(f.width, f.height, f.rgba));
+            if let Err(e) = &copied {
+                tracing::warn!("copy frame: {e}");
+            }
+            let _ = slint::invoke_from_event_loop(move || {
+                let Some(ui) = ui.upgrade() else { return };
+                let strings = ui.global::<crate::Strings>();
+                ui.set_bezel_icon(slint::Image::default());
+                ui.set_bezel_text(if copied.is_ok() {
+                    strings.get_frame_copied()
+                } else {
+                    strings.get_frame_copy_failed()
+                });
+                ui.set_bezel_seq(ui.get_bezel_seq().wrapping_add(1));
+            });
+        });
+    }
+
     /// Shows a file in the system file manager (Explorer, Finder, Files), selected.
     pub fn reveal(&self, path: &Path) {
         let path = path.to_path_buf();
