@@ -143,6 +143,28 @@ impl Tab {
         self.renderer = None;
     }
 
+    /// Disposes of a closed tab. Call with the window's GL context current: the render context
+    /// is freed here, then mpv and the helper threads are shut down on a thread of their own.
+    /// Shutting mpv down takes a few hundred milliseconds, which on the UI thread would freeze
+    /// the tab strip's close animation.
+    pub fn retire(mut self) {
+        self.drop_renderer();
+        let player = Arc::clone(&self.player);
+        let thumbnailer = self.thumbnailer.take();
+        let scenes = self.scenes.take().map(|s| s._detector);
+        drop(self);
+        let spawned = std::thread::Builder::new()
+            .name("vuna-retire-tab".into())
+            .spawn(move || {
+                drop(scenes);
+                drop(thumbnailer);
+                drop(player);
+            });
+        if let Err(e) = spawned {
+            tracing::warn!("closing a tab on the UI thread: {e}");
+        }
+    }
+
     pub fn request_thumbnail(&mut self, time: f64, ui: &slint::Weak<AppWindow>) {
         self.ensure_thumbnailer(ui);
         if let Some((_, t)) = &self.thumbnailer {
@@ -170,7 +192,6 @@ impl Tab {
         self.details_recorded = false;
     }
 
-    /// Short label for the tab strip.
     /// mpv's state is about the file this tab holds. Right after a new file is chosen in the
     /// same tab, the state still describes the previous one for a moment: nothing about the new
     /// media may be recorded from it then.
@@ -181,12 +202,15 @@ impl Tab {
             .is_some_and(|m| self.mpv_path.as_ref() == Some(&m.path))
     }
 
+    /// Short label for the tab strip. mpv's title only once it is about this tab's file: a tab
+    /// reused for another video would otherwise show the previous title for a moment.
     pub fn label(&self) -> String {
         if let Some(t) = &self.title_override {
             return t.clone();
         }
+        let current = self.opening.is_none() && self.state_is_current();
         match (&self.state.media, &self.path) {
-            (Some(m), _) if !m.title.is_empty() => m.title.clone(),
+            (Some(m), _) if current && !m.title.is_empty() => m.title.clone(),
             (_, Some(p)) => crate::folder::file_name(p),
             _ => "vuna".into(),
         }

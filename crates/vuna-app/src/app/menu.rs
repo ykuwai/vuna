@@ -112,8 +112,9 @@ impl App {
                     None => return,
                 },
             },
-            "tab" => match self.open_tab_indices().get(first) {
-                Some(&i) => Target::Tab(self.tabs[i].id),
+            // The strip names tabs by id (see `view::sync_tabs`).
+            "tab" => match self.open_tab_by_id(a as TabId) {
+                Some(i) => Target::Tab(self.tabs[i].id),
                 None => return,
             },
             "tree" => match self.tree_rows.borrow().get(first) {

@@ -28,6 +28,9 @@ export global Theme {
     out property <duration> hide: 100ms;
     out property <duration> hover: 200ms;
     out property <duration> quick: 120ms;
+    // Tabs growing in, closing, and sliding into the gap (Chrome's tab strip takes 200ms).
+    // Rust reads it to drop a closed tab's row once it has shrunk away.
+    out property <duration> tab-motion: 200ms;
 }
 
 // cubic-bezier curves used across the UI
@@ -36,4 +39,7 @@ export global Ease {
     out property <easing> accelerate: cubic-bezier(0.4, 0, 1, 1);
     out property <easing> standard: cubic-bezier(0.2, 0, 0, 1);
     out property <easing> seek: cubic-bezier(0.05, 0, 0, 1);
+    // Tabs sliding and resizing: a plain ease-out, like Chrome's tab strip (gentler at the
+    // start than `standard`, so the motion reads as a slide rather than a jump).
+    out property <easing> tab: cubic-bezier(0, 0, 0.58, 1);
 }
