@@ -412,16 +412,7 @@ fn main() -> Result<(), slint::PlatformError> {
                 if !app.siblings().0.contains(&path) {
                     return;
                 }
-                if let Err(e) = app.rename_file(&path, &name) {
-                    let ui = app.ui();
-                    let strings = ui.global::<Strings>();
-                    let message = match e {
-                        app::RenameError::Invalid => strings.get_name_invalid().to_string(),
-                        app::RenameError::Exists => strings.get_name_exists().to_string(),
-                        app::RenameError::Io(e) => e,
-                    };
-                    app.flash(ui.global::<Icons>().get_edit(), message);
-                }
+                app.rename_file_or_explain(&path, &name);
             } else if let Ok(bookmark) = id.parse::<i64>() {
                 app.rename_bookmark(bookmark, &name);
             }
@@ -645,7 +636,14 @@ fn main() -> Result<(), slint::PlatformError> {
             }
             .into(),
         );
-        ui.set_alt_key(if cfg!(target_os = "macos") { "⌥" } else { "Alt" }.into());
+        ui.set_alt_key(
+            if cfg!(target_os = "macos") {
+                "⌥"
+            } else {
+                "Alt"
+            }
+            .into(),
+        );
         let p = prefs.clone();
         let weak = ui.as_weak();
         ui.on_dismiss_intro(move || {

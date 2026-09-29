@@ -1353,6 +1353,25 @@ impl App {
     /// Renames a video file from inside vuna. Tabs showing it keep playing; the library, the
     /// folder list and Home follow the new name. On Windows an open file can't be renamed, so
     /// those tabs briefly close the file and reopen it at the same position.
+    /// [`App::rename_file`], telling the user in the center of the window when it can't be done.
+    /// True when the file was renamed.
+    pub fn rename_file_or_explain(&mut self, old: &Path, new_name: &str) -> bool {
+        match self.rename_file(old, new_name) {
+            Ok(_) => true,
+            Err(e) => {
+                let ui = self.ui();
+                let strings = ui.global::<crate::Strings>();
+                let message = match e {
+                    RenameError::Invalid => strings.get_name_invalid().to_string(),
+                    RenameError::Exists => strings.get_name_exists().to_string(),
+                    RenameError::Io(e) => e,
+                };
+                self.flash(ui.global::<crate::Icons>().get_edit(), message);
+                false
+            }
+        }
+    }
+
     pub fn rename_file(&mut self, old: &Path, new_name: &str) -> Result<PathBuf, RenameError> {
         let new_name = renamed_file_name(old, new_name, cfg!(windows))?;
         let new = old.with_file_name(&new_name);

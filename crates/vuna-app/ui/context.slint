@@ -126,13 +126,14 @@ export component ContextMenu inherits Rectangle {
         if action == "copy-time" { return @tr("Copy the time"); }
         if action == "copy-path" { return @tr("Copy path"); }
         if action == "reveal" { return @tr("Show in folder"); }
-        if action == "rename" || action == "rename-playlist" { return @tr("Rename"); }
+        if action == "rename" || action == "rename-playlist" || action == "rename-file" { return @tr("Rename"); }
         if action == "open-playlist" { return @tr("Open"); }
         if action == "play-all" { return @tr("Play all"); }
         if action == "delete-playlist" { return @tr("Delete playlist"); }
         if action == "delete-playlist-confirm" { return @tr("Delete"); }
         if action == "ask-delete-playlist" { return @tr("Delete this playlist? The videos themselves stay."); }
         if action == "name-playlist" { return @tr("Playlist name"); }
+        if action == "name-file" { return @tr("File name"); }
         if action == "cancel" { return @tr("Cancel"); }
         if action == "remove-from-playlist" { return @tr("Remove from this playlist"); }
         if action == "move-up" { return @tr("Move up"); }
@@ -172,7 +173,7 @@ export component ContextMenu inherits Rectangle {
         if action == "copy-time" || action == "copy-path" { return Icons.copy; }
         if action == "reveal" || action == "save-folder" || action == "add-suggested" { return Icons.folder; }
         if action == "choose-folder" { return Icons.new-folder; }
-        if action == "rename" || action == "rename-playlist" { return Icons.edit; }
+        if action == "rename" || action == "rename-playlist" || action == "rename-file" { return Icons.edit; }
         if action == "open-playlist" { return Icons.playlist; }
         if action == "play-all" { return Icons.play; }
         if action == "delete-playlist" || action == "delete-playlist-confirm" { return Icons.delete; }

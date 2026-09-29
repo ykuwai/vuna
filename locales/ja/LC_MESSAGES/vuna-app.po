@@ -850,3 +850,7 @@ msgstr "前へ移動"
 msgctxt "ContextMenu"
 msgid "Move down"
 msgstr "後ろへ移動"
+
+msgctxt "ContextMenu"
+msgid "File name"
+msgstr "ファイル名"

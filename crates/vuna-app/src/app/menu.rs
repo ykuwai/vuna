@@ -47,6 +47,8 @@ pub enum Input {
     /// A new playlist, with the video to put in it first.
     NewPlaylist(Option<PathBuf>),
     RenamePlaylist(i64),
+    /// A new name for this video file (the extension is kept unless another one is typed).
+    RenameFile(PathBuf),
 }
 
 fn item(action: &str) -> ContextItem {
@@ -263,7 +265,8 @@ impl App {
             "favorite"
         }));
         items.push(item("playlists"));
-        items.push(after_line("copy-path"));
+        items.push(after_line("rename-file"));
+        items.push(item("copy-path"));
         items.push(item("reveal"));
         items
     }
@@ -289,6 +292,7 @@ impl App {
                     } else {
                         "favorite"
                     }),
+                    after_line("rename-file"),
                     ContextItem {
                         hint: if cfg!(target_os = "macos") {
                             "⌘⇧C"
@@ -296,7 +300,7 @@ impl App {
                             "Ctrl+Shift+C"
                         }
                         .into(),
-                        ..after_line("copy-path")
+                        ..item("copy-path")
                     },
                     item("reveal"),
                 ]
@@ -502,6 +506,11 @@ impl App {
                 }
                 self.refresh_history();
             }
+            Input::RenameFile(path) => {
+                if self.rename_file_or_explain(&path, text) {
+                    self.refresh_history();
+                }
+            }
         }
     }
 
@@ -555,6 +564,16 @@ impl App {
             ("reveal", _) => {
                 if let Some(p) = path {
                     self.reveal(&p);
+                }
+            }
+            ("rename-file", _) => {
+                if let Some(p) = path {
+                    let stem = p
+                        .file_stem()
+                        .map(|s| s.to_string_lossy().into_owned())
+                        .unwrap_or_default();
+                    self.menu_input = Some(Input::RenameFile(p));
+                    self.reopen_menu(target, vec![field("name-file", &stem)]);
                 }
             }
             ("favorite" | "unfavorite", _) => {
