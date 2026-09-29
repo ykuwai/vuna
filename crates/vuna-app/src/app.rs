@@ -750,31 +750,6 @@ impl App {
         self.sync();
     }
 
-    /// The sidebar folder at `row` and what a single click on it does. A click expands a
-    /// folder right away; collapsing waits for the double-click time (the caller's timer), since
-    /// the click may be the first of a double click that opens the folder's page. A folder
-    /// known to have no subfolders opens its page instead.
-    pub fn tree_click(&mut self, row: usize) -> Option<TreeClick> {
-        let dir = self.tree_rows.borrow().get(row).cloned()?;
-        if self.tree_expanded.contains(&dir) {
-            return Some(TreeClick::Collapse(dir));
-        }
-        let leaf = self
-            .tree_children
-            .lock()
-            .unwrap()
-            .get(&dir)
-            .is_some_and(|c| c.is_empty());
-        if leaf {
-            if !(self.showing_home && self.page == crate::home::Page::Folder(dir.clone())) {
-                self.show_page(crate::home::Page::Folder(dir));
-            }
-        } else {
-            self.set_tree_expanded(&dir, true);
-        }
-        None
-    }
-
     /// The breadcrumb of the folder page being shown (empty on other pages).
     pub fn crumbs(&self) -> Vec<PathBuf> {
         let crate::home::Page::Folder(dir) = &self.page else {
@@ -1614,12 +1589,6 @@ pub fn renamed_file_name(old: &Path, typed: &str, windows: bool) -> Result<Strin
     } else {
         format!("{typed}.{ext}")
     })
-}
-
-/// What a single click on a sidebar folder asks the caller to do later.
-pub enum TreeClick {
-    /// Collapse this folder, unless the click turns out to be a double click.
-    Collapse(PathBuf),
 }
 
 pub fn has_extension(path: &Path, list: &[&str]) -> bool {

@@ -130,7 +130,6 @@ export component AppWindow inherits Window {
     in property <bool> page-folder-saved;
     callback open-crumb(int);
     callback open-subfolder(int);
-    callback tree-click(int);
     // "claude mcp add ..." for connecting an AI assistant (or why the server isn't running)
     in property <string> mcp-command;
     // Settings menu
@@ -153,9 +152,13 @@ export component AppWindow inherits Window {
     // (unless expanded with ≡); hidden in full screen.
     in-out property <bool> player-sidebar-expanded;
     property <bool> sidebar-rail: root.has-media ? !root.player-sidebar-expanded : root.sidebar-collapsed;
-    out property <length> left-inset: root.fullscreen ? 0px : root.sidebar-rail ? 72px : 232px;
+    // Width of the expanded sidebar: dragged by its edge, remembered (settings.json).
+    in-out property <length> sidebar-width: 232px;
+    property <bool> sidebar-resizing;
+    callback sidebar-resized(length);
+    out property <length> left-inset: root.fullscreen ? 0px : root.sidebar-rail ? 72px : root.sidebar-width;
     property <length> left-shown: root.left-inset;
-    animate left-shown { duration: Theme.hover; easing: Ease.standard; }
+    animate left-shown { duration: root.sidebar-resizing ? 0ms : Theme.hover; easing: Ease.standard; }
     out property <length> video-shown-width: root.width - root.left-shown - root.panel-shown;
     out property <length> top-inset: root.fullscreen ? 0px : 36px;
 
@@ -610,6 +613,18 @@ export component AppWindow inherits Window {
         visible: !root.fullscreen;
         page: root.has-media ? -1 : root.home-page;
         collapsed: root.sidebar-rail;
+        expanded-width: root.sidebar-width;
+        resizing: root.sidebar-resizing;
+        resize(x) => {
+            root.sidebar-resizing = true;
+            root.sidebar-width = max(200px, min(400px, x));
+        }
+        resized => {
+            if root.sidebar-resizing {
+                root.sidebar-resizing = false;
+                root.sidebar-resized(root.sidebar-width);
+            }
+        }
         saved-folders: root.saved-folders;
         playlists: root.sidebar-playlists;
         incoming: root.drop-hover ? root.drop-folders : [];
@@ -633,10 +648,6 @@ export component AppWindow inherits Window {
         }
         open-saved(i) => {
             root.open-saved-folder(i);
-            keys.focus();
-        }
-        click-folder(i) => {
-            root.tree-click(i);
             keys.focus();
         }
         toggle-folder(i) => {

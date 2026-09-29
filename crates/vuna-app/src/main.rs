@@ -30,10 +30,6 @@ slint::include_modules!();
 /// A second click within this time makes a double click (full screen) instead of play/pause.
 const DOUBLE_CLICK: Duration = Duration::from_millis(280);
 
-/// A click on an expanded sidebar folder collapses it after this long, unless a second click
-/// makes it a double click (which opens the folder's page instead).
-const TREE_COLLAPSE_DELAY: Duration = Duration::from_millis(320);
-
 pub const VIDEO_EXTENSIONS: &[&str] = &[
     "mp4", "m4v", "mkv", "webm", "mov", "avi", "wmv", "flv", "ts", "m2ts", "mts", "mpg", "mpeg",
     "vob", "ogv", "3gp", "divx", "rmvb",
@@ -674,6 +670,14 @@ fn main() -> Result<(), slint::PlatformError> {
             a.borrow_mut().set_preview_captions(on);
         });
         ui.set_mcp_enabled(!prefs.borrow().mcp_disabled);
+        if let Some(w) = prefs.borrow().sidebar_width {
+            ui.set_sidebar_width(w.clamp(200.0, 400.0));
+        }
+        let p = prefs.clone();
+        ui.on_sidebar_resized(move |w| {
+            p.borrow_mut().sidebar_width = Some(w);
+            p.borrow().save();
+        });
         let p = prefs.clone();
         let weak = ui.as_weak();
         ui.on_toggle_mcp(move || {
@@ -722,32 +726,9 @@ fn main() -> Result<(), slint::PlatformError> {
             };
             a.borrow_mut().show_page(page);
         });
-        // Sidebar folders: a click expands or collapses, a double click opens the page. The
-        // collapse waits out the double-click time, so a double click never folds the tree.
-        let collapse = Rc::new(slint::Timer::default());
+        // Sidebar folders: a click on the name opens the folder's page; the chevron expands it.
         let a = app.clone();
-        let c = collapse.clone();
-        ui.on_open_saved_folder(move |i| {
-            c.stop();
-            a.borrow_mut().open_tree_row(i as usize);
-        });
-        let a = app.clone();
-        let c = collapse.clone();
-        ui.on_tree_click(move |i| {
-            let click = a.borrow_mut().tree_click(i as usize);
-            if let Some(app::TreeClick::Collapse(dir)) = click
-                && !c.running()
-            {
-                let a = a.clone();
-                c.start(
-                    slint::TimerMode::SingleShot,
-                    TREE_COLLAPSE_DELAY,
-                    move || {
-                        a.borrow_mut().set_tree_expanded(&dir, false);
-                    },
-                );
-            }
-        });
+        ui.on_open_saved_folder(move |i| a.borrow_mut().open_tree_row(i as usize));
         let a = app.clone();
         ui.on_toggle_tree(move |i| a.borrow_mut().toggle_tree(i as usize));
         let a = app.clone();

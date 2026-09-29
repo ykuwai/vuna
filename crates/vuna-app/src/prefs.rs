@@ -14,6 +14,8 @@ pub struct Prefs {
     pub preview_captions: bool,
     /// Settings → AI assistant switched off: MCP calls are refused.
     pub mcp_disabled: bool,
+    /// Width of the expanded sidebar in logical pixels, if the user dragged it (else 232).
+    pub sidebar_width: Option<f32>,
 }
 
 fn path() -> Option<PathBuf> {

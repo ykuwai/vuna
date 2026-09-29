@@ -20,9 +20,12 @@ component NavItem inherits Rectangle {
     callback menu(length, length);          // right-click, window coordinates
     height: 40px;
     border-radius: 10px;
+    clip: true;
     background: root.active ? #ffffff1a : ta.has-hover ? #ffffff0d : transparent;
+    // The icon sits at the same x expanded or as a rail (centered in the rail's 52 px), so
+    // collapsing only slides the edge over the text: nothing jumps sideways.
     HorizontalLayout {
-        padding-left: root.collapsed ? (root.width - 22px) / 2 : 12px;
+        padding-left: 15px;
         spacing: 14px;
         Image {
             source: root.icon;
@@ -31,13 +34,15 @@ component NavItem inherits Rectangle {
             y: (parent.height - 22px) / 2;
             colorize: root.active ? Theme.accent : Theme.text;
         }
-        if !root.collapsed: Text {
+        Text {
             text: root.text;
             color: Theme.text;
             font-size: 14px;
             font-weight: root.active ? 600 : 400;
             vertical-alignment: center;
             overflow: elide;
+            opacity: root.collapsed ? 0 : 1;
+            animate opacity { duration: Theme.hover; easing: Ease.standard; }
         }
     }
     ta := TouchArea {
@@ -57,9 +62,8 @@ component NavItem inherits Rectangle {
 component TreeRow inherits Rectangle {
     in property <SidebarFolder> folder;
     in property <bool> collapsed;
-    callback click;                         // expands, or collapses unless a double click follows
-    callback open;                          // double click: the folder's page
-    callback toggle;                        // the chevron
+    callback open;                          // a click on the row: the folder's page
+    callback toggle;                        // the chevron: expand or collapse
     callback menu(length, length);
     // Fade in when a folder opens.
     property <float> shown: 0;
@@ -70,22 +74,19 @@ component TreeRow inherits Rectangle {
     }
     height: 36px;
     border-radius: 10px;
+    clip: true;
     background: root.folder.active ? #ffffff1a : ta.has-hover ? #ffffff0d : transparent;
     animate background { duration: Theme.quick; }
+    // Rail: the folder icon lands where the nav icons are (15 px in), the chevron and indent
+    // folding away smoothly instead of switching layouts.
+    property <length> pad: root.collapsed ? 11px : 4px + root.folder.depth * 16px;
+    animate pad { duration: Theme.hover; easing: Ease.standard; }
     ta := TouchArea {
         mouse-cursor: MouseCursor.pointer;
-        // In the rail there is no tree to expand: a click opens the folder.
+        // The row opens the folder's page; expanding is the chevron's job (like VS Code), so
+        // a folder with subfolders can still be opened with one click.
         clicked => {
-            if root.collapsed {
-                root.open();
-            } else {
-                root.click();
-            }
-        }
-        double-clicked => {
-            if !root.collapsed {
-                root.open();
-            }
+            root.open();
         }
         pointer-event(e) => {
             if e.button == PointerEventButton.right && e.kind == PointerEventKind.up {
@@ -100,11 +101,12 @@ component TreeRow inherits Rectangle {
         background: Theme.divider;
     }
     HorizontalLayout {
-        // Rail: centered in the 52 px inner width, without reading our own width (layout loop).
-        padding-left: root.collapsed ? 15px : 4px + root.folder.depth * 16px;
+        padding-left: root.pad;
         spacing: 4px;
-        if !root.collapsed: Rectangle {
-            width: 22px;
+        Rectangle {
+            width: root.collapsed ? 0px : 22px;
+            animate width { duration: Theme.hover; easing: Ease.standard; }
+            clip: true;
             chevron := Image {
                 visible: root.folder.has-children;
                 source: Icons.chevron-right;
@@ -117,7 +119,11 @@ component TreeRow inherits Rectangle {
             TouchArea {
                 mouse-cursor: MouseCursor.pointer;
                 clicked => {
-                    root.toggle();
+                    if root.folder.has-children {
+                        root.toggle();
+                    } else {
+                        root.open();
+                    }
                 }
             }
         }
@@ -128,13 +134,15 @@ component TreeRow inherits Rectangle {
             y: (parent.height - 20px) / 2;
             colorize: root.folder.active ? Theme.accent : Theme.text-muted;
         }
-        if !root.collapsed: Text {
+        Text {
             text: root.folder.name;
             color: Theme.text;
             font-size: 13px;
             font-weight: root.folder.active ? 600 : 400;
             vertical-alignment: center;
             overflow: elide;
+            opacity: root.collapsed ? 0 : 1;
+            animate opacity { duration: Theme.hover; easing: Ease.standard; }
         }
     }
 }
@@ -181,19 +189,22 @@ export component AppSidebar inherits Rectangle {
     in property <[SidebarFolder]> saved-folders;
     in property <[SidebarPlaylist]> playlists;
     in property <bool> collapsed;
+    in property <length> expanded-width: 232px;
+    in property <bool> resizing;              // being dragged: follow the pointer, no easing
     in property <[string]> incoming;          // folders being dragged in, shown where they'll land
+    callback resize(length);                  // the edge dragged to this x (window coordinates)
+    callback resized;                         // the drag ended
     callback open-playlist(int);
     callback playlist-menu(int, length, length);
     callback toggle;
     callback nav(int);
     callback open-saved(int);
-    callback click-folder(int);
     callback toggle-folder(int);
     callback add-folder(length, length);    // where to open the "add a folder" menu
     callback folder-menu(int, length, length);
 
-    width: root.collapsed ? 72px : 232px;
-    animate width { duration: Theme.hover; easing: Ease.standard; }
+    width: root.collapsed ? 72px : root.expanded-width;
+    animate width { duration: root.resizing ? 0ms : Theme.hover; easing: Ease.standard; }
     background: Theme.bg;
     clip: true;
 
@@ -250,14 +261,22 @@ export component AppSidebar inherits Rectangle {
             height: 1px;
             background: Theme.divider;
         }
-        if root.playlists.length > 0 && !root.collapsed: Text {
-            text: @tr("Playlists");
-            color: Theme.text-muted;
-            font-size: 12px;
-            font-weight: 600;
-            height: 28px;
-            vertical-alignment: center;
-            x: 12px;
+        // Section headings fold away (height and fade) rather than vanish, so the rows below
+        // glide up instead of jumping.
+        if root.playlists.length > 0: Rectangle {
+            height: root.collapsed ? 0px : 28px;
+            animate height { duration: Theme.hover; easing: Ease.standard; }
+            clip: true;
+            Text {
+                x: 12px;
+                text: @tr("Playlists");
+                color: Theme.text-muted;
+                font-size: 12px;
+                font-weight: 600;
+                vertical-alignment: center;
+                opacity: root.collapsed ? 0 : 1;
+                animate opacity { duration: Theme.hover; }
+            }
         }
         for p[i] in root.playlists: NavItem {
             icon: Icons.playlist;
@@ -276,9 +295,15 @@ export component AppSidebar inherits Rectangle {
             background: Theme.divider;
         }
         // "Folders" and a + that offers the OS folders not added yet, then "Choose a folder…".
-        if !root.collapsed: HorizontalLayout {
+        Rectangle {
+            height: root.collapsed ? 0px : 28px;
+            animate height { duration: Theme.hover; easing: Ease.standard; }
+            clip: true;
+        HorizontalLayout {
             height: 28px;
             padding-left: 12px;
+            opacity: root.collapsed ? 0 : 1;
+            animate opacity { duration: Theme.hover; }
             Text {
                 horizontal-stretch: 1;
                 text: @tr("Folders");
@@ -307,6 +332,7 @@ export component AppSidebar inherits Rectangle {
                 }
             }
         }
+        }
         // Folder tree (only top-level folders in the rail)
         Flickable {
             interactive: false;
@@ -317,15 +343,13 @@ export component AppSidebar inherits Rectangle {
                 spacing: 2px;
                 alignment: start;
                 for f[i] in root.saved-folders: TreeRow {
-                    visible: !root.collapsed || f.depth == 0;
-                    height: self.visible ? 36px : 0px;
+                    // Subfolders fold away in the rail (only top-level folders stay).
+                    height: !root.collapsed || f.depth == 0 ? 36px : 0px;
+                    animate height { duration: Theme.hover; easing: Ease.standard; }
                     folder: f;
                     collapsed: root.collapsed;
                     open => {
                         root.open-saved(i);
-                    }
-                    click => {
-                        root.click-folder(i);
                     }
                     toggle => {
                         root.toggle-folder(i);
@@ -342,7 +366,11 @@ export component AppSidebar inherits Rectangle {
         }
         // The rail has no "Folders" heading with its +, so it gets its own button (opening the
         // same menu beside the rail).
-        if root.collapsed: NavItem {
+        NavItem {
+            height: root.collapsed ? 40px : 0px;
+            animate height { duration: Theme.hover; easing: Ease.standard; }
+            opacity: root.collapsed ? 1 : 0;
+            animate opacity { duration: Theme.hover; }
             icon: Icons.new-folder;
             text: @tr("Open folder");
             collapsed: true;
@@ -352,6 +380,31 @@ export component AppSidebar inherits Rectangle {
         }
         Rectangle {
             vertical-stretch: 0.001;
+        }
+    }
+
+    // Drag the right edge to resize (expanded only). The new width is simply where the pointer
+    // is, in window coordinates: the handle moves with the edge, so no drift accumulates.
+    if !root.collapsed: edge := TouchArea {
+        x: parent.width - 5px;
+        width: 8px;
+        mouse-cursor: MouseCursor.col-resize;
+        // A thin line where the edge can be grabbed.
+        Rectangle {
+            x: 3px;
+            width: 2px;
+            background: edge.pressed ? Theme.accent : edge.has-hover ? Theme.accent.transparentize(50%) : transparent;
+            animate background { duration: Theme.quick; }
+        }
+        moved => {
+            if self.pressed {
+                root.resize(self.absolute-position.x + self.mouse-x);
+            }
+        }
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.up {
+                root.resized();
+            }
         }
     }
 }
