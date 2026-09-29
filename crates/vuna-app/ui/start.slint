@@ -477,9 +477,11 @@ component RecentCard inherits Rectangle {
         color: Theme.text;
         font-size: 14px;
         font-weight: 500;
-        wrap: word-wrap;
+        // One line only (D-045): with word-wrap plus a height limit, Slint 1.18 draws an
+        // ellipsis after every font run of the last line when the lines below are dropped,
+        // which shows as dots wherever Japanese meets Latin.
+        wrap: no-wrap;
         overflow: elide;
-        max-height: 40px;
     }
     if root.renaming: Rectangle {
         height: 32px;
@@ -711,9 +713,11 @@ component RelatedRow inherits Rectangle {
                 color: Theme.text;
                 font-size: 14px;
                 font-weight: 500;
-                wrap: word-wrap;
+                // One line only (D-045): with word-wrap plus a height limit, Slint 1.18 draws an
+                // ellipsis after every font run of the last line when the lines below are dropped,
+                // which shows as dots wherever Japanese meets Latin.
+                wrap: no-wrap;
                 overflow: elide;
-                max-height: 40px;
             }
             Text {
                 text: root.item.detail;
@@ -1235,9 +1239,11 @@ component SearchRow inherits Rectangle {
                 color: Theme.text;
                 font-size: 18px;
                 font-weight: 500;
-                wrap: word-wrap;
+                // One line only (D-045): with word-wrap plus a height limit, Slint 1.18 draws an
+                // ellipsis after every font run of the last line when the lines below are dropped,
+                // which shows as dots wherever Japanese meets Latin.
+                wrap: no-wrap;
                 overflow: elide;
-                max-height: 50px;
             }
             HorizontalLayout {
                 spacing: 6px;
