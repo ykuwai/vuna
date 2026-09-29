@@ -1,0 +1,211 @@
+// The search box (`/`), a slim pill like YouTube's, centered in the title bar (D-048, D-053).
+// The magnifier is a button at its right end: it runs the full search. Idle, the box is
+// narrow; focused it widens (its width comes from the title bar). When the bar is too narrow
+// for a box it is only the magnifier (`compact`) until focused. Keys that belong to the
+// suggestions or the results (↑ ↓ Enter Esc) are taken here before the text field sees them;
+// everything else is typing (IME composition included), and the player's shortcuts never see
+// it because focus is in the field.
+
+import { Theme } from "theme.slint";
+import { Icons } from "icons.slint";
+import { Tip } from "tip.slint";
+
+export component SearchBox inherits Rectangle {
+    in-out property <string> text;
+    in property <bool> compact;
+    // The suggestions popup is showing: its rows (videos, then "see all results") and the one
+    // picked with ↑ ↓ or the pointer (-1 for none).
+    in property <bool> popup-open;
+    in property <int> row-count;
+    in-out property <int> selected: -1;
+    out property <bool> active: input.has-focus;
+    callback edited(string);
+    // Enter with no suggestion picked.
+    callback submit;
+    // The magnifier button: the full search for the typed text.
+    callback search-now;
+    // Enter on a picked suggestion (its index).
+    callback open-row(int);
+    // Esc while the popup shows: only the popup closes.
+    callback dismiss;
+    callback cancel;
+    callback step(int);
+    callback focused;
+
+    public function focus-input() {
+        input.focus();
+        input.select-all();
+    }
+
+    // Text sits this much lower than the middle of the pill (negative moves it up), to make up
+    // for the fonts' ascent and descent. Measured on screen at 14px (D-053): with none, the
+    // glyphs of 「検索」 sat one pixel low (10px above, 8px below).
+    property <length> text-dy: -1px;
+    // The right end: the magnifier button, and beside it the clear button or the "/" hint.
+    property <length> btn: 28px;
+    property <length> btn-x: root.width - root.btn - 3px;
+    property <bool> idle: !root.active && root.text == "" && !root.compact;
+    property <length> reserve: 3px + root.btn + (root.text != "" ? 30px : root.idle ? 30px : 8px);
+    property <bool> hovered: ta.has-hover;
+    height: 34px;
+    border-radius: 17px;
+    clip: true;
+    background: root.active ? Theme.field : root.hovered ? Theme.field-hover : Theme.well;
+    border-width: 1px;
+    border-color: root.active ? Theme.accent-ink.transparentize(35%) : Theme.field-border;
+    animate background, border-color { duration: Theme.quick; }
+
+    // A click anywhere on the pill goes to the field.
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.text;
+        clicked => {
+            input.focus();
+        }
+    }
+    // Only the small button that stands in for the box says what it is.
+    Tip {
+        hover: ta.has-hover && root.compact && !root.active;
+        pressed: ta.pressed;
+        text: @tr("Search your videos");
+        key: "/";
+    }
+    if root.text == "" && !(root.compact && !root.active): Text {
+        x: 16px;
+        y: root.text-dy;
+        width: max(0px, parent.width - 16px - root.reserve);
+        height: parent.height;
+        text: @tr("Search");
+        color: Theme.text-muted;
+        font-size: 14px;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    keys := FocusScope {
+        x: 16px;
+        width: max(0px, parent.width - 16px - root.reserve);
+        visible: !(root.compact && !root.active);
+        capture-key-pressed(e) => {
+            if e.text == Key.Escape {
+                if root.popup-open {
+                    root.dismiss();
+                } else {
+                    root.cancel();
+                }
+                return accept;
+            }
+            if e.text == Key.DownArrow || e.text == Key.UpArrow {
+                let d = e.text == Key.DownArrow ? 1 : -1;
+                if root.popup-open {
+                    // From -1 (nothing picked) round through the rows and back to -1.
+                    let next = root.selected + d;
+                    root.selected = next < -1 ? root.row-count - 1 : next >= root.row-count ? -1 : next;
+                } else {
+                    root.step(d);
+                }
+                return accept;
+            }
+            if e.text == Key.Return {
+                if root.popup-open && root.selected >= 0 && root.selected < root.row-count - 1 {
+                    root.open-row(root.selected);
+                } else if root.popup-open && root.selected == root.row-count - 1 {
+                    root.search-now();
+                } else {
+                    root.submit();
+                }
+                return accept;
+            }
+            reject
+        }
+        input := TextInput {
+            y: root.text-dy;
+            text <=> root.text;
+            color: Theme.text;
+            font-size: 14px;
+            vertical-alignment: center;
+            single-line: true;
+            selection-background-color: Theme.selection;
+            selection-foreground-color: Theme.selection-text;
+            edited => {
+                root.edited(self.text);
+            }
+            changed has-focus => {
+                if self.has-focus {
+                    root.focused();
+                }
+            }
+        }
+    }
+    // "/" says how to get here, like GitHub's search box.
+    if root.idle: Rectangle {
+        x: root.btn-x - self.width - 6px;
+        y: (parent.height - self.height) / 2;
+        width: 20px;
+        height: 20px;
+        border-radius: 5px;
+        border-width: 1px;
+        border-color: Theme.key-border;
+        Text {
+            text: "/";
+            color: Theme.text-muted;
+            font-size: 11px;
+        }
+    }
+    if root.text != "": Rectangle {
+        x: root.btn-x - self.width - 2px;
+        y: (parent.height - self.height) / 2;
+        width: 24px;
+        height: 24px;
+        border-radius: 12px;
+        background: clear-ta.has-hover ? Theme.pressed : transparent;
+        Image {
+            source: Icons.close;
+            width: 14px;
+            height: 14px;
+            colorize: Theme.text;
+        }
+        clear-ta := TouchArea {
+            clicked => {
+                root.text = "";
+                root.edited("");
+                input.focus();
+            }
+        }
+        Tip {
+            hover: clear-ta.has-hover;
+            pressed: clear-ta.pressed;
+            text: @tr("Clear the search");
+        }
+    }
+    // The magnifier: at the right end when the box is open, in the middle of the small round
+    // button when the bar is too narrow for a box.
+    go := Rectangle {
+        x: root.compact && !root.active ? (parent.width - self.width) / 2 : root.btn-x;
+        y: (parent.height - self.height) / 2;
+        width: root.btn;
+        height: root.btn;
+        border-radius: root.btn / 2;
+        background: go-ta.has-hover && !(root.compact && !root.active) ? Theme.hover-strong : transparent;
+        animate background { duration: Theme.quick; }
+        Image {
+            source: Icons.search;
+            width: 20px;
+            height: 20px;
+            colorize: root.active || go-ta.has-hover ? Theme.text : Theme.icon-muted;
+        }
+        go-ta := TouchArea {
+            mouse-cursor: MouseCursor.pointer;
+            clicked => {
+                if (root.compact && !root.active) || root.text == "" {
+                    input.focus();
+                } else {
+                    root.search-now();
+                }
+            }
+        }
+        Tip {
+            hover: go-ta.has-hover && !(root.compact && !root.active);
+            pressed: go-ta.pressed;
+            text: @tr("Search");
+        }
+    }
+}

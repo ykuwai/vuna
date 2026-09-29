@@ -9,6 +9,7 @@ import { SidePanel, PanelItem } from "panel.slint";
 import { SettingsMenu, MenuItem } from "settings.slint";
 import { StartScreen, RecentItem, FolderSection, SidebarFolder, FolderTile, Crumb } from "start.slint";
 import { TitleBar, ResizeBorders, TabItem } from "titlebar.slint";
+import { SuggestPopup, SuggestItem } from "suggest.slint";
 import { ContextMenu, ContextItem } from "context.slint";
 import { AppSidebar, SidebarPlaylist } from "sidebar.slint";
 import { PlaylistTile } from "library.slint";
@@ -25,7 +26,7 @@ import "../../../assets/fonts/Inter-Medium.ttf";
 import "../../../assets/fonts/Inter-SemiBold.ttf";
 import "../../../assets/fonts/Inter-Bold.ttf";
 
-export { Theme, WindowResize, Segment, Icons, PanelItem, MenuItem, ContextItem, RecentItem, TabItem, AccentChoice, FolderSection, SidebarFolder, SidebarPlaylist, PreviewState, VideoDrag, CardEdit, FolderTile, Crumb, PlaylistTile, PaletteState, PaletteRow, PaletteCommand, TipState }
+export { Theme, WindowResize, Segment, Icons, PanelItem, MenuItem, ContextItem, RecentItem, TabItem, AccentChoice, FolderSection, SidebarFolder, SidebarPlaylist, PreviewState, VideoDrag, CardEdit, FolderTile, Crumb, PlaylistTile, PaletteState, PaletteRow, PaletteCommand, TipState, SuggestItem }
 
 // User-facing strings produced from Rust go through here so they are translated too.
 export global Strings {
@@ -190,6 +191,17 @@ export component AppWindow inherits Window {
     in-out property <string> search-text;
     in-out property <int> search-selected;
     in property <int> folder-sort;
+    // The suggestions under the box (D-053): up to five videos, set by Rust for the typed text
+    // (`suggest-ready` once they are in), the row picked with ↑ ↓ or the pointer (the row after
+    // the videos is "see all results"), and Esc or a click elsewhere having closed the popup
+    // until the next keystroke.
+    in property <[SuggestItem]> suggestions;
+    in-out property <bool> suggest-ready;
+    in-out property <int> suggest-selected: -1;
+    in-out property <bool> suggest-dismissed;
+    property <bool> suggest-open: titlebar.search-active && root.suggest-ready && !root.suggest-dismissed && root.search-text != "" && !(root.home-page == 6 && !root.has-media);
+    callback search-show(string);           // the magnifier or the last suggestion: the results page
+    callback suggest-pick(int);             // play this suggested video
     callback search-edited(string);
     callback search-submit(string, int);    // text, picked row
     callback search-cancel;
@@ -992,7 +1004,22 @@ export component AppWindow inherits Window {
         }
         visible: !root.fullscreen;
         search-text <=> root.search-text;
+        suggest-open: root.suggest-open;
+        suggest-rows: root.suggestions.length + 1;
+        suggest-selected <=> root.suggest-selected;
+        suggest-pick(i) => {
+            root.suggest-pick(i);
+            keys.focus();
+        }
+        suggest-dismiss => {
+            root.suggest-dismissed = true;
+        }
+        search-show => {
+            root.search-show(root.search-text);
+        }
         search-edited(t) => {
+            root.suggest-dismissed = false;
+            root.suggest-selected = -1;
             root.search-edited(t);
         }
         search-submit => {
@@ -1013,6 +1040,8 @@ export component AppWindow inherits Window {
             }
         }
         search-focused => {
+            root.suggest-dismissed = false;
+            root.suggest-selected = -1;
             root.search-focused();
         }
         drag => {
@@ -1348,6 +1377,37 @@ export component AppWindow inherits Window {
                             }
                         }
                     }
+                }
+            }
+        }
+    }
+
+    // ---- search suggestions (D-053): over everything but the tips ----
+    if root.suggest-open: Rectangle {
+        // A click anywhere below the bar closes the popup (the click itself does nothing else).
+        TouchArea {
+            y: titlebar.height;
+            height: root.height - titlebar.height;
+            clicked => {
+                root.suggest-dismissed = true;
+            }
+        }
+        SuggestPopup {
+            width: min(max(titlebar.box-width, 280px), root.width - 16px);
+            x: max(8px, min(titlebar.box-x, root.width - self.width - 8px));
+            y: titlebar.box-bottom + 6px;
+            items: root.suggestions;
+            selected: root.suggest-selected;
+            query: root.search-text;
+            hover(i) => {
+                root.suggest-selected = i;
+            }
+            pick(i) => {
+                if i < root.suggestions.length {
+                    root.suggest-pick(i);
+                    keys.focus();
+                } else {
+                    root.search-show(root.search-text);
                 }
             }
         }

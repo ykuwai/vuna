@@ -3,9 +3,9 @@
 //! (audio track off, so nothing reaches the sound device) and shows subtitles if the viewer
 //! left them on last time.
 //!
-//! The small list rows use the same player for their highlights (D-036): about two seconds
-//! at 10%, 50% and 70% of the video in turn, the picture fading out before each jump and back
-//! in once the new spot plays.
+//! The small list rows use the same player for their highlights (D-036, D-054): about two
+//! seconds at each of five spots of the video in turn, the last picture of a spot dissolving
+//! into the first of the next. The last picture is kept as a snapshot texture for that.
 
 use crate::surface::VideoSurface;
 use std::path::PathBuf;
@@ -18,27 +18,49 @@ use vuna_player::{GetProcAddress, Player, Thumbnailer, VideoRenderer};
 /// Subtitle size relative to the player's: a card is a fraction of a window.
 const SUBTITLE_SCALE: f64 = 1.5;
 
-/// Where a row's highlights play, in order (then from the first again), and for how long each.
-pub const HIGHLIGHTS: [f64; 3] = [0.1, 0.5, 0.7];
+/// Where a row's highlights play, in order (then from the first again), and for how long each
+/// (counted from when its first picture is drawn; the dissolve into it comes on top).
+pub const HIGHLIGHTS: [f64; 5] = [0.1, 0.3, 0.5, 0.7, 0.9];
 const HIGHLIGHT_LENGTH: Duration = Duration::from_millis(2000);
-/// The picture starts fading out this long before each jump (the row's fade takes as long).
-const HIGHLIGHT_FADE: Duration = Duration::from_millis(180);
 /// A jump that doesn't report its new position in this time is shown anyway.
 const HIGHLIGHT_WAIT: Duration = Duration::from_secs(3);
+/// After a jump arrived, the new picture is drawn within this time, or the dissolve starts anyway.
+const HIGHLIGHT_SETTLE: Duration = Duration::from_millis(500);
 
 /// Where a row's highlights are: which one, the jump in flight (target seconds, since when),
-/// and when the one playing ends.
+/// the arrival waiting for its first picture to be drawn (renders so far, since when), and
+/// when the one playing ends.
 struct Highlights {
     at: usize,
     jump: Option<(f64, Instant)>,
+    settle: Option<(u64, Instant)>,
     until: Option<Instant>,
+    /// A spot has played: from now on the row shows video, never the thumbnail or a dark base.
+    started: bool,
 }
 
-/// What a row previewing highlights shows: which highlight, and whether the picture is faded
-/// out (around a jump).
+impl Highlights {
+    fn view(&self, dissolve: bool) -> HighlightView {
+        HighlightView {
+            faded: !self.started,
+            covered: dissolve && self.started && (self.jump.is_some() || self.settle.is_some()),
+        }
+    }
+}
+
+/// What a row previewing highlights shows. `faded`: no spot has played yet, so the row still
+/// shows its thumbnail. `covered`: the snapshot of the last spot's picture is laid over the
+/// live picture (a jump is in flight); once it isn't, the snapshot dissolves away.
 pub struct HighlightView {
-    pub at: usize,
     pub faded: bool,
+    pub covered: bool,
+}
+
+/// New Slint images for the preview's textures, when they were (re)created.
+#[derive(Default)]
+pub struct Images {
+    pub frame: Option<slint::Image>,
+    pub snapshot: Option<slint::Image>,
 }
 
 pub struct Preview {
@@ -70,6 +92,14 @@ pub struct Preview {
     pub thumb_wanted: Arc<AtomicU64>,
     /// Set when a small list row plays its highlights instead of a card playing on.
     highlights: Option<Highlights>,
+    /// The last picture of the spot that just ended, for the dissolve into the next.
+    snapshot: Option<VideoSurface>,
+    /// Copy the picture into `snapshot` before drawing the next one.
+    capture: bool,
+    /// Pictures drawn so far (to tell that a new spot's first picture is on screen).
+    renders: u64,
+    /// The GL context can copy the picture (see `VideoSurface::copy_to`).
+    dissolve: bool,
 }
 
 impl Preview {
@@ -91,6 +121,10 @@ impl Preview {
             thumb_generation: Arc::default(),
             thumb_wanted: Arc::default(),
             highlights: None,
+            snapshot: None,
+            capture: false,
+            renders: 0,
+            dissolve: true,
         };
         preview.silence();
         // Subtitles scale with the picture, which is small here: make them larger, and keep
@@ -129,8 +163,11 @@ impl Preview {
         self.highlights = highlights.then(|| Highlights {
             at: 0,
             jump: (start > 0.0).then(|| (start, Instant::now())),
+            settle: None,
             until: None,
+            started: false,
         });
+        self.capture = false;
         self.key = Some(key);
         self.path = Some(path.clone());
         self.start = start;
@@ -171,15 +208,14 @@ impl Preview {
         self.highlights.is_some()
     }
 
-    /// Moves a row's highlights along (call on every sync): jumps to the next one when its
-    /// time is up, and says whether the picture should be faded out meanwhile. The first frames
-    /// count as shown only once the first highlight plays. `None` for a card's preview.
+    /// Moves a row's highlights along (call on every sync): jumps to the next spot when its
+    /// time is up, asking for a snapshot of the picture first, and says what the row shows
+    /// meanwhile. The first frames count as shown only once the first spot plays. `None` for a
+    /// card's preview.
     pub fn tick_highlights(&mut self) -> Option<HighlightView> {
+        let dissolve = self.dissolve;
+        let renders = self.renders;
         let h = self.highlights.as_mut()?;
-        let faded = HighlightView {
-            at: h.at,
-            faded: true,
-        };
         let st = self.player.state();
         let loaded = st
             .media
@@ -187,7 +223,7 @@ impl Preview {
             .is_some_and(|m| Some(&m.path) == self.path.as_ref());
         let duration = st.duration();
         if !loaded || duration <= 0.0 {
-            return Some(faded);
+            return Some(h.view(dissolve));
         }
         let now = Instant::now();
         if let Some((target, since)) = h.jump {
@@ -195,37 +231,39 @@ impl Preview {
                 && st.position >= target - 0.3
                 && st.position <= target + 1.5;
             if !arrived && now.duration_since(since) < HIGHLIGHT_WAIT {
-                return Some(faded);
+                return Some(h.view(dissolve));
             }
+            // Arrived: the dissolve starts once a picture of the new spot has been drawn.
             h.jump = None;
+            h.settle = Some((renders, now));
+        }
+        if let Some((seen, since)) = h.settle {
+            if renders <= seen && now.duration_since(since) < HIGHLIGHT_SETTLE {
+                return Some(h.view(dissolve));
+            }
+            h.settle = None;
             h.until = Some(now + HIGHLIGHT_LENGTH);
+            h.started = true;
             self.shown = true;
-            return Some(HighlightView {
-                at: h.at,
-                faded: false,
-            });
+            return Some(h.view(dissolve));
         }
         match h.until {
-            Some(until) if now < until => Some(HighlightView {
-                at: h.at,
-                faded: now + HIGHLIGHT_FADE >= until,
-            }),
+            Some(until) if now < until => Some(h.view(dissolve)),
             // The first jump, when the length wasn't known: only once this file plays. Right
             // after the load, the state can still carry the last file's length and position.
-            None if st.position == self.stale || st.position <= 0.05 => Some(faded),
+            None if st.position == self.stale || st.position <= 0.05 => Some(h.view(dissolve)),
             until => {
                 if until.is_some() {
                     h.at = (h.at + 1) % HIGHLIGHTS.len();
+                    // The renderer copies the picture before it draws anything new.
+                    self.capture = true;
                 }
                 let target = duration * HIGHLIGHTS[h.at];
                 h.jump = Some((target, now));
                 h.until = None;
                 self.player
                     .apply(PlayerCommand::Seek(SeekTarget::Absolute(target)));
-                Some(HighlightView {
-                    at: h.at,
-                    faded: true,
-                })
+                Some(h.view(dissolve))
             }
         }
     }
@@ -338,34 +376,53 @@ impl Preview {
         gl: GetProcAddress<'_>,
         redraw: impl Fn() + Send + Sync + 'static,
         window: (u32, u32),
-    ) -> Option<slint::Image> {
+    ) -> Option<Images> {
         self.key.as_ref()?;
         let surface = self.surface.get_or_insert_with(|| VideoSurface::new(gl));
-        let fresh = surface
-            .ensure(self.size.0, self.size.1)
-            .then(|| surface.image())
-            .flatten();
+        let mut images = Images {
+            frame: surface
+                .ensure(self.size.0, self.size.1)
+                .then(|| surface.image())
+                .flatten(),
+            snapshot: None,
+        };
+        if self.highlights.is_some() {
+            // The picture of the spot that just ended stays in the snapshot while the new
+            // spot's first picture is drawn into the surface (see `tick_highlights`).
+            let snap = self.snapshot.get_or_insert_with(|| VideoSurface::new(gl));
+            let (w, h) = surface.size();
+            if snap.ensure(w, h) {
+                images.snapshot = snap.image();
+            }
+            if std::mem::take(&mut self.capture) && !surface.copy_to(snap) {
+                self.dissolve = false;
+            }
+        }
         if self.renderer.is_none() {
             match VideoRenderer::new(&self.player, gl, redraw) {
                 Ok(r) => self.renderer = Some(r),
                 Err(e) => {
                     tracing::warn!("preview renderer: {e}");
-                    return fresh;
+                    return Some(images);
                 }
             }
         }
         if let Some(r) = &self.renderer {
             let (w, h) = surface.size();
             r.render_flipped(surface.fbo_id(), w, h, false);
+            self.renders += 1;
         }
         surface.restore_window_target(window.0, window.1);
-        fresh
+        Some(images)
     }
 
     /// Rendering teardown: free the GL side while the context is current.
     pub fn release_gl(&mut self) {
         self.renderer = None;
-        if let Some(mut s) = self.surface.take() {
+        for mut s in [self.surface.take(), self.snapshot.take()]
+            .into_iter()
+            .flatten()
+        {
             s.release();
         }
     }

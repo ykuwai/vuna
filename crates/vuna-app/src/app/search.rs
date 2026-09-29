@@ -5,10 +5,16 @@
 //! search started: the video that was showing (playing again if it was) or the Home page.
 
 use super::App;
-use crate::home::{FolderSort, Page};
-use slint::ComponentHandle;
+use crate::SuggestItem;
+use crate::home::{FolderSort, Page, VideoEntry};
+use slint::{ComponentHandle, ModelRc, VecModel};
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use vuna_core::{PlayerCommand, TabId};
+
+/// Suggestions under the box (D-053).
+const SUGGESTIONS: usize = 5;
 
 #[derive(Default)]
 pub struct SearchState {
@@ -16,6 +22,31 @@ pub struct SearchState {
     back: Option<Back>,
     /// Enter came before the results for the typed text: this row opens when they arrive.
     open_when_ready: Option<usize>,
+    /// Bumped for every request for suggestions (and when the box is left): a worker whose
+    /// number is no longer the latest drops what it found.
+    suggest_gen: Arc<AtomicU64>,
+    /// The files behind the suggestions on screen, row by row.
+    suggest_paths: Arc<Mutex<Vec<PathBuf>>>,
+}
+
+/// The suggestion rows for `entries`. Thumbnails are loaded here, on the UI thread.
+fn suggest_items(entries: &[VideoEntry]) -> Vec<SuggestItem> {
+    entries
+        .iter()
+        .map(|e| {
+            let thumb = e
+                .thumbnail
+                .as_ref()
+                .and_then(|p| slint::Image::load_from_path(p).ok());
+            SuggestItem {
+                title: e.title.as_str().into(),
+                folder: e.folder.as_str().into(),
+                has_thumb: thumb.is_some(),
+                thumb: thumb.unwrap_or_default(),
+                dimmed: e.not_interested,
+            }
+        })
+        .collect()
 }
 
 struct Back {
@@ -50,6 +81,100 @@ impl App {
         crate::search::warm(roots);
     }
 
+    /// The text in the box changed (after the debounce). On the results page they follow the
+    /// typing; otherwise the suggestions under the box do, and the page waits for Enter.
+    pub fn search_edited(&mut self, text: &str) {
+        if self.on_search_page() {
+            self.search_typed(text);
+        } else {
+            self.search_suggest(text);
+        }
+    }
+
+    /// Looks for the videos to suggest for `text` on a worker thread and shows them when they
+    /// are in (only the latest request may). Thumbnails that aren't made yet follow one by one.
+    fn search_suggest(&mut self, text: &str) {
+        let query = text.trim().to_owned();
+        let generation = self.search.suggest_gen.fetch_add(1, Ordering::AcqRel) + 1;
+        let ui = self.ui();
+        let Some(lib) = self.library.clone().filter(|_| !query.is_empty()) else {
+            self.search.suggest_paths.lock().unwrap().clear();
+            ui.set_suggest_ready(false);
+            return;
+        };
+        let roots: Vec<PathBuf> = self
+            .home
+            .lock()
+            .unwrap()
+            .saved
+            .iter()
+            .map(|(p, _)| p.clone())
+            .collect();
+        let latest = self.search.suggest_gen.clone();
+        let paths = self.search.suggest_paths.clone();
+        let weak = self.ui.clone();
+        std::thread::spawn(move || {
+            let current = || latest.load(Ordering::Acquire) == generation;
+            // Shows `entries`, if this is still the newest request. `first`: the popup opens
+            // (or its rows are replaced) and nothing is picked; later calls only add thumbnails.
+            let show = |entries: Vec<VideoEntry>, first: bool| {
+                let (weak, paths, latest) = (weak.clone(), paths.clone(), latest.clone());
+                let _ = slint::invoke_from_event_loop(move || {
+                    if latest.load(Ordering::Acquire) != generation {
+                        return;
+                    }
+                    let Some(ui) = weak.upgrade() else { return };
+                    *paths.lock().unwrap() = entries.iter().map(|e| e.path.clone()).collect();
+                    ui.set_suggestions(ModelRc::new(VecModel::from(suggest_items(&entries))));
+                    if first {
+                        ui.set_suggest_selected(-1);
+                        ui.set_suggest_ready(true);
+                    }
+                });
+            };
+            if !current() {
+                return;
+            }
+            let mut entries = crate::home::suggestions(&lib, &query, &roots, SUGGESTIONS);
+            if !current() {
+                return;
+            }
+            show(entries.clone(), true);
+            for i in 0..entries.len() {
+                if entries[i].thumbnail.is_some() {
+                    continue;
+                }
+                crate::home::complete_entry(&lib, &mut entries[i]);
+                if !current() {
+                    return;
+                }
+                if entries[i].thumbnail.is_some() {
+                    show(entries.clone(), false);
+                }
+            }
+        });
+    }
+
+    /// Enter on a suggested video, or a click on it: it plays in a tab, like a Home card, and
+    /// the search is over.
+    pub fn search_open_suggestion(&mut self, row: usize) {
+        let Some(path) = self.search.suggest_paths.lock().unwrap().get(row).cloned() else {
+            return;
+        };
+        self.stop_preview();
+        self.preview_left_at.clear();
+        self.leave_search();
+        self.open_in_new_tab(&path);
+    }
+
+    /// The magnifier, or the last suggestion: the results page for `text`.
+    pub fn search_show(&mut self, text: &str) {
+        self.search_typed(text);
+        // Nothing to suggest on the page itself.
+        self.search.suggest_gen.fetch_add(1, Ordering::AcqRel);
+        self.ui().set_suggest_ready(false);
+    }
+
     /// The text in the box changed (after the debounce): show its results.
     pub fn search_typed(&mut self, text: &str) {
         let query = text.trim().to_owned();
@@ -75,9 +200,14 @@ impl App {
         self.show_page(Page::Search(query));
     }
 
-    /// Enter in the box: the chosen row opens (the first when none was chosen). If the results
-    /// for the text aren't in yet, it opens as soon as they are.
+    /// Enter in the box with no suggestion picked. Away from the results page it opens the
+    /// page for the text. On the page the chosen row opens (the first when none was chosen);
+    /// if the results for the text aren't in yet, it opens as soon as they are.
     pub fn search_submit(&mut self, text: &str, row: i32) {
+        if !self.on_search_page() {
+            self.search_show(text);
+            return;
+        }
         self.search_typed(text);
         if !self.on_search_page() || matches!(&self.page, Page::Search(q) if q.is_empty()) {
             return;
@@ -158,10 +288,15 @@ impl App {
 
     /// Another page was opened: the search is over.
     pub(super) fn leave_search(&mut self) {
-        self.search = SearchState::default();
+        // Suggestions still being looked up are dropped, and the popup closes.
+        self.search.suggest_gen.fetch_add(1, Ordering::AcqRel);
+        self.search.suggest_paths.lock().unwrap().clear();
+        self.search.back = None;
+        self.search.open_when_ready = None;
         if let Some(ui) = self.ui.upgrade() {
             ui.set_search_text("".into());
             ui.set_search_selected(0);
+            ui.set_suggest_ready(false);
         }
     }
 

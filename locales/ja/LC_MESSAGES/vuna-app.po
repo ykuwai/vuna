@@ -1335,3 +1335,7 @@ msgctxt "ShortcutsOverlay"
 msgid "Close"
 msgstr "閉じる"
 
+
+msgctxt "SuggestPopup"
+msgid "See all results for “{}”"
+msgstr "「{}」のすべての結果を見る"

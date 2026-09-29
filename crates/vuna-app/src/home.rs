@@ -523,7 +523,7 @@ fn unsaved(
         .collect()
 }
 
-fn known_entries(lib: &Library, known: Vec<vuna_library::KnownMedia>) -> Vec<VideoEntry> {
+pub fn known_entries(lib: &Library, known: Vec<vuna_library::KnownMedia>) -> Vec<VideoEntry> {
     known
         .into_iter()
         // Files that moved or live on a disconnected drive are skipped.
@@ -619,7 +619,7 @@ fn by_length(entries: &mut [VideoEntry]) {
 
 /// A file in a folder listing. Only what's cheap now; the fingerprint (for thumbnails and
 /// progress) is computed later on the thumbnail worker.
-fn file_entry(_lib: &Library, path: &Path) -> VideoEntry {
+pub fn file_entry(_lib: &Library, path: &Path) -> VideoEntry {
     VideoEntry {
         path: path.to_path_buf(),
         media: None,
@@ -635,6 +635,56 @@ fn file_entry(_lib: &Library, path: &Path) -> VideoEntry {
         thumbnail: None,
         not_interested: false,
     }
+}
+
+/// The videos the search box suggests for `query` (D-053): the first `max` results of the
+/// search behind the results page, in the same order (videos vuna knows, newest first, then
+/// files from the sidebar folders), with the ones marked "not interested" last. Files that
+/// are gone are not among them. Blocking (the database, and once a walk of the sidebar
+/// folders): call on a worker. Thumbnails are only those already made.
+pub fn suggestions(lib: &Library, query: &str, roots: &[PathBuf], max: usize) -> Vec<VideoEntry> {
+    enum Hit {
+        Known(vuna_library::KnownMedia),
+        File(PathBuf),
+    }
+    let found = crate::search::find(lib, query, roots);
+    let hidden = NotInterested::load(lib);
+    let mut hits: Vec<(bool, Hit)> = found
+        .known
+        .into_iter()
+        .map(|k| {
+            (
+                hidden.has_media(&k.media) || hidden.has_path(&k.path),
+                Hit::Known(k),
+            )
+        })
+        .chain(
+            found
+                .files
+                .into_iter()
+                .map(|p| (hidden.has_path(&p), Hit::File(p))),
+        )
+        .collect();
+    // Stable: each part keeps the order of the results page.
+    hits.sort_by_key(|(marked, _)| *marked);
+    hits.truncate(max);
+    hits.into_iter()
+        .filter_map(|(marked, hit)| {
+            let mut entry = match hit {
+                Hit::Known(k) => known_entries(lib, vec![k]).pop()?,
+                Hit::File(p) => file_entry(lib, &p),
+            };
+            // A video without a title of its own is named by its file, like the ones found in
+            // the folders: without the extension.
+            if entry.title == file_name(&entry.path)
+                && let Some(stem) = entry.path.file_stem()
+            {
+                entry.title = stem.to_string_lossy().into_owned();
+            }
+            entry.not_interested = marked;
+            Some(entry)
+        })
+        .collect()
 }
 
 /// Fills in what `file_entry` skipped: fingerprint, progress and the thumbnail (blocking).
@@ -665,6 +715,41 @@ pub fn complete_entry(lib: &Library, e: &mut VideoEntry) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn suggestions_put_marked_videos_last_and_skip_missing_files() {
+        let dir = std::env::temp_dir().join(format!("vuna-suggest-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(dir.join("Clips")).unwrap();
+        let clips = dunce::canonicalize(dir.join("Clips")).unwrap();
+        for name in ["a-one.mp4", "b-two.mp4", "c-three.mp4"] {
+            std::fs::write(clips.join(name), b"x").unwrap();
+        }
+        let lib = Library::open(&dir.join("library.sqlite3")).unwrap();
+        let (a, b, gone) = (MediaId::v1(1, 1), MediaId::v1(2, 2), MediaId::v1(3, 3));
+        lib.record_open(&a, &clips.join("a-one.mp4"), "", None)
+            .unwrap();
+        lib.record_open(&b, &clips.join("b-two.mp4"), "", None)
+            .unwrap();
+        // Known, but the file is gone.
+        lib.record_open(&gone, &clips.join("d-four.mp4"), "", None)
+            .unwrap();
+        lib.set_not_interested(&a, true).unwrap();
+
+        let found = suggestions(&lib, "-", std::slice::from_ref(&clips), 5);
+        let names: Vec<String> = found.iter().map(|e| e.title.clone()).collect();
+        // Known videos first (newest first), then the file only found in the folder, and the
+        // marked video last of all; the missing file is not there.
+        assert_eq!(names, ["b-two", "c-three", "a-one"].map(String::from));
+        assert!(found[2].not_interested && !found[0].not_interested);
+        // Only as many as asked for, and nothing for words that match nothing.
+        assert_eq!(
+            suggestions(&lib, "-", std::slice::from_ref(&clips), 2).len(),
+            2
+        );
+        assert!(suggestions(&lib, "zzz", std::slice::from_ref(&clips), 5).is_empty());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 
     #[test]
     fn breadcrumb_starts_at_the_saved_folder() {

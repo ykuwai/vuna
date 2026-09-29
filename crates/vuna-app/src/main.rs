@@ -325,11 +325,17 @@ fn main() -> Result<(), slint::PlatformError> {
                                     },
                                     (size.width, size.height),
                                 );
-                                if let Some(image) = fresh {
+                                if let Some(images) = fresh {
                                     let weak = weak.clone();
                                     slint::Timer::single_shot(Duration::ZERO, move || {
                                         if let Some(ui) = weak.upgrade() {
-                                            ui.global::<PreviewState>().set_frame(image);
+                                            let state = ui.global::<PreviewState>();
+                                            if let Some(image) = images.frame {
+                                                state.set_frame(image);
+                                            }
+                                            if let Some(image) = images.snapshot {
+                                                state.set_snapshot(image);
+                                            }
                                         }
                                     });
                                 }
@@ -957,21 +963,33 @@ fn main() -> Result<(), slint::PlatformError> {
         preview.on_toggle_mute(move || a.borrow_mut().toggle_preview_mute());
         let a = app.clone();
         ui.on_open_page_video(move |i| a.borrow_mut().open_card(-2, i as usize));
-        // Search: results follow the typing once it pauses for a moment (the search runs on
-        // the Home worker thread); Enter doesn't wait for that.
-        const SEARCH_DEBOUNCE: Duration = Duration::from_millis(150);
+        // Search: suggestions (or, on the results page, the results) follow the typing once it
+        // pauses for a moment (the search runs on a worker thread); Enter doesn't wait for that.
+        const SEARCH_DEBOUNCE: Duration = Duration::from_millis(80);
         let search_timer = Rc::new(slint::Timer::default());
         let (a, timer) = (app.clone(), search_timer.clone());
         ui.on_search_edited(move |text| {
             let a = a.clone();
             timer.start(slint::TimerMode::SingleShot, SEARCH_DEBOUNCE, move || {
-                a.borrow_mut().search_typed(&text);
+                a.borrow_mut().search_edited(&text);
             });
         });
         let (a, timer) = (app.clone(), search_timer.clone());
         ui.on_search_submit(move |text, row| {
             timer.stop();
             a.borrow_mut().search_submit(&text, row);
+        });
+        let (a, timer) = (app.clone(), search_timer.clone());
+        ui.on_search_show(move |text| {
+            timer.stop();
+            a.borrow_mut().search_show(&text);
+        });
+        let (a, timer) = (app.clone(), search_timer.clone());
+        ui.on_suggest_pick(move |row| {
+            timer.stop();
+            if let Ok(row) = usize::try_from(row) {
+                a.borrow_mut().search_open_suggestion(row);
+            }
         });
         let (a, timer) = (app.clone(), search_timer);
         ui.on_search_cancel(move || {
