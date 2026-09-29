@@ -4,6 +4,7 @@ mod drop;
 mod hover;
 mod menu;
 mod queue;
+mod sleep;
 
 pub use drop::DropEvent;
 
@@ -117,6 +118,10 @@ pub struct App {
     /// Closed tabs wait here until the next frame: their mpv render contexts must be freed
     /// while the window's GL context is current.
     pub graveyard: Vec<Tab>,
+    /// Players and renderers of tabs that fell asleep, freed on the next frame like `graveyard`.
+    pub retired: Vec<crate::tab::Remains>,
+    /// Counts tab switches; `Tab::last_shown` holds its value when the tab was last shown.
+    shown_clock: u64,
     /// Files and folders being dragged onto the window, and the drop in progress.
     drop: drop::DropState,
 }
@@ -152,6 +157,8 @@ impl App {
             page: crate::home::Page::Home,
             mcp_status: None,
             graveyard: Vec::new(),
+            retired: Vec::new(),
+            shown_clock: 0,
             drop: Default::default(),
             open_queue: Arc::default(),
             folder_queue: Arc::default(),
@@ -209,8 +216,9 @@ impl App {
     pub fn sync(&mut self) {
         self.dirty
             .store(false, std::sync::atomic::Ordering::Release);
+        self.wake_active();
         for tab in &mut self.tabs {
-            tab.state = tab.player.state();
+            tab.refresh();
         }
         self.play_queue_at_end();
         self.sync_preview();
@@ -218,6 +226,7 @@ impl App {
         self.record_details();
         self.drain_scenes();
         self.refresh_folder();
+        self.rest_tabs();
         self.publish_status();
         view::sync(self);
     }
@@ -228,6 +237,10 @@ impl App {
             return;
         }
         let tab = self.tab_mut();
+        // A tab coming back from sleep shows its old state until mpv is where it was.
+        if tab.is_waking() {
+            return;
+        }
         let ended = tab.state.eof && tab.loaded && !tab.end_handled;
         tab.end_handled = tab.state.eof;
         if ended && !self.queue.is_empty() {
@@ -356,7 +369,7 @@ impl App {
     /// Like [`App::open`], but `start` (seconds) overrides the saved position.
     pub fn open_at(&mut self, path: &Path, start: Option<f64>) {
         if has_extension(path, SUBTITLE_EXTENSIONS) {
-            self.tab().player.add_subtitle(path);
+            self.tab_mut().add_subtitle(path);
             return;
         }
         self.save_position(true);
@@ -906,6 +919,14 @@ impl App {
         if !self.ui().get_has_media() {
             return Err("no video is open; use `open` first".into());
         }
+        if self.tabs[index].asleep() && index != self.active {
+            // A sleeping tab is paused already. Anything else needs its player, which only
+            // loads the video when shown (it draws into the window): bring the tab forward.
+            if cmd == PlayerCommand::Pause {
+                return Ok(());
+            }
+            self.activate_tab(index);
+        }
         let tab = &self.tabs[index];
         match cmd {
             // Bookmarks count as chapters.
@@ -1295,6 +1316,7 @@ impl App {
         ui.set_has_media(self.tab().loaded && !self.showing_home);
         ui.set_thumbnail_ready(false);
         self.subtitles_lifted = !self.subtitles_lifted; // re-apply for the new tab
+        self.mark_shown();
         self.sync();
         ui.window().request_redraw();
         self.poke();
@@ -1338,7 +1360,8 @@ impl App {
         let reopen = cfg!(windows);
         let mut resume = Vec::new();
         if reopen {
-            for &i in &holders {
+            // A sleeping tab has no player holding the file; it wakes with the new name.
+            for &i in holders.iter().filter(|&&i| !self.tabs[i].asleep()) {
                 let st = &self.tabs[i].state;
                 resume.push((i, st.position, st.paused));
                 self.tabs[i].apply(PlayerCommand::Stop);
@@ -1495,7 +1518,7 @@ impl App {
             } else {
                 0.0
             };
-            self.tab().player.set_bottom_inset(covered);
+            self.tab().set_bottom_inset(covered);
         }
         // Only hide the cursor in full screen (like YouTube). In a window the cursor always stays.
         let cursor_hidden = fullscreen && !visible && !paused;
@@ -1523,7 +1546,7 @@ impl App {
         // mpv coalesces seeks, but there is no point in sending more than ~30 per second.
         if self.last_scrub.elapsed() >= Duration::from_millis(30) {
             self.last_scrub = Instant::now();
-            self.tab().player.scrub(fraction as f64 * self.duration());
+            self.tab().scrub(fraction as f64 * self.duration());
         }
     }
 

@@ -31,6 +31,19 @@ const OBSERVED: &[(&str, Format)] = &[
     ("dheight", Format::Int64),
 ];
 
+/// How to load a file: from where, paused or playing, which tracks. Track choices are per-file
+/// options, so they don't carry over to the next file.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct OpenOptions {
+    /// Seconds; `None` (or 0) starts at the beginning.
+    pub start: Option<f64>,
+    pub paused: bool,
+    /// `None`: mpv's choice; `Some(None)`: off; `Some(Some(id))`: that track.
+    pub audio: Option<Option<i64>>,
+    /// As `audio`.
+    pub subtitle: Option<Option<i64>>,
+}
+
 pub struct Player {
     mpv: Arc<Mpv>,
     shared: Arc<Shared>,
@@ -41,7 +54,7 @@ struct Shared {
     state: Mutex<PlayerState>,
     /// The `libmpv` video output can only start once a render context exists, so an `Open`
     /// that arrives earlier waits here.
-    pending_open: Mutex<Option<(String, Option<f64>)>>,
+    pending_open: Mutex<Option<(String, OpenOptions)>>,
     renderer_attached: AtomicBool,
     shutdown: AtomicBool,
     on_change: Box<dyn Fn() + Send + Sync>,
@@ -117,20 +130,23 @@ impl Player {
     /// Called by the renderer once mpv can draw. Starts a waiting `Open`.
     pub(crate) fn renderer_attached(&self) {
         self.shared.renderer_attached.store(true, Ordering::SeqCst);
-        if let Some((path, start)) = self.shared.pending_open.lock().unwrap().take() {
-            self.load(&path, start);
+        if let Some((path, options)) = self.shared.pending_open.lock().unwrap().take() {
+            self.load(&path, &options);
         }
     }
 
     pub fn apply(&self, cmd: PlayerCommand) {
         let result = match cmd {
             PlayerCommand::Open { path, start } => {
-                let path = path.to_string_lossy().into_owned();
-                if self.shared.renderer_attached.load(Ordering::SeqCst) {
-                    self.load(&path, start);
-                } else {
-                    *self.shared.pending_open.lock().unwrap() = Some((path, start));
-                }
+                // A newly opened video plays; `pause` would otherwise carry over from the last
+                // file (e.g. the tab was paused when going Home).
+                self.open_with(
+                    &path,
+                    OpenOptions {
+                        start,
+                        ..OpenOptions::default()
+                    },
+                );
                 Ok(())
             }
             PlayerCommand::Play => self.set_flag_async("pause", false),
@@ -240,16 +256,46 @@ impl Player {
         let _ = self.set_flag_async("sub-visibility", true);
     }
 
-    fn load(&self, path: &str, start: Option<f64>) {
-        // A newly opened video plays; `pause` would otherwise carry over from the last file
-        // (e.g. the tab was paused when going Home).
-        let _ = self.set_flag_async("pause", false);
-        // `start` is passed as a per-file option: mpv restores it when that file ends, however
-        // it ends. (Setting the global option instead leaks it into the next file when a load
-        // fails.) Named arguments, because mpv 0.38 inserted an `index` argument before
-        // `options`, so positional arguments cannot serve both 0.37 and newer.
-        if let Some(s) = start.filter(|s| s.is_finite() && *s > 0.0) {
-            let options = format!("start={s:.3}");
+    /// Loads an external subtitle file into the current video again (selected or not), leaving
+    /// subtitle visibility as it is.
+    pub fn restore_subtitle(&self, path: &Path, select: bool) {
+        let path = path.to_string_lossy();
+        let flag = if select { "select" } else { "auto" };
+        if let Err(e) = self.command_async(&["sub-add", &path, flag]) {
+            tracing::warn!("sub-add failed: {e}");
+        }
+    }
+
+    /// Loads `path` like [`PlayerCommand::Open`], with more say: paused or playing, and which
+    /// audio and subtitle tracks. Used to bring back a video whose player was closed.
+    pub fn open_with(&self, path: &Path, options: OpenOptions) {
+        let path = path.to_string_lossy().into_owned();
+        if self.shared.renderer_attached.load(Ordering::SeqCst) {
+            self.load(&path, &options);
+        } else {
+            *self.shared.pending_open.lock().unwrap() = Some((path, options));
+        }
+    }
+
+    fn load(&self, path: &str, how: &OpenOptions) {
+        let _ = self.set_flag_async("pause", how.paused);
+        // Start and tracks are passed as per-file options: mpv restores them when that file
+        // ends, however it ends. (Setting the global options instead leaks them into the next
+        // file when a load fails.) Named arguments, because mpv 0.38 inserted an `index`
+        // argument before `options`, so positional arguments cannot serve both 0.37 and newer.
+        let track = |t: Option<i64>| t.map_or_else(|| "no".to_owned(), |id| id.to_string());
+        let mut options = Vec::new();
+        if let Some(s) = how.start.filter(|s| s.is_finite() && *s > 0.0) {
+            options.push(format!("start={s:.3}"));
+        }
+        if let Some(a) = how.audio {
+            options.push(format!("aid={}", track(a)));
+        }
+        if let Some(s) = how.subtitle {
+            options.push(format!("sid={}", track(s)));
+        }
+        if !options.is_empty() {
+            let options = options.join(",");
             match self.command_named_async(&[
                 ("name", "loadfile"),
                 ("url", path),
@@ -257,7 +303,7 @@ impl Player {
                 ("options", &options),
             ]) {
                 Ok(()) => return,
-                Err(e) => tracing::warn!("loadfile with a start time failed ({e}); from 0"),
+                Err(e) => tracing::warn!("loadfile with {options} failed ({e}); from 0"),
             }
         }
         if let Err(e) = self.command_async(&["loadfile", path, "replace"]) {
@@ -629,6 +675,86 @@ mod tests {
         open(&player, CLIP, None);
         let pos = first_position(&player).expect("the next file plays");
         assert!(pos < 3.0, "the next file started at {pos}");
+    }
+
+    /// Waits until `check` holds for the player's state; false on timeout.
+    fn wait_for(player: &Player, check: impl Fn(&PlayerState) -> bool) -> bool {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+        while std::time::Instant::now() < deadline {
+            if check(&player.state()) {
+                return true;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        false
+    }
+
+    #[test]
+    fn open_with_can_start_paused() {
+        if !lavfi_plays() {
+            return;
+        }
+        let player = headless_player();
+        let how = OpenOptions {
+            start: Some(12.0),
+            paused: true,
+            ..OpenOptions::default()
+        };
+        player.open_with(Path::new(CLIP), how);
+        assert!(wait_for(&player, |st| st
+            .media
+            .as_ref()
+            .is_some_and(|m| m.duration.is_some())
+            && st.position > 11.0));
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        let st = player.state();
+        assert!(st.paused, "paused");
+        assert!((11.5..12.5).contains(&st.position), "at {}", st.position);
+    }
+
+    /// Loaded paused at its end, a file stops on the last frame without reaching eof; loaded
+    /// playing, it reaches eof at once and stays there (keep-open pauses).
+    #[test]
+    fn opening_at_the_end_ends() {
+        if !lavfi_plays() {
+            return;
+        }
+        let player = headless_player();
+        let how = OpenOptions {
+            start: Some(30.0),
+            ..OpenOptions::default()
+        };
+        player.open_with(Path::new(CLIP), how);
+        assert!(
+            wait_for(&player, |st| st.eof && st.paused),
+            "eof never reached: {:?}",
+            player.state()
+        );
+    }
+
+    #[test]
+    fn track_choices_do_not_carry_over_to_the_next_file() {
+        if !lavfi_plays() {
+            return;
+        }
+        // Video plus a sine tone: one audio track.
+        let clip =
+            "av://lavfi:testsrc=duration=30:size=160x120:rate=10[out0];sine=duration=30[out1]";
+        let player = headless_player();
+        let audio_selected = |st: &PlayerState| st.selected(TrackKind::Audio).is_some();
+        let has_audio = |st: &PlayerState| st.tracks_of(TrackKind::Audio).next().is_some();
+        let how = OpenOptions {
+            audio: Some(None),
+            ..OpenOptions::default()
+        };
+        player.open_with(Path::new(clip), how);
+        assert!(wait_for(&player, |st| has_audio(st) && st.position > 0.3));
+        assert!(!audio_selected(&player.state()), "audio off as asked");
+        open(&player, clip, None);
+        assert!(
+            wait_for(&player, audio_selected),
+            "the next file picks its audio again"
+        );
     }
 
     #[test]

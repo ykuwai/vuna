@@ -249,6 +249,7 @@ fn main() -> Result<(), slint::PlatformError> {
                             }
                             // Closed tabs free their render contexts while GL is current.
                             app.graveyard.clear();
+                            app.retired.clear();
                         }
                     }
                     (slint::RenderingState::RenderingTeardown, _) => {
@@ -259,6 +260,7 @@ fn main() -> Result<(), slint::PlatformError> {
                             p.release_gl();
                         }
                         app.graveyard.clear();
+                        app.retired.clear();
                         if let Some(mut s) = surface.borrow_mut().take() {
                             s.release();
                         }
