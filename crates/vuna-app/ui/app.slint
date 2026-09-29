@@ -170,7 +170,8 @@ export component AppWindow inherits Window {
     callback sidebar-resized(length);
     out property <length> left-inset: root.fullscreen ? 0px : root.sidebar-rail ? 72px : root.sidebar-width;
     property <length> left-shown: root.left-inset;
-    animate left-shown { duration: root.sidebar-resizing ? 0ms : Theme.hover; easing: Ease.standard; }
+    // Almost direct while dragging (a snap to the rail still glides), the usual ease otherwise.
+    animate left-shown { duration: root.sidebar-resizing ? 60ms : Theme.hover; easing: Ease.standard; }
     out property <length> video-shown-width: root.width - root.left-shown - root.panel-shown;
     out property <length> top-inset: root.fullscreen ? 0px : 36px;
 
@@ -662,7 +663,26 @@ export component AppWindow inherits Window {
         resizing: root.sidebar-resizing;
         resize(x) => {
             root.sidebar-resizing = true;
-            root.sidebar-width = max(200px, min(400px, x));
+            // Past halfway between the rail and the narrowest sidebar: the rail.
+            let rail = x < 136px;
+            if root.has-media {
+                root.player-sidebar-expanded = !rail;
+            } else {
+                root.sidebar-collapsed = rail;
+            }
+            if !rail {
+                root.sidebar-width = max(200px, min(400px, x));
+            }
+        }
+        reset-width => {
+            root.sidebar-resizing = false;
+            root.sidebar-width = 232px;
+            if root.has-media {
+                root.player-sidebar-expanded = true;
+            } else {
+                root.sidebar-collapsed = false;
+            }
+            root.sidebar-resized(root.sidebar-width);
         }
         resized => {
             if root.sidebar-resizing {

@@ -194,6 +194,7 @@ export component AppSidebar inherits Rectangle {
     in property <[string]> incoming;          // folders being dragged in, shown where they'll land
     callback resize(length);                  // the edge dragged to this x (window coordinates)
     callback resized;                         // the drag ended
+    callback reset-width;                     // double click on the edge
     callback open-playlist(int);
     callback playlist-menu(int, length, length);
     callback toggle;
@@ -204,7 +205,7 @@ export component AppSidebar inherits Rectangle {
     callback folder-menu(int, length, length);
 
     width: root.collapsed ? 72px : root.expanded-width;
-    animate width { duration: root.resizing ? 0ms : Theme.hover; easing: Ease.standard; }
+    animate width { duration: root.resizing ? 60ms : Theme.hover; easing: Ease.standard; }
     background: Theme.bg;
     clip: true;
 
@@ -413,9 +414,10 @@ export component AppSidebar inherits Rectangle {
         }
     }
 
-    // Drag the right edge to resize (expanded only). The new width is simply where the pointer
-    // is, in window coordinates: the handle moves with the edge, so no drift accumulates.
-    if !root.collapsed: edge := TouchArea {
+    // Drag the right edge to resize; far enough left it becomes the icon rail, and dragging the
+    // rail's edge out opens it again. The new width is simply where the pointer is, in window
+    // coordinates: the handle moves with the edge, so no drift accumulates.
+    edge := TouchArea {
         x: parent.width - 5px;
         width: 8px;
         mouse-cursor: MouseCursor.col-resize;
@@ -435,6 +437,9 @@ export component AppSidebar inherits Rectangle {
             if e.kind == PointerEventKind.up {
                 root.resized();
             }
+        }
+        double-clicked => {
+            root.reset-width();
         }
     }
 }
