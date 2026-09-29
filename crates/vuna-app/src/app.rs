@@ -2,6 +2,7 @@
 
 mod drop;
 mod hover;
+mod library;
 mod menu;
 mod queue;
 
@@ -830,8 +831,20 @@ impl App {
         self.home_entry(section, index).map(|e| e.path)
     }
 
-    /// A card on Home: `section` -1 is "recently watched", -2 the page's grid, 0.. a folder.
+    /// A card on Home: `section` -1 is "recently watched", -2 the page's grid, -3 the queue
+    /// (Library page), 0.. a folder.
     pub fn home_entry(&self, section: i32, index: usize) -> Option<crate::home::VideoEntry> {
+        if section == -3 {
+            let path = self.queue.get(index)?;
+            return Some(
+                self.sibling_thumbs
+                    .lock()
+                    .unwrap()
+                    .get(path)
+                    .cloned()
+                    .unwrap_or_else(|| crate::home::VideoEntry::bare(path)),
+            );
+        }
         let home = self.home.lock().unwrap();
         let list = match section {
             -1 => &home.recent,

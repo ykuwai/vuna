@@ -1,0 +1,491 @@
+// The Library page's playlists (D-023): YouTube-style playlist tiles with a stacked cover, a
+// "new playlist" tile that names the playlist in place, and drag-and-drop reordering.
+
+import { Theme, Ease } from "theme.slint";
+import { Icons } from "icons.slint";
+
+export struct PlaylistTile {
+    name: string,
+    count: string,       // "12 videos" (empty for an empty playlist)
+    thumb: image,        // its first video
+    has-thumb: bool,
+}
+
+// A playlist, drawn like YouTube's: its first video with two sheets peeking out above, tinted
+// by the cover itself. Hovering the cover offers "Play all"; the title opens the playlist.
+// `lifted` is the copy that follows the pointer while the tile is dragged.
+component PlaylistCard inherits Rectangle {
+    in property <PlaylistTile> tile;
+    in property <bool> lifted;
+    in property <bool> interactive: true;
+    callback open;
+    callback play;
+    callback menu(length, length);
+    callback drag(length, length);        // pointer offset since the press
+    callback drop;
+    property <length> cover-height: self.width * 9 / 16;
+    property <bool> hovered: ((ta.has-hover || more-ta.has-hover) && !ta.pressed) || root.lifted;
+    property <bool> on-cover: ta.has-hover && ta.mouse-y < 12px + root.cover-height;
+    // Guards: whichever of the release and the click comes first ends a drag, the other one
+    // must not also open the playlist.
+    property <bool> dragging;
+    property <bool> dropped;
+
+    ta := TouchArea {
+        enabled: root.interactive;
+        mouse-cursor: root.dragging ? MouseCursor.grabbing : MouseCursor.pointer;
+        clicked => {
+            if root.dragging {
+                root.dragging = false;
+                root.dropped = true;
+                root.drop();
+            } else if !root.dropped {
+                if self.mouse-y < 12px + root.cover-height {
+                    root.play();
+                } else {
+                    root.open();
+                }
+            }
+        }
+        moved => {
+            if self.pressed {
+                if root.dragging || abs(self.mouse-x - self.pressed-x) > 6px || abs(self.mouse-y - self.pressed-y) > 6px {
+                    root.dragging = true;
+                    root.drag(self.mouse-x - self.pressed-x, self.mouse-y - self.pressed-y);
+                }
+            }
+        }
+        pointer-event(e) => {
+            if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                root.dropped = false;
+            }
+            if e.button == PointerEventButton.left && e.kind == PointerEventKind.up && root.dragging {
+                root.dragging = false;
+                root.dropped = true;
+                root.drop();
+            }
+            if e.button == PointerEventButton.right && e.kind == PointerEventKind.up {
+                root.menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            }
+        }
+    }
+
+    VerticalLayout {
+        spacing: 10px;
+        Rectangle {
+            height: root.cover-height + 12px;
+            // Two sheets behind the cover. With a thumbnail they show the cover's own colors,
+            // darkened (YouTube tints them the same way).
+            for sheet in [
+                { inset: 18px, top: 0px, lift: -3px, shade: 0.7, plain: #ffffff1c },
+                { inset: 9px, top: 6px, lift: 3px, shade: 0.5, plain: #ffffff33 },
+            ]: Rectangle {
+                x: sheet.inset;
+                y: root.hovered ? sheet.lift : sheet.top;
+                animate y { duration: Theme.hover; easing: Ease.standard; }
+                width: parent.width - 2 * sheet.inset;
+                height: 24px;
+                border-radius: 8px;
+                clip: true;
+                background: root.tile.has-thumb ? #000000 : sheet.plain;
+                if root.tile.has-thumb: Image {
+                    y: 0;
+                    width: parent.width;
+                    height: root.cover-height;
+                    source: root.tile.thumb;
+                    image-fit: cover;
+                    opacity: 1 - sheet.shade;
+                }
+            }
+            Rectangle {
+                y: 12px;
+                height: root.cover-height;
+                border-radius: 10px;
+                clip: true;
+                background: @linear-gradient(145deg, #2c2c31 0%, #1b1b1e 100%);
+                drop-shadow-blur: root.lifted ? 28px : 0px;
+                drop-shadow-offset-y: root.lifted ? 10px : 0px;
+                drop-shadow-color: root.lifted ? #000000cc : transparent;
+                if !root.tile.has-thumb: Image {
+                    source: Icons.playlist;
+                    width: 48px;
+                    height: 48px;
+                    colorize: #ffffff2e;
+                }
+                if root.tile.has-thumb: Image {
+                    width: parent.width;
+                    height: parent.height;
+                    source: root.tile.thumb;
+                    image-fit: cover;
+                }
+                // "Play all" over the cover on hover (YouTube).
+                Rectangle {
+                    background: #000000;
+                    opacity: root.on-cover && root.tile.count != "" && !root.lifted ? 0.62 : 0;
+                    animate opacity { duration: Theme.hover; easing: Ease.standard; }
+                }
+                HorizontalLayout {
+                    alignment: center;
+                    spacing: 6px;
+                    opacity: root.on-cover && root.tile.count != "" && !root.lifted ? 1 : 0;
+                    animate opacity { duration: Theme.hover; easing: Ease.standard; }
+                    Image {
+                        source: Icons.play;
+                        width: 24px;
+                        height: 24px;
+                        y: (parent.height - 24px) / 2;
+                        colorize: white;
+                    }
+                    Text {
+                        text: @tr("Play all");
+                        color: white;
+                        font-size: 14px;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                    }
+                }
+                if root.tile.count != "": Rectangle {
+                    x: parent.width - self.width - 8px;
+                    y: parent.height - self.height - 8px;
+                    width: badge.preferred-width + 14px;
+                    height: 22px;
+                    border-radius: 6px;
+                    background: #000000c7;
+                    badge := HorizontalLayout {
+                        alignment: center;
+                        spacing: 4px;
+                        Image {
+                            source: Icons.playlist;
+                            width: 15px;
+                            height: 15px;
+                            y: (parent.height - 15px) / 2;
+                            colorize: white;
+                        }
+                        Text {
+                            text: root.tile.count;
+                            color: white;
+                            font-size: 11px;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                        }
+                    }
+                }
+            }
+        }
+        HorizontalLayout {
+            spacing: 4px;
+            VerticalLayout {
+                horizontal-stretch: 1;
+                spacing: 4px;
+                Text {
+                    text: root.tile.name;
+                    color: Theme.text;
+                    font-size: 14px;
+                    font-weight: 600;
+                    overflow: elide;
+                }
+                Text {
+                    text: root.tile.count == "" ? @tr("No videos yet") : @tr("View full playlist");
+                    color: ta.has-hover && !root.on-cover ? Theme.text : Theme.text-muted;
+                    font-size: 12px;
+                    overflow: elide;
+                }
+            }
+            // ⋮ : the playlist's menu (rename, move, delete), for those who don't right-click.
+            more := Rectangle {
+                width: 32px;
+                height: 32px;
+                border-radius: 16px;
+                background: more-ta.has-hover ? #ffffff1a : transparent;
+                opacity: root.hovered && !root.lifted ? 1 : 0;
+                animate opacity { duration: Theme.quick; }
+                Image {
+                    source: Icons.more;
+                    width: 20px;
+                    height: 20px;
+                    colorize: Theme.text;
+                }
+                more-ta := TouchArea {
+                    enabled: root.interactive;
+                    mouse-cursor: MouseCursor.pointer;
+                    accessible-role: button;
+                    accessible-label: @tr("More actions");
+                    clicked => {
+                        root.menu(more.absolute-position.x, more.absolute-position.y + more.height + 4px);
+                    }
+                }
+            }
+        }
+    }
+}
+
+// The first tile: a big + that turns its title into a name field. Enter creates the playlist,
+// Esc (or clicking elsewhere) gives up.
+component NewPlaylistCard inherits Rectangle {
+    callback create(string);
+    callback done;                         // editing ended: give the keyboard back
+    property <bool> editing;
+    property <length> cover-height: self.width * 9 / 16;
+    property <bool> hovered: ta.has-hover;
+
+    public function start() {
+        self.editing = true;
+        name.text = "";
+        name.focus();
+    }
+
+    function finish() {
+        self.editing = false;
+        root.done();
+    }
+
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => {
+            root.start();
+        }
+    }
+
+    VerticalLayout {
+        spacing: 10px;
+        Rectangle {
+            height: root.cover-height + 12px;
+            Rectangle {
+                x: 18px;
+                y: 0;
+                width: parent.width - 36px;
+                height: 24px;
+                border-radius: 8px;
+                background: #ffffff0f;
+            }
+            Rectangle {
+                x: 9px;
+                y: 6px;
+                width: parent.width - 18px;
+                height: 24px;
+                border-radius: 8px;
+                background: #ffffff17;
+            }
+            Rectangle {
+                y: 12px;
+                height: root.cover-height;
+                border-radius: 10px;
+                background: root.editing ? Theme.accent.transparentize(86%) : root.hovered ? #232327 : #1a1a1d;
+                animate background { duration: Theme.hover; }
+                Rectangle {
+                    property <length> d: root.hovered || root.editing ? 60px : 52px;
+                    animate d { duration: Theme.hover; easing: Ease.standard; }
+                    width: self.d;
+                    height: self.d;
+                    border-radius: self.d / 2;
+                    background: Theme.accent;
+                    Image {
+                        source: Icons.add;
+                        width: parent.d * 0.55;
+                        height: parent.d * 0.55;
+                        colorize: Theme.bg;
+                    }
+                }
+            }
+        }
+        VerticalLayout {
+            spacing: 4px;
+            // The title, and the name field in its place while naming (the field stays alive
+            // so it can take focus before it shows).
+            Rectangle {
+                height: title.preferred-height;
+                title := Text {
+                    x: 0;
+                    width: parent.width;
+                    visible: !root.editing;
+                    text: @tr("New playlist");
+                    color: Theme.text;
+                    font-size: 14px;
+                    font-weight: 600;
+                    overflow: elide;
+                }
+                FocusScope {
+                    visible: root.editing;
+                    key-pressed(e) => {
+                        if e.text == Key.Escape {
+                            root.finish();
+                            return accept;
+                        }
+                        reject
+                    }
+                    if name.text == "": Text {
+                        text: @tr("Playlist name");
+                        color: Theme.text-muted;
+                        font-size: 14px;
+                        vertical-alignment: center;
+                    }
+                    name := TextInput {
+                        color: Theme.text;
+                        font-size: 14px;
+                        font-weight: 600;
+                        vertical-alignment: center;
+                        single-line: true;
+                        accepted => {
+                            if self.text != "" {
+                                root.create(self.text);
+                            }
+                            root.finish();
+                        }
+                        changed has-focus => {
+                            // Clicked away: nothing is created.
+                            if !self.has-focus && root.editing {
+                                root.editing = false;
+                            }
+                        }
+                    }
+                }
+                Rectangle {
+                    visible: root.editing;
+                    y: parent.height + 1px;
+                    height: 2px;
+                    background: Theme.accent;
+                }
+            }
+            Text {
+                text: root.editing ? @tr("Enter to create · Esc to cancel") : @tr("Name it, then add videos from any right-click menu");
+                color: Theme.text-muted;
+                font-size: 12px;
+                overflow: elide;
+            }
+        }
+    }
+}
+
+// Playlist tiles after the "new playlist" tile, wrapped like the other grids. Drag a tile to
+// move it: the others make room, and the order is saved on release.
+export component PlaylistGrid inherits Rectangle {
+    in property <[PlaylistTile]> tiles;
+    callback open(int);
+    callback play(int);
+    callback menu(int, length, length);
+    callback create(string);
+    callback done-editing;
+    callback move(int, int);               // from, to (tile indices)
+    in property <length> min-card: 240px;
+    property <int> columns: max(1, floor((self.width + 16px) / (root.min-card + 16px)));
+    property <length> card-width: (self.width - (self.columns - 1) * 16px) / self.columns;
+    property <length> card-height: self.card-width * 9 / 16 + 12px + 64px;
+    height: ceil((root.tiles.length + 1) / self.columns) * (self.card-height + 20px);
+
+    // The drag in progress: which tile, where it would land, and the pointer's offset.
+    property <int> drag-from: -1;
+    property <int> drag-to: -1;
+    property <length> drag-dx;
+    property <length> drag-dy;
+    // Right after a drop the model is already reordered: tiles jump to their places unanimated.
+    property <bool> settling;
+    Timer {
+        interval: 80ms;
+        running: root.settling;
+        triggered => {
+            root.settling = false;
+        }
+    }
+
+    // Grid position of a slot (slot 0 is the "new playlist" tile).
+    pure function slot-x(slot: int) -> length {
+        return mod(slot, root.columns) * (root.card-width + 16px);
+    }
+    pure function slot-y(slot: int) -> length {
+        return floor(slot / root.columns) * (root.card-height + 20px);
+    }
+    // Where tile `i` shows during a drag: the tiles between the dragged one and `drag-to` shift
+    // over by one, leaving the gap at `drag-to`.
+    pure function shown-at(i: int) -> int {
+        if root.drag-from < 0 {
+            return i;
+        }
+        if i == root.drag-from {
+            // The dragged one stays put (hidden): its pointer offsets are measured from there.
+            return i;
+        }
+        if root.drag-from < i && i <= root.drag-to {
+            return i - 1;
+        }
+        if root.drag-to <= i && i < root.drag-from {
+            return i + 1;
+        }
+        return i;
+    }
+
+    // The tile index under the dragged tile's center.
+    pure function landing(i: int, dx: length, dy: length) -> int {
+        let col = clamp(floor((root.slot-x(i + 1) + dx + root.card-width / 2) / (root.card-width + 16px)), 0, root.columns - 1);
+        let row = max(0, floor((root.slot-y(i + 1) + dy + root.card-height / 2) / (root.card-height + 20px)));
+        return clamp(row * root.columns + col - 1, 0, root.tiles.length - 1);
+    }
+
+    NewPlaylistCard {
+        x: 0;
+        y: 0;
+        width: root.card-width;
+        height: root.card-height;
+        create(name) => {
+            root.create(name);
+        }
+        done => {
+            root.done-editing();
+        }
+    }
+
+    // Where the dragged tile will land.
+    if root.drag-from >= 0: Rectangle {
+        x: root.slot-x(root.drag-to + 1);
+        y: root.slot-y(root.drag-to + 1) + 12px;
+        animate x, y { duration: Theme.hover; easing: Ease.standard; }
+        width: root.card-width;
+        height: root.card-width * 9 / 16;
+        border-radius: 10px;
+        background: Theme.accent.transparentize(90%);
+        border-width: 2px;
+        border-color: Theme.accent.transparentize(40%);
+    }
+
+    for tile[i] in root.tiles: PlaylistCard {
+        x: root.slot-x(root.shown-at(i) + 1);
+        y: root.slot-y(root.shown-at(i) + 1);
+        animate x, y { duration: root.settling ? 0ms : 260ms; easing: Ease.standard; }
+        width: root.card-width;
+        height: root.card-height;
+        opacity: i == root.drag-from ? 0 : 1;
+        tile: tile;
+        open => {
+            root.open(i);
+        }
+        play => {
+            root.play(i);
+        }
+        menu(x, y) => {
+            root.menu(i, x, y);
+        }
+        drag(dx, dy) => {
+            root.drag-from = i;
+            root.drag-dx = dx;
+            root.drag-dy = dy;
+            root.drag-to = root.landing(i, dx, dy);
+        }
+        drop => {
+            root.settling = true;
+            if root.drag-to != root.drag-from {
+                root.move(root.drag-from, root.drag-to);
+            }
+            root.drag-from = -1;
+        }
+    }
+
+    // The dragged tile, lifted, following the pointer (drawn last, so above the others).
+    if root.drag-from >= 0: PlaylistCard {
+        x: root.slot-x(root.drag-from + 1) + root.drag-dx;
+        y: root.slot-y(root.drag-from + 1) + root.drag-dy;
+        width: root.card-width;
+        height: root.card-height;
+        tile: root.tiles[root.drag-from];
+        lifted: true;
+        interactive: false;
+    }
+}

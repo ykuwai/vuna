@@ -786,3 +786,75 @@ msgstr "フォルダに追加しました"
 msgctxt "ShortcutsOverlay"
 msgid "Folder above (folder page)"
 msgstr "ひとつ上のフォルダ（フォルダページ）"
+
+msgctxt "AppSidebar"
+msgid "Library"
+msgstr "ライブラリ"
+
+msgctxt "StartScreen"
+msgid "Library"
+msgstr "ライブラリ"
+
+msgctxt "StartScreen"
+msgid "Playlists"
+msgstr "プレイリスト"
+
+msgctxt "StartScreen"
+msgid "Drag to reorder"
+msgstr "ドラッグで並べ替えられます"
+
+msgctxt "StartScreen"
+msgid "Queue"
+msgstr "キュー"
+
+msgctxt "StartScreen"
+msgid "{} up next in this window"
+msgstr "このウィンドウで次に再生する {} 本"
+
+msgctxt "StartScreen"
+msgid "Press s while watching, or right-click a video, to add it here."
+msgstr "再生中に s を押すか、動画を右クリックすると、ここに追加されます。"
+
+msgctxt "StartScreen"
+msgid "More actions"
+msgstr "その他の操作"
+
+msgctxt "PlaylistCard"
+msgid "Play all"
+msgstr "すべて再生"
+
+msgctxt "PlaylistCard"
+msgid "No videos yet"
+msgstr "まだ動画がありません"
+
+msgctxt "PlaylistCard"
+msgid "View full playlist"
+msgstr "プレイリスト全体を見る"
+
+msgctxt "PlaylistCard"
+msgid "More actions"
+msgstr "その他の操作"
+
+msgctxt "NewPlaylistCard"
+msgid "New playlist"
+msgstr "新しいプレイリスト"
+
+msgctxt "NewPlaylistCard"
+msgid "Playlist name"
+msgstr "プレイリストの名前"
+
+msgctxt "NewPlaylistCard"
+msgid "Enter to create · Esc to cancel"
+msgstr "Enter で作成、Esc でやめる"
+
+msgctxt "NewPlaylistCard"
+msgid "Name it, then add videos from any right-click menu"
+msgstr "動画はあとから右クリックで追加"
+
+msgctxt "ContextMenu"
+msgid "Move up"
+msgstr "前へ移動"
+
+msgctxt "ContextMenu"
+msgid "Move down"
+msgstr "後ろへ移動"

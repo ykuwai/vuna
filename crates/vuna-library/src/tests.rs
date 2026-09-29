@@ -31,7 +31,7 @@ fn connection_settings() {
     assert_eq!(pragma::<i64>(&lib, "foreign_keys"), 1);
     assert_eq!(pragma::<i64>(&lib, "busy_timeout"), 5000);
     assert_eq!(pragma::<i64>(&lib, "user_version"), schema::LATEST);
-    assert_eq!(schema::LATEST, 5);
+    assert_eq!(schema::LATEST, 6);
 }
 
 #[test]
@@ -505,7 +505,7 @@ fn media_ids(hits: &[KnownMedia]) -> Vec<MediaId> {
 }
 
 #[test]
-fn playlists_most_recently_updated_first() {
+fn playlists_keep_the_users_order() {
     let (_dir, lib) = open_temp();
     let (x, y, z) = (
         lib.create_playlist("X").unwrap(),
@@ -514,7 +514,7 @@ fn playlists_most_recently_updated_first() {
     );
     let order =
         |lib: &Library| -> Vec<i64> { lib.playlists().unwrap().iter().map(|p| p.id).collect() };
-    // Same second: the newest playlist first.
+    // A new playlist goes to the top.
     assert_eq!(order(&lib), vec![z, y, x]);
 
     let age = |lib: &Library| {
@@ -533,33 +533,82 @@ fn playlists_most_recently_updated_first() {
     lib.record_open(&media, Path::new("/v/a.mkv"), "", None)
         .unwrap();
 
-    // Each kind of change moves the playlist to the top.
+    // Changes mark the playlist as updated but leave it where the user put it.
     age(&lib);
     lib.add_to_playlist(x, &media).unwrap();
-    assert_eq!(order(&lib), vec![x, z, y]);
-
+    assert!(updated_at(&lib, x) > 100 + x);
     age(&lib);
     lib.rename_playlist(y, "Why").unwrap();
-    assert_eq!(order(&lib), vec![y, z, x]);
-
+    assert!(updated_at(&lib, y) > 100 + y);
     age(&lib);
-    lib.add_to_playlist(z, &media).unwrap();
     lib.add_to_playlist(z, &id(2)).unwrap();
-    age(&lib);
     lib.move_in_playlist(z, &id(2), 0).unwrap();
-    assert_eq!(order(&lib)[0], z);
-
-    age(&lib);
     lib.remove_from_playlist(x, &media).unwrap();
-    assert_eq!(order(&lib)[0], x);
+    assert!(updated_at(&lib, x) > 100 + x);
+    assert_eq!(order(&lib), vec![z, y, x]);
 
-    // No-ops do not.
+    // No-ops don't count as changes.
     age(&lib);
-    lib.add_to_playlist(z, &media).unwrap();
+    lib.add_to_playlist(z, &id(2)).unwrap();
     lib.remove_from_playlist(x, &media).unwrap();
     assert_eq!(updated_at(&lib, z), 100 + z);
     assert_eq!(updated_at(&lib, x), 100 + x);
-    assert_eq!(order(&lib), vec![z, y, x]);
+
+    // Moving: by index in the listed order, past the end means last. Not an update.
+    lib.move_playlist(x, 0).unwrap();
+    assert_eq!(order(&lib), vec![x, z, y]);
+    lib.move_playlist(x, 1).unwrap();
+    assert_eq!(order(&lib), vec![z, x, y]);
+    lib.move_playlist(z, 99).unwrap();
+    assert_eq!(order(&lib), vec![x, y, z]);
+    assert_eq!(updated_at(&lib, x), 100 + x);
+    // Still on top after moves, and deleting keeps the others' order.
+    let w = lib.create_playlist("W").unwrap();
+    assert_eq!(order(&lib), vec![w, x, y, z]);
+    lib.delete_playlist(y).unwrap();
+    assert_eq!(order(&lib), vec![w, x, z]);
+    assert!(matches!(lib.move_playlist(y, 0), Err(Error::NotFound)));
+}
+
+#[test]
+fn v5_database_migrates_in_place() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(DB_FILE);
+    {
+        // A database as the v5 build left it, with playlists changed at different times.
+        let conn = Connection::open(&path).unwrap();
+        for step in [schema::V1, schema::V2, schema::V3, schema::V4, schema::V5] {
+            conn.execute_batch(step).unwrap();
+        }
+        conn.pragma_update(None, "user_version", 5).unwrap();
+        for (id, name, updated_at) in [
+            (1, "old", 10),
+            (2, "newest", 30),
+            (3, "tie a", 20),
+            (4, "tie b", 20),
+        ] {
+            conn.execute(
+                "INSERT INTO playlist (id, name, created_at, updated_at) VALUES (?1, ?2, 1, ?3)",
+                params![id, name, updated_at],
+            )
+            .unwrap();
+        }
+    }
+
+    let lib = Library::open(&path).unwrap();
+    assert_eq!(pragma::<i64>(&lib, "user_version"), schema::LATEST);
+    // The order shown before the upgrade (most recently changed first) is kept.
+    let order =
+        |lib: &Library| -> Vec<i64> { lib.playlists().unwrap().iter().map(|p| p.id).collect() };
+    assert_eq!(order(&lib), vec![2, 4, 3, 1]);
+    let new = lib.create_playlist("new").unwrap();
+    assert_eq!(order(&lib), vec![new, 2, 4, 3, 1]);
+    lib.move_playlist(1, 0).unwrap();
+    assert_eq!(order(&lib), vec![1, new, 2, 4, 3]);
+
+    drop(lib);
+    let lib = Library::open(&path).unwrap();
+    assert_eq!(order(&lib), vec![1, new, 2, 4, 3]);
 }
 
 #[test]

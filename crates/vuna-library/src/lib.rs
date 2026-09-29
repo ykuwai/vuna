@@ -385,7 +385,8 @@ impl Library {
         known_media(&mut stmt, params![limit, offset])
     }
 
-    /// All playlists, most recently updated first.
+    /// All playlists in the user's order (see [`Library::move_playlist`]); a new playlist
+    /// starts at the top.
     pub fn playlists(&self) -> Result<Vec<Playlist>> {
         let conn = self.lock();
         let mut stmt = conn
@@ -399,7 +400,7 @@ impl Library {
                         AND EXISTS (SELECT 1 FROM media_path p WHERE p.media = i.media)
                       ORDER BY i.position, i.id LIMIT 1)
                  FROM playlist pl
-                 ORDER BY pl.updated_at DESC, pl.id DESC",
+                 ORDER BY pl.sort, pl.id DESC",
             )
             .map_err(db)?;
         let rows = stmt
@@ -426,17 +427,49 @@ impl Library {
         .collect()
     }
 
-    /// Creates an empty playlist and returns its id. The name is trimmed; a blank one is
-    /// [`Error::InvalidInput`].
+    /// Creates an empty playlist at the top of [`Library::playlists`] and returns its id. The
+    /// name is trimmed; a blank one is [`Error::InvalidInput`].
     pub fn create_playlist(&self, name: &str) -> Result<i64> {
         let name = playlist_name(name)?;
         let conn = self.lock();
         conn.execute(
-            "INSERT INTO playlist (name, created_at, updated_at) VALUES (?1, ?2, ?2)",
+            "INSERT INTO playlist (name, created_at, updated_at, sort)
+             VALUES (?1, ?2, ?2, (SELECT COALESCE(MIN(sort), 1) - 1 FROM playlist))",
             params![name, now()],
         )
         .map_err(db)?;
         Ok(conn.last_insert_rowid())
+    }
+
+    /// Moves playlist `id` to `new_index` in the list [`Library::playlists`] returns (past the
+    /// end means last). Its `updated_at` is left alone: the order is not a change to the list.
+    /// [`Error::NotFound`] if no playlist has this id.
+    pub fn move_playlist(&self, id: i64, new_index: usize) -> Result<()> {
+        let mut conn = self.lock();
+        let tx = conn
+            .transaction_with_behavior(TransactionBehavior::Immediate)
+            .map_err(db)?;
+        let mut ids: Vec<i64> = {
+            let mut stmt = tx
+                .prepare_cached("SELECT id FROM playlist ORDER BY sort, id DESC")
+                .map_err(db)?;
+            stmt.query_map([], |row| row.get(0))
+                .map_err(db)?
+                .collect::<rusqlite::Result<_>>()
+                .map_err(db)?
+        };
+        let from = ids.iter().position(|&p| p == id).ok_or(Error::NotFound)?;
+        ids.remove(from);
+        ids.insert(new_index.min(ids.len()), id);
+        {
+            let mut stmt = tx
+                .prepare_cached("UPDATE playlist SET sort = ?2 WHERE id = ?1")
+                .map_err(db)?;
+            for (sort, p) in ids.iter().enumerate() {
+                stmt.execute(params![p, sort as f64]).map_err(db)?;
+            }
+        }
+        tx.commit().map_err(db)
     }
 
     /// Trimmed like [`Library::create_playlist`]'s. [`Error::NotFound`] if no playlist has
@@ -1212,7 +1245,7 @@ fn playlist_exists(conn: &Connection, id: i64) -> Result<()> {
     if exists { Ok(()) } else { Err(Error::NotFound) }
 }
 
-/// Marks a playlist as just changed, for the order of [`Library::playlists`].
+/// Marks a playlist as just changed (`Playlist::updated_at`).
 fn touch_playlist(conn: &Connection, id: i64, now: i64) -> Result<()> {
     conn.execute(
         "UPDATE playlist SET updated_at = ?2 WHERE id = ?1",

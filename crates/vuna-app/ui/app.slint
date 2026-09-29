@@ -11,11 +11,12 @@ import { StartScreen, RecentItem, FolderSection, SidebarFolder, FolderTile, Crum
 import { TitleBar, ResizeBorders, TabItem } from "titlebar.slint";
 import { ContextMenu, ContextItem } from "context.slint";
 import { AppSidebar, SidebarPlaylist } from "sidebar.slint";
+import { PlaylistTile } from "library.slint";
 import { ShortcutsOverlay } from "shortcuts.slint";
 import { PreviewState } from "preview.slint";
 import { Preferences, AccentChoice } from "prefs.slint";
 
-export { Theme, Segment, Icons, PanelItem, MenuItem, ContextItem, RecentItem, TabItem, AccentChoice, FolderSection, SidebarFolder, SidebarPlaylist, PreviewState, FolderTile, Crumb }
+export { Theme, Segment, Icons, PanelItem, MenuItem, ContextItem, RecentItem, TabItem, AccentChoice, FolderSection, SidebarFolder, SidebarPlaylist, PreviewState, FolderTile, Crumb, PlaylistTile }
 
 // User-facing strings produced from Rust go through here so they are translated too.
 export global Strings {
@@ -112,6 +113,15 @@ export component AppWindow inherits Window {
     in property <[FolderSection]> home-folders;
     in property <[SidebarFolder]> saved-folders;
     in property <[SidebarPlaylist]> sidebar-playlists;
+    // Library page
+    in property <[PlaylistTile]> library-playlists;
+    in property <[RecentItem]> library-queue;
+    in property <int> favorites-total;
+    callback play-playlist(int);
+    callback create-playlist(string);
+    callback move-playlist(int, int);
+    callback open-queued(int);
+    callback reorder-video(int, int);
     in property <[string]> suggested-folders;
     in-out property <bool> show-intro;
     in-out property <bool> shortcuts-open;
@@ -325,6 +335,36 @@ export component AppWindow inherits Window {
         }
         play-all => {
             root.play-all();
+        }
+        playlists: root.library-playlists;
+        queue: root.library-queue;
+        favorites-total: root.favorites-total;
+        open-playlist(i) => {
+            root.open-playlist(i);
+        }
+        play-playlist(i) => {
+            root.play-playlist(i);
+        }
+        playlist-menu(i, x, y) => {
+            root.menu-request("playlist", i, 0, x, y);
+        }
+        page-menu(x, y) => {
+            root.menu-request("this-playlist", 0, 0, x, y);
+        }
+        create-playlist(name) => {
+            root.create-playlist(name);
+        }
+        move-playlist(from, to) => {
+            root.move-playlist(from, to);
+        }
+        done-editing => {
+            keys.focus();
+        }
+        open-queued(i) => {
+            root.open-queued(i);
+        }
+        reorder-video(from, to) => {
+            root.reorder-video(from, to);
         }
         suggested: root.suggested-folders;
         show-intro: root.show-intro;

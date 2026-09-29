@@ -115,6 +115,29 @@ pub fn sync(app: &App) {
             .collect();
         drop(images);
         drop(infos);
+        // The same videos as cards, for the Library page.
+        let queue_cards: Vec<RecentItem> = queued
+            .iter()
+            .zip(&app.queue)
+            .map(|(row, path)| RecentItem {
+                title: row.title.clone(),
+                detail: path
+                    .parent()
+                    .map(crate::folder::file_name)
+                    .unwrap_or_default()
+                    .into(),
+                progress: row.progress,
+                thumb: row.thumb.clone(),
+                has_thumb: row.has_thumb,
+                duration: row.detail.clone(),
+            })
+            .collect();
+        set_model(
+            &ui,
+            AppWindow::get_library_queue,
+            AppWindow::set_library_queue,
+            queue_cards,
+        );
         set_model(
             &ui,
             AppWindow::get_panel_files,
@@ -413,7 +436,9 @@ fn sync_history(app: &App) {
         .map(|e| {
             let d = match (&app.page, e.resume) {
                 (_, Some(t)) => format!("{} {}", strings.get_resume_from(), Clock(t)),
-                (Page::History | Page::Favorites | Page::Playlist(_), None) => e.folder.clone(),
+                (Page::History | Page::Favorites | Page::Playlist(_) | Page::Library, None) => {
+                    e.folder.clone()
+                }
                 _ => String::new(),
             };
             card(e, d)
@@ -442,6 +467,31 @@ fn sync_history(app: &App) {
             }
         })
         .collect();
+    // Library page: playlist tiles with their covers.
+    let covers: Vec<Option<RecentItem>> = home
+        .playlist_covers
+        .iter()
+        .map(|c| c.as_ref().map(|e| card(e, String::new())))
+        .collect();
+    let tiles: Vec<crate::PlaylistTile> = home
+        .playlists
+        .iter()
+        .enumerate()
+        .map(|(i, p)| {
+            let cover = covers.get(i).cloned().flatten();
+            crate::PlaylistTile {
+                name: p.name.as_str().into(),
+                count: if p.count == 0 {
+                    Default::default()
+                } else {
+                    format!("{} {}", p.count, strings.get_videos_unit()).into()
+                },
+                has_thumb: cover.as_ref().is_some_and(|c| c.has_thumb),
+                thumb: cover.map(|c| c.thumb).unwrap_or_default(),
+            }
+        })
+        .collect();
+    let favorites_total = home.favorites_total as i32;
     drop(images);
     let (page, title, saved_here) = match &app.page {
         Page::Home => (0, String::new(), false),
@@ -461,6 +511,7 @@ fn sync_history(app: &App) {
                 .unwrap_or_default(),
             false,
         ),
+        Page::Library => (5, String::new(), false),
     };
     let home_suggested: Vec<String> = home.suggested.iter().map(|(_, n)| n.clone()).collect();
     drop(home);
@@ -490,6 +541,13 @@ fn sync_history(app: &App) {
         crumbs,
     );
     ui.set_page_loading(!loaded);
+    set_model(
+        &ui,
+        AppWindow::get_library_playlists,
+        AppWindow::set_library_playlists,
+        tiles,
+    );
+    ui.set_favorites_total(favorites_total);
 
     // Folder sections hold nested models, which don't compare by value: replace when the
     // section count or names change, or when thumbnails arrive (cheap: a few rows).

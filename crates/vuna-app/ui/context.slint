@@ -135,6 +135,8 @@ export component ContextMenu inherits Rectangle {
         if action == "name-playlist" { return @tr("Playlist name"); }
         if action == "cancel" { return @tr("Cancel"); }
         if action == "remove-from-playlist" { return @tr("Remove from this playlist"); }
+        if action == "move-up" { return @tr("Move up"); }
+        if action == "move-down" { return @tr("Move down"); }
         if action == "remove-history" { return @tr("Remove from history"); }
         if action == "jump" { return @tr("Jump here"); }
         if action == "remove-chapter" { return @tr("Delete chapter"); }
@@ -175,6 +177,8 @@ export component ContextMenu inherits Rectangle {
         if action == "delete-playlist" || action == "delete-playlist-confirm" { return Icons.delete; }
         if action == "cancel" || action == "remove-from-playlist" { return Icons.close; }
         if action == "reopen-tab" { return Icons.history; }
+        if action == "move-up" { return Icons.move-up; }
+        if action == "move-down" { return Icons.move-down; }
         return Icons.close;
     }
 
