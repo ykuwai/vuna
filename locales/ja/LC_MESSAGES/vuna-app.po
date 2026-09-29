@@ -749,7 +749,7 @@ msgstr "ドロップで再生"
 
 msgctxt "Tour"
 msgid "Drop a video on the window and it starts. While another one plays, it opens in a new tab."
-msgstr "動画をウィンドウに落とすと、そのまま再生が始まります。別の動画を再生中なら、新しいタブで開きます。"
+msgstr "動画をウィンドウにドロップすると、そのまま再生が始まります。別の動画を再生中なら、新しいタブで開きます。"
 
 msgctxt "Tour"
 msgid "YouTube's keys"
@@ -989,7 +989,7 @@ msgstr "「{}」に追加"
 
 msgctxt "AppWindow"
 msgid "Drop on a playlist"
-msgstr "プレイリストに落とすと追加"
+msgstr "プレイリストにドロップして追加"
 
 msgctxt "Strings"
 msgid "Added to “{}”"
