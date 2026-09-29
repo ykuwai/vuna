@@ -29,11 +29,11 @@ msgstr "一時停止"
 
 msgctxt "AppWindow"
 msgid "Subtitles off"
-msgstr "字幕をオフ"
+msgstr "字幕をオフにする"
 
 msgctxt "AppWindow"
 msgid "Subtitles on"
-msgstr "字幕をオン"
+msgstr "字幕をオンにする"
 
 msgctxt "AppWindow"
 msgid "Exit full screen"
@@ -69,7 +69,7 @@ msgstr "音声トラック"
 
 msgctxt "Strings"
 msgid "Muted"
-msgstr "ミュート"
+msgstr "ミュート中"
 
 msgctxt "Strings"
 msgid "Videos"
@@ -113,7 +113,7 @@ msgstr "標準"
 
 msgctxt "Strings"
 msgid "Speed in this folder"
-msgstr "このフォルダの速度"
+msgstr "このフォルダの再生速度"
 
 msgctxt "Strings"
 msgid "Off"
@@ -145,7 +145,7 @@ msgstr "最近見た動画"
 
 msgctxt "StartScreen"
 msgid "Next episodes"
-msgstr "続きの回"
+msgstr "次のエピソード"
 
 msgctxt "SettingsMenu"
 msgid "AI assistant (MCP)"
@@ -197,7 +197,7 @@ msgstr "ここにチャプターを追加"
 
 msgctxt "ContextMenu"
 msgid "Copy the time"
-msgstr "時刻をコピー"
+msgstr "再生位置をコピー"
 
 msgctxt "CopyButton"
 msgid "Copy"
@@ -225,7 +225,7 @@ msgstr "ダーク"
 
 msgctxt "Preferences"
 msgid "System follows the light or dark setting of your computer."
-msgstr "システムを選ぶと、パソコンのライトとダークの設定に合わせて切り替わります。"
+msgstr "「システム」を選ぶと、パソコンのライト / ダークの設定に合わせて切り替わります。"
 
 msgctxt "Preferences"
 msgid "Accent color"
@@ -293,7 +293,7 @@ msgstr "履歴をすべて消去"
 
 msgctxt "StartScreen"
 msgid "Clear everything you've watched?"
-msgstr "見た記録をすべて消去しますか？"
+msgstr "履歴をすべて消去しますか？"
 
 msgctxt "StartScreen"
 msgid "Clear"
@@ -309,11 +309,11 @@ msgstr "アンビエントモード"
 
 msgctxt "Preferences"
 msgid "The colors of the picture softly light the black bars around a video. Not in full screen."
-msgstr "映像の色が、動画のまわりの黒い帯をやわらかく照らします。全画面では働きません。"
+msgstr "映像の色が、動画のまわりの黒い帯をやわらかく照らします。全画面では無効です。"
 
 msgctxt "Preferences"
 msgid "The assistant starts vuna if it isn't running."
-msgstr "vuna が起動していないときは、AI からの操作で自動的に起動します。"
+msgstr "vuna が起動していなくても、AI アシスタントの操作で自動的に起動します。"
 
 msgctxt "ContextMenu"
 msgid "Copy path"
@@ -421,7 +421,7 @@ msgstr "サイドバーから外す"
 
 msgctxt "ContextMenu"
 msgid "Don't suggest this folder"
-msgstr "このフォルダを表示しない"
+msgstr "このフォルダを候補に出さない"
 
 msgctxt "ContextMenu"
 msgid "Close tab"
@@ -429,7 +429,7 @@ msgstr "タブを閉じる"
 
 msgctxt "ContextMenu"
 msgid "Close other tabs"
-msgstr "他のタブを閉じる"
+msgstr "ほかのタブを閉じる"
 
 msgctxt "ContextMenu"
 msgid "Reopen closed tab"
@@ -553,7 +553,7 @@ msgstr "0%〜90% の位置へ"
 
 msgctxt "ShortcutsOverlay"
 msgid "Start / end"
-msgstr "先頭 / 最後へ"
+msgstr "最初 / 最後へ"
 
 msgctxt "ShortcutsOverlay"
 msgid "Previous / next frame (paused)"
@@ -649,7 +649,7 @@ msgstr "ホーム"
 
 msgctxt "ShortcutsOverlay"
 msgid "Sidebar"
-msgstr "サイドバーを畳む / 開く"
+msgstr "サイドバーの表示 / 非表示"
 
 msgctxt "ShortcutsOverlay"
 msgid "Copy the file's path"
@@ -669,7 +669,7 @@ msgstr "動画をここにドロップして再生"
 
 msgctxt "Hero"
 msgid "Or open a file, or a folder to browse it like a channel."
-msgstr "ファイルを開くか、フォルダを開いてチャンネルのように見て回れます。"
+msgstr "ファイルやフォルダも開けます。フォルダはチャンネルのように見て回れます。"
 
 msgctxt "Hero"
 msgid "Open a file"
@@ -697,7 +697,7 @@ msgstr "ミュート"
 
 msgctxt "Preferences"
 msgid "Off: vuna refuses every request from AI assistants, including reading what is playing or your history."
-msgstr "オフの間は、AI アシスタントからの依頼をすべて断ります。再生中の動画や履歴を読むことも含みます。"
+msgstr "オフにすると、AI アシスタントからの操作をすべて断ります。再生中の動画や履歴の読み取りも含まれます。"
 
 msgctxt "AppWindow"
 msgid "An AI assistant made a change"
@@ -737,7 +737,7 @@ msgstr "フォルダに追加しました"
 
 msgctxt "ShortcutsOverlay"
 msgid "Folder above (folder page)"
-msgstr "ひとつ上のフォルダ（フォルダページ）"
+msgstr "上のフォルダへ（フォルダページ）"
 
 msgctxt "Tour"
 msgid "What vuna can do"
@@ -757,7 +757,7 @@ msgstr "YouTube と同じキー"
 
 msgctxt "Tour"
 msgid "K pauses, J and L jump 10 seconds, F goes full screen. The same keys you already know."
-msgstr "K で一時停止、J と L で 10 秒ずつ移動、F で全画面。いつものキーがそのまま使えます。"
+msgstr "K で一時停止、J と L で 10 秒戻る・進む、F で全画面。いつものキーがそのまま使えます。"
 
 msgctxt "Tour"
 msgid "All shortcuts"
@@ -769,7 +769,7 @@ msgstr "シーンからチャプター"
 
 msgctxt "Tour"
 msgid "A video without chapters gets them in seconds, from where the scenes change."
-msgstr "チャプターのない動画でも、場面の切り替わりを見つけて数秒で目次を作ります。"
+msgstr "チャプターのない動画でも、シーンの切り替わりを見つけて数秒でチャプターを作ります。"
 
 msgctxt "Tour"
 msgid "Bookmarks and favorites"
@@ -777,7 +777,7 @@ msgstr "ブックマークとお気に入り"
 
 msgctxt "Tour"
 msgid "B marks the moment. Star the chapters you like and they stay when scenes are found again."
-msgstr "B でその場面をブックマークできます。気に入ったチャプターに星を付けると、シーンを探し直しても残ります。"
+msgstr "B でその場面をブックマークできます。気に入ったチャプターに星を付けると、シーンを再検出しても残ります。"
 
 msgctxt "Tour"
 msgid "Control from an AI assistant"
@@ -785,7 +785,7 @@ msgstr "AI アシスタントから操作"
 
 msgctxt "Tour"
 msgid "Claude Code and other MCP clients can play, seek and turn on subtitles. No API key needed."
-msgstr "Claude Code などの MCP クライアントから、再生や移動、字幕の切り替えができます。API キーは要りません。"
+msgstr "Claude Code などの MCP クライアントから、再生、シーク、字幕の切り替えができます。API キーは要りません。"
 
 msgctxt "Tour"
 msgid "Set up"
@@ -813,7 +813,7 @@ msgstr "チャプター"
 
 msgctxt "Stage"
 msgid "Finding scenes…"
-msgstr "シーンを探しています…"
+msgstr "シーンを検出中…"
 
 msgctxt "Stage"
 msgid "Create chapters from scene changes"
@@ -889,7 +889,7 @@ msgstr "プレイリストの名前"
 
 msgctxt "NewPlaylistCard"
 msgid "Enter to create · Esc to cancel"
-msgstr "Enter で作成、Esc でやめる"
+msgstr "Enter で作成、Esc でキャンセル"
 
 msgctxt "NewPlaylistCard"
 msgid "Name it, then add videos from any right-click menu"
@@ -937,7 +937,7 @@ msgstr "「{}」の検索結果"
 
 msgctxt "StartScreen"
 msgid "Type to search your videos"
-msgstr "キーワードを入れて動画を探す"
+msgstr "キーワードを入力して動画を検索"
 
 msgctxt "StartScreen"
 msgid "No videos match “{}”"
@@ -945,7 +945,7 @@ msgstr "「{}」に一致する動画はありません"
 
 msgctxt "StartScreen"
 msgid "File names, titles and bookmark notes of the videos you've opened, and every video in your sidebar folders"
-msgstr "開いたことのある動画の名前やタイトル、ブックマークのメモと、サイドバーのフォルダにあるすべての動画から探します"
+msgstr "開いたことのある動画のファイル名、タイトル、ブックマークのメモと、サイドバーのフォルダにあるすべての動画が対象です"
 
 msgctxt "StartScreen"
 msgid "Name"
@@ -1121,7 +1121,7 @@ msgstr "再生速度を下げる"
 
 msgctxt "PaletteState"
 msgid "Normal speed"
-msgstr "通常の再生速度"
+msgstr "標準の再生速度"
 
 msgctxt "PaletteState"
 msgid "Subtitles on or off"
@@ -1141,7 +1141,7 @@ msgstr "この場面をブックマーク"
 
 msgctxt "PaletteState"
 msgid "Add to or remove from favorites"
-msgstr "お気に入りに追加・削除"
+msgstr "お気に入りに追加 / 外す"
 
 msgctxt "PaletteState"
 msgid "Detect scenes"
