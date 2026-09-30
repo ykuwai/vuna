@@ -27,7 +27,7 @@ pub fn forward_to_running(paths: &[PathBuf], new_window: bool, token: &str) -> b
     let mut message = header(token, new_window);
     message.push('\n');
     for p in paths {
-        let abs = dunce::canonicalize(p).unwrap_or_else(|_| p.clone());
+        let abs = crate::folder::canonical(p);
         message.push_str(&abs.to_string_lossy());
         message.push('\n');
     }
@@ -58,36 +58,31 @@ pub fn listen(token: String, on_open: impl Fn(Vec<PathBuf>, bool) + Send + 'stat
             return;
         }
     };
-    let spawned = std::thread::Builder::new()
-        .name("vuna-instance".into())
-        .spawn(move || {
-            for stream in listener.incoming().flatten() {
-                let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
-                let mut reader = BufReader::new(&stream);
-                let mut first = String::new();
-                if reader.read_line(&mut first).is_err() {
-                    continue;
-                }
-                let new_window = match first.trim_end() {
-                    line if line == header(&token, false) => false,
-                    line if line == header(&token, true) => true,
-                    _ => continue,
-                };
-                let mut paths = Vec::new();
-                let mut line = String::new();
-                while reader.read_line(&mut line).is_ok_and(|n| n > 0) {
-                    let p = line.trim_end_matches(['\r', '\n']);
-                    if p.is_empty() {
-                        break;
-                    }
-                    paths.push(PathBuf::from(p));
-                    line.clear();
-                }
-                let _ = (&stream).write_all(b"ok\n");
-                on_open(paths, new_window);
+    crate::spawn::named("vuna-instance", move || {
+        for stream in listener.incoming().flatten() {
+            let _ = stream.set_read_timeout(Some(Duration::from_secs(2)));
+            let mut reader = BufReader::new(&stream);
+            let mut first = String::new();
+            if reader.read_line(&mut first).is_err() {
+                continue;
             }
-        });
-    if let Err(e) = spawned {
-        tracing::warn!("single-instance thread not started: {e}");
-    }
+            let new_window = match first.trim_end() {
+                line if line == header(&token, false) => false,
+                line if line == header(&token, true) => true,
+                _ => continue,
+            };
+            let mut paths = Vec::new();
+            let mut line = String::new();
+            while reader.read_line(&mut line).is_ok_and(|n| n > 0) {
+                let p = line.trim_end_matches(['\r', '\n']);
+                if p.is_empty() {
+                    break;
+                }
+                paths.push(PathBuf::from(p));
+                line.clear();
+            }
+            let _ = (&stream).write_all(b"ok\n");
+            on_open(paths, new_window);
+        }
+    });
 }

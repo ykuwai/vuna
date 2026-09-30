@@ -16,9 +16,10 @@
 //!
 //! Spec: <https://www.freedesktop.org/wiki/Specifications/XDND/>
 
+use crate::sync::MutexExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 
 use slint::winit_030::winit;
@@ -148,10 +149,6 @@ static SOURCE: OnceLock<Arc<Inner>> = OnceLock::new();
 /// The last drag is still ours to feed with window events.
 static DRAGGING: AtomicBool = AtomicBool::new(false);
 
-fn lock(m: &Mutex<State>) -> MutexGuard<'_, State> {
-    m.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
 pub fn start(
     window: &winit::window::Window,
     paths: &[PathBuf],
@@ -169,18 +166,16 @@ pub fn start(
             SOURCE.get_or_init(|| made).clone()
         }
     };
-    *inner.ignore.lock().unwrap_or_else(PoisonError::into_inner) = own;
-    *inner.cursor.lock().unwrap_or_else(PoisonError::into_inner) = cursor.clone();
+    *inner.ignore.locked() = own;
+    *inner.cursor.locked() = cursor.clone();
     if let Err(e) = inner.begin(paths, thumbnail) {
         inner.abort();
         return Err(e);
     }
     DRAGGING.store(true, Ordering::Release);
-    let id = lock(&inner.state).drag_id;
+    let id = inner.state.locked().drag_id;
     let bg = inner.clone();
-    std::thread::Builder::new()
-        .name("xdnd-poll".into())
-        .spawn(move || bg.poll(id))?;
+    crate::spawn::try_named("xdnd-poll", move || bg.poll(id))?;
     Ok(Outcome::Running)
 }
 
@@ -345,18 +340,12 @@ impl Inner {
             cursor: Mutex::new(cursor.clone()),
         });
         let bg = inner.clone();
-        std::thread::Builder::new()
-            .name("xdnd-source".into())
-            .spawn(move || bg.event_loop())?;
+        crate::spawn::try_named("xdnd-source", move || bg.event_loop())?;
         Ok(inner)
     }
 
     fn feedback(&self, f: Feedback) {
-        let cursor = self
-            .cursor
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner)
-            .clone();
+        let cursor = self.cursor.locked().clone();
         match f {
             Feedback::Status { accepted } => cursor(if accepted {
                 CursorIcon::Copy
@@ -401,7 +390,7 @@ impl Inner {
     fn begin(&self, paths: &[PathBuf], thumbnail: Option<&Path>) -> Result<(), Error> {
         let icon = thumbnail.and_then(|p| self.load_icon(p));
         {
-            let mut s = lock(&self.state);
+            let mut s = self.state.locked();
             s.phase = Phase::Dragging;
             s.drag_id += 1;
             s.uri_list = uri_list(paths);
@@ -515,13 +504,13 @@ impl Inner {
 
     /// Pointer moved to root position (x, y) during the drag.
     fn motion(&self, x: i16, y: i16) -> Result<(), Error> {
-        if lock(&self.state).phase != Phase::Dragging {
+        if self.state.locked().phase != Phase::Dragging {
             return Ok(());
         }
         self.place_icon(x, y)?;
         // Round trips: do them before taking the lock.
         let found = self.find_target(x, y)?;
-        let mut s = lock(&self.state);
+        let mut s = self.state.locked();
         if s.phase != Phase::Dragging {
             return Ok(());
         }
@@ -558,7 +547,7 @@ impl Inner {
 
     /// Button released: drop on the target if it accepts, else leave.
     fn release(&self) -> Result<(), Error> {
-        let mut s = lock(&self.state);
+        let mut s = self.state.locked();
         if s.phase != Phase::Dragging {
             return Ok(());
         }
@@ -575,12 +564,7 @@ impl Inner {
             // A hung or crashed target must not leave us in the drag forever.
             let (inner, id) = (SOURCE.get().cloned(), s.drag_id);
             if let Some(inner) = inner {
-                let spawned = std::thread::Builder::new()
-                    .name("xdnd-watchdog".into())
-                    .spawn(move || inner.watchdog(id));
-                if let Err(e) = spawned {
-                    tracing::warn!("drag out: {e}");
-                }
+                crate::spawn::named("xdnd-watchdog", move || inner.watchdog(id));
             }
         }
         Ok(())
@@ -588,7 +572,7 @@ impl Inner {
 
     /// Escape pressed, or the window is going away: leave the target, nothing is dropped.
     fn cancel(&self) -> Result<(), Error> {
-        let mut s = lock(&self.state);
+        let mut s = self.state.locked();
         if s.phase == Phase::Idle {
             return Ok(());
         }
@@ -606,7 +590,7 @@ impl Inner {
 
     /// Something went wrong: end the drag whatever state it is in, ignoring further errors.
     fn abort(&self) {
-        let mut s = lock(&self.state);
+        let mut s = self.state.locked();
         s.phase = Phase::Idle;
         s.target = None;
         self.ungrab_escape();
@@ -623,7 +607,7 @@ impl Inner {
         loop {
             std::thread::sleep(POLL);
             {
-                let s = lock(&self.state);
+                let s = self.state.locked();
                 if s.drag_id != id || s.phase != Phase::Dragging {
                     return;
                 }
@@ -669,7 +653,7 @@ impl Inner {
                 return Ok(None);
             }
             win = child;
-            if *self.ignore.lock().unwrap_or_else(PoisonError::into_inner) == win {
+            if *self.ignore.locked() == win {
                 return Ok(None);
             }
             let aware = self
@@ -719,7 +703,7 @@ impl Inner {
     fn watchdog(&self, id: u64) {
         std::thread::sleep(STATUS_TIMEOUT);
         {
-            let mut s = lock(&self.state);
+            let mut s = self.state.locked();
             if s.drag_id == id && s.phase == Phase::DropPending {
                 tracing::warn!("drag out: no status after the release; leaving");
                 s.accepted = false;
@@ -728,7 +712,7 @@ impl Inner {
             }
         }
         std::thread::sleep(FINISH_TIMEOUT - STATUS_TIMEOUT);
-        let mut s = lock(&self.state);
+        let mut s = self.state.locked();
         if s.drag_id == id && s.phase == Phase::Dropped {
             tracing::warn!("drag out: no XdndFinished; giving up");
             s.phase = Phase::Idle;
@@ -764,7 +748,7 @@ impl Inner {
                 Err(e) => {
                     tracing::warn!("drag out: connection lost: {e}");
                     // Never leave the app waiting for a drag that can't finish.
-                    lock(&self.state).phase = Phase::Idle;
+                    self.state.locked().phase = Phase::Idle;
                     self.feedback(Feedback::Finished);
                     return;
                 }
@@ -787,7 +771,7 @@ impl Inner {
             }
             Event::ClientMessage(ev) if ev.type_ == self.atoms.XdndStatus => {
                 let d = ev.data.as_data32();
-                let mut s = lock(&self.state);
+                let mut s = self.state.locked();
                 let Some(t) = s.target else { return Ok(()) };
                 if d[0] != t.window {
                     return Ok(());
@@ -813,7 +797,7 @@ impl Inner {
             }
             Event::ClientMessage(ev) if ev.type_ == self.atoms.XdndFinished => {
                 let d = ev.data.as_data32();
-                let mut s = lock(&self.state);
+                let mut s = self.state.locked();
                 if s.phase == Phase::Dropped && s.target.is_some_and(|t| t.window == d[0]) {
                     tracing::debug!("drag out: finished, accepted={}", d[1] & 1 == 1);
                     s.phase = Phase::Idle;
@@ -835,7 +819,7 @@ impl Inner {
         } else {
             req.property
         };
-        let uri_list = lock(&self.state).uri_list.clone();
+        let uri_list = self.state.locked().uri_list.clone();
         let ok = if req.target == self.atoms.TARGETS {
             self.conn.change_property32(
                 PropMode::REPLACE,

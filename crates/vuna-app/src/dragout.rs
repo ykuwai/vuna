@@ -15,19 +15,9 @@ use std::path::{Path, PathBuf};
 use slint::winit_030::winit;
 
 // One backend per OS. Anything else (Android, wasm, iOS) has none and the card stays in the app.
-#[cfg(not(any(
-    target_os = "windows",
-    target_vendor = "apple",
-    target_os = "android",
-    target_arch = "wasm32"
-)))]
+#[cfg(x11_backend)]
 mod x11;
-#[cfg(not(any(
-    target_os = "windows",
-    target_vendor = "apple",
-    target_os = "android",
-    target_arch = "wasm32"
-)))]
+#[cfg(x11_backend)]
 use x11 as backend;
 
 #[cfg(windows)]

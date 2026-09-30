@@ -15,10 +15,5 @@ pub(crate) fn pixels(thumb: &Thumbnail) -> (SharedPixelBuffer<Rgba8Pixel>, f32) 
 /// Drops `value` on a thread of its own. Dropping a thumbnailer joins its thread, which may be
 /// in the middle of a seek: that must not happen on the UI thread.
 pub(crate) fn drop_off_thread<T: Send + 'static>(name: &str, value: T) {
-    let spawned = std::thread::Builder::new()
-        .name(name.into())
-        .spawn(move || drop(value));
-    if let Err(e) = spawned {
-        tracing::warn!("{name}: {e}");
-    }
+    crate::spawn::named(name, move || drop(value));
 }

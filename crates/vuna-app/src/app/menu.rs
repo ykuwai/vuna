@@ -4,6 +4,7 @@
 use super::App;
 use crate::codes::{CardKey, PanelList, Section, named_enum};
 use crate::home::Page;
+use crate::sync::MutexExt;
 use crate::{ContextItem, Strings};
 use slint::{ComponentHandle, ModelRc, VecModel};
 use std::path::{Path, PathBuf};
@@ -387,7 +388,7 @@ impl App {
             return t.media.clone();
         }
         {
-            let mut home = self.home.lock().unwrap();
+            let mut home = self.home.locked();
             if let Some(e) = home
                 .all_entries_mut()
                 .find(|e| e.path == path && e.media.is_some())
@@ -396,8 +397,7 @@ impl App {
             }
         }
         self.sibling_thumbs
-            .lock()
-            .unwrap()
+            .locked()
             .get(path)
             .and_then(|e| e.media.clone())
     }
@@ -558,7 +558,7 @@ impl App {
                 field(MenuAction::NamePlaylist, ""),
             ],
             Target::RailPlaylists(ids) => {
-                let home = self.home.lock().unwrap();
+                let home = self.home.locked();
                 let mut items = vec![caption(MenuAction::PlaylistsHeading)];
                 items.extend(ids.iter().enumerate().filter_map(|(i, id)| {
                     let p = home.playlists.iter().find(|p| p.id == *id)?;
@@ -844,7 +844,7 @@ impl App {
                                 strings.get_interested_again()
                             });
                             // The side panel's folder list leaves it out (or takes it back).
-                            *self.folder.lock().unwrap() = None;
+                            *self.folder.locked() = None;
                             self.refresh_history();
                             self.sync();
                         }
@@ -1262,7 +1262,7 @@ pub(super) fn remember_path(
     media: &MediaId,
     path: &std::path::Path,
 ) -> vuna_library::Result<()> {
-    let path = dunce::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let path = crate::folder::canonical(path);
     lib.remember_path(media, &path)
 }
 

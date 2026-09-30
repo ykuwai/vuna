@@ -10,6 +10,7 @@ use super::App;
 use crate::codes::named_enum;
 use crate::folder::file_name;
 use crate::home::Page;
+use crate::sync::MutexExt;
 use crate::{Icons, PaletteRow, PaletteState};
 use slint::{ComponentHandle, Image, Model, ModelRc, VecModel};
 use std::path::PathBuf;
@@ -409,7 +410,7 @@ impl App {
         }
 
         {
-            let home = self.home.lock().unwrap();
+            let home = self.home.locked();
             for p in &home.playlists {
                 out.push(Entry {
                     group: Group::Playlist,

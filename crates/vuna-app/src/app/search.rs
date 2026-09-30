@@ -8,6 +8,7 @@ use super::App;
 use crate::SuggestItem;
 use crate::codes::Section;
 use crate::home::{Page, VideoEntry};
+use crate::sync::MutexExt;
 use slint::{ComponentHandle, ModelRc, VecModel};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -104,7 +105,7 @@ impl App {
         let generation = self.search.suggest_gen.fetch_add(1, Ordering::AcqRel) + 1;
         let ui = self.ui();
         let Some(lib) = self.library.clone().filter(|_| !query.is_empty()) else {
-            self.search.suggest_paths.lock().unwrap().clear();
+            self.search.suggest_paths.locked().clear();
             ui.set_suggest_ready(false);
             return;
         };
@@ -112,7 +113,7 @@ impl App {
         let latest = self.search.suggest_gen.clone();
         let paths = self.search.suggest_paths.clone();
         let weak = self.ui.clone();
-        std::thread::spawn(move || {
+        crate::spawn::named("vuna-suggest", move || {
             let current = || latest.load(Ordering::Acquire) == generation;
             // Shows `entries`, if this is still the newest request. `first`: the popup opens
             // (or its rows are replaced) and nothing is picked; later calls only add thumbnails.
@@ -123,7 +124,7 @@ impl App {
                         return;
                     }
                     let Some(ui) = weak.upgrade() else { return };
-                    *paths.lock().unwrap() = entries.iter().map(|e| e.path.clone()).collect();
+                    *paths.locked() = entries.iter().map(|e| e.path.clone()).collect();
                     ui.set_suggestions(ModelRc::new(VecModel::from(suggest_items(&entries))));
                     if first {
                         ui.set_suggest_selected(-1);
@@ -157,7 +158,7 @@ impl App {
     /// Enter on a suggested video, or a click on it: it plays in a tab, like a Home card, and
     /// the search is over.
     pub fn search_open_suggestion(&mut self, row: usize) {
-        let Some(path) = self.search.suggest_paths.lock().unwrap().get(row).cloned() else {
+        let Some(path) = self.search.suggest_paths.locked().get(row).cloned() else {
             return;
         };
         if self.background_click() {
@@ -299,7 +300,7 @@ impl App {
     pub(super) fn leave_search(&mut self) {
         // Suggestions still being looked up are dropped, and the popup closes.
         self.search.suggest_gen.fetch_add(1, Ordering::AcqRel);
-        self.search.suggest_paths.lock().unwrap().clear();
+        self.search.suggest_paths.locked().clear();
         self.search.back = None;
         self.search.open_when_ready = None;
         if let Some(ui) = self.ui.upgrade() {

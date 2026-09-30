@@ -4,6 +4,7 @@
 
 use crate::app::{self, App};
 use crate::codes::{PanelList, ResizeEdge, Section, SettingsPage};
+use crate::sync::MutexExt;
 use crate::windows::{Entry, Shared, WindowId};
 use crate::*;
 use slint::winit_030::{EventResult, WinitWindowAccessor, winit};
@@ -65,7 +66,7 @@ fn pointer_left_window(window: &slint::Window, event: &winit::event::WindowEvent
 fn drag_out_cursor(weak: slint::Weak<AppWindow>) -> dragout::CursorSink {
     let weak = Mutex::new(weak);
     Arc::new(move |icon| {
-        let weak = weak.lock().unwrap_or_else(|e| e.into_inner()).clone();
+        let weak = weak.locked().clone();
         let _ = slint::invoke_from_event_loop(move || {
             if let Some(ui) = weak.upgrade() {
                 ui.window()
@@ -994,8 +995,7 @@ pub fn build(shared: &Rc<Shared>, id: WindowId) -> Result<Entry, slint::Platform
             let dir = a
                 .borrow()
                 .home
-                .lock()
-                .unwrap()
+                .locked()
                 .folders
                 .get(s as usize)
                 .map(|f| f.path.clone());
@@ -1010,8 +1010,7 @@ pub fn build(shared: &Rc<Shared>, id: WindowId) -> Result<Entry, slint::Platform
             let dir = a
                 .borrow()
                 .home
-                .lock()
-                .unwrap()
+                .locked()
                 .suggested
                 .get(i as usize)
                 .map(|(p, _)| p.clone());
@@ -1025,7 +1024,7 @@ pub fn build(shared: &Rc<Shared>, id: WindowId) -> Result<Entry, slint::Platform
         ui.on_add_folder(move || a.borrow().add_folder_dialog());
         let a = app.clone();
         ui.on_folder_picked(move || {
-            let dir = a.borrow().folder_queue.lock().unwrap().take();
+            let dir = a.borrow().folder_queue.locked().take();
             if let Some(dir) = dir {
                 a.borrow_mut().save_folder(&dir);
             }
@@ -1127,7 +1126,7 @@ pub fn build(shared: &Rc<Shared>, id: WindowId) -> Result<Entry, slint::Platform
         let queue = app.borrow().open_queue.clone();
         let a = app.clone();
         ui.on_open_queue_ready(move || {
-            let paths: Vec<PathBuf> = std::mem::take(&mut *queue.lock().unwrap());
+            let paths: Vec<PathBuf> = std::mem::take(&mut *queue.locked());
             let mut app = a.borrow_mut();
             app.open_many(&paths);
             windows::raise(&app.ui());

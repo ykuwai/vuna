@@ -104,12 +104,7 @@ pub fn init(mode: Mode) {
     });
     STATE.with(|s| *s.borrow_mut() = Some(state));
 
-    #[cfg(not(any(
-        target_os = "windows",
-        target_vendor = "apple",
-        target_os = "android",
-        target_arch = "wasm32"
-    )))]
+    #[cfg(x11_backend)]
     {
         let first = portal::watch(std::time::Duration::from_millis(300), |dark| {
             let _ = slint::invoke_from_event_loop(move || system_changed(dark));
@@ -169,12 +164,7 @@ pub fn winit_theme_changed(theme: winit::window::Theme) {
 }
 
 /// The OS's setting changed (from the portal on Linux).
-#[cfg(not(any(
-    target_os = "windows",
-    target_vendor = "apple",
-    target_os = "android",
-    target_arch = "wasm32"
-)))]
+#[cfg(x11_backend)]
 fn system_changed(dark: Option<bool>) {
     with_state(|s| {
         s.system_dark.set(dark);
@@ -220,12 +210,7 @@ fn apply_ui_to(s: &State, ui: &AppWindow) {
 /// color-scheme`: 0 no preference, 1 dark, 2 light), read over D-Bus with zbus (already in the
 /// tree through Slint). No preference counts as light: it is what GNOME's "Default" style and
 /// others send when the user hasn't picked dark.
-#[cfg(not(any(
-    target_os = "windows",
-    target_vendor = "apple",
-    target_os = "android",
-    target_arch = "wasm32"
-)))]
+#[cfg(x11_backend)]
 mod portal {
     use std::sync::mpsc;
     use std::time::Duration;
@@ -264,44 +249,42 @@ mod portal {
         on_change: impl Fn(Option<bool>) + Send + 'static,
     ) -> Option<Option<bool>> {
         let (tx, rx) = mpsc::channel();
-        let spawned = std::thread::Builder::new()
-            .name("vuna-color-scheme".into())
-            .spawn(move || {
-                let proxy = zbus::blocking::Connection::session().and_then(|c| {
-                    zbus::blocking::Proxy::new_owned(
-                        c,
-                        "org.freedesktop.portal.Desktop",
-                        "/org/freedesktop/portal/desktop",
-                        "org.freedesktop.portal.Settings",
-                    )
-                });
-                let proxy = match proxy {
-                    Ok(p) => p,
-                    Err(e) => {
-                        tracing::info!("no desktop portal for the color scheme: {e}");
-                        let _ = tx.send(None);
-                        return;
-                    }
-                };
-                // Subscribe before reading, so a change in between isn't missed.
-                let changes = proxy.receive_signal("SettingChanged");
-                let first = read(&proxy);
-                // Sent both ways: if the UI thread stopped waiting, the callback still gets it.
-                let _ = tx.send(first);
-                on_change(first);
-                let Ok(changes) = changes else { return };
-                for message in changes {
-                    let Ok((namespace, key, value)) =
-                        message.body().deserialize::<(String, String, OwnedValue)>()
-                    else {
-                        continue;
-                    };
-                    if namespace == NAMESPACE && key == KEY {
-                        on_change(parse(&value));
-                    }
-                }
+        let spawned = crate::spawn::named("vuna-color-scheme", move || {
+            let proxy = zbus::blocking::Connection::session().and_then(|c| {
+                zbus::blocking::Proxy::new_owned(
+                    c,
+                    "org.freedesktop.portal.Desktop",
+                    "/org/freedesktop/portal/desktop",
+                    "org.freedesktop.portal.Settings",
+                )
             });
-        if spawned.is_err() {
+            let proxy = match proxy {
+                Ok(p) => p,
+                Err(e) => {
+                    tracing::info!("no desktop portal for the color scheme: {e}");
+                    let _ = tx.send(None);
+                    return;
+                }
+            };
+            // Subscribe before reading, so a change in between isn't missed.
+            let changes = proxy.receive_signal("SettingChanged");
+            let first = read(&proxy);
+            // Sent both ways: if the UI thread stopped waiting, the callback still gets it.
+            let _ = tx.send(first);
+            on_change(first);
+            let Ok(changes) = changes else { return };
+            for message in changes {
+                let Ok((namespace, key, value)) =
+                    message.body().deserialize::<(String, String, OwnedValue)>()
+                else {
+                    continue;
+                };
+                if namespace == NAMESPACE && key == KEY {
+                    on_change(parse(&value));
+                }
+            }
+        });
+        if !spawned {
             return None;
         }
         rx.recv_timeout(wait).ok()

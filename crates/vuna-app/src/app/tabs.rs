@@ -9,6 +9,7 @@ use super::App;
 use crate::Strings;
 use crate::browse::{self, BrowseTab, TabRef};
 use crate::home::Page;
+use crate::sync::MutexExt;
 use slint::ComponentHandle;
 use vuna_core::{BrowseKind, TabId};
 
@@ -210,8 +211,7 @@ impl App {
                 .map(Page::Folder),
             3 => self
                 .home
-                .lock()
-                .unwrap()
+                .locked()
                 .page_folders
                 .get(index)
                 .map(|f| Page::Folder(f.path.clone())),
@@ -368,8 +368,7 @@ impl App {
             }
             Page::Playlist(id) => self
                 .home
-                .lock()
-                .unwrap()
+                .locked()
                 .playlists
                 .iter()
                 .find(|p| p.id == *id)

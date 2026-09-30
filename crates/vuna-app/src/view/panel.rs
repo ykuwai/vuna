@@ -4,6 +4,7 @@
 use super::{cached_image, current_marker, set_model, sig};
 use crate::app::App;
 use crate::codes::PanelList;
+use crate::sync::MutexExt;
 use crate::tab::Marker;
 use crate::{AppWindow, MenuItem, PanelItem, RecentItem, Strings};
 use std::hash::Hash;
@@ -20,12 +21,12 @@ pub(super) fn sync_side_panel(app: &App, ui: &AppWindow) {
         // The whole list, not just its ends: dragging rows changes only the order (D-060).
         files.hash(h);
         current.hash(h);
-        app.sibling_thumbs.lock().unwrap().len().hash(h);
+        app.sibling_thumbs.locked().len().hash(h);
         app.queue.hash(h);
     });
     if panel_sig != app.view.panel_sig.get() {
         app.view.panel_sig.set(panel_sig);
-        let infos = app.sibling_thumbs.lock().unwrap();
+        let infos = app.sibling_thumbs.locked();
         let mut images = app.view.thumb_images.borrow_mut();
         let mut file_item = |p: &PathBuf, current: bool, removable: bool| {
             let info = infos.get(p);

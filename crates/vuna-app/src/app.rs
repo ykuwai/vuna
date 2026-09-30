@@ -26,6 +26,8 @@ pub use memory::limit_malloc_arenas;
 pub(crate) use menu::MenuKind;
 
 use crate::codes::Section;
+use crate::folder::canonical;
+use crate::sync::MutexExt;
 use crate::tab::Tab;
 use crate::{AppWindow, view};
 use slint::winit_030::{WinitWindowAccessor, winit};
@@ -195,27 +197,18 @@ pub(crate) fn load_sibling_thumbs(
 ) {
     let Some(lib) = library else { return };
     for path in files.iter().take(60) {
-        if thumbs.lock().unwrap().contains_key(path) {
+        if thumbs.locked().contains_key(path) {
             continue;
         }
-        let still_here = folder
-            .lock()
-            .unwrap()
-            .as_ref()
-            .is_some_and(|(d, _)| d == dir);
+        let still_here = folder.locked().as_ref().is_some_and(|(d, _)| d == dir);
         if !still_here {
             return;
         }
         let mut entry = crate::home::VideoEntry::bare(path);
         crate::home::complete_entry(&lib, &mut entry);
-        thumbs.lock().unwrap().insert(path.clone(), entry);
+        thumbs.locked().insert(path.clone(), entry);
         notify::tick(ui);
     }
-}
-
-/// `path` with symlinks resolved, or as it is when that fails (the file may be gone).
-pub(crate) fn canonical(path: &Path) -> PathBuf {
-    dunce::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
 }
 
 /// The user's home folder.
@@ -323,7 +316,7 @@ impl App {
 
     /// Reads the start-screen data while holding its lock; keep `f` short.
     pub fn with_home<R>(&self, f: impl FnOnce(&crate::home::HomeData) -> R) -> R {
-        f(&self.home.lock().unwrap())
+        f(&self.home.locked())
     }
 
     /// The folders in the sidebar, as they were saved.
@@ -414,31 +407,25 @@ impl App {
         let current = self.current_path();
         // Up to date if it's this folder and it knows the current file. A file added to the
         // folder later makes it list again, once per file (so an unlisted type can't loop).
-        let fresh = self
-            .folder
-            .lock()
-            .unwrap()
-            .as_ref()
-            .is_some_and(|(d, files)| {
-                *d == dir
-                    && (files.is_empty()
-                        || current.as_ref().is_none_or(|c| files.contains(c))
-                        || self.folder_relisted_for == current)
-            });
+        let fresh = self.folder.locked().as_ref().is_some_and(|(d, files)| {
+            *d == dir
+                && (files.is_empty()
+                    || current.as_ref().is_none_or(|c| files.contains(c))
+                    || self.folder_relisted_for == current)
+        });
         let kept_elsewhere = self
             .folder_kept
-            .lock()
-            .unwrap()
+            .locked()
             .as_ref()
             .is_some_and(|k| current.as_ref() != Some(k));
         if fresh && !kept_elsewhere {
             return;
         }
-        *self.folder_kept.lock().unwrap() = None;
+        *self.folder_kept.locked() = None;
         let playing = current.clone();
         self.folder_relisted_for = current;
         // Mark as in progress so we don't list twice.
-        *self.folder.lock().unwrap() = Some((dir.clone(), Vec::new()));
+        *self.folder.locked() = Some((dir.clone(), Vec::new()));
         let sort = self.prefs.borrow().panel_sort(&dir);
         self.spawn_folder_listing(dir, sort, playing);
     }
@@ -460,14 +447,14 @@ impl App {
         let custom = self.folder_custom.clone();
         let thumbs = self.sibling_thumbs.clone();
         let ui = self.ui.clone();
-        std::thread::spawn(move || {
+        crate::spawn::named("vuna-list-folder", move || {
             let list =
                 crate::folder::list_folder(library.as_deref(), &dir, sort, playing.as_deref());
-            *kept.lock().unwrap() = list.kept_playing;
+            *kept.locked() = list.kept_playing;
             custom.store(list.custom, Ordering::Release);
             let files = list.files;
             {
-                let mut slot = folder.lock().unwrap();
+                let mut slot = folder.locked();
                 if slot.as_ref().is_some_and(|(d, _)| *d == dir) {
                     *slot = Some((dir.clone(), files.clone()));
                 }
@@ -500,8 +487,7 @@ impl App {
         }
         let files = self
             .folder
-            .lock()
-            .unwrap()
+            .locked()
             .as_ref()
             .map(|(_, f)| f.clone())
             .unwrap_or_default();
@@ -599,12 +585,12 @@ impl App {
         tab.path = Some(path.clone());
         tab.open_paused = background;
         let tab_id = tab.id;
-        std::thread::spawn(move || {
+        crate::spawn::named("vuna-open-prepare", move || {
             let mut ready = prepare_open(tab_id, path, library.as_deref());
             if start.is_some() {
                 ready.start = start;
             }
-            pending.lock().unwrap().push(ready);
+            pending.locked().push(ready);
             notify::tick(&ui);
         });
     }
@@ -642,7 +628,7 @@ impl App {
 
     /// Applies finished background opens to their tabs.
     fn finish_opens(&mut self) {
-        let ready: Vec<OpenReady> = std::mem::take(&mut *self.pending_opens.lock().unwrap());
+        let ready: Vec<OpenReady> = std::mem::take(&mut *self.pending_opens.locked());
         for r in ready {
             let Some(tab) = self.tabs.iter_mut().find(|t| t.id == r.tab) else {
                 continue;
@@ -784,7 +770,7 @@ impl App {
         let sink = events.clone();
         let ui = self.ui.clone();
         let detector = match vuna_player::SceneDetector::start(&path, move |e| {
-            sink.lock().unwrap().push(e);
+            sink.locked().push(e);
             notify::tick(&ui);
         }) {
             Ok(d) => d,
@@ -809,8 +795,7 @@ impl App {
             let Some(scan) = tab.scenes.as_mut() else {
                 continue;
             };
-            let events: Vec<vuna_player::SceneEvent> =
-                std::mem::take(&mut *scan.events.lock().unwrap());
+            let events: Vec<vuna_player::SceneEvent> = std::mem::take(&mut *scan.events.locked());
             let mut done = false;
             for e in events {
                 match e {
@@ -920,13 +905,13 @@ impl App {
         let generation = self.home_gen.fetch_add(1, Ordering::AcqRel) + 1;
         let current = self.home_gen.clone();
         let latest = move || current.load(Ordering::Acquire) == generation;
-        std::thread::spawn(move || {
+        crate::spawn::named("vuna-home-load", move || {
             let mut data = crate::home::HomeData::load(&lib, &page, sort);
             // Whether saved folders have subfolders decides their chevron in the sidebar.
             for (dir, _) in &data.saved {
-                if !tree.lock().unwrap().contains_key(dir) {
+                if !tree.locked().contains_key(dir) {
                     let subs = crate::folder::subfolders(dir);
-                    tree.lock().unwrap().insert(dir.clone(), subs);
+                    tree.locked().insert(dir.clone(), subs);
                 }
             }
             let pending: Vec<crate::home::VideoEntry> = data
@@ -935,7 +920,7 @@ impl App {
                 .map(|e| e.clone())
                 .collect();
             {
-                let mut home = slot.lock().unwrap();
+                let mut home = slot.locked();
                 if !latest() {
                     return;
                 }
@@ -953,7 +938,7 @@ impl App {
             if pruned > 0 {
                 tracing::info!("forgot {pruned} paths recorded for the wrong media");
                 let mut again = crate::home::HomeData::load(&lib, &page, sort);
-                let mut home = slot.lock().unwrap();
+                let mut home = slot.locked();
                 if !latest() {
                     return;
                 }
@@ -966,7 +951,7 @@ impl App {
             for mut entry in pending {
                 crate::home::complete_entry(&lib, &mut entry);
                 {
-                    let mut home = slot.lock().unwrap();
+                    let mut home = slot.locked();
                     if !latest() {
                         return; // another refresh took over
                     }
@@ -998,14 +983,14 @@ impl App {
             let children = self.tree_children.clone();
             let ui = self.ui.clone();
             let dir = dir.to_path_buf();
-            std::thread::spawn(move || {
+            crate::spawn::named("vuna-tree-children", move || {
                 // One level further too, so leaf folders show no chevron.
                 let subs = crate::folder::subfolders(&dir);
                 let grand: Vec<_> = subs
                     .iter()
                     .map(|s| (s.clone(), crate::folder::subfolders(s)))
                     .collect();
-                let mut map = children.lock().unwrap();
+                let mut map = children.locked();
                 for (sub, list) in grand {
                     map.insert(sub, list);
                 }
@@ -1103,8 +1088,7 @@ impl App {
         };
         Some(
             self.sibling_thumbs
-                .lock()
-                .unwrap()
+                .locked()
                 .get(&path)
                 .cloned()
                 .unwrap_or_else(|| crate::home::VideoEntry::bare(&path)),
@@ -1148,10 +1132,7 @@ impl App {
                 .collect(),
             windows: Vec::new(),
         };
-        self.status_board
-            .lock()
-            .unwrap()
-            .publish(self.window, status);
+        self.status_board.locked().publish(self.window, status);
     }
 
     /// Whether a tab (video or browse) with this id is in this window.
@@ -1172,7 +1153,7 @@ impl App {
         self.pick(
             dialog,
             rfd::AsyncFileDialog::pick_file,
-            move |file| queue.lock().unwrap().push(file.path().to_path_buf()),
+            move |file| queue.locked().push(file.path().to_path_buf()),
             |ui| ui.invoke_open_queue_ready(),
         );
     }
@@ -1194,7 +1175,7 @@ impl App {
         let future = ask(dialog);
         crate::dialog::raise_when_shown(parent);
         let weak = self.ui.clone();
-        std::thread::spawn(move || {
+        crate::spawn::named("vuna-file-dialog", move || {
             if let Some(choice) = pollster::block_on(future) {
                 deliver(choice);
                 let _ = slint::invoke_from_event_loop(move || {
@@ -1225,7 +1206,7 @@ impl App {
                 tracing::warn!("remove_from_history: {e}");
             }
             {
-                let mut home = self.home.lock().unwrap();
+                let mut home = self.home.locked();
                 home.recent.retain(|r| r.media.as_ref() != Some(&media));
                 home.page_videos
                     .retain(|r| r.media.as_ref() != Some(&media));
@@ -1270,7 +1251,7 @@ impl App {
                 tracing::warn!("hide_folder: {e}");
             }
             {
-                let mut home = self.home.lock().unwrap();
+                let mut home = self.home.locked();
                 home.folders.retain(|f| f.path != dir);
                 home.version += 1;
             }
@@ -1284,7 +1265,7 @@ impl App {
         self.pick(
             rfd::AsyncFileDialog::new(),
             rfd::AsyncFileDialog::pick_folder,
-            move |dir| *queue.lock().unwrap() = Some(dir.path().to_path_buf()),
+            move |dir| *queue.locked() = Some(dir.path().to_path_buf()),
             |ui| ui.invoke_folder_picked(),
         );
     }
@@ -1364,7 +1345,7 @@ impl App {
     /// Shows a file in the system file manager (Explorer, Finder, Files), selected.
     pub fn reveal(&self, path: &Path) {
         let path = path.to_path_buf();
-        std::thread::spawn(move || {
+        crate::spawn::named("vuna-reveal", move || {
             if let Err(e) = opener::reveal(&path) {
                 tracing::warn!("reveal {}: {e}", path.display());
             }
@@ -1675,7 +1656,7 @@ impl App {
             }
         }
         // Re-list the folder and refresh Home.
-        *self.folder.lock().unwrap() = None;
+        *self.folder.locked() = None;
         self.refresh_history();
         self.sync();
         Ok(new)

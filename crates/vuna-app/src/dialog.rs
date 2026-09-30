@@ -35,30 +35,15 @@ pub fn parented(
 /// Call right after the dialog was requested. On X11 this watches for the dialog's window and
 /// activates it; on other platforms the parent handle is enough and this does nothing.
 pub fn raise_when_shown(parent: Option<u32>) {
-    #[cfg(not(any(
-        target_os = "windows",
-        target_vendor = "apple",
-        target_os = "android",
-        target_arch = "wasm32"
-    )))]
+    #[cfg(x11_backend)]
     if let Some(parent) = parent {
         front::watch(parent);
     }
-    #[cfg(any(
-        target_os = "windows",
-        target_vendor = "apple",
-        target_os = "android",
-        target_arch = "wasm32"
-    ))]
+    #[cfg(not(x11_backend))]
     let _ = parent;
 }
 
-#[cfg(not(any(
-    target_os = "windows",
-    target_vendor = "apple",
-    target_os = "android",
-    target_arch = "wasm32"
-)))]
+#[cfg(x11_backend)]
 mod front {
     use std::collections::HashSet;
     use std::time::{Duration, Instant};
@@ -72,16 +57,11 @@ mod front {
     const PATIENCE: Duration = Duration::from_secs(10);
 
     pub fn watch(parent: u32) {
-        let spawned = std::thread::Builder::new()
-            .name("vuna-dialog-front".into())
-            .spawn(move || {
-                if let Err(e) = run(parent) {
-                    tracing::debug!("file dialog raise: {e}");
-                }
-            });
-        if let Err(e) = spawned {
-            tracing::debug!("file dialog raise: {e}");
-        }
+        crate::spawn::named("vuna-dialog-front", move || {
+            if let Err(e) = run(parent) {
+                tracing::debug!("file dialog raise: {e}");
+            }
+        });
     }
 
     fn run(parent: u32) -> Result<(), Box<dyn std::error::Error>> {
