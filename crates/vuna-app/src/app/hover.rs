@@ -38,6 +38,11 @@ impl App {
         let Some(entry) = self.home_entry(section, index) else {
             return;
         };
+        // A pointer passing over a card is not a request to read a removable volume, except on
+        // the device's own folder page or for a saved folder (D-084).
+        if !self.device_read_allowed(&entry.path) {
+            return;
+        }
         if self.preview.is_none() {
             let ui = self.ui.clone();
             let dirty = self.dirty.clone();

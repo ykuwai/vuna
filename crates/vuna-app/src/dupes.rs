@@ -130,7 +130,11 @@ pub type Notify = Arc<dyn Fn(bool) + Send + Sync>;
 
 pub struct Dupes {
     inner: Mutex<Inner>,
+    /// The running scan stops at its next chunk (the app is closing, or a volume is let go of:
+    /// see `closing`).
     cancel: AtomicBool,
+    /// `cancel` was set for good (the app is closing), not just to let go of a volume.
+    closing: AtomicBool,
     /// What each window has open.
     open: Mutex<HashMap<WindowId, OpenTabs>>,
 }
@@ -162,6 +166,7 @@ impl Dupes {
                 finished_at: None,
             }),
             cancel: AtomicBool::new(false),
+            closing: AtomicBool::new(false),
             open: Mutex::default(),
         }
     }
@@ -217,7 +222,19 @@ impl Dupes {
 
     /// Stops a running scan at the next chunk (the app is closing).
     pub fn shutdown(&self) {
+        self.closing.store(true, Ordering::Relaxed);
         self.cancel.store(true, Ordering::Relaxed);
+    }
+
+    /// A volume is being ejected: a running scan stops at its next chunk, and goes round again
+    /// without the files on it (they are not allowed while the volume is let go of, see
+    /// `volumes::auto_scan_allowed`).
+    pub fn let_go(&self) {
+        let mut i = self.inner.locked();
+        if i.running {
+            i.dirty = true;
+            self.cancel.store(true, Ordering::Relaxed);
+        }
     }
 
     /// Whether a visit to the duplicates page should start a scan.
@@ -280,7 +297,12 @@ impl Dupes {
             self.scan_once(lib, notify);
             let again = {
                 let mut i = self.inner.locked();
-                if i.dirty && !self.cancel.load(Ordering::Relaxed) {
+                // Stopped to let go of a volume: the flag is lowered, and `dirty` (set by
+                // `let_go`) goes round again without it.
+                if !self.closing.load(Ordering::Relaxed) {
+                    self.cancel.store(false, Ordering::Relaxed);
+                }
+                if i.dirty && !self.closing.load(Ordering::Relaxed) {
                     true
                 } else {
                     i.running = false;
@@ -397,6 +419,9 @@ impl Dupes {
             else {
                 continue;
             };
+            if crate::volumes::is_released(&best.path) {
+                continue;
+            }
             let time = crate::thumbs::pick_time(
                 lib.thumbnail_time(&media).ok().flatten(),
                 best.info.duration,
@@ -458,22 +483,29 @@ fn is_video(path: &Path) -> bool {
 /// already knows: the library's paths, the sidebar folders and the folders videos were opened
 /// from. Blocking: stats and lists directories.
 fn candidates(lib: &Library, cancel: &AtomicBool) -> (Vec<PathBuf>, Vec<PathBuf>) {
+    // Which volumes are removable must be known before anything is read (D-084).
+    crate::volumes::wait_ready(crate::volumes::READY_WAIT);
+    let saved: Vec<PathBuf> = lib
+        .saved_folders()
+        .unwrap_or_default()
+        .into_iter()
+        .map(|f| f.path)
+        .collect();
+    let roots: Vec<PathBuf> = saved.iter().map(|p| canonical(p)).collect();
+    // Only folders the user registered may be read on a removable volume, however a path is
+    // spelled (as saved or canonical).
+    let opted: Vec<PathBuf> = saved.iter().chain(&roots).cloned().collect();
+    let allowed = |p: &Path| crate::volumes::auto_scan_allowed(p, &opted);
     let mut seen: HashSet<PathBuf> = HashSet::new();
     let mut out: Vec<PathBuf> = Vec::new();
     let mut add = |p: PathBuf, out: &mut Vec<PathBuf>| {
-        if is_video(&p) && seen.insert(p.clone()) {
+        if allowed(&p) && is_video(&p) && seen.insert(p.clone()) {
             out.push(p);
         }
     };
     for p in lib.known_paths().unwrap_or_default() {
         add(p, &mut out);
     }
-    let roots: Vec<PathBuf> = lib
-        .saved_folders()
-        .unwrap_or_default()
-        .into_iter()
-        .map(|f| canonical(&f.path))
-        .collect();
     // A sidebar folder inside another one is walked once.
     let kept = outermost(roots, |r| r);
     for root in &kept {
@@ -482,7 +514,14 @@ fn candidates(lib: &Library, cancel: &AtomicBool) -> (Vec<PathBuf>, Vec<PathBuf>
         }
     }
     for f in lib.recent_folders(RECENT_FOLDERS).unwrap_or_default() {
+        // Judged before canonicalizing, which would already touch the volume.
+        if !allowed(&f.path) {
+            continue;
+        }
         let dir = canonical(&f.path);
+        if !allowed(&dir) {
+            continue;
+        }
         for p in crate::folder::videos_in(&dir) {
             add(p, &mut out);
         }
@@ -500,6 +539,10 @@ fn walk(root: &Path, cancel: &AtomicBool) -> Vec<PathBuf> {
     while let Some((dir, depth)) = queue.pop_front() {
         if cancel.load(Ordering::Relaxed) {
             break;
+        }
+        // A volume being ejected is let alone, saved folder or not.
+        if crate::volumes::is_released(&dir) {
+            continue;
         }
         let Ok(entries) = std::fs::read_dir(&dir) else {
             continue;
@@ -609,6 +652,10 @@ pub struct TrashCan;
 
 impl vuna_library::Trasher for TrashCan {
     fn send_to_trash(&self, path: &Path) -> Result<(), String> {
+        // Taking the volume out takes the trash with it, or the OS has none there (D-082).
+        if crate::volumes::is_removable_path(path) {
+            return Err("files on a removable volume are not moved to the trash".to_owned());
+        }
         recyclable(path)?;
         #[cfg(target_os = "macos")]
         let mut context = trash::TrashContext::default();

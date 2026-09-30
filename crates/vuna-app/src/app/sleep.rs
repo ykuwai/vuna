@@ -22,6 +22,14 @@ impl App {
         if !tab.asleep() {
             return;
         }
+        // Its volume is out (or being ejected): it wakes once the volume is back.
+        if tab
+            .path
+            .as_deref()
+            .is_some_and(|p| tab.file_let_go(p) || super::devices::is_gone_path(p))
+        {
+            return;
+        }
         let started = Instant::now();
         match tab.wake() {
             Ok(()) => tracing::info!(
@@ -89,7 +97,8 @@ impl App {
         let started = Instant::now();
         let players: Vec<_> = ready.into_iter().map(Remains::release).collect();
         let renderers = started.elapsed();
-        let closing = crate::spawn::try_named("close-players", move || {
+        // Counted (see `volumes::pending_work`): an eject waits for the files these close.
+        crate::volumes::spawn_tracked("close-players", move || {
             let started = Instant::now();
             drop(players);
             let closed = started.elapsed();
@@ -99,9 +108,6 @@ impl App {
                 started.elapsed() - closed
             );
         });
-        if let Err(e) = closing {
-            tracing::warn!("closing players on the UI thread: {e}");
-        }
         tracing::debug!("renderers freed in {renderers:?}");
     }
 

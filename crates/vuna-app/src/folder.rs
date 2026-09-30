@@ -22,6 +22,11 @@ impl MediaKind {
     /// The kind of the file at `path`, going by its extension. The extension lists live here
     /// and nowhere else.
     pub fn of(path: &Path) -> Option<MediaKind> {
+        // macOS writes "._name" beside every file it copies to exFAT and FAT volumes: a small
+        // metadata record that only looks like the video (D-084).
+        if file_name(path).starts_with("._") {
+            return None;
+        }
         // The one video test: the extension list, and for `.mod` a look at the first bytes.
         if is_video_file(path) {
             return Some(MediaKind::Video);
@@ -113,6 +118,8 @@ pub fn subfolders(dir: &Path) -> Vec<PathBuf> {
         .filter(|e| e.file_type().is_ok_and(|t| t.is_dir()))
         .map(|e| e.path())
         .filter(|p| !file_name(p).starts_with('.'))
+        // The folders systems keep on volumes for themselves ($RECYCLE.BIN, lost+found...).
+        .filter(|p| !media_tree::is_system_folder(&file_name(p)))
         // Folders we can't read are left out, like the scanner does.
         .filter(|p| std::fs::read_dir(p).is_ok())
         .collect();
@@ -502,6 +509,35 @@ mod tests {
             next_in_playlist(&order, Path::new("/v/a"), |_| true),
             Some(PathBuf::from("/v/b"))
         );
+    }
+
+    /// What macOS, Windows and Linux leave on a removable volume is not the user's media.
+    #[test]
+    fn system_entries_of_a_device_are_not_listed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        for name in [
+            "clip.mp4",
+            "._clip.mp4",
+            "._other.mov",
+            "$RECYCLE.BIN/x.mp4",
+            "System Volume Information/y.mp4",
+            "FOUND.000/z.mp4",
+            "lost+found/w.mp4",
+            ".Trashes/501/v.mp4",
+            ".Spotlight-V100/u.mp4",
+            ".fseventsd/t.mp4",
+            "DCIM/100/a.mp4",
+        ] {
+            let p = root.join(name);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::File::create(p).unwrap();
+        }
+        let names = |v: Vec<PathBuf>| v.iter().map(|p| file_name(p)).collect::<Vec<_>>();
+        assert_eq!(names(videos_in(root)), ["clip.mp4"]);
+        assert_eq!(names(subfolders(root)), ["DCIM"]);
+        assert!(MediaKind::of(Path::new("/x/._clip.mp4")).is_none());
+        assert!(MediaKind::of(Path::new("/x/clip.mp4")).is_some());
     }
 
     #[test]

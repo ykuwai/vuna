@@ -84,9 +84,35 @@ impl Tab {
             && (self.state.paused || self.state.eof)
     }
 
+    /// This tab's file may not be read now: its volume was pulled out or is being ejected.
+    pub fn file_let_go(&self, path: &std::path::Path) -> bool {
+        self.source_gone.is_some() || crate::volumes::is_released(path)
+    }
+
+    /// Lets go of every file the tab holds: the player (it falls asleep, see `sleep`), the seek
+    /// bar's thumbnailer, the chapter frames and a scene scan. What takes long to close is
+    /// dropped on a counted thread, which an eject waits for (D-084).
+    pub fn let_go(&mut self) -> Option<Remains> {
+        let thumbnailer = self.thumbnailer.take();
+        // Dropping the chapter frames only tells their worker to stop (it holds a read guard
+        // until it has); the images in it cannot leave this thread.
+        *self.chapter_thumbs.get_mut() = None;
+        let scenes = self.scenes.take().map(|s| s._detector);
+        self.opening = None;
+        if thumbnailer.is_some() || scenes.is_some() {
+            crate::volumes::spawn_tracked("vuna-let-go", move || {
+                drop(scenes);
+                drop(thumbnailer);
+            });
+        }
+        self.sleep()
+    }
+
     /// Closes the player; `state` stays as the record of where the tab was.
     pub fn sleep(&mut self) -> Option<Remains> {
         let player = self.player.take()?;
+        // Whatever it was loading is given up: the file comes back through `wake`.
+        self.waking = None;
         player.apply(PlayerCommand::Stop);
         Some(Remains {
             renderer: self.renderer.take(),
@@ -106,6 +132,9 @@ impl Tab {
         }
         // `path`, not `mpv_path`: after a rename the old name is gone.
         let path = self.path.clone().ok_or("the tab has no file")?;
+        if self.file_let_go(&path) {
+            return Err("the volume is not connected".into());
+        }
         let player = new_player(&self.ui, &self.dirty)?;
         let st = &self.state;
         for cmd in [

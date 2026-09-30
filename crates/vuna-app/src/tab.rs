@@ -14,6 +14,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Instant;
 use vuna_core::{Bookmark, MediaId, PlayerCommand, PlayerState, TabId};
 use vuna_player::{GetProcAddress, Player, Thumbnail, Thumbnailer, VideoRenderer};
+use vuna_volumes::VolumeId;
 
 pub struct Tab {
     pub id: TabId,
@@ -80,6 +81,9 @@ pub struct Tab {
     pub context: Option<PlaylistContext>,
     /// Autoplay is choosing this tab's next video: the tab stays awake until it is played.
     pub autoplay_pending: bool,
+    /// The removable volume this tab's file is on was pulled out (its id and label). The tab
+    /// sleeps and neither wakes nor opens anything until the volume is back (D-084).
+    pub source_gone: Option<(VolumeId, String)>,
 }
 
 /// A playlist being played through in a tab: its videos in the playlist's own order, without
@@ -133,6 +137,7 @@ impl Tab {
             mpv_path: None,
             context: None,
             autoplay_pending: false,
+            source_gone: None,
         })
     }
 
@@ -140,6 +145,10 @@ impl Tab {
     /// drops a seek that comes before the file is loaded). Opening another file or stopping
     /// needs no wait (a stop left waiting would undo the open that follows it on a rename).
     pub fn apply(&self, cmd: PlayerCommand) {
+        // Nothing to run it on, and keys pressed meanwhile must not pile up for the wake.
+        if self.source_gone.is_some() {
+            return;
+        }
         let now = matches!(cmd, PlayerCommand::Open { .. } | PlayerCommand::Stop);
         match &self.player {
             Some(p) if self.waking.is_none() || now => p.apply(cmd),
@@ -283,7 +292,8 @@ impl Tab {
         let thumbnailer = self.thumbnailer.take();
         let scenes = self.scenes.take().map(|s| s._detector);
         drop(self);
-        crate::spawn::named("vuna-retire-tab", move || {
+        // Counted, so an eject waits for the files this closes (D-084).
+        crate::volumes::spawn_tracked("vuna-retire-tab", move || {
             drop(scenes);
             drop(thumbnailer);
             drop(player);
@@ -338,6 +348,7 @@ impl Tab {
         // A new file replaces the one being brought back.
         self.waking = None;
         self.queued.borrow_mut().clear();
+        self.source_gone = None;
     }
 
     /// The video reached its end just now and nothing has dealt with it yet (autoplay and the
@@ -424,7 +435,7 @@ impl Tab {
             return none();
         };
         let path = &state_media.path;
-        if path.as_os_str().is_empty() || !self.state_is_current() {
+        if path.as_os_str().is_empty() || !self.state_is_current() || self.file_let_go(path) {
             return none();
         }
         if !slot.as_ref().is_some_and(|t| t.is_for(path)) {
@@ -448,7 +459,9 @@ impl Tab {
         let Some(path) = self.state.media.as_ref().map(|m| m.path.clone()) else {
             return;
         };
-        if path.as_os_str().is_empty() || self.thumbnailer.as_ref().is_some_and(|(p, _)| *p == path)
+        if path.as_os_str().is_empty()
+            || self.thumbnailer.as_ref().is_some_and(|(p, _)| *p == path)
+            || self.file_let_go(&path)
         {
             return;
         }
