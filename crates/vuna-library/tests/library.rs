@@ -74,7 +74,7 @@ fn save_position_rejects_nan() {
     let (_dir, lib) = open_temp();
     assert!(matches!(
         lib.save_position(&id(1), f64::NAN, None, true),
-        Err(Error::Db(_))
+        Err(Error::InvalidInput(_))
     ));
     assert_eq!(lib.playback(&id(1)).unwrap(), None);
 }
@@ -604,7 +604,7 @@ fn thumbnail_time_round_trip() {
 
     assert!(matches!(
         lib.set_thumbnail_time(&m, Some(f64::NAN)),
-        Err(Error::Db(_))
+        Err(Error::InvalidInput(_))
     ));
     assert_eq!(lib.thumbnail_time(&m).unwrap(), None);
 }

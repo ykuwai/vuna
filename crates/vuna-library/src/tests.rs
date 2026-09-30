@@ -2,21 +2,12 @@
 //! `tests/library.rs`. Temp directories only; never the real data directory.
 
 use super::*;
+use crate::test_support::{db_at, id, media_ids, open_temp};
 
 const _: () = {
     const fn assert_send_sync<T: Send + Sync>() {}
     assert_send_sync::<Library>();
 };
-
-fn id(n: u128) -> MediaId {
-    MediaId::v1(1000 + n as u64, n)
-}
-
-fn open_temp() -> (tempfile::TempDir, Library) {
-    let dir = tempfile::tempdir().unwrap();
-    let lib = Library::open(&dir.path().join(DB_FILE)).unwrap();
-    (dir, lib)
-}
 
 fn pragma<T: rusqlite::types::FromSql>(lib: &Library, name: &str) -> T {
     lib.lock()
@@ -89,9 +80,7 @@ fn v1_database_migrates_in_place() {
     let (a, b) = (id(1), id(2));
     {
         // A database as the v1 build left it: the frozen v1 schema, rows without the new columns.
-        let conn = Connection::open(&path).unwrap();
-        conn.execute_batch(schema::V1).unwrap();
-        conn.pragma_update(None, "user_version", 1).unwrap();
+        let conn = db_at(&path, 1);
         conn.execute(
             "INSERT INTO media (id, title, duration, first_seen) VALUES (?1, 'Old', 120.0, 7)",
             [a.as_str()],
@@ -331,10 +320,7 @@ fn v2_database_migrates_in_place() {
     let a = id(1);
     {
         // A database as the v2 build left it: the frozen v1 + v2 schema.
-        let conn = Connection::open(&path).unwrap();
-        conn.execute_batch(schema::V1).unwrap();
-        conn.execute_batch(schema::V2).unwrap();
-        conn.pragma_update(None, "user_version", 2).unwrap();
+        let conn = db_at(&path, 2);
         conn.execute(
             "INSERT INTO media (id, title, duration, first_seen, thumb_time)
              VALUES (?1, 'Old', 120.0, 7, 30.0)",
@@ -418,11 +404,7 @@ fn v3_database_migrates_in_place() {
     let (a, b) = (id(1), id(2));
     {
         // A database as the v3 build left it: the frozen v1 + v2 + v3 schema.
-        let conn = Connection::open(&path).unwrap();
-        conn.execute_batch(schema::V1).unwrap();
-        conn.execute_batch(schema::V2).unwrap();
-        conn.execute_batch(schema::V3).unwrap();
-        conn.pragma_update(None, "user_version", 3).unwrap();
+        let conn = db_at(&path, 3);
         for (media, title, file, seq) in [(&a, "A", "/v/a.mkv", 1), (&b, "B", "/v/b.mkv", 2)] {
             conn.execute(
                 "INSERT INTO media (id, title, duration, first_seen, thumb_time)
@@ -500,10 +482,6 @@ fn v3_database_migrates_in_place() {
     assert_eq!(lib.playlist_items(list).unwrap().len(), 2);
 }
 
-fn media_ids(hits: &[KnownMedia]) -> Vec<MediaId> {
-    hits.iter().map(|h| h.media.clone()).collect()
-}
-
 #[test]
 fn playlists_keep_the_users_order() {
     let (_dir, lib) = open_temp();
@@ -576,11 +554,7 @@ fn v5_database_migrates_in_place() {
     let path = dir.path().join(DB_FILE);
     {
         // A database as the v5 build left it, with playlists changed at different times.
-        let conn = Connection::open(&path).unwrap();
-        for step in [schema::V1, schema::V2, schema::V3, schema::V4, schema::V5] {
-            conn.execute_batch(step).unwrap();
-        }
-        conn.pragma_update(None, "user_version", 5).unwrap();
+        let conn = db_at(&path, 5);
         for (id, name, updated_at) in [
             (1, "old", 10),
             (2, "newest", 30),
@@ -618,18 +592,7 @@ fn v6_database_migrates_in_place() {
     let (a, b) = (id(1), id(2));
     {
         // A database as the v6 build left it: every known path came from opening the file.
-        let conn = Connection::open(&path).unwrap();
-        for step in [
-            schema::V1,
-            schema::V2,
-            schema::V3,
-            schema::V4,
-            schema::V5,
-            schema::V6,
-        ] {
-            conn.execute_batch(step).unwrap();
-        }
-        conn.pragma_update(None, "user_version", 6).unwrap();
+        let conn = db_at(&path, 6);
         for (m, title) in [(&a, "A"), (&b, "B")] {
             conn.execute(
                 "INSERT INTO media (id, title, first_seen) VALUES (?1, ?2, 1)",
@@ -702,19 +665,7 @@ fn v7_database_migrates_in_place() {
     let path = dir.path().join(DB_FILE);
     let a = id(1);
     {
-        let conn = Connection::open(&path).unwrap();
-        for step in [
-            schema::V1,
-            schema::V2,
-            schema::V3,
-            schema::V4,
-            schema::V5,
-            schema::V6,
-            schema::V7,
-        ] {
-            conn.execute_batch(step).unwrap();
-        }
-        conn.pragma_update(None, "user_version", 7).unwrap();
+        let conn = db_at(&path, 7);
         conn.execute(
             "INSERT INTO media (id, title, first_seen) VALUES (?1, 'A', 1)",
             [a.as_str()],
@@ -883,20 +834,7 @@ fn v8_database_counts_existing_scene_bookmarks_as_scanned() {
     let path = dir.path().join(DB_FILE);
     let (a, b) = (id(1), id(2));
     {
-        let conn = Connection::open(&path).unwrap();
-        for step in [
-            schema::V1,
-            schema::V2,
-            schema::V3,
-            schema::V4,
-            schema::V5,
-            schema::V6,
-            schema::V7,
-            schema::V8,
-        ] {
-            conn.execute_batch(step).unwrap();
-        }
-        conn.pragma_update(None, "user_version", 8).unwrap();
+        let conn = db_at(&path, 8);
         for m in [&a, &b] {
             conn.execute(
                 "INSERT INTO media (id, title, first_seen) VALUES (?1, 'A', 1)",
@@ -929,22 +867,7 @@ fn v10_database_gains_the_folder_order_table() {
     let path = dir.path().join(DB_FILE);
     let a = id(1);
     {
-        let conn = Connection::open(&path).unwrap();
-        for step in [
-            schema::V1,
-            schema::V2,
-            schema::V3,
-            schema::V4,
-            schema::V5,
-            schema::V6,
-            schema::V7,
-            schema::V8,
-            schema::V9,
-            schema::V10,
-        ] {
-            conn.execute_batch(step).unwrap();
-        }
-        conn.pragma_update(None, "user_version", 10).unwrap();
+        let conn = db_at(&path, 10);
         conn.execute(
             "INSERT INTO media (id, title, first_seen) VALUES (?1, 'Kept', 1)",
             [a.as_str()],
@@ -1028,23 +951,7 @@ fn v11_database_gains_the_file_scan_table() {
     let path = dir.path().join(DB_FILE);
     let a = id(1);
     {
-        let conn = Connection::open(&path).unwrap();
-        for step in [
-            schema::V1,
-            schema::V2,
-            schema::V3,
-            schema::V4,
-            schema::V5,
-            schema::V6,
-            schema::V7,
-            schema::V8,
-            schema::V9,
-            schema::V10,
-            schema::V11,
-        ] {
-            conn.execute_batch(step).unwrap();
-        }
-        conn.pragma_update(None, "user_version", 11).unwrap();
+        let conn = db_at(&path, 11);
         conn.execute(
             "INSERT INTO media (id, title, first_seen) VALUES (?1, 'Kept', 1)",
             [a.as_str()],
@@ -1068,6 +975,17 @@ fn v11_database_gains_the_file_scan_table() {
             .unwrap()
     };
     assert_eq!(count(&lib), 0);
+    // Every query on the table is by path, so the primary key is the only index it needs.
+    let indexes: i64 = lib
+        .lock()
+        .query_row(
+            "SELECT COUNT(*) FROM sqlite_master
+             WHERE type = 'index' AND tbl_name = 'file_scan' AND name NOT LIKE 'sqlite_autoindex%'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(indexes, 0);
     lib.lock()
         .execute(
             "INSERT INTO file_scan (path, size, mtime_ns, quick, full, full_algo, scanned_at)

@@ -2,23 +2,11 @@
 //! anything but the files it creates, and the fake trash is a temp directory too.
 
 use super::*;
+use crate::test_support::{bytes, open_temp, write};
 use std::cell::RefCell;
 use std::sync::atomic::AtomicBool;
 
 const MIB: usize = 1024 * 1024;
-
-/// Deterministic bytes; `seed` makes different files.
-fn bytes(len: usize, seed: u8) -> Vec<u8> {
-    (0..len)
-        .map(|i| ((i.wrapping_mul(31).wrapping_add(7)) % 251) as u8 ^ seed)
-        .collect()
-}
-
-fn write(path: &Path, data: &[u8]) -> PathBuf {
-    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
-    std::fs::write(path, data).unwrap();
-    path.to_path_buf()
-}
 
 fn set_mtime(path: &Path, secs: u64) {
     let t = UNIX_EPOCH + Duration::from_secs(secs);
@@ -28,12 +16,6 @@ fn set_mtime(path: &Path, secs: u64) {
         .unwrap()
         .set_modified(t)
         .unwrap();
-}
-
-fn open_temp() -> (tempfile::TempDir, Library) {
-    let dir = tempfile::tempdir().unwrap();
-    let lib = Library::open(&dir.path().join("library.sqlite3")).unwrap();
-    (dir, lib)
 }
 
 struct Run<'a> {

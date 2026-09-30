@@ -54,21 +54,9 @@ pub fn fingerprint(path: &Path) -> std::io::Result<MediaId> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::Write;
-    use std::path::PathBuf;
+    use crate::test_support::{bytes, write};
 
     const MIB: usize = 1024 * 1024;
-
-    /// Deterministic test bytes: byte i = (i * 31 + 7) % 251.
-    fn pattern(len: usize) -> Vec<u8> {
-        (0..len).map(|i| ((i * 31 + 7) % 251) as u8).collect()
-    }
-
-    fn write(dir: &Path, name: &str, bytes: &[u8]) -> PathBuf {
-        let path = dir.join(name);
-        File::create(&path).unwrap().write_all(bytes).unwrap();
-        path
-    }
 
     /// Pins the v1 algorithm. The literals were cross-checked against an independent Python
     /// implementation (the `xxhash` package) of the spec in architecture.md §6.
@@ -85,7 +73,7 @@ mod tests {
             (5 * MIB, "v1:500000:9680a39d57c288a3fc2df0ca44432bff"),
         ];
         for (len, expected) in cases {
-            let path = write(dir.path(), &format!("f{len}"), &pattern(len));
+            let path = write(&dir.path().join(format!("f{len}")), &bytes(len, 0));
             let id = fingerprint(&path).unwrap();
             assert_eq!(id.as_str(), expected, "size {len}");
             assert_eq!(id.size(), len as u64);
@@ -95,10 +83,10 @@ mod tests {
     #[test]
     fn same_content_same_id_regardless_of_path() {
         let dir = tempfile::tempdir().unwrap();
-        let bytes = pattern(4 * MIB + 123);
-        let a = write(dir.path(), "a.mkv", &bytes);
+        let data = bytes(4 * MIB + 123, 0);
+        let a = write(&dir.path().join("a.mkv"), &data);
         std::fs::create_dir(dir.path().join("sub")).unwrap();
-        let b = write(&dir.path().join("sub"), "renamed.mp4", &bytes);
+        let b = write(&dir.path().join("sub").join("renamed.mp4"), &data);
         assert_eq!(fingerprint(&a).unwrap(), fingerprint(&b).unwrap());
     }
 
@@ -106,35 +94,35 @@ mod tests {
     fn one_byte_change_in_a_sampled_chunk_changes_id() {
         let dir = tempfile::tempdir().unwrap();
         let size = 5 * MIB;
-        let bytes = pattern(size);
-        let original = fingerprint(&write(dir.path(), "orig", &bytes)).unwrap();
+        let data = bytes(size, 0);
+        let original = fingerprint(&write(&dir.path().join("orig"), &data)).unwrap();
         let middle_start = (size - MIB) / 2;
         for (name, offset) in [
             ("head", 10),
             ("middle", middle_start + 100),
             ("tail", size - 1),
         ] {
-            let mut changed = bytes.clone();
+            let mut changed = data.clone();
             changed[offset] ^= 0xff;
-            let id = fingerprint(&write(dir.path(), name, &changed)).unwrap();
+            let id = fingerprint(&write(&dir.path().join(name), &changed)).unwrap();
             assert_ne!(id, original, "{name}");
         }
         // Outside the samples the id is intentionally blind to changes.
-        let mut unsampled = bytes.clone();
+        let mut unsampled = data.clone();
         unsampled[MIB + 10] ^= 0xff;
-        let id = fingerprint(&write(dir.path(), "unsampled", &unsampled)).unwrap();
+        let id = fingerprint(&write(&dir.path().join("unsampled"), &unsampled)).unwrap();
         assert_eq!(id, original);
     }
 
     #[test]
     fn small_file_change_anywhere_changes_id() {
         let dir = tempfile::tempdir().unwrap();
-        let bytes = pattern(2 * MIB + 5);
-        let original = fingerprint(&write(dir.path(), "orig", &bytes)).unwrap();
-        let mut changed = bytes;
+        let data = bytes(2 * MIB + 5, 0);
+        let original = fingerprint(&write(&dir.path().join("orig"), &data)).unwrap();
+        let mut changed = data;
         changed[MIB + 3] ^= 1;
         assert_ne!(
-            fingerprint(&write(dir.path(), "changed", &changed)).unwrap(),
+            fingerprint(&write(&dir.path().join("changed"), &changed)).unwrap(),
             original
         );
     }
