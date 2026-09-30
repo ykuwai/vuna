@@ -30,11 +30,12 @@ pub enum Accent {
 pub type Rgb = u32;
 
 impl Accent {
+    /// In the order Settings lists them: the default first.
     pub const ALL: [Accent; 6] = [
+        Accent::Moss,
         Accent::Iris,
         Accent::Tide,
         Accent::Ember,
-        Accent::Moss,
         Accent::Rose,
         Accent::Gold,
     ];
