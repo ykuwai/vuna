@@ -348,6 +348,19 @@ impl Registry {
     }
 }
 
+/// Once a volume is gone (or back) nothing is left to hold at its mount path: another volume
+/// may be mounted there later (two sticks both get `E:\`, two cards with the same label get the
+/// same folder), and it must not be taken for the one that was ejected.
+fn unhold_after(changes: &[Change]) {
+    for change in changes {
+        match change {
+            Change::Removed { mount, .. } | Change::Returned { mount, .. } => {
+                volumes::unhold_released(mount);
+            }
+        }
+    }
+}
+
 /// The same place, by the OS's path rules.
 fn same_mount(a: &Path, b: &Path) -> bool {
     volumes::path_under(a, b) && volumes::path_under(b, a)
@@ -475,29 +488,38 @@ impl App {
         let before = log_len();
         if !events.is_empty() {
             registry().locked().apply(&events);
-            for (_, change) in registry().locked().since(before) {
-                if let Change::Returned { mount, .. } = change {
-                    volumes::unhold_released(&mount);
+            let changes: Vec<Change> = registry()
+                .locked()
+                .since(before)
+                .into_iter()
+                .map(|(_, c)| c)
+                .collect();
+            unhold_after(&changes);
+        }
+        self.catch_up_devices();
+        if !events.is_empty() {
+            crate::windows::each_other_app(|app| app.catch_up_devices());
+            // A volume came back and no window had a tab waiting for it: say so here.
+            let unclaimed: Vec<(usize, Change)> = registry().locked().since(before);
+            for (index, change) in unclaimed {
+                if let Change::Returned {
+                    name,
+                    same_mount: true,
+                    ..
+                } = change
+                    && registry().locked().claim_note(index)
+                {
+                    self.note_device(DeviceNote::Connected(name));
                 }
             }
         }
-        self.catch_up_devices();
-        if events.is_empty() {
-            return;
-        }
-        crate::windows::each_other_app(|app| app.catch_up_devices());
-        // A volume came back and no window had a tab waiting for it: say so here.
-        let unclaimed: Vec<(usize, Change)> = registry().locked().since(before);
-        for (index, change) in unclaimed {
-            if let Change::Returned {
-                name,
-                same_mount: true,
-                ..
-            } = change
-                && registry().locked().claim_note(index)
-            {
-                self.note_device(DeviceNote::Connected(name));
-            }
+        // The list of volumes changed (or was reported for the first time): what the pages
+        // show was decided with the old one. After the catch-up, which stops the page's
+        // thumbnail worker of a volume that went away.
+        let generation = volumes::generation();
+        if generation != self.volume_generation {
+            self.volume_generation = generation;
+            self.refresh_history();
         }
     }
 
@@ -605,7 +627,6 @@ impl App {
             };
             self.note_device(DeviceNote::Disconnected(name.to_owned(), at));
         }
-        self.refresh_history();
     }
 
     /// A volume that went away is back.
@@ -639,7 +660,6 @@ impl App {
         if freed && registry().locked().claim_note(index) {
             self.note_device(DeviceNote::Connected(name.to_owned()));
         }
-        self.refresh_history();
     }
 
     /// Lets go of everything this window holds on the volume mounted at `mount`, and returns
@@ -898,6 +918,37 @@ mod tests {
         r.apply(&[VolumeEvent::Added(cam())]);
         r.apply(&[VolumeEvent::Removed(cam().id)]);
         assert_eq!(removed(&r).last(), Some(&("CAM".to_owned(), false)));
+    }
+
+    /// Two sticks with the same label (or the same drive letter) take the same mount path one
+    /// after the other: the second must not be taken for the ejected first.
+    #[test]
+    fn a_volume_mounted_where_an_ejected_one_was_is_not_held() {
+        let mount = "/run/media/u/REUSE";
+        let first = test_volume("uuid:FIRST", "NO NAME", mount);
+        let second = test_volume("uuid:SECOND", "NO NAME", mount);
+        let src = FakeSource::with_volumes(vec![first.clone()]);
+        install_for_test(&src);
+        let mut r = Registry::default();
+        r.apply(&[VolumeEvent::Added(first.clone())]);
+        // The first is being ejected: nothing may read it.
+        assert!(r.begin_eject(&first.id));
+        volumes::hold_released(Path::new(mount));
+        assert!(volumes::is_released(Path::new("/run/media/u/REUSE/a.mp4")));
+        // It goes away, and the holds are let go with it.
+        let before = r.log.len();
+        r.apply(&[VolumeEvent::Removed(first.id.clone())]);
+        let changes: Vec<Change> = r.since(before).into_iter().map(|(_, c)| c).collect();
+        unhold_after(&changes);
+        // Another volume comes up at the same place.
+        r.apply(&[VolumeEvent::Added(second.clone())]);
+        let file = Path::new("/run/media/u/REUSE/a.mp4");
+        assert!(!volumes::is_released(file));
+        // It is an ordinary removable volume: read only for saved folders.
+        assert!(!volumes::auto_scan_allowed(file, &[]));
+        assert!(volumes::auto_scan_allowed(file, &[PathBuf::from(mount)]));
+        // And the first one's place is not reported gone while the second is there.
+        assert!(r.gone_for(file, true).is_none());
     }
 
     #[test]

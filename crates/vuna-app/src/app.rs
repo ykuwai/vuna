@@ -182,6 +182,8 @@ pub struct App {
     dupes: duplicates::State,
     /// How far into the log of volume changes this window has applied (see `app/devices.rs`).
     device_cursor: usize,
+    /// The volume list's generation this window's pages were last built for.
+    volume_generation: u64,
 }
 
 /// "Up next" thumbnails for the first files of a folder listing, one by one (cached on disk
@@ -310,6 +312,7 @@ impl App {
             closed_tabs: Vec::new(),
             view: Default::default(),
             device_cursor: devices::log_len(),
+            volume_generation: crate::volumes::generation(),
         })
     }
 

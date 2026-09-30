@@ -115,7 +115,7 @@ pub fn auto_scan_allowed(path: &Path, saved_roots: &[PathBuf]) -> bool {
     if is_released(path) {
         return false;
     }
-    if s.monitor.generation() == 0 && !GAVE_UP.load(Ordering::Relaxed) {
+    if s.monitor.generation() == 0 {
         return saved_roots.iter().any(|root| path_under(path, root));
     }
     allowed_in(&s.monitor.volumes(), path, saved_roots)
@@ -133,8 +133,10 @@ static GAVE_UP: AtomicBool = AtomicBool::new(false);
 
 /// Blocks a worker thread until the monitor has made its first report, at most `max`. Call it at
 /// the top of background work that will ask [`auto_scan_allowed`]. Never call it on the UI
-/// thread. If the monitor never reports (its thread could not start), the wait is given up once
-/// and from then on nothing is treated as removable.
+/// thread. If the first report is slower than `max` (a slow drive being probed), the wait is given
+/// up once and later calls return at once; [`auto_scan_allowed`] keeps answering "saved folders
+/// only" until the report is in, and every window refreshes its pages when it arrives
+/// (`App::handle_volume_events` watches [`generation`]).
 pub fn wait_ready(max: Duration) {
     if state().is_none() || GAVE_UP.load(Ordering::Relaxed) {
         return;
@@ -150,8 +152,9 @@ pub fn wait_ready(max: Duration) {
     }
 }
 
-/// How long background work waits for the first report at start-up.
-pub const READY_WAIT: Duration = Duration::from_secs(2);
+/// How long background work waits for the first report at start-up (longer than the 3 seconds
+/// the Windows probe of a new drive may take).
+pub const READY_WAIT: Duration = Duration::from_secs(4);
 
 // ---------------------------------------------------------------------------------------------
 // Volumes being ejected: nothing may read them meanwhile, not even a saved folder's scan.
