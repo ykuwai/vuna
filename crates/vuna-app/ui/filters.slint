@@ -11,7 +11,6 @@
 
 import { Theme } from "theme.slint";
 import { Icons } from "icons.slint";
-import { Tip } from "tip.slint";
 import { Chip } from "buttons.slint";
 import { FilterState, FolderOpt } from "filterstate.slint";
 
@@ -211,93 +210,6 @@ component ActiveChip inherits Rectangle {
     }
 }
 
-// A button of the bar: an icon, a text, and (for the filter button) how many groups are on.
-component BarButton inherits Rectangle {
-    in property <string> text;
-    in property <image> icon;
-    in property <string> detail;        // after the text, quieter: what is chosen
-    in property <bool> icon-after;
-    in property <int> badge;
-    in property <bool> pressed-on;      // its popover is open
-    in property <string> tip;
-    callback clicked;
-    width: row.preferred-width;
-    height: 34px;
-    border-radius: 17px;
-    background: root.pressed-on ? Theme.chip-selected : ta.pressed ? Theme.chip-pressed : ta.has-hover ? Theme.chip-hover : Theme.chip;
-    border-width: fs.has-focus ? 2px : 0px;
-    border-color: Theme.accent-ink;
-    animate background { duration: Theme.quick; }
-    row := HorizontalLayout {
-        padding-left: 12px;
-        padding-right: 12px;
-        spacing: 6px;
-        if root.icon.width > 0 && !root.icon-after: Image {
-            source: root.icon;
-            width: 18px;
-            height: 18px;
-            y: (parent.height - 18px) / 2;
-            colorize: root.pressed-on ? Theme.chip-selected-text : Theme.text;
-        }
-        Text {
-            text: root.text;
-            color: root.pressed-on ? Theme.chip-selected-text : root.detail != "" ? Theme.text-muted : Theme.text;
-            font-size: 14px;
-            font-weight: 500;
-            vertical-alignment: center;
-        }
-        if root.detail != "": Text {
-            text: root.detail;
-            color: root.pressed-on ? Theme.chip-selected-text : Theme.text;
-            font-size: 14px;
-            font-weight: 600;
-            vertical-alignment: center;
-        }
-        if root.icon.width > 0 && root.icon-after: Image {
-            source: root.icon;
-            width: 18px;
-            height: 18px;
-            y: (parent.height - 18px) / 2;
-            colorize: root.pressed-on ? Theme.chip-selected-text : Theme.text;
-        }
-        if root.badge > 0: Rectangle {
-            width: 20px;
-            height: 20px;
-            y: (parent.height - 20px) / 2;
-            border-radius: 10px;
-            background: Theme.accent-fill;
-            Text {
-                text: root.badge;
-                color: Theme.on-accent;
-                font-size: 11px;
-                font-weight: 700;
-            }
-        }
-    }
-    fs := FocusScope {
-        key-pressed(e) => {
-            if e.text == Key.Return || e.text == " " {
-                root.clicked();
-                return accept;
-            }
-            reject
-        }
-    }
-    ta := TouchArea {
-        mouse-cursor: MouseCursor.pointer;
-        accessible-role: button;
-        accessible-label: root.text;
-        clicked => {
-            root.clicked();
-        }
-    }
-    Tip {
-        hover: ta.has-hover;
-        pressed: ta.pressed;
-        text: root.tip;
-    }
-}
-
 // ---- the bar on the results page ----
 
 export component FilterBar inherits VerticalLayout {
@@ -335,11 +247,12 @@ export component FilterBar inherits VerticalLayout {
 
     HorizontalLayout {
         spacing: 8px;
-        filter-button := BarButton {
+        filter-button := Chip {
+            focusable: true;
             icon: Icons.tune;
             text: @tr("Filter");
             badge: FilterState.active;
-            pressed-on: FilterState.open;
+            selected: FilterState.open;
             tip: @tr("Narrow down the results");
             clicked => {
                 FilterState.anchor-x = self.absolute-position.x;
@@ -352,12 +265,13 @@ export component FilterBar inherits VerticalLayout {
                 }
             }
         }
-        sort-button := BarButton {
+        sort-button := Chip {
+            focusable: true;
             text: @tr("Sort");
             detail: FilterState.sort-label(FilterState.sort);
             icon: Icons.expand-more;
             icon-after: true;
-            pressed-on: FilterState.sort-open;
+            selected: FilterState.sort-open;
             tip: @tr("Change the order");
             clicked => {
                 FilterState.anchor-x = self.absolute-position.x;

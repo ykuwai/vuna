@@ -1,6 +1,5 @@
 // The start screen: recently watched videos and the last folder, so you can pick up right away.
 
-import { Tip } from "tip.slint";
 import { Theme, Ease, WindowResize } from "theme.slint";
 import { Icons } from "icons.slint";
 import { PlaylistTile } from "library.slint";
@@ -15,6 +14,7 @@ import { HomePage } from "homepage.slint";
 import { LibraryPage } from "librarypage.slint";
 import { ListPage } from "listpage.slint";
 import { SearchPage } from "searchpage.slint";
+import { RoundIconButton } from "buttons.slint";
 
 export component StartScreen inherits Rectangle {
     in-out property <int> page;               // 0 Home, 1 History, 2 Folder, 3 Favorites, 4 Playlist, 5 Library, 6 Search, 7 Duplicates
@@ -220,29 +220,15 @@ export component StartScreen inherits Rectangle {
                         }
                     }
                     // The playlist's own menu: rename, move, delete.
-                    if root.page == 4: Rectangle {
-                        width: 40px;
-                        height: 40px;
-                        border-radius: 20px;
-                        background: page-more-ta.has-hover ? Theme.hover-fill : transparent;
-                        Image {
-                            source: Icons.more;
-                            width: 22px;
-                            height: 22px;
-                            colorize: Theme.text;
-                        }
-                        page-more-ta := TouchArea {
-                            mouse-cursor: MouseCursor.pointer;
-                            accessible-role: button;
-                            accessible-label: @tr("More actions");
-                            clicked => {
-                                root.page-menu(self.absolute-position.x, self.absolute-position.y + self.height + 4px);
-                            }
-                        }
-                        Tip {
-                            hover: page-more-ta.has-hover;
-                            pressed: page-more-ta.pressed;
-                            text: @tr("Rename, move or delete this playlist");
+                    if root.page == 4: RoundIconButton {
+                        size: 40px;
+                        icon-size: 22px;
+                        tint: Theme.text;
+                        icon: Icons.more;
+                        label: @tr("More actions");
+                        tip: @tr("Rename, move or delete this playlist");
+                        clicked => {
+                            root.page-menu(self.absolute-position.x, self.absolute-position.y + self.height + 4px);
                         }
                     }
                     if root.page == 2 && !root.page-folder-saved: GhostButton {

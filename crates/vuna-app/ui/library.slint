@@ -1,8 +1,7 @@
 // The Library page's playlists (D-023): YouTube-style playlist tiles with a stacked cover, a
 // "new playlist" tile that names the playlist in place, and drag-and-drop reordering.
 
-import { Tip } from "tip.slint";
-import { Badge, BadgeSize, ClickArea } from "buttons.slint";
+import { Badge, BadgeSize, RoundIconButton, NavTouch } from "buttons.slint";
 import { Theme, Ease, WindowResize, CardLayout } from "theme.slint";
 import { Icons } from "icons.slint";
 import { VideoDrag } from "preview.slint";
@@ -35,32 +34,29 @@ component PlaylistCard inherits Rectangle {
     callback drag(length, length);        // pointer offset since the press
     callback drop;
     property <length> cover-height: self.width * 9 / 16;
-    property <bool> hovered: ((ta.has-hover || more-ta.has-hover) && !ta.pressed) || root.lifted;
+    property <bool> hovered: ((ta.has-hover || more.hovered) && !ta.pressed) || root.lifted;
     property <bool> on-cover: ta.has-hover && ta.mouse-y < 16px + root.cover-height;
     // Guards: whichever of the release and the click comes first ends a drag, the other one
     // must not also open the playlist.
     property <bool> dragging;
     property <bool> dropped;
-    property <bool> new-tab-click;
 
-    ta := ClickArea {
+    ta := NavTouch {
         enabled: root.interactive;
+        swallow: root.dragging || root.dropped;
         mouse-cursor: root.dragging ? MouseCursor.grabbing : MouseCursor.pointer;
-        clicked => {
-            if root.dragging {
-                root.dragging = false;
-                root.dropped = true;
-                root.drop();
-            } else if !root.dropped {
-                if root.new-tab-click {
-                    root.new-tab-click = false;
-                    root.open-new();
-                } else if self.mouse-y < 16px + root.cover-height && root.tile.count != "" {
-                    root.play();
-                } else {
-                    root.open();
-                }
+        activated => {
+            if self.mouse-y < 16px + root.cover-height && root.tile.count != "" {
+                root.play();
+            } else {
+                root.open();
             }
+        }
+        open-new => {
+            root.open-new();
+        }
+        menu(x, y) => {
+            root.menu(x, y);
         }
         moved => {
             if self.pressed {
@@ -70,21 +66,14 @@ component PlaylistCard inherits Rectangle {
                 }
             }
         }
-        pointer-event(e) => {
+        pointer(e) => {
             if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
                 root.dropped = false;
-                root.new-tab-click = e.modifiers.control || e.modifiers.meta;
-            }
-            if e.button == PointerEventButton.middle && e.kind == PointerEventKind.up && root.interactive {
-                root.open-new();
             }
             if e.button == PointerEventButton.left && e.kind == PointerEventKind.up && root.dragging {
                 root.dragging = false;
                 root.dropped = true;
                 root.drop();
-            }
-            if e.button == PointerEventButton.right && e.kind == PointerEventKind.up {
-                root.menu(self.at-x, self.at-y);
             }
         }
     }
@@ -194,32 +183,15 @@ component PlaylistCard inherits Rectangle {
                 }
             }
             // ⋮ : the playlist's menu (rename, move, delete), for those who don't right-click.
-            more := Rectangle {
-                width: 32px;
-                height: 32px;
-                border-radius: 16px;
-                background: more-ta.has-hover ? Theme.hover-strong : transparent;
+            more := RoundIconButton {
+                enabled: root.interactive;
+                tint: Theme.text;
+                icon: Icons.more;
+                label: @tr("More actions");
+                tip: @tr("Rename, move or delete this playlist");
                 opacity: root.hovered && !root.lifted ? 1 : 0;
-                animate opacity { duration: Theme.quick; }
-                Image {
-                    source: Icons.more;
-                    width: 20px;
-                    height: 20px;
-                    colorize: Theme.text;
-                }
-                more-ta := TouchArea {
-                    enabled: root.interactive;
-                    mouse-cursor: MouseCursor.pointer;
-                    accessible-role: button;
-                    accessible-label: @tr("More actions");
-                    clicked => {
-                        root.menu(more.absolute-position.x, more.absolute-position.y + more.height + 4px);
-                    }
-                }
-                Tip {
-                    hover: more-ta.has-hover && root.interactive;
-                    pressed: more-ta.pressed;
-                    text: @tr("Rename, move or delete this playlist");
+                clicked => {
+                    root.menu(self.absolute-position.x, self.absolute-position.y + self.height + 4px);
                 }
             }
         }

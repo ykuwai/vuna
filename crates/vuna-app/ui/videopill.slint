@@ -2,60 +2,9 @@
 // round plate like the bottom control groups (D-050). It appears with the controls and only
 // while the queue holds videos. The same-folder button moved to the control bar (D-064).
 
-import { Theme, Ease } from "theme.slint";
-import { ClickArea } from "buttons.slint";
+import { Theme } from "theme.slint";
 import { Icons } from "icons.slint";
-import { Tip } from "tip.slint";
-
-component PillButton inherits Rectangle {
-    in property <image> icon;
-    in property <string> label;
-    in property <bool> active;
-    // Shown beside the icon when it is more than 0 (the queue's length).
-    in property <int> count;
-    callback clicked <=> ta.clicked;
-    out property <bool> hovered: ta.has-hover;
-
-    width: root.count > 0 ? 62px : 40px;
-    height: 40px;
-
-    // The highlight sits inside the plate, inset 4px, like the bottom buttons.
-    Rectangle {
-        x: 4px;
-        y: 4px;
-        width: parent.width - 8px;
-        height: parent.height - 8px;
-        border-radius: self.height / 2;
-        background: ta.pressed || root.active ? Theme.over-pressed : ta.has-hover ? Theme.over-hover : Theme.over-clear;
-        animate background { duration: Theme.quick; easing: Ease.standard; }
-    }
-    HorizontalLayout {
-        alignment: center;
-        spacing: 4px;
-        Image {
-            source: root.icon;
-            width: 22px;
-            height: 22px;
-            y: (parent.height - 22px) / 2;
-            colorize: Theme.over-fg;
-        }
-        if root.count > 0: Text {
-            text: root.count;
-            color: Theme.over-fg;
-            font-size: 12px;
-            font-weight: 600;
-            vertical-alignment: center;
-        }
-    }
-    ta := ClickArea {
-    }
-    Tip {
-        hover: ta.has-hover;
-        pressed: ta.pressed;
-        text: root.label;
-        side: 0;
-    }
-}
+import { IconButton } from "controls.slint";
 
 export component VideoCornerPill inherits Rectangle {
     in property <int> queue-count;
@@ -71,9 +20,10 @@ export component VideoCornerPill inherits Rectangle {
     row := HorizontalLayout {
         spacing: 0px;
         // Only while the queue has videos: it takes no room and no clicks otherwise.
-        queue := PillButton {
+        queue := IconButton {
             visible: root.queue-count > 0;
-            width: root.queue-count > 0 ? 62px : 0px;
+            button-width: root.queue-count > 0 ? 62px : 0px;
+            tip-side: 0;
             icon: Icons.queue;
             count: root.queue-count;
             active: root.queue-active;

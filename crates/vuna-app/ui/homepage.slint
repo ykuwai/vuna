@@ -2,13 +2,12 @@
 // videos, and the tour. An empty Home shows the welcome instead.
 
 import { CardGrid, RelatedRow } from "videocards.slint";
-import { ClickArea } from "buttons.slint";
+import { ClickArea, RoundIconButton } from "buttons.slint";
 import { FolderSection, RecentItem } from "types.slint";
 import { Hero, Intro } from "welcome.slint";
 import { Icons } from "icons.slint";
 import { LinkButton, SectionTitle } from "pageparts.slint";
 import { Theme } from "theme.slint";
-import { Tip } from "tip.slint";
 
 export component HomePage inherits VerticalLayout {
     in property <[RecentItem]> recent;
@@ -140,27 +139,13 @@ export component HomePage inherits VerticalLayout {
                     }
                 }
                 // Don't suggest this folder any more
-                hide := Rectangle {
-                    width: 28px;
-                    height: 28px;
-                    border-radius: 14px;
-                    background: hide-ta.has-hover ? Theme.hover-strong : transparent;
-                    Image {
-                        source: Icons.close;
-                        width: 16px;
-                        height: 16px;
-                        colorize: Theme.text-muted;
-                    }
-                    hide-ta := TouchArea {
-                        mouse-cursor: MouseCursor.pointer;
-                        clicked => {
-                            root.hide-folder(s);
-                        }
-                    }
-                    Tip {
-                        hover: hide-ta.has-hover;
-                        pressed: hide-ta.pressed;
-                        text: @tr("Stop showing this folder on Home");
+                hide := RoundIconButton {
+                    size: 28px;
+                    icon-size: 16px;
+                    icon: Icons.close;
+                    tip: @tr("Stop showing this folder on Home");
+                    clicked => {
+                        root.hide-folder(s);
                     }
                 }
             }

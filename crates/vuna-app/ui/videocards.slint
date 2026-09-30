@@ -1,45 +1,12 @@
 // The cards that list videos: the Home and History cards, the small related rows, the grid that
 // lays cards out, and the search result rows.
 
-import { Badge, BadgeSize, ClickArea, NavTouch } from "buttons.slint";
+import { Badge, BadgeSize, NavTouch, RoundIconButton } from "buttons.slint";
 import { CardEdit, PreviewGate, PreviewState, VideoDrag } from "preview.slint";
 import { CardLayout, Ease, Theme, WindowResize } from "theme.slint";
-import { ClickIntent } from "intent.slint";
 import { Icons } from "icons.slint";
 import { RecentItem } from "types.slint";
-import { Tip } from "tip.slint";
 import { VideoThumb } from "thumb.slint";
-
-// A small round button over a thumbnail (sound, subtitles, remove), named by `tip`.
-export component CornerButton inherits Rectangle {
-    in property <image> icon;
-    in property <string> tip;
-    in property <bool> enabled: true;
-    callback clicked <=> ta.clicked;
-    out property <bool> hovered: ta.has-hover;
-    y: 6px;
-    width: 26px;
-    height: 26px;
-    border-radius: 13px;
-    background: ta.has-hover ? Theme.over-button-hover : Theme.over-button;
-    animate opacity { duration: Theme.hover; easing: Ease.decelerate; }
-    Image {
-        source: root.icon;
-        width: 16px;
-        height: 16px;
-        colorize: Theme.over-fg;
-    }
-    ta := ClickArea {
-        enabled: root.enabled;
-        accessible-role: button;
-        accessible-label: root.tip;
-    }
-    Tip {
-        hover: ta.has-hover && root.enabled;
-        pressed: ta.pressed;
-        text: root.tip;
-    }
-}
 
 // A YouTube-style card: thumbnail with watched bar and duration, title and a detail line.
 export component RecentCard inherits Rectangle {
@@ -62,8 +29,6 @@ export component RecentCard inherits Rectangle {
     callback drop;
     property <bool> dragging;
     property <bool> dropped;
-    // Ctrl (⌘) was held when the button went down.
-    property <bool> ctrl-click;
     // Carried out of the grid towards a playlist (see VideoDrag), when not reordering.
     property <bool> carrying;
     // Its title is being renamed in place (see CardEdit).
@@ -104,28 +69,21 @@ export component RecentCard inherits Rectangle {
         }
     }
 
-    // The whole card (thumbnail and text) opens the video.
-    card-ta := ClickArea {
+    // The whole card (thumbnail and text) opens the video. Ctrl (⌘) held at the press, or a middle
+    // click, opens it in a background tab (D-058).
+    card-ta := NavTouch {
         enabled: root.interactive;
+        intent: true;
+        swallow: root.dragging || root.carrying || root.dropped;
         mouse-cursor: root.dragging ? MouseCursor.grabbing : MouseCursor.pointer;
-        // Whichever of the release and the click comes first ends a drag; the other one must
-        // not also open the video.
-        clicked => {
-            if root.dragging {
-                root.dragging = false;
-                root.dropped = true;
-                root.drop();
-            } else if root.carrying {
-                // Carried towards a playlist: letting go never plays it, wherever it lands.
-                root.carrying = false;
-                root.dropped = true;
-                VideoDrag.finish();
-            } else if !root.dropped {
-                // Ctrl (⌘) held at the press opens it in a background tab (D-058).
-                ClickIntent.background = root.ctrl-click;
-                root.clicked();
-                ClickIntent.background = false;
-            }
+        activated => {
+            root.clicked();
+        }
+        open-new => {
+            root.clicked();
+        }
+        menu(x, y) => {
+            root.menu(x, y);
         }
         moved => {
             if root.reorderable && self.pressed {
@@ -152,18 +110,14 @@ export component RecentCard inherits Rectangle {
                 }
             }
         }
-        pointer-event(e) => {
+        // Whichever of the release and the click comes first ends a drag; the click that follows
+        // must not also open the video.
+        pointer(e) => {
             if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
                 root.dropped = false;
-                root.ctrl-click = e.modifiers.control || e.modifiers.meta;
-            }
-            // A middle click opens it in a new tab in the background, like a link.
-            if e.button == PointerEventButton.middle && e.kind == PointerEventKind.up && root.interactive {
-                ClickIntent.background = true;
-                root.clicked();
-                ClickIntent.background = false;
             }
             if e.button == PointerEventButton.left && e.kind == PointerEventKind.up && root.carrying {
+                // Carried towards a playlist: letting go never plays it, wherever it lands.
                 root.carrying = false;
                 root.dropped = true;
                 VideoDrag.finish();
@@ -173,35 +127,27 @@ export component RecentCard inherits Rectangle {
                 root.dropped = true;
                 root.drop();
             }
-            if e.button == PointerEventButton.right && e.kind == PointerEventKind.up {
-                root.menu(self.at-x, self.at-y);
-            }
         }
     }
 
     VerticalLayout {
     spacing: 8px;
 
-    thumb := Rectangle {
+    thumb := VideoThumb {
         height: self.width * 9 / 16;
         border-radius: Theme.radius-card;
-        clip: true;
-        background: Theme.surface-raised;
-        drop-shadow-blur: root.lifted ? 28px : 0px;
-        drop-shadow-offset-y: root.lifted ? 10px : 0px;
-        drop-shadow-color: root.lifted ? Theme.shadow-lift : transparent;
-        if !root.item.has-thumb: Image {
-            source: Icons.movie;
-            width: 36px;
-            height: 36px;
-            colorize: Theme.glyph-faint;
-        }
-        if root.item.has-thumb: Image {
-            width: parent.width;
-            height: parent.height;
-            source: root.item.thumb;
-            image-fit: cover;
-        }
+        lifted: root.lifted;
+        picture: root.item.thumb;
+        has-picture: root.item.has-thumb;
+        // Length, or the time left while previewing (YouTube counts down). It steps up out of
+        // the seek bar's way, and hides while the mini window is up.
+        badge-text: root.item.duration == "" ? "" : root.previewing && PreviewState.time-left != "" ? PreviewState.time-left : root.item.duration;
+        badge-bottom: root.previewing ? 18px : 10px;
+        badge-opacity: root.bar-hot ? 0 : 1;
+        // Watched progress, like the bar under YouTube thumbnails (the preview's own bar takes
+        // its place).
+        progress: root.item.progress;
+        bar-opacity: root.previewing ? 0 : 1;
         // The preview, fading in over the thumbnail.
         Image {
             // A sub-pixel nudge per frame (see PreviewState.tick).
@@ -221,19 +167,6 @@ export component RecentCard inherits Rectangle {
             opacity: root.previewing ? 1 : 0;
             animate opacity { duration: Theme.hover; easing: Ease.decelerate; }
         }
-        // Length, or the time left while previewing (YouTube counts down). It steps up out of
-        // the seek bar's way, and hides while the mini window is up.
-        if root.item.duration != "": Badge {
-            // Only the lift is animated: the thumbnail's height changes with the card's width,
-            // and the badge must stay in its corner meanwhile.
-            property <length> lift: root.previewing ? 18px : 10px;
-            animate lift { duration: Theme.hover; easing: Ease.standard; }
-            x: parent.width - self.width - 8px;
-            y: parent.height - self.height - self.lift;
-            opacity: root.bar-hot ? 0 : 1;
-            animate opacity { duration: Theme.quick; }
-            text: root.previewing && PreviewState.time-left != "" ? PreviewState.time-left : root.item.duration;
-        }
         // The same file is in more than one place (D-069): a small badge in the top left, on
         // the same dark scrim as the length so it reads over any picture in both themes. It
         // steps aside while the card previews.
@@ -241,24 +174,10 @@ export component RecentCard inherits Rectangle {
             size: BadgeSize.large;
             x: 8px;
             y: 8px;
-            border-radius: 5px;
+            border-radius: Theme.radius-tiny;
             opacity: root.previewing ? 0 : 1;
             animate opacity { duration: Theme.hover; }
             text: @tr("In {} places", root.item.copies);
-        }
-        // Watched progress, like the bar under YouTube thumbnails (the preview's own bar
-        // takes its place).
-        if root.item.progress > 0: Rectangle {
-            y: parent.height - 4px;
-            height: 4px;
-            background: Theme.over-track-soft;
-            opacity: root.previewing ? 0 : 1;
-            animate opacity { duration: Theme.hover; }
-            Rectangle {
-                x: 0;
-                width: parent.width * root.item.progress;
-                background: Theme.accent;
-            }
         }
         // The preview's seek bar (see bar-inset).
         Rectangle {
@@ -377,7 +296,11 @@ export component RecentCard inherits Rectangle {
         // place; sound and subtitles come in to its left once the preview plays, so a click
         // aimed at the × never lands on them. Resting on one names it just below.
         property <length> corner: root.removable ? self.width - 6px - 26px - 4px : self.width - 6px;
-        cc-btn := CornerButton {
+        cc-btn := RoundIconButton {
+            over: true;
+            size: 26px;
+            icon-size: 16px;
+            y: 6px;
             visible: PreviewState.has-subtitles;
             x: parent.corner - self.width;
             opacity: root.previewing ? 1 : 0;
@@ -388,7 +311,11 @@ export component RecentCard inherits Rectangle {
                 PreviewState.toggle-captions();
             }
         }
-        mute-btn := CornerButton {
+        mute-btn := RoundIconButton {
+            over: true;
+            size: 26px;
+            icon-size: 16px;
+            y: 6px;
             x: parent.corner - (PreviewState.has-subtitles ? 26px + 4px : 0) - self.width;
             opacity: root.previewing ? 1 : 0;
             enabled: root.previewing;
@@ -398,7 +325,11 @@ export component RecentCard inherits Rectangle {
                 PreviewState.toggle-mute();
             }
         }
-        remove-btn := CornerButton {
+        remove-btn := RoundIconButton {
+            over: true;
+            size: 26px;
+            icon-size: 16px;
+            y: 6px;
             visible: root.removable && root.hovered;
             x: parent.width - self.width - 6px;
             icon: Icons.close;
@@ -481,7 +412,6 @@ export component RelatedRow inherits Rectangle {
     callback menu(length, length);
     property <bool> carrying;
     property <bool> dropped;
-    property <bool> ctrl-click;
     // Highlights (D-036): after the pointer rests a moment, the thumbnail plays a few short
     // bits of the video, muted. Pressing (to open, drag or get the menu) ends them.
     property <string> key: "\{root.section}:\{root.index}";
@@ -542,18 +472,18 @@ export component RelatedRow inherits Rectangle {
             }
         }
     }
-    ta := ClickArea {
-        clicked => {
-            // The release may come before or after this: a carried row never plays.
-            if root.carrying {
-                root.carrying = false;
-                root.dropped = true;
-                VideoDrag.finish();
-            } else if !root.dropped {
-                ClickIntent.background = root.ctrl-click;
-                root.clicked();
-                ClickIntent.background = false;
-            }
+    ta := NavTouch {
+        intent: true;
+        // The release may come before or after the click: a carried row never plays.
+        swallow: root.carrying || root.dropped;
+        activated => {
+            root.clicked();
+        }
+        open-new => {
+            root.clicked();
+        }
+        menu(x, y) => {
+            root.menu(x, y);
         }
         // Dragged a little: carried towards a playlist (see VideoDrag).
         moved => {
@@ -566,7 +496,7 @@ export component RelatedRow inherits Rectangle {
                 VideoDrag.y = self.at-y;
             }
         }
-        pointer-event(e) => {
+        pointer(e) => {
             if e.kind == PointerEventKind.down {
                 gate.asked = true;
                 if PreviewState.key == root.key {
@@ -575,20 +505,11 @@ export component RelatedRow inherits Rectangle {
             }
             if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
                 root.dropped = false;
-                root.ctrl-click = e.modifiers.control || e.modifiers.meta;
-            }
-            if e.button == PointerEventButton.middle && e.kind == PointerEventKind.up {
-                ClickIntent.background = true;
-                root.clicked();
-                ClickIntent.background = false;
             }
             if e.button == PointerEventButton.left && e.kind == PointerEventKind.up && root.carrying {
                 root.carrying = false;
                 root.dropped = true;
                 VideoDrag.finish();
-            }
-            if e.button == PointerEventButton.right && e.kind == PointerEventKind.up {
-                root.menu(self.at-x, self.at-y);
             }
         }
     }

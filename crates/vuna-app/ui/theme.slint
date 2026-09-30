@@ -220,15 +220,35 @@ export global Theme {
     out property <color> track-hover: #ffffff4d;
     out property <color> pill: #141416c7;
 
-    // Type
-    out property <length> font-small: 12px;
-    out property <length> font-body: 14px;
+    // Type scale, by role. The mini windows of the tour draw their own small text.
+    out property <length> font-caption: 11px;    // badges, key hints
+    out property <length> font-small: 12px;      // detail lines, hints
+    out property <length> font-label: 13px;      // labels, secondary text, counts
+    out property <length> font-body: 14px;       // titles of cards, buttons, chips
+    out property <length> font-lead: 15px;       // headings inside a sheet, notes over video
+    out property <length> font-section: 16px;    // the title of a section of a page
+    out property <length> font-title: 18px;      // a sheet's or a group's title, a search result
+    out property <length> font-heading: 22px;    // the title of a page
 
-    // Corner radii by role: controls and rows, cards and thumbnails, popups, sheets.
+    // Corner radii by role: keycaps and small badges, thumbnails inside a control, controls and
+    // rows, cards, panels and list thumbnails, popups, sheets. A pill takes half its height.
+    out property <length> radius-tiny: 4px;
+    out property <length> radius-small: 6px;
     out property <length> radius-control: 8px;
     out property <length> radius-card: 10px;
+    out property <length> radius-panel: 12px;
     out property <length> radius-popup: 14px;
     out property <length> radius-sheet: 16px;
+
+    // Gaps between neighbours: touching parts, an icon and its label, the parts of a row, the
+    // groups of a form, the sections of a page. And the room inside a chip or button.
+    out property <length> gap-tight: 4px;
+    out property <length> gap-icon: 6px;
+    out property <length> gap-row: 8px;
+    out property <length> gap-group: 12px;
+    out property <length> gap-section: 16px;
+    out property <length> pad-control: 12px;
+
     // Blur of the shadow under menus and popups, and under dialogs.
     out property <length> shadow-blur-menu: 20px;
     out property <length> shadow-blur-dialog: 30px;

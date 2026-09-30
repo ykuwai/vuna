@@ -5,7 +5,24 @@ import { ClickArea } from "buttons.slint";
 import { Icons } from "icons.slint";
 import { Tip } from "tip.slint";
 
-// A round icon button with a tooltip that shows the shortcut as a keycap (like YouTube).
+// The soft highlight of a control on a plate: a pill inset by 4px, like YouTube's.
+component PlateHighlight inherits Rectangle {
+    in property <bool> lit;
+    in property <bool> pressed;
+    in property <bool> hovered;
+    Rectangle {
+        x: 4px;
+        y: 4px;
+        width: parent.width - 8px;
+        height: parent.height - 8px;
+        border-radius: self.height / 2;
+        background: root.pressed || root.lit ? Theme.over-pressed : root.hovered ? Theme.over-hover : Theme.over-clear;
+        animate background { duration: Theme.quick; easing: Ease.standard; }
+    }
+}
+
+// A round icon button with a tooltip that shows the shortcut as a keycap (like YouTube). With a
+// `count` above 0 the number stands beside the icon (the queue's length).
 export component IconButton inherits Rectangle {
     in property <image> icon;
     in property <string> label;
@@ -13,6 +30,9 @@ export component IconButton inherits Rectangle {
     // Keeps the highlight on, like an open panel's button.
     in property <bool> active;
     in property <length> icon-size: 24px;
+    in property <int> count;
+    // Which side of the button its tip opens on (see Tip.side).
+    in property <int> tip-side: 1;
     callback clicked <=> ta.clicked;
     out property <bool> hovered: ta.has-hover;
 
@@ -21,24 +41,30 @@ export component IconButton inherits Rectangle {
     width: root.button-width;
     height: 40px;
 
-    // The hover highlight sits inside the plate, inset 4px like YouTube's.
-    Rectangle {
-        x: 4px;
-        y: 4px;
-        width: parent.width - 8px;
-        height: parent.height - 8px;
-        border-radius: self.height / 2;
-        background: ta.pressed || root.active ? Theme.over-pressed : ta.has-hover ? Theme.over-hover : Theme.over-clear;
-        animate background { duration: Theme.quick; easing: Ease.standard; }
+    PlateHighlight {
+        lit: root.active;
+        pressed: ta.pressed;
+        hovered: ta.has-hover;
     }
 
-    Image {
-        source: root.icon;
-        width: root.icon-size;
-        height: root.icon-size;
-        colorize: Theme.over-fg;
+    HorizontalLayout {
+        alignment: center;
+        spacing: Theme.gap-tight;
+        Image {
+            source: root.icon;
+            width: root.icon-size;
+            height: root.icon-size;
+            y: (parent.height - root.icon-size) / 2;
+            colorize: Theme.over-fg;
+        }
+        if root.count > 0: Text {
+            text: root.count;
+            color: Theme.over-fg;
+            font-size: Theme.font-small;
+            font-weight: 600;
+            vertical-alignment: center;
+        }
     }
-
     ta := ClickArea {
     }
 
@@ -47,7 +73,7 @@ export component IconButton inherits Rectangle {
         pressed: ta.pressed;
         text: root.label;
         key: root.key;
-        side: 1;
+        side: root.tip-side;
     }
 }
 
@@ -138,15 +164,9 @@ export component AutoplaySwitch inherits Rectangle {
     width: 52px;
     height: 40px;
 
-    // The hover highlight sits inside the plate like the other buttons'.
-    Rectangle {
-        x: 4px;
-        y: 4px;
-        width: parent.width - 8px;
-        height: parent.height - 8px;
-        border-radius: self.height / 2;
-        background: ta.pressed ? Theme.over-pressed : ta.has-hover ? Theme.over-hover : Theme.over-clear;
-        animate background { duration: Theme.quick; easing: Ease.standard; }
+    PlateHighlight {
+        pressed: ta.pressed;
+        hovered: ta.has-hover;
     }
     // The track: 34 x 14.
     Rectangle {

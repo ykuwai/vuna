@@ -1,8 +1,7 @@
 // One row of the side panel: a file, a chapter, a bookmark or a queued video, with its
 // rename field and its little buttons.
 
-import { ClickArea } from "buttons.slint";
-import { ClickIntent } from "intent.slint";
+import { RoundIconButton, NavTouch } from "buttons.slint";
 import { Icons } from "icons.slint";
 import { PreviewGate, PreviewState, VideoDrag } from "preview.slint";
 import { Theme } from "theme.slint";
@@ -26,29 +25,6 @@ export struct PanelItem {
     frame: bool,      // chapter row: a slot for the start frame (`thumb`, empty until made)
     thumb: image,
     progress: float,  // watched fraction, drawn under the thumbnail
-}
-
-export component RowButton inherits Rectangle {
-    in property <image> icon;
-    in property <string> tip;
-    callback clicked <=> ta.clicked;
-    out property <bool> hovered: ta.has-hover;
-    width: 26px;
-    height: 26px;
-    border-radius: 13px;
-    background: ta.has-hover ? Theme.pressed : transparent;
-    Image {
-        source: root.icon;
-        width: 16px;
-        height: 16px;
-        colorize: ta.has-hover ? Theme.text : Theme.text-muted;
-    }
-    ta := ClickArea { }
-    Tip {
-        hover: ta.has-hover;
-        pressed: ta.pressed;
-        text: root.tip;
-    }
 }
 
 export component PanelRow inherits Rectangle {
@@ -138,22 +114,25 @@ export component PanelRow inherits Rectangle {
     property <bool> draggable: root.item.has-thumb && (root.section == -10 || root.section == -12);
     property <bool> carrying;
     property <bool> dropped;
-    property <bool> ctrl-click;
     // The row of a video, in the same folder or in the queue.
     property <bool> opens-video: root.section == -10 || root.section == -12;
-    ta := ClickArea {
+    ta := NavTouch {
         enabled: !root.lifted;
-        clicked => {
-            if root.carrying {
-                // The release may come before or after this: a carried row never plays.
-                root.carrying = false;
-                root.dropped = true;
-                VideoDrag.finish();
-            } else if !root.editing && !root.dropped {
-                ClickIntent.background = root.ctrl-click && root.opens-video;
-                root.clicked();
-                ClickIntent.background = false;
-            }
+        // A video of the folder can be opened in a background tab (D-058), and Ctrl or a middle
+        // click on any other row is a plain click. The release may come before or after the
+        // click: a carried row never plays.
+        intent: root.opens-video;
+        swallow: root.carrying || root.dropped || root.editing;
+        middle-opens: root.opens-video && !root.editing;
+        menu-enabled: !root.editing;
+        activated => {
+            root.clicked();
+        }
+        open-new => {
+            root.clicked();
+        }
+        menu(x, y) => {
+            root.menu(x, y);
         }
         moved => {
             if self.pressed && !root.editing && root.draggable
@@ -174,28 +153,18 @@ export component PanelRow inherits Rectangle {
                 root.start-edit();
             }
         }
-        pointer-event(e) => {
+        pointer(e) => {
             if e.kind == PointerEventKind.down {
                 gate.asked = true;
                 root.end-highlights();
             }
             if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
                 root.dropped = false;
-                root.ctrl-click = e.modifiers.control || e.modifiers.meta;
-            }
-            // A middle click on a video of the folder opens it in a background tab (D-058).
-            if e.button == PointerEventButton.middle && e.kind == PointerEventKind.up && root.opens-video && !root.editing {
-                ClickIntent.background = true;
-                root.clicked();
-                ClickIntent.background = false;
             }
             if e.button == PointerEventButton.left && e.kind == PointerEventKind.up && root.carrying {
                 root.carrying = false;
                 root.dropped = true;
                 VideoDrag.finish();
-            }
-            if e.button == PointerEventButton.right && e.kind == PointerEventKind.up && !root.editing {
-                root.menu(self.at-x, self.at-y);
             }
         }
     }
@@ -392,7 +361,9 @@ export component PanelRow inherits Rectangle {
             Rectangle {
                 opacity: root.hovered ? 1 : 0;
                 animate opacity { duration: Theme.quick; }
-                edit-btn := RowButton {
+                edit-btn := RoundIconButton {
+                    size: 26px;
+                    icon-size: 16px;
                     visible: root.item.editable;
                     x: parent.width - root.buttons-width;
                     y: (parent.height - 26px) / 2;
@@ -402,7 +373,9 @@ export component PanelRow inherits Rectangle {
                         root.start-edit();
                     }
                 }
-                remove-btn := RowButton {
+                remove-btn := RoundIconButton {
+                    size: 26px;
+                    icon-size: 16px;
                     visible: root.item.removable;
                     x: parent.width - 26px;
                     y: (parent.height - 26px) / 2;

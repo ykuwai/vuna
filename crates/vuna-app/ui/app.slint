@@ -129,8 +129,8 @@ export component AppWindow inherits Window {
     // the video was started from (no sort control, its own order).
     in property <int> panel-sort;
     in property <bool> panel-playlist;
-    callback panel-reorder(int, int, int);   // list (0 folder or playlist, 2 queue), from, to
-    callback panel-sort-pick(int);           // -1 back to the original order, or a named sort
+    callback panel-reorder <=> side-panel.reorder;   // list (0 folder or playlist, 2 queue), from, to
+    callback panel-sort-pick <=> side-panel.sort-pick;   // -1 back to the original order, or a named sort
     // Autoplay (D-060): the next video plays when one ends.
     in-out property <bool> autoplay: true;
     callback toggle-autoplay <=> prefs.toggle-autoplay;
@@ -270,9 +270,9 @@ export component AppWindow inherits Window {
     out property <bool> scrubbing: control-bar.scrubbing;
 
     callback key(string, bool, bool, bool, bool) -> bool; // text, ctrl, shift, alt, meta
-    callback sync-tick;
+    callback sync-tick <=> side-panel.rows-moved;
     callback open-queue-ready;
-    callback toggle-pause;
+    callback toggle-pause <=> control-bar.toggle-pause;
     // Settings (appearance, AI assistants)
     in-out property <bool> prefs-open;
     in property <[AccentChoice]> accent-choices;
@@ -310,9 +310,9 @@ export component AppWindow inherits Window {
     // Chapter panel row to put into rename mode (-1 none)
     in property <int> panel-edit-index: -1;
     callback panel-rename(int, string, string);   // mode, row id, name
-    callback panel-remove(int, string);
-    callback panel-star(string);
-    callback detect-scenes;
+    callback panel-remove <=> side-panel.remove;
+    callback panel-star <=> side-panel.star;
+    callback detect-scenes <=> side-panel.detect-scenes;
     in property <string> scene-status;
     in property <bool> scenes-done;   // scene detection already ran on the visible video
     callback tab-activate(int);             // by tab id
@@ -324,15 +324,15 @@ export component AppWindow inherits Window {
     // browse tab. Kinds: 0 a page as in `home-nav`, 1 a playlist (row), 2 a saved folder (tree
     // row), 3 a subfolder tile on a folder page.
     callback open-in-new-tab(int, int);
-    callback window-drag;
-    callback window-minimize;
-    callback window-toggle-maximize;
-    callback window-close;
+    callback window-drag <=> titlebar.drag;
+    callback window-minimize <=> titlebar.minimize;
+    callback window-toggle-maximize <=> titlebar.toggle-maximize;
+    callback window-close <=> titlebar.close;
     callback window-resize(int);
-    callback video-clicked;
-    callback toggle-fullscreen;
-    callback toggle-mute;
-    callback toggle-subtitles;
+    callback video-clicked <=> control-bar.video-clicked;
+    callback toggle-fullscreen <=> control-bar.toggle-fullscreen;
+    callback toggle-mute <=> control-bar.toggle-mute;
+    callback toggle-subtitles <=> control-bar.toggle-subtitles;
     callback set-volume <=> control-bar.set-volume;
     callback open-file;
     callback panel-pick(int, int);
@@ -342,7 +342,7 @@ export component AppWindow inherits Window {
     callback folder-picked;
     callback home-nav(int);
     callback open-saved-folder(int);
-    callback toggle-tree(int);
+    callback toggle-tree <=> sidebar.toggle-folder;
     callback open-folder-video(int, int);
     callback more-folder(int);
     callback hide-folder(int);
@@ -350,10 +350,10 @@ export component AppWindow inherits Window {
     callback save-page-folder;
     callback clear-history;
     callback settings-pick(int, int);
-    callback seek-hover(float);
+    callback seek-hover <=> control-bar.seek-hover;
     callback scrub <=> control-bar.scrub;
-    callback commit-seek(float);
-    pure callback describe-position(float) -> string;
+    callback commit-seek <=> control-bar.commit-seek;
+    pure callback describe-position <=> control-bar.describe-position;
 
     // The video, when rendered offscreen (the default; VUNA_DIRECT=1 turns it off): an ordinary
     // image in the layout, drawn 1:1 (mpv already scaled it to exactly this size). The texture
@@ -591,32 +591,8 @@ export component AppWindow inherits Window {
         focus-keys => {
             keys.focus();
         }
-        video-clicked => {
-            root.video-clicked();
-        }
-        toggle-pause => {
-            root.toggle-pause();
-        }
-        toggle-mute => {
-            root.toggle-mute();
-        }
         toggle-autoplay => {
             root.toggle-autoplay();
-        }
-        toggle-subtitles => {
-            root.toggle-subtitles();
-        }
-        toggle-fullscreen => {
-            root.toggle-fullscreen();
-        }
-        seek-hover(p) => {
-            root.seek-hover(p);
-        }
-        commit-seek(p) => {
-            root.commit-seek(p);
-        }
-        describe-position(p) => {
-            root.describe-position(p)
         }
     }
 
@@ -655,31 +631,13 @@ export component AppWindow inherits Window {
         cancel-rename => {
             keys.focus();
         }
-        remove(mode, id) => {
-            root.panel-remove(mode, id);
-        }
-        star(id) => {
-            root.panel-star(id);
-        }
-        detect-scenes => {
-            root.detect-scenes();
-        }
         folder-name: root.folder-name;
         playlist: root.panel-playlist;
         sort: root.panel-sort;
-        reorder(list, from, to) => {
-            root.panel-reorder(list, from, to);
-        }
-        sort-pick(index) => {
-            root.panel-sort-pick(index);
-        }
         files: root.panel-files;
         current-row: root.panel-current;
         reveal: root.panel-reveal;
         chapters: root.panel-chapters;
-        rows-moved => {
-            root.sync-tick();
-        }
         queue: root.panel-queue;
         pick(tab, index) => {
             root.panel-pick(tab, index);
@@ -816,9 +774,6 @@ export component AppWindow inherits Window {
             root.open-saved-folder(i);
             keys.focus();
         }
-        toggle-folder(i) => {
-            root.toggle-tree(i);
-        }
         add-folder(x, y) => {
             root.menu-request("add-folder", 0, 0, x, y);
         }
@@ -920,18 +875,6 @@ export component AppWindow inherits Window {
             root.suggest-dismissed = false;
             root.suggest-selected = -1;
             root.search-focused();
-        }
-        drag => {
-            root.window-drag();
-        }
-        minimize => {
-            root.window-minimize();
-        }
-        toggle-maximize => {
-            root.window-toggle-maximize();
-        }
-        close => {
-            root.window-close();
         }
     }
 

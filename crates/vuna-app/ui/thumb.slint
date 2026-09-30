@@ -3,7 +3,7 @@
 // sets the size and the corner radius, and may add children (a preview frame, a touch area),
 // which sit over the cover and under the badge.
 
-import { Theme } from "theme.slint";
+import { Theme, Ease } from "theme.slint";
 import { Icons } from "icons.slint";
 import { Badge, BadgeSize } from "buttons.slint";
 import { HighlightLayer } from "preview.slint";
@@ -20,11 +20,25 @@ export component VideoThumb inherits Rectangle {
     in property <BadgeSize> badge-size: BadgeSize.medium;
     in property <length> badge-right: 8px;
     in property <length> badge-bottom: 8px;
+    // The badge steps up and fades as the caller asks (a card's preview brings a seek bar).
+    in property <float> badge-opacity: 1;
+    property <length> badge-lift: root.badge-bottom;
+    animate badge-lift { duration: Theme.hover; easing: Ease.standard; }
+    property <float> badge-alpha: root.badge-opacity;
+    animate badge-alpha { duration: Theme.quick; }
     in property <float> progress;
     in property <bool> show-bar: root.progress > 0;
     in property <length> bar-height: 4px;
+    in property <float> bar-opacity: 1;
+    property <float> bar-alpha: root.bar-opacity;
+    animate bar-alpha { duration: Theme.hover; }
     // The current item's ring, in the accent, around the picture.
     in property <length> ring-width: 0px;
+    // The copy of a card that follows the pointer while it is dragged.
+    in property <bool> lifted;
+    drop-shadow-blur: root.lifted ? 28px : 0px;
+    drop-shadow-offset-y: root.lifted ? 10px : 0px;
+    drop-shadow-color: root.lifted ? Theme.shadow-lift : transparent;
 
     // The clip sits on an inner rectangle: on the root it is lost when the thumbnail is
     // created by an `if` (the corners come out square).
@@ -55,13 +69,15 @@ export component VideoThumb inherits Rectangle {
         if root.badge-text != "": Badge {
             size: root.badge-size;
             x: parent.width - self.width - root.badge-right;
-            y: parent.height - self.height - root.badge-bottom;
+            y: parent.height - self.height - root.badge-lift;
+            opacity: root.badge-alpha;
             text: root.badge-text;
         }
         if root.show-bar: Rectangle {
             y: parent.height - root.bar-height;
             height: root.bar-height;
             background: Theme.over-track-soft;
+            opacity: root.bar-alpha;
             Rectangle {
                 x: 0;
                 width: parent.width * root.progress;

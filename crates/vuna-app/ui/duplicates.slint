@@ -7,7 +7,7 @@
 
 import { Theme, Ease } from "theme.slint";
 import { Icons } from "icons.slint";
-import { ClickArea, Chip } from "buttons.slint";
+import { ClickArea, Chip, PillButton } from "buttons.slint";
 import { VideoThumb } from "thumb.slint";
 import { ModalSheet } from "modal.slint";
 
@@ -59,35 +59,6 @@ export global DupeState {
     callback copy-menu(int, int, length, length);
     callback confirm-yes;
     callback confirm-no;
-}
-
-// A quiet outlined button (the page's actions and the dialog's).
-component PlainButton inherits Rectangle {
-    in property <string> text;
-    in property <bool> enabled: true;
-    // The keyboard has it: a ring in the accent.
-    in property <bool> focused;
-    callback clicked <=> ta.clicked;
-    width: label.preferred-width + 32px;
-    height: 36px;
-    border-radius: 18px;
-    border-width: root.focused ? 2px : 1px;
-    border-color: root.focused ? Theme.accent-ink : Theme.outline;
-    background: root.enabled && ta.has-hover ? Theme.hover-fill : transparent;
-    opacity: root.enabled ? 1 : 0.45;
-    label := Text {
-        text: root.text;
-        color: Theme.text;
-        font-size: 14px;
-        font-weight: 500;
-        horizontal-alignment: center;
-        vertical-alignment: center;
-    }
-    ta := ClickArea {
-        enabled: root.enabled;
-        accessible-role: button;
-        accessible-label: root.text;
-    }
 }
 
 // One copy of a file: the ring says whether it stays, the lines say where it is and what it is.
@@ -263,7 +234,9 @@ component GroupBlock inherits Rectangle {
                 padding-top: 6px;
                 padding-left: 12px;
                 alignment: start;
-                PlainButton {
+                PillButton {
+                font-weight: 500;
+                dim-disabled: true;
                     text: root.item.victims == 1 ? @tr("Move the other copy to the trash…") : @tr("Move the other {} copies to the trash…", root.item.victims);
                     enabled: root.item.can-trash;
                     clicked => {
@@ -469,14 +442,18 @@ export component DupeConfirm inherits ModalSheet {
             alignment: end;
             padding-top: 6px;
             spacing: 10px;
-            PlainButton {
+            PillButton {
+                font-weight: 500;
+                dim-disabled: true;
                 text: @tr("Cancel");
                 focused: DupeState.confirm-focus == 0;
                 clicked => {
                     DupeState.confirm-no();
                 }
             }
-            PlainButton {
+            PillButton {
+                font-weight: 500;
+                dim-disabled: true;
                 text: @tr("Move to the trash");
                 focused: DupeState.confirm-focus == 1;
                 enabled: root.armed;
