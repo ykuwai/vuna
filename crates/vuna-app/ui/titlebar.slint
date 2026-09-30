@@ -180,7 +180,7 @@ export component TitleBar inherits Rectangle {
         width: root.width - root.caption-w - 4px;
         height: 30px;
         padding-left: 6px;
-        spacing: Theme.gap-icon;
+        spacing: Theme.gap-s;
         if root.tabs.length == 0: Text {
             horizontal-stretch: 1;
             text: root.title;
@@ -310,7 +310,7 @@ export component TitleBar inherits Rectangle {
         y: root.strip-h;
         width: self.preferred-width;
         height: root.tool-h;
-        spacing: Theme.gap-tight;
+        spacing: Theme.gap-xs;
         // App settings (appearance, AI assistants)
         gear-btn := Rectangle {
             width: 40px;

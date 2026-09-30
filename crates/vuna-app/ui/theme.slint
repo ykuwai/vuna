@@ -242,13 +242,14 @@ export global Theme {
     out property <length> radius-popup: 14px;
     out property <length> radius-sheet: 16px;
 
-    // Gaps between neighbours: touching parts, an icon and its label, the parts of a row, the
-    // groups of a form, the sections of a page. And the room inside a chip or button.
-    out property <length> gap-tight: 4px;
-    out property <length> gap-icon: 6px;
-    out property <length> gap-row: 8px;
-    out property <length> gap-group: 12px;
-    out property <length> gap-section: 16px;
+    // Gaps between neighbours, on a small scale: touching parts, an icon and its label, the parts
+    // of a row, the groups of a form, the sections of a page. They name sizes, not places. And
+    // the room at the two ends inside a chip, a button or a row.
+    out property <length> gap-xs: 4px;
+    out property <length> gap-s: 6px;
+    out property <length> gap-m: 8px;
+    out property <length> gap-l: 12px;
+    out property <length> gap-xl: 16px;
     out property <length> pad-control: 12px;
 
     // Blur of the shadow under menus and popups, and under dialogs.

@@ -19,7 +19,7 @@ component FolderChip inherits Rectangle {
     animate background, border-color { duration: Theme.quick; }
     row := HorizontalLayout {
         alignment: center;
-        spacing: Theme.gap-row;
+        spacing: Theme.gap-m;
         Image {
             source: Icons.folder;
             width: 18px;
@@ -52,7 +52,7 @@ export component Hero inherits VerticalLayout {
     callback add-suggested(int);
 
     padding-top: 40px;
-    spacing: Theme.gap-section;
+    spacing: Theme.gap-xl;
     Text {
         text: @tr("Drop a video here to play it");
         color: Theme.text;
@@ -69,7 +69,7 @@ export component Hero inherits VerticalLayout {
     }
     HorizontalLayout {
         alignment: center;
-        spacing: Theme.gap-group;
+        spacing: Theme.gap-l;
         padding-top: 6px;
         PillButton {
             kind: PillKind.filled;
@@ -99,7 +99,7 @@ export component Hero inherits VerticalLayout {
     }
     if root.suggested.length > 0: VerticalLayout {
         padding-top: 18px;
-        spacing: Theme.gap-group;
+        spacing: Theme.gap-l;
         Text {
             text: @tr("Folder suggestions");
             color: Theme.text-muted;
@@ -109,7 +109,7 @@ export component Hero inherits VerticalLayout {
         }
         HorizontalLayout {
             alignment: center;
-            spacing: Theme.gap-group;
+            spacing: Theme.gap-l;
             for name[i] in root.suggested: FolderChip {
                 name: name;
                 clicked => {

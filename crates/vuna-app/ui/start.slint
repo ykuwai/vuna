@@ -160,10 +160,10 @@ export component StartScreen inherits Rectangle {
             page-col := VerticalLayout {
                 padding: 28px;
                 padding-top: 22px;
-                spacing: Theme.gap-section;
+                spacing: Theme.gap-xl;
 
                 HorizontalLayout {
-                    spacing: Theme.gap-group;
+                    spacing: Theme.gap-l;
                     if root.page == 2: Breadcrumb {
                         horizontal-stretch: 1;
                         crumbs: root.page-crumbs;
@@ -189,7 +189,7 @@ export component StartScreen inherits Rectangle {
                         }
                     }
                     if root.page == 1 && root.confirm-clear: HorizontalLayout {
-                        spacing: Theme.gap-row;
+                        spacing: Theme.gap-m;
                         Text {
                             text: @tr("Clear everything you've watched?");
                             color: Theme.text-muted;

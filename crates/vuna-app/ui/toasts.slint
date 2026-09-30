@@ -27,7 +27,7 @@ export component Toasts inherits Rectangle {
         // Files dropped from another app only borrow the rows' hit test (drop.rs).
         visible: VideoDrag.active && VideoDrag.section != -99;
         ghost-col := VerticalLayout {
-            spacing: Theme.gap-icon;
+            spacing: Theme.gap-s;
             Rectangle {
                 height: 72px;
                 border-radius: Theme.radius-control;
@@ -137,7 +137,7 @@ export component Toasts inherits Rectangle {
         ai-row := HorizontalLayout {
             padding-left: Theme.pad-control;
             padding-right: Theme.pad-control;
-            spacing: Theme.gap-row;
+            spacing: Theme.gap-m;
             Image {
                 source: Icons.assistant;
                 width: 16px;

@@ -26,7 +26,7 @@ component ShortcutRow inherits Rectangle {
         font-weight: 700;
     }
     if !root.item.heading: HorizontalLayout {
-        spacing: Theme.gap-group;
+        spacing: Theme.gap-l;
         Text {
             horizontal-stretch: 1;
             text: root.item.label;
@@ -127,9 +127,9 @@ export component ShortcutsOverlay inherits ModalSheet {
         col := VerticalLayout {
             padding: 24px;
             padding-top: 18px;
-            spacing: Theme.gap-row;
+            spacing: Theme.gap-m;
             HorizontalLayout {
-                spacing: Theme.gap-group;
+                spacing: Theme.gap-l;
                 Image {
                     source: Icons.keyboard;
                     width: 22px;

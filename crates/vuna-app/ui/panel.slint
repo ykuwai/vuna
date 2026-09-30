@@ -22,7 +22,7 @@ component SortRow inherits Rectangle {
     HorizontalLayout {
         padding-left: 10px;
         padding-right: Theme.pad-control;
-        spacing: Theme.gap-row;
+        spacing: Theme.gap-m;
         Image {
             source: Icons.check;
             width: 16px;
@@ -162,9 +162,9 @@ export component SidePanel inherits Rectangle {
 
     VerticalLayout {
         padding: 12px;
-        spacing: Theme.gap-row;
+        spacing: Theme.gap-m;
         HorizontalLayout {
-            spacing: Theme.gap-row;
+            spacing: Theme.gap-m;
             padding-left: 4px;
             Image {
                 source: root.tab == 0 ? (root.playlist ? Icons.playlist : Icons.folder) : root.tab == 1 ? Icons.list : Icons.queue;
@@ -246,7 +246,7 @@ export component SidePanel inherits Rectangle {
             HorizontalLayout {
                 padding-left: Theme.pad-control;
                 padding-right: Theme.pad-control;
-                spacing: Theme.gap-row;
+                spacing: Theme.gap-m;
                 Image {
                     source: detect.done ? Icons.check : Icons.scenes;
                     width: 18px;

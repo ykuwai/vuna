@@ -163,7 +163,7 @@ component ThemeChoice inherits VerticalLayout {
     in property <image> icon;
     in property <bool> selected;
     callback picked;
-    spacing: Theme.gap-row;
+    spacing: Theme.gap-m;
     frame := Rectangle {
         width: 132px;
         height: 82px;
@@ -204,7 +204,7 @@ component ThemeChoice inherits VerticalLayout {
     }
     HorizontalLayout {
         alignment: center;
-        spacing: Theme.gap-icon;
+        spacing: Theme.gap-s;
         Image {
             source: root.icon;
             width: 16px;
@@ -251,7 +251,7 @@ export component Preferences inherits ModalSheet {
         content-height: col.preferred-height;
         col := VerticalLayout {
             padding: 24px;
-            spacing: Theme.gap-section;
+            spacing: Theme.gap-xl;
             HorizontalLayout {
                 Text {
                     horizontal-stretch: 1;
@@ -276,7 +276,7 @@ export component Preferences inherits ModalSheet {
                 text: @tr("Theme");
             }
             HorizontalLayout {
-                spacing: Theme.gap-section;
+                spacing: Theme.gap-xl;
                 alignment: start;
                 ThemeChoice {
                     mode: 0;
@@ -317,10 +317,10 @@ export component Preferences inherits ModalSheet {
                 text: @tr("Accent color");
             }
             HorizontalLayout {
-                spacing: Theme.gap-group;
+                spacing: Theme.gap-l;
                 alignment: start;
                 for a[i] in root.accents: VerticalLayout {
-                    spacing: Theme.gap-icon;
+                    spacing: Theme.gap-s;
                     Rectangle {
                         width: 44px;
                         height: 44px;
@@ -356,7 +356,7 @@ export component Preferences inherits ModalSheet {
 
             // ---- Size of the display ----
             HorizontalLayout {
-                spacing: Theme.gap-row;
+                spacing: Theme.gap-m;
                 Heading {
                     horizontal-stretch: 1;
                     text: @tr("Size of the display");
@@ -406,7 +406,7 @@ export component Preferences inherits ModalSheet {
 
             // ---- Autoplay ----
             HorizontalLayout {
-                spacing: Theme.gap-group;
+                spacing: Theme.gap-l;
                 Heading {
                     horizontal-stretch: 1;
                     text: @tr("Autoplay");
@@ -430,7 +430,7 @@ export component Preferences inherits ModalSheet {
 
             // ---- Ambient mode ----
             HorizontalLayout {
-                spacing: Theme.gap-group;
+                spacing: Theme.gap-l;
                 Heading {
                     horizontal-stretch: 1;
                     text: @tr("Ambient mode");
@@ -454,7 +454,7 @@ export component Preferences inherits ModalSheet {
 
             // ---- AI assistants ----
             HorizontalLayout {
-                spacing: Theme.gap-group;
+                spacing: Theme.gap-l;
                 Heading {
                     horizontal-stretch: 1;
                     text: @tr("AI assistant (MCP)");
@@ -482,7 +482,7 @@ export component Preferences inherits ModalSheet {
                 font-size: Theme.font-label;
             }
             HorizontalLayout {
-                spacing: Theme.gap-group;
+                spacing: Theme.gap-l;
                 CodeBlock {
                     horizontal-stretch: 1;
                     text: root.claude-command;
@@ -500,7 +500,7 @@ export component Preferences inherits ModalSheet {
                 font-size: Theme.font-label;
             }
             HorizontalLayout {
-                spacing: Theme.gap-group;
+                spacing: Theme.gap-l;
                 CodeBlock {
                     horizontal-stretch: 1;
                     text: root.mcp-json;

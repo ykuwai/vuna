@@ -96,7 +96,7 @@ export component Chip inherits Rectangle {
     row := HorizontalLayout {
         padding-left: Theme.pad-control;
         padding-right: Theme.pad-control;
-        spacing: Theme.gap-icon;
+        spacing: Theme.gap-s;
         if root.icon.width > 0 && !root.icon-after: Image {
             source: root.icon;
             width: 18px;
@@ -308,7 +308,7 @@ export component Badge inherits Rectangle {
     background: Theme.over-badge;
     row := HorizontalLayout {
         alignment: center;
-        spacing: Theme.gap-tight;
+        spacing: Theme.gap-xs;
         if root.icon.width > 0: Image {
             source: root.icon;
             width: root.icon-size;

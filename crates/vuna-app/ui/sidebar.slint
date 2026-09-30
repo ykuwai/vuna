@@ -40,7 +40,7 @@ component NavItem inherits Rectangle {
     // collapsing only slides the edge over the text: nothing jumps sideways.
     HorizontalLayout {
         padding-left: 15px;
-        spacing: Theme.gap-section;
+        spacing: Theme.gap-xl;
         Image {
             source: root.active || root.icon-off.width == 0 ? root.icon : root.icon-off;
             width: 22px;
@@ -104,7 +104,7 @@ component TreeRow inherits Rectangle {
     }
     HorizontalLayout {
         padding-left: root.pad;
-        spacing: Theme.gap-tight;
+        spacing: Theme.gap-xs;
         Rectangle {
             width: root.collapsed ? 0px : 22px;
             animate width { duration: Theme.hover; easing: Ease.standard; }
@@ -173,7 +173,7 @@ component IncomingRow inherits Rectangle {
     animate opacity { duration: Theme.show; easing: Ease.decelerate; }
     HorizontalLayout {
         padding-left: root.collapsed ? 15px : 30px;
-        spacing: Theme.gap-tight;
+        spacing: Theme.gap-xs;
         Image {
             source: Icons.new-folder;
             width: 20px;
@@ -230,7 +230,7 @@ export component AppSidebar inherits Rectangle {
     VerticalLayout {
         padding: 10px;
         padding-top: 12px;
-        spacing: Theme.gap-tight;
+        spacing: Theme.gap-xs;
         NavItem {
             icon: Icons.menu;
             tip: root.collapsed ? @tr("Open the sidebar") : @tr("Close the sidebar");

@@ -74,7 +74,7 @@ component CopyRow inherits Rectangle {
         padding: 9px;
         padding-left: Theme.pad-control;
         padding-right: Theme.pad-control;
-        spacing: Theme.gap-section;
+        spacing: Theme.gap-xl;
         Rectangle {
             width: 18px;
             Rectangle {
@@ -101,7 +101,7 @@ component CopyRow inherits Rectangle {
             horizontal-stretch: 1;
             spacing: 2px;
             HorizontalLayout {
-                spacing: Theme.gap-group;
+                spacing: Theme.gap-l;
                 Text {
                     horizontal-stretch: 1;
                     text: root.item.name;
@@ -202,9 +202,9 @@ component GroupBlock inherits Rectangle {
         VerticalLayout {
             horizontal-stretch: 1;
             padding-top: 6px;
-            spacing: Theme.gap-tight;
+            spacing: Theme.gap-xs;
             HorizontalLayout {
-                spacing: Theme.gap-group;
+                spacing: Theme.gap-l;
                 Text {
                     horizontal-stretch: 1;
                     text: root.item.title;
@@ -256,7 +256,7 @@ export component DuplicatesPage inherits VerticalLayout {
 
     // What was found, and the order.
     if DupeState.group-count > 0: VerticalLayout {
-        spacing: Theme.gap-group;
+        spacing: Theme.gap-l;
         Text {
             text: @tr("{} groups, {} can be freed in all", DupeState.group-count, DupeState.total);
             color: Theme.text;
@@ -272,7 +272,7 @@ export component DuplicatesPage inherits VerticalLayout {
         }
         HorizontalLayout {
             alignment: start;
-            spacing: Theme.gap-group;
+            spacing: Theme.gap-l;
             Chip {
                 text: @tr("Most to free");
                 selected: DupeState.sort == 0;
@@ -292,7 +292,7 @@ export component DuplicatesPage inherits VerticalLayout {
 
     // The scan: what it is doing, quietly, and a thin bar once the number of files is known.
     if DupeState.scanning: VerticalLayout {
-        spacing: Theme.gap-row;
+        spacing: Theme.gap-m;
         Text {
             text: DupeState.paused ? @tr("Paused while a video plays ({} of {})", DupeState.done, DupeState.of)
                 : DupeState.phase >= 2 && DupeState.of > 0 ? @tr("Comparing file contents… ({} of {})", DupeState.done, DupeState.of)
@@ -333,7 +333,7 @@ export component DuplicatesPage inherits VerticalLayout {
 
     if DupeState.ready && !DupeState.scanning && DupeState.group-count == 0: VerticalLayout {
         padding-top: 72px;
-        spacing: Theme.gap-group;
+        spacing: Theme.gap-l;
         Rectangle {
             height: 56px;
             Image {
@@ -388,7 +388,7 @@ export component DupeConfirm inherits ModalSheet {
     col := VerticalLayout {
         padding: 24px;
         padding-bottom: 20px;
-        spacing: Theme.gap-section;
+        spacing: Theme.gap-xl;
         Text {
             text: DupeState.confirm-count == 1 ? @tr("Move this file to the trash?") : @tr("Move these {} files to the trash?", DupeState.confirm-count);
             color: Theme.text;
@@ -397,7 +397,7 @@ export component DupeConfirm inherits ModalSheet {
             wrap: word-wrap;
         }
         VerticalLayout {
-            spacing: Theme.gap-tight;
+            spacing: Theme.gap-xs;
             Text {
                 text: @tr("The file that stays");
                 color: Theme.text-muted;
@@ -411,7 +411,7 @@ export component DupeConfirm inherits ModalSheet {
             }
         }
         VerticalLayout {
-            spacing: Theme.gap-tight;
+            spacing: Theme.gap-xs;
             Text {
                 text: @tr("Going to the trash, {} in all", DupeState.confirm-size);
                 color: Theme.text-muted;
@@ -422,7 +422,7 @@ export component DupeConfirm inherits ModalSheet {
                 content-height: list.preferred-height;
                 interactive: false;
                 list := VerticalLayout {
-                    spacing: Theme.gap-icon;
+                    spacing: Theme.gap-s;
                     for path in DupeState.confirm-paths: Text {
                         text: path;
                         color: Theme.text;
@@ -441,7 +441,7 @@ export component DupeConfirm inherits ModalSheet {
         HorizontalLayout {
             alignment: end;
             padding-top: 6px;
-            spacing: Theme.gap-group;
+            spacing: Theme.gap-l;
             PillButton {
                 font-weight: 500;
                 dim-disabled: true;

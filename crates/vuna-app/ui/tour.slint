@@ -23,7 +23,7 @@ component Feature inherits Rectangle {
     col := VerticalLayout {
         padding-top: 10px;
         padding-bottom: 10px;
-        spacing: Theme.gap-icon;
+        spacing: Theme.gap-s;
         Text {
             text: root.title;
             color: root.current ? Theme.text : ta.has-hover ? Theme.text-faint-hover : Theme.text-faint;
@@ -40,7 +40,7 @@ component Feature inherits Rectangle {
             clip: true;
             body-col := VerticalLayout {
                 y: 0;
-                spacing: Theme.gap-row;
+                spacing: Theme.gap-m;
                 opacity: root.current ? 1 : 0;
                 animate opacity { duration: 300ms; }
                 Text {
@@ -132,7 +132,7 @@ export component Tour inherits VerticalLayout {
     }
 
     property <bool> wide: self.width >= 720px;
-    spacing: Theme.gap-section;
+    spacing: Theme.gap-xl;
 
     // The heading itself folds the tour away and back: its name with a small chevron right
     // after it, the whole pill clickable.
@@ -146,7 +146,7 @@ export component Tour inherits VerticalLayout {
             animate background { duration: Theme.quick; }
             heading-row := HorizontalLayout {
                 x: 10px;
-                spacing: Theme.gap-tight;
+                spacing: Theme.gap-xs;
                 Text {
                     text: @tr("What vuna can do");
                     color: heading-ta.has-hover ? Theme.text : Theme.text-muted;

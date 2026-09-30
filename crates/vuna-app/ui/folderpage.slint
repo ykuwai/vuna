@@ -24,7 +24,7 @@ export component FolderPage inherits VerticalLayout {
     callback subfolder-menu(int, length, length);
     callback open-page-video(int);
     callback item-menu(int, int, length, length);
-    spacing: Theme.gap-section;
+    spacing: Theme.gap-xl;
 
     if root.page-folders.length > 0: SectionTitle {
         text: @tr("Folders");
@@ -47,7 +47,7 @@ export component FolderPage inherits VerticalLayout {
     // The videos' order, as chips (YouTube's channel pages). Folders stay by name.
     if root.page-videos.length > 1: HorizontalLayout {
         alignment: start;
-        spacing: Theme.gap-group;
+        spacing: Theme.gap-l;
         for i in [0, 1, 2, 3]: Chip {
             text: SortNames.label(i);
             selected: root.folder-sort == i;

@@ -79,7 +79,7 @@ component PlaylistCard inherits Rectangle {
     }
 
     VerticalLayout {
-        spacing: Theme.gap-group;
+        spacing: Theme.gap-l;
         Rectangle {
             height: root.cover-height + 16px;
             // Up to two sheets behind the cover, showing the playlist's 2nd and 3rd videos,
@@ -135,7 +135,7 @@ component PlaylistCard inherits Rectangle {
                 }
                 HorizontalLayout {
                     alignment: center;
-                    spacing: Theme.gap-icon;
+                    spacing: Theme.gap-s;
                     opacity: root.on-cover && root.tile.count != "" && !root.lifted ? 1 : 0;
                     animate opacity { duration: Theme.hover; easing: Ease.standard; }
                     Image {
@@ -164,10 +164,10 @@ component PlaylistCard inherits Rectangle {
             }
         }
         HorizontalLayout {
-            spacing: Theme.gap-tight;
+            spacing: Theme.gap-xs;
             VerticalLayout {
                 horizontal-stretch: 1;
-                spacing: Theme.gap-tight;
+                spacing: Theme.gap-xs;
                 Text {
                     text: root.tile.name;
                     color: Theme.text;
@@ -236,7 +236,7 @@ component NewPlaylistCard inherits Rectangle {
     }
 
     VerticalLayout {
-        spacing: Theme.gap-group;
+        spacing: Theme.gap-l;
         Rectangle {
             height: root.cover-height + 16px;
             Rectangle {
@@ -278,7 +278,7 @@ component NewPlaylistCard inherits Rectangle {
             }
         }
         VerticalLayout {
-            spacing: Theme.gap-tight;
+            spacing: Theme.gap-xs;
             // The title, and the name field in its place while naming (the field stays alive
             // so it can take focus before it shows).
             Rectangle {

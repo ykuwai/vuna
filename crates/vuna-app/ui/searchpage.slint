@@ -21,12 +21,12 @@ export component SearchPage inherits VerticalLayout {
     callback item-menu(int, int, length, length);
     callback reveal(length, length);
     callback scroll-top;
-    spacing: Theme.gap-section;
+    spacing: Theme.gap-xl;
 
     // Sorting and narrowing (D-059; ui/filters.slint).
     if root.page-title != "": FilterBar { }
     VerticalLayout {
-        spacing: Theme.gap-tight;
+        spacing: Theme.gap-xs;
         for item[i] in root.page-videos: SearchRow {
             item: item;
             index: i;
@@ -50,7 +50,7 @@ export component SearchPage inherits VerticalLayout {
     }
     if !root.page-loading && root.page-videos.length == 0: VerticalLayout {
         padding-top: 72px;
-        spacing: Theme.gap-group;
+        spacing: Theme.gap-l;
         Rectangle {
             height: 56px;
             Image {

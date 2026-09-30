@@ -68,14 +68,14 @@ component Group inherits VerticalLayout {
     in property <string> label;
     in property <bool> fill;    // the choices take the whole width (a list) instead of their own
     in property <bool> stack;   // the name above the choices
-    spacing: Theme.gap-tight;
+    spacing: Theme.gap-xs;
     if root.stack && root.label != "": Text {
         text: root.label;
         color: Theme.text-muted;
         font-size: Theme.font-small;
     }
     HorizontalLayout {
-        spacing: Theme.gap-group;
+        spacing: Theme.gap-l;
         if !root.stack: Text {
             width: 76px;
             text: root.label;
@@ -86,7 +86,7 @@ component Group inherits VerticalLayout {
         HorizontalLayout {
             horizontal-stretch: 1;
             alignment: root.fill ? LayoutAlignment.stretch : LayoutAlignment.start;
-            spacing: Theme.gap-icon;
+            spacing: Theme.gap-s;
             @children
         }
     }
@@ -105,14 +105,14 @@ component ChoiceGroup inherits VerticalLayout {
     in property <bool> stack;       // the name above the choices
     in property <bool> column;      // one choice to a line
     callback picked(int);
-    spacing: Theme.gap-tight;
+    spacing: Theme.gap-xs;
     if root.stack: Text {
         text: root.label;
         color: Theme.text-muted;
         font-size: Theme.font-small;
     }
     HorizontalLayout {
-        spacing: Theme.gap-group;
+        spacing: Theme.gap-l;
         if !root.stack: Text {
             width: 76px;
             text: root.label;
@@ -123,7 +123,7 @@ component ChoiceGroup inherits VerticalLayout {
         if !root.column: HorizontalLayout {
             horizontal-stretch: 1;
             alignment: start;
-            spacing: Theme.gap-icon;
+            spacing: Theme.gap-s;
             for it[i] in root.items: FChip {
                 text: it.text;
                 selected: it.selected;
@@ -135,7 +135,7 @@ component ChoiceGroup inherits VerticalLayout {
         if root.column: VerticalLayout {
             horizontal-stretch: 1;
             alignment: start;
-            spacing: Theme.gap-tight;
+            spacing: Theme.gap-xs;
             for it[i] in root.items: FChip {
                 text: it.text;
                 selected: it.selected;
@@ -161,7 +161,7 @@ component ActiveChip inherits Rectangle {
     row := HorizontalLayout {
         padding-left: Theme.pad-control;
         padding-right: 4px;
-        spacing: Theme.gap-icon;
+        spacing: Theme.gap-s;
         if root.icon.width > 0: Image {
             source: root.icon;
             width: 16px;
@@ -213,7 +213,7 @@ component ActiveChip inherits Rectangle {
 // ---- the bar on the results page ----
 
 export component FilterBar inherits VerticalLayout {
-    spacing: Theme.gap-group;
+    spacing: Theme.gap-l;
 
     pure function length-text(min: int, max: int) -> string {
         return min >= 0 && max >= 0 ? @tr("{} to {} min", min, max)
@@ -246,7 +246,7 @@ export component FilterBar inherits VerticalLayout {
     property <bool> any: FilterState.active > 0;
 
     HorizontalLayout {
-        spacing: Theme.gap-row;
+        spacing: Theme.gap-m;
         filter-button := Chip {
             focusable: true;
             icon: Icons.tune;
@@ -423,7 +423,7 @@ component FolderRow inherits Rectangle {
     HorizontalLayout {
         padding-left: 8px;
         padding-right: 10px;
-        spacing: Theme.gap-group;
+        spacing: Theme.gap-l;
         Rectangle {
             width: 18px;
             height: 18px;
@@ -515,7 +515,7 @@ component FilterPanel inherits Rectangle {
             col := VerticalLayout {
                 width: parent.width;
                 height: self.preferred-height;
-                spacing: Theme.gap-group;
+                spacing: Theme.gap-l;
                 ChoiceGroup {
                     label: @tr("Length");
                     stack: root.narrow;
@@ -603,7 +603,7 @@ component FilterPanel inherits Rectangle {
                     fill: true;
                     VerticalLayout {
                         horizontal-stretch: 1;
-                        spacing: Theme.gap-icon;
+                        spacing: Theme.gap-s;
                         if FilterState.folder-search: Rectangle {
                             height: 30px;
                             border-radius: Theme.radius-control;
@@ -655,7 +655,7 @@ component FilterPanel inherits Rectangle {
             width: parent.width - 24px;
             height: root.footer-h;
             alignment: end;
-            spacing: Theme.gap-row;
+            spacing: Theme.gap-m;
             if FilterState.active > 0: FChip {
                 text: @tr("Clear all conditions");
                 clicked => {
@@ -739,7 +739,7 @@ component SortMenu inherits Rectangle {
                 HorizontalLayout {
                     padding-left: 10px;
                     padding-right: 14px;
-                    spacing: Theme.gap-group;
+                    spacing: Theme.gap-l;
                     Image {
                         source: Icons.check;
                         width: 18px;

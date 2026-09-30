@@ -131,7 +131,7 @@ export component RecentCard inherits Rectangle {
     }
 
     VerticalLayout {
-    spacing: Theme.gap-row;
+    spacing: Theme.gap-m;
 
     thumb := VideoThumb {
         height: self.width * 9 / 16;
@@ -435,7 +435,7 @@ export component RelatedRow inherits Rectangle {
     background: ta.has-hover ? Theme.hover-soft : transparent;
     HorizontalLayout {
         padding: 4px;
-        spacing: Theme.gap-section;
+        spacing: Theme.gap-xl;
         thumb := VideoThumb {
             width: 152px;
             border-radius: Theme.radius-control;
@@ -452,7 +452,7 @@ export component RelatedRow inherits Rectangle {
         }
         VerticalLayout {
             alignment: center;
-            spacing: Theme.gap-tight;
+            spacing: Theme.gap-xs;
             Text {
                 text: root.item.title;
                 color: Theme.text;
@@ -715,7 +715,7 @@ export component SearchRow inherits Rectangle {
 
     HorizontalLayout {
         padding: 8px;
-        spacing: Theme.gap-section;
+        spacing: Theme.gap-xl;
         thumb := VideoThumb {
             width: root.thumb-width;
             border-radius: Theme.radius-panel;
@@ -740,7 +740,7 @@ export component SearchRow inherits Rectangle {
         VerticalLayout {
             alignment: start;
             padding-top: 4px;
-            spacing: Theme.gap-row;
+            spacing: Theme.gap-m;
             Text {
                 text: root.item.title;
                 color: Theme.text;
@@ -753,7 +753,7 @@ export component SearchRow inherits Rectangle {
                 overflow: elide;
             }
             HorizontalLayout {
-                spacing: Theme.gap-icon;
+                spacing: Theme.gap-s;
                 Image {
                     source: Icons.folder;
                     width: 14px;
@@ -771,7 +771,7 @@ export component SearchRow inherits Rectangle {
             }
             if root.selected && root.keyboard: HorizontalLayout {
                 alignment: start;
-                spacing: Theme.gap-icon;
+                spacing: Theme.gap-s;
                 Rectangle {
                     width: enter-text.preferred-width + 10px;
                     height: 20px;

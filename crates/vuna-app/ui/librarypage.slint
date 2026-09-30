@@ -31,9 +31,9 @@ export component LibraryPage inherits VerticalLayout {
     spacing: 36px;
 
     VerticalLayout {
-        spacing: Theme.gap-section;
+        spacing: Theme.gap-xl;
         HorizontalLayout {
-            spacing: Theme.gap-group;
+            spacing: Theme.gap-l;
             SectionTitle {
                 text: @tr("Playlists");
                 vertical-alignment: center;
@@ -80,9 +80,9 @@ export component LibraryPage inherits VerticalLayout {
         }
     }
     if root.queue.length > 0: VerticalLayout {
-        spacing: Theme.gap-group;
+        spacing: Theme.gap-l;
         HorizontalLayout {
-            spacing: Theme.gap-group;
+            spacing: Theme.gap-l;
             SectionTitle {
                 text: @tr("Queue");
                 vertical-alignment: center;
@@ -109,9 +109,9 @@ export component LibraryPage inherits VerticalLayout {
         }
     }
     VerticalLayout {
-        spacing: Theme.gap-group;
+        spacing: Theme.gap-l;
         HorizontalLayout {
-            spacing: Theme.gap-group;
+            spacing: Theme.gap-l;
             SectionTitle {
                 text: @tr("Favorites");
                 vertical-alignment: center;
@@ -150,7 +150,7 @@ export component LibraryPage inherits VerticalLayout {
         }
     }
     if root.recent.length > 0: VerticalLayout {
-        spacing: Theme.gap-group;
+        spacing: Theme.gap-l;
         HorizontalLayout {
             SectionTitle {
                 horizontal-stretch: 1;

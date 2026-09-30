@@ -30,7 +30,7 @@ export component DropOverlay inherits Rectangle {
         background: root.tint.transparentize(96%);
         VerticalLayout {
             alignment: center;
-            spacing: Theme.gap-section;
+            spacing: Theme.gap-xl;
             HorizontalLayout {
                 alignment: center;
                 Rectangle {
@@ -59,7 +59,7 @@ export component DropOverlay inherits Rectangle {
             // The folders by name, as they will appear in the sidebar.
             if root.mode == 1: HorizontalLayout {
                 alignment: center;
-                spacing: Theme.gap-row;
+                spacing: Theme.gap-m;
                 for name[i] in root.folders: Rectangle {
                     visible: i < 4;
                     width: self.visible ? chip.preferred-width + 24px : 0px;
@@ -68,7 +68,7 @@ export component DropOverlay inherits Rectangle {
                     background: root.over-video ? Theme.over-row-hover : Theme.hover-fill;
                     chip := HorizontalLayout {
                         alignment: center;
-                        spacing: Theme.gap-icon;
+                        spacing: Theme.gap-s;
                         Image {
                             source: Icons.folder;
                             width: 16px;
