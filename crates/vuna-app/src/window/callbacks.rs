@@ -67,6 +67,9 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
         let a = a.clone();
         click_timer.start(slint::TimerMode::SingleShot, DOUBLE_CLICK, move || {
             let mut app = a.borrow_mut();
+            if app.window_gone() {
+                return;
+            }
             app.last_click = None;
             app.apply(PlayerCommand::TogglePause);
             app.poke();
@@ -286,7 +289,10 @@ pub(super) fn home_pages(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     ui.on_search_edited(move |text| {
         let a = a.clone();
         timer.start(slint::TimerMode::SingleShot, SEARCH_DEBOUNCE, move || {
-            a.borrow_mut().search_edited(&text);
+            let mut app = a.borrow_mut();
+            if !app.window_gone() {
+                app.search_edited(&text);
+            }
         });
     });
     let (a, timer) = (app.clone(), search_timer.clone());

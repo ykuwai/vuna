@@ -228,7 +228,9 @@ pub(super) fn controls_timer(app: &Rc<RefCell<App>>) -> slint::Timer {
         slint::TimerMode::Repeated,
         Duration::from_millis(100),
         move || {
-            if let Ok(mut app) = app.try_borrow_mut() {
+            if let Ok(mut app) = app.try_borrow_mut()
+                && !app.window_gone()
+            {
                 app.update_controls();
                 app.save_position(false);
             }

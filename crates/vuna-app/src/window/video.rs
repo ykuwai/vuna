@@ -32,7 +32,10 @@ pub(super) fn sync_tick(ui: &AppWindow, app: &Rc<RefCell<App>>) {
         timer.start(slint::TimerMode::SingleShot, MIN_GAP - since, move || {
             waiting.set(false);
             last.set(Instant::now());
-            app.borrow_mut().sync();
+            let mut app = app.borrow_mut();
+            if !app.window_gone() {
+                app.sync();
+            }
         });
     });
 }
