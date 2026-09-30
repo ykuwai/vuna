@@ -172,8 +172,8 @@ component RecentCard inherits Rectangle {
                         root.carrying = true;
                         VideoDrag.begin(root.section, root.index, root.item.thumb, root.item.has-thumb);
                     }
-                    VideoDrag.x = self.absolute-position.x + self.mouse-x;
-                    VideoDrag.y = self.absolute-position.y + self.mouse-y;
+                    VideoDrag.x = self.at-x;
+                    VideoDrag.y = self.at-y;
                 }
             }
         }
@@ -623,8 +623,8 @@ component RelatedRow inherits Rectangle {
                     root.carrying = true;
                     VideoDrag.begin(root.section, root.index, root.item.thumb, root.item.has-thumb);
                 }
-                VideoDrag.x = self.absolute-position.x + self.mouse-x;
-                VideoDrag.y = self.absolute-position.y + self.mouse-y;
+                VideoDrag.x = self.at-x;
+                VideoDrag.y = self.at-y;
             }
         }
         pointer-event(e) => {
@@ -1480,14 +1480,13 @@ export component StartScreen inherits Rectangle {
                                     overflow: elide;
                                     color: title-ta.has-hover ? Theme.accent-ink : Theme.text;
                                 }
-                                title-ta := TouchArea {
-                                    mouse-cursor: MouseCursor.pointer;
+                                title-ta := ClickArea {
                                     clicked => {
                                         root.more-folder(s);
                                     }
                                     pointer-event(e) => {
                                         if e.button == PointerEventButton.right && e.kind == PointerEventKind.up {
-                                            root.folder-menu(s, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                                            root.folder-menu(s, self.at-x, self.at-y);
                                         }
                                     }
                                 }

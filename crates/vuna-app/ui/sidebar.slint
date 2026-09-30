@@ -4,7 +4,7 @@
 import { Theme, Ease } from "theme.slint";
 import { Icons } from "icons.slint";
 import { Tip, TipState } from "tip.slint";
-import { NavTouch } from "buttons.slint";
+import { ClickArea, NavTouch } from "buttons.slint";
 import { VideoDrag } from "preview.slint";
 import { SidebarFolder } from "start.slint";
 
@@ -554,7 +554,7 @@ export component AppSidebar inherits Rectangle {
     // Drag the right edge to resize; far enough left it becomes the icon rail, and dragging the
     // rail's edge out opens it again. The new width is simply where the pointer is, in window
     // coordinates: the handle moves with the edge, so no drift accumulates.
-    edge := TouchArea {
+    edge := ClickArea {
         x: parent.width - 5px;
         width: 8px;
         mouse-cursor: MouseCursor.col-resize;
@@ -567,7 +567,7 @@ export component AppSidebar inherits Rectangle {
         }
         moved => {
             if self.pressed {
-                root.resize(self.absolute-position.x + self.mouse-x);
+                root.resize(self.at-x);
             }
         }
         pointer-event(e) => {

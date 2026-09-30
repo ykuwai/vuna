@@ -3,6 +3,7 @@
 
 import { Theme, Ease, WindowResize } from "theme.slint";
 import { Icons } from "icons.slint";
+import { ClickArea } from "buttons.slint";
 import { SeekBar, Segment } from "seekbar.slint";
 import { IconButton, VolumeControl, AutoplaySwitch } from "controls.slint";
 import { SidePanel, PanelItem } from "panel.slint";
@@ -464,12 +465,12 @@ export component AppWindow inherits Window {
         }
 
         // Click to play/pause, double-click for full screen (YouTube).
-        TouchArea {
+        ClickArea {
             mouse-cursor: root.cursor-hidden ? MouseCursor.none : MouseCursor.default;
             pointer-event(e) => {
                 if e.button == PointerEventButton.right && e.kind == PointerEventKind.up && root.has-media {
                     root.menu-over-video = true;
-                    root.menu-request("video", 0, 0, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                    root.menu-request("video", 0, 0, self.at-x, self.at-y);
                 }
             }
             // Single vs double click is decided in Rust, so a double click never pauses.

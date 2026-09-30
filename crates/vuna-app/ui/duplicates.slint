@@ -170,7 +170,7 @@ component CopyRow inherits Rectangle {
     ta := ClickArea {
         pointer-event(e) => {
             if e.button == PointerEventButton.right && e.kind == PointerEventKind.up {
-                root.menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                root.menu(self.at-x, self.at-y);
             }
         }
     }

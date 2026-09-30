@@ -2,7 +2,7 @@
 // "new playlist" tile that names the playlist in place, and drag-and-drop reordering.
 
 import { Tip } from "tip.slint";
-import { Badge, BadgeSize } from "buttons.slint";
+import { Badge, BadgeSize, ClickArea } from "buttons.slint";
 import { Theme, Ease, WindowResize, CardLayout } from "theme.slint";
 import { Icons } from "icons.slint";
 import { VideoDrag } from "preview.slint";
@@ -43,7 +43,7 @@ component PlaylistCard inherits Rectangle {
     property <bool> dropped;
     property <bool> new-tab-click;
 
-    ta := TouchArea {
+    ta := ClickArea {
         enabled: root.interactive;
         mouse-cursor: root.dragging ? MouseCursor.grabbing : MouseCursor.pointer;
         clicked => {
@@ -84,7 +84,7 @@ component PlaylistCard inherits Rectangle {
                 root.drop();
             }
             if e.button == PointerEventButton.right && e.kind == PointerEventKind.up {
-                root.menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                root.menu(self.at-x, self.at-y);
             }
         }
     }
