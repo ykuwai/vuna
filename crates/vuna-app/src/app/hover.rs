@@ -11,7 +11,8 @@
 
 use super::App;
 use crate::PreviewState;
-use crate::home::{NEXT_UP_SECTION, Page};
+use crate::codes::{CardKey, PanelList, Section};
+use crate::home::Page;
 use crate::preview::Preview;
 use slint::{ComponentHandle, Image};
 use std::sync::Arc;
@@ -28,7 +29,7 @@ impl App {
     /// plays a few short bits of the video instead of playing on.
     pub fn start_preview(
         &mut self,
-        section: i32,
+        section: Section,
         index: usize,
         width: f32,
         height: f32,
@@ -50,7 +51,7 @@ impl App {
         }
         let ui = self.ui();
         let scale = ui.window().scale_factor();
-        let key = format!("{section}:{index}");
+        let key = CardKey { section, index };
         let state = ui.global::<PreviewState>();
         // Highlights start at the first one when the length is known (else once the file has
         // opened). A card's preview carries on where it was left on this page; else where you
@@ -76,7 +77,7 @@ impl App {
                 state.set_thumb_ready(false);
             }
             p.start(
-                key.clone(),
+                key,
                 entry.path,
                 start,
                 (
@@ -95,7 +96,7 @@ impl App {
         state.set_has_subtitles(false);
         state.set_progress(0.0);
         state.set_time_left("".into());
-        state.set_key(key.into());
+        state.set_key(key.to_key().into());
         ui.window().request_redraw();
     }
 
@@ -213,17 +214,15 @@ impl App {
         let Some(p) = self.preview.as_ref().filter(|p| p.is_highlights()) else {
             return;
         };
-        let row = p.key.as_deref().and_then(|k| {
-            let (section, index) = k.split_once(':')?;
-            Some((section.parse::<i32>().ok()?, index.parse::<usize>().ok()?))
-        });
+        let row = p.key;
         let ui = self.ui();
-        let panel =
-            |tab: i32| ui.get_panel_open() && ui.get_has_media() && ui.get_panel_tab() == tab;
-        let keep = row.is_some_and(|(section, index)| {
+        let panel = |list: PanelList| {
+            ui.get_panel_open() && self.has_media() && ui.get_panel_tab() == list.to_i32()
+        };
+        let keep = row.is_some_and(|CardKey { section, index }| {
             let shown = match section {
-                -10 => panel(0),
-                -12 => panel(2),
+                Section::PanelFolder => panel(PanelList::Folder),
+                Section::PanelQueue => panel(PanelList::Queue),
                 _ => self.showing_home,
             };
             shown
@@ -239,17 +238,17 @@ impl App {
 
     /// Opens a Home card. If it was being previewed, the video continues from the preview's
     /// spot (YouTube does the same).
-    pub fn open_card(&mut self, section: i32, index: usize) {
+    pub fn open_card(&mut self, section: Section, index: usize) {
         let Some(path) = self.home_video(section, index) else {
             return;
         };
-        let key = format!("{section}:{index}");
+        let key = CardKey { section, index };
         // A next episode plays from its start (D-044), whatever the preview reached.
-        let from_start = section == NEXT_UP_SECTION;
+        let from_start = section == Section::NextUp;
         let at = self
             .preview
             .as_ref()
-            .filter(|p| p.key.as_deref() == Some(key.as_str()) && p.shown && !p.is_highlights())
+            .filter(|p| p.key == Some(key) && p.shown && !p.is_highlights())
             .and_then(|p| p.position())
             .filter(|_| !from_start);
         if self.background_click() {
@@ -263,7 +262,7 @@ impl App {
         self.preview_left_at.clear();
         self.open_in_new_tab(&path);
         // A video picked on a playlist's page goes on through the playlist (D-060).
-        if section == -2
+        if section == Section::PageGrid
             && let Page::Playlist(id) = self.page.clone()
         {
             self.attach_playlist(id);

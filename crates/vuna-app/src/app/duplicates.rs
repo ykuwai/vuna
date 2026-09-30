@@ -4,6 +4,7 @@
 //! confirmation before the extra copies go to the trash.
 
 use super::App;
+use crate::codes::DupeSort;
 use crate::dupes::{self, GroupView, Status};
 use crate::folder::file_name;
 use crate::home::Page;
@@ -47,7 +48,7 @@ pub struct State {
     /// The copy chosen to keep, by group (the hash), where the user changed the proposal.
     keep: HashMap<String, PathBuf>,
     /// 0 by what can be freed, 1 by name.
-    sort: u8,
+    sort: DupeSort,
     /// The group picked with the keys.
     selected: Option<String>,
     /// The hashes of the groups in the order they are shown, so a row number means a group.
@@ -188,7 +189,7 @@ impl App {
         }
         self.dupes.applied.set(key);
         let mut views: Vec<&GroupView> = snap.groups.iter().collect();
-        if self.dupes.sort == 1 {
+        if self.dupes.sort == DupeSort::ByName {
             views.sort_by(|a, b| {
                 crate::folder::natural_cmp(
                     &file_name(&self.keep_of(a)),
@@ -200,7 +201,7 @@ impl App {
         let home = super::home_dir();
         // The folders in the sidebar, as the scan spells them.
         let roots = self.saved_roots();
-        let mut images = self.thumb_images.borrow_mut();
+        let mut images = self.view.thumb_images.borrow_mut();
         // What would go to the trash with the copies as they are kept now.
         let mut freed = 0u64;
         let mut items = Vec::with_capacity(views.len());
@@ -258,7 +259,7 @@ impl App {
         }
         state.set_group_count(items.len() as i32);
         state.set_total(dupes::format_size(freed).into());
-        state.set_sort(i32::from(self.dupes.sort));
+        state.set_sort(self.dupes.sort.to_i32());
         // Updated in place, so a group keeps its hover and the page keeps its place while the
         // list changes (a picked copy, a picture arriving, a group gone).
         match state
@@ -266,18 +267,7 @@ impl App {
             .as_any()
             .downcast_ref::<VecModel<DupeGroupItem>>()
         {
-            Some(model) => {
-                for (i, item) in items.iter().cloned().enumerate() {
-                    if i >= model.row_count() {
-                        model.push(item);
-                    } else if model.row_data(i).as_ref() != Some(&item) {
-                        model.set_row_data(i, item);
-                    }
-                }
-                while model.row_count() > items.len() {
-                    model.remove(model.row_count() - 1);
-                }
-            }
+            Some(model) => crate::view::update_rows(model, items),
             None => state.set_groups(ModelRc::new(VecModel::from(items))),
         }
     }
@@ -288,7 +278,7 @@ impl App {
 
     /// The sort chips.
     pub fn dupe_set_sort(&mut self, sort: i32) {
-        self.dupes.sort = u8::from(sort == 1);
+        self.dupes.sort = DupeSort::from_i32(sort);
         self.bump_dupes();
         self.sync();
     }

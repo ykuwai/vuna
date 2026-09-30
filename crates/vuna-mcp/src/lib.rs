@@ -32,8 +32,7 @@ pub enum Error {
 }
 
 /// Optional narrowing and ordering of `search_library` (D-059). Every field off is the plain
-/// search. The values are already checked: `sort` is one of [`SEARCH_SORTS`] and `watch_state`
-/// one of [`WATCH_STATES`].
+/// search. The values are already checked by the tool's argument parsing.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SearchOptions {
     /// Only videos at least this long (seconds). Videos of unknown length are left out.
@@ -42,25 +41,87 @@ pub struct SearchOptions {
     pub max_duration_sec: Option<u32>,
     /// Only videos in this folder or below.
     pub folder: Option<PathBuf>,
-    pub watch_state: Option<String>,
+    pub watch_state: Option<WatchState>,
     /// Only the user's favorites.
     pub favorite: bool,
-    pub sort: Option<String>,
+    pub sort: Option<SearchSort>,
 }
 
 /// The orders `search_library` accepts for `sort`; the first is the default.
-pub const SEARCH_SORTS: [&str; 7] = [
-    "relevance",
-    "last_watched",
-    "modified",
-    "shortest",
-    "longest",
-    "title",
-    "largest",
-];
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SearchSort {
+    Relevance,
+    LastWatched,
+    Modified,
+    Shortest,
+    Longest,
+    Title,
+    Largest,
+}
+
+impl SearchSort {
+    pub const ALL: [SearchSort; 7] = [
+        SearchSort::Relevance,
+        SearchSort::LastWatched,
+        SearchSort::Modified,
+        SearchSort::Shortest,
+        SearchSort::Longest,
+        SearchSort::Title,
+        SearchSort::Largest,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            SearchSort::Relevance => "relevance",
+            SearchSort::LastWatched => "last_watched",
+            SearchSort::Modified => "modified",
+            SearchSort::Shortest => "shortest",
+            SearchSort::Longest => "longest",
+            SearchSort::Title => "title",
+            SearchSort::Largest => "largest",
+        }
+    }
+}
+
+impl std::str::FromStr for SearchSort {
+    type Err = ();
+
+    fn from_str(s: &str) -> Result<Self, ()> {
+        Self::ALL.into_iter().find(|v| v.as_str() == s).ok_or(())
+    }
+}
 
 /// The values `search_library` accepts for `watch_state`.
-pub const WATCH_STATES: [&str; 3] = ["unwatched", "in_progress", "finished"];
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum WatchState {
+    Unwatched,
+    InProgress,
+    Finished,
+}
+
+impl WatchState {
+    pub const ALL: [WatchState; 3] = [
+        WatchState::Unwatched,
+        WatchState::InProgress,
+        WatchState::Finished,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            WatchState::Unwatched => "unwatched",
+            WatchState::InProgress => "in_progress",
+            WatchState::Finished => "finished",
+        }
+    }
+}
+
+impl std::str::FromStr for WatchState {
+    type Err = ();
+
+    fn from_str(s: &str) -> Result<Self, ()> {
+        Self::ALL.into_iter().find(|v| v.as_str() == s).ok_or(())
+    }
+}
 
 /// A search result for `search_library`.
 #[derive(Debug, Clone, PartialEq)]

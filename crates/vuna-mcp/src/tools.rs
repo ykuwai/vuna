@@ -99,7 +99,7 @@ impl VunaServer {
         position and duration (seconds and `12:34` text), paused, speed, volume, mute, the \
         subtitle and audio tracks (available and selected) and the chapters. `browse_tabs` lists the \
         tabs that show a page instead of a video (kind `browse`, `page` `home`, `library`, \
-        `history`, `favorites`, `folder`, `playlist` or `search`, and the location). vuna can have several windows: every \
+        `history`, `favorites`, `duplicates`, `folder`, `playlist` or `search`, and the location). vuna can have several windows: every \
         tab names its `window`, and `windows` lists them (`active` is the window used last, whose \
         tab in front gets the commands that name no tab). Tab ids are unique across windows. Pass \
         `tab` to get just that video tab.",
@@ -123,7 +123,7 @@ impl VunaServer {
                             "window": b.window,
                             "kind": "browse",
                             "active": b.active,
-                            "page": b.kind,
+                            "page": b.kind.as_str(),
                             "location": b.location,
                         })
                     })

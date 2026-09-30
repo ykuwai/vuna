@@ -3,6 +3,7 @@
 
 use super::{cached_image, current_marker, set_model, sig};
 use crate::app::App;
+use crate::codes::PanelList;
 use crate::tab::Marker;
 use crate::{AppWindow, MenuItem, PanelItem, RecentItem, Strings};
 use std::hash::Hash;
@@ -22,10 +23,10 @@ pub(super) fn sync_side_panel(app: &App, ui: &AppWindow) {
         app.sibling_thumbs.lock().unwrap().len().hash(h);
         app.queue.hash(h);
     });
-    if panel_sig != app.panel_sig.get() {
-        app.panel_sig.set(panel_sig);
+    if panel_sig != app.view.panel_sig.get() {
+        app.view.panel_sig.set(panel_sig);
         let infos = app.sibling_thumbs.lock().unwrap();
-        let mut images = app.thumb_images.borrow_mut();
+        let mut images = app.view.thumb_images.borrow_mut();
         let mut file_item = |p: &PathBuf, current: bool, removable: bool| {
             let info = infos.get(p);
             let thumb = info
@@ -92,7 +93,10 @@ pub(super) fn sync_side_panel(app: &App, ui: &AppWindow) {
             items,
         );
         // The queue panel closes once the last queued video has started.
-        if queued.is_empty() && ui.get_panel_tab() == 2 && ui.get_panel_open() {
+        if queued.is_empty()
+            && PanelList::from_i32(ui.get_panel_tab()) == Some(PanelList::Queue)
+            && ui.get_panel_open()
+        {
             ui.set_panel_open(false);
         }
         set_model(
@@ -108,11 +112,11 @@ pub(super) fn sync_side_panel(app: &App, ui: &AppWindow) {
         files.hash(h);
         current.hash(h);
     });
-    if reveal_sig != app.reveal_sig.get() {
-        app.reveal_sig.set(reveal_sig);
+    if reveal_sig != app.view.reveal_sig.get() {
+        app.view.reveal_sig.set(reveal_sig);
         ui.set_panel_current(current.map_or(-1, |i| i as i32));
         // A drag the user just dropped moves rows, not the list under the pointer.
-        if !app.reveal_quiet.get() {
+        if !app.view.reveal_quiet.get() {
             ui.set_panel_reveal(ui.get_panel_reveal().wrapping_add(1));
         }
     }
@@ -150,7 +154,9 @@ pub(super) fn sync_chapters(
 ) {
     // Start frames: made in the background, rows on screen first, only while the list is open.
     let times: Vec<f64> = markers.iter().map(|m| m.time).collect();
-    let listed = ui.get_panel_open() && ui.get_panel_tab() == 1 && !app.showing_home;
+    let listed = ui.get_panel_open()
+        && PanelList::from_i32(ui.get_panel_tab()) == Some(PanelList::Chapters)
+        && !app.showing_home;
     let order = listed.then(|| {
         let first = (ui.get_panel_first_row().max(0) as usize).min(times.len());
         let last = (ui.get_panel_last_row().max(0) as usize).min(times.len().saturating_sub(1));

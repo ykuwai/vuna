@@ -12,6 +12,7 @@ use crate::tab::Marker;
 use crate::{AppWindow, Segment, Strings};
 use slint::ComponentHandle;
 use slint::{ModelRc, VecModel};
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use vuna_core::{Clock, PlayerState, TrackKind};
@@ -19,6 +20,28 @@ use vuna_core::{Clock, PlayerState, TrackKind};
 /// Slint images made from files, kept so a list rebuilt from the same thumbnails doesn't
 /// decode them again.
 type ImageCache = HashMap<PathBuf, slint::Image>;
+
+/// What the view remembers between syncs: what it last showed, so it only redoes what changed.
+#[derive(Default)]
+pub struct Cache {
+    /// What the side panel's file and queue rows were last built from.
+    pub panel_sig: Cell<u64>,
+    /// Hash of the same-folder list and the playing video, for scrolling the panel to it.
+    pub reveal_sig: Cell<u64>,
+    /// Set while the user's own drag-and-drop reorder is applied: the list must not jump.
+    pub reveal_quiet: Cell<bool>,
+    /// Home data version last pushed to the UI, and the page it was pushed for.
+    pub home_applied: Cell<u64>,
+    pub home_applied_page: RefCell<Option<crate::home::Page>>,
+    /// Identity of the page last shown, to fade the content when it changes (D-063).
+    pub page_fade_key: RefCell<String>,
+    /// Paths of the rows currently shown in the sidebar tree (index = row).
+    pub tree_rows: RefCell<Vec<PathBuf>>,
+    /// Decoded Home thumbnails, so a sync doesn't reload PNGs.
+    pub thumb_images: RefCell<ImageCache>,
+    /// A scroll position to give the page once its data is in (see `home_page::apply_pending_scroll`).
+    pub pending_scroll: Cell<Option<f32>>,
+}
 
 pub fn sync(app: &App) {
     let ui = app.ui();
@@ -64,7 +87,7 @@ fn sync_transport(
     subs_on: bool,
 ) {
     let duration = st.duration();
-    ui.set_has_media(app.tab().loaded && !app.showing_home);
+    ui.set_has_media(app.has_media());
 
     ui.set_paused(st.paused || st.eof);
     ui.set_progress(if duration > 0.0 {
@@ -210,10 +233,15 @@ fn set_model<T: Clone + PartialEq + 'static>(
 ) {
     use slint::Model;
     let current = get(ui);
-    let Some(model) = current.as_any().downcast_ref::<VecModel<T>>() else {
-        set(ui, ModelRc::new(VecModel::from(rows)));
-        return;
-    };
+    match current.as_any().downcast_ref::<VecModel<T>>() {
+        Some(model) => update_rows(model, rows),
+        None => set(ui, ModelRc::new(VecModel::from(rows))),
+    }
+}
+
+/// Makes `model` hold `rows`, pushing, replacing and removing only where they differ.
+pub(crate) fn update_rows<T: Clone + PartialEq + 'static>(model: &VecModel<T>, rows: Vec<T>) {
+    use slint::Model;
     let len = rows.len();
     for (i, row) in rows.into_iter().enumerate() {
         if i >= model.row_count() {

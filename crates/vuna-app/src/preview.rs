@@ -7,6 +7,7 @@
 //! seconds at each of five spots of the video in turn, the last picture of a spot dissolving
 //! into the first of the next. The last picture is kept as a snapshot texture for that.
 
+use crate::codes::CardKey;
 use crate::surface::VideoSurface;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -82,8 +83,8 @@ pub struct Preview {
     player: Arc<Player>,
     renderer: Option<VideoRenderer>,
     surface: Option<VideoSurface>,
-    /// The card being previewed ("section:index" as the UI names it) and its file.
-    pub key: Option<String>,
+    /// The card being previewed and its file.
+    pub key: Option<CardKey>,
     pub path: Option<PathBuf>,
     /// Where the preview started; the card shows it once playback moved past it.
     start: f64,
@@ -168,7 +169,7 @@ impl Preview {
     /// known, else 0 (the first jump waits for the file to open).
     pub fn start(
         &mut self,
-        key: String,
+        key: CardKey,
         path: PathBuf,
         start: f64,
         (width, height): (u32, u32),

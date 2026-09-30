@@ -1,6 +1,6 @@
 //! The arguments of each tool: what the model sends, and the schema it reads.
 
-use crate::{SEARCH_SORTS, SearchOptions, WATCH_STATES};
+use crate::{SearchOptions, SearchSort, WatchState};
 use schemars::JsonSchema;
 use serde::Deserialize;
 use std::path::PathBuf;
@@ -144,18 +144,63 @@ pub(super) struct SearchArgs {
     pub(super) max_duration_sec: Option<u32>,
     #[schemars(description = "Only videos inside this folder (an absolute path), or below it.")]
     pub(super) folder: Option<String>,
-    #[schemars(
-        description = "Only videos in this state: `unwatched`, `in_progress` or `finished`."
-    )]
+    #[schemars(description = watch_state_description())]
     pub(super) watch_state: Option<String>,
     #[schemars(description = "true: only the user's favorites.")]
     pub(super) favorite: Option<bool>,
-    #[schemars(
-        description = "Order of the results: `relevance` (default, newest opened first), \
-        `last_watched`, `modified` (file date), `shortest`, `longest`, `title` or `largest` \
-        (file size). Videos with an unknown value come last."
-    )]
+    #[schemars(description = sort_description())]
     pub(super) sort: Option<String>,
+}
+
+/// "`a`, `b` or `c`".
+fn one_of(values: impl IntoIterator<Item = String>) -> String {
+    let mut values: Vec<String> = values.into_iter().collect();
+    let last = values.pop().unwrap_or_default();
+    if values.is_empty() {
+        last
+    } else {
+        format!("{} or {last}", values.join(", "))
+    }
+}
+
+fn watch_state_description() -> String {
+    format!(
+        "Only videos in this state: {}.",
+        one_of(WatchState::ALL.map(|s| format!("`{}`", s.as_str())))
+    )
+}
+
+fn sort_description() -> String {
+    let named = SearchSort::ALL.map(|s| {
+        let note = match s {
+            SearchSort::Relevance => " (default, newest opened first)",
+            SearchSort::Modified => " (file date)",
+            SearchSort::Largest => " (file size)",
+            _ => "",
+        };
+        format!("`{}`{note}", s.as_str())
+    });
+    format!(
+        "Order of the results: {}. Videos with an unknown value come last.",
+        one_of(named)
+    )
+}
+
+/// The value of a text argument as one of the enum's values, or the error the model reads.
+fn checked<T: std::str::FromStr>(
+    name: &str,
+    value: &Option<String>,
+    allowed: impl IntoIterator<Item = &'static str>,
+) -> Result<Option<T>, String> {
+    match value {
+        None => Ok(None),
+        Some(v) => v.parse().map(Some).map_err(|_| {
+            format!(
+                "{name} must be one of {}, not `{v}`",
+                allowed.into_iter().collect::<Vec<_>>().join(", ")
+            )
+        }),
+    }
 }
 
 impl SearchArgs {
@@ -166,13 +211,6 @@ impl SearchArgs {
         {
             return Err("min_duration_sec must not be greater than max_duration_sec".into());
         }
-        let checked = |name: &str, value: &Option<String>, allowed: &[&str]| match value {
-            Some(v) if !allowed.contains(&v.as_str()) => Err(format!(
-                "{name} must be one of {}, not `{v}`",
-                allowed.join(", ")
-            )),
-            v => Ok(v.clone()),
-        };
         let folder = match self.folder.as_deref().map(str::trim) {
             Some("") => return Err("folder must not be empty".into()),
             Some(f) => Some(PathBuf::from(f)),
@@ -182,9 +220,13 @@ impl SearchArgs {
             min_duration_sec: self.min_duration_sec,
             max_duration_sec: self.max_duration_sec,
             folder,
-            watch_state: checked("watch_state", &self.watch_state, &WATCH_STATES)?,
+            watch_state: checked(
+                "watch_state",
+                &self.watch_state,
+                WatchState::ALL.map(WatchState::as_str),
+            )?,
             favorite: self.favorite.unwrap_or(false),
-            sort: checked("sort", &self.sort, &SEARCH_SORTS)?,
+            sort: checked("sort", &self.sort, SearchSort::ALL.map(SearchSort::as_str))?,
         })
     }
 }

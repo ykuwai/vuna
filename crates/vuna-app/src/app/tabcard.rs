@@ -35,7 +35,7 @@ impl App {
                     return;
                 }
                 let page = self.browse[i].page().clone();
-                card.set_kind(crate::browse::page_kind(&page));
+                card.set_kind(page.kind());
                 card.set_title(self.browse_title(&page).into());
                 card.set_detail(match &page {
                     crate::home::Page::Folder(dir) => dir.display().to_string().into(),

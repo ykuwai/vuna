@@ -7,13 +7,63 @@
 //! the command is a shortcut). Nothing is remembered: every opening starts from scratch.
 
 use super::App;
+use crate::codes::named_enum;
 use crate::folder::file_name;
 use crate::home::Page;
-use crate::keys;
 use crate::{Icons, PaletteRow, PaletteState};
 use slint::{ComponentHandle, Image, Model, ModelRc, VecModel};
 use std::path::PathBuf;
-use vuna_core::{PlayerCommand, TabId};
+use std::time::Instant;
+use vuna_core::{BrowseKind, TabId, Theme as Mode};
+
+named_enum! {
+    /// The commands of the catalogue in `palette.slint`, by the id it lists them under.
+    PaletteCommand {
+        OpenFile = "open-file",
+        Home = "home",
+        History = "history",
+        Library = "library",
+        Favorites = "favorites",
+        AddFolder = "add-folder",
+        Settings = "settings",
+        Sidebar = "sidebar",
+        ThemeSystem = "theme-system",
+        ThemeLight = "theme-light",
+        ThemeDark = "theme-dark",
+        ZoomIn = "zoom-in",
+        ZoomOut = "zoom-out",
+        ZoomReset = "zoom-reset",
+        Shortcuts = "shortcuts",
+        Fullscreen = "fullscreen",
+        PlayPause = "play-pause",
+        Mute = "mute",
+        SpeedUp = "speed-up",
+        SpeedDown = "speed-down",
+        SpeedNormal = "speed-normal",
+        AutoplayOn = "autoplay-on",
+        AutoplayOff = "autoplay-off",
+        Subtitles = "subtitles",
+        SubtitleTrack = "subtitle-track",
+        AudioTrack = "audio-track",
+        Bookmark = "bookmark",
+        Favorite = "favorite",
+        Scenes = "scenes",
+        Chapters = "chapters",
+        NextVideo = "next-video",
+        PrevVideo = "prev-video",
+        CopyPath = "copy-path",
+        NewTab = "new-tab",
+        NewWindow = "new-window",
+        CloseWindow = "close-window",
+        TabSwitcher = "tab-switcher",
+        Back = "back",
+        Forward = "forward",
+        CloseTab = "close-tab",
+        ReopenTab = "reopen-tab",
+        AiOn = "ai-on",
+        AiOff = "ai-off",
+    }
+}
 
 /// The rows' heights, the same as `RowHeights` in palette.slint.
 const ITEM_H: f32 = 38.0;
@@ -28,24 +78,24 @@ const IDLE_TABS: usize = 5;
 const IDLE_VIDEOS: usize = 5;
 
 /// Commands offered first, before anything is typed: on a video, and on the pages.
-const IDLE_ON_VIDEO: &[&str] = &[
-    "scenes",
-    "bookmark",
-    "speed-up",
-    "subtitles",
-    "fullscreen",
-    "copy-path",
-    "home",
-    "settings",
+const IDLE_ON_VIDEO: &[PaletteCommand] = &[
+    PaletteCommand::Scenes,
+    PaletteCommand::Bookmark,
+    PaletteCommand::SpeedUp,
+    PaletteCommand::Subtitles,
+    PaletteCommand::Fullscreen,
+    PaletteCommand::CopyPath,
+    PaletteCommand::Home,
+    PaletteCommand::Settings,
 ];
-const IDLE_ON_PAGES: &[&str] = &[
-    "open-file",
-    "history",
-    "library",
-    "favorites",
-    "settings",
-    "shortcuts",
-    "sidebar",
+const IDLE_ON_PAGES: &[PaletteCommand] = &[
+    PaletteCommand::OpenFile,
+    PaletteCommand::History,
+    PaletteCommand::Library,
+    PaletteCommand::Favorites,
+    PaletteCommand::Settings,
+    PaletteCommand::Shortcuts,
+    PaletteCommand::Sidebar,
 ];
 
 /// The kinds of rows, in the order they are listed when their best matches tie.
@@ -99,7 +149,9 @@ fn literal(text: &str, cost: i32) -> Field {
 
 #[derive(Clone, Debug)]
 enum Action {
-    Command(String),
+    Command(PaletteCommand),
+    /// A catalogue entry whose id this code does not know: listed, and only logged when run.
+    UnknownCommand(String),
     Tab(TabId),
     Playlist(i64),
     Folder(PathBuf),
@@ -230,7 +282,8 @@ impl App {
         // Closed first, so the palette doesn't fight over the keyboard with what comes next.
         self.palette_close();
         match action {
-            Action::Command(id) => self.palette_command(&id),
+            Action::Command(command) => self.palette_command(command),
+            Action::UnknownCommand(id) => tracing::warn!("palette: unknown command {id}"),
             Action::Tab(id) => self.activate_by_id(id),
             Action::Playlist(id) => self.show_page(Page::Playlist(id)),
             Action::Folder(dir) => self.show_page(Page::Folder(dir)),
@@ -239,8 +292,8 @@ impl App {
     }
 
     /// The rows before anything is typed: which commands come first depends on what shows.
-    fn palette_idle(&self) -> &'static [&'static str] {
-        if self.ui().get_has_media() {
+    fn palette_idle(&self) -> &'static [PaletteCommand] {
+        if self.has_media() {
             IDLE_ON_VIDEO
         } else {
             IDLE_ON_PAGES
@@ -249,28 +302,56 @@ impl App {
 
     /// Whether a command makes sense now (a video-only one on Home, "reopen" with nothing
     /// closed, the theme already in use).
-    fn palette_applies(&self, id: &str) -> bool {
-        let ui = self.ui();
-        let media = ui.get_has_media();
-        match id {
-            "play-pause" | "mute" | "speed-up" | "speed-down" | "speed-normal" | "subtitles"
-            | "subtitle-track" | "audio-track" | "bookmark" | "favorite" | "chapters"
-            | "next-video" | "prev-video" | "copy-path" | "close-tab" => media,
-            "scenes" => media && !ui.get_scenes_done(),
-            "reopen-tab" => !self.closed_tabs.is_empty(),
-            "back" => self.can_step_history(false),
-            "forward" => self.can_step_history(true),
-            "theme-system" => ui.get_theme_mode() != 0,
-            "theme-light" => ui.get_theme_mode() != 1,
-            "theme-dark" => ui.get_theme_mode() != 2,
-            "zoom-in" => ui.get_zoom_percent() < 300,
-            "zoom-out" => ui.get_zoom_percent() > 50,
-            "zoom-reset" => ui.get_zoom_percent() != 100,
-            "autoplay-on" => !self.autoplay_on(),
-            "autoplay-off" => self.autoplay_on(),
-            "ai-on" => !ui.get_mcp_enabled(),
-            "ai-off" => ui.get_mcp_enabled(),
-            _ => true,
+    fn palette_applies(&self, command: PaletteCommand) -> bool {
+        use PaletteCommand as C;
+        let media = self.has_media();
+        let theme = self.prefs.borrow().theme;
+        let ai_on = !self.prefs.borrow().mcp_disabled;
+        match command {
+            C::PlayPause
+            | C::Mute
+            | C::SpeedUp
+            | C::SpeedDown
+            | C::SpeedNormal
+            | C::Subtitles
+            | C::SubtitleTrack
+            | C::AudioTrack
+            | C::Bookmark
+            | C::Favorite
+            | C::Chapters
+            | C::NextVideo
+            | C::PrevVideo
+            | C::CopyPath
+            | C::CloseTab => media,
+            C::Scenes => media && !self.tab().scenes_done,
+            C::ReopenTab => !self.closed_tabs.is_empty(),
+            C::Back => self.can_step_history(false),
+            C::Forward => self.can_step_history(true),
+            C::ThemeSystem => theme != Mode::System,
+            C::ThemeLight => theme != Mode::Light,
+            C::ThemeDark => theme != Mode::Dark,
+            C::ZoomIn => crate::zoom::percent() < 300,
+            C::ZoomOut => crate::zoom::percent() > 50,
+            C::ZoomReset => crate::zoom::percent() != crate::zoom::DEFAULT,
+            C::AutoplayOn => !self.autoplay_on(),
+            C::AutoplayOff => self.autoplay_on(),
+            C::AiOn => !ai_on,
+            C::AiOff => ai_on,
+            // Always on offer.
+            C::OpenFile
+            | C::Home
+            | C::History
+            | C::Library
+            | C::Favorites
+            | C::AddFolder
+            | C::Settings
+            | C::Sidebar
+            | C::Shortcuts
+            | C::Fullscreen
+            | C::NewTab
+            | C::NewWindow
+            | C::CloseWindow
+            | C::TabSwitcher => true,
         }
     }
 
@@ -282,9 +363,11 @@ impl App {
         let mut out = Vec::new();
 
         for c in state.get_commands().iter() {
-            if !self.palette_applies(&c.id) {
-                continue;
-            }
+            let action = match c.id.parse::<PaletteCommand>() {
+                Ok(command) if !self.palette_applies(command) => continue,
+                Ok(command) => Action::Command(command),
+                Err(()) => Action::UnknownCommand(c.id.to_string()),
+            };
             out.push(Entry {
                 group: Group::Command,
                 fields: vec![loose(&c.label), literal(&c.alias, 14)],
@@ -292,21 +375,22 @@ impl App {
                 detail: String::new(),
                 hint: c.hint.to_string(),
                 icon: c.icon.clone(),
-                action: Action::Command(c.id.to_string()),
+                action,
             });
         }
 
         for (n, tab) in self.strip_entries().into_iter().enumerate() {
             let (id, label) = (tab.id, tab.title);
-            let icon = match tab.kind {
-                1 => icons.get_home(),
-                2 => icons.get_library(),
-                3 => icons.get_history(),
-                4 => icons.get_star(),
-                5 => icons.get_folder(),
-                6 => icons.get_playlist(),
-                7 => icons.get_search(),
-                _ => icons.get_movie(),
+            let icon = match tab.page {
+                Some(BrowseKind::Home) => icons.get_home(),
+                Some(BrowseKind::Library) => icons.get_library(),
+                Some(BrowseKind::History) => icons.get_history(),
+                Some(BrowseKind::Favorites) => icons.get_star(),
+                Some(BrowseKind::Folder) => icons.get_folder(),
+                Some(BrowseKind::Playlist) => icons.get_playlist(),
+                Some(BrowseKind::Search) => icons.get_search(),
+                Some(BrowseKind::Duplicates) => icons.get_duplicates_fill(),
+                None => icons.get_movie(),
             };
             out.push(Entry {
                 group: Group::Tab,
@@ -382,68 +466,69 @@ impl App {
         out
     }
 
-    /// Does what the command `id` (from the catalogue in palette.slint) says, through the code
-    /// the shortcut or the menu already uses.
-    fn palette_command(&mut self, id: &str) {
+    /// Does what `command` says, through the code the shortcut or the menu already uses (the
+    /// named actions in `actions.rs`, which the keys call too).
+    fn palette_command(&mut self, command: PaletteCommand) {
+        use PaletteCommand as C;
         let ui = self.ui();
-        // A shortcut's own handler, so the bezel and every rule it has stay the same.
-        let key = |app: &mut App, text: &str, ctrl: bool, shift: bool| {
-            keys::handle(app, text, ctrl, shift, false, false);
-        };
-        match id {
-            "open-file" => self.open_dialog(),
-            "home" => self.show_page(Page::Home),
-            "history" => self.show_page(Page::History),
-            "library" => self.show_page(Page::Library),
-            "favorites" => self.show_page(Page::Favorites),
-            "add-folder" => self.add_folder_dialog(),
-            "settings" => ui.set_prefs_open(true),
-            "autoplay-on" => self.set_autoplay(true),
-            "autoplay-off" => self.set_autoplay(false),
-            "sidebar" => key(self, "b", true, false),
-            "theme-system" => ui.invoke_pick_theme(0),
-            "theme-light" => ui.invoke_pick_theme(1),
-            "theme-dark" => ui.invoke_pick_theme(2),
-            "zoom-in" => self.zoom_step(1),
-            "zoom-out" => self.zoom_step(-1),
-            "zoom-reset" => self.zoom_reset(),
-            "shortcuts" => ui.set_shortcuts_open(true),
-            "fullscreen" => self.toggle_fullscreen(),
-            "play-pause" => key(self, "k", false, false),
-            "mute" => key(self, "m", false, false),
-            "speed-up" => key(self, ">", false, true),
-            "speed-down" => key(self, "<", false, true),
-            "speed-normal" => {
-                self.apply(PlayerCommand::SetSpeed(1.0));
-                self.flash(ui.global::<Icons>().get_speed(), "1x");
+        match command {
+            C::OpenFile => self.open_dialog(),
+            C::Home => self.show_page(Page::Home),
+            C::History => self.show_page(Page::History),
+            C::Library => self.show_page(Page::Library),
+            C::Favorites => self.show_page(Page::Favorites),
+            C::AddFolder => self.add_folder_dialog(),
+            C::Settings => ui.set_prefs_open(true),
+            C::AutoplayOn => self.set_autoplay(true),
+            C::AutoplayOff => self.set_autoplay(false),
+            // Like the keys, these show the controls for a moment.
+            C::Sidebar => {
+                self.last_key = Instant::now();
+                self.toggle_sidebar();
             }
-            "subtitles" => key(self, "c", false, false),
-            "subtitle-track" => key(self, "c", false, true),
-            "audio-track" => key(self, "a", false, false),
-            "bookmark" => key(self, "b", false, false),
-            "favorite" => key(self, "s", false, false),
-            "scenes" => self.detect_scenes(),
-            "chapters" => {
-                ui.set_panel_tab(1);
-                ui.set_panel_open(true);
+            C::ThemeSystem => crate::appearance::choose_mode(&self.prefs, Mode::System),
+            C::ThemeLight => crate::appearance::choose_mode(&self.prefs, Mode::Light),
+            C::ThemeDark => crate::appearance::choose_mode(&self.prefs, Mode::Dark),
+            C::ZoomIn => self.zoom_step(1),
+            C::ZoomOut => self.zoom_step(-1),
+            C::ZoomReset => self.zoom_reset(),
+            C::Shortcuts => ui.set_shortcuts_open(true),
+            C::Fullscreen => self.toggle_fullscreen(),
+            C::PlayPause => self.run_player_shortcut(App::toggle_pause_with_bezel),
+            C::Mute => self.run_player_shortcut(App::toggle_mute_with_bezel),
+            C::SpeedUp => self.run_player_shortcut(|app| app.step_speed_with_bezel(true)),
+            C::SpeedDown => self.run_player_shortcut(|app| app.step_speed_with_bezel(false)),
+            C::SpeedNormal => self.normal_speed_with_bezel(),
+            C::Subtitles => self.run_player_shortcut(App::toggle_subtitles_with_bezel),
+            C::SubtitleTrack => self.run_player_shortcut(App::cycle_subtitle_with_bezel),
+            C::AudioTrack => self.run_player_shortcut(App::cycle_audio_with_bezel),
+            C::Bookmark => self.run_player_shortcut(App::bookmark_with_bezel),
+            C::Favorite => self.run_player_shortcut(App::toggle_favorite_current),
+            C::Scenes => self.detect_scenes(),
+            C::Chapters => self.show_chapters(),
+            C::NextVideo => self.run_player_shortcut(|app| {
+                app.open_sibling(1);
+            }),
+            C::PrevVideo => self.run_player_shortcut(|app| {
+                app.open_sibling(-1);
+            }),
+            C::CopyPath => {
+                self.last_key = Instant::now();
+                self.copy_current_path();
             }
-            "next-video" => key(self, "n", false, true),
-            "prev-video" => key(self, "p", false, true),
-            "copy-path" => key(self, "c", true, true),
-            "close-tab" => self.close_front_tab(),
-            "reopen-tab" => self.reopen_closed_tab(),
-            "new-tab" => self.new_browse_tab(),
-            "new-window" => self.new_window(),
-            "close-window" => self.close_this_window(),
-            "tab-switcher" => self.palette_open_tabs(),
-            "back" => {
+            C::CloseTab => self.close_front_tab(),
+            C::ReopenTab => self.reopen_closed_tab(),
+            C::NewTab => self.new_browse_tab(),
+            C::NewWindow => self.new_window(),
+            C::CloseWindow => self.close_this_window(),
+            C::TabSwitcher => self.palette_open_tabs(),
+            C::Back => {
                 self.history_step(false);
             }
-            "forward" => {
+            C::Forward => {
                 self.history_step(true);
             }
-            "ai-on" | "ai-off" => ui.invoke_toggle_mcp(),
-            other => tracing::warn!("palette: unknown command {other}"),
+            C::AiOn | C::AiOff => ui.invoke_toggle_mcp(),
         }
     }
 }
@@ -454,7 +539,7 @@ impl Palette {
     fn rank(
         &self,
         query: &str,
-        idle_commands: &[&str],
+        idle_commands: &[PaletteCommand],
         labels: &[String; 5],
     ) -> (Vec<PaletteRow>, Vec<Option<Action>>, f32) {
         let terms: Vec<Vec<char>> = norm(query)
@@ -794,21 +879,48 @@ mod tests {
     }
 
     #[test]
+    fn every_id_of_the_catalogue_is_a_command() {
+        let catalogue = include_str!("../../ui/palette.slint");
+        let mut seen = 0;
+        for line in catalogue.lines() {
+            let Some(rest) = line.trim_start().strip_prefix("{ id: \"") else {
+                continue;
+            };
+            let id = rest.split('"').next().unwrap();
+            assert!(id.parse::<PaletteCommand>().is_ok(), "unknown id {id}");
+            seen += 1;
+        }
+        assert_eq!(seen, PaletteCommand::ALL.len());
+    }
+
+    #[test]
     fn sections_follow_their_best_match() {
-        let entry = |group, label: &str| Entry {
+        let entry = |group, label: &str, action| Entry {
             group,
             label: label.into(),
             detail: String::new(),
             hint: String::new(),
             icon: Image::default(),
             fields: vec![loose(label)],
-            action: Action::Command(label.into()),
+            action,
         };
         let palette = Palette {
             entries: vec![
-                entry(Group::Command, "Go to History"),
-                entry(Group::Video, "History of Rome"),
-                entry(Group::Command, "Open settings"),
+                entry(
+                    Group::Command,
+                    "Go to History",
+                    Action::Command(PaletteCommand::History),
+                ),
+                entry(
+                    Group::Video,
+                    "History of Rome",
+                    Action::Video(PathBuf::from("/x/rome.mp4")),
+                ),
+                entry(
+                    Group::Command,
+                    "Open settings",
+                    Action::Command(PaletteCommand::Settings),
+                ),
             ],
             shown: Vec::new(),
             tabs_only: false,
@@ -822,7 +934,7 @@ mod tests {
         assert_eq!(shown.iter().filter(|a| a.is_some()).count(), 2);
         assert_eq!(height, 2.0 * SECTION_H + 2.0 * ITEM_H);
         // Nothing typed: only the commands asked for, and the recent videos.
-        let (rows, _, _) = palette.rank("", &["Open settings"], &labels);
+        let (rows, _, _) = palette.rank("", &[PaletteCommand::Settings], &labels);
         assert_eq!(rows.len(), 4);
         assert_eq!(rows[1].label.as_str(), "Open settings");
         // Nothing found.

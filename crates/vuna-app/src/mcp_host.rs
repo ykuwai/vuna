@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use vuna_core::{AppStatus, Bookmark, PlayerCommand, SeekTarget, TabId, WindowId, WindowStatus};
 use vuna_library::{Library, SearchFilter, SearchSort};
-use vuna_mcp::{Host, SearchHit, SearchOptions};
+use vuna_mcp::{Host, SearchHit, SearchOptions, WatchState};
 
 /// How long an MCP call waits for the UI thread.
 const UI_TIMEOUT: Duration = Duration::from_secs(5);
@@ -224,16 +224,15 @@ fn search_filter(options: &SearchOptions) -> SearchFilter {
         favorite: options.favorite,
         sort: options
             .sort
-            .as_deref()
-            .and_then(SearchSort::from_name)
+            .and_then(|s| SearchSort::from_name(s.as_str()))
             .unwrap_or_default(),
         ..SearchFilter::default()
     };
-    match options.watch_state.as_deref() {
-        Some("unwatched") => filter.states.unwatched = true,
-        Some("in_progress") => filter.states.partial = true,
-        Some("finished") => filter.states.finished = true,
-        _ => {}
+    match options.watch_state {
+        Some(WatchState::Unwatched) => filter.states.unwatched = true,
+        Some(WatchState::InProgress) => filter.states.partial = true,
+        Some(WatchState::Finished) => filter.states.finished = true,
+        None => {}
     }
     filter.normalize();
     filter
@@ -305,7 +304,7 @@ impl App {
         let has_video = if tab.is_some() {
             self.tabs[index].loaded
         } else {
-            self.ui().get_has_media()
+            self.has_media()
         };
         if !has_video {
             return Err("no video is open; use `open` first".into());
@@ -424,7 +423,7 @@ mod tests {
                 tab: home,
                 window: 0,
                 active: !video_in_front,
-                kind: "home".into(),
+                kind: vuna_core::BrowseKind::Home,
                 location: String::new(),
             }],
             windows: Vec::new(),

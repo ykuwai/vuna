@@ -16,7 +16,9 @@ use vuna_core::{
     AppStatus, Bookmark, Chapter, MediaId, MediaInfo, PlayerCommand, PlayerState, SeekTarget,
     TabId, TabStatus, Track, TrackKind, TrackSelection,
 };
-use vuna_mcp::{Error, Host, SearchHit, SearchOptions, ServerConfig, ServerHandle};
+use vuna_mcp::{
+    Error, Host, SearchHit, SearchOptions, SearchSort, ServerConfig, ServerHandle, WatchState,
+};
 
 const TOKEN: &str = "test-token-0123456789";
 
@@ -78,7 +80,7 @@ impl Host for MockHost {
                 tab: 9,
                 window: 1,
                 active: false,
-                kind: "folder".into(),
+                kind: vuna_core::BrowseKind::Folder,
                 location: "/videos".into(),
             }],
             tabs: vec![
@@ -536,9 +538,9 @@ async fn tools_over_mcp() {
                 min_duration_sec: Some(600),
                 max_duration_sec: Some(3600),
                 folder: Some(PathBuf::from("/videos/travel")),
-                watch_state: Some("in_progress".into()),
+                watch_state: Some(WatchState::InProgress),
                 favorite: true,
-                sort: Some("longest".into()),
+                sort: Some(SearchSort::Longest),
             }
         )]
     );

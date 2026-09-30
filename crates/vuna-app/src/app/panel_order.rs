@@ -5,6 +5,7 @@
 //! the window.
 
 use super::App;
+use crate::codes::PanelList;
 use crate::folder;
 use crate::home::{FolderSort, Page};
 use std::path::PathBuf;
@@ -66,13 +67,13 @@ impl App {
         self.sync();
     }
 
-    /// A row was dragged to a new place: `tab` is the panel's list (0 same folder or
-    /// playlist, 2 queue), `from` and `to` are row indices.
-    pub fn reorder_panel(&mut self, tab: i32, from: usize, to: usize) {
+    /// A row was dragged to a new place: `list` is the panel's list (the same folder or
+    /// playlist, or the queue), `from` and `to` are row indices.
+    pub fn reorder_panel(&mut self, list: PanelList, from: usize, to: usize) {
         // Hover previews are keyed by row, which is about to change.
         self.stop_preview();
-        match tab {
-            2 => {
+        match list {
+            PanelList::Queue => {
                 if from < self.queue.len()
                     && to < self.queue.len()
                     && from != to
@@ -81,13 +82,13 @@ impl App {
                     self.queue.insert(to, p);
                 }
             }
-            0 if self.panel_in_playlist() => self.reorder_playlist(from, to),
-            0 => self.reorder_folder(from, to),
-            _ => return,
+            PanelList::Folder if self.panel_in_playlist() => self.reorder_playlist(from, to),
+            PanelList::Folder => self.reorder_folder(from, to),
+            PanelList::Chapters => return,
         }
-        self.reveal_quiet.set(true);
+        self.view.reveal_quiet.set(true);
         self.sync();
-        self.reveal_quiet.set(false);
+        self.view.reveal_quiet.set(false);
     }
 
     /// Drags in the folder list: the order shown becomes the folder's own order, kept in the

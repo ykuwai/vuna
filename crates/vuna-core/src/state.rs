@@ -22,7 +22,7 @@ pub struct PlayerState {
     pub eof: bool,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct MediaInfo {
     pub path: PathBuf,
     pub title: String,
@@ -53,6 +53,27 @@ pub enum TrackKind {
     Video,
     Audio,
     Subtitle,
+}
+
+impl TrackKind {
+    /// The mpv property that selects a track of this kind.
+    pub fn mpv_property(self) -> &'static str {
+        match self {
+            TrackKind::Subtitle => "sid",
+            TrackKind::Audio => "aid",
+            TrackKind::Video => "vid",
+        }
+    }
+
+    /// The kind for the `type` of an entry of mpv's `track-list`; `None` for kinds vuna ignores.
+    pub fn from_mpv(kind: &str) -> Option<Self> {
+        match kind {
+            "video" => Some(TrackKind::Video),
+            "audio" => Some(TrackKind::Audio),
+            "sub" => Some(TrackKind::Subtitle),
+            _ => None,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -105,6 +126,47 @@ pub struct WindowStatus {
     pub active: bool,
 }
 
+/// The page a browse tab shows. Serialized as the lower-case name (`home`, `library`, ...), which
+/// is what `get_status` reports.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum BrowseKind {
+    Home,
+    Library,
+    History,
+    Favorites,
+    Duplicates,
+    Folder,
+    Playlist,
+    Search,
+}
+
+impl BrowseKind {
+    pub const ALL: [BrowseKind; 8] = [
+        BrowseKind::Home,
+        BrowseKind::Library,
+        BrowseKind::History,
+        BrowseKind::Favorites,
+        BrowseKind::Duplicates,
+        BrowseKind::Folder,
+        BrowseKind::Playlist,
+        BrowseKind::Search,
+    ];
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            BrowseKind::Home => "home",
+            BrowseKind::Library => "library",
+            BrowseKind::History => "history",
+            BrowseKind::Favorites => "favorites",
+            BrowseKind::Duplicates => "duplicates",
+            BrowseKind::Folder => "folder",
+            BrowseKind::Playlist => "playlist",
+            BrowseKind::Search => "search",
+        }
+    }
+}
+
 /// A tab that shows a page instead of a video.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct BrowseTabStatus {
@@ -114,8 +176,7 @@ pub struct BrowseTabStatus {
     pub window: WindowId,
     /// The browse tab in front of the most recently used window (no video tab is shown then).
     pub active: bool,
-    /// `home`, `library`, `history`, `favorites`, `folder`, `playlist` or `search`.
-    pub kind: String,
+    pub kind: BrowseKind,
     /// The folder path, the playlist id or the search text; empty for the other kinds.
     pub location: String,
 }
@@ -134,5 +195,20 @@ pub struct TabStatus {
 impl AppStatus {
     pub fn active(&self) -> Option<&TabStatus> {
         self.tabs.iter().find(|t| t.active)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn browse_kind_serializes_as_its_name() {
+        for kind in BrowseKind::ALL {
+            assert_eq!(
+                serde_json::to_string(&kind).unwrap(),
+                format!("\"{}\"", kind.as_str())
+            );
+        }
     }
 }

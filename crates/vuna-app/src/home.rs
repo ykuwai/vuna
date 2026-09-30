@@ -4,7 +4,7 @@
 use crate::folder::{canonical, file_name, now_secs, stem_title, subfolders, videos_in};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use vuna_core::MediaId;
+use vuna_core::{BrowseKind, MediaId};
 use vuna_library::{Library, SearchFilter};
 
 /// Cards in Home's "recently watched" row.
@@ -14,8 +14,6 @@ pub const HOME_FOLDERS: usize = 4;
 pub const FOLDER_PREVIEW: usize = 5;
 /// Folders in Home's "next episodes" row (D-044).
 pub const NEXT_UP_CARDS: usize = 8;
-/// The card section number the UI uses for that row (see `App::home_entry`).
-pub const NEXT_UP_SECTION: i32 = -4;
 /// A video counts as watched to the end from this fraction of its length.
 const FINISHED_FRACTION: f64 = 0.9;
 /// Only folders where something was finished within this many days get a next episode.
@@ -44,6 +42,41 @@ pub enum Page {
     /// ordered by the filter (D-059). Both belong to the page, so back and forward and tab
     /// switches keep them.
     Search(String, SearchFilter),
+}
+
+impl Page {
+    /// The kind of page, as `get_status` reports it.
+    pub fn browse_kind(&self) -> BrowseKind {
+        match self {
+            Page::Home => BrowseKind::Home,
+            Page::History => BrowseKind::History,
+            Page::Folder(_) => BrowseKind::Folder,
+            Page::Favorites => BrowseKind::Favorites,
+            Page::Playlist(_) => BrowseKind::Playlist,
+            Page::Library => BrowseKind::Library,
+            Page::Duplicates => BrowseKind::Duplicates,
+            Page::Search(..) => BrowseKind::Search,
+        }
+    }
+
+    /// The number the tab strip and the tab card draw the page's icon by (see
+    /// `browse::kind_code`; 0 is a video tab).
+    pub fn kind(&self) -> i32 {
+        crate::browse::kind_code(Some(self.browse_kind()))
+    }
+
+    /// The page the sidebar entry `nav` opens (the `home-nav` callback and the "open in new
+    /// tab" menu of the sidebar share the numbers; the odd ones are the entries' outlined
+    /// icons). Anything else is Home.
+    pub fn from_nav(nav: i32) -> Page {
+        match nav {
+            1 => Page::History,
+            3 => Page::Favorites,
+            5 => Page::Library,
+            7 => Page::Duplicates,
+            _ => Page::Home,
+        }
+    }
 }
 
 /// How a folder page orders its videos (subfolders are always by name). Remembered per folder.

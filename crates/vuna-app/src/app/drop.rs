@@ -7,6 +7,7 @@
 
 use super::{App, SUBTITLE_EXTENSIONS, has_extension};
 use crate::Strings;
+use crate::codes::{DropMode, Section};
 use crate::home::Page;
 use slint::ComponentHandle;
 use slint::winit_030::WinitWindowAccessor;
@@ -36,9 +37,6 @@ pub struct DropState {
     /// is under the pointer (see `settle_sidebar_drop`).
     over_sidebar: Option<Vec<PathBuf>>,
 }
-
-/// `VideoDrag.section` for files from another app: no card to draw under the pointer.
-pub const FROM_OUTSIDE: i32 = -99;
 
 /// How long the sidebar rows get to notice a drop position before it's read back.
 const SETTLE: Duration = Duration::from_millis(80);
@@ -134,7 +132,7 @@ impl App {
         }
         self.drop.over_sidebar = Some(vec![path.to_path_buf()]);
         let drag = ui.global::<crate::VideoDrag>();
-        drag.set_section(FROM_OUTSIDE);
+        drag.set_section(Section::Outside.to_i32());
         drag.set_target(-1);
         drag.set_x(x as f32);
         drag.set_y(y as f32);
@@ -245,20 +243,18 @@ impl App {
             .filter(|p| !saved.contains(p))
             .map(|p| crate::folder::file_name(p).into())
             .collect();
-        // 0 play, 1 add folders to the sidebar, 2 open a folder that is already there,
-        // 3 add the videos to the playlist on screen.
         let playlist = self.shown_playlist();
         let mode = if !incoming.is_empty() {
-            1
+            DropMode::AddFolders
         } else if !folders.is_empty() {
-            2
+            DropMode::OpenFolder
         } else if playlist.is_some() {
-            3
+            DropMode::AddToPlaylist
         } else {
-            0
+            DropMode::Play
         };
         ui.set_drop_playlist(playlist.map(|(_, n)| n).unwrap_or_default().into());
-        ui.set_drop_mode(mode);
+        ui.set_drop_mode(mode.to_i32());
         ui.set_drop_folders(slint::ModelRc::new(slint::VecModel::from(incoming)));
         ui.set_drop_hover(!self.drop.hovering.is_empty());
     }

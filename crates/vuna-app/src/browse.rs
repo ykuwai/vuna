@@ -4,7 +4,7 @@
 //! show after a close, the strip's order) live here so they can be tested without a window.
 
 use crate::home::Page;
-use vuna_core::TabId;
+use vuna_core::{BrowseKind, TabId};
 
 /// Most pages a browse tab remembers for going back.
 const HISTORY_LIMIT: usize = 100;
@@ -178,18 +178,20 @@ pub fn strip_order(browse: &[(usize, u64)], videos: &[(usize, u64)]) -> Vec<TabR
     all.into_iter().map(|(_, r)| r).collect()
 }
 
-/// The page's kind, for the tab's icon: 1 Home, 2 Library, 3 History, 4 Favorites, 5 folder,
-/// 6 playlist, 7 search, 8 duplicates (0 is a video tab).
-pub fn page_kind(page: &Page) -> i32 {
-    match page {
-        Page::Home => 1,
-        Page::Library => 2,
-        Page::History => 3,
-        Page::Favorites => 4,
-        Page::Folder(_) => 5,
-        Page::Playlist(_) => 6,
-        Page::Search(..) => 7,
-        Page::Duplicates => 8,
+/// The kind of a strip tab as the UI numbers it, for the tab's icon: 1 Home, 2 Library,
+/// 3 History, 4 Favorites, 5 folder, 6 playlist, 7 search, 8 duplicates; `None` is a video tab
+/// (0).
+pub fn kind_code(kind: Option<BrowseKind>) -> i32 {
+    match kind {
+        None => 0,
+        Some(BrowseKind::Home) => 1,
+        Some(BrowseKind::Library) => 2,
+        Some(BrowseKind::History) => 3,
+        Some(BrowseKind::Favorites) => 4,
+        Some(BrowseKind::Folder) => 5,
+        Some(BrowseKind::Playlist) => 6,
+        Some(BrowseKind::Search) => 7,
+        Some(BrowseKind::Duplicates) => 8,
     }
 }
 
@@ -361,12 +363,21 @@ mod tests {
 
     #[test]
     fn kinds_tell_the_icon() {
-        assert_eq!(page_kind(&Page::Home), 1);
-        assert_eq!(page_kind(&folder("/a")), 5);
-        assert_eq!(
-            page_kind(&Page::Search(String::new(), Default::default())),
-            7
-        );
+        assert_eq!(Page::Home.kind(), 1);
+        assert_eq!(folder("/a").kind(), 5);
+        assert_eq!(Page::Search(String::new(), Default::default()).kind(), 7);
+        assert_eq!(Page::Duplicates.kind(), 8);
+        assert_eq!(kind_code(None), 0);
+    }
+
+    #[test]
+    fn nav_entries_open_their_pages() {
+        assert_eq!(Page::from_nav(0), Page::Home);
+        assert_eq!(Page::from_nav(1), Page::History);
+        assert_eq!(Page::from_nav(3), Page::Favorites);
+        assert_eq!(Page::from_nav(5), Page::Library);
+        assert_eq!(Page::from_nav(7), Page::Duplicates);
+        assert_eq!(Page::from_nav(2), Page::Home);
     }
 
     #[test]

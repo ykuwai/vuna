@@ -12,18 +12,18 @@ use vuna_core::Clock;
 /// A browse tab that comes to the front gets its scroll position back, once the data of its
 /// page is in the window (before that the page is too short to scroll to it).
 pub(super) fn apply_pending_scroll(app: &App) {
-    let Some(y) = app.pending_scroll.get() else {
+    let Some(y) = app.view.pending_scroll.get() else {
         return;
     };
     if !app.showing_home {
         return;
     }
     let loaded = app.home.lock().unwrap().page == app.page
-        && app.home_applied_page.borrow().as_ref() == Some(&app.page);
+        && app.view.home_applied_page.borrow().as_ref() == Some(&app.page);
     if !loaded && app.library.is_some() {
         return;
     }
-    app.pending_scroll.set(None);
+    app.view.pending_scroll.set(None);
     let ui = app.ui();
     // The start view clamps it to the page's height (and again once its content is laid out).
     ui.set_home_restore_y(y);
@@ -69,15 +69,15 @@ pub(super) fn sync_history(app: &App) {
     let strings = ui.global::<Strings>();
     let home = app.home.lock().unwrap();
     // Another page (also another folder) is rebuilt at once, before its data has arrived.
-    let page_changed = app.home_applied_page.borrow().as_ref() != Some(&app.page);
+    let page_changed = app.view.home_applied_page.borrow().as_ref() != Some(&app.page);
     // Fade the content in when the page's identity changes: kind and location, in this tab.
     // Search results keep one identity while the text or filter changes (D-063).
     let fade_key = match &app.page {
         Page::Search(..) => format!("{}:search", app.active_browse),
         other => format!("{}:{:?}", app.active_browse, other),
     };
-    if *app.page_fade_key.borrow() != fade_key {
-        *app.page_fade_key.borrow_mut() = fade_key;
+    if *app.view.page_fade_key.borrow() != fade_key {
+        *app.view.page_fade_key.borrow_mut() = fade_key;
         ui.set_home_fade_serial(ui.get_home_fade_serial() + 1);
     }
     // Whether the page's own lists are for the page being shown yet. While typing, the
@@ -108,12 +108,12 @@ pub(super) fn sync_history(app: &App) {
         AppWindow::set_sidebar_playlists,
         playlists,
     );
-    if home.version == app.home_applied.get() && home.version != 0 && !page_changed {
+    if home.version == app.view.home_applied.get() && home.version != 0 && !page_changed {
         return;
     }
-    app.home_applied.set(home.version);
-    *app.home_applied_page.borrow_mut() = Some(app.page.clone());
-    let mut images = app.thumb_images.borrow_mut();
+    app.view.home_applied.set(home.version);
+    *app.view.home_applied_page.borrow_mut() = Some(app.page.clone());
+    let mut images = app.view.thumb_images.borrow_mut();
     let cards = build_cards(app, &home, &strings, loaded, &mut images);
     let (page_folders, playlist_tiles) = build_page_tiles(&home, &strings, loaded, &mut images);
     drop(images);
@@ -446,7 +446,7 @@ pub(super) fn sync_tree(app: &App) {
     let children = app.tree_children.lock().unwrap();
     let current_dir = app
         .current_path()
-        .filter(|_| ui.get_has_media())
+        .filter(|_| app.has_media())
         .and_then(|p| p.parent().map(|d| d.to_path_buf()));
     let mut rows: Vec<crate::SidebarFolder> = Vec::new();
     let mut paths: Vec<std::path::PathBuf> = Vec::new();
@@ -505,7 +505,7 @@ pub(super) fn sync_tree(app: &App) {
     {
         rows[best].active = true;
     }
-    *app.tree_rows.borrow_mut() = paths;
+    *app.view.tree_rows.borrow_mut() = paths;
     set_model(
         &ui,
         AppWindow::get_saved_folders,

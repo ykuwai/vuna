@@ -4,6 +4,7 @@ use std::path::PathBuf;
 
 use super::App;
 use crate::VideoDrag;
+use crate::codes::Section;
 use slint::ComponentHandle;
 
 /// What the OS drag takes along.
@@ -20,11 +21,11 @@ impl App {
     pub fn carried_files(&self) -> Option<Carried> {
         let ui = self.ui();
         let drag = ui.global::<VideoDrag>();
-        if !drag.get_active() || drag.get_section() == super::drop::FROM_OUTSIDE {
+        if !drag.get_active() {
             return None;
         }
         let index = usize::try_from(drag.get_index()).ok()?;
-        let entry = self.home_entry(drag.get_section(), index)?;
+        let entry = self.home_entry(Section::from_i32(drag.get_section())?, index)?;
         entry.path.is_file().then(|| Carried {
             thumbnail: entry.thumbnail.clone().filter(|p| p.is_file()),
             paths: vec![entry.path],

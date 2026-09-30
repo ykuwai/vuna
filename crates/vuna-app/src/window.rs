@@ -3,6 +3,7 @@
 //! window, the first one too, is built here.
 
 use crate::app::{self, App};
+use crate::codes::{PanelList, ResizeEdge, Section, SettingsPage};
 use crate::windows::{Entry, Shared, WindowId};
 use crate::*;
 use slint::winit_030::{EventResult, WinitWindowAccessor, winit};
@@ -138,7 +139,7 @@ pub fn build(shared: &Rc<Shared>, id: WindowId) -> Result<Entry, slint::Platform
                     }
                     slint::RenderingState::AfterRendering => {
                         pacer.frame_end();
-                        if resize::tracing() {
+                        if resize::trace_enabled() {
                             resize::ui_done();
                             // Runs once the frame has been swapped and control is back on
                             // the event loop.
@@ -341,7 +342,7 @@ pub fn build(shared: &Rc<Shared>, id: WindowId) -> Result<Entry, slint::Platform
             if let E::Resized(_) = event
                 && let Some(ui) = weak.upgrade()
             {
-                if resize::tracing() {
+                if resize::trace_enabled() {
                     trace_flush.start(
                         slint::TimerMode::SingleShot,
                         resize::FLUSH_AFTER,
@@ -460,17 +461,7 @@ pub fn build(shared: &Rc<Shared>, id: WindowId) -> Result<Entry, slint::Platform
             app.last_click = Some(now);
             // Like YouTube: show the play/pause icon right away, but only actually toggle once
             // it is clear this was not the first half of a double click.
-            let ui = app.ui();
-            let icons = ui.global::<Icons>();
-            let was_paused = app.state().paused || app.state().eof;
-            app.flash(
-                if was_paused {
-                    icons.get_play()
-                } else {
-                    icons.get_pause()
-                },
-                "",
-            );
+            app.flash_pause_toggle();
             let a = a.clone();
             click_timer.start(slint::TimerMode::SingleShot, DOUBLE_CLICK, move || {
                 let mut app = a.borrow_mut();
@@ -522,7 +513,7 @@ pub fn build(shared: &Rc<Shared>, id: WindowId) -> Result<Entry, slint::Platform
         let a = app.clone();
         ui.on_panel_rename(move |mode, id, name| {
             let mut app = a.borrow_mut();
-            if mode == 0 {
+            if PanelList::from_i32(mode) == Some(PanelList::Folder) {
                 // The row's path, checked against the folder as it is now.
                 let path = PathBuf::from(id.as_str());
                 if !app.siblings().0.contains(&path) {
@@ -536,18 +527,18 @@ pub fn build(shared: &Rc<Shared>, id: WindowId) -> Result<Entry, slint::Platform
         let a = app.clone();
         ui.on_panel_remove(move |mode, id| {
             let mut app = a.borrow_mut();
-            match mode {
-                1 => {
+            match PanelList::from_i32(mode) {
+                Some(PanelList::Chapters) => {
                     if let Ok(bookmark) = id.parse::<i64>() {
                         app.remove_bookmark(bookmark);
                     }
                 }
-                2 => {
+                Some(PanelList::Queue) => {
                     let path = PathBuf::from(id.as_str());
                     app.queue.retain(|q| *q != path);
                     app.sync();
                 }
-                _ => {}
+                Some(PanelList::Folder) | None => {}
             }
         });
         let a = app.clone();
@@ -564,19 +555,23 @@ pub fn build(shared: &Rc<Shared>, id: WindowId) -> Result<Entry, slint::Platform
         ui.on_panel_pick(move |tab, index| {
             let mut app = a.borrow_mut();
             let index = index as usize;
-            if tab == 0 {
-                let (files, _) = app.siblings();
-                if let Some(path) = files.get(index) {
-                    if app.background_click() {
-                        app.open_in_background(path, None);
-                    } else {
-                        app.open_keeping_context(path);
+            match PanelList::from_i32(tab) {
+                Some(PanelList::Folder) => {
+                    let (files, _) = app.siblings();
+                    if let Some(path) = files.get(index) {
+                        if app.background_click() {
+                            app.open_in_background(path, None);
+                        } else {
+                            app.open_keeping_context(path);
+                        }
                     }
                 }
-            } else if tab == 2 {
-                app.play_queued_or_background(index);
-            } else if let Some(m) = app.tab().markers().get(index) {
-                app.apply(PlayerCommand::Seek(SeekTarget::Absolute(m.time)));
+                Some(PanelList::Queue) => app.play_queued_or_background(index),
+                Some(PanelList::Chapters) | None => {
+                    if let Some(m) = app.tab().markers().get(index) {
+                        app.apply(PlayerCommand::Seek(SeekTarget::Absolute(m.time)));
+                    }
+                }
             }
         });
         let a = app.clone();
@@ -585,18 +580,18 @@ pub fn build(shared: &Rc<Shared>, id: WindowId) -> Result<Entry, slint::Platform
             let ui = app.ui();
             let index = index as usize;
             let st = app.state();
-            match page {
-                1 => {
+            match SettingsPage::from_i32(page) {
+                Some(SettingsPage::Speed) => {
                     if let Some(&s) = vuna_core::command::SPEED_STEPS.get(index) {
                         app.apply(PlayerCommand::SetSpeed(s));
                     }
                 }
-                2 => {
+                Some(SettingsPage::Audio) => {
                     if let Some(t) = st.tracks_of(vuna_core::TrackKind::Audio).nth(index) {
                         app.apply(PlayerCommand::SetAudio(vuna_core::TrackSelection::Id(t.id)));
                     }
                 }
-                3 => {
+                Some(SettingsPage::Subtitles) => {
                     if index == 0 {
                         app.apply(PlayerCommand::SetSubtitleVisible(false));
                     } else if let Some(t) =
@@ -608,9 +603,9 @@ pub fn build(shared: &Rc<Shared>, id: WindowId) -> Result<Entry, slint::Platform
                         app.apply(PlayerCommand::SetSubtitleVisible(true));
                     }
                 }
-                _ => {}
+                Some(SettingsPage::Main) | None => {}
             }
-            ui.set_settings_page(0);
+            ui.set_settings_page(SettingsPage::Main.to_i32());
         });
         let a = app.clone();
         ui.on_seek_hover(move |p| a.borrow_mut().seek_hover(p));
@@ -643,15 +638,15 @@ pub fn build(shared: &Rc<Shared>, id: WindowId) -> Result<Entry, slint::Platform
         let weak = ui.as_weak();
         ui.on_window_resize(move |direction| {
             use winit::window::ResizeDirection as D;
-            let direction = match direction {
-                0 => D::East,
-                1 => D::North,
-                2 => D::NorthEast,
-                3 => D::NorthWest,
-                4 => D::South,
-                5 => D::SouthEast,
-                6 => D::SouthWest,
-                _ => D::West,
+            let direction = match ResizeEdge::from_i32(direction).unwrap_or(ResizeEdge::West) {
+                ResizeEdge::East => D::East,
+                ResizeEdge::North => D::North,
+                ResizeEdge::NorthEast => D::NorthEast,
+                ResizeEdge::NorthWest => D::NorthWest,
+                ResizeEdge::South => D::South,
+                ResizeEdge::SouthEast => D::SouthEast,
+                ResizeEdge::SouthWest => D::SouthWest,
+                ResizeEdge::West => D::West,
             };
             if let Some(ui) = weak.upgrade() {
                 release_pointer_after_wm_grab(&weak);
@@ -776,7 +771,11 @@ pub fn build(shared: &Rc<Shared>, id: WindowId) -> Result<Entry, slint::Platform
         });
         let a = app.clone();
         ui.on_panel_reorder(move |list, from, to| {
-            if let (Ok(from), Ok(to)) = (usize::try_from(from), usize::try_from(to)) {
+            if let (Some(list), Ok(from), Ok(to)) = (
+                PanelList::from_i32(list),
+                usize::try_from(from),
+                usize::try_from(to),
+            ) {
                 a.borrow_mut().reorder_panel(list, from, to);
             }
         });
@@ -832,15 +831,20 @@ pub fn build(shared: &Rc<Shared>, id: WindowId) -> Result<Entry, slint::Platform
     // Home pages: recent cards, folder sections, History and folder pages.
     {
         let a = app.clone();
-        ui.on_open_recent(move |i| a.borrow_mut().open_card(-1, i as usize));
+        ui.on_open_recent(move |i| a.borrow_mut().open_card(Section::Recent, i as usize));
         let a = app.clone();
-        ui.on_open_folder_video(move |s, i| a.borrow_mut().open_card(s, i as usize));
+        ui.on_open_folder_video(move |s, i| {
+            if let Some(section) = Section::from_i32(s) {
+                a.borrow_mut().open_card(section, i as usize);
+            }
+        });
         let a = app.clone();
         let edit = ui.global::<CardEdit>();
         edit.on_commit(move |section, index, name| {
             let mut app = a.borrow_mut();
             let ui = app.ui();
-            if let Some(path) = app.home_video(section, index as usize)
+            if let Some(path) = Section::from_i32(section)
+                .and_then(|section| app.home_video(section, index as usize))
                 && app.rename_file_or_explain(&path, &name)
             {
                 app.refresh_history();
@@ -858,16 +862,25 @@ pub fn build(shared: &Rc<Shared>, id: WindowId) -> Result<Entry, slint::Platform
         let a = app.clone();
         ui.global::<VideoDrag>()
             .on_dropped(move |section, index, row| {
-                a.borrow_mut()
-                    .drop_card_on_playlist(section, index as usize, row as usize);
+                if let Some(section) = Section::from_i32(section) {
+                    a.borrow_mut()
+                        .drop_card_on_playlist(section, index as usize, row as usize);
+                }
             });
         let preview = ui.global::<PreviewState>();
         let a = app.clone();
-        preview
-            .on_start(move |s, i, w, h| a.borrow_mut().start_preview(s, i as usize, w, h, false));
+        preview.on_start(move |s, i, w, h| {
+            if let Some(section) = Section::from_i32(s) {
+                a.borrow_mut()
+                    .start_preview(section, i as usize, w, h, false);
+            }
+        });
         let a = app.clone();
         preview.on_start_highlights(move |s, i, w, h| {
-            a.borrow_mut().start_preview(s, i as usize, w, h, true)
+            if let Some(section) = Section::from_i32(s) {
+                a.borrow_mut()
+                    .start_preview(section, i as usize, w, h, true);
+            }
         });
         let a = app.clone();
         preview.on_end(move || a.borrow_mut().stop_preview());
@@ -878,7 +891,7 @@ pub fn build(shared: &Rc<Shared>, id: WindowId) -> Result<Entry, slint::Platform
         let a = app.clone();
         preview.on_toggle_mute(move || a.borrow_mut().toggle_preview_mute());
         let a = app.clone();
-        ui.on_open_page_video(move |i| a.borrow_mut().open_card(-2, i as usize));
+        ui.on_open_page_video(move |i| a.borrow_mut().open_card(Section::PageGrid, i as usize));
         // Search: suggestions (or, on the results page, the results) follow the typing once it
         // pauses for a moment (the search runs on a worker thread); Enter doesn't wait for that.
         let search_timer = Rc::new(slint::Timer::default());
@@ -921,16 +934,7 @@ pub fn build(shared: &Rc<Shared>, id: WindowId) -> Result<Entry, slint::Platform
             }
         });
         let a = app.clone();
-        ui.on_home_nav(move |p| {
-            let page = match p {
-                1 => home::Page::History,
-                3 => home::Page::Favorites,
-                5 => home::Page::Library,
-                7 => home::Page::Duplicates,
-                _ => home::Page::Home,
-            };
-            a.borrow_mut().show_page(page);
-        });
+        ui.on_home_nav(move |p| a.borrow_mut().show_page(home::Page::from_nav(p)));
         // The duplicates page (D-069).
         {
             let state = ui.global::<crate::DupeState>();
@@ -956,7 +960,8 @@ pub fn build(shared: &Rc<Shared>, id: WindowId) -> Result<Entry, slint::Platform
             });
             let a = app.clone();
             state.on_copy_menu(move |g, c, x, y| {
-                a.borrow_mut().open_menu("dupe-copy", g, c, x, y);
+                a.borrow_mut()
+                    .open_menu(app::MenuKind::DupeCopy, g, c, x, y);
             });
             let a = app.clone();
             state.on_confirm_yes(move || a.borrow_mut().dupe_confirm_yes());
@@ -1034,10 +1039,10 @@ pub fn build(shared: &Rc<Shared>, id: WindowId) -> Result<Entry, slint::Platform
         let a = app.clone();
         ui.on_remove_recent(move |i| {
             // Home and the Library page remove from their history row; History from its grid.
-            let section = if matches!(a.borrow().ui().get_home_page(), 0 | 5) {
-                -1
+            let section = if matches!(a.borrow().page, home::Page::Home | home::Page::Library) {
+                Section::Recent
             } else {
-                -2
+                Section::PageGrid
             };
             a.borrow_mut().remove_recent(section, i as usize);
         });
@@ -1060,7 +1065,9 @@ pub fn build(shared: &Rc<Shared>, id: WindowId) -> Result<Entry, slint::Platform
     {
         let a = app.clone();
         ui.on_menu_request(move |kind, first, second, x, y| {
-            a.borrow_mut().open_menu(&kind, first, second, x, y);
+            if let Ok(kind) = kind.parse::<app::MenuKind>() {
+                a.borrow_mut().open_menu(kind, first, second, x, y);
+            }
         });
         let a = app.clone();
         ui.on_menu_activate(move |action, arg| a.borrow_mut().menu_action(&action, arg));

@@ -17,8 +17,6 @@ pub use trace::{FLUSH_AFTER, flush, frame_begin, presented, ui_done, video_done}
 // Until window.rs calls it by this name, only the alias below is used.
 #[allow(unused_imports)]
 pub use trace::trace_enabled;
-/// The old name of [`trace_enabled`], for callers not switched yet.
-pub use trace::trace_enabled as tracing;
 
 use crate::{AppWindow, WindowResize};
 use slint::ComponentHandle;

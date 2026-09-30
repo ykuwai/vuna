@@ -9,14 +9,7 @@ pub(super) fn apply_property(st: &mut PlayerState, name: &str, value: PropertyDa
     use PropertyData::*;
     /// The current media entry, created on first use.
     fn m(st: &mut PlayerState) -> &mut MediaInfo {
-        st.media.get_or_insert_with(|| MediaInfo {
-            path: Default::default(),
-            title: String::new(),
-            duration: None,
-            id: None,
-            width: None,
-            height: None,
-        })
+        st.media.get_or_insert_default()
     }
     match (name, value) {
         ("time-pos", Double(v)) => st.position = v,
@@ -63,12 +56,7 @@ fn parse_tracks(json: &str) -> Vec<Track> {
     let raw: Vec<RawTrack> = serde_json::from_str(json).unwrap_or_default();
     raw.into_iter()
         .filter_map(|t| {
-            let kind = match t.kind.as_str() {
-                "video" => TrackKind::Video,
-                "audio" => TrackKind::Audio,
-                "sub" => TrackKind::Subtitle,
-                _ => return None,
-            };
+            let kind = TrackKind::from_mpv(&t.kind)?;
             Some(Track {
                 id: t.id,
                 kind,

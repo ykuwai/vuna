@@ -10,15 +10,15 @@ use crate::Strings;
 use crate::browse::{self, BrowseTab, TabRef};
 use crate::home::Page;
 use slint::ComponentHandle;
-use vuna_core::TabId;
+use vuna_core::{BrowseKind, TabId};
 
 /// A tab as the strip and the palette list it.
 pub struct StripEntry {
     pub id: TabId,
     pub title: String,
     pub active: bool,
-    /// 0 for a video tab, otherwise the page's kind (see `browse::page_kind`).
-    pub kind: i32,
+    /// The page a browse tab shows; `None` for a video tab.
+    pub page: Option<BrowseKind>,
     pub closable: bool,
     /// A video tab that is playing sound right now (the speaker mark of the tab).
     pub playing: bool,
@@ -58,7 +58,7 @@ impl App {
             _ => self.leave_search(),
         }
         self.page = page;
-        self.pending_scroll.set(Some(scroll));
+        self.view.pending_scroll.set(Some(scroll));
     }
 
     /// Alt+Left / Alt+Right on a browse tab: the page before or after in its history. Returns
@@ -199,15 +199,10 @@ impl App {
     /// The `open-in-new-tab` callback of the window (see app.slint for the kinds).
     pub fn open_place_in_new_tab(&mut self, kind: i32, index: usize) {
         let page = match kind {
-            0 => Some(match index {
-                1 => Page::History,
-                3 => Page::Favorites,
-                5 => Page::Library,
-                7 => Page::Duplicates,
-                _ => Page::Home,
-            }),
+            0 => Some(Page::from_nav(index as i32)),
             1 => self.playlist_at(index).map(Page::Playlist),
             2 => self
+                .view
                 .tree_rows
                 .borrow()
                 .get(index)
@@ -396,7 +391,7 @@ impl App {
                         id: t.id,
                         title: self.browse_title(t.page()),
                         active: self.showing_home && i == self.active_browse,
-                        kind: browse::page_kind(t.page()),
+                        page: Some(t.page().browse_kind()),
                         closable: i > 0,
                         playing: false,
                         muted: false,
@@ -408,7 +403,7 @@ impl App {
                         id: t.id,
                         title: t.label(),
                         active: i == self.active && !self.showing_home,
-                        kind: 0,
+                        page: None,
                         closable: true,
                         playing: t.is_playing(),
                         muted: t.state.muted,
@@ -427,25 +422,25 @@ impl App {
     }
 
     /// Where each browse tab is, for the MCP status: `(id, active, kind, location)`.
-    pub fn browse_locations(&self) -> Vec<(TabId, bool, &'static str, String)> {
+    pub fn browse_locations(&self) -> Vec<(TabId, bool, BrowseKind, String)> {
         self.browse
             .iter()
             .enumerate()
             .map(|(i, t)| {
-                let (kind, location) = match t.page() {
-                    Page::Home => ("home", String::new()),
-                    Page::Library => ("library", String::new()),
-                    Page::History => ("history", String::new()),
-                    Page::Duplicates => ("duplicates", String::new()),
-                    Page::Favorites => ("favorites", String::new()),
-                    Page::Folder(d) => ("folder", d.display().to_string()),
-                    Page::Playlist(id) => ("playlist", id.to_string()),
-                    Page::Search(q, _) => ("search", q.clone()),
+                let location = match t.page() {
+                    Page::Folder(d) => d.display().to_string(),
+                    Page::Playlist(id) => id.to_string(),
+                    Page::Search(q, _) => q.clone(),
+                    Page::Home
+                    | Page::Library
+                    | Page::History
+                    | Page::Duplicates
+                    | Page::Favorites => String::new(),
                 };
                 (
                     t.id,
                     self.showing_home && i == self.active_browse,
-                    kind,
+                    t.page().browse_kind(),
                     location,
                 )
             })

@@ -1,5 +1,6 @@
 //! Window-level state: the open tabs and everything about the controls that isn't per video.
 
+mod actions;
 mod autoplay;
 mod dragout;
 mod drop;
@@ -22,7 +23,9 @@ mod tabs;
 
 pub use drop::DropEvent;
 pub use memory::limit_malloc_arenas;
+pub(crate) use menu::MenuKind;
 
+use crate::codes::Section;
 use crate::tab::Tab;
 use crate::{AppWindow, view};
 use slint::winit_030::{WinitWindowAccessor, winit};
@@ -85,72 +88,59 @@ pub struct App {
     /// Shared "a player changed" flag, see `Tab::new`.
     dirty: Arc<AtomicBool>,
 
-    pub last_activity: Instant,
+    last_activity: Instant,
     /// Skips pressed in a row: seconds jumped so far (signed) and when, so the skip cue counts up
     /// "10 seconds", "20 seconds"... like YouTube.
-    pub jump_streak: (f64, Instant),
-    pub last_key: Instant,
-    pub pointer_inside: bool,
+    jump_streak: (f64, Instant),
+    pub(crate) last_key: Instant,
+    pub(crate) pointer_inside: bool,
     /// Where the pointer is in the window (logical), while it is inside.
-    pub pointer: std::rc::Rc<std::cell::Cell<Option<slint::LogicalPosition>>>,
-    pub last_click: Option<Instant>,
+    pub(crate) pointer: std::rc::Rc<std::cell::Cell<Option<slint::LogicalPosition>>>,
+    pub(crate) last_click: Option<Instant>,
     /// Clicks are ignored until then, right after a double click: the window switching to
     /// full screen can deliver one more release event.
-    pub ignore_clicks_until: Instant,
+    pub(crate) ignore_clicks_until: Instant,
     last_scrub: Instant,
     subtitles_lifted: bool,
     /// Videos in the current video's folder (listed on a worker thread).
-    pub folder: Arc<Mutex<Option<FolderListing>>>,
+    folder: Arc<Mutex<Option<FolderListing>>>,
     /// `None` if the database could not be opened; vuna then just doesn't remember things.
-    pub library: Option<Arc<Library>>,
+    pub(crate) library: Option<Arc<Library>>,
     pending_opens: Arc<Mutex<Vec<OpenReady>>>,
     /// Videos autoplay chose for tabs whose video ended, waiting for the UI thread.
     pending_autoplay: Arc<Mutex<Vec<autoplay::Next>>>,
     /// Start position to force for a tab's pending open (Ctrl+Shift+T).
     pub(crate) pending_start: Option<(TabId, f64)>,
     /// Start-screen data (recent videos, last folder), built on a worker thread.
-    pub home: Arc<Mutex<crate::home::HomeData>>,
+    pub(crate) home: Arc<Mutex<crate::home::HomeData>>,
     /// Which Home page is showing (Home, History, a folder): always the page of the browse tab
     /// in front (or the one that was in front last, while a video tab shows). Change it with
     /// `navigate_front` or `replace_page`, which keep the browse tab's history in step.
-    pub page: crate::home::Page,
+    pub(crate) page: crate::home::Page,
     /// Browse tabs (D-056), leftmost first. The first is the permanent Home. Never empty.
-    pub browse: Vec<crate::browse::BrowseTab>,
+    browse: Vec<crate::browse::BrowseTab>,
     /// The browse tab in front, or the one that was in front last while a video tab shows.
-    pub active_browse: usize,
-    /// A scroll position to give the page once its data is in (see `view::apply_pending_scroll`).
-    pub pending_scroll: std::cell::Cell<Option<f32>>,
+    pub(crate) active_browse: usize,
     /// Snapshots for the MCP server's `get_status`: this window's part is refreshed on every
     /// sync.
     status_board: Arc<Mutex<crate::mcp_host::StatusBoard>>,
-    /// Decoded Home thumbnails, so a sync doesn't reload PNGs.
-    pub thumb_images: std::cell::RefCell<std::collections::HashMap<PathBuf, slint::Image>>,
     /// Recently closed tabs (path, position), newest last, for Ctrl+Shift+T.
     closed_tabs: Vec<(PathBuf, f64)>,
-    /// Home data version last pushed to the UI, and the page it was pushed for.
-    pub home_applied: std::cell::Cell<u64>,
-    pub home_applied_page: std::cell::RefCell<Option<crate::home::Page>>,
-    /// Identity of the page last shown, to fade the content when it changes (D-063).
-    pub page_fade_key: std::cell::RefCell<String>,
+    /// What the view last showed (see `view::Cache`).
+    pub(crate) view: view::Cache,
     /// A browse tab is in front, instead of a video tab.
-    pub showing_home: bool,
+    pub(crate) showing_home: bool,
     /// Sidebar folder tree: expanded folders, and subfolder listings (made on a worker thread).
-    pub tree_expanded: std::collections::HashSet<PathBuf>,
+    pub(crate) tree_expanded: std::collections::HashSet<PathBuf>,
     /// Videos to play after the current one (per window, not saved; like YouTube's queue).
-    pub queue: std::collections::VecDeque<PathBuf>,
+    pub(crate) queue: std::collections::VecDeque<PathBuf>,
     /// Files waiting for a thumbnail (queue rows), and whether the worker is running.
     thumb_jobs: Arc<Mutex<std::collections::VecDeque<PathBuf>>>,
     thumb_worker: Arc<AtomicBool>,
-    /// What the side panel's file and queue rows were last built from (see `view::sync`).
-    pub panel_sig: std::cell::Cell<u64>,
-    /// Hash of the same-folder list and the playing video, for scrolling the panel to it.
-    pub reveal_sig: std::cell::Cell<u64>,
-    /// Set while the user's own drag-and-drop reorder is applied: the list must not jump.
-    pub reveal_quiet: std::cell::Cell<bool>,
     /// Settings (shared with main.rs, so neither side saves a stale copy over the other).
-    pub prefs: std::rc::Rc<std::cell::RefCell<crate::prefs::Prefs>>,
+    pub(crate) prefs: std::rc::Rc<std::cell::RefCell<crate::prefs::Prefs>>,
     /// The search box and its results page (see `app/search.rs`).
-    pub search: search::SearchState,
+    search: search::SearchState,
     /// The command palette's rows while it is open (see `app/palette.rs`).
     palette: palette::Palette,
     /// Bumped by every `refresh_history`; see there.
@@ -160,32 +150,31 @@ pub struct App {
     /// What text typed into the menu is for (new playlist, rename).
     menu_input: Option<menu::Input>,
     /// Hover previews on Home cards (created on first hover).
-    pub preview: Option<crate::preview::Preview>,
+    pub(crate) preview: Option<crate::preview::Preview>,
     /// Where each card's preview was left, so hovering it again carries on from there (the
     /// user may have moved it with the card's bar). Forgotten when the page changes.
-    pub preview_left_at: std::collections::HashMap<PathBuf, f64>,
-    pub tree_children: Arc<Mutex<std::collections::HashMap<PathBuf, Vec<PathBuf>>>>,
-    /// Paths of the rows currently shown in the sidebar tree (index = row).
-    pub tree_rows: std::cell::RefCell<Vec<PathBuf>>,
+    preview_left_at: std::collections::HashMap<PathBuf, f64>,
+    pub(crate) tree_children: Arc<Mutex<std::collections::HashMap<PathBuf, Vec<PathBuf>>>>,
     /// Thumbnails, durations and progress for the "same folder" list, by file.
-    pub sibling_thumbs: Arc<Mutex<std::collections::HashMap<PathBuf, crate::home::VideoEntry>>>,
+    pub(crate) sibling_thumbs:
+        Arc<Mutex<std::collections::HashMap<PathBuf, crate::home::VideoEntry>>>,
     /// The folder listing is in an order the user gave by dragging (D-060).
-    pub folder_custom: Arc<AtomicBool>,
+    folder_custom: Arc<AtomicBool>,
     /// The file for which the folder was last re-listed (see `refresh_folder`).
     folder_relisted_for: Option<PathBuf>,
     /// A video marked "not interested" that the folder listing kept only because it was
     /// playing; once another one plays, the folder is listed again without it (D-034).
     folder_kept: Arc<Mutex<Option<PathBuf>>>,
     /// A folder picked in the "Open folder" dialog, waiting for the UI thread.
-    pub folder_queue: Arc<Mutex<Option<PathBuf>>>,
+    pub(crate) folder_queue: Arc<Mutex<Option<PathBuf>>>,
     /// Files picked in this window's file dialog, waiting for the UI thread (`open_dialog`).
-    pub open_queue: Arc<Mutex<Vec<PathBuf>>>,
+    pub(crate) open_queue: Arc<Mutex<Vec<PathBuf>>>,
     /// Closed tabs (and when they closed) wait here: their mpv render contexts must be freed
     /// while the window's GL context is current, which stalls the UI thread for a moment, so
     /// it waits until the tab strip's close animation has played (see `retire_closed_tabs`).
     graveyard: Vec<(Instant, Tab)>,
     /// Players and renderers of tabs that fell asleep, freed on the next frame like `graveyard`.
-    pub retired: Vec<crate::tab::Remains>,
+    pub(crate) retired: Vec<crate::tab::Remains>,
     /// Counts tab switches; `Tab::last_shown` holds its value when the tab was last shown.
     shown_clock: u64,
     /// Files and folders being dragged onto the window, and the drop in progress.
@@ -272,7 +261,6 @@ impl App {
             active: 0,
             browse: vec![home],
             active_browse: 0,
-            pending_scroll: Default::default(),
             ids,
             strip_seq: 1,
             tab_card_frame: None,
@@ -311,9 +299,6 @@ impl App {
             queue: Default::default(),
             thumb_jobs: Arc::default(),
             thumb_worker: Arc::default(),
-            panel_sig: Default::default(),
-            reveal_sig: Default::default(),
-            reveal_quiet: Default::default(),
             home_gen: Arc::default(),
             prefs: shared.prefs.clone(),
             search: Default::default(),
@@ -322,13 +307,9 @@ impl App {
             menu_input: None,
             preview: None,
             preview_left_at: Default::default(),
-            tree_rows: Default::default(),
             showing_home: true,
             closed_tabs: Vec::new(),
-            thumb_images: Default::default(),
-            home_applied: Default::default(),
-            home_applied_page: Default::default(),
-            page_fade_key: Default::default(),
+            view: Default::default(),
         })
     }
 
@@ -357,6 +338,11 @@ impl App {
 
     pub fn tab(&self) -> &Tab {
         &self.tabs[self.active]
+    }
+
+    /// A video tab is in front, so the controls and the player's keys apply.
+    pub fn has_media(&self) -> bool {
+        self.tab().loaded && !self.showing_home
     }
 
     pub fn tab_mut(&mut self) -> &mut Tab {
@@ -409,12 +395,12 @@ impl App {
         self.open_search_result_when_ready();
         self.report_open_tabs();
         self.finish_dupe_cleanups();
-        let lists = (self.home_applied.get(), self.panel_sig.get());
+        let lists = (self.view.home_applied.get(), self.view.panel_sig.get());
         view::sync(self);
         self.sync_dupes();
         // A row playing highlights may be out of sight, or show another video once Home or the
         // side panel was rebuilt.
-        self.check_row_preview(lists != (self.home_applied.get(), self.panel_sig.get()));
+        self.check_row_preview(lists != (self.view.home_applied.get(), self.view.panel_sig.get()));
     }
 
     /// Lists the current video's folder on a worker thread when the folder changes.
@@ -996,7 +982,7 @@ impl App {
 
     /// Sidebar tree: expand or collapse the folder at `row` (its chevron).
     pub fn toggle_tree(&mut self, row: usize) {
-        let Some(dir) = self.tree_rows.borrow().get(row).cloned() else {
+        let Some(dir) = self.view.tree_rows.borrow().get(row).cloned() else {
             return;
         };
         let expand = !self.tree_expanded.contains(&dir);
@@ -1066,7 +1052,7 @@ impl App {
 
     /// Opens the folder at sidebar tree `row` (a folder page on Home).
     pub fn open_tree_row(&mut self, row: usize) {
-        let dir = self.tree_rows.borrow().get(row).cloned();
+        let dir = self.view.tree_rows.borrow().get(row).cloned();
         if let Some(dir) = dir {
             self.show_page(crate::home::Page::Folder(dir));
         }
@@ -1089,40 +1075,40 @@ impl App {
         }
     }
 
-    /// The video behind a Home click: `section` -1 = recent cards, -2 = the page's grid,
-    /// otherwise a folder section on Home.
-    pub fn home_video(&self, section: i32, index: usize) -> Option<PathBuf> {
+    /// The video behind a Home click (`section` as in [`App::home_entry`]).
+    pub fn home_video(&self, section: Section, index: usize) -> Option<PathBuf> {
         self.home_entry(section, index).map(|e| e.path)
     }
 
-    /// A card on Home: `section` -1 is "recently watched", -2 the page's grid, -3 the queue
-    /// (Library page), -4 "next episodes", 0.. a folder. The side panel's rows count too: -10
-    /// is the videos in the same folder, -12 the queue.
-    pub fn home_entry(&self, section: i32, index: usize) -> Option<crate::home::VideoEntry> {
-        if matches!(section, -3 | -10 | -12) {
-            let path = if section == -10 {
-                self.siblings().0.get(index).cloned()?
-            } else {
-                self.queue.get(index).cloned()?
-            };
-            return Some(
-                self.sibling_thumbs
-                    .lock()
-                    .unwrap()
-                    .get(&path)
-                    .cloned()
-                    .unwrap_or_else(|| crate::home::VideoEntry::bare(&path)),
-            );
-        }
-        self.with_home(|home| {
-            let list = match section {
-                -1 => &home.recent,
-                -2 => &home.page_videos,
-                -4 => &home.next_up,
-                s => &home.folders.get(usize::try_from(s).ok()?)?.videos,
-            };
-            list.get(index).cloned()
-        })
+    /// A card on Home (its recent row, the page's grid, the Library page's queue strip, "next
+    /// episodes" or a folder section). The side panel's rows count too: the videos in the same
+    /// folder and the queue.
+    pub fn home_entry(&self, section: Section, index: usize) -> Option<crate::home::VideoEntry> {
+        let path = match section {
+            Section::PanelFolder => self.siblings().0.get(index).cloned()?,
+            Section::Queue | Section::PanelQueue => self.queue.get(index).cloned()?,
+            Section::Recent | Section::PageGrid | Section::NextUp | Section::Folder(_) => {
+                return self.with_home(|home| {
+                    let list = match section {
+                        Section::Recent => &home.recent,
+                        Section::PageGrid => &home.page_videos,
+                        Section::NextUp => &home.next_up,
+                        Section::Folder(n) => &home.folders.get(n)?.videos,
+                        _ => return None,
+                    };
+                    list.get(index).cloned()
+                });
+            }
+            Section::Outside => return None,
+        };
+        Some(
+            self.sibling_thumbs
+                .lock()
+                .unwrap()
+                .get(&path)
+                .cloned()
+                .unwrap_or_else(|| crate::home::VideoEntry::bare(&path)),
+        )
     }
 
     /// This window's part of the MCP status: its tabs, `active` meaning in front here (the
@@ -1156,7 +1142,7 @@ impl App {
                     tab,
                     window: self.window,
                     active,
-                    kind: kind.into(),
+                    kind,
                     location,
                 })
                 .collect(),
@@ -1220,13 +1206,14 @@ impl App {
         });
     }
 
-    /// Forget a video from the watch history (x on its card). `section` as in `home_video`.
-    pub fn remove_recent(&mut self, section: i32, index: usize) {
+    /// Forget a video from the watch history (x on its card): from the page's grid, or else from
+    /// the recent row.
+    pub fn remove_recent(&mut self, section: Section, index: usize) {
         // Previews are named by card index, and the cards after this one move up: a running
         // preview would otherwise carry on under the next card's title.
         self.stop_preview();
         let media = self.with_home(|home| {
-            let list = if section == -2 {
+            let list = if section == Section::PageGrid {
                 &home.page_videos
             } else {
                 &home.recent
@@ -1247,7 +1234,7 @@ impl App {
             // Remove just that row, so the other cards keep their instances and slide into the
             // gap (replacing the whole model would rebuild them in place).
             let ui = self.ui();
-            let model = if section == -2 {
+            let model = if section == Section::PageGrid {
                 ui.get_page_videos()
             } else {
                 ui.get_recent_items()
@@ -1586,7 +1573,7 @@ impl App {
     fn after_tab_switch(&mut self) {
         self.clear_skip_cue();
         let ui = self.ui();
-        ui.set_has_media(self.tab().loaded && !self.showing_home);
+        ui.set_has_media(self.has_media());
         ui.set_thumbnail_ready(false);
         self.reapply_subtitle_lift();
         self.mark_shown();
@@ -1817,7 +1804,7 @@ impl App {
         let paused = self.state().paused;
         let recent = self.last_activity.elapsed() < CONTROLS_TIMEOUT;
         let from_key = self.last_key.elapsed() < CONTROLS_TIMEOUT;
-        let visible = ui.get_has_media()
+        let visible = self.has_media()
             && (paused
                 || ui.get_pointer_over_controls()
                 || ui.get_scrubbing()

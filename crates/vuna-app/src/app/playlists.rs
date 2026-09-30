@@ -7,6 +7,7 @@
 use super::App;
 use super::menu::remember_path;
 use crate::Strings;
+use crate::codes::Section;
 use crate::home::Page;
 use slint::ComponentHandle;
 use std::path::PathBuf;
@@ -193,7 +194,7 @@ impl App {
     }
 
     /// A Home card carried onto a sidebar playlist (`row`, in the sidebar's order).
-    pub fn drop_card_on_playlist(&mut self, section: i32, index: usize, row: usize) {
+    pub fn drop_card_on_playlist(&mut self, section: Section, index: usize, row: usize) {
         let Some(path) = self.home_video(section, index) else {
             return;
         };

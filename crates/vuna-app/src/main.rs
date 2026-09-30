@@ -7,6 +7,7 @@ mod appearance;
 mod browse;
 mod chapter_thumbs;
 mod clipboard;
+mod codes;
 mod dialog;
 mod dragout;
 mod dupes;

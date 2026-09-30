@@ -6,6 +6,7 @@
 
 use super::App;
 use crate::SuggestItem;
+use crate::codes::Section;
 use crate::home::{Page, VideoEntry};
 use slint::{ComponentHandle, ModelRc, VecModel};
 use std::path::PathBuf;
@@ -66,7 +67,7 @@ impl App {
         }
         ui.set_menu_open(false);
         ui.set_settings_open(false);
-        if ui.get_has_media() {
+        if self.has_media() {
             // A video tab has no search box (D-061): go to the browse tab last in front, and
             // focus the box once the title bar has grown its toolbar row back.
             self.enter_browse(self.active_browse);
@@ -258,7 +259,7 @@ impl App {
         };
         self.search.open_when_ready = None;
         if count > 0 {
-            self.open_card(-2, row.min(count - 1));
+            self.open_card(Section::PageGrid, row.min(count - 1));
         }
     }
 

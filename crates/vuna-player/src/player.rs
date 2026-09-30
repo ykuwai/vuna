@@ -374,11 +374,7 @@ impl Player {
     }
 
     fn select(&self, kind: TrackKind, sel: TrackSelection) -> libmpv2::Result<()> {
-        let prop = match kind {
-            TrackKind::Subtitle => "sid",
-            TrackKind::Audio => "aid",
-            TrackKind::Video => "vid",
-        };
+        let prop = kind.mpv_property();
         match sel {
             TrackSelection::Off => self.set_async(prop, "no"),
             TrackSelection::Id(id) => self.set_async(prop, id),
