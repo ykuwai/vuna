@@ -1,0 +1,548 @@
+//! Databases as older builds left them, and what opening them does.
+
+use super::*;
+
+#[test]
+fn newer_schema_is_rejected() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(DB_FILE);
+    Connection::open(&path)
+        .unwrap()
+        .pragma_update(None, "user_version", 99)
+        .unwrap();
+    assert!(matches!(Library::open(&path), Err(Error::Db(_))));
+}
+
+#[test]
+fn next_schema_version_is_rejected() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(DB_FILE);
+    Connection::open(&path)
+        .unwrap()
+        .pragma_update(None, "user_version", schema::LATEST + 1)
+        .unwrap();
+    assert!(matches!(Library::open(&path), Err(Error::Db(_))));
+}
+
+#[test]
+fn v1_database_migrates_in_place() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(DB_FILE);
+    let (a, b) = (id(1), id(2));
+    {
+        // A database as the v1 build left it: the frozen v1 schema, rows without the new columns.
+        let conn = db_at(&path, 1);
+        conn.execute(
+            "INSERT INTO media (id, title, duration, first_seen) VALUES (?1, 'Old', 120.0, 7)",
+            [a.as_str()],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO media_path (media, path, last_seen, seq) VALUES (?1, '/v/old.mkv', 8, 1)",
+            [a.as_str()],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO playback (media, position, duration, updated_at, play_count)
+             VALUES (?1, 33.5, 120.0, 9, 4)",
+            [a.as_str()],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO favorite (media, created_at) VALUES (?1, 10)",
+            [a.as_str()],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO bookmark (media, time, title, note, created_at)
+             VALUES (?1, 12.0, 'kept', 'a note', 11)",
+            [a.as_str()],
+        )
+        .unwrap();
+    }
+
+    let lib = Library::open(&path).unwrap();
+    assert_eq!(pragma::<i64>(&lib, "user_version"), schema::LATEST);
+
+    let hits = lib.search("", 10).unwrap();
+    assert_eq!(hits.len(), 1);
+    let hit = &hits[0];
+    assert_eq!(
+        (&hit.media, hit.path.as_path(), hit.title.as_str()),
+        (&a, Path::new("/v/old.mkv"), "Old")
+    );
+    assert_eq!(
+        (hit.duration, hit.last_opened, hit.thumbnail_time),
+        (Some(120.0), 8, None)
+    );
+    let rec = lib.playback(&a).unwrap().unwrap();
+    assert_eq!((rec.position, rec.play_count), (33.5, 4));
+    assert!(lib.is_favorite(&a).unwrap());
+    let old = lib.bookmarks(&a).unwrap();
+    assert_eq!(old.len(), 1);
+    assert_eq!(
+        (
+            old[0].title.as_deref(),
+            old[0].note.as_deref(),
+            old[0].created_at
+        ),
+        (Some("kept"), Some("a note"), 11)
+    );
+    assert_eq!(
+        old[0].kind,
+        BookmarkKind::User,
+        "v1 bookmarks are user ones"
+    );
+
+    // The new columns work on migrated rows and on new ones.
+    assert_eq!(lib.thumbnail_time(&a).unwrap(), None);
+    lib.set_thumbnail_time(&a, Some(40.0)).unwrap();
+    assert_eq!(lib.search("", 10).unwrap()[0].thumbnail_time, Some(40.0));
+    let scenes = lib.replace_scene_bookmarks(&a, &[5.0, 50.0]).unwrap();
+    assert_eq!(scenes.len(), 2);
+    lib.add_bookmark_kind(&b, 1.0, None, BookmarkKind::Scene)
+        .unwrap();
+    assert_eq!(lib.bookmarks(&b).unwrap()[0].kind, BookmarkKind::Scene);
+    assert_eq!(lib.bookmarks(&a).unwrap().len(), 3);
+
+    // Reopening a migrated database is a no-op.
+    drop(lib);
+    let lib = Library::open(&path).unwrap();
+    assert_eq!(pragma::<i64>(&lib, "user_version"), schema::LATEST);
+    assert_eq!(lib.thumbnail_time(&a).unwrap(), Some(40.0));
+}
+
+#[test]
+fn v2_database_migrates_in_place() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(DB_FILE);
+    let a = id(1);
+    {
+        // A database as the v2 build left it: the frozen v1 + v2 schema.
+        let conn = db_at(&path, 2);
+        conn.execute(
+            "INSERT INTO media (id, title, duration, first_seen, thumb_time)
+             VALUES (?1, 'Old', 120.0, 7, 30.0)",
+            [a.as_str()],
+        )
+        .unwrap();
+        conn.execute(
+            r"INSERT INTO media_path (media, path, last_seen, seq) VALUES
+                 (?1, '/v/old.mkv', 8, 1),
+                 (?1, 'D:\anime\old.mkv', 9, 2)",
+            [a.as_str()],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO channel (path, name, color, sort) VALUES ('/v/pinned', 'Pinned', '#fff', 3)",
+            [],
+        )
+        .unwrap();
+    }
+
+    let lib = Library::open(&path).unwrap();
+    assert_eq!(pragma::<i64>(&lib, "user_version"), schema::LATEST);
+
+    let old = FolderEntry {
+        path: PathBuf::from("/v/pinned"),
+        last_used: 0,
+    };
+    assert_eq!(lib.saved_folders().unwrap(), vec![old.clone()]);
+    let history = lib.history(10, 0).unwrap();
+    assert_eq!(history.len(), 1);
+    assert_eq!(
+        (history[0].path.as_path(), history[0].thumbnail_time),
+        (Path::new(r"D:\anime\old.mkv"), Some(30.0))
+    );
+    assert_eq!(
+        lib.recent_folders(10).unwrap(),
+        vec![
+            FolderEntry {
+                path: PathBuf::from(r"D:\anime"),
+                last_used: 9
+            },
+            FolderEntry {
+                path: PathBuf::from("/v"),
+                last_used: 8
+            },
+        ]
+    );
+
+    // The new table and column work on the migrated database.
+    lib.hide_folder(Path::new("/v")).unwrap();
+    assert_eq!(lib.recent_folders(10).unwrap().len(), 1);
+    let added = lib.save_folder(Path::new("/v")).unwrap();
+    assert!(added.last_used > 0);
+    assert_eq!(lib.recent_folders(10).unwrap().len(), 2, "saving unhides");
+    assert_eq!(lib.saved_folders().unwrap(), vec![old, added.clone()]);
+    let (name, sort): (String, i64) = lib
+        .lock()
+        .query_row(
+            "SELECT name, sort FROM channel WHERE path = '/v'",
+            [],
+            |row| Ok((row.get(0)?, row.get(1)?)),
+        )
+        .unwrap();
+    assert_eq!(
+        (name.as_str(), sort),
+        ("v", 4),
+        "appended after the old sort"
+    );
+
+    // Reopening a migrated database is a no-op.
+    drop(lib);
+    let lib = Library::open(&path).unwrap();
+    assert_eq!(pragma::<i64>(&lib, "user_version"), schema::LATEST);
+    assert_eq!(lib.saved_folders().unwrap().len(), 2);
+}
+
+#[test]
+fn v3_database_migrates_in_place() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(DB_FILE);
+    let (a, b) = (id(1), id(2));
+    {
+        // A database as the v3 build left it: the frozen v1 + v2 + v3 schema.
+        let conn = db_at(&path, 3);
+        for (media, title, file, seq) in [(&a, "A", "/v/a.mkv", 1), (&b, "B", "/v/b.mkv", 2)] {
+            conn.execute(
+                "INSERT INTO media (id, title, duration, first_seen, thumb_time)
+                 VALUES (?1, ?2, 60.0, 7, 5.0)",
+                params![media.as_str(), title],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO media_path (media, path, last_seen, seq) VALUES (?1, ?2, 8, ?3)",
+                params![media.as_str(), file, seq],
+            )
+            .unwrap();
+        }
+        conn.execute(
+            "INSERT INTO favorite (media, created_at) VALUES (?1, 10)",
+            [a.as_str()],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO bookmark (media, time, title, created_at, kind)
+             VALUES (?1, 12.0, 'kept', 11, 'scene')",
+            [a.as_str()],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO hidden_folder (path, hidden_at) VALUES ('/hidden', 12)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO channel (path, name, sort, created_at) VALUES ('/v', 'v', 1, 13)",
+            [],
+        )
+        .unwrap();
+    }
+
+    let lib = Library::open(&path).unwrap();
+    assert_eq!(pragma::<i64>(&lib, "user_version"), schema::LATEST);
+
+    // Old data is intact.
+    assert_eq!(
+        media_ids(&lib.history(10, 0).unwrap()),
+        vec![b.clone(), a.clone()]
+    );
+    assert_eq!(media_ids(&lib.favorites(10, 0).unwrap()), vec![a.clone()]);
+    let bookmarks = lib.bookmarks(&a).unwrap();
+    assert_eq!(
+        (bookmarks[0].title.as_deref(), bookmarks[0].kind),
+        (Some("kept"), BookmarkKind::Scene)
+    );
+    assert_eq!(
+        lib.saved_folders().unwrap(),
+        vec![FolderEntry {
+            path: PathBuf::from("/v"),
+            last_used: 13
+        }]
+    );
+    lib.save_folder(Path::new("/hidden")).unwrap();
+    assert_eq!(lib.saved_folders().unwrap().len(), 2);
+
+    // The new tables work on the migrated database.
+    let list = lib.create_playlist("Mix").unwrap();
+    lib.add_to_playlist(list, &b).unwrap();
+    lib.add_to_playlist(list, &a).unwrap();
+    assert_eq!(
+        media_ids(&lib.playlist_items(list).unwrap()),
+        vec![b.clone(), a.clone()]
+    );
+    assert_eq!(lib.playlists_containing(&a).unwrap(), vec![list]);
+
+    // Reopening a migrated database is a no-op.
+    drop(lib);
+    let lib = Library::open(&path).unwrap();
+    assert_eq!(pragma::<i64>(&lib, "user_version"), schema::LATEST);
+    assert_eq!(lib.playlist_items(list).unwrap().len(), 2);
+}
+
+#[test]
+fn v5_database_migrates_in_place() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(DB_FILE);
+    {
+        // A database as the v5 build left it, with playlists changed at different times.
+        let conn = db_at(&path, 5);
+        for (id, name, updated_at) in [
+            (1, "old", 10),
+            (2, "newest", 30),
+            (3, "tie a", 20),
+            (4, "tie b", 20),
+        ] {
+            conn.execute(
+                "INSERT INTO playlist (id, name, created_at, updated_at) VALUES (?1, ?2, 1, ?3)",
+                params![id, name, updated_at],
+            )
+            .unwrap();
+        }
+    }
+
+    let lib = Library::open(&path).unwrap();
+    assert_eq!(pragma::<i64>(&lib, "user_version"), schema::LATEST);
+    // The order shown before the upgrade (most recently changed first) is kept.
+    let order =
+        |lib: &Library| -> Vec<i64> { lib.playlists().unwrap().iter().map(|p| p.id).collect() };
+    assert_eq!(order(&lib), vec![2, 4, 3, 1]);
+    let new = lib.create_playlist("new").unwrap();
+    assert_eq!(order(&lib), vec![new, 2, 4, 3, 1]);
+    lib.move_playlist(1, 0).unwrap();
+    assert_eq!(order(&lib), vec![1, new, 2, 4, 3]);
+
+    drop(lib);
+    let lib = Library::open(&path).unwrap();
+    assert_eq!(order(&lib), vec![1, new, 2, 4, 3]);
+}
+
+#[test]
+fn v6_database_migrates_in_place() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(DB_FILE);
+    let (a, b) = (id(1), id(2));
+    {
+        // A database as the v6 build left it: every known path came from opening the file.
+        let conn = db_at(&path, 6);
+        for (m, title) in [(&a, "A"), (&b, "B")] {
+            conn.execute(
+                "INSERT INTO media (id, title, first_seen) VALUES (?1, ?2, 1)",
+                params![m.as_str(), title],
+            )
+            .unwrap();
+        }
+        for (m, file, seen, seq) in [
+            (&a, "/v/a.mkv", 10, 1),
+            (&b, "/w/b.mkv", 20, 2),
+            (&a, "/nas/a.mkv", 30, 3),
+        ] {
+            conn.execute(
+                "INSERT INTO media_path (media, path, last_seen, seq) VALUES (?1, ?2, ?3, ?4)",
+                params![m.as_str(), file, seen, seq],
+            )
+            .unwrap();
+        }
+        conn.execute(
+            "INSERT INTO playlist (id, name, created_at, updated_at) VALUES (1, 'P', 1, 1)",
+            [],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO playlist_item (playlist, media, position, added_at) VALUES (1, ?1, 0, 1)",
+            [b.as_str()],
+        )
+        .unwrap();
+    }
+
+    let lib = Library::open(&path).unwrap();
+    assert_eq!(pragma::<i64>(&lib, "user_version"), schema::LATEST);
+    let unwatched: i64 = lib
+        .lock()
+        .query_row(
+            "SELECT COUNT(*) FROM media_path WHERE watched <> 1",
+            [],
+            |row| row.get(0),
+        )
+        .unwrap();
+    assert_eq!(unwatched, 0, "every existing path was opened");
+    // The history and the recent folders read as before.
+    let history = lib.history(10, 0).unwrap();
+    assert_eq!(media_ids(&history), vec![a.clone(), b.clone()]);
+    assert_eq!(history[0].path, PathBuf::from("/nas/a.mkv"));
+    let folders: Vec<PathBuf> = lib
+        .recent_folders(10)
+        .unwrap()
+        .into_iter()
+        .map(|f| f.path)
+        .collect();
+    assert_eq!(
+        folders,
+        vec![
+            PathBuf::from("/nas"),
+            PathBuf::from("/w"),
+            PathBuf::from("/v")
+        ]
+    );
+
+    // A playlist item leaves the history but stays listed.
+    lib.remove_from_history(&b).unwrap();
+    assert_eq!(media_ids(&lib.history(10, 0).unwrap()), vec![a]);
+    assert_eq!(media_ids(&lib.playlist_items(1).unwrap()), vec![b]);
+}
+
+#[test]
+fn v7_database_migrates_in_place() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(DB_FILE);
+    let a = id(1);
+    {
+        let conn = db_at(&path, 7);
+        conn.execute(
+            "INSERT INTO media (id, title, first_seen) VALUES (?1, 'A', 1)",
+            [a.as_str()],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO media_path (media, path, last_seen, seq) VALUES (?1, '/v/a.mkv', 1, 1)",
+            [a.as_str()],
+        )
+        .unwrap();
+    }
+
+    let lib = Library::open(&path).unwrap();
+    assert_eq!(pragma::<i64>(&lib, "user_version"), schema::LATEST);
+    // Nothing is marked after the upgrade; marking works and deleting the media drops it.
+    assert_eq!(lib.not_interested().unwrap(), Vec::<MediaId>::new());
+    lib.set_not_interested(&a, true).unwrap();
+    assert_eq!(
+        lib.not_interested_paths().unwrap(),
+        [PathBuf::from("/v/a.mkv")]
+    );
+    lib.lock()
+        .execute("DELETE FROM media WHERE id = ?1", [a.as_str()])
+        .unwrap();
+    assert!(!lib.is_not_interested(&a).unwrap());
+}
+
+#[test]
+fn v8_database_counts_existing_scene_bookmarks_as_scanned() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(DB_FILE);
+    let (a, b) = (id(1), id(2));
+    {
+        let conn = db_at(&path, 8);
+        for m in [&a, &b] {
+            conn.execute(
+                "INSERT INTO media (id, title, first_seen) VALUES (?1, 'A', 1)",
+                [m.as_str()],
+            )
+            .unwrap();
+        }
+        // `a` was scanned (a scene cut); `b` only has a bookmark of the user's.
+        conn.execute(
+            "INSERT INTO bookmark (media, time, created_at, kind) VALUES (?1, 5.0, 1, 'scene')",
+            [a.as_str()],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO bookmark (media, time, created_at, kind) VALUES (?1, 5.0, 1, 'user')",
+            [b.as_str()],
+        )
+        .unwrap();
+    }
+
+    let lib = Library::open(&path).unwrap();
+    assert_eq!(pragma::<i64>(&lib, "user_version"), schema::LATEST);
+    assert!(lib.scenes_scanned(&a).unwrap());
+    assert!(!lib.scenes_scanned(&b).unwrap());
+}
+
+#[test]
+fn v10_database_gains_the_folder_order_table() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(DB_FILE);
+    let a = id(1);
+    {
+        let conn = db_at(&path, 10);
+        conn.execute(
+            "INSERT INTO media (id, title, first_seen) VALUES (?1, 'Kept', 1)",
+            [a.as_str()],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO folder_speed (path, speed, updated_at) VALUES ('/v', 1.5, 1)",
+            [],
+        )
+        .unwrap();
+    }
+
+    let lib = Library::open(&path).unwrap();
+    assert_eq!(pragma::<i64>(&lib, "user_version"), schema::LATEST);
+    // Old data is untouched and the new table starts empty.
+    assert_eq!(lib.folder_speed(Path::new("/v")).unwrap(), Some(1.5));
+    assert!(lib.folder_order(Path::new("/v")).unwrap().is_empty());
+    lib.set_folder_order(Path::new("/v"), &[PathBuf::from("/v/b.mp4")])
+        .unwrap();
+    assert_eq!(
+        lib.folder_order(Path::new("/v")).unwrap(),
+        [PathBuf::from("/v/b.mp4")]
+    );
+}
+
+#[test]
+fn v11_database_gains_the_file_scan_table() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(DB_FILE);
+    let a = id(1);
+    {
+        let conn = db_at(&path, 11);
+        conn.execute(
+            "INSERT INTO media (id, title, first_seen) VALUES (?1, 'Kept', 1)",
+            [a.as_str()],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO media_path (media, path, last_seen, seq, watched) VALUES (?1, '/v/a.mp4', 1, 1, 1)",
+            [a.as_str()],
+        )
+        .unwrap();
+    }
+
+    let lib = Library::open(&path).unwrap();
+    assert_eq!(pragma::<i64>(&lib, "user_version"), schema::LATEST);
+    // Old data is untouched.
+    assert_eq!(lib.paths(&a).unwrap(), [PathBuf::from("/v/a.mp4")]);
+    // The new table starts empty and takes a row.
+    let count = |lib: &Library| -> i64 {
+        lib.lock()
+            .query_row("SELECT COUNT(*) FROM file_scan", [], |r| r.get(0))
+            .unwrap()
+    };
+    assert_eq!(count(&lib), 0);
+    // Every query on the table is by path, so the primary key is the only index it needs.
+    let indexes: i64 = lib
+        .lock()
+        .query_row(
+            "SELECT COUNT(*) FROM sqlite_master
+             WHERE type = 'index' AND tbl_name = 'file_scan' AND name NOT LIKE 'sqlite_autoindex%'",
+            [],
+            |r| r.get(0),
+        )
+        .unwrap();
+    assert_eq!(indexes, 0);
+    lib.lock()
+        .execute(
+            "INSERT INTO file_scan (path, size, mtime_ns, quick, full, full_algo, scanned_at)
+             VALUES ('/v/a.mp4', 10, 20, ?1, 'abc', 'blake3', 1)",
+            [a.as_str()],
+        )
+        .unwrap();
+    assert_eq!(count(&lib), 1);
+    // Reopening is a no-op and keeps the row.
+    drop(lib);
+    let lib = Library::open(&path).unwrap();
+    assert_eq!(pragma::<i64>(&lib, "user_version"), schema::LATEST);
+    assert_eq!(count(&lib), 1);
+}
