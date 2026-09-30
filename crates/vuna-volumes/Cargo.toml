@@ -1,0 +1,60 @@
+[package]
+name = "vuna-volumes"
+description = "vuna's removable volume monitor: lists USB sticks, SD cards and external drives, reports plug and unplug, asks the OS to eject"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+tracing.workspace = true
+
+# Linux: ejecting goes through UDisks2 on the system bus (the same zbus features the app uses);
+# libc is for poll() on /proc/self/mounts and the optional uevent socket.
+[target.'cfg(target_os = "linux")'.dependencies]
+zbus = { version = "5", default-features = false, features = ["async-io", "blocking-api"] }
+libc = "0.2"
+
+# The extra features cover drive queries, the eject route through Plug and Play, and the hidden
+# window that receives WM_DEVICECHANGE. Diagnostics_Debug is for SetThreadErrorMode, which keeps
+# the "no disk in drive" system dialog from appearing when a card reader is probed.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.60", features = [
+    "Win32_Foundation",
+    "Win32_Graphics_Gdi",
+    "Win32_Security",
+    "Win32_Storage_FileSystem",
+    "Win32_System_IO",
+    "Win32_System_Ioctl",
+    "Win32_System_WindowsProgramming",
+    "Win32_System_LibraryLoader",
+    "Win32_System_Diagnostics_Debug",
+    "Win32_Devices_DeviceAndDriverInstallation",
+    "Win32_Devices_Properties",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+# The same versions winit and vuna-app use.
+[target.'cfg(target_os = "macos")'.dependencies]
+libc = "0.2"
+objc2 = "0.5"
+objc2-foundation = { version = "0.2", features = [
+    "NSArray",
+    "NSDictionary",
+    "NSEnumerator",
+    "NSError",
+    "NSFileManager",
+    "NSGeometry",
+    "NSObject",
+    "NSString",
+    "NSURL",
+    "NSValue",
+] }
+objc2-app-kit = { version = "0.2", features = ["NSWorkspace"] }
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true
