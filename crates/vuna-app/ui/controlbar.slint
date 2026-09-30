@@ -1,0 +1,288 @@
+// The controls along the bottom of a playing video: the seek bar, and the groups of buttons on
+// their translucent round plates (D-050, D-064).
+
+import { AutoplaySwitch, IconButton, VolumeControl } from "controls.slint";
+import { Ease, Theme } from "theme.slint";
+import { Icons } from "icons.slint";
+import { SeekBar, Segment } from "seekbar.slint";
+import { Tip } from "tip.slint";
+
+export component ControlBar inherits Rectangle {
+    in property <bool> controls-visible: true;
+    in property <bool> paused: true;
+    in property <float> progress;
+    in property <string> time-text;
+    in property <string> chapter-title;
+    in property <[Segment]> segments;
+    in property <float> volume: 100;
+    in property <bool> muted;
+    in property <bool> has-subtitles;
+    in property <bool> subtitles-on;
+    in property <bool> fullscreen;
+    in property <bool> autoplay: true;
+    in property <image> thumbnail;
+    in property <bool> thumbnail-ready;
+    in property <float> thumbnail-aspect: 16 / 9;
+    in-out property <bool> panel-open;
+    in-out property <int> panel-tab;
+    in-out property <bool> settings-open;
+    in-out property <int> settings-page;
+    // The pointer is over the bar or one of its controls.
+    out property <bool> hovered: controls-ta.has-hover || seek.active || volume.hovered;
+    out property <bool> scrubbing: seek.scrubbing;
+    // Keys go back to the player after a click on a control.
+    callback focus-keys;
+    callback video-clicked;
+    callback toggle-pause;
+    callback toggle-mute;
+    callback toggle-autoplay;
+    callback toggle-subtitles;
+    callback toggle-fullscreen;
+    callback set-volume <=> volume.set-volume;
+    callback scrub <=> seek.scrub;
+    callback seek-hover(float);
+    callback commit-seek(float);
+    pure callback describe-position(float) -> string;
+
+    height: 120px;
+    opacity: root.controls-visible ? 1 : 0;
+    animate opacity { duration: root.controls-visible ? Theme.show : Theme.hide; easing: root.controls-visible ? Ease.decelerate : Ease.accelerate; }
+
+    // Tracks "pointer is over the controls" and behaves like the video for clicks.
+    controls-ta := TouchArea {
+        clicked => {
+            root.focus-keys();
+            root.video-clicked();
+        }
+    }
+
+    seek := SeekBar {
+        x: 12px;
+        width: parent.width - 24px;
+        // Bar sits just above the plates, inset 12px like YouTube's.
+        y: parent.height - 69px;
+        segments: root.segments;
+        progress: root.progress;
+        thumbnail: root.thumbnail;
+        thumbnail-ready: root.thumbnail-ready;
+        thumbnail-aspect: root.thumbnail-aspect;
+        describe(p) => {
+            root.describe-position(p)
+        }
+        hover(p) => {
+            root.seek-hover(p);
+        }
+        commit(p) => {
+            root.commit-seek(p);
+            root.focus-keys();
+        }
+    }
+
+    // Control groups float on the video, each on its own translucent round plate.
+    HorizontalLayout {
+        x: 12px;
+        width: parent.width - 24px;
+        y: parent.height - 52px;
+        height: 40px;
+        spacing: 8px;
+        alignment: stretch;
+
+        // Play/pause: its own circle.
+        Rectangle {
+            horizontal-stretch: 0;
+            width: 40px;
+            border-radius: 20px;
+            background: Theme.over-plate;
+            IconButton {
+                icon: root.paused ? Icons.play : Icons.pause;
+                icon-size: 30px;
+                label: root.paused ? @tr("Play") : @tr("Pause");
+                key: "k";
+                clicked => {
+                    root.toggle-pause();
+                    root.focus-keys();
+                }
+            }
+        }
+        // Volume: a pill whose slider opens inside it on hover.
+        Rectangle {
+            // Dropped on very narrow bars so the groups never overlap.
+            visible: root.width >= 340px;
+            horizontal-stretch: 0;
+            min-width: root.width >= 340px ? volume.min-width : 0px;
+            max-width: root.width >= 340px ? 10000px : 0px;
+            preferred-width: root.width >= 340px ? volume.preferred-width : 0px;
+            border-radius: 20px;
+            background: Theme.over-plate;
+            volume := VolumeControl {
+                // The slider's 72px would not fit beside the right group below this.
+                can-open: root.width >= 560px;
+                volume: root.volume;
+                muted: root.muted;
+                toggle-mute => {
+                    root.toggle-mute();
+                    root.focus-keys();
+                }
+            }
+        }
+        // Time, with "· Chapter ›" opening the chapter list like YouTube's chapter button.
+        Rectangle {
+            horizontal-stretch: 0;
+            preferred-width: time-row.preferred-width;
+            border-radius: 20px;
+            background: Theme.over-plate;
+            time-row := HorizontalLayout {
+                padding-left: 16px;
+                padding-right: root.chapter-title != "" && root.width >= 600px ? 6px : 16px;
+                spacing: 0px;
+                Text {
+                    horizontal-stretch: 0;
+                    text: root.time-text;
+                    color: Theme.over-time;
+                    font-size: 14px;
+                    font-weight: 500;
+                    vertical-alignment: center;
+                }
+                if root.chapter-title != "" && root.width >= 600px: Rectangle {
+                    horizontal-stretch: 0;
+                    preferred-width: chapter-row.preferred-width + 4px;
+                    chapter-row := HorizontalLayout {
+                        x: 4px;
+                        padding-left: 8px;
+                        padding-right: 4px;
+                        spacing: 2px;
+                        Text {
+                            text: "·  " + root.chapter-title;
+                            color: Theme.over-chapter;
+                            font-size: 13px;
+                            vertical-alignment: center;
+                            overflow: elide;
+                        }
+                        Image {
+                            source: Icons.chevron-right;
+                            width: 18px;
+                            height: 18px;
+                            y: (parent.height - 18px) / 2;
+                            colorize: Theme.over-chevron;
+                        }
+                    }
+                    Rectangle {
+                        x: 4px;
+                        y: 4px;
+                        width: parent.width - 4px;
+                        height: parent.height - 8px;
+                        border-radius: 16px;
+                        background: chapter-ta.has-hover ? Theme.over-hover : transparent;
+                        chapter-ta := TouchArea {
+                            mouse-cursor: MouseCursor.pointer;
+                            clicked => {
+                                root.panel-tab = 1;
+                                root.panel-open = true;
+                                root.focus-keys();
+                            }
+                        }
+                        Tip {
+                            hover: chapter-ta.has-hover;
+                            pressed: chapter-ta.pressed;
+                            text: @tr("Show the chapter list");
+                            side: 1;
+                        }
+                    }
+                }
+            }
+        }
+        Rectangle {
+            horizontal-stretch: 1;
+        }
+        // Right group: one pill for autoplay, the same-folder list, chapters, subtitles, settings and
+        // full screen (D-064).
+        Rectangle {
+            horizontal-stretch: 0;
+            preferred-width: right-row.preferred-width;
+            min-width: right-row.min-width;
+            border-radius: 20px;
+            background: Theme.over-plate;
+            right-row := HorizontalLayout {
+                padding-left: 4px;
+                padding-right: 4px;
+                spacing: 0px;
+                if root.width >= 520px: AutoplaySwitch {
+                    on: root.autoplay;
+                    clicked => {
+                        root.toggle-autoplay();
+                        root.focus-keys();
+                    }
+                }
+                if root.width >= 480px: IconButton {
+                    button-width: 48px;
+                    icon: Icons.folder;
+                    label: root.panel-open && root.panel-tab == 0 ? @tr("Close videos in the same folder") : @tr("Show videos in the same folder");
+                    active: root.panel-open && root.panel-tab == 0;
+                    clicked => {
+                        if root.panel-open && root.panel-tab == 0 {
+                            root.panel-open = false;
+                        } else {
+                            root.panel-tab = 0;
+                            root.panel-open = true;
+                        }
+                        root.focus-keys();
+                    }
+                }
+                if root.width >= 440px: IconButton {
+                    button-width: 48px;
+                    icon: Icons.list;
+                    label: root.panel-open && root.panel-tab == 1 ? @tr("Close the chapter list") : @tr("Show the chapter list");
+                    clicked => {
+                        if root.panel-open && root.panel-tab == 1 {
+                            root.panel-open = false;
+                        } else {
+                            root.panel-tab = 1;
+                            root.panel-open = true;
+                        }
+                        root.focus-keys();
+                    }
+                }
+                if root.has-subtitles && root.width >= 400px: IconButton {
+                    button-width: 48px;
+                    icon: root.subtitles-on ? Icons.cc-on : Icons.cc-off;
+                    label: root.subtitles-on ? @tr("Subtitles off") : @tr("Subtitles on");
+                    key: "c";
+                    clicked => {
+                        root.toggle-subtitles();
+                        root.focus-keys();
+                    }
+                    // Accent underline when subtitles are on (YouTube's red bar).
+                    Rectangle {
+                        visible: root.subtitles-on;
+                        x: (parent.width - 18px) / 2;
+                        y: parent.height - 7px;
+                        width: 18px;
+                        height: 2px;
+                        border-radius: 1px;
+                        background: Theme.accent;
+                    }
+                }
+                IconButton {
+                    button-width: 48px;
+                    icon: Icons.settings;
+                    label: @tr("Playback settings");
+                    clicked => {
+                        root.settings-page = 0;
+                        root.settings-open = !root.settings-open;
+                        root.focus-keys();
+                    }
+                }
+                IconButton {
+                    button-width: 48px;
+                    icon: root.fullscreen ? Icons.fullscreen-exit : Icons.fullscreen;
+                    label: root.fullscreen ? @tr("Exit full screen") : @tr("Full screen");
+                    key: "f";
+                    clicked => {
+                        root.toggle-fullscreen();
+                        root.focus-keys();
+                    }
+                }
+            }
+        }
+    }
+}

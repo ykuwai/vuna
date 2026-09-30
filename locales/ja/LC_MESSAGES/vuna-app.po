@@ -11,31 +11,31 @@ msgctxt "VolumeControl"
 msgid "Mute"
 msgstr "ミュート"
 
-msgctxt "AppWindow"
+msgctxt "ControlBar"
 msgid "Play"
 msgstr "再生"
 
-msgctxt "AppWindow"
+msgctxt "ControlBar"
 msgid "Pause"
 msgstr "一時停止"
 
-msgctxt "AppWindow"
+msgctxt "ControlBar"
 msgid "Subtitles off"
 msgstr "字幕をオフにする"
 
-msgctxt "AppWindow"
+msgctxt "ControlBar"
 msgid "Subtitles on"
 msgstr "字幕をオンにする"
 
-msgctxt "AppWindow"
+msgctxt "ControlBar"
 msgid "Exit full screen"
 msgstr "全画面を終了"
 
-msgctxt "AppWindow"
+msgctxt "ControlBar"
 msgid "Full screen"
 msgstr "全画面"
 
-msgctxt "AppWindow"
+msgctxt "DropOverlay"
 msgid "Drop to play"
 msgstr "ドロップして再生"
 
@@ -679,7 +679,7 @@ msgctxt "Preferences"
 msgid "Off: vuna refuses every request from AI assistants, including reading what is playing or your history."
 msgstr "オフにすると、AI アシスタントからの操作をすべて断ります。再生中の動画や履歴の読み取りも含まれます。"
 
-msgctxt "AppWindow"
+msgctxt "Toasts"
 msgid "An AI assistant made a change"
 msgstr "AI アシスタントが操作しました"
 
@@ -703,11 +703,11 @@ msgctxt "StartScreen"
 msgid "Videos"
 msgstr "動画"
 
-msgctxt "AppWindow"
+msgctxt "DropOverlay"
 msgid "Drop to add to your folders"
 msgstr "ドロップしてフォルダに追加"
 
-msgctxt "AppWindow"
+msgctxt "DropOverlay"
 msgid "Drop to open the folder"
 msgstr "ドロップしてフォルダを開く"
 
@@ -943,11 +943,11 @@ msgctxt "ShortcutsOverlay"
 msgid "Close the search and go back"
 msgstr "検索を閉じて元の画面へ"
 
-msgctxt "AppWindow"
+msgctxt "Toasts"
 msgid "Add to “{}”"
 msgstr "「{}」に追加"
 
-msgctxt "AppWindow"
+msgctxt "Toasts"
 msgid "Drop on a playlist"
 msgstr "プレイリストにドロップして追加"
 
@@ -959,7 +959,7 @@ msgctxt "Strings"
 msgid "Already in “{}”"
 msgstr "すでに「{}」に入っています"
 
-msgctxt "AppWindow"
+msgctxt "DropOverlay"
 msgid "Drop to add to “{}”"
 msgstr "ドロップして「{}」に追加"
 
@@ -1147,15 +1147,15 @@ msgctxt "ShortcutsOverlay"
 msgid "Command palette"
 msgstr "コマンドパレット"
 
-msgctxt "AppWindow"
+msgctxt "ControlBar"
 msgid "Close the chapter list"
 msgstr "チャプター一覧を閉じる"
 
-msgctxt "AppWindow"
+msgctxt "ControlBar"
 msgid "Show the chapter list"
 msgstr "チャプター一覧を表示"
 
-msgctxt "AppWindow"
+msgctxt "ControlBar"
 msgid "Playback settings"
 msgstr "再生の設定"
 
@@ -1187,11 +1187,11 @@ msgctxt "VideoCornerPill"
 msgid "Show the queue"
 msgstr "再生キューを表示"
 
-msgctxt "AppWindow"
+msgctxt "ControlBar"
 msgid "Close videos in the same folder"
 msgstr "同じフォルダの動画を閉じる"
 
-msgctxt "AppWindow"
+msgctxt "ControlBar"
 msgid "Show videos in the same folder"
 msgstr "同じフォルダの動画を表示"
 
@@ -1306,7 +1306,6 @@ msgstr "閉じる"
 msgctxt "ShortcutsOverlay"
 msgid "Close"
 msgstr "閉じる"
-
 
 msgctxt "TitleBar"
 msgid "New tab"

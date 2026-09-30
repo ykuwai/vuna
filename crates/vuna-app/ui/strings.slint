@@ -1,0 +1,81 @@
+// User-facing strings produced from Rust go through here so they are translated too.
+
+export global Strings {
+    out property <string> subtitles-on: @tr("Subtitles on");
+    out property <string> subtitles-off: @tr("Subtitles off");
+    out property <string> no-subtitles: @tr("No subtitles");
+    out property <string> audio: @tr("Audio");
+    out property <string> muted: @tr("Muted");
+    out property <string> video-files: @tr("Videos");
+    out property <string> all-files: @tr("All files");
+    out property <string> normal-speed: @tr("Normal");
+    out property <string> folder-speed: @tr("Speed in this folder");
+    out property <string> off: @tr("Off");
+    out property <string> external-file: @tr("file");
+    out property <string> bookmark: @tr("Bookmark");
+    out property <string> scene: @tr("Scene");
+    out property <string> copied: @tr("Copied");
+    out property <string> path-copied: @tr("Path copied");
+    out property <string> frame-copied: @tr("Copied this scene");
+    out property <string> frame-copy-failed: @tr("Could not copy");
+    out property <string> videos-unit: @tr("videos");
+    out property <string> folders-unit: @tr("folders");
+    out property <string> empty-folder: @tr("Empty");
+    out property <string> scanning: @tr("Finding scenes…");
+    out property <string> scenes-found: @tr("found");
+    out property <string> thumbnail-set: @tr("Set as thumbnail");
+    out property <string> name-invalid: @tr("That name can't be used");
+    out property <string> name-exists: @tr("A file with that name already exists");
+    out property <string> resume-from: @tr("Continue from");
+    out property <string> queued: @tr("Added to queue");
+    out property <string> opened-in-new-tab: @tr("Opened in a new tab");
+    out property <string> already-open: @tr("Already open in a tab");
+    // Names of the browse tabs (D-056).
+    out property <string> tab-home: @tr("Home");
+    out property <string> tab-library: @tr("Library");
+    out property <string> tab-history: @tr("History");
+    out property <string> tab-duplicates: @tr("Duplicates");
+    out property <string> tab-favorites: @tr("Favorites");
+    out property <string> tab-search: @tr("Search");
+    out property <string> tab-playlist: @tr("Playlist");
+    out property <string> playing-next: @tr("Plays next");
+    // The duplicates page (D-069).
+    out property <string> dupes-playing: @tr("That file is open in a tab or window. Close it first and try again.");
+    out property <string> dupes-changed: @tr("The files changed since they were checked, so nothing was moved. Checking again.");
+    out property <string> dupes-linked: @tr("That file has other names, so it stays.");
+    out property <string> dupes-failed: @tr("The trash could not take the file. It is untouched.");
+    out property <string> dupes-nothing: @tr("There is nothing to move.");
+    public pure function dupes-moved(count: int, size: string) -> string {
+        return @tr("Moved {} to the trash, {} freed", count, size);
+    }
+    out property <string> favorited: @tr("Added to favorites");
+    out property <string> unfavorited: @tr("Removed from favorites");
+    out property <string> not-interested: @tr("Marked as not interested");
+    out property <string> interested-again: @tr("No longer marked as not interested");
+    out property <string> added-to-playlist: @tr("Added to playlist");
+    public pure function mcp-port-taken(port: int) -> string {
+        return @tr("AI control couldn't start because port {} is used by another app.", port);
+    }
+    public pure function mcp-failed(reason: string) -> string {
+        return @tr("AI control couldn't start ({}).", reason);
+    }
+    public pure function added-to(name: string) -> string {
+        return @tr("Added to “{}”", name);
+    }
+    public pure function already-in(name: string) -> string {
+        return @tr("Already in “{}”", name);
+    }
+    out property <string> removed-from-playlist: @tr("Removed from playlist");
+    out property <string> folder-added: @tr("Added to your folders");
+    // The note when the whole UI is zoomed, e.g. "Zoom 125%".
+    public pure function zoom-note(percent: int) -> string {
+        return @tr("Zoom {}%", percent);
+    }
+    // The note when the theme is flipped from the keyboard (Ctrl+Shift+L).
+    public pure function theme-note(dark: bool) -> string {
+        return dark ? @tr("Dark theme") : @tr("Light theme");
+    }
+    public pure function seconds(n: int) -> string {
+        return @tr("{} seconds", n);
+    }
+}
