@@ -34,6 +34,7 @@ mod windows;
     target_arch = "wasm32"
 )))]
 mod x11_sync;
+mod x11_util;
 mod zoom;
 
 use std::cell::RefCell;

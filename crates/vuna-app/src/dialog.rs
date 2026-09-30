@@ -17,9 +17,9 @@ pub fn parented(
     ui: &AppWindow,
     dialog: rfd::AsyncFileDialog,
 ) -> (rfd::AsyncFileDialog, Option<u32>) {
-    let parented = ui
-        .window()
-        .with_winit_window(|w: &winit::window::Window| (dialog.clone().set_parent(w), x11_id(w)));
+    let parented = ui.window().with_winit_window(|w: &winit::window::Window| {
+        (dialog.clone().set_parent(w), crate::x11_util::x11_window(w))
+    });
     match parented {
         Some((dialog, xid)) => {
             tracing::debug!("file dialog parent: X11 id {xid:?}");
@@ -29,15 +29,6 @@ pub fn parented(
             tracing::warn!("file dialog without a parent window: no winit window");
             (dialog, None)
         }
-    }
-}
-
-fn x11_id(window: &winit::window::Window) -> Option<u32> {
-    use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
-    match window.window_handle().ok()?.as_raw() {
-        RawWindowHandle::Xlib(h) => u32::try_from(h.window).ok(),
-        RawWindowHandle::Xcb(h) => Some(h.window.get()),
-        _ => None,
     }
 }
 
