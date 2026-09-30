@@ -120,7 +120,7 @@ export component SettingsMenu inherits Rectangle {
     border-radius: 12px;
     background: Theme.over-menu;
     border-width: 1px;
-    border-color: Theme.over-border;
+    border-color: Theme.over-row-hover;
     drop-shadow-blur: 24px;
     drop-shadow-color: Theme.over-shadow;
     clip: true;
@@ -190,7 +190,7 @@ export component SettingsMenu inherits Rectangle {
             }
             Rectangle {
                 height: 1px;
-                background: Theme.over-divider;
+                background: Theme.over-row-hover;
             }
             for item[i] in root.choices: ChoiceRow {
                 item: item;

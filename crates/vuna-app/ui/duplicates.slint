@@ -448,7 +448,7 @@ export component DuplicatesPage inherits VerticalLayout {
 export component DupeConfirm inherits Rectangle {
     property <bool> armed;
     Timer {
-        interval: 450ms;
+        interval: Theme.arm-delay;
         running: true;
         triggered => {
             self.running = false;

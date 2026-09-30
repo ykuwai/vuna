@@ -21,10 +21,15 @@ export global Theme {
     out property <color> accent-fill: root.accent-ink;
     out property <color> accent-fill-hover: root.dark ? root.accent.brighter(8%) : root.accent-on-light.brighter(12%);
     out property <color> accent-fill-pressed: root.dark ? root.accent.darker(20%) : root.accent-on-light.darker(18%);
-    out property <color> on-accent: root.dark ? #0f0f10 : #ffffff;
+    out property <color> on-accent: root.bg;
     // Selected text in text fields.
     out property <color> selection: root.dark ? root.accent.transparentize(55%) : root.accent-on-light.transparentize(72%);
     out property <color> selection-text: #000000;
+    // The accent, faded, for drop zones and edges on the page (the dropped-on card's wash and
+    // its outline; a resize edge under the pointer).
+    out property <color> accent-wash: root.accent-ink.transparentize(90%);
+    out property <color> accent-edge: root.accent-ink.transparentize(40%);
+    out property <color> accent-edge-soft: root.accent-ink.transparentize(50%);
 
     // ---- page: surfaces ----
     out property <color> bg: root.dark ? #0f0f10 : #ffffff;
@@ -43,7 +48,7 @@ export global Theme {
     out property <color> surface-raised: root.dark ? #26262a : #ececef;
     // Context menus.
     out property <color> menu: root.dark ? #1d1d20f5 : #ffffff;
-    out property <color> menu-border: root.dark ? #ffffff1a : #00000014;
+    out property <color> menu-border: root.hover-strong;
     // The rail's tooltips: dark in both themes, as on YouTube.
     out property <color> tooltip: root.dark ? #2b2b30 : #3c3c41;
     out property <color> tooltip-text: root.dark ? #f2f2f3 : #ffffff;
@@ -93,17 +98,17 @@ export global Theme {
     // ---- page: lines ----
     out property <color> divider: root.dark ? #ffffff14 : #0000001a;
     // Outline of dialogs.
-    out property <color> border: root.dark ? #ffffff14 : #0000000f;
+    out property <color> border: root.hover-fill;
     // Keycaps, code blocks.
     out property <color> edge: root.dark ? #ffffff1f : #0000001a;
     // Ghost buttons, unselected accent swatches.
     out property <color> outline: root.dark ? #ffffff26 : #00000029;
     // The big outline button on an empty Home.
-    out property <color> outline-strong: root.dark ? #ffffff2e : #0000002e;
+    out property <color> outline-strong: root.glyph-ghost;
     // "/" and "Enter" key hints.
     out property <color> key-border: root.dark ? #ffffff29 : #00000026;
     // A thin track on the page (the tour's progress).
-    out property <color> rule: root.dark ? #ffffff1a : #00000014;
+    out property <color> rule: root.hover-strong;
 
     // ---- page: fills for states ----
     // From faintest to strongest. On light they are black at a lower alpha: the same step
@@ -151,7 +156,7 @@ export global Theme {
     out property <color> mini-tab: root.dark ? #26262a : #ebebee;
     out property <color> mini-glyph: root.dark ? #ffffff70 : #00000061;
     out property <color> mini-line: root.dark ? #ffffff24 : #0000001a;
-    out property <color> mini-line-soft: root.dark ? #ffffff1c : #00000012;
+    out property <color> mini-line-soft: root.field-hover;
     out property <color> mini-border: root.dark ? #ffffff17 : #00000014;
     out property <color> mini-shadow: root.dark ? #000000c0 : #00000038;
     out property <color> keycap: root.dark ? #2c2c31 : #ffffff;
@@ -185,33 +190,30 @@ export global Theme {
     out property <color> over-hover: #ffffff1a;
     out property <color> over-pressed: #ffffff2e;
     out property <color> over-row-hover: #ffffff14;
-    out property <color> over-divider: #ffffff14;
     out property <color> over-menu: #17171af2;
     out property <color> over-context-menu: #1d1d20f5;   // the right-click menu over video
     out property <color> over-field: #00000066;
-    out property <color> over-border: #ffffff14;
-    out property <color> over-edge: #ffffff1a;
     out property <color> over-dot: #ffffffa6;              // scene marks on the seek bar
     out property <color> over-track-soft: #ffffff40;       // watched bar under thumbnails
-    out property <color> over-track-faint: #ffffff2e;      // the preview's bar at rest
+    out property <color> over-track-faint: root.over-pressed;      // the preview's bar at rest
     out property <color> over-track-lit: #ffffff59;        // ...up to the pointer
-    out property <color> over-bar: #ffffffcc;              // ...its progress at rest
+    out property <color> over-bar: root.over-text-soft;              // ...its progress at rest
     out property <color> over-badge: #000000c7;            // duration and count badges
     out property <color> over-button: #000000a6;           // round buttons on a thumbnail
     out property <color> over-button-hover: #000000e6;
     out property <color> over-plate: #0000004d;            // the round plate behind each control group
     out property <color> over-track-hot: #ffffff66;        // seek bar up to the pointer
     out property <color> over-track-dark: #28282899;       // the seek bar's track over video
-    out property <color> over-scrim: #000000a6;
+    out property <color> over-scrim: root.over-button;
     out property <color> over-veil: #0f0f10eb;             // files dragged in over a video
     out property <color> over-bezel: #0000008c;
-    out property <color> over-cue: #ffffff;                // the skip cue's chevrons and total
-    out property <color> over-cue-shadow: #00000059;       // its faint shadow, drawn as a second copy
+    out property <color> over-cue: root.over-fg;                // the skip cue's chevrons and total
+    out property <color> over-cue-shadow: root.over-shade-mid;       // its faint shadow, drawn as a second copy
     out property <color> over-shade: #00000099;
     out property <color> over-shade-mid: #00000059;
     out property <color> over-shade-soft: #00000073;
     out property <color> over-shadow: #00000080;
-    out property <color> over-shadow-soft: #00000066;
+    out property <color> over-shadow-soft: root.over-field;
     // Favorite chapters: a yellow star, apart from the accent so they stand out on the bar.
     out property <color> star: #ffc940;
     out property <color> track: #ffffff33;
@@ -222,6 +224,15 @@ export global Theme {
     out property <length> font-small: 12px;
     out property <length> font-body: 14px;
 
+    // Corner radii by role: controls and rows, cards and thumbnails, popups, sheets.
+    out property <length> radius-control: 8px;
+    out property <length> radius-card: 10px;
+    out property <length> radius-popup: 14px;
+    out property <length> radius-sheet: 16px;
+    // Blur of the shadow under menus and popups, and under dialogs.
+    out property <length> shadow-blur-menu: 20px;
+    out property <length> shadow-blur-dialog: 30px;
+
     // Motion (Material 3 / YouTube)
     out property <duration> show: 250ms;
     out property <duration> hide: 100ms;
@@ -230,6 +241,16 @@ export global Theme {
     // Tabs growing in, closing, and sliding into the gap (Chrome's tab strip takes 200ms).
     // Rust reads it to drop a closed tab's row once it has shrunk away.
     out property <duration> tab-motion: 200ms;
+    // A sheet fading in or out (settings, shortcuts).
+    out property <duration> fade: 160ms;
+    // How long the pointer rests on a card before its preview starts, and on a small row before
+    // its highlights start.
+    out property <duration> preview-delay: 600ms;
+    out property <duration> highlight-delay: 350ms;
+    // How long the pointer rests on a button before its tip, and on a tab before its card.
+    out property <duration> hover-card-delay: 500ms;
+    // A dialog's confirming button stays disabled this long, so a key held down cannot press it.
+    out property <duration> arm-delay: 450ms;
 }
 
 // The size of video cards in every grid (Home, History, Library, folder pages). A card stays

@@ -1350,7 +1350,7 @@ export component AppWindow inherits Window {
                 background: VideoDrag.target >= 0 ? Theme.accent-fill : Theme.pill;
                 hint := Text {
                     text: VideoDrag.target >= 0 ? @tr("Add to “{}”", VideoDrag.target-name) : @tr("Drop on a playlist");
-                    color: VideoDrag.target >= 0 ? Theme.on-accent : white;
+                    color: VideoDrag.target >= 0 ? Theme.on-accent : Theme.over-fg;
                     font-size: 12px;
                     font-weight: 600;
                     overflow: elide;
@@ -1433,7 +1433,7 @@ export component AppWindow inherits Window {
         border-radius: 16px;
         background: Theme.pill;
         border-width: 1px;
-        border-color: Theme.over-edge;
+        border-color: Theme.over-hover;
         opacity: self.on ? 1 : 0;
         visible: self.opacity > 0;
         animate opacity { duration: self.on ? Theme.show : 600ms; easing: Ease.decelerate; }

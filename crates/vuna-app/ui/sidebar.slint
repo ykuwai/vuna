@@ -605,7 +605,7 @@ export component AppSidebar inherits Rectangle {
         Rectangle {
             x: 3px;
             width: 2px;
-            background: edge.pressed ? Theme.accent-ink : edge.has-hover ? Theme.accent-ink.transparentize(50%) : transparent;
+            background: edge.pressed ? Theme.accent-ink : edge.has-hover ? Theme.accent-edge-soft : transparent;
             animate background { duration: Theme.quick; }
         }
         moved => {

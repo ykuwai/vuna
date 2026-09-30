@@ -244,7 +244,7 @@ export component ContextMenu inherits Rectangle {
     border-radius: 12px;
     background: root.over-video ? Theme.over-context-menu : Theme.menu;
     border-width: 1px;
-    border-color: root.over-video ? Theme.over-edge : Theme.menu-border;
+    border-color: root.over-video ? Theme.over-hover : Theme.menu-border;
     drop-shadow-blur: 20px;
     drop-shadow-color: root.over-video ? Theme.over-shade : Theme.shadow;
     // Opens with a short fade and drop, like a native menu.
@@ -266,7 +266,7 @@ export component ContextMenu inherits Rectangle {
                 height: 9px;
                 Rectangle {
                     height: 1px;
-                    background: root.over-video ? Theme.over-divider : Theme.divider;
+                    background: root.over-video ? Theme.over-row-hover : Theme.divider;
                 }
             }
             if item.kind == 0: MenuRow {

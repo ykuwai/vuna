@@ -117,7 +117,7 @@ component Row inherits Rectangle {
         }
     }
     Timer {
-        interval: 350ms;
+        interval: Theme.highlight-delay;
         running: root.item.has-thumb && root.hovered && !root.asked && !root.editing && !ta.pressed;
         triggered => {
             root.asked = true;
@@ -807,9 +807,9 @@ export component SidePanel inherits Rectangle {
                     animate y { duration: root.settling || WindowResize.active ? 0ms : Theme.hover; easing: Ease.standard; }
                     height: root.pitch - 2px;
                     border-radius: 8px;
-                    background: Theme.accent-ink.transparentize(90%);
+                    background: Theme.accent-wash;
                     border-width: 2px;
-                    border-color: Theme.accent-ink.transparentize(40%);
+                    border-color: Theme.accent-edge;
                 }
                 for item[i] in root.rows: Row {
                     property <int> slot: root.shown-at(i);
@@ -1001,7 +1001,7 @@ export component SidePanel inherits Rectangle {
         Rectangle {
             x: 0;
             width: 2px;
-            background: edge.pressed || root.resizing ? Theme.accent-ink : edge.has-hover ? Theme.accent-ink.transparentize(50%) : transparent;
+            background: edge.pressed || root.resizing ? Theme.accent-ink : edge.has-hover ? Theme.accent-edge-soft : transparent;
             animate background { duration: Theme.quick; }
         }
         moved => {

@@ -76,7 +76,7 @@ export component TabCardLayer inherits Rectangle {
     }
 
     Timer {
-        interval: 500ms;
+        interval: Theme.hover-card-delay;
         running: TabCard.pending && !TabCard.shown && !root.blocked;
         triggered => {
             TabCard.shown = true;
