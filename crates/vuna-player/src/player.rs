@@ -354,47 +354,15 @@ impl Player {
     /// mpv to run it. Unlike [`Player::command_async`], a command mpv cannot parse (an unknown
     /// argument name, say) is an error.
     fn command_named_async(&self, args: &[(&str, &str)]) -> Result<(), String> {
-        use libmpv2_sys::{
-            mpv_format_MPV_FORMAT_NODE_MAP, mpv_format_MPV_FORMAT_STRING, mpv_node,
-            mpv_node__bindgen_ty_1, mpv_node_list,
+        let mut map = crate::ffi::StrNodeList::map(args)?;
+        // SAFETY: valid handle; the node and everything it points to live until the call
+        // returns, and mpv parses it into its own command before returning (it neither keeps nor
+        // frees our memory).
+        let err = unsafe {
+            libmpv2_sys::mpv_command_node_async(self.commands.ctx.as_ptr(), 0, map.as_mut_ptr())
         };
-        let cstr = |s: &str| std::ffi::CString::new(s).map_err(|_| format!("NUL in {s:?}"));
-        let keys: Vec<std::ffi::CString> = args
-            .iter()
-            .map(|(k, _)| cstr(k))
-            .collect::<Result<_, _>>()?;
-        let values: Vec<std::ffi::CString> = args
-            .iter()
-            .map(|(_, v)| cstr(v))
-            .collect::<Result<_, _>>()?;
-        let mut key_ptrs: Vec<*mut std::ffi::c_char> =
-            keys.iter().map(|k| k.as_ptr().cast_mut()).collect();
-        let mut value_nodes: Vec<mpv_node> = values
-            .iter()
-            .map(|v| mpv_node {
-                u: mpv_node__bindgen_ty_1 {
-                    string: v.as_ptr().cast_mut(),
-                },
-                format: mpv_format_MPV_FORMAT_STRING,
-            })
-            .collect();
-        let mut list = mpv_node_list {
-            num: args.len() as std::ffi::c_int,
-            values: value_nodes.as_mut_ptr(),
-            keys: key_ptrs.as_mut_ptr(),
-        };
-        let mut map = mpv_node {
-            u: mpv_node__bindgen_ty_1 { list: &mut list },
-            format: mpv_format_MPV_FORMAT_NODE_MAP,
-        };
-        // SAFETY: valid handle; every pointer lives until the call returns, and mpv parses the
-        // node into its own command before returning (it neither keeps nor frees our memory).
-        let err =
-            unsafe { libmpv2_sys::mpv_command_node_async(self.commands.ctx.as_ptr(), 0, &mut map) };
         if err < 0 {
-            // SAFETY: mpv_error_string returns a static string for any error code.
-            let text = unsafe { std::ffi::CStr::from_ptr(libmpv2_sys::mpv_error_string(err)) };
-            return Err(format!("{} ({err})", text.to_string_lossy()));
+            return Err(format!("{} ({err})", libmpv2_sys::mpv_error_str(err)));
         }
         Ok(())
     }

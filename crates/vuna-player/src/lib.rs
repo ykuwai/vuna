@@ -1,6 +1,7 @@
 //! libmpv playback for vuna: a [`Player`] per video, a [`VideoRenderer`] that draws it with
 //! OpenGL, and a [`Thumbnailer`] for seek-bar previews.
 
+mod ffi;
 mod frame;
 mod player;
 mod probe;
