@@ -35,11 +35,9 @@ mod windows;
 mod x11_sync;
 mod zoom;
 
-use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
 use vuna_library::Library;
 
 slint::include_modules!();
@@ -53,13 +51,7 @@ pub const VIDEO_EXTENSIONS: &[&str] = &[
 /// the running vuna window, starting vuna if needed. Nothing may be printed to stdout here: it
 /// carries the protocol.
 fn run_mcp_bridge() -> Result<(), slint::PlatformError> {
-    tracing_subscriber::fmt()
-        .with_writer(std::io::stderr)
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_env("VUNA_LOG")
-                .unwrap_or_else(|_| "warn".into()),
-        )
-        .init();
+    init_logging(true);
     let exe = std::env::current_exe().map_err(|e| slint::PlatformError::Other(e.to_string()))?;
     let launch: vuna_mcp::LaunchApp = Box::new(move || {
         let mut cmd = std::process::Command::new(&exe);
@@ -81,6 +73,19 @@ fn run_mcp_bridge() -> Result<(), slint::PlatformError> {
     .map_err(|e| slint::PlatformError::Other(e.to_string()))
 }
 
+/// Logging to stdout, or to stderr for the bridge (stdout carries its protocol). The level
+/// comes from `VUNA_LOG` (default: warnings).
+fn init_logging(to_stderr: bool) {
+    let builder = tracing_subscriber::fmt().with_env_filter(
+        tracing_subscriber::EnvFilter::try_from_env("VUNA_LOG").unwrap_or_else(|_| "warn".into()),
+    );
+    if to_stderr {
+        builder.with_writer(std::io::stderr).init();
+    } else {
+        builder.init();
+    }
+}
+
 fn main() -> Result<(), slint::PlatformError> {
     // Before anything else (logging to stdout, single-instance forwarding): `vuna mcp`.
     if std::env::args_os().nth(1).is_some_and(|a| a == "mcp") {
@@ -88,12 +93,7 @@ fn main() -> Result<(), slint::PlatformError> {
     }
     app::limit_malloc_arenas();
 
-    tracing_subscriber::fmt()
-        .with_env_filter(
-            tracing_subscriber::EnvFilter::try_from_env("VUNA_LOG")
-                .unwrap_or_else(|_| "warn".into()),
-        )
-        .init();
+    init_logging(false);
 
     // `vuna a.mp4 b.mkv`: the first file opens, the rest are queued. If vuna is already
     // running, it gets the files (in the window used last, or a new window with
@@ -123,23 +123,14 @@ fn main() -> Result<(), slint::PlatformError> {
 
     // What every window shares (D-062): one library, one copy of the settings, one tab id
     // counter, one MCP server.
-    let prefs = prefs::Prefs::load();
-    let shared = Rc::new(windows::Shared {
-        library: match Library::open_default() {
-            Ok(lib) => Some(Arc::new(lib)),
-            Err(e) => {
-                tracing::warn!("library unavailable: {e}");
-                None
-            }
-        },
-        mcp_enabled: Arc::new(AtomicBool::new(!prefs.mcp_disabled)),
-        prefs: Rc::new(RefCell::new(prefs)),
-        ids: windows::TabIds::default(),
-        status: Arc::default(),
-        mcp_queue: Arc::default(),
-        mcp_problem: RefCell::default(),
-        handoff: Arc::default(),
-    });
+    let library = match Library::open_default() {
+        Ok(lib) => Some(Arc::new(lib)),
+        Err(e) => {
+            tracing::warn!("library unavailable: {e}");
+            None
+        }
+    };
+    let shared = Rc::new(windows::Shared::new(prefs::Prefs::load(), library));
     windows::init(shared.clone());
     // Light or dark and the zoom, before the first window shows.
     appearance::init(shared.prefs.borrow().theme);
@@ -186,7 +177,7 @@ fn main() -> Result<(), slint::PlatformError> {
     {
         let library = shared.library.clone();
         slint::Timer::single_shot(app::duplicates::FIRST_SCAN_AFTER, move || {
-            app::duplicates::start_scan(library.clone());
+            app::duplicates::start_scan(library);
         });
     }
 

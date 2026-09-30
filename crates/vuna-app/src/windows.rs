@@ -72,6 +72,23 @@ pub struct Shared {
     pub handoff: Arc<Mutex<Vec<Handoff>>>,
 }
 
+impl Shared {
+    /// What the windows start out sharing. Whether the MCP server answers comes from the
+    /// settings (Settings → AI assistant switches it later).
+    pub fn new(prefs: Prefs, library: Option<Arc<Library>>) -> Self {
+        Shared {
+            library,
+            mcp_enabled: Arc::new(AtomicBool::new(!prefs.mcp_disabled)),
+            prefs: Rc::new(RefCell::new(prefs)),
+            ids: TabIds::default(),
+            status: Arc::default(),
+            mcp_queue: Arc::default(),
+            mcp_problem: RefCell::default(),
+            handoff: Arc::default(),
+        }
+    }
+}
+
 /// A video tab moving to another window: it opens there where it was, as it was.
 #[derive(Debug, Clone)]
 pub struct MovedVideo {

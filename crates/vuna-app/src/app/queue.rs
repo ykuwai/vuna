@@ -72,12 +72,7 @@ impl App {
                 let mut entry = crate::home::VideoEntry::bare(&path);
                 crate::home::complete_entry(&lib, &mut entry);
                 thumbs.lock().unwrap().insert(path, entry);
-                let ui = ui.clone();
-                let _ = slint::invoke_from_event_loop(move || {
-                    if let Some(ui) = ui.upgrade() {
-                        ui.invoke_sync_tick();
-                    }
-                });
+                super::notify::tick(&ui);
             }
         });
     }

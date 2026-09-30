@@ -141,7 +141,7 @@ impl App {
 
     /// The search field over the folder list changed: the list is narrowed again.
     pub fn resync_filters(&self) {
-        let search = self.home.lock().unwrap().search.clone();
+        let search = self.with_home(|h| h.search.clone());
         self.sync_filters(&search);
     }
 }

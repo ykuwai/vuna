@@ -1,11 +1,12 @@
-//! The order of the side panel's lists (D-060). The "same folder" list can be dragged into
-//! any order, which is remembered for the folder, or sorted by name, date, size or length. The
-//! list of a playlist the video was started from follows the playlist and its moves are
-//! saved to the playlist. The queue can be dragged too; it is only kept for the window.
+//! The order of the side panel's lists (D-060) and the folder page's sort. The "same folder"
+//! list can be dragged into any order, which is remembered for the folder, or sorted by name,
+//! date, size or length. The list of a playlist the video was started from follows the playlist
+//! and its moves are saved to the playlist. The queue can be dragged too; it is only kept for
+//! the window.
 
 use super::App;
 use crate::folder;
-use crate::home::FolderSort;
+use crate::home::{FolderSort, Page};
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 
@@ -50,8 +51,7 @@ impl App {
             let Some(&sort) = FolderSort::ALL.get(index as usize) else {
                 return;
             };
-            self.prefs.borrow_mut().set_panel_sort(&dir, sort);
-            self.prefs.borrow().save();
+            crate::prefs::update(&self.prefs, |p| p.set_panel_sort(&dir, sort));
         }
         if let Some(lib) = &self.library
             && let Err(e) = lib.set_folder_order(&dir, &[])
@@ -61,27 +61,8 @@ impl App {
         // The list is made again on a worker (the disk, and the library for the sort). The old
         // list stays on the panel until the new one is in, so the panel never flashes empty.
         let sort = self.prefs.borrow().panel_sort(&dir);
-        let playing = self.current_path();
-        let library = self.library.clone();
-        let folder = self.folder.clone();
-        let kept = self.folder_kept.clone();
-        let custom = self.folder_custom.clone();
-        let thumbs = self.sibling_thumbs.clone();
-        let ui = self.ui.clone();
         self.stop_preview();
-        std::thread::spawn(move || {
-            let list = folder::list_folder(library.as_deref(), &dir, sort, playing.as_deref());
-            *kept.lock().unwrap() = list.kept_playing;
-            custom.store(list.custom, Ordering::Release);
-            {
-                let mut slot = folder.lock().unwrap();
-                if slot.as_ref().is_some_and(|(d, _)| *d == dir) {
-                    *slot = Some((dir.clone(), list.files.clone()));
-                }
-            }
-            super::tick(&ui);
-            super::load_sibling_thumbs(&dir, &list.files, &folder, &thumbs, library, &ui);
-        });
+        self.spawn_folder_listing(dir, sort, self.current_path());
         self.sync();
     }
 
@@ -164,5 +145,29 @@ impl App {
             tracing::warn!("move_in_playlist: {e}");
         }
         self.refresh_history();
+    }
+
+    /// How the folder page being shown is sorted.
+    pub fn folder_sort(&self) -> FolderSort {
+        match &self.page {
+            Page::Folder(dir) => self.prefs.borrow().folder_sort(dir),
+            _ => FolderSort::default(),
+        }
+    }
+
+    /// A sort chip on the folder page (remembered for that folder).
+    pub fn set_folder_sort(&mut self, index: usize) {
+        let (Page::Folder(dir), Some(&sort)) = (self.page.clone(), FolderSort::ALL.get(index))
+        else {
+            return;
+        };
+        if self.prefs.borrow().folder_sort(&dir) == sort {
+            return;
+        }
+        crate::prefs::update(&self.prefs, |p| p.set_folder_sort(&dir, sort));
+        // Hover previews are keyed by position, which is about to change.
+        self.stop_preview();
+        self.refresh_history();
+        self.sync();
     }
 }

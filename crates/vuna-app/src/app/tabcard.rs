@@ -6,9 +6,8 @@
 use super::App;
 use crate::TabCard;
 use crate::browse::TabRef;
-use slint::{ComponentHandle, Image, Rgba8Pixel, SharedPixelBuffer};
-use std::sync::Arc;
-use std::sync::atomic::{AtomicU64, Ordering};
+use slint::{ComponentHandle, Image};
+use std::sync::atomic::Ordering;
 use vuna_core::{Clock, PlayerCommand, TabId};
 use vuna_player::{Thumbnail, Thumbnailer};
 
@@ -90,10 +89,7 @@ impl App {
     pub fn tab_card_release(&mut self) {
         self.tab_card_generation.fetch_add(1, Ordering::AcqRel);
         if let Some(frame) = self.tab_card_frame.take() {
-            // A thumbnailer joins its thread when dropped, which may take a moment.
-            let _ = std::thread::Builder::new()
-                .name("vuna-card-close".into())
-                .spawn(move || drop(frame));
+            super::frames::drop_off_thread("vuna-card-close", frame);
         }
     }
 
@@ -103,12 +99,7 @@ impl App {
         let mine = generation.load(Ordering::Acquire);
         let ui = self.ui.clone();
         let make = move |thumb: Thumbnail| {
-            let buffer = SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(
-                &thumb.rgba,
-                thumb.width,
-                thumb.height,
-            );
-            let aspect = thumb.width as f32 / thumb.height.max(1) as f32;
+            let (buffer, aspect) = super::frames::pixels(&thumb);
             let (ui, generation) = (ui.clone(), generation.clone());
             let _ = slint::invoke_from_event_loop(move || {
                 if generation.load(Ordering::Acquire) != mine {
@@ -143,9 +134,4 @@ impl App {
             self.poke();
         }
     }
-}
-
-/// Counter shared with the frames' callbacks: a frame for an earlier card is dropped.
-pub fn new_generation() -> Arc<AtomicU64> {
-    Arc::new(AtomicU64::new(0))
 }

@@ -430,7 +430,7 @@ impl App {
             "next-video" => key(self, "n", false, true),
             "prev-video" => key(self, "p", false, true),
             "copy-path" => key(self, "c", true, true),
-            "close-tab" => self.close_tab(),
+            "close-tab" => self.close_front_tab(),
             "reopen-tab" => self.reopen_closed_tab(),
             "new-tab" => self.new_browse_tab(),
             "new-window" => self.new_window(),

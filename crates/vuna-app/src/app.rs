@@ -5,12 +5,15 @@ mod dragout;
 mod drop;
 pub mod duplicates;
 pub mod filters;
+pub(crate) mod frames;
 mod hover;
-mod library;
+mod memory;
 mod menu;
 mod moves;
+pub(crate) mod notify;
 mod palette;
 mod panel_order;
+mod playlists;
 mod queue;
 mod search;
 mod sleep;
@@ -18,14 +21,14 @@ mod tabcard;
 mod tabs;
 
 pub use drop::DropEvent;
-pub use sleep::limit_malloc_arenas;
+pub use memory::limit_malloc_arenas;
 
 use crate::tab::Tab;
 use crate::{AppWindow, view};
 use slint::winit_030::{WinitWindowAccessor, winit};
-use slint::{ComponentHandle, Image, SharedString};
+use slint::{ComponentHandle, Image, Model as _, SharedString};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use vuna_core::{
@@ -45,9 +48,10 @@ pub const SUBTITLE_EXTENSIONS: &[&str] = &["srt", "ass", "ssa", "vtt", "sub", "s
 /// A folder and the videos in it.
 type FolderListing = (PathBuf, Vec<PathBuf>);
 
-/// How often the position is saved while playing.
 /// Skips closer together than this add up in the skip cue (it stays for a little less, then fades).
 const SKIP_STREAK: Duration = Duration::from_millis(1200);
+
+/// How often the position is saved while playing.
 const SAVE_EVERY: Duration = Duration::from_secs(5);
 
 /// Result of the background part of opening a file (fingerprint, resume, bookmarks).
@@ -69,15 +73,15 @@ pub struct App {
     /// Which window this is.
     pub window: WindowId,
     /// Always at least one tab.
-    tabs: Vec<Tab>,
-    active: usize,
+    pub(crate) tabs: Vec<Tab>,
+    pub(crate) active: usize,
     /// Tab ids, unique across all windows.
     ids: crate::windows::TabIds,
     /// Next number for a tab's place in the strip (0 is the permanent Home).
     strip_seq: u64,
     /// The picture made for the card under a tab (see `tabcard`), and its request counter.
     tab_card_frame: Option<tabcard::CardFrame>,
-    tab_card_generation: Arc<std::sync::atomic::AtomicU64>,
+    tab_card_generation: Arc<AtomicU64>,
     /// Shared "a player changed" flag, see `Tab::new`.
     dirty: Arc<AtomicBool>,
 
@@ -103,7 +107,7 @@ pub struct App {
     /// Videos autoplay chose for tabs whose video ended, waiting for the UI thread.
     pending_autoplay: Arc<Mutex<Vec<autoplay::Next>>>,
     /// Start position to force for a tab's pending open (Ctrl+Shift+T).
-    pending_start: Option<(TabId, f64)>,
+    pub(crate) pending_start: Option<(TabId, f64)>,
     /// Start-screen data (recent videos, last folder), built on a worker thread.
     pub home: Arc<Mutex<crate::home::HomeData>>,
     /// Which Home page is showing (Home, History, a folder): always the page of the browse tab
@@ -150,7 +154,7 @@ pub struct App {
     /// The command palette's rows while it is open (see `app/palette.rs`).
     palette: palette::Palette,
     /// Bumped by every `refresh_history`; see there.
-    home_gen: Arc<std::sync::atomic::AtomicU64>,
+    home_gen: Arc<AtomicU64>,
     /// What the open right-click menu belongs to.
     menu_target: Option<menu::Target>,
     /// What text typed into the menu is for (new playlist, rename).
@@ -174,7 +178,7 @@ pub struct App {
     folder_kept: Arc<Mutex<Option<PathBuf>>>,
     /// A folder picked in the "Open folder" dialog, waiting for the UI thread.
     pub folder_queue: Arc<Mutex<Option<PathBuf>>>,
-    /// Files to open as tabs, from the file dialog and from later launches (see `instance`).
+    /// Files picked in this window's file dialog, waiting for the UI thread (`open_dialog`).
     pub open_queue: Arc<Mutex<Vec<PathBuf>>>,
     /// Closed tabs (and when they closed) wait here: their mpv render contexts must be freed
     /// while the window's GL context is current, which stalls the UI thread for a moment, so
@@ -188,16 +192,6 @@ pub struct App {
     drop: drop::DropState,
     /// The duplicates page (see `app/duplicates.rs`).
     dupes: duplicates::State,
-}
-
-/// Asks the window for a refresh from a worker thread.
-pub(crate) fn tick(ui: &slint::Weak<AppWindow>) {
-    let ui = ui.clone();
-    let _ = slint::invoke_from_event_loop(move || {
-        if let Some(ui) = ui.upgrade() {
-            ui.invoke_sync_tick();
-        }
-    });
 }
 
 /// "Up next" thumbnails for the first files of a folder listing, one by one (cached on disk
@@ -226,9 +220,22 @@ pub(crate) fn load_sibling_thumbs(
         let mut entry = crate::home::VideoEntry::bare(path);
         crate::home::complete_entry(&lib, &mut entry);
         thumbs.lock().unwrap().insert(path.clone(), entry);
-        tick(ui);
+        notify::tick(ui);
     }
 }
+
+/// `path` with symlinks resolved, or as it is when that fails (the file may be gone).
+pub(crate) fn canonical(path: &Path) -> PathBuf {
+    dunce::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
+/// The user's home folder.
+pub(crate) fn home_dir() -> Option<PathBuf> {
+    directories::UserDirs::new().map(|d| d.home_dir().to_path_buf())
+}
+
+/// Set once the mismatched paths were pruned (see `refresh_history`).
+static PRUNED: std::sync::Once = std::sync::Once::new();
 
 /// How long a closed tab keeps its player: past the strip's close animation (`Theme.tab-motion`).
 const RETIRE_AFTER: Duration = Duration::from_millis(300);
@@ -243,9 +250,7 @@ impl App {
         } else {
             vuna_core::Theme::Light
         };
-        self.prefs.borrow_mut().theme = mode;
-        self.prefs.borrow().save();
-        crate::appearance::set_mode(mode);
+        crate::appearance::choose_mode(&self.prefs, mode);
         self.note(ui.global::<crate::Strings>().invoke_theme_note(to_dark));
     }
 
@@ -271,7 +276,7 @@ impl App {
             ids,
             strip_seq: 1,
             tab_card_frame: None,
-            tab_card_generation: tabcard::new_generation(),
+            tab_card_generation: Arc::default(),
             dirty,
             last_activity: Instant::now(),
             jump_streak: (0.0, Instant::now()),
@@ -327,8 +332,27 @@ impl App {
         })
     }
 
+    /// The window this `App` belongs to. `App` methods only run from that window's own
+    /// callbacks, timers and rendering notifier, none of which fire once the window is gone, so
+    /// the upgrade cannot fail there. Code that can outlive the window (worker threads,
+    /// `invoke_from_event_loop`) must hold the `Weak` and upgrade it itself instead.
     pub fn ui(&self) -> AppWindow {
         self.ui.upgrade().expect("window alive")
+    }
+
+    /// Reads the start-screen data while holding its lock; keep `f` short.
+    pub fn with_home<R>(&self, f: impl FnOnce(&crate::home::HomeData) -> R) -> R {
+        f(&self.home.lock().unwrap())
+    }
+
+    /// The folders in the sidebar, as they were saved.
+    pub fn saved_dirs(&self) -> Vec<PathBuf> {
+        self.with_home(|h| h.saved.iter().map(|(p, _)| p.clone()).collect())
+    }
+
+    /// The folders in the sidebar, canonical, as scans and the library spell them.
+    pub fn saved_roots(&self) -> Vec<PathBuf> {
+        self.with_home(|h| h.saved.iter().map(|(p, _)| canonical(p)).collect())
     }
 
     pub fn tab(&self) -> &Tab {
@@ -364,8 +388,7 @@ impl App {
 
     /// Refresh every tab's state snapshot and the window (after `sync-tick`).
     pub fn sync(&mut self) {
-        self.dirty
-            .store(false, std::sync::atomic::Ordering::Release);
+        self.dirty.store(false, Ordering::Release);
         self.wake_active();
         let front = (!self.showing_home).then_some(self.active);
         for (i, tab) in self.tabs.iter_mut().enumerate() {
@@ -430,16 +453,28 @@ impl App {
         self.folder_relisted_for = current;
         // Mark as in progress so we don't list twice.
         *self.folder.lock().unwrap() = Some((dir.clone(), Vec::new()));
+        let sort = self.prefs.borrow().panel_sort(&dir);
+        self.spawn_folder_listing(dir, sort, playing);
+    }
+
+    /// Lists `dir` on a worker thread into `self.folder` (the custom order or the folder's
+    /// sort, without the videos marked not interested (D-034) except the one playing, see
+    /// `folder::list_folder`), then fills in the "up next" thumbnails. The list already in
+    /// `self.folder` stays until the new one is in, and only lands if the panel is still on
+    /// `dir`.
+    pub(super) fn spawn_folder_listing(
+        &self,
+        dir: PathBuf,
+        sort: crate::home::FolderSort,
+        playing: Option<PathBuf>,
+    ) {
         let folder = self.folder.clone();
         let library = self.library.clone();
         let kept = self.folder_kept.clone();
         let custom = self.folder_custom.clone();
         let thumbs = self.sibling_thumbs.clone();
-        let sort = self.prefs.borrow().panel_sort(&dir);
         let ui = self.ui.clone();
         std::thread::spawn(move || {
-            // The custom order or the folder's sort, without the videos marked not interested
-            // (D-034) except the one playing (see `folder::list_folder`).
             let list =
                 crate::folder::list_folder(library.as_deref(), &dir, sort, playing.as_deref());
             *kept.lock().unwrap() = list.kept_playing;
@@ -451,7 +486,7 @@ impl App {
                     *slot = Some((dir.clone(), files.clone()));
                 }
             }
-            tick(&ui);
+            notify::tick(&ui);
             load_sibling_thumbs(&dir, &files, &folder, &thumbs, library, &ui);
         });
     }
@@ -561,7 +596,7 @@ impl App {
     /// paused, at its resume point. The tab forgets the playlist it was started from, unless
     /// the caller puts it back.
     fn start_open(&mut self, index: usize, path: &Path, start: Option<f64>, background: bool) {
-        let path = dunce::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        let path = canonical(path);
         let ui = self.ui.clone();
         let library = self.library.clone();
         let pending = self.pending_opens.clone();
@@ -584,11 +619,7 @@ impl App {
                 ready.start = start;
             }
             pending.lock().unwrap().push(ready);
-            let _ = slint::invoke_from_event_loop(move || {
-                if let Some(ui) = ui.upgrade() {
-                    ui.invoke_sync_tick();
-                }
-            });
+            notify::tick(&ui);
         });
     }
 
@@ -599,7 +630,7 @@ impl App {
         if has_extension(path, SUBTITLE_EXTENSIONS) {
             return;
         }
-        let wanted = dunce::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        let wanted = canonical(path);
         if self
             .tabs
             .iter()
@@ -609,21 +640,8 @@ impl App {
             self.note(text);
             return;
         }
-        let index = match self.tabs.iter().position(|t| !t.loaded) {
-            Some(i) => i,
-            None => {
-                let id = self.ids.next();
-                match Tab::new(id, self.ui.clone(), self.dirty.clone()) {
-                    Ok(tab) => {
-                        self.tabs.push(tab);
-                        self.tabs.len() - 1
-                    }
-                    Err(e) => {
-                        tracing::warn!("new tab: {e}");
-                        return;
-                    }
-                }
-            }
+        let Some(index) = self.empty_or_new_tab() else {
+            return;
         };
         self.start_open(index, &wanted, start, true);
         self.note_opened_in_new_tab();
@@ -781,12 +799,7 @@ impl App {
         let ui = self.ui.clone();
         let detector = match vuna_player::SceneDetector::start(&path, move |e| {
             sink.lock().unwrap().push(e);
-            let ui = ui.clone();
-            let _ = slint::invoke_from_event_loop(move || {
-                if let Some(ui) = ui.upgrade() {
-                    ui.invoke_sync_tick();
-                }
-            });
+            notify::tick(&ui);
         }) {
             Ok(d) => d,
             Err(e) => {
@@ -806,7 +819,6 @@ impl App {
 
     fn drain_scenes(&mut self) {
         let lib = self.library.clone();
-        let mut reload = false;
         for tab in &mut self.tabs {
             let Some(scan) = tab.scenes.as_mut() else {
                 continue;
@@ -834,7 +846,6 @@ impl App {
                     Ok(_) => {
                         scan.saved_cuts = scan.cuts.len();
                         tab.bookmarks = lib.bookmarks(media).unwrap_or_default();
-                        reload = true;
                     }
                     Err(e) => tracing::warn!("replace_scene_bookmarks: {e}"),
                 }
@@ -847,10 +858,8 @@ impl App {
                 {
                     tracing::warn!("set_scenes_scanned: {e}");
                 }
-                reload = true;
             }
         }
-        let _ = reload;
     }
 
     /// Progress text for the chapter panel's scene button ("" when idle).
@@ -891,8 +900,7 @@ impl App {
         let time = tab.state.position;
         match lib.add_bookmark(&id, time, None) {
             Ok(b) => {
-                tab.bookmarks.push(b);
-                tab.bookmarks.sort_by(|a, b| a.time.total_cmp(&b.time));
+                tab.insert_bookmark(b);
                 self.sync();
                 Some(time)
             }
@@ -927,14 +935,6 @@ impl App {
         let current = self.home_gen.clone();
         let latest = move || current.load(Ordering::Acquire) == generation;
         std::thread::spawn(move || {
-            let tick = |ui: &slint::Weak<AppWindow>| {
-                let ui = ui.clone();
-                let _ = slint::invoke_from_event_loop(move || {
-                    if let Some(ui) = ui.upgrade() {
-                        ui.invoke_sync_tick();
-                    }
-                });
-            };
             let mut data = crate::home::HomeData::load(&lib, &page, sort);
             // Whether saved folders have subfolders decides their chevron in the sidebar.
             for (dir, _) in &data.saved {
@@ -956,10 +956,9 @@ impl App {
                 data.version = home.version + 1;
                 *home = data;
             }
-            tick(&ui);
+            notify::tick(&ui);
             // Once per run, after Home is up (it stats every recorded path, slow on a network
             // drive): forget paths recorded for the wrong media (see `Tab::state_is_current`).
-            static PRUNED: std::sync::Once = std::sync::Once::new();
             let mut pruned = 0;
             PRUNED.call_once(|| match lib.prune_mismatched_paths() {
                 Ok(n) => pruned = n,
@@ -975,7 +974,7 @@ impl App {
                 again.version = home.version + 1;
                 *home = again;
                 drop(home);
-                tick(&ui);
+                notify::tick(&ui);
             }
             // Thumbnails appear one by one as they are made (cached for next time).
             for mut entry in pending {
@@ -990,7 +989,7 @@ impl App {
                     }
                     home.version += 1;
                 }
-                tick(&ui);
+                notify::tick(&ui);
             }
         });
     }
@@ -1025,11 +1024,8 @@ impl App {
                     map.insert(sub, list);
                 }
                 map.insert(dir, subs);
-                let _ = slint::invoke_from_event_loop(move || {
-                    if let Some(ui) = ui.upgrade() {
-                        ui.invoke_sync_tick();
-                    }
-                });
+                drop(map);
+                notify::tick(&ui);
             });
         }
         self.sync();
@@ -1040,15 +1036,7 @@ impl App {
         let crate::home::Page::Folder(dir) = &self.page else {
             return Vec::new();
         };
-        let saved: Vec<PathBuf> = self
-            .home
-            .lock()
-            .unwrap()
-            .saved
-            .iter()
-            .map(|(p, _)| p.clone())
-            .collect();
-        crate::home::breadcrumb(dir, &saved)
+        crate::home::breadcrumb(dir, &self.saved_dirs())
     }
 
     /// A breadcrumb step on the folder page.
@@ -1070,13 +1058,7 @@ impl App {
 
     /// A subfolder tile on the folder page.
     pub fn open_subfolder(&mut self, index: usize) {
-        let dir = self
-            .home
-            .lock()
-            .unwrap()
-            .page_folders
-            .get(index)
-            .map(|f| f.path.clone());
+        let dir = self.with_home(|h| h.page_folders.get(index).map(|f| f.path.clone()));
         if let Some(dir) = dir {
             self.show_page(crate::home::Page::Folder(dir));
         }
@@ -1132,14 +1114,15 @@ impl App {
                     .unwrap_or_else(|| crate::home::VideoEntry::bare(&path)),
             );
         }
-        let home = self.home.lock().unwrap();
-        let list = match section {
-            -1 => &home.recent,
-            -2 => &home.page_videos,
-            -4 => &home.next_up,
-            s => &home.folders.get(usize::try_from(s).ok()?)?.videos,
-        };
-        list.get(index).cloned()
+        self.with_home(|home| {
+            let list = match section {
+                -1 => &home.recent,
+                -2 => &home.page_videos,
+                -4 => &home.next_up,
+                s => &home.folders.get(usize::try_from(s).ok()?)?.videos,
+            };
+            list.get(index).cloned()
+        })
     }
 
     /// This window's part of the MCP status: its tabs, `active` meaning in front here (the
@@ -1190,99 +1173,6 @@ impl App {
         self.tabs.iter().any(|t| t.id == id) || self.browse.iter().any(|t| t.id == id)
     }
 
-    fn tab_index(&self, tab: Option<TabId>) -> Result<usize, String> {
-        match tab {
-            None => Ok(self.active),
-            Some(id) => self
-                .tabs
-                .iter()
-                .position(|t| t.id == id)
-                .ok_or_else(|| format!("there is no tab {id}")),
-        }
-    }
-
-    /// A command from the MCP server, run on the UI thread.
-    pub fn mcp_apply(&mut self, tab: Option<TabId>, cmd: PlayerCommand) -> Result<(), String> {
-        let index = self.tab_index(tab)?;
-        if let PlayerCommand::Open { path, start } = cmd {
-            if !path.is_file() {
-                return Err(format!("file not found: {}", path.display()));
-            }
-            if tab.is_none() && self.showing_home {
-                // From Home, like any other open (D-015): a tab of its own.
-                self.open_in_new_tab(&path);
-                if let (Some(t), Some(tab)) = (start, self.tabs.get(self.active))
-                    && tab.opening.is_some()
-                {
-                    self.pending_start = Some((tab.id, t));
-                }
-                return Ok(());
-            }
-            if index != self.active {
-                // Switch properly, so the tab is in front (and woken) before the file opens.
-                self.activate_tab(index);
-            }
-            self.open_at(&path, start);
-            return Ok(());
-        }
-        // Without a tab named, the command is for the video in front; a named tab may play in
-        // the background (D-058).
-        let has_video = if tab.is_some() {
-            self.tabs[index].loaded
-        } else {
-            self.ui().get_has_media()
-        };
-        if !has_video {
-            return Err("no video is open; use `open` first".into());
-        }
-        if self.tabs[index].asleep() && index != self.active {
-            // A sleeping tab is paused already. Anything else needs its player, which only
-            // loads the video when shown (it draws into the window): bring the tab forward.
-            if cmd == PlayerCommand::Pause {
-                return Ok(());
-            }
-            self.activate_tab(index);
-        }
-        let tab = &self.tabs[index];
-        match cmd {
-            // Bookmarks count as chapters.
-            PlayerCommand::Seek(SeekTarget::Chapter(n)) if index == self.active => {
-                self.jump_marker(n)
-            }
-            PlayerCommand::SetSpeed(_) | PlayerCommand::StepSpeed { .. } => {
-                self.change_speed(index, cmd)
-            }
-            cmd => tab.apply(cmd),
-        }
-        self.poke();
-        Ok(())
-    }
-
-    pub fn mcp_bookmarks(&self, tab: Option<TabId>) -> Result<Vec<Bookmark>, String> {
-        let index = self.tab_index(tab)?;
-        Ok(self.tabs[index].bookmarks.clone())
-    }
-
-    pub fn mcp_add_bookmark(
-        &mut self,
-        tab: Option<TabId>,
-        time: Option<f64>,
-        title: Option<String>,
-    ) -> Result<Bookmark, String> {
-        let index = self.tab_index(tab)?;
-        let lib = self.library.clone().ok_or("the library is not available")?;
-        let t = &mut self.tabs[index];
-        let id = t.media.clone().ok_or("no video is open")?;
-        let time = time.unwrap_or(t.state.position);
-        let bookmark = lib
-            .add_bookmark(&id, time, title.as_deref())
-            .map_err(|e| e.to_string())?;
-        t.bookmarks.push(bookmark.clone());
-        t.bookmarks.sort_by(|a, b| a.time.total_cmp(&b.time));
-        self.sync();
-        Ok(bookmark)
-    }
-
     /// Shows the file dialog without blocking the UI: the choice arrives through `open_queue`
     /// (opened as a new tab while a video is playing, D-012). A modal dialog that ends up behind
     /// the window would otherwise freeze vuna completely.
@@ -1292,18 +1182,38 @@ impl App {
         let dialog = rfd::AsyncFileDialog::new()
             .add_filter(strings.get_video_files().as_str(), crate::VIDEO_EXTENSIONS)
             .add_filter(strings.get_all_files().as_str(), &["*"]);
-        // Parented to our window and raised when it shows (see `dialog`).
-        let (dialog, parent) = crate::dialog::parented(&ui, dialog);
-        let future = dialog.pick_file();
-        crate::dialog::raise_when_shown(parent);
         let queue = self.open_queue.clone();
+        self.pick(
+            dialog,
+            rfd::AsyncFileDialog::pick_file,
+            move |file| queue.lock().unwrap().push(file.path().to_path_buf()),
+            |ui| ui.invoke_open_queue_ready(),
+        );
+    }
+
+    /// Shows `dialog` (made by `ask`, e.g. `pick_file`) parented to the window and raised when
+    /// it shows (see `dialog`), and waits for the answer on a worker thread. `deliver` stores
+    /// the choice, then `wake` runs on the UI thread to tell the window.
+    fn pick<T, F>(
+        &self,
+        dialog: rfd::AsyncFileDialog,
+        ask: impl FnOnce(rfd::AsyncFileDialog) -> F,
+        deliver: impl FnOnce(T) + Send + 'static,
+        wake: fn(&AppWindow),
+    ) where
+        T: Send + 'static,
+        F: std::future::Future<Output = Option<T>> + Send + 'static,
+    {
+        let (dialog, parent) = crate::dialog::parented(&self.ui(), dialog);
+        let future = ask(dialog);
+        crate::dialog::raise_when_shown(parent);
         let weak = self.ui.clone();
         std::thread::spawn(move || {
-            if let Some(file) = pollster::block_on(future) {
-                queue.lock().unwrap().push(file.path().to_path_buf());
+            if let Some(choice) = pollster::block_on(future) {
+                deliver(choice);
                 let _ = slint::invoke_from_event_loop(move || {
                     if let Some(ui) = weak.upgrade() {
-                        ui.invoke_instance_tick();
+                        wake(&ui);
                     }
                 });
             }
@@ -1315,15 +1225,14 @@ impl App {
         // Previews are named by card index, and the cards after this one move up: a running
         // preview would otherwise carry on under the next card's title.
         self.stop_preview();
-        let media = {
-            let home = self.home.lock().unwrap();
+        let media = self.with_home(|home| {
             let list = if section == -2 {
                 &home.page_videos
             } else {
                 &home.recent
             };
             list.get(index).and_then(|e| e.media.clone())
-        };
+        });
         if let (Some(media), Some(lib)) = (media, self.library.clone()) {
             if let Err(e) = lib.remove_from_history(&media) {
                 tracing::warn!("remove_from_history: {e}");
@@ -1337,7 +1246,6 @@ impl App {
             }
             // Remove just that row, so the other cards keep their instances and slide into the
             // gap (replacing the whole model would rebuild them in place).
-            use slint::Model as _;
             let ui = self.ui();
             let model = if section == -2 {
                 ui.get_page_videos()
@@ -1369,13 +1277,7 @@ impl App {
 
     /// x on a folder section: stop suggesting it on Home.
     pub fn hide_home_folder(&mut self, section: usize) {
-        let dir = self
-            .home
-            .lock()
-            .unwrap()
-            .folders
-            .get(section)
-            .map(|f| f.path.clone());
+        let dir = self.with_home(|h| h.folders.get(section).map(|f| f.path.clone()));
         if let (Some(dir), Some(lib)) = (dir, self.library.clone()) {
             if let Err(e) = lib.hide_folder(&dir) {
                 tracing::warn!("hide_folder: {e}");
@@ -1391,32 +1293,27 @@ impl App {
 
     /// "Open folder": pick a folder, keep it in the sidebar, show it.
     pub fn add_folder_dialog(&self) {
-        let dialog = rfd::AsyncFileDialog::new();
-        let ui = self.ui();
-        let (dialog, parent) = crate::dialog::parented(&ui, dialog);
-        let future = dialog.pick_folder();
-        crate::dialog::raise_when_shown(parent);
         let queue = self.folder_queue.clone();
-        let weak = self.ui.clone();
-        std::thread::spawn(move || {
-            if let Some(dir) = pollster::block_on(future) {
-                *queue.lock().unwrap() = Some(dir.path().to_path_buf());
-                let _ = slint::invoke_from_event_loop(move || {
-                    if let Some(ui) = weak.upgrade() {
-                        ui.invoke_folder_picked();
-                    }
-                });
-            }
-        });
+        self.pick(
+            rfd::AsyncFileDialog::new(),
+            rfd::AsyncFileDialog::pick_folder,
+            move |dir| *queue.lock().unwrap() = Some(dir.path().to_path_buf()),
+            |ui| ui.invoke_folder_picked(),
+        );
     }
 
-    /// The folder chosen in `add_folder_dialog` (or "Add to sidebar" on a folder page).
-    pub fn save_folder(&mut self, dir: &Path) {
+    /// Keeps `dir` in the sidebar (the library's list of saved folders).
+    pub(super) fn remember_folder(&self, dir: &Path) {
         if let Some(lib) = &self.library
             && let Err(e) = lib.save_folder(dir)
         {
             tracing::warn!("save_folder: {e}");
         }
+    }
+
+    /// The folder chosen in `add_folder_dialog` (or "Add to sidebar" on a folder page).
+    pub fn save_folder(&mut self, dir: &Path) {
+        self.remember_folder(dir);
         self.show_page(crate::home::Page::Folder(dir.to_path_buf()));
     }
 
@@ -1436,10 +1333,14 @@ impl App {
 
     /// Copies a file's full path to the clipboard (Ctrl+Shift+C, right-click menus).
     pub fn copy_path(&self, path: &Path) {
-        let ui = self.ui();
-        let text = path.to_string_lossy().into_owned();
+        let note = self.ui().global::<crate::Strings>().get_path_copied();
+        self.copy_text(path.to_string_lossy().into_owned(), note);
+    }
+
+    /// Puts `text` on the clipboard and shows `note` when that worked.
+    pub fn copy_text(&self, text: String, note: SharedString) {
         match arboard::Clipboard::new().and_then(|mut c| c.set_text(text)) {
-            Ok(()) => self.note(ui.global::<crate::Strings>().get_path_copied()),
+            Ok(()) => self.note(note),
             Err(e) => tracing::warn!("clipboard: {e}"),
         }
     }
@@ -1486,11 +1387,6 @@ impl App {
     /// Before quitting: save every tab.
     pub fn shutdown(&mut self) {
         self.save_position(true);
-    }
-
-    /// Ctrl+W / ⌘W, like a browser: closes the tab in front (the permanent Home stays).
-    pub fn close_tab(&mut self) {
-        self.close_front_tab();
     }
 
     pub fn close_tab_at(&mut self, index: usize) {
@@ -1598,7 +1494,7 @@ impl App {
             self.open(path);
             return;
         }
-        let wanted = dunce::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        let wanted = canonical(path);
         if let Some(i) = self
             .tabs
             .iter()
@@ -1620,27 +1516,32 @@ impl App {
             }
             return;
         }
-        if let Some(i) = self.tabs.iter().position(|t| !t.loaded) {
-            if i != self.active && !self.showing_home {
-                self.leave_video();
-            }
-            self.active = i;
-            self.open(&wanted);
-            self.after_tab_switch();
+        let Some(i) = self.empty_or_new_tab() else {
             return;
+        };
+        if i != self.active && !self.showing_home {
+            self.save_position(true);
         }
-        let id = self.ids.next();
-        match Tab::new(id, self.ui.clone(), self.dirty.clone()) {
+        self.active = i;
+        self.open(&wanted);
+        self.after_tab_switch();
+    }
+
+    /// The index of a tab holding no video, or of a new one (added at the end). `None` when
+    /// a new player can't be made.
+    pub(super) fn empty_or_new_tab(&mut self) -> Option<usize> {
+        if let Some(i) = self.tabs.iter().position(|t| !t.loaded) {
+            return Some(i);
+        }
+        match Tab::new(self.ids.next(), self.ui.clone(), self.dirty.clone()) {
             Ok(tab) => {
-                if !self.showing_home {
-                    self.leave_video();
-                }
                 self.tabs.push(tab);
-                self.active = self.tabs.len() - 1;
-                self.open(&wanted);
-                self.after_tab_switch();
+                Some(self.tabs.len() - 1)
             }
-            Err(e) => tracing::warn!("new tab: {e}"),
+            Err(e) => {
+                tracing::warn!("new tab: {e}");
+                None
+            }
         }
     }
 
@@ -1654,7 +1555,10 @@ impl App {
         if self.showing_home {
             self.save_browse_scroll();
         } else {
-            self.leave_video();
+            // A tab going to the background keeps playing (D-058: the sound of a video goes on
+            // while another tab is browsed), only its position is saved. Playing tabs are saved
+            // again every few seconds by `save_position`, whichever tab is in front.
+            self.save_position(true);
         }
         self.active = index;
         self.showing_home = false;
@@ -1673,11 +1577,10 @@ impl App {
         self.tabs.iter().position(|t| t.id == id && t.loaded)
     }
 
-    /// A tab going to the background keeps playing (D-058: the sound of a video goes on while
-    /// another tab is browsed), only its position is saved. Playing tabs are saved again every
-    /// few seconds by `save_position`, whichever tab is in front.
-    pub(super) fn leave_video(&mut self) {
-        self.save_position(true);
+    /// Makes the next `update_controls` set the subtitle lift again: the tab now in front has
+    /// not been told the current one.
+    fn reapply_subtitle_lift(&mut self) {
+        self.subtitles_lifted = !self.subtitles_lifted;
     }
 
     fn after_tab_switch(&mut self) {
@@ -1685,16 +1588,13 @@ impl App {
         let ui = self.ui();
         ui.set_has_media(self.tab().loaded && !self.showing_home);
         ui.set_thumbnail_ready(false);
-        self.subtitles_lifted = !self.subtitles_lifted; // re-apply for the new tab
+        self.reapply_subtitle_lift();
         self.mark_shown();
         self.sync();
         ui.window().request_redraw();
         self.poke();
     }
 
-    /// Renames a video file from inside vuna. Tabs showing it keep playing; the library, the
-    /// folder list and Home follow the new name. On Windows an open file can't be renamed, so
-    /// those tabs briefly close the file and reopen it at the same position.
     /// [`App::rename_file`], telling the user in the center of the window when it can't be done.
     /// True when the file was renamed.
     pub fn rename_file_or_explain(&mut self, old: &Path, new_name: &str) -> bool {
@@ -1714,6 +1614,9 @@ impl App {
         }
     }
 
+    /// Renames a video file from inside vuna. Tabs showing it keep playing; the library, the
+    /// folder list and Home follow the new name. On Windows an open file can't be renamed, so
+    /// those tabs briefly close the file and reopen it at the same position.
     pub fn rename_file(&mut self, old: &Path, new_name: &str) -> Result<PathBuf, RenameError> {
         let new_name = renamed_file_name(old, new_name, cfg!(windows))?;
         let new = old.with_file_name(&new_name);
@@ -1791,8 +1694,8 @@ impl App {
         Ok(new)
     }
 
-    /// Renames the bookmark behind chapter-panel row `index` (chapters from the file can't be).
     /// Renames bookmark `id` of the visible video (an empty title goes back to the default).
+    /// Chapters from the file can't be renamed, only bookmarks.
     pub fn rename_bookmark(&mut self, id: i64, title: &str) {
         let Some(lib) = self.library.clone() else {
             return;
@@ -1909,13 +1812,8 @@ impl App {
     pub fn update_controls(&mut self) {
         let ui = self.ui();
         let fullscreen = ui.window().is_fullscreen();
-        if ui.get_fullscreen() != fullscreen {
-            ui.set_fullscreen(fullscreen);
-        }
-        let maximized = ui.window().is_maximized();
-        if ui.get_is_maximized() != maximized {
-            ui.set_is_maximized(maximized);
-        }
+        ui.set_fullscreen(fullscreen);
+        ui.set_is_maximized(ui.window().is_maximized());
         let paused = self.state().paused;
         let recent = self.last_activity.elapsed() < CONTROLS_TIMEOUT;
         let from_key = self.last_key.elapsed() < CONTROLS_TIMEOUT;
@@ -1925,9 +1823,7 @@ impl App {
                 || ui.get_scrubbing()
                 || (recent && (self.pointer_inside || fullscreen))
                 || from_key);
-        if ui.get_controls_visible() != visible {
-            ui.set_controls_visible(visible);
-        }
+        ui.set_controls_visible(visible);
         // Lift subtitles above the controls while they are up.
         if visible != self.subtitles_lifted {
             self.subtitles_lifted = visible;

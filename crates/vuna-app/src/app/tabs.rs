@@ -1,8 +1,9 @@
 //! Browse tabs (D-056) and the tab strip as a whole: opening, reusing, switching, closing.
 //!
 //! A browse tab shows a page of the Home view. The page in front lives in `App::page` (many
-//! parts of the app read it); each browse tab keeps a history of pages with their scroll positions, and the page of the
-//! tab in front is copied into `App::page` when the tab comes to the front or navigates.
+//! parts of the app read it); each browse tab keeps a history of pages with their scroll
+//! positions, and the page of the tab in front is copied into `App::page` when the tab comes to
+//! the front or navigates.
 
 use super::App;
 use crate::Strings;
@@ -114,7 +115,7 @@ impl App {
         if self.showing_home {
             self.save_browse_scroll();
         } else {
-            self.leave_video();
+            self.save_position(true);
         }
         self.show_browse(index);
     }

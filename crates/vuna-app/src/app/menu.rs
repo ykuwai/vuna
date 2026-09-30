@@ -133,8 +133,9 @@ impl App {
                 Some(path) => Target::DupeCopy(path),
                 None => return,
             },
-            "home-folder" => match self.home.lock().unwrap().folders.get(first) {
-                Some(f) => Target::HomeFolder(f.path.clone()),
+            "home-folder" => match self.with_home(|h| h.folders.get(first).map(|f| f.path.clone()))
+            {
+                Some(path) => Target::HomeFolder(path),
                 None => return,
             },
             "panel" => match a {
@@ -167,10 +168,12 @@ impl App {
                 None => return,
             },
             // A subfolder tile on a folder page: the same actions as in the tree.
-            "subfolder" => match self.home.lock().unwrap().page_folders.get(first) {
-                Some(f) => Target::Tree(f.path.clone()),
-                None => return,
-            },
+            "subfolder" => {
+                match self.with_home(|h| h.page_folders.get(first).map(|f| f.path.clone())) {
+                    Some(path) => Target::Tree(path),
+                    None => return,
+                }
+            }
             "playlist" => match self.playlist_at(first) {
                 Some(id) => Target::Playlist(id),
                 None => return,
@@ -206,15 +209,7 @@ impl App {
                     .collect(),
             ),
             "create-playlist" => Target::CreatePlaylist,
-            "rail-folders" => Target::RailFolders(
-                self.home
-                    .lock()
-                    .unwrap()
-                    .saved
-                    .iter()
-                    .map(|(p, _)| p.clone())
-                    .collect(),
-            ),
+            "rail-folders" => Target::RailFolders(self.saved_dirs()),
             _ => return,
         };
         let items = self.menu_items(&target);
@@ -260,7 +255,7 @@ impl App {
 
     /// The fingerprint of a file, from what we already know or computed now (a few MB read:
     /// only for an action the user chose, never just to show a menu).
-    fn media_of(&self, path: &std::path::Path) -> Option<MediaId> {
+    pub(super) fn media_of(&self, path: &std::path::Path) -> Option<MediaId> {
         self.known_media(path)
             .or_else(|| vuna_library::fingerprint(path).ok())
     }
@@ -398,11 +393,10 @@ impl App {
                 let Some(path) = path else { return Vec::new() };
                 let mut items = self.video_items(&path, &["play"]);
                 if section == -2 && matches!(self.page, Page::Playlist(_)) {
-                    let (at, count) = {
-                        let home = self.home.lock().unwrap();
+                    let (at, count) = self.with_home(|home| {
                         let at = home.page_videos.iter().position(|e| e.path == path);
                         (at, home.page_videos.len())
-                    };
+                    });
                     let mut moves = move_items(at, count);
                     if let Some(first) = moves.first_mut() {
                         first.separator = true;
@@ -451,8 +445,9 @@ impl App {
                 ]
             }
             Target::DupeCopy(_) => {
-                let Some(path) = path else { return Vec::new() };
-                let _ = path;
+                if path.is_none() {
+                    return Vec::new();
+                }
                 vec![item("play"), after_line("copy-path"), item("reveal")]
             }
             Target::Chapter { time, bookmark } => {
@@ -520,13 +515,7 @@ impl App {
             }
             Target::HomeFolder(_) => {
                 let Some(dir) = path else { return Vec::new() };
-                let saved = self
-                    .home
-                    .lock()
-                    .unwrap()
-                    .saved
-                    .iter()
-                    .any(|(p, _)| *p == dir);
+                let saved = self.with_home(|h| h.saved.iter().any(|(p, _)| *p == dir));
                 let mut items = vec![item("open-folder"), item("open-folder-new-tab")];
                 if !saved {
                     items.push(item("save-folder"));
@@ -537,12 +526,11 @@ impl App {
                 items
             }
             Target::Playlist(id) => {
-                let (at, count, empty) = {
-                    let home = self.home.lock().unwrap();
+                let (at, count, empty) = self.with_home(|home| {
                     let at = home.playlists.iter().position(|p| p.id == id);
                     let empty = at.is_some_and(|i| home.playlists[i].count == 0);
                     (at, home.playlists.len(), empty)
-                };
+                });
                 let mut items = Vec::new();
                 // On its own page, "Open" would do nothing.
                 if !(self.showing_home && self.page == Page::Playlist(id)) {
@@ -562,13 +550,7 @@ impl App {
             }
             Target::Tree(_) => {
                 let Some(dir) = path else { return Vec::new() };
-                let saved = self
-                    .home
-                    .lock()
-                    .unwrap()
-                    .saved
-                    .iter()
-                    .any(|(p, _)| *p == dir);
+                let saved = self.with_home(|h| h.saved.iter().any(|(p, _)| *p == dir));
                 let mut items = vec![item("open-folder"), item("open-folder-new-tab")];
                 if saved {
                     items.push(item("unsave-folder"));
@@ -692,77 +674,6 @@ impl App {
         }
     }
 
-    /// Adds `path` to playlist `id`, or takes it out if it's already there.
-    fn toggle_in_playlist(&mut self, id: i64, path: &std::path::Path) {
-        let (Some(lib), Some(media)) = (self.library.clone(), self.media_of(path)) else {
-            return;
-        };
-        let inside = lib
-            .playlists_containing(&media)
-            .unwrap_or_default()
-            .contains(&id);
-        let result = if inside {
-            lib.remove_from_playlist(id, &media)
-        } else {
-            remember_path(&lib, &media, path).and_then(|()| lib.add_to_playlist(id, &media))
-        };
-        match result {
-            Ok(()) => {
-                let ui = self.ui();
-                let strings = ui.global::<Strings>();
-                self.note(if inside {
-                    strings.get_removed_from_playlist()
-                } else {
-                    strings.get_added_to_playlist()
-                });
-                self.refresh_history();
-            }
-            Err(e) => tracing::warn!("playlist: {e}"),
-        }
-    }
-
-    /// Adds the video at `path` to playlist `id` (named `name`), saying so in the center of the
-    /// window; one already there stays where it is. For drops, not the menu's toggle.
-    pub fn add_to_playlist_named(&mut self, id: i64, name: &str, path: &std::path::Path) {
-        let (Some(lib), Some(media)) = (self.library.clone(), self.media_of(path)) else {
-            return;
-        };
-        let inside = lib
-            .playlists_containing(&media)
-            .unwrap_or_default()
-            .contains(&id);
-        let ui = self.ui();
-        let strings = ui.global::<Strings>();
-        if inside {
-            self.note(strings.invoke_already_in(name.into()));
-            return;
-        }
-        match remember_path(&lib, &media, path).and_then(|()| lib.add_to_playlist(id, &media)) {
-            Ok(()) => {
-                self.note(strings.invoke_added_to(name.into()));
-                self.refresh_history();
-            }
-            Err(e) => tracing::warn!("playlist: {e}"),
-        }
-    }
-
-    /// A Home card carried onto a sidebar playlist (`row`, in the sidebar's order).
-    pub fn drop_card_on_playlist(&mut self, section: i32, index: usize, row: usize) {
-        let Some(path) = self.home_video(section, index) else {
-            return;
-        };
-        let playlist = self
-            .home
-            .lock()
-            .unwrap()
-            .playlists
-            .get(row)
-            .map(|p| (p.id, p.name.clone()));
-        if let Some((id, name)) = playlist {
-            self.add_to_playlist_named(id, &name, &path);
-        }
-    }
-
     /// Runs the chosen menu action on the target the menu was opened for.
     pub fn menu_action(&mut self, action: &str, arg: i32) {
         let Some(target) = self.menu_target.take() else {
@@ -876,15 +787,8 @@ impl App {
             // Every place the same file is in (D-069); a click shows one in the file manager.
             ("locations", _) => {
                 if let Some(p) = path {
-                    let home = directories::UserDirs::new().map(|d| d.home_dir().to_path_buf());
-                    let roots: Vec<PathBuf> = self
-                        .home
-                        .lock()
-                        .unwrap()
-                        .saved
-                        .iter()
-                        .map(|(p, _)| dunce::canonicalize(p).unwrap_or_else(|_| p.clone()))
-                        .collect();
+                    let home = super::home_dir();
+                    let roots = self.saved_roots();
                     let mut items = vec![ContextItem {
                         kind: 3,
                         ..item("locations-heading")
@@ -939,15 +843,14 @@ impl App {
             }
             ("remove-history", Target::HomeVideo { section, path, .. }) => {
                 // Where the card is now (the list may have changed since the menu opened).
-                let index = {
-                    let home = self.home.lock().unwrap();
+                let index = self.with_home(|home| {
                     let list = if *section == -2 {
                         &home.page_videos
                     } else {
                         &home.recent
                     };
                     list.iter().position(|e| e.path == *path)
-                };
+                });
                 if let Some(index) = index {
                     self.remove_recent(*section, index);
                 }
@@ -1008,12 +911,7 @@ impl App {
                     .map(|p| crate::folder::file_name(&p))
                     .unwrap_or_default();
                 let text = format!("{name} {}", Clock(*time));
-                if arboard::Clipboard::new()
-                    .and_then(|mut c| c.set_text(text))
-                    .is_ok()
-                {
-                    self.note(strings.get_copied());
-                }
+                self.copy_text(text, strings.get_copied());
             }
             ("close-tab", Target::BrowseTab(id)) => self.close_by_id(*id),
             ("new-tab", _) => self.new_browse_tab(),
@@ -1293,7 +1191,7 @@ impl App {
 /// Records where a video added to a playlist or the favorites lives, so those lists show it
 /// even if it was never opened. Canonicalized like `App::open_at` does before recording an
 /// open, so adding a file and opening it later store one path, not two spellings of it.
-fn remember_path(
+pub(super) fn remember_path(
     lib: &vuna_library::Library,
     media: &MediaId,
     path: &std::path::Path,
