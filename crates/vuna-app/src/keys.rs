@@ -186,7 +186,7 @@ pub fn handle(app: &mut App, text: &str, ctrl: bool, shift: bool, alt: bool, met
         return true;
     }
     if cmd && text.eq_ignore_ascii_case("w") {
-        app.close_tab();
+        app.close_front_tab();
         return true;
     }
     // ? (Shift+/ on most layouts): the shortcut list, like YouTube. Works on Home too.

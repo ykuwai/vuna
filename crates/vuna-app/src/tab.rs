@@ -6,7 +6,7 @@ pub use sleep::{Remains, SleepCandidate, tabs_to_sleep};
 
 use crate::AppWindow;
 use crate::chapter_thumbs::ChapterThumbs;
-use slint::{ComponentHandle, Image, Rgba8Pixel, SharedPixelBuffer};
+use slint::Image;
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -16,7 +16,6 @@ use vuna_core::{Bookmark, MediaId, PlayerCommand, PlayerState, TabId};
 use vuna_player::{GetProcAddress, Player, Thumbnail, Thumbnailer, VideoRenderer};
 
 pub struct Tab {
-    #[allow(dead_code)] // read by the MCP host (next step)
     pub id: TabId,
     /// `None` while the tab sleeps: its mpv was closed to save memory (see `sleep`).
     player: Option<Arc<Player>>,
@@ -249,12 +248,7 @@ impl Tab {
                 if !visible.load(Ordering::Relaxed) {
                     return;
                 }
-                let redraw = redraw.clone();
-                let _ = slint::invoke_from_event_loop(move || {
-                    if let Some(ui) = redraw.upgrade() {
-                        ui.window().request_redraw();
-                    }
-                });
+                crate::app::notify::redraw(&redraw);
             }) {
                 Ok(r) => self.renderer = Some(r),
                 Err(e) => {
@@ -387,6 +381,12 @@ impl Tab {
         }
     }
 
+    /// Adds a bookmark just made in the library, keeping the list sorted by time.
+    pub fn insert_bookmark(&mut self, bookmark: Bookmark) {
+        self.bookmarks.push(bookmark);
+        self.bookmarks.sort_by(|a, b| a.time.total_cmp(&b.time));
+    }
+
     /// Chapter starts and bookmarks, sorted by time.
     pub fn markers(&self) -> Vec<Marker> {
         let mut m: Vec<Marker> = self
@@ -435,12 +435,7 @@ impl Tab {
         if !slot.as_ref().is_some_and(|t| t.is_for(path)) {
             let ui = self.ui.clone();
             *slot = Some(ChapterThumbs::new(media.clone(), path, move || {
-                let ui = ui.clone();
-                let _ = slint::invoke_from_event_loop(move || {
-                    if let Some(ui) = ui.upgrade() {
-                        ui.invoke_sync_tick();
-                    }
-                });
+                crate::app::notify::tick(&ui)
             }));
         }
         let Some(thumbs) = slot.as_ref() else {
@@ -469,12 +464,7 @@ impl Tab {
                 return;
             }
             let weak = weak.clone();
-            let buffer = SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(
-                &thumb.rgba,
-                thumb.width,
-                thumb.height,
-            );
-            let aspect = thumb.width as f32 / thumb.height.max(1) as f32;
+            let (buffer, aspect) = crate::app::frames::pixels(&thumb);
             let _ = slint::invoke_from_event_loop(move || {
                 if let Some(ui) = weak.upgrade() {
                     ui.set_thumbnail(Image::from_rgba8(buffer));
@@ -494,17 +484,7 @@ impl Tab {
 /// refresh.
 fn new_player(ui: &slint::Weak<AppWindow>, dirty: &Arc<AtomicBool>) -> Result<Player, String> {
     let (ui, dirty) = (ui.clone(), dirty.clone());
-    Player::new(move || {
-        if !dirty.swap(true, Ordering::AcqRel) {
-            let ui = ui.clone();
-            let _ = slint::invoke_from_event_loop(move || {
-                if let Some(ui) = ui.upgrade() {
-                    ui.invoke_sync_tick();
-                }
-            });
-        }
-    })
-    .map_err(|e| e.to_string())
+    Player::new(move || crate::app::notify::tick_if_clean(&dirty, &ui)).map_err(|e| e.to_string())
 }
 
 /// A chapter from the file, or a bookmark (user or scene) when `bookmark` holds its id.

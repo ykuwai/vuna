@@ -58,7 +58,7 @@ pub fn listen(token: String, on_open: impl Fn(Vec<PathBuf>, bool) + Send + 'stat
             return;
         }
     };
-    std::thread::Builder::new()
+    let spawned = std::thread::Builder::new()
         .name("vuna-instance".into())
         .spawn(move || {
             for stream in listener.incoming().flatten() {
@@ -86,6 +86,8 @@ pub fn listen(token: String, on_open: impl Fn(Vec<PathBuf>, bool) + Send + 'stat
                 let _ = (&stream).write_all(b"ok\n");
                 on_open(paths, new_window);
             }
-        })
-        .ok();
+        });
+    if let Err(e) = spawned {
+        tracing::warn!("single-instance thread not started: {e}");
+    }
 }

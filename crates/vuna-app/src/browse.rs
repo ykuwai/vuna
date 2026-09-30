@@ -459,7 +459,6 @@ mod tests {
         t.navigate(Page::Playlist(3));
         t.replace(Page::Library);
         assert_eq!(*t.page(), Page::Library);
-        assert_eq!(*t.page(), Page::Library);
         assert!(t.go_back());
         assert_eq!(*t.page(), Page::Home);
     }

@@ -4,7 +4,6 @@
 
 use super::App;
 use crate::home::Page;
-use crate::tab::Tab;
 use crate::windows::{self, MovedVideo, Placement, Start};
 use vuna_core::{PlayerCommand, TabId};
 
@@ -84,23 +83,13 @@ impl App {
     /// A video tab moved here from another window: it opens in a new tab in front, at the same
     /// moment, playing or paused as it was.
     pub fn adopt_video(&mut self, video: MovedVideo) {
-        let index = match self.tabs.iter().position(|t| !t.loaded) {
-            Some(i) => i,
-            None => match Tab::new(self.ids.next(), self.ui.clone(), self.dirty.clone()) {
-                Ok(tab) => {
-                    self.tabs.push(tab);
-                    self.tabs.len() - 1
-                }
-                Err(e) => {
-                    tracing::warn!("new tab: {e}");
-                    return;
-                }
-            },
+        let Some(index) = self.empty_or_new_tab() else {
+            return;
         };
         if self.showing_home {
             self.save_browse_scroll();
         } else {
-            self.leave_video();
+            self.save_position(true);
         }
         self.stop_preview();
         self.active = index;

@@ -9,7 +9,6 @@ export component IconButton inherits Rectangle {
     in property <image> icon;
     in property <string> label;
     in property <string> key;          // shortcut shown in the tooltip, e.g. "k"
-    in property <bool> tooltip-above: true;
     // Keeps the highlight on, like an open panel's button.
     in property <bool> active;
     in property <length> icon-size: 24px;
@@ -51,7 +50,7 @@ export component IconButton inherits Rectangle {
         pressed: ta.pressed;
         text: root.label;
         key: root.key;
-        side: root.tooltip-above ? 1 : 0;
+        side: 1;
     }
 }
 

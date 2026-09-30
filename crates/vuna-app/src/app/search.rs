@@ -1,12 +1,12 @@
-//! The search box in the title bar (`/`) and its results page, and the folder page's order.
+//! The search box in the title bar (`/`) and its results page.
 //!
-//! Typing shows the results page on Home at once (debounced in main.rs); ↑ ↓ pick a row and
+//! Typing shows the results page on Home at once (debounced in window.rs); ↑ ↓ pick a row and
 //! Enter opens it in a tab, like a Home card. Esc empties the box and goes back to where the
 //! search started: the video that was showing (playing again if it was) or the Home page.
 
 use super::App;
 use crate::SuggestItem;
-use crate::home::{FolderSort, Page, VideoEntry};
+use crate::home::{Page, VideoEntry};
 use slint::{ComponentHandle, ModelRc, VecModel};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -83,15 +83,7 @@ impl App {
 
     /// The box got focus: index the sidebar folders now, so the first keystroke finds it ready.
     pub fn warm_search(&self) {
-        let roots: Vec<PathBuf> = self
-            .home
-            .lock()
-            .unwrap()
-            .saved
-            .iter()
-            .map(|(p, _)| p.clone())
-            .collect();
-        crate::search::warm(roots);
+        crate::search::warm(self.saved_dirs());
     }
 
     /// The text in the box changed (after the debounce). On the results page they follow the
@@ -115,14 +107,7 @@ impl App {
             ui.set_suggest_ready(false);
             return;
         };
-        let roots: Vec<PathBuf> = self
-            .home
-            .lock()
-            .unwrap()
-            .saved
-            .iter()
-            .map(|(p, _)| p.clone())
-            .collect();
+        let roots = self.saved_dirs();
         let latest = self.search.suggest_gen.clone();
         let paths = self.search.suggest_paths.clone();
         let weak = self.ui.clone();
@@ -238,7 +223,7 @@ impl App {
             return;
         }
         // The row was picked on the results of an earlier text: those aren't what will open.
-        let current = self.home.lock().unwrap().page == self.page;
+        let current = self.with_home(|h| h.page == self.page);
         let row = if current {
             usize::try_from(row).unwrap_or(0)
         } else {
@@ -266,12 +251,10 @@ impl App {
             self.search.open_when_ready = None;
             return;
         }
-        let count = {
-            let home = self.home.lock().unwrap();
-            if home.page != self.page {
-                return;
-            }
-            home.page_videos.len()
+        let Some(count) =
+            self.with_home(|home| (home.page == self.page).then_some(home.page_videos.len()))
+        else {
+            return;
         };
         self.search.open_when_ready = None;
         if count > 0 {
@@ -323,30 +306,5 @@ impl App {
             ui.set_search_selected(0);
             ui.set_suggest_ready(false);
         }
-    }
-
-    /// How the folder page being shown is sorted.
-    pub fn folder_sort(&self) -> FolderSort {
-        match &self.page {
-            Page::Folder(dir) => self.prefs.borrow().folder_sort(dir),
-            _ => FolderSort::default(),
-        }
-    }
-
-    /// A sort chip on the folder page (remembered for that folder).
-    pub fn set_folder_sort(&mut self, index: usize) {
-        let (Page::Folder(dir), Some(&sort)) = (self.page.clone(), FolderSort::ALL.get(index))
-        else {
-            return;
-        };
-        if self.prefs.borrow().folder_sort(&dir) == sort {
-            return;
-        }
-        self.prefs.borrow_mut().set_folder_sort(&dir, sort);
-        self.prefs.borrow().save();
-        // Hover previews are keyed by position, which is about to change.
-        self.stop_preview();
-        self.refresh_history();
-        self.sync();
     }
 }

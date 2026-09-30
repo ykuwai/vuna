@@ -210,9 +210,7 @@ impl crate::app::App {
     fn zoom_to(&self, to: u32) {
         if to != percent() {
             set_percent(to);
-            let mut prefs = self.prefs.borrow_mut();
-            prefs.zoom = to;
-            prefs.save();
+            crate::prefs::update(&self.prefs, |p| p.zoom = to);
         }
         // Also when nothing changed (already at the end of the list), so the key gives an answer.
         let ui = self.ui();

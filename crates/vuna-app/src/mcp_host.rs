@@ -7,7 +7,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use vuna_core::{AppStatus, Bookmark, PlayerCommand, TabId, WindowId, WindowStatus};
+use vuna_core::{AppStatus, Bookmark, PlayerCommand, SeekTarget, TabId, WindowId, WindowStatus};
 use vuna_library::{Library, SearchFilter, SearchSort};
 use vuna_mcp::{Host, SearchHit, SearchOptions};
 
@@ -241,24 +241,119 @@ fn search_filter(options: &SearchOptions) -> SearchFilter {
 
 /// Runs one MCP request in the window of `app`, on the UI thread.
 pub fn run(app: &mut App, request: Request) {
+    // Answers a request that changes something: the window notes the change when it worked.
+    fn answer_change<T>(app: &App, tx: Sender<Result<T, String>>, result: Result<T, String>) {
+        if result.is_ok() {
+            noticed(app);
+        }
+        let _ = tx.send(result);
+    }
     match request {
         Request::Apply(tab, cmd, tx) => {
             let result = app.mcp_apply(tab, cmd);
-            if result.is_ok() {
-                noticed(app);
-            }
-            let _ = tx.send(result);
+            answer_change(app, tx, result)
         }
         Request::Bookmarks(tab, tx) => {
             let _ = tx.send(app.mcp_bookmarks(tab));
         }
         Request::AddBookmark(tab, time, title, tx) => {
-            let result = app.mcp_add_bookmark(tab, time, title);
-            if result.is_ok() {
-                noticed(app);
-            }
-            let _ = tx.send(result);
+            let result = app.mcp_add_bookmark(tab, time, title.as_deref());
+            answer_change(app, tx, result)
         }
+    }
+}
+
+impl App {
+    /// The index of the video tab an MCP call names, or of the one in front.
+    fn tab_index(&self, tab: Option<TabId>) -> Result<usize, String> {
+        match tab {
+            None => Ok(self.active),
+            Some(id) => self
+                .tabs
+                .iter()
+                .position(|t| t.id == id)
+                .ok_or_else(|| format!("there is no tab {id}")),
+        }
+    }
+
+    /// A command from the MCP server, run on the UI thread.
+    pub fn mcp_apply(&mut self, tab: Option<TabId>, cmd: PlayerCommand) -> Result<(), String> {
+        let index = self.tab_index(tab)?;
+        if let PlayerCommand::Open { path, start } = cmd {
+            if !path.is_file() {
+                return Err(format!("file not found: {}", path.display()));
+            }
+            if tab.is_none() && self.showing_home {
+                // From Home, like any other open (D-015): a tab of its own.
+                self.open_in_new_tab(&path);
+                if let (Some(t), Some(tab)) = (start, self.tabs.get(self.active))
+                    && tab.opening.is_some()
+                {
+                    self.pending_start = Some((tab.id, t));
+                }
+                return Ok(());
+            }
+            if index != self.active {
+                // Switch properly, so the tab is in front (and woken) before the file opens.
+                self.activate_tab(index);
+            }
+            self.open_at(&path, start);
+            return Ok(());
+        }
+        // Without a tab named, the command is for the video in front; a named tab may play in
+        // the background (D-058).
+        let has_video = if tab.is_some() {
+            self.tabs[index].loaded
+        } else {
+            self.ui().get_has_media()
+        };
+        if !has_video {
+            return Err("no video is open; use `open` first".into());
+        }
+        if self.tabs[index].asleep() && index != self.active {
+            // A sleeping tab is paused already. Anything else needs its player, which only
+            // loads the video when shown (it draws into the window): bring the tab forward.
+            if cmd == PlayerCommand::Pause {
+                return Ok(());
+            }
+            self.activate_tab(index);
+        }
+        match cmd {
+            // Bookmarks count as chapters.
+            PlayerCommand::Seek(SeekTarget::Chapter(n)) if index == self.active => {
+                self.jump_marker(n)
+            }
+            PlayerCommand::SetSpeed(_) | PlayerCommand::StepSpeed { .. } => {
+                self.change_speed(index, cmd)
+            }
+            cmd => self.tabs[index].apply(cmd),
+        }
+        self.poke();
+        Ok(())
+    }
+
+    pub fn mcp_bookmarks(&self, tab: Option<TabId>) -> Result<Vec<Bookmark>, String> {
+        let index = self.tab_index(tab)?;
+        Ok(self.tabs[index].bookmarks.clone())
+    }
+
+    pub fn mcp_add_bookmark(
+        &mut self,
+        tab: Option<TabId>,
+        time: Option<f64>,
+        title: Option<&str>,
+    ) -> Result<Bookmark, String> {
+        let index = self.tab_index(tab)?;
+        let lib = self.library.clone().ok_or("the library is not available")?;
+        let t = &mut self.tabs[index];
+        let id = t.media.clone().ok_or("no video is open")?;
+        let time = time.unwrap_or(t.state.position);
+        let bookmark = lib
+            .add_bookmark(&id, time, title)
+            .map_err(|e| e.to_string())?;
+        t.insert_bookmark(bookmark.clone());
+        self.sync();
+        Ok(bookmark)
     }
 }
 
@@ -271,8 +366,7 @@ fn noticed(app: &App) {
 
 /// The token Claude Code must send; created once and kept in the config directory.
 pub fn load_or_create_token() -> String {
-    let path =
-        directories::ProjectDirs::from("", "", "vuna").map(|d| d.config_dir().join("mcp-token"));
+    let path = crate::prefs::config_dir().map(|d| d.join("mcp-token"));
     if let Some(path) = &path
         && let Ok(t) = std::fs::read_to_string(path)
         && t.trim().len() >= 32

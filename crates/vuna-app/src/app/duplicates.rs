@@ -5,6 +5,7 @@
 
 use super::App;
 use crate::dupes::{self, GroupView, Status};
+use crate::folder::file_name;
 use crate::home::Page;
 use crate::{DupeCopyItem, DupeGroupItem, DupeState, Strings};
 use slint::platform::Key;
@@ -90,10 +91,13 @@ fn phase_index(phase: Phase) -> i32 {
     }
 }
 
-fn file_name(path: &Path) -> String {
-    path.file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default()
+/// The note for a refusal.
+fn refusal_text(strings: &Strings<'_>, why: &Refusal) -> SharedString {
+    match why {
+        Refusal::Playing(_) => strings.get_dupes_playing(),
+        Refusal::Linked(_) => strings.get_dupes_linked(),
+        _ => strings.get_dupes_changed(),
+    }
 }
 
 impl App {
@@ -193,16 +197,9 @@ impl App {
             });
         }
         *self.dupes.order.borrow_mut() = views.iter().map(|g| g.group.hash.clone()).collect();
-        let home = directories::UserDirs::new().map(|d| d.home_dir().to_path_buf());
+        let home = super::home_dir();
         // The folders in the sidebar, as the scan spells them.
-        let roots: Vec<PathBuf> = self
-            .home
-            .lock()
-            .unwrap()
-            .saved
-            .iter()
-            .map(|(p, _)| dunce::canonicalize(p).unwrap_or_else(|_| p.clone()))
-            .collect();
+        let roots = self.saved_roots();
         let mut images = self.thumb_images.borrow_mut();
         // What would go to the trash with the copies as they are kept now.
         let mut freed = 0u64;
@@ -372,14 +369,10 @@ impl App {
         self.dupes.confirm.is_some()
     }
 
-    fn close_confirm(&mut self) {
-        self.dupes.confirm = None;
-        self.ui().global::<DupeState>().set_confirm_open(false);
-    }
-
     /// Cancel, Esc, or a click outside the dialog.
     pub fn dupe_confirm_no(&mut self) {
-        self.close_confirm();
+        self.dupes.confirm = None;
+        self.ui().global::<DupeState>().set_confirm_open(false);
     }
 
     /// "Move to the trash" was pressed. Checks the choice again against the newest data, then
@@ -416,7 +409,7 @@ impl App {
                 &AtomicBool::new(false),
             );
             done.lock().unwrap().push(Done { plan, outcome });
-            super::tick(&ui);
+            super::notify::tick(&ui);
         });
     }
 
@@ -425,10 +418,8 @@ impl App {
         let ui = self.ui();
         let strings = ui.global::<Strings>();
         self.note(match refusal {
-            Refusal::Playing(_) => strings.get_dupes_playing(),
-            Refusal::Linked(_) => strings.get_dupes_linked(),
             Refusal::NothingChosen | Refusal::WouldRemoveLastCopy => strings.get_dupes_nothing(),
-            _ => strings.get_dupes_changed(),
+            other => refusal_text(&strings, other),
         });
     }
 
@@ -446,11 +437,7 @@ impl App {
             }
             let text = if let Some((_, why)) = outcome.refused.first() {
                 look_again = !matches!(why, Refusal::Playing(_) | Refusal::Linked(_));
-                match why {
-                    Refusal::Playing(_) => strings.get_dupes_playing(),
-                    Refusal::Linked(_) => strings.get_dupes_linked(),
-                    _ => strings.get_dupes_changed(),
-                }
+                refusal_text(&strings, why)
             } else if !outcome.failed.is_empty() {
                 tracing::warn!("trash: {:?}", outcome.failed);
                 strings.get_dupes_failed()

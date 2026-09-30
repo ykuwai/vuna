@@ -13,7 +13,7 @@ use super::App;
 use crate::PreviewState;
 use crate::home::{NEXT_UP_SECTION, Page};
 use crate::preview::Preview;
-use slint::{ComponentHandle, Image, Rgba8Pixel, SharedPixelBuffer};
+use slint::{ComponentHandle, Image};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 use vuna_core::Clock;
@@ -23,12 +23,7 @@ use vuna_player::{Thumbnail, Thumbnailer};
 const MINI_WIDTH: u32 = 320;
 
 impl App {
-    /// The video of a card or row: see [`App::home_entry`].
-    fn preview_entry(&self, section: i32, index: usize) -> Option<crate::home::VideoEntry> {
-        self.home_entry(section, index)
-    }
-
-    /// The pointer rested on card `index` of `section` (see [`App::preview_entry`]); its
+    /// The pointer rested on card `index` of `section` (see [`App::home_entry`]); its
     /// thumbnail is `width`×`height` logical pixels. `highlights`: a small list row, which
     /// plays a few short bits of the video instead of playing on.
     pub fn start_preview(
@@ -39,22 +34,13 @@ impl App {
         height: f32,
         highlights: bool,
     ) {
-        let Some(entry) = self.preview_entry(section, index) else {
+        let Some(entry) = self.home_entry(section, index) else {
             return;
         };
         if self.preview.is_none() {
             let ui = self.ui.clone();
             let dirty = self.dirty.clone();
-            match Preview::new(move || {
-                if !dirty.swap(true, Ordering::AcqRel) {
-                    let ui = ui.clone();
-                    let _ = slint::invoke_from_event_loop(move || {
-                        if let Some(ui) = ui.upgrade() {
-                            ui.invoke_sync_tick();
-                        }
-                    });
-                }
-            }) {
+            match Preview::new(move || super::notify::tick_if_clean(&dirty, &ui)) {
                 Ok(p) => self.preview = Some(p),
                 Err(e) => {
                     tracing::warn!("preview player: {e}");
@@ -168,12 +154,9 @@ impl App {
         state.set_hover_time(Clock(time).to_string().into());
 
         if p.thumbnailer.as_ref().is_none_or(|(f, _)| *f != path) {
-            // One file at a time. Dropping a thumbnailer joins its thread, which may be in the
-            // middle of a seek: let that happen off the UI thread.
+            // One file at a time.
             if let Some(old) = p.thumbnailer.take() {
-                let _ = std::thread::Builder::new()
-                    .name("vuna-thumbnail-drop".into())
-                    .spawn(move || drop(old));
+                super::frames::drop_off_thread("vuna-thumbnail-drop", old);
             }
             state.set_thumb_ready(false);
             p.thumb_generation.fetch_add(1, Ordering::AcqRel);
@@ -207,23 +190,17 @@ impl App {
         let has_subtitles = p.has_subtitles();
         let ui = self.ui();
         let state = ui.global::<PreviewState>();
-        if ready && !state.get_ready() {
+        if ready {
             state.set_ready(true);
         }
         if let Some((position, duration)) = progress {
             state.set_progress((position / duration).clamp(0.0, 1.0) as f32);
             state.set_time_left(Clock((duration - position).max(0.0)).to_string().into());
         }
-        if state.get_has_subtitles() != has_subtitles {
-            state.set_has_subtitles(has_subtitles);
-        }
+        state.set_has_subtitles(has_subtitles);
         if let Some(h) = highlight {
-            if state.get_faded() != h.faded {
-                state.set_faded(h.faded);
-            }
-            if state.get_covered() != h.covered {
-                state.set_covered(h.covered);
-            }
+            state.set_faded(h.faded);
+            state.set_covered(h.covered);
         }
         // A new frame: redraw the card (see PreviewState.tick).
         state.set_tick(state.get_tick().wrapping_add(1));
@@ -252,7 +229,7 @@ impl App {
             shown
                 && (!rebuilt
                     || self
-                        .preview_entry(section, index)
+                        .home_entry(section, index)
                         .is_some_and(|e| Some(&e.path) == p.path.as_ref()))
         });
         if !keep {
@@ -315,12 +292,7 @@ fn new_mini_thumbnailer(
         if thumb.requested.to_bits() != wanted.load(Ordering::Acquire) {
             return;
         }
-        let buffer = SharedPixelBuffer::<Rgba8Pixel>::clone_from_slice(
-            &thumb.rgba,
-            thumb.width,
-            thumb.height,
-        );
-        let aspect = thumb.width as f32 / thumb.height.max(1) as f32;
+        let (buffer, aspect) = super::frames::pixels(&thumb);
         let ui = ui.clone();
         let generation = generation.clone();
         let _ = slint::invoke_from_event_loop(move || {

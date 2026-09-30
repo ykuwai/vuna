@@ -1,8 +1,14 @@
 //! User preferences kept between runs (config dir, `settings.json`).
 
+use crate::home::FolderSort;
 use serde::{Deserialize, Serialize};
-use std::path::PathBuf;
+use std::cell::RefCell;
+use std::path::{Path, PathBuf};
 use vuna_core::Accent;
+
+/// A sort remembered per folder, by folder path. Keyed by string (JSON keys must be; a path
+/// that isn't valid Unicode is stored lossily and simply never matches).
+type Sorts = std::collections::BTreeMap<String, FolderSort>;
 
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
@@ -24,60 +30,67 @@ pub struct Prefs {
     pub sidebar_width: Option<f32>,
     /// Width of the side panel (chapters, same folder, queue) if the user dragged it (else 360).
     pub panel_width: Option<f32>,
-    /// Folder pages sorted other than by name, by folder path. Keyed by string (JSON keys
-    /// must be; a path that isn't valid Unicode is stored lossily and simply never matches).
-    pub folder_sorts: std::collections::BTreeMap<String, crate::home::FolderSort>,
+    /// Folder pages sorted other than by name, by folder path.
+    pub folder_sorts: Sorts,
     /// Autoplay switched off (it is on by default): when a video ends, the next one in the
     /// playlist or folder does not start by itself (D-060).
     pub autoplay_off: bool,
     /// The named order of the player's "same folder" list, by folder path, when it is not by
     /// name. A folder the user reordered by hand has its order in the library instead.
-    pub panel_sorts: std::collections::BTreeMap<String, crate::home::FolderSort>,
+    pub panel_sorts: Sorts,
+}
+
+/// The sort remembered for `dir` in `map` (by name unless another one was picked).
+fn sort_of(map: &Sorts, dir: &Path) -> FolderSort {
+    map.get(dir.to_string_lossy().as_ref())
+        .copied()
+        .unwrap_or_default()
+}
+
+/// Remembers `sort` for `dir`; the default is stored as no entry at all.
+fn set_sort(map: &mut Sorts, dir: &Path, sort: FolderSort) {
+    let key = dir.to_string_lossy().into_owned();
+    if sort == FolderSort::default() {
+        map.remove(&key);
+    } else {
+        map.insert(key, sort);
+    }
+}
+
+/// The directory vuna keeps its settings and the MCP token in.
+pub fn config_dir() -> Option<PathBuf> {
+    directories::ProjectDirs::from("", "", "vuna").map(|d| d.config_dir().to_path_buf())
+}
+
+fn path() -> Option<PathBuf> {
+    config_dir().map(|d| d.join("settings.json"))
+}
+
+/// Changes the shared settings and saves them.
+pub fn update(prefs: &RefCell<Prefs>, change: impl FnOnce(&mut Prefs)) {
+    change(&mut prefs.borrow_mut());
+    prefs.borrow().save();
 }
 
 impl Prefs {
     /// How the folder page of `dir` is sorted (by name unless the user picked another order).
-    pub fn folder_sort(&self, dir: &std::path::Path) -> crate::home::FolderSort {
-        self.folder_sorts
-            .get(dir.to_string_lossy().as_ref())
-            .copied()
-            .unwrap_or_default()
+    pub fn folder_sort(&self, dir: &Path) -> FolderSort {
+        sort_of(&self.folder_sorts, dir)
     }
 
-    pub fn set_folder_sort(&mut self, dir: &std::path::Path, sort: crate::home::FolderSort) {
-        let key = dir.to_string_lossy().into_owned();
-        if sort == crate::home::FolderSort::default() {
-            self.folder_sorts.remove(&key);
-        } else {
-            self.folder_sorts.insert(key, sort);
-        }
+    pub fn set_folder_sort(&mut self, dir: &Path, sort: FolderSort) {
+        set_sort(&mut self.folder_sorts, dir, sort);
     }
-}
 
-impl Prefs {
     /// How the side panel lists the videos of `dir` when the user has not ordered them by hand.
-    pub fn panel_sort(&self, dir: &std::path::Path) -> crate::home::FolderSort {
-        self.panel_sorts
-            .get(dir.to_string_lossy().as_ref())
-            .copied()
-            .unwrap_or_default()
+    pub fn panel_sort(&self, dir: &Path) -> FolderSort {
+        sort_of(&self.panel_sorts, dir)
     }
 
-    pub fn set_panel_sort(&mut self, dir: &std::path::Path, sort: crate::home::FolderSort) {
-        let key = dir.to_string_lossy().into_owned();
-        if sort == crate::home::FolderSort::default() {
-            self.panel_sorts.remove(&key);
-        } else {
-            self.panel_sorts.insert(key, sort);
-        }
+    pub fn set_panel_sort(&mut self, dir: &Path, sort: FolderSort) {
+        set_sort(&mut self.panel_sorts, dir, sort);
     }
-}
 
-fn path() -> Option<PathBuf> {
-    directories::ProjectDirs::from("", "", "vuna").map(|d| d.config_dir().join("settings.json"))
-}
-
-impl Prefs {
     /// Missing or unreadable settings fall back to the defaults.
     pub fn load() -> Self {
         path()
@@ -100,20 +113,4 @@ impl Prefs {
             Err(e) => tracing::warn!("settings: {e}"),
         }
     }
-}
-
-/// Display name for an accent (the same in every language: they are names, like "Moss").
-pub fn accent_name(a: Accent) -> &'static str {
-    match a {
-        Accent::Iris => "Iris",
-        Accent::Tide => "Tide",
-        Accent::Ember => "Ember",
-        Accent::Moss => "Moss",
-        Accent::Rose => "Rose",
-        Accent::Gold => "Gold",
-    }
-}
-
-pub fn color(rgb: u32) -> slint::Color {
-    slint::Color::from_rgb_u8((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8)
 }

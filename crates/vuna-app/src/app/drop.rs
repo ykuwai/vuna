@@ -97,7 +97,7 @@ impl App {
                 if self.drop_over_sidebar(&path) {
                     return;
                 }
-                self.drop_path(path);
+                self.drop_path(&path);
             }
         }
     }
@@ -160,49 +160,46 @@ impl App {
         drag.set_active(false);
         drag.set_target(-1);
         let playlist = usize::try_from(row).ok().and_then(|row| {
-            self.home
-                .lock()
-                .unwrap()
-                .playlists
-                .get(row)
-                .map(|p| (p.id, p.name.clone()))
+            self.with_home(|h| h.playlists.get(row).map(|p| (p.id, p.name.clone())))
         });
         for path in paths {
             match &playlist {
                 Some((id, name)) => self.add_to_playlist_named(*id, name, &path),
-                None => self.drop_path(path),
+                None => self.drop_path(&path),
             }
         }
     }
 
     /// One dropped path, handled as part of the current drop.
-    fn drop_path(&mut self, path: PathBuf) {
+    fn drop_path(&mut self, path: &Path) {
+        let is_dir = path.is_dir();
+        let subtitle = has_extension(path, SUBTITLE_EXTENSIONS);
         let action = drop_action(
-            path.is_dir(),
-            has_extension(&path, SUBTITLE_EXTENSIONS),
+            is_dir,
+            subtitle,
             self.drop.opened_video,
             self.drop.showed_folder,
         );
         // On a playlist's page, dropped videos join that playlist instead of playing.
-        if !path.is_dir()
-            && has_extension(&path, crate::VIDEO_EXTENSIONS)
+        if !is_dir
+            && has_extension(path, crate::VIDEO_EXTENSIONS)
             && let Some((id, name)) = self.shown_playlist()
         {
-            self.add_to_playlist_named(id, &name, &path);
+            self.add_to_playlist_named(id, &name, path);
             return;
         }
         match action {
             DropAction::SaveFolder { show } => {
                 self.drop.showed_folder |= show;
-                self.drop_folder(&path, show);
+                self.drop_folder(path, show);
             }
             DropAction::Open => {
-                if !has_extension(&path, SUBTITLE_EXTENSIONS) {
+                if !subtitle {
                     self.drop.opened_video = true;
                 }
-                self.open_in_new_tab(&path);
+                self.open_in_new_tab(path);
             }
-            DropAction::Enqueue => self.enqueue(std::slice::from_ref(&path)),
+            DropAction::Enqueue => self.enqueue(std::slice::from_ref(&path.to_path_buf())),
         }
     }
 
@@ -210,11 +207,7 @@ impl App {
     /// over a video (or for the other folders of the drop) a short note confirms it and the
     /// video keeps playing.
     fn drop_folder(&mut self, dir: &Path, show: bool) {
-        if let Some(lib) = &self.library
-            && let Err(e) = lib.save_folder(dir)
-        {
-            tracing::warn!("save_folder: {e}");
-        }
+        self.remember_folder(dir);
         if show && self.showing_home {
             self.show_page(Page::Folder(dir.to_path_buf()));
             return;
@@ -233,29 +226,19 @@ impl App {
         if !self.showing_home {
             return None;
         }
-        let name = self
-            .home
-            .lock()
-            .unwrap()
-            .playlists
-            .iter()
-            .find(|p| p.id == id)?
-            .name
-            .clone();
+        let name = self.with_home(|h| {
+            h.playlists
+                .iter()
+                .find(|p| p.id == id)
+                .map(|p| p.name.clone())
+        })?;
         Some((id, name))
     }
 
     /// The drop overlay: what dropping now would do, and the folders about to join the sidebar.
     fn show_drop_hover(&self) {
         let ui = self.ui();
-        let saved: Vec<PathBuf> = self
-            .home
-            .lock()
-            .unwrap()
-            .saved
-            .iter()
-            .map(|(p, _)| p.clone())
-            .collect();
+        let saved = self.saved_dirs();
         let folders: Vec<&PathBuf> = self.drop.hovering.iter().filter(|p| p.is_dir()).collect();
         let incoming: Vec<slint::SharedString> = folders
             .iter()

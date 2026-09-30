@@ -46,6 +46,24 @@ pub fn mode_from_index(i: i32) -> Option<Mode> {
     }
 }
 
+/// Display name for an accent (the same in every language: they are names, like "Moss").
+pub fn accent_name(a: vuna_core::Accent) -> &'static str {
+    use vuna_core::Accent;
+    match a {
+        Accent::Iris => "Iris",
+        Accent::Tide => "Tide",
+        Accent::Ember => "Ember",
+        Accent::Moss => "Moss",
+        Accent::Rose => "Rose",
+        Accent::Gold => "Gold",
+    }
+}
+
+/// A `0xRRGGBB` value as a Slint color.
+pub fn color(rgb: u32) -> slint::Color {
+    slint::Color::from_rgb_u8((rgb >> 16) as u8, (rgb >> 8) as u8, rgb as u8)
+}
+
 struct State {
     /// Every window (D-062): the theme is the app's, so all of them show the same.
     uis: RefCell<Vec<slint::Weak<AppWindow>>>,
@@ -117,6 +135,12 @@ pub fn window_ready(ui: &AppWindow) {
         apply_window_to(s, ui);
         apply_ui(s);
     });
+}
+
+/// The user picked a theme: saved as their choice and shown in every window.
+pub fn choose_mode(prefs: &RefCell<crate::prefs::Prefs>, mode: Mode) {
+    crate::prefs::update(prefs, |p| p.theme = mode);
+    set_mode(mode);
 }
 
 /// Settings → Theme, for every window.

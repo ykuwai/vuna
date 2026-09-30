@@ -27,8 +27,7 @@ impl App {
         if self.autoplay_on() == on {
             return;
         }
-        self.prefs.borrow_mut().autoplay_off = !on;
-        self.prefs.borrow().save();
+        crate::prefs::update(&self.prefs, |p| p.autoplay_off = !on);
         // A setting of the app: every window's switch follows (D-062).
         crate::windows::each_ui(|ui| ui.set_autoplay(on));
     }
@@ -90,7 +89,7 @@ impl App {
                 from,
                 next,
             });
-            super::tick(&ui);
+            super::notify::tick(&ui);
         });
     }
 

@@ -7,11 +7,11 @@ use crate::windows::{Entry, Shared, WindowId};
 use crate::*;
 use slint::winit_030::{EventResult, WinitWindowAccessor, winit};
 use slint::{ComponentHandle, SharedString};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::path::PathBuf;
 use std::rc::Rc;
-use std::sync::Arc;
-use std::sync::atomic::AtomicBool;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use vuna_core::{PlayerCommand, SeekTarget, TabId};
 
@@ -20,6 +20,9 @@ const RESIZE_SETTLE: Duration = Duration::from_millis(150);
 
 /// A second click within this time makes a double click (full screen) instead of play/pause.
 const DOUBLE_CLICK: Duration = Duration::from_millis(280);
+
+/// Typing in the search box waits this long for more keys before searching.
+const SEARCH_DEBOUNCE: Duration = Duration::from_millis(80);
 
 /// After we hand a move/resize to the window manager, it owns the pointer and our window never
 /// sees the button release. Slint would keep the title bar's touch area "pressed" and route every
@@ -59,8 +62,8 @@ fn pointer_left_window(window: &slint::Window, event: &winit::event::WindowEvent
 /// What a drag out of the window (dragout.rs) does to the pointer while it runs: the drop
 /// target's answer, as a cursor. May be called from any thread.
 fn drag_out_cursor(weak: slint::Weak<AppWindow>) -> dragout::CursorSink {
-    let weak = std::sync::Mutex::new(weak);
-    std::sync::Arc::new(move |icon| {
+    let weak = Mutex::new(weak);
+    Arc::new(move |icon| {
         let weak = weak.lock().unwrap_or_else(|e| e.into_inner()).clone();
         let _ = slint::invoke_from_event_loop(move || {
             if let Some(ui) = weak.upgrade() {
@@ -88,8 +91,8 @@ pub fn build(shared: &Rc<Shared>, id: WindowId) -> Result<Entry, slint::Platform
     {
         const MIN_GAP: Duration = Duration::from_millis(33);
         let app = app.clone();
-        let last = Rc::new(std::cell::Cell::new(Instant::now() - MIN_GAP));
-        let waiting = Rc::new(std::cell::Cell::new(false));
+        let last = Rc::new(Cell::new(Instant::now() - MIN_GAP));
+        let waiting = Rc::new(Cell::new(false));
         let timer = Rc::new(slint::Timer::default());
         ui.on_sync_tick(move || {
             if waiting.get() {
@@ -111,10 +114,9 @@ pub fn build(shared: &Rc<Shared>, id: WindowId) -> Result<Entry, slint::Platform
         });
     }
 
-    // Video: the visible tab's mpv draws right before Slint paints the controls, either straight
-    // into the window (default) or into an offscreen texture shown as an Image (VUNA_FBO=1).
-    // Offscreen texture by default (the video then sits between the sidebars); VUNA_DIRECT=1
-    // falls back to drawing straight into the window.
+    // Video: the visible tab's mpv draws right before Slint paints the controls, into an
+    // offscreen texture shown as an Image (the video then sits between the sidebars).
+    // VUNA_DIRECT=1 turns that off and draws straight into the window (a diagnostic).
     let fbo_mode = std::env::var_os("VUNA_DIRECT").is_none();
     ui.set_fbo_mode(fbo_mode);
     // Frame pacing while the window is resized, and the X11 window manager's resize sync.
@@ -216,14 +218,7 @@ pub fn build(shared: &Rc<Shared>, id: WindowId) -> Result<Entry, slint::Platform
                                 let redraw = weak.clone();
                                 let fresh = p.render(
                                     *get_proc_address,
-                                    move || {
-                                        let redraw = redraw.clone();
-                                        let _ = slint::invoke_from_event_loop(move || {
-                                            if let Some(ui) = redraw.upgrade() {
-                                                ui.window().request_redraw();
-                                            }
-                                        });
-                                    },
+                                    move || crate::app::notify::redraw(&redraw),
                                     (size.width, size.height),
                                 );
                                 if let Some(images) = fresh {
@@ -275,7 +270,7 @@ pub fn build(shared: &Rc<Shared>, id: WindowId) -> Result<Entry, slint::Platform
         let resize_done = slint::Timer::default();
         let cursor = drag_out_cursor(ui.as_weak());
         let trace_flush = slint::Timer::default();
-        let zoom_modifier = std::cell::Cell::new(false);
+        let zoom_modifier = Cell::new(false);
         ui.window().on_winit_window_event(move |window, event| {
             use winit::event::WindowEvent as E;
             if let EventResult::PreventDefault = pacer.on_window_event(window, event) {
@@ -525,8 +520,6 @@ pub fn build(shared: &Rc<Shared>, id: WindowId) -> Result<Entry, slint::Platform
         ui.global::<TabCard>()
             .on_closed(move || a.borrow_mut().tab_card_release());
         let a = app.clone();
-        ui.on_go_home(move || a.borrow_mut().activate_home_tab());
-        let a = app.clone();
         ui.on_panel_rename(move |mode, id, name| {
             let mut app = a.borrow_mut();
             if mode == 0 {
@@ -748,14 +741,12 @@ pub fn build(shared: &Rc<Shared>, id: WindowId) -> Result<Entry, slint::Platform
         );
         let p = prefs.clone();
         ui.on_dismiss_intro(move || {
-            p.borrow_mut().intro_dismissed = true;
-            p.borrow().save();
+            prefs::update(&p, |p| p.intro_dismissed = true);
             windows::each_ui(|ui| ui.set_show_intro(false));
         });
         let p = prefs.clone();
         ui.on_restore_intro(move || {
-            p.borrow_mut().intro_dismissed = false;
-            p.borrow().save();
+            prefs::update(&p, |p| p.intro_dismissed = false);
             windows::each_ui(|ui| ui.set_show_intro(true));
         });
         // Hover previews show subtitles if they were left on last time.
@@ -765,8 +756,7 @@ pub fn build(shared: &Rc<Shared>, id: WindowId) -> Result<Entry, slint::Platform
         let a = app.clone();
         preview.on_toggle_captions(move || {
             let on = !p.borrow().preview_captions;
-            p.borrow_mut().preview_captions = on;
-            p.borrow().save();
+            prefs::update(&p, |p| p.preview_captions = on);
             windows::each_ui(|ui| ui.global::<PreviewState>().set_captions(on));
             a.borrow_mut().set_preview_captions(on);
             windows::each_other_app(|app| app.set_preview_captions(on));
@@ -775,7 +765,7 @@ pub fn build(shared: &Rc<Shared>, id: WindowId) -> Result<Entry, slint::Platform
         ui.on_zoom_step(move |d| a.borrow().zoom_step(d));
         let a = app.clone();
         ui.on_zoom_reset(move || a.borrow().zoom_reset());
-        ui.set_mcp_enabled(!prefs.borrow().mcp_disabled);
+        ui.set_mcp_enabled(shared.mcp_enabled.load(Ordering::Acquire));
         ui.set_ambient_mode(!prefs.borrow().ambient_off);
         ui.set_autoplay(!prefs.borrow().autoplay_off);
         let a = app.clone();
@@ -795,8 +785,7 @@ pub fn build(shared: &Rc<Shared>, id: WindowId) -> Result<Entry, slint::Platform
         let p = prefs.clone();
         ui.on_toggle_ambient(move || {
             let on = p.borrow().ambient_off;
-            p.borrow_mut().ambient_off = !on;
-            p.borrow().save();
+            prefs::update(&p, |p| p.ambient_off = !on);
             windows::each_ui(|ui| {
                 ui.set_ambient_mode(on);
                 ui.window().request_redraw();
@@ -809,38 +798,32 @@ pub fn build(shared: &Rc<Shared>, id: WindowId) -> Result<Entry, slint::Platform
         }
         let p = prefs.clone();
         ui.on_sidebar_resized(move |w| {
-            p.borrow_mut().sidebar_width = Some(w);
-            p.borrow().save();
+            prefs::update(&p, |p| p.sidebar_width = Some(w));
         });
         if let Some(w) = prefs.borrow().panel_width {
             ui.set_panel_size(w.clamp(280.0, 640.0));
         }
         let p = prefs.clone();
         ui.on_panel_resized(move |w| {
-            p.borrow_mut().panel_width = Some(w);
-            p.borrow().save();
+            prefs::update(&p, |p| p.panel_width = Some(w));
         });
         let p = prefs.clone();
         let mcp_enabled = shared.mcp_enabled.clone();
         ui.on_toggle_mcp(move || {
             let on = p.borrow().mcp_disabled;
-            p.borrow_mut().mcp_disabled = !on;
-            p.borrow().save();
-            mcp_enabled.store(on, std::sync::atomic::Ordering::Release);
+            prefs::update(&p, |p| p.mcp_disabled = !on);
+            mcp_enabled.store(on, Ordering::Release);
             windows::each_ui(|ui| ui.set_mcp_enabled(on));
         });
         let p = prefs.clone();
         ui.on_pick_theme(move |i| {
             if let Some(mode) = appearance::mode_from_index(i) {
-                p.borrow_mut().theme = mode;
-                p.borrow().save();
-                appearance::set_mode(mode);
+                appearance::choose_mode(&p, mode);
             }
         });
         ui.on_pick_accent(move |i| {
             if let Some(&accent) = vuna_core::Accent::ALL.get(i as usize) {
-                prefs.borrow_mut().accent = accent;
-                prefs.borrow().save();
+                prefs::update(&prefs, |p| p.accent = accent);
                 windows::each_ui(|ui| apply_accent(ui, accent));
             }
         });
@@ -898,7 +881,6 @@ pub fn build(shared: &Rc<Shared>, id: WindowId) -> Result<Entry, slint::Platform
         ui.on_open_page_video(move |i| a.borrow_mut().open_card(-2, i as usize));
         // Search: suggestions (or, on the results page, the results) follow the typing once it
         // pauses for a moment (the search runs on a worker thread); Enter doesn't wait for that.
-        const SEARCH_DEBOUNCE: Duration = Duration::from_millis(80);
         let search_timer = Rc::new(slint::Timer::default());
         let (a, timer) = (app.clone(), search_timer.clone());
         ui.on_search_edited(move |text| {
@@ -1061,11 +1043,7 @@ pub fn build(shared: &Rc<Shared>, id: WindowId) -> Result<Entry, slint::Platform
         });
         // Settings: clipboard copies of the MCP connection snippets.
         let copy = |text: String, app: &App| {
-            let ui = app.ui();
-            match arboard::Clipboard::new().and_then(|mut c| c.set_text(text)) {
-                Ok(()) => app.note(ui.global::<Strings>().get_copied()),
-                Err(e) => tracing::warn!("clipboard: {e}"),
-            }
+            app.copy_text(text, app.ui().global::<Strings>().get_copied());
         };
         let a = app.clone();
         ui.on_copy_claude(move || {
@@ -1135,7 +1113,7 @@ pub fn build(shared: &Rc<Shared>, id: WindowId) -> Result<Entry, slint::Platform
     {
         let queue = app.borrow().open_queue.clone();
         let a = app.clone();
-        ui.on_instance_tick(move || {
+        ui.on_open_queue_ready(move || {
             let paths: Vec<PathBuf> = std::mem::take(&mut *queue.lock().unwrap());
             let mut app = a.borrow_mut();
             app.open_many(&paths);
@@ -1166,14 +1144,14 @@ pub fn ready(entry: &Entry) {
 /// The accent color (Settings) in a window: its colors and the settings' row.
 fn apply_accent(ui: &AppWindow, accent: vuna_core::Accent) {
     let theme = ui.global::<Theme>();
-    theme.set_accent(prefs::color(accent.on_dark()));
-    theme.set_accent_on_light(prefs::color(accent.on_light()));
+    theme.set_accent(appearance::color(accent.on_dark()));
+    theme.set_accent_on_light(appearance::color(accent.on_light()));
     let choices: Vec<AccentChoice> = vuna_core::Accent::ALL
         .iter()
         .map(|&a| AccentChoice {
-            name: prefs::accent_name(a).into(),
-            color: prefs::color(a.on_dark()),
-            ink: prefs::color(a.on_light()),
+            name: appearance::accent_name(a).into(),
+            color: appearance::color(a.on_dark()),
+            ink: appearance::color(a.on_light()),
             selected: a == accent,
         })
         .collect();
