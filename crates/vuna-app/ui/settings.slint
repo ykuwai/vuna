@@ -19,9 +19,9 @@ component MainRow inherits Rectangle {
     background: ta.has-hover ? Theme.over-row-hover : transparent;
     animate background { duration: Theme.quick; }
     HorizontalLayout {
-        padding-left: 12px;
+        padding-left: Theme.pad-control;
         padding-right: 6px;
-        spacing: 12px;
+        spacing: Theme.gap-l;
         Image {
             source: root.icon;
             width: 20px;
@@ -33,13 +33,13 @@ component MainRow inherits Rectangle {
             horizontal-stretch: 1;
             text: root.label;
             color: Theme.over-text;
-            font-size: 13px;
+            font-size: Theme.font-label;
             vertical-alignment: center;
         }
         Text {
             text: root.value;
             color: Theme.over-text-muted;
-            font-size: 13px;
+            font-size: Theme.font-label;
             vertical-alignment: center;
             overflow: elide;
             max-width: 140px;
@@ -65,8 +65,8 @@ component ChoiceRow inherits Rectangle {
     animate background { duration: Theme.quick; }
     HorizontalLayout {
         padding-left: 10px;
-        padding-right: 12px;
-        spacing: 10px;
+        padding-right: Theme.pad-control;
+        spacing: Theme.gap-l;
         Rectangle {
             width: 20px;
             Image {
@@ -82,7 +82,7 @@ component ChoiceRow inherits Rectangle {
             text: root.item.label;
             color: root.item.selected ? Theme.over-text : Theme.over-text-soft;
             font-weight: root.item.selected ? 600 : 400;
-            font-size: 13px;
+            font-size: Theme.font-label;
             vertical-alignment: center;
             overflow: elide;
         }
@@ -110,7 +110,7 @@ export component SettingsMenu inherits Rectangle {
     visible: self.opacity > 0;
     opacity: root.open ? 1 : 0;
     animate opacity { duration: root.open ? Theme.show : Theme.hide; easing: root.open ? Ease.decelerate : Ease.accelerate; }
-    border-radius: 12px;
+    border-radius: Theme.radius-panel;
     background: Theme.over-menu;
     border-width: 1px;
     border-color: Theme.over-row-hover;
@@ -158,7 +158,7 @@ export component SettingsMenu inherits Rectangle {
                 background: back-ta.has-hover ? Theme.over-row-hover : transparent;
                 HorizontalLayout {
                     padding-left: 8px;
-                    spacing: 10px;
+                    spacing: Theme.gap-l;
                     Image {
                         source: Icons.back;
                         width: 20px;
@@ -169,7 +169,7 @@ export component SettingsMenu inherits Rectangle {
                     Text {
                         text: root.title;
                         color: Theme.over-text;
-                        font-size: 13px;
+                        font-size: Theme.font-label;
                         font-weight: 600;
                         vertical-alignment: center;
                     }

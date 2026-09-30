@@ -120,7 +120,7 @@ export component TipLayer inherits Rectangle {
             : self.flip ? max(6px, TipState.ax - 8px - self.w) : TipState.ax + TipState.aw + 8px;
         y: TipState.side <= 1 ? ((TipState.side == 0) != self.flip ? self.below : self.above)
             : max(6px, min(TipState.ay + TipState.ah / 2 - self.h / 2, root.height - self.h - 6px));
-        border-radius: 6px;
+        border-radius: Theme.radius-small;
         background: Theme.tooltip;
         drop-shadow-blur: 10px;
         drop-shadow-color: Theme.shadow-soft;
@@ -130,25 +130,25 @@ export component TipLayer inherits Rectangle {
         row := HorizontalLayout {
             padding-left: 10px;
             padding-right: 10px;
-            spacing: 8px;
+            spacing: Theme.gap-m;
             alignment: center;
             Text {
                 text: TipState.text;
                 color: Theme.tooltip-text;
-                font-size: 12px;
+                font-size: Theme.font-small;
                 vertical-alignment: center;
             }
             if TipState.key != "": Rectangle {
                 y: (parent.height - 18px) / 2;
                 height: 18px;
                 width: max(18px, keytext.preferred-width + 10px);
-                border-radius: 4px;
+                border-radius: Theme.radius-tiny;
                 border-width: 1px;
                 border-color: Theme.tooltip-text.transparentize(60%);
                 keytext := Text {
                     text: TipState.key;
                     color: Theme.tooltip-text;
-                    font-size: 11px;
+                    font-size: Theme.font-caption;
                     horizontal-alignment: center;
                     vertical-alignment: center;
                 }

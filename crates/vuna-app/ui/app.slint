@@ -4,12 +4,15 @@
 import { Theme, Ease, WindowResize } from "theme.slint";
 import { Icons } from "icons.slint";
 import { ClickArea } from "buttons.slint";
-import { SeekBar, Segment } from "seekbar.slint";
-import { IconButton, VolumeControl, AutoplaySwitch } from "controls.slint";
-import { SidePanel, PanelItem } from "panel.slint";
+import { Segment } from "seekbar.slint";
+import { SidePanel } from "panel.slint";
+import { PanelItem } from "panelrow.slint";
 import { SettingsMenu, MenuItem } from "settings.slint";
-import { StartScreen, RecentItem, FolderSection, SidebarFolder, FolderTile, Crumb } from "start.slint";
-import { TitleBar, ResizeBorders, TabItem } from "titlebar.slint";
+import { StartScreen } from "start.slint";
+import { RecentItem, FolderSection, SidebarFolder, FolderTile, Crumb } from "types.slint";
+import { TitleBar } from "titlebar.slint";
+import { ResizeBorders } from "resize.slint";
+import { TabItem } from "tabslot.slint";
 import { SuggestPopup, SuggestItem } from "suggest.slint";
 import { ContextMenu, ContextItem } from "context.slint";
 import { AppSidebar, SidebarPlaylist } from "sidebar.slint";
@@ -19,13 +22,17 @@ import { PlaylistTile } from "library.slint";
 import { ShortcutsOverlay } from "shortcuts.slint";
 import { CommandPalette, PaletteState, PaletteRow } from "palette.slint";
 import { PreviewState, VideoDrag, CardEdit } from "preview.slint";
-import { FilterState, FolderOpt } from "filters.slint";
+import { FilterState, FolderOpt } from "filterstate.slint";
+import { Strings } from "strings.slint";
 import { Preferences, AccentChoice } from "prefs.slint";
 import { AmbientGlow } from "ambient.slint";
-import { Tip, TipState, TipLayer } from "tip.slint";
+import { TipState, TipLayer } from "tip.slint";
 import { ClickIntent } from "intent.slint";
 import { TabCard, TabCardLayer } from "tabcard.slint";
 import { DupeState, DupeGroupItem, DupeCopyItem } from "duplicates.slint";
+import { ControlBar } from "controlbar.slint";
+import { DropOverlay } from "dropoverlay.slint";
+import { Toasts } from "toasts.slint";
 // Inter for Latin letters and digits (times, sizes, names); characters it lacks (Japanese)
 // come from the system's fonts as before. SIL Open Font License, see assets/fonts.
 import "../../../assets/fonts/Inter-Regular.ttf";
@@ -33,88 +40,7 @@ import "../../../assets/fonts/Inter-Medium.ttf";
 import "../../../assets/fonts/Inter-SemiBold.ttf";
 import "../../../assets/fonts/Inter-Bold.ttf";
 
-export { DupeState, DupeGroupItem, DupeCopyItem, ClickIntent, TabCard, Theme, WindowResize, Segment, Icons, PanelItem, MenuItem, ContextItem, RecentItem, TabItem, AccentChoice, FolderSection, SidebarFolder, SidebarPlaylist, PreviewState, VideoDrag, CardEdit, FolderTile, Crumb, PlaylistTile, PaletteState, PaletteRow, TipState, SuggestItem, FilterState, FolderOpt }
-
-// User-facing strings produced from Rust go through here so they are translated too.
-export global Strings {
-    out property <string> subtitles-on: @tr("Subtitles on");
-    out property <string> subtitles-off: @tr("Subtitles off");
-    out property <string> no-subtitles: @tr("No subtitles");
-    out property <string> audio: @tr("Audio");
-    out property <string> muted: @tr("Muted");
-    out property <string> video-files: @tr("Videos");
-    out property <string> all-files: @tr("All files");
-    out property <string> normal-speed: @tr("Normal");
-    out property <string> folder-speed: @tr("Speed in this folder");
-    out property <string> off: @tr("Off");
-    out property <string> external-file: @tr("file");
-    out property <string> bookmark: @tr("Bookmark");
-    out property <string> scene: @tr("Scene");
-    out property <string> copied: @tr("Copied");
-    out property <string> path-copied: @tr("Path copied");
-    out property <string> frame-copied: @tr("Copied this scene");
-    out property <string> frame-copy-failed: @tr("Could not copy");
-    out property <string> videos-unit: @tr("videos");
-    out property <string> folders-unit: @tr("folders");
-    out property <string> empty-folder: @tr("Empty");
-    out property <string> scanning: @tr("Finding scenes…");
-    out property <string> scenes-found: @tr("found");
-    out property <string> thumbnail-set: @tr("Set as thumbnail");
-    out property <string> name-invalid: @tr("That name can't be used");
-    out property <string> name-exists: @tr("A file with that name already exists");
-    out property <string> resume-from: @tr("Continue from");
-    out property <string> queued: @tr("Added to queue");
-    out property <string> opened-in-new-tab: @tr("Opened in a new tab");
-    out property <string> already-open: @tr("Already open in a tab");
-    // Names of the browse tabs (D-056).
-    out property <string> tab-home: @tr("Home");
-    out property <string> tab-library: @tr("Library");
-    out property <string> tab-history: @tr("History");
-    out property <string> tab-duplicates: @tr("Duplicates");
-    out property <string> tab-favorites: @tr("Favorites");
-    out property <string> tab-search: @tr("Search");
-    out property <string> tab-playlist: @tr("Playlist");
-    out property <string> playing-next: @tr("Plays next");
-    // The duplicates page (D-069).
-    out property <string> dupes-playing: @tr("That file is open in a tab or window. Close it first and try again.");
-    out property <string> dupes-changed: @tr("The files changed since they were checked, so nothing was moved. Checking again.");
-    out property <string> dupes-linked: @tr("That file has other names, so it stays.");
-    out property <string> dupes-failed: @tr("The trash could not take the file. It is untouched.");
-    out property <string> dupes-nothing: @tr("There is nothing to move.");
-    public pure function dupes-moved(count: int, size: string) -> string {
-        return @tr("Moved {} to the trash, {} freed", count, size);
-    }
-    out property <string> favorited: @tr("Added to favorites");
-    out property <string> unfavorited: @tr("Removed from favorites");
-    out property <string> not-interested: @tr("Marked as not interested");
-    out property <string> interested-again: @tr("No longer marked as not interested");
-    out property <string> added-to-playlist: @tr("Added to playlist");
-    public pure function mcp-port-taken(port: int) -> string {
-        return @tr("AI control couldn't start because port {} is used by another app.", port);
-    }
-    public pure function mcp-failed(reason: string) -> string {
-        return @tr("AI control couldn't start ({}).", reason);
-    }
-    public pure function added-to(name: string) -> string {
-        return @tr("Added to “{}”", name);
-    }
-    public pure function already-in(name: string) -> string {
-        return @tr("Already in “{}”", name);
-    }
-    out property <string> removed-from-playlist: @tr("Removed from playlist");
-    out property <string> folder-added: @tr("Added to your folders");
-    // The note when the whole UI is zoomed, e.g. "Zoom 125%".
-    public pure function zoom-note(percent: int) -> string {
-        return @tr("Zoom {}%", percent);
-    }
-    // The note when the theme is flipped from the keyboard (Ctrl+Shift+L).
-    public pure function theme-note(dark: bool) -> string {
-        return dark ? @tr("Dark theme") : @tr("Light theme");
-    }
-    public pure function seconds(n: int) -> string {
-        return @tr("{} seconds", n);
-    }
-}
+export { DupeState, DupeGroupItem, DupeCopyItem, ClickIntent, TabCard, Theme, WindowResize, Segment, Icons, PanelItem, MenuItem, ContextItem, RecentItem, TabItem, AccentChoice, FolderSection, SidebarFolder, SidebarPlaylist, PreviewState, VideoDrag, CardEdit, FolderTile, Crumb, PlaylistTile, PaletteState, PaletteRow, TipState, SuggestItem, FilterState, FolderOpt, Strings }
 
 export component AppWindow inherits Window {
     title: root.media-title == "" ? "vuna" : root.media-title + " — vuna";
@@ -203,8 +129,8 @@ export component AppWindow inherits Window {
     // the video was started from (no sort control, its own order).
     in property <int> panel-sort;
     in property <bool> panel-playlist;
-    callback panel-reorder(int, int, int);   // list (0 folder or playlist, 2 queue), from, to
-    callback panel-sort-pick(int);           // -1 back to the original order, or a named sort
+    callback panel-reorder <=> side-panel.reorder;   // list (0 folder or playlist, 2 queue), from, to
+    callback panel-sort-pick <=> side-panel.sort-pick;   // -1 back to the original order, or a named sort
     // Autoplay (D-060): the next video plays when one ends.
     in-out property <bool> autoplay: true;
     callback toggle-autoplay <=> prefs.toggle-autoplay;
@@ -340,13 +266,13 @@ export component AppWindow inherits Window {
     out property <length> top-inset: root.fullscreen ? 0px : titlebar.height;
 
     // ---- to Rust ----
-    out property <bool> pointer-over-controls: controls-ta.has-hover || seek.active || volume.hovered || root.settings-open || corner-pill.hovered;
-    out property <bool> scrubbing: seek.scrubbing;
+    out property <bool> pointer-over-controls: control-bar.hovered || root.settings-open || corner-pill.hovered;
+    out property <bool> scrubbing: control-bar.scrubbing;
 
     callback key(string, bool, bool, bool, bool) -> bool; // text, ctrl, shift, alt, meta
-    callback sync-tick;
+    callback sync-tick <=> side-panel.rows-moved;
     callback open-queue-ready;
-    callback toggle-pause;
+    callback toggle-pause <=> control-bar.toggle-pause;
     // Settings (appearance, AI assistants)
     in-out property <bool> prefs-open;
     in property <[AccentChoice]> accent-choices;
@@ -384,9 +310,9 @@ export component AppWindow inherits Window {
     // Chapter panel row to put into rename mode (-1 none)
     in property <int> panel-edit-index: -1;
     callback panel-rename(int, string, string);   // mode, row id, name
-    callback panel-remove(int, string);
-    callback panel-star(string);
-    callback detect-scenes;
+    callback panel-remove <=> side-panel.remove;
+    callback panel-star <=> side-panel.star;
+    callback detect-scenes <=> side-panel.detect-scenes;
     in property <string> scene-status;
     in property <bool> scenes-done;   // scene detection already ran on the visible video
     callback tab-activate(int);             // by tab id
@@ -398,16 +324,16 @@ export component AppWindow inherits Window {
     // browse tab. Kinds: 0 a page as in `home-nav`, 1 a playlist (row), 2 a saved folder (tree
     // row), 3 a subfolder tile on a folder page.
     callback open-in-new-tab(int, int);
-    callback window-drag;
-    callback window-minimize;
-    callback window-toggle-maximize;
-    callback window-close;
+    callback window-drag <=> titlebar.drag;
+    callback window-minimize <=> titlebar.minimize;
+    callback window-toggle-maximize <=> titlebar.toggle-maximize;
+    callback window-close <=> titlebar.close;
     callback window-resize(int);
-    callback video-clicked;
-    callback toggle-fullscreen;
-    callback toggle-mute;
-    callback toggle-subtitles;
-    callback set-volume <=> volume.set-volume;
+    callback video-clicked <=> control-bar.video-clicked;
+    callback toggle-fullscreen <=> control-bar.toggle-fullscreen;
+    callback toggle-mute <=> control-bar.toggle-mute;
+    callback toggle-subtitles <=> control-bar.toggle-subtitles;
+    callback set-volume <=> control-bar.set-volume;
     callback open-file;
     callback panel-pick(int, int);
     callback open-recent(int);
@@ -416,7 +342,7 @@ export component AppWindow inherits Window {
     callback folder-picked;
     callback home-nav(int);
     callback open-saved-folder(int);
-    callback toggle-tree(int);
+    callback toggle-tree <=> sidebar.toggle-folder;
     callback open-folder-video(int, int);
     callback more-folder(int);
     callback hide-folder(int);
@@ -424,10 +350,10 @@ export component AppWindow inherits Window {
     callback save-page-folder;
     callback clear-history;
     callback settings-pick(int, int);
-    callback seek-hover(float);
-    callback scrub <=> seek.scrub;
-    callback commit-seek(float);
-    pure callback describe-position(float) -> string;
+    callback seek-hover <=> control-bar.seek-hover;
+    callback scrub <=> control-bar.scrub;
+    callback commit-seek <=> control-bar.commit-seek;
+    pure callback describe-position <=> control-bar.describe-position;
 
     // The video, when rendered offscreen (the default; VUNA_DIRECT=1 turns it off): an ordinary
     // image in the layout, drawn 1:1 (mpv already scaled it to exactly this size). The texture
@@ -630,7 +556,7 @@ export component AppWindow inherits Window {
             y: 20px;
             text: root.media-title;
             color: Theme.over-fg;
-            font-size: 18px;
+            font-size: Theme.font-title;
             font-weight: 500;
             overflow: elide;
             width: parent.width - 48px - 140px;
@@ -638,251 +564,35 @@ export component AppWindow inherits Window {
     }
 
     // ---- bottom controls ----
-    bottom-bar := Rectangle {
+    control-bar := ControlBar {
         visible: root.has-media;
         x: root.left-shown;
         width: root.width - root.left-shown - root.panel-shown;
         y: parent.height - self.height;
-        height: 120px;
-        opacity: root.controls-visible ? 1 : 0;
-        animate opacity { duration: root.controls-visible ? Theme.show : Theme.hide; easing: root.controls-visible ? Ease.decelerate : Ease.accelerate; }
-
-        // Tracks "pointer is over the controls" and behaves like the video for clicks.
-        controls-ta := TouchArea {
-            clicked => {
-                keys.focus();
-                root.video-clicked();
-            }
+        controls-visible: root.controls-visible;
+        paused: root.paused;
+        progress: root.progress;
+        time-text: root.time-text;
+        chapter-title: root.chapter-title;
+        segments: root.segments;
+        volume: root.volume;
+        muted: root.muted;
+        has-subtitles: root.has-subtitles;
+        subtitles-on: root.subtitles-on;
+        fullscreen: root.fullscreen;
+        autoplay: root.autoplay;
+        thumbnail: root.thumbnail;
+        thumbnail-ready: root.thumbnail-ready;
+        thumbnail-aspect: root.thumbnail-aspect;
+        panel-open <=> root.panel-open;
+        panel-tab <=> root.panel-tab;
+        settings-open <=> root.settings-open;
+        settings-page <=> root.settings-page;
+        focus-keys => {
+            keys.focus();
         }
-
-        seek := SeekBar {
-            x: 12px;
-            width: parent.width - 24px;
-            // Bar sits just above the plates, inset 12px like YouTube's.
-            y: parent.height - 69px;
-            segments: root.segments;
-            progress: root.progress;
-            thumbnail: root.thumbnail;
-            thumbnail-ready: root.thumbnail-ready;
-            thumbnail-aspect: root.thumbnail-aspect;
-            describe(p) => {
-                root.describe-position(p)
-            }
-            hover(p) => {
-                root.seek-hover(p);
-            }
-            commit(p) => {
-                root.commit-seek(p);
-                keys.focus();
-            }
-        }
-
-        // Control groups float on the video, each on its own translucent round plate.
-        HorizontalLayout {
-            x: 12px;
-            width: parent.width - 24px;
-            y: parent.height - 52px;
-            height: 40px;
-            spacing: 8px;
-            alignment: stretch;
-
-            // Play/pause: its own circle.
-            Rectangle {
-                horizontal-stretch: 0;
-                width: 40px;
-                border-radius: 20px;
-                background: Theme.over-plate;
-                IconButton {
-                    icon: root.paused ? Icons.play : Icons.pause;
-                    icon-size: 30px;
-                    label: root.paused ? @tr("Play") : @tr("Pause");
-                    key: "k";
-                    clicked => {
-                        root.toggle-pause();
-                        keys.focus();
-                    }
-                }
-            }
-            // Volume: a pill whose slider opens inside it on hover.
-            Rectangle {
-                // Dropped on very narrow bars so the groups never overlap.
-                visible: bottom-bar.width >= 340px;
-                horizontal-stretch: 0;
-                min-width: bottom-bar.width >= 340px ? volume.min-width : 0px;
-                max-width: bottom-bar.width >= 340px ? 10000px : 0px;
-                preferred-width: bottom-bar.width >= 340px ? volume.preferred-width : 0px;
-                border-radius: 20px;
-                background: Theme.over-plate;
-                volume := VolumeControl {
-                    // The slider's 72px would not fit beside the right group below this.
-                    can-open: bottom-bar.width >= 560px;
-                    volume: root.volume;
-                    muted: root.muted;
-                    toggle-mute => {
-                        root.toggle-mute();
-                        keys.focus();
-                    }
-                }
-            }
-            // Time, with "· Chapter ›" opening the chapter list like YouTube's chapter button.
-            Rectangle {
-                horizontal-stretch: 0;
-                preferred-width: time-row.preferred-width;
-                border-radius: 20px;
-                background: Theme.over-plate;
-                time-row := HorizontalLayout {
-                    padding-left: 16px;
-                    padding-right: root.chapter-title != "" && bottom-bar.width >= 600px ? 6px : 16px;
-                    spacing: 0px;
-                    Text {
-                        horizontal-stretch: 0;
-                        text: root.time-text;
-                        color: Theme.over-time;
-                        font-size: 14px;
-                        font-weight: 500;
-                        vertical-alignment: center;
-                    }
-                    if root.chapter-title != "" && bottom-bar.width >= 600px: Rectangle {
-                        horizontal-stretch: 0;
-                        preferred-width: chapter-row.preferred-width + 4px;
-                        chapter-row := HorizontalLayout {
-                            x: 4px;
-                            padding-left: 8px;
-                            padding-right: 4px;
-                            spacing: 2px;
-                            Text {
-                                text: "·  " + root.chapter-title;
-                                color: Theme.over-chapter;
-                                font-size: 13px;
-                                vertical-alignment: center;
-                                overflow: elide;
-                            }
-                            Image {
-                                source: Icons.chevron-right;
-                                width: 18px;
-                                height: 18px;
-                                y: (parent.height - 18px) / 2;
-                                colorize: Theme.over-chevron;
-                            }
-                        }
-                        Rectangle {
-                            x: 4px;
-                            y: 4px;
-                            width: parent.width - 4px;
-                            height: parent.height - 8px;
-                            border-radius: 16px;
-                            background: chapter-ta.has-hover ? Theme.over-hover : transparent;
-                            chapter-ta := TouchArea {
-                                mouse-cursor: MouseCursor.pointer;
-                                clicked => {
-                                    root.panel-tab = 1;
-                                    root.panel-open = true;
-                                    keys.focus();
-                                }
-                            }
-                            Tip {
-                                hover: chapter-ta.has-hover;
-                                pressed: chapter-ta.pressed;
-                                text: @tr("Show the chapter list");
-                                side: 1;
-                            }
-                        }
-                    }
-                }
-            }
-            Rectangle {
-                horizontal-stretch: 1;
-            }
-            // Right group: one pill for autoplay, the same-folder list, chapters, subtitles, settings and
-            // full screen (D-064).
-            Rectangle {
-                horizontal-stretch: 0;
-                preferred-width: right-row.preferred-width;
-                min-width: right-row.min-width;
-                border-radius: 20px;
-                background: Theme.over-plate;
-                right-row := HorizontalLayout {
-                    padding-left: 4px;
-                    padding-right: 4px;
-                    spacing: 0px;
-                    if bottom-bar.width >= 520px: AutoplaySwitch {
-                        on: root.autoplay;
-                        clicked => {
-                            root.toggle-autoplay();
-                            keys.focus();
-                        }
-                    }
-                    if bottom-bar.width >= 480px: IconButton {
-                        button-width: 48px;
-                        icon: Icons.folder;
-                        label: root.panel-open && root.panel-tab == 0 ? @tr("Close videos in the same folder") : @tr("Show videos in the same folder");
-                        active: root.panel-open && root.panel-tab == 0;
-                        clicked => {
-                            if root.panel-open && root.panel-tab == 0 {
-                                root.panel-open = false;
-                            } else {
-                                root.panel-tab = 0;
-                                root.panel-open = true;
-                            }
-                            keys.focus();
-                        }
-                    }
-                    if bottom-bar.width >= 440px: IconButton {
-                        button-width: 48px;
-                        icon: Icons.list;
-                        label: root.panel-open && root.panel-tab == 1 ? @tr("Close the chapter list") : @tr("Show the chapter list");
-                        clicked => {
-                            if root.panel-open && root.panel-tab == 1 {
-                                root.panel-open = false;
-                            } else {
-                                root.panel-tab = 1;
-                                root.panel-open = true;
-                            }
-                            keys.focus();
-                        }
-                    }
-                    if root.has-subtitles && bottom-bar.width >= 400px: IconButton {
-                        button-width: 48px;
-                        icon: root.subtitles-on ? Icons.cc-on : Icons.cc-off;
-                        label: root.subtitles-on ? @tr("Subtitles off") : @tr("Subtitles on");
-                        key: "c";
-                        clicked => {
-                            root.toggle-subtitles();
-                            keys.focus();
-                        }
-                        // Accent underline when subtitles are on (YouTube's red bar).
-                        Rectangle {
-                            visible: root.subtitles-on;
-                            x: (parent.width - 18px) / 2;
-                            y: parent.height - 7px;
-                            width: 18px;
-                            height: 2px;
-                            border-radius: 1px;
-                            background: Theme.accent;
-                        }
-                    }
-                    IconButton {
-                        button-width: 48px;
-                        icon: Icons.settings;
-                        label: @tr("Playback settings");
-                        clicked => {
-                            root.settings-page = 0;
-                            root.settings-open = !root.settings-open;
-                            keys.focus();
-                        }
-                    }
-                    IconButton {
-                        button-width: 48px;
-                        icon: root.fullscreen ? Icons.fullscreen-exit : Icons.fullscreen;
-                        label: root.fullscreen ? @tr("Exit full screen") : @tr("Full screen");
-                        key: "f";
-                        clicked => {
-                            root.toggle-fullscreen();
-                            keys.focus();
-                        }
-                    }
-                }
-            }
+        toggle-autoplay => {
+            root.toggle-autoplay();
         }
     }
 
@@ -921,31 +631,13 @@ export component AppWindow inherits Window {
         cancel-rename => {
             keys.focus();
         }
-        remove(mode, id) => {
-            root.panel-remove(mode, id);
-        }
-        star(id) => {
-            root.panel-star(id);
-        }
-        detect-scenes => {
-            root.detect-scenes();
-        }
         folder-name: root.folder-name;
         playlist: root.panel-playlist;
         sort: root.panel-sort;
-        reorder(list, from, to) => {
-            root.panel-reorder(list, from, to);
-        }
-        sort-pick(index) => {
-            root.panel-sort-pick(index);
-        }
         files: root.panel-files;
         current-row: root.panel-current;
         reveal: root.panel-reveal;
         chapters: root.panel-chapters;
-        rows-moved => {
-            root.sync-tick();
-        }
         queue: root.panel-queue;
         pick(tab, index) => {
             root.panel-pick(tab, index);
@@ -1082,9 +774,6 @@ export component AppWindow inherits Window {
             root.open-saved-folder(i);
             keys.focus();
         }
-        toggle-folder(i) => {
-            root.toggle-tree(i);
-        }
         add-folder(x, y) => {
             root.menu-request("add-folder", 0, 0, x, y);
         }
@@ -1187,18 +876,6 @@ export component AppWindow inherits Window {
             root.suggest-selected = -1;
             root.search-focused();
         }
-        drag => {
-            root.window-drag();
-        }
-        minimize => {
-            root.window-minimize();
-        }
-        toggle-maximize => {
-            root.window-toggle-maximize();
-        }
-        close => {
-            root.window-close();
-        }
     }
 
     if !root.fullscreen && !root.is-maximized: ResizeBorders {
@@ -1277,105 +954,18 @@ export component AppWindow inherits Window {
         }
     }
 
-    // ---- a video card carried to a playlist: a small copy follows the pointer ----
-    Rectangle {
-        x: VideoDrag.x + 14px;
-        y: VideoDrag.y + 12px;
-        width: 128px;
-        height: ghost-col.preferred-height;
-        // Files dropped from another app only borrow the rows' hit test (drop.rs).
-        visible: VideoDrag.active && VideoDrag.section != -99;
-        ghost-col := VerticalLayout {
-            spacing: 6px;
-            Rectangle {
-                height: 72px;
-                border-radius: Theme.radius-control;
-                clip: true;
-                background: Theme.surface-raised;
-                border-width: VideoDrag.target >= 0 ? 2px : 0px;
-                border-color: Theme.accent-ink;
-                drop-shadow-blur: 18px;
-                drop-shadow-offset-y: 6px;
-                drop-shadow-color: Theme.shadow;
-                opacity: 0.92;
-                if VideoDrag.has-thumb: Image {
-                    width: parent.width;
-                    height: parent.height;
-                    source: VideoDrag.thumb;
-                    image-fit: cover;
-                }
-                if !VideoDrag.has-thumb: Image {
-                    source: Icons.movie;
-                    width: 26px;
-                    height: 26px;
-                    colorize: Theme.glyph-faint;
-                }
-            }
-            Rectangle {
-                height: 24px;
-                width: min(260px, hint.preferred-width + 20px);
-                border-radius: 12px;
-                background: VideoDrag.target >= 0 ? Theme.accent-fill : Theme.pill;
-                hint := Text {
-                    text: VideoDrag.target >= 0 ? @tr("Add to “{}”", VideoDrag.target-name) : @tr("Drop on a playlist");
-                    color: VideoDrag.target >= 0 ? Theme.on-accent : Theme.over-fg;
-                    font-size: 12px;
-                    font-weight: 600;
-                    overflow: elide;
-                }
-            }
-        }
-    }
-
-    // ---- center bezel (shortcut feedback) ----
-    bezel := Rectangle {
-        property <bool> on: false;
-        // Only playback feedback has an icon; a plain note shows its text alone (App::note).
-        visible: root.bezel-icon.width > 0;
-        x: root.left-shown + (root.width - root.left-shown - root.panel-shown - self.width) / 2;
-        y: root.top-inset + (root.height - root.top-inset - self.height) / 2;
-        width: 76px;
-        height: 76px;
-        border-radius: 38px;
-        background: Theme.over-bezel;
-        opacity: self.on ? 1 : 0;
-        animate opacity { duration: self.on ? 60ms : 500ms; easing: Ease.decelerate; }
-        Image {
-            source: root.bezel-icon;
-            width: 36px;
-            height: 36px;
-            colorize: Theme.over-fg;
-        }
-    }
-    bezel-label := Rectangle {
-        visible: root.bezel-text != "";
-        y: root.top-inset + 48px;
-        x: root.left-shown + (root.width - root.left-shown - root.panel-shown - self.width) / 2;
-        width: bezel-text.preferred-width + 28px;
-        height: 36px;
-        border-radius: 18px;
-        background: Theme.over-scrim;
-        opacity: bezel.on ? 1 : 0;
-        animate opacity { duration: bezel.on ? 60ms : 500ms; easing: Ease.decelerate; }
-        bezel-text := Text {
-            text: root.bezel-text;
-            color: Theme.over-fg;
-            font-size: 15px;
-            font-weight: 500;
-        }
-    }
-    bezel-timer := Timer {
-        interval: 450ms;
-        running: false;
-        triggered => {
-            bezel.on = false;
-            self.running = false;
-        }
-    }
-    changed bezel-seq => {
-        bezel.on = true;
-        bezel-timer.running = false;
-        bezel-timer.running = true;
+    // ---- notes over the window: the card carried to a playlist, the bezel, the AI note ----
+    Toasts {
+        width: root.width;
+        height: root.height;
+        left-shown: root.left-shown;
+        panel-shown: root.panel-shown;
+        top-inset: root.top-inset;
+        has-media: root.has-media;
+        bezel-icon: root.bezel-icon;
+        bezel-text: root.bezel-text;
+        bezel-seq: root.bezel-seq;
+        ai-seq: root.ai-seq;
     }
 
     // ---- skip cue: chevrons and the total at the edge of the video, no input taken ----
@@ -1390,139 +980,21 @@ export component AppWindow inherits Window {
         seq: right ? root.skip-right-seq : root.skip-left-seq;
     }
 
-    // ---- "an AI assistant did this" (MCP): a quiet note at the top right ----
-    ai-note := Rectangle {
-        property <bool> on: false;
-        x: root.width - root.panel-shown - self.width - 16px;
-        y: root.top-inset + (root.has-media ? 60px : 12px) + (self.on ? 0px : -6px);
-        animate y { duration: Theme.show; easing: Ease.decelerate; }
-        width: ai-row.preferred-width + 24px;
-        height: 32px;
-        border-radius: 16px;
-        background: Theme.pill;
-        border-width: 1px;
-        border-color: Theme.over-hover;
-        opacity: self.on ? 1 : 0;
-        visible: self.opacity > 0;
-        animate opacity { duration: self.on ? Theme.show : 600ms; easing: Ease.decelerate; }
-        ai-row := HorizontalLayout {
-            padding-left: 12px;
-            padding-right: 12px;
-            spacing: 8px;
-            Image {
-                source: Icons.assistant;
-                width: 16px;
-                height: 16px;
-                y: (parent.height - 16px) / 2;
-                colorize: Theme.accent;
-            }
-            Text {
-                text: @tr("An AI assistant made a change");
-                color: Theme.over-text;
-                font-size: 12px;
-                vertical-alignment: center;
-            }
-        }
-    }
-    ai-timer := Timer {
-        interval: 2500ms;
-        running: false;
-        triggered => {
-            ai-note.on = false;
-            self.running = false;
-        }
-    }
-    changed ai-seq => {
-        ai-note.on = true;
-        ai-timer.running = false;
-        ai-timer.running = true;
-    }
-
     // ---- drop overlay ----
     // Videos: the whole window. Folders: the content area only, so the sidebar stays in view
     // with the folders about to join it (see AppSidebar.incoming).
     property <bool> drop-folder-mode: root.drop-mode != 0;
     property <length> drop-left: root.drop-folder-mode && !root.fullscreen ? root.left-shown : 0px;
-    property <bool> drop-over-video: root.has-media;
-    property <color> drop-accent: root.drop-over-video ? Theme.accent : Theme.accent-ink;
-    property <color> drop-text: root.drop-over-video ? Theme.over-text : Theme.text;
-    Rectangle {
+    DropOverlay {
         x: root.drop-left;
         y: root.drop-folder-mode ? root.top-inset : 0px;
         width: root.width - self.x;
         height: root.height - self.y;
-        visible: self.opacity > 0;
-        opacity: root.drop-hover ? 1 : 0;
-        animate opacity { duration: root.drop-hover ? Theme.show : Theme.hide; }
-        background: root.drop-over-video ? Theme.over-veil : Theme.veil;
-        drop-frame := Rectangle {
-            x: 20px;
-            y: 20px;
-            width: parent.width - 40px;
-            height: parent.height - 40px;
-            border-radius: 16px;
-            border-width: 2px;
-            border-color: root.drop-accent;
-            background: root.drop-accent.transparentize(96%);
-            VerticalLayout {
-                alignment: center;
-                spacing: 14px;
-                HorizontalLayout {
-                    alignment: center;
-                    Rectangle {
-                        width: 88px;
-                        height: 88px;
-                        border-radius: 44px;
-                        background: root.drop-accent.transparentize(85%);
-                        Image {
-                            source: root.drop-mode == 0 ? Icons.movie : root.drop-mode == 1 ? Icons.new-folder : root.drop-mode == 3 ? Icons.playlist-add : Icons.open-folder;
-                            width: 44px;
-                            height: 44px;
-                            colorize: root.drop-accent;
-                        }
-                    }
-                }
-                Text {
-                    text: root.drop-mode == 0 ? @tr("Drop to play")
-                        : root.drop-mode == 1 ? @tr("Drop to add to your folders")
-                        : root.drop-mode == 3 ? @tr("Drop to add to “{}”", root.drop-playlist)
-                        : @tr("Drop to open the folder");
-                    color: root.drop-text;
-                    font-size: 20px;
-                    font-weight: 700;
-                    horizontal-alignment: center;
-                }
-                // The folders by name, as they will appear in the sidebar.
-                if root.drop-mode == 1: HorizontalLayout {
-                    alignment: center;
-                    spacing: 8px;
-                    for name[i] in root.drop-folders: Rectangle {
-                        visible: i < 4;
-                        width: self.visible ? chip.preferred-width + 24px : 0px;
-                        height: 34px;
-                        border-radius: 17px;
-                        background: root.drop-over-video ? Theme.over-row-hover : Theme.hover-fill;
-                        chip := HorizontalLayout {
-                            alignment: center;
-                            spacing: 6px;
-                            Image {
-                                source: Icons.folder;
-                                width: 16px;
-                                height: 16px;
-                                y: (parent.height - 16px) / 2;
-                                colorize: root.drop-accent;
-                            }
-                            Text {
-                                text: i == 3 && root.drop-folders.length > 4 ? "+\{root.drop-folders.length - 3}" : name;
-                                color: root.drop-text;
-                                font-size: 13px;
-                                vertical-alignment: center;
-                            }
-                        }
-                    }
-                }
-            }
-        }
+        hover: root.drop-hover;
+        mode: root.drop-mode;
+        playlist: root.drop-playlist;
+        folders: root.drop-folders;
+        over-video: root.has-media;
     }
 
     // ---- search suggestions (D-053): over everything but the tips ----
@@ -1563,7 +1035,7 @@ export component AppWindow inherits Window {
     TipLayer {
         width: root.width;
         height: root.height;
-        blocked: root.menu-open || PaletteState.open || VideoDrag.active || WindowResize.active || seek.scrubbing || (root.has-media && !root.controls-visible);
+        blocked: root.menu-open || PaletteState.open || VideoDrag.active || WindowResize.active || control-bar.scrubbing || (root.has-media && !root.controls-visible);
     }
     // ---- the card under a tab pointed at (D-058): no card while something else has the pointer ----
     TabCardLayer {

@@ -1,1157 +1,20 @@
 // The start screen: recently watched videos and the last folder, so you can pick up right away.
 
-import { Tip } from "tip.slint";
-import { VideoThumb } from "thumb.slint";
-import { SortNames } from "sorts.slint";
-import { ClickArea, NavTouch, Chip, PillButton, PillKind, Badge, BadgeSize } from "buttons.slint";
-import { Theme, Ease, WindowResize, CardLayout } from "theme.slint";
+import { Theme, Ease, WindowResize } from "theme.slint";
 import { Icons } from "icons.slint";
-import { Hero, Intro } from "welcome.slint";
-import { PreviewState, PreviewGate, VideoDrag, CardEdit } from "preview.slint";
-import { PlaylistGrid, PlaylistTile } from "library.slint";
-import { ClickIntent } from "intent.slint";
-import { FilterBar, FilterOverlay, FilterState } from "filters.slint";
+import { PlaylistTile } from "library.slint";
+import { FilterOverlay } from "filters.slint";
+import { FilterState } from "filterstate.slint";
 import { DuplicatesPage, DupeConfirm, DupeState } from "duplicates.slint";
-
-export struct RecentItem {
-    title: string,
-    detail: string,   // "Continue 12:34" or the folder name
-    progress: float,  // 0..1
-    thumb: image,
-    has-thumb: bool,
-    duration: string, // "12:34"
-    dimmed: bool,     // marked "not interested" (D-034): faded until pointed at
-    copies: int,      // 2 or more: the same file is in that many places (D-069)
-}
-
-component OpenButton inherits PillButton {
-    kind: PillKind.filled;
-    pill-height: 40px;
-    pad: 36px;
-    icon-size: 20px;
-    font-weight: 600;
-    animated: true;
-    icon: Icons.open-folder;
-    text: @tr("Open a file");
-}
-
-// A YouTube-style card: thumbnail with watched bar and duration, title and a detail line.
-// A small round button over a thumbnail (sound, subtitles, remove), named by `tip`.
-component CornerButton inherits Rectangle {
-    in property <image> icon;
-    in property <string> tip;
-    in property <bool> enabled: true;
-    callback clicked <=> ta.clicked;
-    out property <bool> hovered: ta.has-hover;
-    y: 6px;
-    width: 26px;
-    height: 26px;
-    border-radius: 13px;
-    background: ta.has-hover ? Theme.over-button-hover : Theme.over-button;
-    animate opacity { duration: Theme.hover; easing: Ease.decelerate; }
-    Image {
-        source: root.icon;
-        width: 16px;
-        height: 16px;
-        colorize: Theme.over-fg;
-    }
-    ta := ClickArea {
-        enabled: root.enabled;
-        accessible-role: button;
-        accessible-label: root.tip;
-    }
-    Tip {
-        hover: ta.has-hover && root.enabled;
-        pressed: ta.pressed;
-        text: root.tip;
-    }
-}
-
-component RecentCard inherits Rectangle {
-    in property <RecentItem> item;
-    // Only history cards can be removed (a folder page lists files, not history).
-    in property <bool> removable: true;
-    callback clicked;
-    callback remove;
-    callback menu(length, length);          // right-click, window coordinates
-    // Hover preview (YouTube): asked for after the pointer rests a moment; shown once playing.
-    // `section` and `index` name the card (see PreviewState.key).
-    in property <int> section;
-    in property <int> index;
-    // Drag to reorder (a playlist's videos): `drag` reports the pointer's offset since the press,
-    // `drop` the release. `lifted` is the copy that follows the pointer.
-    in property <bool> reorderable;
-    in property <bool> lifted;
-    in property <bool> interactive: true;
-    callback drag(length, length);
-    callback drop;
-    property <bool> dragging;
-    property <bool> dropped;
-    // Ctrl (⌘) was held when the button went down.
-    property <bool> ctrl-click;
-    // Carried out of the grid towards a playlist (see VideoDrag), when not reordering.
-    property <bool> carrying;
-    // Its title is being renamed in place (see CardEdit).
-    property <bool> renaming: CardEdit.key == "\{root.section}:\{root.index}";
-    property <bool> previewing: PreviewState.ready && PreviewState.key == "\{root.section}:\{root.index}";
-    // Every touch area of the card: moving between them keeps the preview going. Also read by
-    // CardGrid, which fades a card marked "not interested" until it is pointed at.
-    out property <bool> hovered: card-ta.has-hover || remove-btn.hovered || bar-ta.has-hover || mute-btn.hovered || cc-btn.hovered;
-    // The pointer is on the preview's seek bar: it thickens and the mini window shows.
-    property <bool> bar-hot: root.previewing && bar-ta.has-hover;
-    // Like YouTube: while the preview just plays, a thin translucent line flush with the bottom
-    // edge, no knob, barely in the way. With the pointer on it, the bar steps in from the
-    // rounded corners, thickens, takes the accent color and shows its knob.
-    property <length> bar-inset: root.bar-hot ? 10px : 0px;
-    animate bar-inset { duration: Theme.hover; easing: Ease.seek; }
-    property <float> bar-at: clamp((bar-ta.mouse-x - root.bar-inset) / max(1px, thumb.width - 2 * root.bar-inset), 0, 1);
-    gate := PreviewGate {
-        hovered: root.hovered;
-        blocked: root.leaving || card-ta.pressed;
-        delay: Theme.preview-delay;
-        ask => {
-            PreviewState.start(root.section, root.index, thumb.width, thumb.height);
-        }
-        release => {
-            PreviewState.end();
-        }
-    }
-    // Fades and shrinks away before the card is really removed (see `gone`).
-    property <bool> leaving;
-    opacity: self.leaving ? 0 : 1;
-    animate opacity { duration: Theme.hover; easing: Ease.accelerate; }
-    gone := Timer {
-        interval: 200ms;
-        running: false;
-        triggered => {
-            self.running = false;
-            root.remove();
-        }
-    }
-
-    // The whole card (thumbnail and text) opens the video.
-    card-ta := ClickArea {
-        enabled: root.interactive;
-        mouse-cursor: root.dragging ? MouseCursor.grabbing : MouseCursor.pointer;
-        // Whichever of the release and the click comes first ends a drag; the other one must
-        // not also open the video.
-        clicked => {
-            if root.dragging {
-                root.dragging = false;
-                root.dropped = true;
-                root.drop();
-            } else if root.carrying {
-                // Carried towards a playlist: letting go never plays it, wherever it lands.
-                root.carrying = false;
-                root.dropped = true;
-                VideoDrag.finish();
-            } else if !root.dropped {
-                // Ctrl (⌘) held at the press opens it in a background tab (D-058).
-                ClickIntent.background = root.ctrl-click;
-                root.clicked();
-                ClickIntent.background = false;
-            }
-        }
-        moved => {
-            if root.reorderable && self.pressed {
-                if root.dragging || abs(self.mouse-x - self.pressed-x) > 6px || abs(self.mouse-y - self.pressed-y) > 6px {
-                    if !root.dragging && gate.asked {
-                        gate.asked = false;
-                        PreviewState.end();
-                    }
-                    root.dragging = true;
-                    root.drag(self.mouse-x - self.pressed-x, self.mouse-y - self.pressed-y);
-                }
-            } else if self.pressed && root.interactive {
-                if root.carrying || abs(self.mouse-x - self.pressed-x) > 8px || abs(self.mouse-y - self.pressed-y) > 8px {
-                    if !root.carrying {
-                        if gate.asked {
-                            gate.asked = false;
-                            PreviewState.end();
-                        }
-                        root.carrying = true;
-                        VideoDrag.begin(root.section, root.index, root.item.thumb, root.item.has-thumb);
-                    }
-                    VideoDrag.x = self.at-x;
-                    VideoDrag.y = self.at-y;
-                }
-            }
-        }
-        pointer-event(e) => {
-            if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
-                root.dropped = false;
-                root.ctrl-click = e.modifiers.control || e.modifiers.meta;
-            }
-            // A middle click opens it in a new tab in the background, like a link.
-            if e.button == PointerEventButton.middle && e.kind == PointerEventKind.up && root.interactive {
-                ClickIntent.background = true;
-                root.clicked();
-                ClickIntent.background = false;
-            }
-            if e.button == PointerEventButton.left && e.kind == PointerEventKind.up && root.carrying {
-                root.carrying = false;
-                root.dropped = true;
-                VideoDrag.finish();
-            }
-            if e.button == PointerEventButton.left && e.kind == PointerEventKind.up && root.dragging {
-                root.dragging = false;
-                root.dropped = true;
-                root.drop();
-            }
-            if e.button == PointerEventButton.right && e.kind == PointerEventKind.up {
-                root.menu(self.at-x, self.at-y);
-            }
-        }
-    }
-
-    VerticalLayout {
-    spacing: 8px;
-
-    thumb := Rectangle {
-        height: self.width * 9 / 16;
-        border-radius: Theme.radius-card;
-        clip: true;
-        background: Theme.surface-raised;
-        drop-shadow-blur: root.lifted ? 28px : 0px;
-        drop-shadow-offset-y: root.lifted ? 10px : 0px;
-        drop-shadow-color: root.lifted ? Theme.shadow-lift : transparent;
-        if !root.item.has-thumb: Image {
-            source: Icons.movie;
-            width: 36px;
-            height: 36px;
-            colorize: Theme.glyph-faint;
-        }
-        if root.item.has-thumb: Image {
-            width: parent.width;
-            height: parent.height;
-            source: root.item.thumb;
-            image-fit: cover;
-        }
-        // The preview, fading in over the thumbnail.
-        Image {
-            // A sub-pixel nudge per frame (see PreviewState.tick).
-            x: root.previewing ? mod(PreviewState.tick, 2) * 0.01px : 0;
-            width: parent.width;
-            height: parent.height;
-            source: root.previewing ? PreviewState.frame : @image-url("");
-            image-fit: fill;
-            opacity: root.previewing ? 1 : 0;
-            animate opacity { duration: Theme.hover; easing: Ease.decelerate; }
-        }
-        // A soft shade behind the seek bar, so it reads over bright video.
-        Rectangle {
-            y: parent.height - self.height;
-            height: 48px;
-            background: @linear-gradient(180deg, transparent 0%, Theme.over-shade-soft 100%);
-            opacity: root.previewing ? 1 : 0;
-            animate opacity { duration: Theme.hover; easing: Ease.decelerate; }
-        }
-        // Length, or the time left while previewing (YouTube counts down). It steps up out of
-        // the seek bar's way, and hides while the mini window is up.
-        if root.item.duration != "": Badge {
-            // Only the lift is animated: the thumbnail's height changes with the card's width,
-            // and the badge must stay in its corner meanwhile.
-            property <length> lift: root.previewing ? 18px : 10px;
-            animate lift { duration: Theme.hover; easing: Ease.standard; }
-            x: parent.width - self.width - 8px;
-            y: parent.height - self.height - self.lift;
-            opacity: root.bar-hot ? 0 : 1;
-            animate opacity { duration: Theme.quick; }
-            text: root.previewing && PreviewState.time-left != "" ? PreviewState.time-left : root.item.duration;
-        }
-        // The same file is in more than one place (D-069): a small badge in the top left, on
-        // the same dark scrim as the length so it reads over any picture in both themes. It
-        // steps aside while the card previews.
-        if root.item.copies >= 2: Badge {
-            size: BadgeSize.large;
-            x: 8px;
-            y: 8px;
-            border-radius: 5px;
-            opacity: root.previewing ? 0 : 1;
-            animate opacity { duration: Theme.hover; }
-            text: @tr("In {} places", root.item.copies);
-        }
-        // Watched progress, like the bar under YouTube thumbnails (the preview's own bar
-        // takes its place).
-        if root.item.progress > 0: Rectangle {
-            y: parent.height - 4px;
-            height: 4px;
-            background: Theme.over-track-soft;
-            opacity: root.previewing ? 0 : 1;
-            animate opacity { duration: Theme.hover; }
-            Rectangle {
-                x: 0;
-                width: parent.width * root.item.progress;
-                background: Theme.accent;
-            }
-        }
-        // The preview's seek bar (see bar-inset).
-        Rectangle {
-            property <length> line: root.bar-hot ? 5px : 3px;
-            animate line { duration: Theme.hover; easing: Ease.seek; }
-            property <length> mid: root.bar-hot ? self.height - 10px : self.height - self.line / 2;
-            animate mid { duration: Theme.hover; easing: Ease.seek; }
-            property <length> track: self.width - 2 * root.bar-inset;
-            opacity: root.previewing ? 1 : 0;
-            animate opacity { duration: Theme.hover; easing: Ease.decelerate; }
-            Rectangle {
-                x: root.bar-inset;
-                width: parent.track;
-                y: parent.mid - parent.line / 2;
-                height: parent.line;
-                border-radius: root.bar-hot ? parent.line / 2 : 0px;
-                background: root.bar-hot ? Theme.over-track-soft : Theme.over-track-faint;
-                animate background { duration: Theme.hover; }
-                // Up to the pointer, a little lighter (as on the player's bar).
-                Rectangle {
-                    x: 0;
-                    width: root.bar-hot ? parent.width * root.bar-at : 0;
-                    border-radius: parent.border-radius;
-                    background: Theme.over-track-lit;
-                }
-                Rectangle {
-                    x: 0;
-                    width: parent.width * PreviewState.progress;
-                    border-radius: parent.border-radius;
-                    background: root.bar-hot ? Theme.accent : Theme.over-bar;
-                    animate background { duration: Theme.hover; }
-                }
-            }
-            Rectangle {
-                property <length> d: root.previewing && root.bar-hot ? 13px : 0px;
-                animate d { duration: Theme.hover; easing: Ease.seek; }
-                x: root.bar-inset + parent.track * PreviewState.progress - self.d / 2;
-                y: parent.mid - self.d / 2;
-                width: self.d;
-                height: self.d;
-                border-radius: self.d / 2;
-                background: Theme.accent;
-                drop-shadow-blur: 3px;
-                drop-shadow-color: Theme.over-shade-mid;
-            }
-        }
-        // Hovering the bar shows that moment; a click moves the preview there (the video
-        // itself opens from the picture or the title).
-        bar-ta := TouchArea {
-            y: parent.height - self.height;
-            height: 20px;
-            enabled: root.previewing;
-            mouse-cursor: MouseCursor.pointer;
-            changed mouse-x => {
-                if self.has-hover && root.previewing {
-                    PreviewState.hover(root.bar-at);
-                }
-            }
-            clicked => {
-                PreviewState.seek(root.bar-at);
-            }
-        }
-        // The mini window: a frame of the hovered moment with its time under it.
-        Rectangle {
-            property <length> mw: clamp(parent.width * 0.4, 96px, 168px);
-            property <length> mh: self.mw / PreviewState.thumb-aspect;
-            width: self.mw;
-            height: self.mh + 26px;
-            x: clamp(root.bar-inset + root.bar-at * (parent.width - 2 * root.bar-inset) - self.mw / 2, 6px, max(6px, parent.width - self.mw - 6px));
-            y: parent.height - 16px - self.height;
-            opacity: root.bar-hot ? 1 : 0;
-            animate opacity { duration: root.bar-hot ? Theme.quick : Theme.hide; easing: Ease.seek; }
-            visible: self.opacity > 0;
-            Rectangle {
-                y: 0;
-                height: parent.mh;
-                border-radius: 6px;
-                clip: true;
-                background: Theme.video;
-                drop-shadow-blur: 10px;
-                drop-shadow-color: Theme.over-shadow;
-                Image {
-                    width: parent.width;
-                    height: parent.height;
-                    source: PreviewState.thumb;
-                    image-fit: cover;
-                    opacity: PreviewState.thumb-ready ? 1 : 0;
-                    animate opacity { duration: Theme.quick; }
-                }
-                // White frame over the picture, like YouTube's.
-                Rectangle {
-                    border-radius: 6px;
-                    border-width: 2px;
-                    border-color: Theme.over-fg;
-                }
-            }
-            Rectangle {
-                y: parent.mh + 4px;
-                x: (parent.width - self.width) / 2;
-                width: at.preferred-width + 12px;
-                height: 20px;
-                border-radius: 10px;
-                background: Theme.pill;
-                at := Text {
-                    text: PreviewState.hover-time;
-                    color: Theme.over-fg;
-                    font-size: 12px;
-                    font-weight: 600;
-                    vertical-alignment: center;
-                }
-            }
-        }
-        // Corner buttons. The × (history only) keeps its place; sound and subtitles come in to
-        // its left once the preview plays, so a click aimed at the × never lands on them.
-        // Corner buttons, kept small against the thumbnail. The × (history only) keeps its
-        // place; sound and subtitles come in to its left once the preview plays, so a click
-        // aimed at the × never lands on them. Resting on one names it just below.
-        property <length> corner: root.removable ? self.width - 6px - 26px - 4px : self.width - 6px;
-        cc-btn := CornerButton {
-            visible: PreviewState.has-subtitles;
-            x: parent.corner - self.width;
-            opacity: root.previewing ? 1 : 0;
-            enabled: root.previewing;
-            icon: PreviewState.captions ? Icons.cc-on : Icons.cc-off;
-            tip: PreviewState.captions ? @tr("Turn subtitles off") : @tr("Turn subtitles on");
-            clicked => {
-                PreviewState.toggle-captions();
-            }
-        }
-        mute-btn := CornerButton {
-            x: parent.corner - (PreviewState.has-subtitles ? 26px + 4px : 0) - self.width;
-            opacity: root.previewing ? 1 : 0;
-            enabled: root.previewing;
-            icon: PreviewState.muted ? Icons.volume-off : Icons.volume-up;
-            tip: PreviewState.muted ? @tr("Unmute") : @tr("Mute");
-            clicked => {
-                PreviewState.toggle-mute();
-            }
-        }
-        remove-btn := CornerButton {
-            visible: root.removable && root.hovered;
-            x: parent.width - self.width - 6px;
-            icon: Icons.close;
-            tip: @tr("Remove from history");
-            clicked => {
-                root.leaving = true;
-                gone.running = true;
-            }
-        }
-    }
-    // The title, or a field in its place while it's renamed (right-click, Rename).
-    if !root.renaming: Text {
-        text: root.item.title;
-        color: Theme.text;
-        font-size: 14px;
-        font-weight: 500;
-        // One line only (D-045): with word-wrap plus a height limit, Slint 1.18 draws an
-        // ellipsis after every font run of the last line when the lines below are dropped,
-        // which shows as dots wherever Japanese meets Latin.
-        wrap: no-wrap;
-        overflow: elide;
-    }
-    if root.renaming: Rectangle {
-        height: 32px;
-        border-radius: 6px;
-        border-width: 1.5px;
-        border-color: Theme.accent-ink;
-        background: Theme.field;
-        name-input := TextInput {
-            x: 8px;
-            width: parent.width - 16px;
-            text: CardEdit.text;
-            color: Theme.text;
-            font-size: 14px;
-            font-weight: 500;
-            single-line: true;
-            vertical-alignment: center;
-            selection-background-color: Theme.accent-ink.transparentize(60%);
-            init => {
-                self.focus();
-                self.select-all();
-            }
-            accepted => {
-                CardEdit.key = "";
-                CardEdit.commit(root.section, root.index, self.text);
-            }
-            key-pressed(e) => {
-                if e.text == Key.Escape {
-                    CardEdit.key = "";
-                    CardEdit.cancel();
-                    return accept;
-                }
-                reject
-            }
-            // Clicking elsewhere keeps what was typed, like a file manager.
-            changed has-focus => {
-                if !self.has-focus && root.renaming {
-                    CardEdit.key = "";
-                    CardEdit.commit(root.section, root.index, self.text);
-                }
-            }
-        }
-    }
-    Text {
-        text: root.item.detail;
-        color: Theme.text-muted;
-        font-size: 12px;
-        overflow: elide;
-    }
-    }
-}
-
-export struct FolderSection {
-    name: string,
-    count: string,       // "12 videos"
-    items: [RecentItem],
-    has-more: bool,
-}
-
-export struct SidebarFolder {
-    name: string,
-    active: bool,
-    depth: int,          // tree level (0 = a folder the user added)
-    expanded: bool,
-    has-children: bool,
-}
-
-component SectionTitle inherits Text {
-    color: Theme.text;
-    font-size: 16px;
-    font-weight: 700;
-}
-
-component LinkButton inherits PillButton {
-    kind: PillKind.ghost;
-    pill-height: 28px;
-    pad: 16px;
-    gap: 2px;
-    muted: true;
-    font-size: 13px;
-    trailing-icon: Icons.chevron-right;
-}
-
-component GhostButton inherits PillButton {
-    pill-height: 40px;
-    pad: 28px;
-}
-
-// YouTube's "related videos" row: small thumbnail on the left, text on the right.
-component RelatedRow inherits Rectangle {
-    in property <RecentItem> item;
-    // Which video, for carrying it to a playlist (see VideoDrag).
-    in property <int> section;
-    in property <int> index;
-    callback clicked;
-    callback menu(length, length);
-    property <bool> carrying;
-    property <bool> dropped;
-    property <bool> ctrl-click;
-    // Highlights (D-036): after the pointer rests a moment, the thumbnail plays a few short
-    // bits of the video, muted. Pressing (to open, drag or get the menu) ends them.
-    property <string> key: "\{root.section}:\{root.index}";
-    property <bool> previewing: PreviewState.ready && PreviewState.key == root.key;
-    property <bool> hovered: ta.has-hover;
-    gate := PreviewGate {
-        hovered: root.hovered;
-        blocked: ta.pressed || VideoDrag.active;
-        delay: Theme.highlight-delay;
-        ask => {
-            PreviewState.start-highlights(root.section, root.index, thumb.width, thumb.height);
-        }
-        release => {
-            if PreviewState.key == root.key {
-                PreviewState.end();
-            }
-        }
-    }
-    height: 94px;
-    border-radius: Theme.radius-card;
-    background: ta.has-hover ? Theme.hover-soft : transparent;
-    HorizontalLayout {
-        padding: 4px;
-        spacing: 14px;
-        thumb := VideoThumb {
-            width: 152px;
-            border-radius: Theme.radius-control;
-            placeholder-size: 26px;
-            picture: root.item.thumb;
-            has-picture: root.item.has-thumb;
-            highlights: true;
-            highlighting: root.previewing && root.hovered;
-            badge-text: root.item.duration;
-            badge-size: BadgeSize.small;
-            badge-right: 6px;
-            bar-height: 3px;
-            progress: root.item.progress;
-        }
-        VerticalLayout {
-            alignment: center;
-            spacing: 4px;
-            Text {
-                text: root.item.title;
-                color: Theme.text;
-                font-size: 14px;
-                font-weight: 500;
-                // One line only (D-045): with word-wrap plus a height limit, Slint 1.18 draws an
-                // ellipsis after every font run of the last line when the lines below are dropped,
-                // which shows as dots wherever Japanese meets Latin.
-                wrap: no-wrap;
-                overflow: elide;
-            }
-            Text {
-                text: root.item.detail;
-                color: Theme.text-muted;
-                font-size: 12px;
-                overflow: elide;
-            }
-        }
-    }
-    ta := ClickArea {
-        clicked => {
-            // The release may come before or after this: a carried row never plays.
-            if root.carrying {
-                root.carrying = false;
-                root.dropped = true;
-                VideoDrag.finish();
-            } else if !root.dropped {
-                ClickIntent.background = root.ctrl-click;
-                root.clicked();
-                ClickIntent.background = false;
-            }
-        }
-        // Dragged a little: carried towards a playlist (see VideoDrag).
-        moved => {
-            if self.pressed && (root.carrying || abs(self.mouse-x - self.pressed-x) > 8px || abs(self.mouse-y - self.pressed-y) > 8px) {
-                if !root.carrying {
-                    root.carrying = true;
-                    VideoDrag.begin(root.section, root.index, root.item.thumb, root.item.has-thumb);
-                }
-                VideoDrag.x = self.at-x;
-                VideoDrag.y = self.at-y;
-            }
-        }
-        pointer-event(e) => {
-            if e.kind == PointerEventKind.down {
-                gate.asked = true;
-                if PreviewState.key == root.key {
-                    PreviewState.end();
-                }
-            }
-            if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
-                root.dropped = false;
-                root.ctrl-click = e.modifiers.control || e.modifiers.meta;
-            }
-            if e.button == PointerEventButton.middle && e.kind == PointerEventKind.up {
-                ClickIntent.background = true;
-                root.clicked();
-                ClickIntent.background = false;
-            }
-            if e.button == PointerEventButton.left && e.kind == PointerEventKind.up && root.carrying {
-                root.carrying = false;
-                root.dropped = true;
-                VideoDrag.finish();
-            }
-            if e.button == PointerEventButton.right && e.kind == PointerEventKind.up {
-                root.menu(self.at-x, self.at-y);
-            }
-        }
-    }
-}
-
-
-// A grid of cards, positioned by index (Slint has no wrapping layout). With `reorderable`, a card
-// can be dragged to another place: the others make room, and `reorder` reports the move.
-component CardGrid inherits Rectangle {
-    in property <[RecentItem]> items;
-    callback open(int);
-    callback remove(int);
-    callback menu(int, length, length);
-    callback reorder(int, int);            // from, to
-    in property <bool> removable: true;
-    in property <bool> reorderable;
-    // Only this many rows (0 = all): a strip on the Library page.
-    in property <int> max-rows: 0;
-    // Which grid this is (-1 recent, -2 a page, -3 the queue), for hover previews.
-    in property <int> section;
-    // Only the items from `first`, `count` of them (-1: to the end), laid out as if they were
-    // the whole list. Callbacks still report indices into `items`.
-    in property <int> first: 0;
-    in property <int> count: -1;
-    property <int> end: root.count < 0 ? root.items.length : min(root.items.length, root.first + root.count);
-    property <int> columns: CardLayout.columns(self.width);
-    property <length> card-width: CardLayout.card-width(self.width, self.columns);
-    property <length> pitch: self.card-width + CardLayout.spacing(self.width, self.columns);
-    property <length> card-height: self.card-width * 9 / 16 + 64px;
-    property <int> shown: root.max-rows > 0 ? min(root.end - root.first, root.max-rows * root.columns) : root.end - root.first;
-    height: ceil(root.shown / self.columns) * (self.card-height + 20px);
-
-    // The drag in progress (see PlaylistGrid, which works the same way).
-    property <int> drag-from: -1;
-    property <int> drag-to: -1;
-    property <length> drag-dx;
-    property <length> drag-dy;
-    property <bool> settling;
-    Timer {
-        interval: 80ms;
-        running: root.settling;
-        triggered => {
-            root.settling = false;
-        }
-    }
-    // A new number of columns re-flows the cards at once (YouTube does the same): sliding them
-    // to their new rows would send them across the others.
-    changed columns => {
-        root.settling = true;
-    }
-    pure function slot-x(slot: int) -> length {
-        return mod(slot, root.columns) * root.pitch;
-    }
-    pure function slot-y(slot: int) -> length {
-        return floor(slot / root.columns) * (root.card-height + 20px);
-    }
-    pure function shown-at(i: int) -> int {
-        if root.drag-from < 0 {
-            return i;
-        }
-        if i == root.drag-from {
-            // The dragged one stays put (hidden): its pointer offsets are measured from there.
-            return i;
-        }
-        if root.drag-from < i && i <= root.drag-to {
-            return i - 1;
-        }
-        if root.drag-to <= i && i < root.drag-from {
-            return i + 1;
-        }
-        return i;
-    }
-    pure function landing(i: int, dx: length, dy: length) -> int {
-        let col = clamp(floor((root.slot-x(i) + dx + root.card-width / 2) / root.pitch), 0, root.columns - 1);
-        let row = max(0, floor((root.slot-y(i) + dy + root.card-height / 2) / (root.card-height + 20px)));
-        return clamp(row * root.columns + col, 0, root.items.length - 1);
-    }
-
-    // Where the dragged card will land.
-    if root.drag-from >= 0: Rectangle {
-        x: root.slot-x(root.drag-to);
-        y: root.slot-y(root.drag-to);
-        animate x, y { duration: Theme.hover; easing: Ease.standard; }
-        width: root.card-width;
-        height: root.card-width * 9 / 16;
-        border-radius: Theme.radius-card;
-        background: Theme.accent-wash;
-        border-width: 2px;
-        border-color: Theme.accent-edge;
-    }
-
-    for item[i] in root.items: RecentCard {
-        // The cell, animated: cards slide into the gap when one is removed or moved (at once
-        // right after a drop: the list is already in its new order). The pixels follow the cell
-        // size directly, so a card never lags behind its own width while the grid gets wider or
-        // narrower (the window resized, the sidebar sliding).
-        property <int> slot: root.shown-at(i) - root.first;
-        property <float> cell-x: mod(self.slot, root.columns);
-        property <float> cell-y: floor(self.slot / root.columns);
-        animate cell-x, cell-y { duration: root.settling || WindowResize.active ? 0ms : 280ms; easing: Ease.standard; }
-        x: self.cell-x * root.pitch;
-        y: self.cell-y * (root.card-height + 20px);
-        width: root.card-width;
-        height: root.card-height;
-        visible: i >= root.first && i < root.first + root.shown;
-        opacity: i == root.drag-from ? 0 : item.dimmed && !self.hovered ? 0.45 : 1;
-        item: item;
-        removable: root.removable;
-        reorderable: root.reorderable;
-        clicked => {
-            root.open(i);
-        }
-        remove => {
-            root.remove(i);
-        }
-        menu(x, y) => {
-            root.menu(i, x, y);
-        }
-        drag(dx, dy) => {
-            root.drag-from = i;
-            root.drag-dx = dx;
-            root.drag-dy = dy;
-            root.drag-to = root.landing(i, dx, dy);
-        }
-        drop => {
-            root.settling = true;
-            if root.drag-to != root.drag-from {
-                root.reorder(root.drag-from, root.drag-to);
-            }
-            root.drag-from = -1;
-        }
-        section: root.section;
-        index: i;
-    }
-
-    // The dragged card, lifted, following the pointer (drawn last, so above the others).
-    if root.drag-from >= 0: RecentCard {
-        x: root.slot-x(root.drag-from) + root.drag-dx;
-        y: root.slot-y(root.drag-from) + root.drag-dy;
-        width: root.card-width;
-        height: root.card-height;
-        item: root.items[root.drag-from];
-        removable: false;
-        lifted: true;
-        interactive: false;
-        section: -100;
-        index: -1;
-    }
-}
-
-// A subfolder on a folder page.
-export struct FolderTile {
-    name: string,
-    badge: string,       // "12 videos" (or "3 folders" when it holds only folders)
-    detail: string,      // "3 folders" when it holds both
-    thumb: image,        // its first video
-    has-thumb: bool,
-}
-
-// One step of a folder page's breadcrumb. `index` -1 is the "…" standing for hidden steps.
-export struct Crumb {
-    name: string,
-    index: int,
-}
-
-// A subfolder, drawn like a YouTube playlist: a stack of sheets behind its first video, with
-// the count on the cover. The stack fans out a little on hover.
-component FolderCard inherits Rectangle {
-    in property <FolderTile> tile;
-    callback clicked <=> ta.activated;
-    callback open-new <=> ta.open-new;      // Ctrl+click or middle click: in a new browse tab
-    callback menu <=> ta.menu;
-    property <bool> hovered: ta.has-hover;
-
-    ta := NavTouch { }
-
-    VerticalLayout {
-        spacing: 8px;
-        Rectangle {
-            height: (self.width * 9 / 16) + 12px;
-            // The sheets behind, peeking out above the cover.
-            Rectangle {
-                x: 18px;
-                y: root.hovered ? -2px : 0px;
-                width: parent.width - 36px;
-                height: 24px;
-                border-radius: Theme.radius-control;
-                background: root.hovered ? Theme.sheet-far-hover : Theme.sheet-far;
-                animate y, background { duration: Theme.hover; easing: Ease.standard; }
-            }
-            Rectangle {
-                x: 9px;
-                y: root.hovered ? 3px : 6px;
-                width: parent.width - 18px;
-                height: 24px;
-                border-radius: 9px;
-                background: root.hovered ? Theme.sheet-near-hover : Theme.sheet-near;
-                animate y, background { duration: Theme.hover; easing: Ease.standard; }
-            }
-            Rectangle {
-                y: 12px;
-                height: parent.height - 12px;
-                border-radius: Theme.radius-card;
-                clip: true;
-                background: @linear-gradient(145deg, Theme.cover-top 0%, Theme.cover-bottom 100%);
-                if !root.tile.has-thumb: Image {
-                    source: Icons.folder;
-                    width: 44px;
-                    height: 44px;
-                    colorize: root.hovered ? Theme.accent-ink.transparentize(30%) : Theme.glyph-ghost;
-                    animate colorize { duration: Theme.hover; }
-                }
-                if root.tile.has-thumb: Image {
-                    width: parent.width;
-                    height: parent.height;
-                    source: root.tile.thumb;
-                    image-fit: cover;
-                }
-                // A soft shade under the badge, so it reads on bright covers.
-                Rectangle {
-                    y: parent.height * 0.55;
-                    height: parent.height * 0.45;
-                    background: @linear-gradient(180deg, transparent 0%, Theme.over-shade-mid 100%);
-                    opacity: root.tile.has-thumb ? 1 : 0;
-                }
-                if root.tile.badge != "": Badge {
-                    size: BadgeSize.large;
-                    x: parent.width - self.width - 8px;
-                    y: parent.height - self.height - 8px;
-                    icon: Icons.folder;
-                    text: root.tile.badge;
-                }
-            }
-        }
-        Text {
-            text: root.tile.name;
-            color: Theme.text;
-            font-size: 14px;
-            font-weight: 500;
-            overflow: elide;
-        }
-        Text {
-            text: root.tile.detail;
-            color: Theme.text-muted;
-            font-size: 12px;
-            overflow: elide;
-        }
-    }
-}
-
-// Subfolder tiles, laid out like CardGrid.
-component FolderGrid inherits Rectangle {
-    in property <[FolderTile]> tiles;
-    callback open(int);
-    callback open-new(int);
-    callback menu(int, length, length);
-    property <int> columns: CardLayout.columns(self.width);
-    property <length> card-width: CardLayout.card-width(self.width, self.columns);
-    property <length> pitch: self.card-width + CardLayout.spacing(self.width, self.columns);
-    property <length> card-height: self.card-width * 9 / 16 + 12px + 64px;
-    height: ceil(root.tiles.length / self.columns) * (self.card-height + 20px);
-    for tile[i] in root.tiles: FolderCard {
-        x: mod(i, root.columns) * root.pitch;
-        y: floor(i / root.columns) * (root.card-height + 20px);
-        width: root.card-width;
-        height: root.card-height;
-        tile: tile;
-        clicked => {
-            root.open(i);
-        }
-        open-new => {
-            root.open-new(i);
-        }
-        menu(x, y) => {
-            root.menu(i, x, y);
-        }
-    }
-}
-
-// "Courses > Section 2 > Week 3": the folders above can be clicked; the last one is the page.
-component Breadcrumb inherits HorizontalLayout {
-    in property <[Crumb]> crumbs;
-    callback open(int);
-    spacing: 2px;
-    for crumb[i] in root.crumbs: HorizontalLayout {
-        spacing: 2px;
-        // The page's own name gives way first when the row runs out of room.
-        horizontal-stretch: i == root.crumbs.length - 1 ? 1 : 0;
-        if i > 0: Image {
-            source: Icons.chevron-right;
-            width: 22px;
-            height: 22px;
-            y: (parent.height - 22px) / 2;
-            colorize: Theme.text-muted;
-        }
-        Rectangle {
-            property <bool> last: i == root.crumbs.length - 1;
-            property <bool> link: !self.last && crumb.index >= 0;
-            // A lone crumb is a plain page title, aligned with the content below.
-            property <length> pad: root.crumbs.length > 1 ? 8px : 0px;
-            min-width: self.last ? 40px : label.preferred-width + 2 * self.pad;
-            preferred-width: label.preferred-width + 2 * self.pad;
-            height: 38px;
-            border-radius: Theme.radius-card;
-            background: self.link && crumb-ta.has-hover ? Theme.hover-fill : transparent;
-            animate background { duration: Theme.quick; }
-            label := Text {
-                x: parent.pad;
-                width: parent.width - 2 * parent.pad;
-                text: crumb.name;
-                color: parent.last || crumb-ta.has-hover ? Theme.text : Theme.text-muted;
-                font-size: 22px;
-                font-weight: parent.last ? 700 : 500;
-                vertical-alignment: center;
-                overflow: elide;
-            }
-            crumb-ta := TouchArea {
-                enabled: parent.link;
-                mouse-cursor: parent.link ? MouseCursor.pointer : MouseCursor.default;
-                clicked => {
-                    root.open(crumb.index);
-                }
-            }
-        }
-    }
-}
-
-// A search result, laid out like YouTube's: a large thumbnail on the left, the title and where
-// the video is on the right. The row picked with ↑ ↓ is lit (Enter opens it). Hovering the
-// thumbnail plays a muted preview, as on Home cards.
-component SearchRow inherits Rectangle {
-    in property <RecentItem> item;
-    in property <int> index;
-    in property <bool> selected;
-    in property <bool> keyboard;           // the search box has focus: show how to open it
-    in property <length> thumb-width;
-    callback clicked;
-    callback menu(length, length);
-    // The row became the picked one: its place in the window, so the page can scroll to it.
-    callback reveal(length, length);
-    changed selected => {
-        if self.selected {
-            root.reveal(self.absolute-position.y, self.height);
-        }
-    }
-
-    property <bool> previewing: PreviewState.ready && PreviewState.key == "-2:\{root.index}";
-    property <bool> hovered: ta.has-hover;
-    PreviewGate {
-        hovered: root.hovered;
-        blocked: ta.pressed;
-        delay: Theme.preview-delay;
-        ask => {
-            PreviewState.start(-2, root.index, thumb.width, thumb.height);
-        }
-        release => {
-            PreviewState.end();
-        }
-    }
-
-    height: root.thumb-width * 9 / 16 + 16px;
-    border-radius: 16px;
-    background: root.selected ? Theme.row-selected : ta.has-hover ? Theme.hover-faint : transparent;
-    animate background { duration: Theme.quick; }
-    // Marked "not interested": listed after the others, faded until pointed at or picked.
-    opacity: root.item.dimmed && !root.hovered && !root.selected ? 0.45 : 1;
-    animate opacity { duration: Theme.hover; }
-
-    ta := NavTouch {
-        intent: true;
-        activated => {
-            root.clicked();
-        }
-        open-new => {
-            root.clicked();
-        }
-        menu(x, y) => {
-            root.menu(x, y);
-        }
-    }
-
-    HorizontalLayout {
-        padding: 8px;
-        spacing: 16px;
-        thumb := VideoThumb {
-            width: root.thumb-width;
-            border-radius: 12px;
-            placeholder-size: 32px;
-            picture: root.item.thumb;
-            has-picture: root.item.has-thumb;
-            badge-text: root.item.duration == "" ? "" : root.previewing && PreviewState.time-left != "" ? PreviewState.time-left : root.item.duration;
-            badge-bottom: 10px;
-            // Watched so far, or the preview's position.
-            progress: root.previewing ? PreviewState.progress : root.item.progress;
-            show-bar: root.item.progress > 0 || root.previewing;
-            Image {
-                x: root.previewing ? mod(PreviewState.tick, 2) * 0.01px : 0;
-                width: parent.width;
-                height: parent.height;
-                source: root.previewing ? PreviewState.frame : @image-url("");
-                image-fit: fill;
-                opacity: root.previewing ? 1 : 0;
-                animate opacity { duration: Theme.hover; easing: Ease.decelerate; }
-            }
-        }
-        VerticalLayout {
-            alignment: start;
-            padding-top: 4px;
-            spacing: 8px;
-            Text {
-                text: root.item.title;
-                color: Theme.text;
-                font-size: 18px;
-                font-weight: 500;
-                // One line only (D-045): with word-wrap plus a height limit, Slint 1.18 draws an
-                // ellipsis after every font run of the last line when the lines below are dropped,
-                // which shows as dots wherever Japanese meets Latin.
-                wrap: no-wrap;
-                overflow: elide;
-            }
-            HorizontalLayout {
-                spacing: 6px;
-                Image {
-                    source: Icons.folder;
-                    width: 14px;
-                    height: 14px;
-                    y: (parent.height - 14px) / 2;
-                    colorize: Theme.text-muted;
-                }
-                Text {
-                    text: root.item.detail;
-                    color: Theme.text-muted;
-                    font-size: 12px;
-                    vertical-alignment: center;
-                    overflow: elide;
-                }
-            }
-            if root.selected && root.keyboard: HorizontalLayout {
-                alignment: start;
-                spacing: 6px;
-                Rectangle {
-                    width: enter-text.preferred-width + 10px;
-                    height: 20px;
-                    border-radius: 4px;
-                    border-width: 1px;
-                    border-color: Theme.key-border;
-                    enter-text := Text {
-                        text: "Enter";
-                        color: Theme.text-muted;
-                        font-size: 11px;
-                    }
-                }
-                Text {
-                    text: @tr("to play");
-                    color: Theme.text-muted;
-                    font-size: 12px;
-                    vertical-alignment: center;
-                }
-            }
-        }
-    }
-}
-
-// A YouTube chip: the folder page's order. The chosen one is light on dark.
-// The folded row at the bottom of a folder page that holds the videos marked "not interested"
-// (D-034). Quiet on purpose: muted text, no box, a line above it.
-component HiddenFold inherits Rectangle {
-    in property <int> count;
-    in-out property <bool> open;
-    height: 44px;
-    Rectangle {
-        y: 0;
-        height: 1px;
-        background: Theme.divider;
-    }
-    Image {
-        x: 0;
-        y: (root.height - self.height) / 2;
-        source: root.open ? Icons.expand-less : Icons.expand-more;
-        width: 20px;
-        height: 20px;
-        colorize: fold-ta.has-hover ? Theme.text : Theme.text-muted;
-    }
-    label := Text {
-        x: 26px;
-        height: root.height;
-        text: @tr("Videos marked not interested ({})", root.count);
-        color: fold-ta.has-hover ? Theme.text : Theme.text-muted;
-        font-size: 13px;
-        vertical-alignment: center;
-    }
-    fold-ta := TouchArea {
-        // Only the chevron and the words, not the whole width of the page.
-        x: 0;
-        width: label.x + label.preferred-width + 8px;
-        mouse-cursor: MouseCursor.pointer;
-        accessible-role: button;
-        clicked => {
-            root.open = !root.open;
-        }
-    }
-}
+import { Crumb, FolderSection, FolderTile, RecentItem } from "types.slint";
+import { Breadcrumb } from "folders.slint";
+import { GhostButton, LinkButton, OpenButton } from "pageparts.slint";
+import { FolderPage } from "folderpage.slint";
+import { HomePage } from "homepage.slint";
+import { LibraryPage } from "librarypage.slint";
+import { ListPage } from "listpage.slint";
+import { SearchPage } from "searchpage.slint";
+import { RoundIconButton } from "buttons.slint";
 
 export component StartScreen inherits Rectangle {
     in-out property <int> page;               // 0 Home, 1 History, 2 Folder, 3 Favorites, 4 Playlist, 5 Library, 6 Search, 7 Duplicates
@@ -1297,10 +160,10 @@ export component StartScreen inherits Rectangle {
             page-col := VerticalLayout {
                 padding: 28px;
                 padding-top: 22px;
-                spacing: 16px;
+                spacing: Theme.gap-xl;
 
                 HorizontalLayout {
-                    spacing: 10px;
+                    spacing: Theme.gap-l;
                     if root.page == 2: Breadcrumb {
                         horizontal-stretch: 1;
                         crumbs: root.page-crumbs;
@@ -1313,7 +176,7 @@ export component StartScreen inherits Rectangle {
                         text: root.page == 0 ? "" : root.page == 1 ? @tr("History") : root.page == 3 ? @tr("Favorites") : root.page == 5 ? @tr("Library") : root.page == 7 ? @tr("Duplicates")
                             : root.page == 6 ? (root.page-title == "" ? @tr("Search") : @tr("Results for “{}”", root.page-title)) : root.page-title;
                         color: Theme.text;
-                        font-size: 22px;
+                        font-size: Theme.font-heading;
                         font-weight: 700;
                         vertical-alignment: center;
                         overflow: elide;
@@ -1326,11 +189,11 @@ export component StartScreen inherits Rectangle {
                         }
                     }
                     if root.page == 1 && root.confirm-clear: HorizontalLayout {
-                        spacing: 8px;
+                        spacing: Theme.gap-m;
                         Text {
                             text: @tr("Clear everything you've watched?");
                             color: Theme.text-muted;
-                            font-size: 13px;
+                            font-size: Theme.font-label;
                             vertical-alignment: center;
                         }
                         GhostButton {
@@ -1357,29 +220,15 @@ export component StartScreen inherits Rectangle {
                         }
                     }
                     // The playlist's own menu: rename, move, delete.
-                    if root.page == 4: Rectangle {
-                        width: 40px;
-                        height: 40px;
-                        border-radius: 20px;
-                        background: page-more-ta.has-hover ? Theme.hover-fill : transparent;
-                        Image {
-                            source: Icons.more;
-                            width: 22px;
-                            height: 22px;
-                            colorize: Theme.text;
-                        }
-                        page-more-ta := TouchArea {
-                            mouse-cursor: MouseCursor.pointer;
-                            accessible-role: button;
-                            accessible-label: @tr("More actions");
-                            clicked => {
-                                root.page-menu(self.absolute-position.x, self.absolute-position.y + self.height + 4px);
-                            }
-                        }
-                        Tip {
-                            hover: page-more-ta.has-hover;
-                            pressed: page-more-ta.pressed;
-                            text: @tr("Rename, move or delete this playlist");
+                    if root.page == 4: RoundIconButton {
+                        size: 40px;
+                        icon-size: 22px;
+                        tint: Theme.text;
+                        icon: Icons.more;
+                        label: @tr("More actions");
+                        tip: @tr("Rename, move or delete this playlist");
+                        clicked => {
+                            root.page-menu(self.absolute-position.x, self.absolute-position.y + self.height + 4px);
                         }
                     }
                     if root.page == 2 && !root.page-folder-saved: GhostButton {
@@ -1397,9 +246,13 @@ export component StartScreen inherits Rectangle {
                     }
                 }
 
-                // ---- Home ----
-                if root.page == 0 && root.recent.length == 0 && root.folders.length == 0: Hero {
+                // ---- the pages: each one is a component of its own ----
+                if root.page == 0: HomePage {
+                    recent: root.recent;
+                    next-up: root.next-up;
+                    folders: root.folders;
                     suggested: root.suggested;
+                    show-intro: root.show-intro;
                     open-file => {
                         root.open-file();
                     }
@@ -1409,146 +262,10 @@ export component StartScreen inherits Rectangle {
                     add-suggested(i) => {
                         root.add-suggested(i);
                     }
-                }
-                if root.page == 0 && root.recent.length > 0: VerticalLayout {
-                    spacing: 12px;
-                    HorizontalLayout {
-                        SectionTitle {
-                            horizontal-stretch: 1;
-                            text: @tr("Recently watched");
-                            vertical-alignment: center;
-                        }
-                        LinkButton {
-                            text: @tr("See all");
-                            clicked => {
-                                root.nav(1);
-                            }
-                        }
-                    }
-                    CardGrid {
-                        items: root.recent;
-                        open(i) => {
-                            root.open-recent(i);
-                        }
-                        remove(i) => {
-                            root.remove-recent(i);
-                        }
-                        menu(i, x, y) => {
-                            root.item-menu(-1, i, x, y);
-                        }
-                        section: -1;
-                    }
-                }
-                // ---- The next episode of each series being watched (D-044) ----
-                if root.page == 0 && root.next-up.length > 0: VerticalLayout {
-                    spacing: 12px;
-                    SectionTitle {
-                        text: @tr("Next episodes");
-                    }
-                    CardGrid {
-                        items: root.next-up;
-                        removable: false;
-                        max-rows: 1;
-                        open(i) => {
-                            root.open-folder-video(-4, i);
-                        }
-                        menu(i, x, y) => {
-                            root.item-menu(-4, i, x, y);
-                        }
-                        section: -4;
-                    }
-                }
-                if root.page == 0: VerticalLayout {
-                    spacing: 28px;
-                    for section[s] in root.folders: VerticalLayout {
-                        spacing: 6px;
-                        HorizontalLayout {
-                            spacing: 8px;
-                            Image {
-                                source: Icons.folder;
-                                width: 20px;
-                                height: 20px;
-                                y: (parent.height - 20px) / 2;
-                                colorize: Theme.text-muted;
-                            }
-                            // The folder name opens its page (like a channel name on YouTube).
-                            Rectangle {
-                                width: folder-title.preferred-width;
-                                folder-title := SectionTitle {
-                                    text: section.name;
-                                    vertical-alignment: center;
-                                    overflow: elide;
-                                    color: title-ta.has-hover ? Theme.accent-ink : Theme.text;
-                                }
-                                title-ta := ClickArea {
-                                    clicked => {
-                                        root.more-folder(s);
-                                    }
-                                    pointer-event(e) => {
-                                        if e.button == PointerEventButton.right && e.kind == PointerEventKind.up {
-                                            root.folder-menu(s, self.at-x, self.at-y);
-                                        }
-                                    }
-                                }
-                            }
-                            Text {
-                                horizontal-stretch: 1;
-                                text: section.count;
-                                color: Theme.text-muted;
-                                font-size: 12px;
-                                vertical-alignment: center;
-                            }
-                            if section.has-more: LinkButton {
-                                text: @tr("See all");
-                                clicked => {
-                                    root.more-folder(s);
-                                }
-                            }
-                            // Don't suggest this folder any more
-                            hide := Rectangle {
-                                width: 28px;
-                                height: 28px;
-                                border-radius: 14px;
-                                background: hide-ta.has-hover ? Theme.hover-strong : transparent;
-                                Image {
-                                    source: Icons.close;
-                                    width: 16px;
-                                    height: 16px;
-                                    colorize: Theme.text-muted;
-                                }
-                                hide-ta := TouchArea {
-                                    mouse-cursor: MouseCursor.pointer;
-                                    clicked => {
-                                        root.hide-folder(s);
-                                    }
-                                }
-                                Tip {
-                                    hover: hide-ta.has-hover;
-                                    pressed: hide-ta.pressed;
-                                    text: @tr("Stop showing this folder on Home");
-                                }
-                            }
-                        }
-                        for item[i] in section.items: RelatedRow {
-                            item: item;
-                            section: s;
-                            index: i;
-                            clicked => {
-                                root.open-folder-video(s, i);
-                            }
-                            menu(x, y) => {
-                                root.item-menu(s, i, x, y);
-                            }
-                        }
-                    }
-                }
-
-                if root.page == 0: Intro {
-                    minimized: !root.show-intro;
-                    dismiss => {
+                    dismiss-intro => {
                         root.dismiss-intro();
                     }
-                    restore => {
+                    restore-intro => {
                         root.restore-intro();
                     }
                     show-shortcuts => {
@@ -1557,306 +274,147 @@ export component StartScreen inherits Rectangle {
                     open-settings => {
                         root.open-settings();
                     }
-                }
-
-                // ---- Library: playlists, the queue, favorites and history at a glance ----
-                if root.page == 5: VerticalLayout {
-                    spacing: 36px;
-                    VerticalLayout {
-                        spacing: 14px;
-                        HorizontalLayout {
-                            spacing: 10px;
-                            SectionTitle {
-                                text: @tr("Playlists");
-                                vertical-alignment: center;
-                            }
-                            if root.playlists.length > 0: Text {
-                                text: root.playlists.length;
-                                color: Theme.text-muted;
-                                font-size: 13px;
-                                vertical-alignment: center;
-                            }
-                            Rectangle {
-                                horizontal-stretch: 1;
-                            }
-                            if root.playlists.length > 1: Text {
-                                text: @tr("Drag to reorder");
-                                color: Theme.text-muted;
-                                font-size: 12px;
-                                vertical-alignment: center;
-                            }
-                        }
-                        PlaylistGrid {
-                            tiles: root.playlists;
-                            open(i) => {
-                                root.open-playlist(i);
-                            }
-                            open-new(i) => {
-                                root.open-playlist-new(i);
-                            }
-                            play(i) => {
-                                root.play-playlist(i);
-                            }
-                            menu(i, x, y) => {
-                                root.playlist-menu(i, x, y);
-                            }
-                            create(name) => {
-                                root.create-playlist(name);
-                            }
-                            done-editing => {
-                                root.done-editing();
-                            }
-                            move(from, to) => {
-                                root.move-playlist(from, to);
-                            }
-                        }
+                    nav(p) => {
+                        root.nav(p);
                     }
-                    if root.queue.length > 0: VerticalLayout {
-                        spacing: 12px;
-                        HorizontalLayout {
-                            spacing: 10px;
-                            SectionTitle {
-                                text: @tr("Queue");
-                                vertical-alignment: center;
-                            }
-                            Text {
-                                horizontal-stretch: 1;
-                                text: @tr("{} up next in this window", root.queue.length);
-                                color: Theme.text-muted;
-                                font-size: 13px;
-                                vertical-alignment: center;
-                            }
-                        }
-                        CardGrid {
-                            items: root.queue;
-                            removable: false;
-                            max-rows: 1;
-                            section: -3;
-                            open(i) => {
-                                root.open-queued(i);
-                            }
-                            menu(i, x, y) => {
-                                root.item-menu(-3, i, x, y);
-                            }
-                        }
+                    open-recent(i) => {
+                        root.open-recent(i);
                     }
-                    VerticalLayout {
-                        spacing: 12px;
-                        HorizontalLayout {
-                            spacing: 10px;
-                            SectionTitle {
-                                text: @tr("Favorites");
-                                vertical-alignment: center;
-                            }
-                            Text {
-                                horizontal-stretch: 1;
-                                text: root.favorites-total > 0 ? root.favorites-total : "";
-                                color: Theme.text-muted;
-                                font-size: 13px;
-                                vertical-alignment: center;
-                            }
-                            if root.favorites-total > 0: LinkButton {
-                                text: @tr("See all");
-                                clicked => {
-                                    root.nav(3);
-                                }
-                            }
-                        }
-                        if root.page-videos.length > 0: CardGrid {
-                            items: root.page-videos;
-                            removable: false;
-                            max-rows: 1;
-                            section: -2;
-                            open(i) => {
-                                root.open-page-video(i);
-                            }
-                            menu(i, x, y) => {
-                                root.item-menu(-2, i, x, y);
-                            }
-                        }
-                        if root.page-videos.length == 0 && !root.page-loading: Text {
-                            text: @tr("Press s while watching, or right-click a video, to add it here.");
-                            color: Theme.text-muted;
-                            font-size: 13px;
-                            wrap: word-wrap;
-                        }
+                    remove-recent(i) => {
+                        root.remove-recent(i);
                     }
-                    if root.recent.length > 0: VerticalLayout {
-                        spacing: 12px;
-                        HorizontalLayout {
-                            SectionTitle {
-                                horizontal-stretch: 1;
-                                text: @tr("History");
-                                vertical-alignment: center;
-                            }
-                            LinkButton {
-                                text: @tr("See all");
-                                clicked => {
-                                    root.nav(1);
-                                }
-                            }
-                        }
-                        CardGrid {
-                            items: root.recent;
-                            max-rows: 1;
-                            section: -1;
-                            open(i) => {
-                                root.open-recent(i);
-                            }
-                            remove(i) => {
-                                root.remove-recent(i);
-                            }
-                            menu(i, x, y) => {
-                                root.item-menu(-1, i, x, y);
-                            }
-                        }
+                    open-folder-video(s, i) => {
+                        root.open-folder-video(s, i);
+                    }
+                    more-folder(s) => {
+                        root.more-folder(s);
+                    }
+                    hide-folder(s) => {
+                        root.hide-folder(s);
+                    }
+                    item-menu(s, i, x, y) => {
+                        root.item-menu(s, i, x, y);
+                    }
+                    folder-menu(s, x, y) => {
+                        root.folder-menu(s, x, y);
                     }
                 }
-
-                // ---- Folder page: subfolders first ----
-                if root.page == 2 && root.page-folders.length > 0: SectionTitle {
-                    text: @tr("Folders");
+                if root.page == 5: LibraryPage {
+                    playlists: root.playlists;
+                    queue: root.queue;
+                    recent: root.recent;
+                    page-videos: root.page-videos;
+                    favorites-total: root.favorites-total;
+                    page-loading: root.page-loading;
+                    nav(p) => {
+                        root.nav(p);
+                    }
+                    open-playlist(i) => {
+                        root.open-playlist(i);
+                    }
+                    open-playlist-new(i) => {
+                        root.open-playlist-new(i);
+                    }
+                    play-playlist(i) => {
+                        root.play-playlist(i);
+                    }
+                    playlist-menu(i, x, y) => {
+                        root.playlist-menu(i, x, y);
+                    }
+                    create-playlist(name) => {
+                        root.create-playlist(name);
+                    }
+                    move-playlist(from, to) => {
+                        root.move-playlist(from, to);
+                    }
+                    done-editing => {
+                        root.done-editing();
+                    }
+                    open-queued(i) => {
+                        root.open-queued(i);
+                    }
+                    open-page-video(i) => {
+                        root.open-page-video(i);
+                    }
+                    open-recent(i) => {
+                        root.open-recent(i);
+                    }
+                    remove-recent(i) => {
+                        root.remove-recent(i);
+                    }
+                    item-menu(s, i, x, y) => {
+                        root.item-menu(s, i, x, y);
+                    }
                 }
-                if root.page == 2 && root.page-folders.length > 0: FolderGrid {
-                    tiles: root.page-folders;
-                    open(i) => {
+                if root.page == 2: FolderPage {
+                    page-videos: root.page-videos;
+                    page-folders: root.page-folders;
+                    page-loading: root.page-loading;
+                    page-hidden: root.page-hidden;
+                    page-hidden-open <=> root.page-hidden-open;
+                    folder-sort: root.folder-sort;
+                    sort-folder(i) => {
+                        root.sort-folder(i);
+                    }
+                    open-subfolder(i) => {
                         root.open-subfolder(i);
                     }
-                    open-new(i) => {
+                    open-subfolder-new(i) => {
                         root.open-subfolder-new(i);
                     }
-                    menu(i, x, y) => {
+                    subfolder-menu(i, x, y) => {
                         root.subfolder-menu(i, x, y);
                     }
-                }
-                if root.page == 2 && root.page-folders.length > 0 && root.page-videos.length > 0: SectionTitle {
-                    text: @tr("Videos");
-                }
-                // The videos' order, as chips (YouTube's channel pages). Folders stay by name.
-                if root.page == 2 && root.page-videos.length > 1: HorizontalLayout {
-                    alignment: start;
-                    spacing: 12px;
-                    for i in [0, 1, 2, 3]: Chip {
-                        text: SortNames.label(i);
-                        selected: root.folder-sort == i;
-                        clicked => {
-                            root.sort-folder(i);
-                        }
+                    open-page-video(i) => {
+                        root.open-page-video(i);
+                    }
+                    item-menu(s, i, x, y) => {
+                        root.item-menu(s, i, x, y);
                     }
                 }
-
-                // ---- Search results ----
-                // Sorting and narrowing (D-059; ui/filters.slint).
-                if root.page == 6 && root.page-title != "": FilterBar { }
-                if root.page == 6: VerticalLayout {
-                    spacing: 4px;
-                    for item[i] in root.page-videos: SearchRow {
-                        item: item;
-                        index: i;
-                        selected: root.search-active && i == root.search-selected;
-                        keyboard: root.search-active;
-                        thumb-width: root.result-thumb;
-                        clicked => {
-                            root.open-page-video(i);
-                        }
-                        menu(x, y) => {
-                            root.item-menu(-2, i, x, y);
-                        }
-                        reveal(y, h) => {
-                            if i == 0 {
-                                flick.content-y = 0;
-                            } else {
-                                root.reveal(y, h);
-                            }
-                        }
+                if root.page == 1 || root.page == 3 || root.page == 4: ListPage {
+                    page: root.page;
+                    page-videos: root.page-videos;
+                    folder-count: root.page-folders.length;
+                    page-loading: root.page-loading;
+                    reorder-video(from, to) => {
+                        root.reorder-video(from, to);
+                    }
+                    open-page-video(i) => {
+                        root.open-page-video(i);
+                    }
+                    remove-recent(i) => {
+                        root.remove-recent(i);
+                    }
+                    item-menu(s, i, x, y) => {
+                        root.item-menu(s, i, x, y);
                     }
                 }
-                if root.page == 6 && !root.page-loading && root.page-videos.length == 0: VerticalLayout {
-                    padding-top: 72px;
-                    spacing: 12px;
-                    Rectangle {
-                        height: 56px;
-                        Image {
-                            source: Icons.search;
-                            width: 56px;
-                            height: 56px;
-                            colorize: Theme.glyph-ghost;
-                        }
+                if root.page == 6: SearchPage {
+                    page-videos: root.page-videos;
+                    page-title: root.page-title;
+                    page-loading: root.page-loading;
+                    search-selected: root.search-selected;
+                    search-active: root.search-active;
+                    result-thumb: root.result-thumb;
+                    open-page-video(i) => {
+                        root.open-page-video(i);
                     }
-                    Text {
-                        text: root.page-title == "" ? @tr("Type to search your videos")
-                            : FilterState.active > 0 ? @tr("No videos match these conditions")
-                            : @tr("No videos match “{}”", root.page-title);
-                        color: Theme.text;
-                        font-size: 18px;
-                        font-weight: 600;
-                        horizontal-alignment: center;
-                        wrap: word-wrap;
+                    item-menu(s, i, x, y) => {
+                        root.item-menu(s, i, x, y);
                     }
-                    if FilterState.active == 0: Text {
-                        text: @tr("File names, titles and bookmark notes of the videos you've opened, and every video in your sidebar folders");
-                        color: Theme.text-muted;
-                        font-size: 13px;
-                        horizontal-alignment: center;
-                        wrap: word-wrap;
+                    reveal(y, h) => {
+                        root.reveal(y, h);
+                    }
+                    scroll-top => {
+                        flick.content-y = 0;
                     }
                 }
-
-                // ---- Duplicates (D-069) ----
                 if root.page == 7: DuplicatesPage {
                     wide: root.width > 760px;
                     reveal(y, h) => {
                         root.reveal(y, h);
                     }
-                }
-
-                // ---- History / Folder pages ----
-                if root.page != 0 && root.page != 5 && root.page != 6 && root.page != 7: CardGrid {
-                    items: root.page-videos;
-                    count: root.page == 2 ? root.page-videos.length - root.page-hidden : -1;
-                    removable: root.page == 1;
-                    reorderable: root.page == 4;
-                    reorder(from, to) => {
-                        root.reorder-video(from, to);
-                    }
-                    open(i) => {
-                        root.open-page-video(i);
-                    }
-                    remove(i) => {
-                        if root.page == 1 {
-                            root.remove-recent(i);
-                        }
-                    }
-                    menu(i, x, y) => {
-                        root.item-menu(-2, i, x, y);
-                    }
-                    section: -2;
-                }
-                // Folder page: what the user marked not interested, folded away at the bottom.
-                if root.page == 2 && root.page-hidden > 0: HiddenFold {
-                    count: root.page-hidden;
-                    open <=> root.page-hidden-open;
-                }
-                if root.page == 2 && root.page-hidden > 0 && root.page-hidden-open: CardGrid {
-                    items: root.page-videos;
-                    first: root.page-videos.length - root.page-hidden;
-                    removable: false;
-                    open(i) => {
-                        root.open-page-video(i);
-                    }
-                    menu(i, x, y) => {
-                        root.item-menu(-2, i, x, y);
-                    }
-                    section: -2;
-                }
-                if root.page != 0 && root.page != 5 && root.page != 6 && root.page != 7 && !root.page-loading && root.page-videos.length == 0 && root.page-folders.length == 0: Text {
-                    text: root.page == 1 ? @tr("Nothing watched yet")
-                        : root.page == 3 ? @tr("No favorites yet. Right-click a video to add it.")
-                        : root.page == 4 ? @tr("This playlist is empty. Right-click a video to add it.")
-                        : @tr("No videos in this folder");
-                    wrap: word-wrap;
-                    color: Theme.text-muted;
-                    horizontal-alignment: center;
                 }
             }
         }

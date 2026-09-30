@@ -6,7 +6,7 @@ import { Icons } from "icons.slint";
 import { Tip, TipState } from "tip.slint";
 import { ClickArea, NavTouch } from "buttons.slint";
 import { VideoDrag } from "preview.slint";
-import { SidebarFolder } from "start.slint";
+import { SidebarFolder } from "types.slint";
 
 export struct SidebarPlaylist {
     name: string,
@@ -40,7 +40,7 @@ component NavItem inherits Rectangle {
     // collapsing only slides the edge over the text: nothing jumps sideways.
     HorizontalLayout {
         padding-left: 15px;
-        spacing: 14px;
+        spacing: Theme.gap-xl;
         Image {
             source: root.active || root.icon-off.width == 0 ? root.icon : root.icon-off;
             width: 22px;
@@ -51,7 +51,7 @@ component NavItem inherits Rectangle {
         Text {
             text: root.text;
             color: Theme.text;
-            font-size: 14px;
+            font-size: Theme.font-body;
             font-weight: root.active ? 600 : 400;
             vertical-alignment: center;
             overflow: elide;
@@ -104,7 +104,7 @@ component TreeRow inherits Rectangle {
     }
     HorizontalLayout {
         padding-left: root.pad;
-        spacing: 4px;
+        spacing: Theme.gap-xs;
         Rectangle {
             width: root.collapsed ? 0px : 22px;
             animate width { duration: Theme.hover; easing: Ease.standard; }
@@ -145,7 +145,7 @@ component TreeRow inherits Rectangle {
         Text {
             text: root.folder.name;
             color: Theme.text;
-            font-size: 13px;
+            font-size: Theme.font-label;
             font-weight: root.folder.active ? 600 : 400;
             vertical-alignment: center;
             overflow: elide;
@@ -173,7 +173,7 @@ component IncomingRow inherits Rectangle {
     animate opacity { duration: Theme.show; easing: Ease.decelerate; }
     HorizontalLayout {
         padding-left: root.collapsed ? 15px : 30px;
-        spacing: 4px;
+        spacing: Theme.gap-xs;
         Image {
             source: Icons.new-folder;
             width: 20px;
@@ -184,7 +184,7 @@ component IncomingRow inherits Rectangle {
         if !root.collapsed: Text {
             text: root.name;
             color: Theme.text;
-            font-size: 13px;
+            font-size: Theme.font-label;
             font-weight: 600;
             vertical-alignment: center;
             overflow: elide;
@@ -230,7 +230,7 @@ export component AppSidebar inherits Rectangle {
     VerticalLayout {
         padding: 10px;
         padding-top: 12px;
-        spacing: 4px;
+        spacing: Theme.gap-xs;
         NavItem {
             icon: Icons.menu;
             tip: root.collapsed ? @tr("Open the sidebar") : @tr("Close the sidebar");
@@ -329,13 +329,13 @@ export component AppSidebar inherits Rectangle {
                     background: heading-ta.has-hover ? Theme.hover-soft : transparent;
                     animate background { duration: Theme.quick; }
                     HorizontalLayout {
-                        padding-left: 12px;
+                        padding-left: Theme.pad-control;
                         spacing: 2px;
                         alignment: start;
                         Text {
                             text: @tr("Playlists");
                             color: heading-ta.has-hover ? Theme.text : Theme.text-muted;
-                            font-size: 12px;
+                            font-size: Theme.font-small;
                             font-weight: 600;
                             vertical-alignment: center;
                         }
@@ -363,7 +363,7 @@ export component AppSidebar inherits Rectangle {
                 new-playlist := Rectangle {
                     width: 28px;
                     height: 28px;
-                    border-radius: 14px;
+                    border-radius: self.height / 2;
                     background: new-ta.pressed ? Theme.pressed : new-ta.has-hover ? Theme.hover-strong : transparent;
                     animate background { duration: Theme.quick; }
                     Image {
@@ -452,21 +452,21 @@ export component AppSidebar inherits Rectangle {
             clip: true;
         HorizontalLayout {
             height: 28px;
-            padding-left: 12px;
+            padding-left: Theme.pad-control;
             opacity: root.collapsed ? 0 : 1;
             animate opacity { duration: Theme.hover; }
             Text {
                 horizontal-stretch: 1;
                 text: @tr("Folders");
                 color: Theme.text-muted;
-                font-size: 12px;
+                font-size: Theme.font-small;
                 font-weight: 600;
                 vertical-alignment: center;
             }
             plus := Rectangle {
                 width: 28px;
                 height: 28px;
-                border-radius: 14px;
+                border-radius: self.height / 2;
                 background: plus-ta.pressed ? Theme.pressed : plus-ta.has-hover ? Theme.hover-fill : transparent;
                 animate background { duration: Theme.quick; }
                 Image {

@@ -1,0 +1,753 @@
+// The scaled-down vuna window that acts out each feature of the tour, and the little parts it
+// is drawn with.
+
+import { Icons } from "icons.slint";
+import { Motion } from "motion.slint";
+import { Theme } from "theme.slint";
+
+// A keyboard key, pressed while `down`.
+export component KeyCap inherits Rectangle {
+    in property <string> label;
+    in property <bool> down;
+    width: 30px;
+    height: 30px;
+    border-radius: 7px;
+    y: self.down ? 2px : 0px;
+    animate y { duration: 70ms; }
+    background: self.down ? Theme.keycap-down : Theme.keycap;
+    animate background { duration: 70ms; }
+    border-width: 1px;
+    border-color: self.down ? Theme.accent-ink : Theme.keycap-border;
+    drop-shadow-offset-y: self.down ? 1px : 3px;
+    drop-shadow-blur: self.down ? 2px : 6px;
+    drop-shadow-color: Theme.keycap-shadow;
+    Text {
+        text: root.label;
+        color: root.down ? Theme.accent-ink : Theme.text;
+        font-size: 13px;
+        font-weight: 700;
+        font-family: "monospace";
+    }
+}
+
+// The mouse pointer (white with a black edge, as on every desktop).
+export component Pointer inherits Path {
+    width: 14px;
+    height: 20px;
+    viewbox-width: 14;
+    viewbox-height: 20;
+    commands: "M 1 1 L 1 16 L 4.8 12.4 L 7.6 18.6 L 10 17.6 L 7.3 11.5 L 12.4 11.5 Z";
+    fill: Theme.over-fg;
+    stroke: Theme.video;
+    stroke-width: 1px;
+}
+
+// The sunset "video" playing in the mini player. `sway` moves the hills while it plays.
+export component Landscape inherits Rectangle {
+    in property <float> sway;
+    clip: true;
+    background: @linear-gradient(180deg, #1c1630 0%, #4a2c52 38%, #b25b5e 66%, #f0a068 84%, #f7cf92 100%);
+    // The sun, low on the horizon.
+    Rectangle {
+        x: parent.width * 0.62 - self.width / 2;
+        y: parent.height * 0.72 - self.height / 2;
+        width: parent.width * 0.5;
+        height: self.width;
+        border-radius: self.width / 2;
+        background: @radial-gradient(circle, #fff1c9 0%, #ffd79a 14%, #f7b87a55 34%, #f7b87a00 62%);
+    }
+    // Far hills, then near ones (moving a little more: depth). Wider than the frame so the
+    // sway never shows an edge.
+    Path {
+        x: -parent.width * 0.1 + root.sway * 5px;
+        y: parent.height * 0.6;
+        width: parent.width * 1.2;
+        height: parent.height * 0.4;
+        viewbox-width: 120;
+        viewbox-height: 40;
+        commands: "M 0 22 C 14 12 26 10 40 17 C 52 23 60 14 74 11 C 88 8 100 16 120 13 L 120 40 L 0 40 Z";
+        fill: #3b2542;
+    }
+    Path {
+        x: -parent.width * 0.1 + root.sway * 11px;
+        y: parent.height * 0.7;
+        width: parent.width * 1.2;
+        height: parent.height * 0.3;
+        viewbox-width: 120;
+        viewbox-height: 30;
+        commands: "M 0 16 C 18 6 34 6 50 14 C 64 21 78 9 96 8 C 106 7 114 10 120 12 L 120 30 L 0 30 Z";
+        fill: #231629;
+    }
+    Path {
+        x: -parent.width * 0.1 + root.sway * 18px;
+        y: parent.height * 0.82;
+        width: parent.width * 1.2;
+        height: parent.height * 0.18;
+        viewbox-width: 120;
+        viewbox-height: 18;
+        commands: "M 0 8 C 20 2 40 3 62 8 C 80 12 98 4 120 6 L 120 18 L 0 18 Z";
+        fill: #120c16;
+    }
+}
+
+// A scaled-down vuna window acting out feature `step` at progress `u`. Drawn at 640×360.
+export component Stage inherits Rectangle {
+    in property <int> step;
+    in property <float> u;
+    in property <float> clock;      // ms, for the ambient sway
+
+    width: 640px;
+    height: 360px;
+
+    // Chapter cuts found in scene 2, as fractions of the bar.
+    property <[float]> cuts: [0.12, 0.27, 0.41, 0.58, 0.74, 0.88];
+    property <[string]> cut-times: ["1:31", "3:25", "5:12", "7:21", "9:22", "11:09"];
+
+    // ---- derived state of the mini player ----
+    // Scene 0 starts on an empty Home and ends playing; all others play.
+    property <float> video-on: root.step == 0
+        ? (root.u < 0.1 ? 1 - Motion.span(root.u, 0, 0.08) : Motion.out(Motion.span(root.u, 0.505, 0.61)))
+        : 1;
+    property <float> tab-grow: root.step == 0
+        ? (root.u < 0.1 ? 1 - Motion.span(root.u, 0, 0.08) : Motion.back(Motion.span(root.u, 0.58, 0.72)))
+        : 1;
+    property <bool> paused: root.step == 1 && root.u >= 0.1 && root.u < 0.6;
+    property <float> full: root.step == 1
+        ? Motion.inout(Motion.span(root.u, 0.76, 0.84)) * (1 - Motion.inout(Motion.span(root.u, 0.92, 0.995)))
+        : 0;
+    property <float> panel: root.step == 2 ? Motion.out(Motion.span(root.u, 0.02, 0.16))
+        : root.step == 3 ? 1 - Motion.inout(Motion.span(root.u, 0.86, 0.97))
+        : 0;
+    // Scene detection sweeps the bar in scene 2; the cuts stay afterwards (same video).
+    property <float> sweep: root.step == 2 ? Motion.span(root.u, 0.2, 0.72) : root.step >= 3 ? 1 : 0;
+    property <float> progress: root.step == 0 ? Motion.span(root.u, 0.72, 1) * 0.04
+        : root.step == 1 ? 0.3 + (root.u < 0.1 ? root.u * 0.03 : 0.003)
+            - 0.035 * Motion.out(Motion.span(root.u, 0.28, 0.33))
+            + 0.035 * Motion.out(Motion.span(root.u, 0.44, 0.49))
+            + Motion.span(root.u, 0.6, 1) * 0.02
+        : root.step == 4 ? 0.48 + root.u * 0.02 - 0.09 * Motion.out(Motion.span(root.u, 0.54, 0.6))
+        : 0.34 + root.u * 0.03 + (root.step == 3 ? 0.05 : 0);
+    property <float> sway: root.paused ? 0.2 : sin(root.clock / 45 * 1deg);
+    // Bookmark and star (scene 3).
+    property <float> starred: root.step == 3 ? Motion.span(root.u, 0.42, 0.43) : root.step > 3 ? 1 : 0;
+    property <float> star-pop: root.step == 3 ? Motion.span(root.u, 0.42, 0.56) : 1;
+    property <float> marked: root.step == 3 ? Motion.span(root.u, 0.66, 0.8) : root.step > 3 ? 1 : 0;
+    property <float> mark-at: 0.46;
+
+    property <length> rail: 44px * (1 - root.full);
+    property <length> bar: 26px * (1 - root.full);
+    property <length> side: 176px * root.panel;
+    property <length> vw: root.width - root.rail - root.side;
+    property <length> vh: root.height - root.bar;
+
+    // ---- the window ----
+    window := Rectangle {
+        border-radius: 12px;
+        background: Theme.bg;
+        border-width: 1px;
+        border-color: Theme.mini-border;
+        drop-shadow-blur: 36px;
+        drop-shadow-offset-y: 14px;
+        drop-shadow-color: Theme.mini-shadow;
+        clip: true;
+
+        // Title bar: home, the tab (grows in when the video opens), settings.
+        Rectangle {
+            y: -26px * root.full;
+            height: 26px;
+            background: Theme.mini-title;
+            Image {
+                x: 10px;
+                width: 13px;
+                height: 13px;
+                source: Icons.home;
+                colorize: Theme.text-muted;
+            }
+            Rectangle {
+                x: 32px;
+                y: 4px;
+                width: 120px * root.tab-grow;
+                height: 19px;
+                border-radius: 6px;
+                background: Theme.mini-tab;
+                clip: true;
+                opacity: min(1, root.tab-grow * 1.5);
+                Text {
+                    x: 8px;
+                    text: "sunset-drive.mp4";
+                    color: Theme.text;
+                    font-size: 9px;
+                    vertical-alignment: center;
+                }
+                Rectangle {
+                    x: 8px;
+                    y: parent.height - 2px;
+                    width: parent.width - 16px;
+                    height: 2px;
+                    border-radius: 1px;
+                    background: Theme.accent-ink;
+                }
+            }
+            Image {
+                x: parent.width - 22px;
+                width: 12px;
+                height: 12px;
+                source: Icons.settings;
+                colorize: Theme.text-muted;
+            }
+        }
+
+        // Icon rail.
+        Rectangle {
+            x: root.rail - 44px;
+            y: root.bar;
+            width: 44px;
+            height: root.height - root.bar;
+            background: Theme.mini-rail;
+            for icon[i] in [Icons.home, Icons.history, Icons.star, Icons.folder]: Image {
+                x: 15px;
+                y: 14px + i * 30px;
+                width: 14px;
+                height: 14px;
+                source: icon;
+                colorize: i == 0 && root.video-on < 0.5 ? Theme.text : Theme.mini-glyph;
+            }
+        }
+
+        // Content: Home before the drop, the video after.
+        Rectangle {
+            x: root.rail;
+            y: root.bar;
+            width: root.vw;
+            height: root.vh;
+            clip: true;
+            background: Theme.video;
+
+            // An empty-ish Home: a heading and a row of cards.
+            Rectangle {
+                opacity: 1 - root.video-on;
+                background: Theme.bg;
+                Rectangle {
+                    x: 22px;
+                    y: 22px;
+                    width: 120px;
+                    height: 10px;
+                    border-radius: 5px;
+                    background: Theme.mini-line;
+                }
+                for c[i] in [0, 1, 2]: Rectangle {
+                    x: 22px + i * ((parent.width - 60px) / 3 + 8px);
+                    y: 48px;
+                    width: (parent.width - 60px) / 3;
+                    height: self.width * 9 / 16;
+                    border-radius: 8px;
+                    // Thumbnails: pictures, the same in both themes.
+                    background: i == 0 ? @linear-gradient(160deg, #2b3a4a, #182028)
+                        : i == 1 ? @linear-gradient(160deg, #3a2f45, #1d1824)
+                        : @linear-gradient(160deg, #2c3b33, #16201b);
+                }
+                for c[i] in [0, 1, 2]: Rectangle {
+                    x: 22px + i * ((parent.width - 60px) / 3 + 8px);
+                    y: 48px + (parent.width - 60px) / 3 * 9 / 16 + 8px;
+                    width: (parent.width - 60px) / 3 * 0.7;
+                    height: 7px;
+                    border-radius: 3.5px;
+                    background: Theme.mini-line-soft;
+                }
+            }
+
+            // The dropped file becomes the video: it grows out of the spot it landed on, its
+            // corners squaring off as it fills the player.
+            Landscape {
+                sway: root.sway;
+                opacity: min(1, root.video-on * 2.5);
+                border-radius: 8px * (1 - root.video-on);
+                transform-origin: { x: self.width * 0.43, y: self.height * 0.49 };
+                transform-scale: root.step == 0 && root.u > 0.1 ? 0.18 + 0.82 * root.video-on : 1;
+            }
+
+            // Subtitle (scene 4, turned on by the assistant).
+            Rectangle {
+                property <float> on: root.step == 4 ? Motion.span(root.u, 0.56, 0.62) * (1 - Motion.span(root.u, 0.92, 0.99)) : 0;
+                opacity: self.on;
+                y: parent.height - 62px + (1 - self.on) * 4px;
+                width: sub.preferred-width + 16px;
+                height: 20px;
+                border-radius: 3px;
+                background: Theme.over-badge;
+                sub := Text {
+                    text: @tr("The road along the coast goes on for a while.");
+                    color: Theme.over-fg;
+                    font-size: 10px;
+                }
+            }
+
+            // Controls: scrim, seek bar with chapter gaps, play/pause and time.
+            Rectangle {
+                y: parent.height - 44px;
+                height: 44px;
+                opacity: root.video-on;
+                background: @linear-gradient(180deg, transparent 0%, Theme.over-scrim 100%);
+            }
+            seek := Rectangle {
+                x: 12px;
+                y: parent.height - 30px;
+                width: parent.width - 24px;
+                height: 3px;
+                opacity: root.video-on;
+                // Track, then the played part.
+                Rectangle {
+                    background: Theme.track;
+                    border-radius: 1.5px;
+                }
+                Rectangle {
+                    x: 0;
+                    width: parent.width * root.progress;
+                    background: Theme.accent;
+                    border-radius: 1.5px;
+                }
+                // Gaps between chapters open as the sweep passes each cut.
+                for c[i] in root.cuts: Rectangle {
+                    property <float> open: Motion.out(Motion.span(root.sweep, c - 0.01, c + 0.06));
+                    x: parent.width * c - self.width / 2;
+                    width: 3px * self.open;
+                    background: Theme.video;
+                }
+                // The scanning glint.
+                Rectangle {
+                    visible: root.step == 2 && root.sweep > 0 && root.sweep < 1;
+                    x: parent.width * root.sweep - 20px;
+                    y: -3px;
+                    width: 40px;
+                    height: 9px;
+                    border-radius: 4.5px;
+                    background: @linear-gradient(90deg, Theme.accent.transparentize(100%) 0%, Theme.accent.mix(Theme.over-fg, 50%) 50%, Theme.accent.transparentize(100%) 100%);
+                    opacity: 0.8;
+                }
+                // Chapter dots; the starred one turns yellow with a pop.
+                for c[i] in root.cuts: Rectangle {
+                    property <float> shown: Motion.span(root.sweep, c, c + 0.05);
+                    property <bool> star: i == 2 && root.starred > 0;
+                    property <length> d: (self.star ? 6px : 4px) * (self.star ? Motion.back(root.star-pop) : 1);
+                    x: parent.width * c - self.d / 2;
+                    y: -4px - self.d;
+                    width: self.d;
+                    height: self.d;
+                    border-radius: self.d / 2;
+                    opacity: self.shown;
+                    background: self.star ? Theme.star : Theme.over-dot;
+                }
+                // A bookmark dropped with b (scene 3): falls onto the bar.
+                Rectangle {
+                    property <float> fall: Motion.back(root.marked);
+                    x: parent.width * root.mark-at - 3.5px;
+                    y: -11px - (1 - self.fall) * 22px;
+                    width: 7px;
+                    height: 7px;
+                    border-radius: 3.5px;
+                    opacity: min(1, root.marked * 4);
+                    background: Theme.accent;
+                }
+                // Knob.
+                Rectangle {
+                    x: parent.width * root.progress - 5px;
+                    y: -3.5px;
+                    width: 10px;
+                    height: 10px;
+                    border-radius: 5px;
+                    background: Theme.accent;
+                    opacity: root.step == 1 || root.step == 4 ? 1 : 0;
+                }
+            }
+            HorizontalLayout {
+                x: 12px;
+                y: parent.height - 22px;
+                height: 18px;
+                spacing: 8px;
+                opacity: root.video-on;
+                Image {
+                    width: 12px;
+                    height: 12px;
+                    y: 3px;
+                    source: root.paused ? Icons.play : Icons.pause;
+                    colorize: Theme.over-fg;
+                }
+                Text {
+                    text: root.step == 0 ? "0:12 / 12:40" : root.step == 4 ? "6:05 / 12:40" : "4:18 / 12:40";
+                    color: Theme.over-chapter;
+                    font-size: 9px;
+                    vertical-alignment: center;
+                }
+            }
+
+            // Center bezel for key presses (scene 1).
+            for k[i] in [0.1, 0.28, 0.44, 0.6]: Rectangle {
+                property <float> t: root.step == 1 ? Motion.span(root.u, k, k + 0.13) : 0;
+                visible: self.t > 0 && self.t < 1;
+                width: 46px;
+                height: 46px;
+                border-radius: 23px;
+                background: Theme.over-bezel;
+                opacity: 1 - Motion.span(self.t, 0.45, 1);
+                transform-scale: 0.8 + 0.2 * Motion.out(Motion.span(self.t, 0, 0.3));
+                Image {
+                    width: 22px;
+                    height: 22px;
+                    source: i == 0 ? Icons.pause : i == 1 ? Icons.replay : i == 2 ? Icons.forward : Icons.play;
+                    colorize: Theme.over-fg;
+                }
+            }
+            // "10 秒" above the bezel for j / l.
+            for k[i] in [0.28, 0.44]: Rectangle {
+                property <float> t: root.step == 1 ? Motion.span(root.u, k, k + 0.13) : 0;
+                visible: self.t > 0 && self.t < 1;
+                y: 22px;
+                width: ten.preferred-width + 16px;
+                height: 20px;
+                border-radius: 10px;
+                background: Theme.over-scrim;
+                opacity: 1 - Motion.span(self.t, 0.45, 1);
+                ten := Text {
+                    text: @tr("10 seconds");
+                    color: Theme.over-fg;
+                    font-size: 9px;
+                }
+            }
+
+            // "An AI assistant made a change" (scene 4).
+            Rectangle {
+                property <float> on: root.step == 4 ? Motion.out(Motion.span(root.u, 0.56, 0.64)) * (1 - Motion.span(root.u, 0.88, 0.96)) : 0;
+                x: parent.width - self.width - 10px;
+                y: 10px - (1 - self.on) * 4px;
+                width: ai-row.preferred-width + 16px;
+                height: 20px;
+                border-radius: 10px;
+                background: Theme.pill;
+                border-width: 1px;
+                border-color: Theme.over-hover;
+                opacity: self.on;
+                ai-row := HorizontalLayout {
+                    padding-left: 8px;
+                    padding-right: 8px;
+                    spacing: 5px;
+                    Image {
+                        width: 10px;
+                        height: 10px;
+                        y: 5px;
+                        source: Icons.assistant;
+                        colorize: Theme.accent;
+                    }
+                    Text {
+                        text: @tr("An AI assistant made a change");
+                        color: Theme.over-text;
+                        font-size: 8px;
+                        vertical-alignment: center;
+                    }
+                }
+            }
+
+            // Drop highlight (scene 0), like the real window's.
+            Rectangle {
+                property <float> on: root.step == 0 ? Motion.span(root.u, 0.28, 0.36) * (1 - Motion.span(root.u, 0.48, 0.54)) : 0;
+                opacity: self.on;
+                background: Theme.veil-soft;
+                Rectangle {
+                    x: 8px;
+                    y: 8px;
+                    width: parent.width - 16px;
+                    height: parent.height - 16px;
+                    border-radius: 10px;
+                    border-width: 1.5px;
+                    border-color: Theme.accent-ink;
+                    // Low in the frame, clear of the file being dropped in the middle.
+                    VerticalLayout {
+                        alignment: end;
+                        padding-bottom: 34px;
+                        spacing: 6px;
+                        Image {
+                            height: 22px;
+                            source: Icons.movie;
+                            colorize: Theme.accent-ink;
+                            image-fit: contain;
+                        }
+                        Text {
+                            text: @tr("Drop to play");
+                            color: Theme.text;
+                            font-size: 11px;
+                            font-weight: 600;
+                            horizontal-alignment: center;
+                        }
+                    }
+                }
+            }
+        }
+
+        // Chapter panel (scenes 2 and 3).
+        Rectangle {
+            x: root.width - root.side;
+            y: root.bar;
+            width: 176px;
+            height: root.height - root.bar;
+            background: Theme.surface;
+            Rectangle {
+                x: 0;
+                width: 1px;
+                background: Theme.divider;
+            }
+            Text {
+                x: 12px;
+                y: 10px;
+                text: @tr("Chapters");
+                color: Theme.text;
+                font-size: 10px;
+                font-weight: 600;
+            }
+            Rectangle {
+                x: 10px;
+                y: 30px;
+                width: parent.width - 20px;
+                height: 22px;
+                border-radius: 6px;
+                background: Theme.well;
+                Text {
+                    x: 8px;
+                    text: root.step == 2 && root.sweep < 1 ? @tr("Finding scenes…") : @tr("Create chapters from scene changes");
+                    color: root.step == 2 && root.sweep < 1 ? Theme.text-muted : Theme.text;
+                    font-size: 8px;
+                    vertical-alignment: center;
+                }
+            }
+            for c[i] in root.cuts: Rectangle {
+                property <float> enter: Motion.out(Motion.span(root.sweep, c + 0.02, c + 0.1));
+                property <bool> star: i == 2 && root.starred > 0;
+                x: 8px + (1 - self.enter) * 10px;
+                y: 60px + i * 26px;
+                width: parent.width - 16px;
+                height: 24px;
+                border-radius: 5px;
+                opacity: self.enter;
+                background: i == 2 && root.step == 3 && root.u > 0.26 && root.u < 0.5 ? Theme.hover-fill : transparent;
+                Image {
+                    x: 6px;
+                    width: 11px;
+                    height: 11px;
+                    transform-scale: parent.star ? Motion.back(root.star-pop) : 1;
+                    source: parent.star || (i == 2 && root.step == 3 && root.u > 0.32) ? Icons.star : Icons.bookmark-outline;
+                    colorize: parent.star ? Theme.star-ink : i == 2 && root.step == 3 && root.u > 0.32 ? Theme.star-hint : Theme.mark;
+                }
+                Text {
+                    x: 24px;
+                    text: @tr("Scene {}", i + 1);
+                    color: Theme.text;
+                    font-size: 9px;
+                    vertical-alignment: center;
+                }
+                Text {
+                    x: parent.width - self.width - 8px;
+                    text: root.cut-times[i];
+                    color: Theme.text-muted;
+                    font-size: 8px;
+                    vertical-alignment: center;
+                }
+            }
+            // The bookmark added with b.
+            Rectangle {
+                property <float> enter: Motion.out(Motion.span(root.marked, 0.3, 1));
+                x: 8px;
+                y: 60px + 6 * 26px + (1 - self.enter) * 6px;
+                width: parent.width - 16px;
+                height: 24px;
+                opacity: self.enter;
+                Image {
+                    x: 6px;
+                    width: 11px;
+                    height: 11px;
+                    source: Icons.bookmark;
+                    colorize: Theme.accent-ink;
+                }
+                Text {
+                    x: 24px;
+                    text: @tr("Bookmark");
+                    color: Theme.text;
+                    font-size: 9px;
+                    vertical-alignment: center;
+                }
+                Text {
+                    x: parent.width - self.width - 8px;
+                    text: "5:49";
+                    color: Theme.text-muted;
+                    font-size: 8px;
+                    vertical-alignment: center;
+                }
+            }
+        }
+    }
+
+    // ---- outside the window: the dragged file, keys, the pointer, the assistant ----
+
+    // Scene 0: a video file carried in on an arc, dropped, and taken in. It looks like a file
+    // dragged out of a file manager: its thumbnail, and the name under it.
+    Rectangle {
+        property <float> p: root.step == 0 ? Motion.span(root.u, 0.1, 0.48) : 0;
+        property <float> gone: root.step == 0 ? Motion.inout(Motion.span(root.u, 0.49, 0.58)) : 1;
+        visible: root.step == 0 && root.u > 0.08 && root.u < 0.6;
+        // x arrives early, y late: together they draw a gentle arc, like a hand moving.
+        x: Motion.mix(Motion.mix(700, 330, Motion.out(self.p)), 300, self.gone) * 1px - self.width / 2;
+        y: Motion.mix(Motion.mix(330, 176, Motion.inout(self.p)), 190, self.gone) * 1px - self.height / 2;
+        width: 96px;
+        height: 72px;
+        opacity: min(1, self.p * 5) * (1 - Motion.span(self.gone, 0.6, 1));
+        // Tilted while carried, straightening as it arrives; it swings a little on the way.
+        transform-rotation: (8 * (1 - Motion.out(self.p)) - 1.2 * sin(root.u * 1100deg) * (1 - self.p)) * 1deg;
+        transform-scale: (1.06 - 0.06 * Motion.out(self.p)) * (1 - 0.72 * self.gone);
+        Rectangle {
+            y: 0;
+            height: 54px;
+            border-radius: 6px;
+            border-width: 2px;
+            border-color: Theme.over-fg;
+            drop-shadow-blur: 16px - 12px * parent.gone;
+            drop-shadow-offset-y: 7px * (1 - parent.gone);
+            drop-shadow-color: Theme.shadow-lift;
+            clip: true;
+            Landscape {
+                sway: 0;
+            }
+        }
+        Rectangle {
+            y: 59px;
+            x: (parent.width - self.width) / 2;
+            width: name.preferred-width + 10px;
+            height: 13px;
+            border-radius: 4px;
+            // A selected file's name, in a file manager's selection blue.
+            background: #2f6fd0;
+            opacity: 1 - parent.gone;
+            name := Text {
+                text: "sunset-drive.mp4";
+                color: Theme.over-fg;
+                font-size: 8px;
+                font-weight: 600;
+            }
+        }
+    }
+
+    // Keys pressed in scene 1, sitting under the video.
+    HorizontalLayout {
+        property <float> on: root.step == 1 ? Motion.out(Motion.span(root.u, 0.02, 0.08)) * (1 - Motion.span(root.u, 0.94, 1)) : 0;
+        x: (root.width - self.preferred-width) / 2;
+        y: root.height - 60px + (1 - self.on) * 10px;
+        spacing: 8px;
+        opacity: self.on;
+        KeyCap {
+            label: "K";
+            down: root.step == 1 && ((root.u >= 0.1 && root.u < 0.13) || (root.u >= 0.6 && root.u < 0.63));
+        }
+        KeyCap {
+            label: "J";
+            down: root.step == 1 && root.u >= 0.28 && root.u < 0.31;
+        }
+        KeyCap {
+            label: "L";
+            down: root.step == 1 && root.u >= 0.44 && root.u < 0.47;
+        }
+        KeyCap {
+            label: "F";
+            down: root.step == 1 && root.u >= 0.76 && root.u < 0.79;
+        }
+    }
+    // The b key in scene 3.
+    KeyCap {
+        property <float> on: root.step == 3 ? Motion.span(root.u, 0.56, 0.62) * (1 - Motion.span(root.u, 0.84, 0.9)) : 0;
+        x: (root.width - root.side - root.rail) / 2 + root.rail - 15px;
+        y: root.height - 76px + (1 - self.on) * 8px;
+        opacity: self.on;
+        label: "B";
+        down: root.step == 3 && root.u >= 0.66 && root.u < 0.69;
+    }
+
+    // The pointer: carries the file in scene 0, stars a chapter in scene 3.
+    Pointer {
+        property <float> p0: Motion.span(root.u, 0.1, 0.48);
+        property <float> away0: Motion.inout(Motion.span(root.u, 0.52, 0.7));
+        property <float> p3: Motion.inout(Motion.span(root.u, 0.08, 0.3));
+        property <float> away3: Motion.inout(Motion.span(root.u, 0.5, 0.7));
+        // The star button of the third chapter row, in stage coordinates.
+        property <length> star-x: root.width - root.side + 8px + 6px + 6px;
+        property <length> star-y: root.bar + 60px + 2 * 26px + 12px;
+        visible: (root.step == 0 && root.u > 0.08 && root.u < 0.72) || (root.step == 3 && root.u > 0.04 && root.u < 0.72);
+        x: root.step == 0
+            ? Motion.mix(Motion.mix(700, 330, Motion.out(self.p0)) - 8, 420, self.away0) * 1px
+            : Motion.mix(Motion.mix(360, self.star-x / 1px, self.p3), self.star-x / 1px + 60, self.away3) * 1px;
+        y: root.step == 0
+            ? Motion.mix(Motion.mix(330, 176, Motion.inout(self.p0)) - 14, 250, self.away0) * 1px
+            : Motion.mix(Motion.mix(250, self.star-y / 1px, self.p3), self.star-y / 1px + 70, self.away3) * 1px;
+        opacity: root.step == 0 ? min(1, self.p0 * 5) * (1 - Motion.span(root.u, 0.62, 0.72))
+            : Motion.span(root.u, 0.04, 0.1) * (1 - Motion.span(root.u, 0.62, 0.72));
+        // A click squeezes it for a moment.
+        transform-scale: (root.step == 0 && root.u > 0.47 && root.u < 0.5) || (root.step == 3 && root.u > 0.4 && root.u < 0.43) ? 0.85 : 1;
+    }
+
+    // Scene 4: the request typed to an assistant.
+    Rectangle {
+        property <float> on: root.step == 4 ? Motion.out(Motion.span(root.u, 0.04, 0.14)) * (1 - Motion.span(root.u, 0.86, 0.96)) : 0;
+        property <float> typed: root.step == 4 ? Motion.span(root.u, 0.16, 0.46) : 0;
+        x: root.width - self.width - 22px;
+        y: root.height - self.height - 58px + (1 - self.on) * 12px;
+        width: 236px;
+        height: 58px;
+        border-radius: 12px;
+        background: Theme.menu;
+        border-width: 1px;
+        border-color: Theme.edge;
+        drop-shadow-blur: 20px;
+        drop-shadow-offset-y: 6px;
+        drop-shadow-color: Theme.shadow;
+        opacity: self.on;
+        HorizontalLayout {
+            x: 12px;
+            y: 9px;
+            height: 14px;
+            spacing: 5px;
+            Image {
+                width: 11px;
+                height: 11px;
+                y: 1.5px;
+                source: Icons.assistant;
+                colorize: Theme.accent-ink;
+            }
+            Text {
+                text: "Claude Code";
+                color: Theme.accent-ink;
+                font-size: 9px;
+                font-weight: 700;
+                vertical-alignment: center;
+            }
+        }
+        // Revealed left to right, like typing; the caret follows.
+        Rectangle {
+            x: 12px;
+            y: 28px;
+            width: (parent.width - 24px) * parent.typed;
+            height: 18px;
+            clip: true;
+            Text {
+                x: 0;
+                width: 212px;
+                text: @tr("Turn on subtitles and go back two minutes");
+                color: Theme.text;
+                font-size: 10px;
+                vertical-alignment: center;
+                overflow: clip;
+            }
+        }
+        Rectangle {
+            x: 12px + (parent.width - 24px) * parent.typed;
+            y: 31px;
+            width: 1.5px;
+            height: 12px;
+            background: Theme.text;
+            opacity: (parent.typed > 0 && parent.typed < 1) || mod(root.clock, 900) < 450 ? 1 : 0;
+        }
+    }
+}

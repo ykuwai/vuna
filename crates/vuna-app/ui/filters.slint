@@ -11,92 +11,15 @@
 
 import { Theme } from "theme.slint";
 import { Icons } from "icons.slint";
-import { Tip } from "tip.slint";
-import { ClickArea, Chip } from "buttons.slint";
-
-export struct FolderOpt {
-    key: string,        // the folder's path, what Rust is told when it is picked
-    name: string,
-    count: int,
-    selected: bool,
-}
-
-export global FilterState {
-    // ---- the page's conditions, set from Rust ----
-    in-out property <int> min-minutes: -1;      // -1 when there is no lower limit
-    in-out property <int> max-minutes: -1;
-    in-out property <string> min-text;          // what the two number fields show
-    in-out property <string> max-text;
-    in-out property <int> folders-selected;
-    in-out property <string> folder-name;       // the first chosen folder
-    in-out property <bool> unwatched;
-    in-out property <bool> partial;
-    in-out property <bool> finished;
-    in-out property <bool> favorite;
-    in-out property <bool> bookmarks;
-    in-out property <bool> hide-marked;         // videos marked "not interested" left out
-    in-out property <int> added: 0;             // 0 any time, 1 today, 2 this week, 3 this month, 4 this year
-    in-out property <int> sort: 0;              // index into SearchSort::ALL
-    // How many sorts there are (the length of SearchSort::ALL), and of `sort-label`.
-    out property <int> sort-count: 7;
-    in-out property <int> active: 0;            // how many groups of conditions are on
-    in-out property <int> total: 0;             // videos found
-    in-out property <int> shown: 0;             // videos listed (the first ones)
-    in-out property <int> unknown-length: 0;    // left out by a length condition, length unknown
-    in-out property <[FolderOpt]> folders;
-    // With many folders the list can be narrowed by name: whether the field shows, and what
-    // was typed (the list Rust sets is already narrowed by it).
-    in-out property <bool> folder-search;
-    in-out property <string> folder-query;
-
-    // ---- the popovers ----
-    in-out property <bool> open;                // the filter panel
-    in-out property <bool> sort-open;           // the sort menu
-    // The button that opened it, in window coordinates.
-    in-out property <length> anchor-x;
-    in-out property <length> anchor-y;
-    in-out property <length> anchor-h;
-
-    // ---- what was clicked; Rust changes the page's conditions ----
-    callback set-sort(int);
-    callback length-preset(int);                // 1 short, 2 middle, 3 long
-    callback custom-length(string, string);     // the two fields, in minutes
-    callback toggle-state(int);                 // 0 unwatched, 1 partial, 2 finished
-    callback toggle-flag(int);                  // 0 favorite, 1 bookmarks, 2 hide marked
-    callback set-added(int);
-    callback toggle-folder(string);
-    callback remove-group(int);                 // 0 length, 1 folders, 2 states, 3 favorite, 4 bookmarks, 5 added, 6 hide marked
-    callback clear;
-    callback folder-query-edited;
-    // A popover went away: the keys go back to the page.
-    callback closed;
-
-    public pure function sort-label(i: int) -> string {
-        return i == 1 ? @tr("Recently watched")
-            : i == 2 ? @tr("Recently added or changed")
-            : i == 3 ? @tr("Shortest first")
-            : i == 4 ? @tr("Longest first")
-            : i == 5 ? @tr("Title")
-            : i == 6 ? @tr("Largest first")
-            : @tr("Relevance");
-    }
-
-    public function close-all() {
-        if root.open || root.sort-open {
-            root.open = false;
-            root.sort-open = false;
-            root.folder-query = "";
-            root.closed();
-        }
-    }
-}
+import { Chip } from "buttons.slint";
+import { FilterState, FolderOpt } from "filterstate.slint";
 
 // ---- small parts ----
 
 // A choice in the panel. Reachable with Tab, Enter and Space act like a click.
 component FChip inherits Chip {
     chip-height: 30px;
-    font-size: 13px;
+    font-size: Theme.font-label;
     focusable: true;
 }
 
@@ -121,7 +44,7 @@ component MinuteField inherits Rectangle {
         x: 10px;
         width: parent.width - 20px;
         color: Theme.text;
-        font-size: 13px;
+        font-size: Theme.font-label;
         vertical-alignment: center;
         horizontal-alignment: center;
         single-line: true;
@@ -145,25 +68,25 @@ component Group inherits VerticalLayout {
     in property <string> label;
     in property <bool> fill;    // the choices take the whole width (a list) instead of their own
     in property <bool> stack;   // the name above the choices
-    spacing: 4px;
+    spacing: Theme.gap-xs;
     if root.stack && root.label != "": Text {
         text: root.label;
         color: Theme.text-muted;
-        font-size: 12px;
+        font-size: Theme.font-small;
     }
     HorizontalLayout {
-        spacing: 10px;
+        spacing: Theme.gap-l;
         if !root.stack: Text {
             width: 76px;
             text: root.label;
             color: Theme.text-muted;
-            font-size: 13px;
+            font-size: Theme.font-label;
             vertical-alignment: center;
         }
         HorizontalLayout {
             horizontal-stretch: 1;
             alignment: root.fill ? LayoutAlignment.stretch : LayoutAlignment.start;
-            spacing: 6px;
+            spacing: Theme.gap-s;
             @children
         }
     }
@@ -182,25 +105,25 @@ component ChoiceGroup inherits VerticalLayout {
     in property <bool> stack;       // the name above the choices
     in property <bool> column;      // one choice to a line
     callback picked(int);
-    spacing: 4px;
+    spacing: Theme.gap-xs;
     if root.stack: Text {
         text: root.label;
         color: Theme.text-muted;
-        font-size: 12px;
+        font-size: Theme.font-small;
     }
     HorizontalLayout {
-        spacing: 10px;
+        spacing: Theme.gap-l;
         if !root.stack: Text {
             width: 76px;
             text: root.label;
             color: Theme.text-muted;
-            font-size: 13px;
+            font-size: Theme.font-label;
             vertical-alignment: center;
         }
         if !root.column: HorizontalLayout {
             horizontal-stretch: 1;
             alignment: start;
-            spacing: 6px;
+            spacing: Theme.gap-s;
             for it[i] in root.items: FChip {
                 text: it.text;
                 selected: it.selected;
@@ -212,7 +135,7 @@ component ChoiceGroup inherits VerticalLayout {
         if root.column: VerticalLayout {
             horizontal-stretch: 1;
             alignment: start;
-            spacing: 4px;
+            spacing: Theme.gap-xs;
             for it[i] in root.items: FChip {
                 text: it.text;
                 selected: it.selected;
@@ -236,9 +159,9 @@ component ActiveChip inherits Rectangle {
     border-radius: Theme.radius-control;
     background: Theme.chip;
     row := HorizontalLayout {
-        padding-left: 12px;
+        padding-left: Theme.pad-control;
         padding-right: 4px;
-        spacing: 6px;
+        spacing: Theme.gap-s;
         if root.icon.width > 0: Image {
             source: root.icon;
             width: 16px;
@@ -249,7 +172,7 @@ component ActiveChip inherits Rectangle {
         Text {
             text: root.text;
             color: Theme.text;
-            font-size: 13px;
+            font-size: Theme.font-label;
             font-weight: 500;
             vertical-alignment: center;
             overflow: elide;
@@ -258,7 +181,7 @@ component ActiveChip inherits Rectangle {
             width: 22px;
             height: 22px;
             y: (parent.height - 22px) / 2;
-            border-radius: 11px;
+            border-radius: self.height / 2;
             background: x-fs.has-focus ? Theme.pressed : x-ta.has-hover ? Theme.hover-strong : transparent;
             Image {
                 source: Icons.close;
@@ -287,97 +210,10 @@ component ActiveChip inherits Rectangle {
     }
 }
 
-// A button of the bar: an icon, a text, and (for the filter button) how many groups are on.
-component BarButton inherits Rectangle {
-    in property <string> text;
-    in property <image> icon;
-    in property <string> detail;        // after the text, quieter: what is chosen
-    in property <bool> icon-after;
-    in property <int> badge;
-    in property <bool> pressed-on;      // its popover is open
-    in property <string> tip;
-    callback clicked;
-    width: row.preferred-width;
-    height: 34px;
-    border-radius: 17px;
-    background: root.pressed-on ? Theme.chip-selected : ta.pressed ? Theme.chip-pressed : ta.has-hover ? Theme.chip-hover : Theme.chip;
-    border-width: fs.has-focus ? 2px : 0px;
-    border-color: Theme.accent-ink;
-    animate background { duration: Theme.quick; }
-    row := HorizontalLayout {
-        padding-left: 12px;
-        padding-right: 12px;
-        spacing: 6px;
-        if root.icon.width > 0 && !root.icon-after: Image {
-            source: root.icon;
-            width: 18px;
-            height: 18px;
-            y: (parent.height - 18px) / 2;
-            colorize: root.pressed-on ? Theme.chip-selected-text : Theme.text;
-        }
-        Text {
-            text: root.text;
-            color: root.pressed-on ? Theme.chip-selected-text : root.detail != "" ? Theme.text-muted : Theme.text;
-            font-size: 14px;
-            font-weight: 500;
-            vertical-alignment: center;
-        }
-        if root.detail != "": Text {
-            text: root.detail;
-            color: root.pressed-on ? Theme.chip-selected-text : Theme.text;
-            font-size: 14px;
-            font-weight: 600;
-            vertical-alignment: center;
-        }
-        if root.icon.width > 0 && root.icon-after: Image {
-            source: root.icon;
-            width: 18px;
-            height: 18px;
-            y: (parent.height - 18px) / 2;
-            colorize: root.pressed-on ? Theme.chip-selected-text : Theme.text;
-        }
-        if root.badge > 0: Rectangle {
-            width: 20px;
-            height: 20px;
-            y: (parent.height - 20px) / 2;
-            border-radius: 10px;
-            background: Theme.accent-fill;
-            Text {
-                text: root.badge;
-                color: Theme.on-accent;
-                font-size: 11px;
-                font-weight: 700;
-            }
-        }
-    }
-    fs := FocusScope {
-        key-pressed(e) => {
-            if e.text == Key.Return || e.text == " " {
-                root.clicked();
-                return accept;
-            }
-            reject
-        }
-    }
-    ta := TouchArea {
-        mouse-cursor: MouseCursor.pointer;
-        accessible-role: button;
-        accessible-label: root.text;
-        clicked => {
-            root.clicked();
-        }
-    }
-    Tip {
-        hover: ta.has-hover;
-        pressed: ta.pressed;
-        text: root.tip;
-    }
-}
-
 // ---- the bar on the results page ----
 
 export component FilterBar inherits VerticalLayout {
-    spacing: 10px;
+    spacing: Theme.gap-l;
 
     pure function length-text(min: int, max: int) -> string {
         return min >= 0 && max >= 0 ? @tr("{} to {} min", min, max)
@@ -410,12 +246,13 @@ export component FilterBar inherits VerticalLayout {
     property <bool> any: FilterState.active > 0;
 
     HorizontalLayout {
-        spacing: 8px;
-        filter-button := BarButton {
+        spacing: Theme.gap-m;
+        filter-button := Chip {
+            focusable: true;
             icon: Icons.tune;
             text: @tr("Filter");
             badge: FilterState.active;
-            pressed-on: FilterState.open;
+            selected: FilterState.open;
             tip: @tr("Narrow down the results");
             clicked => {
                 FilterState.anchor-x = self.absolute-position.x;
@@ -428,12 +265,13 @@ export component FilterBar inherits VerticalLayout {
                 }
             }
         }
-        sort-button := BarButton {
+        sort-button := Chip {
+            focusable: true;
             text: @tr("Sort");
             detail: FilterState.sort-label(FilterState.sort);
             icon: Icons.expand-more;
             icon-after: true;
-            pressed-on: FilterState.sort-open;
+            selected: FilterState.sort-open;
             tip: @tr("Change the order");
             clicked => {
                 FilterState.anchor-x = self.absolute-position.x;
@@ -452,7 +290,7 @@ export component FilterBar inherits VerticalLayout {
             vertical-alignment: center;
             overflow: elide;
             color: Theme.text-muted;
-            font-size: 13px;
+            font-size: Theme.font-label;
             text: FilterState.total > FilterState.shown ? @tr("{} videos, the first {} shown", FilterState.total, FilterState.shown) : @tr("{} videos", FilterState.total);
         }
     }
@@ -542,7 +380,7 @@ export component FilterBar inherits VerticalLayout {
             clear-text := Text {
                 text: @tr("Clear all conditions");
                 color: Theme.text-muted;
-                font-size: 13px;
+                font-size: Theme.font-label;
                 font-weight: 500;
             }
             clear-fs := FocusScope {
@@ -569,7 +407,7 @@ export component FilterBar inherits VerticalLayout {
     if FilterState.unknown-length > 0: Text {
         text: @tr("{} videos whose length is not known yet are left out", FilterState.unknown-length);
         color: Theme.text-faint;
-        font-size: 12px;
+        font-size: Theme.font-small;
         wrap: word-wrap;
     }
 }
@@ -585,12 +423,12 @@ component FolderRow inherits Rectangle {
     HorizontalLayout {
         padding-left: 8px;
         padding-right: 10px;
-        spacing: 10px;
+        spacing: Theme.gap-l;
         Rectangle {
             width: 18px;
             height: 18px;
             y: (parent.height - 18px) / 2;
-            border-radius: 4px;
+            border-radius: Theme.radius-tiny;
             border-width: 2px;
             border-color: root.opt.selected ? Theme.accent-ink : Theme.text-faint;
             background: root.opt.selected ? Theme.accent-fill : transparent;
@@ -605,14 +443,14 @@ component FolderRow inherits Rectangle {
             horizontal-stretch: 1;
             text: root.opt.name;
             color: Theme.text;
-            font-size: 13px;
+            font-size: Theme.font-label;
             vertical-alignment: center;
             overflow: elide;
         }
         Text {
             text: root.opt.count;
             color: Theme.text-muted;
-            font-size: 12px;
+            font-size: Theme.font-small;
             vertical-alignment: center;
         }
     }
@@ -677,7 +515,7 @@ component FilterPanel inherits Rectangle {
             col := VerticalLayout {
                 width: parent.width;
                 height: self.preferred-height;
-                spacing: 10px;
+                spacing: Theme.gap-l;
                 ChoiceGroup {
                     label: @tr("Length");
                     stack: root.narrow;
@@ -703,7 +541,7 @@ component FilterPanel inherits Rectangle {
                     Text {
                         text: @tr("min to");
                         color: Theme.text-muted;
-                        font-size: 13px;
+                        font-size: Theme.font-label;
                         vertical-alignment: center;
                     }
                     max-field := MinuteField {
@@ -715,7 +553,7 @@ component FilterPanel inherits Rectangle {
                     Text {
                         text: @tr("min");
                         color: Theme.text-muted;
-                        font-size: 13px;
+                        font-size: Theme.font-label;
                         vertical-alignment: center;
                     }
                 }
@@ -765,7 +603,7 @@ component FilterPanel inherits Rectangle {
                     fill: true;
                     VerticalLayout {
                         horizontal-stretch: 1;
-                        spacing: 6px;
+                        spacing: Theme.gap-s;
                         if FilterState.folder-search: Rectangle {
                             height: 30px;
                             border-radius: Theme.radius-control;
@@ -776,14 +614,14 @@ component FilterPanel inherits Rectangle {
                                 x: 10px;
                                 text: @tr("Search folders");
                                 color: Theme.text-faint;
-                                font-size: 13px;
+                                font-size: Theme.font-label;
                                 vertical-alignment: center;
                             }
                             query-input := TextInput {
                                 x: 10px;
                                 width: parent.width - 20px;
                                 color: Theme.text;
-                                font-size: 13px;
+                                font-size: Theme.font-label;
                                 vertical-alignment: center;
                                 single-line: true;
                                 selection-background-color: Theme.selection;
@@ -817,7 +655,7 @@ component FilterPanel inherits Rectangle {
             width: parent.width - 24px;
             height: root.footer-h;
             alignment: end;
-            spacing: 8px;
+            spacing: Theme.gap-m;
             if FilterState.active > 0: FChip {
                 text: @tr("Clear all conditions");
                 clicked => {
@@ -827,14 +665,14 @@ component FilterPanel inherits Rectangle {
             Rectangle {
                 width: done-text.preferred-width + 32px;
                 height: 30px;
-                border-radius: 15px;
+                border-radius: self.height / 2;
                 background: done-ta.pressed ? Theme.accent-fill-pressed : done-ta.has-hover ? Theme.accent-fill-hover : Theme.accent-fill;
                 border-width: done-fs.has-focus ? 2px : 0px;
                 border-color: Theme.text;
                 done-text := Text {
                     text: @tr("Show {} videos", FilterState.total);
                     color: Theme.on-accent;
-                    font-size: 13px;
+                    font-size: Theme.font-label;
                     font-weight: 600;
                 }
                 done-fs := FocusScope {
@@ -901,7 +739,7 @@ component SortMenu inherits Rectangle {
                 HorizontalLayout {
                     padding-left: 10px;
                     padding-right: 14px;
-                    spacing: 12px;
+                    spacing: Theme.gap-l;
                     Image {
                         source: Icons.check;
                         width: 18px;
@@ -914,7 +752,7 @@ component SortMenu inherits Rectangle {
                         horizontal-stretch: 1;
                         text: FilterState.sort-label(i);
                         color: Theme.text;
-                        font-size: 13px;
+                        font-size: Theme.font-label;
                         vertical-alignment: center;
                     }
                 }

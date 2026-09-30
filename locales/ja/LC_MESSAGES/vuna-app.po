@@ -11,31 +11,31 @@ msgctxt "VolumeControl"
 msgid "Mute"
 msgstr "ミュート"
 
-msgctxt "AppWindow"
+msgctxt "ControlBar"
 msgid "Play"
 msgstr "再生"
 
-msgctxt "AppWindow"
+msgctxt "ControlBar"
 msgid "Pause"
 msgstr "一時停止"
 
-msgctxt "AppWindow"
+msgctxt "ControlBar"
 msgid "Subtitles off"
 msgstr "字幕をオフにする"
 
-msgctxt "AppWindow"
+msgctxt "ControlBar"
 msgid "Subtitles on"
 msgstr "字幕をオンにする"
 
-msgctxt "AppWindow"
+msgctxt "ControlBar"
 msgid "Exit full screen"
 msgstr "全画面を終了"
 
-msgctxt "AppWindow"
+msgctxt "ControlBar"
 msgid "Full screen"
 msgstr "全画面"
 
-msgctxt "AppWindow"
+msgctxt "DropOverlay"
 msgid "Drop to play"
 msgstr "ドロップして再生"
 
@@ -123,11 +123,11 @@ msgctxt "OpenButton"
 msgid "Open a file"
 msgstr "ファイルを開く"
 
-msgctxt "StartScreen"
+msgctxt "HomePage"
 msgid "Recently watched"
 msgstr "最近見た動画"
 
-msgctxt "StartScreen"
+msgctxt "HomePage"
 msgid "Next episodes"
 msgstr "次のエピソード"
 
@@ -223,7 +223,7 @@ msgctxt "StartScreen"
 msgid "History"
 msgstr "履歴"
 
-msgctxt "StartScreen"
+msgctxt "FolderPage"
 msgid "Folders"
 msgstr "フォルダ"
 
@@ -231,15 +231,19 @@ msgctxt "StartScreen"
 msgid "Add to sidebar"
 msgstr "サイドバーに追加"
 
-msgctxt "StartScreen"
+msgctxt "HomePage"
 msgid "See all"
 msgstr "もっと見る"
 
-msgctxt "StartScreen"
+msgctxt "LibraryPage"
+msgid "See all"
+msgstr "もっと見る"
+
+msgctxt "ListPage"
 msgid "Nothing watched yet"
 msgstr "まだ何も見ていません"
 
-msgctxt "StartScreen"
+msgctxt "FolderPage"
 msgid "No videos in this folder"
 msgstr "このフォルダに動画はありません"
 
@@ -503,11 +507,11 @@ msgctxt "StartScreen"
 msgid "Play all"
 msgstr "すべて再生"
 
-msgctxt "StartScreen"
+msgctxt "ListPage"
 msgid "No favorites yet. Right-click a video to add it."
 msgstr "お気に入りはまだありません。動画を右クリックして追加できます。"
 
-msgctxt "StartScreen"
+msgctxt "ListPage"
 msgid "This playlist is empty. Right-click a video to add it."
 msgstr "このプレイリストは空です。動画を右クリックして追加できます。"
 
@@ -679,7 +683,7 @@ msgctxt "Preferences"
 msgid "Off: vuna refuses every request from AI assistants, including reading what is playing or your history."
 msgstr "オフにすると、AI アシスタントからの操作をすべて断ります。再生中の動画や履歴の読み取りも含まれます。"
 
-msgctxt "AppWindow"
+msgctxt "Toasts"
 msgid "An AI assistant made a change"
 msgstr "AI アシスタントが操作しました"
 
@@ -699,15 +703,15 @@ msgctxt "Strings"
 msgid "Empty"
 msgstr "空のフォルダ"
 
-msgctxt "StartScreen"
+msgctxt "FolderPage"
 msgid "Videos"
 msgstr "動画"
 
-msgctxt "AppWindow"
+msgctxt "DropOverlay"
 msgid "Drop to add to your folders"
 msgstr "ドロップしてフォルダに追加"
 
-msgctxt "AppWindow"
+msgctxt "DropOverlay"
 msgid "Drop to open the folder"
 msgstr "ドロップしてフォルダを開く"
 
@@ -819,23 +823,23 @@ msgctxt "StartScreen"
 msgid "Library"
 msgstr "ライブラリ"
 
-msgctxt "StartScreen"
+msgctxt "LibraryPage"
 msgid "Playlists"
 msgstr "プレイリスト"
 
-msgctxt "StartScreen"
+msgctxt "LibraryPage"
 msgid "Drag to reorder"
 msgstr "ドラッグで並べ替えられます"
 
-msgctxt "StartScreen"
+msgctxt "LibraryPage"
 msgid "Queue"
 msgstr "キュー"
 
-msgctxt "StartScreen"
+msgctxt "LibraryPage"
 msgid "{} up next in this window"
 msgstr "このウィンドウで次に再生する {} 本"
 
-msgctxt "StartScreen"
+msgctxt "LibraryPage"
 msgid "Press s while watching, or right-click a video, to add it here."
 msgstr "再生中に s を押すか、動画を右クリックすると、ここに追加されます。"
 
@@ -911,15 +915,15 @@ msgctxt "StartScreen"
 msgid "Results for “{}”"
 msgstr "「{}」の検索結果"
 
-msgctxt "StartScreen"
+msgctxt "SearchPage"
 msgid "Type to search your videos"
 msgstr "キーワードを入力して動画を検索"
 
-msgctxt "StartScreen"
+msgctxt "SearchPage"
 msgid "No videos match “{}”"
 msgstr "「{}」に一致する動画はありません"
 
-msgctxt "StartScreen"
+msgctxt "SearchPage"
 msgid "File names, titles and bookmark notes of the videos you've opened, and every video in your sidebar folders"
 msgstr "開いたことのある動画のファイル名、タイトル、ブックマークのメモと、サイドバーのフォルダにあるすべての動画が対象です"
 
@@ -943,11 +947,11 @@ msgctxt "ShortcutsOverlay"
 msgid "Close the search and go back"
 msgstr "検索を閉じて元の画面へ"
 
-msgctxt "AppWindow"
+msgctxt "Toasts"
 msgid "Add to “{}”"
 msgstr "「{}」に追加"
 
-msgctxt "AppWindow"
+msgctxt "Toasts"
 msgid "Drop on a playlist"
 msgstr "プレイリストにドロップして追加"
 
@@ -959,7 +963,7 @@ msgctxt "Strings"
 msgid "Already in “{}”"
 msgstr "すでに「{}」に入っています"
 
-msgctxt "AppWindow"
+msgctxt "DropOverlay"
 msgid "Drop to add to “{}”"
 msgstr "ドロップして「{}」に追加"
 
@@ -1147,15 +1151,15 @@ msgctxt "ShortcutsOverlay"
 msgid "Command palette"
 msgstr "コマンドパレット"
 
-msgctxt "AppWindow"
+msgctxt "ControlBar"
 msgid "Close the chapter list"
 msgstr "チャプター一覧を閉じる"
 
-msgctxt "AppWindow"
+msgctxt "ControlBar"
 msgid "Show the chapter list"
 msgstr "チャプター一覧を表示"
 
-msgctxt "AppWindow"
+msgctxt "ControlBar"
 msgid "Playback settings"
 msgstr "再生の設定"
 
@@ -1187,11 +1191,11 @@ msgctxt "VideoCornerPill"
 msgid "Show the queue"
 msgstr "再生キューを表示"
 
-msgctxt "AppWindow"
+msgctxt "ControlBar"
 msgid "Close videos in the same folder"
 msgstr "同じフォルダの動画を閉じる"
 
-msgctxt "AppWindow"
+msgctxt "ControlBar"
 msgid "Show videos in the same folder"
 msgstr "同じフォルダの動画を表示"
 
@@ -1291,7 +1295,7 @@ msgctxt "StartScreen"
 msgid "Rename, move or delete this playlist"
 msgstr "プレイリストの名前変更、移動、削除"
 
-msgctxt "StartScreen"
+msgctxt "HomePage"
 msgid "Stop showing this folder on Home"
 msgstr "このフォルダをホームに表示しない"
 
@@ -1306,7 +1310,6 @@ msgstr "閉じる"
 msgctxt "ShortcutsOverlay"
 msgid "Close"
 msgstr "閉じる"
-
 
 msgctxt "TitleBar"
 msgid "New tab"
@@ -1640,7 +1643,7 @@ msgctxt "FilterPanel"
 msgid "Show {} videos"
 msgstr "{} 本を表示"
 
-msgctxt "StartScreen"
+msgctxt "SearchPage"
 msgid "No videos match these conditions"
 msgstr "この条件に合う動画がありません"
 
@@ -1911,3 +1914,11 @@ msgstr "キャンセル"
 msgctxt "DupeConfirm"
 msgid "Move to the trash"
 msgstr "ゴミ箱に移す"
+
+msgctxt "LibraryPage"
+msgid "Favorites"
+msgstr "お気に入り"
+
+msgctxt "LibraryPage"
+msgid "History"
+msgstr "履歴"

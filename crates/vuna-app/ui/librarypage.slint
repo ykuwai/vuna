@@ -1,0 +1,182 @@
+// The Library page: the playlists, the queue of this window, a strip of favorites and one of
+// the history, so everything is one glance away.
+
+import { CardGrid } from "videocards.slint";
+import { LinkButton, SectionTitle } from "pageparts.slint";
+import { PlaylistGrid, PlaylistTile } from "library.slint";
+import { RecentItem } from "types.slint";
+import { Theme } from "theme.slint";
+
+export component LibraryPage inherits VerticalLayout {
+    in property <[PlaylistTile]> playlists;
+    in property <[RecentItem]> queue;
+    in property <[RecentItem]> recent;
+    // The favorites strip: the latest ones (`page-videos`) and how many there are in all.
+    in property <[RecentItem]> page-videos;
+    in property <int> favorites-total;
+    in property <bool> page-loading;
+    callback nav(int);
+    callback open-playlist(int);
+    callback open-playlist-new(int);
+    callback play-playlist(int);
+    callback playlist-menu(int, length, length);
+    callback create-playlist(string);
+    callback move-playlist(int, int);
+    callback done-editing;
+    callback open-queued(int);
+    callback open-page-video(int);
+    callback open-recent(int);
+    callback remove-recent(int);
+    callback item-menu(int, int, length, length);
+    spacing: 36px;
+
+    VerticalLayout {
+        spacing: Theme.gap-xl;
+        HorizontalLayout {
+            spacing: Theme.gap-l;
+            SectionTitle {
+                text: @tr("Playlists");
+                vertical-alignment: center;
+            }
+            if root.playlists.length > 0: Text {
+                text: root.playlists.length;
+                color: Theme.text-muted;
+                font-size: Theme.font-label;
+                vertical-alignment: center;
+            }
+            Rectangle {
+                horizontal-stretch: 1;
+            }
+            if root.playlists.length > 1: Text {
+                text: @tr("Drag to reorder");
+                color: Theme.text-muted;
+                font-size: Theme.font-small;
+                vertical-alignment: center;
+            }
+        }
+        PlaylistGrid {
+            tiles: root.playlists;
+            open(i) => {
+                root.open-playlist(i);
+            }
+            open-new(i) => {
+                root.open-playlist-new(i);
+            }
+            play(i) => {
+                root.play-playlist(i);
+            }
+            menu(i, x, y) => {
+                root.playlist-menu(i, x, y);
+            }
+            create(name) => {
+                root.create-playlist(name);
+            }
+            done-editing => {
+                root.done-editing();
+            }
+            move(from, to) => {
+                root.move-playlist(from, to);
+            }
+        }
+    }
+    if root.queue.length > 0: VerticalLayout {
+        spacing: Theme.gap-l;
+        HorizontalLayout {
+            spacing: Theme.gap-l;
+            SectionTitle {
+                text: @tr("Queue");
+                vertical-alignment: center;
+            }
+            Text {
+                horizontal-stretch: 1;
+                text: @tr("{} up next in this window", root.queue.length);
+                color: Theme.text-muted;
+                font-size: Theme.font-label;
+                vertical-alignment: center;
+            }
+        }
+        CardGrid {
+            items: root.queue;
+            removable: false;
+            max-rows: 1;
+            section: -3;
+            open(i) => {
+                root.open-queued(i);
+            }
+            menu(i, x, y) => {
+                root.item-menu(-3, i, x, y);
+            }
+        }
+    }
+    VerticalLayout {
+        spacing: Theme.gap-l;
+        HorizontalLayout {
+            spacing: Theme.gap-l;
+            SectionTitle {
+                text: @tr("Favorites");
+                vertical-alignment: center;
+            }
+            Text {
+                horizontal-stretch: 1;
+                text: root.favorites-total > 0 ? root.favorites-total : "";
+                color: Theme.text-muted;
+                font-size: Theme.font-label;
+                vertical-alignment: center;
+            }
+            if root.favorites-total > 0: LinkButton {
+                text: @tr("See all");
+                clicked => {
+                    root.nav(3);
+                }
+            }
+        }
+        if root.page-videos.length > 0: CardGrid {
+            items: root.page-videos;
+            removable: false;
+            max-rows: 1;
+            section: -2;
+            open(i) => {
+                root.open-page-video(i);
+            }
+            menu(i, x, y) => {
+                root.item-menu(-2, i, x, y);
+            }
+        }
+        if root.page-videos.length == 0 && !root.page-loading: Text {
+            text: @tr("Press s while watching, or right-click a video, to add it here.");
+            color: Theme.text-muted;
+            font-size: Theme.font-label;
+            wrap: word-wrap;
+        }
+    }
+    if root.recent.length > 0: VerticalLayout {
+        spacing: Theme.gap-l;
+        HorizontalLayout {
+            SectionTitle {
+                horizontal-stretch: 1;
+                text: @tr("History");
+                vertical-alignment: center;
+            }
+            LinkButton {
+                text: @tr("See all");
+                clicked => {
+                    root.nav(1);
+                }
+            }
+        }
+        CardGrid {
+            items: root.recent;
+            max-rows: 1;
+            section: -1;
+            open(i) => {
+                root.open-recent(i);
+            }
+            remove(i) => {
+                root.remove-recent(i);
+            }
+            menu(i, x, y) => {
+                root.item-menu(-1, i, x, y);
+            }
+        }
+    }
+}

@@ -54,6 +54,8 @@ export global Theme {
     out property <color> tooltip-text: root.dark ? #f2f2f3 : #ffffff;
     // Behind dialogs (settings, shortcuts).
     out property <color> scrim: root.dark ? #000000a6 : #00000066;
+    // Behind the command palette, which floats near the top: a lighter wash than a dialog gets.
+    out property <color> scrim-soft: root.scrim.transparentize(55%);
     // Over the page while files are dragged in.
     out property <color> veil: root.dark ? #0f0f10eb : #ffffffeb;
     out property <color> veil-soft: root.dark ? #0f0f10b8 : #ffffffb8;
@@ -220,15 +222,36 @@ export global Theme {
     out property <color> track-hover: #ffffff4d;
     out property <color> pill: #141416c7;
 
-    // Type
-    out property <length> font-small: 12px;
-    out property <length> font-body: 14px;
+    // Type scale, by role. The mini windows of the tour draw their own small text.
+    out property <length> font-caption: 11px;    // badges, key hints
+    out property <length> font-small: 12px;      // detail lines, hints
+    out property <length> font-label: 13px;      // labels, secondary text, counts
+    out property <length> font-body: 14px;       // titles of cards, buttons, chips
+    out property <length> font-lead: 15px;       // headings inside a sheet, notes over video
+    out property <length> font-section: 16px;    // the title of a section of a page
+    out property <length> font-title: 18px;      // a sheet's or a group's title, a search result
+    out property <length> font-heading: 22px;    // the title of a page
 
-    // Corner radii by role: controls and rows, cards and thumbnails, popups, sheets.
+    // Corner radii by role: keycaps and small badges, thumbnails inside a control, controls and
+    // rows, cards, panels and list thumbnails, popups, sheets. A pill takes half its height.
+    out property <length> radius-tiny: 4px;
+    out property <length> radius-small: 6px;
     out property <length> radius-control: 8px;
     out property <length> radius-card: 10px;
+    out property <length> radius-panel: 12px;
     out property <length> radius-popup: 14px;
     out property <length> radius-sheet: 16px;
+
+    // Gaps between neighbours, on a small scale: touching parts, an icon and its label, the parts
+    // of a row, the groups of a form, the sections of a page. They name sizes, not places. And
+    // the room at the two ends inside a chip, a button or a row.
+    out property <length> gap-xs: 4px;
+    out property <length> gap-s: 6px;
+    out property <length> gap-m: 8px;
+    out property <length> gap-l: 12px;
+    out property <length> gap-xl: 16px;
+    out property <length> pad-control: 12px;
+
     // Blur of the shadow under menus and popups, and under dialogs.
     out property <length> shadow-blur-menu: 20px;
     out property <length> shadow-blur-dialog: 30px;

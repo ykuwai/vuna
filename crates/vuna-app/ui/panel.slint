@@ -8,471 +8,8 @@ import { Theme, Ease, WindowResize } from "theme.slint";
 import { Icons } from "icons.slint";
 import { Tip } from "tip.slint";
 import { ClickArea, RoundIconButton } from "buttons.slint";
-import { PreviewState, PreviewGate, VideoDrag } from "preview.slint";
-import { VideoThumb } from "thumb.slint";
 import { SortNames } from "sorts.slint";
-import { ClickIntent } from "intent.slint";
-
-export struct PanelItem {
-    // What the row is, independent of its position: a file's path, a bookmark's id. Edits are
-    // sent with it, so a list that changes meanwhile can't make them hit another row.
-    id: string,
-    title: string,
-    detail: string,   // e.g. "12:34" for chapters
-    current: bool,
-    bookmark: bool,   // a user or scene bookmark rather than a chapter from the file
-    scene: bool,      // found by scene detection: its mark can be clicked to star it
-    mine: bool,       // added by the user: a filled mark
-    favorite: bool,   // starred: a yellow star
-    editable: bool,   // can be renamed here
-    removable: bool,  // can be deleted here
-    has-thumb: bool,  // "up next" style row with a thumbnail
-    frame: bool,      // chapter row: a slot for the start frame (`thumb`, empty until made)
-    thumb: image,
-    progress: float,  // watched fraction, drawn under the thumbnail
-}
-
-component RowButton inherits Rectangle {
-    in property <image> icon;
-    in property <string> tip;
-    callback clicked <=> ta.clicked;
-    out property <bool> hovered: ta.has-hover;
-    width: 26px;
-    height: 26px;
-    border-radius: 13px;
-    background: ta.has-hover ? Theme.pressed : transparent;
-    Image {
-        source: root.icon;
-        width: 16px;
-        height: 16px;
-        colorize: ta.has-hover ? Theme.text : Theme.text-muted;
-    }
-    ta := ClickArea { }
-    Tip {
-        hover: ta.has-hover;
-        pressed: ta.pressed;
-        text: root.tip;
-    }
-}
-
-component PanelRow inherits Rectangle {
-    in property <PanelItem> item;
-    in property <int> index;
-    callback clicked;
-    callback rename(string);
-    callback cancel-rename;   // Escape: the caller hands the keyboard back to the player
-    callback remove;
-    callback star;
-    callback menu(length, length);
-    // Reordering (D-060): a row with a grip is dragged by it. The list moves the rows; this
-    // reports the pointer's offset since the grip was pressed. `lifted` is the copy that
-    // follows the pointer while the real row waits, hidden, where it was.
-    in property <bool> reorderable;
-    in property <bool> lifted;
-    callback grip-begin;
-    callback grip-move(length);
-    callback grip-end;
-    property <bool> on-grip;
-    property <bool> gripping;
-    in property <bool> request-edit;
-    property <bool> editing;
-    changed request-edit => {
-        if self.request-edit && self.item.editable {
-            self.start-edit();
-        }
-    }
-    // A row created already requested (e.g. a chapter just added) starts editing right away.
-    init => {
-        if self.request-edit && self.item.editable {
-            self.start-edit();
-        }
-    }
-    property <bool> hovered: !root.lifted && (ta.has-hover || root.on-grip || edit-btn.hovered || remove-btn.hovered);
-    property <bool> has-buttons: root.item.editable || root.item.removable;
-    property <length> buttons-width: (root.item.editable ? 26px : 0px) + (root.item.removable ? 26px : 0px)
-        + (root.item.editable && root.item.removable ? 2px : 0px);
-    // Rows with a thumbnail (same folder, queue) play highlights after the pointer rests a
-    // moment (D-036). `section` names the list for PreviewState. Pressing anything on the row,
-    // or renaming it, ends them.
-    in property <int> section;
-    property <string> key: "\{root.section}:\{root.index}";
-    property <bool> previewing: PreviewState.ready && PreviewState.key == root.key;
-    function end-highlights() {
-        if PreviewState.key == root.key {
-            PreviewState.end();
-        }
-    }
-    changed editing => {
-        if self.editing {
-            root.end-highlights();
-        }
-    }
-    gate := PreviewGate {
-        hovered: root.hovered;
-        blocked: !root.item.has-thumb || root.editing || ta.pressed;
-        delay: Theme.highlight-delay;
-        ask => {
-            PreviewState.start-highlights(root.section, root.index, 108px, 61px);
-        }
-        release => {
-            root.end-highlights();
-        }
-    }
-
-    // Rows of a list that can be reordered all have one height, thumbnail or not, so they
-    // can swap places at a fixed pitch and do not jump when a thumbnail arrives.
-    height: root.item.frame ? 70px : (root.item.has-thumb || root.reorderable) ? 76px : 44px;
-    border-radius: Theme.radius-control;
-    background: root.lifted ? Theme.surface-raised
-        : root.editing || root.hovered ? Theme.hover-fill : root.item.current ? Theme.hover-soft : transparent;
-    drop-shadow-blur: root.lifted ? 14px : 0px;
-    drop-shadow-color: root.lifted ? Theme.shadow-lift : transparent;
-    drop-shadow-offset-y: 2px;
-    animate background { duration: Theme.quick; }
-
-    function start-edit() {
-        root.editing = true;
-        input.text = root.item.title;
-        input.focus();
-        input.select-all();
-    }
-
-    // The video rows (same folder, queue) can be carried, like a Home card (see VideoDrag):
-    // out of the window into another app, or to a playlist.
-    property <bool> draggable: root.item.has-thumb && (root.section == -10 || root.section == -12);
-    property <bool> carrying;
-    property <bool> dropped;
-    property <bool> ctrl-click;
-    // The row of a video, in the same folder or in the queue.
-    property <bool> opens-video: root.section == -10 || root.section == -12;
-    ta := ClickArea {
-        enabled: !root.lifted;
-        clicked => {
-            if root.carrying {
-                // The release may come before or after this: a carried row never plays.
-                root.carrying = false;
-                root.dropped = true;
-                VideoDrag.finish();
-            } else if !root.editing && !root.dropped {
-                ClickIntent.background = root.ctrl-click && root.opens-video;
-                root.clicked();
-                ClickIntent.background = false;
-            }
-        }
-        moved => {
-            if self.pressed && !root.editing && root.draggable
-                && (root.carrying || abs(self.mouse-x - self.pressed-x) > 8px || abs(self.mouse-y - self.pressed-y) > 8px) {
-                if !root.carrying {
-                    root.carrying = true;
-                    VideoDrag.begin(root.section, root.index, root.item.thumb, root.item.has-thumb);
-                }
-                VideoDrag.x = self.at-x;
-                VideoDrag.y = self.at-y;
-            }
-        }
-        // A chapter row renames on a double click. Its first click has already seeked (and
-        // handed the keyboard to the player); the field takes the focus back, so what is typed
-        // goes into the name. File rows keep the pencil only: their click opens the video.
-        double-clicked => {
-            if root.item.bookmark && root.item.editable && !root.editing {
-                root.start-edit();
-            }
-        }
-        pointer-event(e) => {
-            if e.kind == PointerEventKind.down {
-                gate.asked = true;
-                root.end-highlights();
-            }
-            if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
-                root.dropped = false;
-                root.ctrl-click = e.modifiers.control || e.modifiers.meta;
-            }
-            // A middle click on a video of the folder opens it in a background tab (D-058).
-            if e.button == PointerEventButton.middle && e.kind == PointerEventKind.up && root.opens-video && !root.editing {
-                ClickIntent.background = true;
-                root.clicked();
-                ClickIntent.background = false;
-            }
-            if e.button == PointerEventButton.left && e.kind == PointerEventKind.up && root.carrying {
-                root.carrying = false;
-                root.dropped = true;
-                VideoDrag.finish();
-            }
-            if e.button == PointerEventButton.right && e.kind == PointerEventKind.up && !root.editing {
-                root.menu(self.at-x, self.at-y);
-            }
-        }
-    }
-
-    // Accent bar on the current item
-    Rectangle {
-        visible: root.item.current;
-        x: 0;
-        width: 3px;
-        height: 20px;
-        border-radius: 1.5px;
-        background: Theme.accent-ink;
-    }
-    HorizontalLayout {
-        padding-left: root.reorderable ? 24px : 14px;
-        padding-right: 8px;
-        spacing: 10px;
-        // Chapter: the frame the chapter starts on, YouTube style. Flat until it is made. The
-        // mark sits on its corner over a dark disc, so it reads on any picture.
-        if root.item.frame: Rectangle {
-            width: 96px;
-            height: 54px;
-            y: (parent.height - 54px) / 2;
-            border-radius: 6px;
-            clip: true;
-            background: Theme.surface-raised;
-            border-width: root.item.current ? 2px : 0px;
-            border-color: Theme.accent-ink;
-            Image {
-                width: parent.width;
-                height: parent.height;
-                source: root.item.thumb;
-                image-fit: cover;
-                opacity: root.item.thumb.width > 0 ? 1 : 0;
-                animate opacity { duration: Theme.quick; }
-            }
-            if root.item.bookmark: Rectangle {
-                x: 3px;
-                y: 3px;
-                width: 22px;
-                height: 22px;
-                border-radius: 11px;
-                background: star-ta-f.has-hover ? Theme.over-button-hover : Theme.over-button;
-                Image {
-                    source: root.item.favorite || star-ta-f.has-hover ? Icons.star
-                        : root.item.mine ? Icons.bookmark : Icons.bookmark-outline;
-                    width: 14px;
-                    height: 14px;
-                    colorize: root.item.favorite ? Theme.star-ink
-                        : star-ta-f.has-hover ? Theme.star-hint
-                        : root.item.mine ? Theme.accent : Theme.over-text-soft;
-                }
-                star-ta-f := TouchArea {
-                    enabled: !root.editing;
-                    mouse-cursor: self.enabled ? MouseCursor.pointer : MouseCursor.default;
-                    clicked => {
-                        root.star();
-                    }
-                }
-                Tip {
-                    hover: star-ta-f.has-hover;
-                    pressed: star-ta-f.pressed;
-                    text: root.item.favorite ? @tr("Remove the star") : @tr("Star this chapter");
-                }
-            }
-            if !root.item.bookmark: Text {
-                x: 5px;
-                y: 3px;
-                text: root.item.current ? "▶" : root.index + 1;
-                color: Theme.over-text-soft;
-                font-size: 11px;
-            }
-        }
-        // "Up next": a thumbnail instead of the number.
-        if root.item.has-thumb: VideoThumb {
-            width: 108px;
-            height: 61px;
-            y: (parent.height - 61px) / 2;
-            border-radius: 6px;
-            ring-width: root.item.current ? 2px : 0px;
-            picture: root.item.thumb;
-            has-picture: true;
-            highlights: true;
-            highlighting: root.previewing && root.hovered;
-            bar-height: 3px;
-            progress: root.item.progress;
-        }
-        if !root.item.has-thumb && !root.item.frame: Rectangle {
-            width: 22px;
-            // The mark: an outline bookmark for a detected scene, a filled one for a bookmark the
-            // user added, a yellow star once starred. Hovering the mark previews the star;
-            // clicking stars or unstars (a starred scene is kept when scenes are detected again).
-            if root.item.bookmark: Rectangle {
-                width: 26px;
-                height: 26px;
-                x: -2px;
-                border-radius: 13px;
-                background: star-ta.has-hover ? Theme.well-hover : transparent;
-                Image {
-                    source: root.item.favorite || star-ta.has-hover ? Icons.star
-                        : root.item.mine ? Icons.bookmark : Icons.bookmark-outline;
-                    width: 16px;
-                    height: 16px;
-                    colorize: root.item.favorite ? Theme.star-ink
-                        : star-ta.has-hover ? Theme.star-hint
-                        : root.item.mine ? Theme.accent-ink : Theme.mark;
-                }
-                star-ta := TouchArea {
-                    enabled: !root.editing;
-                    mouse-cursor: self.enabled ? MouseCursor.pointer : MouseCursor.default;
-                    clicked => {
-                        root.star();
-                    }
-                }
-                Tip {
-                    hover: star-ta.has-hover;
-                    pressed: star-ta.pressed;
-                    text: root.item.favorite ? @tr("Remove the star") : @tr("Star this chapter");
-                }
-            }
-            if !root.item.bookmark: Text {
-                text: root.item.current ? "▶" : root.index + 1;
-                color: root.item.current ? Theme.accent-ink : Theme.text-muted;
-                font-size: root.item.current ? 10px : 12px;
-            }
-        }
-        Rectangle {
-            horizontal-stretch: 1;
-            Text {
-                visible: !root.editing;
-                width: parent.width;
-                text: root.item.title;
-                color: root.item.current ? Theme.accent-ink : Theme.text;
-                font-size: 13px;
-                font-weight: root.item.current ? 600 : 400;
-                vertical-alignment: center;
-                overflow: elide;
-            }
-            Rectangle {
-                visible: root.editing;
-                height: 30px;
-                border-radius: 6px;
-                border-width: 1px;
-                border-color: Theme.accent-ink;
-                background: Theme.field;
-                input := TextInput {
-                    x: 8px;
-                    width: parent.width - 16px;
-                    color: Theme.text;
-                    font-size: 13px;
-                    vertical-alignment: center;
-                    single-line: true;
-                    selection-background-color: Theme.selection;
-                    selection-foreground-color: Theme.selection-text;
-                    accepted => {
-                        root.editing = false;
-                        root.rename(self.text);
-                    }
-                    key-pressed(e) => {
-                        if e.text == Key.Escape {
-                            root.editing = false;
-                            root.cancel-rename();
-                            return accept;
-                        }
-                        reject
-                    }
-                    // Focus moved elsewhere (another row's field, the search box): give up the
-                    // edit without taking the focus back.
-                    changed has-focus => {
-                        if !self.has-focus && root.editing {
-                            root.editing = false;
-                        }
-                    }
-                }
-            }
-        }
-        // The time and the row's buttons share one slot whose width doesn't change on hover:
-        // the buttons fade in where the time was, so neither the time nor the title moves.
-        Rectangle {
-            visible: !root.editing && (root.item.detail != "" || root.has-buttons);
-            width: !self.visible ? 0px
-                : root.has-buttons ? max(time.preferred-width, root.buttons-width)
-                : time.preferred-width;
-            time := Text {
-                width: parent.width;
-                text: root.item.detail;
-                color: Theme.text-muted;
-                font-size: 12px;
-                horizontal-alignment: right;
-                vertical-alignment: center;
-                opacity: root.hovered && root.has-buttons ? 0 : 1;
-                animate opacity { duration: Theme.quick; }
-            }
-            Rectangle {
-                opacity: root.hovered ? 1 : 0;
-                animate opacity { duration: Theme.quick; }
-                edit-btn := RowButton {
-                    visible: root.item.editable;
-                    x: parent.width - root.buttons-width;
-                    y: (parent.height - 26px) / 2;
-                    icon: Icons.edit;
-                    tip: @tr("Rename");
-                    clicked => {
-                        root.start-edit();
-                    }
-                }
-                remove-btn := RowButton {
-                    visible: root.item.removable;
-                    x: parent.width - 26px;
-                    y: (parent.height - 26px) / 2;
-                    // A chapter goes to the trash; a queued video is only taken off the queue.
-                    icon: root.item.bookmark ? Icons.delete : Icons.close;
-                    tip: root.item.bookmark ? @tr("Delete this chapter") : @tr("Remove from queue");
-                    clicked => {
-                        root.remove();
-                    }
-                }
-            }
-        }
-    }
-
-    // The grip: three bars at the row's left edge. Faint at rest, clear when the row is
-    // pointed at. Pressing it and moving starts a reorder; the rest of the row still opens
-    // the video or carries it out of the window (VideoDrag).
-    Rectangle {
-        visible: root.reorderable;
-        x: 3px;
-        width: 20px;
-        height: parent.height;
-        Image {
-            source: Icons.grip;
-            width: 18px;
-            height: 18px;
-            colorize: grip.pressed || root.lifted ? Theme.text : Theme.text-muted;
-            opacity: grip.pressed || root.lifted || root.hovered ? 1 : 0.4;
-            animate opacity { duration: Theme.quick; }
-        }
-        grip := TouchArea {
-            enabled: root.reorderable && !root.lifted && !root.editing;
-            mouse-cursor: self.pressed ? MouseCursor.grabbing : MouseCursor.grab;
-            changed has-hover => {
-                root.on-grip = self.has-hover;
-            }
-            pointer-event(e) => {
-                if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
-                    gate.asked = true;
-                    root.end-highlights();
-                }
-            }
-            moved => {
-                if self.pressed && (root.gripping || abs(self.mouse-y - self.pressed-y) > 4px) {
-                    if !root.gripping {
-                        root.gripping = true;
-                        root.grip-begin();
-                    }
-                    root.grip-move(self.mouse-y - self.pressed-y);
-                }
-            }
-            changed pressed => {
-                if !self.pressed && root.gripping {
-                    root.gripping = false;
-                    root.grip-end();
-                }
-            }
-        }
-        Tip {
-            hover: grip.has-hover && !grip.pressed;
-            pressed: grip.pressed;
-            text: @tr("Drag to reorder");
-            side: 2;
-        }
-    }
-}
+import { PanelItem, PanelRow } from "panelrow.slint";
 
 // A choice in the sort menu: a check mark where it is the current one.
 component SortRow inherits Rectangle {
@@ -480,12 +17,12 @@ component SortRow inherits Rectangle {
     in property <bool> selected;
     callback clicked <=> ta.clicked;
     height: 34px;
-    border-radius: 6px;
+    border-radius: Theme.radius-small;
     background: ta.has-hover ? Theme.hover-fill : transparent;
     HorizontalLayout {
         padding-left: 10px;
-        padding-right: 12px;
-        spacing: 8px;
+        padding-right: Theme.pad-control;
+        spacing: Theme.gap-m;
         Image {
             source: Icons.check;
             width: 16px;
@@ -497,7 +34,7 @@ component SortRow inherits Rectangle {
         Text {
             text: root.text;
             color: Theme.text;
-            font-size: 13px;
+            font-size: Theme.font-label;
             font-weight: root.selected ? 600 : 400;
             vertical-alignment: center;
         }
@@ -625,9 +162,9 @@ export component SidePanel inherits Rectangle {
 
     VerticalLayout {
         padding: 12px;
-        spacing: 8px;
+        spacing: Theme.gap-m;
         HorizontalLayout {
-            spacing: 8px;
+            spacing: Theme.gap-m;
             padding-left: 4px;
             Image {
                 source: root.tab == 0 ? (root.playlist ? Icons.playlist : Icons.folder) : root.tab == 1 ? Icons.list : Icons.queue;
@@ -640,7 +177,7 @@ export component SidePanel inherits Rectangle {
                 horizontal-stretch: 1;
                 text: root.tab == 0 ? root.folder-name : root.tab == 1 ? @tr("Chapters") : @tr("Queue");
                 color: Theme.text;
-                font-size: 14px;
+                font-size: Theme.font-body;
                 font-weight: 600;
                 vertical-alignment: center;
                 overflow: elide;
@@ -649,7 +186,7 @@ export component SidePanel inherits Rectangle {
             if root.tab == 0 && !root.playlist && root.files.length > 1: Rectangle {
                 width: sort-row.preferred-width + 20px;
                 height: 32px;
-                border-radius: 16px;
+                border-radius: self.height / 2;
                 background: root.sort-open ? Theme.hover-strong : sort-ta.has-hover ? Theme.hover-fill : transparent;
                 animate background { duration: Theme.quick; }
                 sort-row := HorizontalLayout {
@@ -659,7 +196,7 @@ export component SidePanel inherits Rectangle {
                     Text {
                         text: SortNames.label(root.sort);
                         color: Theme.text-muted;
-                        font-size: 12px;
+                        font-size: Theme.font-small;
                         font-weight: 500;
                         vertical-alignment: center;
                     }
@@ -707,9 +244,9 @@ export component SidePanel inherits Rectangle {
             border-width: self.done ? 1px : 0px;
             border-color: Theme.border;
             HorizontalLayout {
-                padding-left: 12px;
-                padding-right: 12px;
-                spacing: 8px;
+                padding-left: Theme.pad-control;
+                padding-right: Theme.pad-control;
+                spacing: Theme.gap-m;
                 Image {
                     source: detect.done ? Icons.check : Icons.scenes;
                     width: 18px;
@@ -723,7 +260,7 @@ export component SidePanel inherits Rectangle {
                         : root.scenes-done ? @tr("Chapters created from scenes")
                         : @tr("Create chapters from scene changes");
                     color: detect.idle ? Theme.text : Theme.text-muted;
-                    font-size: 13px;
+                    font-size: Theme.font-label;
                     vertical-alignment: center;
                     overflow: elide;
                 }
@@ -845,7 +382,7 @@ export component SidePanel inherits Rectangle {
         if root.tab != 2 && (root.tab == 0 ? root.files.length : root.chapters.length) == 0: Text {
             text: root.tab == 0 ? @tr("No other videos in this folder") : @tr("This video has no chapters");
             color: Theme.text-muted;
-            font-size: 13px;
+            font-size: Theme.font-label;
             horizontal-alignment: center;
             vertical-alignment: center;
         }

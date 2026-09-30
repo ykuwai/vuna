@@ -106,7 +106,7 @@ export component TabCardLayer inherits Rectangle {
             padding: 1px;
             pic := Rectangle {
                 height: card.pic-h;
-                border-radius: 9px;
+                border-radius: Theme.radius-card;
                 clip: true;
                 background: Theme.surface-raised;
                 if !TabCard.has-thumb: Image {
@@ -123,14 +123,14 @@ export component TabCardLayer inherits Rectangle {
                 }
             }
             VerticalLayout {
-                padding-left: 12px;
-                padding-right: 12px;
+                padding-left: Theme.pad-control;
+                padding-right: Theme.pad-control;
                 padding-top: 9px;
                 spacing: 2px;
                 Text {
                     text: TabCard.title;
                     color: Theme.text;
-                    font-size: 13px;
+                    font-size: Theme.font-label;
                     font-weight: 500;
                     wrap: no-wrap;
                     overflow: elide;
@@ -138,14 +138,14 @@ export component TabCardLayer inherits Rectangle {
                 Text {
                     text: TabCard.detail;
                     color: Theme.text-muted;
-                    font-size: 12px;
+                    font-size: Theme.font-small;
                     wrap: no-wrap;
                     overflow: elide;
                 }
                 Text {
                     text: TabCard.time;
                     color: Theme.text-muted;
-                    font-size: 12px;
+                    font-size: Theme.font-small;
                     wrap: no-wrap;
                 }
             }
@@ -153,7 +153,7 @@ export component TabCardLayer inherits Rectangle {
         if !card.video: HorizontalLayout {
             padding-left: 14px;
             padding-right: 14px;
-            spacing: 12px;
+            spacing: Theme.gap-l;
             Image {
                 y: (parent.height - self.height) / 2;
                 width: 20px;
@@ -167,7 +167,7 @@ export component TabCardLayer inherits Rectangle {
                 Text {
                     text: TabCard.title;
                     color: Theme.text;
-                    font-size: 13px;
+                    font-size: Theme.font-label;
                     font-weight: 500;
                     wrap: no-wrap;
                     overflow: elide;
@@ -175,7 +175,7 @@ export component TabCardLayer inherits Rectangle {
                 if TabCard.detail != "": Text {
                     text: TabCard.detail;
                     color: Theme.text-muted;
-                    font-size: 12px;
+                    font-size: Theme.font-small;
                     wrap: no-wrap;
                     overflow: elide;
                 }

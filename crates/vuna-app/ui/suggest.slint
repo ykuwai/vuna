@@ -46,13 +46,13 @@ export component SuggestPopup inherits Rectangle {
             animate background { duration: Theme.quick; }
             HorizontalLayout {
                 padding-left: 6px;
-                padding-right: 12px;
-                spacing: 12px;
+                padding-right: Theme.pad-control;
+                spacing: Theme.gap-l;
                 VideoThumb {
                     y: (parent.height - self.height) / 2;
                     width: 64px;
                     height: 36px;
-                    border-radius: 5px;
+                    border-radius: Theme.radius-tiny;
                     opacity: item.dimmed ? 0.55 : 1;
                     placeholder-size: 18px;
                     picture: item.thumb;
@@ -65,7 +65,7 @@ export component SuggestPopup inherits Rectangle {
                     Text {
                         text: item.title;
                         color: Theme.text;
-                        font-size: 13px;
+                        font-size: Theme.font-label;
                         font-weight: 500;
                         wrap: no-wrap;
                         overflow: elide;
@@ -73,7 +73,7 @@ export component SuggestPopup inherits Rectangle {
                     Text {
                         text: item.folder;
                         color: Theme.text-muted;
-                        font-size: 12px;
+                        font-size: Theme.font-small;
                         wrap: no-wrap;
                         overflow: elide;
                     }
@@ -108,8 +108,8 @@ export component SuggestPopup inherits Rectangle {
             animate background { duration: Theme.quick; }
             HorizontalLayout {
                 padding-left: 6px;
-                padding-right: 12px;
-                spacing: 12px;
+                padding-right: Theme.pad-control;
+                spacing: Theme.gap-l;
                 Rectangle {
                     width: 64px;
                     Image {
@@ -123,7 +123,7 @@ export component SuggestPopup inherits Rectangle {
                     horizontal-stretch: 1;
                     text: @tr("See all results for “{}”", root.query);
                     color: Theme.text;
-                    font-size: 13px;
+                    font-size: Theme.font-label;
                     vertical-alignment: center;
                     wrap: no-wrap;
                     overflow: elide;

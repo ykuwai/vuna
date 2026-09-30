@@ -1,0 +1,181 @@
+// The Home page: what to pick up (recently watched, the next episodes), the folders' newest
+// videos, and the tour. An empty Home shows the welcome instead.
+
+import { CardGrid, RelatedRow } from "videocards.slint";
+import { ClickArea, RoundIconButton } from "buttons.slint";
+import { FolderSection, RecentItem } from "types.slint";
+import { Hero, Intro } from "welcome.slint";
+import { Icons } from "icons.slint";
+import { LinkButton, SectionTitle } from "pageparts.slint";
+import { Theme } from "theme.slint";
+
+export component HomePage inherits VerticalLayout {
+    in property <[RecentItem]> recent;
+    in property <[RecentItem]> next-up;
+    in property <[FolderSection]> folders;
+    in property <[string]> suggested;
+    in property <bool> show-intro;
+    callback open-file;
+    callback add-folder;
+    callback add-suggested(int);
+    callback dismiss-intro;
+    callback restore-intro;
+    callback show-shortcuts;
+    callback open-settings;
+    callback nav(int);
+    callback open-recent(int);
+    callback remove-recent(int);
+    callback open-folder-video(int, int);
+    callback more-folder(int);
+    callback hide-folder(int);
+    callback item-menu(int, int, length, length);
+    callback folder-menu(int, length, length);
+    spacing: Theme.gap-xl;
+
+    if root.recent.length == 0 && root.folders.length == 0: Hero {
+        suggested: root.suggested;
+        open-file => {
+            root.open-file();
+        }
+        add-folder => {
+            root.add-folder();
+        }
+        add-suggested(i) => {
+            root.add-suggested(i);
+        }
+    }
+    if root.recent.length > 0: VerticalLayout {
+        spacing: Theme.gap-l;
+        HorizontalLayout {
+            SectionTitle {
+                horizontal-stretch: 1;
+                text: @tr("Recently watched");
+                vertical-alignment: center;
+            }
+            LinkButton {
+                text: @tr("See all");
+                clicked => {
+                    root.nav(1);
+                }
+            }
+        }
+        CardGrid {
+            items: root.recent;
+            open(i) => {
+                root.open-recent(i);
+            }
+            remove(i) => {
+                root.remove-recent(i);
+            }
+            menu(i, x, y) => {
+                root.item-menu(-1, i, x, y);
+            }
+            section: -1;
+        }
+    }
+    // ---- The next episode of each series being watched (D-044) ----
+    if root.next-up.length > 0: VerticalLayout {
+        spacing: Theme.gap-l;
+        SectionTitle {
+            text: @tr("Next episodes");
+        }
+        CardGrid {
+            items: root.next-up;
+            removable: false;
+            max-rows: 1;
+            open(i) => {
+                root.open-folder-video(-4, i);
+            }
+            menu(i, x, y) => {
+                root.item-menu(-4, i, x, y);
+            }
+            section: -4;
+        }
+    }
+    VerticalLayout {
+        spacing: 28px;
+        for section[s] in root.folders: VerticalLayout {
+            spacing: Theme.gap-s;
+            HorizontalLayout {
+                spacing: Theme.gap-m;
+                Image {
+                    source: Icons.folder;
+                    width: 20px;
+                    height: 20px;
+                    y: (parent.height - 20px) / 2;
+                    colorize: Theme.text-muted;
+                }
+                // The folder name opens its page (like a channel name on YouTube).
+                Rectangle {
+                    width: folder-title.preferred-width;
+                    folder-title := SectionTitle {
+                        text: section.name;
+                        vertical-alignment: center;
+                        overflow: elide;
+                        color: title-ta.has-hover ? Theme.accent-ink : Theme.text;
+                    }
+                    title-ta := ClickArea {
+                        clicked => {
+                            root.more-folder(s);
+                        }
+                        pointer-event(e) => {
+                            if e.button == PointerEventButton.right && e.kind == PointerEventKind.up {
+                                root.folder-menu(s, self.at-x, self.at-y);
+                            }
+                        }
+                    }
+                }
+                Text {
+                    horizontal-stretch: 1;
+                    text: section.count;
+                    color: Theme.text-muted;
+                    font-size: Theme.font-small;
+                    vertical-alignment: center;
+                }
+                if section.has-more: LinkButton {
+                    text: @tr("See all");
+                    clicked => {
+                        root.more-folder(s);
+                    }
+                }
+                // Don't suggest this folder any more
+                hide := RoundIconButton {
+                    size: 28px;
+                    icon-size: 16px;
+                    icon: Icons.close;
+                    tip: @tr("Stop showing this folder on Home");
+                    clicked => {
+                        root.hide-folder(s);
+                    }
+                }
+            }
+            for item[i] in section.items: RelatedRow {
+                item: item;
+                section: s;
+                index: i;
+                clicked => {
+                    root.open-folder-video(s, i);
+                }
+                menu(x, y) => {
+                    root.item-menu(s, i, x, y);
+                }
+            }
+        }
+    }
+
+    Intro {
+        minimized: !root.show-intro;
+        dismiss => {
+            root.dismiss-intro();
+        }
+        restore => {
+            root.restore-intro();
+        }
+        show-shortcuts => {
+            root.show-shortcuts();
+        }
+        open-settings => {
+            root.open-settings();
+        }
+    }
+}

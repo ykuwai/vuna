@@ -40,7 +40,7 @@ component MenuRow inherits Rectangle {
     HorizontalLayout {
         padding-left: 10px;
         padding-right: 14px;
-        spacing: 12px;
+        spacing: Theme.gap-l;
         Image {
             source: root.checked ? Icons.check : root.icon;
             width: 18px;
@@ -52,14 +52,14 @@ component MenuRow inherits Rectangle {
             horizontal-stretch: 1;
             text: root.label;
             color: root.colors.text;
-            font-size: 13px;
+            font-size: Theme.font-label;
             vertical-alignment: center;
             overflow: elide;
         }
         if root.hint != "": Text {
             text: root.hint;
             color: root.colors.muted;
-            font-size: 12px;
+            font-size: Theme.font-small;
             vertical-alignment: center;
         }
     }
@@ -96,14 +96,14 @@ component InputRow inherits Rectangle {
             x: 12px;
             text: root.placeholder;
             color: root.colors.muted;
-            font-size: 13px;
+            font-size: Theme.font-label;
             vertical-alignment: center;
         }
         input := TextInput {
             x: 12px;
             width: parent.width - 24px;
             color: root.colors.text;
-            font-size: 13px;
+            font-size: Theme.font-label;
             vertical-alignment: center;
             single-line: true;
             selection-background-color: root.colors.selection;
@@ -238,7 +238,7 @@ export component ContextMenu inherits Rectangle {
 
     width: 300px;
     height: col.preferred-height;
-    border-radius: 12px;
+    border-radius: Theme.radius-panel;
     background: root.over-video ? Theme.over-context-menu : Theme.menu;
     border-width: 1px;
     border-color: root.over-video ? Theme.over-hover : Theme.menu-border;
@@ -284,7 +284,7 @@ export component ContextMenu inherits Rectangle {
                 Text {
                     text: item.text != "" ? item.text : root.label(item.action);
                     color: root.colors.muted;
-                    font-size: 12px;
+                    font-size: Theme.font-small;
                     wrap: word-wrap;
                     // A wrapped line isn't counted in the menu's height: room for two lines.
                     min-height: item.kind == 1 ? 34px : 0px;

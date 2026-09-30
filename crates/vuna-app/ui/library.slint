@@ -1,8 +1,7 @@
 // The Library page's playlists (D-023): YouTube-style playlist tiles with a stacked cover, a
 // "new playlist" tile that names the playlist in place, and drag-and-drop reordering.
 
-import { Tip } from "tip.slint";
-import { Badge, BadgeSize, ClickArea } from "buttons.slint";
+import { Badge, BadgeSize, RoundIconButton, NavTouch } from "buttons.slint";
 import { Theme, Ease, WindowResize, CardLayout } from "theme.slint";
 import { Icons } from "icons.slint";
 import { VideoDrag } from "preview.slint";
@@ -35,32 +34,29 @@ component PlaylistCard inherits Rectangle {
     callback drag(length, length);        // pointer offset since the press
     callback drop;
     property <length> cover-height: self.width * 9 / 16;
-    property <bool> hovered: ((ta.has-hover || more-ta.has-hover) && !ta.pressed) || root.lifted;
+    property <bool> hovered: ((ta.has-hover || more.hovered) && !ta.pressed) || root.lifted;
     property <bool> on-cover: ta.has-hover && ta.mouse-y < 16px + root.cover-height;
     // Guards: whichever of the release and the click comes first ends a drag, the other one
     // must not also open the playlist.
     property <bool> dragging;
     property <bool> dropped;
-    property <bool> new-tab-click;
 
-    ta := ClickArea {
+    ta := NavTouch {
         enabled: root.interactive;
+        swallow: root.dragging || root.dropped;
         mouse-cursor: root.dragging ? MouseCursor.grabbing : MouseCursor.pointer;
-        clicked => {
-            if root.dragging {
-                root.dragging = false;
-                root.dropped = true;
-                root.drop();
-            } else if !root.dropped {
-                if root.new-tab-click {
-                    root.new-tab-click = false;
-                    root.open-new();
-                } else if self.mouse-y < 16px + root.cover-height && root.tile.count != "" {
-                    root.play();
-                } else {
-                    root.open();
-                }
+        activated => {
+            if self.mouse-y < 16px + root.cover-height && root.tile.count != "" {
+                root.play();
+            } else {
+                root.open();
             }
+        }
+        open-new => {
+            root.open-new();
+        }
+        menu(x, y) => {
+            root.menu(x, y);
         }
         moved => {
             if self.pressed {
@@ -70,27 +66,20 @@ component PlaylistCard inherits Rectangle {
                 }
             }
         }
-        pointer-event(e) => {
+        pointer(e) => {
             if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
                 root.dropped = false;
-                root.new-tab-click = e.modifiers.control || e.modifiers.meta;
-            }
-            if e.button == PointerEventButton.middle && e.kind == PointerEventKind.up && root.interactive {
-                root.open-new();
             }
             if e.button == PointerEventButton.left && e.kind == PointerEventKind.up && root.dragging {
                 root.dragging = false;
                 root.dropped = true;
                 root.drop();
             }
-            if e.button == PointerEventButton.right && e.kind == PointerEventKind.up {
-                root.menu(self.at-x, self.at-y);
-            }
         }
     }
 
     VerticalLayout {
-        spacing: 10px;
+        spacing: Theme.gap-l;
         Rectangle {
             height: root.cover-height + 16px;
             // Up to two sheets behind the cover, showing the playlist's 2nd and 3rd videos,
@@ -146,7 +135,7 @@ component PlaylistCard inherits Rectangle {
                 }
                 HorizontalLayout {
                     alignment: center;
-                    spacing: 6px;
+                    spacing: Theme.gap-s;
                     opacity: root.on-cover && root.tile.count != "" && !root.lifted ? 1 : 0;
                     animate opacity { duration: Theme.hover; easing: Ease.standard; }
                     Image {
@@ -159,7 +148,7 @@ component PlaylistCard inherits Rectangle {
                     Text {
                         text: @tr("Play all");
                         color: Theme.over-fg;
-                        font-size: 14px;
+                        font-size: Theme.font-body;
                         font-weight: 600;
                         vertical-alignment: center;
                     }
@@ -175,51 +164,34 @@ component PlaylistCard inherits Rectangle {
             }
         }
         HorizontalLayout {
-            spacing: 4px;
+            spacing: Theme.gap-xs;
             VerticalLayout {
                 horizontal-stretch: 1;
-                spacing: 4px;
+                spacing: Theme.gap-xs;
                 Text {
                     text: root.tile.name;
                     color: Theme.text;
-                    font-size: 14px;
+                    font-size: Theme.font-body;
                     font-weight: 600;
                     overflow: elide;
                 }
                 Text {
                     text: root.tile.count == "" ? @tr("No videos yet") : @tr("View full playlist");
                     color: ta.has-hover && !root.on-cover ? Theme.text : Theme.text-muted;
-                    font-size: 12px;
+                    font-size: Theme.font-small;
                     overflow: elide;
                 }
             }
             // ⋮ : the playlist's menu (rename, move, delete), for those who don't right-click.
-            more := Rectangle {
-                width: 32px;
-                height: 32px;
-                border-radius: 16px;
-                background: more-ta.has-hover ? Theme.hover-strong : transparent;
+            more := RoundIconButton {
+                enabled: root.interactive;
+                tint: Theme.text;
+                icon: Icons.more;
+                label: @tr("More actions");
+                tip: @tr("Rename, move or delete this playlist");
                 opacity: root.hovered && !root.lifted ? 1 : 0;
-                animate opacity { duration: Theme.quick; }
-                Image {
-                    source: Icons.more;
-                    width: 20px;
-                    height: 20px;
-                    colorize: Theme.text;
-                }
-                more-ta := TouchArea {
-                    enabled: root.interactive;
-                    mouse-cursor: MouseCursor.pointer;
-                    accessible-role: button;
-                    accessible-label: @tr("More actions");
-                    clicked => {
-                        root.menu(more.absolute-position.x, more.absolute-position.y + more.height + 4px);
-                    }
-                }
-                Tip {
-                    hover: more-ta.has-hover && root.interactive;
-                    pressed: more-ta.pressed;
-                    text: @tr("Rename, move or delete this playlist");
+                clicked => {
+                    root.menu(self.absolute-position.x, self.absolute-position.y + self.height + 4px);
                 }
             }
         }
@@ -228,7 +200,7 @@ component PlaylistCard inherits Rectangle {
     Rectangle {
         y: 0;
         height: root.cover-height + 16px;
-        border-radius: 12px;
+        border-radius: Theme.radius-panel;
         border-width: root.drop-target ? 2.5px : 0px;
         border-color: Theme.accent-ink;
         background: root.drop-target ? Theme.accent-ink.transparentize(85%) : transparent;
@@ -264,7 +236,7 @@ component NewPlaylistCard inherits Rectangle {
     }
 
     VerticalLayout {
-        spacing: 10px;
+        spacing: Theme.gap-l;
         Rectangle {
             height: root.cover-height + 16px;
             Rectangle {
@@ -306,7 +278,7 @@ component NewPlaylistCard inherits Rectangle {
             }
         }
         VerticalLayout {
-            spacing: 4px;
+            spacing: Theme.gap-xs;
             // The title, and the name field in its place while naming (the field stays alive
             // so it can take focus before it shows).
             Rectangle {
@@ -317,7 +289,7 @@ component NewPlaylistCard inherits Rectangle {
                     visible: !root.editing;
                     text: @tr("New playlist");
                     color: Theme.text;
-                    font-size: 14px;
+                    font-size: Theme.font-body;
                     font-weight: 600;
                     overflow: elide;
                 }
@@ -333,12 +305,12 @@ component NewPlaylistCard inherits Rectangle {
                     if name.text == "": Text {
                         text: @tr("Playlist name");
                         color: Theme.text-muted;
-                        font-size: 14px;
+                        font-size: Theme.font-body;
                         vertical-alignment: center;
                     }
                     name := TextInput {
                         color: Theme.text;
-                        font-size: 14px;
+                        font-size: Theme.font-body;
                         font-weight: 600;
                         vertical-alignment: center;
                         single-line: true;
@@ -368,7 +340,7 @@ component NewPlaylistCard inherits Rectangle {
             Text {
                 text: root.editing ? @tr("Enter to create · Esc to cancel") : @tr("Name it, then add videos from any right-click menu");
                 color: Theme.text-muted;
-                font-size: 12px;
+                font-size: Theme.font-small;
                 overflow: elide;
             }
         }

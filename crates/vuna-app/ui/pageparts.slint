@@ -1,0 +1,38 @@
+// Small parts the pages share: the title of a section, the quiet "see all" link, the outlined
+// button of a page header and the big "Open a file" button.
+
+import { Icons } from "icons.slint";
+import { PillButton, PillKind } from "buttons.slint";
+import { Theme } from "theme.slint";
+
+export component OpenButton inherits PillButton {
+    kind: PillKind.filled;
+    pill-height: 40px;
+    pad: 36px;
+    icon-size: 20px;
+    font-weight: 600;
+    animated: true;
+    icon: Icons.open-folder;
+    text: @tr("Open a file");
+}
+
+export component SectionTitle inherits Text {
+    color: Theme.text;
+    font-size: Theme.font-section;
+    font-weight: 700;
+}
+
+export component LinkButton inherits PillButton {
+    kind: PillKind.ghost;
+    pill-height: 28px;
+    pad: 16px;
+    gap: 2px;
+    muted: true;
+    font-size: Theme.font-label;
+    trailing-icon: Icons.chevron-right;
+}
+
+export component GhostButton inherits PillButton {
+    pill-height: 40px;
+    pad: 28px;
+}

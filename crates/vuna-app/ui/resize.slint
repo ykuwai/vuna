@@ -1,0 +1,44 @@
+// The invisible borders around a frameless window that resize it.
+
+export component ResizeHandle inherits TouchArea {
+    in property <int> direction;
+    callback resize(int);
+    property <length> press-x;
+    property <length> press-y;
+    property <bool> resizing;
+    // Same rule as the title bar: start only once the pointer moves with the button held.
+    pointer-event(e) => {
+        if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+            self.press-x = self.mouse-x;
+            self.press-y = self.mouse-y;
+            self.resizing = false;
+        }
+    }
+    moved => {
+        if !self.resizing && (abs(self.mouse-x - self.press-x) > 2px || abs(self.mouse-y - self.press-y) > 2px) {
+            self.resizing = true;
+            root.resize(root.direction);
+        }
+    }
+}
+
+// Invisible borders for resizing a frameless window. Directions follow winit's ResizeDirection:
+// 0 E, 1 N, 2 NE, 3 NW, 4 S, 5 SE, 6 SW, 7 W.
+export component ResizeBorders {
+    in property <length> edge: 6px;
+    /// The window buttons at the top right own their corner: the top and right edges give way
+    /// to them, so the close button reaches the very corner of the window (D-068).
+    in property <length> caption-w: 0px;
+    in property <length> caption-h: 0px;
+    callback resize(int);
+    width: 100%;
+    height: 100%;
+
+    ResizeHandle { x: 0; y: root.edge; width: root.edge; height: parent.height - 2 * root.edge; direction: 7; mouse-cursor: MouseCursor.ew-resize; resize(d) => { root.resize(d); } }
+    ResizeHandle { x: parent.width - root.edge; y: root.caption-h; width: root.edge; height: parent.height - root.caption-h - root.edge; direction: 0; mouse-cursor: MouseCursor.ew-resize; resize(d) => { root.resize(d); } }
+    ResizeHandle { x: root.edge; y: 0; width: parent.width - root.edge - max(root.edge, root.caption-w); height: root.edge; direction: 1; mouse-cursor: MouseCursor.ns-resize; resize(d) => { root.resize(d); } }
+    ResizeHandle { x: root.edge; y: parent.height - root.edge; width: parent.width - 2 * root.edge; height: root.edge; direction: 4; mouse-cursor: MouseCursor.ns-resize; resize(d) => { root.resize(d); } }
+    ResizeHandle { x: 0; y: 0; width: root.edge * 2; height: root.edge * 2; direction: 3; mouse-cursor: MouseCursor.nwse-resize; resize(d) => { root.resize(d); } }
+    ResizeHandle { x: 0; y: parent.height - root.edge * 2; width: root.edge * 2; height: root.edge * 2; direction: 6; mouse-cursor: MouseCursor.nesw-resize; resize(d) => { root.resize(d); } }
+    ResizeHandle { x: parent.width - root.edge * 2; y: parent.height - root.edge * 2; width: root.edge * 2; height: root.edge * 2; direction: 5; mouse-cursor: MouseCursor.nwse-resize; resize(d) => { root.resize(d); } }
+}

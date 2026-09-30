@@ -1,0 +1,169 @@
+// Small notes over the window that never take input: the card carried to a playlist, the
+// bezel after a shortcut, and the note that an AI assistant made a change.
+
+import { Ease, Theme } from "theme.slint";
+import { Icons } from "icons.slint";
+import { VideoDrag } from "preview.slint";
+
+export component Toasts inherits Rectangle {
+    // Where the video sits, so the notes stay centered on it.
+    in property <length> left-shown;
+    in property <length> panel-shown;
+    in property <length> top-inset;
+    in property <bool> has-media;
+    // Center "bezel" feedback after a shortcut; `bezel-seq` goes up for each new flash.
+    in property <image> bezel-icon;
+    in property <string> bezel-text;
+    in property <int> bezel-seq;
+    // Goes up whenever an AI assistant changed something.
+    in property <int> ai-seq;
+
+    // ---- a video card carried to a playlist: a small copy follows the pointer ----
+    Rectangle {
+        x: VideoDrag.x + 14px;
+        y: VideoDrag.y + 12px;
+        width: 128px;
+        height: ghost-col.preferred-height;
+        // Files dropped from another app only borrow the rows' hit test (drop.rs).
+        visible: VideoDrag.active && VideoDrag.section != -99;
+        ghost-col := VerticalLayout {
+            spacing: Theme.gap-s;
+            Rectangle {
+                height: 72px;
+                border-radius: Theme.radius-control;
+                clip: true;
+                background: Theme.surface-raised;
+                border-width: VideoDrag.target >= 0 ? 2px : 0px;
+                border-color: Theme.accent-ink;
+                drop-shadow-blur: 18px;
+                drop-shadow-offset-y: 6px;
+                drop-shadow-color: Theme.shadow;
+                opacity: 0.92;
+                if VideoDrag.has-thumb: Image {
+                    width: parent.width;
+                    height: parent.height;
+                    source: VideoDrag.thumb;
+                    image-fit: cover;
+                }
+                if !VideoDrag.has-thumb: Image {
+                    source: Icons.movie;
+                    width: 26px;
+                    height: 26px;
+                    colorize: Theme.glyph-faint;
+                }
+            }
+            Rectangle {
+                height: 24px;
+                width: min(260px, hint.preferred-width + 20px);
+                border-radius: self.height / 2;
+                background: VideoDrag.target >= 0 ? Theme.accent-fill : Theme.pill;
+                hint := Text {
+                    text: VideoDrag.target >= 0 ? @tr("Add to “{}”", VideoDrag.target-name) : @tr("Drop on a playlist");
+                    color: VideoDrag.target >= 0 ? Theme.on-accent : Theme.over-fg;
+                    font-size: Theme.font-small;
+                    font-weight: 600;
+                    overflow: elide;
+                }
+            }
+        }
+    }
+
+    // ---- center bezel (shortcut feedback) ----
+    bezel := Rectangle {
+        property <bool> on: false;
+        // Only playback feedback has an icon; a plain note shows its text alone (App::note).
+        visible: root.bezel-icon.width > 0;
+        x: root.left-shown + (root.width - root.left-shown - root.panel-shown - self.width) / 2;
+        y: root.top-inset + (root.height - root.top-inset - self.height) / 2;
+        width: 76px;
+        height: 76px;
+        border-radius: self.height / 2;
+        background: Theme.over-bezel;
+        opacity: self.on ? 1 : 0;
+        animate opacity { duration: self.on ? 60ms : 500ms; easing: Ease.decelerate; }
+        Image {
+            source: root.bezel-icon;
+            width: 36px;
+            height: 36px;
+            colorize: Theme.over-fg;
+        }
+    }
+    bezel-label := Rectangle {
+        visible: root.bezel-text != "";
+        y: root.top-inset + 48px;
+        x: root.left-shown + (root.width - root.left-shown - root.panel-shown - self.width) / 2;
+        width: bezel-text.preferred-width + 28px;
+        height: 36px;
+        border-radius: self.height / 2;
+        background: Theme.over-scrim;
+        opacity: bezel.on ? 1 : 0;
+        animate opacity { duration: bezel.on ? 60ms : 500ms; easing: Ease.decelerate; }
+        bezel-text := Text {
+            text: root.bezel-text;
+            color: Theme.over-fg;
+            font-size: Theme.font-lead;
+            font-weight: 500;
+        }
+    }
+    bezel-timer := Timer {
+        interval: 450ms;
+        running: false;
+        triggered => {
+            bezel.on = false;
+            self.running = false;
+        }
+    }
+    changed bezel-seq => {
+        bezel.on = true;
+        bezel-timer.running = false;
+        bezel-timer.running = true;
+    }
+
+    // ---- "an AI assistant did this" (MCP): a quiet note at the top right ----
+    ai-note := Rectangle {
+        property <bool> on: false;
+        x: root.width - root.panel-shown - self.width - 16px;
+        y: root.top-inset + (root.has-media ? 60px : 12px) + (self.on ? 0px : -6px);
+        animate y { duration: Theme.show; easing: Ease.decelerate; }
+        width: ai-row.preferred-width + 24px;
+        height: 32px;
+        border-radius: self.height / 2;
+        background: Theme.pill;
+        border-width: 1px;
+        border-color: Theme.over-hover;
+        opacity: self.on ? 1 : 0;
+        visible: self.opacity > 0;
+        animate opacity { duration: self.on ? Theme.show : 600ms; easing: Ease.decelerate; }
+        ai-row := HorizontalLayout {
+            padding-left: Theme.pad-control;
+            padding-right: Theme.pad-control;
+            spacing: Theme.gap-m;
+            Image {
+                source: Icons.assistant;
+                width: 16px;
+                height: 16px;
+                y: (parent.height - 16px) / 2;
+                colorize: Theme.accent;
+            }
+            Text {
+                text: @tr("An AI assistant made a change");
+                color: Theme.over-text;
+                font-size: Theme.font-small;
+                vertical-alignment: center;
+            }
+        }
+    }
+    ai-timer := Timer {
+        interval: 2500ms;
+        running: false;
+        triggered => {
+            ai-note.on = false;
+            self.running = false;
+        }
+    }
+    changed ai-seq => {
+        ai-note.on = true;
+        ai-timer.running = false;
+        ai-timer.running = true;
+    }
+}
