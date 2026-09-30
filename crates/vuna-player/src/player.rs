@@ -92,6 +92,7 @@ impl Player {
             set_optional(&init, "hwdec", "auto-safe");
             set_optional(&init, "sub-auto", "fuzzy");
             set_optional(&init, "volume-max", 100);
+            // Debug switch: `VUNA_MPV_LOG=<file>` makes mpv write its log there.
             if let Ok(path) = std::env::var("VUNA_MPV_LOG") {
                 set_optional(&init, "log-file", path.as_str());
             }
@@ -441,9 +442,7 @@ impl Player {
     fn toggle_subtitle(&self) -> libmpv2::Result<()> {
         let st = self.shared.state().clone();
         match st.selected(TrackKind::Subtitle) {
-            Some(_) => self
-                .mpv
-                .set_property("sub-visibility", !st.subtitle_visible),
+            Some(_) => self.set_flag_async("sub-visibility", !st.subtitle_visible),
             None => match st.tracks_of(TrackKind::Subtitle).next() {
                 Some(first) => {
                     self.set_async("sid", first.id)?;
@@ -468,7 +467,9 @@ impl Drop for Player {
 
 impl Shared {
     fn state(&self) -> MutexGuard<'_, PlayerState> {
-        self.state.lock().unwrap_or_else(|e| e.into_inner())
+        self.state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 }
 
@@ -503,7 +504,6 @@ fn event_loop(client: &Mpv, shared: Arc<Shared>) {
                 shared.state().eof = false;
                 true
             }
-            Ok(Event::EndFile(_)) => false,
             Ok(_) => false,
             Err(e) => {
                 tracing::debug!("mpv event error: {e}");
@@ -672,21 +672,36 @@ mod tests {
         });
     }
 
-    /// Waits until `CLIP` plays and returns its first position past 0.05 s; `None` on timeout.
-    fn first_position(player: &Player) -> Option<f64> {
+    /// Waits until `check` holds for the player's state; false on timeout.
+    fn wait_for(player: &Player, check: impl Fn(&PlayerState) -> bool) -> bool {
+        wait_until(|| check(&player.state()))
+    }
+
+    fn wait_until(check: impl Fn() -> bool) -> bool {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
         while std::time::Instant::now() < deadline {
-            let st = player.state();
+            if check() {
+                return true;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        false
+    }
+
+    /// Waits until `CLIP` plays and returns its first position past 0.05 s; `None` on timeout.
+    fn first_position(player: &Player) -> Option<f64> {
+        let position = std::cell::Cell::new(None);
+        wait_for(player, |st| {
             let playing = st
                 .media
                 .as_ref()
                 .is_some_and(|m| m.path.to_string_lossy().starts_with("av://lavfi"));
             if playing && st.position > 0.05 {
-                return Some(st.position);
+                position.set(Some(st.position));
             }
-            std::thread::sleep(std::time::Duration::from_millis(20));
-        }
-        None
+            position.get().is_some()
+        });
+        position.get()
     }
 
     /// Whether this libmpv plays `CLIP` at all (a plain open, on a throwaway player). The tests
@@ -724,18 +739,6 @@ mod tests {
         open(&player, CLIP, None);
         let pos = first_position(&player).expect("the next file plays");
         assert!(pos < 3.0, "the next file started at {pos}");
-    }
-
-    /// Waits until `check` holds for the player's state; false on timeout.
-    fn wait_for(player: &Player, check: impl Fn(&PlayerState) -> bool) -> bool {
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        while std::time::Instant::now() < deadline {
-            if check(&player.state()) {
-                return true;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(20));
-        }
-        false
     }
 
     #[test]
@@ -823,11 +826,7 @@ mod tests {
         assert!(first_position(&player).is_some());
         assert!(!player.is_idle(), "playing");
         player.apply(PlayerCommand::Stop);
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        while !player.is_idle() && std::time::Instant::now() < deadline {
-            std::thread::sleep(std::time::Duration::from_millis(20));
-        }
-        assert!(player.is_idle(), "idle after stop");
+        assert!(wait_until(|| player.is_idle()), "idle after stop");
     }
 
     /// mpv answers every async command with a reply event on the handle that sent it. Those
@@ -862,6 +861,32 @@ mod tests {
         assert!(wait_for(&player, |st| st.paused), "pause did not follow");
         player.apply(PlayerCommand::Play);
         assert!(wait_for(&player, |st| !st.paused), "play did not follow");
+    }
+
+    #[test]
+    fn toggle_subtitle_flips_visibility_and_selects_a_track() {
+        let srt = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/clip-4k.srt");
+        if !lavfi_plays() || !srt.exists() {
+            eprintln!("skipping: lavfi or {} missing", srt.display());
+            return;
+        }
+        let player = headless_player();
+        open(&player, CLIP, None);
+        assert!(first_position(&player).is_some());
+        player.add_subtitle(&srt);
+        let sub = |st: &PlayerState| st.selected(TrackKind::Subtitle).is_some();
+        assert!(wait_for(&player, |st| sub(st) && st.subtitle_visible));
+        player.apply(PlayerCommand::ToggleSubtitle);
+        assert!(wait_for(&player, |st| !st.subtitle_visible), "hidden");
+        player.apply(PlayerCommand::ToggleSubtitle);
+        assert!(wait_for(&player, |st| st.subtitle_visible), "shown again");
+        // Deselected: toggling picks the first track and shows it.
+        player.apply(PlayerCommand::SetSubtitle(TrackSelection::Off));
+        assert!(wait_for(&player, |st| !sub(st)));
+        player.apply(PlayerCommand::SetSubtitleVisible(false));
+        assert!(wait_for(&player, |st| !st.subtitle_visible));
+        player.apply(PlayerCommand::ToggleSubtitle);
+        assert!(wait_for(&player, |st| sub(st) && st.subtitle_visible));
     }
 
     #[test]
