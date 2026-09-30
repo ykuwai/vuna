@@ -4,6 +4,8 @@
 //! The entry points below are the agreed interface between the sidebar UI (which calls them)
 //! and the behaviour (which implements them). Their signatures must not change.
 
+#![allow(dead_code)] // Until the sidebar and the tab behaviour call these.
+
 use super::App;
 
 impl App {
