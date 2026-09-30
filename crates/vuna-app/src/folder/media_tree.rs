@@ -1,0 +1,745 @@
+//! Which folders hold media, and how a chain of single-child folders shows as one entry (D-081).
+//!
+//! A folder counts when a media file lies directly in it or anywhere below it. The search is
+//! bounded (depth, directory entries, time) and a bound that is hit answers "unknown", which
+//! shows the folder: nothing is hidden on a guess. Everything here blocks on the disk, so it
+//! runs on worker threads only.
+
+use super::{MediaKind, MediaKinds, file_name, is_media_file, subfolders};
+use std::collections::{HashMap, VecDeque};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Mutex, OnceLock};
+use std::time::{Duration, Instant, SystemTime};
+
+/// Folders the operating systems and NAS boxes keep for themselves. They never count as media
+/// and are never listed while folders without media are hidden. Compared without case.
+const SYSTEM_FOLDERS: &[&str] = &[
+    "$RECYCLE.BIN",
+    "System Volume Information",
+    "lost+found",
+    "FOUND.000",
+    ".Trashes",
+    ".Spotlight-V100",
+    ".fseventsd",
+    "@eaDir",
+    "#recycle",
+];
+
+/// How long an answer stays good when the folder's own modified time does not change (a file
+/// added deep inside does not touch the folders above it).
+const CACHE_TTL: Duration = Duration::from_secs(20);
+
+/// The longest chain followed into one entry.
+const MAX_CHAIN: usize = 32;
+
+/// Whether vuna may look inside `dir` on its own. One hook for later: a removable device is
+/// not crawled unasked.
+pub fn scan_allowed(_dir: &Path) -> bool {
+    true
+}
+
+pub fn is_system_folder(name: &str) -> bool {
+    SYSTEM_FOLDERS.iter().any(|s| s.eq_ignore_ascii_case(name))
+}
+
+/// What a bounded search found in a folder's subtree.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Media {
+    Yes,
+    No,
+    /// A bound ran out before the whole subtree was seen.
+    Unknown,
+}
+
+impl Media {
+    /// Only a certain "no" hides a folder.
+    pub fn shown(self) -> bool {
+        self != Media::No
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Limits {
+    pub depth: usize,
+    /// Directory entries read in one query.
+    pub entries: usize,
+    /// Time for one query.
+    pub time: Duration,
+    /// How long an answer is kept.
+    pub ttl: Duration,
+}
+
+impl Default for Limits {
+    fn default() -> Self {
+        Limits {
+            depth: 8,
+            entries: 4000,
+            time: Duration::from_millis(1500),
+            ttl: CACHE_TTL,
+        }
+    }
+}
+
+/// What one search of a folder's subtree learned. It answers every kind at once: kinds not
+/// in `found` are absent when `complete` (the whole subtree was seen), else not known.
+struct Cached {
+    modified: SystemTime,
+    at: Instant,
+    found: MediaKinds,
+    complete: bool,
+}
+
+pub struct Scanner {
+    limits: Limits,
+    cache: Mutex<HashMap<PathBuf, Cached>>,
+    /// Searches that went to the disk.
+    searches: AtomicUsize,
+}
+
+/// The scanner the app uses (its cache lives as long as the process).
+pub fn shared() -> &'static Scanner {
+    static SHARED: OnceLock<Scanner> = OnceLock::new();
+    SHARED.get_or_init(|| Scanner::new(Limits::default()))
+}
+
+/// A folder with what it shows as: the folders of a single-child chain, top to deepest.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Chain {
+    pub head: PathBuf,
+    /// Where the entry leads: the first folder with media of its own or with more than one
+    /// folder to show.
+    pub deepest: PathBuf,
+    pub names: Vec<String>,
+    /// How many folders `deepest` has to show.
+    pub folders: usize,
+}
+
+impl Chain {
+    /// `dir` on its own, no compaction and no filtering.
+    pub fn plain(dir: &Path) -> Chain {
+        Chain {
+            head: dir.to_path_buf(),
+            deepest: dir.to_path_buf(),
+            names: vec![file_name(dir)],
+            folders: subfolders(dir).len(),
+        }
+    }
+
+    /// The entry's name fitted to `max_width` columns.
+    pub fn label(&self, max_width: usize) -> String {
+        compact_label(&self.names, max_width)
+    }
+}
+
+/// A sidebar tree row's data: a folder (or chain) below an expanded one.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TreeNode {
+    pub head: PathBuf,
+    /// What the row opens and expands.
+    pub path: PathBuf,
+    pub names: Vec<String>,
+    /// The row has children to show (a chevron), as far as it is known.
+    pub has_children: bool,
+    /// False for a folder known to hold no media. The window still shows it while the page
+    /// being viewed is inside it.
+    pub visible: bool,
+}
+
+impl TreeNode {
+    fn of(chain: Chain) -> TreeNode {
+        TreeNode {
+            has_children: chain.folders > 0,
+            head: chain.head,
+            path: chain.deepest,
+            names: chain.names,
+            visible: true,
+        }
+    }
+
+    fn unknown(path: PathBuf, has_children: bool, visible: bool) -> TreeNode {
+        TreeNode {
+            names: vec![file_name(&path)],
+            head: path.clone(),
+            path,
+            has_children,
+            visible,
+        }
+    }
+
+    /// The row's name fitted to `max_width` columns.
+    pub fn label(&self, max_width: usize) -> String {
+        compact_label(&self.names, max_width)
+    }
+}
+
+/// The sidebar tree's rows below each folder that was listed.
+pub type TreeChildren = HashMap<PathBuf, Vec<TreeNode>>;
+
+/// The subfolders of `dir` as they are before anything is known: all of them, with a chevron.
+pub fn raw_nodes(dir: &Path) -> Vec<TreeNode> {
+    subfolders(dir)
+        .into_iter()
+        .map(|p| TreeNode::unknown(p, true, true))
+        .collect()
+}
+
+/// The subfolders of `dir` as rows. With `tidy`, folders without media are flagged and chains
+/// are compacted; without it every folder is a row of its own, as it always was.
+pub fn tree_nodes(dir: &Path, tidy: bool, kinds: MediaKinds, deadline: Instant) -> Vec<TreeNode> {
+    let scanner = shared();
+    subfolders(dir)
+        .into_iter()
+        .map(|p| {
+            if !tidy {
+                let has_children = !subfolders(&p).is_empty();
+                return TreeNode::unknown(p, has_children, true);
+            }
+            if is_system_folder(&file_name(&p)) || !scanner.media_below(&p, kinds, deadline).shown()
+            {
+                return TreeNode::unknown(p, false, false);
+            }
+            TreeNode::of(scanner.chain(&p, kinds, deadline))
+        })
+        .collect()
+}
+
+/// The entries of a folder page: `dir`'s subfolders, in name order. With `tidy`, without the
+/// ones that hold no media, and chains compacted.
+pub fn page_entries(dir: &Path, tidy: bool, kinds: MediaKinds, deadline: Instant) -> Vec<Chain> {
+    if !tidy {
+        return subfolders(dir).iter().map(|p| Chain::plain(p)).collect();
+    }
+    let scanner = shared();
+    scanner
+        .visible_subfolders(dir, kinds, deadline)
+        .iter()
+        .map(|p| scanner.chain(p, kinds, deadline))
+        .collect()
+}
+
+impl Scanner {
+    pub fn new(limits: Limits) -> Self {
+        Scanner {
+            limits,
+            cache: Mutex::default(),
+            searches: AtomicUsize::new(0),
+        }
+    }
+
+    /// Forgets every answer (a setting changed).
+    pub fn forget_all(&self) {
+        self.cache.lock().unwrap_or_else(|e| e.into_inner()).clear();
+    }
+
+    /// Whether a file of one of `kinds` lies in `dir` or below it, within the limits and before
+    /// `deadline`. Symlinked folders are not followed (a directory entry's own type says
+    /// "symlink"), which also rules out loops.
+    pub fn media_below(&self, dir: &Path, kinds: MediaKinds, deadline: Instant) -> Media {
+        if !scan_allowed(dir) {
+            return Media::Unknown;
+        }
+        let modified = std::fs::metadata(dir).and_then(|m| m.modified()).ok();
+        if let Some(modified) = modified
+            && let Some(hit) = self.cached(dir, modified, kinds)
+        {
+            return hit;
+        }
+        self.searches.fetch_add(1, Ordering::Relaxed);
+        let (answer, found, complete) = self.search(dir, kinds, deadline);
+        if let Some(modified) = modified
+            && (complete || !found.is_empty())
+        {
+            self.cache.lock().unwrap_or_else(|e| e.into_inner()).insert(
+                dir.to_path_buf(),
+                Cached {
+                    modified,
+                    at: Instant::now(),
+                    found,
+                    complete,
+                },
+            );
+        }
+        answer
+    }
+
+    fn cached(&self, dir: &Path, modified: SystemTime, kinds: MediaKinds) -> Option<Media> {
+        let cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
+        let c = cache.get(dir)?;
+        if c.modified != modified || c.at.elapsed() >= self.limits.ttl {
+            return None;
+        }
+        if c.found.overlaps(kinds) {
+            Some(Media::Yes)
+        } else if c.complete {
+            Some(Media::No)
+        } else {
+            None
+        }
+    }
+
+    /// How many searches went to the disk (the rest were answered from memory).
+    pub fn searches(&self) -> usize {
+        self.searches.load(Ordering::Relaxed)
+    }
+
+    /// Breadth first, so the shallow media is found first; stops at the first file of `kinds`.
+    /// Gives the answer, every kind seen on the way, and whether the whole subtree was seen.
+    fn search(
+        &self,
+        root: &Path,
+        kinds: MediaKinds,
+        deadline: Instant,
+    ) -> (Media, MediaKinds, bool) {
+        let deadline = deadline.min(Instant::now() + self.limits.time);
+        let mut queue = VecDeque::from([(root.to_path_buf(), 0usize)]);
+        let mut read = 0usize;
+        let mut found = MediaKinds::NONE;
+        let mut unexplored = false;
+        while let Some((dir, depth)) = queue.pop_front() {
+            if Instant::now() >= deadline {
+                return (Media::Unknown, found, false);
+            }
+            let Ok(entries) = std::fs::read_dir(&dir) else {
+                continue;
+            };
+            for entry in entries.filter_map(|e| e.ok()) {
+                read += 1;
+                if read > self.limits.entries {
+                    return (Media::Unknown, found, false);
+                }
+                let Ok(kind) = entry.file_type() else {
+                    continue;
+                };
+                if kind.is_file() {
+                    if let Some(k) = MediaKind::of(&entry.path()) {
+                        found = found.union(MediaKinds::of(k));
+                        if kinds.overlaps(found) {
+                            return (Media::Yes, found, false);
+                        }
+                    }
+                } else if kind.is_dir() {
+                    let name = entry.file_name().to_string_lossy().into_owned();
+                    if name.starts_with('.') || is_system_folder(&name) {
+                        continue;
+                    }
+                    if depth >= self.limits.depth {
+                        unexplored = true;
+                    } else {
+                        queue.push_back((entry.path(), depth + 1));
+                    }
+                }
+            }
+        }
+        if unexplored {
+            (Media::Unknown, found, false)
+        } else {
+            (Media::No, found, true)
+        }
+    }
+
+    /// The readable, non-hidden subfolders of `dir` that are worth showing: not system
+    /// folders, and holding media as far as is known.
+    pub fn visible_subfolders(
+        &self,
+        dir: &Path,
+        kinds: MediaKinds,
+        deadline: Instant,
+    ) -> Vec<PathBuf> {
+        subfolders(dir)
+            .into_iter()
+            .filter(|p| !is_system_folder(&file_name(p)))
+            .filter(|p| self.media_below(p, kinds, deadline).shown())
+            .collect()
+    }
+
+    /// Follows `head` down while a folder has no media of its own and exactly one folder to
+    /// show. `head` itself is taken as shown.
+    pub fn chain(&self, head: &Path, kinds: MediaKinds, deadline: Instant) -> Chain {
+        let mut names = vec![file_name(head)];
+        let mut current = head.to_path_buf();
+        loop {
+            let subs = self.visible_subfolders(&current, kinds, deadline);
+            if subs.len() != 1 || names.len() >= MAX_CHAIN || has_direct_media(&current, kinds) {
+                return Chain {
+                    head: head.to_path_buf(),
+                    folders: subs.len(),
+                    deepest: current,
+                    names,
+                };
+            }
+            current = subs.into_iter().next().unwrap_or_default();
+            names.push(file_name(&current));
+        }
+    }
+}
+
+/// A file of one of `kinds` lies directly in `dir`.
+fn has_direct_media(dir: &Path, kinds: MediaKinds) -> bool {
+    std::fs::read_dir(dir).is_ok_and(|entries| {
+        entries
+            .filter_map(|e| e.ok())
+            .any(|e| e.file_type().is_ok_and(|t| t.is_file()) && is_media_file(&e.path(), kinds))
+    })
+}
+
+/// Columns a character takes: two for the wide scripts (Japanese and so on).
+fn width(c: char) -> usize {
+    if c as u32 >= 0x2E80 { 2 } else { 1 }
+}
+
+fn text_width(s: &str) -> usize {
+    s.chars().map(width).sum()
+}
+
+/// `s` cut in the middle with "…" to fit `max` columns.
+fn middle(s: &str, max: usize) -> String {
+    if text_width(s) <= max {
+        return s.to_owned();
+    }
+    let budget = max.saturating_sub(1);
+    let (mut head, mut tail) = (String::new(), Vec::new());
+    let mut used = 0;
+    let mut front = s.chars();
+    let mut back = s.chars().rev();
+    loop {
+        let Some(c) = front.next().filter(|c| used + width(*c) <= budget) else {
+            break;
+        };
+        used += width(c);
+        head.push(c);
+        let Some(c) = back.next().filter(|c| used + width(*c) <= budget) else {
+            break;
+        };
+        used += width(c);
+        tail.push(c);
+    }
+    tail.reverse();
+    format!("{head}…{}", tail.into_iter().collect::<String>())
+}
+
+/// `A / B / C` fitted to `max` columns: long names are cut in the middle first, and when that
+/// is not enough the steps in between give way to "…" (the first and the last stay).
+pub fn compact_label(names: &[String], max: usize) -> String {
+    const SEP: &str = " / ";
+    let full = names.join(SEP);
+    if names.len() < 2 || text_width(&full) <= max {
+        return middle(&full, max);
+    }
+    let n = names.len();
+    let share = max.saturating_sub(SEP.len() * (n - 1)) / n;
+    if share >= 6 {
+        let cut: Vec<String> = names.iter().map(|s| middle(s, share)).collect();
+        let joined = cut.join(SEP);
+        if text_width(&joined) <= max {
+            return joined;
+        }
+    }
+    let share = max.saturating_sub(SEP.len() * 2 + 1) / 2;
+    [
+        middle(&names[0], share),
+        "…".to_owned(),
+        middle(&names[n - 1], share),
+    ]
+    .join(SEP)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    const V: MediaKinds = MediaKinds::VIDEO;
+
+    fn touch(path: &Path) {
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(path, b"x").unwrap();
+    }
+
+    fn far() -> Instant {
+        Instant::now() + Duration::from_secs(30)
+    }
+
+    /// The AVCHD layout of a camcorder card, plus a few other shapes.
+    fn card() -> tempfile::TempDir {
+        let tmp = tempfile::tempdir().unwrap();
+        let r = tmp.path();
+        touch(&r.join("PRIVATE/AVCHD/BDMV/STREAM/00001.mp4"));
+        for d in ["CLIPINF", "PLAYLIST", "BACKUP", "AVCHDTN"] {
+            touch(&r.join("PRIVATE/AVCHD/BDMV").join(d).join("00001.CPI"));
+        }
+        touch(&r.join("DCIM/100MSDCF/a.mp4"));
+        touch(&r.join("DCIM/100MSDCF/photo.jpg"));
+        fs::create_dir_all(r.join("empty")).unwrap();
+        touch(&r.join("texts/notes.txt"));
+        touch(&r.join("deep/a/b/c/d/e/f.mp4"));
+        touch(&r.join("mixed/one/x.mp4"));
+        touch(&r.join("mixed/two/y.mp4"));
+        tmp
+    }
+
+    #[test]
+    fn folders_without_media_are_hidden_and_chains_are_compacted() {
+        let tmp = card();
+        let entries = page_entries(tmp.path(), true, V, far());
+        let labels: Vec<String> = entries.iter().map(|c| c.names.join(" / ")).collect();
+        assert_eq!(
+            labels,
+            [
+                "DCIM / 100MSDCF",
+                "deep / a / b / c / d / e",
+                "mixed",
+                "PRIVATE / AVCHD / BDMV / STREAM",
+            ]
+        );
+        let avchd = &entries[3];
+        assert_eq!(avchd.head, tmp.path().join("PRIVATE"));
+        assert_eq!(avchd.deepest, tmp.path().join("PRIVATE/AVCHD/BDMV/STREAM"));
+        assert_eq!(avchd.folders, 0);
+        // "mixed" has two branches, so the chain stops there and it shows two folders.
+        assert_eq!(entries[2].deepest, tmp.path().join("mixed"));
+        assert_eq!(entries[2].folders, 2);
+    }
+
+    #[test]
+    fn a_folder_with_media_of_its_own_ends_the_chain() {
+        let tmp = tempfile::tempdir().unwrap();
+        touch(&tmp.path().join("a/b/x.mp4"));
+        touch(&tmp.path().join("a/b/c/y.mp4"));
+        let chain = Scanner::new(Limits::default()).chain(&tmp.path().join("a"), V, far());
+        assert_eq!(chain.deepest, tmp.path().join("a/b"));
+        assert_eq!(chain.names, ["a", "b"]);
+        assert_eq!(chain.folders, 1);
+    }
+
+    #[test]
+    fn with_the_setting_off_every_folder_is_listed_as_it_is() {
+        let tmp = card();
+        let entries = page_entries(tmp.path(), false, V, far());
+        let labels: Vec<_> = entries.iter().map(|c| c.names.join("/")).collect();
+        assert_eq!(
+            labels,
+            ["DCIM", "deep", "empty", "mixed", "PRIVATE", "texts"]
+        );
+        assert!(entries.iter().all(|c| c.head == c.deepest));
+        let nodes = tree_nodes(tmp.path(), false, V, far());
+        assert_eq!(nodes.len(), 6);
+        assert!(nodes.iter().all(|n| n.visible && n.head == n.path));
+        // A leaf has no chevron; only `empty` and `texts` have no folders.
+        let leaves: Vec<_> = nodes
+            .iter()
+            .filter(|n| !n.has_children)
+            .map(|n| n.names[0].as_str())
+            .collect();
+        assert_eq!(leaves, ["empty", "texts"]);
+    }
+
+    #[test]
+    fn tree_nodes_flag_the_empty_ones_and_lead_chains_to_their_end() {
+        let tmp = card();
+        let nodes = tree_nodes(tmp.path(), true, V, far());
+        let hidden: Vec<_> = nodes
+            .iter()
+            .filter(|n| !n.visible)
+            .map(|n| n.names[0].as_str())
+            .collect();
+        assert_eq!(hidden, ["empty", "texts"]);
+        let private = nodes.iter().find(|n| n.head.ends_with("PRIVATE")).unwrap();
+        assert!(private.path.ends_with("PRIVATE/AVCHD/BDMV/STREAM"));
+        assert!(!private.has_children);
+        let mixed = nodes.iter().find(|n| n.head.ends_with("mixed")).unwrap();
+        assert!(mixed.has_children);
+    }
+
+    #[test]
+    fn system_and_dot_folders_never_count() {
+        let tmp = tempfile::tempdir().unwrap();
+        let r = tmp.path();
+        touch(&r.join("$RECYCLE.BIN/S-1/old.mp4"));
+        touch(&r.join("$Recycle.Bin/old.mp4"));
+        touch(&r.join("@eaDir/thumb.mp4"));
+        touch(&r.join(".hidden/x.mp4"));
+        touch(&r.join("plain/lost+found/x.mp4"));
+        let s = Scanner::new(Limits::default());
+        assert_eq!(s.media_below(r, V, far()), Media::No);
+        assert_eq!(s.media_below(&r.join("plain"), V, far()), Media::No);
+        assert!(page_entries(r, true, V, far()).is_empty());
+        touch(&r.join("plain/real.mp4"));
+        s.forget_all();
+        assert_eq!(s.media_below(r, V, far()), Media::Yes);
+    }
+
+    #[test]
+    fn the_depth_limit_answers_unknown_and_shows_the_folder() {
+        let tmp = tempfile::tempdir().unwrap();
+        let s = Scanner::new(Limits {
+            depth: 3,
+            ..Limits::default()
+        });
+        touch(&tmp.path().join("a/b/c/d/e/x.mp4"));
+        // The media lies deeper than the limit: unknown, so shown.
+        let a = tmp.path().join("a");
+        assert_eq!(s.media_below(&a, V, far()), Media::Unknown);
+        assert!(s.media_below(&a, V, far()).shown());
+        // Within the limit and empty all the way down: a certain no.
+        fs::create_dir_all(tmp.path().join("z/y")).unwrap();
+        assert_eq!(s.media_below(&tmp.path().join("z"), V, far()), Media::No);
+    }
+
+    #[test]
+    fn the_entry_budget_answers_unknown() {
+        let tmp = tempfile::tempdir().unwrap();
+        for i in 0..30 {
+            touch(&tmp.path().join(format!("f{i}.txt")));
+        }
+        let s = Scanner::new(Limits {
+            entries: 10,
+            ..Limits::default()
+        });
+        assert_eq!(s.media_below(tmp.path(), V, far()), Media::Unknown);
+        let s = Scanner::new(Limits::default());
+        assert_eq!(s.media_below(tmp.path(), V, far()), Media::No);
+    }
+
+    #[test]
+    fn a_spent_deadline_answers_unknown_and_is_not_remembered() {
+        let tmp = tempfile::tempdir().unwrap();
+        fs::create_dir_all(tmp.path().join("a")).unwrap();
+        let s = Scanner::new(Limits::default());
+        assert_eq!(s.media_below(tmp.path(), V, Instant::now()), Media::Unknown);
+        assert_eq!(s.media_below(tmp.path(), V, far()), Media::No);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn symlinked_folders_are_not_followed_so_loops_end() {
+        let tmp = tempfile::tempdir().unwrap();
+        let r = tmp.path();
+        fs::create_dir_all(r.join("a/b")).unwrap();
+        std::os::unix::fs::symlink(r, r.join("a/b/loop")).unwrap();
+        std::os::unix::fs::symlink(r.join("a"), r.join("a/self")).unwrap();
+        let s = Scanner::new(Limits::default());
+        assert_eq!(s.media_below(r, V, far()), Media::No);
+        // Media only reachable through a link does not count either.
+        let other = tempfile::tempdir().unwrap();
+        touch(&other.path().join("v.mp4"));
+        std::os::unix::fs::symlink(other.path(), r.join("a/link")).unwrap();
+        s.forget_all();
+        assert_eq!(s.media_below(r, V, far()), Media::No);
+    }
+
+    #[test]
+    fn answers_are_cached_until_the_folder_changes_or_they_are_forgotten() {
+        let tmp = tempfile::tempdir().unwrap();
+        let r = tmp.path();
+        fs::create_dir_all(r.join("a/sub")).unwrap();
+        let a = r.join("a");
+        let s = Scanner::new(Limits::default());
+        assert_eq!(s.media_below(&a, V, far()), Media::No);
+        // The folder itself changed: asked again.
+        std::thread::sleep(Duration::from_millis(30));
+        touch(&a.join("x.mp4"));
+        assert_eq!(s.media_below(&a, V, far()), Media::Yes);
+        fs::remove_file(a.join("x.mp4")).unwrap();
+        s.forget_all();
+        assert_eq!(s.media_below(r, V, far()), Media::No);
+        // A change deeper down leaves the folders above it alone: the old answer stands
+        // until it is forgotten (or expires).
+        std::thread::sleep(Duration::from_millis(30));
+        touch(&a.join("sub/y.mp4"));
+        assert_eq!(s.media_below(r, V, far()), Media::No);
+        s.forget_all();
+        assert_eq!(s.media_below(r, V, far()), Media::Yes);
+    }
+
+    #[test]
+    fn expired_answers_are_asked_again() {
+        let tmp = tempfile::tempdir().unwrap();
+        fs::create_dir_all(tmp.path().join("a")).unwrap();
+        let s = Scanner::new(Limits {
+            ttl: Duration::ZERO,
+            ..Limits::default()
+        });
+        assert_eq!(s.media_below(tmp.path(), V, far()), Media::No);
+        touch(&tmp.path().join("a/x.mp4"));
+        assert_eq!(s.media_below(tmp.path(), V, far()), Media::Yes);
+    }
+
+    #[test]
+    fn a_folder_is_judged_by_the_kinds_asked_for() {
+        let tmp = tempfile::tempdir().unwrap();
+        let r = tmp.path();
+        touch(&r.join("only-probe/x/a.probe"));
+        touch(&r.join("only-video/a.mp4"));
+        let p = MediaKinds::of(MediaKind::Probe);
+        let s = Scanner::new(Limits::default());
+        let only_probe = r.join("only-probe");
+        // Under video the folder holds nothing; under the other kind it does.
+        assert_eq!(s.media_below(&only_probe, V, far()), Media::No);
+        let searches = s.searches();
+        assert_eq!(s.media_below(&only_probe, p, far()), Media::Yes);
+        assert_eq!(s.media_below(&only_probe, V.union(p), far()), Media::Yes);
+        assert_eq!(s.media_below(&only_probe, V, far()), Media::No);
+        // One search told about every kind: the other views need no new one.
+        assert_eq!(s.searches(), searches);
+        assert_eq!(s.media_below(&r.join("only-video"), p, far()), Media::No);
+        assert_eq!(s.media_below(&r.join("only-video"), V, far()), Media::Yes);
+        let names = |kinds| {
+            page_entries(r, true, kinds, far())
+                .iter()
+                .map(|c| c.names.join("/"))
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(names(V), ["only-video"]);
+        assert_eq!(names(p), ["only-probe/x"]);
+        assert_eq!(names(MediaKinds::ALL), ["only-probe/x", "only-video"]);
+        assert!(is_media_file(&only_probe.join("x/a.probe"), p));
+        assert!(!is_media_file(&only_probe.join("x/a.probe"), V));
+    }
+
+    #[test]
+    fn a_folder_with_media_of_another_kind_ends_no_chain_under_video() {
+        // `a` holds a photo-like file of its own: under the other kind the chain stops there.
+        let tmp = tempfile::tempdir().unwrap();
+        let r = tmp.path();
+        touch(&r.join("a/cover.probe"));
+        touch(&r.join("a/b/v.mp4"));
+        let s = Scanner::new(Limits::default());
+        let p = MediaKinds::of(MediaKind::Probe);
+        let under_video = s.chain(&r.join("a"), V, far());
+        assert_eq!(under_video.deepest, r.join("a/b"));
+        let under_all = s.chain(&r.join("a"), V.union(p), far());
+        assert_eq!(under_all.deepest, r.join("a"));
+    }
+
+    #[test]
+    fn labels_are_cut_in_the_middle() {
+        let n = |v: &[&str]| v.iter().map(|s| s.to_string()).collect::<Vec<_>>();
+        assert_eq!(
+            compact_label(&n(&["PRIVATE", "AVCHD", "BDMV", "STREAM"]), 40),
+            "PRIVATE / AVCHD / BDMV / STREAM"
+        );
+        let cut = compact_label(&n(&["PRIVATE", "AVCHD", "BDMV", "STREAM"]), 24);
+        assert!(text_width(&cut) <= 24, "{cut}");
+        assert!(cut.contains('…'));
+        let long = compact_label(
+            &n(&[
+                "first-folder-of-many",
+                "b",
+                "c",
+                "d",
+                "last-folder-with-a-long-name",
+            ]),
+            30,
+        );
+        assert!(text_width(&long) <= 30, "{long}");
+        assert!(long.starts_with("fir") && long.ends_with("name"), "{long}");
+        // A single long name is cut in the middle, too.
+        let one = compact_label(&n(&["a-very-long-folder-name-indeed"]), 12);
+        assert_eq!(text_width(&one), 12);
+        assert!(one.contains('…'));
+        // Wide characters count twice.
+        let ja = compact_label(&n(&["日本語のフォルダ名です", "子"]), 14);
+        assert!(text_width(&ja) <= 14, "{ja}");
+    }
+}
