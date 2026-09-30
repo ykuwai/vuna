@@ -27,13 +27,28 @@ const HIGHLIGHT_WAIT: Duration = Duration::from_secs(3);
 /// After a jump arrived, the new picture is drawn within this time, or the dissolve starts anyway.
 const HIGHLIGHT_SETTLE: Duration = Duration::from_millis(500);
 
-/// Where a row's highlights are: which one, the jump in flight (target seconds, since when),
-/// the arrival waiting for its first picture to be drawn (renders so far, since when), and
-/// when the one playing ends.
+/// A jump to a spot that hasn't reported its new position yet.
+#[derive(Clone, Copy)]
+struct Jump {
+    /// Seconds into the file.
+    target: f64,
+    since: Instant,
+}
+
+/// An arrival waiting for its first picture to be drawn.
+#[derive(Clone, Copy)]
+struct Settle {
+    /// Pictures drawn when the jump arrived.
+    renders: u64,
+    since: Instant,
+}
+
+/// Where a row's highlights are: which one, the jump in flight, the arrival waiting for its
+/// first picture, and when the one playing ends.
 struct Highlights {
     at: usize,
-    jump: Option<(f64, Instant)>,
-    settle: Option<(u64, Instant)>,
+    jump: Option<Jump>,
+    settle: Option<Settle>,
     until: Option<Instant>,
     /// A spot has played: from now on the row shows video, never the thumbnail or a dark base.
     started: bool,
@@ -162,7 +177,10 @@ impl Preview {
     ) {
         self.highlights = highlights.then(|| Highlights {
             at: 0,
-            jump: (start > 0.0).then(|| (start, Instant::now())),
+            jump: (start > 0.0).then(|| Jump {
+                target: start,
+                since: Instant::now(),
+            }),
             settle: None,
             until: None,
             started: false,
@@ -222,50 +240,59 @@ impl Preview {
             .as_ref()
             .is_some_and(|m| Some(&m.path) == self.path.as_ref());
         let duration = st.duration();
-        if !loaded || duration <= 0.0 {
-            return Some(h.view(dissolve));
-        }
-        let now = Instant::now();
-        if let Some((target, since)) = h.jump {
-            let arrived = st.position != self.stale
-                && st.position >= target - 0.3
-                && st.position <= target + 1.5;
-            if !arrived && now.duration_since(since) < HIGHLIGHT_WAIT {
-                return Some(h.view(dissolve));
+        'step: {
+            if !loaded || duration <= 0.0 {
+                break 'step;
             }
-            // Arrived: the dissolve starts once a picture of the new spot has been drawn.
-            h.jump = None;
-            h.settle = Some((renders, now));
-        }
-        if let Some((seen, since)) = h.settle {
-            if renders <= seen && now.duration_since(since) < HIGHLIGHT_SETTLE {
-                return Some(h.view(dissolve));
-            }
-            h.settle = None;
-            h.until = Some(now + HIGHLIGHT_LENGTH);
-            h.started = true;
-            self.shown = true;
-            return Some(h.view(dissolve));
-        }
-        match h.until {
-            Some(until) if now < until => Some(h.view(dissolve)),
-            // The first jump, when the length wasn't known: only once this file plays. Right
-            // after the load, the state can still carry the last file's length and position.
-            None if st.position == self.stale || st.position <= 0.05 => Some(h.view(dissolve)),
-            until => {
-                if until.is_some() {
-                    h.at = (h.at + 1) % HIGHLIGHTS.len();
-                    // The renderer copies the picture before it draws anything new.
-                    self.capture = true;
+            let now = Instant::now();
+            if let Some(Jump { target, since }) = h.jump {
+                let arrived = st.position != self.stale
+                    && st.position >= target - 0.3
+                    && st.position <= target + 1.5;
+                if !arrived && now.duration_since(since) < HIGHLIGHT_WAIT {
+                    break 'step;
                 }
-                let target = duration * HIGHLIGHTS[h.at];
-                h.jump = Some((target, now));
-                h.until = None;
-                self.player
-                    .apply(PlayerCommand::Seek(SeekTarget::Absolute(target)));
-                Some(h.view(dissolve))
+                // Arrived: the dissolve starts once a picture of the new spot has been drawn.
+                h.jump = None;
+                h.settle = Some(Settle {
+                    renders,
+                    since: now,
+                });
+            }
+            if let Some(Settle {
+                renders: seen,
+                since,
+            }) = h.settle
+            {
+                if renders <= seen && now.duration_since(since) < HIGHLIGHT_SETTLE {
+                    break 'step;
+                }
+                h.settle = None;
+                h.until = Some(now + HIGHLIGHT_LENGTH);
+                h.started = true;
+                self.shown = true;
+                break 'step;
+            }
+            match h.until {
+                Some(until) if now < until => {}
+                // The first jump, when the length wasn't known: only once this file plays. Right
+                // after the load, the state can still carry the last file's length and position.
+                None if st.position == self.stale || st.position <= 0.05 => {}
+                until => {
+                    if until.is_some() {
+                        h.at = (h.at + 1) % HIGHLIGHTS.len();
+                        // The renderer copies the picture before it draws anything new.
+                        self.capture = true;
+                    }
+                    let target = duration * HIGHLIGHTS[h.at];
+                    h.jump = Some(Jump { target, since: now });
+                    h.until = None;
+                    self.player
+                        .apply(PlayerCommand::Seek(SeekTarget::Absolute(target)));
+                }
             }
         }
+        Some(h.view(dissolve))
     }
 
     /// Seconds into the file, while previewing.
@@ -386,6 +413,10 @@ impl Preview {
                 .flatten(),
             snapshot: None,
         };
+        // No texture (the driver refused it, see `VideoSurface::ensure`): nothing to draw into.
+        if surface.fbo_id() == 0 {
+            return Some(images);
+        }
         if self.highlights.is_some() {
             // The picture of the spot that just ended stays in the snapshot while the new
             // spot's first picture is drawn into the surface (see `tick_highlights`).
