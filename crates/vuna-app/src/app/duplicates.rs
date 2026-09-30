@@ -329,6 +329,9 @@ impl App {
             .filter(|c| c.path != keep && !c.linked())
             .map(|c| c.path.clone())
             .collect();
+        if self.refuse_device_trash(&victims) {
+            return;
+        }
         let open = |p: &Path| dupes::get().is_open(p);
         match vuna_library::plan_cleanup(&g.group, &keep, &victims, &open) {
             Ok(plan) => {
@@ -383,6 +386,10 @@ impl App {
             return;
         };
         self.report_open_tabs();
+        // A volume may have been plugged in or recognised since the dialog opened.
+        if self.refuse_device_trash(&c.plan.victims) {
+            return;
+        }
         let open = |p: &Path| dupes::get().is_open(p);
         let plan = match vuna_library::plan_cleanup(&g.group, &c.plan.keep, &c.plan.victims, &open)
         {

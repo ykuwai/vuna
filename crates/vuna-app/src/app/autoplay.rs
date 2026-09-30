@@ -62,13 +62,19 @@ impl App {
         let (Some(from), id) = (tab.path.clone(), tab.id) else {
             return;
         };
+        // Its volume is out: there is nothing to list, and nothing to move on to (D-084).
+        if super::devices::is_gone_path(&from) || tab.source_gone.is_some() {
+            return;
+        }
         // The tab stays awake until the choice has been played (see `Tab::may_sleep`).
         self.tabs[index].autoplay_pending = true;
         let tab = &self.tabs[index];
         if let Some(ctx) = &tab.context
             && ctx.paths.contains(&from)
         {
-            let next = folder::next_in_playlist(&ctx.paths, &from, Path::is_file);
+            let next = folder::next_in_playlist(&ctx.paths, &from, |p| {
+                p.is_file() && !super::devices::is_gone_path(p)
+            });
             self.push_chosen(id, from, next);
             return;
         }
@@ -83,7 +89,12 @@ impl App {
         crate::spawn::named("vuna-autoplay-next", move || {
             let list = folder::list_folder(library.as_deref(), &dir, sort, Some(&from));
             // The listing has already left out the videos marked not interested (D-034).
-            let next = folder::next_in_folder(&list.files, &from, Path::is_file, |_| false);
+            let next = folder::next_in_folder(
+                &list.files,
+                &from,
+                |p| p.is_file() && !super::devices::is_gone_path(p),
+                |_| false,
+            );
             log_choice(&from, next.as_deref());
             pending.locked().push(Next {
                 tab: id,
@@ -119,6 +130,7 @@ impl App {
                 || t.opening.is_some()
                 || t.asleep()
                 || !self.autoplay_on()
+                || super::devices::is_gone_path(&next)
             {
                 continue;
             }

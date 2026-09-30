@@ -3,6 +3,8 @@
 use super::*;
 use crate::folder::media_tree;
 
+/// How many pictures one refresh makes for files on removable volumes.
+const DEVICE_THUMBS: usize = 60;
 /// How long one round of listing the sidebar tree may search for media (D-081).
 const TREE_SCAN_TIME: Duration = Duration::from_secs(5);
 
@@ -15,6 +17,12 @@ impl App {
         let slot = self.home.clone();
         let ui = self.ui.clone();
         let page = self.page.clone();
+        // The cards of a device's own folder page may be read; nothing else on a removable
+        // volume unless its folder is saved (D-084).
+        let page_dir = match &page {
+            crate::home::Page::Folder(dir) => Some(dir.clone()),
+            _ => None,
+        };
         let sort = self.folder_sort();
         let tree = self.tree_children.clone();
         let (tidy, kinds) = (self.tidy_folders(), self.active_media_kinds());
@@ -27,8 +35,9 @@ impl App {
             let mut data = crate::home::HomeData::load(&lib, &page, sort, tidy, kinds);
             // Whether saved folders have subfolders decides their chevron in the sidebar. Only
             // listed, not searched: a folder nobody opened is not crawled.
+            let opted: Vec<PathBuf> = data.saved.iter().map(|(p, _)| p.clone()).collect();
             for (dir, _) in &data.saved {
-                if !tree.locked().contains_key(dir) {
+                if !tree.locked().contains_key(dir) && !crate::volumes::is_released(dir) {
                     let nodes = media_tree::raw_nodes(dir);
                     tree.locked().insert(dir.clone(), nodes);
                 }
@@ -67,7 +76,21 @@ impl App {
                 notify::tick(&ui);
             }
             // Thumbnails appear one by one as they are made (cached for next time).
+            let mut on_device = 0usize;
             for mut entry in pending {
+                // Not a file on a removable volume the user did not ask for, nor one being
+                // ejected: its fingerprint and thumbnail would read it.
+                if !crate::volumes::allowed_on_page(&entry.path, &opted, page_dir.as_deref()) {
+                    continue;
+                }
+                // A device's page gets about 60 pictures, so a slow medium is not read on and
+                // on (D-082).
+                if crate::volumes::is_removable_path(&entry.path) {
+                    on_device += 1;
+                    if on_device > DEVICE_THUMBS {
+                        continue;
+                    }
+                }
                 crate::home::complete_entry(&lib, &mut entry);
                 {
                     let mut home = slot.locked();

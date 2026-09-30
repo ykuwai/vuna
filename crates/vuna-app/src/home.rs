@@ -275,6 +275,8 @@ impl HomeData {
         tidy: bool,
         kinds: MediaKinds,
     ) -> Self {
+        // Which volumes are removable must be known before any folder is listed (D-084).
+        crate::volumes::wait_ready(crate::volumes::READY_WAIT);
         let hidden = NotInterested::load(lib);
         // Home leaves out what the user marked not interested; the Library page's history
         // strip is a record, so it keeps them, dimmed.
@@ -327,11 +329,17 @@ impl HomeData {
                     .map(|(p, _)| p.clone())
                     .filter(|p| !lib.is_folder_hidden(p).unwrap_or(false)),
             );
+        // Folders on a removable volume are listed only when the user saved them: a folder
+        // watched from once must not spin up a stick on Home.
+        let opted: Vec<PathBuf> = saved.iter().map(|(p, _)| p.clone()).collect();
         for path in candidates {
             if folders.len() >= HOME_FOLDERS {
                 break;
             }
-            if folders.iter().any(|f| f.path == path) || !path.is_dir() {
+            if folders.iter().any(|f| f.path == path)
+                || !crate::volumes::auto_scan_allowed(&path, &opted)
+                || !path.is_dir()
+            {
                 continue;
             }
             let s = section(path);
@@ -340,7 +348,7 @@ impl HomeData {
             }
         }
         let next_up = if *page == Page::Home {
-            next_up(lib, &hidden)
+            next_up(lib, &hidden, &opted)
         } else {
             Vec::new()
         };
@@ -478,7 +486,7 @@ impl HomeData {
 /// Home's "next episodes" (D-044): one video per folder where a video was watched to the end (or
 /// nearly) in the last [`NEXT_UP_DAYS`] days, at most [`NEXT_UP_CARDS`], the folder with the
 /// latest activity first. Blocking (database and directory listings).
-fn next_up(lib: &Library, hidden: &NotInterested) -> Vec<VideoEntry> {
+fn next_up(lib: &Library, hidden: &NotInterested, opted: &[PathBuf]) -> Vec<VideoEntry> {
     let finished = lib
         .finished_paths(FINISHED_FRACTION, 2000)
         .unwrap_or_default();
@@ -515,6 +523,10 @@ fn next_up(lib: &Library, hidden: &NotInterested) -> Vec<VideoEntry> {
         }
         let folder = &folders[&dir];
         if folder.at < since || lib.is_folder_hidden(&dir).unwrap_or(false) {
+            continue;
+        }
+        // Listing the folder and opening its next file would wake a removable volume.
+        if !crate::volumes::auto_scan_allowed(&dir, opted) {
             continue;
         }
         let files = videos_in(&dir);
@@ -722,6 +734,19 @@ pub fn suggestions(lib: &Library, query: &str, roots: &[PathBuf], max: usize) ->
 
 /// Fills in what `file_entry` skipped: fingerprint, progress and the thumbnail (blocking).
 pub fn complete_entry(lib: &Library, e: &mut VideoEntry) {
+    complete_entry_if(lib, e, true);
+}
+
+/// [`complete_entry`], but the file is read only when `read` is true. The callers decide with
+/// `volumes::auto_scan_allowed` (or `allowed_on_page`): a file on a removable volume is not
+/// read on its own unless its folder is saved or its page is open (D-084). What the entry
+/// already holds (a cached thumbnail) stays.
+pub fn complete_entry_if(lib: &Library, e: &mut VideoEntry, read: bool) {
+    if !read {
+        return;
+    }
+    // An eject waits for this read to end.
+    let _reading = crate::volumes::read_guard(&e.path);
     if e.media.is_none() {
         e.media = vuna_library::fingerprint(&e.path).ok();
         if let Some(id) = &e.media
@@ -781,6 +806,52 @@ mod tests {
             2
         );
         assert!(suggestions(&lib, "zzz", std::slice::from_ref(&clips), 5).is_empty());
+    }
+
+    /// D-084: Home lists folders on a removable volume only when the user saved them.
+    #[test]
+    fn home_rows_skip_removable_volumes_unless_their_folder_is_saved() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(tmp.path()).unwrap();
+        for sub in ["stick/seen", "stick/kept", "disk/seen"] {
+            std::fs::create_dir_all(root.join(sub)).unwrap();
+        }
+        let lib = Library::open(&root.join("library.sqlite3")).unwrap();
+        for (i, f) in ["stick/seen/a.mp4", "stick/kept/b.mp4", "disk/seen/c.mp4"]
+            .into_iter()
+            .enumerate()
+        {
+            std::fs::write(root.join(f), b"x").unwrap();
+            lib.record_open(&MediaId::v1(1, i as u128 + 1), &root.join(f), "", None)
+                .unwrap();
+        }
+        lib.save_folder(&root.join("stick/kept")).unwrap();
+        let stick = root.join("stick");
+        let source = vuna_volumes::FakeSource::with_volumes(vec![crate::volumes::test_volume(
+            "uuid:S",
+            "stick",
+            &stick.to_string_lossy(),
+        )]);
+        crate::volumes::install_for_test(&source);
+
+        let data = HomeData::load(
+            &lib,
+            &Page::Home,
+            FolderSort::Name,
+            true,
+            crate::folder::MediaKinds::VIDEO,
+        );
+        let mut shown: Vec<PathBuf> = data
+            .folders
+            .iter()
+            .map(|f| f.path.strip_prefix(&root).unwrap().to_path_buf())
+            .collect();
+        shown.sort();
+        // The folder watched from on the stick is left out; the saved one and the disk stay.
+        assert_eq!(
+            shown,
+            [PathBuf::from("disk/seen"), PathBuf::from("stick/kept")]
+        );
     }
 
     #[test]

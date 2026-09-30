@@ -23,6 +23,8 @@ pub fn ensure(media: &MediaId, video: &Path, time: f64) -> Option<PathBuf> {
     if out.is_file() {
         return Some(out);
     }
+    // An eject waits for this read to end (see `volumes::pending_work`).
+    let _reading = crate::volumes::read_guard(video);
     let (tx, rx) = mpsc::channel();
     let thumbnailer = Thumbnailer::new(video, WIDTH, move |t| {
         let _ = tx.send(t);

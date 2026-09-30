@@ -271,6 +271,77 @@ fn candidates_are_the_library_paths_the_sidebar_folders_and_the_folders_videos_w
     assert_eq!(roots, [root.join("side")]);
 }
 
+/// D-084: letting go of a volume stops a running scan and makes it go round again, but a scan
+/// that is not running is left alone and only the app closing stops scans for good.
+#[test]
+fn letting_go_of_a_volume_restarts_a_running_scan_only() {
+    let d = Dupes::new();
+    d.let_go();
+    assert!(!d.cancel.load(Ordering::Relaxed) && !d.inner.locked().dirty);
+    d.inner.locked().running = true;
+    d.let_go();
+    assert!(d.cancel.load(Ordering::Relaxed) && d.inner.locked().dirty);
+    assert!(!d.closing.load(Ordering::Relaxed));
+    d.shutdown();
+    assert!(d.closing.load(Ordering::Relaxed));
+}
+
+/// D-084: a removable volume is read only for the folders the user saved on it.
+#[test]
+fn candidates_leave_out_removable_volumes_except_their_saved_folders() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dunce::canonicalize(dir.path()).unwrap();
+    let (stick, card) = (root.join("stick"), root.join("card"));
+    for sub in ["stick/DCIM", "stick/saved", "card/DCIM", "home"] {
+        std::fs::create_dir_all(root.join(sub)).unwrap();
+    }
+    for f in [
+        "stick/DCIM/a.mp4",
+        "stick/saved/b.mp4",
+        "card/DCIM/c.mp4",
+        "home/d.mp4",
+    ] {
+        std::fs::write(root.join(f), b"x").unwrap();
+    }
+    let lib = Library::open(&root.join("library.sqlite3")).unwrap();
+    // Seen before (history and a folder a video was opened from) on both volumes, and on disk.
+    for (i, f) in ["stick/DCIM/a.mp4", "card/DCIM/c.mp4", "home/d.mp4"]
+        .into_iter()
+        .enumerate()
+    {
+        lib.record_open(
+            &vuna_core::MediaId::v1(1, i as u128 + 10),
+            &root.join(f),
+            "",
+            None,
+        )
+        .unwrap();
+    }
+    lib.save_folder(&stick.join("saved")).unwrap();
+
+    let source = vuna_volumes::FakeSource::with_volumes(vec![
+        crate::volumes::test_volume("uuid:S", "stick", &stick.to_string_lossy()),
+        crate::volumes::test_volume("uuid:C", "card", &card.to_string_lossy()),
+    ]);
+    crate::volumes::install_for_test(&source);
+
+    let (mut files, roots) = candidates(&lib, &AtomicBool::new(false));
+    files.sort();
+    let names: Vec<String> = files
+        .iter()
+        .map(|p| p.strip_prefix(&root).unwrap().display().to_string())
+        .collect();
+    // Only the ordinary disk, and the folder saved on the stick.
+    assert_eq!(names, ["home/d.mp4", "stick/saved/b.mp4"]);
+    assert_eq!(roots, [stick.join("saved")]);
+
+    // While the stick is let go of for an eject, even its saved folder is left alone.
+    crate::volumes::hold_released(&stick);
+    let (files, _) = candidates(&lib, &AtomicBool::new(false));
+    crate::volumes::unhold_released(&stick);
+    assert!(files.iter().all(|p| !p.starts_with(&stick)));
+}
+
 /// The one real trash test, in a child process so that it can point HOME and XDG_DATA_HOME at a
 /// throwaway directory (nothing may reach the real trash). The child is this same test
 /// binary asked for `real_trash_in_fake_home_child`.

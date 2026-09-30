@@ -315,6 +315,22 @@ fn known_matching(lib: &Library, words: &[String], cap: usize) -> Vec<KnownMedia
     known
 }
 
+/// Forgets the index when it lists files under `mount` (that volume is being ejected or was
+/// pulled out), so nothing is offered that cannot be opened; the next search builds it again.
+/// A walk that is running holds the lock: it skips released volumes itself.
+pub fn forget_under(mount: &Path) {
+    let Ok(mut slot) = INDEX.try_lock() else {
+        return;
+    };
+    if slot.as_ref().is_some_and(|i| {
+        i.files
+            .iter()
+            .any(|f| crate::volumes::path_under(&f.path, mount))
+    }) {
+        *slot = None;
+    }
+}
+
 /// Starts building the index in the background (when the search box gets focus), so the
 /// first keystroke finds it ready.
 pub fn warm(roots: Vec<PathBuf>) {
@@ -358,6 +374,11 @@ fn walk(roots: &[PathBuf]) -> Vec<Indexed> {
     'roots: for (root, base) in kept {
         let mut queue = std::collections::VecDeque::from([(root, base, 0usize)]);
         while let Some((dir, prefix, depth)) = queue.pop_front() {
+            // The folders walked are the user's own; only a volume being ejected is left
+            // alone (D-084).
+            if crate::volumes::is_released(&dir) {
+                continue;
+            }
             // Unreadable folders are skipped silently (requirement L8).
             let Ok(entries) = std::fs::read_dir(&dir) else {
                 continue;

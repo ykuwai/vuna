@@ -27,6 +27,8 @@ mod sleep;
 mod tabcard;
 mod tabs;
 
+#[allow(unused_imports)] // For the sidebar and the folder page (UI lane).
+pub use devices::{DeviceNote, GoneVolume, is_ejecting};
 pub use drop::DropEvent;
 pub use memory::limit_malloc_arenas;
 pub(crate) use menu::MenuKind;
@@ -178,6 +180,10 @@ pub struct App {
     drop: drop::DropState,
     /// The duplicates page (see `app/duplicates.rs`).
     dupes: duplicates::State,
+    /// How far into the log of volume changes this window has applied (see `app/devices.rs`).
+    device_cursor: usize,
+    /// The volume list's generation this window's pages were last built for.
+    volume_generation: u64,
 }
 
 /// "Up next" thumbnails for the first files of a folder listing, one by one (cached on disk
@@ -189,10 +195,17 @@ pub(crate) fn load_sibling_thumbs(
     thumbs: &Mutex<std::collections::HashMap<PathBuf, crate::home::VideoEntry>>,
     library: Option<Arc<Library>>,
     ui: &slint::Weak<AppWindow>,
+    opted: &[PathBuf],
 ) {
     let Some(lib) = library else { return };
+    crate::volumes::wait_ready(crate::volumes::READY_WAIT);
     for path in files.iter().take(60) {
         if thumbs.locked().contains_key(path) {
+            continue;
+        }
+        // Fingerprints and thumbnails would read every file: not on a removable volume unless
+        // its folder is saved (D-084).
+        if !crate::volumes::auto_scan_allowed(path, opted) {
             continue;
         }
         let still_here = folder.locked().as_ref().is_some_and(|(d, _)| d == dir);
@@ -298,6 +311,8 @@ impl App {
             showing_home: true,
             closed_tabs: Vec::new(),
             view: Default::default(),
+            device_cursor: devices::log_len(),
+            volume_generation: crate::volumes::generation(),
         })
     }
 
@@ -374,6 +389,8 @@ impl App {
     /// Refresh every tab's state snapshot and the window (after `sync-tick`).
     pub fn sync(&mut self) {
         self.dirty.store(false, Ordering::Release);
+        // First, so a volume that came back lets its tab wake in this very sync.
+        self.handle_volume_events();
         self.wake_active();
         let front = (!self.showing_home).then_some(self.active);
         for (i, tab) in self.tabs.iter_mut().enumerate() {
@@ -453,6 +470,7 @@ impl App {
         let custom = self.folder_custom.clone();
         let thumbs = self.sibling_thumbs.clone();
         let ui = self.ui.clone();
+        let opted = self.saved_dirs();
         crate::spawn::named("vuna-list-folder", move || {
             let list =
                 crate::folder::list_folder(library.as_deref(), &dir, sort, playing.as_deref());
@@ -466,7 +484,7 @@ impl App {
                 }
             }
             notify::tick(&ui);
-            load_sibling_thumbs(&dir, &files, &folder, &thumbs, library, &ui);
+            load_sibling_thumbs(&dir, &files, &folder, &thumbs, library, &ui, &opted);
         });
     }
 
@@ -687,6 +705,10 @@ impl App {
     pub fn open_in_new_tab(&mut self, path: &Path) {
         if has_extension(path, SUBTITLE_EXTENSIONS) {
             self.open(path);
+            return;
+        }
+        // Before a tab is reused or made: a volume that is out says so instead of a black tab.
+        if self.refuse_unopenable(path) {
             return;
         }
         let wanted = canonical(path);

@@ -114,6 +114,8 @@ impl Drop for ChapterThumbs {
 }
 
 fn run(shared: &Shared, media: &MediaId, video: &Path, wake: &dyn Fn()) {
+    // While this worker lives it may hold the file open: an eject waits for it to end.
+    let _reading = crate::volumes::read_guard(video);
     let mut thumbnailer: Option<(Thumbnailer, mpsc::Receiver<vuna_player::Thumbnail>)> = None;
     // Starting mpv failed: the chapters still to come are given up on without trying again.
     let mut unavailable = false;

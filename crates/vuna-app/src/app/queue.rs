@@ -70,7 +70,12 @@ impl App {
                     continue;
                 };
                 let mut entry = crate::home::VideoEntry::bare(&path);
-                crate::home::complete_entry(&lib, &mut entry);
+                // Files the user queued are read, but not on a volume being ejected.
+                crate::home::complete_entry_if(
+                    &lib,
+                    &mut entry,
+                    !crate::volumes::is_released(&path),
+                );
                 thumbs.locked().insert(path, entry);
                 super::notify::tick(&ui);
             }
@@ -92,7 +97,23 @@ impl App {
             return;
         }
         self.queue.drain(..i);
-        if let Some(next) = self.queue.pop_front() {
+        // Videos on a volume that is out are skipped, and stay queued for when it is back.
+        let skipped = self
+            .queue
+            .iter()
+            .take_while(|p| super::devices::is_gone_path(p))
+            .count();
+        let held: Vec<PathBuf> = self.queue.drain(..skipped).collect();
+        let next = self.queue.pop_front();
+        if next.is_none()
+            && let Some(first) = held.first()
+        {
+            self.refuse_unopenable(first);
+        }
+        for p in held.into_iter().rev() {
+            self.queue.push_front(p);
+        }
+        if let Some(next) = next {
             if self.showing_home || !self.has_player() {
                 self.open_in_new_tab(&next);
             } else {

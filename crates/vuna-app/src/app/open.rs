@@ -63,6 +63,10 @@ impl App {
             self.tabs[index].add_subtitle(path);
             return;
         }
+        // A volume that is out, or a file that is not there, says so instead of a black tab.
+        if self.refuse_unopenable(path) {
+            return;
+        }
         if show {
             self.save_browse_scroll();
         }
@@ -123,7 +127,7 @@ impl App {
     /// (D-058). The video waits paused at its resume point until the tab is first shown. A
     /// video already open in a tab is left alone (the note says so).
     pub fn open_in_background(&mut self, path: &Path, start: Option<f64>) {
-        if has_extension(path, SUBTITLE_EXTENSIONS) {
+        if has_extension(path, SUBTITLE_EXTENSIONS) || self.refuse_unopenable(path) {
             return;
         }
         let wanted = canonical(path);
@@ -159,6 +163,12 @@ impl App {
             };
             // A newer open in the same tab wins.
             if tab.opening.as_ref() != Some(&r.path) {
+                continue;
+            }
+            // Its volume went out while the file was being looked at: it opens again when
+            // the volume is back (see `App::volume_returned`).
+            if tab.file_let_go(&r.path) {
+                tab.opening = None;
                 continue;
             }
             let start = match self.pending_start {
@@ -218,6 +228,8 @@ fn prepare_open(tab: TabId, path: PathBuf, library: Option<&Library>) -> OpenRea
         .path
         .parent()
         .and_then(|dir| lib.folder_speed(dir).ok().flatten());
+    // An eject waits for this read to end (see `volumes::pending_work`).
+    let _reading = crate::volumes::read_guard(&ready.path);
     let id = match vuna_library::fingerprint(&ready.path) {
         Ok(id) => id,
         Err(e) => {

@@ -129,6 +129,11 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>, id: WindowId, pacer: 
         // The window used last gets later launches' files and MCP commands without a tab
         // (D-062). Coming from another window of the app, its Home catches up with what
         // was changed there meanwhile (favorites, playlists, history).
+        // Looking at the volumes again is cheap, and covers a plug or unplug whose notice the OS
+        // did not send (D-084).
+        if let E::Focused(true) = event {
+            crate::volumes::rescan();
+        }
         if let E::Focused(true) = event
             && windows::activated(id)
             && let Ok(app) = app.try_borrow()

@@ -11,7 +11,7 @@ use crate::codes::CardKey;
 use crate::surface::VideoSurface;
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::AtomicU64;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, Instant};
 use vuna_core::{PlayerCommand, SeekTarget, TrackKind, TrackSelection};
 use vuna_player::{GetProcAddress, Player, Thumbnailer, VideoRenderer};
@@ -220,6 +220,16 @@ impl Preview {
         self.path = None;
         self.shown = false;
         self.highlights = None;
+    }
+
+    /// Lets go of the files it holds: stops the preview and drops the mini window's thumbnailer
+    /// (on a counted thread, see `volumes::pending_work`). For an eject or a pulled-out volume.
+    pub fn let_go(&mut self) {
+        self.stop();
+        if let Some((_, old)) = self.thumbnailer.take() {
+            crate::app::frames::drop_off_thread("vuna-thumbnail-drop", old);
+        }
+        self.thumb_generation.fetch_add(1, Ordering::AcqRel);
     }
 
     /// Playing a row's highlights rather than a card's preview.
