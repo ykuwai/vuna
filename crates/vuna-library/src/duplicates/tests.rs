@@ -2,9 +2,12 @@
 //! anything but the files it creates, and the fake trash is a temp directory too.
 
 use super::*;
+use crate::paths::path_to_db;
 use crate::test_support::{bytes, open_temp, write};
+use crate::{Library, fingerprint};
 use std::cell::RefCell;
-use std::sync::atomic::AtomicBool;
+use std::fs::File;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 const MIB: usize = 1024 * 1024;
 
