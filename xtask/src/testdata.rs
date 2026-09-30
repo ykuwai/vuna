@@ -18,6 +18,8 @@ const DUP_DIR: &str = "dup";
 const DUP_COPY: &str = "clip-1080p-copy.mp4";
 const DUP_DOWNLOADED_TWICE: &str = "clip-1080p (1).mp4";
 const DUP_REENCODED: &str = "clip-1080p-reencoded.mkv";
+/// The folder tree for the duplicate finder (D-069), under `testdata/`.
+const DUPES_DIR: &str = "dupes";
 const HEVC_10BIT: &str = "hevc-10bit.mkv";
 const AUDIO_ONLY: &str = "audio-only.flac";
 const SCENES: &str = "scenes.mp4";
@@ -89,6 +91,15 @@ const SUBTITLES: &str = "\
 Subtitle test: hello
 ";
 
+/// Sets a file's modification time (seconds since the Unix epoch); a failure is not an error
+/// (the copy just keeps its time).
+fn set_modified_secs(path: &Path, secs: u64) {
+    let time = std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs);
+    if let Ok(file) = fs::OpenOptions::new().write(true).open(path) {
+        let _ = file.set_modified(time);
+    }
+}
+
 pub fn dir() -> PathBuf {
     util::repo_root().join("testdata")
 }
@@ -122,7 +133,7 @@ pub fn ffmpeg_install_hint() -> &'static str {
     }
 }
 
-pub fn run(force: bool) -> Result<()> {
+fn generator(force: bool) -> Result<Generator> {
     let Some(ffmpeg) = util::which("ffmpeg") else {
         bail!("ffmpeg was not found on PATH; {}", ffmpeg_install_hint());
     };
@@ -133,17 +144,27 @@ pub fn run(force: bool) -> Result<()> {
     if !caps.drawtext.get() {
         println!("warning: ffmpeg has no drawtext filter; videos will have no burned-in timecode");
     }
-
-    let dir = dir();
-    fs::create_dir_all(dir.join(DUP_DIR))
-        .with_context(|| format!("failed to create {}", dir.display()))?;
-
-    let mut generator = Generator {
+    Ok(Generator {
         ffmpeg,
         caps,
         force,
         report: Vec::new(),
-    };
+    })
+}
+
+/// `cargo xtask testdata-dupes`: only the folder tree for the duplicate finder.
+pub fn run_dupes(force: bool) -> Result<()> {
+    let mut generator = generator(force)?;
+    generator.dupes_tree(&dir().join(DUPES_DIR))?;
+    generator.print_summary();
+    Ok(())
+}
+
+pub fn run(force: bool) -> Result<()> {
+    let mut generator = generator(force)?;
+    let dir = dir();
+    fs::create_dir_all(dir.join(DUP_DIR))
+        .with_context(|| format!("failed to create {}", dir.display()))?;
 
     generator.step(&dir.join(CLIP_4K), |g, out| g.clip_4k(out))?;
     generator.step(&dir.join(CLIP_4K_SRT), |_, out| {
@@ -173,6 +194,8 @@ pub fn run(force: bool) -> Result<()> {
         fs::write(out, scene_truth()).context("failed to write scene cut times")?;
         Ok(Outcome::Created)
     })?;
+
+    generator.dupes_tree(&dir.join(DUPES_DIR))?;
 
     generator.print_summary();
     Ok(())
@@ -440,6 +463,119 @@ impl Generator {
             .args(["-c:v", "libx264", "-pix_fmt", "yuv420p"])
             .args(x264_args)
             .args(["-movflags", "+faststart"])
+            .arg(out);
+        util::run(&mut cmd)?;
+        Ok(Outcome::Created)
+    }
+
+    /// A small library with every kind of pair the duplicate finder has to tell apart. It has no
+    /// real content: only files made here.
+    ///
+    /// ```text
+    /// library/Travel/travel.mp4            a 20 s clip, about 6 MB
+    /// library/Travel/travel-final.mp4      byte for byte the same, in the same folder
+    /// library/Backup/travel copy.mp4       the same, older, and with a hard link next to it
+    ///                                      (travel copy (link).mp4): the same file, not a copy
+    /// library/Downloads/travel (1).mp4     the same
+    /// library/Backup/travel-sneaky.mp4     same size and same 3 MiB sample, one byte different
+    /// library/Backup/travel-small.mp4      a re-encode of it: NOT a duplicate
+    /// library/Lectures/lecture.mkv         and library/Backup/lecture.mkv (a newer copy)
+    /// library/Music/clip-a.mp4             with a hard link and, on Unix, a symlink to it:
+    ///                                      one file, not duplicates
+    /// library/Tiny/tiny.mp4                and library/Backup/tiny copy.mp4 (a few KB)
+    /// ```
+    fn dupes_tree(&mut self, root: &Path) -> Result<()> {
+        let library = root.join("library");
+        for folder in ["Travel", "Backup", "Downloads", "Lectures", "Music", "Tiny"] {
+            fs::create_dir_all(library.join(folder))
+                .with_context(|| format!("failed to create {}", library.join(folder).display()))?;
+        }
+        let travel = library.join("Travel/travel.mp4");
+        self.step(&travel, |g, out| {
+            g.lavfi_clip("testsrc2=s=1280x720:r=30:d=20", &["-b:v", "2500k"], out)
+        })?;
+        for name in [
+            "Travel/travel-final.mp4",
+            "Backup/travel copy.mp4",
+            "Downloads/travel (1).mp4",
+        ] {
+            self.copy_step(&travel, &library.join(name))?;
+        }
+        // Copies from other times: the copy in Backup is the oldest.
+        set_modified_secs(&library.join("Backup/travel copy.mp4"), 1_600_000_000);
+        set_modified_secs(&library.join("Downloads/travel (1).mp4"), 1_700_000_000);
+        // One of the copies has a second name (a hard link): it counts as one file.
+        let backup = library.join("Backup/travel copy.mp4");
+        let backup_link = library.join("Backup/travel copy (link).mp4");
+        if !backup_link.exists() {
+            fs::hard_link(&backup, &backup_link).context("failed to make a hard link")?;
+        }
+        let sneaky = library.join("Backup/travel-sneaky.mp4");
+        self.step(&sneaky, |_, out| {
+            let mut bytes = fs::read(&travel).context("failed to read the travel clip")?;
+            // 1.5 MiB in: outside the head, middle and tail that the v1 fingerprint samples.
+            let at = 1024 * 1024 + 512 * 1024;
+            if bytes.len() <= at {
+                bail!("the travel clip is too small for the sneaky copy");
+            }
+            bytes[at] ^= 0xff;
+            fs::write(out, bytes).context("failed to write the sneaky copy")?;
+            Ok(Outcome::Created)
+        })?;
+        self.step(&library.join("Backup/travel-small.mp4"), |g, out| {
+            g.reencoded_from(&travel, out)
+        })?;
+
+        let lecture = library.join("Lectures/lecture.mkv");
+        self.step(&lecture, |g, out| {
+            g.lavfi_clip("testsrc2=s=640x360:r=25:d=12", &["-b:v", "600k"], out)
+        })?;
+        self.copy_step(&lecture, &library.join("Backup/lecture.mkv"))?;
+        set_modified_secs(&library.join("Backup/lecture.mkv"), 1_800_000_000);
+
+        let clip_a = library.join("Music/clip-a.mp4");
+        self.step(&clip_a, |g, out| {
+            g.lavfi_clip("smptehdbars=s=640x360:r=25:d=8", &["-b:v", "400k"], out)
+        })?;
+        let hard = library.join("Music/clip-a-hardlink.mp4");
+        if !hard.exists() {
+            fs::hard_link(&clip_a, &hard).context("failed to make a hard link")?;
+        }
+        #[cfg(unix)]
+        {
+            let soft = library.join("Music/clip-a-symlink.mp4");
+            if !soft.exists() {
+                std::os::unix::fs::symlink(&clip_a, &soft).context("failed to make a symlink")?;
+            }
+        }
+
+        let tiny = library.join("Tiny/tiny.mp4");
+        self.step(&tiny, |g, out| {
+            g.lavfi_clip("color=c=blue:s=160x90:r=10:d=2", &["-crf", "40"], out)
+        })?;
+        self.copy_step(&tiny, &library.join("Backup/tiny copy.mp4"))?;
+        Ok(())
+    }
+
+    /// A short H.264 clip from a lavfi source, with `rate` arguments (bit rate or quality).
+    fn lavfi_clip(&self, source: &str, rate: &[&str], out: &Path) -> Result<Outcome> {
+        let mut cmd = self.ffmpeg();
+        cmd.args(["-f", "lavfi", "-i", source])
+            .args([
+                "-c:v", "libx264", "-preset", "veryfast", "-pix_fmt", "yuv420p",
+            ])
+            .args(rate)
+            .arg(out);
+        util::run(&mut cmd)?;
+        Ok(Outcome::Created)
+    }
+
+    fn reencoded_from(&self, source: &Path, out: &Path) -> Result<Outcome> {
+        let mut cmd = self.ffmpeg();
+        cmd.arg("-i")
+            .arg(source)
+            .args(["-vf", "scale=854:480"])
+            .args(["-c:v", "libx264", "-preset", "veryfast", "-b:v", "500k"])
             .arg(out);
         util::run(&mut cmd)?;
         Ok(Outcome::Created)

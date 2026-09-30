@@ -48,6 +48,11 @@ pub fn handle(app: &mut App, text: &str, ctrl: bool, shift: bool, alt: bool, met
         return escape(app);
     }
 
+    // The duplicates page (D-069): its keys, and its dialog's, plain keys only.
+    if !ctrl && !alt && !meta && app.dupe_key(text) {
+        return true;
+    }
+
     // Ctrl+, (⌘,): the settings, as in most desktop apps.
     if cmd && !shift && !alt && text == "," {
         ui.set_prefs_open(!ui.get_prefs_open());
@@ -342,6 +347,9 @@ fn escape(app: &mut App) -> bool {
         app.palette_close();
     } else if ui.get_menu_open() {
         ui.set_menu_open(false);
+    } else if app.dupe_confirm_open() {
+        // The duplicates page's confirmation: Esc is Cancel.
+        app.dupe_confirm_no();
     } else if ui.get_prefs_open() {
         // Settings are drawn over the shortcut list.
         ui.set_prefs_open(false);

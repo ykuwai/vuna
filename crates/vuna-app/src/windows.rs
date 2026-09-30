@@ -327,6 +327,7 @@ pub fn close(id: WindowId) {
             board.set_last_active(latest);
         }
     }
+    crate::dupes::get().forget_window(id);
     let Ok(entry) = Rc::try_unwrap(entry) else {
         return;
     };

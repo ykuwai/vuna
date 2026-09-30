@@ -37,6 +37,9 @@ pub enum Page {
     Playlist(i64),
     /// Playlists (managed here), the queue, favorites and history at a glance.
     Library,
+    /// Groups of identical files and what can be freed by trashing the extra copies (D-069).
+    /// Its data is not in `HomeData`: it comes from the scan (`dupes`).
+    Duplicates,
     /// Search results for what's typed in the title bar's search box (`/`), narrowed and
     /// ordered by the filter (D-059). Both belong to the page, so back and forward and tab
     /// switches keep them.
@@ -87,6 +90,9 @@ pub struct VideoEntry {
     pub thumbnail: Option<PathBuf>,
     /// Marked "not interested" (D-034): shown dimmed where it is still listed.
     pub not_interested: bool,
+    /// How many places hold this exact file (D-069): 0 when the scan knows of no duplicate,
+    /// else the number of copies. A card says "in 2 places" from 2 on.
+    pub copies: usize,
 }
 
 impl VideoEntry {
@@ -103,6 +109,7 @@ impl VideoEntry {
             thumb_time: None,
             thumbnail: None,
             not_interested: false,
+            copies: 0,
         }
     }
 }
@@ -324,6 +331,7 @@ impl HomeData {
             Page::Folder(dir) => folder_videos(lib, dir, sort, &hidden),
             Page::Favorites => known_entries(lib, lib.favorites(LIST_PAGE, 0).unwrap_or_default()),
             Page::Playlist(id) => known_entries(lib, lib.playlist_items(*id).unwrap_or_default()),
+            Page::Duplicates => Vec::new(),
             Page::Library => {
                 let favorites: Vec<_> = lib
                     .favorites(LIST_PAGE, 0)
@@ -367,7 +375,7 @@ impl HomeData {
                 .collect(),
             _ => Vec::new(),
         };
-        HomeData {
+        let mut data = HomeData {
             page: page.clone(),
             recent,
             next_up,
@@ -381,7 +389,13 @@ impl HomeData {
             page_folders,
             search,
             version: 0,
+        };
+        crate::dupes::annotate(data.all_entries_mut());
+        // A folder page lists the copies inside it once (D-069).
+        if let Page::Folder(_) = page {
+            data.page_videos = crate::dupes::collapse(std::mem::take(&mut data.page_videos));
         }
+        data
     }
 
     /// Every entry that still needs a thumbnail, as (media, path, time, entry keys).
@@ -557,6 +571,7 @@ pub fn known_entries(lib: &Library, known: Vec<vuna_library::KnownMedia>) -> Vec
                 media: Some(k.media),
                 path: k.path,
                 not_interested: false,
+                copies: 0,
             }
         })
         .collect()
@@ -643,6 +658,7 @@ pub fn file_entry(_lib: &Library, path: &Path) -> VideoEntry {
         thumb_time: None,
         thumbnail: None,
         not_interested: false,
+        copies: 0,
     }
 }
 

@@ -167,7 +167,33 @@ CREATE TABLE folder_order (
 CREATE INDEX folder_order_path ON folder_order(path);
 ";
 
-const MIGRATIONS: &[&str] = &[V1, V2, V3, V4, V5, V6, V7, V8, V9, V10, V11];
+/// What the duplicate finder learned about a file on disk (D-069), keyed by path and valid only
+/// while `size` and `mtime_ns` still match the file, so an unchanged file is never read again.
+/// `quick` is the v1 fingerprint (`MediaId`), `full` the hash of the whole content with the
+/// algorithm named in `full_algo` (`blake3`). Near-duplicate signatures (D5, D6) are not kept
+/// here: they will get a table of their own keyed by media id, so this one stays exact-match.
+/// `width`, `height`, `codec` and `duration` come from a probe of the file (`probed` = 1 once
+/// tried, even if it found nothing).
+pub(crate) const V12: &str = "
+CREATE TABLE file_scan (
+    path       TEXT PRIMARY KEY NOT NULL,
+    size       INTEGER NOT NULL,
+    mtime_ns   INTEGER NOT NULL,
+    quick      TEXT,
+    full       TEXT,
+    full_algo  TEXT,
+    width      INTEGER,
+    height     INTEGER,
+    codec      TEXT,
+    duration   REAL,
+    probed     INTEGER NOT NULL DEFAULT 0,
+    scanned_at INTEGER NOT NULL
+);
+CREATE INDEX file_scan_size_quick ON file_scan(size, quick);
+CREATE INDEX file_scan_full ON file_scan(full);
+";
+
+const MIGRATIONS: &[&str] = &[V1, V2, V3, V4, V5, V6, V7, V8, V9, V10, V11, V12];
 
 /// The schema version this build writes.
 pub(crate) const LATEST: i64 = MIGRATIONS.len() as i64;

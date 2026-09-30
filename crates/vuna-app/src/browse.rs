@@ -179,7 +179,7 @@ pub fn strip_order(browse: &[(usize, u64)], videos: &[(usize, u64)]) -> Vec<TabR
 }
 
 /// The page's kind, for the tab's icon: 1 Home, 2 Library, 3 History, 4 Favorites, 5 folder,
-/// 6 playlist, 7 search (0 is a video tab).
+/// 6 playlist, 7 search, 8 duplicates (0 is a video tab).
 pub fn page_kind(page: &Page) -> i32 {
     match page {
         Page::Home => 1,
@@ -189,6 +189,7 @@ pub fn page_kind(page: &Page) -> i32 {
         Page::Folder(_) => 5,
         Page::Playlist(_) => 6,
         Page::Search(..) => 7,
+        Page::Duplicates => 8,
     }
 }
 

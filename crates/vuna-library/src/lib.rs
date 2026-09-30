@@ -31,9 +31,16 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use vuna_core::{Bookmark, BookmarkKind, MediaId, PlaybackRecord};
 
+mod duplicates;
 mod filter;
 pub mod fingerprint;
 mod schema;
+
+pub use duplicates::{
+    CleanupPlan, FileCopy, FileInfo, Group as DuplicateGroup, Outcome as CleanupOutcome, Phase,
+    Progress, Refusal, Scan, ScanContext, Throttle, Trasher, execute_cleanup, hash_file_now,
+    keep_order, plan_cleanup, same_file, sort_groups,
+};
 
 pub use filter::{
     AddedWithin, Candidate, Facts, SearchFilter, SearchSort, WatchState, WatchStates, select,
@@ -1297,6 +1304,19 @@ impl Library {
         .map_err(db)?
         .collect::<rusqlite::Result<_>>()
         .map_err(db)
+    }
+
+    /// Every path the library knows a media at (opened or remembered), each once, in no
+    /// particular order. The duplicate finder starts from these (D-069).
+    pub fn known_paths(&self) -> Result<Vec<PathBuf>> {
+        let conn = self.lock();
+        let mut stmt = conn
+            .prepare("SELECT DISTINCT path FROM media_path")
+            .map_err(db)?;
+        stmt.query_map([], |row| row.get::<_, String>(0).map(PathBuf::from))
+            .map_err(db)?
+            .collect::<rusqlite::Result<_>>()
+            .map_err(db)
     }
 
     /// A poisoned lock only means another thread panicked mid-call; SQLite rolls back any

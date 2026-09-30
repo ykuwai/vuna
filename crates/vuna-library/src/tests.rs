@@ -31,7 +31,7 @@ fn connection_settings() {
     assert_eq!(pragma::<i64>(&lib, "foreign_keys"), 1);
     assert_eq!(pragma::<i64>(&lib, "busy_timeout"), 5000);
     assert_eq!(pragma::<i64>(&lib, "user_version"), schema::LATEST);
-    assert_eq!(schema::LATEST, 11);
+    assert_eq!(schema::LATEST, 12);
 }
 
 #[test]
@@ -1020,4 +1020,65 @@ fn renaming_a_file_keeps_its_place_in_the_folder_order() {
         lib.folder_order(v).unwrap(),
         [v.join("a.mp4"), v.join("bb.mp4")]
     );
+}
+
+#[test]
+fn v11_database_gains_the_file_scan_table() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(DB_FILE);
+    let a = id(1);
+    {
+        let conn = Connection::open(&path).unwrap();
+        for step in [
+            schema::V1,
+            schema::V2,
+            schema::V3,
+            schema::V4,
+            schema::V5,
+            schema::V6,
+            schema::V7,
+            schema::V8,
+            schema::V9,
+            schema::V10,
+            schema::V11,
+        ] {
+            conn.execute_batch(step).unwrap();
+        }
+        conn.pragma_update(None, "user_version", 11).unwrap();
+        conn.execute(
+            "INSERT INTO media (id, title, first_seen) VALUES (?1, 'Kept', 1)",
+            [a.as_str()],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO media_path (media, path, last_seen, seq, watched) VALUES (?1, '/v/a.mp4', 1, 1, 1)",
+            [a.as_str()],
+        )
+        .unwrap();
+    }
+
+    let lib = Library::open(&path).unwrap();
+    assert_eq!(pragma::<i64>(&lib, "user_version"), schema::LATEST);
+    // Old data is untouched.
+    assert_eq!(lib.paths(&a).unwrap(), [PathBuf::from("/v/a.mp4")]);
+    // The new table starts empty and takes a row.
+    let count = |lib: &Library| -> i64 {
+        lib.lock()
+            .query_row("SELECT COUNT(*) FROM file_scan", [], |r| r.get(0))
+            .unwrap()
+    };
+    assert_eq!(count(&lib), 0);
+    lib.lock()
+        .execute(
+            "INSERT INTO file_scan (path, size, mtime_ns, quick, full, full_algo, scanned_at)
+             VALUES ('/v/a.mp4', 10, 20, ?1, 'abc', 'blake3', 1)",
+            [a.as_str()],
+        )
+        .unwrap();
+    assert_eq!(count(&lib), 1);
+    // Reopening is a no-op and keeps the row.
+    drop(lib);
+    let lib = Library::open(&path).unwrap();
+    assert_eq!(pragma::<i64>(&lib, "user_version"), schema::LATEST);
+    assert_eq!(count(&lib), 1);
 }

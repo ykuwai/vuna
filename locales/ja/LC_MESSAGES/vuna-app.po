@@ -1811,3 +1811,147 @@ msgstr "この場面をコピーしました"
 msgctxt "Strings"
 msgid "Could not copy"
 msgstr "コピーできませんでした"
+
+msgctxt "Strings"
+msgid "Duplicates"
+msgstr "重複"
+
+msgctxt "Strings"
+msgid "That file is open in a tab or window. Close it first and try again."
+msgstr "そのファイルはタブかウィンドウで開かれています。先に閉じてから、もう一度お試しください。"
+
+msgctxt "Strings"
+msgid "The files changed since they were checked, so nothing was moved. Checking again."
+msgstr "調べたあとにファイルが変わっていたため、何も移していません。もう一度調べます。"
+
+msgctxt "Strings"
+msgid "That file has other names, so it stays."
+msgstr "そのファイルには別の名前（リンク）があるため、そのまま残します。"
+
+msgctxt "Strings"
+msgid "The trash could not take the file. It is untouched."
+msgstr "ゴミ箱に移せませんでした。ファイルはそのままです。"
+
+msgctxt "Strings"
+msgid "There is nothing to move."
+msgstr "移すものがありません。"
+
+msgctxt "Strings"
+msgid "Moved {} to the trash, {} freed"
+msgstr "{} 件をゴミ箱に移し、{} を減らしました"
+
+msgctxt "AppSidebar"
+msgid "Duplicates"
+msgstr "重複"
+
+msgctxt "StartScreen"
+msgid "Duplicates"
+msgstr "重複"
+
+msgctxt "RecentCard"
+msgid "In {} places"
+msgstr "{} か所にあります"
+
+msgctxt "ContextMenu"
+msgid "Show locations…"
+msgstr "場所を見る"
+
+msgctxt "ContextMenu"
+msgid "This video is in these places"
+msgstr "この動画がある場所"
+
+msgctxt "DuplicatesPage"
+msgid "{} groups, {} can be freed in all"
+msgstr "{} 組、合わせて {} を減らせます"
+
+msgctxt "DuplicatesPage"
+msgid "Copies you remove go to the trash of your computer. Nothing is deleted for good."
+msgstr "取り除いたコピーは、この PC のゴミ箱に移ります。完全には削除されません。"
+
+msgctxt "DuplicatesPage"
+msgid "Most to free"
+msgstr "減らせる容量順"
+
+msgctxt "DuplicatesPage"
+msgid "Name"
+msgstr "名前順"
+
+msgctxt "DuplicatesPage"
+msgid "Paused while a video plays ({} of {})"
+msgstr "動画の再生中は一時停止しています（{} / {}）"
+
+msgctxt "DuplicatesPage"
+msgid "Comparing file contents… ({} of {})"
+msgstr "中身を照合しています…（{} / {}）"
+
+msgctxt "DuplicatesPage"
+msgid "Narrowing down candidates… ({} of {})"
+msgstr "候補を絞り込んでいます…（{} / {}）"
+
+msgctxt "DuplicatesPage"
+msgid "Looking through your folders…"
+msgstr "フォルダを調べています…"
+
+msgctxt "DuplicatesPage"
+msgid "No duplicates"
+msgstr "重複はありません"
+
+msgctxt "DuplicatesPage"
+msgid "When the same video sits in two places, it is listed here. Only the videos you have opened and the folders in your sidebar are looked at."
+msgstr "同じ動画が 2 か所以上にあると、ここに並びます。調べるのは、開いたことのある動画と、サイドバーのフォルダだけです。"
+
+msgctxt "GroupBlock"
+msgid "{} can be freed"
+msgstr "{} 減らせます"
+
+msgctxt "GroupBlock"
+msgid "Play the copy to keep"
+msgstr "残すコピーを再生"
+
+msgctxt "GroupBlock"
+msgid "Move the other copy to the trash…"
+msgstr "ほかの 1 件をゴミ箱へ…"
+
+msgctxt "GroupBlock"
+msgid "Move the other {} copies to the trash…"
+msgstr "ほかの {} 件をゴミ箱へ…"
+
+msgctxt "CopyRow"
+msgid "Suggested to keep"
+msgstr "残す候補"
+
+msgctxt "CopyRow"
+msgid "Keep this one"
+msgstr "残す"
+
+msgctxt "CopyRow"
+msgid "Has other names, stays"
+msgstr "別名があるため残します"
+
+msgctxt "DupeConfirm"
+msgid "Move this file to the trash?"
+msgstr "このファイルをゴミ箱に移しますか"
+
+msgctxt "DupeConfirm"
+msgid "Move these {} files to the trash?"
+msgstr "この {} 件のファイルをゴミ箱に移しますか"
+
+msgctxt "DupeConfirm"
+msgid "The file that stays"
+msgstr "残すファイル"
+
+msgctxt "DupeConfirm"
+msgid "Going to the trash, {} in all"
+msgstr "ゴミ箱に移すファイル（合わせて {}）"
+
+msgctxt "DupeConfirm"
+msgid "They are moved to the trash, not deleted, and the file that stays keeps your bookmarks and place."
+msgstr "完全には削除せず、ゴミ箱に移します。残すファイルには、ブックマークと再生位置がそのまま引き継がれます。"
+
+msgctxt "DupeConfirm"
+msgid "Cancel"
+msgstr "キャンセル"
+
+msgctxt "DupeConfirm"
+msgid "Move to the trash"
+msgstr "ゴミ箱に移す"

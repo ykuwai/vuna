@@ -339,6 +339,19 @@ export component AppSidebar inherits Rectangle {
                 root.open-new(0, 3);
             }
         }
+        NavItem {
+            icon: Icons.duplicates-fill;
+            icon-off: Icons.duplicates;
+            text: @tr("Duplicates");
+            active: root.page == 7;
+            collapsed: root.collapsed;
+            clicked => {
+                root.nav(7);
+            }
+            open-new => {
+                root.open-new(0, 7);
+            }
+        }
         Rectangle {
             height: 1px;
             background: Theme.divider;

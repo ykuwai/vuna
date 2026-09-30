@@ -49,6 +49,8 @@ pub enum Target {
     RailPlaylists(Vec<i64>),
     /// The + next to "Playlists": a name for a new, empty playlist.
     CreatePlaylist,
+    /// A copy on the duplicates page (D-069).
+    DupeCopy(PathBuf),
 }
 
 /// What the text typed into the menu is for.
@@ -125,6 +127,10 @@ impl App {
                     index,
                     path,
                 },
+                None => return,
+            },
+            "dupe-copy" => match self.dupe_copy_path(first, index) {
+                Some(path) => Target::DupeCopy(path),
                 None => return,
             },
             "home-folder" => match self.home.lock().unwrap().folders.get(first) {
@@ -235,6 +241,7 @@ impl App {
             | Target::HomeFolder(path)
             | Target::PanelFile(path)
             | Target::Queued(path)
+            | Target::DupeCopy(path)
             | Target::Tree(path) => Some(path.clone()),
             Target::Tab(id) => self.tab_by_id(*id).and_then(|i| self.tabs[i].path.clone()),
             Target::Chapter { .. }
@@ -336,6 +343,10 @@ impl App {
         items.push(after_line("rename-file"));
         items.push(item("copy-path"));
         items.push(item("reveal"));
+        // The same file is in other places too (D-069): they can be listed.
+        if crate::dupes::copies_of(path) >= 2 {
+            items.push(item("locations"));
+        }
         items
     }
 
@@ -438,6 +449,11 @@ impl App {
                     item("reveal"),
                     self.not_interested_item(&path),
                 ]
+            }
+            Target::DupeCopy(_) => {
+                let Some(path) = path else { return Vec::new() };
+                let _ = path;
+                vec![item("play"), after_line("copy-path"), item("reveal")]
             }
             Target::Chapter { time, bookmark } => {
                 let mut items = vec![ContextItem {
@@ -856,6 +872,55 @@ impl App {
             ("unqueue", Target::Queued(p)) => {
                 self.queue.retain(|q| q != p);
                 self.sync();
+            }
+            // Every place the same file is in (D-069); a click shows one in the file manager.
+            ("locations", _) => {
+                if let Some(p) = path {
+                    let home = directories::UserDirs::new().map(|d| d.home_dir().to_path_buf());
+                    let roots: Vec<PathBuf> = self
+                        .home
+                        .lock()
+                        .unwrap()
+                        .saved
+                        .iter()
+                        .map(|(p, _)| dunce::canonicalize(p).unwrap_or_else(|_| p.clone()))
+                        .collect();
+                    let mut items = vec![ContextItem {
+                        kind: 3,
+                        ..item("locations-heading")
+                    }];
+                    items.extend(
+                        crate::dupes::locations(&p)
+                            .iter()
+                            .enumerate()
+                            .map(|(i, c)| {
+                                let folder =
+                                    crate::dupes::short_folder(c, &roots, home.as_deref(), 30);
+                                ContextItem {
+                                    text: format!(
+                                        "{folder}{}{}",
+                                        std::path::MAIN_SEPARATOR,
+                                        crate::folder::file_name(c)
+                                    )
+                                    .into(),
+                                    arg: i as i32,
+                                    checked: *c == p,
+                                    ..item("reveal-copy")
+                                }
+                            }),
+                    );
+                    if items.len() > 1 {
+                        self.reopen_menu(target, items);
+                    }
+                }
+            }
+            ("reveal-copy", _) => {
+                if let Some(p) = path
+                    && let Ok(i) = usize::try_from(arg)
+                    && let Some(c) = crate::dupes::locations(&p).get(i)
+                {
+                    self.reveal(c);
+                }
             }
             ("play", Target::Queued(p)) => {
                 if let Some(i) = self.queue.iter().position(|q| q == p) {

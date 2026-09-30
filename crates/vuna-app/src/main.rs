@@ -9,6 +9,7 @@ mod chapter_thumbs;
 mod clipboard;
 mod dialog;
 mod dragout;
+mod dupes;
 mod folder;
 mod home;
 mod instance;
@@ -180,6 +181,15 @@ fn main() -> Result<(), slint::PlatformError> {
     };
     windows::open(start, windows::Placement::Default)?;
 
+    // Duplicate files are looked for in the background a little after start-up, out of the
+    // way of the first video (D-069). Only what vuna already knows is looked at.
+    {
+        let library = shared.library.clone();
+        slint::Timer::single_shot(app::duplicates::FIRST_SCAN_AFTER, move || {
+            app::duplicates::start_scan(library.clone());
+        });
+    }
+
     // Files from later launches open in the window used last, which comes to the front.
     {
         let handoff = shared.handoff.clone();
@@ -191,6 +201,7 @@ fn main() -> Result<(), slint::PlatformError> {
 
     // Until the last window closes (see `windows::close`).
     slint::run_event_loop_until_quit()?;
+    dupes::get().shutdown();
     windows::shutdown();
     drop(mcp);
     Ok(())

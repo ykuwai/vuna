@@ -121,6 +121,7 @@ pub fn sync(app: &App) {
                 duration: row.detail.clone(),
                 // The queue keeps what the user put there, as it is.
                 dimmed: false,
+                copies: 0,
             })
             .collect();
         set_model(
@@ -613,6 +614,7 @@ fn sync_history(app: &App) {
                 .unwrap_or_default()
                 .into(),
             dimmed: e.not_interested,
+            copies: e.copies as i32,
         }
     };
     let resume_detail = |e: &VideoEntry| match e.resume {
@@ -762,6 +764,7 @@ fn sync_history(app: &App) {
             false,
         ),
         Page::Library => (5, String::new(), false),
+        Page::Duplicates => (7, String::new(), false),
         // The text the results on screen are for (see `loaded`).
         Page::Search(query, _) => match &home.page {
             Page::Search(shown, _) => (6, shown.clone(), false),

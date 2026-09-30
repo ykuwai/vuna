@@ -944,10 +944,43 @@ pub fn build(shared: &Rc<Shared>, id: WindowId) -> Result<Entry, slint::Platform
                 1 => home::Page::History,
                 3 => home::Page::Favorites,
                 5 => home::Page::Library,
+                7 => home::Page::Duplicates,
                 _ => home::Page::Home,
             };
             a.borrow_mut().show_page(page);
         });
+        // The duplicates page (D-069).
+        {
+            let state = ui.global::<crate::DupeState>();
+            let a = app.clone();
+            state.on_set_sort(move |i| a.borrow_mut().dupe_set_sort(i));
+            let a = app.clone();
+            state.on_choose(move |g, c| {
+                if let (Ok(g), Ok(c)) = (usize::try_from(g), usize::try_from(c)) {
+                    a.borrow_mut().dupe_choose(g, c);
+                }
+            });
+            let a = app.clone();
+            state.on_ask_trash(move |g| {
+                if let Ok(g) = usize::try_from(g) {
+                    a.borrow_mut().dupe_ask_trash(g);
+                }
+            });
+            let a = app.clone();
+            state.on_open_group(move |g| {
+                if let Ok(g) = usize::try_from(g) {
+                    a.borrow_mut().dupe_open(g);
+                }
+            });
+            let a = app.clone();
+            state.on_copy_menu(move |g, c, x, y| {
+                a.borrow_mut().open_menu("dupe-copy", g, c, x, y);
+            });
+            let a = app.clone();
+            state.on_confirm_yes(move || a.borrow_mut().dupe_confirm_yes());
+            let a = app.clone();
+            state.on_confirm_no(move || a.borrow_mut().dupe_confirm_no());
+        }
         let a = app.clone();
         ui.on_open_in_new_tab(move |kind, i| {
             if let Ok(i) = usize::try_from(i) {

@@ -24,6 +24,7 @@ import { AmbientGlow } from "ambient.slint";
 import { Tip, TipState, TipLayer } from "tip.slint";
 import { ClickIntent } from "intent.slint";
 import { TabCard, TabCardLayer } from "tabcard.slint";
+import { DupeState, DupeGroupItem, DupeCopyItem } from "duplicates.slint";
 // Inter for Latin letters and digits (times, sizes, names); characters it lacks (Japanese)
 // come from the system's fonts as before. SIL Open Font License, see assets/fonts.
 import "../../../assets/fonts/Inter-Regular.ttf";
@@ -31,7 +32,7 @@ import "../../../assets/fonts/Inter-Medium.ttf";
 import "../../../assets/fonts/Inter-SemiBold.ttf";
 import "../../../assets/fonts/Inter-Bold.ttf";
 
-export { ClickIntent, TabCard, Theme, WindowResize, Segment, Icons, PanelItem, MenuItem, ContextItem, RecentItem, TabItem, AccentChoice, FolderSection, SidebarFolder, SidebarPlaylist, PreviewState, VideoDrag, CardEdit, FolderTile, Crumb, PlaylistTile, PaletteState, PaletteRow, PaletteCommand, TipState, SuggestItem, FilterState, FolderOpt }
+export { DupeState, DupeGroupItem, DupeCopyItem, ClickIntent, TabCard, Theme, WindowResize, Segment, Icons, PanelItem, MenuItem, ContextItem, RecentItem, TabItem, AccentChoice, FolderSection, SidebarFolder, SidebarPlaylist, PreviewState, VideoDrag, CardEdit, FolderTile, Crumb, PlaylistTile, PaletteState, PaletteRow, PaletteCommand, TipState, SuggestItem, FilterState, FolderOpt }
 
 // User-facing strings produced from Rust go through here so they are translated too.
 export global Strings {
@@ -68,10 +69,20 @@ export global Strings {
     out property <string> tab-home: @tr("Home");
     out property <string> tab-library: @tr("Library");
     out property <string> tab-history: @tr("History");
+    out property <string> tab-duplicates: @tr("Duplicates");
     out property <string> tab-favorites: @tr("Favorites");
     out property <string> tab-search: @tr("Search");
     out property <string> tab-playlist: @tr("Playlist");
     out property <string> playing-next: @tr("Plays next");
+    // The duplicates page (D-069).
+    out property <string> dupes-playing: @tr("That file is open in a tab or window. Close it first and try again.");
+    out property <string> dupes-changed: @tr("The files changed since they were checked, so nothing was moved. Checking again.");
+    out property <string> dupes-linked: @tr("That file has other names, so it stays.");
+    out property <string> dupes-failed: @tr("The trash could not take the file. It is untouched.");
+    out property <string> dupes-nothing: @tr("There is nothing to move.");
+    public pure function dupes-moved(count: int, size: string) -> string {
+        return @tr("Moved {} to the trash, {} freed", count, size);
+    }
     out property <string> favorited: @tr("Added to favorites");
     out property <string> unfavorited: @tr("Removed from favorites");
     out property <string> not-interested: @tr("Marked as not interested");

@@ -202,6 +202,7 @@ impl App {
                 1 => Page::History,
                 3 => Page::Favorites,
                 5 => Page::Library,
+                7 => Page::Duplicates,
                 _ => Page::Home,
             }),
             1 => self.playlist_at(index).map(Page::Playlist),
@@ -359,6 +360,7 @@ impl App {
             Page::Home => strings.get_tab_home().into(),
             Page::Library => strings.get_tab_library().into(),
             Page::History => strings.get_tab_history().into(),
+            Page::Duplicates => strings.get_tab_duplicates().into(),
             Page::Favorites => strings.get_tab_favorites().into(),
             Page::Folder(dir) => {
                 let name = crate::folder::file_name(dir);
@@ -433,6 +435,7 @@ impl App {
                     Page::Home => ("home", String::new()),
                     Page::Library => ("library", String::new()),
                     Page::History => ("history", String::new()),
+                    Page::Duplicates => ("duplicates", String::new()),
                     Page::Favorites => ("favorites", String::new()),
                     Page::Folder(d) => ("folder", d.display().to_string()),
                     Page::Playlist(id) => ("playlist", id.to_string()),

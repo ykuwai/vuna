@@ -3,12 +3,14 @@
 
 mod frame;
 mod player;
+mod probe;
 mod render;
 pub mod scene;
 pub mod thumbnail;
 
 pub use frame::Frame;
 pub use player::{OpenOptions, Player};
+pub use probe::{VideoProbe, probe};
 pub use render::{GetProcAddress, VideoRenderer};
 pub use scene::{SceneDetector, SceneEvent};
 pub use thumbnail::{Thumbnail, Thumbnailer};

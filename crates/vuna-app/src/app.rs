@@ -3,6 +3,7 @@
 mod autoplay;
 mod dragout;
 mod drop;
+pub mod duplicates;
 pub mod filters;
 mod hover;
 mod library;
@@ -185,6 +186,8 @@ pub struct App {
     shown_clock: u64,
     /// Files and folders being dragged onto the window, and the drop in progress.
     drop: drop::DropState,
+    /// The duplicates page (see `app/duplicates.rs`).
+    dupes: duplicates::State,
 }
 
 /// Asks the window for a refresh from a worker thread.
@@ -290,6 +293,7 @@ impl App {
             retired: Vec::new(),
             shown_clock: 0,
             drop: Default::default(),
+            dupes: Default::default(),
             open_queue: Arc::default(),
             folder_queue: Arc::default(),
             folder_custom: Arc::default(),
@@ -380,8 +384,11 @@ impl App {
         self.rest_tabs();
         self.publish_status();
         self.open_search_result_when_ready();
+        self.report_open_tabs();
+        self.finish_dupe_cleanups();
         let lists = (self.home_applied.get(), self.panel_sig.get());
         view::sync(self);
+        self.sync_dupes();
         // A row playing highlights may be out of sight, or show another video once Home or the
         // side panel was rebuilt.
         self.check_row_preview(lists != (self.home_applied.get(), self.panel_sig.get()));

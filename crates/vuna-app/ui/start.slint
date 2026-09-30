@@ -9,6 +9,7 @@ import { PreviewState, VideoDrag, CardEdit, HighlightLayer } from "preview.slint
 import { PlaylistGrid, PlaylistTile } from "library.slint";
 import { ClickIntent } from "intent.slint";
 import { FilterBar, FilterOverlay, FilterState } from "filters.slint";
+import { DuplicatesPage, DupeConfirm, DupeState } from "duplicates.slint";
 
 export struct RecentItem {
     title: string,
@@ -18,6 +19,7 @@ export struct RecentItem {
     has-thumb: bool,
     duration: string, // "12:34"
     dimmed: bool,     // marked "not interested" (D-034): faded until pointed at
+    copies: int,      // 2 or more: the same file is in that many places (D-069)
 }
 
 component OpenButton inherits Rectangle {
@@ -291,6 +293,26 @@ component RecentCard inherits Rectangle {
                 color: Theme.over-fg;
                 font-size: 11px;
                 font-weight: 600;
+            }
+        }
+        // The same file is in more than one place (D-069): a small badge in the top left, on
+        // the same dark scrim as the length so it reads over any picture in both themes. It
+        // steps aside while the card previews.
+        if root.item.copies >= 2: Rectangle {
+            x: 8px;
+            y: 8px;
+            width: copies-text.preferred-width + 14px;
+            height: 22px;
+            border-radius: 5px;
+            background: Theme.over-badge;
+            opacity: root.previewing ? 0 : 1;
+            animate opacity { duration: Theme.hover; }
+            copies-text := Text {
+                text: @tr("In {} places", root.item.copies);
+                color: Theme.over-fg;
+                font-size: 11px;
+                font-weight: 600;
+                vertical-alignment: center;
             }
         }
         // Watched progress, like the bar under YouTube thumbnails (the preview's own bar
@@ -1377,7 +1399,7 @@ component SortChip inherits Rectangle {
 }
 
 export component StartScreen inherits Rectangle {
-    in-out property <int> page;               // 0 Home, 1 History, 2 Folder, 3 Favorites, 4 Playlist, 5 Library, 6 Search
+    in-out property <int> page;               // 0 Home, 1 History, 2 Folder, 3 Favorites, 4 Playlist, 5 Library, 6 Search, 7 Duplicates
     // Search results page: the row picked with ↑ ↓, and whether the search box has focus.
     in property <int> search-selected;
     in property <bool> search-active;
@@ -1533,7 +1555,7 @@ export component StartScreen inherits Rectangle {
                     }
                     if root.page != 2: Text {
                         horizontal-stretch: 1;
-                        text: root.page == 0 ? "" : root.page == 1 ? @tr("History") : root.page == 3 ? @tr("Favorites") : root.page == 5 ? @tr("Library")
+                        text: root.page == 0 ? "" : root.page == 1 ? @tr("History") : root.page == 3 ? @tr("Favorites") : root.page == 5 ? @tr("Library") : root.page == 7 ? @tr("Duplicates")
                             : root.page == 6 ? (root.page-title == "" ? @tr("Search") : @tr("Results for “{}”", root.page-title)) : root.page-title;
                         color: Theme.text;
                         font-size: 22px;
@@ -2047,8 +2069,16 @@ export component StartScreen inherits Rectangle {
                     }
                 }
 
+                // ---- Duplicates (D-069) ----
+                if root.page == 7: DuplicatesPage {
+                    wide: root.width > 760px;
+                    reveal(y, h) => {
+                        root.reveal(y, h);
+                    }
+                }
+
                 // ---- History / Folder pages ----
-                if root.page != 0 && root.page != 5 && root.page != 6: CardGrid {
+                if root.page != 0 && root.page != 5 && root.page != 6 && root.page != 7: CardGrid {
                     items: root.page-videos;
                     count: root.page == 2 ? root.page-videos.length - root.page-hidden : -1;
                     removable: root.page == 1;
@@ -2086,7 +2116,7 @@ export component StartScreen inherits Rectangle {
                     }
                     section: -2;
                 }
-                if root.page != 0 && root.page != 5 && root.page != 6 && !root.page-loading && root.page-videos.length == 0 && root.page-folders.length == 0: Text {
+                if root.page != 0 && root.page != 5 && root.page != 6 && root.page != 7 && !root.page-loading && root.page-videos.length == 0 && root.page-folders.length == 0: Text {
                     text: root.page == 1 ? @tr("Nothing watched yet")
                         : root.page == 3 ? @tr("No favorites yet. Right-click a video to add it.")
                         : root.page == 4 ? @tr("This playlist is empty. Right-click a video to add it.")
@@ -2097,6 +2127,12 @@ export component StartScreen inherits Rectangle {
                 }
             }
         }
+    }
+
+    // The duplicates page's confirmation, over the whole page.
+    if root.page == 7 && DupeState.confirm-open: DupeConfirm {
+        width: root.width;
+        height: root.height;
     }
 
     // The filter panel and the sort menu, over the results page.
