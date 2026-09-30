@@ -15,6 +15,7 @@ mod home;
 mod instance;
 mod keys;
 mod mcp_host;
+mod png_cache;
 mod pointer;
 mod prefs;
 mod preview;
