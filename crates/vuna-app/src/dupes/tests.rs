@@ -1,5 +1,5 @@
 use super::*;
-use vuna_library::Trasher;
+use vuna_library::{FileCopy, Trasher};
 
 fn copy(path: &str, size: u64) -> FileCopy {
     FileCopy {
