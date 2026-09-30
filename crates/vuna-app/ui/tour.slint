@@ -7,29 +7,7 @@
 
 import { Theme, Ease, WindowResize } from "theme.slint";
 import { Icons } from "icons.slint";
-
-// ---- timing helpers (pure functions of a 0..1 progress) ----
-global Motion {
-    // 0 before a, 1 after b, linear between.
-    public pure function span(u: float, a: float, b: float) -> float {
-        return max(0, min(1, (u - a) / (b - a)));
-    }
-    // Decelerating (things arriving).
-    public pure function out(x: float) -> float {
-        return 1 - (1 - x) * (1 - x) * (1 - x);
-    }
-    // Smooth start and end (things moving between two places).
-    public pure function inout(x: float) -> float {
-        return x < 0.5 ? 4 * x * x * x : 1 - (2 - 2 * x) * (2 - 2 * x) * (2 - 2 * x) / 2;
-    }
-    // Arrives with a small overshoot (a pop).
-    public pure function back(x: float) -> float {
-        return 1 + 2.7 * (x - 1) * (x - 1) * (x - 1) + 1.7 * (x - 1) * (x - 1);
-    }
-    public pure function mix(a: float, b: float, x: float) -> float {
-        return a + (b - a) * x;
-    }
-}
+import { Motion } from "motion.slint";
 
 // A keyboard key, pressed while `down`.
 component KeyCap inherits Rectangle {

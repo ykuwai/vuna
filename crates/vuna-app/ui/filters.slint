@@ -12,84 +12,8 @@
 import { Theme } from "theme.slint";
 import { Icons } from "icons.slint";
 import { Tip } from "tip.slint";
-import { ClickArea, Chip } from "buttons.slint";
-
-export struct FolderOpt {
-    key: string,        // the folder's path, what Rust is told when it is picked
-    name: string,
-    count: int,
-    selected: bool,
-}
-
-export global FilterState {
-    // ---- the page's conditions, set from Rust ----
-    in-out property <int> min-minutes: -1;      // -1 when there is no lower limit
-    in-out property <int> max-minutes: -1;
-    in-out property <string> min-text;          // what the two number fields show
-    in-out property <string> max-text;
-    in-out property <int> folders-selected;
-    in-out property <string> folder-name;       // the first chosen folder
-    in-out property <bool> unwatched;
-    in-out property <bool> partial;
-    in-out property <bool> finished;
-    in-out property <bool> favorite;
-    in-out property <bool> bookmarks;
-    in-out property <bool> hide-marked;         // videos marked "not interested" left out
-    in-out property <int> added: 0;             // 0 any time, 1 today, 2 this week, 3 this month, 4 this year
-    in-out property <int> sort: 0;              // index into SearchSort::ALL
-    // How many sorts there are (the length of SearchSort::ALL), and of `sort-label`.
-    out property <int> sort-count: 7;
-    in-out property <int> active: 0;            // how many groups of conditions are on
-    in-out property <int> total: 0;             // videos found
-    in-out property <int> shown: 0;             // videos listed (the first ones)
-    in-out property <int> unknown-length: 0;    // left out by a length condition, length unknown
-    in-out property <[FolderOpt]> folders;
-    // With many folders the list can be narrowed by name: whether the field shows, and what
-    // was typed (the list Rust sets is already narrowed by it).
-    in-out property <bool> folder-search;
-    in-out property <string> folder-query;
-
-    // ---- the popovers ----
-    in-out property <bool> open;                // the filter panel
-    in-out property <bool> sort-open;           // the sort menu
-    // The button that opened it, in window coordinates.
-    in-out property <length> anchor-x;
-    in-out property <length> anchor-y;
-    in-out property <length> anchor-h;
-
-    // ---- what was clicked; Rust changes the page's conditions ----
-    callback set-sort(int);
-    callback length-preset(int);                // 1 short, 2 middle, 3 long
-    callback custom-length(string, string);     // the two fields, in minutes
-    callback toggle-state(int);                 // 0 unwatched, 1 partial, 2 finished
-    callback toggle-flag(int);                  // 0 favorite, 1 bookmarks, 2 hide marked
-    callback set-added(int);
-    callback toggle-folder(string);
-    callback remove-group(int);                 // 0 length, 1 folders, 2 states, 3 favorite, 4 bookmarks, 5 added, 6 hide marked
-    callback clear;
-    callback folder-query-edited;
-    // A popover went away: the keys go back to the page.
-    callback closed;
-
-    public pure function sort-label(i: int) -> string {
-        return i == 1 ? @tr("Recently watched")
-            : i == 2 ? @tr("Recently added or changed")
-            : i == 3 ? @tr("Shortest first")
-            : i == 4 ? @tr("Longest first")
-            : i == 5 ? @tr("Title")
-            : i == 6 ? @tr("Largest first")
-            : @tr("Relevance");
-    }
-
-    public function close-all() {
-        if root.open || root.sort-open {
-            root.open = false;
-            root.sort-open = false;
-            root.folder-query = "";
-            root.closed();
-        }
-    }
-}
+import { Chip } from "buttons.slint";
+import { FilterState, FolderOpt } from "filterstate.slint";
 
 // ---- small parts ----
 
