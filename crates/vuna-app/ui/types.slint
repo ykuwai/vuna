@@ -27,6 +27,16 @@ export struct SidebarFolder {
     has-children: bool,
 }
 
+// A removable volume in the sidebar's Devices section (D-085).
+export struct SidebarDevice {
+    name: string,        // the volume's label, or the text for an unnamed one
+    capacity: string,    // "64 GB"
+    detail: string,      // the tooltip: name, file system and capacity
+    kind: int,           // 0 USB, 1 SD card, 2 another drive
+    active: bool,        // the page or the playing video is on it
+    ejecting: bool,      // an eject is under way
+}
+
 // A subfolder on a folder page.
 export struct FolderTile {
     name: string,
