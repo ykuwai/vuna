@@ -1,0 +1,20 @@
+//! The public `Library` API against a database in a temp directory. No real data directory, no
+//! video files.
+
+mod common;
+
+mod bookmarks;
+mod concurrency;
+mod favorite_list;
+mod favorites;
+mod filters;
+mod folders;
+mod history;
+mod history_edits;
+mod not_interested;
+mod paths;
+mod playback;
+mod playlists;
+mod scenes;
+mod search;
+mod thumbnail;
