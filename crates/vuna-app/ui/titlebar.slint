@@ -349,8 +349,6 @@ component MoveArea inherits TouchArea {
 export component TitleBar inherits Rectangle {
     in property <string> title;
     in property <bool> maximized;
-    /// Solid background (start screen) or a gradient over video.
-    in property <bool> solid;
     /// Every tab in the order they were opened; the leftmost is the permanent Home (D-058).
     in property <[TabItem]> tabs;
     in property <int> tab-count;           // tabs, not counting ones shrinking away

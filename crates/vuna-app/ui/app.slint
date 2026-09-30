@@ -16,7 +16,7 @@ import { VideoCornerPill } from "videopill.slint";
 import { SkipCue } from "skipcue.slint";
 import { PlaylistTile } from "library.slint";
 import { ShortcutsOverlay } from "shortcuts.slint";
-import { CommandPalette, PaletteState, PaletteRow, PaletteCommand } from "palette.slint";
+import { CommandPalette, PaletteState, PaletteRow } from "palette.slint";
 import { PreviewState, VideoDrag, CardEdit } from "preview.slint";
 import { FilterState, FolderOpt } from "filters.slint";
 import { Preferences, AccentChoice } from "prefs.slint";
@@ -32,7 +32,7 @@ import "../../../assets/fonts/Inter-Medium.ttf";
 import "../../../assets/fonts/Inter-SemiBold.ttf";
 import "../../../assets/fonts/Inter-Bold.ttf";
 
-export { DupeState, DupeGroupItem, DupeCopyItem, ClickIntent, TabCard, Theme, WindowResize, Segment, Icons, PanelItem, MenuItem, ContextItem, RecentItem, TabItem, AccentChoice, FolderSection, SidebarFolder, SidebarPlaylist, PreviewState, VideoDrag, CardEdit, FolderTile, Crumb, PlaylistTile, PaletteState, PaletteRow, PaletteCommand, TipState, SuggestItem, FilterState, FolderOpt }
+export { DupeState, DupeGroupItem, DupeCopyItem, ClickIntent, TabCard, Theme, WindowResize, Segment, Icons, PanelItem, MenuItem, ContextItem, RecentItem, TabItem, AccentChoice, FolderSection, SidebarFolder, SidebarPlaylist, PreviewState, VideoDrag, CardEdit, FolderTile, Crumb, PlaylistTile, PaletteState, PaletteRow, TipState, SuggestItem, FilterState, FolderOpt }
 
 // User-facing strings produced from Rust go through here so they are translated too.
 export global Strings {
@@ -102,7 +102,6 @@ export global Strings {
     }
     out property <string> removed-from-playlist: @tr("Removed from playlist");
     out property <string> folder-added: @tr("Added to your folders");
-    // "10 seconds" under the j / l icon, like YouTube.
     // The note when the whole UI is zoomed, e.g. "Zoom 125%".
     public pure function zoom-note(percent: int) -> string {
         return @tr("Zoom {}%", percent);
@@ -186,7 +185,7 @@ export component AppWindow inherits Window {
     in property <int> skip-right-seq;
     // Side panel
     in-out property <bool> panel-open;
-    in-out property <int> panel-tab;        // 0 = same folder, 1 = chapters
+    in-out property <int> panel-tab;        // 0 = same folder, 1 = chapters, 2 = queue
     in property <string> folder-name;
     in property <[PanelItem]> panel-files;
     // Where the playing video sits in `panel-files`, and a counter that goes up whenever the
@@ -315,8 +314,6 @@ export component AppWindow inherits Window {
     // Direct while its edge is dragged or the window resized (the video follows), the usual
     // slide otherwise.
     animate panel-shown { duration: root.panel-resizing || WindowResize.active ? 0ms : Theme.show; easing: Ease.standard; }
-    out property <length> video-width: root.width - root.panel-width;
-    // Follows the panel's slide animation; mpv draws into this width.
     // Left sidebar: on a browse tab it takes room from the page, expanded or as an icon rail
     // (Ctrl+B). Over a video it takes none (D-061): it slides over the picture from the left
     // when Ctrl+B asks, with a scrim behind, and goes again on Esc, a click outside or a
@@ -347,10 +344,9 @@ export component AppWindow inherits Window {
 
     callback key(string, bool, bool, bool, bool) -> bool; // text, ctrl, shift, alt, meta
     callback sync-tick;
-    callback instance-tick;
+    callback open-queue-ready;
     callback toggle-pause;
-    callback go-home;
-    // Settings window
+    // Settings (appearance, AI assistants)
     in-out property <bool> prefs-open;
     in property <[AccentChoice]> accent-choices;
     // Settings → Theme: 0 System, 1 Light, 2 Dark (Theme.dark is what is showing).
@@ -369,7 +365,6 @@ export component AppWindow inherits Window {
     callback pick-accent(int);
     callback copy-claude;
     callback copy-json;
-    // Right-click menu
     // Right-click menu: an element asks (kind, a, b, x, y); Rust fills the items and opens it.
     in-out property <bool> menu-open;
     in-out property <length> menu-x;
@@ -433,10 +428,11 @@ export component AppWindow inherits Window {
     callback commit-seek(float);
     pure callback describe-position(float) -> string;
 
-    // The video, when rendered offscreen (VUNA_FBO): an ordinary image in the layout, drawn
-    // 1:1 (mpv already scaled it to exactly this size). The texture can be larger than the
-    // video (it is not re-created on every step of a resize): mpv draws into its top-left
-    // corner, this many device pixels, computed the same way as in Rust (main.rs).
+    // The video, when rendered offscreen (the default; VUNA_DIRECT=1 turns it off): an ordinary
+    // image in the layout, drawn 1:1 (mpv already scaled it to exactly this size). The texture
+    // can be larger than the video (it is not re-created on every step of a resize): mpv draws
+    // into its top-left corner, this many device pixels, computed the same way as in Rust
+    // (window.rs).
     if root.fbo-mode && root.has-media: Image {
         x: root.left-shown;
         y: root.top-inset;
@@ -1123,7 +1119,6 @@ export component AppWindow inherits Window {
         maximized: root.is-maximized;
         narrow-caption: root.narrow-caption;
         // Always a solid bar, like a browser's tab strip; only full screen hides it.
-        solid: true;
         tabs: root.tab-items;
         tab-count: root.tab-count;
         active-row: root.tab-active-row;

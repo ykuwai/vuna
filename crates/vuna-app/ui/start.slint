@@ -3,7 +3,6 @@
 import { Tip } from "tip.slint";
 import { Theme, Ease, WindowResize, CardLayout } from "theme.slint";
 import { Icons } from "icons.slint";
-import { PanelItem } from "panel.slint";
 import { Hero, Intro } from "welcome.slint";
 import { PreviewState, VideoDrag, CardEdit, HighlightLayer } from "preview.slint";
 import { PlaylistGrid, PlaylistTile } from "library.slint";
@@ -793,7 +792,6 @@ component RelatedRow inherits Rectangle {
 // can be dragged to another place: the others make room, and `reorder` reports the move.
 component CardGrid inherits Rectangle {
     in property <[RecentItem]> items;
-    in property <length> column-width;
     callback open(int);
     callback remove(int);
     callback menu(int, length, length);

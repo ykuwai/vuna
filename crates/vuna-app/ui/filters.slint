@@ -9,7 +9,7 @@
 // switches keep them). This file only shows them (`FilterState`, filled from Rust) and reports
 // what was clicked.
 
-import { Theme, Ease } from "theme.slint";
+import { Theme } from "theme.slint";
 import { Icons } from "icons.slint";
 import { Tip } from "tip.slint";
 
@@ -429,7 +429,6 @@ export component FilterBar inherits VerticalLayout {
 
     // Where the chips go: as many to a row as fit, then the next row. Every chip is placed after
     // the one before it, and a chip that is off takes no room.
-    property <length> gap: 8px;
     property <length> avail: chips.width;
     pure function next-x(px: length, pw: length, w: length, avail: length) -> length {
         return px + pw + (pw > 0 ? 8px : 0px) + w > avail && px + pw > 0 ? 0px : px + pw + (pw > 0 ? 8px : 0px);
