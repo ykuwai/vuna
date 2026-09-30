@@ -10,10 +10,10 @@ use schemars::JsonSchema;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use std::path::PathBuf;
-use std::sync::Arc;
+use std::sync::{Arc, OnceLock};
 use vuna_core::{
-    AppStatus, Bookmark, Chapter, Clock, PlayerCommand, SeekTarget, TabId, TabStatus, Track,
-    TrackKind, TrackSelection,
+    AppStatus, Bookmark, Chapter, Clock, MediaId, PlayerCommand, SeekTarget, TabId, TabStatus,
+    Track, TrackKind, TrackSelection,
 };
 
 pub(crate) const INSTRUCTIONS: &str = "vuna is a local video player on the user's computer. \
@@ -26,6 +26,12 @@ duration). Files cannot be deleted or moved through this server.";
 
 const TAB_DESCRIPTION: &str = "Tab id from get_status. Omit to use the active tab (the visible \
 tab of the most recently used window).";
+
+/// The speed range the player really plays at. `Player::apply` clamps `SetSpeed` to the same
+/// bounds (vuna-player, `PlayerCommand::SetSpeed`); keep them in step, or a request the schema
+/// accepts is silently changed.
+const SPEED_MIN: f64 = 0.1;
+const SPEED_MAX: f64 = 4.0;
 
 /// Maximum and default number of `search_library` results.
 const SEARCH_LIMIT_MAX: usize = 100;
@@ -54,7 +60,7 @@ pub(crate) struct SeekArgs {
 pub(crate) struct SpeedArgs {
     #[schemars(
         description = "Playback speed multiplier, 1.0 = normal. The player's menu offers 0.25, \
-        0.5, 0.75, 1, 1.25, 1.5, 1.75 and 2; any value from 0.01 to 100 is accepted."
+        0.5, 0.75, 1, 1.25, 1.5, 1.75 and 2; any value from 0.1 to 4 is accepted."
     )]
     speed: f64,
     #[schemars(description = TAB_DESCRIPTION)]
@@ -257,8 +263,13 @@ impl VunaServer {
         Ok(out)
     }
 
+    /// Applies one command to `tab` and answers the tool call.
+    async fn command(&self, tab: Option<TabId>, cmd: PlayerCommand) -> CallToolResult {
+        respond(self.apply(tab, vec![cmd]).await)
+    }
+
     async fn status(&self) -> Result<AppStatus, String> {
-        self.host_call(|host| host.status()).await
+        self.host_call(Host::status).await
     }
 }
 
@@ -268,51 +279,48 @@ impl VunaServer {
         description = "What vuna is showing: for every open video tab, the video (title, path), \
         position and duration (seconds and `12:34` text), paused, speed, volume, mute, the \
         subtitle and audio tracks (available and selected) and the chapters. `browse_tabs` lists the \
-        tabs that show a page instead of a video (kind `home`, `library`, `history`, `favorites`, \
-        `folder`, `playlist` or `search`, and the location). vuna can have several windows: every \
+        tabs that show a page instead of a video (kind `browse`, `page` `home`, `library`, \
+        `history`, `favorites`, `folder`, `playlist` or `search`, and the location). vuna can have several windows: every \
         tab names its `window`, and `windows` lists them (`active` is the window used last, whose \
         tab in front gets the commands that name no tab). Tab ids are unique across windows. Pass \
         `tab` to get just that video tab.",
         annotations(read_only_hint = true)
     )]
     async fn get_status(&self, Parameters(args): Parameters<TabArgs>) -> CallToolResult {
-        respond(
-            async {
-                let status = self.status().await?;
-                let tabs: Vec<&TabStatus> = match args.tab {
-                    Some(id) => vec![find_tab(&status, Some(id))?],
-                    None => status.tabs.iter().collect(),
-                };
-                let mut out =
-                    json!({ "tabs": tabs.iter().map(|t| tab_json(t)).collect::<Vec<_>>() });
-                if args.tab.is_none() {
-                    out["browse_tabs"] = status
-                        .browse_tabs
-                        .iter()
-                        .map(|b| {
-                            json!({
-                                "tab": b.tab,
-                                "window": b.window,
-                                "kind": "browse",
-                                "active": b.active,
-                                "page": b.kind,
-                                "location": b.location,
-                            })
+        reply(async {
+            let status = self.status().await?;
+            let tabs: Vec<&TabStatus> = match args.tab {
+                Some(id) => vec![find_tab(&status, Some(id))?],
+                None => status.tabs.iter().collect(),
+            };
+            let mut out = json!({ "tabs": tabs.iter().map(|t| tab_json(t)).collect::<Vec<_>>() });
+            if args.tab.is_none() {
+                out["browse_tabs"] = status
+                    .browse_tabs
+                    .iter()
+                    .map(|b| {
+                        json!({
+                            "tab": b.tab,
+                            "window": b.window,
+                            "kind": "browse",
+                            "active": b.active,
+                            "page": b.kind,
+                            "location": b.location,
                         })
-                        .collect();
-                    out["windows"] = status
-                        .windows
-                        .iter()
-                        .map(|w| json!({ "window": w.window, "active": w.active }))
-                        .collect();
-                }
-                if tabs.is_empty() {
-                    out["note"] = "No video is open.".into();
-                }
-                Ok(out)
+                    })
+                    .collect();
+                out["windows"] = status
+                    .windows
+                    .iter()
+                    .map(|w| json!({ "window": w.window, "active": w.active }))
+                    .collect();
             }
-            .await,
-        )
+            if tabs.is_empty() {
+                out["note"] = "No video is open.".into();
+            }
+            Ok(out)
+        })
+        .await
     }
 
     #[tool(
@@ -324,7 +332,7 @@ impl VunaServer {
         )
     )]
     async fn play(&self, Parameters(args): Parameters<TabArgs>) -> CallToolResult {
-        respond(self.apply(args.tab, vec![PlayerCommand::Play]).await)
+        self.command(args.tab, PlayerCommand::Play).await
     }
 
     #[tool(
@@ -336,7 +344,7 @@ impl VunaServer {
         )
     )]
     async fn pause(&self, Parameters(args): Parameters<TabArgs>) -> CallToolResult {
-        respond(self.apply(args.tab, vec![PlayerCommand::Pause]).await)
+        self.command(args.tab, PlayerCommand::Pause).await
     }
 
     #[tool(
@@ -344,7 +352,7 @@ impl VunaServer {
         annotations(destructive_hint = false, open_world_hint = false)
     )]
     async fn toggle_pause(&self, Parameters(args): Parameters<TabArgs>) -> CallToolResult {
-        respond(self.apply(args.tab, vec![PlayerCommand::TogglePause]).await)
+        self.command(args.tab, PlayerCommand::TogglePause).await
     }
 
     #[tool(
@@ -353,14 +361,12 @@ impl VunaServer {
         annotations(destructive_hint = false, open_world_hint = false)
     )]
     async fn seek(&self, Parameters(args): Parameters<SeekArgs>) -> CallToolResult {
-        respond(
-            async {
-                let target: SeekTarget = args.time.parse().map_err(|e| format!("{e}"))?;
-                self.apply(args.tab, vec![PlayerCommand::Seek(target)])
-                    .await
-            }
-            .await,
-        )
+        reply(async {
+            let target: SeekTarget = args.time.parse().map_err(|e| format!("{e}"))?;
+            self.apply(args.tab, vec![PlayerCommand::Seek(target)])
+                .await
+        })
+        .await
     }
 
     #[tool(
@@ -368,10 +374,8 @@ impl VunaServer {
         annotations(destructive_hint = false, open_world_hint = false)
     )]
     async fn next_chapter(&self, Parameters(args): Parameters<TabArgs>) -> CallToolResult {
-        respond(
-            self.apply(args.tab, vec![PlayerCommand::Seek(SeekTarget::Chapter(1))])
-                .await,
-        )
+        self.command(args.tab, PlayerCommand::Seek(SeekTarget::Chapter(1)))
+            .await
     }
 
     #[tool(
@@ -380,10 +384,8 @@ impl VunaServer {
         annotations(destructive_hint = false, open_world_hint = false)
     )]
     async fn previous_chapter(&self, Parameters(args): Parameters<TabArgs>) -> CallToolResult {
-        respond(
-            self.apply(args.tab, vec![PlayerCommand::Seek(SeekTarget::Chapter(-1))])
-                .await,
-        )
+        self.command(args.tab, PlayerCommand::Seek(SeekTarget::Chapter(-1)))
+            .await
     }
 
     #[tool(
@@ -395,19 +397,17 @@ impl VunaServer {
         )
     )]
     async fn set_speed(&self, Parameters(args): Parameters<SpeedArgs>) -> CallToolResult {
-        respond(
-            async {
-                if !(0.01..=100.0).contains(&args.speed) {
-                    return Err(format!(
-                        "speed must be between 0.01 and 100 (1.0 = normal), got {}",
-                        args.speed
-                    ));
-                }
-                self.apply(args.tab, vec![PlayerCommand::SetSpeed(args.speed)])
-                    .await
+        reply(async {
+            if !(SPEED_MIN..=SPEED_MAX).contains(&args.speed) {
+                return Err(format!(
+                    "speed must be between {SPEED_MIN} and {SPEED_MAX} (1.0 = normal), got {}",
+                    args.speed
+                ));
             }
-            .await,
-        )
+            self.apply(args.tab, vec![PlayerCommand::SetSpeed(args.speed)])
+                .await
+        })
+        .await
     }
 
     #[tool(
@@ -419,19 +419,17 @@ impl VunaServer {
         )
     )]
     async fn set_volume(&self, Parameters(args): Parameters<VolumeArgs>) -> CallToolResult {
-        respond(
-            async {
-                if !(0.0..=100.0).contains(&args.volume) {
-                    return Err(format!(
-                        "volume must be between 0 and 100, got {}",
-                        args.volume
-                    ));
-                }
-                self.apply(args.tab, vec![PlayerCommand::SetVolume(args.volume)])
-                    .await
+        reply(async {
+            if !(0.0..=100.0).contains(&args.volume) {
+                return Err(format!(
+                    "volume must be between 0 and 100, got {}",
+                    args.volume
+                ));
             }
-            .await,
-        )
+            self.apply(args.tab, vec![PlayerCommand::SetVolume(args.volume)])
+                .await
+        })
+        .await
     }
 
     #[tool(
@@ -443,10 +441,8 @@ impl VunaServer {
         )
     )]
     async fn set_mute(&self, Parameters(args): Parameters<MuteArgs>) -> CallToolResult {
-        respond(
-            self.apply(args.tab, vec![PlayerCommand::SetMute(args.muted)])
-                .await,
-        )
+        self.command(args.tab, PlayerCommand::SetMute(args.muted))
+            .await
     }
 
     #[tool(
@@ -459,26 +455,24 @@ impl VunaServer {
         )
     )]
     async fn set_subtitles(&self, Parameters(args): Parameters<SubtitleArgs>) -> CallToolResult {
-        respond(
-            async {
-                let selection = selection(args.language, args.track_id, "subtitle")?;
-                let cmds = match (args.enabled, selection) {
-                    (false, Some(_)) => {
-                        return Err("language and track_id only apply when enabled is true; \
+        reply(async {
+            let selection = selection(args.language, args.track_id, "subtitle")?;
+            let cmds = match (args.enabled, selection) {
+                (false, Some(_)) => {
+                    return Err("language and track_id only apply when enabled is true; \
                                     to hide subtitles pass just enabled=false"
-                            .to_owned());
-                    }
-                    (false, None) => vec![PlayerCommand::SetSubtitleVisible(false)],
-                    (true, None) => vec![PlayerCommand::SetSubtitleVisible(true)],
-                    (true, Some(sel)) => vec![
-                        PlayerCommand::SetSubtitle(sel),
-                        PlayerCommand::SetSubtitleVisible(true),
-                    ],
-                };
-                self.apply(args.tab, cmds).await
-            }
-            .await,
-        )
+                        .to_owned());
+                }
+                (false, None) => vec![PlayerCommand::SetSubtitleVisible(false)],
+                (true, None) => vec![PlayerCommand::SetSubtitleVisible(true)],
+                (true, Some(sel)) => vec![
+                    PlayerCommand::SetSubtitle(sel),
+                    PlayerCommand::SetSubtitleVisible(true),
+                ],
+            };
+            self.apply(args.tab, cmds).await
+        })
+        .await
     }
 
     #[tool(
@@ -491,15 +485,13 @@ impl VunaServer {
         )
     )]
     async fn set_audio_track(&self, Parameters(args): Parameters<AudioArgs>) -> CallToolResult {
-        respond(
-            async {
-                let sel = selection(args.language, args.track_id, "audio")?
-                    .ok_or("give either language or track_id")?;
-                self.apply(args.tab, vec![PlayerCommand::SetAudio(sel)])
-                    .await
-            }
-            .await,
-        )
+        reply(async {
+            let sel = selection(args.language, args.track_id, "audio")?
+                .ok_or("give either language or track_id")?;
+            self.apply(args.tab, vec![PlayerCommand::SetAudio(sel)])
+                .await
+        })
+        .await
     }
 
     #[tool(
@@ -508,31 +500,29 @@ impl VunaServer {
         annotations(destructive_hint = false, open_world_hint = false)
     )]
     async fn open(&self, Parameters(args): Parameters<OpenArgs>) -> CallToolResult {
-        respond(
-            async {
-                if args.path.trim().is_empty() {
-                    return Err("path must not be empty".to_owned());
-                }
-                let start = match args.start.as_deref() {
-                    None => None,
-                    Some(s) => match s.parse::<SeekTarget>().map_err(|e| format!("{e}"))? {
-                        SeekTarget::Absolute(t) => Some(t),
-                        _ => {
-                            return Err(format!(
-                                "start must be a time from the beginning such as 12:34, \
-                                 1:02:03 or 90s, got {s:?}"
-                            ));
-                        }
-                    },
-                };
-                let cmd = PlayerCommand::Open {
-                    path: args.path.into(),
-                    start,
-                };
-                self.apply(args.tab, vec![cmd]).await
+        reply(async {
+            if args.path.trim().is_empty() {
+                return Err("path must not be empty".to_owned());
             }
-            .await,
-        )
+            let start = match args.start.as_deref() {
+                None => None,
+                Some(s) => match s.parse::<SeekTarget>().map_err(|e| format!("{e}"))? {
+                    SeekTarget::Absolute(t) => Some(t),
+                    _ => {
+                        return Err(format!(
+                            "start must be a time from the beginning such as 12:34, \
+                                 1:02:03 or 90s, got {s:?}"
+                        ));
+                    }
+                },
+            };
+            let cmd = PlayerCommand::Open {
+                path: args.path.into(),
+                start,
+            };
+            self.apply(args.tab, vec![cmd]).await
+        })
+        .await
     }
 
     #[tool(
@@ -540,17 +530,15 @@ impl VunaServer {
         annotations(read_only_hint = true)
     )]
     async fn list_bookmarks(&self, Parameters(args): Parameters<TabArgs>) -> CallToolResult {
-        respond(
-            async {
-                let tab = args.tab;
-                let mut marks = self.host_call(move |host| host.bookmarks(tab)).await??;
-                marks.sort_by(|a, b| a.time.total_cmp(&b.time));
-                Ok(json!({
-                    "bookmarks": marks.iter().map(bookmark_json).collect::<Vec<_>>()
-                }))
-            }
-            .await,
-        )
+        reply(async {
+            let tab = args.tab;
+            let mut marks = self.host_call(move |host| host.bookmarks(tab)).await??;
+            marks.sort_by(|a, b| a.time.total_cmp(&b.time));
+            Ok(json!({
+                "bookmarks": marks.iter().map(bookmark_json).collect::<Vec<_>>()
+            }))
+        })
+        .await
     }
 
     #[tool(
@@ -559,27 +547,25 @@ impl VunaServer {
         annotations(destructive_hint = false, open_world_hint = false)
     )]
     async fn add_bookmark(&self, Parameters(args): Parameters<AddBookmarkArgs>) -> CallToolResult {
-        respond(
-            async {
-                let tab = args.tab;
-                let time = match args.time.as_deref() {
-                    None => None,
-                    Some(s) => {
-                        let target: SeekTarget = s.parse().map_err(|e| format!("{e}"))?;
-                        Some(self.resolve_time(tab, target).await?)
-                    }
-                };
-                let title = args
-                    .title
-                    .map(|t| t.trim().to_owned())
-                    .filter(|t| !t.is_empty());
-                let mark = self
-                    .host_call(move |host| host.add_bookmark(tab, time, title))
-                    .await??;
-                Ok(json!({ "ok": true, "bookmark": bookmark_json(&mark) }))
-            }
-            .await,
-        )
+        reply(async {
+            let tab = args.tab;
+            let time = match args.time.as_deref() {
+                None => None,
+                Some(s) => {
+                    let target: SeekTarget = s.parse().map_err(|e| format!("{e}"))?;
+                    Some(self.resolve_time(tab, target).await?)
+                }
+            };
+            let title = args
+                .title
+                .map(|t| t.trim().to_owned())
+                .filter(|t| !t.is_empty());
+            let mark = self
+                .host_call(move |host| host.add_bookmark(tab, time, title))
+                .await??;
+            Ok(json!({ "ok": true, "bookmark": bookmark_json(&mark) }))
+        })
+        .await
     }
 
     #[tool(
@@ -591,25 +577,25 @@ impl VunaServer {
         annotations(read_only_hint = true)
     )]
     async fn search_library(&self, Parameters(args): Parameters<SearchArgs>) -> CallToolResult {
-        respond(
-            async {
-                let query = args.query.trim().to_owned();
-                if query.is_empty() {
-                    return Err("query must not be empty".to_owned());
-                }
-                let limit = args
-                    .limit
-                    .map_or(SEARCH_LIMIT_DEFAULT, |l| l as usize)
-                    .clamp(1, SEARCH_LIMIT_MAX);
-                let options = args.options()?;
-                let hits = self
-                    .host_call(move |host| host.search(&query, limit, &options))
-                    .await??;
-                let results: Vec<Value> = hits.iter().take(limit).map(hit_json).collect();
-                Ok(json!({ "count": results.len(), "results": results }))
+        reply(async {
+            let query = args.query.trim().to_owned();
+            if query.is_empty() {
+                return Err("query must not be empty".to_owned());
             }
-            .await,
-        )
+            let limit = args
+                .limit
+                .map_or(SEARCH_LIMIT_DEFAULT, |l| l as usize)
+                .clamp(1, SEARCH_LIMIT_MAX);
+            let options = args.options()?;
+            let hits = self
+                .host_call(move |host| host.search(&query, limit, &options))
+                .await??;
+            // The host was asked for at most `limit` hits; cap here too, so a host that
+            // ignores it cannot flood the answer.
+            let results: Vec<Value> = hits.iter().take(limit).map(hit_json).collect();
+            Ok(json!({ "count": results.len(), "results": results }))
+        })
+        .await
     }
 }
 
@@ -648,9 +634,15 @@ pub(crate) fn server_info() -> ServerConfig {
 }
 
 /// The tool definitions, straight from the router (no `Host` needed). The stdio bridge lists
-/// these while the app is not running.
-pub(crate) fn tool_list() -> Vec<rmcp::model::Tool> {
-    VunaServer::router().list_all()
+/// these while the app is not running. Built once: they never change.
+pub(crate) fn tool_list() -> &'static [rmcp::model::Tool] {
+    static TOOLS: OnceLock<Vec<rmcp::model::Tool>> = OnceLock::new();
+    TOOLS.get_or_init(|| VunaServer::router().list_all())
+}
+
+/// Awaits a tool's body and turns its outcome into the tool's answer.
+async fn reply(body: impl Future<Output = Result<Value, String>>) -> CallToolResult {
+    respond(body.await)
 }
 
 fn respond(result: Result<Value, String>) -> CallToolResult {
@@ -736,7 +728,7 @@ fn tab_json(tab: &TabStatus) -> Value {
         "active": tab.active,
         "title": media.map(|m| m.title.as_str()),
         "path": media.map(|m| m.path.display().to_string()),
-        "media_id": media.and_then(|m| m.id.as_ref()).map(|id| id.as_str()),
+        "media_id": media.and_then(|m| m.id.as_ref()).map(MediaId::as_str),
         "position": secs(s.position),
         "position_text": Clock(s.position).to_string(),
         "duration": duration.map(secs),
@@ -771,7 +763,7 @@ fn hit_json(h: &SearchHit) -> Value {
     json!({
         "path": h.path.display().to_string(),
         "title": h.title,
-        "media_id": h.media.as_ref().map(|id| id.as_str()),
+        "media_id": h.media.as_ref().map(MediaId::as_str),
         "duration": h.duration.map(secs),
         "duration_text": h.duration.map(|d| Clock(d).to_string()),
         "not_interested": h.not_interested,
@@ -795,6 +787,20 @@ mod tests {
         );
         assert!(selection(Some("en".into()), Some(2), "audio").is_err());
         assert_eq!(selection(Some("  ".into()), None, "audio"), Ok(None));
+    }
+
+    #[test]
+    fn set_speed_documents_its_real_range() {
+        let tool = VunaServer::router()
+            .list_all()
+            .into_iter()
+            .find(|t| t.name == "set_speed")
+            .unwrap();
+        let schema = Value::Object((*tool.input_schema).clone()).to_string();
+        assert!(
+            schema.contains(&format!("from {SPEED_MIN} to {SPEED_MAX} is accepted")),
+            "{schema}"
+        );
     }
 
     #[test]

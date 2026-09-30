@@ -117,7 +117,7 @@ type Client = RunningService<RoleClient, ClientConfig>;
 pub(crate) struct Bridge {
     port: u16,
     token: String,
-    launch_app: Option<Arc<dyn Fn() -> std::io::Result<()> + Send + Sync>>,
+    launch_app: Option<Arc<LaunchApp>>,
     launch_timeout: Duration,
     http: reqwest::Client,
     /// The connection to the app, if one is up. Also serializes connecting and launching, so
@@ -142,7 +142,7 @@ impl Bridge {
         Ok(Bridge {
             port: config.port,
             token: config.token,
-            launch_app: config.launch_app.map(Arc::from),
+            launch_app: config.launch_app.map(Arc::new),
             launch_timeout,
             http,
             client: tokio::sync::Mutex::new(None),
@@ -291,9 +291,9 @@ fn is_transport_error(e: &ServiceError) -> bool {
 /// Unknown tools are never retried.
 fn may_retry(tool: &str) -> bool {
     tools::tool_list()
-        .into_iter()
+        .iter()
         .find(|t| t.name == tool)
-        .and_then(|t| t.annotations)
+        .and_then(|t| t.annotations.as_ref())
         .is_some_and(|a| a.read_only_hint == Some(true) || a.idempotent_hint == Some(true))
 }
 
@@ -321,11 +321,11 @@ impl ServerHandler for Bridge {
                 }
             }
         }
-        Ok(ListToolsResult::with_all_items(tools::tool_list()))
+        Ok(ListToolsResult::with_all_items(tools::tool_list().to_vec()))
     }
 
     fn get_tool(&self, name: &str) -> Option<Tool> {
-        tools::tool_list().into_iter().find(|t| t.name == name)
+        tools::tool_list().iter().find(|t| t.name == name).cloned()
     }
 
     async fn call_tool(
