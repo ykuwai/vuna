@@ -1,20 +1,66 @@
 //! Copies `PlayerState` into the window's properties.
 
 use crate::app::App;
+use crate::home::{HomeData, Page, VideoEntry};
+use crate::tab::Marker;
 use crate::{AppWindow, MenuItem, PanelItem, RecentItem, Segment, Strings, TabItem, Theme};
 use slint::ComponentHandle;
 use slint::{ModelRc, VecModel};
+use std::collections::HashMap;
+use std::hash::Hash;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
-use vuna_core::Track;
 use vuna_core::command::SPEED_STEPS;
-use vuna_core::{Clock, TrackKind};
+use vuna_core::{Clock, PlayerState, Track, TrackKind};
+
+/// Slint images made from files, kept so a list rebuilt from the same thumbnails doesn't
+/// decode them again.
+type ImageCache = HashMap<PathBuf, slint::Image>;
 
 pub fn sync(app: &App) {
     let ui = app.ui();
     let st = app.state();
-    let duration = st.duration();
+    let strings = ui.global::<Strings>();
 
     sync_tabs(app);
+
+    // Chapters and bookmarks: the time text, the chapter list and the seek bar all read them.
+    let markers = app.tab().markers();
+    let labels = crate::tab::marker_labels(&markers, &strings.get_bookmark(), &strings.get_scene());
+    let subs_on = st.selected(TrackKind::Subtitle).is_some() && st.subtitle_visible;
+
+    sync_transport(
+        app,
+        &ui,
+        st,
+        marker_title(&markers, &labels, st.position),
+        subs_on,
+    );
+    sync_side_panel(app, &ui);
+    sync_chapters(app, &ui, st, &strings, &markers, labels);
+    sync_settings_menu(&ui, st, &strings, subs_on);
+
+    sync_history(app);
+    apply_pending_scroll(app);
+    sync_tree(app);
+
+    set_model(
+        &ui,
+        AppWindow::get_segments,
+        AppWindow::set_segments,
+        segments(st.duration(), &markers),
+    );
+}
+
+/// The seek bar's texts and switches: position, volume, subtitles, the window title.
+fn sync_transport(
+    app: &App,
+    ui: &AppWindow,
+    st: &PlayerState,
+    chapter: Option<String>,
+    subs_on: bool,
+) {
+    let duration = st.duration();
     ui.set_has_media(app.tab().loaded && !app.showing_home);
 
     ui.set_paused(st.paused || st.eof);
@@ -24,12 +70,11 @@ pub fn sync(app: &App) {
         0.0
     });
     ui.set_time_text(format!("{} / {}", Clock(st.position), Clock(duration)).into());
-    ui.set_chapter_title(marker_at(app, st.position).unwrap_or_default().into());
+    ui.set_chapter_title(chapter.unwrap_or_default().into());
     ui.set_volume(st.volume as f32);
     ui.set_muted(st.muted);
-    let has_subs = st.tracks_of(TrackKind::Subtitle).next().is_some();
-    ui.set_has_subtitles(has_subs);
-    ui.set_subtitles_on(st.selected(TrackKind::Subtitle).is_some() && st.subtitle_visible);
+    ui.set_has_subtitles(st.tracks_of(TrackKind::Subtitle).next().is_some());
+    ui.set_subtitles_on(subs_on);
     // Window title follows the visible tab (Home shows just "vuna").
     let title = if app.showing_home || !app.tab().loaded {
         String::new()
@@ -39,57 +84,72 @@ pub fn sync(app: &App) {
     if ui.get_media_title() != title.as_str() {
         ui.set_media_title(title.into());
     }
+}
 
-    // Side panel: the folder's files and the queue. Rebuilt only when they changed (a sync
-    // runs up to 30 times a second while playing; a folder can hold a thousand files).
+/// A hash of whatever `parts` feeds it, to tell whether anything changed since last time.
+fn sig(parts: impl FnOnce(&mut std::hash::DefaultHasher)) -> u64 {
+    use std::hash::Hasher;
+    let mut h = std::hash::DefaultHasher::new();
+    parts(&mut h);
+    h.finish()
+}
+
+/// The Slint image of the picture at `path`, loaded once and kept.
+fn cached_image(images: &mut ImageCache, path: &Path) -> Option<slint::Image> {
+    if let Some(img) = images.get(path) {
+        return Some(img.clone());
+    }
+    let img = slint::Image::load_from_path(path).ok()?;
+    images.insert(path.to_path_buf(), img.clone());
+    Some(img)
+}
+
+/// "Continue 12:34" (in the UI's language).
+fn resume_text(strings: &Strings<'_>, at: f64) -> String {
+    format!("{} {}", strings.get_resume_from(), Clock(at))
+}
+
+/// "12 videos".
+fn count_text(n: impl std::fmt::Display, unit: &slint::SharedString) -> String {
+    format!("{n} {unit}")
+}
+
+/// Side panel: the folder's files and the queue, and the panel's title and switches.
+fn sync_side_panel(app: &App, ui: &AppWindow) {
+    // Rebuilt only when they changed (a sync runs up to 30 times a second while playing; a
+    // folder can hold a thousand files).
     let (files, current) = app.siblings();
-    let panel_sig = {
-        use std::hash::{Hash, Hasher};
-        let mut h = std::collections::hash_map::DefaultHasher::new();
+    let panel_sig = sig(|h| {
         // The whole list, not just its ends: dragging rows changes only the order (D-060).
-        files.hash(&mut h);
-        current.hash(&mut h);
-        app.sibling_thumbs.lock().unwrap().len().hash(&mut h);
-        app.queue.hash(&mut h);
-        h.finish()
-    };
+        files.hash(h);
+        current.hash(h);
+        app.sibling_thumbs.lock().unwrap().len().hash(h);
+        app.queue.hash(h);
+    });
     if panel_sig != app.panel_sig.get() {
         app.panel_sig.set(panel_sig);
         let infos = app.sibling_thumbs.lock().unwrap();
         let mut images = app.thumb_images.borrow_mut();
-        let mut file_item = |p: &std::path::PathBuf, current: bool, removable: bool| {
+        let mut file_item = |p: &PathBuf, current: bool, removable: bool| {
             let info = infos.get(p);
-            let thumb = info.and_then(|e| e.thumbnail.as_ref()).and_then(|png| {
-                if let Some(img) = images.get(png) {
-                    return Some(img.clone());
-                }
-                let img = slint::Image::load_from_path(png).ok()?;
-                images.insert(png.clone(), img.clone());
-                Some(img)
-            });
+            let thumb = info
+                .and_then(|e| e.thumbnail.as_deref())
+                .and_then(|png| cached_image(&mut images, png));
             PanelItem {
                 id: p.to_string_lossy().into_owned().into(),
-                title: p
-                    .file_stem()
-                    .map(|s| s.to_string_lossy().into_owned())
-                    .unwrap_or_default()
-                    .into(),
+                title: crate::folder::stem_title(p).into(),
                 detail: info
                     .and_then(|e| e.duration)
                     .map(|d| Clock(d).to_string())
                     .unwrap_or_default()
                     .into(),
                 current,
-                bookmark: false,
-                scene: false,
-                mine: false,
-                favorite: false,
                 editable: !removable,
                 removable,
                 has_thumb: thumb.is_some(),
-                frame: false,
                 thumb: thumb.unwrap_or_default(),
                 progress: info.map(|e| e.progress).unwrap_or(0.0),
+                ..PanelItem::default()
             }
         };
         let items: Vec<PanelItem> = files
@@ -104,7 +164,8 @@ pub fn sync(app: &App) {
             .collect();
         drop(images);
         drop(infos);
-        // The same videos as cards, for the Library page.
+        // The same videos as cards, for the Library page. The queue keeps what the user put
+        // there, as it is (never dimmed).
         let queue_cards: Vec<RecentItem> = queued
             .iter()
             .zip(&app.queue)
@@ -119,19 +180,17 @@ pub fn sync(app: &App) {
                 thumb: row.thumb.clone(),
                 has_thumb: row.has_thumb,
                 duration: row.detail.clone(),
-                // The queue keeps what the user put there, as it is.
-                dimmed: false,
-                copies: 0,
+                ..RecentItem::default()
             })
             .collect();
         set_model(
-            &ui,
+            ui,
             AppWindow::get_library_queue,
             AppWindow::set_library_queue,
             queue_cards,
         );
         set_model(
-            &ui,
+            ui,
             AppWindow::get_panel_files,
             AppWindow::set_panel_files,
             items,
@@ -141,7 +200,7 @@ pub fn sync(app: &App) {
             ui.set_panel_open(false);
         }
         set_model(
-            &ui,
+            ui,
             AppWindow::get_panel_queue,
             AppWindow::set_panel_queue,
             queued,
@@ -149,13 +208,10 @@ pub fn sync(app: &App) {
     }
     // The same-folder list scrolls to the playing video when this changes: the list or the
     // video, not the thumbnails or the queue, which come and go while the user scrolls.
-    let reveal_sig = {
-        use std::hash::{Hash, Hasher};
-        let mut h = std::collections::hash_map::DefaultHasher::new();
-        files.hash(&mut h);
-        current.hash(&mut h);
-        h.finish()
-    };
+    let reveal_sig = sig(|h| {
+        files.hash(h);
+        current.hash(h);
+    });
     if reveal_sig != app.reveal_sig.get() {
         app.reveal_sig.set(reveal_sig);
         ui.set_panel_current(current.map_or(-1, |i| i as i32));
@@ -184,10 +240,29 @@ pub fn sync(app: &App) {
     if ui.get_autoplay() != app.autoplay_on() {
         ui.set_autoplay(app.autoplay_on());
     }
-    let markers = app.tab().markers();
-    let current_marker = markers.iter().rposition(|m| m.time <= st.position + 1e-3);
-    let strings = ui.global::<Strings>();
-    let labels = crate::tab::marker_labels(&markers, &strings.get_bookmark(), &strings.get_scene());
+}
+
+/// The index of the marker that contains `t` seconds.
+fn current_marker(markers: &[Marker], t: f64) -> Option<usize> {
+    markers.iter().rposition(|m| m.time <= t + 1e-3)
+}
+
+/// Title of the chapter or bookmark containing `t` seconds.
+fn marker_title(markers: &[Marker], labels: &[String], t: f64) -> Option<String> {
+    let i = current_marker(markers, t)?;
+    Some(labels[i].clone()).filter(|l| !l.is_empty())
+}
+
+/// Side panel: the chapter list (with the start frames made in the background) and the scene
+/// scan's progress.
+fn sync_chapters(
+    app: &App,
+    ui: &AppWindow,
+    st: &PlayerState,
+    strings: &Strings<'_>,
+    markers: &[Marker],
+    labels: Vec<String>,
+) {
     // Start frames: made in the background, rows on screen first, only while the list is open.
     let times: Vec<f64> = markers.iter().map(|m| m.time).collect();
     let listed = ui.get_panel_open() && ui.get_panel_tab() == 1 && !app.showing_home;
@@ -202,6 +277,7 @@ pub fn sync(app: &App) {
             .collect::<Vec<usize>>()
     });
     let frames = app.tab().chapter_frames(&times, order.as_deref());
+    let playing_at = current_marker(markers, st.position);
     let chapters: Vec<PanelItem> = markers
         .iter()
         .zip(labels)
@@ -211,21 +287,20 @@ pub fn sync(app: &App) {
             id: m.bookmark.map(|b| b.to_string()).unwrap_or_default().into(),
             title: label.into(),
             detail: Clock(m.time).to_string().into(),
-            current: Some(i) == current_marker,
+            current: Some(i) == playing_at,
             bookmark: m.bookmark.is_some(),
             scene: m.scene,
             mine: m.mine,
             favorite: m.favorite,
             editable: m.bookmark.is_some(),
             removable: m.bookmark.is_some(),
-            has_thumb: false,
             frame: true,
             thumb: frame.unwrap_or_default(),
-            progress: 0.0,
+            ..PanelItem::default()
         })
         .collect();
     set_model(
-        &ui,
+        ui,
         AppWindow::get_panel_chapters,
         AppWindow::set_panel_chapters,
         chapters,
@@ -237,9 +312,10 @@ pub fn sync(app: &App) {
         ui.set_scene_status(status.into());
     }
     ui.set_scenes_done(app.tab().scenes_done);
+}
 
-    // Settings menu
-    let strings = ui.global::<Strings>();
+/// The settings menu: speed, audio and subtitle tracks.
+fn sync_settings_menu(ui: &AppWindow, st: &PlayerState, strings: &Strings<'_>, subs_on: bool) {
     let ext = strings.get_external_file().to_string();
     let speed_label = |s: f64| -> String {
         if (s - 1.0).abs() < 1e-6 {
@@ -257,7 +333,7 @@ pub fn sync(app: &App) {
         })
         .collect();
     set_model(
-        &ui,
+        ui,
         AppWindow::get_speed_items,
         AppWindow::set_speed_items,
         speeds,
@@ -277,12 +353,11 @@ pub fn sync(app: &App) {
         })
         .collect();
     set_model(
-        &ui,
+        ui,
         AppWindow::get_audio_items,
         AppWindow::set_audio_items,
         audio_items,
     );
-    let subs_on = st.selected(TrackKind::Subtitle).is_some() && st.subtitle_visible;
     ui.set_subtitle_value(
         if subs_on {
             st.selected(TrackKind::Subtitle)
@@ -302,20 +377,11 @@ pub fn sync(app: &App) {
         selected: subs_on && t.selected,
     }));
     set_model(
-        &ui,
+        ui,
         AppWindow::get_subtitle_items,
         AppWindow::set_subtitle_items,
         subtitle_items,
     );
-
-    sync_history(app);
-    apply_pending_scroll(app);
-    sync_tree(app);
-
-    let segments = segments(app);
-    if segments_changed(&ui.get_segments(), &segments) {
-        ui.set_segments(ModelRc::new(VecModel::from(segments)));
-    }
 }
 
 /// Extra time a closed tab's row stays after its animation, so it is gone for sure (a row
@@ -442,72 +508,64 @@ fn remove_closed_tab(model: &VecModel<TabItem>, id: i32) {
     }
 }
 
+/// Where a chapter or bookmark starts on the seek bar.
+#[derive(Default)]
+struct SegmentStart {
+    /// 0..1 of the video's length.
+    at: f64,
+    bookmark: bool,
+    mine: bool,
+    favorite: bool,
+}
+
 /// One segment per chapter or bookmark; a single full-length segment when there are none.
-fn segments(app: &App) -> Vec<Segment> {
-    let duration = app.state().duration();
-    let full = vec![Segment {
-        start: 0.0,
-        end: 1.0,
-        bookmark: false,
-        mine: false,
-        favorite: false,
-    }];
+fn segments(duration: f64, markers: &[Marker]) -> Vec<Segment> {
+    let full = || {
+        vec![Segment {
+            end: 1.0,
+            ..Segment::default()
+        }]
+    };
     if duration <= 0.0 {
-        return full;
+        return full();
     }
-    let mut starts: Vec<(f64, bool, bool, bool)> = app
-        .tab()
-        .markers()
-        .into_iter()
-        .map(|m| {
-            (
-                (m.time / duration).clamp(0.0, 1.0),
-                m.bookmark.is_some(),
-                m.mine,
-                m.favorite,
-            )
+    let mut starts: Vec<SegmentStart> = markers
+        .iter()
+        .map(|m| SegmentStart {
+            at: (m.time / duration).clamp(0.0, 1.0),
+            bookmark: m.bookmark.is_some(),
+            mine: m.mine,
+            favorite: m.favorite,
         })
-        .filter(|(t, ..)| *t < 1.0)
+        .filter(|s| s.at < 1.0)
         .collect();
     // Of markers at the same spot, keep the first but let a mark of the user's own win.
     starts.dedup_by(|a, b| {
-        let same = (a.0 - b.0).abs() < 1e-4;
+        let same = (a.at - b.at).abs() < 1e-4;
         if same {
-            b.1 |= a.1;
-            b.2 |= a.2;
-            b.3 |= a.3;
+            b.bookmark |= a.bookmark;
+            b.mine |= a.mine;
+            b.favorite |= a.favorite;
         }
         same
     });
-    if starts.first().is_none_or(|(t, ..)| *t > 0.0) {
-        starts.insert(0, (0.0, false, false, false));
+    if starts.first().is_none_or(|s| s.at > 0.0) {
+        starts.insert(0, SegmentStart::default());
     }
     if starts.len() < 2 {
-        return full;
+        return full();
     }
     starts
         .iter()
         .enumerate()
-        .map(|(i, &(s, bookmark, mine, favorite))| Segment {
-            start: s as f32,
-            end: starts.get(i + 1).map(|n| n.0).unwrap_or(1.0) as f32,
-            bookmark,
-            mine,
-            favorite,
+        .map(|(i, s)| Segment {
+            start: s.at as f32,
+            end: starts.get(i + 1).map(|n| n.at).unwrap_or(1.0) as f32,
+            bookmark: s.bookmark,
+            mine: s.mine,
+            favorite: s.favorite,
         })
         .collect()
-}
-
-fn segments_changed(current: &ModelRc<Segment>, new: &[Segment]) -> bool {
-    use slint::Model;
-    current.row_count() != new.len()
-        || current.iter().zip(new).any(|(a, b)| {
-            a.start != b.start
-                || a.end != b.end
-                || a.bookmark != b.bookmark
-                || a.mine != b.mine
-                || a.favorite != b.favorite
-        })
 }
 
 /// Title of the chapter or bookmark containing `t` seconds.
@@ -516,8 +574,7 @@ pub fn marker_at(app: &App, t: f64) -> Option<String> {
     let strings = ui.global::<Strings>();
     let markers = app.tab().markers();
     let labels = crate::tab::marker_labels(&markers, &strings.get_bookmark(), &strings.get_scene());
-    let i = markers.iter().rposition(|m| m.time <= t + 1e-3)?;
-    Some(labels[i].clone()).filter(|l| !l.is_empty())
+    marker_title(&markers, &labels, t)
 }
 
 /// A browse tab that comes to the front gets its scroll position back, once the data of its
@@ -541,9 +598,41 @@ fn apply_pending_scroll(app: &App) {
     ui.set_home_restore_serial(ui.get_home_restore_serial() + 1);
 }
 
+/// The cards of the page being shown (Home's rows, folder sections, a list page's videos).
+struct Cards {
+    recent: Vec<RecentItem>,
+    next_up: Vec<RecentItem>,
+    folders: Vec<crate::FolderSection>,
+    page_videos: Vec<RecentItem>,
+    /// A folder page's videos marked not interested: the tail of the list (see
+    /// `home::folder_videos`), folded away at the bottom.
+    page_hidden: i32,
+}
+
+/// What the page is, for the window: its number in the UI, its title, whether its folder is
+/// one of the sidebar's.
+struct PageIdentity {
+    page: i32,
+    title: String,
+    saved_here: bool,
+}
+
+/// Everything `sync_history` puts in the window when the data changed.
+struct PageModels {
+    cards: Cards,
+    page_folders: Vec<crate::FolderTile>,
+    playlist_tiles: Vec<crate::PlaylistTile>,
+    identity: PageIdentity,
+    crumbs: Vec<crate::Crumb>,
+    suggested: Vec<slint::SharedString>,
+    favorites_total: i32,
+    /// The page's own lists are for the page being shown.
+    loaded: bool,
+    page_changed: bool,
+}
+
 /// Home pages: recent cards, folder sections, the sidebar's saved folders, History/folder page.
 fn sync_history(app: &App) {
-    use crate::home::{Page, VideoEntry};
     let ui = app.ui();
     let strings = ui.global::<Strings>();
     let home = app.home.lock().unwrap();
@@ -593,68 +682,96 @@ fn sync_history(app: &App) {
     app.home_applied.set(home.version);
     *app.home_applied_page.borrow_mut() = Some(app.page.clone());
     let mut images = app.thumb_images.borrow_mut();
-    let mut card = |e: &VideoEntry, detail: String| -> RecentItem {
-        let thumb = e.thumbnail.as_ref().and_then(|p| {
-            if let Some(img) = images.get(p) {
-                return Some(img.clone());
-            }
-            let img = slint::Image::load_from_path(p).ok()?;
-            images.insert(p.clone(), img.clone());
-            Some(img)
-        });
-        RecentItem {
-            title: e.title.as_str().into(),
-            detail: detail.into(),
-            progress: e.progress,
-            has_thumb: thumb.is_some(),
-            thumb: thumb.unwrap_or_default(),
-            duration: e
-                .duration
-                .map(|d| Clock(d).to_string())
-                .unwrap_or_default()
-                .into(),
-            dimmed: e.not_interested,
-            copies: e.copies as i32,
-        }
-    };
+    let cards = build_cards(app, &home, &strings, loaded, &mut images);
+    let (page_folders, playlist_tiles) = build_page_tiles(&home, &strings, loaded, &mut images);
+    drop(images);
+    let identity = page_identity(app, &home);
+    let suggested = home
+        .suggested
+        .iter()
+        .map(|(_, n)| n.as_str().into())
+        .collect();
+    let search_summary = home.search.clone();
+    let favorites_total = home.favorites_total as i32;
+    drop(home);
+    // The results page's conditions (D-059).
+    app.sync_filters(&search_summary);
+    write_page_models(
+        &ui,
+        PageModels {
+            cards,
+            page_folders,
+            playlist_tiles,
+            identity,
+            crumbs: crumb_items(&app.crumbs()),
+            suggested,
+            favorites_total,
+            loaded,
+            page_changed,
+        },
+    );
+}
+
+/// The card of `e`, with `detail` as its second line.
+fn card(images: &mut ImageCache, e: &VideoEntry, detail: String) -> RecentItem {
+    let thumb = e.thumbnail.as_deref().and_then(|p| cached_image(images, p));
+    RecentItem {
+        title: e.title.as_str().into(),
+        detail: detail.into(),
+        progress: e.progress,
+        has_thumb: thumb.is_some(),
+        thumb: thumb.unwrap_or_default(),
+        duration: e
+            .duration
+            .map(|d| Clock(d).to_string())
+            .unwrap_or_default()
+            .into(),
+        dimmed: e.not_interested,
+        copies: e.copies as i32,
+    }
+}
+
+fn build_cards(
+    app: &App,
+    home: &HomeData,
+    strings: &Strings<'_>,
+    loaded: bool,
+    images: &mut ImageCache,
+) -> Cards {
     let resume_detail = |e: &VideoEntry| match e.resume {
-        Some(t) => format!("{} {}", strings.get_resume_from(), Clock(t)),
+        Some(t) => resume_text(strings, t),
         None => e.folder.clone(),
     };
     let recent: Vec<RecentItem> = home
         .recent
         .iter()
-        .map(|e| card(e, resume_detail(e)))
+        .map(|e| card(images, e, resume_detail(e)))
         .collect();
     // The next episode says which series it is (the folder), not where it was left off.
     let next_up: Vec<RecentItem> = home
         .next_up
         .iter()
-        .map(|e| card(e, e.folder.clone()))
+        .map(|e| card(images, e, e.folder.clone()))
         .collect();
+    let videos_unit = strings.get_videos_unit();
     let folders: Vec<crate::FolderSection> = home
         .folders
         .iter()
         .map(|f| crate::FolderSection {
             name: f.name.as_str().into(),
-            count: format!("{} {}", f.total, strings.get_videos_unit()).into(),
+            count: count_text(f.total, &videos_unit).into(),
             items: ModelRc::new(VecModel::from(
                 f.videos
                     .iter()
                     .map(|e| {
-                        let d = match e.resume {
-                            Some(t) => format!("{} {}", strings.get_resume_from(), Clock(t)),
-                            None => String::new(),
-                        };
-                        card(e, d)
+                        let d = e.resume.map(|t| resume_text(strings, t));
+                        card(images, e, d.unwrap_or_default())
                     })
                     .collect::<Vec<_>>(),
             )),
             has_more: f.total > f.videos.len(),
         })
         .collect();
-    // A folder page's videos marked not interested: the tail of the list (see
-    // `home::folder_videos`), folded away at the bottom.
     let page_hidden = match app.page {
         Page::Folder(_) if loaded => home.page_videos.iter().filter(|e| e.not_interested).count(),
         _ => 0,
@@ -667,31 +784,46 @@ fn sync_history(app: &App) {
             let d = match (&app.page, e.resume) {
                 // Search results say where each one is (and where it was left off).
                 (Page::Search(..), Some(t)) => {
-                    format!("{} · {} {}", e.folder, strings.get_resume_from(), Clock(t))
+                    format!("{} · {}", e.folder, resume_text(strings, t))
                 }
                 (Page::Search(..), None) => e.folder.clone(),
-                (_, Some(t)) => format!("{} {}", strings.get_resume_from(), Clock(t)),
+                (_, Some(t)) => resume_text(strings, t),
                 (Page::History | Page::Favorites | Page::Playlist(_) | Page::Library, None) => {
                     e.folder.clone()
                 }
                 _ => String::new(),
             };
-            card(e, d)
+            card(images, e, d)
         })
         .collect();
-    let count = |n: usize, unit: &slint::SharedString| format!("{n} {unit}");
+    Cards {
+        recent,
+        next_up,
+        folders,
+        page_videos,
+        page_hidden,
+    }
+}
+
+/// A folder page's subfolder tiles, and the Library page's playlist tiles with their covers.
+fn build_page_tiles(
+    home: &HomeData,
+    strings: &Strings<'_>,
+    loaded: bool,
+    images: &mut ImageCache,
+) -> (Vec<crate::FolderTile>, Vec<crate::PlaylistTile>) {
     let (videos_unit, folders_unit) = (strings.get_videos_unit(), strings.get_folders_unit());
     let page_folders: Vec<crate::FolderTile> = home
         .page_folders
         .iter()
         .filter(|_| loaded)
         .map(|f| {
-            let cover = f.cover.as_ref().map(|e| card(e, String::new()));
+            let cover = f.cover.as_ref().map(|e| card(images, e, String::new()));
             let (badge, detail) = match (f.videos, f.folders) {
                 (0, 0) => (String::new(), strings.get_empty_folder().to_string()),
-                (0, n) => (count(n, &folders_unit), String::new()),
-                (v, 0) => (count(v, &videos_unit), String::new()),
-                (v, n) => (count(v, &videos_unit), count(n, &folders_unit)),
+                (0, n) => (count_text(n, &folders_unit), String::new()),
+                (v, 0) => (count_text(v, &videos_unit), String::new()),
+                (v, n) => (count_text(v, &videos_unit), count_text(n, &folders_unit)),
             };
             crate::FolderTile {
                 name: f.name.as_str().into(),
@@ -702,11 +834,10 @@ fn sync_history(app: &App) {
             }
         })
         .collect();
-    // Library page: playlist tiles with their covers.
     let covers: Vec<Vec<RecentItem>> = home
         .playlist_covers
         .iter()
-        .map(|c| c.iter().map(|e| card(e, String::new())).collect())
+        .map(|c| c.iter().map(|e| card(images, e, String::new())).collect())
         .collect();
     let tiles: Vec<crate::PlaylistTile> = home
         .playlists
@@ -725,7 +856,7 @@ fn sync_history(app: &App) {
                 count: if p.count == 0 {
                     Default::default()
                 } else {
-                    format!("{} {}", p.count, strings.get_videos_unit()).into()
+                    count_text(p.count, &videos_unit).into()
                 },
                 // Sheets behind the cover: one per further video (two at most); an empty
                 // playlist keeps two blank ones so it still reads as a playlist.
@@ -743,8 +874,10 @@ fn sync_history(app: &App) {
             }
         })
         .collect();
-    let favorites_total = home.favorites_total as i32;
-    drop(images);
+    (page_folders, tiles)
+}
+
+fn page_identity(app: &App, home: &HomeData) -> PageIdentity {
     let (page, title, saved_here) = match &app.page {
         Page::Home => (0, String::new(), false),
         Page::History => (1, String::new(), false),
@@ -771,69 +904,81 @@ fn sync_history(app: &App) {
             _ => (6, query.clone(), false),
         },
     };
-    let home_suggested: Vec<String> = home.suggested.iter().map(|(_, n)| n.clone()).collect();
-    let search_summary = home.search.clone();
-    drop(home);
-    // The results page's conditions (D-059).
-    app.sync_filters(&search_summary);
-    let crumbs = crumb_items(&app.crumbs());
+    PageIdentity {
+        page,
+        title,
+        saved_here,
+    }
+}
+
+fn write_page_models(ui: &AppWindow, m: PageModels) {
+    let PageModels {
+        cards,
+        page_folders,
+        playlist_tiles,
+        identity,
+        crumbs,
+        suggested,
+        favorites_total,
+        loaded,
+        page_changed,
+    } = m;
     set_model(
-        &ui,
+        ui,
         AppWindow::get_recent_items,
         AppWindow::set_recent_items,
-        recent,
+        cards.recent,
     );
     set_model(
-        &ui,
+        ui,
         AppWindow::get_next_up_items,
         AppWindow::set_next_up_items,
-        next_up,
+        cards.next_up,
     );
     set_model(
-        &ui,
+        ui,
         AppWindow::get_page_videos,
         AppWindow::set_page_videos,
-        page_videos,
+        cards.page_videos,
     );
     set_model(
-        &ui,
+        ui,
         AppWindow::get_page_folders,
         AppWindow::set_page_folders,
         page_folders,
     );
     set_model(
-        &ui,
+        ui,
         AppWindow::get_page_crumbs,
         AppWindow::set_page_crumbs,
         crumbs,
     );
     ui.set_page_loading(!loaded);
-    ui.set_page_hidden(page_hidden);
+    ui.set_page_hidden(cards.page_hidden);
     // The folded row starts closed on every page.
     if page_changed {
         ui.set_page_hidden_open(false);
     }
     set_model(
-        &ui,
+        ui,
         AppWindow::get_library_playlists,
         AppWindow::set_library_playlists,
-        tiles,
+        playlist_tiles,
     );
     ui.set_favorites_total(favorites_total);
 
     // Folder sections hold nested models, which don't compare by value: replace when the
     // section count or names change, or when thumbnails arrive (cheap: a few rows).
-    ui.set_home_folders(ModelRc::new(VecModel::from(folders)));
-    if ui.get_home_page() != page {
-        ui.set_home_page(page);
+    ui.set_home_folders(ModelRc::new(VecModel::from(cards.folders)));
+    if ui.get_home_page() != identity.page {
+        ui.set_home_page(identity.page);
     }
-    if ui.get_home_page_title() != title.as_str() {
-        ui.set_home_page_title(title.into());
+    if ui.get_home_page_title() != identity.title.as_str() {
+        ui.set_home_page_title(identity.title.into());
     }
-    ui.set_page_folder_saved(saved_here);
-    let suggested: Vec<slint::SharedString> = home_suggested.into_iter().map(Into::into).collect();
+    ui.set_page_folder_saved(identity.saved_here);
     set_model(
-        &ui,
+        ui,
         AppWindow::get_suggested_folders,
         AppWindow::set_suggested_folders,
         suggested,
@@ -909,7 +1054,6 @@ fn set_model<T: Clone + PartialEq + 'static>(
 
 /// Sidebar folder tree: saved folders and the subfolders of expanded ones, flattened.
 fn sync_tree(app: &App) {
-    use crate::home::Page;
     let ui = app.ui();
     let saved = app.home.lock().unwrap().saved.clone();
     let children = app.tree_children.lock().unwrap();
@@ -962,7 +1106,7 @@ fn sync_tree(app: &App) {
     let target = match &app.page {
         Page::Folder(p) if app.showing_home => Some(p.clone()),
         _ if app.showing_home => None,
-        _ => current_dir.clone(),
+        _ => current_dir,
     };
     if let Some(target) = target
         && let Some(best) = paths
@@ -1045,5 +1189,44 @@ mod tests {
         let model = VecModel::from(vec![tab(1, false), tab(2, false), tab(3, true)]);
         reconcile_tabs(&model, vec![tab(3, true), tab(1, false), tab(2, false)]);
         assert_eq!(rows(&model), vec![(3, false), (1, false), (2, false)]);
+    }
+
+    fn marker(time: f64, bookmark: Option<i64>, mine: bool) -> Marker {
+        Marker {
+            time,
+            title: None,
+            bookmark,
+            scene: false,
+            mine,
+            favorite: false,
+        }
+    }
+
+    #[test]
+    fn segments_start_at_zero_and_merge_markers_at_one_spot() {
+        // No markers, or none inside the video: one full segment.
+        assert_eq!(segments(100.0, &[]).len(), 1);
+        assert_eq!(segments(0.0, &[marker(10.0, None, false)]).len(), 1);
+        // A chapter at 50 s and, at the same spot, the user's own bookmark: two segments, the
+        // second one taking the bookmark's marks.
+        let segs = segments(
+            100.0,
+            &[marker(50.0, None, false), marker(50.0, Some(7), true)],
+        );
+        assert_eq!(segs.len(), 2);
+        assert_eq!((segs[0].start, segs[0].end), (0.0, 0.5));
+        assert_eq!((segs[1].start, segs[1].end), (0.5, 1.0));
+        assert!(segs[1].bookmark && segs[1].mine && !segs[0].bookmark);
+    }
+
+    #[test]
+    fn the_marker_in_effect_is_the_last_one_started() {
+        let markers = [marker(0.0, None, false), marker(30.0, None, false)];
+        assert_eq!(current_marker(&markers, 10.0), Some(0));
+        assert_eq!(current_marker(&markers, 30.0), Some(1));
+        let labels = vec!["a".to_string(), String::new()];
+        assert_eq!(marker_title(&markers, &labels, 5.0).as_deref(), Some("a"));
+        // An empty label is no title.
+        assert_eq!(marker_title(&markers, &labels, 45.0), None);
     }
 }
