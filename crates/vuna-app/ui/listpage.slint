@@ -1,0 +1,48 @@
+// The pages that are one grid of videos: History, Favorites and a playlist (a playlist's videos
+// can be dragged into a new order).
+
+import { CardGrid } from "videocards.slint";
+import { RecentItem } from "types.slint";
+import { Theme } from "theme.slint";
+
+export component ListPage inherits VerticalLayout {
+    // 1 History, 3 Favorites, 4 Playlist (as StartScreen.page).
+    in property <int> page;
+    in property <[RecentItem]> page-videos;
+    in property <int> folder-count;
+    in property <bool> page-loading;
+    callback reorder-video(int, int);
+    callback open-page-video(int);
+    callback remove-recent(int);
+    callback item-menu(int, int, length, length);
+    spacing: 16px;
+
+    CardGrid {
+        items: root.page-videos;
+        removable: root.page == 1;
+        reorderable: root.page == 4;
+        reorder(from, to) => {
+            root.reorder-video(from, to);
+        }
+        open(i) => {
+            root.open-page-video(i);
+        }
+        remove(i) => {
+            if root.page == 1 {
+                root.remove-recent(i);
+            }
+        }
+        menu(i, x, y) => {
+            root.item-menu(-2, i, x, y);
+        }
+        section: -2;
+    }
+    if !root.page-loading && root.page-videos.length == 0 && root.folder-count == 0: Text {
+        text: root.page == 1 ? @tr("Nothing watched yet")
+            : root.page == 3 ? @tr("No favorites yet. Right-click a video to add it.")
+            : @tr("This playlist is empty. Right-click a video to add it.");
+        wrap: word-wrap;
+        color: Theme.text-muted;
+        horizontal-alignment: center;
+    }
+}

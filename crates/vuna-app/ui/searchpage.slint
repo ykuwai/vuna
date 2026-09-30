@@ -1,0 +1,81 @@
+// The search results: the bar that narrows and sorts them (D-059), the rows, and what to say when
+// there are none.
+
+import { FilterBar } from "filters.slint";
+import { FilterState } from "filterstate.slint";
+import { Icons } from "icons.slint";
+import { RecentItem } from "types.slint";
+import { SearchRow } from "videocards.slint";
+import { Theme } from "theme.slint";
+
+export component SearchPage inherits VerticalLayout {
+    in property <[RecentItem]> page-videos;
+    // The text searched for.
+    in property <string> page-title;
+    in property <bool> page-loading;
+    // The row picked with the arrow keys, and whether the search box has the focus.
+    in property <int> search-selected;
+    in property <bool> search-active;
+    in property <length> result-thumb;
+    callback open-page-video(int);
+    callback item-menu(int, int, length, length);
+    callback reveal(length, length);
+    callback scroll-top;
+    spacing: 16px;
+
+    // Sorting and narrowing (D-059; ui/filters.slint).
+    if root.page-title != "": FilterBar { }
+    VerticalLayout {
+        spacing: 4px;
+        for item[i] in root.page-videos: SearchRow {
+            item: item;
+            index: i;
+            selected: root.search-active && i == root.search-selected;
+            keyboard: root.search-active;
+            thumb-width: root.result-thumb;
+            clicked => {
+                root.open-page-video(i);
+            }
+            menu(x, y) => {
+                root.item-menu(-2, i, x, y);
+            }
+            reveal(y, h) => {
+                if i == 0 {
+                    root.scroll-top();
+                } else {
+                    root.reveal(y, h);
+                }
+            }
+        }
+    }
+    if !root.page-loading && root.page-videos.length == 0: VerticalLayout {
+        padding-top: 72px;
+        spacing: 12px;
+        Rectangle {
+            height: 56px;
+            Image {
+                source: Icons.search;
+                width: 56px;
+                height: 56px;
+                colorize: Theme.glyph-ghost;
+            }
+        }
+        Text {
+            text: root.page-title == "" ? @tr("Type to search your videos")
+                : FilterState.active > 0 ? @tr("No videos match these conditions")
+                : @tr("No videos match “{}”", root.page-title);
+            color: Theme.text;
+            font-size: 18px;
+            font-weight: 600;
+            horizontal-alignment: center;
+            wrap: word-wrap;
+        }
+        if FilterState.active == 0: Text {
+            text: @tr("File names, titles and bookmark notes of the videos you've opened, and every video in your sidebar folders");
+            color: Theme.text-muted;
+            font-size: 13px;
+            horizontal-alignment: center;
+            wrap: word-wrap;
+        }
+    }
+}
