@@ -44,6 +44,7 @@ Playback is libmpv, so the format and quality side is settled. The rest of the a
 ### 3. Library
 
 - Folders are channels. Add the folders you use and they appear in the sidebar. vuna never scans a folder you have not added.
+- Folders without videos are hidden, and a chain of single-child folders such as `PRIVATE / AVCHD / BDMV / STREAM` shows as one entry (can be turned off in Settings).
 - Home, Library, History, Favorites, Playlists and Duplicates pages, plus a queue for "play next".
 - Hovering a thumbnail plays the video itself, jumping through highlights at 10%, 30%, 50% and so on.
 - Search by file name, folder name or bookmark note, with filters and sorting.
@@ -166,6 +167,7 @@ All development tasks go through `cargo xtask`.
 | `fetch-libmpv` | Windows downloads libmpv, macOS and Linux check that it is installed |
 | `testdata` | Generates synthetic test videos into `testdata/` (git-ignored) with ffmpeg |
 | `testdata-dupes` | Generates only the folder tree the duplicate finder tests use |
+| `testdata-compact` | Generates only the folder tree for hiding empty folders and joining chains (`testdata/compact/`) |
 | `install-desktop` | Linux menu entry and icon for the release build |
 
 Run the tests with `cargo test --workspace`. Test media is always synthetic, so real video folders are never touched during development.

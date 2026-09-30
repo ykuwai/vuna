@@ -441,7 +441,7 @@ fn crumb_items(crumbs: &[std::path::PathBuf]) -> Vec<crate::Crumb> {
 }
 
 /// Columns of a sidebar row's name at depth 0; each level down leaves less room.
-const TREE_LABEL_WIDTH: usize = 24;
+const TREE_LABEL_WIDTH: usize = 21;
 
 /// Sidebar folder tree: saved folders and the subfolders of expanded ones, flattened. No disk
 /// is read here (the window thread): the rows come from what the tree workers listed.
