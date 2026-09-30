@@ -31,10 +31,8 @@ jobs:
       - name: libmpv (Windows)
         if: runner.os == 'Windows'
         env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          gh release download -R shinchiro/mpv-winbuild-cmake -p 'mpv-dev-x86_64-2*.7z' -D "$RUNNER_TEMP"
-          7z x -y -ovendor/libmpv "$RUNNER_TEMP"/mpv-dev-x86_64-*.7z
+          GITHUB_TOKEN: ${{ github.token }}
+        run: cargo xtask fetch-libmpv
 
       - name: Build
         working-directory: spikes/slint-mpv
