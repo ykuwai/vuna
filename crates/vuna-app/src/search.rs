@@ -7,7 +7,9 @@
 
 use crate::VIDEO_EXTENSIONS;
 use crate::app::has_extension;
-use crate::folder::{file_name, natural_cmp};
+use crate::folder::{
+    canonical, file_name, natural_cmp, now_secs, outermost, stem_title, title_or_name,
+};
 use crate::home::{NotInterested, VideoEntry, file_entry, known_entries};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -178,11 +180,7 @@ pub fn results(
         .iter()
         .map(|k| Candidate {
             path: k.path.clone(),
-            title: if k.title.is_empty() {
-                file_name(&k.path)
-            } else {
-                k.title.clone()
-            },
+            title: title_or_name(&k.title, &k.path),
             facts: facts.get(&k.path).cloned().unwrap_or_else(|| Facts {
                 media: Some(k.media.clone()),
                 duration: k.duration,
@@ -190,32 +188,25 @@ pub fn results(
             }),
             ..Candidate::default()
         })
-        .chain(found.files.iter().map(|p| {
-            Candidate {
-                path: p.clone(),
-                title: p
-                    .file_stem()
-                    .map(|s| s.to_string_lossy().into_owned())
-                    .unwrap_or_default(),
-                facts: facts.get(p).cloned().unwrap_or_default(),
-                ..Candidate::default()
-            }
+        .chain(found.files.iter().map(|p| Candidate {
+            path: p.clone(),
+            title: stem_title(p),
+            facts: facts.get(p).cloned().unwrap_or_default(),
+            ..Candidate::default()
         }))
         .collect();
 
     // The folders are matched against canonical paths, which is how the library and the
     // index record them.
     let mut filter = filter.clone();
-    filter.folders = filter.folders.iter().map(|d| real(d)).collect();
+    filter.folders = filter.folders.iter().map(|d| canonical(d)).collect();
     let wide = filter.without_length().without_folders();
     if filter.needs_file_meta() {
         for c in items.iter_mut().filter(|c| wide.matches_without_file(c)) {
             c.read_file_meta();
         }
     }
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs() as i64);
+    let now = now_secs();
     let picked = vuna_library::select(&filter, &items, now);
 
     let unknown_length = if filter.min_secs.is_some() || filter.max_secs.is_some() {
@@ -237,7 +228,7 @@ pub fn results(
     for &i in picked.iter().take(MAX_RESULTS) {
         let entry = match found.known.get(i) {
             Some(k) => known_entries(lib, vec![k.clone()]).pop(),
-            None => Some(file_entry(lib, &found.files[i - found.known.len()])),
+            None => Some(file_entry(&found.files[i - found.known.len()])),
         };
         if let Some(mut e) = entry {
             e.not_interested = items[i].facts.not_interested || hidden.has_entry(&e);
@@ -245,10 +236,6 @@ pub fn results(
         }
     }
     (entries, summary)
-}
-
-fn real(dir: &Path) -> PathBuf {
-    dunce::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf())
 }
 
 /// The folders to offer: every sidebar folder that holds a match (in the sidebar's order),
@@ -260,7 +247,7 @@ fn folder_options(
     now: i64,
     roots: &[PathBuf],
 ) -> Vec<FolderOption> {
-    let real_roots: Vec<PathBuf> = roots.iter().map(|r| real(r)).collect();
+    let real_roots: Vec<PathBuf> = roots.iter().map(|r| canonical(r)).collect();
     let mut counts = vec![0usize; roots.len()];
     let mut others: Vec<(PathBuf, usize)> = Vec::new();
     for c in items.iter().filter(|c| narrowed.matches(c, now)) {
@@ -331,9 +318,14 @@ fn known_matching(lib: &Library, words: &[String], cap: usize) -> Vec<KnownMedia
 /// Starts building the index in the background (when the search box gets focus), so the
 /// first keystroke finds it ready.
 pub fn warm(roots: Vec<PathBuf>) {
-    std::thread::spawn(move || {
-        index_for(&roots);
-    });
+    let spawned = std::thread::Builder::new()
+        .name("vuna-search-index".into())
+        .spawn(move || {
+            index_for(&roots);
+        });
+    if let Err(e) = spawned {
+        tracing::warn!("search index not warmed up: {e}");
+    }
 }
 
 /// The index of `roots`, walking them if there is none yet, it is for other folders, or old.
@@ -362,21 +354,12 @@ fn walk(roots: &[PathBuf]) -> Vec<Indexed> {
     // Paths as the library records them (canonical: the real case on Windows, no symlinked
     // folder or mapped drive in between), so a video vuna knows is recognised in the index.
     // The folder keeps the name it has in the sidebar.
-    let mut roots: Vec<(PathBuf, String)> = roots
+    let roots: Vec<(PathBuf, String)> = roots
         .iter()
-        .map(|r| {
-            let real = dunce::canonicalize(r).unwrap_or_else(|_| r.clone());
-            (real, fold(&file_name(r)))
-        })
+        .map(|r| (canonical(r), fold(&file_name(r))))
         .collect();
     // A sidebar folder inside another one would be listed twice.
-    roots.sort_by_key(|(r, _)| r.components().count());
-    let mut kept: Vec<(PathBuf, String)> = Vec::new();
-    for (r, name) in roots {
-        if !kept.iter().any(|(k, _)| r.starts_with(k)) {
-            kept.push((r, name));
-        }
-    }
+    let kept = outermost(roots, |(r, _)| r);
     'roots: for (root, base) in kept {
         let mut queue = std::collections::VecDeque::from([(root, base, 0usize)]);
         while let Some((dir, prefix, depth)) = queue.pop_front() {
@@ -435,8 +418,8 @@ mod tests {
 
     #[test]
     fn walk_finds_videos_skips_hidden_and_matches_folders() {
-        let dir = std::env::temp_dir().join(format!("vuna-search-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().to_path_buf();
         let root = dir.join("Courses");
         std::fs::create_dir_all(root.join("Rust Basics")).unwrap();
         std::fs::create_dir_all(root.join(".cache")).unwrap();
@@ -475,15 +458,14 @@ mod tests {
             assert!(files.iter().all(|f| f.path.starts_with(&real)));
             assert!(files.iter().any(|f| f.key == "linked/intro.mp4"));
         }
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
     fn results_are_filtered_and_ordered_before_they_are_cut() {
         use vuna_core::MediaId;
         use vuna_library::{SearchFilter, SearchSort};
-        let dir = std::env::temp_dir().join(format!("vuna-results-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().to_path_buf();
         std::fs::create_dir_all(dir.join("Clips/sub")).unwrap();
         std::fs::create_dir_all(dir.join("Other")).unwrap();
         let root = dunce::canonicalize(dir.join("Clips")).unwrap();
@@ -563,6 +545,5 @@ mod tests {
         assert_eq!(summary.total, 1);
         // Only folders holding a favorite are offered.
         assert_eq!(summary.folders.len(), 1);
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 }
