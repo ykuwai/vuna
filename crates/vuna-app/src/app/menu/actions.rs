@@ -4,7 +4,7 @@ use super::target::{field, file_stem, heading, item, move_target, playlist_choic
 use super::{Input, MenuAction, Target};
 use crate::Strings;
 use crate::app::App;
-use crate::codes::{CardKey, PanelList, Section};
+use crate::codes::{CardKey, PanelList, Section, idx};
 use crate::home::Page;
 use crate::sync::MutexExt;
 use slint::ComponentHandle;
@@ -154,7 +154,7 @@ impl App {
             }
             (MenuAction::RevealCopy, _) => {
                 if let Some(p) = path
-                    && let Ok(i) = usize::try_from(arg)
+                    && let Some(i) = idx(arg)
                     && let Some(c) = crate::dupes::locations(&p).get(i)
                 {
                     self.reveal(c);
@@ -299,18 +299,18 @@ impl App {
                 }
             }
             (MenuAction::AddSuggested, Target::AddFolder(dirs)) => {
-                if let Some(dir) = usize::try_from(arg).ok().and_then(|i| dirs.get(i)) {
+                if let Some(dir) = idx(arg).and_then(|i| dirs.get(i)) {
                     self.save_folder(dir);
                 }
             }
             (MenuAction::ChooseFolder, _) => self.add_folder_dialog(),
             (MenuAction::OpenPlaylistRow, Target::RailPlaylists(ids)) => {
-                if let Some(&id) = usize::try_from(arg).ok().and_then(|i| ids.get(i)) {
+                if let Some(&id) = idx(arg).and_then(|i| ids.get(i)) {
                     self.show_page(Page::Playlist(id));
                 }
             }
             (MenuAction::OpenSaved, Target::RailFolders(dirs)) => {
-                if let Some(dir) = usize::try_from(arg).ok().and_then(|i| dirs.get(i)) {
+                if let Some(dir) = idx(arg).and_then(|i| dirs.get(i)) {
                     self.show_page(Page::Folder(dir.clone()));
                 }
             }

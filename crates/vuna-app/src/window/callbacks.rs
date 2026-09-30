@@ -2,7 +2,7 @@
 //! menus. Each one forwards to a method of `App`.
 
 use crate::app::{self, App};
-use crate::codes::{PanelList, Section, SettingsPage};
+use crate::codes::{PanelList, Section, SettingsPage, idx};
 use crate::sync::MutexExt;
 use crate::{
     AppWindow, CardEdit, PaletteState, PreviewState, Strings, TabCard, VideoDrag, home, keys,
@@ -29,18 +29,13 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     });
     // Command palette (Ctrl+K).
     let palette = ui.global::<PaletteState>();
-    let a = app.clone();
-    palette.on_edited(move |text| a.borrow_mut().palette_filter(&text));
-    let a = app.clone();
-    palette.on_step(move |d| a.borrow_mut().palette_step(d));
-    let a = app.clone();
-    palette.on_run(move |row| a.borrow_mut().palette_run(row));
-    let a = app.clone();
-    ui.on_palette_closed(move || a.borrow_mut().palette_close());
-    let a = app.clone();
-    ui.on_toggle_pause(move || a.borrow().apply(PlayerCommand::TogglePause));
-    let a = app.clone();
-    ui.on_toggle_fullscreen(move || a.borrow_mut().toggle_fullscreen());
+    on!(app, palette.on_edited, |a, text| a.palette_filter(&text));
+    on!(app, palette.on_step, |a, d| a.palette_step(d));
+    on!(app, palette.on_run, |a, row| a.palette_run(row));
+    on!(app, ui.on_palette_closed, |a| a.palette_close());
+    on_ref!(app, ui.on_toggle_pause, |a| a
+        .apply(PlayerCommand::TogglePause));
+    on!(app, ui.on_toggle_fullscreen, |a| a.toggle_fullscreen());
     // Clicking the video: wait briefly to see whether it becomes a double click, so a
     // double click only toggles full screen and never pauses the video.
     let a = app.clone();
@@ -77,26 +72,23 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
             app.poke();
         });
     });
-    let a = app.clone();
-    ui.on_toggle_mute(move || a.borrow().apply(PlayerCommand::ToggleMute));
-    let a = app.clone();
-    ui.on_toggle_subtitles(move || a.borrow().apply(PlayerCommand::ToggleSubtitle));
+    on_ref!(app, ui.on_toggle_mute, |a| a
+        .apply(PlayerCommand::ToggleMute));
+    on_ref!(app, ui.on_toggle_subtitles, |a| a
+        .apply(PlayerCommand::ToggleSubtitle));
     let a = app.clone();
     ui.on_set_volume(move |v| {
         let app = a.borrow();
         app.apply(PlayerCommand::SetMute(false));
         app.apply(PlayerCommand::SetVolume(v as f64));
     });
-    let a = app.clone();
-    ui.on_open_file(move || a.borrow().open_dialog());
+    on_ref!(app, ui.on_open_file, |a| a.open_dialog());
     let a = app.clone();
     // The strip names tabs by id: a closed tab keeps its row while it shrinks away, so
     // strip positions don't map to tab indices. A tab already gone is ignored.
     ui.on_tab_activate(move |id| a.borrow_mut().activate_by_id(id as TabId));
-    let a = app.clone();
-    ui.on_tab_close(move |id| a.borrow_mut().close_by_id(id as TabId));
-    let a = app.clone();
-    ui.on_tab_mute(move |id| a.borrow_mut().toggle_tab_mute(id as TabId));
+    on!(app, ui.on_tab_close, |a, id| a.close_by_id(id as TabId));
+    on!(app, ui.on_tab_mute, |a, id| a.toggle_tab_mute(id as TabId));
     // A tab dragged out of the strip and let go: a new window where it was let go (D-062).
     let a = app.clone();
     let weak = ui.as_weak();
@@ -148,16 +140,15 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
             Some(PanelList::Folder) | None => {}
         }
     });
-    let a = app.clone();
-    ui.on_panel_star(move |id| {
-        if let Ok(id) = id.parse::<i64>() {
-            a.borrow_mut().toggle_bookmark_favorite(id);
+    on!(
+        app,
+        ui.on_panel_star,
+        |a, id| if let Ok(id) = id.parse::<i64>() {
+            a.toggle_bookmark_favorite(id);
         }
-    });
-    let a = app.clone();
-    ui.on_detect_scenes(move || a.borrow_mut().detect_scenes());
-    let a = app.clone();
-    ui.on_new_tab(move || a.borrow_mut().new_browse_tab());
+    );
+    on!(app, ui.on_detect_scenes, |a| a.detect_scenes());
+    on!(app, ui.on_new_tab, |a| a.new_browse_tab());
     let a = app.clone();
     ui.on_panel_pick(move |tab, index| {
         let mut app = a.borrow_mut();
@@ -213,10 +204,8 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
         }
         ui.set_settings_page(SettingsPage::Main.to_i32());
     });
-    let a = app.clone();
-    ui.on_seek_hover(move |p| a.borrow_mut().seek_hover(p));
-    let a = app.clone();
-    ui.on_scrub(move |p| a.borrow_mut().scrub(p));
+    on!(app, ui.on_seek_hover, |a, p| a.seek_hover(p));
+    on!(app, ui.on_scrub, |a, p| a.scrub(p));
     let a = app.clone();
     ui.on_commit_seek(move |p| {
         let app = a.borrow();
@@ -232,14 +221,15 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
 
 /// Home pages: recent cards, folder sections, History and folder pages.
 pub(super) fn home_pages(ui: &AppWindow, app: &Rc<RefCell<App>>) {
-    let a = app.clone();
-    ui.on_open_recent(move |i| a.borrow_mut().open_card(Section::Recent, i as usize));
-    let a = app.clone();
-    ui.on_open_folder_video(move |s, i| {
-        if let Some(section) = Section::from_i32(s) {
-            a.borrow_mut().open_card(section, i as usize);
+    on!(app, ui.on_open_recent, |a, i| a
+        .open_card(Section::Recent, i as usize));
+    on!(
+        app,
+        ui.on_open_folder_video,
+        |a, s, i| if let Some(section) = Section::from_i32(s) {
+            a.open_card(section, i as usize);
         }
-    });
+    );
     let a = app.clone();
     let edit = ui.global::<CardEdit>();
     edit.on_commit(move |section, index, name| {
@@ -259,8 +249,7 @@ pub(super) fn home_pages(ui: &AppWindow, app: &Rc<RefCell<App>>) {
             ui.invoke_focus_keys();
         }
     });
-    let a = app.clone();
-    ui.on_drop_settled(move || a.borrow_mut().settle_sidebar_drop());
+    on!(app, ui.on_drop_settled, |a| a.settle_sidebar_drop());
     let a = app.clone();
     ui.global::<VideoDrag>()
         .on_dropped(move |section, index, row| {
@@ -284,16 +273,12 @@ pub(super) fn home_pages(ui: &AppWindow, app: &Rc<RefCell<App>>) {
                 .start_preview(section, i as usize, w, h, true);
         }
     });
-    let a = app.clone();
-    preview.on_end(move || a.borrow_mut().stop_preview());
-    let a = app.clone();
-    preview.on_hover(move |f| a.borrow_mut().hover_preview_bar(f));
-    let a = app.clone();
-    preview.on_seek(move |f| a.borrow().seek_preview(f));
-    let a = app.clone();
-    preview.on_toggle_mute(move || a.borrow_mut().toggle_preview_mute());
-    let a = app.clone();
-    ui.on_open_page_video(move |i| a.borrow_mut().open_card(Section::PageGrid, i as usize));
+    on!(app, preview.on_end, |a| a.stop_preview());
+    on!(app, preview.on_hover, |a, f| a.hover_preview_bar(f));
+    on_ref!(app, preview.on_seek, |a, f| a.seek_preview(f));
+    on!(app, preview.on_toggle_mute, |a| a.toggle_preview_mute());
+    on!(app, ui.on_open_page_video, |a, i| a
+        .open_card(Section::PageGrid, i as usize));
     // Search: suggestions (or, on the results page, the results) follow the typing once it
     // pauses for a moment (the search runs on a worker thread); Enter doesn't wait for that.
     let search_timer = Rc::new(slint::Timer::default());
@@ -317,7 +302,7 @@ pub(super) fn home_pages(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     let (a, timer) = (app.clone(), search_timer.clone());
     ui.on_suggest_pick(move |row| {
         timer.stop();
-        if let Ok(row) = usize::try_from(row) {
+        if let Some(row) = idx(row) {
             a.borrow_mut().search_open_suggestion(row);
         }
     });
@@ -326,65 +311,52 @@ pub(super) fn home_pages(ui: &AppWindow, app: &Rc<RefCell<App>>) {
         timer.stop();
         a.borrow_mut().search_cancel();
     });
-    let a = app.clone();
-    ui.on_search_focused(move || a.borrow().warm_search());
+    on_ref!(app, ui.on_search_focused, |a| a.warm_search());
     app::filters::wire(&ui, &app);
-    let a = app.clone();
-    ui.on_sort_folder(move |i| {
-        if let Ok(i) = usize::try_from(i) {
-            a.borrow_mut().set_folder_sort(i);
-        }
+    on!(app, ui.on_sort_folder, |a, i| if let Some(i) = idx(i) {
+        a.set_folder_sort(i);
     });
-    let a = app.clone();
-    ui.on_home_nav(move |p| a.borrow_mut().show_page(home::Page::from_nav(p)));
+    on!(app, ui.on_home_nav, |a, p| a
+        .show_page(home::Page::from_nav(p)));
     // The duplicates page (D-069).
     {
         let state = ui.global::<crate::DupeState>();
-        let a = app.clone();
-        state.on_set_sort(move |i| a.borrow_mut().dupe_set_sort(i));
-        let a = app.clone();
-        state.on_choose(move |g, c| {
-            if let (Ok(g), Ok(c)) = (usize::try_from(g), usize::try_from(c)) {
-                a.borrow_mut().dupe_choose(g, c);
+        on!(app, state.on_set_sort, |a, i| a.dupe_set_sort(i));
+        on!(
+            app,
+            state.on_choose,
+            |a, g, c| if let (Some(g), Some(c)) = (idx(g), idx(c)) {
+                a.dupe_choose(g, c);
             }
+        );
+        on!(app, state.on_ask_trash, |a, g| if let Some(g) = idx(g) {
+            a.dupe_ask_trash(g);
         });
-        let a = app.clone();
-        state.on_ask_trash(move |g| {
-            if let Ok(g) = usize::try_from(g) {
-                a.borrow_mut().dupe_ask_trash(g);
-            }
-        });
-        let a = app.clone();
-        state.on_open_group(move |g| {
-            if let Ok(g) = usize::try_from(g) {
-                a.borrow_mut().dupe_open(g);
-            }
+        on!(app, state.on_open_group, |a, g| if let Some(g) = idx(g) {
+            a.dupe_open(g);
         });
         let a = app.clone();
         state.on_copy_menu(move |g, c, x, y| {
             a.borrow_mut()
                 .open_menu(app::MenuKind::DupeCopy, g, c, x, y);
         });
-        let a = app.clone();
-        state.on_confirm_yes(move || a.borrow_mut().dupe_confirm_yes());
-        let a = app.clone();
-        state.on_confirm_no(move || a.borrow_mut().dupe_confirm_no());
+        on!(app, state.on_confirm_yes, |a| a.dupe_confirm_yes());
+        on!(app, state.on_confirm_no, |a| a.dupe_confirm_no());
     }
-    let a = app.clone();
-    ui.on_open_in_new_tab(move |kind, i| {
-        if let Ok(i) = usize::try_from(i) {
-            a.borrow_mut().open_place_in_new_tab(kind, i);
+    on!(
+        app,
+        ui.on_open_in_new_tab,
+        |a, kind, i| if let Some(i) = idx(i) {
+            a.open_place_in_new_tab(kind, i);
         }
-    });
+    );
     // Sidebar folders: a click on the name opens the folder's page; the chevron expands it.
-    let a = app.clone();
-    ui.on_open_saved_folder(move |i| a.borrow_mut().open_tree_row(i as usize));
-    let a = app.clone();
-    ui.on_toggle_tree(move |i| a.borrow_mut().toggle_tree(i as usize));
-    let a = app.clone();
-    ui.on_open_crumb(move |i| a.borrow_mut().open_crumb(i as usize));
-    let a = app.clone();
-    ui.on_open_subfolder(move |i| a.borrow_mut().open_subfolder(i as usize));
+    on!(app, ui.on_open_saved_folder, |a, i| a
+        .open_tree_row(i as usize));
+    on!(app, ui.on_toggle_tree, |a, i| a.toggle_tree(i as usize));
+    on!(app, ui.on_open_crumb, |a, i| a.open_crumb(i as usize));
+    on!(app, ui.on_open_subfolder, |a, i| a
+        .open_subfolder(i as usize));
     let a = app.clone();
     ui.on_more_folder(move |s| {
         let dir = a
@@ -398,8 +370,7 @@ pub(super) fn home_pages(ui: &AppWindow, app: &Rc<RefCell<App>>) {
             a.borrow_mut().show_page(home::Page::Folder(dir));
         }
     });
-    let a = app.clone();
-    ui.on_clear_history(move || a.borrow_mut().clear_history());
+    on!(app, ui.on_clear_history, |a| a.clear_history());
     let a = app.clone();
     ui.on_add_suggested(move |i| {
         let dir = a
@@ -413,10 +384,9 @@ pub(super) fn home_pages(ui: &AppWindow, app: &Rc<RefCell<App>>) {
             a.borrow_mut().save_folder(&dir);
         }
     });
-    let a = app.clone();
-    ui.on_hide_folder(move |s| a.borrow_mut().hide_home_folder(s as usize));
-    let a = app.clone();
-    ui.on_add_folder(move || a.borrow().add_folder_dialog());
+    on!(app, ui.on_hide_folder, |a, s| a
+        .hide_home_folder(s as usize));
+    on_ref!(app, ui.on_add_folder, |a| a.add_folder_dialog());
     let a = app.clone();
     ui.on_folder_picked(move || {
         let dir = a.borrow().folder_queue.locked().take();
@@ -465,18 +435,17 @@ pub(super) fn history_and_copy(ui: &AppWindow, app: &Rc<RefCell<App>>) {
 
 /// Right-click menus (every element): Rust picks the actions, then runs the chosen one.
 pub(super) fn menus(ui: &AppWindow, app: &Rc<RefCell<App>>) {
-    let a = app.clone();
-    ui.on_menu_request(move |kind, first, second, x, y| {
-        if let Ok(kind) = kind.parse::<app::MenuKind>() {
-            a.borrow_mut().open_menu(kind, first, second, x, y);
+    on!(
+        app,
+        ui.on_menu_request,
+        |a, kind, first, second, x, y| if let Ok(kind) = kind.parse::<app::MenuKind>() {
+            a.open_menu(kind, first, second, x, y);
         }
-    });
-    let a = app.clone();
-    ui.on_menu_activate(move |action, arg| a.borrow_mut().menu_action(&action, arg));
-    let a = app.clone();
-    ui.on_menu_text(move |text| a.borrow_mut().menu_text(&text));
-    let a = app.clone();
-    ui.on_play_all(move || a.borrow_mut().play_all());
+    );
+    on!(app, ui.on_menu_activate, |a, action, arg| a
+        .menu_action(&action, arg));
+    on!(app, ui.on_menu_text, |a, text| a.menu_text(&text));
+    on!(app, ui.on_play_all, |a| a.play_all());
     let a = app.clone();
     ui.on_open_playlist(move |i| {
         let id = a.borrow().playlist_at(i as usize);
@@ -492,20 +461,22 @@ pub(super) fn menus(ui: &AppWindow, app: &Rc<RefCell<App>>) {
             a.borrow_mut().play_playlist(id);
         }
     });
-    let a = app.clone();
-    ui.on_create_playlist(move |name| a.borrow_mut().create_playlist(&name));
-    let a = app.clone();
-    ui.on_move_playlist(move |from, to| {
-        if let (Ok(from), Ok(to)) = (usize::try_from(from), usize::try_from(to)) {
-            a.borrow_mut().move_playlist(from, to);
+    on!(app, ui.on_create_playlist, |a, name| a
+        .create_playlist(&name));
+    on!(
+        app,
+        ui.on_move_playlist,
+        |a, from, to| if let (Some(from), Some(to)) = (idx(from), idx(to)) {
+            a.move_playlist(from, to);
         }
-    });
-    let a = app.clone();
-    ui.on_reorder_video(move |from, to| {
-        if let (Ok(from), Ok(to)) = (usize::try_from(from), usize::try_from(to)) {
-            a.borrow_mut().move_page_video(from, to);
+    );
+    on!(
+        app,
+        ui.on_reorder_video,
+        |a, from, to| if let (Some(from), Some(to)) = (idx(from), idx(to)) {
+            a.move_page_video(from, to);
         }
-    });
+    );
     let a = app.clone();
     ui.on_open_queued(move |i| {
         let mut app = a.borrow_mut();

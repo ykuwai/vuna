@@ -2,7 +2,7 @@
 //! other preferences. They are the app's, so a change shows in every window (D-062).
 
 use crate::app::App;
-use crate::codes::PanelList;
+use crate::codes::{PanelList, idx};
 use crate::windows::Shared;
 use crate::{
     AccentChoice, AppWindow, PaletteState, PreviewState, Strings, Theme, TipState, appearance,
@@ -93,10 +93,8 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>, shared: &Rc<Shared>) 
         a.borrow_mut().set_preview_captions(on);
         windows::each_other_app(|app| app.set_preview_captions(on));
     });
-    let a = app.clone();
-    ui.on_zoom_step(move |d| a.borrow().zoom_step(d));
-    let a = app.clone();
-    ui.on_zoom_reset(move || a.borrow().zoom_reset());
+    on_ref!(app, ui.on_zoom_step, |a, d| a.zoom_step(d));
+    on_ref!(app, ui.on_zoom_reset, |a| a.zoom_reset());
     ui.set_mcp_enabled(shared.mcp_enabled.load(Ordering::Acquire));
     ui.set_ambient_mode(!prefs.borrow().ambient_off);
     ui.set_autoplay(!prefs.borrow().autoplay_off);
@@ -108,16 +106,13 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>, shared: &Rc<Shared>) 
     });
     let a = app.clone();
     ui.on_panel_reorder(move |list, from, to| {
-        if let (Some(list), Ok(from), Ok(to)) = (
-            PanelList::from_i32(list),
-            usize::try_from(from),
-            usize::try_from(to),
-        ) {
+        if let (Some(list), Some(from), Some(to)) = (PanelList::from_i32(list), idx(from), idx(to))
+        {
             a.borrow_mut().reorder_panel(list, from, to);
         }
     });
-    let a = app.clone();
-    ui.on_panel_sort_pick(move |index| a.borrow_mut().set_panel_sort(index));
+    on!(app, ui.on_panel_sort_pick, |a, index| a
+        .set_panel_sort(index));
     let p = prefs.clone();
     ui.on_toggle_ambient(move || {
         let on = p.borrow().ambient_off;

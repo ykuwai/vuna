@@ -2,6 +2,32 @@
 //! them: the video under the controls, the raw window events, the callbacks of the UI. Every
 //! window, the first one too, is built here.
 
+/// Registers a UI callback that runs `body` with the window's `App` borrowed (`on!` mutably,
+/// `on_ref!` shared): `on!(app, ui.on_toggle_fullscreen, |a| a.toggle_fullscreen())`. The names
+/// before the body are the callback's own arguments.
+macro_rules! on {
+    ($app:expr, $ui:ident . $reg:ident, |$a:ident $(, $arg:pat_param)*| $body:expr) => {{
+        let app = $app.clone();
+        $ui.$reg(move |$($arg),*| {
+            let mut guard = app.borrow_mut();
+            let $a = &mut *guard;
+            $body
+        })
+    }};
+}
+
+/// Like `on!`, for callbacks that only read the `App`.
+macro_rules! on_ref {
+    ($app:expr, $ui:ident . $reg:ident, |$a:ident $(, $arg:pat_param)*| $body:expr) => {{
+        let app = $app.clone();
+        $ui.$reg(move |$($arg),*| {
+            let guard = app.borrow();
+            let $a = &*guard;
+            $body
+        })
+    }};
+}
+
 mod callbacks;
 mod events;
 mod prefs;

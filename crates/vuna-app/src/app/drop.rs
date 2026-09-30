@@ -7,7 +7,7 @@
 
 use super::{App, SUBTITLE_EXTENSIONS, has_extension};
 use crate::Strings;
-use crate::codes::{DropMode, Section};
+use crate::codes::{DropMode, Section, idx};
 use crate::home::Page;
 use slint::ComponentHandle;
 use slint::winit_030::WinitWindowAccessor;
@@ -157,7 +157,7 @@ impl App {
         let row = drag.get_target();
         drag.set_active(false);
         drag.set_target(-1);
-        let playlist = usize::try_from(row).ok().and_then(|row| {
+        let playlist = idx(row).and_then(|row| {
             self.with_home(|h| h.playlists.get(row).map(|p| (p.id, p.name.clone())))
         });
         for path in paths {
