@@ -309,6 +309,12 @@ impl App {
         self.ui.upgrade().expect("window alive")
     }
 
+    /// The window has been closed. Timers collected by Slint in the same turn as the close may
+    /// still run once; they must check this first, and never call `ui()` then.
+    pub fn window_gone(&self) -> bool {
+        self.ui.upgrade().is_none()
+    }
+
     /// Reads the start-screen data while holding its lock; keep `f` short.
     pub fn with_home<R>(&self, f: impl FnOnce(&crate::home::HomeData) -> R) -> R {
         f(&self.home.locked())

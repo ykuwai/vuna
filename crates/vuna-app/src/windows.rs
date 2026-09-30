@@ -308,19 +308,47 @@ fn place(ui: &AppWindow, placement: Placement) {
     ui.window().set_position(slint::PhysicalPosition::new(x, y));
 }
 
-/// Closes window `id` on the next turn of the event loop.
+/// Closes window `id` on the next turn of the event loop, as an event of its own. Not as a
+/// timer: Slint collects every timer that has expired before it runs the first, so a timer of
+/// the closing window (the 100 ms controls tick) that is due in the same turn would still run
+/// once after the window is gone. An event never runs inside such a batch.
 pub fn request_close(id: WindowId) {
-    slint::Timer::single_shot(Duration::ZERO, move || close(id));
+    if slint::invoke_from_event_loop(move || close(id)).is_err() {
+        tracing::warn!("window {id}: the event loop is gone; not closed");
+    }
+}
+
+/// What closing a window does to the app.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CloseAction {
+    /// Other windows stay open; only this one goes.
+    CloseOnlyThis,
+    /// It is the last window: closing it ends the app (on every platform, for now).
+    QuitApp,
+}
+
+/// What closing window `closing` does, given the open windows. `None` when it is not open
+/// (closed already, or never was).
+pub fn decide_close(open: &[WindowId], closing: WindowId) -> Option<CloseAction> {
+    if !open.contains(&closing) {
+        return None;
+    }
+    Some(if open.iter().all(|w| *w == closing) {
+        CloseAction::QuitApp
+    } else {
+        CloseAction::CloseOnlyThis
+    })
 }
 
 /// Closes window `id`: its videos stop (their positions saved), its GL resources go while its
 /// context is current, and its players shut down on threads of their own. The last window
 /// quits the app.
 pub fn close(id: WindowId) {
-    let Some(entry) = REGISTRY.with(|r| {
-        let r = r.borrow();
-        r.entries.iter().find(|e| e.id == id).cloned()
-    }) else {
+    let Some(entry) = entry(id) else {
+        return;
+    };
+    let open: Vec<WindowId> = entries().iter().map(|e| e.id).collect();
+    let Some(action) = decide_close(&open, id) else {
         return;
     };
     // The registry's handle and ours: nobody else may hold it while it is torn down (can't
@@ -368,7 +396,7 @@ pub fn close(id: WindowId) {
     drop(app);
     let left = count();
     tracing::info!("window {id} closed ({left} open)");
-    if left == 0 {
+    if action == CloseAction::QuitApp {
         let _ = slint::quit_event_loop();
     }
 }
@@ -488,6 +516,31 @@ mod tests {
         assert_eq!(recent.latest(), Some(2));
         recent.remove(2);
         assert_eq!(recent.latest(), None);
+    }
+
+    #[test]
+    fn closing_one_of_several_windows_keeps_the_app() {
+        for closing in [1, 2, 3] {
+            assert_eq!(
+                decide_close(&[1, 2, 3], closing),
+                Some(CloseAction::CloseOnlyThis),
+                "window {closing}"
+            );
+        }
+        assert_eq!(decide_close(&[1, 2], 1), Some(CloseAction::CloseOnlyThis));
+    }
+
+    #[test]
+    fn closing_the_last_window_quits() {
+        assert_eq!(decide_close(&[7], 7), Some(CloseAction::QuitApp));
+        // Whichever window is left, first or later opened.
+        assert_eq!(decide_close(&[1], 1), Some(CloseAction::QuitApp));
+    }
+
+    #[test]
+    fn closing_a_window_that_is_not_open_does_nothing() {
+        assert_eq!(decide_close(&[], 1), None);
+        assert_eq!(decide_close(&[1, 2], 3), None);
     }
 
     #[test]
