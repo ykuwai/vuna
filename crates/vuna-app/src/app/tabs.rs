@@ -216,6 +216,7 @@ impl App {
                 .page_folders
                 .get(index)
                 .map(|f| Page::Folder(f.path.clone())),
+            4 => self.device_at(index).map(|v| Page::Folder(v.mount_path)),
             _ => None,
         };
         if let Some(page) = page {
@@ -360,7 +361,9 @@ impl App {
             Page::Duplicates => strings.get_tab_duplicates().into(),
             Page::Favorites => strings.get_tab_favorites().into(),
             Page::Folder(dir) => {
-                let name = crate::folder::file_name(dir);
+                let unnamed = strings.get_unnamed_drive();
+                let name = crate::view::devices::mount_label(dir, &unnamed)
+                    .unwrap_or_else(|| crate::folder::file_name(dir));
                 if name.is_empty() {
                     dir.display().to_string()
                 } else {

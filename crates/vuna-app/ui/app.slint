@@ -9,7 +9,7 @@ import { SidePanel } from "panel.slint";
 import { PanelItem } from "panelrow.slint";
 import { SettingsMenu, MenuItem } from "settings.slint";
 import { StartScreen } from "start.slint";
-import { RecentItem, FolderSection, SidebarFolder, FolderTile, Crumb } from "types.slint";
+import { RecentItem, FolderSection, SidebarDevice, SidebarFolder, FolderTile, Crumb } from "types.slint";
 import { TitleBar } from "titlebar.slint";
 import { ResizeBorders } from "resize.slint";
 import { TabItem } from "tabslot.slint";
@@ -40,7 +40,7 @@ import "../../../assets/fonts/Inter-Medium.ttf";
 import "../../../assets/fonts/Inter-SemiBold.ttf";
 import "../../../assets/fonts/Inter-Bold.ttf";
 
-export { DupeState, DupeGroupItem, DupeCopyItem, ClickIntent, TabCard, Theme, WindowResize, Segment, Icons, PanelItem, MenuItem, ContextItem, RecentItem, TabItem, AccentChoice, FolderSection, SidebarFolder, SidebarPlaylist, PreviewState, VideoDrag, CardEdit, FolderTile, Crumb, PlaylistTile, PaletteState, PaletteRow, TipState, SuggestItem, FilterState, FolderOpt, Strings }
+export { DupeState, DupeGroupItem, DupeCopyItem, ClickIntent, TabCard, Theme, WindowResize, Segment, Icons, PanelItem, MenuItem, ContextItem, RecentItem, TabItem, AccentChoice, FolderSection, SidebarDevice, SidebarFolder, SidebarPlaylist, PreviewState, VideoDrag, CardEdit, FolderTile, Crumb, PlaylistTile, PaletteState, PaletteRow, TipState, SuggestItem, FilterState, FolderOpt, Strings }
 
 export component AppWindow inherits Window {
     title: root.media-title == "" ? "vuna" : root.media-title + " — vuna";
@@ -146,6 +146,12 @@ export component AppWindow inherits Window {
     in property <[FolderSection]> home-folders;
     in property <[SidebarFolder]> saved-folders;
     in property <[SidebarPlaylist]> sidebar-playlists;
+    // Removable volumes (D-085): the sidebar's Devices section, and whether the folder page
+    // shown is on one of them.
+    in property <[SidebarDevice]> sidebar-devices;
+    in property <bool> page-on-device;
+    callback open-device(int);
+    callback eject-device(int);
     // Library page
     in property <[PlaylistTile]> library-playlists;
     in property <[RecentItem]> library-queue;
@@ -173,6 +179,10 @@ export component AppWindow inherits Window {
     in property <[FolderTile]> page-folders;
     in property <[Crumb]> page-crumbs;
     in property <bool> page-loading;
+    // The folder page is on a removable drive that was taken out (D-085), and its name.
+    in property <bool> page-gone;
+    in property <string> page-gone-name;
+    callback reload-page;
     // A folder page's videos marked "not interested": the last this many of page-videos, in a
     // row of their own at the bottom, opened by clicking it (D-034). Rust closes it again when
     // another page is shown.
@@ -325,7 +335,7 @@ export component AppWindow inherits Window {
     callback new-tab;
     // Ctrl+click or middle click on a sidebar item or folder card: the place opens in a new
     // browse tab. Kinds: 0 a page as in `home-nav`, 1 a playlist (row), 2 a saved folder (tree
-    // row), 3 a subfolder tile on a folder page.
+    // row), 3 a subfolder tile on a folder page, 4 a device (sidebar row).
     callback open-in-new-tab(int, int);
     callback window-drag <=> titlebar.drag;
     callback window-minimize <=> titlebar.minimize;
@@ -431,6 +441,11 @@ export component AppWindow inherits Window {
         page-folders: root.page-folders;
         page-crumbs: root.page-crumbs;
         page-loading: root.page-loading;
+        page-gone: root.page-gone;
+        page-gone-name: root.page-gone-name;
+        reload-page => {
+            root.reload-page();
+        }
         page-hidden: root.page-hidden;
         page-hidden-open <=> root.page-hidden-open;
         search-selected: root.search-selected;
@@ -750,7 +765,25 @@ export component AppWindow inherits Window {
         }
         saved-folders: root.saved-folders;
         playlists: root.sidebar-playlists;
+        devices: root.sidebar-devices;
+        page-on-device: root.page-on-device;
         incoming: root.drop-hover ? root.drop-folders : [];
+        open-device(i) => {
+            root.open-device(i);
+            keys.focus();
+        }
+        eject-device(i) => {
+            root.eject-device(i);
+            keys.focus();
+        }
+        device-menu(i, x, y) => {
+            root.menu-request("device", i, 0, x, y);
+        }
+        devices-menu(x, y) => {
+            if !root.menu-open {
+                root.menu-request("rail-devices", 0, 0, x, y);
+            }
+        }
         open-playlist(i) => {
             root.open-playlist(i);
             keys.focus();

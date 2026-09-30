@@ -354,6 +354,22 @@ pub(super) fn home_pages(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     on!(app, ui.on_open_saved_folder, |a, i| a
         .open_tree_row(i as usize));
     on!(app, ui.on_toggle_tree, |a, i| a.toggle_tree(i as usize));
+    // Sidebar devices (D-085): the row says which volume, the behaviour is `App`'s.
+    on!(
+        app,
+        ui.on_open_device,
+        |a, i| if let Some(v) = idx(i).and_then(|i| a.device_at(i)) {
+            a.open_device(v.id.as_str());
+        }
+    );
+    on!(
+        app,
+        ui.on_eject_device,
+        |a, i| if let Some(v) = idx(i).and_then(|i| a.device_at(i)) {
+            a.eject_device(v.id.as_str());
+        }
+    );
+    on!(app, ui.on_reload_page, |a| a.reload_page());
     on!(app, ui.on_open_crumb, |a, i| a.open_crumb(i as usize));
     on!(app, ui.on_open_subfolder, |a, i| a
         .open_subfolder(i as usize));

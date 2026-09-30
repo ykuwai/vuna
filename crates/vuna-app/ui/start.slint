@@ -32,6 +32,9 @@ export component StartScreen inherits Rectangle {
     in property <[FolderTile]> page-folders;  // a folder page's subfolders
     in property <[Crumb]> page-crumbs;        // a folder page's breadcrumb
     in property <bool> page-loading;          // the page's lists are still being read
+    in property <bool> page-gone;             // the folder's drive was taken out (D-085)
+    in property <string> page-gone-name;
+    callback reload-page;
     // Folder page: the last `page-hidden` of page-videos are marked "not interested"; they sit
     // folded at the bottom, shown when `page-hidden-open`.
     in property <int> page-hidden;
@@ -350,6 +353,11 @@ export component StartScreen inherits Rectangle {
                     page-videos: root.page-videos;
                     page-folders: root.page-folders;
                     page-loading: root.page-loading;
+                    page-gone: root.page-gone;
+                    gone-name: root.page-gone-name;
+                    reload => {
+                        root.reload-page();
+                    }
                     page-hidden: root.page-hidden;
                     page-hidden-open <=> root.page-hidden-open;
                     folder-sort: root.folder-sort;

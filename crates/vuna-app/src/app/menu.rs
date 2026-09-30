@@ -26,6 +26,8 @@ named_enum! {
         RailPlaylists = "rail-playlists",
         CreatePlaylist = "create-playlist",
         RailFolders = "rail-folders",
+        Device = "device",
+        RailDevices = "rail-devices",
     }
 }
 
@@ -95,5 +97,8 @@ named_enum! {
         PlaylistsHeading = "playlists-heading",
         SavedFolders = "saved-folders",
         AskDeletePlaylist = "ask-delete-playlist",
+        OpenDevice = "open-device",
+        Eject = "eject",
+        DevicesHeading = "devices-heading",
     }
 }

@@ -31,6 +31,8 @@ pub const LIBRARY_STRIP: usize = 12;
 const PAGE_SCAN_TIME: Duration = Duration::from_millis(1500);
 /// Columns of a subfolder tile's name; a longer chain is cut in the middle.
 const TILE_LABEL_WIDTH: usize = 40;
+/// The subfolder tiles of a folder page on a removable volume whose contents are read.
+const DEVICE_TILE_LIMIT: usize = 60;
 
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub enum Page {
@@ -220,6 +222,10 @@ pub struct SubfolderEntry {
     pub videos: usize,
     pub folders: usize,
     pub cover: Option<VideoEntry>,
+    /// Whether `videos` and `cover` were read. A folder page on a removable volume reads only
+    /// the first [`DEVICE_TILE_LIMIT`] subfolders, so a slow drive with hundreds of folders
+    /// stays quick (D-085); the others are listed by name.
+    pub counted: bool,
 }
 
 /// How many of a playlist's videos its Library tile shows (cover plus two sheets behind it).
@@ -395,9 +401,21 @@ impl HomeData {
                 // a folder that holds a video of its own needs no search, and a search is
                 // bounded, and the whole page has a time budget too (see `media_tree`).
                 let deadline = Instant::now() + PAGE_SCAN_TIME;
+                let removable = crate::volumes::is_removable_path(dir);
                 media_tree::page_entries(dir, tidy, kinds, deadline)
                     .into_iter()
-                    .map(|chain| {
+                    .enumerate()
+                    .map(|(n, chain)| {
+                        if removable && n >= DEVICE_TILE_LIMIT {
+                            return SubfolderEntry {
+                                name: chain.label(TILE_LABEL_WIDTH),
+                                videos: 0,
+                                folders: chain.folders,
+                                cover: None,
+                                path: chain.deepest,
+                                counted: false,
+                            };
+                        }
                         let videos = videos_in(&chain.deepest);
                         // The cover is a video the user still wants to see, if there is one.
                         let marked = hidden.in_folder(&chain.deepest, &videos);
@@ -413,6 +431,7 @@ impl HomeData {
                             folders: chain.folders,
                             cover: cover.map(|p| file_entry(p)),
                             path: chain.deepest,
+                            counted: true,
                         }
                     })
                     .collect()

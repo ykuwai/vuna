@@ -293,6 +293,13 @@ impl App {
                     self.show_page(Page::Folder(dir));
                 }
             }
+            (MenuAction::OpenDevice, Target::Device(id)) => self.open_device(id.as_str()),
+            (MenuAction::OpenDevice, Target::RailDevices(ids)) => {
+                if let Some(id) = idx(arg).and_then(|i| ids.get(i)) {
+                    self.open_device(id.as_str());
+                }
+            }
+            (MenuAction::Eject, Target::Device(id)) => self.eject_device(id.as_str()),
             (MenuAction::SaveFolder, _) => {
                 if let Some(dir) = path {
                     self.save_folder(&dir);

@@ -16,6 +16,7 @@ use slint::{ComponentHandle, Image, Model, ModelRc, VecModel};
 use std::path::PathBuf;
 use std::time::Instant;
 use vuna_core::{BrowseKind, TabId, Theme as Mode};
+use vuna_volumes::{DeviceKind, VolumeId};
 
 mod fuzzy;
 use fuzzy::{Field, contains, fuzzy, literal, loose, norm};
@@ -64,6 +65,7 @@ named_enum! {
         Forward = "forward",
         CloseTab = "close-tab",
         ReopenTab = "reopen-tab",
+        EjectDevice = "eject-device",
         AiOn = "ai-on",
         AiOff = "ai-off",
     }
@@ -109,15 +111,17 @@ enum Group {
     Tab,
     Playlist,
     Folder,
+    Device,
     Video,
 }
 
 impl Group {
-    const ALL: [Group; 5] = [
+    const ALL: [Group; 6] = [
         Group::Command,
         Group::Tab,
         Group::Playlist,
         Group::Folder,
+        Group::Device,
         Group::Video,
     ];
 
@@ -135,6 +139,7 @@ enum Action {
     Tab(TabId),
     Playlist(i64),
     Folder(PathBuf),
+    Device(VolumeId),
     Video(PathBuf),
 }
 
@@ -209,6 +214,7 @@ impl App {
             state.get_section_tabs().to_string(),
             state.get_section_playlists().to_string(),
             state.get_section_folders().to_string(),
+            state.get_section_devices().to_string(),
             state.get_section_videos().to_string(),
         ];
         let (rows, shown, height) = self.palette.rank(query, self.palette_idle(), &labels);
@@ -267,6 +273,7 @@ impl App {
             Action::Tab(id) => self.activate_by_id(id),
             Action::Playlist(id) => self.show_page(Page::Playlist(id)),
             Action::Folder(dir) => self.show_page(Page::Folder(dir)),
+            Action::Device(id) => self.open_device(id.as_str()),
             Action::Video(path) => self.open_in_new_tab(&path),
         }
     }
@@ -305,6 +312,7 @@ impl App {
             | C::CloseTab => media,
             C::Scenes => media && !self.tab().scenes_done,
             C::ReopenTab => !self.closed_tabs.is_empty(),
+            C::EjectDevice => self.device_to_eject().is_some(),
             C::Back => self.can_step_history(false),
             C::Forward => self.can_step_history(true),
             C::ThemeSystem => theme != Mode::System,
@@ -414,6 +422,28 @@ impl App {
             }
         }
 
+        // Few and always worth offering: a click opens the volume as a folder.
+        let unnamed = self.unnamed_drive();
+        for v in crate::volumes::list().iter() {
+            let name = crate::view::devices::device_name(&v.label, &unnamed);
+            out.push(Entry {
+                group: Group::Device,
+                fields: vec![
+                    loose(&name),
+                    literal("usb sd card drive device removable", 20),
+                ],
+                label: name,
+                detail: crate::view::devices::capacity_text(v),
+                hint: String::new(),
+                icon: match v.kind {
+                    DeviceKind::Usb => icons.get_usb(),
+                    DeviceKind::SdCard => icons.get_sd_card(),
+                    DeviceKind::External | DeviceKind::Other => icons.get_hard_drive(),
+                },
+                action: Action::Device(v.id.clone()),
+            });
+        }
+
         // The newest first, so the ones shown before typing are the latest watched.
         if let Some(lib) = &self.library {
             for k in lib.history(VIDEO_POOL, 0).unwrap_or_default() {
@@ -498,6 +528,11 @@ impl App {
             }
             C::CloseTab => self.close_front_tab(),
             C::ReopenTab => self.reopen_closed_tab(),
+            C::EjectDevice => {
+                if let Some(v) = self.device_to_eject() {
+                    self.eject_device(v.id.as_str());
+                }
+            }
             C::NewTab => self.new_browse_tab(),
             C::NewWindow => self.new_window(),
             C::CloseWindow => self.close_this_window(),
@@ -520,7 +555,7 @@ impl Palette {
         &self,
         query: &str,
         idle_commands: &[PaletteCommand],
-        labels: &[String; 5],
+        labels: &[String; 6],
     ) -> (Vec<PaletteRow>, Vec<Option<Action>>, f32) {
         let terms: Vec<Vec<char>> = norm(query)
             .split_whitespace()
@@ -552,6 +587,7 @@ impl Palette {
                     Group::Tab if !self.tabs_only => picked.truncate(IDLE_TABS),
                     Group::Tab => {}
                     Group::Video => picked.truncate(IDLE_VIDEOS),
+                    Group::Device => {}
                     Group::Playlist | Group::Folder => picked.clear(),
                 }
                 if !picked.is_empty() {
@@ -708,7 +744,7 @@ mod tests {
             shown: Vec::new(),
             tabs_only: false,
         };
-        let labels = ["C", "T", "P", "F", "V"].map(String::from);
+        let labels = ["C", "T", "P", "F", "D", "V"].map(String::from);
         let (rows, shown, height) = palette.rank("hist", &[], &labels);
         // "History of Rome" starts with the query and the command starts a word: whichever
         // section scores higher comes first, each with its label row.

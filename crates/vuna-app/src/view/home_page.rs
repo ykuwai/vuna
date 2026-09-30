@@ -136,7 +136,7 @@ pub(super) fn sync_history(app: &App) {
             page_folders,
             playlist_tiles,
             identity,
-            crumbs: crumb_items(&app.crumbs()),
+            crumbs: crumb_items(&app.crumbs(), &strings.get_unnamed_drive()),
             suggested,
             favorites_total,
             loaded,
@@ -252,11 +252,13 @@ fn build_page_tiles(
         .filter(|_| loaded)
         .map(|f| {
             let cover = f.cover.as_ref().map(|e| card(images, e, String::new()));
-            let (badge, detail) = match (f.videos, f.folders) {
-                (0, 0) => (String::new(), strings.get_empty_folder().to_string()),
-                (0, n) => (count_text(n, &folders_unit), String::new()),
-                (v, 0) => (count_text(v, &videos_unit), String::new()),
-                (v, n) => (count_text(v, &videos_unit), count_text(n, &folders_unit)),
+            let (badge, detail) = match (f.counted, f.videos, f.folders) {
+                // Not read, to keep a large folder on a removable drive quick (D-085).
+                (false, ..) => (String::new(), String::new()),
+                (_, 0, 0) => (String::new(), strings.get_empty_folder().to_string()),
+                (_, 0, n) => (count_text(n, &folders_unit), String::new()),
+                (_, v, 0) => (count_text(v, &videos_unit), String::new()),
+                (_, v, n) => (count_text(v, &videos_unit), count_text(n, &folders_unit)),
             };
             crate::FolderTile {
                 name: f.name.as_str().into(),
@@ -311,12 +313,13 @@ fn build_page_tiles(
 }
 
 fn page_identity(app: &App, home: &HomeData) -> PageIdentity {
+    let unnamed = app.ui().global::<Strings>().get_unnamed_drive();
     let (page, title, saved_here) = match &app.page {
         Page::Home => (0, String::new(), false),
         Page::History => (1, String::new(), false),
         Page::Folder(dir) => (
             2,
-            crate::folder::file_name(dir),
+            folder_name(dir, &unnamed),
             home.saved.iter().any(|(p, _)| dir.starts_with(p)),
         ),
         Page::Favorites => (3, String::new(), false),
@@ -418,11 +421,23 @@ fn write_page_models(ui: &AppWindow, m: PageModels) {
     );
 }
 
+/// The name of a folder: the volume's label at the top of a removable volume, else the folder's
+/// own name (the whole path for a root that has none).
+fn folder_name(dir: &std::path::Path, unnamed: &str) -> String {
+    if let Some(label) = super::devices::mount_label(dir, unnamed) {
+        return label;
+    }
+    match crate::folder::file_name(dir) {
+        name if name.is_empty() => dir.display().to_string(),
+        name => name,
+    }
+}
+
 /// Breadcrumb steps for the UI. A deep path keeps its first step and the last two, with "…"
 /// in between (standing for, and opening, the step just above the last two).
-fn crumb_items(crumbs: &[std::path::PathBuf]) -> Vec<crate::Crumb> {
+fn crumb_items(crumbs: &[std::path::PathBuf], unnamed: &str) -> Vec<crate::Crumb> {
     let step = |i: usize| crate::Crumb {
-        name: crate::folder::file_name(&crumbs[i]).into(),
+        name: folder_name(&crumbs[i], unnamed).into(),
         index: i as i32,
     };
     let n = crumbs.len();

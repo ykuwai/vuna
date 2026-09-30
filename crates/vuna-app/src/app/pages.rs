@@ -155,12 +155,67 @@ impl App {
         crate::windows::each_other_app(|app| app.folder_setting_changed());
     }
 
-    /// The breadcrumb of the folder page being shown (empty on other pages).
+    /// The breadcrumb of the folder page being shown (empty on other pages). A removable volume
+    /// is a root like a sidebar folder, so the way up ends at the volume.
     pub fn crumbs(&self) -> Vec<PathBuf> {
         let crate::home::Page::Folder(dir) = &self.page else {
             return Vec::new();
         };
-        crate::home::breadcrumb(dir, &self.saved_dirs())
+        let mut roots = self.saved_dirs();
+        roots.extend(crate::volumes::volume_of(dir).map(|v| v.mount_path));
+        crate::home::breadcrumb(dir, &roots)
+    }
+
+    /// The volume in row `index` of the sidebar's Devices section.
+    pub fn device_at(&self, index: usize) -> Option<vuna_volumes::VolumeInfo> {
+        let id = self.view.device_rows.borrow().get(index)?.clone();
+        crate::volumes::list().iter().find(|v| v.id == id).cloned()
+    }
+
+    /// Where the window is looking: the folder page in front, or the video being played.
+    pub fn front_location(&self) -> Option<PathBuf> {
+        if self.showing_home {
+            match &self.page {
+                crate::home::Page::Folder(dir) => Some(dir.clone()),
+                _ => None,
+            }
+        } else {
+            self.current_path()
+        }
+    }
+
+    /// The volume "Eject a device" applies to: the one the window is looking at, else the only
+    /// one connected.
+    pub fn device_to_eject(&self) -> Option<vuna_volumes::VolumeInfo> {
+        if let Some(v) = self
+            .front_location()
+            .and_then(|p| crate::volumes::volume_of(&p))
+        {
+            return Some(v);
+        }
+        match crate::volumes::list().as_slice() {
+            [only] => Some(only.clone()),
+            _ => None,
+        }
+    }
+
+    /// What a volume without a label is called.
+    pub fn unnamed_drive(&self) -> String {
+        self.ui()
+            .global::<crate::Strings>()
+            .get_unnamed_drive()
+            .to_string()
+    }
+
+    /// An eject of the volume `id` is under way.
+    pub fn is_ejecting(&self, id: &str) -> bool {
+        super::devices::is_ejecting(id)
+    }
+
+    /// Reads the page again (the button of a page whose drive was out).
+    pub fn reload_page(&mut self) {
+        self.refresh_history();
+        self.sync();
     }
 
     /// A breadcrumb step on the folder page.

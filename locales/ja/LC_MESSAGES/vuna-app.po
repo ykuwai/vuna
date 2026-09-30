@@ -1930,3 +1930,55 @@ msgstr "お気に入り"
 msgctxt "LibraryPage"
 msgid "History"
 msgstr "履歴"
+
+msgctxt "Strings"
+msgid "Unnamed drive"
+msgstr "名前のないドライブ"
+
+msgctxt "AppSidebar"
+msgid "Devices"
+msgstr "デバイス"
+
+msgctxt "DeviceRow"
+msgid "{}, {}"
+msgstr "{}、{}"
+
+msgctxt "DeviceRow"
+msgid "Eject"
+msgstr "取り出す"
+
+msgctxt "DeviceRow"
+msgid "Eject {}"
+msgstr "{}を取り出す"
+
+msgctxt "ContextMenu"
+msgid "Eject"
+msgstr "取り出す"
+
+msgctxt "ContextMenu"
+msgid "Devices"
+msgstr "デバイス"
+
+msgctxt "PaletteState"
+msgid "Devices"
+msgstr "デバイス"
+
+msgctxt "PaletteState"
+msgid "Eject a device"
+msgstr "デバイスを取り出す"
+
+msgctxt "FolderPage"
+msgid "The drive was taken out"
+msgstr "ドライブが外れました"
+
+msgctxt "FolderPage"
+msgid "Plug it in again and it will load by itself."
+msgstr "つなぐと自動で読み込みます。"
+
+msgctxt "FolderPage"
+msgid "Reload"
+msgstr "再読み込み"
+
+msgctxt "FolderPage"
+msgid "This is taking a while to read."
+msgstr "読み込みに時間がかかっています。"

@@ -20,7 +20,7 @@ export struct PaletteCommand {
 }
 
 export struct PaletteRow {
-    // 0 a section label (not selectable), 1 a command, 2 a tab, 3 a playlist, 4 a folder, 5 a video
+    // 0 a section label (not selectable), 1 a command, 2 a tab, 3 a playlist, 4 a folder, 5 a device, 6 a video
     kind: int,
     label: string,
     detail: string,
@@ -54,6 +54,7 @@ export global PaletteState {
     out property <string> section-tabs: @tr("Open tabs");
     out property <string> section-playlists: @tr("Playlists");
     out property <string> section-folders: @tr("Folders");
+    out property <string> section-devices: @tr("Devices");
     out property <string> section-videos: @tr("Videos");
     out property <string> nothing: @tr("Nothing found");
 
@@ -99,6 +100,7 @@ export global PaletteState {
         { id: "forward", label: @tr("Go forward"), alias: "forward next page history", hint: "Alt + →", icon: Icons.chevron-right },
         { id: "close-tab", label: @tr("Close tab"), alias: "close tab", hint: root.cmd + " + W", icon: Icons.close },
         { id: "reopen-tab", label: @tr("Reopen closed tab"), alias: "reopen closed tab undo", hint: root.cmd + " + Shift + T", icon: Icons.restore },
+        { id: "eject-device", label: @tr("Eject a device"), alias: "eject unmount usb drive", hint: "", icon: Icons.eject },
         { id: "ai-on", label: @tr("Turn AI control on"), alias: "ai mcp control assistant claude enable", hint: "", icon: Icons.assistant },
         { id: "ai-off", label: @tr("Turn AI control off"), alias: "ai mcp control assistant claude disable", hint: "", icon: Icons.assistant },
     ];

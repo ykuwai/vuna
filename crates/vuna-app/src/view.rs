@@ -1,8 +1,10 @@
 //! Copies `PlayerState` into the window's properties.
 //!
 //! The chapter list, the settings menu and the side panel are in [`panel`], the Home pages and
-//! the sidebar in [`home_page`] and the title bar's tabs in [`tabs`].
+//! the sidebar in [`home_page`], the Devices section in [`devices`] and the title bar's tabs in
+//! [`tabs`].
 
+pub(crate) mod devices;
 mod home_page;
 mod panel;
 mod tabs;
@@ -37,6 +39,8 @@ pub struct Cache {
     pub page_fade_key: RefCell<String>,
     /// Paths of the rows currently shown in the sidebar tree (index = row).
     pub tree_rows: RefCell<Vec<PathBuf>>,
+    /// Volumes of the rows currently shown in the sidebar's Devices section (index = row).
+    pub device_rows: RefCell<Vec<vuna_volumes::VolumeId>>,
     /// Decoded Home thumbnails, so a sync doesn't reload PNGs.
     pub thumb_images: RefCell<ImageCache>,
     /// A scroll position to give the page once its data is in (see `home_page::apply_pending_scroll`).
@@ -69,6 +73,8 @@ pub fn sync(app: &App) {
     home_page::sync_history(app);
     home_page::apply_pending_scroll(app);
     home_page::sync_tree(app);
+    devices::sync_devices(app);
+    devices::sync_page_device(app);
 
     set_model(
         &ui,

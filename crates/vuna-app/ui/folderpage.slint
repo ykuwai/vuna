@@ -5,7 +5,8 @@ import { CardGrid } from "videocards.slint";
 import { Chip } from "buttons.slint";
 import { FolderGrid, HiddenFold } from "folders.slint";
 import { FolderTile, RecentItem } from "types.slint";
-import { SectionTitle } from "pageparts.slint";
+import { GhostButton, SectionTitle } from "pageparts.slint";
+import { Icons } from "icons.slint";
 import { SortNames } from "sorts.slint";
 import { Theme } from "theme.slint";
 
@@ -13,6 +14,23 @@ export component FolderPage inherits VerticalLayout {
     in property <[RecentItem]> page-videos;
     in property <[FolderTile]> page-folders;
     in property <bool> page-loading;
+    // The folder was on a removable drive that has been taken out (D-085): this replaces the
+    // page, and `reload` reads the folder again.
+    in property <bool> page-gone;
+    in property <string> gone-name;
+    callback reload;
+    // Still reading after this long: the drive may just be slow.
+    property <bool> slow;
+    changed page-loading => {
+        root.slow = false;
+    }
+    Timer {
+        interval: 3s;
+        running: root.page-loading && !root.slow;
+        triggered => {
+            root.slow = true;
+        }
+    }
     // The last `page-hidden` of page-videos are marked "not interested" (D-034).
     in property <int> page-hidden;
     in-out property <bool> page-hidden-open;
@@ -26,69 +44,124 @@ export component FolderPage inherits VerticalLayout {
     callback item-menu(int, int, length, length);
     spacing: Theme.gap-xl;
 
-    if root.page-folders.length > 0: SectionTitle {
-        text: @tr("Folders");
-    }
-    if root.page-folders.length > 0: FolderGrid {
-        tiles: root.page-folders;
-        open(i) => {
-            root.open-subfolder(i);
-        }
-        open-new(i) => {
-            root.open-subfolder-new(i);
-        }
-        menu(i, x, y) => {
-            root.subfolder-menu(i, x, y);
-        }
-    }
-    if root.page-folders.length > 0 && root.page-videos.length > 0: SectionTitle {
-        text: @tr("Videos");
-    }
-    // The videos' order, as chips (YouTube's channel pages). Folders stay by name.
-    if root.page-videos.length > 1: HorizontalLayout {
-        alignment: start;
+    if root.page-gone: VerticalLayout {
+        padding-top: 64px;
         spacing: Theme.gap-l;
-        for i in [0, 1, 2, 3]: Chip {
-            text: SortNames.label(i);
-            selected: root.folder-sort == i;
-            clicked => {
-                root.sort-folder(i);
+        alignment: start;
+        HorizontalLayout {
+            alignment: center;
+            Image {
+                source: Icons.usb-off;
+                width: 56px;
+                height: 56px;
+                colorize: Theme.text-muted;
+            }
+        }
+        Text {
+            text: @tr("The drive was taken out");
+            color: Theme.text;
+            font-size: Theme.font-title;
+            font-weight: 700;
+            horizontal-alignment: center;
+        }
+        if root.gone-name != "": Text {
+            text: root.gone-name;
+            color: Theme.text-muted;
+            font-size: Theme.font-body;
+            horizontal-alignment: center;
+            overflow: elide;
+        }
+        Text {
+            text: @tr("Plug it in again and it will load by itself.");
+            color: Theme.text-muted;
+            font-size: Theme.font-body;
+            wrap: word-wrap;
+            horizontal-alignment: center;
+        }
+        HorizontalLayout {
+            padding-top: Theme.gap-m;
+            alignment: center;
+            GhostButton {
+                text: @tr("Reload");
+                clicked => {
+                    root.reload();
+                }
             }
         }
     }
-    CardGrid {
-        items: root.page-videos;
-        count: root.page-videos.length - root.page-hidden;
-        removable: false;
-        open(i) => {
-            root.open-page-video(i);
+    if !root.page-gone: VerticalLayout {
+        spacing: Theme.gap-xl;
+
+        if root.page-folders.length > 0: SectionTitle {
+            text: @tr("Folders");
         }
-        menu(i, x, y) => {
-            root.item-menu(-2, i, x, y);
+        if root.page-folders.length > 0: FolderGrid {
+            tiles: root.page-folders;
+            open(i) => {
+                root.open-subfolder(i);
+            }
+            open-new(i) => {
+                root.open-subfolder-new(i);
+            }
+            menu(i, x, y) => {
+                root.subfolder-menu(i, x, y);
+            }
         }
-        section: -2;
-    }
-    // Folder page: what the user marked not interested, folded away at the bottom.
-    if root.page-hidden > 0: HiddenFold {
-        count: root.page-hidden;
-        open <=> root.page-hidden-open;
-    }
-    if root.page-hidden > 0 && root.page-hidden-open: CardGrid {
-        items: root.page-videos;
-        first: root.page-videos.length - root.page-hidden;
-        removable: false;
-        open(i) => {
-            root.open-page-video(i);
+        if root.page-folders.length > 0 && root.page-videos.length > 0: SectionTitle {
+            text: @tr("Videos");
         }
-        menu(i, x, y) => {
-            root.item-menu(-2, i, x, y);
+        // The videos' order, as chips (YouTube's channel pages). Folders stay by name.
+        if root.page-videos.length > 1: HorizontalLayout {
+            alignment: start;
+            spacing: Theme.gap-l;
+            for i in [0, 1, 2, 3]: Chip {
+                text: SortNames.label(i);
+                selected: root.folder-sort == i;
+                clicked => {
+                    root.sort-folder(i);
+                }
+            }
         }
-        section: -2;
-    }
-    if !root.page-loading && root.page-videos.length == 0 && root.page-folders.length == 0: Text {
-        text: @tr("No videos in this folder");
-        wrap: word-wrap;
-        color: Theme.text-muted;
-        horizontal-alignment: center;
+        CardGrid {
+            items: root.page-videos;
+            count: root.page-videos.length - root.page-hidden;
+            removable: false;
+            open(i) => {
+                root.open-page-video(i);
+            }
+            menu(i, x, y) => {
+                root.item-menu(-2, i, x, y);
+            }
+            section: -2;
+        }
+        // Folder page: what the user marked not interested, folded away at the bottom.
+        if root.page-hidden > 0: HiddenFold {
+            count: root.page-hidden;
+            open <=> root.page-hidden-open;
+        }
+        if root.page-hidden > 0 && root.page-hidden-open: CardGrid {
+            items: root.page-videos;
+            first: root.page-videos.length - root.page-hidden;
+            removable: false;
+            open(i) => {
+                root.open-page-video(i);
+            }
+            menu(i, x, y) => {
+                root.item-menu(-2, i, x, y);
+            }
+            section: -2;
+        }
+        if !root.page-loading && root.page-videos.length == 0 && root.page-folders.length == 0: Text {
+            text: @tr("No videos in this folder");
+            wrap: word-wrap;
+            color: Theme.text-muted;
+            horizontal-alignment: center;
+        }
+        if root.page-loading && root.slow: Text {
+            text: @tr("This is taking a while to read.");
+            wrap: word-wrap;
+            color: Theme.text-muted;
+            horizontal-alignment: center;
+        }
     }
 }

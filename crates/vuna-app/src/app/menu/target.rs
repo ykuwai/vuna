@@ -9,6 +9,7 @@ use crate::sync::MutexExt;
 use slint::{ModelRc, VecModel};
 use std::path::{Path, PathBuf};
 use vuna_core::{Clock, MediaId, TabId};
+use vuna_volumes::VolumeId;
 
 /// What a menu was opened on, by identity rather than by row: lists can change while the
 /// menu is open (a download finishing in the folder, thumbnails arriving), and an action must
@@ -52,6 +53,10 @@ pub enum Target {
     CreatePlaylist,
     /// A copy on the duplicates page (D-069).
     DupeCopy(PathBuf),
+    /// A removable volume in the sidebar's Devices section (D-085).
+    Device(VolumeId),
+    /// The device button of the icon rail: the volumes it listed.
+    RailDevices(Vec<VolumeId>),
 }
 
 /// What the text typed into the menu is for.
@@ -248,6 +253,14 @@ impl App {
             ),
             MenuKind::CreatePlaylist => Target::CreatePlaylist,
             MenuKind::RailFolders => Target::RailFolders(self.saved_dirs()),
+            MenuKind::Device => Target::Device(self.device_at(first)?.id),
+            MenuKind::RailDevices => {
+                let ids: Vec<VolumeId> = self.view.device_rows.borrow().clone();
+                if ids.is_empty() {
+                    return None;
+                }
+                Target::RailDevices(ids)
+            }
         })
     }
 
@@ -267,12 +280,17 @@ impl App {
             | Target::DupeCopy(path)
             | Target::Tree(path) => Some(path.clone()),
             Target::Tab(id) => self.tab_by_id(*id).and_then(|i| self.tabs[i].path.clone()),
+            Target::Device(id) => crate::volumes::list()
+                .iter()
+                .find(|v| v.id == *id)
+                .map(|v| v.mount_path.clone()),
             Target::Chapter { .. }
             | Target::Playlist(_)
             | Target::BrowseTab(_)
             | Target::AddFolder(_)
             | Target::RailFolders(_)
             | Target::RailPlaylists(_)
+            | Target::RailDevices(_)
             | Target::CreatePlaylist => None,
         }
     }
@@ -451,6 +469,41 @@ impl App {
                 }
                 items.push(after_line(MenuAction::CopyPath));
                 items.push(item(MenuAction::Reveal));
+                items
+            }
+            Target::Device(_) => {
+                let Some(dir) = path else { return Vec::new() };
+                let mut items = vec![
+                    item(MenuAction::OpenDevice),
+                    item(MenuAction::OpenFolderNewTab),
+                ];
+                if self.is_saved_folder(&dir) {
+                    items.push(item(MenuAction::UnsaveFolder));
+                } else {
+                    items.push(item(MenuAction::SaveFolder));
+                }
+                items.push(after_line(MenuAction::Reveal));
+                items.push(item(MenuAction::CopyPath));
+                items.push(after_line(MenuAction::Eject));
+                items
+            }
+            Target::RailDevices(ids) => {
+                let here = self
+                    .front_location()
+                    .and_then(|p| crate::volumes::volume_of(&p))
+                    .map(|v| v.id);
+                let unnamed = self.unnamed_drive();
+                let mut items = vec![caption(MenuAction::DevicesHeading)];
+                let volumes = crate::volumes::list();
+                items.extend(ids.iter().enumerate().filter_map(|(i, id)| {
+                    let v = volumes.iter().find(|v| v.id == *id)?;
+                    Some(ContextItem {
+                        text: crate::view::devices::device_name(&v.label, &unnamed).into(),
+                        arg: i as i32,
+                        checked: here.as_ref() == Some(id),
+                        ..item(MenuAction::OpenDevice)
+                    })
+                }));
                 items
             }
             Target::AddFolder(dirs) => {
