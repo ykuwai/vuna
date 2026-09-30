@@ -5757,6 +5757,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "vuna-volumes"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "objc2 0.5.2",
+ "objc2-app-kit 0.2.2",
+ "objc2-foundation 0.2.2",
+ "tempfile",
+ "tracing",
+ "windows-sys 0.60.2",
+ "zbus",
+]
+
+[[package]]
 name = "walkdir"
 version = "2.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
