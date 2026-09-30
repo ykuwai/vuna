@@ -174,7 +174,7 @@ Run the tests with `cargo test --workspace`. Test media is always synthetic, so 
 
 | Crate | Role |
 |---|---|
-| `vuna-app` | The `vuna` executable. Windows, tabs, pages and the Slint UI |
+| `vuna-app` | The `vuna` executable. Application windows, tabs, pages and the Slint UI |
 | `vuna-core` | Shared types such as `PlayerCommand`, `PlayerState` and the file fingerprint |
 | `vuna-player` | The libmpv wrapper. Playback, rendering, seek bar thumbnails and scene detection |
 | `vuna-library` | Folder scanning, the SQLite database, fingerprints and duplicate detection |
