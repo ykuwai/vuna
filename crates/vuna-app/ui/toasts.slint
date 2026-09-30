@@ -27,7 +27,7 @@ export component Toasts inherits Rectangle {
         // Files dropped from another app only borrow the rows' hit test (drop.rs).
         visible: VideoDrag.active && VideoDrag.section != -99;
         ghost-col := VerticalLayout {
-            spacing: 6px;
+            spacing: Theme.gap-icon;
             Rectangle {
                 height: 72px;
                 border-radius: Theme.radius-control;
@@ -55,12 +55,12 @@ export component Toasts inherits Rectangle {
             Rectangle {
                 height: 24px;
                 width: min(260px, hint.preferred-width + 20px);
-                border-radius: 12px;
+                border-radius: self.height / 2;
                 background: VideoDrag.target >= 0 ? Theme.accent-fill : Theme.pill;
                 hint := Text {
                     text: VideoDrag.target >= 0 ? @tr("Add to “{}”", VideoDrag.target-name) : @tr("Drop on a playlist");
                     color: VideoDrag.target >= 0 ? Theme.on-accent : Theme.over-fg;
-                    font-size: 12px;
+                    font-size: Theme.font-small;
                     font-weight: 600;
                     overflow: elide;
                 }
@@ -77,7 +77,7 @@ export component Toasts inherits Rectangle {
         y: root.top-inset + (root.height - root.top-inset - self.height) / 2;
         width: 76px;
         height: 76px;
-        border-radius: 38px;
+        border-radius: self.height / 2;
         background: Theme.over-bezel;
         opacity: self.on ? 1 : 0;
         animate opacity { duration: self.on ? 60ms : 500ms; easing: Ease.decelerate; }
@@ -94,14 +94,14 @@ export component Toasts inherits Rectangle {
         x: root.left-shown + (root.width - root.left-shown - root.panel-shown - self.width) / 2;
         width: bezel-text.preferred-width + 28px;
         height: 36px;
-        border-radius: 18px;
+        border-radius: self.height / 2;
         background: Theme.over-scrim;
         opacity: bezel.on ? 1 : 0;
         animate opacity { duration: bezel.on ? 60ms : 500ms; easing: Ease.decelerate; }
         bezel-text := Text {
             text: root.bezel-text;
             color: Theme.over-fg;
-            font-size: 15px;
+            font-size: Theme.font-lead;
             font-weight: 500;
         }
     }
@@ -127,7 +127,7 @@ export component Toasts inherits Rectangle {
         animate y { duration: Theme.show; easing: Ease.decelerate; }
         width: ai-row.preferred-width + 24px;
         height: 32px;
-        border-radius: 16px;
+        border-radius: self.height / 2;
         background: Theme.pill;
         border-width: 1px;
         border-color: Theme.over-hover;
@@ -135,9 +135,9 @@ export component Toasts inherits Rectangle {
         visible: self.opacity > 0;
         animate opacity { duration: self.on ? Theme.show : 600ms; easing: Ease.decelerate; }
         ai-row := HorizontalLayout {
-            padding-left: 12px;
-            padding-right: 12px;
-            spacing: 8px;
+            padding-left: Theme.pad-control;
+            padding-right: Theme.pad-control;
+            spacing: Theme.gap-row;
             Image {
                 source: Icons.assistant;
                 width: 16px;
@@ -148,7 +148,7 @@ export component Toasts inherits Rectangle {
             Text {
                 text: @tr("An AI assistant made a change");
                 color: Theme.over-text;
-                font-size: 12px;
+                font-size: Theme.font-small;
                 vertical-alignment: center;
             }
         }

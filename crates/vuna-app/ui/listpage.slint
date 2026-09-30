@@ -15,7 +15,7 @@ export component ListPage inherits VerticalLayout {
     callback open-page-video(int);
     callback remove-recent(int);
     callback item-menu(int, int, length, length);
-    spacing: 16px;
+    spacing: Theme.gap-section;
 
     CardGrid {
         items: root.page-videos;

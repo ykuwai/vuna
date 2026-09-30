@@ -19,7 +19,7 @@ import { FilterState, FolderOpt } from "filterstate.slint";
 // A choice in the panel. Reachable with Tab, Enter and Space act like a click.
 component FChip inherits Chip {
     chip-height: 30px;
-    font-size: 13px;
+    font-size: Theme.font-label;
     focusable: true;
 }
 
@@ -44,7 +44,7 @@ component MinuteField inherits Rectangle {
         x: 10px;
         width: parent.width - 20px;
         color: Theme.text;
-        font-size: 13px;
+        font-size: Theme.font-label;
         vertical-alignment: center;
         horizontal-alignment: center;
         single-line: true;
@@ -68,25 +68,25 @@ component Group inherits VerticalLayout {
     in property <string> label;
     in property <bool> fill;    // the choices take the whole width (a list) instead of their own
     in property <bool> stack;   // the name above the choices
-    spacing: 4px;
+    spacing: Theme.gap-tight;
     if root.stack && root.label != "": Text {
         text: root.label;
         color: Theme.text-muted;
-        font-size: 12px;
+        font-size: Theme.font-small;
     }
     HorizontalLayout {
-        spacing: 10px;
+        spacing: Theme.gap-group;
         if !root.stack: Text {
             width: 76px;
             text: root.label;
             color: Theme.text-muted;
-            font-size: 13px;
+            font-size: Theme.font-label;
             vertical-alignment: center;
         }
         HorizontalLayout {
             horizontal-stretch: 1;
             alignment: root.fill ? LayoutAlignment.stretch : LayoutAlignment.start;
-            spacing: 6px;
+            spacing: Theme.gap-icon;
             @children
         }
     }
@@ -105,25 +105,25 @@ component ChoiceGroup inherits VerticalLayout {
     in property <bool> stack;       // the name above the choices
     in property <bool> column;      // one choice to a line
     callback picked(int);
-    spacing: 4px;
+    spacing: Theme.gap-tight;
     if root.stack: Text {
         text: root.label;
         color: Theme.text-muted;
-        font-size: 12px;
+        font-size: Theme.font-small;
     }
     HorizontalLayout {
-        spacing: 10px;
+        spacing: Theme.gap-group;
         if !root.stack: Text {
             width: 76px;
             text: root.label;
             color: Theme.text-muted;
-            font-size: 13px;
+            font-size: Theme.font-label;
             vertical-alignment: center;
         }
         if !root.column: HorizontalLayout {
             horizontal-stretch: 1;
             alignment: start;
-            spacing: 6px;
+            spacing: Theme.gap-icon;
             for it[i] in root.items: FChip {
                 text: it.text;
                 selected: it.selected;
@@ -135,7 +135,7 @@ component ChoiceGroup inherits VerticalLayout {
         if root.column: VerticalLayout {
             horizontal-stretch: 1;
             alignment: start;
-            spacing: 4px;
+            spacing: Theme.gap-tight;
             for it[i] in root.items: FChip {
                 text: it.text;
                 selected: it.selected;
@@ -159,9 +159,9 @@ component ActiveChip inherits Rectangle {
     border-radius: Theme.radius-control;
     background: Theme.chip;
     row := HorizontalLayout {
-        padding-left: 12px;
+        padding-left: Theme.pad-control;
         padding-right: 4px;
-        spacing: 6px;
+        spacing: Theme.gap-icon;
         if root.icon.width > 0: Image {
             source: root.icon;
             width: 16px;
@@ -172,7 +172,7 @@ component ActiveChip inherits Rectangle {
         Text {
             text: root.text;
             color: Theme.text;
-            font-size: 13px;
+            font-size: Theme.font-label;
             font-weight: 500;
             vertical-alignment: center;
             overflow: elide;
@@ -181,7 +181,7 @@ component ActiveChip inherits Rectangle {
             width: 22px;
             height: 22px;
             y: (parent.height - 22px) / 2;
-            border-radius: 11px;
+            border-radius: self.height / 2;
             background: x-fs.has-focus ? Theme.pressed : x-ta.has-hover ? Theme.hover-strong : transparent;
             Image {
                 source: Icons.close;
@@ -213,7 +213,7 @@ component ActiveChip inherits Rectangle {
 // ---- the bar on the results page ----
 
 export component FilterBar inherits VerticalLayout {
-    spacing: 10px;
+    spacing: Theme.gap-group;
 
     pure function length-text(min: int, max: int) -> string {
         return min >= 0 && max >= 0 ? @tr("{} to {} min", min, max)
@@ -246,7 +246,7 @@ export component FilterBar inherits VerticalLayout {
     property <bool> any: FilterState.active > 0;
 
     HorizontalLayout {
-        spacing: 8px;
+        spacing: Theme.gap-row;
         filter-button := Chip {
             focusable: true;
             icon: Icons.tune;
@@ -290,7 +290,7 @@ export component FilterBar inherits VerticalLayout {
             vertical-alignment: center;
             overflow: elide;
             color: Theme.text-muted;
-            font-size: 13px;
+            font-size: Theme.font-label;
             text: FilterState.total > FilterState.shown ? @tr("{} videos, the first {} shown", FilterState.total, FilterState.shown) : @tr("{} videos", FilterState.total);
         }
     }
@@ -380,7 +380,7 @@ export component FilterBar inherits VerticalLayout {
             clear-text := Text {
                 text: @tr("Clear all conditions");
                 color: Theme.text-muted;
-                font-size: 13px;
+                font-size: Theme.font-label;
                 font-weight: 500;
             }
             clear-fs := FocusScope {
@@ -407,7 +407,7 @@ export component FilterBar inherits VerticalLayout {
     if FilterState.unknown-length > 0: Text {
         text: @tr("{} videos whose length is not known yet are left out", FilterState.unknown-length);
         color: Theme.text-faint;
-        font-size: 12px;
+        font-size: Theme.font-small;
         wrap: word-wrap;
     }
 }
@@ -423,12 +423,12 @@ component FolderRow inherits Rectangle {
     HorizontalLayout {
         padding-left: 8px;
         padding-right: 10px;
-        spacing: 10px;
+        spacing: Theme.gap-group;
         Rectangle {
             width: 18px;
             height: 18px;
             y: (parent.height - 18px) / 2;
-            border-radius: 4px;
+            border-radius: Theme.radius-tiny;
             border-width: 2px;
             border-color: root.opt.selected ? Theme.accent-ink : Theme.text-faint;
             background: root.opt.selected ? Theme.accent-fill : transparent;
@@ -443,14 +443,14 @@ component FolderRow inherits Rectangle {
             horizontal-stretch: 1;
             text: root.opt.name;
             color: Theme.text;
-            font-size: 13px;
+            font-size: Theme.font-label;
             vertical-alignment: center;
             overflow: elide;
         }
         Text {
             text: root.opt.count;
             color: Theme.text-muted;
-            font-size: 12px;
+            font-size: Theme.font-small;
             vertical-alignment: center;
         }
     }
@@ -515,7 +515,7 @@ component FilterPanel inherits Rectangle {
             col := VerticalLayout {
                 width: parent.width;
                 height: self.preferred-height;
-                spacing: 10px;
+                spacing: Theme.gap-group;
                 ChoiceGroup {
                     label: @tr("Length");
                     stack: root.narrow;
@@ -541,7 +541,7 @@ component FilterPanel inherits Rectangle {
                     Text {
                         text: @tr("min to");
                         color: Theme.text-muted;
-                        font-size: 13px;
+                        font-size: Theme.font-label;
                         vertical-alignment: center;
                     }
                     max-field := MinuteField {
@@ -553,7 +553,7 @@ component FilterPanel inherits Rectangle {
                     Text {
                         text: @tr("min");
                         color: Theme.text-muted;
-                        font-size: 13px;
+                        font-size: Theme.font-label;
                         vertical-alignment: center;
                     }
                 }
@@ -603,7 +603,7 @@ component FilterPanel inherits Rectangle {
                     fill: true;
                     VerticalLayout {
                         horizontal-stretch: 1;
-                        spacing: 6px;
+                        spacing: Theme.gap-icon;
                         if FilterState.folder-search: Rectangle {
                             height: 30px;
                             border-radius: Theme.radius-control;
@@ -614,14 +614,14 @@ component FilterPanel inherits Rectangle {
                                 x: 10px;
                                 text: @tr("Search folders");
                                 color: Theme.text-faint;
-                                font-size: 13px;
+                                font-size: Theme.font-label;
                                 vertical-alignment: center;
                             }
                             query-input := TextInput {
                                 x: 10px;
                                 width: parent.width - 20px;
                                 color: Theme.text;
-                                font-size: 13px;
+                                font-size: Theme.font-label;
                                 vertical-alignment: center;
                                 single-line: true;
                                 selection-background-color: Theme.selection;
@@ -655,7 +655,7 @@ component FilterPanel inherits Rectangle {
             width: parent.width - 24px;
             height: root.footer-h;
             alignment: end;
-            spacing: 8px;
+            spacing: Theme.gap-row;
             if FilterState.active > 0: FChip {
                 text: @tr("Clear all conditions");
                 clicked => {
@@ -665,14 +665,14 @@ component FilterPanel inherits Rectangle {
             Rectangle {
                 width: done-text.preferred-width + 32px;
                 height: 30px;
-                border-radius: 15px;
+                border-radius: self.height / 2;
                 background: done-ta.pressed ? Theme.accent-fill-pressed : done-ta.has-hover ? Theme.accent-fill-hover : Theme.accent-fill;
                 border-width: done-fs.has-focus ? 2px : 0px;
                 border-color: Theme.text;
                 done-text := Text {
                     text: @tr("Show {} videos", FilterState.total);
                     color: Theme.on-accent;
-                    font-size: 13px;
+                    font-size: Theme.font-label;
                     font-weight: 600;
                 }
                 done-fs := FocusScope {
@@ -739,7 +739,7 @@ component SortMenu inherits Rectangle {
                 HorizontalLayout {
                     padding-left: 10px;
                     padding-right: 14px;
-                    spacing: 12px;
+                    spacing: Theme.gap-group;
                     Image {
                         source: Icons.check;
                         width: 18px;
@@ -752,7 +752,7 @@ component SortMenu inherits Rectangle {
                         horizontal-stretch: 1;
                         text: FilterState.sort-label(i);
                         color: Theme.text;
-                        font-size: 13px;
+                        font-size: Theme.font-label;
                         vertical-alignment: center;
                     }
                 }

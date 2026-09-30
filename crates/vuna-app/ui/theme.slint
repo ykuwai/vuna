@@ -54,6 +54,8 @@ export global Theme {
     out property <color> tooltip-text: root.dark ? #f2f2f3 : #ffffff;
     // Behind dialogs (settings, shortcuts).
     out property <color> scrim: root.dark ? #000000a6 : #00000066;
+    // Behind the command palette, which floats near the top: a lighter wash than a dialog gets.
+    out property <color> scrim-soft: root.scrim.transparentize(55%);
     // Over the page while files are dragged in.
     out property <color> veil: root.dark ? #0f0f10eb : #ffffffeb;
     out property <color> veil-soft: root.dark ? #0f0f10b8 : #ffffffb8;

@@ -72,16 +72,16 @@ component CopyRow inherits Rectangle {
     animate background { duration: Theme.quick; }
     inner := HorizontalLayout {
         padding: 9px;
-        padding-left: 12px;
-        padding-right: 12px;
-        spacing: 14px;
+        padding-left: Theme.pad-control;
+        padding-right: Theme.pad-control;
+        spacing: Theme.gap-section;
         Rectangle {
             width: 18px;
             Rectangle {
                 y: 3px;
                 width: 18px;
                 height: 18px;
-                border-radius: 9px;
+                border-radius: self.height / 2;
                 border-width: 2px;
                 border-color: root.item.kept ? Theme.accent-ink : Theme.outline-strong;
                 animate border-color { duration: Theme.quick; }
@@ -90,7 +90,7 @@ component CopyRow inherits Rectangle {
                     height: 8px;
                     x: 3px;
                     y: 3px;
-                    border-radius: 4px;
+                    border-radius: self.height / 2;
                     background: Theme.accent-ink;
                     opacity: root.item.kept ? 1 : 0;
                     animate opacity { duration: Theme.quick; }
@@ -101,39 +101,39 @@ component CopyRow inherits Rectangle {
             horizontal-stretch: 1;
             spacing: 2px;
             HorizontalLayout {
-                spacing: 10px;
+                spacing: Theme.gap-group;
                 Text {
                     horizontal-stretch: 1;
                     text: root.item.name;
                     color: Theme.text;
-                    font-size: 14px;
+                    font-size: Theme.font-body;
                     font-weight: 500;
                     overflow: elide;
                 }
                 if root.item.kept: Text {
                     text: root.item.suggested ? @tr("Suggested to keep") : @tr("Keep this one");
                     color: Theme.accent-ink;
-                    font-size: 12px;
+                    font-size: Theme.font-small;
                     font-weight: 600;
                     vertical-alignment: center;
                 }
                 if !root.item.kept && root.item.linked: Text {
                     text: @tr("Has other names, stays");
                     color: Theme.text-muted;
-                    font-size: 12px;
+                    font-size: Theme.font-small;
                     vertical-alignment: center;
                 }
             }
             Text {
                 text: root.item.folder;
                 color: Theme.text-muted;
-                font-size: 12px;
+                font-size: Theme.font-small;
                 overflow: elide;
             }
             Text {
                 text: root.item.meta;
                 color: Theme.text-muted;
-                font-size: 12px;
+                font-size: Theme.font-small;
                 overflow: elide;
             }
         }
@@ -161,7 +161,7 @@ component GroupBlock inherits Rectangle {
     }
     height: box.preferred-height + 8px;
     background: root.item.selected ? Theme.hover-faint : transparent;
-    border-radius: 12px;
+    border-radius: Theme.radius-panel;
     animate background { duration: Theme.quick; }
     // The mark of the group picked with the keys.
     Rectangle {
@@ -169,7 +169,7 @@ component GroupBlock inherits Rectangle {
         y: 12px;
         width: 3px;
         height: parent.height - 24px;
-        border-radius: 1.5px;
+        border-radius: self.width / 2;
         background: Theme.accent-ink;
         opacity: root.item.selected ? 1 : 0;
         animate opacity { duration: Theme.quick; }
@@ -202,14 +202,14 @@ component GroupBlock inherits Rectangle {
         VerticalLayout {
             horizontal-stretch: 1;
             padding-top: 6px;
-            spacing: 4px;
+            spacing: Theme.gap-tight;
             HorizontalLayout {
-                spacing: 12px;
+                spacing: Theme.gap-group;
                 Text {
                     horizontal-stretch: 1;
                     text: root.item.title;
                     color: Theme.text;
-                    font-size: 16px;
+                    font-size: Theme.font-section;
                     font-weight: 700;
                     overflow: elide;
                     vertical-alignment: center;
@@ -217,7 +217,7 @@ component GroupBlock inherits Rectangle {
                 Text {
                     text: @tr("{} can be freed", root.item.reclaim);
                     color: Theme.text-muted;
-                    font-size: 13px;
+                    font-size: Theme.font-label;
                     vertical-alignment: center;
                 }
             }
@@ -232,7 +232,7 @@ component GroupBlock inherits Rectangle {
             }
             HorizontalLayout {
                 padding-top: 6px;
-                padding-left: 12px;
+                padding-left: Theme.pad-control;
                 alignment: start;
                 PillButton {
                 font-weight: 500;
@@ -256,23 +256,23 @@ export component DuplicatesPage inherits VerticalLayout {
 
     // What was found, and the order.
     if DupeState.group-count > 0: VerticalLayout {
-        spacing: 12px;
+        spacing: Theme.gap-group;
         Text {
             text: @tr("{} groups, {} can be freed in all", DupeState.group-count, DupeState.total);
             color: Theme.text;
-            font-size: 18px;
+            font-size: Theme.font-title;
             font-weight: 600;
             wrap: word-wrap;
         }
         Text {
             text: @tr("Copies you remove go to the trash of your computer. Nothing is deleted for good.");
             color: Theme.text-muted;
-            font-size: 13px;
+            font-size: Theme.font-label;
             wrap: word-wrap;
         }
         HorizontalLayout {
             alignment: start;
-            spacing: 12px;
+            spacing: Theme.gap-group;
             Chip {
                 text: @tr("Most to free");
                 selected: DupeState.sort == 0;
@@ -292,23 +292,23 @@ export component DuplicatesPage inherits VerticalLayout {
 
     // The scan: what it is doing, quietly, and a thin bar once the number of files is known.
     if DupeState.scanning: VerticalLayout {
-        spacing: 8px;
+        spacing: Theme.gap-row;
         Text {
             text: DupeState.paused ? @tr("Paused while a video plays ({} of {})", DupeState.done, DupeState.of)
                 : DupeState.phase >= 2 && DupeState.of > 0 ? @tr("Comparing file contents… ({} of {})", DupeState.done, DupeState.of)
                 : DupeState.phase == 1 && DupeState.of > 0 ? @tr("Narrowing down candidates… ({} of {})", DupeState.done, DupeState.of)
                 : @tr("Looking through your folders…");
             color: Theme.text-muted;
-            font-size: 13px;
+            font-size: Theme.font-label;
         }
         if DupeState.phase >= 1 && DupeState.of > 0: Rectangle {
             height: 3px;
-            border-radius: 1.5px;
+            border-radius: self.height / 2;
             background: Theme.rule;
             Rectangle {
                 x: 0;
                 width: parent.width * clamp(DupeState.done / DupeState.of, 0, 1);
-                border-radius: 1.5px;
+                border-radius: self.height / 2;
                 background: Theme.accent-ink;
                 animate width { duration: Theme.hover; easing: Ease.standard; }
             }
@@ -333,7 +333,7 @@ export component DuplicatesPage inherits VerticalLayout {
 
     if DupeState.ready && !DupeState.scanning && DupeState.group-count == 0: VerticalLayout {
         padding-top: 72px;
-        spacing: 12px;
+        spacing: Theme.gap-group;
         Rectangle {
             height: 56px;
             Image {
@@ -346,14 +346,14 @@ export component DuplicatesPage inherits VerticalLayout {
         Text {
             text: @tr("No duplicates");
             color: Theme.text;
-            font-size: 18px;
+            font-size: Theme.font-title;
             font-weight: 600;
             horizontal-alignment: center;
         }
         Text {
             text: @tr("When the same video sits in two places, it is listed here. Only the videos you have opened and the folders in your sidebar are looked at.");
             color: Theme.text-muted;
-            font-size: 13px;
+            font-size: Theme.font-label;
             horizontal-alignment: center;
             wrap: word-wrap;
         }
@@ -388,45 +388,45 @@ export component DupeConfirm inherits ModalSheet {
     col := VerticalLayout {
         padding: 24px;
         padding-bottom: 20px;
-        spacing: 14px;
+        spacing: Theme.gap-section;
         Text {
             text: DupeState.confirm-count == 1 ? @tr("Move this file to the trash?") : @tr("Move these {} files to the trash?", DupeState.confirm-count);
             color: Theme.text;
-            font-size: 18px;
+            font-size: Theme.font-title;
             font-weight: 700;
             wrap: word-wrap;
         }
         VerticalLayout {
-            spacing: 4px;
+            spacing: Theme.gap-tight;
             Text {
                 text: @tr("The file that stays");
                 color: Theme.text-muted;
-                font-size: 12px;
+                font-size: Theme.font-small;
             }
             Text {
                 text: DupeState.confirm-keep;
                 color: Theme.text;
-                font-size: 13px;
+                font-size: Theme.font-label;
                 wrap: word-wrap;
             }
         }
         VerticalLayout {
-            spacing: 4px;
+            spacing: Theme.gap-tight;
             Text {
                 text: @tr("Going to the trash, {} in all", DupeState.confirm-size);
                 color: Theme.text-muted;
-                font-size: 12px;
+                font-size: Theme.font-small;
             }
             Flickable {
                 height: min(list.preferred-height, 168px);
                 content-height: list.preferred-height;
                 interactive: false;
                 list := VerticalLayout {
-                    spacing: 6px;
+                    spacing: Theme.gap-icon;
                     for path in DupeState.confirm-paths: Text {
                         text: path;
                         color: Theme.text;
-                        font-size: 13px;
+                        font-size: Theme.font-label;
                         wrap: word-wrap;
                     }
                 }
@@ -435,13 +435,13 @@ export component DupeConfirm inherits ModalSheet {
         Text {
             text: @tr("They are moved to the trash, not deleted, and the file that stays keeps your bookmarks and place.");
             color: Theme.text-muted;
-            font-size: 12px;
+            font-size: Theme.font-small;
             wrap: word-wrap;
         }
         HorizontalLayout {
             alignment: end;
             padding-top: 6px;
-            spacing: 10px;
+            spacing: Theme.gap-group;
             PillButton {
                 font-weight: 500;
                 dim-disabled: true;

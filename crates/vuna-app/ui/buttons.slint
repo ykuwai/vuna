@@ -304,11 +304,11 @@ export component Badge inherits Rectangle {
     in property <length> icon-size: 14px;
     width: row.preferred-width + (root.size == BadgeSize.small ? 8px : root.size == BadgeSize.medium ? 10px : 14px);
     height: root.size == BadgeSize.small ? 18px : root.size == BadgeSize.medium ? 20px : 22px;
-    border-radius: root.size == BadgeSize.large ? 6px : 4px;
+    border-radius: root.size == BadgeSize.large ? Theme.radius-small : Theme.radius-tiny;
     background: Theme.over-badge;
     row := HorizontalLayout {
         alignment: center;
-        spacing: 4px;
+        spacing: Theme.gap-tight;
         if root.icon.width > 0: Image {
             source: root.icon;
             width: root.icon-size;
@@ -319,7 +319,7 @@ export component Badge inherits Rectangle {
         Text {
             text: root.text;
             color: Theme.over-fg;
-            font-size: root.size == BadgeSize.small ? 10px : 11px;
+            font-size: Theme.font-caption;
             font-weight: 600;
             vertical-alignment: center;
         }

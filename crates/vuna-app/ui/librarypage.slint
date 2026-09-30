@@ -31,9 +31,9 @@ export component LibraryPage inherits VerticalLayout {
     spacing: 36px;
 
     VerticalLayout {
-        spacing: 14px;
+        spacing: Theme.gap-section;
         HorizontalLayout {
-            spacing: 10px;
+            spacing: Theme.gap-group;
             SectionTitle {
                 text: @tr("Playlists");
                 vertical-alignment: center;
@@ -41,7 +41,7 @@ export component LibraryPage inherits VerticalLayout {
             if root.playlists.length > 0: Text {
                 text: root.playlists.length;
                 color: Theme.text-muted;
-                font-size: 13px;
+                font-size: Theme.font-label;
                 vertical-alignment: center;
             }
             Rectangle {
@@ -50,7 +50,7 @@ export component LibraryPage inherits VerticalLayout {
             if root.playlists.length > 1: Text {
                 text: @tr("Drag to reorder");
                 color: Theme.text-muted;
-                font-size: 12px;
+                font-size: Theme.font-small;
                 vertical-alignment: center;
             }
         }
@@ -80,9 +80,9 @@ export component LibraryPage inherits VerticalLayout {
         }
     }
     if root.queue.length > 0: VerticalLayout {
-        spacing: 12px;
+        spacing: Theme.gap-group;
         HorizontalLayout {
-            spacing: 10px;
+            spacing: Theme.gap-group;
             SectionTitle {
                 text: @tr("Queue");
                 vertical-alignment: center;
@@ -91,7 +91,7 @@ export component LibraryPage inherits VerticalLayout {
                 horizontal-stretch: 1;
                 text: @tr("{} up next in this window", root.queue.length);
                 color: Theme.text-muted;
-                font-size: 13px;
+                font-size: Theme.font-label;
                 vertical-alignment: center;
             }
         }
@@ -109,9 +109,9 @@ export component LibraryPage inherits VerticalLayout {
         }
     }
     VerticalLayout {
-        spacing: 12px;
+        spacing: Theme.gap-group;
         HorizontalLayout {
-            spacing: 10px;
+            spacing: Theme.gap-group;
             SectionTitle {
                 text: @tr("Favorites");
                 vertical-alignment: center;
@@ -120,7 +120,7 @@ export component LibraryPage inherits VerticalLayout {
                 horizontal-stretch: 1;
                 text: root.favorites-total > 0 ? root.favorites-total : "";
                 color: Theme.text-muted;
-                font-size: 13px;
+                font-size: Theme.font-label;
                 vertical-alignment: center;
             }
             if root.favorites-total > 0: LinkButton {
@@ -145,12 +145,12 @@ export component LibraryPage inherits VerticalLayout {
         if root.page-videos.length == 0 && !root.page-loading: Text {
             text: @tr("Press s while watching, or right-click a video, to add it here.");
             color: Theme.text-muted;
-            font-size: 13px;
+            font-size: Theme.font-label;
             wrap: word-wrap;
         }
     }
     if root.recent.length > 0: VerticalLayout {
-        spacing: 12px;
+        spacing: Theme.gap-group;
         HorizontalLayout {
             SectionTitle {
                 horizontal-stretch: 1;

@@ -19,7 +19,7 @@ component CopyButton inherits PillButton {
     pad: 24px;
     icon-size: 16px;
     gap: 6px;
-    font-size: 13px;
+    font-size: Theme.font-label;
     font-weight: 600;
     icon: Icons.copy;
     text: @tr("Copy");
@@ -40,7 +40,7 @@ component CodeBlock inherits Rectangle {
         read-only: true;
         wrap: char-wrap;
         color: Theme.accent-ink;
-        font-size: 12px;
+        font-size: Theme.font-small;
         font-family: "monospace";
         selection-background-color: Theme.selection;
         selection-foreground-color: Theme.selection-text;
@@ -57,7 +57,7 @@ component ZoomButton inherits RoundIconButton {
 component ResetButton inherits PillButton {
     pill-height: 32px;
     pad: 24px;
-    font-size: 13px;
+    font-size: Theme.font-label;
     strong-hover: true;
     text: @tr("Reset");
     tip: @tr("Back to 100%");
@@ -66,13 +66,13 @@ component ResetButton inherits PillButton {
 
 component Heading inherits Text {
     color: Theme.text;
-    font-size: 15px;
+    font-size: Theme.font-lead;
     font-weight: 600;
 }
 
 component Note inherits Text {
     color: Theme.text-muted;
-    font-size: 12px;
+    font-size: Theme.font-small;
     wrap: word-wrap;
 }
 
@@ -82,7 +82,7 @@ component Toggle inherits Rectangle {
     callback toggled;
     width: 40px;
     height: 22px;
-    border-radius: 11px;
+    border-radius: self.height / 2;
     background: root.on ? Theme.accent-fill : Theme.toggle-off;
     animate background { duration: Theme.hover; }
     Rectangle {
@@ -90,7 +90,7 @@ component Toggle inherits Rectangle {
         animate x { duration: Theme.hover; easing: Ease.standard; }
         width: 16px;
         height: 16px;
-        border-radius: 8px;
+        border-radius: self.height / 2;
         background: root.on ? Theme.on-accent : Theme.text;
     }
     TouchArea {
@@ -117,7 +117,7 @@ component ThemeSample inherits Rectangle {
             x: 6px;
             width: 5px;
             height: 5px;
-            border-radius: 2.5px;
+            border-radius: self.height / 2;
             background: root.dark ? Theme.accent : Theme.accent-on-light;
         }
     }
@@ -127,7 +127,7 @@ component ThemeSample inherits Rectangle {
         y: 18px + i * 8px;
         width: i == 0 ? 18px : 14px;
         height: 4px;
-        border-radius: 2px;
+        border-radius: self.height / 2;
         background: i == 0 ? (root.dark ? Theme.accent : Theme.accent-on-light) : root.line;
     }
     Rectangle {
@@ -143,7 +143,7 @@ component ThemeSample inherits Rectangle {
         y: 18px;
         width: 30px;
         height: 4px;
-        border-radius: 2px;
+        border-radius: self.height / 2;
         background: root.line;
     }
     for i in 2: Rectangle {
@@ -163,11 +163,11 @@ component ThemeChoice inherits VerticalLayout {
     in property <image> icon;
     in property <bool> selected;
     callback picked;
-    spacing: 8px;
+    spacing: Theme.gap-row;
     frame := Rectangle {
         width: 132px;
         height: 82px;
-        border-radius: 12px;
+        border-radius: Theme.radius-panel;
         border-width: root.selected ? 2px : 1px;
         border-color: root.selected ? Theme.accent-ink : ta.has-hover ? Theme.outline-strong : Theme.outline;
         animate border-color { duration: Theme.quick; }
@@ -204,7 +204,7 @@ component ThemeChoice inherits VerticalLayout {
     }
     HorizontalLayout {
         alignment: center;
-        spacing: 6px;
+        spacing: Theme.gap-icon;
         Image {
             source: root.icon;
             width: 16px;
@@ -215,7 +215,7 @@ component ThemeChoice inherits VerticalLayout {
         Text {
             text: root.label;
             color: root.selected ? Theme.text : Theme.text-muted;
-            font-size: 12px;
+            font-size: Theme.font-small;
             font-weight: root.selected ? 600 : 400;
             vertical-alignment: center;
         }
@@ -251,13 +251,13 @@ export component Preferences inherits ModalSheet {
         content-height: col.preferred-height;
         col := VerticalLayout {
             padding: 24px;
-            spacing: 14px;
+            spacing: Theme.gap-section;
             HorizontalLayout {
                 Text {
                     horizontal-stretch: 1;
                     text: @tr("Settings");
                     color: Theme.text;
-                    font-size: 20px;
+                    font-size: Theme.font-heading;
                     font-weight: 700;
                     vertical-alignment: center;
                 }
@@ -276,7 +276,7 @@ export component Preferences inherits ModalSheet {
                 text: @tr("Theme");
             }
             HorizontalLayout {
-                spacing: 14px;
+                spacing: Theme.gap-section;
                 alignment: start;
                 ThemeChoice {
                     mode: 0;
@@ -317,20 +317,20 @@ export component Preferences inherits ModalSheet {
                 text: @tr("Accent color");
             }
             HorizontalLayout {
-                spacing: 12px;
+                spacing: Theme.gap-group;
                 alignment: start;
                 for a[i] in root.accents: VerticalLayout {
-                    spacing: 6px;
+                    spacing: Theme.gap-icon;
                     Rectangle {
                         width: 44px;
                         height: 44px;
-                        border-radius: 22px;
+                        border-radius: self.height / 2;
                         border-width: a.selected ? 3px : 1px;
                         border-color: a.selected ? Theme.text : Theme.outline;
                         Rectangle {
                             width: 32px;
                             height: 32px;
-                            border-radius: 16px;
+                            border-radius: self.height / 2;
                             background: Theme.dark ? a.color : a.ink;
                         }
                         TouchArea {
@@ -343,7 +343,7 @@ export component Preferences inherits ModalSheet {
                     Text {
                         text: a.name;
                         color: a.selected ? Theme.text : Theme.text-muted;
-                        font-size: 11px;
+                        font-size: Theme.font-caption;
                         horizontal-alignment: center;
                     }
                 }
@@ -356,7 +356,7 @@ export component Preferences inherits ModalSheet {
 
             // ---- Size of the display ----
             HorizontalLayout {
-                spacing: 8px;
+                spacing: Theme.gap-row;
                 Heading {
                     horizontal-stretch: 1;
                     text: @tr("Size of the display");
@@ -374,7 +374,7 @@ export component Preferences inherits ModalSheet {
                     width: 56px;
                     text: root.zoom-percent + "%";
                     color: Theme.text;
-                    font-size: 15px;
+                    font-size: Theme.font-lead;
                     font-weight: 600;
                     horizontal-alignment: center;
                     vertical-alignment: center;
@@ -406,7 +406,7 @@ export component Preferences inherits ModalSheet {
 
             // ---- Autoplay ----
             HorizontalLayout {
-                spacing: 12px;
+                spacing: Theme.gap-group;
                 Heading {
                     horizontal-stretch: 1;
                     text: @tr("Autoplay");
@@ -430,7 +430,7 @@ export component Preferences inherits ModalSheet {
 
             // ---- Ambient mode ----
             HorizontalLayout {
-                spacing: 12px;
+                spacing: Theme.gap-group;
                 Heading {
                     horizontal-stretch: 1;
                     text: @tr("Ambient mode");
@@ -454,7 +454,7 @@ export component Preferences inherits ModalSheet {
 
             // ---- AI assistants ----
             HorizontalLayout {
-                spacing: 12px;
+                spacing: Theme.gap-group;
                 Heading {
                     horizontal-stretch: 1;
                     text: @tr("AI assistant (MCP)");
@@ -479,10 +479,10 @@ export component Preferences inherits ModalSheet {
             Text {
                 text: @tr("In Claude Code, run this once in a terminal");
                 color: Theme.text;
-                font-size: 13px;
+                font-size: Theme.font-label;
             }
             HorizontalLayout {
-                spacing: 10px;
+                spacing: Theme.gap-group;
                 CodeBlock {
                     horizontal-stretch: 1;
                     text: root.claude-command;
@@ -497,10 +497,10 @@ export component Preferences inherits ModalSheet {
             Text {
                 text: @tr("For other MCP clients, add this to mcp.json");
                 color: Theme.text;
-                font-size: 13px;
+                font-size: Theme.font-label;
             }
             HorizontalLayout {
-                spacing: 10px;
+                spacing: Theme.gap-group;
                 CodeBlock {
                     horizontal-stretch: 1;
                     text: root.mcp-json;

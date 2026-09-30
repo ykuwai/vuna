@@ -30,7 +30,7 @@ export component HomePage inherits VerticalLayout {
     callback hide-folder(int);
     callback item-menu(int, int, length, length);
     callback folder-menu(int, length, length);
-    spacing: 16px;
+    spacing: Theme.gap-section;
 
     if root.recent.length == 0 && root.folders.length == 0: Hero {
         suggested: root.suggested;
@@ -45,7 +45,7 @@ export component HomePage inherits VerticalLayout {
         }
     }
     if root.recent.length > 0: VerticalLayout {
-        spacing: 12px;
+        spacing: Theme.gap-group;
         HorizontalLayout {
             SectionTitle {
                 horizontal-stretch: 1;
@@ -75,7 +75,7 @@ export component HomePage inherits VerticalLayout {
     }
     // ---- The next episode of each series being watched (D-044) ----
     if root.next-up.length > 0: VerticalLayout {
-        spacing: 12px;
+        spacing: Theme.gap-group;
         SectionTitle {
             text: @tr("Next episodes");
         }
@@ -95,9 +95,9 @@ export component HomePage inherits VerticalLayout {
     VerticalLayout {
         spacing: 28px;
         for section[s] in root.folders: VerticalLayout {
-            spacing: 6px;
+            spacing: Theme.gap-icon;
             HorizontalLayout {
-                spacing: 8px;
+                spacing: Theme.gap-row;
                 Image {
                     source: Icons.folder;
                     width: 20px;
@@ -129,7 +129,7 @@ export component HomePage inherits VerticalLayout {
                     horizontal-stretch: 1;
                     text: section.count;
                     color: Theme.text-muted;
-                    font-size: 12px;
+                    font-size: Theme.font-small;
                     vertical-alignment: center;
                 }
                 if section.has-more: LinkButton {

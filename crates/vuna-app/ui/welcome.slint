@@ -12,14 +12,14 @@ component FolderChip inherits Rectangle {
     callback clicked <=> ta.clicked;
     width: row.preferred-width + 28px;
     height: 40px;
-    border-radius: 20px;
+    border-radius: self.height / 2;
     background: ta.has-hover ? Theme.well-hover : Theme.well-soft;
     border-width: 1px;
     border-color: ta.has-hover ? Theme.accent-ink : Theme.divider;
     animate background, border-color { duration: Theme.quick; }
     row := HorizontalLayout {
         alignment: center;
-        spacing: 8px;
+        spacing: Theme.gap-row;
         Image {
             source: Icons.folder;
             width: 18px;
@@ -30,7 +30,7 @@ component FolderChip inherits Rectangle {
         Text {
             text: root.name;
             color: Theme.text;
-            font-size: 13px;
+            font-size: Theme.font-label;
             vertical-alignment: center;
         }
         Image {
@@ -52,7 +52,7 @@ export component Hero inherits VerticalLayout {
     callback add-suggested(int);
 
     padding-top: 40px;
-    spacing: 16px;
+    spacing: Theme.gap-section;
     Text {
         text: @tr("Drop a video here to play it");
         color: Theme.text;
@@ -63,13 +63,13 @@ export component Hero inherits VerticalLayout {
     Text {
         text: @tr("Or open a file, or a folder to browse it like a channel.");
         color: Theme.text-muted;
-        font-size: 14px;
+        font-size: Theme.font-body;
         horizontal-alignment: center;
         wrap: word-wrap;
     }
     HorizontalLayout {
         alignment: center;
-        spacing: 12px;
+        spacing: Theme.gap-group;
         padding-top: 6px;
         PillButton {
             kind: PillKind.filled;
@@ -99,17 +99,17 @@ export component Hero inherits VerticalLayout {
     }
     if root.suggested.length > 0: VerticalLayout {
         padding-top: 18px;
-        spacing: 10px;
+        spacing: Theme.gap-group;
         Text {
             text: @tr("Folder suggestions");
             color: Theme.text-muted;
-            font-size: 12px;
+            font-size: Theme.font-small;
             font-weight: 600;
             horizontal-alignment: center;
         }
         HorizontalLayout {
             alignment: center;
-            spacing: 10px;
+            spacing: Theme.gap-group;
             for name[i] in root.suggested: FolderChip {
                 name: name;
                 clicked => {

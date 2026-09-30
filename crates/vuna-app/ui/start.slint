@@ -160,10 +160,10 @@ export component StartScreen inherits Rectangle {
             page-col := VerticalLayout {
                 padding: 28px;
                 padding-top: 22px;
-                spacing: 16px;
+                spacing: Theme.gap-section;
 
                 HorizontalLayout {
-                    spacing: 10px;
+                    spacing: Theme.gap-group;
                     if root.page == 2: Breadcrumb {
                         horizontal-stretch: 1;
                         crumbs: root.page-crumbs;
@@ -176,7 +176,7 @@ export component StartScreen inherits Rectangle {
                         text: root.page == 0 ? "" : root.page == 1 ? @tr("History") : root.page == 3 ? @tr("Favorites") : root.page == 5 ? @tr("Library") : root.page == 7 ? @tr("Duplicates")
                             : root.page == 6 ? (root.page-title == "" ? @tr("Search") : @tr("Results for “{}”", root.page-title)) : root.page-title;
                         color: Theme.text;
-                        font-size: 22px;
+                        font-size: Theme.font-heading;
                         font-weight: 700;
                         vertical-alignment: center;
                         overflow: elide;
@@ -189,11 +189,11 @@ export component StartScreen inherits Rectangle {
                         }
                     }
                     if root.page == 1 && root.confirm-clear: HorizontalLayout {
-                        spacing: 8px;
+                        spacing: Theme.gap-row;
                         Text {
                             text: @tr("Clear everything you've watched?");
                             color: Theme.text-muted;
-                            font-size: 13px;
+                            font-size: Theme.font-label;
                             vertical-alignment: center;
                         }
                         GhostButton {

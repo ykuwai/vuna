@@ -18,7 +18,7 @@ export component FolderCard inherits Rectangle {
     ta := NavTouch { }
 
     VerticalLayout {
-        spacing: 8px;
+        spacing: Theme.gap-row;
         Rectangle {
             height: (self.width * 9 / 16) + 12px;
             // The sheets behind, peeking out above the cover.
@@ -36,7 +36,7 @@ export component FolderCard inherits Rectangle {
                 y: root.hovered ? 3px : 6px;
                 width: parent.width - 18px;
                 height: 24px;
-                border-radius: 9px;
+                border-radius: Theme.radius-card;
                 background: root.hovered ? Theme.sheet-near-hover : Theme.sheet-near;
                 animate y, background { duration: Theme.hover; easing: Ease.standard; }
             }
@@ -78,14 +78,14 @@ export component FolderCard inherits Rectangle {
         Text {
             text: root.tile.name;
             color: Theme.text;
-            font-size: 14px;
+            font-size: Theme.font-body;
             font-weight: 500;
             overflow: elide;
         }
         Text {
             text: root.tile.detail;
             color: Theme.text-muted;
-            font-size: 12px;
+            font-size: Theme.font-small;
             overflow: elide;
         }
     }
@@ -152,7 +152,7 @@ export component Breadcrumb inherits HorizontalLayout {
                 width: parent.width - 2 * parent.pad;
                 text: crumb.name;
                 color: parent.last || crumb-ta.has-hover ? Theme.text : Theme.text-muted;
-                font-size: 22px;
+                font-size: Theme.font-heading;
                 font-weight: parent.last ? 700 : 500;
                 vertical-alignment: center;
                 overflow: elide;
@@ -192,7 +192,7 @@ export component HiddenFold inherits Rectangle {
         height: root.height;
         text: @tr("Videos marked not interested ({})", root.count);
         color: fold-ta.has-hover ? Theme.text : Theme.text-muted;
-        font-size: 13px;
+        font-size: Theme.font-label;
         vertical-alignment: center;
     }
     fold-ta := TouchArea {

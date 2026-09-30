@@ -123,7 +123,7 @@ component PaletteRowView inherits Rectangle {
         y: parent.height - self.height - 5px;
         text: root.item.label;
         color: Theme.text-muted;
-        font-size: 11px;
+        font-size: Theme.font-caption;
         font-weight: 700;
     }
     if root.item.kind != 0: Rectangle {
@@ -132,9 +132,9 @@ component PaletteRowView inherits Rectangle {
         border-radius: Theme.radius-control;
         background: root.selected ? Theme.accent-ink.transparentize(84%) : transparent;
         HorizontalLayout {
-            padding-left: 12px;
-            padding-right: 12px;
-            spacing: 12px;
+            padding-left: Theme.pad-control;
+            padding-right: Theme.pad-control;
+            spacing: Theme.gap-group;
             Image {
                 source: root.item.icon;
                 width: 18px;
@@ -146,7 +146,7 @@ component PaletteRowView inherits Rectangle {
                 horizontal-stretch: 0;
                 text: root.item.label;
                 color: Theme.text;
-                font-size: 13.5px;
+                font-size: Theme.font-body;
                 vertical-alignment: center;
                 overflow: elide;
             }
@@ -154,14 +154,14 @@ component PaletteRowView inherits Rectangle {
                 horizontal-stretch: 1;
                 text: root.item.detail;
                 color: Theme.text-muted;
-                font-size: 12px;
+                font-size: Theme.font-small;
                 vertical-alignment: center;
                 overflow: elide;
             }
             if root.item.hint != "": Text {
                 text: root.item.hint;
                 color: Theme.text-muted;
-                font-size: 11.5px;
+                font-size: Theme.font-caption;
                 font-family: "monospace";
                 vertical-alignment: center;
             }
@@ -185,7 +185,7 @@ component PaletteRowView inherits Rectangle {
 export component CommandPalette inherits Rectangle {
     callback close;
 
-    background: Theme.scrim.transparentize(55%);
+    background: Theme.scrim-soft;
     TouchArea {
         clicked => {
             root.close();
@@ -246,7 +246,7 @@ export component CommandPalette inherits Rectangle {
                 HorizontalLayout {
                     padding-left: 18px;
                     padding-right: 16px;
-                    spacing: 12px;
+                    spacing: Theme.gap-group;
                     Image {
                         source: Icons.search;
                         width: 18px;
@@ -261,7 +261,7 @@ export component CommandPalette inherits Rectangle {
                             x: 0;
                             width: parent.width;
                             color: Theme.text-muted;
-                            font-size: 15px;
+                            font-size: Theme.font-lead;
                             vertical-alignment: center;
                         }
                         // Keys that belong to the list are taken before the field sees them;
@@ -301,7 +301,7 @@ export component CommandPalette inherits Rectangle {
                             input := TextInput {
                                 text <=> PaletteState.query;
                                 color: Theme.text;
-                                font-size: 15px;
+                                font-size: Theme.font-lead;
                                 vertical-alignment: center;
                                 single-line: true;
                                 selection-background-color: Theme.selection;
@@ -316,13 +316,13 @@ export component CommandPalette inherits Rectangle {
                         width: esc-text.preferred-width + 12px;
                         height: 20px;
                         y: (parent.height - 20px) / 2;
-                        border-radius: 5px;
+                        border-radius: Theme.radius-tiny;
                         border-width: 1px;
                         border-color: Theme.key-border;
                         esc-text := Text {
                             text: "Esc";
                             color: Theme.text-muted;
-                            font-size: 11px;
+                            font-size: Theme.font-caption;
                         }
                     }
                 }
@@ -336,7 +336,7 @@ export component CommandPalette inherits Rectangle {
                 if PaletteState.rows.length == 0: Text {
                     text: PaletteState.nothing;
                     color: Theme.text-muted;
-                    font-size: 13px;
+                    font-size: Theme.font-label;
                     horizontal-alignment: center;
                     vertical-alignment: center;
                 }

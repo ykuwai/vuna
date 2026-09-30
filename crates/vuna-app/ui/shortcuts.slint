@@ -22,16 +22,16 @@ component ShortcutRow inherits Rectangle {
         y: parent.height - self.height - 4px;
         text: root.item.label;
         color: Theme.accent-ink;
-        font-size: 12px;
+        font-size: Theme.font-small;
         font-weight: 700;
     }
     if !root.item.heading: HorizontalLayout {
-        spacing: 12px;
+        spacing: Theme.gap-group;
         Text {
             horizontal-stretch: 1;
             text: root.item.label;
             color: Theme.text;
-            font-size: 13px;
+            font-size: Theme.font-label;
             vertical-alignment: center;
             overflow: elide;
         }
@@ -39,14 +39,14 @@ component ShortcutRow inherits Rectangle {
             width: key-text.preferred-width + 16px;
             height: 24px;
             y: (parent.height - 24px) / 2;
-            border-radius: 6px;
+            border-radius: Theme.radius-small;
             background: Theme.well;
             border-width: 1px;
             border-color: Theme.edge;
             key-text := Text {
                 text: root.item.keys;
                 color: Theme.text;
-                font-size: 12px;
+                font-size: Theme.font-small;
                 font-family: "monospace";
             }
         }
@@ -127,9 +127,9 @@ export component ShortcutsOverlay inherits ModalSheet {
         col := VerticalLayout {
             padding: 24px;
             padding-top: 18px;
-            spacing: 8px;
+            spacing: Theme.gap-row;
             HorizontalLayout {
-                spacing: 10px;
+                spacing: Theme.gap-group;
                 Image {
                     source: Icons.keyboard;
                     width: 22px;
@@ -141,7 +141,7 @@ export component ShortcutsOverlay inherits ModalSheet {
                     horizontal-stretch: 1;
                     text: @tr("Keyboard shortcuts");
                     color: Theme.text;
-                    font-size: 18px;
+                    font-size: Theme.font-title;
                     font-weight: 700;
                     vertical-alignment: center;
                 }

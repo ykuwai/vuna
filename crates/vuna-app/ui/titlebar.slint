@@ -180,12 +180,12 @@ export component TitleBar inherits Rectangle {
         width: root.width - root.caption-w - 4px;
         height: 30px;
         padding-left: 6px;
-        spacing: 6px;
+        spacing: Theme.gap-icon;
         if root.tabs.length == 0: Text {
             horizontal-stretch: 1;
             text: root.title;
             color: Theme.text-soft;
-            font-size: 13px;
+            font-size: Theme.font-label;
             vertical-alignment: center;
             overflow: elide;
         }
@@ -278,7 +278,7 @@ export component TitleBar inherits Rectangle {
                 y: (parent.height - self.height) / 2;
                 width: 28px;
                 height: 28px;
-                border-radius: 14px;
+                border-radius: self.height / 2;
                 background: new-ta.has-hover ? Theme.hover-strong : transparent;
                 animate background { duration: Theme.quick; }
                 Image {
@@ -310,7 +310,7 @@ export component TitleBar inherits Rectangle {
         y: root.strip-h;
         width: self.preferred-width;
         height: root.tool-h;
-        spacing: 4px;
+        spacing: Theme.gap-tight;
         // App settings (appearance, AI assistants)
         gear-btn := Rectangle {
             width: 40px;

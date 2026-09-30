@@ -113,19 +113,19 @@ export component VolumeControl inherits HorizontalLayout {
             x: 6px;
             width: 60px;
             height: 3px;
-            border-radius: 1.5px;
+            border-radius: self.height / 2;
             background: Theme.track-hover;
             Rectangle {
                 x: 0;
                 width: parent.width * root.level;
                 background: Theme.over-fg;
-                border-radius: 1.5px;
+                border-radius: self.height / 2;
             }
             Rectangle {
                 x: parent.width * root.level - 6px;
                 width: 12px;
                 height: 12px;
-                border-radius: 6px;
+                border-radius: self.height / 2;
                 background: Theme.over-fg;
             }
         }
@@ -174,7 +174,7 @@ export component AutoplaySwitch inherits Rectangle {
         y: (parent.height - self.height) / 2;
         width: 34px;
         height: 14px;
-        border-radius: 7px;
+        border-radius: self.height / 2;
         background: root.on ? Theme.accent : Theme.over-track-lit;
         animate background { duration: Theme.hover; }
     }
@@ -185,7 +185,7 @@ export component AutoplaySwitch inherits Rectangle {
         animate x { duration: Theme.hover; easing: Ease.standard; }
         width: 20px;
         height: 20px;
-        border-radius: 10px;
+        border-radius: self.height / 2;
         background: root.on ? Theme.over-fg : Theme.over-text-muted;
         drop-shadow-blur: 3px;
         drop-shadow-color: Theme.over-shadow-soft;

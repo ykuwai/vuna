@@ -79,7 +79,7 @@ component PlaylistCard inherits Rectangle {
     }
 
     VerticalLayout {
-        spacing: 10px;
+        spacing: Theme.gap-group;
         Rectangle {
             height: root.cover-height + 16px;
             // Up to two sheets behind the cover, showing the playlist's 2nd and 3rd videos,
@@ -135,7 +135,7 @@ component PlaylistCard inherits Rectangle {
                 }
                 HorizontalLayout {
                     alignment: center;
-                    spacing: 6px;
+                    spacing: Theme.gap-icon;
                     opacity: root.on-cover && root.tile.count != "" && !root.lifted ? 1 : 0;
                     animate opacity { duration: Theme.hover; easing: Ease.standard; }
                     Image {
@@ -148,7 +148,7 @@ component PlaylistCard inherits Rectangle {
                     Text {
                         text: @tr("Play all");
                         color: Theme.over-fg;
-                        font-size: 14px;
+                        font-size: Theme.font-body;
                         font-weight: 600;
                         vertical-alignment: center;
                     }
@@ -164,21 +164,21 @@ component PlaylistCard inherits Rectangle {
             }
         }
         HorizontalLayout {
-            spacing: 4px;
+            spacing: Theme.gap-tight;
             VerticalLayout {
                 horizontal-stretch: 1;
-                spacing: 4px;
+                spacing: Theme.gap-tight;
                 Text {
                     text: root.tile.name;
                     color: Theme.text;
-                    font-size: 14px;
+                    font-size: Theme.font-body;
                     font-weight: 600;
                     overflow: elide;
                 }
                 Text {
                     text: root.tile.count == "" ? @tr("No videos yet") : @tr("View full playlist");
                     color: ta.has-hover && !root.on-cover ? Theme.text : Theme.text-muted;
-                    font-size: 12px;
+                    font-size: Theme.font-small;
                     overflow: elide;
                 }
             }
@@ -200,7 +200,7 @@ component PlaylistCard inherits Rectangle {
     Rectangle {
         y: 0;
         height: root.cover-height + 16px;
-        border-radius: 12px;
+        border-radius: Theme.radius-panel;
         border-width: root.drop-target ? 2.5px : 0px;
         border-color: Theme.accent-ink;
         background: root.drop-target ? Theme.accent-ink.transparentize(85%) : transparent;
@@ -236,7 +236,7 @@ component NewPlaylistCard inherits Rectangle {
     }
 
     VerticalLayout {
-        spacing: 10px;
+        spacing: Theme.gap-group;
         Rectangle {
             height: root.cover-height + 16px;
             Rectangle {
@@ -278,7 +278,7 @@ component NewPlaylistCard inherits Rectangle {
             }
         }
         VerticalLayout {
-            spacing: 4px;
+            spacing: Theme.gap-tight;
             // The title, and the name field in its place while naming (the field stays alive
             // so it can take focus before it shows).
             Rectangle {
@@ -289,7 +289,7 @@ component NewPlaylistCard inherits Rectangle {
                     visible: !root.editing;
                     text: @tr("New playlist");
                     color: Theme.text;
-                    font-size: 14px;
+                    font-size: Theme.font-body;
                     font-weight: 600;
                     overflow: elide;
                 }
@@ -305,12 +305,12 @@ component NewPlaylistCard inherits Rectangle {
                     if name.text == "": Text {
                         text: @tr("Playlist name");
                         color: Theme.text-muted;
-                        font-size: 14px;
+                        font-size: Theme.font-body;
                         vertical-alignment: center;
                     }
                     name := TextInput {
                         color: Theme.text;
-                        font-size: 14px;
+                        font-size: Theme.font-body;
                         font-weight: 600;
                         vertical-alignment: center;
                         single-line: true;
@@ -340,7 +340,7 @@ component NewPlaylistCard inherits Rectangle {
             Text {
                 text: root.editing ? @tr("Enter to create · Esc to cancel") : @tr("Name it, then add videos from any right-click menu");
                 color: Theme.text-muted;
-                font-size: 12px;
+                font-size: Theme.font-small;
                 overflow: elide;
             }
         }

@@ -131,7 +131,7 @@ export component RecentCard inherits Rectangle {
     }
 
     VerticalLayout {
-    spacing: 8px;
+    spacing: Theme.gap-row;
 
     thumb := VideoThumb {
         height: self.width * 9 / 16;
@@ -254,7 +254,7 @@ export component RecentCard inherits Rectangle {
             Rectangle {
                 y: 0;
                 height: parent.mh;
-                border-radius: 6px;
+                border-radius: Theme.radius-small;
                 clip: true;
                 background: Theme.video;
                 drop-shadow-blur: 10px;
@@ -269,7 +269,7 @@ export component RecentCard inherits Rectangle {
                 }
                 // White frame over the picture, like YouTube's.
                 Rectangle {
-                    border-radius: 6px;
+                    border-radius: Theme.radius-small;
                     border-width: 2px;
                     border-color: Theme.over-fg;
                 }
@@ -279,12 +279,12 @@ export component RecentCard inherits Rectangle {
                 x: (parent.width - self.width) / 2;
                 width: at.preferred-width + 12px;
                 height: 20px;
-                border-radius: 10px;
+                border-radius: self.height / 2;
                 background: Theme.pill;
                 at := Text {
                     text: PreviewState.hover-time;
                     color: Theme.over-fg;
-                    font-size: 12px;
+                    font-size: Theme.font-small;
                     font-weight: 600;
                     vertical-alignment: center;
                 }
@@ -344,7 +344,7 @@ export component RecentCard inherits Rectangle {
     if !root.renaming: Text {
         text: root.item.title;
         color: Theme.text;
-        font-size: 14px;
+        font-size: Theme.font-body;
         font-weight: 500;
         // One line only (D-045): with word-wrap plus a height limit, Slint 1.18 draws an
         // ellipsis after every font run of the last line when the lines below are dropped,
@@ -354,7 +354,7 @@ export component RecentCard inherits Rectangle {
     }
     if root.renaming: Rectangle {
         height: 32px;
-        border-radius: 6px;
+        border-radius: Theme.radius-small;
         border-width: 1.5px;
         border-color: Theme.accent-ink;
         background: Theme.field;
@@ -363,7 +363,7 @@ export component RecentCard inherits Rectangle {
             width: parent.width - 16px;
             text: CardEdit.text;
             color: Theme.text;
-            font-size: 14px;
+            font-size: Theme.font-body;
             font-weight: 500;
             single-line: true;
             vertical-alignment: center;
@@ -396,7 +396,7 @@ export component RecentCard inherits Rectangle {
     Text {
         text: root.item.detail;
         color: Theme.text-muted;
-        font-size: 12px;
+        font-size: Theme.font-small;
         overflow: elide;
     }
     }
@@ -435,7 +435,7 @@ export component RelatedRow inherits Rectangle {
     background: ta.has-hover ? Theme.hover-soft : transparent;
     HorizontalLayout {
         padding: 4px;
-        spacing: 14px;
+        spacing: Theme.gap-section;
         thumb := VideoThumb {
             width: 152px;
             border-radius: Theme.radius-control;
@@ -452,11 +452,11 @@ export component RelatedRow inherits Rectangle {
         }
         VerticalLayout {
             alignment: center;
-            spacing: 4px;
+            spacing: Theme.gap-tight;
             Text {
                 text: root.item.title;
                 color: Theme.text;
-                font-size: 14px;
+                font-size: Theme.font-body;
                 font-weight: 500;
                 // One line only (D-045): with word-wrap plus a height limit, Slint 1.18 draws an
                 // ellipsis after every font run of the last line when the lines below are dropped,
@@ -467,7 +467,7 @@ export component RelatedRow inherits Rectangle {
             Text {
                 text: root.item.detail;
                 color: Theme.text-muted;
-                font-size: 12px;
+                font-size: Theme.font-small;
                 overflow: elide;
             }
         }
@@ -693,7 +693,7 @@ export component SearchRow inherits Rectangle {
     }
 
     height: root.thumb-width * 9 / 16 + 16px;
-    border-radius: 16px;
+    border-radius: Theme.radius-sheet;
     background: root.selected ? Theme.row-selected : ta.has-hover ? Theme.hover-faint : transparent;
     animate background { duration: Theme.quick; }
     // Marked "not interested": listed after the others, faded until pointed at or picked.
@@ -715,10 +715,10 @@ export component SearchRow inherits Rectangle {
 
     HorizontalLayout {
         padding: 8px;
-        spacing: 16px;
+        spacing: Theme.gap-section;
         thumb := VideoThumb {
             width: root.thumb-width;
-            border-radius: 12px;
+            border-radius: Theme.radius-panel;
             placeholder-size: 32px;
             picture: root.item.thumb;
             has-picture: root.item.has-thumb;
@@ -740,11 +740,11 @@ export component SearchRow inherits Rectangle {
         VerticalLayout {
             alignment: start;
             padding-top: 4px;
-            spacing: 8px;
+            spacing: Theme.gap-row;
             Text {
                 text: root.item.title;
                 color: Theme.text;
-                font-size: 18px;
+                font-size: Theme.font-title;
                 font-weight: 500;
                 // One line only (D-045): with word-wrap plus a height limit, Slint 1.18 draws an
                 // ellipsis after every font run of the last line when the lines below are dropped,
@@ -753,7 +753,7 @@ export component SearchRow inherits Rectangle {
                 overflow: elide;
             }
             HorizontalLayout {
-                spacing: 6px;
+                spacing: Theme.gap-icon;
                 Image {
                     source: Icons.folder;
                     width: 14px;
@@ -764,30 +764,30 @@ export component SearchRow inherits Rectangle {
                 Text {
                     text: root.item.detail;
                     color: Theme.text-muted;
-                    font-size: 12px;
+                    font-size: Theme.font-small;
                     vertical-alignment: center;
                     overflow: elide;
                 }
             }
             if root.selected && root.keyboard: HorizontalLayout {
                 alignment: start;
-                spacing: 6px;
+                spacing: Theme.gap-icon;
                 Rectangle {
                     width: enter-text.preferred-width + 10px;
                     height: 20px;
-                    border-radius: 4px;
+                    border-radius: Theme.radius-tiny;
                     border-width: 1px;
                     border-color: Theme.key-border;
                     enter-text := Text {
                         text: "Enter";
                         color: Theme.text-muted;
-                        font-size: 11px;
+                        font-size: Theme.font-caption;
                     }
                 }
                 Text {
                     text: @tr("to play");
                     color: Theme.text-muted;
-                    font-size: 12px;
+                    font-size: Theme.font-small;
                     vertical-alignment: center;
                 }
             }

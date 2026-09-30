@@ -24,19 +24,19 @@ export component DropOverlay inherits Rectangle {
         y: 20px;
         width: parent.width - 40px;
         height: parent.height - 40px;
-        border-radius: 16px;
+        border-radius: Theme.radius-sheet;
         border-width: 2px;
         border-color: root.tint;
         background: root.tint.transparentize(96%);
         VerticalLayout {
             alignment: center;
-            spacing: 14px;
+            spacing: Theme.gap-section;
             HorizontalLayout {
                 alignment: center;
                 Rectangle {
                     width: 88px;
                     height: 88px;
-                    border-radius: 44px;
+                    border-radius: self.height / 2;
                     background: root.tint.transparentize(85%);
                     Image {
                         source: root.mode == 0 ? Icons.movie : root.mode == 1 ? Icons.new-folder : root.mode == 3 ? Icons.playlist-add : Icons.open-folder;
@@ -52,23 +52,23 @@ export component DropOverlay inherits Rectangle {
                     : root.mode == 3 ? @tr("Drop to add to “{}”", root.playlist)
                     : @tr("Drop to open the folder");
                 color: root.label;
-                font-size: 20px;
+                font-size: Theme.font-heading;
                 font-weight: 700;
                 horizontal-alignment: center;
             }
             // The folders by name, as they will appear in the sidebar.
             if root.mode == 1: HorizontalLayout {
                 alignment: center;
-                spacing: 8px;
+                spacing: Theme.gap-row;
                 for name[i] in root.folders: Rectangle {
                     visible: i < 4;
                     width: self.visible ? chip.preferred-width + 24px : 0px;
                     height: 34px;
-                    border-radius: 17px;
+                    border-radius: self.height / 2;
                     background: root.over-video ? Theme.over-row-hover : Theme.hover-fill;
                     chip := HorizontalLayout {
                         alignment: center;
-                        spacing: 6px;
+                        spacing: Theme.gap-icon;
                         Image {
                             source: Icons.folder;
                             width: 16px;
@@ -79,7 +79,7 @@ export component DropOverlay inherits Rectangle {
                         Text {
                             text: i == 3 && root.folders.length > 4 ? "+\{root.folders.length - 3}" : name;
                             color: root.label;
-                            font-size: 13px;
+                            font-size: Theme.font-label;
                             vertical-alignment: center;
                         }
                     }

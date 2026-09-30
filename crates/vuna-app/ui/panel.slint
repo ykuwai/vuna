@@ -17,12 +17,12 @@ component SortRow inherits Rectangle {
     in property <bool> selected;
     callback clicked <=> ta.clicked;
     height: 34px;
-    border-radius: 6px;
+    border-radius: Theme.radius-small;
     background: ta.has-hover ? Theme.hover-fill : transparent;
     HorizontalLayout {
         padding-left: 10px;
-        padding-right: 12px;
-        spacing: 8px;
+        padding-right: Theme.pad-control;
+        spacing: Theme.gap-row;
         Image {
             source: Icons.check;
             width: 16px;
@@ -34,7 +34,7 @@ component SortRow inherits Rectangle {
         Text {
             text: root.text;
             color: Theme.text;
-            font-size: 13px;
+            font-size: Theme.font-label;
             font-weight: root.selected ? 600 : 400;
             vertical-alignment: center;
         }
@@ -162,9 +162,9 @@ export component SidePanel inherits Rectangle {
 
     VerticalLayout {
         padding: 12px;
-        spacing: 8px;
+        spacing: Theme.gap-row;
         HorizontalLayout {
-            spacing: 8px;
+            spacing: Theme.gap-row;
             padding-left: 4px;
             Image {
                 source: root.tab == 0 ? (root.playlist ? Icons.playlist : Icons.folder) : root.tab == 1 ? Icons.list : Icons.queue;
@@ -177,7 +177,7 @@ export component SidePanel inherits Rectangle {
                 horizontal-stretch: 1;
                 text: root.tab == 0 ? root.folder-name : root.tab == 1 ? @tr("Chapters") : @tr("Queue");
                 color: Theme.text;
-                font-size: 14px;
+                font-size: Theme.font-body;
                 font-weight: 600;
                 vertical-alignment: center;
                 overflow: elide;
@@ -186,7 +186,7 @@ export component SidePanel inherits Rectangle {
             if root.tab == 0 && !root.playlist && root.files.length > 1: Rectangle {
                 width: sort-row.preferred-width + 20px;
                 height: 32px;
-                border-radius: 16px;
+                border-radius: self.height / 2;
                 background: root.sort-open ? Theme.hover-strong : sort-ta.has-hover ? Theme.hover-fill : transparent;
                 animate background { duration: Theme.quick; }
                 sort-row := HorizontalLayout {
@@ -196,7 +196,7 @@ export component SidePanel inherits Rectangle {
                     Text {
                         text: SortNames.label(root.sort);
                         color: Theme.text-muted;
-                        font-size: 12px;
+                        font-size: Theme.font-small;
                         font-weight: 500;
                         vertical-alignment: center;
                     }
@@ -244,9 +244,9 @@ export component SidePanel inherits Rectangle {
             border-width: self.done ? 1px : 0px;
             border-color: Theme.border;
             HorizontalLayout {
-                padding-left: 12px;
-                padding-right: 12px;
-                spacing: 8px;
+                padding-left: Theme.pad-control;
+                padding-right: Theme.pad-control;
+                spacing: Theme.gap-row;
                 Image {
                     source: detect.done ? Icons.check : Icons.scenes;
                     width: 18px;
@@ -260,7 +260,7 @@ export component SidePanel inherits Rectangle {
                         : root.scenes-done ? @tr("Chapters created from scenes")
                         : @tr("Create chapters from scene changes");
                     color: detect.idle ? Theme.text : Theme.text-muted;
-                    font-size: 13px;
+                    font-size: Theme.font-label;
                     vertical-alignment: center;
                     overflow: elide;
                 }
@@ -382,7 +382,7 @@ export component SidePanel inherits Rectangle {
         if root.tab != 2 && (root.tab == 0 ? root.files.length : root.chapters.length) == 0: Text {
             text: root.tab == 0 ? @tr("No other videos in this folder") : @tr("This video has no chapters");
             color: Theme.text-muted;
-            font-size: 13px;
+            font-size: Theme.font-label;
             horizontal-alignment: center;
             vertical-alignment: center;
         }

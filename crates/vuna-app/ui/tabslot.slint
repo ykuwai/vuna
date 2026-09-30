@@ -177,7 +177,7 @@ export component TabSlot inherits Rectangle {
             height: parent.height;
             text: root.item.title;
             color: root.item.active ? Theme.text : Theme.text-muted;
-            font-size: 12px;
+            font-size: Theme.font-small;
             vertical-alignment: center;
             overflow: elide;
         }
@@ -188,7 +188,7 @@ export component TabSlot inherits Rectangle {
             y: (parent.height - 22px) / 2;
             width: 22px;
             height: 22px;
-            border-radius: 11px;
+            border-radius: self.height / 2;
             background: mute-ta.has-hover ? Theme.pressed : transparent;
             Image {
                 source: root.item.muted ? Icons.volume-off : Icons.volume-up;
@@ -220,7 +220,7 @@ export component TabSlot inherits Rectangle {
             y: (parent.height - 22px) / 2;
             width: 22px;
             height: 22px;
-            border-radius: 11px;
+            border-radius: self.height / 2;
             opacity: root.item.active || ta.has-hover || close-ta.has-hover ? 1 : 0.6;
             background: close-ta.has-hover ? Theme.pressed : transparent;
             Image {
@@ -255,7 +255,7 @@ export component TabSlot inherits Rectangle {
             y: 0px;
             width: max(0px, root.full - 2 * self.x);
             height: 2px;
-            border-radius: 1px;
+            border-radius: self.height / 2;
             background: Theme.accent-ink;
         }
     }

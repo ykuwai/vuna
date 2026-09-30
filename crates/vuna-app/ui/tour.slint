@@ -23,12 +23,12 @@ component Feature inherits Rectangle {
     col := VerticalLayout {
         padding-top: 10px;
         padding-bottom: 10px;
-        spacing: 6px;
+        spacing: Theme.gap-icon;
         Text {
             text: root.title;
             color: root.current ? Theme.text : ta.has-hover ? Theme.text-faint-hover : Theme.text-faint;
             animate color { duration: 300ms; }
-            font-size: 18px;
+            font-size: Theme.font-title;
             font-weight: 700;
             wrap: word-wrap;
         }
@@ -40,19 +40,19 @@ component Feature inherits Rectangle {
             clip: true;
             body-col := VerticalLayout {
                 y: 0;
-                spacing: 8px;
+                spacing: Theme.gap-row;
                 opacity: root.current ? 1 : 0;
                 animate opacity { duration: 300ms; }
                 Text {
                     text: root.body;
                     color: Theme.text-muted;
-                    font-size: 13px;
+                    font-size: Theme.font-label;
                     wrap: word-wrap;
                 }
                 if root.link != "": Text {
                     text: root.link + "  ›";
                     color: link-ta.has-hover ? (Theme.dark ? Theme.accent-ink.brighter(15%) : Theme.accent-ink.darker(15%)) : Theme.accent-ink;
-                    font-size: 12px;
+                    font-size: Theme.font-small;
                     font-weight: 600;
                     link-ta := TouchArea {
                         mouse-cursor: MouseCursor.pointer;
@@ -66,12 +66,12 @@ component Feature inherits Rectangle {
         // How far this feature's scene has played.
         Rectangle {
             height: 2px;
-            border-radius: 1px;
+            border-radius: self.height / 2;
             background: root.current ? Theme.rule : transparent;
             Rectangle {
                 x: 0;
                 width: parent.width * (root.current ? root.progress : 0);
-                border-radius: 1px;
+                border-radius: self.height / 2;
                 background: Theme.accent-ink;
             }
         }
@@ -132,7 +132,7 @@ export component Tour inherits VerticalLayout {
     }
 
     property <bool> wide: self.width >= 720px;
-    spacing: 14px;
+    spacing: Theme.gap-section;
 
     // The heading itself folds the tour away and back: its name with a small chevron right
     // after it, the whole pill clickable.
@@ -141,16 +141,16 @@ export component Tour inherits VerticalLayout {
         Rectangle {
             width: heading-row.preferred-width + 20px;
             height: 30px;
-            border-radius: 15px;
+            border-radius: self.height / 2;
             background: heading-ta.pressed ? Theme.pressed : heading-ta.has-hover ? Theme.hover-strong : transparent;
             animate background { duration: Theme.quick; }
             heading-row := HorizontalLayout {
                 x: 10px;
-                spacing: 4px;
+                spacing: Theme.gap-tight;
                 Text {
                     text: @tr("What vuna can do");
                     color: heading-ta.has-hover ? Theme.text : Theme.text-muted;
-                    font-size: 12px;
+                    font-size: Theme.font-small;
                     font-weight: 700;
                     letter-spacing: 1px;
                     vertical-alignment: center;

@@ -48,7 +48,7 @@ export component SearchBox inherits Rectangle {
     property <length> reserve: 3px + root.btn + (root.text != "" ? 30px : root.idle ? 30px : 8px);
     property <bool> hovered: ta.has-hover;
     height: 34px;
-    border-radius: 17px;
+    border-radius: self.height / 2;
     clip: true;
     background: root.active ? Theme.field : root.hovered ? Theme.field-hover : Theme.well;
     border-width: 1px;
@@ -76,7 +76,7 @@ export component SearchBox inherits Rectangle {
         height: parent.height;
         text: @tr("Search");
         color: Theme.text-muted;
-        font-size: 14px;
+        font-size: Theme.font-body;
         vertical-alignment: center;
         overflow: elide;
     }
@@ -120,7 +120,7 @@ export component SearchBox inherits Rectangle {
             y: root.text-dy;
             text <=> root.text;
             color: Theme.text;
-            font-size: 14px;
+            font-size: Theme.font-body;
             vertical-alignment: center;
             single-line: true;
             selection-background-color: Theme.selection;
@@ -141,13 +141,13 @@ export component SearchBox inherits Rectangle {
         y: (parent.height - self.height) / 2;
         width: 20px;
         height: 20px;
-        border-radius: 5px;
+        border-radius: Theme.radius-tiny;
         border-width: 1px;
         border-color: Theme.key-border;
         Text {
             text: "/";
             color: Theme.text-muted;
-            font-size: 11px;
+            font-size: Theme.font-caption;
         }
     }
     if root.text != "": Rectangle {
@@ -155,7 +155,7 @@ export component SearchBox inherits Rectangle {
         y: (parent.height - self.height) / 2;
         width: 24px;
         height: 24px;
-        border-radius: 12px;
+        border-radius: self.height / 2;
         background: clear-ta.has-hover ? Theme.pressed : transparent;
         Image {
             source: Icons.close;
