@@ -673,6 +673,82 @@ fn files_identical(a: &Path, b: &Path) -> Result<bool> {
     }
 }
 
+/// The folder tree for hiding folders without videos and joining chains (D-081), under
+/// `testdata/`.
+const COMPACT_DIR: &str = "compact";
+
+/// `cargo xtask testdata-compact`: only the folder tree for compact folders.
+pub fn run_compact(force: bool) -> Result<()> {
+    let mut generator = generator(force)?;
+    generator.compact_tree(&dir().join(COMPACT_DIR))?;
+    generator.print_summary();
+    Ok(())
+}
+
+impl Generator {
+    /// A camcorder card and other shapes, small clips only.
+    ///
+    /// ```text
+    /// card/PRIVATE/AVCHD/BDMV/STREAM/00001.MTS, 00002.MTS   the only videos of the AVCHD part
+    /// card/PRIVATE/AVCHD/BDMV/{CLIPINF,PLAYLIST,BACKUP,AVCHDTN}/  placeholder files, no video
+    /// card/DCIM/100MSDCF/                two clips and a photo
+    /// empty/                             nothing at all
+    /// texts-only/notes/a.txt             no video anywhere
+    /// chain/l1/l2/l3/l4/l5/l6/end.mp4    six single-child levels ending in one video
+    /// mixed/{first,second}/              two branches with a clip each
+    /// ```
+    fn compact_tree(&mut self, root: &Path) -> Result<()> {
+        let make_dir = |p: &Path| {
+            fs::create_dir_all(p).with_context(|| format!("failed to create {}", p.display()))
+        };
+        let clip = root.join("card/DCIM/100MSDCF/clip-a.mp4");
+        make_dir(clip.parent().unwrap())?;
+        self.step(&clip, |g, out| {
+            g.lavfi_clip("testsrc2=s=640x360:r=25:d=4", &["-b:v", "300k"], out)
+        })?;
+        let stream = root.join("card/PRIVATE/AVCHD/BDMV/STREAM");
+        make_dir(&stream)?;
+        // The camcorder's transport streams keep the extension only; the content is a clip.
+        for name in ["00001.MTS", "00002.MTS"] {
+            self.copy_step(&clip, &stream.join(name))?;
+        }
+        self.copy_step(&clip, &root.join("card/DCIM/100MSDCF/clip-b.mp4"))?;
+        for (folder, file) in [
+            ("CLIPINF", "00001.CPI"),
+            ("PLAYLIST", "00000.MPL"),
+            ("BACKUP", "INDEX.BDM"),
+            ("AVCHDTN", "THUMB.TDT"),
+        ] {
+            let d = root.join("card/PRIVATE/AVCHD/BDMV").join(folder);
+            make_dir(&d)?;
+            self.step(&d.join(file), |_, out| {
+                fs::write(out, b"").context("failed to write a placeholder")?;
+                Ok(Outcome::Created)
+            })?;
+        }
+        self.step(&root.join("card/DCIM/100MSDCF/DSC00001.JPG"), |_, out| {
+            fs::write(out, b"not a real photo").context("failed to write the photo")?;
+            Ok(Outcome::Created)
+        })?;
+        make_dir(&root.join("empty"))?;
+        let notes = root.join("texts-only/notes/a.txt");
+        make_dir(notes.parent().unwrap())?;
+        self.step(&notes, |_, out| {
+            fs::write(out, b"text").context("failed to write the note")?;
+            Ok(Outcome::Created)
+        })?;
+        let chain = root.join("chain/l1/l2/l3/l4/l5/l6");
+        make_dir(&chain)?;
+        self.copy_step(&clip, &chain.join("end.mp4"))?;
+        for branch in ["first", "second"] {
+            let d = root.join("mixed").join(branch);
+            make_dir(&d)?;
+            self.copy_step(&clip, &d.join("clip.mp4"))?;
+        }
+        Ok(())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

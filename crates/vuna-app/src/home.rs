@@ -1,9 +1,11 @@
 //! Data for the Home side of the app (sidebar pages): recent videos, recent folders, the full
 //! history and a folder's videos. Built on worker threads; thumbnails are filled in afterwards.
 
-use crate::folder::{canonical, file_name, now_secs, stem_title, subfolders, videos_in};
+use crate::folder::media_tree;
+use crate::folder::{MediaKinds, canonical, file_name, now_secs, stem_title, videos_in};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 use vuna_core::{BrowseKind, MediaId};
 use vuna_library::{Library, SearchFilter};
 
@@ -24,6 +26,11 @@ pub const HISTORY_PAGE: usize = 60;
 pub const LIST_PAGE: usize = 500;
 /// Favorites in the Library page's strip (it shows one row of them).
 pub const LIBRARY_STRIP: usize = 12;
+/// How long a folder page may spend finding out which subfolders hold media (D-081). A
+/// folder still unknown after it is shown.
+const PAGE_SCAN_TIME: Duration = Duration::from_millis(1500);
+/// Columns of a subfolder tile's name; a longer chain is cut in the middle.
+const TILE_LABEL_WIDTH: usize = 40;
 
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub enum Page {
@@ -253,8 +260,15 @@ pub struct HomeData {
 
 impl HomeData {
     /// Blocking (database + directory listings): call on a worker thread. `sort` orders a
-    /// folder page's videos.
-    pub fn load(lib: &Library, page: &Page, sort: FolderSort) -> Self {
+    /// folder page's videos. With `tidy` a folder page leaves out the subfolders without media
+    /// of `kinds` and shows single-child chains as one tile (D-081).
+    pub fn load(
+        lib: &Library,
+        page: &Page,
+        sort: FolderSort,
+        tidy: bool,
+        kinds: MediaKinds,
+    ) -> Self {
         let hidden = NotInterested::load(lib);
         // Home leaves out what the user marked not interested; the Library page's history
         // strip is a record, so it keeps them, dimmed.
@@ -376,27 +390,33 @@ impl HomeData {
             }
         };
         let page_folders = match page {
-            Page::Folder(dir) => subfolders(dir)
-                .into_iter()
-                .map(|sub| {
-                    let videos = videos_in(&sub);
-                    // The cover is a video the user still wants to see, if there is one.
-                    let marked = hidden.in_folder(&sub, &videos);
-                    let cover = videos
-                        .iter()
-                        .zip(&marked)
-                        .find(|(_, m)| !**m)
-                        .map(|(p, _)| p)
-                        .or(videos.first());
-                    SubfolderEntry {
-                        name: file_name(&sub),
-                        videos: videos.len(),
-                        folders: subfolders(&sub).len(),
-                        cover: cover.map(|p| file_entry(p)),
-                        path: sub,
-                    }
-                })
-                .collect(),
+            Page::Folder(dir) => {
+                // Judged here, before the page is delivered, so its tiles do not jump around:
+                // a folder that holds a video of its own needs no search, and a search is
+                // bounded, and the whole page has a time budget too (see `media_tree`).
+                let deadline = Instant::now() + PAGE_SCAN_TIME;
+                media_tree::page_entries(dir, tidy, kinds, deadline)
+                    .into_iter()
+                    .map(|chain| {
+                        let videos = videos_in(&chain.deepest);
+                        // The cover is a video the user still wants to see, if there is one.
+                        let marked = hidden.in_folder(&chain.deepest, &videos);
+                        let cover = videos
+                            .iter()
+                            .zip(&marked)
+                            .find(|(_, m)| !**m)
+                            .map(|(p, _)| p)
+                            .or(videos.first());
+                        SubfolderEntry {
+                            name: chain.label(TILE_LABEL_WIDTH),
+                            videos: videos.len(),
+                            folders: chain.folders,
+                            cover: cover.map(|p| file_entry(p)),
+                            path: chain.deepest,
+                        }
+                    })
+                    .collect()
+            }
             _ => Vec::new(),
         };
         let mut data = HomeData {

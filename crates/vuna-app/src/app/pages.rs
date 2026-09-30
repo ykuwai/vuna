@@ -1,6 +1,10 @@
 //! Home and browse pages: history, the folder tree, breadcrumbs, saved folders and the dialogs that pick files and folders.
 
 use super::*;
+use crate::folder::media_tree;
+
+/// How long one round of listing the sidebar tree may search for media (D-081).
+const TREE_SCAN_TIME: Duration = Duration::from_secs(5);
 
 impl App {
     /// Rebuilds the Home pages' data on a worker thread, then fills in thumbnails one by one.
@@ -13,18 +17,20 @@ impl App {
         let page = self.page.clone();
         let sort = self.folder_sort();
         let tree = self.tree_children.clone();
+        let (tidy, kinds) = (self.tidy_folders(), self.active_media_kinds());
         // Only the newest refresh may write: an older one finishing late would bring back what
         // was just removed.
         let generation = self.home_gen.fetch_add(1, Ordering::AcqRel) + 1;
         let current = self.home_gen.clone();
         let latest = move || current.load(Ordering::Acquire) == generation;
         crate::spawn::named("vuna-home-load", move || {
-            let mut data = crate::home::HomeData::load(&lib, &page, sort);
-            // Whether saved folders have subfolders decides their chevron in the sidebar.
+            let mut data = crate::home::HomeData::load(&lib, &page, sort, tidy, kinds);
+            // Whether saved folders have subfolders decides their chevron in the sidebar. Only
+            // listed, not searched: a folder nobody opened is not crawled.
             for (dir, _) in &data.saved {
                 if !tree.locked().contains_key(dir) {
-                    let subs = crate::folder::subfolders(dir);
-                    tree.locked().insert(dir.clone(), subs);
+                    let nodes = media_tree::raw_nodes(dir);
+                    tree.locked().insert(dir.clone(), nodes);
                 }
             }
             let pending: Vec<crate::home::VideoEntry> = data
@@ -50,7 +56,7 @@ impl App {
             });
             if pruned > 0 {
                 tracing::info!("forgot {pruned} paths recorded for the wrong media");
-                let mut again = crate::home::HomeData::load(&lib, &page, sort);
+                let mut again = crate::home::HomeData::load(&lib, &page, sort, tidy, kinds);
                 let mut home = slot.locked();
                 if !latest() {
                     return;
@@ -92,27 +98,61 @@ impl App {
         if !expand {
             self.tree_expanded.remove(dir);
         } else if self.tree_expanded.insert(dir.to_path_buf()) {
-            // Listed on every expand (cheap), so the tree follows changes on disk.
-            let children = self.tree_children.clone();
-            let ui = self.ui.clone();
-            let dir = dir.to_path_buf();
-            crate::spawn::named("vuna-tree-children", move || {
-                // One level further too, so leaf folders show no chevron.
-                let subs = crate::folder::subfolders(&dir);
-                let grand: Vec<_> = subs
-                    .iter()
-                    .map(|s| (s.clone(), crate::folder::subfolders(s)))
-                    .collect();
-                let mut map = children.locked();
-                for (sub, list) in grand {
-                    map.insert(sub, list);
-                }
-                map.insert(dir, subs);
-                drop(map);
-                notify::tick(&ui);
-            });
+            self.fill_tree(vec![dir.to_path_buf()]);
         }
         self.sync();
+    }
+
+    /// Lists the children of the folders `dirs` for the sidebar tree on a worker thread. The
+    /// rows appear at once as they are on disk; the folders without media drop out, and chains
+    /// are joined, when the search has answered (D-081).
+    fn fill_tree(&self, dirs: Vec<PathBuf>) {
+        let children = self.tree_children.clone();
+        let ui = self.ui.clone();
+        let (tidy, kinds) = (self.tidy_folders(), self.active_media_kinds());
+        crate::spawn::named("vuna-tree-children", move || {
+            let deadline = Instant::now() + TREE_SCAN_TIME;
+            for dir in dirs {
+                if tidy {
+                    // Rows already listed stay while the search runs, so they do not jump.
+                    let raw = media_tree::raw_nodes(&dir);
+                    children.locked().entry(dir.clone()).or_insert(raw);
+                    notify::tick(&ui);
+                }
+                let nodes = media_tree::tree_nodes(&dir, tidy, kinds, deadline);
+                children.locked().insert(dir, nodes);
+                notify::tick(&ui);
+            }
+        });
+    }
+
+    /// The setting for hiding and combining folders changed (in this window or another):
+    /// what was listed is forgotten and listed again for the folders on screen.
+    pub fn folder_setting_changed(&mut self) {
+        media_tree::shared().forget_all();
+        self.tree_children.locked().clear();
+        let mut dirs = self.saved_dirs();
+        for dir in &self.tree_expanded {
+            if !dirs.contains(dir) {
+                dirs.push(dir.clone());
+            }
+        }
+        // Parents first, so a child's rows are not looked for before its parent's.
+        dirs.sort_by_key(|d| d.components().count());
+        self.fill_tree(dirs);
+        self.refresh_history();
+        self.sync();
+    }
+
+    /// The switch in Settings.
+    pub fn set_tidy_folders(&mut self, on: bool) {
+        if self.tidy_folders() == on {
+            return;
+        }
+        crate::prefs::update(&self.prefs, |p| p.tidy_folders_off = !on);
+        crate::windows::each_ui(|ui| ui.set_tidy_folders(on));
+        self.folder_setting_changed();
+        crate::windows::each_other_app(|app| app.folder_setting_changed());
     }
 
     /// The breadcrumb of the folder page being shown (empty on other pages).

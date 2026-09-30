@@ -7,6 +7,85 @@ use std::cmp::Ordering;
 use std::path::{Path, PathBuf};
 use vuna_library::Library;
 
+pub mod media_tree;
+
+/// A kind of media vuna lists. Photos and music will join (Video, Image, Audio, D-083), each
+/// with its own extensions.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum MediaKind {
+    Video,
+    /// Stands in for a second kind in tests.
+    #[cfg(test)]
+    Probe,
+}
+
+impl MediaKind {
+    /// The kind of the file at `path`, going by its extension. The extension lists live here
+    /// and nowhere else.
+    pub fn of(path: &Path) -> Option<MediaKind> {
+        if has_extension(path, VIDEO_EXTENSIONS) {
+            return Some(MediaKind::Video);
+        }
+        #[cfg(test)]
+        if has_extension(path, &["probe"]) {
+            return Some(MediaKind::Probe);
+        }
+        None
+    }
+
+    fn bit(self) -> u8 {
+        match self {
+            MediaKind::Video => 1,
+            #[cfg(test)]
+            MediaKind::Probe => 2,
+        }
+    }
+}
+
+/// A set of media kinds: what a view asks for (all media, videos only, ...) and what a folder
+/// was found to hold.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct MediaKinds(u8);
+
+impl MediaKinds {
+    pub const NONE: MediaKinds = MediaKinds(0);
+    pub const VIDEO: MediaKinds = MediaKinds(1);
+    /// What the "all media" view shows: video and photos, but not music, which is a scope of
+    /// its own (D-083). Only video exists so far; the test kind stands for the photos.
+    #[cfg(test)]
+    pub const ALL_VISUAL: MediaKinds = MediaKinds(3);
+
+    pub fn of(kind: MediaKind) -> MediaKinds {
+        MediaKinds(kind.bit())
+    }
+
+    pub fn is_empty(self) -> bool {
+        self.0 == 0
+    }
+
+    pub fn union(self, other: MediaKinds) -> MediaKinds {
+        MediaKinds(self.0 | other.0)
+    }
+
+    /// The two sets share a kind.
+    pub fn overlaps(self, other: MediaKinds) -> bool {
+        self.0 & other.0 != 0
+    }
+}
+
+/// The kinds the view being shown asks for. Today every view is about videos; a view for
+/// photos, or for all media, will answer here (per browse tab), and everything that lists or
+/// hides folders takes the answer as a parameter.
+pub fn active_media_kinds() -> MediaKinds {
+    MediaKinds::VIDEO
+}
+
+/// Whether `path` is a file of one of `kinds`: the one place that says what "media" is.
+/// Folders without media (D-081) go through it too.
+pub fn is_media_file(path: &Path, kinds: MediaKinds) -> bool {
+    MediaKind::of(path).is_some_and(|k| kinds.overlaps(MediaKinds::of(k)))
+}
+
 /// Video files in `dir`, in natural order ("ep2" before "ep10"). Unreadable folders give an
 /// empty list (no error dialogs for folders we may not read).
 pub fn videos_in(dir: &Path) -> Vec<PathBuf> {
@@ -17,7 +96,7 @@ pub fn videos_in(dir: &Path) -> Vec<PathBuf> {
         .filter_map(|e| e.ok())
         .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
         .map(|e| e.path())
-        .filter(|p| has_extension(p, VIDEO_EXTENSIONS))
+        .filter(|p| is_media_file(p, MediaKinds::VIDEO))
         .collect();
     files.sort_by(|a, b| natural_cmp(&file_name(a), &file_name(b)));
     files
