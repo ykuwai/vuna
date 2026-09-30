@@ -3,6 +3,7 @@
 //! `MIGRATIONS[n]` upgrades a database from version `n` to `n + 1`. Append new migrations; never
 //! edit one that has shipped.
 
+use crate::DbExt;
 use rusqlite::{Connection, TransactionBehavior};
 
 /// Conventions: media ids are `MediaId` strings, timestamps are unix seconds, paths are UTF-8
@@ -54,7 +55,7 @@ CREATE TABLE bookmark (
 );
 CREATE INDEX bookmark_media_time ON bookmark(media, time);
 
--- Registered folders. No API yet.
+-- Folders the user saved (`Library::save_folder`). `color` and `icon` are reserved and unused.
 CREATE TABLE channel (
     id    INTEGER PRIMARY KEY,
     path  TEXT NOT NULL UNIQUE,
@@ -189,11 +190,9 @@ CREATE TABLE file_scan (
     probed     INTEGER NOT NULL DEFAULT 0,
     scanned_at INTEGER NOT NULL
 );
-CREATE INDEX file_scan_size_quick ON file_scan(size, quick);
-CREATE INDEX file_scan_full ON file_scan(full);
 ";
 
-const MIGRATIONS: &[&str] = &[V1, V2, V3, V4, V5, V6, V7, V8, V9, V10, V11, V12];
+pub(crate) const MIGRATIONS: &[&str] = &[V1, V2, V3, V4, V5, V6, V7, V8, V9, V10, V11, V12];
 
 /// The schema version this build writes.
 pub(crate) const LATEST: i64 = MIGRATIONS.len() as i64;
@@ -208,8 +207,8 @@ pub(crate) fn migrate(conn: &mut Connection) -> crate::Result<()> {
     loop {
         let tx = conn
             .transaction_with_behavior(TransactionBehavior::Immediate)
-            .map_err(crate::db)?;
-        let current = version(&tx).map_err(crate::db)?;
+            .db()?;
+        let current = version(&tx).db()?;
         if !(0..=LATEST).contains(&current) {
             return Err(crate::Error::Db(format!(
                 "database schema version {current} is not supported by this vuna (up to {LATEST})"
@@ -218,11 +217,9 @@ pub(crate) fn migrate(conn: &mut Connection) -> crate::Result<()> {
         if current == LATEST {
             return Ok(());
         }
-        tx.execute_batch(MIGRATIONS[current as usize])
-            .map_err(crate::db)?;
-        tx.pragma_update(None, "user_version", current + 1)
-            .map_err(crate::db)?;
-        tx.commit().map_err(crate::db)?;
+        tx.execute_batch(MIGRATIONS[current as usize]).db()?;
+        tx.pragma_update(None, "user_version", current + 1).db()?;
+        tx.commit().db()?;
         tracing::info!(version = current + 1, "migrated library database");
     }
 }

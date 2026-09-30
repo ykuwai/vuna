@@ -19,8 +19,8 @@
 //! to the OS trash, goes through [`Trasher`], which cannot delete anything permanently, after
 //! [`plan_cleanup`] and the fresh checks in [`execute_cleanup`].
 
-use crate::{Error, Library, Result, db, fingerprint, path_to_db};
-use rusqlite::{OptionalExtension, TransactionBehavior, params};
+use crate::{DbExt, Library, Result, fingerprint, path_to_db, query_rows};
+use rusqlite::{Connection, OptionalExtension, params};
 use std::collections::HashMap;
 use std::fs::File;
 use std::io::Read;
@@ -147,13 +147,6 @@ impl Group {
             .map(|c| c.size)
             .sum()
     }
-
-    /// The copy at `path` (its own path or an alias).
-    pub fn copy_at(&self, path: &Path) -> Option<&FileCopy> {
-        self.copies
-            .iter()
-            .find(|c| c.path == path || c.aliases.iter().any(|a| a == path))
-    }
 }
 
 /// Order of preference for the copy to keep, best first: the sharpest picture, then the higher
@@ -161,7 +154,7 @@ impl Group {
 /// later copy), then the path, so equal files always come out in the same order. Copies that
 /// are byte for byte the same share their resolution and bitrate, so for exact duplicates the
 /// last three decide; the first two are for near duplicates (D5).
-pub fn keep_order(a: &FileCopy, b: &FileCopy) -> std::cmp::Ordering {
+pub(crate) fn keep_order(a: &FileCopy, b: &FileCopy) -> std::cmp::Ordering {
     b.pixels()
         .cmp(&a.pixels())
         .then_with(|| b.bitrate().unwrap_or(0).cmp(&a.bitrate().unwrap_or(0)))
@@ -233,6 +226,15 @@ pub struct Scan {
     pub cancelled: bool,
 }
 
+impl Scan {
+    fn cancelled() -> Scan {
+        Scan {
+            groups: Vec::new(),
+            cancelled: true,
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------------------------
 // The cache.
 
@@ -251,25 +253,7 @@ impl Library {
     /// The cached facts about `path`, if they were recorded for a file of this size and
     /// modification time.
     fn scan_row(&self, path: &Path, size: u64, mtime_ns: i64) -> Result<Option<Row>> {
-        let conn = self.lock();
-        conn.query_row(
-            "SELECT quick, full, width, height, codec, duration, probed
-             FROM file_scan WHERE path = ?1 AND size = ?2 AND mtime_ns = ?3",
-            params![path_to_db(path), size as i64, mtime_ns],
-            |r| {
-                Ok(Row {
-                    quick: r.get(0)?,
-                    full: r.get(1)?,
-                    width: r.get(2)?,
-                    height: r.get(3)?,
-                    codec: r.get(4)?,
-                    duration: r.get(5)?,
-                    probed: r.get::<_, i64>(6)? != 0,
-                })
-            },
-        )
-        .optional()
-        .map_err(db)
+        read_scan_row(&self.lock(), &path_to_db(path), size, mtime_ns)
     }
 
     /// Changes the cached row of `path`; a row for another size or modification time is
@@ -282,60 +266,39 @@ impl Library {
         change: impl FnOnce(&mut Row),
     ) -> Result<()> {
         let key = path_to_db(path);
-        let mut conn = self.lock();
-        let tx = conn
-            .transaction_with_behavior(TransactionBehavior::Immediate)
-            .map_err(db)?;
-        let existing = tx
-            .query_row(
-                "SELECT quick, full, width, height, codec, duration, probed
-                 FROM file_scan WHERE path = ?1 AND size = ?2 AND mtime_ns = ?3",
-                params![key, size as i64, mtime_ns],
-                |r| {
-                    Ok(Row {
-                        quick: r.get(0)?,
-                        full: r.get(1)?,
-                        width: r.get(2)?,
-                        height: r.get(3)?,
-                        codec: r.get(4)?,
-                        duration: r.get(5)?,
-                        probed: r.get::<_, i64>(6)? != 0,
-                    })
-                },
+        self.write(|tx| {
+            let mut row = read_scan_row(tx, &key, size, mtime_ns)?.unwrap_or_default();
+            change(&mut row);
+            tx.execute(
+                "INSERT OR REPLACE INTO file_scan
+                     (path, size, mtime_ns, quick, full, full_algo, width, height, codec,
+                      duration, probed, scanned_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
+                params![
+                    key,
+                    size as i64,
+                    mtime_ns,
+                    row.quick,
+                    row.full,
+                    row.full.as_ref().map(|_| FULL_ALGO),
+                    row.width,
+                    row.height,
+                    row.codec,
+                    row.duration,
+                    i64::from(row.probed),
+                    crate::now(),
+                ],
             )
-            .optional()
-            .map_err(db)?;
-        let mut row = existing.unwrap_or_default();
-        change(&mut row);
-        tx.execute(
-            "INSERT OR REPLACE INTO file_scan
-                 (path, size, mtime_ns, quick, full, full_algo, width, height, codec, duration,
-                  probed, scanned_at)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
-            params![
-                key,
-                size as i64,
-                mtime_ns,
-                row.quick,
-                row.full,
-                row.full.as_ref().map(|_| FULL_ALGO),
-                row.width,
-                row.height,
-                row.codec,
-                row.duration,
-                i64::from(row.probed),
-                crate::now(),
-            ],
-        )
-        .map_err(db)?;
-        tx.commit().map_err(db)
+            .db()?;
+            Ok(())
+        })
     }
 
     /// Forgets what was learned about `path` (it was trashed or is gone).
-    pub fn forget_scan_path(&self, path: &Path) -> Result<()> {
+    pub(crate) fn forget_scan_path(&self, path: &Path) -> Result<()> {
         self.lock()
             .execute("DELETE FROM file_scan WHERE path = ?1", [path_to_db(path)])
-            .map_err(db)?;
+            .db()?;
         Ok(())
     }
 
@@ -343,22 +306,20 @@ impl Library {
     pub fn prune_scan_cache(&self) -> Result<usize> {
         let paths: Vec<String> = {
             let conn = self.lock();
-            let mut stmt = conn.prepare("SELECT path FROM file_scan").map_err(db)?;
-            stmt.query_map([], |r| r.get(0))
-                .map_err(db)?
-                .collect::<rusqlite::Result<_>>()
-                .map_err(db)?
+            let mut stmt = conn.prepare("SELECT path FROM file_scan").db()?;
+            query_rows(&mut stmt, [], |r| r.get(0))?
         };
         let gone: Vec<&String> = paths
             .iter()
             .filter(|p| matches!(std::fs::metadata(p), Err(e) if e.kind() == std::io::ErrorKind::NotFound))
             .collect();
-        let conn = self.lock();
-        for p in &gone {
-            conn.execute("DELETE FROM file_scan WHERE path = ?1", [p])
-                .map_err(db)?;
-        }
-        Ok(gone.len())
+        self.write(|tx| {
+            for p in &gone {
+                tx.execute("DELETE FROM file_scan WHERE path = ?1", [p])
+                    .db()?;
+            }
+            Ok(gone.len())
+        })
     }
 
     /// Finds the groups of identical files among `candidates` (see the module documentation).
@@ -367,73 +328,47 @@ impl Library {
     /// Only the given paths are read. Paths that do not exist, are not files, are empty or are
     /// unreadable are skipped without a word (no permission is nothing to report, L8).
     pub fn find_duplicates(&self, candidates: &[PathBuf], ctx: &ScanContext) -> Result<Scan> {
-        let cancelled = Scan {
-            groups: Vec::new(),
-            cancelled: true,
+        // Each stage gives `None` when the scan was cancelled.
+        let control = Control::of(ctx);
+        let Some(by_size) = list_by_size(candidates, ctx) else {
+            return Ok(Scan::cancelled());
         };
-        let stop = || ctx.cancel.load(Ordering::Relaxed);
+        let Some(same_sample) = self.group_by_sample(by_size, ctx)? else {
+            return Ok(Scan::cancelled());
+        };
+        let Some(confirmed) = self.group_by_hash(same_sample, ctx, &control)? else {
+            return Ok(Scan::cancelled());
+        };
+        let Some(mut groups) = self.build_groups(confirmed, ctx)? else {
+            return Ok(Scan::cancelled());
+        };
+        sort_groups(&mut groups);
+        Ok(Scan {
+            groups,
+            cancelled: false,
+        })
+    }
 
-        // 1. Sizes.
-        let mut by_size: HashMap<u64, Vec<Entry>> = HashMap::new();
-        let mut seen = std::collections::HashSet::new();
-        for (i, path) in candidates.iter().enumerate() {
-            if i % 256 == 0 {
-                if stop() {
-                    return Ok(cancelled);
-                }
-                (ctx.progress)(Progress {
-                    phase: Phase::Listing,
-                    done: i,
-                    total: candidates.len(),
-                });
-            }
-            if !seen.insert(path.clone()) {
-                continue;
-            }
-            let Ok(meta) = std::fs::metadata(path) else {
-                continue;
-            };
-            if !meta.is_file() || meta.len() == 0 {
-                continue;
-            }
-            let symlink = std::fs::symlink_metadata(path)
-                .map(|m| m.file_type().is_symlink())
-                .unwrap_or(false);
-            by_size.entry(meta.len()).or_default().push(Entry {
-                path: path.clone(),
-                size: meta.len(),
-                mtime_ns: mtime_ns(&meta),
-                symlink,
-            });
-        }
-        by_size.retain(|_, v| v.len() > 1);
-
-        // 2. One copy per file, however many names it has.
-        let mut files_by_size: Vec<Vec<OneFile>> = Vec::new();
-        for (_, entries) in by_size {
-            let files = collapse_names(entries);
-            if files.len() > 1 {
-                files_by_size.push(files);
-            }
-        }
-        // Stable order, so a resumed scan goes the same way.
-        files_by_size.sort_by(|a, b| a[0].primary.path.cmp(&b[0].primary.path));
-
-        // 3. Samples: v1 fingerprints of files of the same size.
-        let sampling_total: usize = files_by_size.iter().map(Vec::len).sum();
+    /// Step 3: within each size, the files that share a v1 fingerprint.
+    fn group_by_sample(
+        &self,
+        files_by_size: Vec<Vec<OneFile>>,
+        ctx: &ScanContext,
+    ) -> Result<Option<Vec<SameSample>>> {
+        let total: usize = files_by_size.iter().map(Vec::len).sum();
         let mut sampled = 0usize;
-        let mut same_sample: Vec<(MediaId, Vec<OneFile>)> = Vec::new();
+        let mut same_sample: Vec<SameSample> = Vec::new();
         for files in files_by_size {
             let mut by_id: HashMap<MediaId, Vec<OneFile>> = HashMap::new();
             for file in files {
-                if stop() {
-                    return Ok(cancelled);
+                if stopped(ctx) {
+                    return Ok(None);
                 }
                 sampled += 1;
                 (ctx.progress)(Progress {
                     phase: Phase::Sampling,
                     done: sampled,
-                    total: sampling_total,
+                    total,
                 });
                 let p = &file.primary;
                 let cached = self
@@ -460,20 +395,28 @@ impl Library {
                 };
                 by_id.entry(id).or_default().push(file);
             }
-            for (id, group) in by_id {
-                if group.len() > 1 {
-                    same_sample.push((id, group));
+            for (media, files) in by_id {
+                if files.len() > 1 {
+                    same_sample.push(SameSample { media, files });
                 }
             }
         }
-        same_sample.sort_by(|a, b| a.1[0].primary.path.cmp(&b.1[0].primary.path));
+        same_sample.sort_by(|a, b| a.files[0].primary.path.cmp(&b.files[0].primary.path));
+        Ok(Some(same_sample))
+    }
 
-        // 4. Whole-content hashes.
-        let hashing_total: usize = same_sample.iter().map(|(_, g)| g.len()).sum();
+    /// Step 4: within each same-sample group, the files whose whole content hashes the same.
+    fn group_by_hash(
+        &self,
+        same_sample: Vec<SameSample>,
+        ctx: &ScanContext,
+        control: &Control,
+    ) -> Result<Option<Vec<Confirmed>>> {
+        let total: usize = same_sample.iter().map(|g| g.files.len()).sum();
         let mut hashed = 0usize;
-        let mut confirmed: Vec<(MediaId, Vec<(String, OneFile)>)> = Vec::new();
-        for (id, files) in same_sample {
-            let mut by_hash: HashMap<String, Vec<(String, OneFile)>> = HashMap::new();
+        let mut confirmed: Vec<Confirmed> = Vec::new();
+        for SameSample { media, files } in same_sample {
+            let mut by_hash: HashMap<String, Vec<OneFile>> = HashMap::new();
             for file in files {
                 let p = &file.primary;
                 let cached = self
@@ -485,16 +428,11 @@ impl Library {
                         (ctx.progress)(Progress {
                             phase: Phase::Hashing,
                             done: hashed,
-                            total: hashing_total,
+                            total,
                         });
-                        let control = Control {
-                            cancel: ctx.cancel,
-                            paused: ctx.paused,
-                            throttle: ctx.throttle,
-                        };
-                        let Some(h) = hash_content(&p.path, p.size, &control) else {
-                            if stop() {
-                                return Ok(cancelled);
+                        let Some(h) = hash_content(&p.path, p.size, control) else {
+                            if stopped(ctx) {
+                                return Ok(None);
                             }
                             // Unreadable or changed while read: not a duplicate of anything.
                             hashed += 1;
@@ -514,67 +452,44 @@ impl Library {
                 (ctx.progress)(Progress {
                     phase: Phase::Hashing,
                     done: hashed,
-                    total: hashing_total,
+                    total,
                 });
-                by_hash.entry(hash.clone()).or_default().push((hash, file));
+                by_hash.entry(hash).or_default().push(file);
             }
-            for (_, group) in by_hash {
-                if group.len() > 1 {
-                    confirmed.push((id.clone(), group));
+            for (hash, files) in by_hash {
+                if files.len() > 1 {
+                    confirmed.push(Confirmed {
+                        media: media.clone(),
+                        hash,
+                        files,
+                    });
                 }
             }
         }
+        Ok(Some(confirmed))
+    }
 
-        // 5. Groups, with what the probe knows.
+    /// Step 5: the groups, with what the probe knows.
+    fn build_groups(
+        &self,
+        confirmed: Vec<Confirmed>,
+        ctx: &ScanContext,
+    ) -> Result<Option<Vec<Group>>> {
         let mut groups = Vec::new();
-        for (n, (media, files)) in confirmed.into_iter().enumerate() {
-            if stop() {
-                return Ok(cancelled);
+        for (n, Confirmed { media, hash, files }) in confirmed.into_iter().enumerate() {
+            if stopped(ctx) {
+                return Ok(None);
             }
             (ctx.progress)(Progress {
                 phase: Phase::Probing,
                 done: n,
                 total: 0,
             });
-            let hash = files[0].0.clone();
-            let size = files[0].1.primary.size;
-            // The copies are the same bytes, so one probe serves them all.
-            let mut info: Option<FileInfo> = None;
-            for (_, f) in &files {
-                let p = &f.primary;
-                if let Some(r) = self.scan_row(&p.path, p.size, p.mtime_ns)?
-                    && r.probed
-                {
-                    info = Some(FileInfo {
-                        width: r.width,
-                        height: r.height,
-                        codec: r.codec,
-                        duration: r.duration,
-                    });
-                    break;
-                }
-            }
-            let info = match info {
-                Some(i) => i,
-                None => {
-                    let found = (ctx.probe)(&files[0].1.primary.path).unwrap_or_default();
-                    for (_, f) in &files {
-                        let p = &f.primary;
-                        let i = found.clone();
-                        self.update_scan_row(&p.path, p.size, p.mtime_ns, |r| {
-                            r.width = i.width;
-                            r.height = i.height;
-                            r.codec = i.codec;
-                            r.duration = i.duration;
-                            r.probed = true;
-                        })?;
-                    }
-                    found
-                }
-            };
+            let size = files[0].primary.size;
+            let info = self.probe_group(&files, ctx)?;
             let mut copies: Vec<FileCopy> = files
                 .into_iter()
-                .map(|(_, f)| {
+                .map(|f| {
                     let registered = ctx.roots.iter().any(|r| f.primary.path.starts_with(r));
                     FileCopy {
                         path: f.primary.path,
@@ -594,16 +509,132 @@ impl Library {
                 copies,
             });
         }
-        sort_groups(&mut groups);
-        Ok(Scan {
-            groups,
-            cancelled: false,
-        })
+        Ok(Some(groups))
+    }
+
+    /// The copies are the same bytes, so one probe serves them all: the cached one if any copy
+    /// has it, else a fresh probe of the first, cached for every copy.
+    fn probe_group(&self, files: &[OneFile], ctx: &ScanContext) -> Result<FileInfo> {
+        for f in files {
+            let p = &f.primary;
+            if let Some(r) = self.scan_row(&p.path, p.size, p.mtime_ns)?
+                && r.probed
+            {
+                return Ok(FileInfo {
+                    width: r.width,
+                    height: r.height,
+                    codec: r.codec,
+                    duration: r.duration,
+                });
+            }
+        }
+        let found = (ctx.probe)(&files[0].primary.path).unwrap_or_default();
+        for f in files {
+            let p = &f.primary;
+            let i = found.clone();
+            self.update_scan_row(&p.path, p.size, p.mtime_ns, |r| {
+                r.width = i.width;
+                r.height = i.height;
+                r.codec = i.codec;
+                r.duration = i.duration;
+                r.probed = true;
+            })?;
+        }
+        Ok(found)
     }
 }
 
+/// The cached row of `key` (a stored path), if it was recorded for a file of this size and
+/// modification time.
+fn read_scan_row(conn: &Connection, key: &str, size: u64, mtime_ns: i64) -> Result<Option<Row>> {
+    conn.query_row(
+        "SELECT quick, full, width, height, codec, duration, probed
+         FROM file_scan WHERE path = ?1 AND size = ?2 AND mtime_ns = ?3",
+        params![key, size as i64, mtime_ns],
+        |r| {
+            Ok(Row {
+                quick: r.get(0)?,
+                full: r.get(1)?,
+                width: r.get(2)?,
+                height: r.get(3)?,
+                codec: r.get(4)?,
+                duration: r.get(5)?,
+                probed: r.get::<_, i64>(6)? != 0,
+            })
+        },
+    )
+    .optional()
+    .db()
+}
+
+fn stopped(ctx: &ScanContext) -> bool {
+    ctx.cancel.load(Ordering::Relaxed)
+}
+
+/// Step 1 and 2: the candidates that are files, one entry per file (however many names it has),
+/// grouped by size; only sizes with more than one file are kept. `None` if cancelled.
+fn list_by_size(candidates: &[PathBuf], ctx: &ScanContext) -> Option<Vec<Vec<OneFile>>> {
+    let mut by_size: HashMap<u64, Vec<Entry>> = HashMap::new();
+    let mut seen = std::collections::HashSet::new();
+    for (i, path) in candidates.iter().enumerate() {
+        if i % 256 == 0 {
+            if stopped(ctx) {
+                return None;
+            }
+            (ctx.progress)(Progress {
+                phase: Phase::Listing,
+                done: i,
+                total: candidates.len(),
+            });
+        }
+        if !seen.insert(path.clone()) {
+            continue;
+        }
+        let Ok(meta) = std::fs::metadata(path) else {
+            continue;
+        };
+        if !meta.is_file() || meta.len() == 0 {
+            continue;
+        }
+        let symlink = std::fs::symlink_metadata(path)
+            .map(|m| m.file_type().is_symlink())
+            .unwrap_or(false);
+        by_size.entry(meta.len()).or_default().push(Entry {
+            path: path.clone(),
+            size: meta.len(),
+            mtime_ns: mtime_ns(&meta),
+            symlink,
+        });
+    }
+    by_size.retain(|_, v| v.len() > 1);
+
+    let mut files_by_size: Vec<Vec<OneFile>> = Vec::new();
+    for (_, entries) in by_size {
+        let files = collapse_names(entries);
+        if files.len() > 1 {
+            files_by_size.push(files);
+        }
+    }
+    // Stable order, so a resumed scan goes the same way.
+    files_by_size.sort_by(|a, b| a[0].primary.path.cmp(&b[0].primary.path));
+    Some(files_by_size)
+}
+
+/// Files of one size that share a v1 fingerprint.
+struct SameSample {
+    media: MediaId,
+    files: Vec<OneFile>,
+}
+
+/// Files whose whole content has this hash.
+struct Confirmed {
+    media: MediaId,
+    hash: String,
+    files: Vec<OneFile>,
+}
+
 /// Largest reclaimable size first, then by the path of the copy to keep.
-pub fn sort_groups(groups: &mut [Group]) {
+pub(crate) fn sort_groups(groups: &mut [Group]) {
     groups.sort_by(|a, b| {
         b.reclaimable()
             .cmp(&a.reclaimable())
@@ -678,6 +709,16 @@ struct Control<'a> {
     throttle: Throttle,
 }
 
+impl<'a> Control<'a> {
+    fn of(ctx: &ScanContext<'a>) -> Self {
+        Control {
+            cancel: ctx.cancel,
+            paused: ctx.paused,
+            throttle: ctx.throttle,
+        }
+    }
+}
+
 /// BLAKE3 of the whole file, read in 1 MiB chunks. `None` if the scan was cancelled, the file
 /// cannot be read, or it is not `size` bytes long.
 fn hash_content(path: &Path, size: u64, control: &Control) -> Option<String> {
@@ -710,7 +751,7 @@ fn hash_content(path: &Path, size: u64, control: &Control) -> Option<String> {
 /// The full-content hash of a file read right now, bypassing the cache. Used to re-verify a
 /// copy before it is trashed. `None` if it cannot be read, is not `size` bytes, or `cancel` is
 /// set.
-pub fn hash_file_now(path: &Path, size: u64, cancel: &AtomicBool) -> Option<String> {
+pub(crate) fn hash_file_now(path: &Path, size: u64, cancel: &AtomicBool) -> Option<String> {
     hash_content(
         path,
         size,
@@ -930,12 +971,6 @@ pub fn execute_cleanup(
 fn matches_scan(path: &Path, copy: &FileCopy) -> bool {
     std::fs::metadata(path)
         .is_ok_and(|m| m.is_file() && m.len() == copy.size && mtime_ns(&m) == copy.mtime_ns)
-}
-
-impl From<Refusal> for Error {
-    fn from(r: Refusal) -> Self {
-        Error::InvalidInput(format!("{r:?}"))
-    }
 }
 
 #[cfg(test)]

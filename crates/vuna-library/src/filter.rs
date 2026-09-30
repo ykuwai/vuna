@@ -6,7 +6,7 @@
 //! on plain [`Candidate`]s: a path, what the library knows about it ([`Facts`], read with
 //! [`Library::path_facts`]) and, only when something needs them, the file's size and date.
 
-use crate::{Library, Result, db, path_to_db};
+use crate::{DbExt, Library, Result, path_to_db};
 use rusqlite::params_from_iter;
 use std::cmp::Ordering;
 use std::collections::HashMap;
@@ -427,7 +427,7 @@ impl Library {
                  WHERE p.path IN ({marks})
                  ORDER BY p.seq"
             );
-            let mut stmt = conn.prepare_cached(&sql).map_err(db)?;
+            let mut stmt = conn.prepare_cached(&sql).db()?;
             let rows = stmt
                 .query_map(
                     params_from_iter(chunk.iter().map(|p| path_to_db(p))),
@@ -444,10 +444,10 @@ impl Library {
                         ))
                     },
                 )
-                .map_err(db)?;
+                .db()?;
             for row in rows {
                 let (path, id, duration, position, favorite, bookmarks, not_interested, last) =
-                    row.map_err(db)?;
+                    row.db()?;
                 out.insert(
                     PathBuf::from(path),
                     Facts {
