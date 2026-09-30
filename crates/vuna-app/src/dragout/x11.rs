@@ -1,4 +1,4 @@
-//! X11 drag source: XDND version 5, first prototyped as a standalone spike (removed from the tree in D-077; see git history).
+//! X11 drag source: XDND version 5, first prototyped as a standalone spike (removed from the tree in D-079; see git history).
 //!
 //! winit owns its X connection and event loop, and silently drops any ClientMessage or
 //! SelectionRequest it does not know. So the drag runs on a *second* X connection of our own:
