@@ -2,6 +2,7 @@
 //! show. Thumbnails for queued files are made one at a time on a single worker thread.
 
 use super::App;
+use crate::sync::MutexExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 
@@ -15,8 +16,7 @@ impl App {
         }
         let videos: Vec<PathBuf> = self
             .home
-            .lock()
-            .unwrap()
+            .locked()
             .page_videos
             .iter()
             .map(|e| e.path.clone())
@@ -36,14 +36,14 @@ impl App {
     }
     /// Makes a thumbnail for a queued file from another folder (worker thread).
     pub(super) fn ensure_thumb(&self, path: &Path) {
-        if self.sibling_thumbs.lock().unwrap().contains_key(path) {
+        if self.sibling_thumbs.locked().contains_key(path) {
             return;
         }
         let Some(lib) = self.library.clone() else {
             return;
         };
         {
-            let mut jobs = self.thumb_jobs.lock().unwrap();
+            let mut jobs = self.thumb_jobs.locked();
             if jobs.iter().any(|j| j == path) {
                 return;
             }
@@ -58,20 +58,20 @@ impl App {
         let running = self.thumb_worker.clone();
         let thumbs = self.sibling_thumbs.clone();
         let ui = self.ui.clone();
-        std::thread::spawn(move || {
+        crate::spawn::named("vuna-sibling-thumbs", move || {
             loop {
-                let next = jobs.lock().unwrap().pop_front();
+                let next = jobs.locked().pop_front();
                 let Some(path) = next else {
                     running.store(false, Ordering::Release);
                     // A job may have arrived between the pop and the store.
-                    if jobs.lock().unwrap().is_empty() || running.swap(true, Ordering::AcqRel) {
+                    if jobs.locked().is_empty() || running.swap(true, Ordering::AcqRel) {
                         return;
                     }
                     continue;
                 };
                 let mut entry = crate::home::VideoEntry::bare(&path);
                 crate::home::complete_entry(&lib, &mut entry);
-                thumbs.lock().unwrap().insert(path, entry);
+                thumbs.locked().insert(path, entry);
                 super::notify::tick(&ui);
             }
         });

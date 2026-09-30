@@ -9,6 +9,7 @@ use super::menu::remember_path;
 use crate::Strings;
 use crate::codes::Section;
 use crate::home::Page;
+use crate::sync::MutexExt;
 use slint::ComponentHandle;
 use std::path::PathBuf;
 
@@ -79,7 +80,7 @@ impl App {
             return;
         };
         let id = {
-            let mut home = self.home.lock().unwrap();
+            let mut home = self.home.locked();
             if from >= home.playlists.len() || to >= home.playlists.len() || from == to {
                 return;
             }
@@ -106,7 +107,7 @@ impl App {
             return;
         };
         let (media, target) = {
-            let mut home = self.home.lock().unwrap();
+            let mut home = self.home.locked();
             if home.page != self.page
                 || from >= home.page_videos.len()
                 || to >= home.page_videos.len()

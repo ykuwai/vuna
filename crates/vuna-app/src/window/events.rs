@@ -1,0 +1,303 @@
+//! Raw window events, the auto-hiding controls, and the title bar's move, resize and close.
+
+use crate::app::{self, App};
+use crate::codes::ResizeEdge;
+use crate::sync::MutexExt;
+use crate::windows::WindowId;
+use crate::{AppWindow, WindowResize, appearance, dragout, resize, windows, zoom};
+use slint::ComponentHandle;
+use slint::winit_030::{EventResult, WinitWindowAccessor, winit};
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+/// The window counts as being resized until this long after its last size change.
+const RESIZE_SETTLE: Duration = Duration::from_millis(150);
+
+/// After we hand a move/resize to the window manager, it owns the pointer and our window never
+/// sees the button release. Slint would keep the title bar's touch area "pressed" and route every
+/// later click to it (the window then felt stuck in drag mode). Tell Slint the button went up,
+/// outside the window so it doesn't count as a click.
+fn release_pointer_after_wm_grab(weak: &slint::Weak<AppWindow>) {
+    let weak = weak.clone();
+    slint::Timer::single_shot(Duration::ZERO, move || {
+        if let Some(ui) = weak.upgrade() {
+            ui.window()
+                .dispatch_event(slint::platform::WindowEvent::PointerReleased {
+                    position: slint::LogicalPosition::new(-100.0, -100.0),
+                    button: slint::platform::PointerEventButton::Left,
+                });
+            ui.window()
+                .dispatch_event(slint::platform::WindowEvent::PointerExited);
+        }
+    });
+}
+
+/// The pointer went outside the window's client area (or winit says it left).
+fn pointer_left_window(window: &slint::Window, event: &winit::event::WindowEvent) -> bool {
+    use winit::event::WindowEvent as E;
+    match event {
+        E::CursorLeft { .. } => true,
+        E::CursorMoved { position, .. } => {
+            let size = window.size();
+            position.x < 0.0
+                || position.y < 0.0
+                || position.x >= f64::from(size.width)
+                || position.y >= f64::from(size.height)
+        }
+        _ => false,
+    }
+}
+
+/// What a drag out of the window (dragout.rs) does to the pointer while it runs: the drop
+/// target's answer, as a cursor. May be called from any thread.
+fn drag_out_cursor(weak: slint::Weak<AppWindow>) -> dragout::CursorSink {
+    let weak = Mutex::new(weak);
+    Arc::new(move |icon| {
+        let weak = weak.locked().clone();
+        let _ = slint::invoke_from_event_loop(move || {
+            if let Some(ui) = weak.upgrade() {
+                ui.window()
+                    .with_winit_window(|w: &winit::window::Window| w.set_cursor(icon));
+            }
+        });
+    })
+}
+
+/// The direction a title bar resize handle (`window-resize`) grabs. Anything but the numbers
+/// 0 to 6 is the west edge.
+fn resize_direction(handle: i32) -> winit::window::ResizeDirection {
+    use winit::window::ResizeDirection as D;
+    match ResizeEdge::from_i32(handle).unwrap_or(ResizeEdge::West) {
+        ResizeEdge::East => D::East,
+        ResizeEdge::North => D::North,
+        ResizeEdge::NorthEast => D::NorthEast,
+        ResizeEdge::NorthWest => D::NorthWest,
+        ResizeEdge::South => D::South,
+        ResizeEdge::SouthEast => D::SouthEast,
+        ResizeEdge::SouthWest => D::SouthWest,
+        ResizeEdge::West => D::West,
+    }
+}
+
+/// Raw window events: pointer enter/leave/move for the controls, and file drops.
+pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>, id: WindowId, pacer: Rc<resize::Pacer>) {
+    let app = app.clone();
+    let weak = ui.as_weak();
+    let resize_done = slint::Timer::default();
+    let cursor = drag_out_cursor(ui.as_weak());
+    let trace_flush = slint::Timer::default();
+    let zoom_modifier = Cell::new(false);
+    ui.window().on_winit_window_event(move |window, event| {
+        use winit::event::WindowEvent as E;
+        if let EventResult::PreventDefault = pacer.on_window_event(window, event) {
+            return EventResult::PreventDefault;
+        }
+        // A card carried out of the window is dragged on into other apps (D-046). Only the
+        // window it started from feeds the drag.
+        if dragout::running() {
+            if windows::drag_source() == Some(id) {
+                dragout::window_event(event);
+            }
+        } else if pointer_left_window(window, event) {
+            let carried = app.try_borrow().ok().and_then(|a| a.carried_files());
+            if let Some(carried) = carried {
+                let outcome = window
+                    .with_winit_window(|w: &winit::window::Window| {
+                        dragout::start(w, &carried.paths, carried.thumbnail.as_deref(), &cursor)
+                    })
+                    .unwrap_or(dragout::Outcome::Unsupported);
+                if outcome != dragout::Outcome::Unsupported {
+                    windows::set_drag_source(Some(id));
+                    if let Ok(app) = app.try_borrow() {
+                        app.end_carry();
+                    }
+                    release_pointer_after_wm_grab(&weak);
+                }
+            }
+        }
+        if let E::ThemeChanged(theme) = event {
+            appearance::winit_theme_changed(*theme);
+        }
+        // The OS's scale factor changed: Slint's is that times the zoom (zoom.rs).
+        if let E::ScaleFactorChanged { scale_factor, .. } = event
+            && zoom::os_scale_changed(id, *scale_factor)
+        {
+            return EventResult::PreventDefault;
+        }
+        // The window used last gets later launches' files and MCP commands without a tab
+        // (D-062). Coming from another window of the app, its Home catches up with what
+        // was changed there meanwhile (favorites, playlists, history).
+        if let E::Focused(true) = event
+            && windows::activated(id)
+            && let Ok(app) = app.try_borrow()
+        {
+            app.refresh_history();
+        }
+        // Ctrl (⌘) + wheel zooms, like a browser. Slint would scroll the page instead.
+        match event {
+            E::ModifiersChanged(m) => {
+                zoom_modifier.set(m.state().control_key() || m.state().super_key())
+            }
+            E::MouseWheel { delta, .. } if zoom_modifier.get() => {
+                let y = match delta {
+                    winit::event::MouseScrollDelta::LineDelta(_, y) => *y as f64,
+                    winit::event::MouseScrollDelta::PixelDelta(p) => p.y,
+                };
+                if y != 0.0
+                    && let Ok(app) = app.try_borrow()
+                {
+                    app.zoom_step(if y > 0.0 { 1 } else { -1 });
+                }
+                return EventResult::PreventDefault;
+            }
+            _ => {}
+        }
+        // While the window is being resized, layout that follows its size jumps straight to
+        // the new place instead of easing there (it would trail behind the pointer).
+        if let E::Resized(_) = event
+            && let Some(ui) = weak.upgrade()
+        {
+            if resize::trace_enabled() {
+                trace_flush.start(
+                    slint::TimerMode::SingleShot,
+                    resize::FLUSH_AFTER,
+                    resize::flush,
+                );
+            }
+            ui.global::<WindowResize>().set_active(true);
+            let weak = weak.clone();
+            resize_done.start(slint::TimerMode::SingleShot, RESIZE_SETTLE, move || {
+                if let Some(ui) = weak.upgrade() {
+                    ui.global::<WindowResize>().set_active(false);
+                }
+            });
+        }
+        let Ok(mut app) = app.try_borrow_mut() else {
+            return EventResult::Propagate;
+        };
+        match event {
+            E::CursorMoved { position, .. } => {
+                app.pointer_inside = true;
+                let scale = app.ui().window().scale_factor();
+                app.pointer.set(Some(slint::LogicalPosition::new(
+                    position.x as f32 / scale,
+                    position.y as f32 / scale,
+                )));
+                app.poke();
+            }
+            E::CursorEntered { .. } => {
+                app.pointer_inside = true;
+                app.poke();
+            }
+            E::CursorLeft { .. } => {
+                app.pointer_inside = false;
+                app.pointer.set(None);
+            }
+            // The mouse's back and forward buttons walk the browse tab's history (D-056).
+            E::MouseInput {
+                state: winit::event::ElementState::Pressed,
+                button:
+                    button @ (winit::event::MouseButton::Back | winit::event::MouseButton::Forward),
+                ..
+            } => {
+                if app.history_step(*button == winit::event::MouseButton::Forward) {
+                    return EventResult::PreventDefault;
+                }
+            }
+            E::HoveredFile(path) => app.drop_event(app::DropEvent::Hovered(path.clone())),
+            E::HoveredFileCancelled => app.drop_event(app::DropEvent::Cancelled),
+            E::DroppedFile(path) => app.drop_event(app::DropEvent::Dropped(path.clone())),
+            _ => {}
+        }
+        EventResult::Propagate
+    });
+}
+
+/// Controls auto-hide.
+pub(super) fn controls_timer(app: &Rc<RefCell<App>>) -> slint::Timer {
+    let controls_timer = slint::Timer::default();
+    let app = app.clone();
+    controls_timer.start(
+        slint::TimerMode::Repeated,
+        Duration::from_millis(100),
+        move || {
+            if let Ok(mut app) = app.try_borrow_mut() {
+                app.update_controls();
+                app.save_position(false);
+            }
+        },
+    );
+    controls_timer
+}
+
+/// Our own title bar: move, resize, minimize, maximize, close.
+pub(super) fn title_bar(ui: &AppWindow, id: WindowId) {
+    let weak = ui.as_weak();
+    ui.on_window_drag(move || {
+        if let Some(ui) = weak.upgrade() {
+            ui.window().with_winit_window(|w: &winit::window::Window| {
+                let _ = w.drag_window();
+            });
+            release_pointer_after_wm_grab(&weak);
+        }
+    });
+    let weak = ui.as_weak();
+    ui.on_window_resize(move |direction| {
+        let direction = resize_direction(direction);
+        if let Some(ui) = weak.upgrade() {
+            release_pointer_after_wm_grab(&weak);
+            ui.window().with_winit_window(|w: &winit::window::Window| {
+                let _ = w.drag_resize_window(direction);
+            });
+        }
+    });
+    let weak = ui.as_weak();
+    ui.on_window_minimize(move || {
+        if let Some(ui) = weak.upgrade() {
+            ui.window().set_minimized(true);
+        }
+    });
+    let weak = ui.as_weak();
+    ui.on_window_toggle_maximize(move || {
+        if let Some(ui) = weak.upgrade() {
+            let maximized = !ui.window().is_maximized();
+            ui.window().set_maximized(maximized);
+            ui.set_is_maximized(maximized);
+        }
+    });
+    // This window only (D-062): the last one quits the app.
+    ui.on_window_close(move || windows::request_close(id));
+    // The system's close (Alt+F4, the taskbar's menu) goes the same way.
+    ui.window().on_close_requested(move || {
+        windows::request_close(id);
+        slint::CloseRequestResponse::KeepWindowShown
+    });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use winit::window::ResizeDirection as D;
+
+    #[test]
+    fn resize_handles_keep_their_numbers() {
+        let expected = [
+            D::East,
+            D::North,
+            D::NorthEast,
+            D::NorthWest,
+            D::South,
+            D::SouthEast,
+            D::SouthWest,
+            D::West,
+        ];
+        for (n, want) in expected.into_iter().enumerate() {
+            assert_eq!(resize_direction(n as i32), want);
+        }
+        // Not a handle: the west edge, as before.
+        assert_eq!(resize_direction(8), D::West);
+        assert_eq!(resize_direction(-1), D::West);
+    }
+}

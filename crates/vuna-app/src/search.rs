@@ -11,6 +11,7 @@ use crate::folder::{
     canonical, file_name, natural_cmp, now_secs, outermost, stem_title, title_or_name,
 };
 use crate::home::{NotInterested, VideoEntry, file_entry, known_entries};
+use crate::sync::MutexExt;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -318,19 +319,14 @@ fn known_matching(lib: &Library, words: &[String], cap: usize) -> Vec<KnownMedia
 /// Starts building the index in the background (when the search box gets focus), so the
 /// first keystroke finds it ready.
 pub fn warm(roots: Vec<PathBuf>) {
-    let spawned = std::thread::Builder::new()
-        .name("vuna-search-index".into())
-        .spawn(move || {
-            index_for(&roots);
-        });
-    if let Err(e) = spawned {
-        tracing::warn!("search index not warmed up: {e}");
-    }
+    crate::spawn::named("vuna-search-index", move || {
+        index_for(&roots);
+    });
 }
 
 /// The index of `roots`, walking them if there is none yet, it is for other folders, or old.
 fn index_for(roots: &[PathBuf]) -> Arc<Vec<Indexed>> {
-    let mut slot = INDEX.lock().unwrap_or_else(|e| e.into_inner());
+    let mut slot = INDEX.locked();
     if let Some(index) = slot.as_ref()
         && index.roots == roots
         && index.built.elapsed() < INDEX_TTL

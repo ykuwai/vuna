@@ -283,16 +283,11 @@ impl Tab {
         let thumbnailer = self.thumbnailer.take();
         let scenes = self.scenes.take().map(|s| s._detector);
         drop(self);
-        let spawned = std::thread::Builder::new()
-            .name("vuna-retire-tab".into())
-            .spawn(move || {
-                drop(scenes);
-                drop(thumbnailer);
-                drop(player);
-            });
-        if let Err(e) = spawned {
-            tracing::warn!("closing a tab on the UI thread: {e}");
-        }
+        crate::spawn::named("vuna-retire-tab", move || {
+            drop(scenes);
+            drop(thumbnailer);
+            drop(player);
+        });
     }
 
     /// Disposes of the tab of a window that has closed: its renderer went with the window's GL

@@ -1,0 +1,178 @@
+//! What Settings shows and changes: the MCP setup, accent, ambient light, panel widths and the
+//! other preferences. They are the app's, so a change shows in every window (D-062).
+
+use crate::app::App;
+use crate::codes::{PanelList, idx};
+use crate::windows::Shared;
+use crate::{
+    AccentChoice, AppWindow, PaletteState, PreviewState, Strings, Theme, TipState, appearance,
+    prefs, windows,
+};
+use slint::ComponentHandle;
+use std::cell::RefCell;
+use std::rc::Rc;
+use std::sync::atomic::Ordering;
+
+/// AI assistant (MCP): the server is the app's; each window shows how to connect and whether
+/// the server runs. Standard stdio form: the assistant runs `vuna mcp`, which relays to the
+/// app. Shown even if the server can't start now (the setup stays the same once the port is
+/// free).
+pub(super) fn mcp_setup(ui: &AppWindow, shared: &Rc<Shared>) {
+    if let Ok(exe) = std::env::current_exe() {
+        ui.set_mcp_command(vuna_mcp::claude_add_command(&exe).into());
+        ui.set_mcp_json(vuna_mcp::mcp_json(&exe).into());
+    }
+    if let Some(problem) = shared.mcp_problem.borrow().as_ref() {
+        let strings = ui.global::<Strings>();
+        ui.set_mcp_status(match problem {
+            windows::McpProblem::PortInUse(port) => strings.invoke_mcp_port_taken(i32::from(*port)),
+            windows::McpProblem::Other(reason) => strings.invoke_mcp_failed(reason.into()),
+        });
+    }
+}
+
+/// Settings. They are the app's: a change shows in every window (D-062).
+pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>, shared: &Rc<Shared>) {
+    let prefs = shared.prefs.clone();
+    apply_accent(ui, prefs.borrow().accent);
+    ui.set_show_intro(!prefs.borrow().intro_dismissed);
+    ui.set_narrow_caption(cfg!(target_os = "linux"));
+    ui.set_cmd_key(
+        if cfg!(target_os = "macos") {
+            "⌘"
+        } else {
+            "Ctrl"
+        }
+        .into(),
+    );
+    // The palette's shortcut hints use the same names.
+    {
+        let palette = ui.global::<PaletteState>();
+        let mac = cfg!(target_os = "macos");
+        palette.set_cmd(if mac { "⌘" } else { "Ctrl" }.into());
+        palette.set_alt(if mac { "⌥" } else { "Alt" }.into());
+        let tips = ui.global::<TipState>();
+        tips.set_cmd(if mac { "⌘" } else { "Ctrl" }.into());
+        tips.set_alt(if mac { "⌥" } else { "Alt" }.into());
+    }
+    ui.set_chapter_key(
+        if cfg!(target_os = "macos") {
+            "⌥"
+        } else {
+            "Ctrl"
+        }
+        .into(),
+    );
+    ui.set_alt_key(
+        if cfg!(target_os = "macos") {
+            "⌥"
+        } else {
+            "Alt"
+        }
+        .into(),
+    );
+    let p = prefs.clone();
+    ui.on_dismiss_intro(move || {
+        prefs::update(&p, |p| p.intro_dismissed = true);
+        windows::each_ui(|ui| ui.set_show_intro(false));
+    });
+    let p = prefs.clone();
+    ui.on_restore_intro(move || {
+        prefs::update(&p, |p| p.intro_dismissed = false);
+        windows::each_ui(|ui| ui.set_show_intro(true));
+    });
+    // Hover previews show subtitles if they were left on last time.
+    let preview = ui.global::<PreviewState>();
+    preview.set_captions(prefs.borrow().preview_captions);
+    let p = prefs.clone();
+    let a = app.clone();
+    preview.on_toggle_captions(move || {
+        let on = !p.borrow().preview_captions;
+        prefs::update(&p, |p| p.preview_captions = on);
+        windows::each_ui(|ui| ui.global::<PreviewState>().set_captions(on));
+        a.borrow_mut().set_preview_captions(on);
+        windows::each_other_app(|app| app.set_preview_captions(on));
+    });
+    on_ref!(app, ui.on_zoom_step, |a, d| a.zoom_step(d));
+    on_ref!(app, ui.on_zoom_reset, |a| a.zoom_reset());
+    ui.set_mcp_enabled(shared.mcp_enabled.load(Ordering::Acquire));
+    ui.set_ambient_mode(!prefs.borrow().ambient_off);
+    ui.set_autoplay(!prefs.borrow().autoplay_off);
+    let a = app.clone();
+    ui.on_toggle_autoplay(move || {
+        let mut app = a.borrow_mut();
+        let on = !app.autoplay_on();
+        app.set_autoplay(on);
+    });
+    let a = app.clone();
+    ui.on_panel_reorder(move |list, from, to| {
+        if let (Some(list), Some(from), Some(to)) = (PanelList::from_i32(list), idx(from), idx(to))
+        {
+            a.borrow_mut().reorder_panel(list, from, to);
+        }
+    });
+    on!(app, ui.on_panel_sort_pick, |a, index| a
+        .set_panel_sort(index));
+    let p = prefs.clone();
+    ui.on_toggle_ambient(move || {
+        let on = p.borrow().ambient_off;
+        prefs::update(&p, |p| p.ambient_off = !on);
+        windows::each_ui(|ui| {
+            ui.set_ambient_mode(on);
+            ui.window().request_redraw();
+        });
+    });
+    // The sidebar and the side panel keep the width they were given in each window; a new
+    // window starts with the width given last.
+    if let Some(w) = prefs.borrow().sidebar_width {
+        ui.set_sidebar_width(w.clamp(200.0, 400.0));
+    }
+    let p = prefs.clone();
+    ui.on_sidebar_resized(move |w| {
+        prefs::update(&p, |p| p.sidebar_width = Some(w));
+    });
+    if let Some(w) = prefs.borrow().panel_width {
+        ui.set_panel_size(w.clamp(280.0, 640.0));
+    }
+    let p = prefs.clone();
+    ui.on_panel_resized(move |w| {
+        prefs::update(&p, |p| p.panel_width = Some(w));
+    });
+    let p = prefs.clone();
+    let mcp_enabled = shared.mcp_enabled.clone();
+    ui.on_toggle_mcp(move || {
+        let on = p.borrow().mcp_disabled;
+        prefs::update(&p, |p| p.mcp_disabled = !on);
+        mcp_enabled.store(on, Ordering::Release);
+        windows::each_ui(|ui| ui.set_mcp_enabled(on));
+    });
+    let p = prefs.clone();
+    ui.on_pick_theme(move |i| {
+        if let Some(mode) = appearance::mode_from_index(i) {
+            appearance::choose_mode(&p, mode);
+        }
+    });
+    ui.on_pick_accent(move |i| {
+        if let Some(&accent) = vuna_core::Accent::ALL.get(i as usize) {
+            prefs::update(&prefs, |p| p.accent = accent);
+            windows::each_ui(|ui| apply_accent(ui, accent));
+        }
+    });
+}
+
+/// The accent color (Settings) in a window: its colors and the settings' row.
+fn apply_accent(ui: &AppWindow, accent: vuna_core::Accent) {
+    let theme = ui.global::<Theme>();
+    theme.set_accent(appearance::color(accent.on_dark()));
+    theme.set_accent_on_light(appearance::color(accent.on_light()));
+    let choices: Vec<AccentChoice> = vuna_core::Accent::ALL
+        .iter()
+        .map(|&a| AccentChoice {
+            name: appearance::accent_name(a).into(),
+            color: appearance::color(a.on_dark()),
+            ink: appearance::color(a.on_light()),
+            selected: a == accent,
+        })
+        .collect();
+    ui.set_accent_choices(slint::ModelRc::new(slint::VecModel::from(choices)));
+}

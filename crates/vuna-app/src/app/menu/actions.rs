@@ -1,0 +1,495 @@
+//! Running the chosen menu row: what each action does to the app.
+
+use super::target::{field, file_stem, heading, item, move_target, playlist_choices};
+use super::{Input, MenuAction, Target};
+use crate::Strings;
+use crate::app::App;
+use crate::codes::{CardKey, PanelList, Section, idx};
+use crate::home::Page;
+use crate::sync::MutexExt;
+use slint::ComponentHandle;
+use std::time::Duration;
+use vuna_core::{Clock, MediaId, PlayerCommand, SeekTarget};
+
+impl App {
+    /// Text typed into the menu (Enter).
+    pub fn menu_text(&mut self, text: &str) {
+        let (Some(input), Some(lib)) = (self.menu_input.take(), self.library.clone()) else {
+            return;
+        };
+        match input {
+            Input::NewPlaylist(video) => match lib.create_playlist(text) {
+                Ok(id) => {
+                    if let Some(path) = video {
+                        self.toggle_in_playlist(id, &path);
+                    } else {
+                        self.refresh_history();
+                    }
+                }
+                Err(e) => tracing::warn!("create_playlist: {e}"),
+            },
+            Input::RenamePlaylist(id) => {
+                if let Err(e) = lib.rename_playlist(id, text) {
+                    tracing::warn!("rename_playlist: {e}");
+                }
+                self.refresh_history();
+            }
+            Input::RenameFile(path) => {
+                if self.rename_file_or_explain(&path, text) {
+                    self.refresh_history();
+                }
+            }
+        }
+    }
+
+    /// Runs the chosen menu action on the target the menu was opened for.
+    pub fn menu_action(&mut self, action: &str, arg: i32) {
+        let Some(target) = self.menu_target.take() else {
+            return;
+        };
+        let Ok(action) = action.parse::<MenuAction>() else {
+            tracing::debug!("menu action {action} does not apply to {target:?}");
+            return;
+        };
+        let path = self.target_path(&target);
+        let ui = self.ui();
+        let strings = ui.global::<Strings>();
+        match (action, &target) {
+            (MenuAction::CopyPath, _) => {
+                if let Some(p) = path {
+                    self.copy_path(&p);
+                }
+            }
+            (MenuAction::Reveal, _) => {
+                if let Some(p) = path {
+                    self.reveal(&p);
+                }
+            }
+            // A Home card: its title turns into the field, in place.
+            (MenuAction::RenameFile, Target::HomeVideo { section, index, .. }) => {
+                if let Some(p) = path {
+                    let edit = ui.global::<crate::CardEdit>();
+                    edit.set_text(file_stem(&p).into());
+                    let card = CardKey {
+                        section: *section,
+                        index: *index,
+                    };
+                    edit.set_key(card.to_key().into());
+                }
+            }
+            (MenuAction::RenameFile, _) => {
+                if let Some(p) = path {
+                    let stem = file_stem(&p);
+                    self.menu_input = Some(Input::RenameFile(p));
+                    self.reopen_menu(target, vec![field(MenuAction::NameFile, &stem)]);
+                }
+            }
+            (MenuAction::Favorite | MenuAction::Unfavorite, _) => {
+                let on = action == MenuAction::Favorite;
+                if let (Some(p), Some(lib)) = (path, self.library.clone())
+                    && let Some(id) = self.media_of(&p)
+                {
+                    let result = if on {
+                        remember_path(&lib, &id, &p).and_then(|()| lib.set_favorite(&id, true))
+                    } else {
+                        lib.set_favorite(&id, false)
+                    };
+                    self.finish_favorite("set_favorite", result.map(|()| on));
+                }
+            }
+            (MenuAction::NotInterested | MenuAction::Interested, _) => {
+                let on = action == MenuAction::NotInterested;
+                if let (Some(p), Some(lib)) = (path, self.library.clone())
+                    && let Some(id) = self.media_of(&p)
+                {
+                    // The path is remembered so folder pages recognize the file by it.
+                    let result = if on {
+                        remember_path(&lib, &id, &p)
+                            .and_then(|()| lib.set_not_interested(&id, true))
+                    } else {
+                        lib.set_not_interested(&id, false)
+                    };
+                    match result {
+                        Ok(()) => {
+                            self.note(if on {
+                                strings.get_not_interested()
+                            } else {
+                                strings.get_interested_again()
+                            });
+                            // The side panel's folder list leaves it out (or takes it back).
+                            *self.folder.locked() = None;
+                            self.refresh_history();
+                            self.sync();
+                        }
+                        Err(e) => tracing::warn!("set_not_interested: {e}"),
+                    }
+                }
+            }
+            (MenuAction::PlayNext | MenuAction::Queue, _) => {
+                if let Some(p) = path {
+                    self.queue.retain(|q| *q != p);
+                    self.ensure_thumb(&p);
+                    if action == MenuAction::PlayNext {
+                        self.queue.push_front(p);
+                        self.note(strings.get_playing_next());
+                    } else {
+                        self.queue.push_back(p);
+                        self.note(strings.get_queued());
+                    }
+                    self.sync();
+                }
+            }
+            (MenuAction::Unqueue, Target::Queued(p)) => {
+                self.queue.retain(|q| q != p);
+                self.sync();
+            }
+            // Every place the same file is in (D-069); a click shows one in the file manager.
+            (MenuAction::Locations, _) => {
+                if let Some(p) = path {
+                    let items = self.locations_items(&p);
+                    if items.len() > 1 {
+                        self.reopen_menu(target, items);
+                    }
+                }
+            }
+            (MenuAction::RevealCopy, _) => {
+                if let Some(p) = path
+                    && let Some(i) = idx(arg)
+                    && let Some(c) = crate::dupes::locations(&p).get(i)
+                {
+                    self.reveal(c);
+                }
+            }
+            (MenuAction::Play, Target::Queued(p)) => {
+                if let Some(i) = self.queue.iter().position(|q| q == p) {
+                    self.play_queued(i);
+                }
+            }
+            (MenuAction::Play, Target::PanelFile(_)) => {
+                if let Some(p) = path {
+                    self.open(&p);
+                }
+            }
+            (MenuAction::Play | MenuAction::PlayNewTab, _) => {
+                if let Some(p) = path {
+                    self.open_in_new_tab(&p);
+                }
+            }
+            (MenuAction::RemoveHistory, Target::HomeVideo { section, path, .. }) => {
+                // Where the card is now (the list may have changed since the menu opened).
+                let index = self.with_home(|home| {
+                    let list = if *section == Section::PageGrid {
+                        &home.page_videos
+                    } else {
+                        &home.recent
+                    };
+                    list.iter().position(|e| e.path == *path)
+                });
+                if let Some(index) = index {
+                    self.remove_recent(*section, index);
+                }
+            }
+            (MenuAction::Rename, Target::PanelFile(p)) => {
+                if let Some(row) = self.siblings().0.iter().position(|f| f == p) {
+                    self.edit_panel_row(PanelList::Folder, row);
+                }
+            }
+            (
+                MenuAction::Rename,
+                Target::Chapter {
+                    bookmark: Some(id), ..
+                },
+            ) => {
+                let row = self
+                    .tab()
+                    .markers()
+                    .iter()
+                    .position(|m| m.bookmark == Some(*id));
+                if let Some(row) = row {
+                    self.edit_panel_row(PanelList::Chapters, row);
+                }
+            }
+            (MenuAction::Jump, Target::Chapter { time, .. }) => {
+                self.apply(PlayerCommand::Seek(SeekTarget::Absolute(*time)));
+            }
+            (
+                MenuAction::RemoveChapter,
+                Target::Chapter {
+                    bookmark: Some(id), ..
+                },
+            ) => {
+                self.remove_bookmark(*id);
+            }
+            (
+                MenuAction::StarChapter | MenuAction::UnstarChapter,
+                Target::Chapter {
+                    bookmark: Some(id), ..
+                },
+            ) => {
+                self.toggle_bookmark_favorite(*id);
+            }
+            (MenuAction::Thumbnail, Target::Video { time }) => {
+                if self.set_thumbnail_at(*time) {
+                    self.note(strings.get_thumbnail_set());
+                }
+            }
+            (MenuAction::Chapter, Target::Video { time }) => {
+                if let Some(row) = self.add_chapter_at(*time) {
+                    self.edit_panel_row(PanelList::Chapters, row);
+                }
+            }
+            (MenuAction::CopyFrame, Target::Video { .. }) => self.copy_frame(),
+            (MenuAction::CopyTime, Target::Video { time }) => {
+                let name = self
+                    .current_path()
+                    .map(|p| crate::folder::file_name(&p))
+                    .unwrap_or_default();
+                let text = format!("{name} {}", Clock(*time));
+                self.copy_text(text, strings.get_copied());
+            }
+            (MenuAction::CloseTab, Target::BrowseTab(id)) => self.close_by_id(*id),
+            (MenuAction::NewTab, _) => self.new_browse_tab(),
+            (MenuAction::NewWindow, _) => self.new_window(),
+            (MenuAction::MoveToNewWindow, Target::Tab(id) | Target::BrowseTab(id)) => {
+                self.move_tab_to_new_window(*id, None)
+            }
+            (MenuAction::OpenFolderNewTab, _) => {
+                if let Some(dir) = path {
+                    self.show_page_in_new_tab(Page::Folder(dir));
+                }
+            }
+            (MenuAction::OpenPlaylistNewTab, _) => {
+                if let Some(id) = self.playlist_id(&target) {
+                    self.show_page_in_new_tab(Page::Playlist(id));
+                }
+            }
+            (MenuAction::MuteTab | MenuAction::UnmuteTab, Target::Tab(id)) => {
+                let mute = action == MenuAction::MuteTab;
+                if let Some(i) = self.tab_by_id(*id) {
+                    self.tabs[i].apply(PlayerCommand::SetMute(mute));
+                    self.poke();
+                }
+            }
+            (MenuAction::CloseTab, Target::Tab(id)) => {
+                if let Some(i) = self.tab_by_id(*id) {
+                    self.close_tab_at(i);
+                }
+            }
+            (MenuAction::CloseOthers, Target::Tab(id)) => {
+                let keep = self.tab_by_id(*id).map(|i| self.tabs[i].id);
+                // From the end, so indices stay valid.
+                for j in self.open_tab_indices().into_iter().rev() {
+                    if Some(self.tabs[j].id) != keep {
+                        self.close_tab_at(j);
+                    }
+                }
+                if let Some(k) = keep.and_then(|id| self.tabs.iter().position(|t| t.id == id)) {
+                    self.activate_tab(k);
+                }
+            }
+            (MenuAction::ReopenTab, _) => self.reopen_closed_tab(),
+            (MenuAction::OpenFolder, _) => {
+                if let Some(dir) = path {
+                    self.show_page(Page::Folder(dir));
+                }
+            }
+            (MenuAction::SaveFolder, _) => {
+                if let Some(dir) = path {
+                    self.save_folder(&dir);
+                }
+            }
+            (MenuAction::AddSuggested, Target::AddFolder(dirs)) => {
+                if let Some(dir) = idx(arg).and_then(|i| dirs.get(i)) {
+                    self.save_folder(dir);
+                }
+            }
+            (MenuAction::ChooseFolder, _) => self.add_folder_dialog(),
+            (MenuAction::OpenPlaylistRow, Target::RailPlaylists(ids)) => {
+                if let Some(&id) = idx(arg).and_then(|i| ids.get(i)) {
+                    self.show_page(Page::Playlist(id));
+                }
+            }
+            (MenuAction::OpenSaved, Target::RailFolders(dirs)) => {
+                if let Some(dir) = idx(arg).and_then(|i| dirs.get(i)) {
+                    self.show_page(Page::Folder(dir.clone()));
+                }
+            }
+            // From the rail's folder menu: the same choices as the + in the expanded sidebar.
+            (MenuAction::AddFolderMore, _) => {
+                let suggested = self.suggested_folders();
+                if suggested.is_empty() {
+                    self.add_folder_dialog();
+                } else {
+                    let target = Target::AddFolder(suggested);
+                    let items = self.menu_items(&target);
+                    self.reopen_menu(target, items);
+                }
+            }
+            (MenuAction::UnsaveFolder, _) => {
+                if let (Some(dir), Some(lib)) = (path, self.library.clone()) {
+                    if let Err(e) = lib.remove_saved_folder(&dir) {
+                        tracing::warn!("remove_saved_folder: {e}");
+                    }
+                    self.tree_expanded.remove(&dir);
+                    self.refresh_history();
+                }
+            }
+            (MenuAction::HideFolder, Target::HomeFolder(dir)) => {
+                let section = self.with_home(|h| h.folders.iter().position(|f| f.path == *dir));
+                if let Some(section) = section {
+                    self.hide_home_folder(section);
+                }
+            }
+            (MenuAction::Playlists, _) => {
+                let Some(p) = path else { return };
+                let (Some(lib), Some(media)) = (self.library.clone(), self.media_of(&p)) else {
+                    return;
+                };
+                let items = playlist_choices(&lib, &media);
+                self.reopen_menu(target, items);
+            }
+            (MenuAction::Playlist, _) => {
+                if let Some(p) = path {
+                    self.toggle_in_playlist(i64::from(arg), &p);
+                }
+            }
+            (MenuAction::NewPlaylist, _) => {
+                self.menu_input = Some(Input::NewPlaylist(path));
+                self.reopen_menu(
+                    target,
+                    vec![
+                        heading(MenuAction::NewPlaylist),
+                        field(MenuAction::NamePlaylist, ""),
+                    ],
+                );
+            }
+            (MenuAction::OpenPlaylist, _) => {
+                if let Some(id) = self.playlist_id(&target) {
+                    self.show_page(Page::Playlist(id));
+                }
+            }
+            (MenuAction::PlayAll, _) => {
+                if let Some(id) = self.playlist_id(&target) {
+                    self.play_playlist(id);
+                }
+            }
+            (MenuAction::MoveUp | MenuAction::MoveDown, Target::Playlist(id)) => {
+                let at = self.with_home(|h| h.playlists.iter().position(|p| p.id == *id));
+                if let Some(at) = at {
+                    self.move_playlist(at, move_target(action, at));
+                }
+            }
+            (MenuAction::MoveUp | MenuAction::MoveDown, Target::HomeVideo { path, .. }) => {
+                let at = self.with_home(|h| h.page_videos.iter().position(|e| e.path == *path));
+                if let Some(at) = at {
+                    self.move_page_video(at, move_target(action, at));
+                }
+            }
+            (MenuAction::RenamePlaylist, _) => {
+                if let Some(id) = self.playlist_id(&target) {
+                    let name = self.with_home(|h| {
+                        h.playlists
+                            .iter()
+                            .find(|p| p.id == id)
+                            .map(|p| p.name.clone())
+                            .unwrap_or_default()
+                    });
+                    self.menu_input = Some(Input::RenamePlaylist(id));
+                    self.reopen_menu(target, vec![field(MenuAction::NamePlaylist, &name)]);
+                }
+            }
+            (MenuAction::DeletePlaylist, _) => {
+                let items = vec![
+                    heading(MenuAction::AskDeletePlaylist),
+                    item(MenuAction::DeletePlaylistConfirm),
+                    item(MenuAction::Cancel),
+                ];
+                self.reopen_menu(target, items);
+            }
+            (MenuAction::DeletePlaylistConfirm, _) => {
+                if let (Some(id), Some(lib)) = (self.playlist_id(&target), self.library.clone()) {
+                    if let Err(e) = lib.delete_playlist(id) {
+                        tracing::warn!("delete_playlist: {e}");
+                    }
+                    // Leave its page for the Library if it's the one on screen; a playing video
+                    // keeps playing.
+                    if self.page == Page::Playlist(id) {
+                        self.replace_page(Page::Library);
+                    }
+                    self.refresh_history();
+                }
+            }
+            (MenuAction::RemoveFromPlaylist, _) => {
+                if let (Some(id), Some(p)) = (self.playlist_id(&target), path) {
+                    self.toggle_in_playlist(id, &p);
+                }
+            }
+            (MenuAction::Cancel, _) => {}
+            _ => tracing::debug!(
+                "menu action {} does not apply to {target:?}",
+                action.as_str()
+            ),
+        }
+    }
+
+    /// Says what a favorite change did (`result` is whether the video is a favorite now) and
+    /// refreshes the lists that show favorites. `what` names the change in the log.
+    fn finish_favorite(&self, what: &str, result: vuna_library::Result<bool>) {
+        match result {
+            Ok(on) => {
+                let ui = self.ui();
+                let strings = ui.global::<Strings>();
+                self.note(if on {
+                    strings.get_favorited()
+                } else {
+                    strings.get_unfavorited()
+                });
+                self.refresh_history();
+            }
+            Err(e) => tracing::warn!("{what}: {e}"),
+        }
+    }
+
+    /// `s`: star or unstar the visible video.
+    pub fn toggle_favorite_current(&mut self) {
+        let (Some(lib), Some(media)) = (self.library.clone(), self.tab().media.clone()) else {
+            return;
+        };
+        let path = self.tab().path.clone();
+        let result = lib.toggle_favorite(&media).and_then(|on| {
+            // In case it left the history while playing.
+            if let (true, Some(path)) = (on, &path) {
+                remember_path(&lib, &media, path)?;
+            }
+            Ok(on)
+        });
+        self.finish_favorite("toggle_favorite", result);
+    }
+
+    /// Opens the side panel on `list` (the folder or the chapters) with `row` in rename mode.
+    pub fn edit_panel_row(&self, list: PanelList, row: usize) {
+        let ui = self.ui();
+        ui.set_panel_tab(list.to_i32());
+        ui.set_panel_open(true);
+        ui.set_panel_edit_index(row as i32);
+        // Back to "none" so the next request triggers again.
+        let weak = ui.as_weak();
+        slint::Timer::single_shot(Duration::from_millis(400), move || {
+            if let Some(ui) = weak.upgrade() {
+                ui.set_panel_edit_index(-1);
+            }
+        });
+    }
+}
+
+/// Records where a video added to a playlist or the favorites lives, so those lists show it
+/// even if it was never opened. Canonicalized like `App::open_at` does before recording an
+/// open, so adding a file and opening it later store one path, not two spellings of it.
+pub(in crate::app) fn remember_path(
+    lib: &vuna_library::Library,
+    media: &MediaId,
+    path: &std::path::Path,
+) -> vuna_library::Result<()> {
+    let path = crate::folder::canonical(path);
+    lib.remember_path(media, &path)
+}

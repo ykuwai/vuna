@@ -5,12 +5,14 @@
 //! positions, and the page of the tab in front is copied into `App::page` when the tab comes to
 //! the front or navigates.
 
-use super::App;
+use super::{App, RETIRE_AFTER};
 use crate::Strings;
 use crate::browse::{self, BrowseTab, TabRef};
 use crate::home::Page;
+use crate::sync::MutexExt;
 use slint::ComponentHandle;
-use vuna_core::{BrowseKind, TabId};
+use std::time::{Duration, Instant};
+use vuna_core::{BrowseKind, PlayerCommand, TabId};
 
 /// A tab as the strip and the palette list it.
 pub struct StripEntry {
@@ -210,8 +212,7 @@ impl App {
                 .map(Page::Folder),
             3 => self
                 .home
-                .lock()
-                .unwrap()
+                .locked()
                 .page_folders
                 .get(index)
                 .map(|f| Page::Folder(f.path.clone())),
@@ -368,8 +369,7 @@ impl App {
             }
             Page::Playlist(id) => self
                 .home
-                .lock()
-                .unwrap()
+                .locked()
                 .playlists
                 .iter()
                 .find(|p| p.id == *id)
@@ -445,5 +445,82 @@ impl App {
                 )
             })
             .collect()
+    }
+
+    pub fn close_tab_at(&mut self, index: usize) {
+        if index >= self.tabs.len() {
+            return;
+        }
+        let was_active = index == self.active;
+        let old_active = self.active;
+        // The tab in front before this one comes back (by id: the indexes are about to move).
+        let back = (was_active && !self.showing_home)
+            .then(|| self.previous_tab_id(crate::browse::TabRef::Video(index)))
+            .flatten();
+        self.active = index;
+        self.save_position(true);
+        if let Some(path) = self.tabs[index].path.clone() {
+            let position = self.tabs[index].state.position;
+            self.closed_tabs.push((path, position));
+            if self.closed_tabs.len() > 20 {
+                self.closed_tabs.remove(0);
+            }
+        }
+        if self.tabs.len() > 1 {
+            let tab = self.tabs.remove(index);
+            tab.apply(PlayerCommand::Stop);
+            self.graveyard.push((Instant::now(), tab));
+            // A frame after the animation, so that the tab is retired even when nothing moves.
+            let ui = self.ui.clone();
+            slint::Timer::single_shot(RETIRE_AFTER + Duration::from_millis(20), move || {
+                if let Some(ui) = ui.upgrade() {
+                    ui.window().request_redraw();
+                }
+            });
+            self.active = if old_active > index {
+                old_active - 1
+            } else if was_active {
+                index.min(self.tabs.len() - 1)
+            } else {
+                old_active
+            };
+            if was_active && !self.showing_home {
+                match back.and_then(|id| self.tab_ref_by_id(id)) {
+                    Some(crate::browse::TabRef::Browse(i)) => self.show_browse(i),
+                    Some(crate::browse::TabRef::Video(i)) => {
+                        self.active = i;
+                        self.after_tab_switch();
+                    }
+                    None => self.after_tab_switch(),
+                }
+            } else {
+                self.sync();
+            }
+        } else {
+            // The last video: keep an empty tab and go back to the browse tabs.
+            self.tab_mut().reset_media();
+            self.apply(PlayerCommand::Stop);
+            self.go_home();
+        }
+    }
+
+    pub fn activate_tab(&mut self, index: usize) {
+        if index >= self.tabs.len() {
+            return;
+        }
+        if index == self.active && !self.showing_home {
+            return;
+        }
+        if self.showing_home {
+            self.save_browse_scroll();
+        } else {
+            // A tab going to the background keeps playing (D-058: the sound of a video goes on
+            // while another tab is browsed), only its position is saved. Playing tabs are saved
+            // again every few seconds by `save_position`, whichever tab is in front.
+            self.save_position(true);
+        }
+        self.active = index;
+        self.showing_home = false;
+        self.after_tab_switch();
     }
 }

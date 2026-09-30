@@ -8,6 +8,7 @@ use super::App;
 use crate::codes::PanelList;
 use crate::folder;
 use crate::home::{FolderSort, Page};
+use crate::sync::MutexExt;
 use std::path::PathBuf;
 use std::sync::atomic::Ordering;
 
@@ -98,7 +99,7 @@ impl App {
             return;
         };
         let files = {
-            let mut slot = self.folder.lock().unwrap();
+            let mut slot = self.folder.locked();
             let Some((d, files)) = slot.as_mut() else {
                 return;
             };

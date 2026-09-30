@@ -4,6 +4,7 @@
 use super::{ImageCache, cached_image, count_text, resume_text, set_model};
 use crate::app::App;
 use crate::home::{HomeData, Page, VideoEntry};
+use crate::sync::MutexExt;
 use crate::{AppWindow, RecentItem, Strings};
 use slint::ComponentHandle;
 use slint::{ModelRc, VecModel};
@@ -18,7 +19,7 @@ pub(super) fn apply_pending_scroll(app: &App) {
     if !app.showing_home {
         return;
     }
-    let loaded = app.home.lock().unwrap().page == app.page
+    let loaded = app.home.locked().page == app.page
         && app.view.home_applied_page.borrow().as_ref() == Some(&app.page);
     if !loaded && app.library.is_some() {
         return;
@@ -67,7 +68,7 @@ struct PageModels {
 pub(super) fn sync_history(app: &App) {
     let ui = app.ui();
     let strings = ui.global::<Strings>();
-    let home = app.home.lock().unwrap();
+    let home = app.home.locked();
     // Another page (also another folder) is rebuilt at once, before its data has arrived.
     let page_changed = app.view.home_applied_page.borrow().as_ref() != Some(&app.page);
     // Fade the content in when the page's identity changes: kind and location, in this tab.
@@ -442,8 +443,8 @@ fn crumb_items(crumbs: &[std::path::PathBuf]) -> Vec<crate::Crumb> {
 /// Sidebar folder tree: saved folders and the subfolders of expanded ones, flattened.
 pub(super) fn sync_tree(app: &App) {
     let ui = app.ui();
-    let saved = app.home.lock().unwrap().saved.clone();
-    let children = app.tree_children.lock().unwrap();
+    let saved = app.home.locked().saved.clone();
+    let children = app.tree_children.locked();
     let current_dir = app
         .current_path()
         .filter(|_| app.has_media())

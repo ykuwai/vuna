@@ -89,18 +89,16 @@ impl App {
         let started = Instant::now();
         let players: Vec<_> = ready.into_iter().map(Remains::release).collect();
         let renderers = started.elapsed();
-        let closing = std::thread::Builder::new()
-            .name("close-players".into())
-            .spawn(move || {
-                let started = Instant::now();
-                drop(players);
-                let closed = started.elapsed();
-                super::memory::return_freed_memory();
-                tracing::debug!(
-                    "players closed in {closed:?}, memory returned in {:?}",
-                    started.elapsed() - closed
-                );
-            });
+        let closing = crate::spawn::try_named("close-players", move || {
+            let started = Instant::now();
+            drop(players);
+            let closed = started.elapsed();
+            super::memory::return_freed_memory();
+            tracing::debug!(
+                "players closed in {closed:?}, memory returned in {:?}",
+                started.elapsed() - closed
+            );
+        });
         if let Err(e) = closing {
             tracing::warn!("closing players on the UI thread: {e}");
         }

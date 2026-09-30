@@ -12,6 +12,7 @@
 //! chained to the previous converter, records the requested value. The counter itself lives on a
 //! connection of our own (any client may set a counter), kept open as long as the window.
 
+use crate::sync::MutexExt;
 use slint::winit_030::winit;
 use std::sync::{Mutex, OnceLock};
 use std::time::Instant;
@@ -59,10 +60,9 @@ unsafe extern "C" fn on_client_message(
             let lo = message.data.get_long(2) as u64 & 0xffff_ffff;
             let hi = message.data.get_long(3) as u64 & 0xffff_ffff;
             let window = message.window as u32;
-            if let Ok(mut requests) = REQUESTS.lock() {
-                requests.retain(|(w, _, _)| *w != window);
-                requests.push((window, hi << 32 | lo, Instant::now()));
-            }
+            let mut requests = REQUESTS.locked();
+            requests.retain(|(w, _, _)| *w != window);
+            requests.push((window, hi << 32 | lo, Instant::now()));
         }
     }
     converted
@@ -181,7 +181,7 @@ impl WindowSync {
 
     /// The value of the window manager's latest unanswered request and when Xlib read it.
     pub fn take_request(&self) -> Option<(u64, Instant)> {
-        let mut requests = REQUESTS.lock().ok()?;
+        let mut requests = REQUESTS.locked();
         let at = requests.iter().position(|(w, _, _)| *w == self.window)?;
         let (_, value, read) = requests.swap_remove(at);
         Some((value, read))

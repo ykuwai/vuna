@@ -146,7 +146,7 @@ fn a_file_listed_under_another_spelling_of_its_folder_is_found() {
 fn trashed_files_leave_the_groups_and_a_group_of_one_disappears() {
     let d = Dupes::new();
     {
-        let mut i = lock(&d.inner);
+        let mut i = d.inner.locked();
         let groups = vec![
             group("big", &["/a/1.mp4", "/b/1.mp4", "/c/1.mp4"], 100),
             group("small", &["/a/2.mp4", "/b/2.mp4"], 10),

@@ -9,12 +9,7 @@ pub fn in_window(window: &winit::window::Window) -> Option<(f64, f64)> {
     query(window)
 }
 
-#[cfg(not(any(
-    target_os = "windows",
-    target_vendor = "apple",
-    target_os = "android",
-    target_arch = "wasm32"
-)))]
+#[cfg(x11_backend)]
 fn query(window: &winit::window::Window) -> Option<(f64, f64)> {
     use x11rb::protocol::xproto::ConnectionExt;
     let window = crate::x11_util::x11_window(window)?;

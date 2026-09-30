@@ -10,6 +10,7 @@ use crate::app::App;
 use crate::home::Page;
 use crate::mcp_host::{Request, StatusBoard};
 use crate::prefs::Prefs;
+use crate::sync::MutexExt;
 use crate::tab::PlaylistContext;
 use crate::{AppWindow, window};
 use slint::ComponentHandle;
@@ -227,7 +228,7 @@ pub fn activated(id: WindowId) -> bool {
         r.recent.touch(id);
         before
     });
-    shared().status.lock().unwrap().set_last_active(id);
+    shared().status.locked().set_last_active(id);
     before.is_some_and(|w| w != id)
 }
 
@@ -255,7 +256,7 @@ pub fn open(start: Start, placement: Placement) -> Result<WindowId, slint::Platf
         r.entries.push(entry.clone());
         r.recent.touch(id);
     });
-    shared.status.lock().unwrap().set_last_active(id);
+    shared.status.locked().set_last_active(id);
     entry.ui.show()?;
     window::ready(&entry);
     {
@@ -338,7 +339,7 @@ pub fn close(id: WindowId) {
         // The window used before this one takes the commands without a tab, here and in
         // `drain_mcp` alike.
         let shared = shared();
-        let mut board = shared.status.lock().unwrap();
+        let mut board = shared.status.locked();
         board.remove(id);
         if let Some(latest) = latest {
             board.set_last_active(latest);
@@ -385,7 +386,7 @@ pub fn shutdown() {
 /// names, or in the window used last.
 pub fn drain_mcp() {
     let shared = shared();
-    let requests: Vec<Request> = std::mem::take(&mut *shared.mcp_queue.lock().unwrap());
+    let requests: Vec<Request> = std::mem::take(&mut *shared.mcp_queue.locked());
     for request in requests {
         let target = request
             .tab()
@@ -408,7 +409,7 @@ pub fn drain_mcp() {
 /// Files from a later launch (`vuna file.mp4`): they open in the window used last, or in a new
 /// window with `--new-window`, which comes to the front.
 pub fn handoff() {
-    let batches: Vec<Handoff> = std::mem::take(&mut *shared().handoff.lock().unwrap());
+    let batches: Vec<Handoff> = std::mem::take(&mut *shared().handoff.locked());
     for (paths, new_window) in batches {
         let target = if new_window { None } else { last_active() };
         match target {

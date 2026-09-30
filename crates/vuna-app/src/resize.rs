@@ -26,30 +26,15 @@ use std::rc::Rc;
 use std::time::{Duration, Instant};
 use trace::Answer;
 
-#[cfg(not(any(
-    target_os = "windows",
-    target_vendor = "apple",
-    target_os = "android",
-    target_arch = "wasm32"
-)))]
+#[cfg(x11_backend)]
 use crate::x11_sync::WindowSync;
 
 /// Other systems have no such protocol (Windows and macOS resize in step with the app's own
 /// drawing; Wayland compositors use the app's frame callbacks and buffer sizes).
-#[cfg(any(
-    target_os = "windows",
-    target_vendor = "apple",
-    target_os = "android",
-    target_arch = "wasm32"
-))]
+#[cfg(not(x11_backend))]
 struct WindowSync;
 
-#[cfg(any(
-    target_os = "windows",
-    target_vendor = "apple",
-    target_os = "android",
-    target_arch = "wasm32"
-))]
+#[cfg(not(x11_backend))]
 impl WindowSync {
     fn attach(_: &winit::window::Window) -> Option<Self> {
         None

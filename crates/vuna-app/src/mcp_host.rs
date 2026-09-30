@@ -3,6 +3,7 @@
 //! holds the tab they name, or to the window used last (D-062).
 
 use crate::app::App;
+use crate::sync::MutexExt;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Mutex};
@@ -140,7 +141,7 @@ impl AppHost {
         make: impl FnOnce(Sender<Result<T, String>>) -> Request,
     ) -> Result<T, String> {
         let (tx, rx) = channel();
-        self.queue.lock().unwrap().push(make(tx));
+        self.queue.locked().push(make(tx));
         // Whichever window holds the tab runs it (see `windows::drain_mcp`).
         slint::invoke_from_event_loop(crate::windows::drain_mcp)
             .map_err(|_| "vuna is shutting down".to_string())?;
@@ -163,7 +164,7 @@ impl Host for AppHost {
     }
 
     fn status(&self) -> AppStatus {
-        self.status.lock().unwrap().merged()
+        self.status.locked().merged()
     }
 
     fn apply(&self, tab: Option<TabId>, cmd: PlayerCommand) -> Result<(), String> {

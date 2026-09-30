@@ -5,6 +5,7 @@
 
 use super::App;
 use crate::folder;
+use crate::sync::MutexExt;
 use std::path::{Path, PathBuf};
 use vuna_core::TabId;
 
@@ -79,12 +80,12 @@ impl App {
         let library = self.library.clone();
         let pending = self.pending_autoplay.clone();
         let ui = self.ui.clone();
-        std::thread::spawn(move || {
+        crate::spawn::named("vuna-autoplay-next", move || {
             let list = folder::list_folder(library.as_deref(), &dir, sort, Some(&from));
             // The listing has already left out the videos marked not interested (D-034).
             let next = folder::next_in_folder(&list.files, &from, Path::is_file, |_| false);
             log_choice(&from, next.as_deref());
-            pending.lock().unwrap().push(Next {
+            pending.locked().push(Next {
                 tab: id,
                 from,
                 next,
@@ -96,14 +97,13 @@ impl App {
     fn push_chosen(&mut self, tab: TabId, from: PathBuf, next: Option<PathBuf>) {
         log_choice(&from, next.as_deref());
         self.pending_autoplay
-            .lock()
-            .unwrap()
+            .locked()
             .push(Next { tab, from, next });
     }
 
     /// Opens the chosen videos in their tabs, in place of the ones that ended.
     fn start_chosen(&mut self) {
-        let chosen: Vec<Next> = std::mem::take(&mut *self.pending_autoplay.lock().unwrap());
+        let chosen: Vec<Next> = std::mem::take(&mut *self.pending_autoplay.locked());
         for Next { tab, from, next } in chosen {
             let Some(index) = self.tabs.iter().position(|t| t.id == tab) else {
                 continue;

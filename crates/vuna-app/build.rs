@@ -1,4 +1,17 @@
 fn main() {
+    // The window backends that talk to an X server: every target except Windows, Apple systems,
+    // Android and wasm. Build scripts see the target only through these variables.
+    println!("cargo::rustc-check-cfg=cfg(x11_backend)");
+    let target = |name: &str| std::env::var(name).unwrap_or_default();
+    let (os, vendor, arch) = (
+        target("CARGO_CFG_TARGET_OS"),
+        target("CARGO_CFG_TARGET_VENDOR"),
+        target("CARGO_CFG_TARGET_ARCH"),
+    );
+    if os != "windows" && vendor != "apple" && os != "android" && arch != "wasm32" {
+        println!("cargo::rustc-cfg=x11_backend");
+    }
+
     let config = slint_build::CompilerConfiguration::new()
         .with_style("fluent-dark".into())
         .with_bundled_translations(concat!(env!("CARGO_MANIFEST_DIR"), "/../../locales"));

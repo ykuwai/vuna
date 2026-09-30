@@ -1,0 +1,726 @@
+//! What was right-clicked and which rows the menu shows for it.
+
+use super::{MenuAction, MenuKind};
+use crate::ContextItem;
+use crate::app::App;
+use crate::codes::{PanelList, Section};
+use crate::home::Page;
+use crate::sync::MutexExt;
+use slint::{ModelRc, VecModel};
+use std::path::{Path, PathBuf};
+use vuna_core::{Clock, MediaId, TabId};
+
+/// What a menu was opened on, by identity rather than by row: lists can change while the
+/// menu is open (a download finishing in the folder, thumbnails arriving), and an action must
+/// never land on a different item.
+#[derive(Clone, Debug)]
+pub enum Target {
+    /// The playing video, at the moment that was right-clicked.
+    Video {
+        time: f64,
+    },
+    /// A card or row on Home: `section` as in [`App::home_video`].
+    HomeVideo {
+        section: Section,
+        /// Its card, for renaming in place (see CardEdit).
+        index: usize,
+        path: PathBuf,
+    },
+    /// A folder section on Home.
+    HomeFolder(PathBuf),
+    /// Side panel rows: a file in the same folder, a chapter, a queued video.
+    PanelFile(PathBuf),
+    Chapter {
+        time: f64,
+        bookmark: Option<i64>,
+    },
+    Queued(PathBuf),
+    Tab(TabId),
+    /// A browse tab in the strip (D-056).
+    BrowseTab(TabId),
+    /// A folder in the sidebar tree.
+    Tree(PathBuf),
+    /// A playlist in the sidebar.
+    Playlist(i64),
+    /// The sidebar's "add a folder" button: the suggested folders it offered.
+    AddFolder(Vec<PathBuf>),
+    /// The folder button of the icon rail: the saved folders it listed.
+    RailFolders(Vec<PathBuf>),
+    /// The playlist button of the icon rail: the playlists it listed.
+    RailPlaylists(Vec<i64>),
+    /// The + next to "Playlists": a name for a new, empty playlist.
+    CreatePlaylist,
+    /// A copy on the duplicates page (D-069).
+    DupeCopy(PathBuf),
+}
+
+/// What the text typed into the menu is for.
+#[derive(Clone, Debug)]
+pub enum Input {
+    /// A new playlist, with the video to put in it first.
+    NewPlaylist(Option<PathBuf>),
+    RenamePlaylist(i64),
+    /// A new name for this video file (the extension is kept unless another one is typed).
+    RenameFile(PathBuf),
+}
+
+/// The shortcut shown next to "Copy frame" and "Copy path".
+const COPY_FRAME_HINT: &str = if cfg!(target_os = "macos") {
+    "⌘C"
+} else {
+    "Ctrl+C"
+};
+const COPY_PATH_HINT: &str = if cfg!(target_os = "macos") {
+    "⌘⇧C"
+} else {
+    "Ctrl+Shift+C"
+};
+
+pub(super) fn item(action: MenuAction) -> ContextItem {
+    ContextItem {
+        action: action.as_str().into(),
+        ..Default::default()
+    }
+}
+
+pub(super) fn heading(action: MenuAction) -> ContextItem {
+    ContextItem {
+        kind: 1,
+        ..item(action)
+    }
+}
+
+/// A one-line heading.
+fn caption(action: MenuAction) -> ContextItem {
+    ContextItem {
+        kind: 3,
+        ..item(action)
+    }
+}
+
+pub(super) fn field(action: MenuAction, text: &str) -> ContextItem {
+    ContextItem {
+        kind: 2,
+        text: text.into(),
+        ..item(action)
+    }
+}
+
+/// An item with a right-aligned time or shortcut.
+fn hinted(action: MenuAction, hint: impl Into<slint::SharedString>) -> ContextItem {
+    ContextItem {
+        hint: hint.into(),
+        ..item(action)
+    }
+}
+
+/// An item with a divider above it.
+fn after_line(action: MenuAction) -> ContextItem {
+    ContextItem {
+        separator: true,
+        ..item(action)
+    }
+}
+
+/// An item that has a divider above it unless it is the `first` of its menu.
+fn divided(action: MenuAction, first: bool) -> ContextItem {
+    ContextItem {
+        separator: !first,
+        ..item(action)
+    }
+}
+
+/// "Move up" / "Move down" for the item at `at` of `count`, where it can move.
+fn move_items(at: Option<usize>, count: usize) -> Vec<ContextItem> {
+    let Some(at) = at else { return Vec::new() };
+    let mut items = Vec::new();
+    if at > 0 {
+        items.push(item(MenuAction::MoveUp));
+    }
+    if at + 1 < count {
+        items.push(item(MenuAction::MoveDown));
+    }
+    items
+}
+
+/// Where the item at `at` goes for "Move up" or "Move down".
+pub(super) fn move_target(action: MenuAction, at: usize) -> usize {
+    if action == MenuAction::MoveUp {
+        at.saturating_sub(1)
+    } else {
+        at + 1
+    }
+}
+
+/// The name of a file without its extension, for the rename field.
+pub(super) fn file_stem(path: &Path) -> String {
+    path.file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
+impl App {
+    /// Called when an element asks for its menu (`kind` and `a`/`b` as sent by the UI). `x`, `y`
+    /// are window coordinates of the click.
+    pub fn open_menu(&mut self, kind: MenuKind, a: i32, b: i32, x: f32, y: f32) {
+        let Some(target) = self.menu_target_of(kind, a, b) else {
+            return;
+        };
+        let items = self.menu_items(&target);
+        if items.is_empty() {
+            return;
+        }
+        self.menu_input = match target {
+            Target::CreatePlaylist => Some(Input::NewPlaylist(None)),
+            _ => None,
+        };
+        let ui = self.ui();
+        ui.set_menu_items(ModelRc::new(VecModel::from(items)));
+        ui.set_menu_x(x);
+        ui.set_menu_y(y);
+        ui.set_menu_open(true);
+        self.menu_target = Some(target);
+    }
+
+    /// What the click named by `kind`, `a` and `b` is on, if it is still there.
+    fn menu_target_of(&self, kind: MenuKind, a: i32, b: i32) -> Option<Target> {
+        let index = usize::try_from(b).unwrap_or(usize::MAX);
+        let first = usize::try_from(a).unwrap_or(usize::MAX);
+        Some(match kind {
+            MenuKind::Video => Target::Video {
+                time: self.state().position,
+            },
+            MenuKind::Item => match Section::from_i32(a)? {
+                // The Library page's queue strip: the same actions as the queue panel.
+                Section::Queue => Target::Queued(self.queue.get(index)?.clone()),
+                section => Target::HomeVideo {
+                    section,
+                    index,
+                    path: self.home_video(section, index)?,
+                },
+            },
+            MenuKind::DupeCopy => Target::DupeCopy(self.dupe_copy_path(first, index)?),
+            MenuKind::HomeFolder => Target::HomeFolder(
+                self.with_home(|h| h.folders.get(first).map(|f| f.path.clone()))?,
+            ),
+            MenuKind::Panel => match PanelList::from_i32(a) {
+                Some(PanelList::Folder) => Target::PanelFile(self.siblings().0.get(index)?.clone()),
+                Some(PanelList::Chapters) => {
+                    let markers = self.tab().markers();
+                    let m = markers.get(index)?;
+                    Target::Chapter {
+                        time: m.time,
+                        bookmark: m.bookmark,
+                    }
+                }
+                Some(PanelList::Queue) | None => Target::Queued(self.queue.get(index)?.clone()),
+            },
+            // The strip names tabs by id (see `view::tabs::sync_tabs`).
+            MenuKind::Tab => match self.open_tab_by_id(a as TabId) {
+                Some(i) => Target::Tab(self.tabs[i].id),
+                None if self.browse.iter().any(|t| t.id == a as TabId) => {
+                    Target::BrowseTab(a as TabId)
+                }
+                None => return None,
+            },
+            MenuKind::Tree => Target::Tree(self.view.tree_rows.borrow().get(first)?.clone()),
+            // A subfolder tile on a folder page: the same actions as in the tree.
+            MenuKind::Subfolder => {
+                Target::Tree(self.with_home(|h| h.page_folders.get(first).map(|f| f.path.clone()))?)
+            }
+            MenuKind::Playlist => Target::Playlist(self.playlist_at(first)?),
+            // The more button on a playlist's page.
+            MenuKind::ThisPlaylist => match self.page {
+                Page::Playlist(id) => Target::Playlist(id),
+                _ => return None,
+            },
+            MenuKind::AddFolder => {
+                let suggested = self.suggested_folders();
+                // Nothing left to suggest: straight to the folder picker.
+                if suggested.is_empty() {
+                    self.add_folder_dialog();
+                    return None;
+                }
+                Target::AddFolder(suggested)
+            }
+            MenuKind::RailPlaylists => Target::RailPlaylists(
+                self.with_home(|h| h.playlists.iter().map(|p| p.id).collect()),
+            ),
+            MenuKind::CreatePlaylist => Target::CreatePlaylist,
+            MenuKind::RailFolders => Target::RailFolders(self.saved_dirs()),
+        })
+    }
+
+    /// The folders the sidebar's "add a folder" offers.
+    pub(super) fn suggested_folders(&self) -> Vec<PathBuf> {
+        self.with_home(|h| h.suggested.iter().map(|(p, _)| p.clone()).collect())
+    }
+
+    /// The file or folder a target refers to, if any.
+    pub(super) fn target_path(&self, target: &Target) -> Option<PathBuf> {
+        match target {
+            Target::Video { .. } => self.current_path(),
+            Target::HomeVideo { path, .. }
+            | Target::HomeFolder(path)
+            | Target::PanelFile(path)
+            | Target::Queued(path)
+            | Target::DupeCopy(path)
+            | Target::Tree(path) => Some(path.clone()),
+            Target::Tab(id) => self.tab_by_id(*id).and_then(|i| self.tabs[i].path.clone()),
+            Target::Chapter { .. }
+            | Target::Playlist(_)
+            | Target::BrowseTab(_)
+            | Target::AddFolder(_)
+            | Target::RailFolders(_)
+            | Target::RailPlaylists(_)
+            | Target::CreatePlaylist => None,
+        }
+    }
+
+    pub(super) fn tab_by_id(&self, id: TabId) -> Option<usize> {
+        self.tabs.iter().position(|t| t.id == id)
+    }
+
+    /// The fingerprint of a file, from what we already know or computed now (a few MB read:
+    /// only for an action the user chose, never just to show a menu).
+    pub(in crate::app) fn media_of(&self, path: &std::path::Path) -> Option<MediaId> {
+        self.known_media(path)
+            .or_else(|| vuna_library::fingerprint(path).ok())
+    }
+
+    /// The fingerprint if a tab, Home or the side panel already computed it.
+    fn known_media(&self, path: &std::path::Path) -> Option<MediaId> {
+        if let Some(t) = self
+            .tabs
+            .iter()
+            .find(|t| t.path.as_deref() == Some(path) && t.media.is_some())
+        {
+            return t.media.clone();
+        }
+        {
+            let mut home = self.home.locked();
+            if let Some(e) = home
+                .all_entries_mut()
+                .find(|e| e.path == path && e.media.is_some())
+            {
+                return e.media.clone();
+            }
+        }
+        self.sibling_thumbs
+            .locked()
+            .get(path)
+            .and_then(|e| e.media.clone())
+    }
+
+    /// For the menu's label: a file on a slow drive must not freeze the menu, so a file whose
+    /// fingerprint isn't known yet counts as not starred (it can't be starred without one).
+    fn is_favorite(&self, path: &std::path::Path) -> bool {
+        match (&self.library, self.known_media(path)) {
+            (Some(lib), Some(id)) => lib.is_favorite(&id).unwrap_or(false),
+            _ => false,
+        }
+    }
+
+    /// "Favorite" or its undo, as the file stands now.
+    fn favorite_action(&self, path: &Path) -> MenuAction {
+        if self.is_favorite(path) {
+            MenuAction::Unfavorite
+        } else {
+            MenuAction::Favorite
+        }
+    }
+
+    /// For the menu's label, like [`App::is_favorite`], but also by path: a folder page's files
+    /// have no fingerprint until their thumbnail is made, and the path of a marked video is
+    /// remembered when it is marked.
+    fn is_not_interested(&self, path: &std::path::Path) -> bool {
+        let Some(lib) = &self.library else {
+            return false;
+        };
+        let marked = crate::home::NotInterested::load(lib);
+        self.known_media(path)
+            .is_some_and(|id| marked.has_media(&id))
+            || marked.has_path(path)
+    }
+
+    /// "Not interested" or its undo, in a group of its own at the end: rarely wanted, never
+    /// in the way (D-034).
+    fn not_interested_item(&self, path: &std::path::Path) -> ContextItem {
+        after_line(if self.is_not_interested(path) {
+            MenuAction::Interested
+        } else {
+            MenuAction::NotInterested
+        })
+    }
+
+    /// Anything is playing (or paused) in a tab, so a queue makes sense.
+    pub(in crate::app) fn has_player(&self) -> bool {
+        !self.open_tab_indices().is_empty()
+    }
+
+    /// Actions for a video file: play, queue, favorite, then path actions.
+    fn video_items(&self, path: &std::path::Path, play: &[MenuAction]) -> Vec<ContextItem> {
+        let mut items: Vec<ContextItem> = play.iter().map(|&a| item(a)).collect();
+        if self.has_player() && self.current_path().as_deref() != Some(path) {
+            items.push(after_line(MenuAction::PlayNext));
+            items.push(item(MenuAction::Queue));
+        }
+        items.push(after_line(self.favorite_action(path)));
+        items.push(item(MenuAction::Playlists));
+        items.push(after_line(MenuAction::RenameFile));
+        items.push(item(MenuAction::CopyPath));
+        items.push(item(MenuAction::Reveal));
+        // The same file is in other places too (D-069): they can be listed.
+        if crate::dupes::copies_of(path) >= 2 {
+            items.push(item(MenuAction::Locations));
+        }
+        items
+    }
+
+    pub(super) fn menu_items(&self, target: &Target) -> Vec<ContextItem> {
+        let path = self.target_path(target);
+        match target {
+            Target::Video { time } => self.playing_video_items(*time, path),
+            Target::HomeVideo { section, .. } => self.home_video_items(*section, path),
+            Target::PanelFile(_) => {
+                let Some(path) = path else { return Vec::new() };
+                let mut items = if self.current_path().as_deref() == Some(path.as_path()) {
+                    self.video_items(&path, &[])
+                } else {
+                    self.video_items(&path, &[MenuAction::Play, MenuAction::PlayNewTab])
+                };
+                // The row renames itself in place; not the menu's own field.
+                items.retain(|i| i.action != MenuAction::RenameFile.as_str());
+                items.push(after_line(MenuAction::Rename));
+                items.push(self.not_interested_item(&path));
+                if let Some(first) = items.first_mut() {
+                    first.separator = false;
+                }
+                items
+            }
+            Target::Queued(_) => {
+                let Some(path) = path else { return Vec::new() };
+                vec![
+                    item(MenuAction::Play),
+                    item(MenuAction::Unqueue),
+                    after_line(self.favorite_action(&path)),
+                    item(MenuAction::Playlists),
+                    after_line(MenuAction::CopyPath),
+                    item(MenuAction::Reveal),
+                    self.not_interested_item(&path),
+                ]
+            }
+            Target::DupeCopy(_) => {
+                if path.is_none() {
+                    return Vec::new();
+                }
+                vec![
+                    item(MenuAction::Play),
+                    after_line(MenuAction::CopyPath),
+                    item(MenuAction::Reveal),
+                ]
+            }
+            Target::Chapter { time, bookmark } => self.chapter_items(*time, *bookmark),
+            Target::Tab(id) => self.tab_items(*id),
+            Target::BrowseTab(id) => self.browse_tab_items(*id),
+            Target::HomeFolder(_) => {
+                let Some(dir) = path else { return Vec::new() };
+                let mut items = vec![
+                    item(MenuAction::OpenFolder),
+                    item(MenuAction::OpenFolderNewTab),
+                ];
+                if !self.is_saved_folder(&dir) {
+                    items.push(item(MenuAction::SaveFolder));
+                }
+                items.push(item(MenuAction::HideFolder));
+                items.push(after_line(MenuAction::CopyPath));
+                items.push(item(MenuAction::Reveal));
+                items
+            }
+            Target::Playlist(id) => self.playlist_menu_items(*id),
+            Target::Tree(_) => {
+                let Some(dir) = path else { return Vec::new() };
+                let mut items = vec![
+                    item(MenuAction::OpenFolder),
+                    item(MenuAction::OpenFolderNewTab),
+                ];
+                if self.is_saved_folder(&dir) {
+                    items.push(item(MenuAction::UnsaveFolder));
+                } else {
+                    items.push(item(MenuAction::SaveFolder));
+                }
+                items.push(after_line(MenuAction::CopyPath));
+                items.push(item(MenuAction::Reveal));
+                items
+            }
+            Target::AddFolder(dirs) => {
+                let mut items = vec![caption(MenuAction::SuggestedFolders)];
+                items.extend(dirs.iter().enumerate().map(|(i, dir)| ContextItem {
+                    text: crate::folder::file_name(dir).into(),
+                    arg: i as i32,
+                    ..item(MenuAction::AddSuggested)
+                }));
+                items.push(after_line(MenuAction::ChooseFolder));
+                items
+            }
+            Target::CreatePlaylist => vec![
+                heading(MenuAction::NewPlaylist),
+                field(MenuAction::NamePlaylist, ""),
+            ],
+            Target::RailPlaylists(ids) => {
+                let home = self.home.locked();
+                let mut items = vec![caption(MenuAction::PlaylistsHeading)];
+                items.extend(ids.iter().enumerate().filter_map(|(i, id)| {
+                    let p = home.playlists.iter().find(|p| p.id == *id)?;
+                    Some(ContextItem {
+                        text: p.name.as_str().into(),
+                        arg: i as i32,
+                        checked: self.showing_home && self.page == Page::Playlist(*id),
+                        ..item(MenuAction::OpenPlaylistRow)
+                    })
+                }));
+                items.push(divided(MenuAction::NewPlaylist, ids.is_empty()));
+                items
+            }
+            Target::RailFolders(dirs) => {
+                let mut items = vec![caption(MenuAction::SavedFolders)];
+                items.extend(dirs.iter().enumerate().map(|(i, dir)| ContextItem {
+                    text: crate::folder::file_name(dir).into(),
+                    arg: i as i32,
+                    checked: self.showing_home && self.page == Page::Folder(dir.clone()),
+                    ..item(MenuAction::OpenSaved)
+                }));
+                items.push(divided(MenuAction::AddFolderMore, dirs.is_empty()));
+                items
+            }
+        }
+    }
+
+    /// The folder is one of the sidebar's own.
+    fn is_saved_folder(&self, dir: &Path) -> bool {
+        self.with_home(|h| h.saved.iter().any(|(p, _)| p == dir))
+    }
+
+    /// The video being played, at the moment that was right-clicked.
+    fn playing_video_items(&self, time: f64, path: Option<PathBuf>) -> Vec<ContextItem> {
+        let Some(path) = path else { return Vec::new() };
+        let at = Clock(time).to_string();
+        vec![
+            item(MenuAction::Thumbnail),
+            hinted(MenuAction::Chapter, at.clone()),
+            hinted(MenuAction::CopyTime, at),
+            hinted(MenuAction::CopyFrame, COPY_FRAME_HINT),
+            after_line(self.favorite_action(&path)),
+            after_line(MenuAction::RenameFile),
+            hinted(MenuAction::CopyPath, COPY_PATH_HINT),
+            item(MenuAction::Reveal),
+            self.not_interested_item(&path),
+        ]
+    }
+
+    /// A card or row on Home or in a list page.
+    fn home_video_items(&self, section: Section, path: Option<PathBuf>) -> Vec<ContextItem> {
+        let Some(path) = path else { return Vec::new() };
+        let mut items = self.video_items(&path, &[MenuAction::Play]);
+        if section == Section::PageGrid && matches!(self.page, Page::Playlist(_)) {
+            let (at, count) = self.with_home(|home| {
+                let at = home.page_videos.iter().position(|e| e.path == path);
+                (at, home.page_videos.len())
+            });
+            let mut moves = move_items(at, count);
+            if let Some(first) = moves.first_mut() {
+                first.separator = true;
+            }
+            items.extend(moves);
+            items.push(after_line(MenuAction::RemoveFromPlaylist));
+        }
+        items.push(self.not_interested_item(&path));
+        // Together, the two ways to see less of a video.
+        let history = section == Section::Recent
+            || (section == Section::PageGrid && self.page == Page::History);
+        if history {
+            items.push(item(MenuAction::RemoveHistory));
+        }
+        items
+    }
+
+    fn chapter_items(&self, time: f64, bookmark: Option<i64>) -> Vec<ContextItem> {
+        let mut items = vec![hinted(MenuAction::Jump, Clock(time).to_string())];
+        // Chapters from the file itself can't be changed.
+        let mark = bookmark.and_then(|id| self.tab().bookmarks.iter().find(|b| b.id == id));
+        if let Some(b) = mark {
+            items.push(item(if b.favorite {
+                MenuAction::UnstarChapter
+            } else {
+                MenuAction::StarChapter
+            }));
+        }
+        if bookmark.is_some() {
+            items.push(item(MenuAction::Rename));
+            items.push(after_line(MenuAction::RemoveChapter));
+        }
+        items
+    }
+
+    fn tab_items(&self, id: TabId) -> Vec<ContextItem> {
+        let i = self.tab_by_id(id).unwrap_or(usize::MAX);
+        // Per-tab mute (the tab keeps playing, D-058); the state is that tab's mpv `mute`.
+        let muted = self.tabs.get(i).is_some_and(|t| t.state.muted);
+        let mut items = vec![
+            item(if muted {
+                MenuAction::UnmuteTab
+            } else {
+                MenuAction::MuteTab
+            }),
+            after_line(MenuAction::CloseTab),
+        ];
+        if self.open_tab_indices().len() > 1 {
+            items.push(item(MenuAction::CloseOthers));
+        }
+        if !self.closed_tabs.is_empty() {
+            items.push(item(MenuAction::ReopenTab));
+        }
+        items.push(after_line(MenuAction::MoveToNewWindow));
+        if self.tabs.get(i).is_some_and(|t| t.path.is_some()) {
+            items.push(after_line(MenuAction::CopyPath));
+            items.push(item(MenuAction::Reveal));
+        }
+        items
+    }
+
+    fn browse_tab_items(&self, id: TabId) -> Vec<ContextItem> {
+        let mut items = Vec::new();
+        let closable = self
+            .browse
+            .iter()
+            .position(|t| t.id == id)
+            .is_some_and(|i| i > 0);
+        if closable {
+            items.push(item(MenuAction::CloseTab));
+        }
+        items.push(divided(MenuAction::NewTab, items.is_empty()));
+        items.push(item(MenuAction::NewWindow));
+        // The permanent Home stays in its window.
+        if closable {
+            items.push(item(MenuAction::MoveToNewWindow));
+        }
+        items
+    }
+
+    fn playlist_menu_items(&self, id: i64) -> Vec<ContextItem> {
+        let (at, count, empty) = self.with_home(|home| {
+            let at = home.playlists.iter().position(|p| p.id == id);
+            let empty = at.is_some_and(|i| home.playlists[i].count == 0);
+            (at, home.playlists.len(), empty)
+        });
+        let mut items = Vec::new();
+        // On its own page, "Open" would do nothing.
+        if !(self.showing_home && self.page == Page::Playlist(id)) {
+            items.push(item(MenuAction::OpenPlaylist));
+        }
+        items.push(item(MenuAction::OpenPlaylistNewTab));
+        if !empty {
+            items.push(item(MenuAction::PlayAll));
+        }
+        items.push(after_line(MenuAction::RenamePlaylist));
+        if let Some(first) = items.first_mut() {
+            first.separator = false;
+        }
+        items.extend(move_items(at, count));
+        items.push(after_line(MenuAction::DeletePlaylist));
+        items
+    }
+
+    /// Replaces the open menu's items (a second step: pick a playlist, type a name, confirm).
+    pub(super) fn reopen_menu(&mut self, target: Target, items: Vec<ContextItem>) {
+        let ui = self.ui();
+        ui.set_menu_items(ModelRc::new(VecModel::from(items)));
+        ui.set_menu_open(true);
+        self.menu_target = Some(target);
+    }
+
+    pub(super) fn playlist_id(&self, target: &Target) -> Option<i64> {
+        match *target {
+            Target::Playlist(id) => Some(id),
+            _ => match self.page {
+                Page::Playlist(id) => Some(id),
+                _ => None,
+            },
+        }
+    }
+
+    /// The second step of "Locations": every place the file is in, one per row.
+    pub(super) fn locations_items(&self, file: &Path) -> Vec<ContextItem> {
+        let home = crate::app::home_dir();
+        let roots = self.saved_roots();
+        let mut items = vec![caption(MenuAction::LocationsHeading)];
+        items.extend(
+            crate::dupes::locations(file)
+                .iter()
+                .enumerate()
+                .map(|(i, c)| {
+                    let folder = crate::dupes::short_folder(c, &roots, home.as_deref(), 30);
+                    ContextItem {
+                        text: format!(
+                            "{folder}{}{}",
+                            std::path::MAIN_SEPARATOR,
+                            crate::folder::file_name(c)
+                        )
+                        .into(),
+                        arg: i as i32,
+                        checked: c == file,
+                        ..item(MenuAction::RevealCopy)
+                    }
+                }),
+        );
+        items
+    }
+}
+
+/// The playlists to put a video in, each ticked if the video is in it, and "New playlist".
+pub(super) fn playlist_choices(lib: &vuna_library::Library, media: &MediaId) -> Vec<ContextItem> {
+    let inside = lib.playlists_containing(media).unwrap_or_default();
+    let mut items: Vec<ContextItem> = lib
+        .playlists()
+        .unwrap_or_default()
+        .iter()
+        .map(|pl| ContextItem {
+            text: pl.name.as_str().into(),
+            arg: pl.id as i32,
+            checked: inside.contains(&pl.id),
+            ..item(MenuAction::Playlist)
+        })
+        .collect();
+    items.push(divided(MenuAction::NewPlaylist, items.is_empty()));
+    items
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn menu_names_round_trip() {
+        for &action in MenuAction::ALL {
+            assert_eq!(action.as_str().parse(), Ok(action));
+        }
+        for &kind in MenuKind::ALL {
+            assert_eq!(kind.as_str().parse(), Ok(kind));
+        }
+        assert_eq!("no-such-action".parse::<MenuAction>(), Err(()));
+        assert_eq!("".parse::<MenuKind>(), Err(()));
+    }
+
+    #[test]
+    fn moving_stays_at_the_top() {
+        assert_eq!(move_target(MenuAction::MoveUp, 0), 0);
+        assert_eq!(move_target(MenuAction::MoveUp, 3), 2);
+        assert_eq!(move_target(MenuAction::MoveDown, 3), 4);
+    }
+
+    #[test]
+    fn a_divider_only_after_something() {
+        assert!(!divided(MenuAction::NewTab, true).separator);
+        assert!(divided(MenuAction::NewTab, false).separator);
+    }
+}

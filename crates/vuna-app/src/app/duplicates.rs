@@ -8,6 +8,7 @@ use crate::codes::DupeSort;
 use crate::dupes::{self, GroupView, Status};
 use crate::folder::file_name;
 use crate::home::Page;
+use crate::sync::MutexExt;
 use crate::{DupeCopyItem, DupeGroupItem, DupeState, Strings};
 use slint::platform::Key;
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
@@ -389,7 +390,7 @@ impl App {
             Err(refusal) => return self.dupe_refused(&refusal),
         };
         let (done, ui, group) = (self.dupes.done.clone(), self.ui.clone(), g.group.clone());
-        std::thread::spawn(move || {
+        crate::spawn::named("vuna-cleanup", move || {
             let outcome = vuna_library::execute_cleanup(
                 &lib,
                 &group,
@@ -398,7 +399,7 @@ impl App {
                 &|p| dupes::get().is_open(p),
                 &AtomicBool::new(false),
             );
-            done.lock().unwrap().push(Done { plan, outcome });
+            done.locked().push(Done { plan, outcome });
             super::notify::tick(&ui);
         });
     }
@@ -416,7 +417,7 @@ impl App {
     /// Cleanups that ended (from `App::sync`): tell the user, and bring the page and the cards
     /// up to date without waiting for another scan.
     pub(super) fn finish_dupe_cleanups(&mut self) {
-        let done: Vec<Done> = std::mem::take(&mut *self.dupes.done.lock().unwrap());
+        let done: Vec<Done> = std::mem::take(&mut *self.dupes.done.locked());
         for d in done {
             let ui = self.ui();
             let strings = ui.global::<Strings>();

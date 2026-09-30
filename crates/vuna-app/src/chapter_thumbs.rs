@@ -4,12 +4,13 @@
 //! cache directory, so reopening a video shows them at once.
 
 use crate::png_cache::{self, Frame};
+use crate::sync::MutexExt;
 use slint::{Image, Rgba8Pixel, SharedPixelBuffer};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
-use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::sync::{Arc, Condvar, Mutex};
 use std::time::Duration;
 use vuna_core::MediaId;
 use vuna_player::Thumbnailer;
@@ -42,12 +43,6 @@ struct Shared {
     cond: Condvar,
 }
 
-impl Shared {
-    fn lock(&self) -> MutexGuard<'_, State> {
-        self.state.lock().unwrap_or_else(|e| e.into_inner())
-    }
-}
-
 /// The frames of one video's chapters. Lives on the UI thread; the worker only fills `shared`.
 pub struct ChapterThumbs {
     path: PathBuf,
@@ -63,12 +58,9 @@ impl ChapterThumbs {
         let shared = Arc::new(Shared::default());
         let worker = shared.clone();
         let video = path.to_path_buf();
-        let spawned = std::thread::Builder::new()
-            .name("vuna-chapter-thumbs".into())
-            .spawn(move || run(&worker, &media, &video, &wake));
-        if let Err(e) = spawned {
-            tracing::warn!("chapter thumbnails unavailable: {e}");
-        }
+        crate::spawn::named("vuna-chapter-thumbs", move || {
+            run(&worker, &media, &video, &wake)
+        });
         ChapterThumbs {
             path: path.to_path_buf(),
             shared,
@@ -88,7 +80,7 @@ impl ChapterThumbs {
             return;
         }
         self.asked.borrow_mut().clone_from(&ms);
-        self.shared.lock().wanted = ms;
+        self.shared.state.locked().wanted = ms;
         self.shared.cond.notify_all();
     }
 
@@ -99,7 +91,7 @@ impl ChapterThumbs {
 
     /// The image for each chapter time, if made. Picks up new frames from the worker first.
     pub fn images_for(&self, times: &[f64]) -> Vec<Option<Image>> {
-        let fresh = std::mem::take(&mut self.shared.lock().ready);
+        let fresh = std::mem::take(&mut self.shared.state.locked().ready);
         let mut images = self.images.borrow_mut();
         for (ms, f) in fresh {
             let buffer =
@@ -116,7 +108,7 @@ impl ChapterThumbs {
 impl Drop for ChapterThumbs {
     fn drop(&mut self) {
         // The worker closes its mpv itself, off the UI thread.
-        self.shared.lock().shutdown = true;
+        self.shared.state.locked().shutdown = true;
         self.shared.cond.notify_all();
     }
 }
@@ -127,7 +119,7 @@ fn run(shared: &Shared, media: &MediaId, video: &Path, wake: &dyn Fn()) {
     let mut unavailable = false;
     loop {
         let ms = {
-            let mut s = shared.lock();
+            let mut s = shared.state.locked();
             loop {
                 if s.shutdown {
                     return;
@@ -171,7 +163,7 @@ fn run(shared: &Shared, media: &MediaId, video: &Path, wake: &dyn Fn()) {
             Some(frame)
         });
         {
-            let mut s = shared.lock();
+            let mut s = shared.state.locked();
             s.settled.insert(ms);
             if let Some(frame) = frame {
                 s.ready.push((ms, frame));

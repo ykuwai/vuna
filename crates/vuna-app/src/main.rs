@@ -22,22 +22,20 @@ mod prefs;
 mod preview;
 mod resize;
 mod search;
+mod spawn;
 mod surface;
+mod sync;
 mod tab;
 mod thumbs;
 mod view;
 mod window;
 mod windows;
-#[cfg(not(any(
-    target_os = "windows",
-    target_vendor = "apple",
-    target_os = "android",
-    target_arch = "wasm32"
-)))]
+#[cfg(x11_backend)]
 mod x11_sync;
 mod x11_util;
 mod zoom;
 
+use crate::sync::MutexExt;
 use std::path::PathBuf;
 use std::rc::Rc;
 use std::sync::Arc;
@@ -188,7 +186,7 @@ fn main() -> Result<(), slint::PlatformError> {
     {
         let handoff = shared.handoff.clone();
         instance::listen(token, move |paths, new_window| {
-            handoff.lock().unwrap().push((paths, new_window));
+            handoff.locked().push((paths, new_window));
             let _ = slint::invoke_from_event_loop(windows::handoff);
         });
     }
@@ -229,5 +227,17 @@ mod tests {
         let (paths, new_window) = parse_args(std::iter::once("c.mp4".into()));
         assert!(!new_window);
         assert_eq!(paths, [PathBuf::from("c.mp4")]);
+    }
+
+    /// `x11_backend` (set by build.rs) must mean exactly what the triple it replaced meant.
+    #[test]
+    fn x11_backend_alias_matches_the_target_triple() {
+        let expanded = cfg!(not(any(
+            target_os = "windows",
+            target_vendor = "apple",
+            target_os = "android",
+            target_arch = "wasm32"
+        )));
+        assert_eq!(cfg!(x11_backend), expanded);
     }
 }

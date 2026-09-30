@@ -268,7 +268,7 @@ impl App {
             self.attach_playlist(id);
         }
         if let Some(position) = at.or(from_start.then_some(0.0)) {
-            let wanted = dunce::canonicalize(&path).unwrap_or(path);
+            let wanted = crate::folder::canonical(&path);
             if let Some(tab) = self.tabs.get(self.active)
                 && tab.opening.as_deref() == Some(wanted.as_path())
             {

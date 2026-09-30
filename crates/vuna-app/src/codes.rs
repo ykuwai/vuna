@@ -3,6 +3,11 @@
 //! so everything in between can `match` exhaustively. The numbers themselves are part of the
 //! `.slint` files and must not change here.
 
+/// A row or index the UI sent as an `int`: `None` for a negative one (the UI's "nothing").
+pub(crate) fn idx(i: i32) -> Option<usize> {
+    usize::try_from(i).ok()
+}
+
 /// Defines an enum whose values are named by the strings the UI sends and expects (the menu's
 /// actions, the palette's commands): `as_str` gives back exactly the text that came in, and
 /// `FromStr` fails for any other text, which callers ignore.
@@ -68,7 +73,7 @@ impl Section {
             -10 => Section::PanelFolder,
             -12 => Section::PanelQueue,
             -99 => Section::Outside,
-            n => Section::Folder(usize::try_from(n).ok()?),
+            n => Section::Folder(idx(n)?),
         })
     }
 

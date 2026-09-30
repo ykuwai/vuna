@@ -12,10 +12,11 @@ mod text;
 use crate::VIDEO_EXTENSIONS;
 use crate::app::has_extension;
 use crate::folder::{canonical, outermost};
+use crate::sync::MutexExt;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
+use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use vuna_core::WindowId;
 use vuna_library::{DuplicateGroup, FileInfo, Library, Phase, Progress};
@@ -150,10 +151,6 @@ pub fn get() -> &'static Dupes {
     GLOBAL.get_or_init(Dupes::new)
 }
 
-fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(PoisonError::into_inner)
-}
-
 impl Dupes {
     fn new() -> Self {
         Dupes {
@@ -171,7 +168,7 @@ impl Dupes {
     }
 
     pub fn snapshot(&self) -> Snapshot {
-        let i = lock(&self.inner);
+        let i = self.inner.locked();
         Snapshot {
             status: i.status,
             groups: i.groups.clone(),
@@ -179,14 +176,14 @@ impl Dupes {
     }
 
     pub fn index(&self) -> Arc<Index> {
-        lock(&self.inner).index.clone()
+        self.inner.locked().index.clone()
     }
 
     /// The video files open in `window`'s tabs, playing or not, and whether one of them is
     /// playing (then the scan waits).
     pub fn set_open(&self, window: WindowId, paths: &[PathBuf], playing: bool) {
         let real: Vec<PathBuf> = paths.iter().map(|p| canonical(p)).collect();
-        let mut open = lock(&self.open);
+        let mut open = self.open.locked();
         if real.is_empty() {
             open.remove(&window);
         } else {
@@ -202,17 +199,18 @@ impl Dupes {
 
     /// A video is playing in some window: the scan waits.
     pub fn is_paused(&self) -> bool {
-        lock(&self.open).values().any(|w| w.playing)
+        self.open.locked().values().any(|w| w.playing)
     }
 
     pub fn forget_window(&self, window: WindowId) {
-        lock(&self.open).remove(&window);
+        self.open.locked().remove(&window);
     }
 
     /// `path` (or the file it names) is open in a tab of some window. Trashing it is refused.
     pub fn is_open(&self, path: &Path) -> bool {
         let real = canonical(path);
-        lock(&self.open)
+        self.open
+            .locked()
             .values()
             .flat_map(|w| &w.paths)
             .any(|p| *p == real || vuna_library::same_file(p, &real))
@@ -225,7 +223,7 @@ impl Dupes {
 
     /// Whether a visit to the duplicates page should start a scan.
     pub fn stale(&self) -> bool {
-        let i = lock(&self.inner);
+        let i = self.inner.locked();
         !i.running && i.finished_at.is_none_or(|t| t.elapsed() > RESCAN_AFTER)
     }
 
@@ -233,26 +231,22 @@ impl Dupes {
     /// files changed under it). Returns at once.
     pub fn request(&'static self, lib: Arc<Library>, notify: Notify) {
         {
-            let mut i = lock(&self.inner);
+            let mut i = self.inner.locked();
             i.dirty = true;
             if i.running {
                 return;
             }
             i.running = true;
         }
-        let spawned = std::thread::Builder::new()
-            .name("vuna-duplicates".into())
-            .spawn(move || self.run(&lib, &notify));
-        if let Err(e) = spawned {
-            tracing::warn!("duplicate scan not started: {e}");
-            lock(&self.inner).running = false;
+        if !crate::spawn::named("vuna-duplicates", move || self.run(&lib, &notify)) {
+            self.inner.locked().running = false;
         }
     }
 
     /// Forgets trashed files at once, so the page and the cards do not wait for a new scan.
     /// A group left with one copy is not a group any more.
     pub fn remove(&self, gone: &[PathBuf]) {
-        let mut i = lock(&self.inner);
+        let mut i = self.inner.locked();
         let mut groups: Vec<GroupView> = Vec::new();
         for g in i.groups.iter() {
             let mut g = g.clone();
@@ -275,7 +269,7 @@ impl Dupes {
         lower_priority();
         loop {
             {
-                let mut i = lock(&self.inner);
+                let mut i = self.inner.locked();
                 i.dirty = false;
                 i.status = Status::Scanning(Progress {
                     phase: Phase::Listing,
@@ -286,7 +280,7 @@ impl Dupes {
             notify(false);
             self.scan_once(lib, notify);
             let again = {
-                let mut i = lock(&self.inner);
+                let mut i = self.inner.locked();
                 if i.dirty && !self.cancel.load(Ordering::Relaxed) {
                     true
                 } else {
@@ -305,7 +299,7 @@ impl Dupes {
         let gate = NotifyGate::new();
         let progress = |p: Progress| {
             {
-                let mut i = lock(&self.inner);
+                let mut i = self.inner.locked();
                 i.status = Status::Scanning(p);
             }
             if gate.due() {
@@ -334,7 +328,7 @@ impl Dupes {
         );
         match result {
             Ok(scan) if !scan.cancelled => {
-                let mut i = lock(&self.inner);
+                let mut i = self.inner.locked();
                 let old = i.groups.clone();
                 let groups: Vec<GroupView> = scan
                     .groups
@@ -355,7 +349,7 @@ impl Dupes {
             Ok(_) => return,
             Err(e) => {
                 tracing::warn!("duplicate scan: {e}");
-                let mut i = lock(&self.inner);
+                let mut i = self.inner.locked();
                 i.status = Status::Ready;
                 i.finished_at = Some(Instant::now());
             }
@@ -372,7 +366,9 @@ impl Dupes {
     /// One picture per group, made with the thumbnail mpv (cached for good).
     fn make_thumbnails(&self, lib: &Library, notify: &Notify) {
         let gate = NotifyGate::new();
-        let todo: Vec<String> = lock(&self.inner)
+        let todo: Vec<String> = self
+            .inner
+            .locked()
             .groups
             .iter()
             .filter(|g| g.thumb.is_none())
@@ -388,7 +384,9 @@ impl Dupes {
                 }
                 std::thread::sleep(Duration::from_millis(500));
             }
-            let Some(view) = lock(&self.inner)
+            let Some(view) = self
+                .inner
+                .locked()
                 .groups
                 .iter()
                 .find(|g| g.group.hash == hash)
@@ -409,7 +407,7 @@ impl Dupes {
                 .or_else(|| crate::thumbs::ensure(&media, &best.path, time));
             let Some(thumb) = thumb else { continue };
             {
-                let mut i = lock(&self.inner);
+                let mut i = self.inner.locked();
                 let mut groups = (*i.groups).clone();
                 if let Some(g) = groups.iter_mut().find(|g| g.group.hash == hash) {
                     g.thumb = Some(thumb);
