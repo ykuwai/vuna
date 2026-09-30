@@ -150,7 +150,7 @@ pub struct App {
     /// Where each card's preview was left, so hovering it again carries on from there (the
     /// user may have moved it with the card's bar). Forgotten when the page changes.
     preview_left_at: std::collections::HashMap<PathBuf, f64>,
-    pub(crate) tree_children: Arc<Mutex<std::collections::HashMap<PathBuf, Vec<PathBuf>>>>,
+    pub(crate) tree_children: Arc<Mutex<crate::folder::media_tree::TreeChildren>>,
     /// Thumbnails, durations and progress for the "same folder" list, by file.
     pub(crate) sibling_thumbs:
         Arc<Mutex<std::collections::HashMap<PathBuf, crate::home::VideoEntry>>>,
@@ -311,6 +311,17 @@ impl App {
     /// Reads the start-screen data while holding its lock; keep `f` short.
     pub fn with_home<R>(&self, f: impl FnOnce(&crate::home::HomeData) -> R) -> R {
         f(&self.home.locked())
+    }
+
+    /// Whether folders without media are hidden and single-child chains are shown as one
+    /// (Settings, D-081).
+    pub fn tidy_folders(&self) -> bool {
+        !self.prefs.borrow().tidy_folders_off
+    }
+
+    /// The media kinds the page being shown is about (see `folder::active_media_kinds`).
+    pub fn active_media_kinds(&self) -> crate::folder::MediaKinds {
+        crate::folder::active_media_kinds()
     }
 
     /// The folders in the sidebar, as they were saved.

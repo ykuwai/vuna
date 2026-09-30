@@ -279,6 +279,7 @@ impl Scanner {
     }
 
     /// How many searches went to the disk (the rest were answered from memory).
+    #[cfg(test)]
     pub fn searches(&self) -> usize {
         self.searches.load(Ordering::Relaxed)
     }
@@ -402,10 +403,7 @@ fn middle(s: &str, max: usize) -> String {
     let mut used = 0;
     let mut front = s.chars();
     let mut back = s.chars().rev();
-    loop {
-        let Some(c) = front.next().filter(|c| used + width(*c) <= budget) else {
-            break;
-        };
+    while let Some(c) = front.next().filter(|c| used + width(*c) <= budget) {
         used += width(c);
         head.push(c);
         let Some(c) = back.next().filter(|c| used + width(*c) <= budget) else {
@@ -435,13 +433,16 @@ pub fn compact_label(names: &[String], max: usize) -> String {
             return joined;
         }
     }
-    let share = max.saturating_sub(SEP.len() * 2 + 1) / 2;
-    [
-        middle(&names[0], share),
-        "…".to_owned(),
-        middle(&names[n - 1], share),
-    ]
-    .join(SEP)
+    // The last folder is what the entry leads to, so it gets the larger part.
+    let dots = if n > 2 { 2 * SEP.len() + 1 } else { SEP.len() };
+    let room = max.saturating_sub(dots);
+    let last = (room * 3).div_ceil(5);
+    let mut parts = vec![middle(&names[0], room - last)];
+    if n > 2 {
+        parts.push("…".to_owned());
+    }
+    parts.push(middle(&names[n - 1], last));
+    parts.join(SEP)
 }
 
 #[cfg(test)]
@@ -692,7 +693,10 @@ mod tests {
         };
         assert_eq!(names(V), ["only-video"]);
         assert_eq!(names(p), ["only-probe/x"]);
-        assert_eq!(names(MediaKinds::ALL), ["only-probe/x", "only-video"]);
+        assert_eq!(
+            names(MediaKinds::ALL_VISUAL),
+            ["only-probe/x", "only-video"]
+        );
         assert!(is_media_file(&only_probe.join("x/a.probe"), p));
         assert!(!is_media_file(&only_probe.join("x/a.probe"), V));
     }

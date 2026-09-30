@@ -440,7 +440,11 @@ fn crumb_items(crumbs: &[std::path::PathBuf]) -> Vec<crate::Crumb> {
     ]
 }
 
-/// Sidebar folder tree: saved folders and the subfolders of expanded ones, flattened.
+/// Columns of a sidebar row's name at depth 0; each level down leaves less room.
+const TREE_LABEL_WIDTH: usize = 24;
+
+/// Sidebar folder tree: saved folders and the subfolders of expanded ones, flattened. No disk
+/// is read here (the window thread): the rows come from what the tree workers listed.
 pub(super) fn sync_tree(app: &App) {
     let ui = app.ui();
     let saved = app.home.locked().saved.clone();
@@ -449,55 +453,92 @@ pub(super) fn sync_tree(app: &App) {
         .current_path()
         .filter(|_| app.has_media())
         .and_then(|p| p.parent().map(|d| d.to_path_buf()));
-    let mut rows: Vec<crate::SidebarFolder> = Vec::new();
-    let mut paths: Vec<std::path::PathBuf> = Vec::new();
-    fn walk(
-        dir: &std::path::Path,
-        name: String,
-        depth: i32,
-        app: &App,
-        children: &std::collections::HashMap<std::path::PathBuf, Vec<std::path::PathBuf>>,
-        rows: &mut Vec<crate::SidebarFolder>,
-        paths: &mut Vec<std::path::PathBuf>,
-    ) {
-        let expanded = app.tree_expanded.contains(dir);
-        let listed = children.get(dir);
-        rows.push(crate::SidebarFolder {
-            name: name.into(),
-            active: false,
-            depth,
-            expanded,
-            // Unknown until listed: show the chevron.
-            has_children: listed.is_none_or(|c| !c.is_empty()),
-        });
-        paths.push(dir.to_path_buf());
-        if expanded && let Some(subs) = listed {
-            for sub in subs {
-                walk(
-                    sub,
-                    crate::folder::file_name(sub),
-                    depth + 1,
-                    app,
-                    children,
-                    rows,
-                    paths,
-                );
-            }
-        }
-    }
-    for (dir, name) in &saved {
-        walk(dir, name.clone(), 0, app, &children, &mut rows, &mut paths);
-    }
-    drop(children);
-    // Highlight the folder being shown, or the deepest one shown in the tree that contains it
-    // (a subfolder page, or a video, deeper than the tree is expanded).
+    // The folder being shown, or the one holding the video being played.
     let target = match &app.page {
         Page::Folder(p) if app.showing_home => Some(p.clone()),
         _ if app.showing_home => None,
         _ => current_dir,
     };
+    struct Walk<'a> {
+        target: Option<&'a std::path::Path>,
+        expanded: &'a std::collections::HashSet<std::path::PathBuf>,
+        children: &'a crate::folder::media_tree::TreeChildren,
+        rows: Vec<crate::SidebarFolder>,
+        /// What each row opens.
+        paths: Vec<std::path::PathBuf>,
+        /// The top of the chain a row stands for (its own path, unless it joins folders).
+        heads: Vec<std::path::PathBuf>,
+    }
+    impl Walk<'_> {
+        /// Folders known to hold no media drop out, unless the page being shown is in them.
+        fn shown(&self, node: &crate::folder::media_tree::TreeNode) -> bool {
+            node.visible || self.target.is_some_and(|t| t.starts_with(&node.head))
+        }
+
+        fn push(
+            &mut self,
+            head: &std::path::Path,
+            dir: &std::path::Path,
+            name: String,
+            depth: i32,
+            unlisted_has_children: bool,
+        ) {
+            let children = self.children;
+            let listed = children.get(dir);
+            self.rows.push(crate::SidebarFolder {
+                name: name.into(),
+                active: false,
+                depth,
+                expanded: self.expanded.contains(dir),
+                // Unknown until listed: show the chevron.
+                has_children: match listed {
+                    Some(c) => c.iter().any(|n| self.shown(n)),
+                    None => unlisted_has_children,
+                },
+            });
+            self.paths.push(dir.to_path_buf());
+            self.heads.push(head.to_path_buf());
+            if self.expanded.contains(dir)
+                && let Some(subs) = listed
+            {
+                let shown: Vec<_> = subs.iter().filter(|n| self.shown(n)).collect();
+                for node in shown {
+                    let width = TREE_LABEL_WIDTH.saturating_sub(3 * depth as usize).max(12);
+                    self.push(
+                        &node.head,
+                        &node.path,
+                        node.label(width),
+                        depth + 1,
+                        node.has_children,
+                    );
+                }
+            }
+        }
+    }
+    let mut walk = Walk {
+        target: target.as_deref(),
+        expanded: &app.tree_expanded,
+        children: &children,
+        rows: Vec::new(),
+        paths: Vec::new(),
+        heads: Vec::new(),
+    };
+    // A saved folder stays in the tree whatever it holds, and always as itself.
+    for (dir, name) in &saved {
+        walk.push(dir, dir, name.clone(), 0, true);
+    }
+    let Walk {
+        mut rows,
+        paths,
+        heads,
+        ..
+    } = walk;
+    drop(children);
+    // Highlight the folder being shown, or the deepest one shown in the tree that contains it
+    // (a subfolder page, or a video, deeper than the tree is expanded). A row that joins a
+    // chain lights up for any folder of the chain.
     if let Some(target) = target
-        && let Some(best) = paths
+        && let Some(best) = heads
             .iter()
             .enumerate()
             .filter(|(_, p)| target.starts_with(p))

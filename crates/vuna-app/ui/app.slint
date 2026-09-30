@@ -134,6 +134,9 @@ export component AppWindow inherits Window {
     // Autoplay (D-060): the next video plays when one ends.
     in-out property <bool> autoplay: true;
     callback toggle-autoplay <=> prefs.toggle-autoplay;
+    // Settings: hide folders without videos and combine chains of folders (D-081).
+    in-out property <bool> tidy-folders: true;
+    callback toggle-tidy-folders <=> prefs.toggle-tidy-folders;
     // Start screen
     in property <[RecentItem]> recent-items;
     in property <[RecentItem]> next-up-items;
@@ -940,6 +943,7 @@ export component AppWindow inherits Window {
         mcp-status: root.mcp-status;
         ambient-mode: root.ambient-mode;
         autoplay: root.autoplay;
+        tidy-folders: root.tidy-folders;
         mcp-enabled: root.mcp-enabled;
         close => {
             root.prefs-open = false;

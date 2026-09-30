@@ -9,7 +9,8 @@ use vuna_library::Library;
 
 pub mod media_tree;
 
-/// A kind of media vuna lists. Photos and music will join, each with its own extensions.
+/// A kind of media vuna lists. Photos and music will join (Video, Image, Audio, D-083), each
+/// with its own extensions.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MediaKind {
     Video,
@@ -49,8 +50,10 @@ pub struct MediaKinds(u8);
 impl MediaKinds {
     pub const NONE: MediaKinds = MediaKinds(0);
     pub const VIDEO: MediaKinds = MediaKinds(1);
-    /// Every kind there is.
-    pub const ALL: MediaKinds = MediaKinds(if cfg!(test) { 3 } else { 1 });
+    /// What the "all media" view shows: video and photos, but not music, which is a scope of
+    /// its own (D-083). Only video exists so far; the test kind stands for the photos.
+    #[cfg(test)]
+    pub const ALL_VISUAL: MediaKinds = MediaKinds(3);
 
     pub fn of(kind: MediaKind) -> MediaKinds {
         MediaKinds(kind.bit())

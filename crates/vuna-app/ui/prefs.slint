@@ -238,6 +238,8 @@ export component Preferences inherits ModalSheet {
     callback toggle-ambient;
     in property <bool> autoplay: true;
     callback toggle-autoplay;
+    in property <bool> tidy-folders: true;
+    callback toggle-tidy-folders;
     callback pick-accent(int);
     callback copy-claude;
     callback copy-json;
@@ -445,6 +447,31 @@ export component Preferences inherits ModalSheet {
             }
             Note {
                 text: @tr("The colors of the picture softly light the black bars around a video. Not in full screen.");
+            }
+
+            Rectangle {
+                height: 1px;
+                background: Theme.divider;
+            }
+
+            // ---- Folders ----
+            HorizontalLayout {
+                spacing: Theme.gap-l;
+                Heading {
+                    horizontal-stretch: 1;
+                    text: @tr("Hide folders without videos and combine deep folders");
+                    wrap: word-wrap;
+                }
+                Toggle {
+                    y: (parent.height - self.height) / 2;
+                    on: root.tidy-folders;
+                    toggled => {
+                        root.toggle-tidy-folders();
+                    }
+                }
+            }
+            Note {
+                text: @tr("Folders that hold no videos, however deep, are left out of the sidebar and the folder pages. A chain of folders with a single subfolder each shows as one entry like PRIVATE / AVCHD / BDMV / STREAM, and opening it goes to the last one.");
             }
 
             Rectangle {

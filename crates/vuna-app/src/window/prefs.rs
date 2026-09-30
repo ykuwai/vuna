@@ -104,6 +104,13 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>, shared: &Rc<Shared>) 
         let on = !app.autoplay_on();
         app.set_autoplay(on);
     });
+    ui.set_tidy_folders(!prefs.borrow().tidy_folders_off);
+    let a = app.clone();
+    ui.on_toggle_tidy_folders(move || {
+        let mut app = a.borrow_mut();
+        let on = !app.tidy_folders();
+        app.set_tidy_folders(on);
+    });
     let a = app.clone();
     ui.on_panel_reorder(move |list, from, to| {
         if let (Some(list), Some(from), Some(to)) = (PanelList::from_i32(list), idx(from), idx(to))
