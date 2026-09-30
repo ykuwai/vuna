@@ -346,3 +346,37 @@ fn the_scan_thread_runs_at_a_lower_priority() {
     .unwrap();
     assert!(nice > 0, "nice was {nice}");
 }
+
+/// The deep folder tree of a camcorder card (`cargo xtask testdata`): the duplicate scan lists
+/// the clips, `.mod` only when it is a video, and every one of them has a fingerprint.
+#[test]
+fn walk_lists_camcorder_clips_in_a_deep_tree() {
+    let root =
+        std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../testdata/camcorder");
+    if !root.is_dir() {
+        eprintln!(
+            "skipping: {} missing (run `cargo xtask testdata`)",
+            root.display()
+        );
+        return;
+    }
+    let root = dunce::canonicalize(root).unwrap();
+    let mut found: Vec<String> = walk(&root, &AtomicBool::new(false))
+        .iter()
+        .map(|p| p.strip_prefix(&root).unwrap().display().to_string())
+        .collect();
+    found.sort();
+    assert_eq!(
+        found,
+        [
+            "MOD/MOV001.MOD",
+            "PRIVATE/AVCHD/BDMV/STREAM/00001.MTS",
+            "dv.dv",
+            "hdv.m2t",
+            "xavc-s.mp4"
+        ]
+    );
+    for name in &found {
+        vuna_library::fingerprint(&root.join(name)).expect("a fingerprint");
+    }
+}

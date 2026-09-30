@@ -7,7 +7,8 @@ use std::path::PathBuf;
 use std::process::Command;
 
 const MIME_TYPES: &str = "video/mp4;video/x-matroska;video/webm;video/quicktime;video/x-msvideo;\
-video/x-ms-wmv;video/x-flv;video/mp2t;video/mpeg;video/ogg;video/3gpp;application/x-matroska;";
+video/x-ms-wmv;video/x-flv;video/mp2t;video/mpeg;video/ogg;video/3gpp;application/x-matroska;\
+video/dv;video/3gpp2;application/mxf;application/vnd.ms-asf;video/x-ms-asf;";
 
 pub fn install() -> Result<()> {
     if !cfg!(target_os = "linux") {

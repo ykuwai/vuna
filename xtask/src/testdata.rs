@@ -25,6 +25,17 @@ const AUDIO_ONLY: &str = "audio-only.flac";
 const SCENES: &str = "scenes.mp4";
 const SCENES_LONG_GOP: &str = "scenes-longgop.mp4";
 const SCENES_TRUTH: &str = "scenes.txt";
+/// Camcorder-style clips (D-080), under `testdata/`. The AVCHD clip sits in the folder layout a
+/// Handycam card has, so folder scans can be tried on a deep tree.
+const CAMCORDER_DIR: &str = "camcorder";
+const AVCHD_CLIP: &str = "PRIVATE/AVCHD/BDMV/STREAM/00001.MTS";
+const HDV_CLIP: &str = "hdv.m2t";
+const DV_CLIP: &str = "dv.dv";
+const XAVC_CLIP: &str = "xavc-s.mp4";
+/// A JVC/Panasonic style `.mod` (an MPEG-2 program stream), and a file that only has the name of
+/// one: not a video at all, like a tracker module.
+const MOD_CLIP: &str = "MOD/MOV001.MOD";
+const MOD_NOT_VIDEO: &str = "MOD/tracker.mod";
 
 /// Frame rate of the scene-cut clips.
 const SCENES_FPS: u32 = 30;
@@ -121,6 +132,25 @@ pub fn expected_files() -> Vec<PathBuf> {
         dir.join(SCENES_LONG_GOP),
         dir.join(SCENES_TRUTH),
     ]
+    .into_iter()
+    .chain(camcorder_files())
+    .collect()
+}
+
+/// The camcorder clips of [`CAMCORDER_DIR`].
+pub fn camcorder_files() -> Vec<PathBuf> {
+    let dir = dir().join(CAMCORDER_DIR);
+    [
+        AVCHD_CLIP,
+        HDV_CLIP,
+        DV_CLIP,
+        XAVC_CLIP,
+        MOD_CLIP,
+        MOD_NOT_VIDEO,
+    ]
+    .iter()
+    .map(|name| dir.join(name))
+    .collect()
 }
 
 pub fn ffmpeg_install_hint() -> &'static str {
@@ -196,6 +226,7 @@ pub fn run(force: bool) -> Result<()> {
     })?;
 
     generator.dupes_tree(&dir.join(DUPES_DIR))?;
+    generator.camcorder_tree(&dir.join(CAMCORDER_DIR))?;
 
     generator.print_summary();
     Ok(())
@@ -206,6 +237,8 @@ struct Capabilities {
     drawtext: Cell<bool>,
     libx264: bool,
     libx265: bool,
+    /// libx264 can encode High 4:2:2 10-bit (XAVC S style).
+    x264_high422: bool,
 }
 
 impl Capabilities {
@@ -220,6 +253,8 @@ impl Capabilities {
             drawtext: Cell::new(has(&filters, "drawtext")),
             libx264: has(&encoders, "libx264"),
             libx265: has(&encoders, "libx265"),
+            x264_high422: util::output(ffmpeg, &["-hide_banner", "-h", "encoder=libx264"])
+                .is_some_and(|help| help.contains("yuv422p10le")),
         }
     }
 }
@@ -581,6 +616,172 @@ impl Generator {
         Ok(Outcome::Created)
     }
 
+    /// Small camcorder-like clips (D-080). Interlaced ones are woven from 59.94 moving pictures per
+    /// second (two moments in every frame) and flagged interlaced in the stream, as a camcorder
+    /// does, so a frame shown without deinterlacing has combing at the edges of the sweeping box.
+    /// Bit rates are well under a camcorder's to keep the files small.
+    fn camcorder_tree(&mut self, root: &Path) -> Result<()> {
+        for folder in ["PRIVATE/AVCHD/BDMV/STREAM", "MOD"] {
+            fs::create_dir_all(root.join(folder))
+                .with_context(|| format!("failed to create {}", root.join(folder).display()))?;
+        }
+        // AVCHD: 1440x1080 interlaced (top field first) H.264, AC-3, in MPEG-TS.
+        self.step(&root.join(AVCHD_CLIP), |g, out| {
+            g.camcorder_clip(
+                5.0,
+                &camcorder_picture(1440, 1080, 5.0, 500, "4/3", "yuv420p"),
+                Some("interlace=scan=tff"),
+                &[
+                    "-c:v",
+                    "libx264",
+                    "-preset",
+                    "veryfast",
+                    "-b:v",
+                    "3M",
+                    "-flags",
+                    "+ildct+ilme",
+                    "-x264-params",
+                    "tff=1",
+                    "-c:a",
+                    "ac3",
+                    "-b:a",
+                    "192k",
+                    "-f",
+                    "mpegts",
+                ],
+                out,
+            )
+        })?;
+        // HDV: 1440x1080 interlaced (top field first) MPEG-2, MP2, in MPEG-TS.
+        self.step(&root.join(HDV_CLIP), |g, out| {
+            g.camcorder_clip(
+                5.0,
+                &camcorder_picture(1440, 1080, 5.0, 500, "4/3", "yuv420p"),
+                Some("interlace=scan=tff"),
+                &[
+                    "-c:v",
+                    "mpeg2video",
+                    "-b:v",
+                    "6M",
+                    "-maxrate",
+                    "6M",
+                    "-bufsize",
+                    "2M",
+                    "-flags",
+                    "+ildct+ilme",
+                    "-top",
+                    "1",
+                    "-c:a",
+                    "mp2",
+                    "-b:a",
+                    "192k",
+                    "-f",
+                    "mpegts",
+                ],
+                out,
+            )
+        })?;
+        // DV: 720x480 NTSC, bottom field first, 16-bit PCM. A fixed 25 Mbit/s, so only 1 s.
+        self.step(&root.join(DV_CLIP), |g, out| {
+            g.camcorder_clip(
+                1.0,
+                &camcorder_picture(720, 480, 1.0, 250, "8/9", "yuv411p"),
+                Some("interlace=scan=bff"),
+                &["-c:v", "dvvideo", "-c:a", "pcm_s16le", "-f", "dv"],
+                out,
+            )
+        })?;
+        // XAVC S: progressive 1080p, H.264 High 4:2:2 10-bit (High 10 when this libx264 was built
+        // without 4:2:2), AAC, in MP4. The progressive control for the interlaced clips.
+        self.step(&root.join(XAVC_CLIP), |g, out| {
+            let (format, profile) = if g.caps.x264_high422 {
+                ("yuv422p10le", "high422")
+            } else {
+                ("yuv420p10le", "high10")
+            };
+            g.camcorder_clip(
+                5.0,
+                &camcorder_picture(1920, 1080, 5.0, 500, "1/1", format),
+                None,
+                &[
+                    "-c:v",
+                    "libx264",
+                    "-preset",
+                    "veryfast",
+                    "-b:v",
+                    "6M",
+                    "-profile:v",
+                    profile,
+                    "-c:a",
+                    "aac",
+                    "-b:a",
+                    "128k",
+                    "-f",
+                    "mp4",
+                ],
+                out,
+            )
+        })?;
+        // JVC and Panasonic `.mod`: 720x480 interlaced MPEG-2 in an MPEG-2 program stream.
+        self.step(&root.join(MOD_CLIP), |g, out| {
+            g.camcorder_clip(
+                3.0,
+                &camcorder_picture(720, 480, 3.0, 250, "8/9", "yuv420p"),
+                Some("interlace=scan=bff"),
+                &[
+                    "-c:v",
+                    "mpeg2video",
+                    "-b:v",
+                    "3M",
+                    "-flags",
+                    "+ildct+ilme",
+                    "-c:a",
+                    "mp2",
+                    "-b:a",
+                    "192k",
+                    "-f",
+                    "vob",
+                ],
+                out,
+            )
+        })?;
+        self.step(&root.join(MOD_NOT_VIDEO), |_, out| {
+            let mut bytes = b"vuna test tune".to_vec();
+            bytes.resize(1084, 0);
+            bytes[1080..1084].copy_from_slice(b"M.K.");
+            fs::write(out, bytes).context("failed to write the tracker-like file")?;
+            Ok(Outcome::Created)
+        })?;
+        Ok(())
+    }
+
+    /// One clip from `picture` (59.94 fps), optionally through `interlace` (which halves the rate
+    /// to 29.97 fps and weaves two moments into each frame), with a stereo sine sound.
+    fn camcorder_clip(
+        &self,
+        seconds: f64,
+        picture: &str,
+        interlace: Option<&str>,
+        codec: &[&str],
+        out: &Path,
+    ) -> Result<Outcome> {
+        let graph = match interlace {
+            Some(filter) => format!("{picture},{filter}[v]"),
+            None => format!("{picture}[v]"),
+        };
+        let mut cmd = self.ffmpeg();
+        cmd.args(["-f", "lavfi", "-i"])
+            .arg(format!(
+                "sine=frequency=440:sample_rate=48000:duration={seconds}"
+            ))
+            .args(["-filter_complex", &graph, "-map", "[v]", "-map", "0:a"])
+            .args(["-ac", "2"])
+            .args(codec)
+            .arg(out);
+        util::run(&mut cmd)?;
+        Ok(Outcome::Created)
+    }
+
     fn print_summary(&self) {
         let rows: Vec<(String, String, &str)> = self
             .report
@@ -606,6 +807,27 @@ impl Generator {
             println!("{name:<name_width$}  {size:>size_width$}  {status}");
         }
     }
+}
+
+/// The moving picture behind the camcorder clips, a filter graph that ends in a video of the
+/// given pixel `format`: test pattern detail plus a tall white box sweeping sideways at `speed`
+/// pixels per second, which shows combing when two moments are woven into one frame.
+fn camcorder_picture(
+    width: u32,
+    height: u32,
+    seconds: f64,
+    speed: u32,
+    sar: &str,
+    format: &str,
+) -> String {
+    let (box_w, box_h) = (width / 9, height * 2 / 5);
+    format!(
+        "testsrc2=s={width}x{height}:r=60000/1001:d={seconds}[bg];\
+         color=c=white:s={box_w}x{box_h}:r=60000/1001:d={seconds}[bx];\
+         [bg][bx]overlay=x='mod(t*{speed},{})':y={},setsar={sar},format={format}",
+        width - box_w,
+        height * 3 / 10
+    )
 }
 
 const H264: [&str; 10] = [

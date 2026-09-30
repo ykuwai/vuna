@@ -5,8 +5,7 @@
 //! later keystrokes reuse. The walk is bounded (depth, count, time), follows no symlinks,
 //! skips hidden and unreadable folders, and is rebuilt when the folders change or it gets old.
 
-use crate::VIDEO_EXTENSIONS;
-use crate::app::has_extension;
+use crate::app::is_video_file;
 use crate::folder::{
     canonical, file_name, natural_cmp, now_secs, outermost, stem_title, title_or_name,
 };
@@ -384,7 +383,7 @@ fn walk(roots: &[PathBuf]) -> Vec<Indexed> {
                     }
                 } else if kind.is_file() {
                     let path = entry.path();
-                    if has_extension(&path, VIDEO_EXTENSIONS) {
+                    if is_video_file(&path) {
                         out.push(Indexed {
                             name: fold(&name),
                             key,
@@ -454,6 +453,35 @@ mod tests {
             assert!(files.iter().all(|f| f.path.starts_with(&real)));
             assert!(files.iter().any(|f| f.key == "linked/intro.mp4"));
         }
+    }
+
+    /// The search index reaches a clip deep in a camcorder card's folder tree, by file name and
+    /// through its folders (`cargo xtask testdata`).
+    #[test]
+    fn walk_indexes_camcorder_clips_in_a_deep_tree() {
+        let root =
+            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../testdata/camcorder");
+        if !root.is_dir() {
+            eprintln!(
+                "skipping: {} missing (run `cargo xtask testdata`)",
+                root.display()
+            );
+            return;
+        }
+        let files = walk(std::slice::from_ref(&root));
+        let mut keys: Vec<&str> = files.iter().map(|f| f.key.as_str()).collect();
+        keys.sort();
+        assert_eq!(
+            keys,
+            [
+                "camcorder/dv.dv",
+                "camcorder/hdv.m2t",
+                "camcorder/mod/mov001.mod",
+                "camcorder/private/avchd/bdmv/stream/00001.mts",
+                "camcorder/xavc-s.mp4"
+            ]
+        );
+        assert!(files.iter().any(|f| f.name == "00001.mts"));
     }
 
     #[test]

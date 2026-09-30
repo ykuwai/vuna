@@ -75,6 +75,14 @@ impl Player {
     /// `on_change` runs on a background thread whenever the state changed; it should only
     /// schedule a UI refresh.
     pub fn new(on_change: impl Fn() + Send + Sync + 'static) -> Result<Self, Error> {
+        Self::with_deinterlace(on_change, crate::AutoDeinterlace::allowed_by_env())
+    }
+
+    /// As [`Player::new`]; `deinterlace` false never deinterlaces (tests compare the two).
+    fn with_deinterlace(
+        on_change: impl Fn() + Send + Sync + 'static,
+        deinterlace: bool,
+    ) -> Result<Self, Error> {
         let mpv = Mpv::with_initializer(|init| {
             // Required: without these vuna does not work as designed.
             init.set_property("vo", "libmpv")?;
@@ -127,7 +135,7 @@ impl Player {
             let client = events_client.clone();
             std::thread::Builder::new()
                 .name("mpv-events".into())
-                .spawn(move || event_loop(&client, shared))
+                .spawn(move || event_loop(&client, shared, deinterlace))
                 .map_err(|e| Error::Other(e.to_string()))?
         };
         Ok(Player {
@@ -444,7 +452,8 @@ fn set_optional<T: libmpv2::SetData>(init: &libmpv2::MpvInitializer, name: &str,
     }
 }
 
-fn event_loop(client: &Mpv, shared: Arc<Shared>) {
+fn event_loop(client: &Mpv, shared: Arc<Shared>, deinterlace: bool) {
+    let mut deinterlace = crate::AutoDeinterlace::new(deinterlace);
     while !shared.shutdown.load(Ordering::SeqCst) {
         let Some(event) = client.wait_event(0.5) else {
             continue;
@@ -464,6 +473,14 @@ fn event_loop(client: &Mpv, shared: Arc<Shared>) {
                 apply_property(&mut shared.state(), name, change);
                 true
             }
+            Ok(Event::StartFile) => {
+                deinterlace.file_started(client);
+                false
+            }
+            Ok(Event::VideoReconfig | Event::PlaybackRestart) => {
+                deinterlace.frame_shown(client);
+                false
+            }
             Ok(Event::FileLoaded) => {
                 shared.state().eof = false;
                 true
@@ -479,6 +496,9 @@ fn event_loop(client: &Mpv, shared: Arc<Shared>) {
         }
     }
 }
+
+#[cfg(test)]
+mod camcorder_tests;
 
 #[cfg(test)]
 mod tests {

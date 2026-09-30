@@ -17,6 +17,64 @@ pub use render::{GetProcAddress, VideoRenderer};
 pub use scene::{SceneDetector, SceneEvent};
 pub use thumbnail::{Thumbnail, Thumbnailer};
 
+/// Turns mpv's deinterlacer on for the video that is playing when its frames are flagged
+/// interlaced, and never for other video (D-080).
+///
+/// mpv's `deinterlace` option is all or nothing: set to `yes` it filters every frame, flagged or
+/// not, and it takes hardware decoding away, so vuna keeps it `no` and switches it per file from
+/// the decoder's per frame flag (`video-frame-info/interlaced`). `VUNA_DEINTERLACE=no` (or `0`,
+/// `off`) never switches it on, for comparing.
+pub(crate) struct AutoDeinterlace {
+    enabled: bool,
+    on: bool,
+}
+
+impl AutoDeinterlace {
+    pub(crate) fn new(enabled: bool) -> Self {
+        Self { enabled, on: false }
+    }
+
+    /// Whether the environment allows it (`VUNA_DEINTERLACE` is not `no`, `0` or `off`).
+    pub(crate) fn allowed_by_env() -> bool {
+        !std::env::var("VUNA_DEINTERLACE")
+            .is_ok_and(|v| matches!(v.trim().to_ascii_lowercase().as_str(), "no" | "0" | "off"))
+    }
+
+    /// A new file starts: back to the plain path. Returns true if the option changed.
+    pub(crate) fn file_started(&mut self, mpv: &libmpv2::Mpv) -> bool {
+        self.set(mpv, false)
+    }
+
+    /// A frame is up: switches on when it is flagged interlaced. Stays on for the rest of the
+    /// file, since the filter's own output is no longer flagged. Returns true if the option
+    /// changed.
+    pub(crate) fn frame_shown(&mut self, mpv: &libmpv2::Mpv) -> bool {
+        if !self.enabled || self.on {
+            return false;
+        }
+        let interlaced = mpv
+            .get_property::<bool>("video-frame-info/interlaced")
+            .unwrap_or(false);
+        interlaced && self.set(mpv, true)
+    }
+
+    fn set(&mut self, mpv: &libmpv2::Mpv, on: bool) -> bool {
+        if self.on == on {
+            return false;
+        }
+        match mpv.set_property("deinterlace", if on { "yes" } else { "no" }) {
+            Ok(()) => {
+                self.on = on;
+                true
+            }
+            Err(e) => {
+                tracing::debug!("mpv deinterlace not switched: {e}");
+                false
+            }
+        }
+    }
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum Error {
     #[error("mpv: {0}")]

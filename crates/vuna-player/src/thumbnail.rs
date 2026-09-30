@@ -152,6 +152,7 @@ struct Engine {
     core: SwCore<Requests>,
     duration: Option<f64>,
     cache: Cache,
+    deinterlace: crate::AutoDeinterlace,
 }
 
 impl Engine {
@@ -208,11 +209,23 @@ impl Engine {
             core,
             duration: None,
             cache: Cache::new(),
+            deinterlace: crate::AutoDeinterlace::new(crate::AutoDeinterlace::allowed_by_env()),
         })
     }
 
     /// Loads the file and waits until its first frame is shown, which also tells us the size.
     fn open(&mut self, path: &str) -> Result<(), Exit> {
+        // Footage flagged interlaced is loaded a second time, now deinterlaced (`after_load`).
+        if self.load(path, false)? {
+            self.load(path, true)?;
+        }
+        Ok(())
+    }
+
+    /// One `loadfile`; true if the file has to be loaded again (see `after_load`). `replacing`:
+    /// the file being replaced ends first, which is not a failure.
+    fn load(&mut self, path: &str, replacing: bool) -> Result<bool, Exit> {
+        let mut ignore_end = replacing;
         self.core
             .mpv
             .command("loadfile", &[path])
@@ -223,6 +236,7 @@ impl Engine {
             while let Some(event) = self.next_event() {
                 match event? {
                     MpvEvent::FileLoaded => return self.after_load(),
+                    MpvEvent::EndFile if ignore_end => ignore_end = false,
                     MpvEvent::EndFile => {
                         return Err(Exit::Failed("mpv could not open the file".into()));
                     }
@@ -233,7 +247,10 @@ impl Engine {
         }
     }
 
-    fn after_load(&mut self) -> Result<(), Exit> {
+    /// Returns true when the frames turned out to be interlaced and the deinterlacer was just
+    /// switched on: the fast decode flag (`vd-lavc-fast`) keeps the deinterlacer from working, and
+    /// a decoder only reads it when it starts, so the caller loads the file again.
+    fn after_load(&mut self) -> Result<bool, Exit> {
         let is_image = self
             .core
             .mpv
@@ -267,18 +284,26 @@ impl Engine {
         if !self.settle()? {
             return Err(Exit::Failed("the first frame never arrived".into()));
         }
+        let switched_on = self.deinterlace.frame_shown(&self.core.mpv);
+        if switched_on && let Err(e) = self.core.mpv.set_property("vd-lavc-fast", "no") {
+            debug!("thumbnailer: vd-lavc-fast not switched off: {e}");
+        }
         if let (Ok(dw), Ok(dh)) = (
             self.core.mpv.get_property::<i64>("dwidth"),
             self.core.mpv.get_property::<i64>("dheight"),
         ) && self.resize(dw, dh)
         {
             // The first frame was rendered with the wrong aspect; don't cache it.
-            return Ok(());
+            return Ok(switched_on);
+        }
+        if switched_on {
+            // The first frame was decoded combed.
+            return Ok(true);
         }
         let actual = self.core.mpv.get_property::<f64>("time-pos").unwrap_or(0.0);
         let rgba = self.take_rgba();
         self.cache.insert(Cache::bucket(actual), actual, rgba);
-        Ok(())
+        Ok(false)
     }
 
     /// Sets the output size for a video of `w`x`h` display pixels. Returns true if it changed.

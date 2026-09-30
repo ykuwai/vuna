@@ -9,8 +9,7 @@
 
 mod text;
 
-use crate::VIDEO_EXTENSIONS;
-use crate::app::has_extension;
+use crate::app::is_video_file;
 use crate::folder::{canonical, outermost};
 use crate::sync::MutexExt;
 use std::collections::{HashMap, HashSet, VecDeque};
@@ -452,7 +451,7 @@ fn lower_priority() {
 // Which files to look at.
 
 fn is_video(path: &Path) -> bool {
-    has_extension(path, VIDEO_EXTENSIONS)
+    is_video_file(path)
 }
 
 /// The files to compare and the registered folders they may sit in (canonical). Only what vuna

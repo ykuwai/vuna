@@ -31,6 +31,7 @@ Playback is libmpv, so the format and quality side is settled. The rest of the a
 - YouTube's shortcuts and behaviour, with a seek bar that previews the frame under the pointer and shows chapters.
 - Chapters come from the file, from your bookmarks, or from scene changes that vuna detects for you.
 - Subtitles (embedded or from the same folder), audio track switching, speed control and frame stepping.
+- Camcorder footage plays and lists like any other video: AVCHD (`.mts`, `.m2ts`), HDV (`.m2t`), DV (`.dv`), XAVC S (`.mp4`) and JVC or Panasonic (`.mod`, `.tod`, listed by name; `.mod` only when the file really is MPEG video). Interlaced footage is deinterlaced automatically, and progressive video is left alone.
 - Resume playback from where you stopped.
 - Autoplay moves on to the next video in the same folder or playlist, and the panel beside the video lets you reorder that list.
 - Copy the current frame to the clipboard at the video's own resolution, with the subtitles if they are showing.

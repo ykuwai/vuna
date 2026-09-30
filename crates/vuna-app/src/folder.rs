@@ -1,7 +1,6 @@
 //! Videos next to the current one, for the "same folder" panel and Shift+N / Shift+P.
 
-use crate::VIDEO_EXTENSIONS;
-use crate::app::has_extension;
+use crate::app::is_video_file;
 use crate::home::{FolderSort, NotInterested};
 use std::cmp::Ordering;
 use std::path::{Path, PathBuf};
@@ -23,11 +22,12 @@ impl MediaKind {
     /// The kind of the file at `path`, going by its extension. The extension lists live here
     /// and nowhere else.
     pub fn of(path: &Path) -> Option<MediaKind> {
-        if has_extension(path, VIDEO_EXTENSIONS) {
+        // The one video test: the extension list, and for `.mod` a look at the first bytes.
+        if is_video_file(path) {
             return Some(MediaKind::Video);
         }
         #[cfg(test)]
-        if has_extension(path, &["probe"]) {
+        if crate::app::has_extension(path, &["probe"]) {
             return Some(MediaKind::Probe);
         }
         None
@@ -529,5 +529,26 @@ mod tests {
         let mut v = files;
         sort_paths(None, &dir, &mut v, FolderSort::Name);
         assert_eq!(names(&v), ["a.mp4", "b.mp4", "c.mp4"]);
+    }
+
+    /// The folder listing on a camcorder card's layout (`cargo xtask testdata`).
+    #[test]
+    fn folder_listing_finds_camcorder_clips_and_leaves_a_tracker_mod() {
+        let root =
+            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../testdata/camcorder");
+        if !root.is_dir() {
+            eprintln!(
+                "skipping: {} missing (run `cargo xtask testdata`)",
+                root.display()
+            );
+            return;
+        }
+        let list =
+            |dir: &Path| -> Vec<String> { videos_in(dir).iter().map(|p| file_name(p)).collect() };
+        assert_eq!(list(&root), ["dv.dv", "hdv.m2t", "xavc-s.mp4"]);
+        // tracker.mod has the name of a video but not the contents of one.
+        assert_eq!(list(&root.join("MOD")), ["MOV001.MOD"]);
+        assert_eq!(list(&root.join("PRIVATE/AVCHD/BDMV/STREAM")), ["00001.MTS"]);
+        assert_eq!(subfolders(&root).len(), 2);
     }
 }
