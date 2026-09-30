@@ -97,7 +97,7 @@ export component TipLayer inherits Rectangle {
     }
 
     Timer {
-        interval: 500ms;
+        interval: Theme.hover-card-delay;
         running: TipState.pending && !TipState.shown && !root.blocked;
         triggered => {
             TipState.shown = true;

@@ -364,18 +364,18 @@ export component TitleBar inherits Rectangle {
     in property <bool> suggest-open;
     in property <int> suggest-rows;
     in-out property <int> suggest-selected: -1;
-    callback suggest-pick(int);
-    callback suggest-dismiss;
-    callback search-show;
-    callback search-edited(string);
-    callback search-submit;
-    callback search-cancel;
-    callback search-step(int);
-    callback search-focused;
+    callback suggest-pick <=> search.open-row;
+    callback suggest-dismiss <=> search.dismiss;
+    callback search-show <=> search.search-now;
+    callback search-edited <=> search.edited;
+    callback search-submit <=> search.submit;
+    callback search-cancel <=> search.cancel;
+    callback search-step <=> search.step;
+    callback search-focused <=> search.focused;
     public function focus-search() {
         search.focus-input();
     }
-    callback open-settings;
+    callback open-settings <=> gear-ta.clicked;
     // Tabs are named by id (TabItem.id).
     callback tab-activate(int);
     callback tab-close(int);
@@ -384,9 +384,9 @@ export component TitleBar inherits Rectangle {
     callback tab-tear-off(int, length, length);   // by tab id, where the pointer let go
     callback new-tab;
     callback drag;
-    callback minimize;
-    callback toggle-maximize;
-    callback close;
+    callback minimize <=> min-btn.clicked;
+    callback toggle-maximize <=> max-btn.clicked;
+    callback close <=> close-btn.clicked;
     out property <bool> hovered: drag-area.has-hover || min-btn.hovered || max-btn.hovered || close-btn.hovered;
 
     // Two rows, like a browser (D-057): the tab strip on top with the window buttons, and
@@ -587,7 +587,7 @@ export component TitleBar inherits Rectangle {
             width: 40px;
             height: 32px;
             y: (parent.height - 32px) / 2;
-            border-radius: 8px;
+            border-radius: Theme.radius-control;
             background: gear-ta.has-hover ? Theme.bar-hover : transparent;
             Image {
                 source: Icons.settings;
@@ -595,11 +595,7 @@ export component TitleBar inherits Rectangle {
                 height: 20px;
                 colorize: Theme.text-soft;
             }
-            gear-ta := TouchArea {
-                clicked => {
-                    root.open-settings();
-                }
-            }
+            gear-ta := TouchArea { }
             Tip {
                 hover: gear-ta.has-hover;
                 pressed: gear-ta.pressed;
@@ -617,26 +613,17 @@ export component TitleBar inherits Rectangle {
             narrow: root.narrow-caption;
             icon: Icons.minimize;
             tip: @tr("Minimize");
-            clicked => {
-                root.minimize();
-            }
         }
         max-btn := WindowButton {
             narrow: root.narrow-caption;
             icon: root.maximized ? Icons.restore : Icons.maximize;
             tip: root.maximized ? @tr("Restore down") : @tr("Maximize");
-            clicked => {
-                root.toggle-maximize();
-            }
         }
         close-btn := WindowButton {
             narrow: root.narrow-caption;
             icon: Icons.close;
             tip: @tr("Close vuna");
             danger: true;
-            clicked => {
-                root.close();
-            }
         }
     }
     search := SearchBox {
@@ -651,30 +638,6 @@ export component TitleBar inherits Rectangle {
         row-count: root.suggest-rows;
         selected <=> root.suggest-selected;
         text <=> root.search-text;
-        edited(t) => {
-            root.search-edited(t);
-        }
-        submit => {
-            root.search-submit();
-        }
-        search-now => {
-            root.search-show();
-        }
-        open-row(i) => {
-            root.suggest-pick(i);
-        }
-        dismiss => {
-            root.suggest-dismiss();
-        }
-        cancel => {
-            root.search-cancel();
-        }
-        step(d) => {
-            root.search-step(d);
-        }
-        focused => {
-            root.search-focused();
-        }
     }
 }
 

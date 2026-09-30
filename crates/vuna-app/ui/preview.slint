@@ -115,3 +115,31 @@ export component HighlightLayer inherits Rectangle {
         animate opacity { duration: PreviewState.covered ? 0ms : 400ms; easing: Ease.standard; }
     }
 }
+
+// The wait before a hover preview: once the pointer has rested on a card or row for `delay`
+// (and nothing blocks it), `ask` fires and `asked` is set; when the pointer leaves after that,
+// `release` fires. Presses and drags that end the preview set `asked` themselves, so it does
+// not start again under the same pointer. Placed in the card or row (not in a layout): it draws
+// nothing and takes no clicks.
+export component PreviewGate inherits Rectangle {
+    in property <bool> hovered;
+    in property <bool> blocked;
+    in property <duration> delay;
+    in-out property <bool> asked;
+    callback ask;
+    callback release;
+    changed hovered => {
+        if !self.hovered && self.asked {
+            self.asked = false;
+            root.release();
+        }
+    }
+    Timer {
+        interval: root.delay;
+        running: root.hovered && !root.asked && !root.blocked;
+        triggered => {
+            root.asked = true;
+            root.ask();
+        }
+    }
+}

@@ -4,6 +4,7 @@
 import { Theme, Ease } from "theme.slint";
 import { Icons } from "icons.slint";
 import { Tip, TipState } from "tip.slint";
+import { ClickArea, NavTouch } from "buttons.slint";
 import { VideoDrag } from "preview.slint";
 import { SidebarFolder } from "start.slint";
 
@@ -21,17 +22,16 @@ component NavItem inherits Rectangle {
     in property <bool> active;
     in property <bool> collapsed;
     in property <bool> drop-target;         // a video is being carried over it (VideoDrag)
-    callback clicked;
-    callback open-new;                      // Ctrl+click or middle click: in a new browse tab
-    callback menu(length, length);          // right-click, window coordinates
+    callback clicked <=> ta.activated;
+    callback open-new <=> ta.open-new;      // Ctrl+click or middle click: in a new browse tab
+    callback menu <=> ta.menu;              // right-click, window coordinates
     out property <bool> hovered: ta.has-hover;
-    property <bool> new-tab-click;
     // Named beside the item once it is a bare icon (the rail); `tip` names one that has no
     // label of its own, and `tip-key` its shortcut.
     in property <string> tip;
     in property <string> tip-key;
     height: 40px;
-    border-radius: 10px;
+    border-radius: Theme.radius-card;
     clip: true;
     background: root.drop-target ? Theme.accent-ink.transparentize(80%) : root.active ? Theme.selected : ta.has-hover ? Theme.hover-soft : transparent;
     border-width: root.drop-target ? 1.5px : 0px;
@@ -59,28 +59,7 @@ component NavItem inherits Rectangle {
             animate opacity { duration: Theme.hover; easing: Ease.standard; }
         }
     }
-    ta := TouchArea {
-        mouse-cursor: MouseCursor.pointer;
-        clicked => {
-            if root.new-tab-click {
-                root.new-tab-click = false;
-                root.open-new();
-            } else {
-                root.clicked();
-            }
-        }
-        pointer-event(e) => {
-            if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
-                root.new-tab-click = e.modifiers.control || e.modifiers.meta;
-            }
-            if e.button == PointerEventButton.middle && e.kind == PointerEventKind.up {
-                root.open-new();
-            }
-            if e.button == PointerEventButton.right && e.kind == PointerEventKind.up {
-                root.menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
-            }
-        }
-    }
+    ta := NavTouch { }
     Tip {
         hover: ta.has-hover && root.height > 20px;
         pressed: ta.pressed;
@@ -94,11 +73,10 @@ component NavItem inherits Rectangle {
 component TreeRow inherits Rectangle {
     in property <SidebarFolder> folder;
     in property <bool> collapsed;
-    callback open;                          // a click on the row: the folder's page
-    callback open-new;                      // Ctrl+click or middle click: in a new browse tab
+    callback open <=> ta.activated;         // a click on the row: the folder's page
+    callback open-new <=> ta.open-new;      // Ctrl+click or middle click: in a new browse tab
     callback toggle;                        // the chevron: expand or collapse
-    callback menu(length, length);
-    property <bool> new-tab-click;
+    callback menu <=> ta.menu;
     // Fade in when a folder opens.
     property <float> shown: 0;
     opacity: self.shown;
@@ -107,7 +85,7 @@ component TreeRow inherits Rectangle {
         self.shown = 1;
     }
     height: 36px;
-    border-radius: 10px;
+    border-radius: Theme.radius-card;
     clip: true;
     background: root.folder.active ? Theme.selected : ta.has-hover ? Theme.hover-soft : transparent;
     animate background { duration: Theme.quick; }
@@ -115,30 +93,9 @@ component TreeRow inherits Rectangle {
     // folding away smoothly instead of switching layouts.
     property <length> pad: root.collapsed ? 11px : 4px + root.folder.depth * 16px;
     animate pad { duration: Theme.hover; easing: Ease.standard; }
-    ta := TouchArea {
-        mouse-cursor: MouseCursor.pointer;
-        // The row opens the folder's page; expanding is the chevron's job (like VS Code), so
-        // a folder with subfolders can still be opened with one click.
-        clicked => {
-            if root.new-tab-click {
-                root.new-tab-click = false;
-                root.open-new();
-            } else {
-                root.open();
-            }
-        }
-        pointer-event(e) => {
-            if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
-                root.new-tab-click = e.modifiers.control || e.modifiers.meta;
-            }
-            if e.button == PointerEventButton.middle && e.kind == PointerEventKind.up {
-                root.open-new();
-            }
-            if e.button == PointerEventButton.right && e.kind == PointerEventKind.up {
-                root.menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
-            }
-        }
-    }
+    // The row opens the folder's page; expanding is the chevron's job (like VS Code), so a
+    // folder with subfolders can still be opened with one click.
+    ta := NavTouch { }
     // Indent guides
     for level in root.collapsed ? 0 : root.folder.depth: Rectangle {
         x: 21px + level * 16px;
@@ -208,7 +165,7 @@ component IncomingRow inherits Rectangle {
         self.shown = true;
     }
     height: 36px;
-    border-radius: 10px;
+    border-radius: Theme.radius-card;
     border-width: 1.5px;
     border-color: Theme.accent-ink.transparentize(0.5 + 0.35 * (0.5 + 0.5 * sin(animation-tick() / 900ms * 360deg)));
     background: Theme.accent-ink.transparentize(88%);
@@ -368,7 +325,7 @@ export component AppSidebar inherits Rectangle {
                 animate opacity { duration: Theme.hover; }
                 Rectangle {
                     horizontal-stretch: 1;
-                    border-radius: 8px;
+                    border-radius: Theme.radius-control;
                     background: heading-ta.has-hover ? Theme.hover-soft : transparent;
                     animate background { duration: Theme.quick; }
                     HorizontalLayout {
@@ -597,7 +554,7 @@ export component AppSidebar inherits Rectangle {
     // Drag the right edge to resize; far enough left it becomes the icon rail, and dragging the
     // rail's edge out opens it again. The new width is simply where the pointer is, in window
     // coordinates: the handle moves with the edge, so no drift accumulates.
-    edge := TouchArea {
+    edge := ClickArea {
         x: parent.width - 5px;
         width: 8px;
         mouse-cursor: MouseCursor.col-resize;
@@ -605,12 +562,12 @@ export component AppSidebar inherits Rectangle {
         Rectangle {
             x: 3px;
             width: 2px;
-            background: edge.pressed ? Theme.accent-ink : edge.has-hover ? Theme.accent-ink.transparentize(50%) : transparent;
+            background: edge.pressed ? Theme.accent-ink : edge.has-hover ? Theme.accent-edge-soft : transparent;
             animate background { duration: Theme.quick; }
         }
         moved => {
             if self.pressed {
-                root.resize(self.absolute-position.x + self.mouse-x);
+                root.resize(self.at-x);
             }
         }
         pointer-event(e) => {

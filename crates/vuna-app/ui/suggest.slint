@@ -5,7 +5,8 @@
 
 import { Theme } from "theme.slint";
 import { Icons } from "icons.slint";
-import { ClickIntent } from "intent.slint";
+import { NavTouch } from "buttons.slint";
+import { VideoThumb } from "thumb.slint";
 
 export struct SuggestItem {
     title: string,
@@ -25,11 +26,11 @@ export component SuggestPopup inherits Rectangle {
     callback pick(int);
 
     height: col.preferred-height;
-    border-radius: 14px;
+    border-radius: Theme.radius-popup;
     background: Theme.menu;
     border-width: 1px;
     border-color: Theme.menu-border;
-    drop-shadow-blur: 20px;
+    drop-shadow-blur: Theme.shadow-blur-menu;
     drop-shadow-color: Theme.shadow;
 
     // Takes clicks on the popup's own background, so they don't reach what is behind.
@@ -40,33 +41,22 @@ export component SuggestPopup inherits Rectangle {
         spacing: 2px;
         for item[i] in root.items: Rectangle {
             height: 52px;
-            border-radius: 8px;
+            border-radius: Theme.radius-control;
             background: i == root.selected ? Theme.hover-fill : transparent;
             animate background { duration: Theme.quick; }
             HorizontalLayout {
                 padding-left: 6px;
                 padding-right: 12px;
                 spacing: 12px;
-                thumb := Rectangle {
+                VideoThumb {
                     y: (parent.height - self.height) / 2;
                     width: 64px;
                     height: 36px;
                     border-radius: 5px;
-                    clip: true;
-                    background: Theme.surface-raised;
                     opacity: item.dimmed ? 0.55 : 1;
-                    if !item.has-thumb: Image {
-                        source: Icons.movie;
-                        width: 18px;
-                        height: 18px;
-                        colorize: Theme.glyph-faint;
-                    }
-                    if item.has-thumb: Image {
-                        width: parent.width;
-                        height: parent.height;
-                        source: item.thumb;
-                        image-fit: cover;
-                    }
+                    placeholder-size: 18px;
+                    picture: item.thumb;
+                    has-picture: item.has-thumb;
                 }
                 VerticalLayout {
                     alignment: center;
@@ -89,27 +79,17 @@ export component SuggestPopup inherits Rectangle {
                     }
                 }
             }
-            row-ta := TouchArea {
-                property <bool> ctrl-click;
-                mouse-cursor: MouseCursor.pointer;
+            // Ctrl or a middle click opens the video in a background tab and keeps the list.
+            row-ta := NavTouch {
+                intent: true;
                 moved => {
                     root.hover(i);
                 }
-                clicked => {
-                    ClickIntent.background = self.ctrl-click;
+                activated => {
                     root.pick(i);
-                    ClickIntent.background = false;
                 }
-                pointer-event(e) => {
-                    if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
-                        self.ctrl-click = e.modifiers.control || e.modifiers.meta;
-                    }
-                    // A middle click opens the video in a background tab and keeps the list.
-                    if e.button == PointerEventButton.middle && e.kind == PointerEventKind.up {
-                        ClickIntent.background = true;
-                        root.pick(i);
-                        ClickIntent.background = false;
-                    }
+                open-new => {
+                    root.pick(i);
                 }
             }
         }
@@ -123,7 +103,7 @@ export component SuggestPopup inherits Rectangle {
         // The last row: every result, on the results page.
         Rectangle {
             height: 40px;
-            border-radius: 8px;
+            border-radius: Theme.radius-control;
             background: root.selected == root.items.length ? Theme.hover-fill : transparent;
             animate background { duration: Theme.quick; }
             HorizontalLayout {

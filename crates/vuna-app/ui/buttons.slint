@@ -1,0 +1,253 @@
+// Buttons shared by the pages: the touch area every button has, the pill and round buttons, the
+// chips of the sort rows, and the small dark badge over a thumbnail. Text is always passed in by
+// the caller, so `@tr` keeps the caller's component as its context.
+
+import { Theme } from "theme.slint";
+import { Tip } from "tip.slint";
+import { ClickIntent } from "intent.slint";
+
+// A TouchArea with the pointer cursor (the arrow while disabled), and the pointer's place in
+// window coordinates for menus.
+export component ClickArea inherits TouchArea {
+    mouse-cursor: self.enabled ? MouseCursor.pointer : MouseCursor.default;
+    out property <length> at-x: self.absolute-position.x + self.mouse-x;
+    out property <length> at-y: self.absolute-position.y + self.mouse-y;
+}
+
+// How a click on a row or card was made. `clicked` is a plain click. `open-new` is a click with
+// Ctrl (⌘ on a Mac) held, or a middle click: the target opens in a new tab in the background,
+// like a link in a browser. `menu` is a right click, with the pointer's place in window
+// coordinates.
+export component NavTouch inherits ClickArea {
+    // A plain click.
+    callback activated;
+    callback open-new;
+    callback menu(length, length);
+    // For rows that open a video: `ClickIntent.background` is raised around `open-new`, which
+    // is what Rust reads to open it in the background (see intent.slint).
+    in property <bool> intent;
+    // Ctrl (⌘) was held when the button went down.
+    property <bool> new-tab-click;
+    function background() {
+        if root.intent {
+            ClickIntent.background = true;
+        }
+        root.open-new();
+        ClickIntent.background = false;
+    }
+    clicked => {
+        if root.new-tab-click {
+            root.new-tab-click = false;
+            root.background();
+        } else {
+            root.activated();
+        }
+    }
+    pointer-event(e) => {
+        if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+            root.new-tab-click = e.modifiers.control || e.modifiers.meta;
+        }
+        if e.button == PointerEventButton.middle && e.kind == PointerEventKind.up {
+            root.background();
+        }
+        if e.button == PointerEventButton.right && e.kind == PointerEventKind.up {
+            root.menu(root.at-x, root.at-y);
+        }
+    }
+}
+
+// A YouTube chip: a light pill, the chosen one inverted. With `focusable` the keys reach it (Tab,
+// then Enter or Space) and the focus ring shows, and it reads as a toggle to screen readers.
+export component Chip inherits Rectangle {
+    in property <string> text;
+    in property <bool> selected;
+    in property <bool> focusable;
+    in property <length> chip-height: 32px;
+    in property <length> font-size: 14px;
+    callback clicked <=> ta.clicked;
+    property <bool> focused;
+    width: label.preferred-width + 24px;
+    height: root.chip-height;
+    border-radius: Theme.radius-control;
+    background: root.selected ? Theme.chip-selected : ta.pressed ? Theme.chip-pressed : ta.has-hover ? Theme.chip-hover : Theme.chip;
+    border-width: root.focused ? 2px : 0px;
+    border-color: Theme.accent-ink;
+    animate background { duration: Theme.quick; }
+    label := Text {
+        text: root.text;
+        color: root.selected ? Theme.chip-selected-text : Theme.text;
+        font-size: root.font-size;
+        font-weight: 500;
+    }
+    if root.focusable: FocusScope {
+        changed has-focus => {
+            root.focused = self.has-focus;
+        }
+        key-pressed(e) => {
+            if e.text == Key.Return || e.text == " " {
+                ta.clicked();
+                return accept;
+            }
+            reject
+        }
+    }
+    ta := ClickArea {
+        accessible-role: button;
+        accessible-label: root.text;
+        accessible-checkable: root.focusable;
+        accessible-checked: root.focusable && root.selected;
+    }
+}
+
+export enum PillKind { filled, outline, ghost }
+
+// A pill with an optional icon: filled with the accent, outlined, or bare (a fill only under the
+// pointer). The size comes from `pill-height`, `pad` (the room added to the content, both sides
+// together), `icon-size`, `gap` and `font-size`.
+export component PillButton inherits Rectangle {
+    in property <PillKind> kind: PillKind.outline;
+    in property <string> text;
+    in property <image> icon;
+    // After the text.
+    in property <image> trailing-icon;
+    in property <bool> enabled: true;
+    // The keyboard has it: a ring in the accent (outlined pills).
+    in property <bool> focused;
+    in property <length> pill-height: 36px;
+    in property <length> pad: 32px;
+    in property <length> icon-size: 18px;
+    in property <length> gap: 8px;
+    in property <length> font-size: Theme.font-body;
+    in property <int> font-weight: 400;
+    // Text and icons in the muted color, and the stronger outline.
+    in property <bool> muted;
+    in property <bool> strong-outline;
+    // The fill under the pointer: the stronger step.
+    in property <bool> strong-hover;
+    // Only the background eases (a pill that is always there); the rest jumps.
+    in property <bool> animated;
+    // A disabled pill is faded as a whole; else only its content is.
+    in property <bool> dim-disabled;
+    in property <string> tip;
+    in property <string> tip-key;
+    callback clicked <=> ta.clicked;
+    out property <bool> hovered: ta.has-hover;
+    property <color> content: root.kind == PillKind.filled ? Theme.on-accent
+        : !root.enabled && !root.dim-disabled ? Theme.text-muted.transparentize(60%)
+        : root.muted ? Theme.text-muted : Theme.text;
+    width: row.preferred-width + root.pad;
+    height: root.pill-height;
+    border-radius: self.height / 2;
+    border-width: root.kind == PillKind.outline ? (root.focused ? 2px : 1px) : 0px;
+    border-color: root.focused ? Theme.accent-ink : root.strong-outline ? Theme.outline-strong : Theme.outline;
+    background: root.kind == PillKind.filled
+        ? (ta.pressed ? Theme.accent-fill-pressed : ta.has-hover ? Theme.accent-fill-hover : Theme.accent-fill)
+        : root.enabled && ta.has-hover ? (root.strong-hover ? Theme.hover-strong : Theme.hover-fill) : transparent;
+    opacity: root.enabled || !root.dim-disabled ? 1 : 0.45;
+    animate background { duration: root.animated ? Theme.quick : 0ms; }
+    row := HorizontalLayout {
+        alignment: root.icon.width > 0 || root.trailing-icon.width > 0 ? LayoutAlignment.center : LayoutAlignment.stretch;
+        spacing: root.gap;
+        if root.icon.width > 0: Image {
+            source: root.icon;
+            width: root.icon-size;
+            height: root.icon-size;
+            y: (parent.height - root.icon-size) / 2;
+            colorize: root.content;
+        }
+        Text {
+            text: root.text;
+            color: root.content;
+            font-size: root.font-size;
+            font-weight: root.font-weight;
+            horizontal-alignment: root.icon.width > 0 || root.trailing-icon.width > 0 ? TextHorizontalAlignment.left : TextHorizontalAlignment.center;
+            vertical-alignment: center;
+        }
+        if root.trailing-icon.width > 0: Image {
+            source: root.trailing-icon;
+            width: root.icon-size;
+            height: root.icon-size;
+            y: (parent.height - root.icon-size) / 2;
+            colorize: root.content;
+        }
+    }
+    ta := ClickArea {
+        enabled: root.enabled;
+        accessible-role: button;
+        accessible-label: root.text;
+    }
+    Tip {
+        hover: ta.has-hover;
+        pressed: ta.pressed;
+        text: root.tip;
+        key: root.tip-key;
+    }
+}
+
+// A round button with an icon: the × that closes a sheet, or (with `outlined`) the − and + of a
+// stepper. Named by `tip`, and by `key` (the shortcut shown in the tip).
+export component RoundIconButton inherits Rectangle {
+    in property <image> icon;
+    in property <string> tip;
+    in property <string> key;
+    in property <bool> enabled: true;
+    in property <bool> outlined;
+    in property <color> tint: Theme.text-muted;
+    callback clicked <=> ta.clicked;
+    width: 32px;
+    height: 32px;
+    border-radius: 16px;
+    border-width: root.outlined ? 1px : 0px;
+    border-color: Theme.outline;
+    background: root.enabled && ta.has-hover ? Theme.hover-strong : transparent;
+    Image {
+        source: root.icon;
+        width: 20px;
+        height: 20px;
+        colorize: root.enabled ? root.tint : Theme.text-muted.transparentize(60%);
+    }
+    ta := ClickArea {
+        enabled: root.enabled;
+        accessible-role: button;
+        accessible-label: root.tip;
+    }
+    Tip {
+        hover: ta.has-hover;
+        pressed: ta.pressed;
+        text: root.tip;
+        key: root.key;
+    }
+}
+
+export enum BadgeSize { small, medium, large }
+
+// A dark badge over a thumbnail: a length, or a count with an icon. The caller places it (x, y,
+// opacity).
+export component Badge inherits Rectangle {
+    in property <string> text;
+    in property <image> icon;
+    in property <BadgeSize> size: BadgeSize.medium;
+    in property <length> icon-size: 14px;
+    width: row.preferred-width + (root.size == BadgeSize.small ? 8px : root.size == BadgeSize.medium ? 10px : 14px);
+    height: root.size == BadgeSize.small ? 18px : root.size == BadgeSize.medium ? 20px : 22px;
+    border-radius: root.size == BadgeSize.large ? 6px : 4px;
+    background: Theme.over-badge;
+    row := HorizontalLayout {
+        alignment: center;
+        spacing: 4px;
+        if root.icon.width > 0: Image {
+            source: root.icon;
+            width: root.icon-size;
+            height: root.icon-size;
+            y: (parent.height - root.icon-size) / 2;
+            colorize: Theme.over-fg;
+        }
+        Text {
+            text: root.text;
+            color: Theme.over-fg;
+            font-size: root.size == BadgeSize.small ? 10px : 11px;
+            font-weight: 600;
+            vertical-alignment: center;
+        }
+    }
+}

@@ -3,6 +3,7 @@
 
 import { Theme, Ease, WindowResize } from "theme.slint";
 import { Icons } from "icons.slint";
+import { ClickArea } from "buttons.slint";
 import { SeekBar, Segment } from "seekbar.slint";
 import { IconButton, VolumeControl, AutoplaySwitch } from "controls.slint";
 import { SidePanel, PanelItem } from "panel.slint";
@@ -137,7 +138,7 @@ export component AppWindow inherits Window {
     in property <image> video-frame;
     // Ambient mode (Settings): the glow in the letterbox bars, sampled from the picture (Rust).
     in-out property <bool> ambient-mode: true;
-    callback toggle-ambient;
+    callback toggle-ambient <=> prefs.toggle-ambient;
     in property <image> ambient-frame;
     in property <float> ambient-aspect;   // picture width / height while bars are lit, else 0
     in property <string> media-title;
@@ -206,7 +207,7 @@ export component AppWindow inherits Window {
     callback panel-sort-pick(int);           // -1 back to the original order, or a named sort
     // Autoplay (D-060): the next video plays when one ends.
     in-out property <bool> autoplay: true;
-    callback toggle-autoplay;
+    callback toggle-autoplay <=> prefs.toggle-autoplay;
     // Start screen
     in property <[RecentItem]> recent-items;
     in property <[RecentItem]> next-up-items;
@@ -351,20 +352,20 @@ export component AppWindow inherits Window {
     in property <[AccentChoice]> accent-choices;
     // Settings → Theme: 0 System, 1 Light, 2 Dark (Theme.dark is what is showing).
     in property <int> theme-mode;
-    callback pick-theme(int);
+    callback pick-theme <=> prefs.pick-theme;
     // Settings → Size of the display, in percent (see zoom.rs).
     in-out property <int> zoom-percent: 100;
-    callback zoom-step(int);
-    callback zoom-reset;
+    callback zoom-step <=> prefs.zoom-step;
+    callback zoom-reset <=> prefs.zoom-reset;
     in property <string> mcp-json;
     in property <string> mcp-status;
     in property <bool> mcp-enabled: true;
-    callback toggle-mcp;
+    callback toggle-mcp <=> prefs.toggle-mcp;
     // Bumped from Rust whenever an AI assistant changed something (a small note fades in).
     in property <int> ai-seq;
-    callback pick-accent(int);
-    callback copy-claude;
-    callback copy-json;
+    callback pick-accent <=> prefs.pick-accent;
+    callback copy-claude <=> prefs.copy-claude;
+    callback copy-json <=> prefs.copy-json;
     // Right-click menu: an element asks (kind, a, b, x, y); Rust fills the items and opens it.
     in-out property <bool> menu-open;
     in-out property <length> menu-x;
@@ -406,7 +407,7 @@ export component AppWindow inherits Window {
     callback toggle-fullscreen;
     callback toggle-mute;
     callback toggle-subtitles;
-    callback set-volume(float);
+    callback set-volume <=> volume.set-volume;
     callback open-file;
     callback panel-pick(int, int);
     callback open-recent(int);
@@ -424,7 +425,7 @@ export component AppWindow inherits Window {
     callback clear-history;
     callback settings-pick(int, int);
     callback seek-hover(float);
-    callback scrub(float);
+    callback scrub <=> seek.scrub;
     callback commit-seek(float);
     pure callback describe-position(float) -> string;
 
@@ -464,12 +465,12 @@ export component AppWindow inherits Window {
         }
 
         // Click to play/pause, double-click for full screen (YouTube).
-        TouchArea {
+        ClickArea {
             mouse-cursor: root.cursor-hidden ? MouseCursor.none : MouseCursor.default;
             pointer-event(e) => {
                 if e.button == PointerEventButton.right && e.kind == PointerEventKind.up && root.has-media {
                     root.menu-over-video = true;
-                    root.menu-request("video", 0, 0, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                    root.menu-request("video", 0, 0, self.at-x, self.at-y);
                 }
             }
             // Single vs double click is decided in Rust, so a double click never pauses.
@@ -670,9 +671,6 @@ export component AppWindow inherits Window {
             hover(p) => {
                 root.seek-hover(p);
             }
-            scrub(p) => {
-                root.scrub(p);
-            }
             commit(p) => {
                 root.commit-seek(p);
                 keys.focus();
@@ -723,9 +721,6 @@ export component AppWindow inherits Window {
                     toggle-mute => {
                         root.toggle-mute();
                         keys.focus();
-                    }
-                    set-volume(v) => {
-                        root.set-volume(v);
                     }
                 }
             }
@@ -1258,44 +1253,17 @@ export component AppWindow inherits Window {
     }
 
     // ---- settings window ----
-    Preferences {
+    prefs := Preferences {
         open: root.prefs-open;
         theme-mode: root.theme-mode;
-        pick-theme(m) => {
-            root.pick-theme(m);
-        }
         zoom-percent: root.zoom-percent;
-        zoom-step(d) => {
-            root.zoom-step(d);
-        }
-        zoom-reset => {
-            root.zoom-reset();
-        }
         accents: root.accent-choices;
         claude-command: root.mcp-command;
         mcp-json: root.mcp-json;
         mcp-status: root.mcp-status;
         ambient-mode: root.ambient-mode;
-        toggle-ambient => {
-            root.toggle-ambient();
-        }
         autoplay: root.autoplay;
-        toggle-autoplay => {
-            root.toggle-autoplay();
-        }
         mcp-enabled: root.mcp-enabled;
-        toggle-mcp => {
-            root.toggle-mcp();
-        }
-        pick-accent(i) => {
-            root.pick-accent(i);
-        }
-        copy-claude => {
-            root.copy-claude();
-        }
-        copy-json => {
-            root.copy-json();
-        }
         close => {
             root.prefs-open = false;
             keys.focus();
@@ -1321,7 +1289,7 @@ export component AppWindow inherits Window {
             spacing: 6px;
             Rectangle {
                 height: 72px;
-                border-radius: 8px;
+                border-radius: Theme.radius-control;
                 clip: true;
                 background: Theme.surface-raised;
                 border-width: VideoDrag.target >= 0 ? 2px : 0px;
@@ -1350,7 +1318,7 @@ export component AppWindow inherits Window {
                 background: VideoDrag.target >= 0 ? Theme.accent-fill : Theme.pill;
                 hint := Text {
                     text: VideoDrag.target >= 0 ? @tr("Add to “{}”", VideoDrag.target-name) : @tr("Drop on a playlist");
-                    color: VideoDrag.target >= 0 ? Theme.on-accent : white;
+                    color: VideoDrag.target >= 0 ? Theme.on-accent : Theme.over-fg;
                     font-size: 12px;
                     font-weight: 600;
                     overflow: elide;
@@ -1433,7 +1401,7 @@ export component AppWindow inherits Window {
         border-radius: 16px;
         background: Theme.pill;
         border-width: 1px;
-        border-color: Theme.over-edge;
+        border-color: Theme.over-hover;
         opacity: self.on ? 1 : 0;
         visible: self.opacity > 0;
         animate opacity { duration: self.on ? Theme.show : 600ms; easing: Ease.decelerate; }

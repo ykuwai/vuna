@@ -4,82 +4,12 @@
 
 import { Theme } from "theme.slint";
 import { Icons } from "icons.slint";
-
-component PrimaryButton inherits Rectangle {
-    in property <image> icon;
-    in property <string> text;
-    callback clicked;
-    width: row.preferred-width + 40px;
-    height: 44px;
-    border-radius: 22px;
-    background: ta.pressed ? Theme.accent-fill-pressed : ta.has-hover ? Theme.accent-fill-hover : Theme.accent-fill;
-    animate background { duration: Theme.quick; }
-    row := HorizontalLayout {
-        alignment: center;
-        spacing: 8px;
-        Image {
-            source: root.icon;
-            width: 20px;
-            height: 20px;
-            y: (parent.height - 20px) / 2;
-            colorize: Theme.on-accent;
-        }
-        Text {
-            text: root.text;
-            color: Theme.on-accent;
-            font-size: 14px;
-            font-weight: 600;
-            vertical-alignment: center;
-        }
-    }
-    ta := TouchArea {
-        mouse-cursor: MouseCursor.pointer;
-        clicked => {
-            root.clicked();
-        }
-    }
-}
-
-component OutlineButton inherits Rectangle {
-    in property <image> icon;
-    in property <string> text;
-    callback clicked;
-    width: row.preferred-width + 40px;
-    height: 44px;
-    border-radius: 22px;
-    border-width: 1px;
-    border-color: Theme.outline-strong;
-    background: ta.has-hover ? Theme.hover-fill : transparent;
-    animate background { duration: Theme.quick; }
-    row := HorizontalLayout {
-        alignment: center;
-        spacing: 8px;
-        Image {
-            source: root.icon;
-            width: 20px;
-            height: 20px;
-            y: (parent.height - 20px) / 2;
-            colorize: Theme.text;
-        }
-        Text {
-            text: root.text;
-            color: Theme.text;
-            font-size: 14px;
-            vertical-alignment: center;
-        }
-    }
-    ta := TouchArea {
-        mouse-cursor: MouseCursor.pointer;
-        clicked => {
-            root.clicked();
-        }
-    }
-}
+import { ClickArea, PillButton, PillKind } from "buttons.slint";
 
 // "Downloads  +": adds the folder to the sidebar and shows it.
 component FolderChip inherits Rectangle {
     in property <string> name;
-    callback clicked;
+    callback clicked <=> ta.clicked;
     width: row.preferred-width + 28px;
     height: 40px;
     border-radius: 20px;
@@ -111,12 +41,7 @@ component FolderChip inherits Rectangle {
             colorize: ta.has-hover ? Theme.accent-ink : Theme.text-muted;
         }
     }
-    ta := TouchArea {
-        mouse-cursor: MouseCursor.pointer;
-        clicked => {
-            root.clicked();
-        }
-    }
+    ta := ClickArea { }
 }
 
 // The big "start here" block for an empty Home.
@@ -146,14 +71,25 @@ export component Hero inherits VerticalLayout {
         alignment: center;
         spacing: 12px;
         padding-top: 6px;
-        PrimaryButton {
+        PillButton {
+            kind: PillKind.filled;
+            pill-height: 44px;
+            pad: 40px;
+            icon-size: 20px;
+            font-weight: 600;
+            animated: true;
             icon: Icons.open-folder;
             text: @tr("Open a file");
             clicked => {
                 root.open-file();
             }
         }
-        OutlineButton {
+        PillButton {
+            pill-height: 44px;
+            pad: 40px;
+            icon-size: 20px;
+            strong-outline: true;
+            animated: true;
             icon: Icons.new-folder;
             text: @tr("Open a folder");
             clicked => {

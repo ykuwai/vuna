@@ -1,6 +1,7 @@
 // The gear menu over the video: playback speed, audio track, subtitles (YouTube's settings menu).
 
 import { Theme, Ease } from "theme.slint";
+import { ClickArea } from "buttons.slint";
 import { Icons } from "icons.slint";
 
 export struct MenuItem {
@@ -12,9 +13,9 @@ component MainRow inherits Rectangle {
     in property <image> icon;
     in property <string> label;
     in property <string> value;
-    callback clicked;
+    callback clicked <=> ta.clicked;
     height: 40px;
-    border-radius: 8px;
+    border-radius: Theme.radius-control;
     background: ta.has-hover ? Theme.over-row-hover : transparent;
     animate background { duration: Theme.quick; }
     HorizontalLayout {
@@ -51,19 +52,15 @@ component MainRow inherits Rectangle {
             colorize: Theme.over-text-muted;
         }
     }
-    ta := TouchArea {
-        mouse-cursor: MouseCursor.pointer;
-        clicked => {
-            root.clicked();
-        }
+    ta := ClickArea {
     }
 }
 
 component ChoiceRow inherits Rectangle {
     in property <MenuItem> item;
-    callback clicked;
+    callback clicked <=> ta.clicked;
     height: 36px;
-    border-radius: 8px;
+    border-radius: Theme.radius-control;
     background: ta.has-hover ? Theme.over-row-hover : transparent;
     animate background { duration: Theme.quick; }
     HorizontalLayout {
@@ -90,11 +87,7 @@ component ChoiceRow inherits Rectangle {
             overflow: elide;
         }
     }
-    ta := TouchArea {
-        mouse-cursor: MouseCursor.pointer;
-        clicked => {
-            root.clicked();
-        }
+    ta := ClickArea {
     }
 }
 
@@ -120,7 +113,7 @@ export component SettingsMenu inherits Rectangle {
     border-radius: 12px;
     background: Theme.over-menu;
     border-width: 1px;
-    border-color: Theme.over-border;
+    border-color: Theme.over-row-hover;
     drop-shadow-blur: 24px;
     drop-shadow-color: Theme.over-shadow;
     clip: true;
@@ -161,7 +154,7 @@ export component SettingsMenu inherits Rectangle {
             spacing: 2px;
             back := Rectangle {
                 height: 40px;
-                border-radius: 8px;
+                border-radius: Theme.radius-control;
                 background: back-ta.has-hover ? Theme.over-row-hover : transparent;
                 HorizontalLayout {
                     padding-left: 8px;
@@ -190,7 +183,7 @@ export component SettingsMenu inherits Rectangle {
             }
             Rectangle {
                 height: 1px;
-                background: Theme.over-divider;
+                background: Theme.over-row-hover;
             }
             for item[i] in root.choices: ChoiceRow {
                 item: item;

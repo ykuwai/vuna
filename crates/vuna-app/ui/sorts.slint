@@ -1,0 +1,13 @@
+// The names of the orders a folder's videos can be put in, on the folder page and in the side
+// panel (the numbers are FolderSort in src/home.rs).
+
+export global SortNames {
+    public pure function label(index: int) -> string {
+        return index == -1 ? @tr("Your order")
+            : index == 0 ? @tr("Name")
+            : index == 1 ? @tr("Newest")
+            : index == 2 ? @tr("Largest")
+            : index == 3 ? @tr("Longest")
+            : @tr("Oldest");
+    }
+}
