@@ -121,15 +121,14 @@ pub fn start(
         };
         // SAFETY: as above.
         let size = unsafe { image.size() };
-        let width = IMAGE_WIDTH;
         let height = if size.width > 0.0 {
-            width * size.height / size.width
+            IMAGE_WIDTH * size.height / size.width
         } else {
-            width * 9.0 / 16.0
+            IMAGE_WIDTH * 9.0 / 16.0
         };
         let frame = NSRect::new(
-            NSPoint::new(at.x - width / 2.0, at.y - height / 2.0),
-            NSSize::new(width, height),
+            NSPoint::new(at.x - IMAGE_WIDTH / 2.0, at.y - height / 2.0),
+            NSSize::new(IMAGE_WIDTH, height),
         );
         let writer: &ProtocolObject<dyn NSPasteboardWriting> = ProtocolObject::from_ref(&*url);
         // SAFETY: `writer` is a file URL, which is a pasteboard writer; the frame and image

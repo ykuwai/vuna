@@ -24,7 +24,6 @@ use std::time::{Duration, Instant};
 use slint::winit_030::winit;
 use winit::event::{ElementState, MouseButton, WindowEvent};
 use winit::keyboard::{Key, NamedKey};
-use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
 use winit::window::CursorIcon;
 use x11rb::NONE;
 use x11rb::connection::Connection;
@@ -39,7 +38,10 @@ use x11rb::protocol::xproto::{
 use x11rb::rust_connection::RustConnection;
 use x11rb::wrapper::ConnectionExt as _;
 
+use self::icon::Icon;
 use super::{CursorSink, Outcome};
+
+mod icon;
 
 x11rb::atom_manager! {
     Atoms: AtomsCookie {
@@ -156,16 +158,14 @@ pub fn start(
     thumbnail: Option<&Path>,
     cursor: &CursorSink,
 ) -> Result<Outcome, Error> {
-    let own = match window.window_handle().map(|h| h.as_raw()) {
-        Ok(RawWindowHandle::Xlib(h)) => u32::try_from(h.window)?,
-        Ok(RawWindowHandle::Xcb(h)) => h.window.get(),
-        // Wayland (and anything else): not supported yet, the card stays in the app.
-        _ => return Ok(Outcome::Unsupported),
+    // Wayland (and anything else): not supported yet, the card stays in the app.
+    let Some(own) = crate::x11_util::x11_window(window) else {
+        return Ok(Outcome::Unsupported);
     };
     let inner = match SOURCE.get() {
         Some(i) => i.clone(),
         None => {
-            let made = Inner::new(own, cursor.clone())?;
+            let made = Inner::new(own, cursor)?;
             SOURCE.get_or_init(|| made).clone()
         }
     };
@@ -219,15 +219,8 @@ struct Pointer {
     left_down: bool,
 }
 
-/// A decoded thumbnail, scaled to drag image size, as 32 bit pixels in the server's order.
-struct Icon {
-    width: u16,
-    height: u16,
-    data: Vec<u8>,
-}
-
 impl Inner {
-    fn new(ignore: Window, cursor: CursorSink) -> Result<Arc<Self>, Error> {
+    fn new(ignore: Window, cursor: &CursorSink) -> Result<Arc<Self>, Error> {
         let (conn, screen_num) = RustConnection::connect(None)?;
         let atoms = Atoms::new(&conn)?.reply()?;
         let setup = conn.setup();
@@ -349,7 +342,7 @@ impl Inner {
                 pending: None,
                 drag_id: 0,
             }),
-            cursor: Mutex::new(cursor),
+            cursor: Mutex::new(cursor.clone()),
         });
         let bg = inner.clone();
         std::thread::Builder::new()
@@ -483,61 +476,7 @@ impl Inner {
         if !self.can_image {
             return None;
         }
-        let file = std::io::BufReader::new(std::fs::File::open(path).ok()?);
-        let mut decoder = png::Decoder::new(file);
-        decoder.set_transformations(png::Transformations::normalize_to_color8());
-        let mut reader = decoder.read_info().ok()?;
-        let mut buf = vec![0; reader.output_buffer_size()?];
-        let info = reader.next_frame(&mut buf).ok()?;
-        let channels = match info.color_type {
-            png::ColorType::Rgb => 3,
-            png::ColorType::Rgba => 4,
-            png::ColorType::Grayscale => 1,
-            png::ColorType::GrayscaleAlpha => 2,
-            png::ColorType::Indexed => return None,
-        };
-        let (sw, sh) = (info.width as usize, info.height as usize);
-        if sw == 0 || sh == 0 {
-            return None;
-        }
-        let dw = (ICON_WIDTH as usize).min(sw);
-        let dh = (sh * dw / sw).clamp(1, 96);
-        let mut data = vec![0u8; dw * dh * 4];
-        for dy in 0..dh {
-            let (y0, y1) = (dy * sh / dh, ((dy + 1) * sh / dh).max(dy * sh / dh + 1));
-            for dx in 0..dw {
-                let (x0, x1) = (dx * sw / dw, ((dx + 1) * sw / dw).max(dx * sw / dw + 1));
-                let mut sum = [0u32; 3];
-                let mut n = 0u32;
-                for y in y0..y1.min(sh) {
-                    for x in x0..x1.min(sw) {
-                        let px = &buf[(y * sw + x) * channels..][..channels];
-                        let rgb = if channels < 3 {
-                            [px[0]; 3]
-                        } else {
-                            [px[0], px[1], px[2]]
-                        };
-                        for (s, v) in sum.iter_mut().zip(rgb) {
-                            *s += u32::from(v);
-                        }
-                        n += 1;
-                    }
-                }
-                let n = n.max(1);
-                let (r, g, b) = ((sum[0] / n) as u8, (sum[1] / n) as u8, (sum[2] / n) as u8);
-                let out = &mut data[(dy * dw + dx) * 4..][..4];
-                if self.lsb_first {
-                    out.copy_from_slice(&[b, g, r, 0]);
-                } else {
-                    out.copy_from_slice(&[0, r, g, b]);
-                }
-            }
-        }
-        Some(Icon {
-            width: u16::try_from(dw).ok()?,
-            height: u16::try_from(dh).ok()?,
-            data,
-        })
+        icon::decode(path, self.lsb_first)
     }
 
     fn set_icon(&self, icon: &Icon) -> Result<(), Error> {
@@ -636,7 +575,12 @@ impl Inner {
             // A hung or crashed target must not leave us in the drag forever.
             let (inner, id) = (SOURCE.get().cloned(), s.drag_id);
             if let Some(inner) = inner {
-                std::thread::spawn(move || inner.watchdog(id));
+                let spawned = std::thread::Builder::new()
+                    .name("xdnd-watchdog".into())
+                    .spawn(move || inner.watchdog(id));
+                if let Err(e) = spawned {
+                    tracing::warn!("drag out: {e}");
+                }
             }
         }
         Ok(())
@@ -850,24 +794,15 @@ impl Inner {
                 }
                 s.accepted = d[1] & 1 == 1;
                 s.waiting_status = false;
-                match s.phase {
-                    Phase::Dragging => {
-                        if let Some((x, y)) = s.pending.take() {
-                            self.send_position(&t, x, y)?;
-                            s.waiting_status = true;
-                        }
-                    }
-                    Phase::DropPending => {
+                if matches!(s.phase, Phase::Dragging | Phase::DropPending) {
+                    if let Some((x, y)) = s.pending.take() {
+                        self.send_position(&t, x, y)?;
+                        s.waiting_status = true;
+                    } else if s.phase == Phase::DropPending {
                         // Answer to the last position before the release: decide now. A
                         // position newer than it was never sent, so this status is current.
-                        if let Some((x, y)) = s.pending.take() {
-                            self.send_position(&t, x, y)?;
-                            s.waiting_status = true;
-                        } else {
-                            self.finish_drop(&mut s)?;
-                        }
+                        self.finish_drop(&mut s)?;
                     }
-                    _ => {}
                 }
                 if s.phase == Phase::Dragging {
                     self.feedback(Feedback::Status {
