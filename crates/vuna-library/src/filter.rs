@@ -6,11 +6,12 @@
 //! on plain [`Candidate`]s: a path, what the library knows about it ([`Facts`], read with
 //! [`Library::path_facts`]) and, only when something needs them, the file's size and date.
 
-use crate::{DbExt, Library, Result, path_to_db};
+use crate::paths::{path_to_db, resolve_dir};
+use crate::{DbExt, Library, Result};
 use rusqlite::params_from_iter;
 use std::cmp::Ordering;
 use std::collections::HashMap;
-use std::path::{Path, PathBuf};
+use std::path::PathBuf;
 use vuna_core::MediaId;
 use vuna_core::records::{FINISHED_FRACTION, STARTED_FRACTION};
 
@@ -519,22 +520,5 @@ impl Library {
             .take(limit)
             .map(|i| found[i].clone())
             .collect())
-    }
-}
-
-/// `dir` in the form the library records paths in (real case, no symlinks in between), as far
-/// as the file system tells; otherwise as given.
-fn resolve_dir(dir: &Path) -> PathBuf {
-    std::fs::canonicalize(dir)
-        .map(|p| strip_verbatim(&p))
-        .unwrap_or_else(|_| dir.to_path_buf())
-}
-
-/// Windows' `\\?\C:\...` form back to `C:\...` (the library stores the plain one).
-fn strip_verbatim(path: &Path) -> PathBuf {
-    let s = path.to_string_lossy();
-    match s.strip_prefix(r"\\?\") {
-        Some(rest) if !rest.starts_with("UNC\\") => PathBuf::from(rest),
-        _ => path.to_path_buf(),
     }
 }

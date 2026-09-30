@@ -2,7 +2,9 @@
 //! `tests/library.rs`. Temp directories only; never the real data directory.
 
 use super::*;
+use crate::paths::{dir_name, normalize_dir, parent_dir};
 use crate::test_support::{db_at, id, media_ids, open_temp};
+use vuna_core::BookmarkKind;
 
 const _: () = {
     const fn assert_send_sync<T: Send + Sync>() {}

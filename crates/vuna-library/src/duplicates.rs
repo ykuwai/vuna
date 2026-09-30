@@ -19,7 +19,8 @@
 //! to the OS trash, goes through [`Trasher`], which cannot delete anything permanently, after
 //! [`plan_cleanup`] and the fresh checks in [`execute_cleanup`].
 
-use crate::{DbExt, Library, Result, fingerprint, path_to_db, query_rows};
+use crate::paths::path_to_db;
+use crate::{DbExt, Library, Result, fingerprint, query_rows};
 use rusqlite::{Connection, OptionalExtension, params};
 use std::collections::HashMap;
 use std::fs::File;
