@@ -10,7 +10,8 @@
 //!   worker, so it can be called on every mouse move from the UI thread.
 //! - A small cache keyed by the requested time (0.5 s buckets) makes repeated hovers instant.
 
-use std::collections::VecDeque;
+mod cache;
+
 use std::path::Path;
 use std::sync::Arc;
 use std::thread::JoinHandle;
@@ -21,15 +22,12 @@ use libmpv2::events::Event;
 use tracing::{debug, warn};
 
 use crate::sw_core::{Exit, SwCore};
+use cache::Cache;
 
 /// How long to wait for mpv to finish a seek (decode the keyframe) before giving up.
 const SEEK_TIMEOUT: Duration = Duration::from_secs(3);
 /// After the seek finished, how long to wait for the frame to reach the renderer.
 const FRAME_TIMEOUT: Duration = Duration::from_millis(500);
-/// Number of cached request buckets (each holds one shared frame, ~230 KB at 320x180).
-const CACHE_CAPACITY: usize = 64;
-/// Cache granularity: requests are bucketed to 1 / `CACHE_BUCKETS_PER_SECOND` seconds.
-const CACHE_BUCKETS_PER_SECOND: f64 = 2.0;
 /// One decoded preview frame, tightly packed RGBA8 (alpha = 255).
 #[derive(Debug, Clone)]
 pub struct Thumbnail {
@@ -149,50 +147,6 @@ fn run(shared: Arc<Shared>, path: &str, width: u32, on_ready: Box<dyn Fn(Thumbna
     // `engine` drops here: render context first, then the mpv core.
 }
 
-/// A decoded frame as stored in the cache.
-struct Frame {
-    actual: f64,
-    rgba: Vec<u8>,
-}
-
-/// LRU of request buckets. Buckets that land on the same keyframe share one `Frame`.
-struct Cache {
-    entries: VecDeque<(i64, Arc<Frame>)>,
-}
-
-impl Cache {
-    fn bucket(time: f64) -> i64 {
-        (time * CACHE_BUCKETS_PER_SECOND).round() as i64
-    }
-
-    fn get(&mut self, bucket: i64) -> Option<Arc<Frame>> {
-        let i = self.entries.iter().position(|(b, _)| *b == bucket)?;
-        let entry = self.entries.remove(i)?;
-        let frame = Arc::clone(&entry.1);
-        self.entries.push_back(entry);
-        Some(frame)
-    }
-
-    fn insert(&mut self, bucket: i64, actual: f64, rgba: Vec<u8>) -> Arc<Frame> {
-        let frame = self
-            .entries
-            .iter()
-            .find(|(_, f)| (f.actual - actual).abs() < 1e-3)
-            .map(|(_, f)| Arc::clone(f))
-            .unwrap_or_else(|| Arc::new(Frame { actual, rgba }));
-        self.entries.retain(|(b, _)| *b != bucket);
-        if self.entries.len() >= CACHE_CAPACITY {
-            self.entries.pop_front();
-        }
-        self.entries.push_back((bucket, Arc::clone(&frame)));
-        frame
-    }
-
-    fn clear(&mut self) {
-        self.entries.clear();
-    }
-}
-
 /// The silent mpv core and its software renderer, plus the cache of decoded frames.
 struct Engine {
     core: SwCore<Requests>,
@@ -253,9 +207,7 @@ impl Engine {
         Ok(Self {
             core,
             duration: None,
-            cache: Cache {
-                entries: VecDeque::with_capacity(CACHE_CAPACITY),
-            },
+            cache: Cache::new(),
         })
     }
 
