@@ -18,6 +18,7 @@ vuna-core.workspace = true
 vuna-player.workspace = true
 vuna-library.workspace = true
 vuna-mcp.workspace = true
+vuna-volumes.workspace = true
 serde.workspace = true
 serde_json.workspace = true
 directories.workspace = true

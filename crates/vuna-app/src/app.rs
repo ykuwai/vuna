@@ -4,6 +4,7 @@ mod actions;
 mod autoplay;
 mod bookmarks;
 mod chrome;
+mod devices;
 mod dragout;
 mod drop;
 pub mod duplicates;

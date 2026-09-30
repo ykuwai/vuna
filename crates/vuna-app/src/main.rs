@@ -28,6 +28,7 @@ mod sync;
 mod tab;
 mod thumbs;
 mod view;
+mod volumes;
 mod window;
 mod windows;
 #[cfg(x11_backend)]
@@ -142,6 +143,7 @@ fn main() -> Result<(), slint::PlatformError> {
     // Light or dark and the zoom, before the first window shows.
     appearance::init(shared.prefs.borrow().theme);
     zoom::init(shared.prefs.borrow().zoom);
+    volumes::init();
 
     // MCP server: lets Claude Code and other assistants control playback.
     let mcp = {

@@ -5693,6 +5693,7 @@ dependencies = [
  "vuna-library",
  "vuna-mcp",
  "vuna-player",
+ "vuna-volumes",
  "windows-sys 0.60.2",
  "winresource",
  "x11-dl",
