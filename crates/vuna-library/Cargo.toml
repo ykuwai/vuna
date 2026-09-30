@@ -15,7 +15,7 @@ rusqlite = { version = "0.40.2", features = ["bundled", "functions"] }
 xxhash-rust = { version = "0.8.18", features = ["xxh3"] }
 # Full-content hash that confirms a duplicate (D-069); the v1 fingerprint only samples 3 MiB.
 blake3 = "1"
-directories = "6.0.0"
+directories.workspace = true
 
 # Same-file test on platforms where std has no stable file id (Unix uses dev and inode).
 [target.'cfg(not(unix))'.dependencies]
@@ -25,4 +25,4 @@ same-file = "1"
 workspace = true
 
 [dev-dependencies]
-tempfile = "3.27.0"
+tempfile.workspace = true

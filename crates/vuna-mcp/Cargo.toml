@@ -26,17 +26,12 @@ rmcp = { version = "3.5", default-features = false, features = [
 reqwest = { version = "0.13", default-features = false }
 schemars = "1"
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
-tokio = { version = "1", features = ["rt", "net", "sync", "time", "io-std", "io-util"] }
+tokio = { version = "1", features = ["rt", "net", "sync", "time", "io-std", "io-util", "macros"] }
 tokio-util = "0.7"
 subtle = "2.6"
 
 [dev-dependencies]
-rmcp = { version = "3.5", default-features = false, features = [
-    "client",
-    "transport-streamable-http-client-reqwest",
-] }
-reqwest = { version = "0.13", default-features = false, features = ["json"] }
-tokio = { version = "1", features = ["macros", "rt-multi-thread"] }
+tokio = { version = "1", features = ["rt-multi-thread"] }
 
 [lints]
 workspace = true

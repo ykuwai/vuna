@@ -12,14 +12,6 @@ msgid "Mute"
 msgstr "ミュート"
 
 msgctxt "AppWindow"
-msgid "Drop a video here to play it"
-msgstr "動画をここにドロップして再生"
-
-msgctxt "AppWindow"
-msgid "Open a file"
-msgstr "ファイルを開く"
-
-msgctxt "AppWindow"
 msgid "Play"
 msgstr "再生"
 
@@ -132,20 +124,12 @@ msgid "Open a file"
 msgstr "ファイルを開く"
 
 msgctxt "StartScreen"
-msgid "Drop a video here to play it"
-msgstr "動画をここにドロップして再生"
-
-msgctxt "StartScreen"
 msgid "Recently watched"
 msgstr "最近見た動画"
 
 msgctxt "StartScreen"
 msgid "Next episodes"
 msgstr "次のエピソード"
-
-msgctxt "SettingsMenu"
-msgid "AI assistant (MCP)"
-msgstr "AI 連携（MCP）"
 
 msgctxt "SidePanel"
 msgid "Create chapters from scene changes"
@@ -166,10 +150,6 @@ msgstr "その名前は使えません"
 msgctxt "Strings"
 msgid "A file with that name already exists"
 msgstr "同じ名前のファイルがすでにあります"
-
-msgctxt "StartScreen"
-msgid "Copy"
-msgstr "コピー"
 
 msgctxt "Strings"
 msgid "Copied"
@@ -238,10 +218,6 @@ msgstr "Claude Code では、ターミナルで一度だけ次を実行します
 msgctxt "Preferences"
 msgid "For other MCP clients, add this to mcp.json"
 msgstr "ほかの MCP クライアントでは、mcp.json に次を追加します"
-
-msgctxt "StartScreen"
-msgid "Home"
-msgstr "ホーム"
 
 msgctxt "StartScreen"
 msgid "History"
@@ -910,10 +886,6 @@ msgstr "後ろへ移動"
 msgctxt "ContextMenu"
 msgid "File name"
 msgstr "ファイル名"
-
-msgctxt "Tour"
-msgid "Watch again"
-msgstr "もう一度見る"
 
 msgctxt "ContextMenu"
 msgid "Folders"

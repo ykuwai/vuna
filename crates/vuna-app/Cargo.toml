@@ -16,11 +16,11 @@ path = "src/main.rs"
 dunce = "1"
 vuna-core.workspace = true
 vuna-player.workspace = true
-vuna-library = { path = "../vuna-library" }
+vuna-library.workspace = true
 vuna-mcp.workspace = true
 serde.workspace = true
 serde_json.workspace = true
-directories = "6"
+directories.workspace = true
 getrandom = "0.4"
 # NFC for search: macOS stores file names decomposed (already in the tree through idna).
 icu_normalizer = { version = "2", default-features = false, features = ["compiled_data"] }
@@ -31,7 +31,7 @@ png = "0.18"
 # image-data: the frame copy. wayland-data-control: the clipboard also works on Wayland
 # (X11 sessions keep using X11; the feature only adds the Wayland path).
 arboard = { version = "3", default-features = false, features = ["image-data", "wayland-data-control"] }
-glow = "0.16"
+glow = "0.18"
 opener = { version = "0.8", features = ["reveal"] }
 # Moves duplicate copies to the OS trash (MIT; GPL-3.0 compatible). Only `delete` is used:
 # nothing here ever removes a file for good (D-069).
@@ -72,7 +72,7 @@ slint-build = "1.18"
 winresource = "0.1"
 
 [dev-dependencies]
-tempfile = "3.27.0"
+tempfile.workspace = true
 
 [lints]
 workspace = true

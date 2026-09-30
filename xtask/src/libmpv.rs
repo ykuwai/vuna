@@ -45,8 +45,8 @@ pub fn probe(os: TargetOs) -> Probe {
             None => Probe::Missing("run `cargo xtask fetch-libmpv`".to_owned()),
         },
         TargetOs::MacOs => {
-            if let Some(version) = util::output("pkg-config", &["--modversion", "mpv"]) {
-                return Probe::Found(format!("mpv {version} (pkg-config)"));
+            if let Some(found) = pkg_config_mpv() {
+                return Probe::Found(found);
             }
             let dylib = ["/opt/homebrew/lib", "/usr/local/lib"]
                 .iter()
@@ -65,8 +65,8 @@ pub fn probe(os: TargetOs) -> Probe {
                         .to_owned(),
                 );
             }
-            match util::output("pkg-config", &["--modversion", "mpv"]) {
-                Some(version) => Probe::Found(format!("mpv {version} (pkg-config)")),
+            match pkg_config_mpv() {
+                Some(found) => Probe::Found(found),
                 None => Probe::Missing(
                     "install the libmpv development package:\n  \
                      Debian/Ubuntu: sudo apt install libmpv-dev\n  \
@@ -78,6 +78,11 @@ pub fn probe(os: TargetOs) -> Probe {
         }
         TargetOs::Other => Probe::Missing("unsupported OS".to_owned()),
     }
+}
+
+fn pkg_config_mpv() -> Option<String> {
+    let version = util::output("pkg-config", &["--modversion", "mpv"])?;
+    Some(format!("mpv {version} (pkg-config)"))
 }
 
 pub fn fetch(os: TargetOs, force: bool) -> Result<()> {
@@ -250,11 +255,11 @@ fn install(archive: &Path, name: &str, dest: &Path) -> Result<()> {
 }
 
 fn complete(dir: &Path, name: &str) -> Result<()> {
-    for parts in [
-        &["libmpv-2.dll"][..],
-        &["libmpv.dll.a"],
-        &["include", "mpv", "client.h"],
-    ] {
+    // `mpv.lib` and `VERSION.txt` are written below, not shipped in the archive.
+    let shipped = WINDOWS_FILES
+        .iter()
+        .filter(|parts| !matches!(parts, ["mpv.lib"] | ["VERSION.txt"]));
+    for parts in shipped {
         if !join_all(dir, parts).is_file() {
             bail!("the archive has no {}", parts.join("/"));
         }

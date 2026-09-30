@@ -78,12 +78,11 @@ struct Options {
 }
 
 impl Options {
-    fn parse(args: impl Iterator<Item = String>) -> Result<Self> {
+    fn parse(mut args: impl Iterator<Item = String>) -> Result<Self> {
         let mut opts = Options {
             force: false,
             target_os: TargetOs::host(),
         };
-        let mut args = args.peekable();
         while let Some(arg) = args.next() {
             match arg.as_str() {
                 "--force" | "-f" => opts.force = true,
