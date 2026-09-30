@@ -9,6 +9,136 @@ use std::time::{Duration, Instant};
 /// How long the wanted size must stay the same before a roomy texture is shrunk to fit.
 const SETTLE: Duration = Duration::from_millis(250);
 
+/// A texture and the framebuffer that renders into it.
+type Target = (glow::Framebuffer, glow::Texture);
+
+/// Creates a `width`×`height` RGBA texture and a framebuffer drawing into it. `sampled`: the
+/// texture is also shown by Slint, so it gets linear filtering and clamped edges. Leaves no
+/// texture, framebuffer or binding behind. `None` when the driver can't make them.
+///
+/// # Safety
+/// GL must be current.
+unsafe fn make_target(
+    gl: &glow::Context,
+    width: u32,
+    height: u32,
+    sampled: bool,
+) -> Option<Target> {
+    // SAFETY: as documented on the function.
+    unsafe {
+        let texture = gl.create_texture().ok()?;
+        gl.bind_texture(glow::TEXTURE_2D, Some(texture));
+        gl.tex_image_2d(
+            glow::TEXTURE_2D,
+            0,
+            glow::RGBA8 as i32,
+            width as i32,
+            height as i32,
+            0,
+            glow::RGBA,
+            glow::UNSIGNED_BYTE,
+            glow::PixelUnpackData::Slice(None),
+        );
+        if sampled {
+            for (name, value) in [
+                (glow::TEXTURE_MIN_FILTER, glow::LINEAR),
+                (glow::TEXTURE_MAG_FILTER, glow::LINEAR),
+                (glow::TEXTURE_WRAP_S, glow::CLAMP_TO_EDGE),
+                (glow::TEXTURE_WRAP_T, glow::CLAMP_TO_EDGE),
+            ] {
+                gl.tex_parameter_i32(glow::TEXTURE_2D, name, value as i32);
+            }
+        }
+        gl.bind_texture(glow::TEXTURE_2D, None);
+        let Ok(fbo) = gl.create_framebuffer() else {
+            gl.delete_texture(texture);
+            return None;
+        };
+        gl.bind_framebuffer(glow::FRAMEBUFFER, Some(fbo));
+        gl.framebuffer_texture_2d(
+            glow::FRAMEBUFFER,
+            glow::COLOR_ATTACHMENT0,
+            glow::TEXTURE_2D,
+            Some(texture),
+            0,
+        );
+        gl.bind_framebuffer(glow::FRAMEBUFFER, None);
+        Some((fbo, texture))
+    }
+}
+
+/// Deletes what [`make_target`] made.
+///
+/// # Safety
+/// GL must be current, and the objects must be ours.
+unsafe fn delete_target(gl: &glow::Context, (fbo, texture): Target) {
+    // SAFETY: as documented on the function.
+    unsafe {
+        gl.delete_framebuffer(fbo);
+        gl.delete_texture(texture);
+    }
+}
+
+/// Keeps the scissor test off while it lives (a framebuffer blit is subject to it) and puts it
+/// back as it was found, on every way out.
+struct ScissorOff<'a> {
+    gl: &'a glow::Context,
+    was_on: bool,
+}
+
+impl<'a> ScissorOff<'a> {
+    /// GL must be current.
+    fn new(gl: &'a glow::Context) -> Self {
+        // SAFETY: plain GL calls on the current context.
+        let was_on = unsafe {
+            let on = gl.is_enabled(glow::SCISSOR_TEST);
+            gl.disable(glow::SCISSOR_TEST);
+            on
+        };
+        ScissorOff { gl, was_on }
+    }
+}
+
+impl Drop for ScissorOff<'_> {
+    fn drop(&mut self) {
+        if self.was_on {
+            // SAFETY: as in `new`; a guard lives only within one call that has GL current.
+            unsafe { self.gl.enable(glow::SCISSOR_TEST) };
+        }
+    }
+}
+
+/// The framebuffer of scratch target `slot`, at least `w`×`h`.
+///
+/// # Safety
+/// GL must be current.
+unsafe fn scratch_at(
+    gl: &glow::Context,
+    scratch: &mut [Option<Scratch>; 2],
+    slot: usize,
+    w: u32,
+    h: u32,
+) -> Option<glow::Framebuffer> {
+    if let Some(s) = &scratch[slot]
+        && s.size.0 >= w
+        && s.size.1 >= h
+    {
+        return Some(s.target.0);
+    }
+    // SAFETY: as documented on the function.
+    unsafe {
+        if let Some(old) = scratch[slot].take() {
+            delete_target(gl, old.target);
+        }
+        let target = make_target(gl, w, h, false)?;
+        scratch[slot] = Some(Scratch {
+            target,
+            size: (w, h),
+        });
+        Some(target.0)
+    }
+}
+
 pub struct VideoSurface {
     gl: glow::Context,
     fbo: Option<glow::Framebuffer>,
@@ -22,12 +152,13 @@ pub struct VideoSurface {
     retired: Vec<(glow::Framebuffer, glow::Texture, u8)>,
     /// Two ping-pong targets for [`VideoSurface::sample`] (grown on demand).
     scratch: [Option<Scratch>; 2],
+    /// The last attempt to make a texture failed (and was logged).
+    failed: bool,
 }
 
 /// A small offscreen target that `sample` halves the picture into.
 struct Scratch {
-    fbo: glow::Framebuffer,
-    texture: glow::Texture,
+    target: Target,
     size: (u32, u32),
 }
 
@@ -47,6 +178,7 @@ impl VideoSurface {
             wanted_since: Instant::now(),
             retired: Vec::new(),
             scratch: [None, None],
+            failed: false,
         }
     }
 
@@ -70,20 +202,21 @@ impl VideoSurface {
             return None;
         }
         let mut pixels = vec![0u8; (out.0 * out.1 * 4) as usize];
-        // SAFETY: plain GL calls on the current context, on objects we created; the bindings and
-        // the scissor test that a blit is subject to are put back as they were found.
+        let gl = &self.gl;
+        let scratch = &mut self.scratch;
+        // The scissor test that a blit is subject to comes back on every way out.
+        let _scissor = ScissorOff::new(gl);
+        // SAFETY: plain GL calls on the current context, on objects we created; the bindings
+        // are put back as they were found.
         unsafe {
-            let scissor = self.gl.is_enabled(glow::SCISSOR_TEST);
-            self.gl.disable(glow::SCISSOR_TEST);
             let mut slot = 0;
             loop {
                 let nw = (sw / 2).max(out.0);
                 let nh = (sh / 2).max(out.1);
-                let Some(target) = self.scratch_at(slot, nw, nh) else {
-                    self.gl.bind_framebuffer(glow::FRAMEBUFFER, None);
+                let Some(target) = scratch_at(gl, scratch, slot, nw, nh) else {
+                    gl.bind_framebuffer(glow::FRAMEBUFFER, None);
                     return None;
                 };
-                let gl = &self.gl;
                 gl.bind_framebuffer(glow::READ_FRAMEBUFFER, Some(src_fbo));
                 gl.bind_framebuffer(glow::DRAW_FRAMEBUFFER, Some(target));
                 gl.blit_framebuffer(
@@ -105,7 +238,6 @@ impl VideoSurface {
                     break;
                 }
             }
-            let gl = &self.gl;
             gl.bind_framebuffer(glow::FRAMEBUFFER, Some(src_fbo));
             gl.pixel_store_i32(glow::PACK_ALIGNMENT, 1);
             gl.read_pixels(
@@ -118,9 +250,6 @@ impl VideoSurface {
                 glow::PixelPackData::Slice(Some(&mut pixels)),
             );
             gl.bind_framebuffer(glow::FRAMEBUFFER, None);
-            if scissor {
-                gl.enable(glow::SCISSOR_TEST);
-            }
         }
         Some(pixels)
     }
@@ -136,12 +265,11 @@ impl VideoSurface {
         if self.size != dst.size || !self.can_sample() {
             return false;
         }
-        // SAFETY: plain GL calls on the current context, on objects we created; the scissor
-        // test that a blit is subject to and the bindings are put back as they were found.
+        let gl = &self.gl;
+        let _scissor = ScissorOff::new(gl);
+        // SAFETY: plain GL calls on the current context, on objects we created; the bindings
+        // are put back as they were found.
         unsafe {
-            let gl = &self.gl;
-            let scissor = gl.is_enabled(glow::SCISSOR_TEST);
-            gl.disable(glow::SCISSOR_TEST);
             gl.bind_framebuffer(glow::READ_FRAMEBUFFER, Some(src_fbo));
             gl.bind_framebuffer(glow::DRAW_FRAMEBUFFER, Some(dst_fbo));
             let (w, h) = (self.size.0 as i32, self.size.1 as i32);
@@ -158,62 +286,8 @@ impl VideoSurface {
                 glow::NEAREST,
             );
             gl.bind_framebuffer(glow::FRAMEBUFFER, None);
-            if scissor {
-                gl.enable(glow::SCISSOR_TEST);
-            }
         }
         true
-    }
-
-    /// The framebuffer of scratch target `slot`, at least `w`×`h`.
-    ///
-    /// # Safety
-    /// GL must be current.
-    unsafe fn scratch_at(&mut self, slot: usize, w: u32, h: u32) -> Option<glow::Framebuffer> {
-        if let Some(s) = &self.scratch[slot]
-            && s.size.0 >= w
-            && s.size.1 >= h
-        {
-            return Some(s.fbo);
-        }
-        let gl = &self.gl;
-        // SAFETY: as documented on the function.
-        unsafe {
-            if let Some(old) = self.scratch[slot].take() {
-                gl.delete_framebuffer(old.fbo);
-                gl.delete_texture(old.texture);
-            }
-            let texture = gl.create_texture().ok()?;
-            gl.bind_texture(glow::TEXTURE_2D, Some(texture));
-            gl.tex_image_2d(
-                glow::TEXTURE_2D,
-                0,
-                glow::RGBA8 as i32,
-                w as i32,
-                h as i32,
-                0,
-                glow::RGBA,
-                glow::UNSIGNED_BYTE,
-                glow::PixelUnpackData::Slice(None),
-            );
-            gl.bind_texture(glow::TEXTURE_2D, None);
-            let fbo = gl.create_framebuffer().ok()?;
-            gl.bind_framebuffer(glow::FRAMEBUFFER, Some(fbo));
-            gl.framebuffer_texture_2d(
-                glow::FRAMEBUFFER,
-                glow::COLOR_ATTACHMENT0,
-                glow::TEXTURE_2D,
-                Some(texture),
-                0,
-            );
-            gl.bind_framebuffer(glow::FRAMEBUFFER, None);
-            self.scratch[slot] = Some(Scratch {
-                fbo,
-                texture,
-                size: (w, h),
-            });
-            Some(fbo)
-        }
     }
 
     /// Like [`VideoSurface::ensure`], but the texture may be larger than `width`×`height`: the
@@ -259,66 +333,29 @@ impl VideoSurface {
     }
 
     /// Makes sure the texture is `width`×`height`. Returns true if it was (re)created, in which
-    /// case the Slint image must be rebuilt with [`VideoSurface::image`].
+    /// case the Slint image must be rebuilt with [`VideoSurface::image`]. If the driver can't
+    /// make the texture, this is logged once, the old texture (if any) stays and false is
+    /// returned; the next call tries again.
     pub fn ensure(&mut self, width: u32, height: u32) -> bool {
         self.age_retired();
         let (width, height) = (width.max(1), height.max(1));
         if self.size == (width, height) && self.texture.is_some() {
             return false;
         }
+        // SAFETY: plain GL object creation on the current context.
+        let made = unsafe { make_target(&self.gl, width, height, true) };
+        let Some((fbo, texture)) = made else {
+            if !std::mem::replace(&mut self.failed, true) {
+                tracing::warn!("video surface: no texture of {width}x{height} pixels");
+            }
+            return false;
+        };
+        self.failed = false;
         if let (Some(fbo), Some(texture)) = (self.fbo.take(), self.texture.take()) {
             self.retired.push((fbo, texture, 0));
         }
-        // SAFETY: plain GL object creation on the current context.
-        unsafe {
-            let gl = &self.gl;
-            let texture = gl.create_texture().expect("texture");
-            gl.bind_texture(glow::TEXTURE_2D, Some(texture));
-            gl.tex_image_2d(
-                glow::TEXTURE_2D,
-                0,
-                glow::RGBA8 as i32,
-                width as i32,
-                height as i32,
-                0,
-                glow::RGBA,
-                glow::UNSIGNED_BYTE,
-                glow::PixelUnpackData::Slice(None),
-            );
-            gl.tex_parameter_i32(
-                glow::TEXTURE_2D,
-                glow::TEXTURE_MIN_FILTER,
-                glow::LINEAR as i32,
-            );
-            gl.tex_parameter_i32(
-                glow::TEXTURE_2D,
-                glow::TEXTURE_MAG_FILTER,
-                glow::LINEAR as i32,
-            );
-            gl.tex_parameter_i32(
-                glow::TEXTURE_2D,
-                glow::TEXTURE_WRAP_S,
-                glow::CLAMP_TO_EDGE as i32,
-            );
-            gl.tex_parameter_i32(
-                glow::TEXTURE_2D,
-                glow::TEXTURE_WRAP_T,
-                glow::CLAMP_TO_EDGE as i32,
-            );
-            gl.bind_texture(glow::TEXTURE_2D, None);
-            let fbo = gl.create_framebuffer().expect("framebuffer");
-            gl.bind_framebuffer(glow::FRAMEBUFFER, Some(fbo));
-            gl.framebuffer_texture_2d(
-                glow::FRAMEBUFFER,
-                glow::COLOR_ATTACHMENT0,
-                glow::TEXTURE_2D,
-                Some(texture),
-                0,
-            );
-            gl.bind_framebuffer(glow::FRAMEBUFFER, None);
-            self.texture = Some(texture);
-            self.fbo = Some(fbo);
-        }
+        self.texture = Some(texture);
+        self.fbo = Some(fbo);
         self.size = (width, height);
         true
     }
@@ -368,8 +405,7 @@ impl VideoSurface {
         // SAFETY: deleting objects we created on the current context.
         unsafe {
             for (fbo, texture, _) in old {
-                self.gl.delete_framebuffer(fbo);
-                self.gl.delete_texture(texture);
+                delete_target(&self.gl, (fbo, texture));
             }
         }
     }
@@ -379,18 +415,13 @@ impl VideoSurface {
         // SAFETY: deleting objects we created on the current context.
         unsafe {
             for (fbo, texture, _) in self.retired.drain(..) {
-                self.gl.delete_framebuffer(fbo);
-                self.gl.delete_texture(texture);
+                delete_target(&self.gl, (fbo, texture));
             }
             for s in self.scratch.iter_mut().filter_map(Option::take) {
-                self.gl.delete_framebuffer(s.fbo);
-                self.gl.delete_texture(s.texture);
+                delete_target(&self.gl, s.target);
             }
-            if let Some(fbo) = self.fbo.take() {
-                self.gl.delete_framebuffer(fbo);
-            }
-            if let Some(texture) = self.texture.take() {
-                self.gl.delete_texture(texture);
+            if let (Some(fbo), Some(texture)) = (self.fbo.take(), self.texture.take()) {
+                delete_target(&self.gl, (fbo, texture));
             }
         }
         self.size = (0, 0);
