@@ -21,6 +21,7 @@ Usage: cargo xtask <task> [options]
 Tasks:
   testdata [--force]       Generate synthetic test media into testdata/ (needs ffmpeg)
   testdata-dupes [--force] Only the folder tree for the duplicate finder (testdata/dupes/)
+  testdata-compact [--force] Only the folder tree for compact folders (testdata/compact/)
   fetch-libmpv [--force]   Windows: download libmpv into vendor/libmpv/
                            macOS/Linux: check that libmpv is installed
   doctor                   Check the development environment
@@ -52,6 +53,7 @@ fn run() -> Result<()> {
     match task.as_str() {
         "testdata" => testdata::run(opts.force),
         "testdata-dupes" => testdata::run_dupes(opts.force),
+        "testdata-compact" => testdata::run_compact(opts.force),
         "fetch-libmpv" => libmpv::fetch(opts.target_os, opts.force),
         "install-desktop" => {
             opts.reject_force(&task)?;
