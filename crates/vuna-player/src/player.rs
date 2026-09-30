@@ -47,6 +47,13 @@ pub struct OpenOptions {
 }
 
 pub struct Player {
+    /// Async commands go through this handle, the one the event thread reads. mpv queues a reply
+    /// event for every async command on the handle that sent it, and refuses further async
+    /// commands (`MPV_ERROR_EVENT_QUEUE_FULL`) once about a thousand replies are unread. Sent on
+    /// the main handle, whose queue nothing reads, pause/seek/volume would stop working after a
+    /// while. Declared before `mpv` so it is released first, as the event thread's own handle
+    /// used to be.
+    commands: Arc<Mpv>,
     mpv: Arc<Mpv>,
     shared: Arc<Shared>,
     events: Option<JoinHandle<()>>,
@@ -110,18 +117,20 @@ impl Player {
         // the freed bytes started with a NUL, mpv saw an empty name and returned no client,
         // which libmpv2 doesn't check; the next call crashed (seen in testing, now and then
         // when opening a tab).
-        let events_client = mpv.create_client(None)?;
+        let events_client = Arc::new(mpv.create_client(None)?);
         for (id, (name, format)) in OBSERVED.iter().enumerate() {
             events_client.observe_property(name, *format, id as u64)?;
         }
         let events = {
             let shared = shared.clone();
+            let client = events_client.clone();
             std::thread::Builder::new()
                 .name("mpv-events".into())
-                .spawn(move || event_loop(events_client, shared))
+                .spawn(move || event_loop(&client, shared))
                 .map_err(|e| Error::Other(e.to_string()))?
         };
         Ok(Player {
+            commands: events_client,
             mpv,
             shared,
             events: Some(events),
@@ -267,10 +276,11 @@ impl Player {
         let mut ptrs: Vec<*const std::ffi::c_char> = owned.iter().map(|c| c.as_ptr()).collect();
         ptrs.push(std::ptr::null());
         // SAFETY: valid handle; mpv copies the arguments before returning.
-        let err =
-            unsafe { libmpv2_sys::mpv_command_async(self.mpv.ctx.as_ptr(), 0, ptrs.as_mut_ptr()) };
+        let err = unsafe {
+            libmpv2_sys::mpv_command_async(self.commands.ctx.as_ptr(), 0, ptrs.as_mut_ptr())
+        };
         if err < 0 {
-            tracing::warn!("mpv async command {:?} failed ({err})", args.first());
+            return Err(libmpv2::Error::Raw(err));
         }
         Ok(())
     }
@@ -379,7 +389,7 @@ impl Player {
         // SAFETY: valid handle; every pointer lives until the call returns, and mpv parses the
         // node into its own command before returning (it neither keeps nor frees our memory).
         let err =
-            unsafe { libmpv2_sys::mpv_command_node_async(self.mpv.ctx.as_ptr(), 0, &mut map) };
+            unsafe { libmpv2_sys::mpv_command_node_async(self.commands.ctx.as_ptr(), 0, &mut map) };
         if err < 0 {
             // SAFETY: mpv_error_string returns a static string for any error code.
             let text = unsafe { std::ffi::CStr::from_ptr(libmpv2_sys::mpv_error_string(err)) };
@@ -469,7 +479,7 @@ fn set_optional<T: libmpv2::SetData>(init: &libmpv2::MpvInitializer, name: &str,
     }
 }
 
-fn event_loop(client: Mpv, shared: Arc<Shared>) {
+fn event_loop(client: &Mpv, shared: Arc<Shared>) {
     while !shared.shutdown.load(Ordering::SeqCst) {
         let Some(event) = client.wait_event(0.5) else {
             continue;
@@ -818,6 +828,40 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(20));
         }
         assert!(player.is_idle(), "idle after stop");
+    }
+
+    /// mpv answers every async command with a reply event on the handle that sent it. Those
+    /// replies must not pile up unread until mpv's event queue is full, or later commands fail.
+    #[test]
+    fn async_commands_keep_working_after_thousands_of_them() {
+        if !lavfi_plays() {
+            return;
+        }
+        let player = headless_player();
+        open(&player, CLIP, None);
+        assert!(first_position(&player).is_some());
+        let mut failed = 0;
+        for i in 0..3000 {
+            let value = if i % 2 == 0 { "1.0" } else { "1.01" };
+            if player.command_async(&["set", "sub-scale", value]).is_err() {
+                failed += 1;
+            }
+            // Paced like a busy UI (a seek-bar drag), not a tight loop.
+            if i % 20 == 0 {
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+        }
+        assert_eq!(failed, 0, "async commands rejected");
+        player.apply(PlayerCommand::SetVolume(37.0));
+        assert!(
+            wait_for(&player, |st| (st.volume - 37.0).abs() < 0.01),
+            "volume did not follow: {:?}",
+            player.state().volume
+        );
+        player.apply(PlayerCommand::Pause);
+        assert!(wait_for(&player, |st| st.paused), "pause did not follow");
+        player.apply(PlayerCommand::Play);
+        assert!(wait_for(&player, |st| !st.paused), "play did not follow");
     }
 
     #[test]
