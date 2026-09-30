@@ -75,6 +75,22 @@ fn drag_out_cursor(weak: slint::Weak<AppWindow>) -> dragout::CursorSink {
     })
 }
 
+/// The direction a title bar resize handle (`window-resize`) grabs. Anything but the numbers
+/// 0 to 6 is the west edge.
+fn resize_direction(handle: i32) -> winit::window::ResizeDirection {
+    use winit::window::ResizeDirection as D;
+    match ResizeEdge::from_i32(handle).unwrap_or(ResizeEdge::West) {
+        ResizeEdge::East => D::East,
+        ResizeEdge::North => D::North,
+        ResizeEdge::NorthEast => D::NorthEast,
+        ResizeEdge::NorthWest => D::NorthWest,
+        ResizeEdge::South => D::South,
+        ResizeEdge::SouthEast => D::SouthEast,
+        ResizeEdge::SouthWest => D::SouthWest,
+        ResizeEdge::West => D::West,
+    }
+}
+
 /// Builds window `id`, not shown yet: its UI, its `App` and all their wiring.
 pub fn build(shared: &Rc<Shared>, id: WindowId) -> Result<Entry, slint::PlatformError> {
     let ui = AppWindow::new()?;
@@ -637,17 +653,7 @@ pub fn build(shared: &Rc<Shared>, id: WindowId) -> Result<Entry, slint::Platform
         });
         let weak = ui.as_weak();
         ui.on_window_resize(move |direction| {
-            use winit::window::ResizeDirection as D;
-            let direction = match ResizeEdge::from_i32(direction).unwrap_or(ResizeEdge::West) {
-                ResizeEdge::East => D::East,
-                ResizeEdge::North => D::North,
-                ResizeEdge::NorthEast => D::NorthEast,
-                ResizeEdge::NorthWest => D::NorthWest,
-                ResizeEdge::South => D::South,
-                ResizeEdge::SouthEast => D::SouthEast,
-                ResizeEdge::SouthWest => D::SouthWest,
-                ResizeEdge::West => D::West,
-            };
+            let direction = resize_direction(direction);
             if let Some(ui) = weak.upgrade() {
                 release_pointer_after_wm_grab(&weak);
                 ui.window().with_winit_window(|w: &winit::window::Window| {
@@ -1163,4 +1169,30 @@ fn apply_accent(ui: &AppWindow, accent: vuna_core::Accent) {
         })
         .collect();
     ui.set_accent_choices(slint::ModelRc::new(slint::VecModel::from(choices)));
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use winit::window::ResizeDirection as D;
+
+    #[test]
+    fn resize_handles_keep_their_numbers() {
+        let expected = [
+            D::East,
+            D::North,
+            D::NorthEast,
+            D::NorthWest,
+            D::South,
+            D::SouthEast,
+            D::SouthWest,
+            D::West,
+        ];
+        for (n, want) in expected.into_iter().enumerate() {
+            assert_eq!(resize_direction(n as i32), want);
+        }
+        // Not a handle: the west edge, as before.
+        assert_eq!(resize_direction(8), D::West);
+        assert_eq!(resize_direction(-1), D::West);
+    }
 }
