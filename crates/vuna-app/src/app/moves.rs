@@ -13,6 +13,13 @@ impl App {
         windows::request_open(Start::Home, Placement::Cascade(self.window));
     }
 
+    /// A window that has no tab at all (files opened for it all failed) gets a Home (D-088).
+    pub fn ensure_not_empty(&mut self) {
+        if self.browse.is_empty() && self.open_tab_indices().is_empty() {
+            self.go_home();
+        }
+    }
+
     /// Ctrl+Shift+W, the palette: closes this window (the last one quits the app).
     pub fn close_this_window(&self) {
         windows::request_close(self.window);
@@ -22,6 +29,11 @@ impl App {
     /// screen position in physical pixels where it was let go): the tab closes here and opens
     /// in a new window as it was (D-062).
     pub fn move_tab_to_new_window(&mut self, id: TabId, at: Option<(i32, i32)>) {
+        // The only tab of a window has nowhere to go, and closing it here would quit the app
+        // before the new window opened.
+        if self.strip_order().len() < 2 {
+            return;
+        }
         let start = if let Some(video) = self.take_video_tab(id) {
             Start::Video(Box::new(video))
         } else if let Some(page) = self.take_browse_tab(id) {
@@ -69,14 +81,12 @@ impl App {
         Some(moved)
     }
 
-    /// Takes the browse tab `id` out of this window, for another: its page. The permanent Home
-    /// can't leave; its page is copied instead.
+    /// Takes the browse tab `id` out of this window, for another: its page. Home moves like any
+    /// other browse tab (D-088).
     pub fn take_browse_tab(&mut self, id: TabId) -> Option<Page> {
         let index = self.browse.iter().position(|t| t.id == id)?;
         let page = self.browse[index].page().clone();
-        if index > 0 {
-            self.close_browse_at(index);
-        }
+        self.close_browse_at(index);
         Some(page)
     }
 
@@ -105,7 +115,8 @@ impl App {
         self.after_tab_switch();
     }
 
-    /// A browse tab moved here from another window: the leftmost tab shows its page.
+    /// A browse tab moved here from another window: the Home this window started with shows its
+    /// page.
     pub fn adopt_page(&mut self, page: Page) {
         self.replace_page(page);
         self.adopt_front_page();

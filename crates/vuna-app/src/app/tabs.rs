@@ -31,23 +31,38 @@ impl App {
     /// Goes to `page` in the browse tab in front (or the one seen last while a video shows), as
     /// a new entry of its history. The caller brings the tab forward.
     pub(super) fn navigate_front(&mut self, page: Page) {
+        self.ensure_browse_tab();
         self.save_browse_scroll();
         self.browse[self.active_browse].navigate(page);
         self.adopt_front_page();
     }
 
+    /// A window opened for a video has no browse tab (D-088). One asked to show a page gets a
+    /// Home to show it in, at the right end of the strip and not brought to the front yet.
+    pub(super) fn ensure_browse_tab(&mut self) {
+        if self.browse.is_empty() {
+            let mut tab = BrowseTab::new(self.ids.next(), Page::Home);
+            tab.seq = self.next_strip_seq();
+            self.browse.push(tab);
+            self.active_browse = 0;
+        }
+    }
+
     /// Changes the page showing without making history (the playlist it showed is gone).
     pub(super) fn replace_page(&mut self, page: Page) {
+        self.ensure_browse_tab();
         self.browse[self.active_browse].replace(page.clone());
         self.page = page;
     }
 
     /// `App::page`, the search box and the scroll to give follow the browse tab's page.
     pub(super) fn adopt_front_page(&mut self) {
+        let Some(tab) = self.browse.get(self.active_browse) else {
+            return;
+        };
+        let (page, scroll) = (tab.page().clone(), tab.scroll());
         self.stop_preview();
         self.preview_left_at.clear();
-        let tab = &self.browse[self.active_browse];
-        let (page, scroll) = (tab.page().clone(), tab.scroll());
         let ui = self.ui();
         match &page {
             // The box shows what the results are for (not touched while typing: it holds the
@@ -171,9 +186,20 @@ impl App {
         seq
     }
 
-    /// The leftmost tab, the permanent Home (Alt+Home).
+    /// The leftmost browse tab (Alt+Home). A window without one gets a Home (D-088).
     pub fn activate_home_tab(&mut self) {
-        self.enter_browse(0);
+        if self.browse.is_empty() {
+            self.new_browse_tab();
+        } else {
+            self.enter_browse(self.leftmost_browse());
+        }
+    }
+
+    /// The browse tab that comes first in the strip.
+    fn leftmost_browse(&self) -> usize {
+        (0..self.browse.len())
+            .min_by_key(|&i| (self.browse[i].seq, i))
+            .unwrap_or(0)
     }
 
     /// The "+" button and Ctrl+T: always a new browse tab showing Home, at the right end of the
@@ -224,10 +250,15 @@ impl App {
         }
     }
 
-    /// Closes browse tab `index` (never the permanent Home). If it was in front, the tab that
-    /// was in front before it comes back.
+    /// Closes browse tab `index`. If it was in front, the tab that was in front before it comes
+    /// back. The last tab of a window closes the window (D-088).
     pub fn close_browse_at(&mut self, index: usize) {
-        if index == 0 || index >= self.browse.len() {
+        if index >= self.browse.len() {
+            return;
+        }
+        if browse::closing_empties_window(&self.browse, &self.video_shown(), TabRef::Browse(index))
+        {
+            self.close_this_window();
             return;
         }
         let in_front = self.showing_home && index == self.active_browse;
@@ -245,7 +276,11 @@ impl App {
                 .max_by_key(|&i| (self.browse[i].last_shown, usize::MAX - i))
                 .unwrap_or(0);
             self.active_browse = latest;
-            self.page = self.browse[latest].page().clone();
+            // No browse tab left (a video is the rest of the window): `page` keeps what it
+            // was, nothing shows it.
+            if let Some(tab) = self.browse.get(latest) {
+                self.page = tab.page().clone();
+            }
             if hidden_front {
                 self.refresh_history();
                 self.sync();
@@ -267,13 +302,18 @@ impl App {
         }
     }
 
-    /// The tab in front before `closing` was, by id (indexes move when tabs close).
-    pub(super) fn previous_tab_id(&self, closing: TabRef) -> Option<TabId> {
-        let videos: Vec<(usize, u64)> = (0..self.tabs.len())
+    /// The video tabs holding a video as `(index, last shown)`, for choosing the tab that comes
+    /// back and for telling whether a window has any tab left.
+    fn video_shown(&self) -> Vec<(usize, u64)> {
+        (0..self.tabs.len())
             .filter(|&i| self.tabs[i].loaded)
             .map(|i| (i, self.tabs[i].last_shown))
-            .collect();
-        browse::previous_tab(&self.browse, &videos, closing).map(|r| match r {
+            .collect()
+    }
+
+    /// The tab in front before `closing` was, by id (indexes move when tabs close).
+    pub(super) fn previous_tab_id(&self, closing: TabRef) -> Option<TabId> {
+        browse::previous_tab(&self.browse, &self.video_shown(), closing).map(|r| match r {
             TabRef::Browse(i) => self.browse[i].id,
             TabRef::Video(i) => self.tabs[i].id,
         })
@@ -395,7 +435,7 @@ impl App {
                         title: self.browse_title(t.page()),
                         active: self.showing_home && i == self.active_browse,
                         page: Some(t.page().browse_kind()),
-                        closable: i > 0,
+                        closable: true,
                         playing: false,
                         muted: false,
                     }
@@ -416,7 +456,7 @@ impl App {
             .collect()
     }
 
-    /// Closes the tab in front (Ctrl+W): a video tab, or a browse tab other than the first.
+    /// Closes the tab in front (Ctrl+W). The last tab of a window closes the window (D-088).
     pub fn close_front_tab(&mut self) {
         match self.front_tab() {
             TabRef::Browse(i) => self.close_browse_at(i),
@@ -452,6 +492,12 @@ impl App {
 
     pub fn close_tab_at(&mut self, index: usize) {
         if index >= self.tabs.len() {
+            return;
+        }
+        // The last tab of the window: the window closes (`close_window` saves the position and
+        // stops the player), no empty tab is left behind.
+        if browse::closing_empties_window(&self.browse, &self.video_shown(), TabRef::Video(index)) {
+            self.close_this_window();
             return;
         }
         let was_active = index == self.active;
@@ -500,7 +546,8 @@ impl App {
                 self.sync();
             }
         } else {
-            // The last video: keep an empty tab and go back to the browse tabs.
+            // The last video of a window that has browse tabs: keep an empty tab and go back to
+            // them.
             self.tab_mut().reset_media();
             self.apply(PlayerCommand::Stop);
             self.go_home();

@@ -79,7 +79,7 @@ pub struct App {
     pub(crate) active: usize,
     /// Tab ids, unique across all windows.
     ids: crate::windows::TabIds,
-    /// Next number for a tab's place in the strip (0 is the permanent Home).
+    /// Next number for a tab's place in the strip (0 is the Home a window starts with).
     strip_seq: u64,
     /// The picture made for the card under a tab (see `tabcard`), and its request counter.
     tab_card_frame: Option<tabcard::CardFrame>,
@@ -116,9 +116,12 @@ pub struct App {
     /// in front (or the one that was in front last, while a video tab shows). Change it with
     /// `navigate_front` or `replace_page`, which keep the browse tab's history in step.
     pub(crate) page: crate::home::Page,
-    /// Browse tabs (D-056), leftmost first. The first is the permanent Home. Never empty.
+    /// Browse tabs (D-056), in the order they were made. Home is an ordinary one (D-088): a
+    /// window opened for a video has none, and the "+" button, Ctrl+T, Alt+Home and search
+    /// make one when asked. Empty means `showing_home` is false.
     browse: Vec<crate::browse::BrowseTab>,
     /// The browse tab in front, or the one that was in front last while a video tab shows.
+    /// Meaningless (0) while `browse` is empty.
     pub(crate) active_browse: usize,
     /// Snapshots for the MCP server's `get_status`: this window's part is refreshed on every
     /// sync.
@@ -244,23 +247,32 @@ impl App {
         self.note(ui.global::<crate::Strings>().invoke_theme_note(to_dark));
     }
 
-    /// The state of a new window, starting on Home. `dirty` is the window's "a player changed"
-    /// flag (see `Tab::new`).
+    /// The state of a new window. `with_home`: it starts on a Home tab; otherwise it has no
+    /// browse tab and waits for the video it is opened for (D-088). `dirty` is the window's "a
+    /// player changed" flag (see `Tab::new`).
     pub fn new(
         ui: &AppWindow,
         shared: &crate::windows::Shared,
         window: WindowId,
         dirty: Arc<AtomicBool>,
+        with_home: bool,
     ) -> Result<Self, String> {
         let ids = shared.ids.clone();
         let first = Tab::new(ids.next(), ui.as_weak(), dirty.clone())?;
-        let home = crate::browse::BrowseTab::new(ids.next(), crate::home::Page::Home);
+        let browse = if with_home {
+            vec![crate::browse::BrowseTab::new(
+                ids.next(),
+                crate::home::Page::Home,
+            )]
+        } else {
+            Vec::new()
+        };
         Ok(App {
             ui: ui.as_weak(),
             window,
             tabs: vec![first],
             active: 0,
-            browse: vec![home],
+            browse,
             active_browse: 0,
             ids,
             strip_seq: 1,
@@ -308,7 +320,7 @@ impl App {
             menu_input: None,
             preview: None,
             preview_left_at: Default::default(),
-            showing_home: true,
+            showing_home: with_home,
             closed_tabs: Vec::new(),
             view: Default::default(),
             device_cursor: devices::log_len(),
@@ -701,9 +713,14 @@ impl App {
         }
     }
 
-    /// Back to the browse tabs: the one seen last comes forward. The visible video plays on.
+    /// Back to the browse tabs: the one seen last comes forward. The visible video plays on. A
+    /// window without a browse tab gets a Home (D-088).
     pub fn go_home(&mut self) {
-        self.enter_browse(self.active_browse);
+        if self.browse.is_empty() {
+            self.new_browse_tab();
+        } else {
+            self.enter_browse(self.active_browse);
+        }
     }
 
     /// Opens `path` in a tab and shows it (D-012): a tab already showing that file is reused,

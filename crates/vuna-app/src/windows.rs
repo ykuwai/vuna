@@ -107,12 +107,26 @@ pub struct MovedVideo {
 pub enum Start {
     /// Home, like a new browser window.
     Home,
-    /// Files from the command line or a later launch: the first plays, the rest are queued.
+    /// Files from the command line or "Open with" of the first window: Home, and the first file
+    /// plays in a tab of its own, the rest are queued.
     Files(Vec<PathBuf>),
-    /// A video tab moved from another window.
+    /// Files of a later launch with `--new-window`: a window of videos only, with no Home tab
+    /// (D-088).
+    FilesAlone(Vec<PathBuf>),
+    /// A video tab moved from another window: a window of that video only (D-088).
     Video(Box<MovedVideo>),
     /// A browse tab moved from another window: its leftmost tab shows the page.
     Page(Page),
+}
+
+impl Start {
+    /// Whether the window starts with a Home tab. A video-only window has none (D-088).
+    pub fn has_home(&self) -> bool {
+        match self {
+            Start::Home | Start::Files(_) | Start::Page(_) => true,
+            Start::FilesAlone(_) | Start::Video(_) => false,
+        }
+    }
 }
 
 /// Where a new window goes.
@@ -249,7 +263,7 @@ pub fn open(start: Start, placement: Placement) -> Result<WindowId, slint::Platf
         r.next_id += 1;
         r.next_id
     });
-    let entry = Rc::new(window::build(&shared, id)?);
+    let entry = Rc::new(window::build(&shared, id, start.has_home())?);
     place(&entry.ui, placement);
     REGISTRY.with(|r| {
         let mut r = r.borrow_mut();
@@ -266,6 +280,13 @@ pub fn open(start: Start, placement: Placement) -> Result<WindowId, slint::Platf
             Start::Files(paths) => {
                 app.sync();
                 app.open_many(&paths);
+            }
+            Start::FilesAlone(paths) => {
+                app.sync();
+                app.open_many(&paths);
+                // Nothing could be opened (a missing file, an unplugged drive): a Home rather
+                // than a window with no tab at all.
+                app.ensure_not_empty();
             }
             Start::Video(video) => app.adopt_video(*video),
             Start::Page(page) => app.adopt_page(page),
@@ -453,7 +474,7 @@ pub fn handoff() {
                 let start = if paths.is_empty() {
                     Start::Home
                 } else {
-                    Start::Files(paths)
+                    Start::FilesAlone(paths)
                 };
                 match open(start, placement) {
                     Ok(id) => {
@@ -541,6 +562,39 @@ mod tests {
     fn closing_a_window_that_is_not_open_does_nothing() {
         assert_eq!(decide_close(&[], 1), None);
         assert_eq!(decide_close(&[1, 2], 3), None);
+    }
+
+    #[test]
+    fn closing_a_windows_last_tab_closes_it_and_the_last_window_quits() {
+        use crate::browse::{TabRef, closing_empties_window};
+        // A video-only window: its one video is the last tab.
+        assert!(closing_empties_window(&[], &[(0, 1)], TabRef::Video(0)));
+        // With another window open only this one goes; alone, the app ends.
+        assert_eq!(decide_close(&[1, 2], 2), Some(CloseAction::CloseOnlyThis));
+        assert_eq!(decide_close(&[2], 2), Some(CloseAction::QuitApp));
+        // A window that still has a tab does not close at all.
+        assert!(!closing_empties_window(
+            &[],
+            &[(0, 1), (1, 2)],
+            TabRef::Video(0)
+        ));
+    }
+
+    #[test]
+    fn only_windows_of_videos_start_without_home() {
+        let moved = MovedVideo {
+            path: PathBuf::from("a.mp4"),
+            position: None,
+            paused: false,
+            volume: 100.0,
+            muted: false,
+            context: None,
+        };
+        assert!(Start::Home.has_home());
+        assert!(Start::Files(vec![]).has_home());
+        assert!(Start::Page(Page::Library).has_home());
+        assert!(!Start::FilesAlone(vec![]).has_home());
+        assert!(!Start::Video(Box::new(moved)).has_home());
     }
 
     #[test]

@@ -103,7 +103,8 @@ fn global_shortcuts(app: &mut App, p: &Press) -> Option<bool> {
     if p.cmd() && command_shortcuts(app, p, palette_open) {
         return Some(true);
     }
-    // Alt+Home (browser convention): the leftmost tab, the permanent Home.
+    // Alt+Home (browser convention): the leftmost browse tab, made when the
+    // window has none (D-088).
     if p.alt && !p.cmd() && p.is(Key::Home) {
         app.activate_home_tab();
         return Some(true);

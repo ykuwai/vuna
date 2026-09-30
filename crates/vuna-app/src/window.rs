@@ -43,14 +43,19 @@ use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 use std::time::Duration;
 
-/// Builds window `id`, not shown yet: its UI, its `App` and all their wiring.
-pub fn build(shared: &Rc<Shared>, id: WindowId) -> Result<Entry, slint::PlatformError> {
+/// Builds window `id`, not shown yet: its UI, its `App` and all their wiring. `with_home`: it
+/// starts with a Home tab (D-088).
+pub fn build(
+    shared: &Rc<Shared>,
+    id: WindowId,
+    with_home: bool,
+) -> Result<Entry, slint::PlatformError> {
     let ui = AppWindow::new()?;
 
     // Player → UI: state changes of any tab are coalesced into one refresh (`sync-tick`).
     let dirty = Arc::new(AtomicBool::new(false));
     let app = Rc::new(RefCell::new(
-        App::new(&ui, shared, id, dirty).map_err(slint::PlatformError::Other)?,
+        App::new(&ui, shared, id, dirty, with_home).map_err(slint::PlatformError::Other)?,
     ));
     // Light or dark and the zoom of the other windows, before the window first shows.
     appearance::add_window(&ui);

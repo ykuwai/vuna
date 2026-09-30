@@ -17,8 +17,8 @@ pub struct Entry {
     pub scroll: f32,
 }
 
-/// One browse tab. The leftmost one is the permanent Home and is never closed. Like a browser
-/// tab it keeps a history of pages, each with its own scroll position: going to a new page
+/// One browse tab. Home is an ordinary one (D-088): it closes and moves like any other, and a
+/// window may have none. Like a browser tab it keeps a history of pages, each with its own scroll position: going to a new page
 /// starts at the top and drops the pages ahead; back and forward bring a page back where it
 /// was left.
 #[derive(Debug, Clone)]
@@ -30,7 +30,7 @@ pub struct BrowseTab {
     /// The app's tab-switch counter when the tab was last in front.
     pub last_shown: u64,
     /// Where the tab sits in the strip: the order tabs were created in, browse and video tabs
-    /// alike (D-058). The permanent Home has 0.
+    /// alike (D-058). The Home a window starts with has 0.
     pub seq: u64,
 }
 
@@ -154,6 +154,19 @@ pub fn previous_tab(
         .map(|(r, _)| r)
 }
 
+/// Whether closing `closing` leaves its window with no tab at all, so the window closes with it
+/// (D-088). `browse` counts every browse tab and `videos` the video tabs holding a video (the
+/// window's hidden empty slot is not one).
+pub fn closing_empties_window(
+    browse: &[BrowseTab],
+    videos: &[(usize, u64)],
+    closing: TabRef,
+) -> bool {
+    let others_browse = (0..browse.len()).any(|i| TabRef::Browse(i) != closing);
+    let others_video = videos.iter().any(|&(i, _)| TabRef::Video(i) != closing);
+    !others_browse && !others_video
+}
+
 /// The tab `step` places from `current` in the strip order (wrapping around).
 pub fn cycle(order: &[TabRef], current: Option<TabRef>, step: isize) -> Option<TabRef> {
     if order.is_empty() {
@@ -166,7 +179,7 @@ pub fn cycle(order: &[TabRef], current: Option<TabRef>, step: isize) -> Option<T
 }
 
 /// The strip's order (D-058): every tab, browse and video alike, in the order they were
-/// created; each list holds `(index, seq)` pairs. The permanent Home (seq 0) is always first.
+/// created; each list holds `(index, seq)` pairs. A Home made late simply has a high number.
 pub fn strip_order(browse: &[(usize, u64)], videos: &[(usize, u64)]) -> Vec<TabRef> {
     let mut all: Vec<(u64, TabRef)> = browse
         .iter()
@@ -501,5 +514,64 @@ mod tests {
         assert!(!t.can_go_back());
         assert!(t.go_forward());
         assert_eq!(t.page(), &Page::Search("cat".into(), long));
+    }
+
+    #[test]
+    fn closing_the_last_tab_empties_the_window() {
+        let home = [tab(1, Page::Home, 1)];
+        // Only Home, or only a video: that tab is the last.
+        assert!(closing_empties_window(&home, &[], TabRef::Browse(0)));
+        assert!(closing_empties_window(&[], &[(0, 1)], TabRef::Video(0)));
+        // Any other tab keeps the window.
+        assert!(!closing_empties_window(&home, &[(0, 1)], TabRef::Browse(0)));
+        assert!(!closing_empties_window(&home, &[(0, 1)], TabRef::Video(0)));
+        let two = [tab(1, Page::Home, 1), tab(2, Page::Library, 2)];
+        assert!(!closing_empties_window(&two, &[], TabRef::Browse(1)));
+    }
+
+    #[test]
+    fn a_window_with_no_tabs_at_all_counts_as_empty() {
+        // The hidden empty video slot is not in `videos`, so it never keeps a window open.
+        assert!(closing_empties_window(&[], &[], TabRef::Video(0)));
+    }
+
+    #[test]
+    fn a_home_made_late_sits_at_the_right_end() {
+        // A video-only window (video seq 1) that then gets a Home (seq 2).
+        let order = strip_order(&[(0, 2)], &[(0, 1)]);
+        assert_eq!(order, [TabRef::Video(0), TabRef::Browse(0)]);
+        // Two videos, then the Home: still last.
+        let order = strip_order(&[(0, 3)], &[(0, 1), (1, 2)]);
+        assert_eq!(order.last(), Some(&TabRef::Browse(0)));
+    }
+
+    #[test]
+    fn cycling_works_without_a_browse_tab() {
+        let order = strip_order(&[], &[(0, 1), (1, 2)]);
+        assert_eq!(order, [TabRef::Video(0), TabRef::Video(1)]);
+        assert_eq!(
+            cycle(&order, Some(TabRef::Video(1)), 1),
+            Some(TabRef::Video(0))
+        );
+        assert_eq!(
+            cycle(&order, Some(TabRef::Video(0)), -1),
+            Some(TabRef::Video(1))
+        );
+        // One video only: stays on it.
+        let one = strip_order(&[], &[(0, 1)]);
+        assert_eq!(
+            cycle(&one, Some(TabRef::Video(0)), 1),
+            Some(TabRef::Video(0))
+        );
+    }
+
+    #[test]
+    fn closing_a_tab_in_a_video_only_window_goes_to_the_other_video() {
+        let videos = [(0, 5), (1, 9)];
+        assert_eq!(
+            previous_tab(&[], &videos, TabRef::Video(1)),
+            Some(TabRef::Video(0))
+        );
+        assert_eq!(previous_tab(&[], &[(0, 5)], TabRef::Video(0)), None);
     }
 }

@@ -440,7 +440,7 @@ impl App {
             }
             Target::Chapter { time, bookmark } => self.chapter_items(*time, *bookmark),
             Target::Tab(id) => self.tab_items(*id),
-            Target::BrowseTab(id) => self.browse_tab_items(*id),
+            Target::BrowseTab(_) => self.browse_tab_items(),
             Target::HomeFolder(_) => {
                 let Some(dir) = path else { return Vec::new() };
                 let mut items = vec![
@@ -633,7 +633,9 @@ impl App {
         if !self.closed_tabs.is_empty() {
             items.push(item(MenuAction::ReopenTab));
         }
-        items.push(after_line(MenuAction::MoveToNewWindow));
+        if self.strip_order().len() > 1 {
+            items.push(after_line(MenuAction::MoveToNewWindow));
+        }
         if self.tabs.get(i).is_some_and(|t| t.path.is_some()) {
             items.push(after_line(MenuAction::CopyPath));
             items.push(item(MenuAction::Reveal));
@@ -641,20 +643,15 @@ impl App {
         items
     }
 
-    fn browse_tab_items(&self, id: TabId) -> Vec<ContextItem> {
-        let mut items = Vec::new();
-        let closable = self
-            .browse
-            .iter()
-            .position(|t| t.id == id)
-            .is_some_and(|i| i > 0);
-        if closable {
-            items.push(item(MenuAction::CloseTab));
-        }
-        items.push(divided(MenuAction::NewTab, items.is_empty()));
-        items.push(item(MenuAction::NewWindow));
-        // The permanent Home stays in its window.
-        if closable {
+    fn browse_tab_items(&self) -> Vec<ContextItem> {
+        // Every browse tab closes, Home too (D-088); the last tab of a window closes the window.
+        let mut items = vec![
+            item(MenuAction::CloseTab),
+            divided(MenuAction::NewTab, false),
+            item(MenuAction::NewWindow),
+        ];
+        // Alone in its window a tab has nowhere to move to.
+        if self.strip_order().len() > 1 {
             items.push(item(MenuAction::MoveToNewWindow));
         }
         items

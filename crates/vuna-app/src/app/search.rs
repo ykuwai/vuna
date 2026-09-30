@@ -69,9 +69,10 @@ impl App {
         ui.set_menu_open(false);
         ui.set_settings_open(false);
         if self.has_media() {
-            // A video tab has no search box (D-061): go to the browse tab last in front, and
-            // focus the box once the title bar has grown its toolbar row back.
-            self.enter_browse(self.active_browse);
+            // A video tab has no search box (D-061): go to the browse tab last in front (a
+            // window without one gets a Home, D-088), and focus the box once the title bar
+            // has grown its toolbar row back.
+            self.go_home();
             let weak = self.ui.clone();
             slint::Timer::single_shot(std::time::Duration::ZERO, move || {
                 if let Some(ui) = weak.upgrade() {
