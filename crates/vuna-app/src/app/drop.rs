@@ -5,7 +5,7 @@
 //! winit tells us what is being dragged (`HoveredFile`, one event per path) but not where the
 //! pointer is, so the whole window is one drop target; the feedback says what will happen.
 
-use super::{App, SUBTITLE_EXTENSIONS, has_extension};
+use super::{App, SUBTITLE_EXTENSIONS, has_extension, is_video_file};
 use crate::Strings;
 use crate::codes::{DropMode, Section, idx};
 use crate::home::Page;
@@ -105,7 +105,7 @@ impl App {
     /// (the same hit test as a card carried in the app, `VideoDrag`), and read back a moment
     /// later. True when `path` waits for that.
     fn drop_over_sidebar(&mut self, path: &Path) -> bool {
-        if path.is_dir() || !has_extension(path, crate::VIDEO_EXTENSIONS) {
+        if path.is_dir() || !is_video_file(path) {
             return false;
         }
         if let Some(waiting) = &mut self.drop.over_sidebar {
@@ -180,7 +180,7 @@ impl App {
         );
         // On a playlist's page, dropped videos join that playlist instead of playing.
         if !is_dir
-            && has_extension(path, crate::VIDEO_EXTENSIONS)
+            && is_video_file(path)
             && let Some((id, name)) = self.shown_playlist()
         {
             self.add_to_playlist_named(id, &name, path);

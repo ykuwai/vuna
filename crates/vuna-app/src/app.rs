@@ -759,6 +759,25 @@ impl App {
     }
 }
 
+/// Whether the file at `path` is a video by name. `mod` is also a tracker-music format, so for
+/// that one extension the file's first bytes must be an MPEG start code (JVC and Panasonic
+/// camcorders write MPEG-2 program streams); a tracker module starts with its song title.
+/// Every other extension is decided by the name alone, which costs no file access.
+pub fn is_video_file(path: &Path) -> bool {
+    if !has_extension(path, crate::VIDEO_EXTENSIONS) {
+        return false;
+    }
+    if !has_extension(path, &["mod"]) {
+        return true;
+    }
+    let mut head = [0u8; 4];
+    std::fs::File::open(path)
+        .and_then(|mut f| std::io::Read::read_exact(&mut f, &mut head))
+        .is_ok()
+        && head[..3] == [0, 0, 1]
+        && head[3] >= 0xB0
+}
+
 pub fn has_extension(path: &Path, list: &[&str]) -> bool {
     path.extension()
         .and_then(|e| e.to_str())

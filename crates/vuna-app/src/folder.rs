@@ -1,7 +1,6 @@
 //! Videos next to the current one, for the "same folder" panel and Shift+N / Shift+P.
 
-use crate::VIDEO_EXTENSIONS;
-use crate::app::has_extension;
+use crate::app::is_video_file;
 use crate::home::{FolderSort, NotInterested};
 use std::cmp::Ordering;
 use std::path::{Path, PathBuf};
@@ -17,7 +16,7 @@ pub fn videos_in(dir: &Path) -> Vec<PathBuf> {
         .filter_map(|e| e.ok())
         .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
         .map(|e| e.path())
-        .filter(|p| has_extension(p, VIDEO_EXTENSIONS))
+        .filter(|p| is_video_file(p))
         .collect();
     files.sort_by(|a, b| natural_cmp(&file_name(a), &file_name(b)));
     files
@@ -450,5 +449,26 @@ mod tests {
         let mut v = files;
         sort_paths(None, &dir, &mut v, FolderSort::Name);
         assert_eq!(names(&v), ["a.mp4", "b.mp4", "c.mp4"]);
+    }
+
+    /// The folder listing on a camcorder card's layout (`cargo xtask testdata`).
+    #[test]
+    fn folder_listing_finds_camcorder_clips_and_leaves_a_tracker_mod() {
+        let root =
+            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../testdata/camcorder");
+        if !root.is_dir() {
+            eprintln!(
+                "skipping: {} missing (run `cargo xtask testdata`)",
+                root.display()
+            );
+            return;
+        }
+        let list =
+            |dir: &Path| -> Vec<String> { videos_in(dir).iter().map(|p| file_name(p)).collect() };
+        assert_eq!(list(&root), ["dv.dv", "hdv.m2t", "xavc-s.mp4"]);
+        // tracker.mod has the name of a video but not the contents of one.
+        assert_eq!(list(&root.join("MOD")), ["MOV001.MOD"]);
+        assert_eq!(list(&root.join("PRIVATE/AVCHD/BDMV/STREAM")), ["00001.MTS"]);
+        assert_eq!(subfolders(&root).len(), 2);
     }
 }
