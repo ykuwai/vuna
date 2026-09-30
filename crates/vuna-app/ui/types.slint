@@ -1,0 +1,43 @@
+// Data shapes the pages and the Rust side share: video cards, folder sections, folder tiles and
+// breadcrumb steps.
+
+export struct RecentItem {
+    title: string,
+    detail: string,   // "Continue 12:34" or the folder name
+    progress: float,  // 0..1
+    thumb: image,
+    has-thumb: bool,
+    duration: string, // "12:34"
+    dimmed: bool,     // marked "not interested" (D-034): faded until pointed at
+    copies: int,      // 2 or more: the same file is in that many places (D-069)
+}
+
+export struct FolderSection {
+    name: string,
+    count: string,       // "12 videos"
+    items: [RecentItem],
+    has-more: bool,
+}
+
+export struct SidebarFolder {
+    name: string,
+    active: bool,
+    depth: int,          // tree level (0 = a folder the user added)
+    expanded: bool,
+    has-children: bool,
+}
+
+// A subfolder on a folder page.
+export struct FolderTile {
+    name: string,
+    badge: string,       // "12 videos" (or "3 folders" when it holds only folders)
+    detail: string,      // "3 folders" when it holds both
+    thumb: image,        // its first video
+    has-thumb: bool,
+}
+
+// One step of a folder page's breadcrumb. `index` -1 is the "…" standing for hidden steps.
+export struct Crumb {
+    name: string,
+    index: int,
+}

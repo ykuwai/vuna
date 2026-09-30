@@ -1,0 +1,208 @@
+// Folder pages: the stacked subfolder cards and their grid, the breadcrumb, and the fold that
+// holds the videos marked not interested.
+
+import { Badge, BadgeSize, NavTouch } from "buttons.slint";
+import { CardLayout, Ease, Theme } from "theme.slint";
+import { Crumb, FolderTile } from "types.slint";
+import { Icons } from "icons.slint";
+
+// A subfolder, drawn like a YouTube playlist: a stack of sheets behind its first video, with
+// the count on the cover. The stack fans out a little on hover.
+export component FolderCard inherits Rectangle {
+    in property <FolderTile> tile;
+    callback clicked <=> ta.activated;
+    callback open-new <=> ta.open-new;      // Ctrl+click or middle click: in a new browse tab
+    callback menu <=> ta.menu;
+    property <bool> hovered: ta.has-hover;
+
+    ta := NavTouch { }
+
+    VerticalLayout {
+        spacing: 8px;
+        Rectangle {
+            height: (self.width * 9 / 16) + 12px;
+            // The sheets behind, peeking out above the cover.
+            Rectangle {
+                x: 18px;
+                y: root.hovered ? -2px : 0px;
+                width: parent.width - 36px;
+                height: 24px;
+                border-radius: Theme.radius-control;
+                background: root.hovered ? Theme.sheet-far-hover : Theme.sheet-far;
+                animate y, background { duration: Theme.hover; easing: Ease.standard; }
+            }
+            Rectangle {
+                x: 9px;
+                y: root.hovered ? 3px : 6px;
+                width: parent.width - 18px;
+                height: 24px;
+                border-radius: 9px;
+                background: root.hovered ? Theme.sheet-near-hover : Theme.sheet-near;
+                animate y, background { duration: Theme.hover; easing: Ease.standard; }
+            }
+            Rectangle {
+                y: 12px;
+                height: parent.height - 12px;
+                border-radius: Theme.radius-card;
+                clip: true;
+                background: @linear-gradient(145deg, Theme.cover-top 0%, Theme.cover-bottom 100%);
+                if !root.tile.has-thumb: Image {
+                    source: Icons.folder;
+                    width: 44px;
+                    height: 44px;
+                    colorize: root.hovered ? Theme.accent-ink.transparentize(30%) : Theme.glyph-ghost;
+                    animate colorize { duration: Theme.hover; }
+                }
+                if root.tile.has-thumb: Image {
+                    width: parent.width;
+                    height: parent.height;
+                    source: root.tile.thumb;
+                    image-fit: cover;
+                }
+                // A soft shade under the badge, so it reads on bright covers.
+                Rectangle {
+                    y: parent.height * 0.55;
+                    height: parent.height * 0.45;
+                    background: @linear-gradient(180deg, transparent 0%, Theme.over-shade-mid 100%);
+                    opacity: root.tile.has-thumb ? 1 : 0;
+                }
+                if root.tile.badge != "": Badge {
+                    size: BadgeSize.large;
+                    x: parent.width - self.width - 8px;
+                    y: parent.height - self.height - 8px;
+                    icon: Icons.folder;
+                    text: root.tile.badge;
+                }
+            }
+        }
+        Text {
+            text: root.tile.name;
+            color: Theme.text;
+            font-size: 14px;
+            font-weight: 500;
+            overflow: elide;
+        }
+        Text {
+            text: root.tile.detail;
+            color: Theme.text-muted;
+            font-size: 12px;
+            overflow: elide;
+        }
+    }
+}
+
+// Subfolder tiles, laid out like CardGrid.
+export component FolderGrid inherits Rectangle {
+    in property <[FolderTile]> tiles;
+    callback open(int);
+    callback open-new(int);
+    callback menu(int, length, length);
+    property <int> columns: CardLayout.columns(self.width);
+    property <length> card-width: CardLayout.card-width(self.width, self.columns);
+    property <length> pitch: self.card-width + CardLayout.spacing(self.width, self.columns);
+    property <length> card-height: self.card-width * 9 / 16 + 12px + 64px;
+    height: ceil(root.tiles.length / self.columns) * (self.card-height + 20px);
+    for tile[i] in root.tiles: FolderCard {
+        x: mod(i, root.columns) * root.pitch;
+        y: floor(i / root.columns) * (root.card-height + 20px);
+        width: root.card-width;
+        height: root.card-height;
+        tile: tile;
+        clicked => {
+            root.open(i);
+        }
+        open-new => {
+            root.open-new(i);
+        }
+        menu(x, y) => {
+            root.menu(i, x, y);
+        }
+    }
+}
+
+// "Courses > Section 2 > Week 3": the folders above can be clicked; the last one is the page.
+export component Breadcrumb inherits HorizontalLayout {
+    in property <[Crumb]> crumbs;
+    callback open(int);
+    spacing: 2px;
+    for crumb[i] in root.crumbs: HorizontalLayout {
+        spacing: 2px;
+        // The page's own name gives way first when the row runs out of room.
+        horizontal-stretch: i == root.crumbs.length - 1 ? 1 : 0;
+        if i > 0: Image {
+            source: Icons.chevron-right;
+            width: 22px;
+            height: 22px;
+            y: (parent.height - 22px) / 2;
+            colorize: Theme.text-muted;
+        }
+        Rectangle {
+            property <bool> last: i == root.crumbs.length - 1;
+            property <bool> link: !self.last && crumb.index >= 0;
+            // A lone crumb is a plain page title, aligned with the content below.
+            property <length> pad: root.crumbs.length > 1 ? 8px : 0px;
+            min-width: self.last ? 40px : label.preferred-width + 2 * self.pad;
+            preferred-width: label.preferred-width + 2 * self.pad;
+            height: 38px;
+            border-radius: Theme.radius-card;
+            background: self.link && crumb-ta.has-hover ? Theme.hover-fill : transparent;
+            animate background { duration: Theme.quick; }
+            label := Text {
+                x: parent.pad;
+                width: parent.width - 2 * parent.pad;
+                text: crumb.name;
+                color: parent.last || crumb-ta.has-hover ? Theme.text : Theme.text-muted;
+                font-size: 22px;
+                font-weight: parent.last ? 700 : 500;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            crumb-ta := TouchArea {
+                enabled: parent.link;
+                mouse-cursor: parent.link ? MouseCursor.pointer : MouseCursor.default;
+                clicked => {
+                    root.open(crumb.index);
+                }
+            }
+        }
+    }
+}
+
+// The folded row at the bottom of a folder page that holds the videos marked "not interested"
+// (D-034). Quiet on purpose: muted text, no box, a line above it.
+export component HiddenFold inherits Rectangle {
+    in property <int> count;
+    in-out property <bool> open;
+    height: 44px;
+    Rectangle {
+        y: 0;
+        height: 1px;
+        background: Theme.divider;
+    }
+    Image {
+        x: 0;
+        y: (root.height - self.height) / 2;
+        source: root.open ? Icons.expand-less : Icons.expand-more;
+        width: 20px;
+        height: 20px;
+        colorize: fold-ta.has-hover ? Theme.text : Theme.text-muted;
+    }
+    label := Text {
+        x: 26px;
+        height: root.height;
+        text: @tr("Videos marked not interested ({})", root.count);
+        color: fold-ta.has-hover ? Theme.text : Theme.text-muted;
+        font-size: 13px;
+        vertical-alignment: center;
+    }
+    fold-ta := TouchArea {
+        // Only the chevron and the words, not the whole width of the page.
+        x: 0;
+        width: label.x + label.preferred-width + 8px;
+        mouse-cursor: MouseCursor.pointer;
+        accessible-role: button;
+        clicked => {
+            root.open = !root.open;
+        }
+    }
+}
