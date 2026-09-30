@@ -2,19 +2,21 @@
 //! a short JSON text. Failures (bad arguments, errors from the app) become tool errors
 //! (`isError: true`) so the model can read the message and try again.
 
-use crate::{Host, SEARCH_SORTS, SearchHit, SearchOptions, WATCH_STATES};
+mod args;
+mod json;
+
+use crate::Host;
+use args::{
+    AddBookmarkArgs, AudioArgs, MuteArgs, OpenArgs, SearchArgs, SeekArgs, SpeedArgs, SubtitleArgs,
+    TabArgs, VolumeArgs,
+};
+use json::{bookmark_json, hit_json, tab_json};
 use rmcp::handler::server::{router::tool::ToolRouter, wrapper::Parameters};
 use rmcp::model::{CallToolResult, ContentBlock, Implementation, ServerCapabilities, ServerConfig};
 use rmcp::{ServerHandler, tool, tool_handler, tool_router};
-use schemars::JsonSchema;
-use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
-use vuna_core::{
-    AppStatus, Bookmark, Chapter, Clock, MediaId, PlayerCommand, SeekTarget, TabId, TabStatus,
-    Track, TrackKind, TrackSelection,
-};
+use vuna_core::{AppStatus, PlayerCommand, SeekTarget, TabId, TabStatus, TrackSelection};
 
 pub(crate) const INSTRUCTIONS: &str = "vuna is a local video player on the user's computer. \
 These tools control it: play/pause, seek, speed, volume, subtitles and audio tracks, chapters, \
@@ -23,9 +25,6 @@ tabs (one video per tab); every tool acts on the active tab unless you pass `tab
 from get_status). Call get_status first to see what is open. Times accept `12:34`, `1:02:03`, \
 `90` or `90s` (seconds), `+30s` / `-10` (relative to the current position) and `50%` (of the \
 duration). Files cannot be deleted or moved through this server.";
-
-const TAB_DESCRIPTION: &str = "Tab id from get_status. Omit to use the active tab (the visible \
-tab of the most recently used window).";
 
 /// The speed range the player really plays at. `Player::apply` clamps `SetSpeed` to the same
 /// bounds (vuna-player, `PlayerCommand::SetSpeed`); keep them in step, or a request the schema
@@ -36,186 +35,6 @@ const SPEED_MAX: f64 = 4.0;
 /// Maximum and default number of `search_library` results.
 const SEARCH_LIMIT_MAX: usize = 100;
 const SEARCH_LIMIT_DEFAULT: usize = 20;
-
-#[derive(Debug, Default, Deserialize, JsonSchema)]
-pub(crate) struct TabArgs {
-    #[schemars(description = TAB_DESCRIPTION)]
-    tab: Option<TabId>,
-}
-
-#[derive(Debug, Deserialize, JsonSchema)]
-pub(crate) struct SeekArgs {
-    /// Where to go.
-    #[schemars(
-        description = "Where to seek: an absolute time `12:34`, `1:02:03` or `90` / `90s` \
-        (seconds from the start); a relative time `+30s`, `-10`, `-1:00` (from the current \
-        position); or a percentage of the duration such as `50%`."
-    )]
-    time: String,
-    #[schemars(description = TAB_DESCRIPTION)]
-    tab: Option<TabId>,
-}
-
-#[derive(Debug, Deserialize, JsonSchema)]
-pub(crate) struct SpeedArgs {
-    #[schemars(
-        description = "Playback speed multiplier, 1.0 = normal. The player's menu offers 0.25, \
-        0.5, 0.75, 1, 1.25, 1.5, 1.75 and 2; any value from 0.1 to 4 is accepted."
-    )]
-    speed: f64,
-    #[schemars(description = TAB_DESCRIPTION)]
-    tab: Option<TabId>,
-}
-
-#[derive(Debug, Deserialize, JsonSchema)]
-pub(crate) struct VolumeArgs {
-    #[schemars(description = "Volume in percent, from 0 to 100.")]
-    volume: f64,
-    #[schemars(description = TAB_DESCRIPTION)]
-    tab: Option<TabId>,
-}
-
-#[derive(Debug, Deserialize, JsonSchema)]
-pub(crate) struct MuteArgs {
-    #[schemars(description = "true to mute the sound, false to unmute.")]
-    muted: bool,
-    #[schemars(description = TAB_DESCRIPTION)]
-    tab: Option<TabId>,
-}
-
-#[derive(Debug, Deserialize, JsonSchema)]
-pub(crate) struct SubtitleArgs {
-    #[schemars(
-        description = "true to show subtitles, false to hide them. Hiding keeps the selected \
-        track, so showing them again restores it."
-    )]
-    enabled: bool,
-    #[schemars(
-        description = "Only with enabled=true: pick the first subtitle track in this language \
-        (ISO 639 code such as `en`, `eng`, `ja`, `jpn`). Omit both language and track_id to \
-        keep the current track."
-    )]
-    language: Option<String>,
-    #[schemars(
-        description = "Only with enabled=true: pick this subtitle track id (from get_status \
-        `subtitle_tracks`). Do not combine with language."
-    )]
-    track_id: Option<i64>,
-    #[schemars(description = TAB_DESCRIPTION)]
-    tab: Option<TabId>,
-}
-
-#[derive(Debug, Deserialize, JsonSchema)]
-pub(crate) struct AudioArgs {
-    #[schemars(
-        description = "Pick the first audio track in this language (ISO 639 code such as `en`, \
-        `eng`, `ja`, `jpn`). Give either language or track_id."
-    )]
-    language: Option<String>,
-    #[schemars(
-        description = "Pick this audio track id (from get_status `audio_tracks`). Give either \
-        language or track_id."
-    )]
-    track_id: Option<i64>,
-    #[schemars(description = TAB_DESCRIPTION)]
-    tab: Option<TabId>,
-}
-
-#[derive(Debug, Deserialize, JsonSchema)]
-pub(crate) struct OpenArgs {
-    #[schemars(
-        description = "Absolute path of a local video file, for example a `path` returned by \
-        search_library."
-    )]
-    path: String,
-    #[schemars(
-        description = "Optional start time from the beginning: `12:34`, `1:02:03` or `90s`. \
-        Omit to resume where the user left off (if vuna remembers a position) or start at the \
-        beginning."
-    )]
-    start: Option<String>,
-    #[schemars(
-        description = "Tab to open the video in, replacing what it shows. Omit to use the \
-        active tab."
-    )]
-    tab: Option<TabId>,
-}
-
-#[derive(Debug, Deserialize, JsonSchema)]
-pub(crate) struct AddBookmarkArgs {
-    #[schemars(
-        description = "Where to put the bookmark: `12:34`, `1:02:03`, `90s`, relative to the \
-        current position (`-5s`), or `50%`. Omit to bookmark the current position."
-    )]
-    time: Option<String>,
-    #[schemars(description = "Optional short label shown on the seek bar.")]
-    title: Option<String>,
-    #[schemars(description = TAB_DESCRIPTION)]
-    tab: Option<TabId>,
-}
-
-#[derive(Debug, Deserialize, JsonSchema)]
-pub(crate) struct SearchArgs {
-    #[schemars(
-        description = "Words to look for in file names, folder names and bookmark notes, e.g. \
-        `travel 2023`."
-    )]
-    query: String,
-    #[schemars(description = "Maximum number of results, 1 to 100. Default 20.")]
-    limit: Option<u32>,
-    #[schemars(
-        description = "Only videos at least this long, in seconds. Videos whose length vuna \
-        does not know yet (never opened) are left out."
-    )]
-    min_duration_sec: Option<u32>,
-    #[schemars(description = "Only videos at most this long, in seconds.")]
-    max_duration_sec: Option<u32>,
-    #[schemars(description = "Only videos inside this folder (an absolute path), or below it.")]
-    folder: Option<String>,
-    #[schemars(
-        description = "Only videos in this state: `unwatched`, `in_progress` or `finished`."
-    )]
-    watch_state: Option<String>,
-    #[schemars(description = "true: only the user's favorites.")]
-    favorite: Option<bool>,
-    #[schemars(
-        description = "Order of the results: `relevance` (default, newest opened first), \
-        `last_watched`, `modified` (file date), `shortest`, `longest`, `title` or `largest` \
-        (file size). Videos with an unknown value come last."
-    )]
-    sort: Option<String>,
-}
-
-impl SearchArgs {
-    /// The narrowing and ordering asked for, checked.
-    fn options(&self) -> Result<SearchOptions, String> {
-        if let (Some(min), Some(max)) = (self.min_duration_sec, self.max_duration_sec)
-            && min > max
-        {
-            return Err("min_duration_sec must not be greater than max_duration_sec".into());
-        }
-        let checked = |name: &str, value: &Option<String>, allowed: &[&str]| match value {
-            Some(v) if !allowed.contains(&v.as_str()) => Err(format!(
-                "{name} must be one of {}, not `{v}`",
-                allowed.join(", ")
-            )),
-            v => Ok(v.clone()),
-        };
-        let folder = match self.folder.as_deref().map(str::trim) {
-            Some("") => return Err("folder must not be empty".into()),
-            Some(f) => Some(PathBuf::from(f)),
-            None => None,
-        };
-        Ok(SearchOptions {
-            min_duration_sec: self.min_duration_sec,
-            max_duration_sec: self.max_duration_sec,
-            folder,
-            watch_state: checked("watch_state", &self.watch_state, &WATCH_STATES)?,
-            favorite: self.favorite.unwrap_or(false),
-            sort: checked("sort", &self.sort, &SEARCH_SORTS)?,
-        })
-    }
-}
 
 /// The MCP server handler. Cheap to clone; one is created per HTTP request (stateless mode).
 #[derive(Clone)]
@@ -685,88 +504,6 @@ fn find_tab(status: &AppStatus, tab: Option<TabId>) -> Result<&TabStatus, String
                 None => format!("no active tab; open tabs: {}", ids.join(", ")),
             }
         }
-    })
-}
-
-/// Seconds rounded to milliseconds, so the JSON stays short.
-fn secs(t: f64) -> f64 {
-    (t * 1000.0).round() / 1000.0
-}
-
-#[derive(Serialize)]
-struct TrackJson<'a> {
-    id: i64,
-    language: Option<&'a str>,
-    title: Option<&'a str>,
-    selected: bool,
-    external: bool,
-}
-
-fn track_json(t: &Track) -> TrackJson<'_> {
-    TrackJson {
-        id: t.id,
-        language: t.language.as_deref(),
-        title: t.title.as_deref(),
-        selected: t.selected,
-        external: t.external,
-    }
-}
-
-fn chapter_json(c: &Chapter) -> Value {
-    json!({ "time": secs(c.time), "time_text": Clock(c.time).to_string(), "title": c.title })
-}
-
-fn tab_json(tab: &TabStatus) -> Value {
-    let s = &tab.state;
-    let media = s.media.as_ref();
-    let duration = media.and_then(|m| m.duration);
-    let tracks = |kind| -> Vec<TrackJson<'_>> { s.tracks_of(kind).map(track_json).collect() };
-    json!({
-        "tab": tab.tab,
-        "window": tab.window,
-        "kind": "video",
-        "active": tab.active,
-        "title": media.map(|m| m.title.as_str()),
-        "path": media.map(|m| m.path.display().to_string()),
-        "media_id": media.and_then(|m| m.id.as_ref()).map(MediaId::as_str),
-        "position": secs(s.position),
-        "position_text": Clock(s.position).to_string(),
-        "duration": duration.map(secs),
-        "duration_text": duration.map(|d| Clock(d).to_string()),
-        "paused": s.paused,
-        "ended": s.eof,
-        "speed": s.speed,
-        "volume": s.volume,
-        "muted": s.muted,
-        "subtitles": {
-            "visible": s.subtitle_visible,
-            "track": s.selected(TrackKind::Subtitle).map(track_json),
-        },
-        "audio_track": s.selected(TrackKind::Audio).map(track_json),
-        "audio_tracks": tracks(TrackKind::Audio),
-        "subtitle_tracks": tracks(TrackKind::Subtitle),
-        "chapters": s.chapters.iter().map(chapter_json).collect::<Vec<_>>(),
-    })
-}
-
-fn bookmark_json(b: &Bookmark) -> Value {
-    json!({
-        "id": b.id,
-        "time": secs(b.time),
-        "time_text": Clock(b.time).to_string(),
-        "title": b.title,
-        "note": b.note,
-    })
-}
-
-fn hit_json(h: &SearchHit) -> Value {
-    json!({
-        "path": h.path.display().to_string(),
-        "title": h.title,
-        "media_id": h.media.as_ref().map(MediaId::as_str),
-        "duration": h.duration.map(secs),
-        "duration_text": h.duration.map(|d| Clock(d).to_string()),
-        "not_interested": h.not_interested,
     })
 }
 
