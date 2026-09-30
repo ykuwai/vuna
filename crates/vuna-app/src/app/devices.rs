@@ -462,7 +462,7 @@ impl App {
         // From here nothing reads the volume on its own (see `volumes::is_released`).
         volumes::hold_released(&info.mount_path);
         release_everywhere(self, &info.mount_path);
-        crate::windows::each_ui(|ui| ui.invoke_sync_tick());
+        tick_all_windows();
         await_release(info, self.ui.clone(), Instant::now());
     }
 
@@ -786,7 +786,15 @@ fn finish_eject(info: &VolumeInfo, result: &Result<(), EjectError>, ui: &slint::
             flash_note(&entry.ui, &note);
         }
     }
-    crate::windows::each_ui(|ui| ui.invoke_sync_tick());
+    tick_all_windows();
+}
+
+/// Has every window refresh itself on the next turn of the event loop (not now: the window that
+/// is running holds its `App`, and a refresh takes it).
+fn tick_all_windows() {
+    let _ = slint::invoke_from_event_loop(|| {
+        crate::windows::each_ui(|ui| ui.invoke_sync_tick());
+    });
 }
 
 #[cfg(test)]

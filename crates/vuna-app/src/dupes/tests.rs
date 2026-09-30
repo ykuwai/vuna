@@ -271,6 +271,21 @@ fn candidates_are_the_library_paths_the_sidebar_folders_and_the_folders_videos_w
     assert_eq!(roots, [root.join("side")]);
 }
 
+/// D-084: letting go of a volume stops a running scan and makes it go round again, but a scan
+/// that is not running is left alone and only the app closing stops scans for good.
+#[test]
+fn letting_go_of_a_volume_restarts_a_running_scan_only() {
+    let d = Dupes::new();
+    d.let_go();
+    assert!(!d.cancel.load(Ordering::Relaxed) && !d.inner.locked().dirty);
+    d.inner.locked().running = true;
+    d.let_go();
+    assert!(d.cancel.load(Ordering::Relaxed) && d.inner.locked().dirty);
+    assert!(!d.closing.load(Ordering::Relaxed));
+    d.shutdown();
+    assert!(d.closing.load(Ordering::Relaxed));
+}
+
 /// D-084: a removable volume is read only for the folders the user saved on it.
 #[test]
 fn candidates_leave_out_removable_volumes_except_their_saved_folders() {
