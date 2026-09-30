@@ -7,6 +7,7 @@ mod player;
 mod probe;
 mod render;
 pub mod scene;
+mod sw_core;
 pub mod thumbnail;
 
 pub use frame::Frame;

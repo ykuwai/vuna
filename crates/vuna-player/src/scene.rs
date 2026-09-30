@@ -26,10 +26,9 @@
 //!   mode decodes with a single thread, so a scan keeps the machine responsive.
 
 use std::collections::VecDeque;
-use std::ffi::{c_int, c_void};
 use std::path::Path;
 use std::ptr;
-use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -39,6 +38,7 @@ use libmpv2_sys as sys;
 use tracing::{debug, trace, warn};
 
 use crate::Error;
+use crate::sw_core::{Exit, SW_ALIGN, SwCore};
 
 /// Size of the analysed image. Tiny on purpose: cuts are big changes, and this ignores noise.
 const THUMB_W: usize = 32;
@@ -50,10 +50,6 @@ const STAMP_ROWS: usize = 2;
 const FULL_H: usize = THUMB_H + STAMP_ROWS;
 /// Histogram bins per RGB channel.
 const HIST_BINS: usize = 8;
-/// Pixel format requested from the software renderer (4 bytes per pixel, R first).
-const SW_FORMAT: &std::ffi::CStr = c"rgb0";
-/// Alignment recommended by `render.h` for the SW pointer and stride.
-const SW_ALIGN: usize = 64;
 const STRIDE: usize = (THUMB_W * 4).next_multiple_of(SW_ALIGN);
 
 /// Median keyframe gap (seconds) above which keyframes cannot mark cuts: switch to dense mode.
@@ -87,7 +83,7 @@ const DURATION_REPLY: u64 = 3;
 const QUIESCE_MAX: Duration = Duration::from_millis(100);
 /// Linux nice value of the scan threads (0 = normal, 19 = lowest).
 #[cfg(target_os = "linux")]
-const NICE: c_int = 10;
+const NICE: std::ffi::c_int = 10;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum SceneEvent {
@@ -147,57 +143,11 @@ impl Drop for SceneDetector {
     }
 }
 
-// ---------------------------------------------------------------------------------------------
-// State shared between the owner, the worker and mpv's callbacks.
-
-#[derive(Default)]
-struct State {
-    shutdown: bool,
-    /// Set by mpv's wakeup callback: there may be new events in the queue.
-    mpv_wakeup: bool,
-    /// Set by the render update callback: `mpv_render_context_update` should be called.
-    render_update: bool,
-}
-
-/// One mutex + condvar for every kind of wakeup, so the worker can sleep on all of them at once.
-#[derive(Default)]
-struct Shared {
-    state: Mutex<State>,
-    cond: Condvar,
-}
-
-impl Shared {
-    fn lock(&self) -> MutexGuard<'_, State> {
-        // Also runs inside mpv's C callbacks, which must not panic; the state is plain flags.
-        self.state.lock().unwrap_or_else(|e| e.into_inner())
-    }
-
-    fn signal(&self, f: impl FnOnce(&mut State)) {
-        f(&mut self.lock());
-        self.cond.notify_all();
-    }
-}
-
-unsafe extern "C" fn on_mpv_wakeup(ctx: *mut c_void) {
-    // SAFETY: `ctx` is `Arc::as_ptr` of the worker's `Shared`, which outlives the mpv handle.
-    let shared = unsafe { &*(ctx as *const Shared) };
-    shared.signal(|s| s.mpv_wakeup = true);
-}
-
-unsafe extern "C" fn on_render_update(ctx: *mut c_void) {
-    // SAFETY: as above; the render context is freed before the `Shared` reference is dropped.
-    let shared = unsafe { &*(ctx as *const Shared) };
-    shared.signal(|s| s.render_update = true);
-}
+/// The owner only needs the shutdown flag.
+type Shared = crate::sw_core::Shared<()>;
 
 // ---------------------------------------------------------------------------------------------
 // Worker thread.
-
-/// Why a scan stops early.
-enum Exit {
-    Shutdown,
-    Failed(String),
-}
 
 fn run(shared: &Arc<Shared>, path: &str, on_event: &dyn Fn(SceneEvent)) {
     lower_thread_priority();
@@ -326,7 +276,7 @@ fn scan(shared: &Arc<Shared>, path: &str, out: &mut Output) -> Result<(), Exit> 
 
 fn scan_dense(keyframe_engine: Engine, path: &str, out: &mut Output) -> Result<(), Exit> {
     debug!("scene detection: keyframes are sparse, decoding all frames of {path}");
-    let shared = Arc::clone(&keyframe_engine.shared);
+    let shared = Arc::clone(keyframe_engine.core.shared());
     drop(keyframe_engine);
     let mut engine = Engine::new(shared, Mode::Dense)?;
     engine.open(path)?;
@@ -543,15 +493,9 @@ enum Mode {
     Dense,
 }
 
-/// The mpv core, its software render context and the frame buffer. Lives on the worker only.
+/// The silent mpv core and its software renderer, plus what the scan knows about the file.
 struct Engine {
-    // Drop order matters: `Drop::drop` frees `render` first, then the fields drop in order, so
-    // the mpv core is destroyed before the `Shared` its callbacks point to.
-    render: *mut sys::mpv_render_context,
-    mpv: Mpv,
-    shared: Arc<Shared>,
-    /// Stride-padded rgb0 target, over-allocated so it can start at a 64-byte boundary.
-    buffer: Vec<u8>,
+    core: SwCore<()>,
     /// Frames whose timestamp could not be read (should stay 0).
     unstamped: usize,
     /// Duration of the file in seconds, once mpv answered.
@@ -570,17 +514,7 @@ impl Drop for Engine {
                 self.unstamped
             );
         }
-        if !self.render.is_null() {
-            self.quiesce();
-        }
-        // SAFETY: `render` was created for `mpv`, is freed exactly once, and before `mpv` is
-        // destroyed, as render.h requires.
-        unsafe {
-            if !self.render.is_null() {
-                sys::mpv_render_context_free(self.render);
-            }
-            sys::mpv_set_wakeup_callback(self.mpv.ctx.as_ptr(), None, ptr::null_mut());
-        }
+        self.quiesce();
     }
 }
 
@@ -645,56 +579,15 @@ impl Engine {
         })
         .map_err(|e| Exit::Failed(format!("cannot create mpv instance: {e}")))?;
 
-        let shared_ptr = Arc::as_ptr(&shared) as *mut c_void;
-        // SAFETY: the handle is valid; `shared` outlives it (see `Engine`'s drop order).
-        unsafe { sys::mpv_set_wakeup_callback(mpv.ctx.as_ptr(), Some(on_mpv_wakeup), shared_ptr) };
-
-        let mut engine = Self {
-            render: ptr::null_mut(),
-            mpv,
-            shared,
-            buffer: vec![0; STRIDE * FULL_H + SW_ALIGN],
+        let core = SwCore::new(mpv, shared, THUMB_W as u32, FULL_H as u32).map_err(Exit::Failed)?;
+        debug_assert_eq!(core.stride(), STRIDE);
+        Ok(Self {
+            core,
             unstamped: 0,
             duration: None,
             load_requested: false,
             ended: false,
-        };
-
-        let mut params = [
-            sys::mpv_render_param {
-                type_: sys::mpv_render_param_type_MPV_RENDER_PARAM_API_TYPE,
-                data: c"sw".as_ptr() as *mut c_void,
-            },
-            sys::mpv_render_param {
-                type_: sys::mpv_render_param_type_MPV_RENDER_PARAM_INVALID,
-                data: ptr::null_mut(),
-            },
-        ];
-        // SAFETY: valid handle, params terminated by INVALID and alive for the call. The render
-        // context must exist before a file is loaded so that `vo=libmpv` can attach to it.
-        let err = unsafe {
-            sys::mpv_render_context_create(
-                &mut engine.render,
-                engine.mpv.ctx.as_ptr(),
-                params.as_mut_ptr(),
-            )
-        };
-        if err < 0 || engine.render.is_null() {
-            engine.render = ptr::null_mut();
-            return Err(Exit::Failed(format!(
-                "mpv_render_context_create(sw) failed: {}",
-                sys::mpv_error_str(err)
-            )));
-        }
-        // SAFETY: valid render context; `shared_ptr` outlives it.
-        unsafe {
-            sys::mpv_render_context_set_update_callback(
-                engine.render,
-                Some(on_render_update),
-                shared_ptr,
-            )
-        };
-        Ok(engine)
+        })
     }
 
     /// Loads the file and waits until it is open. Files without video simply end without frames.
@@ -703,13 +596,14 @@ impl Engine {
     /// waits until its first frame has been rendered, so a synchronous property read here would
     /// stall until the VO gives up on us (200 ms).
     fn open(&mut self, path: &str) -> Result<(), Exit> {
-        self.mpv
+        self.core
+            .mpv
             .command("loadfile", &[path])
             .map_err(|e| Exit::Failed(format!("loadfile: {e}")))?;
         self.load_requested = true;
         let deadline = Instant::now() + STALL_TIMEOUT;
         loop {
-            self.clear_wakeups();
+            self.core.clear_wakeups();
             while let Some(event) = self.next_event() {
                 match event? {
                     MpvEvent::FileLoaded => {
@@ -717,7 +611,7 @@ impl Engine {
                         // an event and is handled in `next_event`.
                         unsafe {
                             sys::mpv_get_property_async(
-                                self.mpv.ctx.as_ptr(),
+                                self.core.mpv.ctx.as_ptr(),
                                 DURATION_REPLY,
                                 c"duration".as_ptr(),
                                 sys::mpv_format_MPV_FORMAT_DOUBLE,
@@ -736,7 +630,7 @@ impl Engine {
             if Instant::now() >= deadline {
                 return Err(Exit::Failed("timed out opening the file".into()));
             }
-            self.sleep(deadline)?;
+            self.core.sleep(Some(deadline), |_| false)?;
         }
     }
 
@@ -744,21 +638,21 @@ impl Engine {
     fn next_frame(&mut self) -> Result<Option<Frame>, Exit> {
         let deadline = Instant::now() + STALL_TIMEOUT;
         loop {
-            self.clear_wakeups();
+            self.core.clear_wakeups();
             while let Some(event) = self.next_event() {
                 if let MpvEvent::EndFile = event? {
                     return Ok(None);
                 }
             }
             if self.poll_frame()? {
-                let offset = self.buffer.as_ptr().align_offset(SW_ALIGN);
-                let image = &self.buffer[offset..];
+                let image = self.core.image();
                 let time = match read_stamp(image, STRIDE) {
                     Some(time) => time,
                     None => {
                         // Should not happen; `time-pos` is at most one frame off.
                         self.unstamped += 1;
-                        self.mpv
+                        self.core
+                            .mpv
                             .get_property::<f64>("time-pos")
                             .map_err(|e| Exit::Failed(format!("time-pos: {e}")))?
                     }
@@ -768,7 +662,7 @@ impl Engine {
             if Instant::now() >= deadline {
                 return Err(Exit::Failed("mpv stalled".into()));
             }
-            self.sleep(deadline)?;
+            self.core.sleep(Some(deadline), |_| false)?;
         }
     }
 
@@ -786,22 +680,22 @@ impl Engine {
         if !self.ended {
             let mut args = [c"stop".as_ptr(), ptr::null()];
             // SAFETY: valid handle; a NULL-terminated array of C strings that mpv copies.
-            unsafe { sys::mpv_command_async(self.mpv.ctx.as_ptr(), STOP_REPLY, args.as_mut_ptr()) };
+            unsafe {
+                sys::mpv_command_async(self.core.mpv.ctx.as_ptr(), STOP_REPLY, args.as_mut_ptr())
+            };
         }
         let mut stopped = self.ended;
         let mut asked = false;
         let started = Instant::now();
         while started.elapsed() < QUIESCE_MAX {
-            // SAFETY: valid render context, called from the only thread that renders.
-            let flags = unsafe { sys::mpv_render_context_update(self.render) };
-            if flags & u64::from(sys::mpv_render_update_flag_MPV_RENDER_UPDATE_FRAME) != 0 {
-                let _ = self.render();
+            if self.core.frame_ready() {
+                let _ = self.core.render();
             }
             if stopped && !asked {
                 // SAFETY: valid handle and a NUL-terminated name; the reply arrives as an event.
                 unsafe {
                     sys::mpv_get_property_async(
-                        self.mpv.ctx.as_ptr(),
+                        self.core.mpv.ctx.as_ptr(),
                         VO_REPLY,
                         c"vo-configured".as_ptr(),
                         sys::mpv_format_MPV_FORMAT_FLAG,
@@ -809,7 +703,7 @@ impl Engine {
                 };
                 asked = true;
             }
-            while let Some(event) = self.mpv.wait_event(0.0) {
+            while let Some(event) = self.core.mpv.wait_event(0.0) {
                 match event {
                     Ok(Event::EndFile(_) | Event::CommandReply(STOP_REPLY)) | Err(_) => {
                         stopped = true;
@@ -834,111 +728,26 @@ impl Engine {
 
     /// Renders a pending frame. Returns true if it was a new video frame (not a redraw).
     fn poll_frame(&mut self) -> Result<bool, Exit> {
-        // SAFETY: valid render context, called from the only thread that renders.
-        let flags = unsafe { sys::mpv_render_context_update(self.render) };
-        if flags & u64::from(sys::mpv_render_update_flag_MPV_RENDER_UPDATE_FRAME) == 0 {
+        if !self.core.frame_ready() {
             return Ok(false);
         }
-        let mut info = sys::mpv_render_frame_info {
-            flags: 0,
-            target_time: 0,
-        };
-        let param = sys::mpv_render_param {
-            type_: sys::mpv_render_param_type_MPV_RENDER_PARAM_NEXT_FRAME_INFO,
-            data: &mut info as *mut sys::mpv_render_frame_info as *mut c_void,
-        };
-        // SAFETY: valid render context; `param.data` points to a live `mpv_render_frame_info`.
-        let err = unsafe { sys::mpv_render_context_get_info(self.render, param) };
+        let flags = self.core.next_frame_info().map_or(0, |info| info.flags);
         let present =
-            u64::from(sys::mpv_render_frame_info_flag_MPV_RENDER_FRAME_INFO_PRESENT) & info.flags;
+            u64::from(sys::mpv_render_frame_info_flag_MPV_RENDER_FRAME_INFO_PRESENT) & flags;
         let redraw =
-            u64::from(sys::mpv_render_frame_info_flag_MPV_RENDER_FRAME_INFO_REDRAW) & info.flags;
+            u64::from(sys::mpv_render_frame_info_flag_MPV_RENDER_FRAME_INFO_REDRAW) & flags;
         // Render in any case: the VO waits for it before it takes the next frame.
-        self.render()?;
-        Ok(err >= 0 && present != 0 && redraw == 0)
-    }
-
-    /// Renders the current video frame into `buffer`.
-    fn render(&mut self) -> Result<(), Exit> {
-        let offset = self.buffer.as_ptr().align_offset(SW_ALIGN);
-        let target = self.buffer[offset..].as_mut_ptr();
-        let mut size: [c_int; 2] = [THUMB_W as c_int, FULL_H as c_int];
-        let mut stride: usize = STRIDE;
-        let mut block: c_int = 0;
-        let mut params = [
-            sys::mpv_render_param {
-                type_: sys::mpv_render_param_type_MPV_RENDER_PARAM_SW_SIZE,
-                data: size.as_mut_ptr() as *mut c_void,
-            },
-            sys::mpv_render_param {
-                type_: sys::mpv_render_param_type_MPV_RENDER_PARAM_SW_FORMAT,
-                data: SW_FORMAT.as_ptr() as *mut c_void,
-            },
-            sys::mpv_render_param {
-                type_: sys::mpv_render_param_type_MPV_RENDER_PARAM_SW_STRIDE,
-                data: &mut stride as *mut usize as *mut c_void,
-            },
-            sys::mpv_render_param {
-                type_: sys::mpv_render_param_type_MPV_RENDER_PARAM_SW_POINTER,
-                data: target as *mut c_void,
-            },
-            sys::mpv_render_param {
-                type_: sys::mpv_render_param_type_MPV_RENDER_PARAM_BLOCK_FOR_TARGET_TIME,
-                data: &mut block as *mut c_int as *mut c_void,
-            },
-            sys::mpv_render_param {
-                type_: sys::mpv_render_param_type_MPV_RENDER_PARAM_INVALID,
-                data: ptr::null_mut(),
-            },
-        ];
-        // SAFETY: `target` points to at least `STRIDE * FULL_H` writable bytes aligned to 64,
-        // and every param points to a live local of the documented type.
-        let err = unsafe { sys::mpv_render_context_render(self.render, params.as_mut_ptr()) };
-        if err < 0 {
-            return Err(Exit::Failed(format!(
-                "mpv_render_context_render failed: {}",
-                sys::mpv_error_str(err)
-            )));
-        }
-        Ok(())
-    }
-
-    fn clear_wakeups(&self) {
-        let mut state = self.shared.lock();
-        state.mpv_wakeup = false;
-        state.render_update = false;
-    }
-
-    /// Blocks until something happened since `clear_wakeups` (an mpv event or a render update),
-    /// shutdown, or `deadline`.
-    fn sleep(&self, deadline: Instant) -> Result<(), Exit> {
-        let mut state = self.shared.lock();
-        loop {
-            if state.shutdown {
-                return Err(Exit::Shutdown);
-            }
-            if state.mpv_wakeup || state.render_update {
-                return Ok(());
-            }
-            let Some(left) = deadline.checked_duration_since(Instant::now()) else {
-                return Ok(());
-            };
-            state = self
-                .shared
-                .cond
-                .wait_timeout(state, left)
-                .unwrap_or_else(|e| e.into_inner())
-                .0;
-        }
+        self.core.render()?;
+        Ok(present != 0 && redraw == 0)
     }
 
     /// Takes one event from mpv's queue without blocking. Also reports a pending shutdown, so
     /// busy loops that never sleep still stop promptly.
     fn next_event(&mut self) -> Option<Result<MpvEvent, Exit>> {
-        if self.shared.lock().shutdown {
+        if self.core.shutdown_requested() {
             return Some(Err(Exit::Shutdown));
         }
-        Some(match self.mpv.wait_event(0.0)? {
+        Some(match self.core.mpv.wait_event(0.0)? {
             Ok(Event::FileLoaded) => Ok(MpvEvent::FileLoaded),
             Ok(Event::EndFile(_)) => {
                 self.ended = true;
