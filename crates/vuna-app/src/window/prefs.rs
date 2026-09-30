@@ -34,7 +34,7 @@ pub(super) fn mcp_setup(ui: &AppWindow, shared: &Rc<Shared>) {
 /// Settings. They are the app's: a change shows in every window (D-062).
 pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>, shared: &Rc<Shared>) {
     let prefs = shared.prefs.clone();
-    apply_accent(&ui, prefs.borrow().accent);
+    apply_accent(ui, prefs.borrow().accent);
     ui.set_show_intro(!prefs.borrow().intro_dismissed);
     ui.set_narrow_caption(cfg!(target_os = "linux"));
     ui.set_cmd_key(
