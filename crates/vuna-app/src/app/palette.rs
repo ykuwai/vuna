@@ -428,10 +428,7 @@ impl App {
             let name = crate::view::devices::device_name(&v.label, &unnamed);
             out.push(Entry {
                 group: Group::Device,
-                fields: vec![
-                    loose(&name),
-                    literal("usb sd card drive device removable", 20),
-                ],
+                fields: vec![loose(&name), literal(device_words(v.kind), 20)],
                 label: name,
                 detail: crate::view::devices::capacity_text(v),
                 hint: String::new(),
@@ -545,6 +542,15 @@ impl App {
             }
             C::AiOn | C::AiOff => ui.invoke_toggle_mcp(),
         }
+    }
+}
+
+/// The words that find a volume of this kind, whatever its label is.
+fn device_words(kind: DeviceKind) -> &'static str {
+    match kind {
+        DeviceKind::Usb => "device removable usb drive stick flash",
+        DeviceKind::SdCard => "device removable sd card camera memory",
+        DeviceKind::External | DeviceKind::Other => "device removable external drive disk",
     }
 }
 

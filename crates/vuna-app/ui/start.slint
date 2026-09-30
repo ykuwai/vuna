@@ -234,7 +234,7 @@ export component StartScreen inherits Rectangle {
                             root.page-menu(self.absolute-position.x, self.absolute-position.y + self.height + 4px);
                         }
                     }
-                    if root.page == 2 && !root.page-folder-saved: GhostButton {
+                    if root.page == 2 && !root.page-folder-saved && !root.page-gone: GhostButton {
                         icon: Icons.new-folder;
                         text: @tr("Add to sidebar");
                         clicked => {

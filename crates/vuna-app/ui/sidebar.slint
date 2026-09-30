@@ -597,6 +597,8 @@ export component AppSidebar inherits Rectangle {
             interactive: false;
             vertical-stretch: 1;
             max-height: tree.preferred-height;
+            // The devices below never take more than their share.
+            min-height: min(tree.preferred-height, 120px);
             content-height: tree.preferred-height;
             tree := VerticalLayout {
                 spacing: 2px;
@@ -652,67 +654,74 @@ export component AppSidebar inherits Rectangle {
         // The devices come and go with the hardware: with none plugged in, the whole section
         // (divider, heading, rows) folds to nothing, and in the rail one button lists them.
         Rectangle {
-            height: root.devices.length == 0 ? 0px : devices-col.preferred-height;
-            animate height { duration: Theme.hover; easing: Ease.standard; }
+            preferred-height: root.devices.length == 0 ? 0px : devices-col.preferred-height;
+            // Squeezed by a long tree or a short window, the rows scroll instead of being cut.
+            min-height: root.devices.length == 0 ? 0px : min(devices-col.preferred-height, 130px);
+            max-height: self.preferred-height;
+            animate preferred-height, min-height { duration: Theme.hover; easing: Ease.standard; }
             clip: true;
-            devices-col := VerticalLayout {
-                Rectangle {
-                    height: 1px;
-                    background: Theme.divider;
-                }
-                Rectangle {
-                    height: 4px;
-                }
-                Rectangle {
-                    height: root.collapsed ? 0px : 32px;
-                    animate height { duration: Theme.hover; easing: Ease.standard; }
-                    clip: true;
-                    Text {
-                        x: Theme.pad-control;
-                        height: 28px;
-                        text: @tr("Devices");
-                        color: Theme.text-muted;
-                        font-size: Theme.font-small;
-                        font-weight: 600;
-                        vertical-alignment: center;
-                        opacity: root.collapsed ? 0 : 1;
-                        animate opacity { duration: Theme.hover; }
+            Flickable {
+                interactive: false;
+                content-height: devices-col.preferred-height;
+                devices-col := VerticalLayout {
+                    Rectangle {
+                        height: 1px;
+                        background: Theme.divider;
                     }
-                }
-                VerticalLayout {
-                    spacing: root.collapsed ? 0px : Theme.gap-xs;
-                    animate spacing { duration: Theme.hover; easing: Ease.standard; }
-                    for d[i] in root.devices: DeviceRow {
-                        height: root.collapsed ? 0px : 40px;
+                    Rectangle {
+                        height: 4px;
+                    }
+                    Rectangle {
+                        height: root.collapsed ? 0px : 32px;
                         animate height { duration: Theme.hover; easing: Ease.standard; }
-                        device: d;
-                        collapsed: root.collapsed;
-                        open => {
-                            root.open-device(i);
-                        }
-                        open-new => {
-                            root.open-new(4, i);
-                        }
-                        eject => {
-                            root.eject-device(i);
-                        }
-                        menu(x, y) => {
-                            root.device-menu(i, x, y);
+                        clip: true;
+                        Text {
+                            x: Theme.pad-control;
+                            height: 28px;
+                            text: @tr("Devices");
+                            color: Theme.text-muted;
+                            font-size: Theme.font-small;
+                            font-weight: 600;
+                            vertical-alignment: center;
+                            opacity: root.collapsed ? 0 : 1;
+                            animate opacity { duration: Theme.hover; }
                         }
                     }
-                }
-                // The rail's device button: resting on it (or a click) lists the devices.
-                rail-devices := NavItem {
-                    height: root.collapsed ? 40px : 0px;
-                    animate height { duration: Theme.hover; easing: Ease.standard; }
-                    opacity: root.collapsed ? 1 : 0;
-                    animate opacity { duration: Theme.hover; }
-                    icon: Icons.usb;
-                    text: @tr("Devices");
-                    active: root.page-on-device;
-                    collapsed: true;
-                    clicked => {
-                        root.devices-menu(self.absolute-position.x + self.width + 8px, self.absolute-position.y);
+                    VerticalLayout {
+                        spacing: root.collapsed ? 0px : Theme.gap-xs;
+                        animate spacing { duration: Theme.hover; easing: Ease.standard; }
+                        for d[i] in root.devices: DeviceRow {
+                            height: root.collapsed ? 0px : 40px;
+                            animate height { duration: Theme.hover; easing: Ease.standard; }
+                            device: d;
+                            collapsed: root.collapsed;
+                            open => {
+                                root.open-device(i);
+                            }
+                            open-new => {
+                                root.open-new(4, i);
+                            }
+                            eject => {
+                                root.eject-device(i);
+                            }
+                            menu(x, y) => {
+                                root.device-menu(i, x, y);
+                            }
+                        }
+                    }
+                    // The rail's device button: resting on it (or a click) lists the devices.
+                    rail-devices := NavItem {
+                        height: root.collapsed ? 40px : 0px;
+                        animate height { duration: Theme.hover; easing: Ease.standard; }
+                        opacity: root.collapsed ? 1 : 0;
+                        animate opacity { duration: Theme.hover; }
+                        icon: Icons.usb;
+                        text: @tr("Devices");
+                        active: root.page-on-device;
+                        collapsed: true;
+                        clicked => {
+                            root.devices-menu(self.absolute-position.x + self.width + 8px, self.absolute-position.y);
+                        }
                     }
                 }
             }

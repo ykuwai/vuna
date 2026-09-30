@@ -7,10 +7,37 @@
 use super::set_model;
 use crate::app::App;
 use crate::dupes::format_size;
+use crate::sync::MutexExt;
 use crate::{AppWindow, SidebarDevice, Strings, volumes};
 use slint::ComponentHandle;
-use std::path::Path;
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 use vuna_volumes::{DeviceKind, VolumeInfo};
+
+/// Where volumes were mounted and what they were called when last seen, kept after they go so a
+/// page that still shows one can name it (and keep its way up to the volume).
+static SEEN: Mutex<Vec<(PathBuf, String)>> = Mutex::new(Vec::new());
+const SEEN_LIMIT: usize = 16;
+
+fn remember(volumes: &[VolumeInfo]) {
+    let mut seen = SEEN.locked();
+    for v in volumes {
+        match seen.iter_mut().find(|(path, _)| *path == v.mount_path) {
+            Some(entry) => entry.1.clone_from(&v.label),
+            None => {
+                if seen.len() >= SEEN_LIMIT {
+                    seen.remove(0);
+                }
+                seen.push((v.mount_path.clone(), v.label.clone()));
+            }
+        }
+    }
+}
+
+/// The mount points of volumes seen so far, connected or not.
+pub fn remembered_mounts() -> Vec<PathBuf> {
+    SEEN.locked().iter().map(|(path, _)| path.clone()).collect()
+}
 
 /// What a volume is called: its label, or `unnamed` when it has none.
 pub fn device_name(label: &str, unnamed: &str) -> String {
@@ -28,8 +55,16 @@ pub fn capacity_text(info: &VolumeInfo) -> String {
 /// The name of `dir` when it is the top of a listed volume: the label, not the mount folder's
 /// name (which is the drive letter on Windows and can carry a number on Linux).
 pub fn mount_label(dir: &Path, unnamed: &str) -> Option<String> {
-    let volume = volumes::volume_of(dir)?;
-    (volume.mount_path == dir).then(|| device_name(&volume.label, unnamed))
+    // `volume_of` matched the prefix by the OS's path rules, so as many components as `dir` has
+    // means `dir` is the top of the volume (also when only the case of a drive letter differs).
+    let live = volumes::volume_of(dir)
+        .filter(|v| v.mount_path.components().count() == dir.components().count());
+    if let Some(volume) = live {
+        return Some(device_name(&volume.label, unnamed));
+    }
+    let seen = SEEN.locked();
+    let (_, label) = seen.iter().find(|(path, _)| path == dir)?;
+    Some(device_name(label, unnamed))
 }
 
 /// The icon number of `SidebarDevice.kind`.
@@ -58,6 +93,7 @@ pub(super) fn sync_devices(app: &App) {
     let ui = app.ui();
     let unnamed = ui.global::<Strings>().get_unnamed_drive();
     let volumes = volumes::list();
+    remember(&volumes);
     let here = app
         .front_location()
         .and_then(|p| volumes::volume_of(&p))

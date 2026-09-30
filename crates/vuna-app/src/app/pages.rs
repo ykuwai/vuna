@@ -163,6 +163,7 @@ impl App {
         };
         let mut roots = self.saved_dirs();
         roots.extend(crate::volumes::volume_of(dir).map(|v| v.mount_path));
+        roots.extend(crate::view::devices::remembered_mounts());
         crate::home::breadcrumb(dir, &roots)
     }
 
@@ -260,11 +261,17 @@ impl App {
         if !matches!(page, crate::home::Page::Search(..)) {
             self.leave_search();
         }
+        // A page on a removable volume may take long to list: show it at once, in its loading
+        // state, instead of leaving the old page up until the listing arrives (D-085).
+        let slow = matches!(&page, crate::home::Page::Folder(dir) if crate::volumes::is_removable_path(dir));
         self.navigate_front(page);
         if !self.showing_home {
             self.go_home();
         } else {
             self.refresh_history();
+            if slow {
+                self.sync();
+            }
         }
     }
 
