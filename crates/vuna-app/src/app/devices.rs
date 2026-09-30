@@ -7,6 +7,18 @@
 #![allow(dead_code)] // Until the sidebar and the tab behaviour call these.
 
 use super::App;
+use std::path::Path;
+
+/// A volume that was connected and is gone, for a page that still shows its folder.
+pub struct GoneVolume {
+    pub id: String,
+    pub label: String,
+}
+
+/// Whether an eject of `id` is under way.
+pub fn is_ejecting(_id: &str) -> bool {
+    false
+}
 
 impl App {
     /// Opens the volume with `id` as a folder page in the front browse tab (a click on its row).
@@ -19,4 +31,9 @@ impl App {
     /// Reacts to volumes that appeared or went away since the last sync (tabs that play from a
     /// removed volume, pages that show it). Called from `App::sync` on every window.
     pub fn handle_volume_events(&mut self) {}
+
+    /// The volume `path` lived on when it is gone now (a page showing its folder says so).
+    pub fn volume_gone_for_path(&self, _path: &Path) -> Option<GoneVolume> {
+        None
+    }
 }
