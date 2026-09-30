@@ -92,7 +92,7 @@ export component TabCardLayer inherits Rectangle {
         width: self.w;
         x: max(6px, min(TabCard.ax + TabCard.aw / 2 - self.w / 2, root.width - self.w - 6px));
         y: min(TabCard.ay + TabCard.ah + 6px, root.height - self.height - 6px);
-        border-radius: 10px;
+        border-radius: Theme.radius-card;
         background: Theme.menu;
         border-width: 1px;
         border-color: Theme.menu-border;

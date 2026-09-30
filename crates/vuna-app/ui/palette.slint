@@ -129,7 +129,7 @@ component PaletteRowView inherits Rectangle {
     if root.item.kind != 0: Rectangle {
         x: 6px;
         width: parent.width - 12px;
-        border-radius: 8px;
+        border-radius: Theme.radius-control;
         background: root.selected ? Theme.accent-ink.transparentize(84%) : transparent;
         HorizontalLayout {
             padding-left: 12px;
@@ -229,7 +229,7 @@ export component CommandPalette inherits Rectangle {
         y: (root.shown ? 0px : -8px) + (root.height > 560px ? 88px : 44px);
         animate y { duration: Theme.quick; easing: Ease.decelerate; }
         height: 54px + 1px + root.list-height;
-        border-radius: 14px;
+        border-radius: Theme.radius-popup;
         background: Theme.surface;
         border-width: 1px;
         border-color: Theme.menu-border;

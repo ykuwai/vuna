@@ -1,10 +1,13 @@
 // The start screen: recently watched videos and the last folder, so you can pick up right away.
 
 import { Tip } from "tip.slint";
+import { VideoThumb } from "thumb.slint";
+import { SortNames } from "sorts.slint";
+import { ClickArea, NavTouch, Chip, PillButton, PillKind, Badge, BadgeSize } from "buttons.slint";
 import { Theme, Ease, WindowResize, CardLayout } from "theme.slint";
 import { Icons } from "icons.slint";
 import { Hero, Intro } from "welcome.slint";
-import { PreviewState, VideoDrag, CardEdit, HighlightLayer } from "preview.slint";
+import { PreviewState, PreviewGate, VideoDrag, CardEdit } from "preview.slint";
 import { PlaylistGrid, PlaylistTile } from "library.slint";
 import { ClickIntent } from "intent.slint";
 import { FilterBar, FilterOverlay, FilterState } from "filters.slint";
@@ -21,36 +24,15 @@ export struct RecentItem {
     copies: int,      // 2 or more: the same file is in that many places (D-069)
 }
 
-component OpenButton inherits Rectangle {
-    callback clicked;
-    width: row.preferred-width + 36px;
-    height: 40px;
-    border-radius: 20px;
-    background: ta.pressed ? Theme.accent-fill-pressed : ta.has-hover ? Theme.accent-fill-hover : Theme.accent-fill;
-    animate background { duration: Theme.quick; }
-    row := HorizontalLayout {
-        alignment: center;
-        spacing: 8px;
-        Image {
-            source: Icons.open-folder;
-            width: 20px;
-            height: 20px;
-            y: (parent.height - 20px) / 2;
-            colorize: Theme.on-accent;
-        }
-        Text {
-            text: @tr("Open a file");
-            color: Theme.on-accent;
-            font-weight: 600;
-            vertical-alignment: center;
-        }
-    }
-    ta := TouchArea {
-        mouse-cursor: MouseCursor.pointer;
-        clicked => {
-            root.clicked();
-        }
-    }
+component OpenButton inherits PillButton {
+    kind: PillKind.filled;
+    pill-height: 40px;
+    pad: 36px;
+    icon-size: 20px;
+    font-weight: 600;
+    animated: true;
+    icon: Icons.open-folder;
+    text: @tr("Open a file");
 }
 
 // A YouTube-style card: thumbnail with watched bar and duration, title and a detail line.
@@ -59,7 +41,7 @@ component CornerButton inherits Rectangle {
     in property <image> icon;
     in property <string> tip;
     in property <bool> enabled: true;
-    callback clicked;
+    callback clicked <=> ta.clicked;
     out property <bool> hovered: ta.has-hover;
     y: 6px;
     width: 26px;
@@ -73,14 +55,10 @@ component CornerButton inherits Rectangle {
         height: 16px;
         colorize: Theme.over-fg;
     }
-    ta := TouchArea {
+    ta := ClickArea {
         enabled: root.enabled;
-        mouse-cursor: MouseCursor.pointer;
         accessible-role: button;
         accessible-label: root.tip;
-        clicked => {
-            root.clicked();
-        }
     }
     Tip {
         hover: ta.has-hover && root.enabled;
@@ -127,19 +105,15 @@ component RecentCard inherits Rectangle {
     property <length> bar-inset: root.bar-hot ? 10px : 0px;
     animate bar-inset { duration: Theme.hover; easing: Ease.seek; }
     property <float> bar-at: clamp((bar-ta.mouse-x - root.bar-inset) / max(1px, thumb.width - 2 * root.bar-inset), 0, 1);
-    property <bool> asked;
-    changed hovered => {
-        if !self.hovered && self.asked {
-            self.asked = false;
-            PreviewState.end();
-        }
-    }
-    Timer {
-        interval: Theme.preview-delay;
-        running: root.hovered && !root.asked && !root.leaving && !card-ta.pressed;
-        triggered => {
-            root.asked = true;
+    gate := PreviewGate {
+        hovered: root.hovered;
+        blocked: root.leaving || card-ta.pressed;
+        delay: Theme.preview-delay;
+        ask => {
             PreviewState.start(root.section, root.index, thumb.width, thumb.height);
+        }
+        release => {
+            PreviewState.end();
         }
     }
     // Fades and shrinks away before the card is really removed (see `gone`).
@@ -156,7 +130,7 @@ component RecentCard inherits Rectangle {
     }
 
     // The whole card (thumbnail and text) opens the video.
-    card-ta := TouchArea {
+    card-ta := ClickArea {
         enabled: root.interactive;
         mouse-cursor: root.dragging ? MouseCursor.grabbing : MouseCursor.pointer;
         // Whichever of the release and the click comes first ends a drag; the other one must
@@ -181,8 +155,8 @@ component RecentCard inherits Rectangle {
         moved => {
             if root.reorderable && self.pressed {
                 if root.dragging || abs(self.mouse-x - self.pressed-x) > 6px || abs(self.mouse-y - self.pressed-y) > 6px {
-                    if !root.dragging && root.asked {
-                        root.asked = false;
+                    if !root.dragging && gate.asked {
+                        gate.asked = false;
                         PreviewState.end();
                     }
                     root.dragging = true;
@@ -191,8 +165,8 @@ component RecentCard inherits Rectangle {
             } else if self.pressed && root.interactive {
                 if root.carrying || abs(self.mouse-x - self.pressed-x) > 8px || abs(self.mouse-y - self.pressed-y) > 8px {
                     if !root.carrying {
-                        if root.asked {
-                            root.asked = false;
+                        if gate.asked {
+                            gate.asked = false;
                             PreviewState.end();
                         }
                         root.carrying = true;
@@ -225,7 +199,7 @@ component RecentCard inherits Rectangle {
                 root.drop();
             }
             if e.button == PointerEventButton.right && e.kind == PointerEventKind.up {
-                root.menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                root.menu(self.at-x, self.at-y);
             }
         }
     }
@@ -235,7 +209,7 @@ component RecentCard inherits Rectangle {
 
     thumb := Rectangle {
         height: self.width * 9 / 16;
-        border-radius: 10px;
+        border-radius: Theme.radius-card;
         clip: true;
         background: Theme.surface-raised;
         drop-shadow-blur: root.lifted ? 28px : 0px;
@@ -274,45 +248,28 @@ component RecentCard inherits Rectangle {
         }
         // Length, or the time left while previewing (YouTube counts down). It steps up out of
         // the seek bar's way, and hides while the mini window is up.
-        if root.item.duration != "": Rectangle {
+        if root.item.duration != "": Badge {
             // Only the lift is animated: the thumbnail's height changes with the card's width,
             // and the badge must stay in its corner meanwhile.
             property <length> lift: root.previewing ? 18px : 10px;
             animate lift { duration: Theme.hover; easing: Ease.standard; }
             x: parent.width - self.width - 8px;
             y: parent.height - self.height - self.lift;
-            width: dur.preferred-width + 10px;
-            height: 20px;
-            border-radius: 4px;
-            background: Theme.over-badge;
             opacity: root.bar-hot ? 0 : 1;
             animate opacity { duration: Theme.quick; }
-            dur := Text {
-                text: root.previewing && PreviewState.time-left != "" ? PreviewState.time-left : root.item.duration;
-                color: Theme.over-fg;
-                font-size: 11px;
-                font-weight: 600;
-            }
+            text: root.previewing && PreviewState.time-left != "" ? PreviewState.time-left : root.item.duration;
         }
         // The same file is in more than one place (D-069): a small badge in the top left, on
         // the same dark scrim as the length so it reads over any picture in both themes. It
         // steps aside while the card previews.
-        if root.item.copies >= 2: Rectangle {
+        if root.item.copies >= 2: Badge {
+            size: BadgeSize.large;
             x: 8px;
             y: 8px;
-            width: copies-text.preferred-width + 14px;
-            height: 22px;
             border-radius: 5px;
-            background: Theme.over-badge;
             opacity: root.previewing ? 0 : 1;
             animate opacity { duration: Theme.hover; }
-            copies-text := Text {
-                text: @tr("In {} places", root.item.copies);
-                color: Theme.over-fg;
-                font-size: 11px;
-                font-weight: 600;
-                vertical-alignment: center;
-            }
+            text: @tr("In {} places", root.item.copies);
         }
         // Watched progress, like the bar under YouTube thumbnails (the preview's own bar
         // takes its place).
@@ -560,70 +517,19 @@ component SectionTitle inherits Text {
     font-weight: 700;
 }
 
-component LinkButton inherits Rectangle {
-    in property <string> text;
-    callback clicked;
-    width: row.preferred-width + 16px;
-    height: 28px;
-    border-radius: 14px;
-    background: ta.has-hover ? Theme.hover-fill : transparent;
-    row := HorizontalLayout {
-        alignment: center;
-        spacing: 2px;
-        Text {
-            text: root.text;
-            color: Theme.text-muted;
-            font-size: 13px;
-            vertical-alignment: center;
-        }
-        Image {
-            source: Icons.chevron-right;
-            width: 18px;
-            height: 18px;
-            y: (parent.height - 18px) / 2;
-            colorize: Theme.text-muted;
-        }
-    }
-    ta := TouchArea {
-        mouse-cursor: MouseCursor.pointer;
-        clicked => {
-            root.clicked();
-        }
-    }
+component LinkButton inherits PillButton {
+    kind: PillKind.ghost;
+    pill-height: 28px;
+    pad: 16px;
+    gap: 2px;
+    muted: true;
+    font-size: 13px;
+    trailing-icon: Icons.chevron-right;
 }
 
-component GhostButton inherits Rectangle {
-    in property <image> icon;
-    in property <string> text;
-    callback clicked;
-    width: row.preferred-width + 28px;
-    height: 40px;
-    border-radius: 20px;
-    border-width: 1px;
-    border-color: Theme.outline;
-    background: ta.has-hover ? Theme.hover-fill : transparent;
-    row := HorizontalLayout {
-        alignment: center;
-        spacing: 8px;
-        Image {
-            source: root.icon;
-            width: 18px;
-            height: 18px;
-            y: (parent.height - 18px) / 2;
-            colorize: Theme.text;
-        }
-        Text {
-            text: root.text;
-            color: Theme.text;
-            vertical-alignment: center;
-        }
-    }
-    ta := TouchArea {
-        mouse-cursor: MouseCursor.pointer;
-        clicked => {
-            root.clicked();
-        }
-    }
+component GhostButton inherits PillButton {
+    pill-height: 40px;
+    pad: 28px;
 }
 
 // YouTube's "related videos" row: small thumbnail on the left, text on the right.
@@ -641,76 +547,39 @@ component RelatedRow inherits Rectangle {
     // bits of the video, muted. Pressing (to open, drag or get the menu) ends them.
     property <string> key: "\{root.section}:\{root.index}";
     property <bool> previewing: PreviewState.ready && PreviewState.key == root.key;
-    property <bool> asked;
     property <bool> hovered: ta.has-hover;
-    changed hovered => {
-        if !self.hovered && self.asked {
-            self.asked = false;
+    gate := PreviewGate {
+        hovered: root.hovered;
+        blocked: ta.pressed || VideoDrag.active;
+        delay: Theme.highlight-delay;
+        ask => {
+            PreviewState.start-highlights(root.section, root.index, thumb.width, thumb.height);
+        }
+        release => {
             if PreviewState.key == root.key {
                 PreviewState.end();
             }
         }
     }
-    Timer {
-        interval: Theme.highlight-delay;
-        running: root.hovered && !root.asked && !ta.pressed && !VideoDrag.active;
-        triggered => {
-            root.asked = true;
-            PreviewState.start-highlights(root.section, root.index, thumb.width, thumb.height);
-        }
-    }
     height: 94px;
-    border-radius: 10px;
+    border-radius: Theme.radius-card;
     background: ta.has-hover ? Theme.hover-soft : transparent;
     HorizontalLayout {
         padding: 4px;
         spacing: 14px;
-        thumb := Rectangle {
+        thumb := VideoThumb {
             width: 152px;
-            border-radius: 8px;
-            clip: true;
-            background: Theme.surface-raised;
-            if !root.item.has-thumb: Image {
-                source: Icons.movie;
-                width: 26px;
-                height: 26px;
-                colorize: Theme.glyph-faint;
-            }
-            if root.item.has-thumb: Image {
-                width: parent.width;
-                height: parent.height;
-                source: root.item.thumb;
-                image-fit: cover;
-            }
-            HighlightLayer {
-                width: parent.width;
-                height: parent.height;
-                active: root.previewing && root.hovered;
-            }
-            if root.item.duration != "": Rectangle {
-                x: parent.width - self.width - 6px;
-                y: parent.height - self.height - 8px;
-                width: d.preferred-width + 8px;
-                height: 18px;
-                border-radius: 4px;
-                background: Theme.over-badge;
-                d := Text {
-                    text: root.item.duration;
-                    color: Theme.over-fg;
-                    font-size: 10px;
-                    font-weight: 600;
-                }
-            }
-            if root.item.progress > 0: Rectangle {
-                y: parent.height - 3px;
-                height: 3px;
-                background: Theme.over-track-soft;
-                Rectangle {
-                    x: 0;
-                    width: parent.width * root.item.progress;
-                    background: Theme.accent;
-                }
-            }
+            border-radius: Theme.radius-control;
+            placeholder-size: 26px;
+            picture: root.item.thumb;
+            has-picture: root.item.has-thumb;
+            highlights: true;
+            highlighting: root.previewing && root.hovered;
+            badge-text: root.item.duration;
+            badge-size: BadgeSize.small;
+            badge-right: 6px;
+            bar-height: 3px;
+            progress: root.item.progress;
         }
         VerticalLayout {
             alignment: center;
@@ -734,8 +603,7 @@ component RelatedRow inherits Rectangle {
             }
         }
     }
-    ta := TouchArea {
-        mouse-cursor: MouseCursor.pointer;
+    ta := ClickArea {
         clicked => {
             // The release may come before or after this: a carried row never plays.
             if root.carrying {
@@ -761,7 +629,7 @@ component RelatedRow inherits Rectangle {
         }
         pointer-event(e) => {
             if e.kind == PointerEventKind.down {
-                root.asked = true;
+                gate.asked = true;
                 if PreviewState.key == root.key {
                     PreviewState.end();
                 }
@@ -781,7 +649,7 @@ component RelatedRow inherits Rectangle {
                 VideoDrag.finish();
             }
             if e.button == PointerEventButton.right && e.kind == PointerEventKind.up {
-                root.menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                root.menu(self.at-x, self.at-y);
             }
         }
     }
@@ -867,7 +735,7 @@ component CardGrid inherits Rectangle {
         animate x, y { duration: Theme.hover; easing: Ease.standard; }
         width: root.card-width;
         height: root.card-width * 9 / 16;
-        border-radius: 10px;
+        border-radius: Theme.radius-card;
         background: Theme.accent-wash;
         border-width: 2px;
         border-color: Theme.accent-edge;
@@ -951,34 +819,12 @@ export struct Crumb {
 // the count on the cover. The stack fans out a little on hover.
 component FolderCard inherits Rectangle {
     in property <FolderTile> tile;
-    callback clicked;
-    callback open-new;                      // Ctrl+click or middle click: in a new browse tab
-    callback menu(length, length);
+    callback clicked <=> ta.activated;
+    callback open-new <=> ta.open-new;      // Ctrl+click or middle click: in a new browse tab
+    callback menu <=> ta.menu;
     property <bool> hovered: ta.has-hover;
-    property <bool> new-tab-click;
 
-    ta := TouchArea {
-        mouse-cursor: MouseCursor.pointer;
-        clicked => {
-            if root.new-tab-click {
-                root.new-tab-click = false;
-                root.open-new();
-            } else {
-                root.clicked();
-            }
-        }
-        pointer-event(e) => {
-            if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
-                root.new-tab-click = e.modifiers.control || e.modifiers.meta;
-            }
-            if e.button == PointerEventButton.middle && e.kind == PointerEventKind.up {
-                root.open-new();
-            }
-            if e.button == PointerEventButton.right && e.kind == PointerEventKind.up {
-                root.menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
-            }
-        }
-    }
+    ta := NavTouch { }
 
     VerticalLayout {
         spacing: 8px;
@@ -990,7 +836,7 @@ component FolderCard inherits Rectangle {
                 y: root.hovered ? -2px : 0px;
                 width: parent.width - 36px;
                 height: 24px;
-                border-radius: 8px;
+                border-radius: Theme.radius-control;
                 background: root.hovered ? Theme.sheet-far-hover : Theme.sheet-far;
                 animate y, background { duration: Theme.hover; easing: Ease.standard; }
             }
@@ -1006,7 +852,7 @@ component FolderCard inherits Rectangle {
             Rectangle {
                 y: 12px;
                 height: parent.height - 12px;
-                border-radius: 10px;
+                border-radius: Theme.radius-card;
                 clip: true;
                 background: @linear-gradient(145deg, Theme.cover-top 0%, Theme.cover-bottom 100%);
                 if !root.tile.has-thumb: Image {
@@ -1029,31 +875,12 @@ component FolderCard inherits Rectangle {
                     background: @linear-gradient(180deg, transparent 0%, Theme.over-shade-mid 100%);
                     opacity: root.tile.has-thumb ? 1 : 0;
                 }
-                if root.tile.badge != "": Rectangle {
+                if root.tile.badge != "": Badge {
+                    size: BadgeSize.large;
                     x: parent.width - self.width - 8px;
                     y: parent.height - self.height - 8px;
-                    width: badge-row.preferred-width + 14px;
-                    height: 22px;
-                    border-radius: 6px;
-                    background: Theme.over-badge;
-                    badge-row := HorizontalLayout {
-                        alignment: center;
-                        spacing: 4px;
-                        Image {
-                            source: Icons.folder;
-                            width: 14px;
-                            height: 14px;
-                            y: (parent.height - 14px) / 2;
-                            colorize: Theme.over-fg;
-                        }
-                        Text {
-                            text: root.tile.badge;
-                            color: Theme.over-fg;
-                            font-size: 11px;
-                            font-weight: 600;
-                            vertical-alignment: center;
-                        }
-                    }
+                    icon: Icons.folder;
+                    text: root.tile.badge;
                 }
             }
         }
@@ -1126,7 +953,7 @@ component Breadcrumb inherits HorizontalLayout {
             min-width: self.last ? 40px : label.preferred-width + 2 * self.pad;
             preferred-width: label.preferred-width + 2 * self.pad;
             height: 38px;
-            border-radius: 10px;
+            border-radius: Theme.radius-card;
             background: self.link && crumb-ta.has-hover ? Theme.hover-fill : transparent;
             animate background { duration: Theme.quick; }
             label := Text {
@@ -1170,21 +997,16 @@ component SearchRow inherits Rectangle {
     }
 
     property <bool> previewing: PreviewState.ready && PreviewState.key == "-2:\{root.index}";
-    property <bool> ctrl-click;
-    property <bool> asked;
     property <bool> hovered: ta.has-hover;
-    changed hovered => {
-        if !self.hovered && self.asked {
-            self.asked = false;
-            PreviewState.end();
-        }
-    }
-    Timer {
-        interval: Theme.preview-delay;
-        running: root.hovered && !root.asked && !ta.pressed;
-        triggered => {
-            root.asked = true;
+    PreviewGate {
+        hovered: root.hovered;
+        blocked: ta.pressed;
+        delay: Theme.preview-delay;
+        ask => {
             PreviewState.start(-2, root.index, thumb.width, thumb.height);
+        }
+        release => {
+            PreviewState.end();
         }
     }
 
@@ -1196,48 +1018,33 @@ component SearchRow inherits Rectangle {
     opacity: root.item.dimmed && !root.hovered && !root.selected ? 0.45 : 1;
     animate opacity { duration: Theme.hover; }
 
-    ta := TouchArea {
-        mouse-cursor: MouseCursor.pointer;
-        clicked => {
-            ClickIntent.background = root.ctrl-click;
+    ta := NavTouch {
+        intent: true;
+        activated => {
             root.clicked();
-            ClickIntent.background = false;
         }
-        pointer-event(e) => {
-            if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
-                root.ctrl-click = e.modifiers.control || e.modifiers.meta;
-            }
-            if e.button == PointerEventButton.middle && e.kind == PointerEventKind.up {
-                ClickIntent.background = true;
-                root.clicked();
-                ClickIntent.background = false;
-            }
-            if e.button == PointerEventButton.right && e.kind == PointerEventKind.up {
-                root.menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
-            }
+        open-new => {
+            root.clicked();
+        }
+        menu(x, y) => {
+            root.menu(x, y);
         }
     }
 
     HorizontalLayout {
         padding: 8px;
         spacing: 16px;
-        thumb := Rectangle {
+        thumb := VideoThumb {
             width: root.thumb-width;
             border-radius: 12px;
-            clip: true;
-            background: Theme.surface-raised;
-            if !root.item.has-thumb: Image {
-                source: Icons.movie;
-                width: 32px;
-                height: 32px;
-                colorize: Theme.glyph-faint;
-            }
-            if root.item.has-thumb: Image {
-                width: parent.width;
-                height: parent.height;
-                source: root.item.thumb;
-                image-fit: cover;
-            }
+            placeholder-size: 32px;
+            picture: root.item.thumb;
+            has-picture: root.item.has-thumb;
+            badge-text: root.item.duration == "" ? "" : root.previewing && PreviewState.time-left != "" ? PreviewState.time-left : root.item.duration;
+            badge-bottom: 10px;
+            // Watched so far, or the preview's position.
+            progress: root.previewing ? PreviewState.progress : root.item.progress;
+            show-bar: root.item.progress > 0 || root.previewing;
             Image {
                 x: root.previewing ? mod(PreviewState.tick, 2) * 0.01px : 0;
                 width: parent.width;
@@ -1246,31 +1053,6 @@ component SearchRow inherits Rectangle {
                 image-fit: fill;
                 opacity: root.previewing ? 1 : 0;
                 animate opacity { duration: Theme.hover; easing: Ease.decelerate; }
-            }
-            if root.item.duration != "": Rectangle {
-                x: parent.width - self.width - 8px;
-                y: parent.height - self.height - 10px;
-                width: d.preferred-width + 10px;
-                height: 20px;
-                border-radius: 4px;
-                background: Theme.over-badge;
-                d := Text {
-                    text: root.previewing && PreviewState.time-left != "" ? PreviewState.time-left : root.item.duration;
-                    color: Theme.over-fg;
-                    font-size: 11px;
-                    font-weight: 600;
-                }
-            }
-            // Watched so far, or the preview's position.
-            if root.item.progress > 0 || root.previewing: Rectangle {
-                y: parent.height - 4px;
-                height: 4px;
-                background: Theme.over-track-soft;
-                Rectangle {
-                    x: 0;
-                    width: parent.width * (root.previewing ? PreviewState.progress : root.item.progress);
-                    background: Theme.accent;
-                }
             }
         }
         VerticalLayout {
@@ -1367,31 +1149,6 @@ component HiddenFold inherits Rectangle {
         accessible-role: button;
         clicked => {
             root.open = !root.open;
-        }
-    }
-}
-
-component SortChip inherits Rectangle {
-    in property <string> text;
-    in property <bool> selected;
-    callback clicked;
-    width: label.preferred-width + 24px;
-    height: 32px;
-    border-radius: 8px;
-    background: root.selected ? Theme.chip-selected : ta.pressed ? Theme.chip-pressed : ta.has-hover ? Theme.chip-hover : Theme.chip;
-    animate background { duration: Theme.quick; }
-    label := Text {
-        text: root.text;
-        color: root.selected ? Theme.chip-selected-text : Theme.text;
-        font-size: 14px;
-        font-weight: 500;
-    }
-    ta := TouchArea {
-        mouse-cursor: MouseCursor.pointer;
-        accessible-role: button;
-        accessible-label: root.text;
-        clicked => {
-            root.clicked();
         }
     }
 }
@@ -1980,32 +1737,11 @@ export component StartScreen inherits Rectangle {
                 if root.page == 2 && root.page-videos.length > 1: HorizontalLayout {
                     alignment: start;
                     spacing: 12px;
-                    SortChip {
-                        text: @tr("Name");
-                        selected: root.folder-sort == 0;
+                    for i in [0, 1, 2, 3]: Chip {
+                        text: SortNames.label(i);
+                        selected: root.folder-sort == i;
                         clicked => {
-                            root.sort-folder(0);
-                        }
-                    }
-                    SortChip {
-                        text: @tr("Newest");
-                        selected: root.folder-sort == 1;
-                        clicked => {
-                            root.sort-folder(1);
-                        }
-                    }
-                    SortChip {
-                        text: @tr("Largest");
-                        selected: root.folder-sort == 2;
-                        clicked => {
-                            root.sort-folder(2);
-                        }
-                    }
-                    SortChip {
-                        text: @tr("Longest");
-                        selected: root.folder-sort == 3;
-                        clicked => {
-                            root.sort-folder(3);
+                            root.sort-folder(i);
                         }
                     }
                 }

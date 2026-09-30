@@ -4,6 +4,8 @@
 import { Tip } from "tip.slint";
 import { Theme, Ease } from "theme.slint";
 import { Icons } from "icons.slint";
+import { RoundIconButton } from "buttons.slint";
+import { ModalSheet } from "modal.slint";
 
 struct Shortcut {
     keys: string,
@@ -11,7 +13,7 @@ struct Shortcut {
     heading: bool,
 }
 
-component Row inherits Rectangle {
+component ShortcutRow inherits Rectangle {
     in property <Shortcut> item;
     height: root.item.heading ? 34px : 30px;
     if root.item.heading: Text {
@@ -51,14 +53,13 @@ component Row inherits Rectangle {
     }
 }
 
-export component ShortcutsOverlay inherits Rectangle {
+export component ShortcutsOverlay inherits ModalSheet {
     // "Ctrl" or "⌘"
     in property <string> cmd: "Ctrl";
     // Chapter jumps: Ctrl on Windows/Linux, ⌥ on macOS.
     in property <string> chapter-mod: "Ctrl";
     // Alt, shown as ⌥ (Option) on macOS.
     in property <string> alt: "Alt";
-    callback close;
 
     property <[Shortcut]> left: [
         { heading: true, label: @tr("Playback") },
@@ -116,95 +117,55 @@ export component ShortcutsOverlay inherits Rectangle {
         { keys: "?", label: @tr("This list") },
     ];
 
-    background: Theme.scrim;
-    TouchArea {
-        clicked => {
-            root.close();
-        }
-    }
+    card-width: 820px;
+    card-margin: 72px;
+    content-height: col.preferred-height;
 
-    // Fades in on opening and out on closing. The sheet always exists and only shows while
-    // `open` or still fading (a sheet created on demand could not be faded out).
-    in property <bool> open;
-    property <float> t: self.open ? 1 : 0;
-    animate t { duration: 160ms; easing: Ease.decelerate; }
-    opacity: self.t;
-    visible: self.t > 0.001 || self.open;
-
-    card := Rectangle {
-        width: min(820px, root.width - 48px);
-        height: min(col.preferred-height, root.height - 72px);
-        border-radius: 16px;
-        background: Theme.surface;
-        border-width: 1px;
-        border-color: Theme.border;
-        drop-shadow-blur: 30px;
-        drop-shadow-color: Theme.shadow;
-        clip: true;
-        TouchArea { }
-
-        Flickable {
-            interactive: false;
-            content-height: col.preferred-height;
-            col := VerticalLayout {
-                padding: 24px;
-                padding-top: 18px;
-                spacing: 8px;
-                HorizontalLayout {
-                    spacing: 10px;
-                    Image {
-                        source: Icons.keyboard;
-                        width: 22px;
-                        height: 22px;
-                        y: (parent.height - 22px) / 2;
-                        colorize: Theme.text-muted;
-                    }
-                    Text {
-                        horizontal-stretch: 1;
-                        text: @tr("Keyboard shortcuts");
-                        color: Theme.text;
-                        font-size: 18px;
-                        font-weight: 700;
-                        vertical-alignment: center;
-                    }
-                    Rectangle {
-                        width: 32px;
-                        height: 32px;
-                        border-radius: 16px;
-                        background: close-ta.has-hover ? Theme.hover-strong : transparent;
-                        Image {
-                            source: Icons.close;
-                            width: 20px;
-                            height: 20px;
-                            colorize: Theme.text-muted;
-                        }
-                        close-ta := TouchArea {
-                            mouse-cursor: MouseCursor.pointer;
-                            clicked => {
-                                root.close();
-                            }
-                        }
-                        Tip {
-                            hover: close-ta.has-hover;
-                            pressed: close-ta.pressed;
-                            text: @tr("Close");
-                            key: "Esc";
-                        }
+    Flickable {
+        interactive: false;
+        content-height: col.preferred-height;
+        col := VerticalLayout {
+            padding: 24px;
+            padding-top: 18px;
+            spacing: 8px;
+            HorizontalLayout {
+                spacing: 10px;
+                Image {
+                    source: Icons.keyboard;
+                    width: 22px;
+                    height: 22px;
+                    y: (parent.height - 22px) / 2;
+                    colorize: Theme.text-muted;
+                }
+                Text {
+                    horizontal-stretch: 1;
+                    text: @tr("Keyboard shortcuts");
+                    color: Theme.text;
+                    font-size: 18px;
+                    font-weight: 700;
+                    vertical-alignment: center;
+                }
+                RoundIconButton {
+                    icon: Icons.close;
+                    tip: @tr("Close");
+                    key: "Esc";
+                    clicked => {
+                        root.close();
                     }
                 }
-                HorizontalLayout {
-                    spacing: 36px;
-                    VerticalLayout {
-                        alignment: start;
-                        for s in root.left: Row {
-                            item: s;
-                        }
+            }
+            HorizontalLayout {
+                spacing: 36px;
+                VerticalLayout {
+                    alignment: start;
+                    for s in root.left: ShortcutRow {
+                        item: s;
                     }
-                    VerticalLayout {
-                        alignment: start;
-                        for s in root.right: Row {
-                            item: s;
-                        }
+                }
+                VerticalLayout {
+                    alignment: start;
+                    for s in root.right: ShortcutRow {
+                        item: s;
                     }
                 }
             }

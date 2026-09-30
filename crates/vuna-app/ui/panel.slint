@@ -7,7 +7,10 @@
 import { Theme, Ease, WindowResize } from "theme.slint";
 import { Icons } from "icons.slint";
 import { Tip } from "tip.slint";
-import { PreviewState, HighlightLayer, VideoDrag } from "preview.slint";
+import { ClickArea, RoundIconButton } from "buttons.slint";
+import { PreviewState, PreviewGate, VideoDrag } from "preview.slint";
+import { VideoThumb } from "thumb.slint";
+import { SortNames } from "sorts.slint";
 import { ClickIntent } from "intent.slint";
 
 export struct PanelItem {
@@ -32,7 +35,7 @@ export struct PanelItem {
 component RowButton inherits Rectangle {
     in property <image> icon;
     in property <string> tip;
-    callback clicked;
+    callback clicked <=> ta.clicked;
     out property <bool> hovered: ta.has-hover;
     width: 26px;
     height: 26px;
@@ -44,12 +47,7 @@ component RowButton inherits Rectangle {
         height: 16px;
         colorize: ta.has-hover ? Theme.text : Theme.text-muted;
     }
-    ta := TouchArea {
-        mouse-cursor: MouseCursor.pointer;
-        clicked => {
-            root.clicked();
-        }
-    }
+    ta := ClickArea { }
     Tip {
         hover: ta.has-hover;
         pressed: ta.pressed;
@@ -57,7 +55,7 @@ component RowButton inherits Rectangle {
     }
 }
 
-component Row inherits Rectangle {
+component PanelRow inherits Rectangle {
     in property <PanelItem> item;
     in property <int> index;
     callback clicked;
@@ -99,16 +97,9 @@ component Row inherits Rectangle {
     in property <int> section;
     property <string> key: "\{root.section}:\{root.index}";
     property <bool> previewing: PreviewState.ready && PreviewState.key == root.key;
-    property <bool> asked;
     function end-highlights() {
         if PreviewState.key == root.key {
             PreviewState.end();
-        }
-    }
-    changed hovered => {
-        if !self.hovered && self.asked {
-            self.asked = false;
-            root.end-highlights();
         }
     }
     changed editing => {
@@ -116,19 +107,22 @@ component Row inherits Rectangle {
             root.end-highlights();
         }
     }
-    Timer {
-        interval: Theme.highlight-delay;
-        running: root.item.has-thumb && root.hovered && !root.asked && !root.editing && !ta.pressed;
-        triggered => {
-            root.asked = true;
+    gate := PreviewGate {
+        hovered: root.hovered;
+        blocked: !root.item.has-thumb || root.editing || ta.pressed;
+        delay: Theme.highlight-delay;
+        ask => {
             PreviewState.start-highlights(root.section, root.index, 108px, 61px);
+        }
+        release => {
+            root.end-highlights();
         }
     }
 
     // Rows of a list that can be reordered all have one height, thumbnail or not, so they
     // can swap places at a fixed pitch and do not jump when a thumbnail arrives.
     height: root.item.frame ? 70px : (root.item.has-thumb || root.reorderable) ? 76px : 44px;
-    border-radius: 8px;
+    border-radius: Theme.radius-control;
     background: root.lifted ? Theme.surface-raised
         : root.editing || root.hovered ? Theme.hover-fill : root.item.current ? Theme.hover-soft : transparent;
     drop-shadow-blur: root.lifted ? 14px : 0px;
@@ -151,9 +145,8 @@ component Row inherits Rectangle {
     property <bool> ctrl-click;
     // The row of a video, in the same folder or in the queue.
     property <bool> opens-video: root.section == -10 || root.section == -12;
-    ta := TouchArea {
+    ta := ClickArea {
         enabled: !root.lifted;
-        mouse-cursor: MouseCursor.pointer;
         clicked => {
             if root.carrying {
                 // The release may come before or after this: a carried row never plays.
@@ -187,7 +180,7 @@ component Row inherits Rectangle {
         }
         pointer-event(e) => {
             if e.kind == PointerEventKind.down {
-                root.asked = true;
+                gate.asked = true;
                 root.end-highlights();
             }
             if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
@@ -206,7 +199,7 @@ component Row inherits Rectangle {
                 VideoDrag.finish();
             }
             if e.button == PointerEventButton.right && e.kind == PointerEventKind.up && !root.editing {
-                root.menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                root.menu(self.at-x, self.at-y);
             }
         }
     }
@@ -281,36 +274,18 @@ component Row inherits Rectangle {
             }
         }
         // "Up next": a thumbnail instead of the number.
-        if root.item.has-thumb: Rectangle {
+        if root.item.has-thumb: VideoThumb {
             width: 108px;
             height: 61px;
             y: (parent.height - 61px) / 2;
             border-radius: 6px;
-            clip: true;
-            background: Theme.surface-raised;
-            border-width: root.item.current ? 2px : 0px;
-            border-color: Theme.accent-ink;
-            Image {
-                width: parent.width;
-                height: parent.height;
-                source: root.item.thumb;
-                image-fit: cover;
-            }
-            HighlightLayer {
-                width: parent.width;
-                height: parent.height;
-                active: root.previewing && root.hovered;
-            }
-            if root.item.progress > 0: Rectangle {
-                y: parent.height - 3px;
-                height: 3px;
-                background: Theme.over-track-soft;
-                Rectangle {
-                    x: 0;
-                    width: parent.width * root.item.progress;
-                    background: Theme.accent;
-                }
-            }
+            ring-width: root.item.current ? 2px : 0px;
+            picture: root.item.thumb;
+            has-picture: true;
+            highlights: true;
+            highlighting: root.previewing && root.hovered;
+            bar-height: 3px;
+            progress: root.item.progress;
         }
         if !root.item.has-thumb && !root.item.frame: Rectangle {
             width: 22px;
@@ -470,7 +445,7 @@ component Row inherits Rectangle {
             }
             pointer-event(e) => {
                 if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
-                    root.asked = true;
+                    gate.asked = true;
                     root.end-highlights();
                 }
             }
@@ -503,7 +478,7 @@ component Row inherits Rectangle {
 component SortRow inherits Rectangle {
     in property <string> text;
     in property <bool> selected;
-    callback clicked;
+    callback clicked <=> ta.clicked;
     height: 34px;
     border-radius: 6px;
     background: ta.has-hover ? Theme.hover-fill : transparent;
@@ -527,11 +502,7 @@ component SortRow inherits Rectangle {
             vertical-alignment: center;
         }
     }
-    ta := TouchArea {
-        mouse-cursor: MouseCursor.pointer;
-        clicked => {
-            root.clicked();
-        }
+    ta := ClickArea {
     }
 }
 
@@ -638,15 +609,6 @@ export component SidePanel inherits Rectangle {
         return clamp(floor((root.drag-from * root.pitch + root.drag-dy + root.drag-auto + root.pitch / 2) / root.pitch), 0, root.rows.length - 1);
     }
 
-    pure function sort-label(index: int) -> string {
-        return index == -1 ? @tr("Your order")
-            : index == 0 ? @tr("Name")
-            : index == 1 ? @tr("Newest")
-            : index == 2 ? @tr("Largest")
-            : index == 3 ? @tr("Longest")
-            : @tr("Oldest");
-    }
-
     // A side panel next to the video (not over it), like YouTube's chapter panel. The parent
     // sizes and positions it; the video shrinks to the remaining width.
     background: Theme.surface;
@@ -695,7 +657,7 @@ export component SidePanel inherits Rectangle {
                     width: parent.width - 20px;
                     spacing: 2px;
                     Text {
-                        text: root.sort-label(root.sort);
+                        text: SortNames.label(root.sort);
                         color: Theme.text-muted;
                         font-size: 12px;
                         font-weight: 500;
@@ -722,28 +684,12 @@ export component SidePanel inherits Rectangle {
                     side: 0;
                 }
             }
-            Rectangle {
-                width: 32px;
-                height: 32px;
-                border-radius: 16px;
-                background: close-ta.has-hover ? Theme.hover-strong : transparent;
-                Image {
-                    source: Icons.close;
-                    width: 20px;
-                    height: 20px;
-                    colorize: Theme.text-muted;
-                }
-                close-ta := TouchArea {
-                    mouse-cursor: MouseCursor.pointer;
-                    clicked => {
-                        root.close();
-                    }
-                }
-                Tip {
-                    hover: close-ta.has-hover;
-                    pressed: close-ta.pressed;
-                    text: @tr("Close the panel");
-                    key: "Esc";
+            RoundIconButton {
+                icon: Icons.close;
+                tip: @tr("Close the panel");
+                key: "Esc";
+                clicked => {
+                    root.close();
                 }
             }
         }
@@ -754,7 +700,7 @@ export component SidePanel inherits Rectangle {
             property <bool> idle: root.scene-status == "" && !root.scenes-done;
             property <bool> done: root.scene-status == "" && root.scenes-done;
             height: 36px;
-            border-radius: 8px;
+            border-radius: Theme.radius-control;
             background: root.scene-status != "" ? Theme.hover-soft
                 : self.done ? transparent
                 : detect-ta.has-hover ? Theme.well-hover : Theme.well;
@@ -806,12 +752,12 @@ export component SidePanel inherits Rectangle {
                     y: root.drag-to * root.pitch;
                     animate y { duration: root.settling || WindowResize.active ? 0ms : Theme.hover; easing: Ease.standard; }
                     height: root.pitch - 2px;
-                    border-radius: 8px;
+                    border-radius: Theme.radius-control;
                     background: Theme.accent-wash;
                     border-width: 2px;
                     border-color: Theme.accent-edge;
                 }
-                for item[i] in root.rows: Row {
+                for item[i] in root.rows: PanelRow {
                     property <int> slot: root.shown-at(i);
                     y: self.slot * root.pitch;
                     animate y { duration: root.settling || WindowResize.active || root.drag-from < 0 ? 0ms : 200ms; easing: Ease.standard; }
@@ -860,7 +806,7 @@ export component SidePanel inherits Rectangle {
                     }
                 }
                 // The dragged row, lifted, following the pointer (drawn last, so above the rest).
-                if root.drag-from >= 0 && root.drag-from < root.rows.length: Row {
+                if root.drag-from >= 0 && root.drag-from < root.rows.length: PanelRow {
                     y: root.drag-from * root.pitch + root.drag-dy + root.drag-auto;
                     width: parent.width;
                     item: root.rows[root.drag-from];
@@ -916,7 +862,7 @@ export component SidePanel inherits Rectangle {
         y: 48px;
         width: 188px;
         height: sort-list.preferred-height + 12px;
-        border-radius: 10px;
+        border-radius: Theme.radius-card;
         background: Theme.menu;
         border-width: 1px;
         border-color: Theme.menu-border;
@@ -927,50 +873,19 @@ export component SidePanel inherits Rectangle {
             padding: 6px;
             spacing: 0px;
             if root.sort == -1: SortRow {
-                text: root.sort-label(-1);
+                text: SortNames.label(-1);
                 selected: true;
                 clicked => {
                     root.sort-open = false;
                 }
             }
-            SortRow {
-                text: root.sort-label(0);
-                selected: root.sort == 0;
+            // Oldest (4) comes before Largest and Longest in the menu.
+            for i in [0, 1, 4, 2, 3]: SortRow {
+                text: SortNames.label(i);
+                selected: root.sort == i;
                 clicked => {
                     root.sort-open = false;
-                    root.sort-pick(0);
-                }
-            }
-            SortRow {
-                text: root.sort-label(1);
-                selected: root.sort == 1;
-                clicked => {
-                    root.sort-open = false;
-                    root.sort-pick(1);
-                }
-            }
-            SortRow {
-                text: root.sort-label(4);
-                selected: root.sort == 4;
-                clicked => {
-                    root.sort-open = false;
-                    root.sort-pick(4);
-                }
-            }
-            SortRow {
-                text: root.sort-label(2);
-                selected: root.sort == 2;
-                clicked => {
-                    root.sort-open = false;
-                    root.sort-pick(2);
-                }
-            }
-            SortRow {
-                text: root.sort-label(3);
-                selected: root.sort == 3;
-                clicked => {
-                    root.sort-open = false;
-                    root.sort-pick(3);
+                    root.sort-pick(i);
                 }
             }
             if root.sort == -1: Rectangle {

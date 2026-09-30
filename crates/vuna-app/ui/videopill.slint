@@ -3,6 +3,7 @@
 // while the queue holds videos. The same-folder button moved to the control bar (D-064).
 
 import { Theme, Ease } from "theme.slint";
+import { ClickArea } from "buttons.slint";
 import { Icons } from "icons.slint";
 import { Tip } from "tip.slint";
 
@@ -12,7 +13,7 @@ component PillButton inherits Rectangle {
     in property <bool> active;
     // Shown beside the icon when it is more than 0 (the queue's length).
     in property <int> count;
-    callback clicked;
+    callback clicked <=> ta.clicked;
     out property <bool> hovered: ta.has-hover;
 
     width: root.count > 0 ? 62px : 40px;
@@ -46,11 +47,7 @@ component PillButton inherits Rectangle {
             vertical-alignment: center;
         }
     }
-    ta := TouchArea {
-        mouse-cursor: MouseCursor.pointer;
-        clicked => {
-            root.clicked();
-        }
+    ta := ClickArea {
     }
     Tip {
         hover: ta.has-hover;

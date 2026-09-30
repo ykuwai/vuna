@@ -1,0 +1,72 @@
+// The picture of a video in a list: the cover (or a placeholder icon while there is none), the
+// highlights that play over it, the length in a badge and the watched bar under it. The caller
+// sets the size and the corner radius, and may add children (a preview frame, a touch area),
+// which sit over the cover and under the badge.
+
+import { Theme } from "theme.slint";
+import { Icons } from "icons.slint";
+import { Badge, BadgeSize } from "buttons.slint";
+import { HighlightLayer } from "preview.slint";
+
+export component VideoThumb inherits Rectangle {
+    in property <image> picture;
+    in property <bool> has-picture;
+    in property <length> placeholder-size: 36px;
+    // The small rows play highlights over the cover.
+    in property <bool> highlights;
+    in property <bool> highlighting;
+    // The length. Empty for no badge.
+    in property <string> badge-text;
+    in property <BadgeSize> badge-size: BadgeSize.medium;
+    in property <length> badge-right: 8px;
+    in property <length> badge-bottom: 8px;
+    in property <float> progress;
+    in property <bool> show-bar: root.progress > 0;
+    in property <length> bar-height: 4px;
+    // The current item's ring, in the accent, around the picture.
+    in property <length> ring-width: 0px;
+
+    // The clip sits on an inner rectangle: on the root it is lost when the thumbnail is
+    // created by an `if` (the corners come out square).
+    Rectangle {
+        border-radius: root.border-radius;
+        border-width: root.ring-width;
+        border-color: Theme.accent-ink;
+        clip: true;
+        background: Theme.surface-raised;
+        if !root.has-picture: Image {
+            source: Icons.movie;
+            width: root.placeholder-size;
+            height: root.placeholder-size;
+            colorize: Theme.glyph-faint;
+        }
+        if root.has-picture: Image {
+            width: parent.width;
+            height: parent.height;
+            source: root.picture;
+            image-fit: cover;
+        }
+        if root.highlights: HighlightLayer {
+            width: parent.width;
+            height: parent.height;
+            active: root.highlighting;
+        }
+        @children
+        if root.badge-text != "": Badge {
+            size: root.badge-size;
+            x: parent.width - self.width - root.badge-right;
+            y: parent.height - self.height - root.badge-bottom;
+            text: root.badge-text;
+        }
+        if root.show-bar: Rectangle {
+            y: parent.height - root.bar-height;
+            height: root.bar-height;
+            background: Theme.over-track-soft;
+            Rectangle {
+                x: 0;
+                width: parent.width * root.progress;
+                background: Theme.accent;
+            }
+        }
+    }
+}

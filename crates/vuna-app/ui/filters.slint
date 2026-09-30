@@ -12,6 +12,7 @@
 import { Theme } from "theme.slint";
 import { Icons } from "icons.slint";
 import { Tip } from "tip.slint";
+import { ClickArea, Chip } from "buttons.slint";
 
 export struct FolderOpt {
     key: string,        // the folder's path, what Rust is told when it is picked
@@ -36,6 +37,8 @@ export global FilterState {
     in-out property <bool> hide-marked;         // videos marked "not interested" left out
     in-out property <int> added: 0;             // 0 any time, 1 today, 2 this week, 3 this month, 4 this year
     in-out property <int> sort: 0;              // index into SearchSort::ALL
+    // How many sorts there are (the length of SearchSort::ALL), and of `sort-label`.
+    out property <int> sort-count: 7;
     in-out property <int> active: 0;            // how many groups of conditions are on
     in-out property <int> total: 0;             // videos found
     in-out property <int> shown: 0;             // videos listed (the first ones)
@@ -91,42 +94,10 @@ export global FilterState {
 // ---- small parts ----
 
 // A choice in the panel. Reachable with Tab, Enter and Space act like a click.
-component FChip inherits Rectangle {
-    in property <string> text;
-    in property <bool> selected;
-    callback clicked;
-    width: label.preferred-width + 24px;
-    height: 30px;
-    border-radius: 8px;
-    background: root.selected ? Theme.chip-selected : ta.pressed ? Theme.chip-pressed : ta.has-hover ? Theme.chip-hover : Theme.chip;
-    border-width: fs.has-focus ? 2px : 0px;
-    border-color: Theme.accent-ink;
-    animate background { duration: Theme.quick; }
-    label := Text {
-        text: root.text;
-        color: root.selected ? Theme.chip-selected-text : Theme.text;
-        font-size: 13px;
-        font-weight: 500;
-    }
-    fs := FocusScope {
-        key-pressed(e) => {
-            if e.text == Key.Return || e.text == " " {
-                root.clicked();
-                return accept;
-            }
-            reject
-        }
-    }
-    ta := TouchArea {
-        mouse-cursor: MouseCursor.pointer;
-        accessible-role: button;
-        accessible-label: root.text;
-        accessible-checkable: true;
-        accessible-checked: root.selected;
-        clicked => {
-            root.clicked();
-        }
-    }
+component FChip inherits Chip {
+    chip-height: 30px;
+    font-size: 13px;
+    focusable: true;
 }
 
 // A whole number of minutes. Enter or leaving the field applies it.
@@ -136,7 +107,7 @@ component MinuteField inherits Rectangle {
     callback edited(string);
     width: 54px;
     height: 30px;
-    border-radius: 8px;
+    border-radius: Theme.radius-control;
     background: Theme.chip;
     border-width: 1px;
     border-color: input.has-focus ? Theme.accent-ink : Theme.field-border;
@@ -262,7 +233,7 @@ component ActiveChip inherits Rectangle {
     width: root.on ? row.preferred-width : 0px;
     height: root.on ? 30px : 0px;
     visible: root.on;
-    border-radius: 8px;
+    border-radius: Theme.radius-control;
     background: Theme.chip;
     row := HorizontalLayout {
         padding-left: 12px;
@@ -564,7 +535,7 @@ export component FilterBar inherits VerticalLayout {
             height: root.any ? 30px : 0px;
             x: root.next-x(c-marked.x, c-marked.width, self.w, root.avail);
             y: root.next-y(c-marked.x, c-marked.width, c-marked.y, c-marked.height, self.w, root.avail);
-            border-radius: 8px;
+            border-radius: Theme.radius-control;
             background: clear-ta.has-hover ? Theme.hover-fill : transparent;
             border-width: clear-fs.has-focus ? 2px : 0px;
             border-color: Theme.accent-ink;
@@ -609,7 +580,7 @@ component FolderRow inherits Rectangle {
     in property <FolderOpt> opt;
     callback clicked;
     height: 32px;
-    border-radius: 8px;
+    border-radius: Theme.radius-control;
     background: fs.has-focus ? Theme.hover-fill : ta.has-hover ? Theme.hover-soft : transparent;
     HorizontalLayout {
         padding-left: 8px;
@@ -676,11 +647,11 @@ component FilterPanel inherits Rectangle {
     property <length> footer-h: 30px;
     property <length> body-h: min(col.preferred-height, root.limit-height - 34px - self.footer-h);
     height: root.body-h + 34px + root.footer-h;
-    border-radius: 14px;
+    border-radius: Theme.radius-popup;
     background: Theme.surface;
     border-width: 1px;
     border-color: Theme.menu-border;
-    drop-shadow-blur: 20px;
+    drop-shadow-blur: Theme.shadow-blur-menu;
     drop-shadow-color: Theme.shadow;
 
     // Takes clicks on the popover's own background, and the keys while it is open: Esc closes it.
@@ -797,7 +768,7 @@ component FilterPanel inherits Rectangle {
                         spacing: 6px;
                         if FilterState.folder-search: Rectangle {
                             height: 30px;
-                            border-radius: 8px;
+                            border-radius: Theme.radius-control;
                             background: Theme.chip;
                             border-width: 1px;
                             border-color: query-input.has-focus ? Theme.accent-ink : Theme.field-border;
@@ -891,12 +862,12 @@ component FilterPanel inherits Rectangle {
 component SortMenu inherits Rectangle {
     property <int> cur: FilterState.sort;
     width: 240px;
-    height: 7 * 36px + 12px;
-    border-radius: 14px;
+    height: FilterState.sort-count * 36px + 12px;
+    border-radius: Theme.radius-popup;
     background: Theme.surface;
     border-width: 1px;
     border-color: Theme.menu-border;
-    drop-shadow-blur: 20px;
+    drop-shadow-blur: Theme.shadow-blur-menu;
     drop-shadow-color: Theme.shadow;
 
     menu-fs := FocusScope {
@@ -908,7 +879,7 @@ component SortMenu inherits Rectangle {
                 FilterState.close-all();
                 return accept;
             } else if e.text == Key.DownArrow {
-                root.cur = min(6, root.cur + 1);
+                root.cur = min(FilterState.sort-count - 1, root.cur + 1);
                 return accept;
             } else if e.text == Key.UpArrow {
                 root.cur = max(0, root.cur - 1);
@@ -923,9 +894,9 @@ component SortMenu inherits Rectangle {
         TouchArea { }
         VerticalLayout {
             padding: 6px;
-            for i in [0, 1, 2, 3, 4, 5, 6]: Rectangle {
+            for i in FilterState.sort-count: Rectangle {
                 height: 36px;
-                border-radius: 8px;
+                border-radius: Theme.radius-control;
                 background: i == root.cur ? Theme.hover-fill : ta.has-hover ? Theme.hover-soft : transparent;
                 HorizontalLayout {
                     padding-left: 10px;

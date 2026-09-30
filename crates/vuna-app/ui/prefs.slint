@@ -3,6 +3,8 @@
 import { Tip, TipState } from "tip.slint";
 import { Theme, Ease } from "theme.slint";
 import { Icons } from "icons.slint";
+import { PillButton, PillKind, RoundIconButton } from "buttons.slint";
+import { ModalSheet } from "modal.slint";
 
 export struct AccentChoice {
     name: string,
@@ -11,41 +13,21 @@ export struct AccentChoice {
     selected: bool,
 }
 
-component CopyButton inherits Rectangle {
-    callback clicked;
-    width: row.preferred-width + 24px;
-    height: 32px;
-    border-radius: 16px;
-    background: ta.pressed ? Theme.accent-fill-pressed : ta.has-hover ? Theme.accent-fill-hover : Theme.accent-fill;
-    row := HorizontalLayout {
-        alignment: center;
-        spacing: 6px;
-        Image {
-            source: Icons.copy;
-            width: 16px;
-            height: 16px;
-            y: (parent.height - 16px) / 2;
-            colorize: Theme.on-accent;
-        }
-        Text {
-            text: @tr("Copy");
-            color: Theme.on-accent;
-            font-size: 13px;
-            font-weight: 600;
-            vertical-alignment: center;
-        }
-    }
-    ta := TouchArea {
-        mouse-cursor: MouseCursor.pointer;
-        clicked => {
-            root.clicked();
-        }
-    }
+component CopyButton inherits PillButton {
+    kind: PillKind.filled;
+    pill-height: 32px;
+    pad: 24px;
+    icon-size: 16px;
+    gap: 6px;
+    font-size: 13px;
+    font-weight: 600;
+    icon: Icons.copy;
+    text: @tr("Copy");
 }
 
 component CodeBlock inherits Rectangle {
     in property <string> text;
-    border-radius: 8px;
+    border-radius: Theme.radius-control;
     background: Theme.code;
     border-width: 1px;
     border-color: Theme.edge;
@@ -66,69 +48,20 @@ component CodeBlock inherits Rectangle {
 }
 
 // A round − or + button for the size of the display.
-component ZoomButton inherits Rectangle {
-    in property <image> icon;
-    in property <bool> enabled: true;
-    in property <string> tip;
-    in property <string> key;
-    callback clicked;
-    width: 32px;
-    height: 32px;
-    border-radius: 16px;
-    border-width: 1px;
-    border-color: Theme.outline;
-    background: root.enabled && ta.has-hover ? Theme.hover-strong : transparent;
-    Image {
-        source: root.icon;
-        width: 20px;
-        height: 20px;
-        colorize: root.enabled ? Theme.text : Theme.text-muted.transparentize(60%);
-    }
-    ta := TouchArea {
-        enabled: root.enabled;
-        mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
-        clicked => {
-            root.clicked();
-        }
-    }
-    Tip {
-        hover: ta.has-hover;
-        pressed: ta.pressed;
-        text: root.tip;
-        key: root.key;
-    }
+component ZoomButton inherits RoundIconButton {
+    outlined: true;
+    tint: Theme.text;
 }
 
 // "Reset" next to the size of the display, a text button like the others in Settings.
-component ResetButton inherits Rectangle {
-    in property <bool> enabled: true;
-    callback clicked;
-    width: label.preferred-width + 24px;
-    height: 32px;
-    border-radius: 16px;
-    border-width: 1px;
-    border-color: Theme.outline;
-    background: root.enabled && ta.has-hover ? Theme.hover-strong : transparent;
-    label := Text {
-        text: @tr("Reset");
-        color: root.enabled ? Theme.text : Theme.text-muted.transparentize(60%);
-        font-size: 13px;
-        vertical-alignment: center;
-        horizontal-alignment: center;
-    }
-    ta := TouchArea {
-        enabled: root.enabled;
-        mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
-        clicked => {
-            root.clicked();
-        }
-    }
-    Tip {
-        hover: ta.has-hover;
-        pressed: ta.pressed;
-        text: @tr("Back to 100%");
-        key: TipState.cmd + " + 0";
-    }
+component ResetButton inherits PillButton {
+    pill-height: 32px;
+    pad: 24px;
+    font-size: 13px;
+    strong-hover: true;
+    text: @tr("Reset");
+    tip: @tr("Back to 100%");
+    tip-key: TipState.cmd + " + 0";
 }
 
 component Heading inherits Text {
@@ -244,7 +177,7 @@ component ThemeChoice inherits VerticalLayout {
             y: 4px;
             width: parent.width - 8px;
             height: parent.height - 8px;
-            border-radius: 8px;
+            border-radius: Theme.radius-control;
             clip: true;
             ThemeSample {
                 dark: root.mode == 2;
@@ -289,7 +222,7 @@ component ThemeChoice inherits VerticalLayout {
     }
 }
 
-export component Preferences inherits Rectangle {
+export component Preferences inherits ModalSheet {
     in property <int> theme-mode;             // 0 System, 1 Light, 2 Dark
     callback pick-theme(int);
     in property <int> zoom-percent: 100;
@@ -308,321 +241,279 @@ export component Preferences inherits Rectangle {
     callback pick-accent(int);
     callback copy-claude;
     callback copy-json;
-    callback close;
 
-    // Fades in on opening and out on closing. The sheet always exists and only shows while
-    // `open` or still fading (a sheet created on demand could not be faded out).
-    in property <bool> open;
-    property <float> t: self.open ? 1 : 0;
-    animate t { duration: 160ms; easing: Ease.decelerate; }
-    opacity: self.t;
-    visible: self.t > 0.001 || self.open;
+    card-width: 620px;
+    card-margin: 96px;
+    content-height: col.preferred-height;
 
-    // Dimmed backdrop; a click outside the card closes it.
-    background: Theme.scrim;
-    TouchArea {
-        clicked => {
-            root.close();
-        }
-    }
-
-    card := Rectangle {
-        width: min(620px, root.width - 48px);
-        height: min(col.preferred-height, root.height - 96px);
-        border-radius: 16px;
-        background: Theme.surface;
-        border-width: 1px;
-        border-color: Theme.border;
-        drop-shadow-blur: 30px;
-        drop-shadow-color: Theme.shadow;
-        clip: true;
-        TouchArea { }
-
-        Flickable {
-            interactive: false;
-            content-height: col.preferred-height;
-            col := VerticalLayout {
-                padding: 24px;
-                spacing: 14px;
-                HorizontalLayout {
-                    Text {
-                        horizontal-stretch: 1;
-                        text: @tr("Settings");
-                        color: Theme.text;
-                        font-size: 20px;
-                        font-weight: 700;
-                        vertical-alignment: center;
+    Flickable {
+        interactive: false;
+        content-height: col.preferred-height;
+        col := VerticalLayout {
+            padding: 24px;
+            spacing: 14px;
+            HorizontalLayout {
+                Text {
+                    horizontal-stretch: 1;
+                    text: @tr("Settings");
+                    color: Theme.text;
+                    font-size: 20px;
+                    font-weight: 700;
+                    vertical-alignment: center;
+                }
+                RoundIconButton {
+                    icon: Icons.close;
+                    tip: @tr("Close");
+                    key: "Esc";
+                    clicked => {
+                        root.close();
                     }
+                }
+            }
+
+            // ---- Appearance ----
+            Heading {
+                text: @tr("Theme");
+            }
+            HorizontalLayout {
+                spacing: 14px;
+                alignment: start;
+                ThemeChoice {
+                    mode: 0;
+                    label: @tr("System");
+                    icon: Icons.theme-system;
+                    selected: root.theme-mode == 0;
+                    picked => {
+                        root.pick-theme(0);
+                    }
+                }
+                ThemeChoice {
+                    mode: 1;
+                    label: @tr("Light");
+                    icon: Icons.theme-light;
+                    selected: root.theme-mode == 1;
+                    picked => {
+                        root.pick-theme(1);
+                    }
+                }
+                ThemeChoice {
+                    mode: 2;
+                    label: @tr("Dark");
+                    icon: Icons.theme-dark;
+                    selected: root.theme-mode == 2;
+                    picked => {
+                        root.pick-theme(2);
+                    }
+                }
+            }
+            // Always shown, so the dialog doesn't change height (and jump) when picking.
+            Note {
+                text: @tr("System follows the light or dark setting of your computer.");
+            }
+            Rectangle {
+                height: 2px;
+            }
+            Heading {
+                text: @tr("Accent color");
+            }
+            HorizontalLayout {
+                spacing: 12px;
+                alignment: start;
+                for a[i] in root.accents: VerticalLayout {
+                    spacing: 6px;
                     Rectangle {
-                        width: 32px;
-                        height: 32px;
-                        border-radius: 16px;
-                        background: close-ta.has-hover ? Theme.hover-strong : transparent;
-                        Image {
-                            source: Icons.close;
-                            width: 20px;
-                            height: 20px;
-                            colorize: Theme.text-muted;
+                        width: 44px;
+                        height: 44px;
+                        border-radius: 22px;
+                        border-width: a.selected ? 3px : 1px;
+                        border-color: a.selected ? Theme.text : Theme.outline;
+                        Rectangle {
+                            width: 32px;
+                            height: 32px;
+                            border-radius: 16px;
+                            background: Theme.dark ? a.color : a.ink;
                         }
-                        close-ta := TouchArea {
+                        TouchArea {
                             mouse-cursor: MouseCursor.pointer;
                             clicked => {
-                                root.close();
+                                root.pick-accent(i);
                             }
-                        }
-                        Tip {
-                            hover: close-ta.has-hover;
-                            pressed: close-ta.pressed;
-                            text: @tr("Close");
-                            key: "Esc";
-                        }
-                    }
-                }
-
-                // ---- Appearance ----
-                Heading {
-                    text: @tr("Theme");
-                }
-                HorizontalLayout {
-                    spacing: 14px;
-                    alignment: start;
-                    ThemeChoice {
-                        mode: 0;
-                        label: @tr("System");
-                        icon: Icons.theme-system;
-                        selected: root.theme-mode == 0;
-                        picked => {
-                            root.pick-theme(0);
-                        }
-                    }
-                    ThemeChoice {
-                        mode: 1;
-                        label: @tr("Light");
-                        icon: Icons.theme-light;
-                        selected: root.theme-mode == 1;
-                        picked => {
-                            root.pick-theme(1);
-                        }
-                    }
-                    ThemeChoice {
-                        mode: 2;
-                        label: @tr("Dark");
-                        icon: Icons.theme-dark;
-                        selected: root.theme-mode == 2;
-                        picked => {
-                            root.pick-theme(2);
-                        }
-                    }
-                }
-                // Always shown, so the dialog doesn't change height (and jump) when picking.
-                Note {
-                    text: @tr("System follows the light or dark setting of your computer.");
-                }
-                Rectangle {
-                    height: 2px;
-                }
-                Heading {
-                    text: @tr("Accent color");
-                }
-                HorizontalLayout {
-                    spacing: 12px;
-                    alignment: start;
-                    for a[i] in root.accents: VerticalLayout {
-                        spacing: 6px;
-                        Rectangle {
-                            width: 44px;
-                            height: 44px;
-                            border-radius: 22px;
-                            border-width: a.selected ? 3px : 1px;
-                            border-color: a.selected ? Theme.text : Theme.outline;
-                            Rectangle {
-                                width: 32px;
-                                height: 32px;
-                                border-radius: 16px;
-                                background: Theme.dark ? a.color : a.ink;
-                            }
-                            TouchArea {
-                                mouse-cursor: MouseCursor.pointer;
-                                clicked => {
-                                    root.pick-accent(i);
-                                }
-                            }
-                        }
-                        Text {
-                            text: a.name;
-                            color: a.selected ? Theme.text : Theme.text-muted;
-                            font-size: 11px;
-                            horizontal-alignment: center;
-                        }
-                    }
-                }
-
-                Rectangle {
-                    height: 1px;
-                    background: Theme.divider;
-                }
-
-                // ---- Size of the display ----
-                HorizontalLayout {
-                    spacing: 8px;
-                    Heading {
-                        horizontal-stretch: 1;
-                        text: @tr("Size of the display");
-                    }
-                    ZoomButton {
-                        icon: Icons.remove;
-                        enabled: root.zoom-percent > 50;
-                        tip: @tr("Smaller");
-                        key: TipState.cmd + " + -";
-                        clicked => {
-                            root.zoom-step(-1);
                         }
                     }
                     Text {
-                        width: 56px;
-                        text: root.zoom-percent + "%";
-                        color: Theme.text;
-                        font-size: 15px;
-                        font-weight: 600;
+                        text: a.name;
+                        color: a.selected ? Theme.text : Theme.text-muted;
+                        font-size: 11px;
                         horizontal-alignment: center;
-                        vertical-alignment: center;
-                    }
-                    ZoomButton {
-                        icon: Icons.add;
-                        enabled: root.zoom-percent < 300;
-                        tip: @tr("Larger");
-                        key: TipState.cmd + " + +";
-                        clicked => {
-                            root.zoom-step(1);
-                        }
-                    }
-                    ResetButton {
-                        enabled: root.zoom-percent != 100;
-                        clicked => {
-                            root.zoom-reset();
-                        }
                     }
                 }
-                Note {
-                    text: @tr("Makes text and everything else bigger or smaller. It is kept the next time vuna starts.");
-                }
+            }
 
-                Rectangle {
-                    height: 1px;
-                    background: Theme.divider;
-                }
+            Rectangle {
+                height: 1px;
+                background: Theme.divider;
+            }
 
-                // ---- Autoplay ----
-                HorizontalLayout {
-                    spacing: 12px;
-                    Heading {
-                        horizontal-stretch: 1;
-                        text: @tr("Autoplay");
-                    }
-                    Toggle {
-                        y: (parent.height - self.height) / 2;
-                        on: root.autoplay;
-                        toggled => {
-                            root.toggle-autoplay();
-                        }
-                    }
+            // ---- Size of the display ----
+            HorizontalLayout {
+                spacing: 8px;
+                Heading {
+                    horizontal-stretch: 1;
+                    text: @tr("Size of the display");
                 }
-                Note {
-                    text: @tr("When a video ends, the next one in the same folder or playlist plays by itself. The switch is also on the control bar.");
-                }
-
-                Rectangle {
-                    height: 1px;
-                    background: Theme.divider;
-                }
-
-                // ---- Ambient mode ----
-                HorizontalLayout {
-                    spacing: 12px;
-                    Heading {
-                        horizontal-stretch: 1;
-                        text: @tr("Ambient mode");
-                    }
-                    Toggle {
-                        y: (parent.height - self.height) / 2;
-                        on: root.ambient-mode;
-                        toggled => {
-                            root.toggle-ambient();
-                        }
-                    }
-                }
-                Note {
-                    text: @tr("The colors of the picture softly light the black bars around a video. Not in full screen.");
-                }
-
-                Rectangle {
-                    height: 1px;
-                    background: Theme.divider;
-                }
-
-                // ---- AI assistants ----
-                HorizontalLayout {
-                    spacing: 12px;
-                    Heading {
-                        horizontal-stretch: 1;
-                        text: @tr("AI assistant (MCP)");
-                    }
-                    Toggle {
-                        y: (parent.height - self.height) / 2;
-                        on: root.mcp-enabled;
-                        toggled => {
-                            root.toggle-mcp();
-                        }
-                    }
-                }
-                Note {
-                    text: root.mcp-enabled
-                        ? @tr("While vuna is running, AI assistants can control it: play from 12:34, turn on subtitles, add a bookmark, find a video in your history.")
-                        : @tr("Off: vuna refuses every request from AI assistants, including reading what is playing or your history.");
-                }
-                if root.mcp-status != "": Note {
-                    text: root.mcp-status;
-                    color: Theme.danger-text;
-                }
-                Text {
-                    text: @tr("In Claude Code, run this once in a terminal");
-                    color: Theme.text;
-                    font-size: 13px;
-                }
-                HorizontalLayout {
-                    spacing: 10px;
-                    CodeBlock {
-                        horizontal-stretch: 1;
-                        text: root.claude-command;
-                    }
-                    CopyButton {
-                        y: 0;
-                        clicked => {
-                            root.copy-claude();
-                        }
+                ZoomButton {
+                    icon: Icons.remove;
+                    enabled: root.zoom-percent > 50;
+                    tip: @tr("Smaller");
+                    key: TipState.cmd + " + -";
+                    clicked => {
+                        root.zoom-step(-1);
                     }
                 }
                 Text {
-                    text: @tr("For other MCP clients, add this to mcp.json");
+                    width: 56px;
+                    text: root.zoom-percent + "%";
                     color: Theme.text;
-                    font-size: 13px;
+                    font-size: 15px;
+                    font-weight: 600;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
                 }
-                HorizontalLayout {
-                    spacing: 10px;
-                    CodeBlock {
-                        horizontal-stretch: 1;
-                        text: root.mcp-json;
+                ZoomButton {
+                    icon: Icons.add;
+                    enabled: root.zoom-percent < 300;
+                    tip: @tr("Larger");
+                    key: TipState.cmd + " + +";
+                    clicked => {
+                        root.zoom-step(1);
                     }
-                    CopyButton {
-                        y: 0;
-                        clicked => {
-                            root.copy-json();
-                        }
+                }
+                ResetButton {
+                    enabled: root.zoom-percent != 100;
+                    clicked => {
+                        root.zoom-reset();
                     }
                 }
-                Note {
-                    text: @tr("The assistant starts vuna if it isn't running.");
+            }
+            Note {
+                text: @tr("Makes text and everything else bigger or smaller. It is kept the next time vuna starts.");
+            }
+
+            Rectangle {
+                height: 1px;
+                background: Theme.divider;
+            }
+
+            // ---- Autoplay ----
+            HorizontalLayout {
+                spacing: 12px;
+                Heading {
+                    horizontal-stretch: 1;
+                    text: @tr("Autoplay");
                 }
+                Toggle {
+                    y: (parent.height - self.height) / 2;
+                    on: root.autoplay;
+                    toggled => {
+                        root.toggle-autoplay();
+                    }
+                }
+            }
+            Note {
+                text: @tr("When a video ends, the next one in the same folder or playlist plays by itself. The switch is also on the control bar.");
+            }
+
+            Rectangle {
+                height: 1px;
+                background: Theme.divider;
+            }
+
+            // ---- Ambient mode ----
+            HorizontalLayout {
+                spacing: 12px;
+                Heading {
+                    horizontal-stretch: 1;
+                    text: @tr("Ambient mode");
+                }
+                Toggle {
+                    y: (parent.height - self.height) / 2;
+                    on: root.ambient-mode;
+                    toggled => {
+                        root.toggle-ambient();
+                    }
+                }
+            }
+            Note {
+                text: @tr("The colors of the picture softly light the black bars around a video. Not in full screen.");
+            }
+
+            Rectangle {
+                height: 1px;
+                background: Theme.divider;
+            }
+
+            // ---- AI assistants ----
+            HorizontalLayout {
+                spacing: 12px;
+                Heading {
+                    horizontal-stretch: 1;
+                    text: @tr("AI assistant (MCP)");
+                }
+                Toggle {
+                    y: (parent.height - self.height) / 2;
+                    on: root.mcp-enabled;
+                    toggled => {
+                        root.toggle-mcp();
+                    }
+                }
+            }
+            Note {
+                text: root.mcp-enabled
+                    ? @tr("While vuna is running, AI assistants can control it: play from 12:34, turn on subtitles, add a bookmark, find a video in your history.")
+                    : @tr("Off: vuna refuses every request from AI assistants, including reading what is playing or your history.");
+            }
+            if root.mcp-status != "": Note {
+                text: root.mcp-status;
+                color: Theme.danger-text;
+            }
+            Text {
+                text: @tr("In Claude Code, run this once in a terminal");
+                color: Theme.text;
+                font-size: 13px;
+            }
+            HorizontalLayout {
+                spacing: 10px;
+                CodeBlock {
+                    horizontal-stretch: 1;
+                    text: root.claude-command;
+                }
+                CopyButton {
+                    y: 0;
+                    clicked => {
+                        root.copy-claude();
+                    }
+                }
+            }
+            Text {
+                text: @tr("For other MCP clients, add this to mcp.json");
+                color: Theme.text;
+                font-size: 13px;
+            }
+            HorizontalLayout {
+                spacing: 10px;
+                CodeBlock {
+                    horizontal-stretch: 1;
+                    text: root.mcp-json;
+                }
+                CopyButton {
+                    y: 0;
+                    clicked => {
+                        root.copy-json();
+                    }
+                }
+            }
+            Note {
+                text: @tr("The assistant starts vuna if it isn't running.");
             }
         }
     }

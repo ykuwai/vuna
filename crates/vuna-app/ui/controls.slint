@@ -1,6 +1,7 @@
 // Buttons and small controls drawn over the video.
 
 import { Theme, Ease } from "theme.slint";
+import { ClickArea } from "buttons.slint";
 import { Icons } from "icons.slint";
 import { Tip } from "tip.slint";
 
@@ -12,7 +13,7 @@ export component IconButton inherits Rectangle {
     // Keeps the highlight on, like an open panel's button.
     in property <bool> active;
     in property <length> icon-size: 24px;
-    callback clicked;
+    callback clicked <=> ta.clicked;
     out property <bool> hovered: ta.has-hover;
 
     in property <length> button-width: 40px;
@@ -38,11 +39,7 @@ export component IconButton inherits Rectangle {
         colorize: Theme.over-fg;
     }
 
-    ta := TouchArea {
-        mouse-cursor: MouseCursor.pointer;
-        clicked => {
-            root.clicked();
-        }
+    ta := ClickArea {
     }
 
     Tip {

@@ -1,0 +1,47 @@
+// A modal sheet: a dimmed backdrop and a card in the middle, over everything. A click on the
+// backdrop asks to close it. The content goes in as children; `content-height` is what it
+// wants, and the card never grows past the window.
+
+import { Theme, Ease } from "theme.slint";
+
+export component ModalSheet inherits Rectangle {
+    callback close;
+    // Fades in on opening and out on closing. The sheet always exists and only shows while
+    // `open` or still fading (a sheet created on demand could not be faded out). A sheet that
+    // is created open shows at once.
+    in property <bool> open;
+    in property <length> card-width: 620px;
+    // The room kept free above and below the card.
+    in property <length> card-margin: 96px;
+    in property <length> content-height;
+    in property <length> radius: Theme.radius-sheet;
+    in property <length> lift: 0px;
+    in property <bool> clip-content: true;
+    property <float> t: self.open ? 1 : 0;
+    animate t { duration: Theme.fade; easing: Ease.decelerate; }
+    opacity: self.t;
+    visible: self.t > 0.001 || self.open;
+
+    background: Theme.scrim;
+    TouchArea {
+        clicked => {
+            root.close();
+        }
+    }
+
+    card := Rectangle {
+        width: min(root.card-width, root.width - 48px);
+        height: min(root.content-height, root.height - root.card-margin);
+        border-radius: root.radius;
+        background: Theme.surface;
+        border-width: 1px;
+        border-color: Theme.border;
+        drop-shadow-blur: Theme.shadow-blur-dialog;
+        drop-shadow-color: Theme.shadow;
+        drop-shadow-offset-y: root.lift;
+        clip: root.clip-content;
+        // Clicks inside do not reach the backdrop.
+        TouchArea { }
+        @children
+    }
+}

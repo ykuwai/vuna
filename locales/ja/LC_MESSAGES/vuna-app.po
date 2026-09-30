@@ -923,22 +923,6 @@ msgctxt "StartScreen"
 msgid "File names, titles and bookmark notes of the videos you've opened, and every video in your sidebar folders"
 msgstr "開いたことのある動画のファイル名、タイトル、ブックマークのメモと、サイドバーのフォルダにあるすべての動画が対象です"
 
-msgctxt "StartScreen"
-msgid "Name"
-msgstr "名前順"
-
-msgctxt "StartScreen"
-msgid "Newest"
-msgstr "新しい順"
-
-msgctxt "StartScreen"
-msgid "Largest"
-msgstr "大きい順"
-
-msgctxt "StartScreen"
-msgid "Longest"
-msgstr "長い順"
-
 msgctxt "ShortcutsOverlay"
 msgid "Search"
 msgstr "検索"
@@ -1243,23 +1227,23 @@ msgctxt "SidePanel"
 msgid "Drag to resize, double-click to reset"
 msgstr "ドラッグで幅を変更、ダブルクリックで元の幅に戻す"
 
-msgctxt "Row"
+msgctxt "PanelRow"
 msgid "Rename"
 msgstr "名前を変更"
 
-msgctxt "Row"
+msgctxt "PanelRow"
 msgid "Delete this chapter"
 msgstr "このチャプターを削除"
 
-msgctxt "Row"
+msgctxt "PanelRow"
 msgid "Remove from queue"
 msgstr "キューから削除"
 
-msgctxt "Row"
+msgctxt "PanelRow"
 msgid "Remove the star"
 msgstr "星を外す"
 
-msgctxt "Row"
+msgctxt "PanelRow"
 msgid "Star this chapter"
 msgstr "チャプターに星を付ける"
 
@@ -1708,7 +1692,7 @@ msgctxt "PaletteState"
 msgid "Turn autoplay off"
 msgstr "自動再生をオフにする"
 
-msgctxt "Row"
+msgctxt "PanelRow"
 msgid "Drag to reorder"
 msgstr "ドラッグで並べ替え"
 
@@ -1716,27 +1700,27 @@ msgctxt "SidePanel"
 msgid "Change the order of the videos"
 msgstr "動画の並び順を変える"
 
-msgctxt "SidePanel"
+msgctxt "SortNames"
 msgid "Your order"
 msgstr "並び替えた順"
 
-msgctxt "SidePanel"
+msgctxt "SortNames"
 msgid "Name"
 msgstr "名前順"
 
-msgctxt "SidePanel"
+msgctxt "SortNames"
 msgid "Newest"
 msgstr "新しい順"
 
-msgctxt "SidePanel"
+msgctxt "SortNames"
 msgid "Oldest"
 msgstr "古い順"
 
-msgctxt "SidePanel"
+msgctxt "SortNames"
 msgid "Largest"
 msgstr "大きい順"
 
-msgctxt "SidePanel"
+msgctxt "SortNames"
 msgid "Longest"
 msgstr "長い順"
 

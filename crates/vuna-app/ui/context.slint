@@ -3,6 +3,7 @@
 // go through the translation files.
 
 import { Theme, Ease } from "theme.slint";
+import { ClickArea } from "buttons.slint";
 import { Icons } from "icons.slint";
 
 export struct ContextItem {
@@ -32,9 +33,9 @@ component MenuRow inherits Rectangle {
     in property <string> label;
     in property <string> hint;
     in property <bool> checked;
-    callback clicked;
+    callback clicked <=> ta.clicked;
     height: 36px;
-    border-radius: 8px;
+    border-radius: Theme.radius-control;
     background: ta.has-hover ? root.colors.hover : transparent;
     HorizontalLayout {
         padding-left: 10px;
@@ -62,11 +63,7 @@ component MenuRow inherits Rectangle {
             vertical-alignment: center;
         }
     }
-    ta := TouchArea {
-        mouse-cursor: MouseCursor.pointer;
-        clicked => {
-            root.clicked();
-        }
+    ta := ClickArea {
     }
 }
 
@@ -78,7 +75,7 @@ component InputRow inherits Rectangle {
     callback submit(string);
     callback cancel;
     height: 40px;
-    border-radius: 8px;
+    border-radius: Theme.radius-control;
     background: root.colors.field;
     border-width: 1px;
     border-color: root.colors.accent;
@@ -245,7 +242,7 @@ export component ContextMenu inherits Rectangle {
     background: root.over-video ? Theme.over-context-menu : Theme.menu;
     border-width: 1px;
     border-color: root.over-video ? Theme.over-hover : Theme.menu-border;
-    drop-shadow-blur: 20px;
+    drop-shadow-blur: Theme.shadow-blur-menu;
     drop-shadow-color: root.over-video ? Theme.over-shade : Theme.shadow;
     // Opens with a short fade and drop, like a native menu.
     property <bool> shown;
