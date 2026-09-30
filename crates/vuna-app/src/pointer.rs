@@ -6,9 +6,7 @@ use slint::winit_030::winit;
 
 /// The pointer in the window's client area, in physical pixels.
 pub fn in_window(window: &winit::window::Window) -> Option<(f64, f64)> {
-    use winit::raw_window_handle::HasWindowHandle;
-    let raw = window.window_handle().ok()?.as_raw();
-    query(raw)
+    query(window)
 }
 
 #[cfg(not(any(
@@ -17,26 +15,21 @@ pub fn in_window(window: &winit::window::Window) -> Option<(f64, f64)> {
     target_os = "android",
     target_arch = "wasm32"
 )))]
-fn query(raw: winit::raw_window_handle::RawWindowHandle) -> Option<(f64, f64)> {
-    use winit::raw_window_handle::RawWindowHandle;
+fn query(window: &winit::window::Window) -> Option<(f64, f64)> {
     use x11rb::protocol::xproto::ConnectionExt;
-    let window = match raw {
-        RawWindowHandle::Xlib(h) => u32::try_from(h.window).ok()?,
-        RawWindowHandle::Xcb(h) => h.window.get(),
-        _ => return None,
-    };
+    let window = crate::x11_util::x11_window(window)?;
     let (conn, _) = x11rb::connect(None).ok()?;
     let reply = conn.query_pointer(window).ok()?.reply().ok()?;
     Some((f64::from(reply.win_x), f64::from(reply.win_y)))
 }
 
 #[cfg(windows)]
-fn query(raw: winit::raw_window_handle::RawWindowHandle) -> Option<(f64, f64)> {
+fn query(window: &winit::window::Window) -> Option<(f64, f64)> {
     use windows_sys::Win32::Foundation::POINT;
     use windows_sys::Win32::Graphics::Gdi::ScreenToClient;
     use windows_sys::Win32::UI::WindowsAndMessaging::GetCursorPos;
-    use winit::raw_window_handle::RawWindowHandle;
-    let RawWindowHandle::Win32(h) = raw else {
+    use winit::raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    let RawWindowHandle::Win32(h) = window.window_handle().ok()?.as_raw() else {
         return None;
     };
     let hwnd = h.hwnd.get() as *mut core::ffi::c_void;
@@ -47,6 +40,6 @@ fn query(raw: winit::raw_window_handle::RawWindowHandle) -> Option<(f64, f64)> {
 }
 
 #[cfg(any(target_vendor = "apple", target_os = "android", target_arch = "wasm32"))]
-fn query(_raw: winit::raw_window_handle::RawWindowHandle) -> Option<(f64, f64)> {
+fn query(_window: &winit::window::Window) -> Option<(f64, f64)> {
     None
 }

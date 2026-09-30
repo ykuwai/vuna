@@ -7,15 +7,22 @@
 //! folders videos were opened from (their own files). Everything it learns is cached in the
 //! library, so a second scan of an unchanged tree only lists it.
 
+mod text;
+
 use crate::VIDEO_EXTENSIONS;
 use crate::app::has_extension;
+use crate::folder::{canonical, outermost};
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
 use std::time::{Duration, Instant};
 use vuna_core::WindowId;
-use vuna_library::{DuplicateGroup, FileCopy, FileInfo, Library, Phase, Progress};
+use vuna_library::{DuplicateGroup, FileInfo, Library, Phase, Progress};
+
+#[cfg(test)]
+use text::{codec_name, format_bitrate};
+pub use text::{describe, format_size, short_folder};
 
 /// Folders videos were opened from that are listed for duplicates (their own files only).
 const RECENT_FOLDERS: usize = 50;
@@ -103,7 +110,7 @@ impl Index {
         let dir = path.parent()?;
         let canonical = real
             .entry(dir.to_path_buf())
-            .or_insert_with(|| dunce::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf()));
+            .or_insert_with(|| canonical(dir));
         self.paths.get(&canonical.join(path.file_name()?))
     }
 }
@@ -178,10 +185,7 @@ impl Dupes {
     /// The video files open in `window`'s tabs, playing or not, and whether one of them is
     /// playing (then the scan waits).
     pub fn set_open(&self, window: WindowId, paths: &[PathBuf], playing: bool) {
-        let real: Vec<PathBuf> = paths
-            .iter()
-            .map(|p| dunce::canonicalize(p).unwrap_or_else(|_| p.clone()))
-            .collect();
+        let real: Vec<PathBuf> = paths.iter().map(|p| canonical(p)).collect();
         let mut open = lock(&self.open);
         if real.is_empty() {
             open.remove(&window);
@@ -207,7 +211,7 @@ impl Dupes {
 
     /// `path` (or the file it names) is open in a tab of some window. Trashing it is refused.
     pub fn is_open(&self, path: &Path) -> bool {
-        let real = dunce::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+        let real = canonical(path);
         lock(&self.open)
             .values()
             .flat_map(|w| &w.paths)
@@ -298,14 +302,13 @@ impl Dupes {
 
     fn scan_once(&self, lib: &Library, notify: &Notify) {
         let (candidates, roots) = candidates(lib, &self.cancel);
-        let last = std::cell::Cell::new(Instant::now());
+        let gate = NotifyGate::new();
         let progress = |p: Progress| {
             {
                 let mut i = lock(&self.inner);
                 i.status = Status::Scanning(p);
             }
-            if last.get().elapsed() >= NOTIFY_EVERY {
-                last.set(Instant::now());
+            if gate.due() {
                 notify(false);
             }
         };
@@ -368,7 +371,7 @@ impl Dupes {
 
     /// One picture per group, made with the thumbnail mpv (cached for good).
     fn make_thumbnails(&self, lib: &Library, notify: &Notify) {
-        let mut last = Instant::now();
+        let gate = NotifyGate::new();
         let todo: Vec<String> = lock(&self.inner)
             .groups
             .iter()
@@ -413,12 +416,29 @@ impl Dupes {
                 }
                 i.groups = Arc::new(groups);
             }
-            if last.elapsed() >= NOTIFY_EVERY {
-                last = Instant::now();
+            if gate.due() {
                 notify(false);
             }
         }
         notify(false);
+    }
+}
+
+/// Lets progress reach the screen at most every [`NOTIFY_EVERY`].
+struct NotifyGate(std::cell::Cell<Instant>);
+
+impl NotifyGate {
+    fn new() -> Self {
+        NotifyGate(std::cell::Cell::new(Instant::now()))
+    }
+
+    /// True (and the clock restarts) when a notification may go out now.
+    fn due(&self) -> bool {
+        let ready = self.0.get().elapsed() >= NOTIFY_EVERY;
+        if ready {
+            self.0.set(Instant::now());
+        }
+        ready
     }
 }
 
@@ -451,27 +471,21 @@ fn candidates(lib: &Library, cancel: &AtomicBool) -> (Vec<PathBuf>, Vec<PathBuf>
     for p in lib.known_paths().unwrap_or_default() {
         add(p, &mut out);
     }
-    let mut roots: Vec<PathBuf> = lib
+    let roots: Vec<PathBuf> = lib
         .saved_folders()
         .unwrap_or_default()
         .into_iter()
-        .map(|f| dunce::canonicalize(&f.path).unwrap_or(f.path))
+        .map(|f| canonical(&f.path))
         .collect();
     // A sidebar folder inside another one is walked once.
-    roots.sort_by_key(|r| r.components().count());
-    let mut kept: Vec<PathBuf> = Vec::new();
-    for r in roots {
-        if !kept.iter().any(|k| r.starts_with(k)) {
-            kept.push(r);
-        }
-    }
+    let kept = outermost(roots, |r| r);
     for root in &kept {
         for p in walk(root, cancel) {
             add(p, &mut out);
         }
     }
     for f in lib.recent_folders(RECENT_FOLDERS).unwrap_or_default() {
-        let dir = dunce::canonicalize(&f.path).unwrap_or(f.path);
+        let dir = canonical(&f.path);
         for p in crate::folder::videos_in(&dir) {
             add(p, &mut out);
         }
@@ -599,8 +613,10 @@ pub struct TrashCan;
 impl vuna_library::Trasher for TrashCan {
     fn send_to_trash(&self, path: &Path) -> Result<(), String> {
         recyclable(path)?;
-        #[allow(unused_mut)]
+        #[cfg(target_os = "macos")]
         let mut context = trash::TrashContext::default();
+        #[cfg(not(target_os = "macos"))]
+        let context = trash::TrashContext::default();
         // The Finder route asks for permission to control Finder and plays its sound;
         // NSFileManager does neither. (The file cannot then be put back from the Finder, but
         // it is in the Trash and can be dragged out.)
@@ -649,133 +665,6 @@ fn recyclable(path: &Path) -> Result<(), String> {
 #[cfg(not(windows))]
 fn recyclable(_path: &Path) -> Result<(), String> {
     Ok(())
-}
-
-// ---------------------------------------------------------------------------------------------
-// Text for the page.
-
-/// "1.2 GB", "340 MB", "12 KB", "10 B" (powers of 1000, as macOS and most Linux file managers
-/// count).
-pub fn format_size(bytes: u64) -> String {
-    const UNITS: [&str; 5] = ["B", "KB", "MB", "GB", "TB"];
-    let mut value = bytes as f64;
-    let mut unit = 0;
-    while value >= 1000.0 && unit < UNITS.len() - 1 {
-        value /= 1000.0;
-        unit += 1;
-    }
-    if unit == 0 {
-        format!("{bytes} B")
-    } else if value >= 100.0 {
-        format!("{value:.0} {}", UNITS[unit])
-    } else {
-        format!("{value:.1} {}", UNITS[unit])
-    }
-}
-
-/// "8.5 Mbps" from bits per second.
-pub fn format_bitrate(bits: u64) -> String {
-    let mbps = bits as f64 / 1_000_000.0;
-    if mbps >= 10.0 {
-        format!("{mbps:.0} Mbps")
-    } else if mbps >= 1.0 {
-        format!("{mbps:.1} Mbps")
-    } else {
-        format!("{:.0} kbps", bits as f64 / 1000.0)
-    }
-}
-
-/// mpv's codec names as people write them.
-pub fn codec_name(codec: &str) -> String {
-    match codec {
-        "h264" => "H.264".into(),
-        "hevc" => "HEVC".into(),
-        "av1" => "AV1".into(),
-        "vp9" => "VP9".into(),
-        "vp8" => "VP8".into(),
-        "mpeg4" => "MPEG-4".into(),
-        "mpeg2video" => "MPEG-2".into(),
-        "wmv3" | "vc1" => "VC-1".into(),
-        other => other.to_uppercase(),
-    }
-}
-
-/// The facts of a copy on one line, joined by middle dots: size, picture, bitrate, codec, date.
-/// What is unknown is left out.
-pub fn describe(copy: &FileCopy) -> String {
-    let mut parts = vec![format_size(copy.size)];
-    if let (Some(w), Some(h)) = (copy.info.width, copy.info.height) {
-        parts.push(format!("{w}×{h}"));
-    }
-    if let Some(b) = copy.bitrate() {
-        parts.push(format_bitrate(b));
-    }
-    if let Some(c) = &copy.info.codec {
-        parts.push(codec_name(c));
-    }
-    if let Some(day) = modified_day(copy.mtime_ns) {
-        parts.push(day);
-    }
-    parts.join(" · ")
-}
-
-/// The modification day in the local time zone, `2026-09-28`.
-pub fn modified_day(mtime_ns: i64) -> Option<String> {
-    let secs = mtime_ns.div_euclid(1_000_000_000);
-    let t = chrono::DateTime::from_timestamp(secs, 0)?;
-    Some(
-        t.with_timezone(&chrono::Local)
-            .format("%Y-%m-%d")
-            .to_string(),
-    )
-}
-
-/// The folder of `path` for a list, shortened to about `max` characters. Inside a folder of the
-/// sidebar (`roots`) it starts at that folder's name, as the sidebar names it; the home folder is
-/// `~`; a long path keeps its first folder and its last two with an ellipsis between.
-pub fn short_folder(path: &Path, roots: &[PathBuf], home: Option<&Path>, max: usize) -> String {
-    let dir = path.parent().unwrap_or(path);
-    let in_root = roots
-        .iter()
-        .filter(|r| dir.starts_with(r))
-        .max_by_key(|r| r.components().count())
-        .and_then(|root| {
-            let name = root.file_name()?.to_string_lossy().into_owned();
-            let rest = dir.strip_prefix(root).ok()?;
-            Some(if rest.as_os_str().is_empty() {
-                name
-            } else {
-                format!("{name}{}{}", std::path::MAIN_SEPARATOR, rest.display())
-            })
-        });
-    let shown = in_root.unwrap_or_else(|| match home.and_then(|h| dir.strip_prefix(h).ok()) {
-        Some(rest) if rest.as_os_str().is_empty() => "~".to_owned(),
-        Some(rest) => format!("~{}{}", std::path::MAIN_SEPARATOR, rest.display()),
-        None => dir.display().to_string(),
-    });
-    if shown.chars().count() <= max {
-        return shown;
-    }
-    let sep = std::path::MAIN_SEPARATOR;
-    let lead = if shown.starts_with(['/', '\\']) {
-        sep.to_string()
-    } else {
-        String::new()
-    };
-    let parts: Vec<&str> = shown.split(['/', '\\']).filter(|s| !s.is_empty()).collect();
-    if parts.len() <= 3 {
-        return shown;
-    }
-    let tail = &parts[parts.len() - 2..];
-    let mut out = format!(
-        "{lead}{}{sep}…{sep}{}",
-        parts[0],
-        tail.join(&sep.to_string())
-    );
-    if out.chars().count() > max && parts.len() > 3 {
-        out = format!("…{sep}{}", tail.join(&sep.to_string()));
-    }
-    out
 }
 
 #[cfg(test)]

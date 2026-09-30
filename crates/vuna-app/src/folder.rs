@@ -47,6 +47,48 @@ pub fn file_name(path: &Path) -> String {
         .unwrap_or_default()
 }
 
+/// The file name without its extension: how a video without a title of its own is named.
+pub fn stem_title(path: &Path) -> String {
+    path.file_stem()
+        .map(|s| s.to_string_lossy().into_owned())
+        .unwrap_or_default()
+}
+
+/// `title`, or the file's name when the library holds none.
+pub fn title_or_name(title: &str, path: &Path) -> String {
+    if title.is_empty() {
+        file_name(path)
+    } else {
+        title.to_owned()
+    }
+}
+
+/// `path` as the library records paths: the real case, no symlinked folder in between.
+/// A path that can't be resolved (gone, no permission) stays as it is.
+pub fn canonical(path: &Path) -> PathBuf {
+    dunce::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
+/// Unix seconds now.
+pub fn now_secs() -> i64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |d| d.as_secs() as i64)
+}
+
+/// The items whose folder is not inside another item's folder, outermost first (a sidebar
+/// folder inside another one is walked once). Folders of equal depth keep their order.
+pub fn outermost<T>(mut items: Vec<T>, path: impl Fn(&T) -> &Path) -> Vec<T> {
+    items.sort_by_key(|i| path(i).components().count());
+    let mut kept: Vec<T> = Vec::new();
+    for item in items {
+        if !kept.iter().any(|k| path(&item).starts_with(path(k))) {
+            kept.push(item);
+        }
+    }
+    kept
+}
+
 /// Case-insensitive comparison where digit runs compare by value.
 pub fn natural_cmp(a: &str, b: &str) -> Ordering {
     let (mut a, mut b) = (a.chars().peekable(), b.chars().peekable());
@@ -81,42 +123,79 @@ pub fn natural_cmp(a: &str, b: &str) -> Ordering {
     }
 }
 
+/// Lengths in seconds vuna has seen for files, from the library alone (no file is read for
+/// this). The library records canonical paths, so files are also looked up in the canonical
+/// form of their folder.
+pub struct KnownLengths {
+    known: std::collections::HashMap<PathBuf, f64>,
+    real: PathBuf,
+}
+
+impl KnownLengths {
+    /// For files in `dir`.
+    pub fn load(lib: &Library, dir: &Path) -> Self {
+        let known = lib
+            .search("", usize::MAX)
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|k| Some((k.path, k.duration.filter(|d| *d > 0.0)?)))
+            .collect();
+        KnownLengths {
+            known,
+            real: canonical(dir),
+        }
+    }
+
+    pub fn get(&self, path: &Path) -> Option<f64> {
+        self.known
+            .get(path)
+            .or_else(|| self.known.get(&self.real.join(path.file_name()?)))
+            .copied()
+    }
+}
+
+/// Puts `items` (in natural name order, each with a path in the folder) in the order `sort`
+/// names. Ties keep the name order. `length` gives an item's length when it is known.
+pub fn sort_items<T>(
+    items: &mut [T],
+    path: impl Fn(&T) -> &Path,
+    length: impl Fn(&T) -> Option<f64>,
+    sort: FolderSort,
+) {
+    let meta = |i: &T| std::fs::metadata(path(i)).ok();
+    match sort {
+        FolderSort::Name => {}
+        FolderSort::Newest => {
+            items.sort_by_cached_key(|i| std::cmp::Reverse(meta(i).and_then(|m| m.modified().ok())))
+        }
+        FolderSort::Oldest => items.sort_by_cached_key(|i| meta(i).and_then(|m| m.modified().ok())),
+        FolderSort::Size => {
+            items.sort_by_cached_key(|i| std::cmp::Reverse(meta(i).map(|m| m.len())))
+        }
+        // Longest first, unknown lengths last (the sort is stable).
+        FolderSort::Length => items.sort_by(|a, b| match (length(a), length(b)) {
+            (Some(x), Some(y)) => y.total_cmp(&x),
+            (Some(_), None) => Ordering::Less,
+            (None, Some(_)) => Ordering::Greater,
+            (None, None) => Ordering::Equal,
+        }),
+    }
+}
+
 /// Puts `files` (all in `dir`, in natural name order) in the order `sort` names. Ties keep the
 /// name order. Without a library, lengths are unknown and that sort leaves the order alone.
 pub fn sort_paths(lib: Option<&Library>, dir: &Path, files: &mut [PathBuf], sort: FolderSort) {
-    let modified = |p: &PathBuf| std::fs::metadata(p).ok().and_then(|m| m.modified().ok());
-    match sort {
-        FolderSort::Name => {}
-        FolderSort::Newest => files.sort_by_cached_key(|p| std::cmp::Reverse(modified(p))),
-        FolderSort::Oldest => files.sort_by_cached_key(modified),
-        FolderSort::Size => files
-            .sort_by_cached_key(|p| std::cmp::Reverse(std::fs::metadata(p).ok().map(|m| m.len()))),
-        FolderSort::Length => {
-            let Some(lib) = lib else { return };
-            // Lengths vuna has seen, from the library alone (no file is read for this). The
-            // library records canonical paths, so files are looked up in the canonical folder.
-            let known: std::collections::HashMap<PathBuf, f64> = lib
-                .search("", usize::MAX)
-                .unwrap_or_default()
-                .into_iter()
-                .filter_map(|k| Some((k.path, k.duration.filter(|d| *d > 0.0)?)))
-                .collect();
-            let real = dunce::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
-            let length = |p: &PathBuf| {
-                known
-                    .get(p)
-                    .or_else(|| known.get(&real.join(p.file_name()?)))
-                    .copied()
-            };
-            // Longest first, unknown lengths last (the sort is stable).
-            files.sort_by(|a, b| match (length(a), length(b)) {
-                (Some(x), Some(y)) => y.total_cmp(&x),
-                (Some(_), None) => Ordering::Less,
-                (None, Some(_)) => Ordering::Greater,
-                (None, None) => Ordering::Equal,
-            });
-        }
-    }
+    let lengths = match (sort, lib) {
+        (FolderSort::Length, None) => return,
+        (FolderSort::Length, Some(lib)) => Some(KnownLengths::load(lib, dir)),
+        _ => None,
+    };
+    sort_items(
+        files,
+        |p| p.as_path(),
+        |p| lengths.as_ref().and_then(|l| l.get(p)),
+        sort,
+    );
 }
 
 /// The user's own order laid over `sorted`: the files in `saved` first, in that order, then the
@@ -279,6 +358,13 @@ mod tests {
     }
 
     #[test]
+    fn nested_folders_leave_only_the_outermost() {
+        let dirs = paths(&["a/b/c", "x", "a", "a/d", "ab"]);
+        let kept = outermost(dirs, |p| p.as_path());
+        assert_eq!(kept, paths(&["x", "a", "ab"]));
+    }
+
+    #[test]
     fn moving_an_item_lands_on_the_target_index() {
         let mut v = vec![1, 2, 3, 4];
         assert!(move_item(&mut v, 0, 2));
@@ -341,8 +427,8 @@ mod tests {
 
     #[test]
     fn named_sorts_order_by_time() {
-        let dir = std::env::temp_dir().join(format!("vuna-sort-test-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().to_path_buf();
         let mut files = Vec::new();
         for (name, secs) in [("a.mp4", 300), ("b.mp4", 100), ("c.mp4", 200)] {
             let p = dir.join(name);
@@ -364,6 +450,5 @@ mod tests {
         let mut v = files;
         sort_paths(None, &dir, &mut v, FolderSort::Name);
         assert_eq!(names(&v), ["a.mp4", "b.mp4", "c.mp4"]);
-        let _ = std::fs::remove_dir_all(&dir);
     }
 }

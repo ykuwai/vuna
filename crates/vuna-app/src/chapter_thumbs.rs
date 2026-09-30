@@ -3,6 +3,7 @@
 //! the order the UI asks for: visible rows first. Made frames are kept as small PNGs in the OS
 //! cache directory, so reopening a video shows them at once.
 
+use crate::png_cache::{self, Frame};
 use slint::{Image, Rgba8Pixel, SharedPixelBuffer};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
@@ -20,23 +21,8 @@ const PAUSE: Duration = Duration::from_millis(40);
 /// How long a frame may take before that chapter is given up on.
 const FRAME_TIMEOUT: Duration = Duration::from_secs(6);
 
-fn cache_dir() -> Option<PathBuf> {
-    directories::ProjectDirs::from("", "", "vuna").map(|d| d.cache_dir().join("chapter-thumbs"))
-}
-
-/// The cache is keyed by the video and the chapter's time in milliseconds.
-pub fn key(time: f64) -> i64 {
-    (time * 1000.0).round() as i64
-}
-
 fn cache_path(media: &MediaId, ms: i64) -> Option<PathBuf> {
-    cache_dir().map(|d| d.join(format!("{}-{ms}.png", media.as_str().replace(':', "_"))))
-}
-
-struct Frame {
-    width: u32,
-    height: u32,
-    rgba: Vec<u8>,
+    png_cache::dir("chapter-thumbs").map(|d| d.join(png_cache::file_name(media, ms)))
 }
 
 #[derive(Default)]
@@ -97,7 +83,7 @@ impl ChapterThumbs {
 
     /// Asks for these chapter times, most urgent first, replacing the previous ask.
     pub fn want(&self, times: &[f64]) {
-        let ms: Vec<i64> = times.iter().map(|t| key(*t)).collect();
+        let ms: Vec<i64> = times.iter().map(|t| png_cache::time_key(*t)).collect();
         if *self.asked.borrow() == ms {
             return;
         }
@@ -122,7 +108,7 @@ impl ChapterThumbs {
         }
         times
             .iter()
-            .map(|t| images.get(&key(*t)).cloned())
+            .map(|t| images.get(&png_cache::time_key(*t)).cloned())
             .collect()
     }
 }
@@ -137,6 +123,8 @@ impl Drop for ChapterThumbs {
 
 fn run(shared: &Shared, media: &MediaId, video: &Path, wake: &dyn Fn()) {
     let mut thumbnailer: Option<(Thumbnailer, mpsc::Receiver<vuna_player::Thumbnail>)> = None;
+    // Starting mpv failed: the chapters still to come are given up on without trying again.
+    let mut unavailable = false;
     loop {
         let ms = {
             let mut s = shared.lock();
@@ -154,13 +142,21 @@ fn run(shared: &Shared, media: &MediaId, video: &Path, wake: &dyn Fn()) {
         let frame = load_cached(media, ms).or_else(|| {
             // mpv is started only once a frame is missing from the cache.
             if thumbnailer.is_none() {
+                if unavailable {
+                    return None;
+                }
                 let (tx, rx) = mpsc::channel();
-                let t = Thumbnailer::new(video, WIDTH, move |t| {
+                let started = Thumbnailer::new(video, WIDTH, move |t| {
                     let _ = tx.send(t);
-                })
-                .inspect_err(|e| tracing::warn!("chapter thumbnails unavailable: {e}"))
-                .ok()?;
-                thumbnailer = Some((t, rx));
+                });
+                match started {
+                    Ok(t) => thumbnailer = Some((t, rx)),
+                    Err(e) => {
+                        tracing::warn!("chapter thumbnails unavailable: {e}");
+                        unavailable = true;
+                        return None;
+                    }
+                }
             }
             let (t, rx) = thumbnailer.as_ref()?;
             while rx.try_recv().is_ok() {}
@@ -187,43 +183,14 @@ fn run(shared: &Shared, media: &MediaId, video: &Path, wake: &dyn Fn()) {
 }
 
 fn load_cached(media: &MediaId, ms: i64) -> Option<Frame> {
-    let file = std::fs::File::open(cache_path(media, ms)?).ok()?;
-    let mut reader = png::Decoder::new(std::io::BufReader::new(file))
-        .read_info()
-        .ok()?;
-    let mut rgba = vec![0; reader.output_buffer_size()?];
-    let info = reader.next_frame(&mut rgba).ok()?;
-    if info.color_type != png::ColorType::Rgba || info.bit_depth != png::BitDepth::Eight {
-        return None;
-    }
-    rgba.truncate(info.buffer_size());
-    Some(Frame {
-        width: info.width,
-        height: info.height,
-        rgba,
-    })
+    png_cache::read(&cache_path(media, ms)?)
 }
 
 fn store(media: &MediaId, ms: i64, frame: &Frame) {
     let Some(out) = cache_path(media, ms) else {
         return;
     };
-    let write = || -> std::io::Result<()> {
-        std::fs::create_dir_all(out.parent().unwrap_or(Path::new(".")))?;
-        let tmp = out.with_extension("png.part");
-        {
-            let file = std::io::BufWriter::new(std::fs::File::create(&tmp)?);
-            let mut enc = png::Encoder::new(file, frame.width, frame.height);
-            enc.set_color(png::ColorType::Rgba);
-            enc.set_depth(png::BitDepth::Eight);
-            enc.set_compression(png::Compression::Fast);
-            let mut w = enc.write_header().map_err(std::io::Error::other)?;
-            w.write_image_data(&frame.rgba)
-                .map_err(std::io::Error::other)?;
-        }
-        std::fs::rename(tmp, &out)
-    };
-    if let Err(e) = write() {
+    if let Err(e) = png_cache::write(&out, frame.width, frame.height, &frame.rgba) {
         tracing::debug!("chapter thumbnail not cached: {e}");
     }
 }

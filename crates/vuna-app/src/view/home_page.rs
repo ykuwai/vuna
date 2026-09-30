@@ -1,0 +1,515 @@
+//! The Home pages (recent cards, folder sections, History, Favorites, Library, a folder, search
+//! results) and the sidebar's playlists and folder tree.
+
+use super::{ImageCache, cached_image, count_text, resume_text, set_model};
+use crate::app::App;
+use crate::home::{HomeData, Page, VideoEntry};
+use crate::{AppWindow, RecentItem, Strings};
+use slint::ComponentHandle;
+use slint::{ModelRc, VecModel};
+use vuna_core::Clock;
+
+/// A browse tab that comes to the front gets its scroll position back, once the data of its
+/// page is in the window (before that the page is too short to scroll to it).
+pub(super) fn apply_pending_scroll(app: &App) {
+    let Some(y) = app.pending_scroll.get() else {
+        return;
+    };
+    if !app.showing_home {
+        return;
+    }
+    let loaded = app.home.lock().unwrap().page == app.page
+        && app.home_applied_page.borrow().as_ref() == Some(&app.page);
+    if !loaded && app.library.is_some() {
+        return;
+    }
+    app.pending_scroll.set(None);
+    let ui = app.ui();
+    // The start view clamps it to the page's height (and again once its content is laid out).
+    ui.set_home_restore_y(y);
+    ui.set_home_restore_serial(ui.get_home_restore_serial() + 1);
+}
+
+/// The cards of the page being shown (Home's rows, folder sections, a list page's videos).
+struct Cards {
+    recent: Vec<RecentItem>,
+    next_up: Vec<RecentItem>,
+    folders: Vec<crate::FolderSection>,
+    page_videos: Vec<RecentItem>,
+    /// A folder page's videos marked not interested: the tail of the list (see
+    /// `home::folder_videos`), folded away at the bottom.
+    page_hidden: i32,
+}
+
+/// What the page is, for the window: its number in the UI, its title, whether its folder is
+/// one of the sidebar's.
+struct PageIdentity {
+    page: i32,
+    title: String,
+    saved_here: bool,
+}
+
+/// Everything `sync_history` puts in the window when the data changed.
+struct PageModels {
+    cards: Cards,
+    page_folders: Vec<crate::FolderTile>,
+    playlist_tiles: Vec<crate::PlaylistTile>,
+    identity: PageIdentity,
+    crumbs: Vec<crate::Crumb>,
+    suggested: Vec<slint::SharedString>,
+    favorites_total: i32,
+    /// The page's own lists are for the page being shown.
+    loaded: bool,
+    page_changed: bool,
+}
+
+/// Home pages: recent cards, folder sections, the sidebar's saved folders, History/folder page.
+pub(super) fn sync_history(app: &App) {
+    let ui = app.ui();
+    let strings = ui.global::<Strings>();
+    let home = app.home.lock().unwrap();
+    // Another page (also another folder) is rebuilt at once, before its data has arrived.
+    let page_changed = app.home_applied_page.borrow().as_ref() != Some(&app.page);
+    // Fade the content in when the page's identity changes: kind and location, in this tab.
+    // Search results keep one identity while the text or filter changes (D-063).
+    let fade_key = match &app.page {
+        Page::Search(..) => format!("{}:search", app.active_browse),
+        other => format!("{}:{:?}", app.active_browse, other),
+    };
+    if *app.page_fade_key.borrow() != fade_key {
+        *app.page_fade_key.borrow_mut() = fade_key;
+        ui.set_home_fade_serial(ui.get_home_fade_serial() + 1);
+    }
+    // Whether the page's own lists are for the page being shown yet. While typing, the
+    // results of the previous text stay up until the new ones arrive (no flicker).
+    let loaded = home.page == app.page
+        || (matches!(home.page, Page::Search(..)) && matches!(app.page, Page::Search(..)));
+    // The folder page's order: outside the version check, so a chip lights up at once.
+    let sort = crate::home::FolderSort::ALL
+        .iter()
+        .position(|s| *s == app.folder_sort())
+        .unwrap_or(0) as i32;
+    if ui.get_folder_sort() != sort {
+        ui.set_folder_sort(sort);
+    }
+    // Sidebar playlists: outside the version check, the highlight follows Home/playing.
+    let playlists: Vec<crate::SidebarPlaylist> = home
+        .playlists
+        .iter()
+        .map(|p| crate::SidebarPlaylist {
+            name: p.name.as_str().into(),
+            count: p.count as i32,
+            active: app.showing_home && app.page == Page::Playlist(p.id),
+        })
+        .collect();
+    set_model(
+        &ui,
+        AppWindow::get_sidebar_playlists,
+        AppWindow::set_sidebar_playlists,
+        playlists,
+    );
+    if home.version == app.home_applied.get() && home.version != 0 && !page_changed {
+        return;
+    }
+    app.home_applied.set(home.version);
+    *app.home_applied_page.borrow_mut() = Some(app.page.clone());
+    let mut images = app.thumb_images.borrow_mut();
+    let cards = build_cards(app, &home, &strings, loaded, &mut images);
+    let (page_folders, playlist_tiles) = build_page_tiles(&home, &strings, loaded, &mut images);
+    drop(images);
+    let identity = page_identity(app, &home);
+    let suggested = home
+        .suggested
+        .iter()
+        .map(|(_, n)| n.as_str().into())
+        .collect();
+    let search_summary = home.search.clone();
+    let favorites_total = home.favorites_total as i32;
+    drop(home);
+    // The results page's conditions (D-059).
+    app.sync_filters(&search_summary);
+    write_page_models(
+        &ui,
+        PageModels {
+            cards,
+            page_folders,
+            playlist_tiles,
+            identity,
+            crumbs: crumb_items(&app.crumbs()),
+            suggested,
+            favorites_total,
+            loaded,
+            page_changed,
+        },
+    );
+}
+
+/// The card of `e`, with `detail` as its second line.
+fn card(images: &mut ImageCache, e: &VideoEntry, detail: String) -> RecentItem {
+    let thumb = e.thumbnail.as_deref().and_then(|p| cached_image(images, p));
+    RecentItem {
+        title: e.title.as_str().into(),
+        detail: detail.into(),
+        progress: e.progress,
+        has_thumb: thumb.is_some(),
+        thumb: thumb.unwrap_or_default(),
+        duration: e
+            .duration
+            .map(|d| Clock(d).to_string())
+            .unwrap_or_default()
+            .into(),
+        dimmed: e.not_interested,
+        copies: e.copies as i32,
+    }
+}
+
+fn build_cards(
+    app: &App,
+    home: &HomeData,
+    strings: &Strings<'_>,
+    loaded: bool,
+    images: &mut ImageCache,
+) -> Cards {
+    let resume_detail = |e: &VideoEntry| match e.resume {
+        Some(t) => resume_text(strings, t),
+        None => e.folder.clone(),
+    };
+    let recent: Vec<RecentItem> = home
+        .recent
+        .iter()
+        .map(|e| card(images, e, resume_detail(e)))
+        .collect();
+    // The next episode says which series it is (the folder), not where it was left off.
+    let next_up: Vec<RecentItem> = home
+        .next_up
+        .iter()
+        .map(|e| card(images, e, e.folder.clone()))
+        .collect();
+    let videos_unit = strings.get_videos_unit();
+    let folders: Vec<crate::FolderSection> = home
+        .folders
+        .iter()
+        .map(|f| crate::FolderSection {
+            name: f.name.as_str().into(),
+            count: count_text(f.total, &videos_unit).into(),
+            items: ModelRc::new(VecModel::from(
+                f.videos
+                    .iter()
+                    .map(|e| {
+                        let d = e.resume.map(|t| resume_text(strings, t));
+                        card(images, e, d.unwrap_or_default())
+                    })
+                    .collect::<Vec<_>>(),
+            )),
+            has_more: f.total > f.videos.len(),
+        })
+        .collect();
+    let page_hidden = match app.page {
+        Page::Folder(_) if loaded => home.page_videos.iter().filter(|e| e.not_interested).count(),
+        _ => 0,
+    } as i32;
+    let page_videos: Vec<RecentItem> = home
+        .page_videos
+        .iter()
+        .filter(|_| loaded)
+        .map(|e| {
+            let d = match (&app.page, e.resume) {
+                // Search results say where each one is (and where it was left off).
+                (Page::Search(..), Some(t)) => {
+                    format!("{} · {}", e.folder, resume_text(strings, t))
+                }
+                (Page::Search(..), None) => e.folder.clone(),
+                (_, Some(t)) => resume_text(strings, t),
+                (Page::History | Page::Favorites | Page::Playlist(_) | Page::Library, None) => {
+                    e.folder.clone()
+                }
+                _ => String::new(),
+            };
+            card(images, e, d)
+        })
+        .collect();
+    Cards {
+        recent,
+        next_up,
+        folders,
+        page_videos,
+        page_hidden,
+    }
+}
+
+/// A folder page's subfolder tiles, and the Library page's playlist tiles with their covers.
+fn build_page_tiles(
+    home: &HomeData,
+    strings: &Strings<'_>,
+    loaded: bool,
+    images: &mut ImageCache,
+) -> (Vec<crate::FolderTile>, Vec<crate::PlaylistTile>) {
+    let (videos_unit, folders_unit) = (strings.get_videos_unit(), strings.get_folders_unit());
+    let page_folders: Vec<crate::FolderTile> = home
+        .page_folders
+        .iter()
+        .filter(|_| loaded)
+        .map(|f| {
+            let cover = f.cover.as_ref().map(|e| card(images, e, String::new()));
+            let (badge, detail) = match (f.videos, f.folders) {
+                (0, 0) => (String::new(), strings.get_empty_folder().to_string()),
+                (0, n) => (count_text(n, &folders_unit), String::new()),
+                (v, 0) => (count_text(v, &videos_unit), String::new()),
+                (v, n) => (count_text(v, &videos_unit), count_text(n, &folders_unit)),
+            };
+            crate::FolderTile {
+                name: f.name.as_str().into(),
+                badge: badge.into(),
+                detail: detail.into(),
+                has_thumb: cover.as_ref().is_some_and(|c| c.has_thumb),
+                thumb: cover.map(|c| c.thumb).unwrap_or_default(),
+            }
+        })
+        .collect();
+    let covers: Vec<Vec<RecentItem>> = home
+        .playlist_covers
+        .iter()
+        .map(|c| c.iter().map(|e| card(images, e, String::new())).collect())
+        .collect();
+    let tiles: Vec<crate::PlaylistTile> = home
+        .playlists
+        .iter()
+        .enumerate()
+        .map(|(i, p)| {
+            let shown = covers.get(i).map(Vec::as_slice).unwrap_or_default();
+            let thumb = |n: usize| {
+                shown
+                    .get(n)
+                    .filter(|c| c.has_thumb)
+                    .map(|c| c.thumb.clone())
+            };
+            crate::PlaylistTile {
+                name: p.name.as_str().into(),
+                count: if p.count == 0 {
+                    Default::default()
+                } else {
+                    count_text(p.count, &videos_unit).into()
+                },
+                // Sheets behind the cover: one per further video (two at most); an empty
+                // playlist keeps two blank ones so it still reads as a playlist.
+                sheets: if p.count == 0 {
+                    2
+                } else {
+                    (p.count - 1).min(2) as i32
+                },
+                has_thumb: thumb(0).is_some(),
+                thumb: thumb(0).unwrap_or_default(),
+                has_thumb2: thumb(1).is_some(),
+                thumb2: thumb(1).unwrap_or_default(),
+                has_thumb3: thumb(2).is_some(),
+                thumb3: thumb(2).unwrap_or_default(),
+            }
+        })
+        .collect();
+    (page_folders, tiles)
+}
+
+fn page_identity(app: &App, home: &HomeData) -> PageIdentity {
+    let (page, title, saved_here) = match &app.page {
+        Page::Home => (0, String::new(), false),
+        Page::History => (1, String::new(), false),
+        Page::Folder(dir) => (
+            2,
+            crate::folder::file_name(dir),
+            home.saved.iter().any(|(p, _)| dir.starts_with(p)),
+        ),
+        Page::Favorites => (3, String::new(), false),
+        Page::Playlist(id) => (
+            4,
+            home.playlists
+                .iter()
+                .find(|p| p.id == *id)
+                .map(|p| p.name.clone())
+                .unwrap_or_default(),
+            false,
+        ),
+        Page::Library => (5, String::new(), false),
+        Page::Duplicates => (7, String::new(), false),
+        // The text the results on screen are for (see `loaded`).
+        Page::Search(query, _) => match &home.page {
+            Page::Search(shown, _) => (6, shown.clone(), false),
+            _ => (6, query.clone(), false),
+        },
+    };
+    PageIdentity {
+        page,
+        title,
+        saved_here,
+    }
+}
+
+fn write_page_models(ui: &AppWindow, m: PageModels) {
+    let PageModels {
+        cards,
+        page_folders,
+        playlist_tiles,
+        identity,
+        crumbs,
+        suggested,
+        favorites_total,
+        loaded,
+        page_changed,
+    } = m;
+    set_model(
+        ui,
+        AppWindow::get_recent_items,
+        AppWindow::set_recent_items,
+        cards.recent,
+    );
+    set_model(
+        ui,
+        AppWindow::get_next_up_items,
+        AppWindow::set_next_up_items,
+        cards.next_up,
+    );
+    set_model(
+        ui,
+        AppWindow::get_page_videos,
+        AppWindow::set_page_videos,
+        cards.page_videos,
+    );
+    set_model(
+        ui,
+        AppWindow::get_page_folders,
+        AppWindow::set_page_folders,
+        page_folders,
+    );
+    set_model(
+        ui,
+        AppWindow::get_page_crumbs,
+        AppWindow::set_page_crumbs,
+        crumbs,
+    );
+    ui.set_page_loading(!loaded);
+    ui.set_page_hidden(cards.page_hidden);
+    // The folded row starts closed on every page.
+    if page_changed {
+        ui.set_page_hidden_open(false);
+    }
+    set_model(
+        ui,
+        AppWindow::get_library_playlists,
+        AppWindow::set_library_playlists,
+        playlist_tiles,
+    );
+    ui.set_favorites_total(favorites_total);
+
+    // Folder sections hold nested models, which don't compare by value: replace when the
+    // section count or names change, or when thumbnails arrive (cheap: a few rows).
+    ui.set_home_folders(ModelRc::new(VecModel::from(cards.folders)));
+    if ui.get_home_page() != identity.page {
+        ui.set_home_page(identity.page);
+    }
+    if ui.get_home_page_title() != identity.title.as_str() {
+        ui.set_home_page_title(identity.title.into());
+    }
+    ui.set_page_folder_saved(identity.saved_here);
+    set_model(
+        ui,
+        AppWindow::get_suggested_folders,
+        AppWindow::set_suggested_folders,
+        suggested,
+    );
+}
+
+/// Breadcrumb steps for the UI. A deep path keeps its first step and the last two, with "…"
+/// in between (standing for, and opening, the step just above the last two).
+fn crumb_items(crumbs: &[std::path::PathBuf]) -> Vec<crate::Crumb> {
+    let step = |i: usize| crate::Crumb {
+        name: crate::folder::file_name(&crumbs[i]).into(),
+        index: i as i32,
+    };
+    let n = crumbs.len();
+    if n <= 4 {
+        return (0..n).map(step).collect();
+    }
+    vec![
+        step(0),
+        crate::Crumb {
+            name: "…".into(),
+            index: (n - 3) as i32,
+        },
+        step(n - 2),
+        step(n - 1),
+    ]
+}
+
+/// Sidebar folder tree: saved folders and the subfolders of expanded ones, flattened.
+pub(super) fn sync_tree(app: &App) {
+    let ui = app.ui();
+    let saved = app.home.lock().unwrap().saved.clone();
+    let children = app.tree_children.lock().unwrap();
+    let current_dir = app
+        .current_path()
+        .filter(|_| ui.get_has_media())
+        .and_then(|p| p.parent().map(|d| d.to_path_buf()));
+    let mut rows: Vec<crate::SidebarFolder> = Vec::new();
+    let mut paths: Vec<std::path::PathBuf> = Vec::new();
+    fn walk(
+        dir: &std::path::Path,
+        name: String,
+        depth: i32,
+        app: &App,
+        children: &std::collections::HashMap<std::path::PathBuf, Vec<std::path::PathBuf>>,
+        rows: &mut Vec<crate::SidebarFolder>,
+        paths: &mut Vec<std::path::PathBuf>,
+    ) {
+        let expanded = app.tree_expanded.contains(dir);
+        let listed = children.get(dir);
+        rows.push(crate::SidebarFolder {
+            name: name.into(),
+            active: false,
+            depth,
+            expanded,
+            // Unknown until listed: show the chevron.
+            has_children: listed.is_none_or(|c| !c.is_empty()),
+        });
+        paths.push(dir.to_path_buf());
+        if expanded && let Some(subs) = listed {
+            for sub in subs {
+                walk(
+                    sub,
+                    crate::folder::file_name(sub),
+                    depth + 1,
+                    app,
+                    children,
+                    rows,
+                    paths,
+                );
+            }
+        }
+    }
+    for (dir, name) in &saved {
+        walk(dir, name.clone(), 0, app, &children, &mut rows, &mut paths);
+    }
+    drop(children);
+    // Highlight the folder being shown, or the deepest one shown in the tree that contains it
+    // (a subfolder page, or a video, deeper than the tree is expanded).
+    let target = match &app.page {
+        Page::Folder(p) if app.showing_home => Some(p.clone()),
+        _ if app.showing_home => None,
+        _ => current_dir,
+    };
+    if let Some(target) = target
+        && let Some(best) = paths
+            .iter()
+            .enumerate()
+            .filter(|(_, p)| target.starts_with(p))
+            .max_by_key(|(_, p)| p.components().count())
+            .map(|(i, _)| i)
+    {
+        rows[best].active = true;
+    }
+    *app.tree_rows.borrow_mut() = paths;
+    set_model(
+        &ui,
+        AppWindow::get_saved_folders,
+        AppWindow::set_saved_folders,
+        rows,
+    );
+}

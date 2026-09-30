@@ -79,17 +79,11 @@ impl WindowSync {
     /// Sets up the protocol for `window` if it is an X11 window; `None` elsewhere (Wayland) or if
     /// the server lacks the XSync extension.
     pub fn attach(window: &winit::window::Window) -> Option<Self> {
-        use winit::raw_window_handle::{
-            HasDisplayHandle, HasWindowHandle, RawDisplayHandle, RawWindowHandle,
-        };
+        use winit::raw_window_handle::{HasDisplayHandle, RawDisplayHandle};
         let RawDisplayHandle::Xlib(display) = window.display_handle().ok()?.as_raw() else {
             return None;
         };
-        let xid = match window.window_handle().ok()?.as_raw() {
-            RawWindowHandle::Xlib(h) => u32::try_from(h.window).ok()?,
-            RawWindowHandle::Xcb(h) => h.window.get(),
-            _ => return None,
-        };
+        let xid = crate::x11_util::x11_window(window)?;
         let display = display.display?.as_ptr() as *mut xlib::Display;
         match Self::set_up(display, xid) {
             Ok(sync) => Some(sync),

@@ -1,7 +1,7 @@
 //! Data for the Home side of the app (sidebar pages): recent videos, recent folders, the full
 //! history and a folder's videos. Built on worker threads; thumbnails are filled in afterwards.
 
-use crate::folder::{file_name, subfolders, videos_in};
+use crate::folder::{canonical, file_name, now_secs, stem_title, subfolders, videos_in};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use vuna_core::MediaId;
@@ -75,7 +75,7 @@ impl FolderSort {
     ];
 }
 
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct VideoEntry {
     pub path: PathBuf,
     /// Known for videos vuna has opened; computed lazily for others (for thumbnails).
@@ -100,16 +100,7 @@ impl VideoEntry {
     pub fn bare(path: &Path) -> Self {
         VideoEntry {
             path: path.to_path_buf(),
-            media: None,
-            title: String::new(),
-            folder: String::new(),
-            duration: None,
-            progress: 0.0,
-            resume: None,
-            thumb_time: None,
-            thumbnail: None,
-            not_interested: false,
-            copies: 0,
+            ..Self::default()
         }
     }
 }
@@ -157,7 +148,7 @@ impl NotInterested {
         if self.paths.is_empty() {
             return vec![false; files.len()];
         }
-        let real = dunce::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
+        let real = canonical(dir);
         files
             .iter()
             .map(|p| {
@@ -258,7 +249,7 @@ impl HomeData {
                 videos: files
                     .iter()
                     .take(FOLDER_PREVIEW)
-                    .map(|p| file_entry(lib, p))
+                    .map(|p| file_entry(p))
                     .collect(),
                 path,
             }
@@ -368,7 +359,7 @@ impl HomeData {
                         name: file_name(&sub),
                         videos: videos.len(),
                         folders: subfolders(&sub).len(),
-                        cover: cover.map(|p| file_entry(lib, p)),
+                        cover: cover.map(|p| file_entry(p)),
                         path: sub,
                     }
                 })
@@ -398,8 +389,8 @@ impl HomeData {
         data
     }
 
-    /// Every entry that still needs a thumbnail, as (media, path, time, entry keys).
-    /// The page's own entries come first, so its thumbnails are made first.
+    /// Every entry of every list. The page's own entries come first, so its thumbnails are
+    /// made first.
     pub fn all_entries_mut(&mut self) -> impl Iterator<Item = &mut VideoEntry> {
         self.page_folders
             .iter_mut()
@@ -419,10 +410,7 @@ fn next_up(lib: &Library, hidden: &NotInterested) -> Vec<VideoEntry> {
     let finished = lib
         .finished_paths(FINISHED_FRACTION, 2000)
         .unwrap_or_default();
-    let since = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs() as i64)
-        - NEXT_UP_DAYS * 24 * 3600;
+    let since = now_secs() - NEXT_UP_DAYS * 24 * 3600;
     // Per folder: the video finished last (the rows come newest first), and every finished one.
     struct Folder {
         last: PathBuf,
@@ -463,10 +451,10 @@ fn next_up(lib: &Library, hidden: &NotInterested) -> Vec<VideoEntry> {
             continue;
         };
         // Not readable (no permission, a drive that went away): leave the folder out.
-        if std::fs::File::open(next).is_err() {
+        if std::fs::File::open(&next).is_err() {
             continue;
         }
-        out.push(file_entry(lib, next));
+        out.push(file_entry(&next));
     }
     out
 }
@@ -474,19 +462,19 @@ fn next_up(lib: &Library, hidden: &NotInterested) -> Vec<VideoEntry> {
 /// The first of `files` (in natural order) after `last` that is not among the `finished` ones
 /// and not `marked` not interested. `None` when `last` is not listed (it moved) or nothing
 /// follows it.
-fn next_after<'a>(
-    files: &'a [PathBuf],
+fn next_after(
+    files: &[PathBuf],
     last: &Path,
     finished: &HashSet<PathBuf>,
     marked: &[bool],
-) -> Option<&'a PathBuf> {
-    let at = files.iter().position(|f| f == last)?;
-    files
+) -> Option<PathBuf> {
+    let marked: HashSet<&Path> = files
         .iter()
         .zip(marked)
-        .skip(at + 1)
-        .find(|(f, m)| !**m && !finished.contains(*f))
-        .map(|(f, _)| f)
+        .filter(|(_, m)| **m)
+        .map(|(f, _)| f.as_path())
+        .collect();
+    crate::folder::next_after(files, last, |p| finished.contains(p) || marked.contains(p))
 }
 
 /// The folders from the saved folder that contains `dir` down to `dir` itself: the folder
@@ -559,19 +547,14 @@ pub fn known_entries(lib: &Library, known: Vec<vuna_library::KnownMedia>) -> Vec
             VideoEntry {
                 thumbnail: crate::thumbs::path_for(&k.media, thumb_time).filter(|p| p.is_file()),
                 thumb_time: Some(thumb_time),
-                title: if k.title.is_empty() {
-                    file_name(&k.path)
-                } else {
-                    k.title.clone()
-                },
+                title: crate::folder::title_or_name(&k.title, &k.path),
                 folder: k.path.parent().map(file_name).unwrap_or_default(),
                 duration,
                 progress,
                 resume: record.as_ref().and_then(vuna_core::resume_position),
                 media: Some(k.media),
                 path: k.path,
-                not_interested: false,
-                copies: 0,
+                ..VideoEntry::default()
             }
         })
         .collect()
@@ -592,73 +575,28 @@ fn folder_videos(
         .zip(marked)
         .map(|(p, m)| VideoEntry {
             not_interested: m,
-            ..file_entry(lib, p)
+            ..file_entry(p)
         })
         .collect();
-    let meta = |e: &VideoEntry| std::fs::metadata(&e.path).ok();
-    match sort {
-        FolderSort::Name => {}
-        FolderSort::Newest => entries
-            .sort_by_cached_key(|e| std::cmp::Reverse(meta(e).and_then(|m| m.modified().ok()))),
-        FolderSort::Oldest => {
-            entries.sort_by_cached_key(|e| meta(e).and_then(|m| m.modified().ok()))
-        }
-        FolderSort::Size => {
-            entries.sort_by_cached_key(|e| std::cmp::Reverse(meta(e).map(|m| m.len())))
-        }
-        FolderSort::Length => {
-            // Lengths vuna has seen, from the library alone (no file is read for this).
-            let known: std::collections::HashMap<PathBuf, f64> = lib
-                .search("", usize::MAX)
-                .unwrap_or_default()
-                .into_iter()
-                .filter_map(|k| Some((k.path, k.duration.filter(|d| *d > 0.0)?)))
-                .collect();
-            // The library records canonical paths (real case, no symlinked folder in between).
-            let real = dunce::canonicalize(dir).unwrap_or_else(|_| dir.to_path_buf());
-            for e in &mut entries {
-                e.duration = e
-                    .path
-                    .file_name()
-                    .and_then(|name| known.get(&real.join(name)))
-                    .copied();
-            }
-            by_length(&mut entries);
+    if sort == FolderSort::Length {
+        let lengths = crate::folder::KnownLengths::load(lib, dir);
+        for e in &mut entries {
+            e.duration = lengths.get(&e.path);
         }
     }
+    crate::folder::sort_items(&mut entries, |e| &e.path, |e| e.duration, sort);
     // Stable: each part keeps the chosen order.
     entries.sort_by_key(|e| e.not_interested);
     entries
 }
 
-/// Longest first; unknown lengths last, in the order they were in.
-fn by_length(entries: &mut [VideoEntry]) {
-    entries.sort_by(|a, b| match (a.duration, b.duration) {
-        (Some(x), Some(y)) => y.total_cmp(&x),
-        (Some(_), None) => std::cmp::Ordering::Less,
-        (None, Some(_)) => std::cmp::Ordering::Greater,
-        (None, None) => std::cmp::Ordering::Equal,
-    });
-}
-
 /// A file in a folder listing. Only what's cheap now; the fingerprint (for thumbnails and
 /// progress) is computed later on the thumbnail worker.
-pub fn file_entry(_lib: &Library, path: &Path) -> VideoEntry {
+pub fn file_entry(path: &Path) -> VideoEntry {
     VideoEntry {
-        path: path.to_path_buf(),
-        media: None,
-        title: path
-            .file_stem()
-            .map(|s| s.to_string_lossy().into_owned())
-            .unwrap_or_default(),
+        title: stem_title(path),
         folder: path.parent().map(file_name).unwrap_or_default(),
-        duration: None,
-        progress: 0.0,
-        resume: None,
-        thumb_time: None,
-        thumbnail: None,
-        not_interested: false,
-        copies: 0,
+        ..VideoEntry::bare(path)
     }
 }
 
@@ -697,14 +635,12 @@ pub fn suggestions(lib: &Library, query: &str, roots: &[PathBuf], max: usize) ->
         .filter_map(|(marked, hit)| {
             let mut entry = match hit {
                 Hit::Known(k) => known_entries(lib, vec![k]).pop()?,
-                Hit::File(p) => file_entry(lib, &p),
+                Hit::File(p) => file_entry(&p),
             };
             // A video without a title of its own is named by its file, like the ones found in
             // the folders: without the extension.
-            if entry.title == file_name(&entry.path)
-                && let Some(stem) = entry.path.file_stem()
-            {
-                entry.title = stem.to_string_lossy().into_owned();
+            if entry.title == file_name(&entry.path) {
+                entry.title = stem_title(&entry.path);
             }
             entry.not_interested = marked;
             Some(entry)
@@ -743,8 +679,8 @@ mod tests {
 
     #[test]
     fn suggestions_put_marked_videos_last_and_skip_missing_files() {
-        let dir = std::env::temp_dir().join(format!("vuna-suggest-{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&dir);
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().to_path_buf();
         std::fs::create_dir_all(dir.join("Clips")).unwrap();
         let clips = dunce::canonicalize(dir.join("Clips")).unwrap();
         for name in ["a-one.mp4", "b-two.mp4", "c-three.mp4"] {
@@ -773,7 +709,6 @@ mod tests {
             2
         );
         assert!(suggestions(&lib, "zzz", std::slice::from_ref(&clips), 5).is_empty());
-        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
@@ -816,14 +751,14 @@ mod tests {
         // ep9 finished: ep10 is next (files are in natural order).
         assert_eq!(
             next_after(&files, &files[2], &set(&[0, 1, 2]), &none),
-            Some(&files[3])
+            Some(files[3].clone())
         );
         // ep10 finished before, ep11 marked: ep12.
         let mut marked = none.clone();
         marked[4] = true;
         assert_eq!(
             next_after(&files, &files[2], &set(&[2, 3]), &marked),
-            Some(&files[5])
+            Some(files[5].clone())
         );
         // The last file finished, or a finished file that moved away: nothing.
         assert_eq!(next_after(&files, &files[5], &set(&[5]), &none), None);
@@ -847,7 +782,7 @@ mod tests {
             entry("c", None),
             entry("d", Some(600.0)),
         ];
-        by_length(&mut v);
+        crate::folder::sort_items(&mut v, |e| &e.path, |e| e.duration, FolderSort::Length);
         let names: Vec<_> = v.iter().map(|e| e.path.to_str().unwrap()).collect();
         assert_eq!(names, ["d", "b", "a", "c"]);
     }

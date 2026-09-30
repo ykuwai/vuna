@@ -36,17 +36,9 @@ pub struct Ambient {
     started: Option<Instant>,
     last_build: Option<Instant>,
     /// The aspect last told to Slint (bits), to set the property only when it changes.
-    pub told_aspect: u32,
+    told_aspect: u32,
     /// Called to draw again when a sample is due but the picture is not being redrawn (paused).
-    pub retry: slint::Timer,
-    stats: Stats,
-}
-
-#[derive(Default)]
-struct Stats {
-    n: u32,
-    gpu: Duration,
-    cpu: Duration,
+    retry: slint::Timer,
 }
 
 /// Where the picture sits in a `width`×`height` area (physical pixels): mpv fits it with its
@@ -100,15 +92,15 @@ impl Ambient {
                 }
             });
         }
-        if let Some(rect) = rect
-            && self.due(true, weak)
-        {
-            let t0 = Instant::now();
-            if let Some(rgba) = surface.sample(rect, GRID) {
-                self.push(&rgba, t0.elapsed());
+        match rect {
+            Some(rect) => {
+                if self.due(weak)
+                    && let Some(rgba) = surface.sample(rect, GRID)
+                {
+                    self.push(&rgba);
+                }
             }
-        } else if rect.is_none() {
-            self.due(false, weak);
+            None => self.disarm(),
         }
         if let Some(image) = self.image() {
             let weak = weak.clone();
@@ -124,14 +116,16 @@ impl Ambient {
         }
     }
 
-    /// Called every frame with whether the glow is wanted now. Returns true if the picture
-    /// should be sampled this frame.
-    pub fn due(&mut self, eligible: bool, window: &slint::Weak<crate::AppWindow>) -> bool {
-        if !eligible {
-            self.armed = false;
-            self.retry.stop();
-            return false;
-        }
+    /// The glow is not wanted now (off, full screen, no bars): the next time it is, a sample
+    /// is taken right away.
+    fn disarm(&mut self) {
+        self.armed = false;
+        self.retry.stop();
+    }
+
+    /// Called every frame the glow is wanted. Returns true if the picture should be sampled
+    /// this frame.
+    fn due(&mut self, window: &slint::Weak<crate::AppWindow>) -> bool {
         let now = Instant::now();
         let wait = match self.last_sample {
             Some(t) if self.armed => EVERY.saturating_sub(now.duration_since(t)),
@@ -154,9 +148,8 @@ impl Ambient {
         false
     }
 
-    /// Takes a fresh `GRID` of RGBA pixels (`gpu` is how long reading them took).
-    pub fn push(&mut self, rgba: &[u8], gpu: Duration) {
-        let t0 = Instant::now();
+    /// Takes a fresh `GRID` of RGBA pixels.
+    fn push(&mut self, rgba: &[u8]) {
         let mut grid: Grid = rgba
             .as_chunks::<4>()
             .0
@@ -184,27 +177,15 @@ impl Ambient {
         self.started = Some(now);
         self.last_sample = Some(now);
         self.last_build = None;
-        self.stats.n += 1;
-        self.stats.gpu += gpu;
-        self.stats.cpu += t0.elapsed();
-        if self.stats.n == 40 {
-            let n = self.stats.n;
-            tracing::debug!(
-                "ambient: {:.3} ms GPU sample and read-back, {:.3} ms blur and lift, per sample (mean of {n})",
-                self.stats.gpu.as_secs_f64() * 1000.0 / f64::from(n),
-                self.stats.cpu.as_secs_f64() * 1000.0 / f64::from(n),
-            );
-            self.stats = Stats::default();
-        }
     }
 
     /// Whether the shown image still has to move (another frame is wanted).
-    pub fn easing(&self) -> bool {
+    fn easing(&self) -> bool {
         self.started.is_some_and(|s| s.elapsed() < EASE)
     }
 
     /// The image to show now, if it changed enough to be worth rebuilding.
-    pub fn image(&mut self) -> Option<slint::Image> {
+    fn image(&mut self) -> Option<slint::Image> {
         let now = Instant::now();
         let started = self.started?;
         if self
@@ -219,11 +200,7 @@ impl Ambient {
             return None;
         }
         self.last_build = Some(now);
-        let t0 = Instant::now();
-        let grid = self.current(now);
-        let image = upsample(&grid);
-        self.stats.cpu += t0.elapsed();
-        Some(image)
+        Some(upsample(&self.current(now)))
     }
 
     fn current(&self, now: Instant) -> Grid {

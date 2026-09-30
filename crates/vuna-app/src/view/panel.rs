@@ -1,0 +1,290 @@
+//! The side panel and the settings menu: the folder's files and the queue, the chapter list
+//! and the speed, audio and subtitle choices.
+
+use super::{cached_image, current_marker, set_model, sig};
+use crate::app::App;
+use crate::tab::Marker;
+use crate::{AppWindow, MenuItem, PanelItem, RecentItem, Strings};
+use std::hash::Hash;
+use std::path::PathBuf;
+use vuna_core::command::SPEED_STEPS;
+use vuna_core::{Clock, PlayerState, Track, TrackKind};
+
+/// Side panel: the folder's files and the queue, and the panel's title and switches.
+pub(super) fn sync_side_panel(app: &App, ui: &AppWindow) {
+    // Rebuilt only when they changed (a sync runs up to 30 times a second while playing; a
+    // folder can hold a thousand files).
+    let (files, current) = app.siblings();
+    let panel_sig = sig(|h| {
+        // The whole list, not just its ends: dragging rows changes only the order (D-060).
+        files.hash(h);
+        current.hash(h);
+        app.sibling_thumbs.lock().unwrap().len().hash(h);
+        app.queue.hash(h);
+    });
+    if panel_sig != app.panel_sig.get() {
+        app.panel_sig.set(panel_sig);
+        let infos = app.sibling_thumbs.lock().unwrap();
+        let mut images = app.thumb_images.borrow_mut();
+        let mut file_item = |p: &PathBuf, current: bool, removable: bool| {
+            let info = infos.get(p);
+            let thumb = info
+                .and_then(|e| e.thumbnail.as_deref())
+                .and_then(|png| cached_image(&mut images, png));
+            PanelItem {
+                id: p.to_string_lossy().into_owned().into(),
+                title: crate::folder::stem_title(p).into(),
+                detail: info
+                    .and_then(|e| e.duration)
+                    .map(|d| Clock(d).to_string())
+                    .unwrap_or_default()
+                    .into(),
+                current,
+                editable: !removable,
+                removable,
+                has_thumb: thumb.is_some(),
+                thumb: thumb.unwrap_or_default(),
+                progress: info.map(|e| e.progress).unwrap_or(0.0),
+                ..PanelItem::default()
+            }
+        };
+        let items: Vec<PanelItem> = files
+            .iter()
+            .enumerate()
+            .map(|(i, p)| file_item(p, Some(i) == current, false))
+            .collect();
+        let queued: Vec<PanelItem> = app
+            .queue
+            .iter()
+            .map(|p| file_item(p, false, true))
+            .collect();
+        drop(images);
+        drop(infos);
+        // The same videos as cards, for the Library page. The queue keeps what the user put
+        // there, as it is (never dimmed).
+        let queue_cards: Vec<RecentItem> = queued
+            .iter()
+            .zip(&app.queue)
+            .map(|(row, path)| RecentItem {
+                title: row.title.clone(),
+                detail: path
+                    .parent()
+                    .map(crate::folder::file_name)
+                    .unwrap_or_default()
+                    .into(),
+                progress: row.progress,
+                thumb: row.thumb.clone(),
+                has_thumb: row.has_thumb,
+                duration: row.detail.clone(),
+                ..RecentItem::default()
+            })
+            .collect();
+        set_model(
+            ui,
+            AppWindow::get_library_queue,
+            AppWindow::set_library_queue,
+            queue_cards,
+        );
+        set_model(
+            ui,
+            AppWindow::get_panel_files,
+            AppWindow::set_panel_files,
+            items,
+        );
+        // The queue panel closes once the last queued video has started.
+        if queued.is_empty() && ui.get_panel_tab() == 2 && ui.get_panel_open() {
+            ui.set_panel_open(false);
+        }
+        set_model(
+            ui,
+            AppWindow::get_panel_queue,
+            AppWindow::set_panel_queue,
+            queued,
+        );
+    }
+    // The same-folder list scrolls to the playing video when this changes: the list or the
+    // video, not the thumbnails or the queue, which come and go while the user scrolls.
+    let reveal_sig = sig(|h| {
+        files.hash(h);
+        current.hash(h);
+    });
+    if reveal_sig != app.reveal_sig.get() {
+        app.reveal_sig.set(reveal_sig);
+        ui.set_panel_current(current.map_or(-1, |i| i as i32));
+        // A drag the user just dropped moves rows, not the list under the pointer.
+        if !app.reveal_quiet.get() {
+            ui.set_panel_reveal(ui.get_panel_reveal().wrapping_add(1));
+        }
+    }
+    // The panel's title: the playlist the video was started from, else its folder.
+    let in_playlist = app.panel_in_playlist();
+    let folder_name = match &app.tab().context {
+        Some(ctx) if in_playlist => ctx.name.clone(),
+        _ => app
+            .current_path()
+            .and_then(|p| p.parent().map(crate::folder::file_name))
+            .unwrap_or_default(),
+    };
+    ui.set_folder_name(folder_name.into());
+    if ui.get_panel_playlist() != in_playlist {
+        ui.set_panel_playlist(in_playlist);
+    }
+    let sort = app.panel_sort_index();
+    if ui.get_panel_sort() != sort {
+        ui.set_panel_sort(sort);
+    }
+    if ui.get_autoplay() != app.autoplay_on() {
+        ui.set_autoplay(app.autoplay_on());
+    }
+}
+
+/// Side panel: the chapter list (with the start frames made in the background) and the scene
+/// scan's progress.
+pub(super) fn sync_chapters(
+    app: &App,
+    ui: &AppWindow,
+    st: &PlayerState,
+    strings: &Strings<'_>,
+    markers: &[Marker],
+    labels: Vec<String>,
+) {
+    // Start frames: made in the background, rows on screen first, only while the list is open.
+    let times: Vec<f64> = markers.iter().map(|m| m.time).collect();
+    let listed = ui.get_panel_open() && ui.get_panel_tab() == 1 && !app.showing_home;
+    let order = listed.then(|| {
+        let first = (ui.get_panel_first_row().max(0) as usize).min(times.len());
+        let last = (ui.get_panel_last_row().max(0) as usize).min(times.len().saturating_sub(1));
+        // The rows in sight, then the rest downwards, then what lies above.
+        (first..=last.max(first))
+            .chain(last + 1..times.len())
+            .chain(0..first)
+            .filter(|i| *i < times.len())
+            .collect::<Vec<usize>>()
+    });
+    let frames = app.tab().chapter_frames(&times, order.as_deref());
+    let playing_at = current_marker(markers, st.position);
+    let chapters: Vec<PanelItem> = markers
+        .iter()
+        .zip(labels)
+        .zip(frames)
+        .enumerate()
+        .map(|(i, ((m, label), frame))| PanelItem {
+            id: m.bookmark.map(|b| b.to_string()).unwrap_or_default().into(),
+            title: label.into(),
+            detail: Clock(m.time).to_string().into(),
+            current: Some(i) == playing_at,
+            bookmark: m.bookmark.is_some(),
+            scene: m.scene,
+            mine: m.mine,
+            favorite: m.favorite,
+            editable: m.bookmark.is_some(),
+            removable: m.bookmark.is_some(),
+            frame: true,
+            thumb: frame.unwrap_or_default(),
+            ..PanelItem::default()
+        })
+        .collect();
+    set_model(
+        ui,
+        AppWindow::get_panel_chapters,
+        AppWindow::set_panel_chapters,
+        chapters,
+    );
+
+    // Scene scan progress in the chapter panel
+    let status = app.scene_status(&strings.get_scanning(), &strings.get_scenes_found());
+    if ui.get_scene_status() != status.as_str() {
+        ui.set_scene_status(status.into());
+    }
+    ui.set_scenes_done(app.tab().scenes_done);
+}
+
+/// The settings menu: speed, audio and subtitle tracks.
+pub(super) fn sync_settings_menu(
+    ui: &AppWindow,
+    st: &PlayerState,
+    strings: &Strings<'_>,
+    subs_on: bool,
+) {
+    let ext = strings.get_external_file().to_string();
+    let speed_label = |s: f64| -> String {
+        if (s - 1.0).abs() < 1e-6 {
+            strings.get_normal_speed().to_string()
+        } else {
+            format!("{s}x")
+        }
+    };
+    ui.set_speed_value(speed_label(st.speed).into());
+    let speeds: Vec<MenuItem> = SPEED_STEPS
+        .iter()
+        .map(|&s| MenuItem {
+            label: speed_label(s).into(),
+            selected: (s - st.speed).abs() < 1e-6,
+        })
+        .collect();
+    set_model(
+        ui,
+        AppWindow::get_speed_items,
+        AppWindow::set_speed_items,
+        speeds,
+    );
+    let audio: Vec<&Track> = st.tracks_of(TrackKind::Audio).collect();
+    ui.set_audio_value(
+        st.selected(TrackKind::Audio)
+            .map(|t| track_label(t, &ext))
+            .unwrap_or_default()
+            .into(),
+    );
+    let audio_items: Vec<MenuItem> = audio
+        .iter()
+        .map(|t| MenuItem {
+            label: track_label(t, &ext).into(),
+            selected: t.selected,
+        })
+        .collect();
+    set_model(
+        ui,
+        AppWindow::get_audio_items,
+        AppWindow::set_audio_items,
+        audio_items,
+    );
+    ui.set_subtitle_value(
+        if subs_on {
+            st.selected(TrackKind::Subtitle)
+                .map(|t| track_label(t, &ext))
+                .unwrap_or_default()
+        } else {
+            strings.get_off().to_string()
+        }
+        .into(),
+    );
+    let mut subtitle_items = vec![MenuItem {
+        label: strings.get_off(),
+        selected: !subs_on,
+    }];
+    subtitle_items.extend(st.tracks_of(TrackKind::Subtitle).map(|t| MenuItem {
+        label: track_label(t, &ext).into(),
+        selected: subs_on && t.selected,
+    }));
+    set_model(
+        ui,
+        AppWindow::get_subtitle_items,
+        AppWindow::set_subtitle_items,
+        subtitle_items,
+    );
+}
+
+/// "English 660Hz (eng)", "日本語 (ja) · external", or "Track 2".
+pub fn track_label(t: &Track, external_mark: &str) -> String {
+    let mut label = match (&t.title, &t.language) {
+        (Some(title), Some(lang)) => format!("{title} ({lang})"),
+        (Some(title), None) => title.clone(),
+        (None, Some(lang)) => lang.clone(),
+        (None, None) => format!("#{}", t.id),
+    };
+    if t.external {
+        label.push_str(" · ");
+        label.push_str(external_mark);
+    }
+    label
+}

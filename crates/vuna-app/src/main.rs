@@ -15,6 +15,7 @@ mod home;
 mod instance;
 mod keys;
 mod mcp_host;
+mod png_cache;
 mod pointer;
 mod prefs;
 mod preview;
@@ -33,6 +34,7 @@ mod windows;
     target_arch = "wasm32"
 )))]
 mod x11_sync;
+mod x11_util;
 mod zoom;
 
 use std::path::PathBuf;
