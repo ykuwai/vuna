@@ -1,17 +1,17 @@
 //! One playback session: an mpv instance driven by [`PlayerCommand`]s, publishing [`PlayerState`].
 
+mod props;
+
 use crate::Error;
 use libmpv2::events::{Event, PropertyData};
 use libmpv2::{Format, Mpv};
-use serde::Deserialize;
+use props::{apply_property, lang_matches};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 use vuna_core::command::step_speed;
-use vuna_core::{
-    Chapter, MediaInfo, PlayerCommand, PlayerState, SeekTarget, Track, TrackKind, TrackSelection,
-};
+use vuna_core::{PlayerCommand, PlayerState, SeekTarget, TrackKind, TrackSelection};
 
 /// Properties mirrored into [`PlayerState`]. The index is the observe id.
 const OBSERVED: &[(&str, Format)] = &[
@@ -47,6 +47,13 @@ pub struct OpenOptions {
 }
 
 pub struct Player {
+    /// Async commands go through this handle, the one the event thread reads. mpv queues a reply
+    /// event for every async command on the handle that sent it, and refuses further async
+    /// commands (`MPV_ERROR_EVENT_QUEUE_FULL`) once about a thousand replies are unread. Sent on
+    /// the main handle, whose queue nothing reads, pause/seek/volume would stop working after a
+    /// while. Declared before `mpv` so it is released first, as the event thread's own handle
+    /// used to be.
+    commands: Arc<Mpv>,
     mpv: Arc<Mpv>,
     shared: Arc<Shared>,
     events: Option<JoinHandle<()>>,
@@ -85,6 +92,7 @@ impl Player {
             set_optional(&init, "hwdec", "auto-safe");
             set_optional(&init, "sub-auto", "fuzzy");
             set_optional(&init, "volume-max", 100);
+            // Debug switch: `VUNA_MPV_LOG=<file>` makes mpv write its log there.
             if let Ok(path) = std::env::var("VUNA_MPV_LOG") {
                 set_optional(&init, "log-file", path.as_str());
             }
@@ -110,18 +118,20 @@ impl Player {
         // the freed bytes started with a NUL, mpv saw an empty name and returned no client,
         // which libmpv2 doesn't check; the next call crashed (seen in testing, now and then
         // when opening a tab).
-        let events_client = mpv.create_client(None)?;
+        let events_client = Arc::new(mpv.create_client(None)?);
         for (id, (name, format)) in OBSERVED.iter().enumerate() {
             events_client.observe_property(name, *format, id as u64)?;
         }
         let events = {
             let shared = shared.clone();
+            let client = events_client.clone();
             std::thread::Builder::new()
                 .name("mpv-events".into())
-                .spawn(move || event_loop(events_client, shared))
+                .spawn(move || event_loop(&client, shared))
                 .map_err(|e| Error::Other(e.to_string()))?
         };
         Ok(Player {
+            commands: events_client,
             mpv,
             shared,
             events: Some(events),
@@ -267,10 +277,11 @@ impl Player {
         let mut ptrs: Vec<*const std::ffi::c_char> = owned.iter().map(|c| c.as_ptr()).collect();
         ptrs.push(std::ptr::null());
         // SAFETY: valid handle; mpv copies the arguments before returning.
-        let err =
-            unsafe { libmpv2_sys::mpv_command_async(self.mpv.ctx.as_ptr(), 0, ptrs.as_mut_ptr()) };
+        let err = unsafe {
+            libmpv2_sys::mpv_command_async(self.commands.ctx.as_ptr(), 0, ptrs.as_mut_ptr())
+        };
         if err < 0 {
-            tracing::warn!("mpv async command {:?} failed ({err})", args.first());
+            return Err(libmpv2::Error::Raw(err));
         }
         Ok(())
     }
@@ -343,47 +354,15 @@ impl Player {
     /// mpv to run it. Unlike [`Player::command_async`], a command mpv cannot parse (an unknown
     /// argument name, say) is an error.
     fn command_named_async(&self, args: &[(&str, &str)]) -> Result<(), String> {
-        use libmpv2_sys::{
-            mpv_format_MPV_FORMAT_NODE_MAP, mpv_format_MPV_FORMAT_STRING, mpv_node,
-            mpv_node__bindgen_ty_1, mpv_node_list,
+        let mut map = crate::ffi::StrNodeList::map(args)?;
+        // SAFETY: valid handle; the node and everything it points to live until the call
+        // returns, and mpv parses it into its own command before returning (it neither keeps nor
+        // frees our memory).
+        let err = unsafe {
+            libmpv2_sys::mpv_command_node_async(self.commands.ctx.as_ptr(), 0, map.as_mut_ptr())
         };
-        let cstr = |s: &str| std::ffi::CString::new(s).map_err(|_| format!("NUL in {s:?}"));
-        let keys: Vec<std::ffi::CString> = args
-            .iter()
-            .map(|(k, _)| cstr(k))
-            .collect::<Result<_, _>>()?;
-        let values: Vec<std::ffi::CString> = args
-            .iter()
-            .map(|(_, v)| cstr(v))
-            .collect::<Result<_, _>>()?;
-        let mut key_ptrs: Vec<*mut std::ffi::c_char> =
-            keys.iter().map(|k| k.as_ptr().cast_mut()).collect();
-        let mut value_nodes: Vec<mpv_node> = values
-            .iter()
-            .map(|v| mpv_node {
-                u: mpv_node__bindgen_ty_1 {
-                    string: v.as_ptr().cast_mut(),
-                },
-                format: mpv_format_MPV_FORMAT_STRING,
-            })
-            .collect();
-        let mut list = mpv_node_list {
-            num: args.len() as std::ffi::c_int,
-            values: value_nodes.as_mut_ptr(),
-            keys: key_ptrs.as_mut_ptr(),
-        };
-        let mut map = mpv_node {
-            u: mpv_node__bindgen_ty_1 { list: &mut list },
-            format: mpv_format_MPV_FORMAT_NODE_MAP,
-        };
-        // SAFETY: valid handle; every pointer lives until the call returns, and mpv parses the
-        // node into its own command before returning (it neither keeps nor frees our memory).
-        let err =
-            unsafe { libmpv2_sys::mpv_command_node_async(self.mpv.ctx.as_ptr(), 0, &mut map) };
         if err < 0 {
-            // SAFETY: mpv_error_string returns a static string for any error code.
-            let text = unsafe { std::ffi::CStr::from_ptr(libmpv2_sys::mpv_error_string(err)) };
-            return Err(format!("{} ({err})", text.to_string_lossy()));
+            return Err(format!("{} ({err})", libmpv2_sys::mpv_error_str(err)));
         }
         Ok(())
     }
@@ -431,9 +410,7 @@ impl Player {
     fn toggle_subtitle(&self) -> libmpv2::Result<()> {
         let st = self.shared.state().clone();
         match st.selected(TrackKind::Subtitle) {
-            Some(_) => self
-                .mpv
-                .set_property("sub-visibility", !st.subtitle_visible),
+            Some(_) => self.set_flag_async("sub-visibility", !st.subtitle_visible),
             None => match st.tracks_of(TrackKind::Subtitle).next() {
                 Some(first) => {
                     self.set_async("sid", first.id)?;
@@ -458,7 +435,9 @@ impl Drop for Player {
 
 impl Shared {
     fn state(&self) -> MutexGuard<'_, PlayerState> {
-        self.state.lock().unwrap_or_else(|e| e.into_inner())
+        self.state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 }
 
@@ -469,7 +448,7 @@ fn set_optional<T: libmpv2::SetData>(init: &libmpv2::MpvInitializer, name: &str,
     }
 }
 
-fn event_loop(client: Mpv, shared: Arc<Shared>) {
+fn event_loop(client: &Mpv, shared: Arc<Shared>) {
     while !shared.shutdown.load(Ordering::SeqCst) {
         let Some(event) = client.wait_event(0.5) else {
             continue;
@@ -493,7 +472,6 @@ fn event_loop(client: Mpv, shared: Arc<Shared>) {
                 shared.state().eof = false;
                 true
             }
-            Ok(Event::EndFile(_)) => false,
             Ok(_) => false,
             Err(e) => {
                 tracing::debug!("mpv event error: {e}");
@@ -506,141 +484,9 @@ fn event_loop(client: Mpv, shared: Arc<Shared>) {
     }
 }
 
-fn apply_property(st: &mut PlayerState, name: &str, value: PropertyData<'_>) {
-    use PropertyData::*;
-    /// The current media entry, created on first use.
-    fn m(st: &mut PlayerState) -> &mut MediaInfo {
-        st.media.get_or_insert_with(|| MediaInfo {
-            path: Default::default(),
-            title: String::new(),
-            duration: None,
-            id: None,
-            width: None,
-            height: None,
-        })
-    }
-    match (name, value) {
-        ("time-pos", Double(v)) => st.position = v,
-        ("duration", Double(v)) => m(st).duration = Some(v),
-        ("pause", Flag(v)) => st.paused = v,
-        ("speed", Double(v)) => st.speed = v,
-        ("volume", Double(v)) => st.volume = v,
-        ("mute", Flag(v)) => st.muted = v,
-        ("sub-visibility", Flag(v)) => st.subtitle_visible = v,
-        ("eof-reached", Flag(v)) => st.eof = v,
-        ("track-list", Str(json)) => st.tracks = parse_tracks(json),
-        ("chapter-list", Str(json)) => st.chapters = parse_chapters(json),
-        ("media-title", Str(v)) => m(st).title = v.to_owned(),
-        ("path", Str(v)) => m(st).path = Path::new(v).to_path_buf(),
-        ("dwidth", Int64(v)) => m(st).width = u32::try_from(v).ok(),
-        ("dheight", Int64(v)) => m(st).height = u32::try_from(v).ok(),
-        // A property became unavailable (e.g. no file loaded).
-        ("time-pos", _) => st.position = 0.0,
-        ("duration", _) => {
-            if let Some(media) = st.media.as_mut() {
-                media.duration = None
-            }
-        }
-        _ => {}
-    }
-}
-
-#[derive(Deserialize)]
-struct RawTrack {
-    id: i64,
-    #[serde(rename = "type")]
-    kind: String,
-    title: Option<String>,
-    lang: Option<String>,
-    codec: Option<String>,
-    #[serde(default)]
-    external: bool,
-    #[serde(default)]
-    selected: bool,
-}
-
-/// mpv returns node properties such as `track-list` as JSON when asked for a string.
-fn parse_tracks(json: &str) -> Vec<Track> {
-    let raw: Vec<RawTrack> = serde_json::from_str(json).unwrap_or_default();
-    raw.into_iter()
-        .filter_map(|t| {
-            let kind = match t.kind.as_str() {
-                "video" => TrackKind::Video,
-                "audio" => TrackKind::Audio,
-                "sub" => TrackKind::Subtitle,
-                _ => return None,
-            };
-            Some(Track {
-                id: t.id,
-                kind,
-                title: t.title,
-                language: t.lang,
-                codec: t.codec,
-                external: t.external,
-                selected: t.selected,
-            })
-        })
-        .collect()
-}
-
-fn parse_chapters(json: &str) -> Vec<Chapter> {
-    #[derive(Deserialize)]
-    struct RawChapter {
-        time: f64,
-        title: Option<String>,
-    }
-    let mut chapters: Vec<Chapter> = serde_json::from_str::<Vec<RawChapter>>(json)
-        .unwrap_or_default()
-        .into_iter()
-        .map(|c| Chapter {
-            time: c.time,
-            title: c.title.filter(|t| !t.is_empty()),
-        })
-        .collect();
-    chapters.sort_by(|a, b| a.time.total_cmp(&b.time));
-    chapters
-}
-
-/// `ja` matches `jpn`/`ja-JP`, `en` matches `eng`, etc.
-fn lang_matches(track: &str, wanted: &str) -> bool {
-    const ALIASES: &[(&str, &str)] = &[
-        ("ja", "jpn"),
-        ("en", "eng"),
-        ("zh", "chi"),
-        ("zh", "zho"),
-        ("ko", "kor"),
-        ("fr", "fre"),
-        ("fr", "fra"),
-        ("de", "ger"),
-        ("de", "deu"),
-        ("es", "spa"),
-    ];
-    let norm = |s: &str| {
-        let base = s.split(['-', '_']).next().unwrap_or(s).to_ascii_lowercase();
-        ALIASES
-            .iter()
-            .find(|(_, three)| *three == base)
-            .map(|(two, _)| (*two).to_owned())
-            .unwrap_or(base)
-    };
-    norm(track) == norm(wanted)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn parses_track_list_json() {
-        let json = r#"[{"id":1,"type":"video","codec":"h264","selected":true},
-            {"id":1,"type":"audio","lang":"jpn","title":"Japanese","selected":true},
-            {"id":2,"type":"audio","lang":"eng"},
-            {"id":1,"type":"sub","lang":"ja","external":true}]"#;
-        let tracks = parse_tracks(json);
-        assert_eq!(tracks.len(), 4);
-        assert_eq!(tracks[1].kind, TrackKind::Audio);
-        assert!(tracks[3].external);
-    }
 
     /// A generated clip (FFmpeg's lavfi), so the test needs no media files.
     const CLIP: &str = "av://lavfi:testsrc=duration=30:size=160x120:rate=10";
@@ -662,21 +508,36 @@ mod tests {
         });
     }
 
-    /// Waits until `CLIP` plays and returns its first position past 0.05 s; `None` on timeout.
-    fn first_position(player: &Player) -> Option<f64> {
+    /// Waits until `check` holds for the player's state; false on timeout.
+    fn wait_for(player: &Player, check: impl Fn(&PlayerState) -> bool) -> bool {
+        wait_until(|| check(&player.state()))
+    }
+
+    fn wait_until(check: impl Fn() -> bool) -> bool {
         let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
         while std::time::Instant::now() < deadline {
-            let st = player.state();
+            if check() {
+                return true;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(20));
+        }
+        false
+    }
+
+    /// Waits until `CLIP` plays and returns its first position past 0.05 s; `None` on timeout.
+    fn first_position(player: &Player) -> Option<f64> {
+        let position = std::cell::Cell::new(None);
+        wait_for(player, |st| {
             let playing = st
                 .media
                 .as_ref()
                 .is_some_and(|m| m.path.to_string_lossy().starts_with("av://lavfi"));
             if playing && st.position > 0.05 {
-                return Some(st.position);
+                position.set(Some(st.position));
             }
-            std::thread::sleep(std::time::Duration::from_millis(20));
-        }
-        None
+            position.get().is_some()
+        });
+        position.get()
     }
 
     /// Whether this libmpv plays `CLIP` at all (a plain open, on a throwaway player). The tests
@@ -714,18 +575,6 @@ mod tests {
         open(&player, CLIP, None);
         let pos = first_position(&player).expect("the next file plays");
         assert!(pos < 3.0, "the next file started at {pos}");
-    }
-
-    /// Waits until `check` holds for the player's state; false on timeout.
-    fn wait_for(player: &Player, check: impl Fn(&PlayerState) -> bool) -> bool {
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        while std::time::Instant::now() < deadline {
-            if check(&player.state()) {
-                return true;
-            }
-            std::thread::sleep(std::time::Duration::from_millis(20));
-        }
-        false
     }
 
     #[test]
@@ -813,18 +662,66 @@ mod tests {
         assert!(first_position(&player).is_some());
         assert!(!player.is_idle(), "playing");
         player.apply(PlayerCommand::Stop);
-        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
-        while !player.is_idle() && std::time::Instant::now() < deadline {
-            std::thread::sleep(std::time::Duration::from_millis(20));
+        assert!(wait_until(|| player.is_idle()), "idle after stop");
+    }
+
+    /// mpv answers every async command with a reply event on the handle that sent it. Those
+    /// replies must not pile up unread until mpv's event queue is full, or later commands fail.
+    #[test]
+    fn async_commands_keep_working_after_thousands_of_them() {
+        if !lavfi_plays() {
+            return;
         }
-        assert!(player.is_idle(), "idle after stop");
+        let player = headless_player();
+        open(&player, CLIP, None);
+        assert!(first_position(&player).is_some());
+        let mut failed = 0;
+        for i in 0..3000 {
+            let value = if i % 2 == 0 { "1.0" } else { "1.01" };
+            if player.command_async(&["set", "sub-scale", value]).is_err() {
+                failed += 1;
+            }
+            // Paced like a busy UI (a seek-bar drag), not a tight loop.
+            if i % 20 == 0 {
+                std::thread::sleep(std::time::Duration::from_millis(1));
+            }
+        }
+        assert_eq!(failed, 0, "async commands rejected");
+        player.apply(PlayerCommand::SetVolume(37.0));
+        assert!(
+            wait_for(&player, |st| (st.volume - 37.0).abs() < 0.01),
+            "volume did not follow: {:?}",
+            player.state().volume
+        );
+        player.apply(PlayerCommand::Pause);
+        assert!(wait_for(&player, |st| st.paused), "pause did not follow");
+        player.apply(PlayerCommand::Play);
+        assert!(wait_for(&player, |st| !st.paused), "play did not follow");
     }
 
     #[test]
-    fn language_aliases() {
-        assert!(lang_matches("jpn", "ja"));
-        assert!(lang_matches("ja-JP", "jpn"));
-        assert!(lang_matches("eng", "en"));
-        assert!(!lang_matches("eng", "ja"));
+    fn toggle_subtitle_flips_visibility_and_selects_a_track() {
+        let srt = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/clip-4k.srt");
+        if !lavfi_plays() || !srt.exists() {
+            eprintln!("skipping: lavfi or {} missing", srt.display());
+            return;
+        }
+        let player = headless_player();
+        open(&player, CLIP, None);
+        assert!(first_position(&player).is_some());
+        player.add_subtitle(&srt);
+        let sub = |st: &PlayerState| st.selected(TrackKind::Subtitle).is_some();
+        assert!(wait_for(&player, |st| sub(st) && st.subtitle_visible));
+        player.apply(PlayerCommand::ToggleSubtitle);
+        assert!(wait_for(&player, |st| !st.subtitle_visible), "hidden");
+        player.apply(PlayerCommand::ToggleSubtitle);
+        assert!(wait_for(&player, |st| st.subtitle_visible), "shown again");
+        // Deselected: toggling picks the first track and shows it.
+        player.apply(PlayerCommand::SetSubtitle(TrackSelection::Off));
+        assert!(wait_for(&player, |st| !sub(st)));
+        player.apply(PlayerCommand::SetSubtitleVisible(false));
+        assert!(wait_for(&player, |st| !st.subtitle_visible));
+        player.apply(PlayerCommand::ToggleSubtitle);
+        assert!(wait_for(&player, |st| sub(st) && st.subtitle_visible));
     }
 }

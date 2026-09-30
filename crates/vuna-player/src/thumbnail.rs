@@ -10,33 +10,24 @@
 //!   worker, so it can be called on every mouse move from the UI thread.
 //! - A small cache keyed by the requested time (0.5 s buckets) makes repeated hovers instant.
 
-use std::collections::VecDeque;
-use std::ffi::{c_int, c_void};
+mod cache;
+
 use std::path::Path;
-use std::ptr;
-use std::sync::{Arc, Condvar, Mutex, MutexGuard};
+use std::sync::Arc;
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use libmpv2::Mpv;
 use libmpv2::events::Event;
-use libmpv2_sys as sys;
 use tracing::{debug, warn};
+
+use crate::sw_core::{Exit, SwCore};
+use cache::Cache;
 
 /// How long to wait for mpv to finish a seek (decode the keyframe) before giving up.
 const SEEK_TIMEOUT: Duration = Duration::from_secs(3);
 /// After the seek finished, how long to wait for the frame to reach the renderer.
 const FRAME_TIMEOUT: Duration = Duration::from_millis(500);
-/// Number of cached request buckets (each holds one shared frame, ~230 KB at 320x180).
-const CACHE_CAPACITY: usize = 64;
-/// Cache granularity: requests are bucketed to 1 / `CACHE_BUCKETS_PER_SECOND` seconds.
-const CACHE_BUCKETS_PER_SECOND: f64 = 2.0;
-/// Pixel format requested from the software renderer: 4 bytes per pixel, R at the lowest address,
-/// the 4th byte is undefined (we force it to 255).
-const SW_FORMAT: &std::ffi::CStr = c"rgb0";
-/// Alignment recommended by `render.h` for the SW pointer and stride.
-const SW_ALIGN: usize = 64;
-
 /// One decoded preview frame, tightly packed RGBA8 (alpha = 255).
 #[derive(Debug, Clone)]
 pub struct Thumbnail {
@@ -100,12 +91,12 @@ impl Thumbnailer {
         if !time.is_finite() {
             return;
         }
-        self.shared.signal(|s| s.pending = Some(time));
+        self.shared.signal(|s| s.user.pending = Some(time));
     }
 
     /// Duration of the file in seconds, once the background thread has opened it.
     pub fn duration(&self) -> Option<f64> {
-        self.shared.lock().duration
+        self.shared.lock().user.duration
     }
 }
 
@@ -123,58 +114,18 @@ impl Drop for Thumbnailer {
 // ---------------------------------------------------------------------------------------------
 // State shared between the UI thread, the worker and mpv's callbacks.
 
+/// What the owner and the worker exchange besides the common wakeup flags.
 #[derive(Default)]
-struct State {
+struct Requests {
     /// Latest wanted position; overwritten by every request.
     pending: Option<f64>,
-    shutdown: bool,
-    /// Set by mpv's wakeup callback: there may be new events in the queue.
-    mpv_wakeup: bool,
-    /// Set by the render update callback: `mpv_render_context_update` should be called.
-    render_update: bool,
     duration: Option<f64>,
 }
 
-/// One mutex + condvar for every kind of wakeup, so the worker can sleep on all of them at once.
-#[derive(Default)]
-struct Shared {
-    state: Mutex<State>,
-    cond: Condvar,
-}
-
-impl Shared {
-    fn lock(&self) -> MutexGuard<'_, State> {
-        // Poisoning can only come from a panic while holding this short lock; the state stays
-        // consistent, so keep going (this also runs inside mpv's C callbacks, which must not panic).
-        self.state.lock().unwrap_or_else(|e| e.into_inner())
-    }
-
-    fn signal(&self, f: impl FnOnce(&mut State)) {
-        f(&mut self.lock());
-        self.cond.notify_all();
-    }
-}
-
-unsafe extern "C" fn on_mpv_wakeup(ctx: *mut c_void) {
-    // SAFETY: `ctx` is `Arc::as_ptr` of the worker's `Shared`, which outlives the mpv handle.
-    let shared = unsafe { &*(ctx as *const Shared) };
-    shared.signal(|s| s.mpv_wakeup = true);
-}
-
-unsafe extern "C" fn on_render_update(ctx: *mut c_void) {
-    // SAFETY: as above; the render context is freed before the `Shared` reference is dropped.
-    let shared = unsafe { &*(ctx as *const Shared) };
-    shared.signal(|s| s.render_update = true);
-}
+type Shared = crate::sw_core::Shared<Requests>;
 
 // ---------------------------------------------------------------------------------------------
 // Worker thread.
-
-/// Why the worker stops.
-enum Exit {
-    Shutdown,
-    Failed(String),
-}
 
 fn run(shared: Arc<Shared>, path: &str, width: u32, on_ready: Box<dyn Fn(Thumbnail) + Send>) {
     let started = Instant::now();
@@ -196,77 +147,11 @@ fn run(shared: Arc<Shared>, path: &str, width: u32, on_ready: Box<dyn Fn(Thumbna
     // `engine` drops here: render context first, then the mpv core.
 }
 
-/// A decoded frame as stored in the cache.
-struct Frame {
-    actual: f64,
-    rgba: Vec<u8>,
-}
-
-/// LRU of request buckets. Buckets that land on the same keyframe share one `Frame`.
-struct Cache {
-    entries: VecDeque<(i64, Arc<Frame>)>,
-}
-
-impl Cache {
-    fn bucket(time: f64) -> i64 {
-        (time * CACHE_BUCKETS_PER_SECOND).round() as i64
-    }
-
-    fn get(&mut self, bucket: i64) -> Option<Arc<Frame>> {
-        let i = self.entries.iter().position(|(b, _)| *b == bucket)?;
-        let entry = self.entries.remove(i)?;
-        let frame = Arc::clone(&entry.1);
-        self.entries.push_back(entry);
-        Some(frame)
-    }
-
-    fn insert(&mut self, bucket: i64, actual: f64, rgba: Vec<u8>) -> Arc<Frame> {
-        let frame = self
-            .entries
-            .iter()
-            .find(|(_, f)| (f.actual - actual).abs() < 1e-3)
-            .map(|(_, f)| Arc::clone(f))
-            .unwrap_or_else(|| Arc::new(Frame { actual, rgba }));
-        self.entries.retain(|(b, _)| *b != bucket);
-        if self.entries.len() >= CACHE_CAPACITY {
-            self.entries.pop_front();
-        }
-        self.entries.push_back((bucket, Arc::clone(&frame)));
-        frame
-    }
-
-    fn clear(&mut self) {
-        self.entries.clear();
-    }
-}
-
-/// The mpv core, its software render context and the frame buffer. Lives on the worker only.
+/// The silent mpv core and its software renderer, plus the cache of decoded frames.
 struct Engine {
-    // Drop order matters: `Drop::drop` frees `render` first, then the fields drop in order, so
-    // the mpv core is destroyed before the `Shared` its callbacks point to.
-    render: *mut sys::mpv_render_context,
-    mpv: Mpv,
-    shared: Arc<Shared>,
-    width: u32,
-    height: u32,
-    /// Stride-padded rgb0 target, over-allocated so it can start at a 64-byte boundary.
-    buffer: Vec<u8>,
-    stride: usize,
+    core: SwCore<Requests>,
     duration: Option<f64>,
     cache: Cache,
-}
-
-impl Drop for Engine {
-    fn drop(&mut self) {
-        // SAFETY: `render` was created for `mpv`, is freed exactly once, and before `mpv` is
-        // destroyed, as render.h requires.
-        unsafe {
-            if !self.render.is_null() {
-                sys::mpv_render_context_free(self.render);
-            }
-            sys::mpv_set_wakeup_callback(self.mpv.ctx.as_ptr(), None, ptr::null_mut());
-        }
-    }
 }
 
 impl Engine {
@@ -318,69 +203,23 @@ impl Engine {
         })
         .map_err(|e| e.to_string())?;
 
-        let shared_ptr = Arc::as_ptr(&shared) as *mut c_void;
-        // SAFETY: the handle is valid; `shared` outlives it (see `Engine`'s drop order).
-        unsafe { sys::mpv_set_wakeup_callback(mpv.ctx.as_ptr(), Some(on_mpv_wakeup), shared_ptr) };
-
-        let mut engine = Self {
-            render: ptr::null_mut(),
-            mpv,
-            shared,
-            width,
-            height: 0,
-            buffer: Vec::new(),
-            stride: 0,
+        let core = SwCore::new(mpv, shared, width, 0)?;
+        Ok(Self {
+            core,
             duration: None,
-            cache: Cache {
-                entries: VecDeque::with_capacity(CACHE_CAPACITY),
-            },
-        };
-
-        let mut params = [
-            sys::mpv_render_param {
-                type_: sys::mpv_render_param_type_MPV_RENDER_PARAM_API_TYPE,
-                data: c"sw".as_ptr() as *mut c_void,
-            },
-            sys::mpv_render_param {
-                type_: sys::mpv_render_param_type_MPV_RENDER_PARAM_INVALID,
-                data: ptr::null_mut(),
-            },
-        ];
-        // SAFETY: valid handle, params terminated by INVALID and alive for the call. The render
-        // context must exist before a file is loaded so that `vo=libmpv` can attach to it.
-        let err = unsafe {
-            sys::mpv_render_context_create(
-                &mut engine.render,
-                engine.mpv.ctx.as_ptr(),
-                params.as_mut_ptr(),
-            )
-        };
-        if err < 0 || engine.render.is_null() {
-            engine.render = ptr::null_mut();
-            return Err(format!(
-                "mpv_render_context_create(sw) failed: {}",
-                sys::mpv_error_str(err)
-            ));
-        }
-        // SAFETY: valid render context; `shared_ptr` outlives it.
-        unsafe {
-            sys::mpv_render_context_set_update_callback(
-                engine.render,
-                Some(on_render_update),
-                shared_ptr,
-            )
-        };
-        Ok(engine)
+            cache: Cache::new(),
+        })
     }
 
     /// Loads the file and waits until its first frame is shown, which also tells us the size.
     fn open(&mut self, path: &str) -> Result<(), Exit> {
-        self.mpv
+        self.core
+            .mpv
             .command("loadfile", &[path])
             .map_err(|e| Exit::Failed(format!("loadfile: {e}")))?;
 
         loop {
-            self.clear_wakeups();
+            self.core.clear_wakeups();
             while let Some(event) = self.next_event() {
                 match event? {
                     MpvEvent::FileLoaded => return self.after_load(),
@@ -390,18 +229,23 @@ impl Engine {
                     MpvEvent::PlaybackRestart | MpvEvent::Other => {}
                 }
             }
-            self.sleep(None, false)?;
+            self.core.sleep(None, |_| false)?;
         }
     }
 
     fn after_load(&mut self) -> Result<(), Exit> {
         let is_image = self
+            .core
             .mpv
             .get_property::<bool>("current-tracks/video/image")
             .unwrap_or(false);
         let (Ok(w), Ok(h)) = (
-            self.mpv.get_property::<i64>("current-tracks/video/demux-w"),
-            self.mpv.get_property::<i64>("current-tracks/video/demux-h"),
+            self.core
+                .mpv
+                .get_property::<i64>("current-tracks/video/demux-w"),
+            self.core
+                .mpv
+                .get_property::<i64>("current-tracks/video/demux-h"),
         ) else {
             return Err(Exit::Failed("no video track".into()));
         };
@@ -409,12 +253,13 @@ impl Engine {
             return Err(Exit::Failed("the only video track is a still image".into()));
         }
         self.duration = self
+            .core
             .mpv
             .get_property::<f64>("duration")
             .ok()
             .filter(|d| d.is_finite() && *d > 0.0);
         let duration = self.duration;
-        self.shared.lock().duration = duration;
+        self.core.shared().lock().user.duration = duration;
 
         // Provisional size from the container; refined below with the display size, which
         // includes the pixel aspect ratio and rotation but is only known after decoding.
@@ -423,14 +268,14 @@ impl Engine {
             return Err(Exit::Failed("the first frame never arrived".into()));
         }
         if let (Ok(dw), Ok(dh)) = (
-            self.mpv.get_property::<i64>("dwidth"),
-            self.mpv.get_property::<i64>("dheight"),
+            self.core.mpv.get_property::<i64>("dwidth"),
+            self.core.mpv.get_property::<i64>("dheight"),
         ) && self.resize(dw, dh)
         {
             // The first frame was rendered with the wrong aspect; don't cache it.
             return Ok(());
         }
-        let actual = self.mpv.get_property::<f64>("time-pos").unwrap_or(0.0);
+        let actual = self.core.mpv.get_property::<f64>("time-pos").unwrap_or(0.0);
         let rgba = self.take_rgba();
         self.cache.insert(Cache::bucket(actual), actual, rgba);
         Ok(())
@@ -441,14 +286,13 @@ impl Engine {
         if w <= 0 || h <= 0 {
             return false;
         }
-        let height =
-            ((f64::from(self.width) * h as f64 / w as f64 / 2.0).round() as u32 * 2).clamp(2, 8192);
-        if height == self.height {
+        let height = ((f64::from(self.core.width()) * h as f64 / w as f64 / 2.0).round() as u32
+            * 2)
+        .clamp(2, 8192);
+        if height == self.core.height() {
             return false;
         }
-        self.height = height;
-        self.stride = (self.width as usize * 4).next_multiple_of(SW_ALIGN);
-        self.buffer = vec![0; self.stride * height as usize + SW_ALIGN];
+        self.core.resize(height);
         self.cache.clear();
         true
     }
@@ -456,17 +300,17 @@ impl Engine {
     /// Main loop: serves the latest request until shutdown.
     fn serve(&mut self, on_ready: &dyn Fn(Thumbnail)) -> Result<(), Exit> {
         loop {
-            self.clear_wakeups();
+            self.core.clear_wakeups();
             while let Some(event) = self.next_event() {
                 // Nothing to do between requests, but keep the queue drained.
                 event?;
             }
             let pending = {
-                let mut state = self.shared.lock();
+                let mut state = self.core.shared().lock();
                 if state.shutdown {
                     return Err(Exit::Shutdown);
                 }
-                state.pending.take()
+                state.user.pending.take()
             };
             match pending {
                 Some(time) => {
@@ -474,7 +318,7 @@ impl Engine {
                         on_ready(thumbnail);
                     }
                 }
-                None => self.sleep(None, true)?,
+                None => self.core.sleep(None, |s| s.user.pending.is_some())?,
             }
         }
     }
@@ -505,21 +349,26 @@ impl Engine {
         Ok(Some(Thumbnail {
             requested,
             actual: frame.actual,
-            width: self.width,
-            height: self.height,
+            width: self.core.width(),
+            height: self.core.height(),
             rgba: frame.rgba.clone(),
         }))
     }
 
     /// Seeks to the keyframe near `target` and renders it. `Ok(None)` means mpv timed out.
     fn decode(&mut self, target: f64) -> Result<Option<(f64, Vec<u8>)>, Exit> {
-        self.mpv
+        self.core
+            .mpv
             .command("seek", &[&format!("{target:.3}"), "absolute+keyframes"])
             .map_err(|e| Exit::Failed(format!("seek: {e}")))?;
         if !self.settle()? {
             return Ok(None);
         }
-        let actual = self.mpv.get_property::<f64>("time-pos").unwrap_or(target);
+        let actual = self
+            .core
+            .mpv
+            .get_property::<f64>("time-pos")
+            .unwrap_or(target);
         Ok(Some((actual, self.take_rgba())))
     }
 
@@ -533,7 +382,7 @@ impl Engine {
         let mut restarted_at: Option<Instant> = None;
         let mut rendered = false;
         loop {
-            self.clear_wakeups();
+            self.core.clear_wakeups();
             while let Some(event) = self.next_event() {
                 match event? {
                     MpvEvent::PlaybackRestart => {
@@ -543,10 +392,8 @@ impl Engine {
                     MpvEvent::FileLoaded | MpvEvent::Other => {}
                 }
             }
-            // SAFETY: valid render context, called from the only thread that renders.
-            let flags = unsafe { sys::mpv_render_context_update(self.render) };
-            if flags & u64::from(sys::mpv_render_update_flag_MPV_RENDER_UPDATE_FRAME) != 0 {
-                self.render()?;
+            if self.core.frame_ready() {
+                self.core.render()?;
                 rendered = true;
             }
             let deadline = match restarted_at {
@@ -562,66 +409,22 @@ impl Engine {
                 // The VO gave up waiting for us and moved the frame to "current"; rendering
                 // without a new frame redraws exactly that one.
                 debug!("thumbnailer: no frame announced after seek, redrawing the current one");
-                self.render()?;
+                self.core.render()?;
                 return Ok(true);
             }
-            self.sleep(Some(deadline), false)?;
+            self.core.sleep(Some(deadline), |_| false)?;
         }
-    }
-
-    /// Renders the current video frame into `buffer`.
-    fn render(&mut self) -> Result<(), Exit> {
-        let offset = self.buffer.as_ptr().align_offset(SW_ALIGN);
-        let target = self.buffer[offset..].as_mut_ptr();
-        let mut size: [c_int; 2] = [self.width as c_int, self.height as c_int];
-        let mut stride: usize = self.stride;
-        let mut block: c_int = 0;
-        let mut params = [
-            sys::mpv_render_param {
-                type_: sys::mpv_render_param_type_MPV_RENDER_PARAM_SW_SIZE,
-                data: size.as_mut_ptr() as *mut c_void,
-            },
-            sys::mpv_render_param {
-                type_: sys::mpv_render_param_type_MPV_RENDER_PARAM_SW_FORMAT,
-                data: SW_FORMAT.as_ptr() as *mut c_void,
-            },
-            sys::mpv_render_param {
-                type_: sys::mpv_render_param_type_MPV_RENDER_PARAM_SW_STRIDE,
-                data: &mut stride as *mut usize as *mut c_void,
-            },
-            sys::mpv_render_param {
-                type_: sys::mpv_render_param_type_MPV_RENDER_PARAM_SW_POINTER,
-                data: target as *mut c_void,
-            },
-            sys::mpv_render_param {
-                type_: sys::mpv_render_param_type_MPV_RENDER_PARAM_BLOCK_FOR_TARGET_TIME,
-                data: &mut block as *mut c_int as *mut c_void,
-            },
-            sys::mpv_render_param {
-                type_: sys::mpv_render_param_type_MPV_RENDER_PARAM_INVALID,
-                data: ptr::null_mut(),
-            },
-        ];
-        // SAFETY: `target` points to at least `stride * height` writable bytes aligned to 64,
-        // and every param points to a live local of the documented type.
-        let err = unsafe { sys::mpv_render_context_render(self.render, params.as_mut_ptr()) };
-        if err < 0 {
-            return Err(Exit::Failed(format!(
-                "mpv_render_context_render failed: {}",
-                sys::mpv_error_str(err)
-            )));
-        }
-        Ok(())
     }
 
     /// Copies the rendered rgb0 buffer into tightly packed RGBA with opaque alpha.
     fn take_rgba(&self) -> Vec<u8> {
-        let offset = self.buffer.as_ptr().align_offset(SW_ALIGN);
-        let row_bytes = self.width as usize * 4;
-        let mut rgba = Vec::with_capacity(row_bytes * self.height as usize);
-        for row in self.buffer[offset..]
-            .chunks(self.stride)
-            .take(self.height as usize)
+        let row_bytes = self.core.width() as usize * 4;
+        let mut rgba = Vec::with_capacity(row_bytes * self.core.height() as usize);
+        for row in self
+            .core
+            .image()
+            .chunks(self.core.stride())
+            .take(self.core.height() as usize)
         {
             rgba.extend(
                 row[..row_bytes]
@@ -634,46 +437,9 @@ impl Engine {
         rgba
     }
 
-    fn clear_wakeups(&self) {
-        let mut state = self.shared.lock();
-        state.mpv_wakeup = false;
-        state.render_update = false;
-    }
-
-    /// Blocks until something happened since `clear_wakeups` (an mpv event, a render update, a
-    /// request if `for_request`), shutdown, or `deadline`.
-    fn sleep(&self, deadline: Option<Instant>, for_request: bool) -> Result<(), Exit> {
-        let mut state = self.shared.lock();
-        loop {
-            if state.shutdown {
-                return Err(Exit::Shutdown);
-            }
-            if state.mpv_wakeup || state.render_update || (for_request && state.pending.is_some()) {
-                return Ok(());
-            }
-            state = match deadline {
-                None => self
-                    .shared
-                    .cond
-                    .wait(state)
-                    .unwrap_or_else(|e| e.into_inner()),
-                Some(deadline) => {
-                    let Some(left) = deadline.checked_duration_since(Instant::now()) else {
-                        return Ok(());
-                    };
-                    self.shared
-                        .cond
-                        .wait_timeout(state, left)
-                        .unwrap_or_else(|e| e.into_inner())
-                        .0
-                }
-            };
-        }
-    }
-
     /// Takes one event from mpv's queue without blocking.
     fn next_event(&self) -> Option<Result<MpvEvent, Exit>> {
-        Some(match self.mpv.wait_event(0.0)? {
+        Some(match self.core.mpv.wait_event(0.0)? {
             Ok(Event::FileLoaded) => Ok(MpvEvent::FileLoaded),
             Ok(Event::PlaybackRestart) => Ok(MpvEvent::PlaybackRestart),
             Ok(Event::EndFile(_)) => Ok(MpvEvent::EndFile),

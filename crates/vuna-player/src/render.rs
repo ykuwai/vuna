@@ -11,7 +11,7 @@
 use crate::{Error, Player};
 use libmpv2::Mpv;
 use libmpv2_sys as sys;
-use std::ffi::{CStr, CString, c_int, c_void};
+use std::ffi::{CStr, c_int, c_void};
 use std::ptr;
 use std::sync::Arc;
 
@@ -35,6 +35,7 @@ unsafe extern "C" fn get_proc_address(
     // SAFETY: `ctx` points at a `GetProcAddress` that lives for the duration of
     // mpv_render_context_create, the only time mpv calls this (it resolves all GL functions then).
     let gl = unsafe { &*(ctx as *const GetProcAddress<'_>) };
+    // SAFETY: mpv passes a NUL-terminated function name that stays valid during this call.
     let name = unsafe { CStr::from_ptr(name) };
     gl(name) as *mut c_void
 }
@@ -55,7 +56,6 @@ impl VideoRenderer {
         on_update: impl Fn() + Send + 'static,
     ) -> Result<Self, Error> {
         let mpv = player.mpv().clone();
-        let api = CString::new("opengl").expect("static string");
         let mut init = sys::mpv_opengl_init_params {
             get_proc_address: Some(get_proc_address),
             get_proc_address_ctx: &gl as *const GetProcAddress<'_> as *mut c_void,
@@ -63,14 +63,14 @@ impl VideoRenderer {
         let mut params = [
             sys::mpv_render_param {
                 type_: sys::mpv_render_param_type_MPV_RENDER_PARAM_API_TYPE,
-                data: api.as_ptr() as *mut c_void,
+                data: c"opengl".as_ptr() as *mut c_void,
             },
             sys::mpv_render_param {
                 type_: sys::mpv_render_param_type_MPV_RENDER_PARAM_OPENGL_INIT_PARAMS,
                 data: &mut init as *mut _ as *mut c_void,
             },
             sys::mpv_render_param {
-                type_: 0,
+                type_: sys::mpv_render_param_type_MPV_RENDER_PARAM_INVALID,
                 data: ptr::null_mut(),
             },
         ];
@@ -85,7 +85,8 @@ impl VideoRenderer {
             )));
         }
         let update: *mut UpdateFn = Box::into_raw(Box::new(Box::new(on_update)));
-        // SAFETY: `update` stays valid until Drop, which unregisters it by freeing the context first.
+        // SAFETY: `ctx` is a live render context. `update` stays valid until Drop, which frees
+        // the context (so mpv can no longer call the trampoline) before freeing `update`.
         unsafe {
             sys::mpv_render_context_set_update_callback(
                 ctx,
@@ -132,7 +133,7 @@ impl VideoRenderer {
                 data: &mut block as *mut _ as *mut c_void,
             },
             sys::mpv_render_param {
-                type_: 0,
+                type_: sys::mpv_render_param_type_MPV_RENDER_PARAM_INVALID,
                 data: ptr::null_mut(),
             },
         ];
@@ -146,10 +147,11 @@ impl VideoRenderer {
 
 impl Drop for VideoRenderer {
     fn drop(&mut self) {
-        // SAFETY: freeing the context also guarantees the update callback is no longer called.
-        unsafe {
-            sys::mpv_render_context_free(self.ctx);
-            drop(Box::from_raw(self.update));
-        }
+        // SAFETY: `ctx` is freed exactly once; that also guarantees the update callback is no
+        // longer called.
+        unsafe { sys::mpv_render_context_free(self.ctx) };
+        // SAFETY: `update` came from `Box::into_raw` in `new` and is freed exactly once, after
+        // the only user of the pointer (the context) is gone.
+        drop(unsafe { Box::from_raw(self.update) });
     }
 }
