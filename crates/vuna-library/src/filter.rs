@@ -12,12 +12,8 @@ use std::cmp::Ordering;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use vuna_core::MediaId;
+use vuna_core::records::{FINISHED_FRACTION, STARTED_FRACTION};
 
-/// A video counts as watched to the end past this fraction of its length: the end of the range
-/// where "continue watching" offers to resume (D-013).
-pub const FINISHED_FRACTION: f64 = 0.95;
-/// Below this fraction of its length a video counts as not started (D-013's lower bound).
-pub const STARTED_FRACTION: f64 = 0.03;
 /// When the length is not known, a saved position this far in (seconds) counts as started.
 const STARTED_SECONDS: f64 = 10.0;
 
@@ -202,10 +198,6 @@ impl SearchFilter {
         .count()
     }
 
-    pub fn has_conditions(&self) -> bool {
-        self.active_count() > 0
-    }
-
     /// The same conditions without the length range: for counting what a length condition
     /// leaves out because the length is not known.
     pub fn without_length(&self) -> SearchFilter {
@@ -354,7 +346,7 @@ pub fn select(filter: &SearchFilter, items: &[Candidate], now: i64) -> Vec<usize
     match filter.sort {
         SearchSort::Relevance => {}
         SearchSort::LastWatched => {
-            picked.sort_by(|&a, &b| desc(items[a].facts.last_watched, items[b].facts.last_watched))
+            picked.sort_by(|&a, &b| desc(items[a].facts.last_watched, items[b].facts.last_watched));
         }
         SearchSort::Modified => picked.sort_by(|&a, &b| desc(items[a].modified, items[b].modified)),
         SearchSort::Longest => picked.sort_by(|&a, &b| desc(duration(a), duration(b))),

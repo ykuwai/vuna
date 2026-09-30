@@ -48,13 +48,20 @@ pub struct PlaybackRecord {
     pub play_count: u32,
 }
 
+/// Below this fraction of its length a video counts as not started (D-013's lower bound).
+pub const STARTED_FRACTION: f64 = 0.03;
+/// Past this fraction of its length a video counts as watched to the end: the upper end of the
+/// range where "continue watching" offers to resume (D-013).
+pub const FINISHED_FRACTION: f64 = 0.95;
+
 /// Resume only in the middle of a video that is long enough to be worth it (D-013):
 /// at least 60 s long, and the saved position between 3% and 95% of the duration.
 pub fn resume_position(record: &PlaybackRecord) -> Option<f64> {
     const MIN_DURATION: f64 = 60.0;
     let duration = record.duration?;
     let fraction = record.position / duration;
-    (duration >= MIN_DURATION && (0.03..=0.95).contains(&fraction)).then_some(record.position)
+    (duration >= MIN_DURATION && (STARTED_FRACTION..=FINISHED_FRACTION).contains(&fraction))
+        .then_some(record.position)
 }
 
 #[cfg(test)]

@@ -63,18 +63,6 @@ impl Accent {
             Accent::Gold => 0x9a6a00,
         }
     }
-
-    /// Stable identifier used in settings files and translation keys.
-    pub fn key(self) -> &'static str {
-        match self {
-            Accent::Iris => "iris",
-            Accent::Tide => "tide",
-            Accent::Ember => "ember",
-            Accent::Moss => "moss",
-            Accent::Rose => "rose",
-            Accent::Gold => "gold",
-        }
-    }
 }
 
 #[cfg(test)]
