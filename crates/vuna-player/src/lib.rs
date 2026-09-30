@@ -6,9 +6,9 @@ mod frame;
 mod player;
 mod probe;
 mod render;
-pub mod scene;
+mod scene;
 mod sw_core;
-pub mod thumbnail;
+mod thumbnail;
 
 pub use frame::Frame;
 pub use player::{OpenOptions, Player};
