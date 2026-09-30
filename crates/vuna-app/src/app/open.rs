@@ -1,0 +1,241 @@
+//! Opening a video: the current tab or a new one, in the background, and the worker that reads the file's details before the tab starts playing.
+
+use super::*;
+
+/// Result of the background part of opening a file (fingerprint, resume, bookmarks).
+pub struct OpenReady {
+    tab: TabId,
+    path: PathBuf,
+    media: Option<MediaId>,
+    start: Option<f64>,
+    bookmarks: Vec<Bookmark>,
+    scenes_done: bool,
+    /// The speed remembered for the file's folder (D-044); `None` means normal speed.
+    speed: Option<f64>,
+}
+
+impl App {
+    /// Shift+N / Shift+P: the next or previous video in the same folder.
+    pub fn open_sibling(&mut self, step: isize) -> bool {
+        let (files, index) = self.siblings();
+        let Some(index) = index else { return false };
+        let target = index as isize + step;
+        match usize::try_from(target).ok().and_then(|i| files.get(i)) {
+            Some(path) => {
+                let path = path.clone();
+                self.open_keeping_context(&path);
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// Opens a video of the same list (folder or playlist) in the visible tab: the playlist the
+    /// tab was started from stays its context.
+    pub fn open_keeping_context(&mut self, path: &Path) {
+        let context = self.tab_mut().context.take();
+        self.open(path);
+        self.tab_mut().context = context;
+    }
+
+    /// Opens a video in the visible tab (or adds a subtitle file to it). The fingerprint is
+    /// computed on a worker thread; playback starts from the saved position when there is one.
+    pub fn open(&mut self, path: &Path) {
+        self.open_at(path, None);
+    }
+
+    /// Like [`App::open`], but `start` (seconds) overrides the saved position.
+    pub fn open_at(&mut self, path: &Path, start: Option<f64>) {
+        self.open_at_tab(self.active, path, start, true);
+    }
+
+    /// Opens `path` in tab `index`. `show` brings the video to the front (the browse tab that
+    /// was in front goes away); autoplay in a background tab opens without it. The tab
+    /// forgets the playlist it was started from, unless the caller puts it back.
+    pub(super) fn open_at_tab(
+        &mut self,
+        index: usize,
+        path: &Path,
+        start: Option<f64>,
+        show: bool,
+    ) {
+        if has_extension(path, SUBTITLE_EXTENSIONS) {
+            self.tabs[index].add_subtitle(path);
+            return;
+        }
+        if show {
+            self.save_browse_scroll();
+        }
+        self.save_position(true);
+        // A video moving on behind another tab leaves a preview on the page alone.
+        if show {
+            self.stop_preview();
+            self.preview_left_at.clear();
+        }
+        self.start_open(index, path, start, false);
+        if show {
+            self.showing_home = false;
+            self.ui().set_has_media(true);
+        }
+        self.poke();
+    }
+
+    /// Starts opening `path` in tab `index`: the fingerprint and the resume point are looked up
+    /// on a worker thread, and `finish_opens` gives the file to mpv. `background`: the tab is
+    /// not shown, so the file waits for mpv (it loads once the tab is first shown) and comes up
+    /// paused, at its resume point. The tab forgets the playlist it was started from, unless
+    /// the caller puts it back.
+    pub(super) fn start_open(
+        &mut self,
+        index: usize,
+        path: &Path,
+        start: Option<f64>,
+        background: bool,
+    ) {
+        let path = canonical(path);
+        let ui = self.ui.clone();
+        let library = self.library.clone();
+        let pending = self.pending_opens.clone();
+        // A video newly opened in a tab that showed none takes the right end of the strip.
+        let seq = (!self.tabs[index].loaded).then(|| self.next_strip_seq());
+        let tab = &mut self.tabs[index];
+        tab.reset_media();
+        tab.context = None;
+        if let Some(seq) = seq {
+            tab.seq = seq;
+        }
+        tab.loaded = true;
+        tab.opening = Some(path.clone());
+        tab.path = Some(path.clone());
+        tab.open_paused = background;
+        let tab_id = tab.id;
+        crate::spawn::named("vuna-open-prepare", move || {
+            let mut ready = prepare_open(tab_id, path, library.as_deref());
+            if start.is_some() {
+                ready.start = start;
+            }
+            pending.locked().push(ready);
+            notify::tick(&ui);
+        });
+    }
+
+    /// Opens `path` in a new tab without switching to it, like a middle click on a link
+    /// (D-058). The video waits paused at its resume point until the tab is first shown. A
+    /// video already open in a tab is left alone (the note says so).
+    pub fn open_in_background(&mut self, path: &Path, start: Option<f64>) {
+        if has_extension(path, SUBTITLE_EXTENSIONS) {
+            return;
+        }
+        let wanted = canonical(path);
+        if self
+            .tabs
+            .iter()
+            .any(|t| t.loaded && t.path.as_deref() == Some(wanted.as_path()))
+        {
+            let text = self.ui().global::<crate::Strings>().get_already_open();
+            self.note(text);
+            return;
+        }
+        let Some(index) = self.empty_or_new_tab() else {
+            return;
+        };
+        self.start_open(index, &wanted, start, true);
+        self.note_opened_in_new_tab();
+        self.sync();
+    }
+
+    /// The click being handled was a middle click or one with Ctrl (⌘) held: what it points at
+    /// opens in a new tab in the background (see `ClickIntent` in intent.slint).
+    pub fn background_click(&self) -> bool {
+        self.ui().global::<crate::ClickIntent>().get_background()
+    }
+
+    /// Applies finished background opens to their tabs.
+    pub(super) fn finish_opens(&mut self) {
+        let ready: Vec<OpenReady> = std::mem::take(&mut *self.pending_opens.locked());
+        for r in ready {
+            let Some(tab) = self.tabs.iter_mut().find(|t| t.id == r.tab) else {
+                continue;
+            };
+            // A newer open in the same tab wins.
+            if tab.opening.as_ref() != Some(&r.path) {
+                continue;
+            }
+            let start = match self.pending_start {
+                Some((id, t)) if id == tab.id => {
+                    self.pending_start = None;
+                    Some(t)
+                }
+                _ => r.start,
+            };
+            tab.opening = None;
+            tab.media = r.media;
+            tab.bookmarks = r.bookmarks;
+            tab.scenes_done = r.scenes_done;
+            tab.last_saved = Instant::now();
+            tab.mpv_path = Some(r.path.clone());
+            // mpv's speed belongs to the player, not the file: every open sets the folder's
+            // speed, or normal speed, so one folder's speed never leaks into another (D-044).
+            tab.apply(PlayerCommand::SetSpeed(r.speed.unwrap_or(1.0)));
+            if std::mem::take(&mut tab.open_paused) {
+                tab.waiting_at = Some(start.unwrap_or(0.0));
+                tab.open_paused_at(&r.path, start);
+            } else {
+                tab.apply(PlayerCommand::Open {
+                    path: r.path,
+                    start,
+                });
+            }
+            if let Some(speed) = r.speed
+                && self.tabs.get(self.active).is_some_and(|t| t.id == r.tab)
+            {
+                let ui = self.ui();
+                self.note(format!(
+                    "{} {}x",
+                    ui.global::<crate::Strings>().get_folder_speed(),
+                    speed
+                ));
+            }
+        }
+    }
+}
+
+/// Worker-thread part of opening: fingerprint, remember the path, look up resume and bookmarks.
+fn prepare_open(tab: TabId, path: PathBuf, library: Option<&Library>) -> OpenReady {
+    let mut ready = OpenReady {
+        tab,
+        path,
+        media: None,
+        start: None,
+        bookmarks: Vec::new(),
+        scenes_done: false,
+        speed: None,
+    };
+    let Some(lib) = library else {
+        return ready;
+    };
+    ready.speed = ready
+        .path
+        .parent()
+        .and_then(|dir| lib.folder_speed(dir).ok().flatten());
+    let id = match vuna_library::fingerprint(&ready.path) {
+        Ok(id) => id,
+        Err(e) => {
+            tracing::warn!("fingerprint {}: {e}", ready.path.display());
+            return ready;
+        }
+    };
+    let title = crate::folder::file_name(&ready.path);
+    if let Err(e) = lib.record_open(&id, &ready.path, &title, None) {
+        tracing::warn!("record_open: {e}");
+    }
+    ready.start = lib
+        .playback(&id)
+        .ok()
+        .flatten()
+        .and_then(|rec| vuna_core::resume_position(&rec));
+    ready.bookmarks = lib.bookmarks(&id).unwrap_or_default();
+    ready.scenes_done = lib.scenes_scanned(&id).unwrap_or(false);
+    ready.media = Some(id);
+    ready
+}
