@@ -86,6 +86,7 @@ impl App {
                 return;
             }
         };
+        self.tab_mut().scenes_outcome = crate::tab::SceneOutcome::None;
         self.tab_mut().scenes = Some(crate::tab::SceneScan {
             _detector: detector,
             events,
@@ -132,6 +133,15 @@ impl App {
                 }
             }
             if done {
+                // A scan that ended without `Progress(1.0)` failed (unreadable file, mpv
+                // stopped): say so instead of leaving an empty list that looks like a result.
+                tab.scenes_outcome = if !completed {
+                    crate::tab::SceneOutcome::Failed
+                } else if scan.cuts.is_empty() {
+                    crate::tab::SceneOutcome::NoChanges
+                } else {
+                    crate::tab::SceneOutcome::None
+                };
                 tab.scenes = None;
             }
             if completed {

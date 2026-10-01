@@ -233,6 +233,23 @@ impl Signature {
             scalars: [level, 0.6],
         }
     }
+
+    /// `self` moved `share` (0..=1) of the way to `other`: a soft change of palette.
+    #[cfg(test)]
+    pub(super) fn blend(&self, other: &Self, share: f32) -> Self {
+        let mix = |a: f32, b: f32| a + (b - a) * share;
+        let mut out = self.clone();
+        for (v, o) in out.colour.iter_mut().zip(&other.colour) {
+            *v = mix(*v, *o);
+        }
+        for (v, o) in out.level.iter_mut().zip(&other.level) {
+            *v = mix(*v, *o);
+        }
+        for (v, o) in out.scalars.iter_mut().zip(&other.scalars) {
+            *v = mix(*v, *o);
+        }
+        out
+    }
 }
 
 fn score_parts(a: &Frame, b: &Frame) -> (f32, f32) {
@@ -281,10 +298,10 @@ pub(super) struct KeyframeCuts {
 }
 
 impl KeyframeCuts {
-    pub(super) fn push(&mut self, frame: &Frame) -> Option<f64> {
+    pub(super) fn push(&mut self, frame: &Frame) -> Option<(f64, f32)> {
         let previous = self.previous.replace(frame.clone())?;
         let s = score(&previous, frame, "key")?;
-        (s >= KEYFRAME_THRESHOLD).then_some(frame.time)
+        (s >= KEYFRAME_THRESHOLD).then_some((frame.time, s))
     }
 }
 
@@ -297,7 +314,7 @@ pub(super) struct DenseCuts {
 }
 
 impl DenseCuts {
-    pub(super) fn push(&mut self, frame: &Frame) -> Option<f64> {
+    pub(super) fn push(&mut self, frame: &Frame) -> Option<(f64, f32)> {
         let previous = self.previous.replace(frame.clone())?;
         let s = score(&previous, frame, "dense")?;
         let typical = median(&self.recent);
@@ -305,7 +322,7 @@ impl DenseCuts {
             self.recent.pop_front();
         }
         self.recent.push_back(s);
-        (s >= DENSE_THRESHOLD && s >= typical * DENSE_RELATIVE).then_some(frame.time)
+        (s >= DENSE_THRESHOLD && s >= typical * DENSE_RELATIVE).then_some((frame.time, s))
     }
 }
 

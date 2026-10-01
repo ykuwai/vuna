@@ -205,6 +205,7 @@ pub(super) fn sync_chapters(
         ui.set_scene_status(status.into());
     }
     ui.set_scenes_done(app.tab().scenes_done);
+    ui.set_scenes_outcome(app.tab().scenes_outcome as i32);
 }
 
 /// The settings menu: speed, audio and subtitle tracks.

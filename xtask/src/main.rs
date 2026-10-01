@@ -7,6 +7,7 @@ mod desktop;
 mod dist;
 mod doctor;
 mod libmpv;
+mod scenes;
 mod testdata;
 mod util;
 
@@ -23,6 +24,8 @@ Tasks:
   testdata [--force]       Generate synthetic test media into testdata/ (needs ffmpeg)
   testdata-dupes [--force] Only the folder tree for the duplicate finder (testdata/dupes/)
   testdata-compact [--force] Only the folder tree for compact folders (testdata/compact/)
+  scenes <file>...         Run the chapter (scene) detector on videos and print its trace
+                           (VUNA_SCENE_TRACE). Reads the files only, writes nothing
   fetch-libmpv [--force]   Windows: download libmpv into vendor/libmpv/
                            macOS/Linux: check that libmpv is installed
   doctor                   Check the development environment
@@ -51,6 +54,9 @@ fn run() -> Result<()> {
         print!("{USAGE}");
         return Ok(());
     };
+    if task == "scenes" {
+        return scenes::run(args.collect());
+    }
     let opts = Options::parse(args)?;
 
     match task.as_str() {

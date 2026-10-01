@@ -12,6 +12,7 @@ use anyhow::{Context, Result, bail};
 use crate::util::{self, TargetOs};
 
 mod rooms;
+mod soft;
 
 const CLIP_4K: &str = "clip-4k.mkv";
 const CLIP_4K_SRT: &str = "clip-4k.srt";
@@ -135,6 +136,8 @@ pub fn expected_files() -> Vec<PathBuf> {
         dir.join(SCENES_TRUTH),
         dir.join(rooms::ROOMS),
         dir.join(rooms::ROOMS_TRUTH),
+        dir.join(soft::SOFT),
+        dir.join(soft::SOFT_TRUTH),
     ]
     .into_iter()
     .chain(camcorder_files())
@@ -230,6 +233,7 @@ pub fn run(force: bool) -> Result<()> {
     })?;
 
     generator.rooms_files(&dir)?;
+    generator.soft_files(&dir)?;
 
     generator.dupes_tree(&dir.join(DUPES_DIR))?;
     generator.camcorder_tree(&dir.join(CAMCORDER_DIR))?;

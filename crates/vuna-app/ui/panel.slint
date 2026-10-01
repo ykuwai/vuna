@@ -66,6 +66,7 @@ export component SidePanel inherits Rectangle {
     property <bool> sort-open;
     in property <string> scene-status;     // "" idle, otherwise progress text
     in property <bool> scenes-done;        // scene detection already ran on this video (once only)
+    in property <int> scenes-outcome;      // the last scan of this video: 0 none yet, 1 did not finish, 2 found no changes
     in property <bool> resizing;           // the left edge is being dragged
     in property <int> edit-index: -1;      // row to start renaming (set from Rust)
     // The chapter rows in sight (a row is 70 px and 2 px of spacing), for the start frames.
@@ -266,6 +267,8 @@ export component SidePanel inherits Rectangle {
                 Text {
                     horizontal-stretch: 1;
                     text: root.scene-status != "" ? root.scene-status
+                        : root.scenes-outcome == 1 ? @tr("Scene detection failed. Click to retry")
+                        : root.scenes-outcome == 2 ? @tr("No scene changes were found")
                         : root.scenes-done ? @tr("Chapters created from scenes")
                         : @tr("Create chapters from scene changes");
                     color: detect.idle ? Theme.text : Theme.text-muted;

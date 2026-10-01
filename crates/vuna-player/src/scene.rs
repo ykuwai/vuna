@@ -35,7 +35,7 @@ use std::time::{Duration, Instant};
 use libmpv2::Mpv;
 use libmpv2::events::{Event, PropertyData};
 use libmpv2_sys as sys;
-use tracing::{debug, trace, warn};
+use tracing::{debug, info, trace, warn};
 
 mod analysis;
 mod chapters;
@@ -164,6 +164,10 @@ fn run(shared: &Arc<Shared>, path: &str, on_event: &dyn Fn(SceneEvent)) {
     lower_thread_priority();
     let started = Instant::now();
     let mut out = Output::new(on_event);
+    out.trace = std::env::var_os("VUNA_SCENE_TRACE").is_some_and(|v| v != "0");
+    out.name = Path::new(path)
+        .file_name()
+        .map_or_else(String::new, |n| n.to_string_lossy().into_owned());
     match scan(shared, path, &mut out) {
         Ok(()) => {
             out.finish();
@@ -176,6 +180,13 @@ fn run(shared: &Arc<Shared>, path: &str, on_event: &dyn Fn(SceneEvent)) {
         Err(Exit::Shutdown) => debug!("scene detection: {path} cancelled"),
         Err(Exit::Failed(e)) => {
             debug!("scene detection: {path} failed: {e}");
+            if out.trace {
+                info!(
+                    "scene trace: {} FAILED after {:?}: {e} (no chapters are sent, the video is not marked as scanned)",
+                    out.name,
+                    started.elapsed()
+                );
+            }
             on_event(SceneEvent::Done);
         }
     }
@@ -206,10 +217,17 @@ struct Output<'a> {
     last_progress_at: Option<Instant>,
     /// Candidate cuts: increasing and spaced.
     candidates: Vec<f64>,
+    /// The raw score of each candidate (for the trace).
+    scores: Vec<f32>,
     samples: Vec<Sample>,
     /// Duration of the file, once known.
     duration: Option<f64>,
     cuts: usize,
+    /// `VUNA_SCENE_TRACE`: log what the scan saw and decided (D-100).
+    trace: bool,
+    /// File name (no directories) for the trace.
+    name: String,
+    mode: Mode,
 }
 
 impl<'a> Output<'a> {
@@ -219,15 +237,20 @@ impl<'a> Output<'a> {
             last_progress: 0.0,
             last_progress_at: None,
             candidates: Vec::new(),
+            scores: Vec::new(),
             samples: Vec::new(),
             duration: None,
             cuts: 0,
+            trace: false,
+            name: String::new(),
+            mode: Mode::Keyframes,
         }
     }
 
     /// Forgets the candidates and pictures (the scan starts over in another mode).
     fn restart(&mut self) {
         self.candidates.clear();
+        self.scores.clear();
         self.samples.clear();
     }
 
@@ -266,11 +289,12 @@ impl<'a> Output<'a> {
         (self.on_event)(SceneEvent::Progress(fraction));
     }
 
-    fn cut(&mut self, time: f64) {
+    fn cut(&mut self, time: f64, score: f32) {
         if time - self.candidates.last().copied().unwrap_or(0.0) < MIN_CUT_SPACING {
             return;
         }
         self.candidates.push(time);
+        self.scores.push(score);
     }
 
     fn finish(&mut self) {
@@ -279,18 +303,60 @@ impl<'a> Output<'a> {
             .or_else(|| self.samples.last().map(|s| s.time))
             .unwrap_or(0.0);
         let policy = chapters::Policy::for_duration(duration);
-        let kept = chapters::select(&self.samples, &self.candidates, duration, policy);
+        let selection = chapters::select_traced(&self.samples, &self.candidates, duration, policy);
         debug!(
             "scene detection: {} candidate cuts, {} chapter starts ({policy:?})",
             self.candidates.len(),
-            kept.len()
+            selection.cuts.len()
         );
-        for time in kept {
+        if self.trace {
+            self.log_trace(duration, policy, &selection);
+        }
+        for time in selection.cuts {
             self.cuts += 1;
             (self.on_event)(SceneEvent::Cut(time));
         }
         (self.on_event)(SceneEvent::Progress(1.0));
         (self.on_event)(SceneEvent::Done);
+    }
+}
+
+impl Output<'_> {
+    /// Everything the scan decided, for `VUNA_SCENE_TRACE`.
+    fn log_trace(&self, duration: f64, policy: chapters::Policy, selection: &chapters::Selection) {
+        let name = &self.name;
+        info!(
+            "scene trace: {name} duration {duration:.1} s, mode {:?}, {} pictures kept, {} candidates, {policy:?}",
+            self.mode,
+            self.samples.len(),
+            self.candidates.len()
+        );
+        for (&score, &(time, significance)) in self.scores.iter().zip(&selection.candidates) {
+            info!(
+                "scene trace: {name} candidate {time:9.3} s raw score {score:.3} significance {significance:.3}"
+            );
+        }
+        if let Some(floor) = selection.outstanding {
+            info!(
+                "scene trace: {name} more candidates than the budget, outstanding floor {floor:.3}"
+            );
+        }
+        for step in &selection.steps {
+            info!(
+                "scene trace: {name} [{}] dropped {:9.3} s significance {:.3} ({})",
+                step.pass,
+                step.time,
+                step.significance,
+                step.reason.describe()
+            );
+        }
+        let times: Vec<String> = selection.cuts.iter().map(|t| format!("{t:.3}")).collect();
+        info!(
+            "scene trace: {name} result of the {} pass, {} chapter starts after 0: [{}]",
+            selection.pass,
+            selection.cuts.len(),
+            times.join(", ")
+        );
     }
 }
 
@@ -309,14 +375,16 @@ fn scan(shared: &Arc<Shared>, path: &str, out: &mut Output) -> Result<(), Exit> 
         out.duration = engine.duration;
         if confirmed {
             out.progress(frame.time, engine.duration);
-            cut.into_iter().for_each(|cut| out.cut(cut));
+            cut.into_iter()
+                .for_each(|(time, score)| out.cut(time, score));
             continue;
         }
         held.extend(cut);
         match probe.push(frame.time) {
             Some(Mode::Keyframes) => {
                 confirmed = true;
-                held.drain(..).for_each(|cut| out.cut(cut));
+                held.drain(..)
+                    .for_each(|(time, score)| out.cut(time, score));
             }
             Some(Mode::Dense) => return scan_dense(engine, path, out),
             None => {}
@@ -325,7 +393,8 @@ fn scan(shared: &Arc<Shared>, path: &str, out: &mut Output) -> Result<(), Exit> 
     if !confirmed && probe.finish(engine.duration) == Mode::Dense {
         return scan_dense(engine, path, out);
     }
-    held.into_iter().for_each(|cut| out.cut(cut));
+    held.into_iter()
+        .for_each(|(time, score)| out.cut(time, score));
     Ok(())
 }
 
@@ -334,6 +403,7 @@ fn scan_dense(keyframe_engine: Engine, path: &str, out: &mut Output) -> Result<(
     let shared = Arc::clone(keyframe_engine.core.shared());
     drop(keyframe_engine);
     out.restart();
+    out.mode = Mode::Dense;
     let mut engine = Engine::new(shared, Mode::Dense)?;
     engine.open(path)?;
     let mut cuts = DenseCuts::default();
@@ -341,8 +411,8 @@ fn scan_dense(keyframe_engine: Engine, path: &str, out: &mut Output) -> Result<(
         out.progress(frame.time, engine.duration);
         let cut = cuts.push(&frame);
         out.sample(&frame, cut.is_some());
-        if let Some(cut) = cut {
-            out.cut(cut);
+        if let Some((time, score)) = cut {
+            out.cut(time, score);
         }
     }
     Ok(())
@@ -413,7 +483,7 @@ mod tests {
         let sink = |e| events.borrow_mut().push(e);
         let mut out = Output::new(&sink);
         for t in [0.5, 3.0, 4.0, 6.0] {
-            out.cut(t);
+            out.cut(t, 0.5);
         }
         assert_eq!(out.candidates, [3.0, 6.0]);
         out.progress(10.0, Some(100.0));

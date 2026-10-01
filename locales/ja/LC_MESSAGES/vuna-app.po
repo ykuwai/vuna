@@ -139,6 +139,14 @@ msgctxt "SidePanel"
 msgid "Chapters created from scenes"
 msgstr "シーンからチャプターを作成済み"
 
+msgctxt "SidePanel"
+msgid "Scene detection failed. Click to retry"
+msgstr "検出に失敗しました。クリックで再試行"
+
+msgctxt "SidePanel"
+msgid "No scene changes were found"
+msgstr "シーンの切り替わりは見つかりませんでした"
+
 msgctxt "Strings"
 msgid "Scene"
 msgstr "シーン"

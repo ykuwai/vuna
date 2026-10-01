@@ -4,7 +4,7 @@
 //! `scenes.mp4` has 9 shots (8 cuts, times in `scenes.txt`) encoded with default x264 settings;
 //! `scenes-longgop.mp4` is the same picture with a keyframe only every 20 s. `scenes-rooms.mp4`
 //! is 6 minutes with about 36 cuts between shots of an indoor, an outdoor and an indoor place
-//! (D-093).
+//! (D-093). `scenes-soft.mp4` is 20 minutes of soft cuts between nine muted places (D-100).
 
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
@@ -184,6 +184,38 @@ fn many_cuts_in_one_place_make_one_chapter() {
     starts.extend(&s.cuts);
     starts.push(361.0);
     assert!(starts.windows(2).all(|w| w[1] - w[0] >= 18.0));
+}
+
+#[test]
+fn soft_cuts_in_long_footage_still_make_chapters() {
+    // D-100: 20 minutes whose cuts all look alike (a muted palette per place, soft differences).
+    // D-093 asked a change of 0.45 of such a video and ended with no chapters.
+    let (Some(path), Some(places)) = (testdata("scenes-soft.mp4"), times("scenes-soft.txt")) else {
+        return;
+    };
+    let s = scan(&path);
+    eprintln!("scenes-soft.mp4 scanned in {:?}: {:?}", s.elapsed, s.cuts);
+    // Chapters count 5 to 12 (cuts plus the first chapter).
+    assert!(
+        (4..=11).contains(&s.cuts.len()),
+        "chapter starts {:?}",
+        s.cuts
+    );
+    // Some changes of place are found (a keyframe can come up to 10 s after the cut).
+    let found = places
+        .iter()
+        .filter(|&&p| s.cuts.iter().any(|&c| (c - p).abs() <= 12.0))
+        .count();
+    assert!(
+        found >= 3,
+        "only {found} of {} places: {:?}",
+        places.len(),
+        s.cuts
+    );
+    let mut starts = vec![0.0];
+    starts.extend(&s.cuts);
+    starts.push(1200.0);
+    assert!(starts.windows(2).all(|w| w[1] - w[0] >= 25.0));
 }
 
 #[test]

@@ -59,6 +59,8 @@ pub struct Tab {
     pub scenes: Option<SceneScan>,
     /// Scene detection already ran to the end on this video: it is offered once (D-039).
     pub scenes_done: bool,
+    /// How the last scene scan of this tab's video ended (shown in the chapter panel).
+    pub scenes_outcome: SceneOutcome,
     /// Content fingerprint of the open file (library key).
     pub media: Option<MediaId>,
     pub bookmarks: Vec<Bookmark>,
@@ -125,6 +127,7 @@ impl Tab {
             title_override: None,
             scenes: None,
             scenes_done: false,
+            scenes_outcome: SceneOutcome::None,
             media: None,
             bookmarks: Vec::new(),
             session_started: false,
@@ -336,6 +339,7 @@ impl Tab {
         self.title_override = None;
         self.scenes = None;
         self.scenes_done = false;
+        self.scenes_outcome = SceneOutcome::None;
         self.opening = None;
         self.media = None;
         self.bookmarks.clear();
@@ -569,6 +573,17 @@ pub fn kept_marks(bookmarks: &[vuna_core::Bookmark]) -> Vec<f64> {
         .filter(|b| b.kind == vuna_core::BookmarkKind::User || b.favorite)
         .map(|b| b.time)
         .collect()
+}
+
+/// How the last scene scan of a video ended, for the chapter panel (D-100).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SceneOutcome {
+    /// No scan yet, or it produced chapters.
+    None = 0,
+    /// It stopped before the end of the file: nothing was changed and it can be run again.
+    Failed = 1,
+    /// It read the whole file and found no scene changes.
+    NoChanges = 2,
 }
 
 /// State of a scene scan: events arrive from the detector thread.
