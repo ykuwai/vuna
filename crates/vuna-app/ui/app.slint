@@ -94,6 +94,9 @@ export component AppWindow inherits Window {
     // Rust sets them in every window from the settings.
     in-out property <bool> tabs-left;
     in-out property <bool> tab-col-collapsed;
+    // What full screen shows for keyboard actions (D-097): 0 Normal, 1 Quiet, 2 None.
+    in-out property <int> key-feedback;
+    callback set-key-feedback(int);
     callback toggle-tab-col;
     callback set-tabs-left(bool);
     in property <bool> controls-visible: true;
@@ -1059,6 +1062,10 @@ export component AppWindow inherits Window {
     prefs := Preferences {
         open: root.prefs-open;
         theme-mode: root.theme-mode;
+        key-feedback: root.key-feedback;
+        set-key-feedback(level) => {
+            root.set-key-feedback(level);
+        }
         tabs-left: root.tabs-left;
         set-tabs-left(left) => {
             root.set-tabs-left(left);

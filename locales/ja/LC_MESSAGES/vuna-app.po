@@ -2058,3 +2058,39 @@ msgstr "左"
 msgctxt "Preferences"
 msgid "Tabs run along the top of the window, or down the left edge, where they stay in reach over a video too."
 msgstr "タブをウィンドウの上に並べるか、左端に縦に並べます。左端に置くと、動画を見ているときもタブに手が届きます。"
+
+msgctxt "Preferences"
+msgid "What full screen shows for keyboard actions"
+msgstr "全画面でのキー操作の表示"
+
+msgctxt "Preferences"
+msgid "Normal"
+msgstr "通常"
+
+msgctxt "Preferences"
+msgid "Quiet"
+msgstr "控えめ"
+
+msgctxt "Preferences"
+msgid "None"
+msgstr "なし"
+
+msgctxt "Preferences"
+msgid "In full screen, choose what shows when you use the keyboard. Moving the mouse brings up the control bar as always."
+msgstr "全画面で、キーボードで操作したときに出す表示を選びます。マウスを動かすと、いつもどおり操作バーが出ます。"
+
+msgctxt "PaletteState"
+msgid "Change what full screen shows for keys"
+msgstr "全画面のキー操作の表示を切り替える"
+
+msgctxt "Strings"
+msgid "Full screen keys now show as usual"
+msgstr "全画面のキー操作の表示を、通常にしました"
+
+msgctxt "Strings"
+msgid "Full screen keys now show quietly"
+msgstr "全画面のキー操作の表示を、控えめにしました"
+
+msgctxt "Strings"
+msgid "Full screen keys now show nothing"
+msgstr "全画面のキー操作の表示を、なしにしました"

@@ -1,6 +1,7 @@
 //! Keyboard shortcuts (docs/ja/shortcuts.md). YouTube's keys first, then vuna's own.
 
 use crate::app::App;
+use crate::feedback::{Feedback, Input};
 use crate::{FilterState, PaletteState};
 use slint::platform::Key;
 use slint::{ComponentHandle, SharedString};
@@ -57,9 +58,19 @@ fn cased(text: &str, shift: bool) -> Cow<'_, str> {
     }
 }
 
-/// Returns true when the key was handled.
+/// Returns true when the key was handled. Whatever the key does is a keyboard action (D-097):
+/// in full screen, the setting decides which bars, cues and notes it may bring up.
 pub fn handle(app: &mut App, text: &str, ctrl: bool, shift: bool, alt: bool, meta: bool) -> bool {
-    app.last_key = std::time::Instant::now();
+    app.input = Input::Keyboard;
+    let handled = handle_key(app, text, ctrl, shift, alt, meta);
+    app.input = Input::Other;
+    handled
+}
+
+fn handle_key(app: &mut App, text: &str, ctrl: bool, shift: bool, alt: bool, meta: bool) -> bool {
+    if app.allow(Feedback::Bar) {
+        app.last_key = std::time::Instant::now();
+    }
     let text = cased(text, shift);
     let press = Press {
         lower: text.to_ascii_lowercase(),
@@ -268,6 +279,7 @@ fn player_keys(app: &mut App, p: &Press) -> bool {
             _ => return false,
         },
     }
+    app.last_input = Input::Keyboard;
     app.poke();
     true
 }

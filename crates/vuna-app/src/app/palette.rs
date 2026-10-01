@@ -67,6 +67,7 @@ named_enum! {
         ReopenTab = "reopen-tab",
         TabsLeft = "tabs-left",
         TabsTop = "tabs-top",
+        KeyFeedback = "key-feedback",
         EjectDevice = "eject-device",
         AiOn = "ai-on",
         AiOff = "ai-off",
@@ -340,6 +341,7 @@ impl App {
             | C::Sidebar
             | C::Shortcuts
             | C::Fullscreen
+            | C::KeyFeedback
             | C::NewTab
             | C::NewWindow
             | C::CloseWindow
@@ -537,6 +539,7 @@ impl App {
             C::NewTab => self.new_browse_tab(),
             C::TabsLeft => self.set_tabs_left(true),
             C::TabsTop => self.set_tabs_left(false),
+            C::KeyFeedback => self.cycle_key_feedback(),
             C::NewWindow => self.new_window(),
             C::CloseWindow => self.close_this_window(),
             C::TabSwitcher => self.palette_open_tabs(),

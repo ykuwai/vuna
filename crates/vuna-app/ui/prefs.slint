@@ -287,6 +287,37 @@ component TabPositionChoice inherits VerticalLayout {
     }
 }
 
+// One option of a short list, as a chip with the name (the full screen keyboard setting).
+component ChipChoice inherits Rectangle {
+    in property <string> label;
+    in property <bool> selected;
+    callback picked;
+    height: 36px;
+    min-width: 96px;
+    border-radius: self.height / 2;
+    border-width: root.selected ? 2px : 1px;
+    border-color: root.selected ? Theme.accent-ink : ta.has-hover ? Theme.outline-strong : Theme.outline;
+    animate border-color { duration: Theme.quick; }
+    Text {
+        text: root.label;
+        color: root.selected ? Theme.text : Theme.text-muted;
+        font-size: Theme.font-label;
+        font-weight: root.selected ? 600 : 400;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        accessible-role: radio-button;
+        accessible-label: root.label;
+        accessible-checkable: true;
+        accessible-checked: root.selected;
+        clicked => {
+            root.picked();
+        }
+    }
+}
+
 // One theme choice: its picture, then an icon and the name. `mode` 0 System, 1 Light, 2 Dark.
 component ThemeChoice inherits VerticalLayout {
     in property <int> mode;
@@ -357,6 +388,8 @@ export component Preferences inherits ModalSheet {
     callback pick-theme(int);
     in property <bool> tabs-left;
     callback set-tabs-left(bool);
+    in property <int> key-feedback;           // 0 Normal, 1 Quiet, 2 None (D-097)
+    callback set-key-feedback(int);
     in property <int> zoom-percent: 100;
     callback zoom-step(int);
     callback zoom-reset;
@@ -564,6 +597,45 @@ export component Preferences inherits ModalSheet {
             }
             Note {
                 text: @tr("Makes text and everything else bigger or smaller. It is kept the next time vuna starts.");
+            }
+
+            Rectangle {
+                height: 1px;
+                background: Theme.divider;
+            }
+
+            // ---- What full screen shows for keyboard actions ----
+            Heading {
+                text: @tr("What full screen shows for keyboard actions");
+                wrap: word-wrap;
+            }
+            HorizontalLayout {
+                spacing: Theme.gap-m;
+                alignment: start;
+                ChipChoice {
+                    label: @tr("Normal");
+                    selected: root.key-feedback == 0;
+                    picked => {
+                        root.set-key-feedback(0);
+                    }
+                }
+                ChipChoice {
+                    label: @tr("Quiet");
+                    selected: root.key-feedback == 1;
+                    picked => {
+                        root.set-key-feedback(1);
+                    }
+                }
+                ChipChoice {
+                    label: @tr("None");
+                    selected: root.key-feedback == 2;
+                    picked => {
+                        root.set-key-feedback(2);
+                    }
+                }
+            }
+            Note {
+                text: @tr("In full screen, choose what shows when you use the keyboard. Moving the mouse brings up the control bar as always.");
             }
 
             Rectangle {

@@ -81,6 +81,10 @@ export global Strings {
     public pure function theme-note(dark: bool) -> string {
         return dark ? @tr("Dark theme") : @tr("Light theme");
     }
+    // The note after the palette changes what full screen shows for keys (0 Normal, 1 Quiet, 2 None).
+    public pure function key-feedback-note(level: int) -> string {
+        return level == 1 ? @tr("Full screen keys now show quietly") : level == 2 ? @tr("Full screen keys now show nothing") : @tr("Full screen keys now show as usual");
+    }
     public pure function seconds(n: int) -> string {
         return @tr("{} seconds", n);
     }

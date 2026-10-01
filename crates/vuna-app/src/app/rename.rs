@@ -16,7 +16,7 @@ impl App {
                     RenameError::Exists => strings.get_name_exists().to_string(),
                     RenameError::Io(e) => e,
                 };
-                self.note(message);
+                self.note_error(message);
                 false
             }
         }
