@@ -2318,5 +2318,5 @@ msgstr "どの操作のキーも、変えたり、オフにしたり、増やし
 
 msgctxt "PaletteState"
 msgid "Edit keyboard shortcuts"
-msgstr "キーボードショートカットを編集"
+msgstr "ショートカットを編集"
 

@@ -71,6 +71,25 @@ pub fn classify(
     act.map_or(Class::Unhandled, Class::Act)
 }
 
+/// Whether this key press is the one that opens and closes the command palette. The palette's
+/// own text field asks, because it sees the key before `keys::handle` does.
+pub fn is_palette_key(text: &str, ctrl: bool, shift: bool, alt: bool, meta: bool) -> bool {
+    with(|map| palette_key_in(map, text, ctrl, shift, alt, meta))
+}
+
+fn palette_key_in(
+    map: &Keymap,
+    text: &str,
+    ctrl: bool,
+    shift: bool,
+    alt: bool,
+    meta: bool,
+) -> bool {
+    KeyChord::from_event(text, ctrl, shift, alt, meta, map.mac())
+        .and_then(|chord| map.resolve(&chord, &Ctx::default()))
+        == Some(Action::CommandPalette)
+}
+
 thread_local! {
     /// The one keymap of the app. Every window runs on the main thread and reads this one, so a
     /// change shows in all of them at once.

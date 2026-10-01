@@ -420,7 +420,7 @@ component KeyRow inherits Rectangle {
                         root.reveal(y, h);
                     }
                 }
-                if root.live && root.item.changed && root.item.state == 0: TinyButton {
+                if root.editing && root.item.changed && root.item.state == 0: TinyButton {
                     y: (parent.height - self.height) / 2;
                     icon: Icons.undo;
                     tip: @tr("Back to the default");
@@ -512,8 +512,10 @@ export component ShortcutsOverlay inherits ModalSheet {
     content-height: 2000px;
 
     // Esc closes the sheet from wherever the keyboard is in it (a field or a button). The
-    // keys of a capture never get here: Rust takes the keyboard back for that.
+    // keys of a capture never get here: Rust takes the keyboard back for that. It is not a
+    // stop of Tab itself.
     FocusScope {
+        focus-on-tab-navigation: false;
         key-pressed(e) => {
             if e.text == Key.Escape {
                 root.close();
@@ -598,6 +600,7 @@ export component ShortcutsOverlay inherits ModalSheet {
                     overflow: elide;
                 }
                 FocusScope {
+                    focus-on-tab-navigation: false;
                     x: 40px;
                     width: parent.width - 80px;
                     // "?" in an empty field closes the list again, as it opened it.

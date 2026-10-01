@@ -30,6 +30,9 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     });
     // Command palette (Ctrl+K).
     let palette = ui.global::<PaletteState>();
+    palette.on_own_key(|text, ctrl, shift, alt, meta| {
+        crate::keymap::is_palette_key(&text, ctrl, shift, alt, meta)
+    });
     on!(app, palette.on_edited, |a, text| a.palette_filter(&text));
     on!(app, palette.on_step, |a, d| a.palette_step(d));
     on!(app, palette.on_run, |a, row| a.palette_run(row));

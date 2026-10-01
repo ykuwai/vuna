@@ -268,6 +268,12 @@ fn rebinding_the_palette_key_still_closes_it() {
     // The old key no longer does anything, open or not.
     assert_eq!(press(&map, "k", CMD, &PAGE, true), Class::Swallow);
     assert_eq!(press(&map, "k", CMD, &PAGE, false), Class::Unhandled);
+    // The palette's own text field asks the same question, with the same answer.
+    assert!(palette_key_in(&map, "p", true, false, false, false));
+    assert!(!palette_key_in(&map, "k", true, false, false, false));
+    let default = Keymap::new(false);
+    assert!(palette_key_in(&default, "k", true, false, false, false));
+    assert!(!palette_key_in(&default, "k", false, false, false, false));
 }
 
 #[test]

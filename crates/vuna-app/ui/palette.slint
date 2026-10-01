@@ -44,6 +44,9 @@ export global PaletteState {
     callback edited(string);
     callback run(int);
     callback step(int);
+    // Whether this key press (text, ctrl, shift, alt, meta) is the palette's own key in the
+    // keymap, which closes it again. Rust answers, so a changed key works from the field too.
+    callback own-key(string, bool, bool, bool, bool) -> bool;
 
     // Section labels (Rust picks them).
     out property <string> section-commands: @tr("Commands");
@@ -272,7 +275,7 @@ export component CommandPalette inherits Rectangle {
                                     root.close();
                                     return accept;
                                 }
-                                if (e.modifiers.control || e.modifiers.meta) && e.text.to-lowercase() == "k" {
+                                if PaletteState.own-key(e.text, e.modifiers.control, e.modifiers.shift, e.modifiers.alt, e.modifiers.meta) {
                                     root.close();
                                     return accept;
                                 }

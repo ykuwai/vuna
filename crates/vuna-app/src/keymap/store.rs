@@ -304,6 +304,23 @@ impl Keymap {
         self.rebuild();
     }
 
+    /// The reset button of a row: the action's own keys again, taken from any action that has
+    /// them now (as a swap would), so no key ends up with two actions.
+    pub fn restore(&mut self, action: Action) {
+        self.reset(action);
+        for chord in action.defaults(self.mac) {
+            for other in self.conflicts(action, &chord) {
+                let kept: Vec<KeyChord> = self
+                    .chords(other)
+                    .iter()
+                    .copied()
+                    .filter(|c| *c != chord)
+                    .collect();
+                self.set_chords(other, kept);
+            }
+        }
+    }
+
     /// Every row of the sheet back to its defaults. Entries this version does not know stay.
     pub fn reset_all(&mut self) {
         self.overrides.retain(|id, _| id.parse::<Action>().is_err());
@@ -522,6 +539,29 @@ mod tests {
         assert_eq!(m.chords(Action::Mute), [chord("K")]);
         m.assign(Action::Settings, None, chord("Mod+K"));
         assert!(m.is_off(Action::CommandPalette));
+    }
+
+    #[test]
+    fn restoring_an_action_takes_its_keys_back_from_whoever_has_them() {
+        let mut m = map();
+        m.assign(Action::Mute, None, chord("K"));
+        assert_eq!(m.chords(Action::PlayPause), [chord("Space")]);
+        m.restore(Action::PlayPause);
+        assert_eq!(m.chords(Action::PlayPause), [chord("K"), chord("Space")]);
+        assert_eq!(m.chords(Action::Mute), [chord("M")]);
+        assert!(!m.any_changed());
+        // A digit taken by another action comes back with the whole family.
+        m.assign(Action::Mute, None, chord("5"));
+        for member in Family::SeekPercent.members() {
+            m.restore(member);
+        }
+        assert_eq!(m.chords(Action::SeekPercent5), [chord("5")]);
+        assert_eq!(m.chords(Action::Mute), [chord("M")]);
+        assert!(!m.any_changed());
+        // Nothing else is touched.
+        m.set_chords(Action::SpeedUp, vec![chord("U")]);
+        m.restore(Action::Mute);
+        assert_eq!(m.chords(Action::SpeedUp), [chord("U")]);
     }
 
     #[test]

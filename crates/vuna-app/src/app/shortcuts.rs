@@ -233,12 +233,22 @@ impl App {
         }
     }
 
+    /// The reset button of a row: an action, or all the digits of a family.
     pub fn shortcut_reset(&mut self, id: &str) {
-        if let Ok(action) = id.parse::<Action>() {
-            self.key_edit = KeyEdit::default();
-            keymap::edit(|map| map.reset(action));
-            self.keymap_changed();
-        }
+        let actions = match id.parse::<Action>() {
+            Ok(action) => vec![action],
+            Err(()) => match Family::ALL.iter().find(|f| f.id() == id) {
+                Some(family) => family.members(),
+                None => return,
+            },
+        };
+        self.key_edit = KeyEdit::default();
+        keymap::edit(|map| {
+            for action in actions {
+                map.restore(action);
+            }
+        });
+        self.keymap_changed();
     }
 
     pub fn shortcut_reset_all(&mut self) {

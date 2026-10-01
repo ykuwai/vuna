@@ -142,6 +142,8 @@ pub enum Family {
 }
 
 impl Family {
+    pub const ALL: [Family; 2] = [Family::SeekPercent, Family::GoTab];
+
     pub fn id(self) -> &'static str {
         match self {
             Family::SeekPercent => "seek-percent",
