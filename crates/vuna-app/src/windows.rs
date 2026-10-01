@@ -256,6 +256,22 @@ pub fn others(than: WindowId) -> Vec<(usize, WindowId, String)> {
         .collect()
 }
 
+/// A window's client area, where its strip is measured from, rather than the frame: its position
+/// and size in physical screen pixels.
+pub fn client_area(ui: &AppWindow) -> ((i32, i32), (u32, u32)) {
+    let window = ui.window();
+    window
+        .with_winit_window(|w: &winit::window::Window| {
+            w.inner_position().ok().map(|p| (p, w.inner_size()))
+        })
+        .flatten()
+        .map(|(p, s)| ((p.x, p.y), (s.width, s.height)))
+        .unwrap_or_else(|| {
+            let (p, s) = (window.position(), window.size());
+            ((p.x, p.y), (s.width, s.height))
+        })
+}
+
 /// The windows a tab could be let go over, the front one first (the one used last, as the
 /// stacking order isn't known). Minimized windows are left out.
 pub fn drop_candidates() -> Vec<crate::tabdrag::Candidate> {
@@ -269,18 +285,7 @@ pub fn drop_candidates() -> Vec<crate::tabdrag::Candidate> {
             if window.is_minimized() {
                 return None;
             }
-            // The client area, where the strip is measured from, rather than the frame.
-            let (pos, size) =
-                e.ui.window()
-                    .with_winit_window(|w: &winit::window::Window| {
-                        w.inner_position().ok().map(|p| (p, w.inner_size()))
-                    })
-                    .flatten()
-                    .map(|(p, s)| ((p.x, p.y), (s.width, s.height)))
-                    .unwrap_or_else(|| {
-                        let (p, s) = (window.position(), window.size());
-                        ((p.x, p.y), (s.width, s.height))
-                    });
+            let (pos, size) = client_area(&e.ui);
             let scale = f64::from(window.scale_factor());
             let (x, y) = (f64::from(pos.0), f64::from(pos.1));
             let strip = if window.is_fullscreen() {

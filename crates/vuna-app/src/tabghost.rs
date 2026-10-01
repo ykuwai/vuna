@@ -78,8 +78,12 @@ fn make() -> Result<TabGhost, slint::PlatformError> {
 pub fn show(item: TabItem, look: &Look, scale: f32, at: (i32, i32)) {
     let have = GHOST.with(|g| g.borrow().is_some());
     if !have {
+        let began = std::time::Instant::now();
         match make() {
-            Ok(ghost) => GHOST.with(|g| *g.borrow_mut() = Some(ghost)),
+            Ok(ghost) => {
+                tracing::debug!("tab ghost made in {:?}", began.elapsed());
+                GHOST.with(|g| *g.borrow_mut() = Some(ghost));
+            }
             Err(e) => {
                 tracing::warn!("tab ghost: {e}");
                 return;
@@ -110,10 +114,16 @@ pub fn show(item: TabItem, look: &Look, scale: f32, at: (i32, i32)) {
             (SIZE.0 * scale).round() as u32,
             (SIZE.1 * scale).round() as u32,
         ));
-        if let Err(e) = ghost.show() {
+        let began = std::time::Instant::now();
+        // The window itself is made here, in the hook that makes it a ghost.
+        CREATING.with(|c| c.set(true));
+        let shown = ghost.show();
+        CREATING.with(|c| c.set(false));
+        if let Err(e) = shown {
             tracing::warn!("tab ghost: {e}");
             return;
         }
+        tracing::debug!("tab ghost shown in {:?}", began.elapsed());
         // The pointer must reach the windows below it.
         window.with_winit_window(|w: &winit::window::Window| {
             let _ = w.set_cursor_hittest(false);

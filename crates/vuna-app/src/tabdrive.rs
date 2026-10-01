@@ -87,9 +87,10 @@ struct Session {
     strip_left: f64,
     strip_h: f64,
     slot: f64,
-    /// The windows a tab could go to, front first, and the same without the source (for the
-    /// only tab, which carries the window itself over the others).
-    all: Vec<Candidate>,
+    /// The windows a tab could go to, front first, read once the tab is really dragged (a click
+    /// asks no window anything), and the same without the source (for the only tab, which
+    /// carries the window itself over the others).
+    all: Option<Vec<Candidate>>,
     others: Vec<Candidate>,
     /// The carried tab as the strip shows it, for the ghost.
     item: TabItem,
@@ -151,11 +152,7 @@ pub fn begin(
     };
     // From here the strip must not work out the tear-off itself.
     ui.global::<TabDrag>().set_native(true);
-    let all = windows::drop_candidates();
-    let Some(me) = all.iter().find(|c| c.id == window) else {
-        return;
-    };
-    let others = all.iter().filter(|c| c.id != window).cloned().collect();
+    let (inner, size) = windows::client_area(ui);
     let theme = ui.global::<Theme>();
     let pos = ui.window().position();
     put(Session {
@@ -166,15 +163,15 @@ pub fn begin(
         start,
         last: start,
         window_start: (pos.x, pos.y),
-        inner: (me.outer.x, me.outer.y),
-        size: (me.outer.w, me.outer.h),
+        inner: (f64::from(inner.0), f64::from(inner.1)),
+        size: (f64::from(size.0), f64::from(size.1)),
         grab,
         scale: f64::from(ui.window().scale_factor()),
         strip_left: f64::from(ui.get_strip_left()),
         strip_h: f64::from(ui.get_strip_h()),
         slot: f64::from(ui.get_tab_slot()),
-        all,
-        others,
+        all: None,
+        others: Vec::new(),
         item: rows[from].clone(),
         look: Look {
             dark: theme.get_dark(),
@@ -207,6 +204,11 @@ pub fn window_event(
                 feed(id, weak, Input::Release);
             }
         }
+        // Another button pressed: whatever it starts on a tab is no drag.
+        E::MouseInput {
+            state: ElementState::Pressed,
+            ..
+        } => LEFT_DOWN.with(|d| d.set(false)),
         E::CursorMoved { .. } => {
             if running(id)
                 && let Some(g) = global(window)
@@ -222,6 +224,7 @@ pub fn window_event(
             return EventResult::PreventDefault;
         }
         E::Focused(false) => {
+            LEFT_DOWN.with(|d| d.set(false));
             feed(id, weak, Input::FocusLost);
         }
         _ => {}
@@ -274,7 +277,9 @@ pub fn window_closed(id: WindowId) {
     let Some(mut s) = SESSION.with(|s| s.borrow_mut().take()) else {
         return;
     };
-    s.all.retain(|c| c.id != id);
+    if let Some(all) = &mut s.all {
+        all.retain(|c| c.id != id);
+    }
     s.others.retain(|c| c.id != id);
     if s.shown.dock.is_some_and(|h| h.window == id) {
         s.shown.dock = None;
@@ -336,10 +341,23 @@ fn moved(s: &mut Session, ui: &AppWindow, g: (f64, f64)) {
             || ly > s.strip_h + TEAR_DISTANCE
             || lx < 0.0
             || lx * scale >= s.size.0);
-    let candidates = if carries_window { &s.others } else { &s.all };
     let hit = if moved < DRAG_START && s.drag.phase == Phase::Pressed {
         None
     } else {
+        if s.all.is_none() {
+            let all = windows::drop_candidates();
+            s.others = all
+                .iter()
+                .filter(|c| c.id != s.drag.source)
+                .cloned()
+                .collect();
+            s.all = Some(all);
+        }
+        let candidates = if carries_window {
+            &s.others
+        } else {
+            s.all.as_deref().unwrap_or_default()
+        };
         tabdrag::hit_test(g, candidates, s.drag.source)
     };
     let target = tabdrag::reorder_target(lx - s.grab.0, s.strip_left, s.slot, s.drag.tabs);
