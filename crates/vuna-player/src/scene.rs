@@ -166,12 +166,12 @@ fn run(shared: &Arc<Shared>, path: &str, on_event: &dyn Fn(SceneEvent)) {
     let mut out = Output::new(on_event);
     match scan(shared, path, &mut out) {
         Ok(()) => {
+            out.finish();
             debug!(
                 "scene detection: {path} scanned in {:?}, {} cuts",
                 started.elapsed(),
                 out.cuts
             );
-            out.finish();
         }
         Err(Exit::Shutdown) => debug!("scene detection: {path} cancelled"),
         Err(Exit::Failed(e)) => {
