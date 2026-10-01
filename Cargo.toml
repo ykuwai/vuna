@@ -1,6 +1,7 @@
 [workspace]
 resolver = "3"
 members = ["crates/*", "xtask"]
+exclude = ["third_party"]
 
 [workspace.package]
 version = "0.1.0"
@@ -28,6 +29,11 @@ unsafe_op_in_unsafe_fn = "deny"
 
 [workspace.lints.clippy]
 dbg_macro = "warn"
+
+# Slint 1.18.1's winit backend with one change: on X11 the IME spot is the bottom-left of the
+# caret instead of its top-left (D-099, third_party/i-slint-backend-winit/VUNA_PATCH.md).
+[patch.crates-io]
+i-slint-backend-winit = { path = "third_party/i-slint-backend-winit" }
 
 [profile.release]
 lto = "thin"
