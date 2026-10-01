@@ -2,7 +2,7 @@
 // that reorders or tears it off.
 
 import { Ease, Theme } from "theme.slint";
-import { Icon, Icons } from "icons.slint";
+import { Icon, Icons, KindIcon } from "icons.slint";
 import { TabCard } from "tabcard.slint";
 import { Tip, TipState } from "tip.slint";
 
@@ -46,6 +46,12 @@ export global TabDrag {
     in property <bool> native;
     // Room after the last tab for a tab about to join the strip.
     in property <length> tail-gap;
+    // The tab column's geometry (D-092), written by the column while it is there: a row's height
+    // (also the pitch rows are laid out by), the header above the first row, and how far the rows
+    // are scrolled up. Rust needs them to place a dragged row.
+    out property <length> row-h: 36px;
+    in-out property <length> col-header-h;
+    in-out property <length> col-scroll;
     // A tab was pressed: its id and where the pointer is in it.
     callback begin(int, length, length);
 }
@@ -94,17 +100,6 @@ export component TabSlot inherits Rectangle {
     }
 
     property <length> full: max(0px, root.slot - 4px);
-    pure function kind-icon(kind: int) -> image {
-        if kind == 0 { return Icons.movie; }
-        if kind == 1 { return Icons.home; }
-        if kind == 2 { return Icons.library; }
-        if kind == 3 { return Icons.history; }
-        if kind == 4 { return Icons.star; }
-        if kind == 5 { return Icons.folder; }
-        if kind == 6 { return Icons.playlist; }
-        if kind == 8 { return Icons.duplicates-fill; }
-        return Icons.search;
-    }
     // Room on the right of the title: the close button, and the speaker when there is one.
     property <length> right-w: (root.item.closable ? 28px : 8px) + (root.item.playing || root.item.muted ? 24px : 0px);
     property <bool> born: root.item.settled;
@@ -218,7 +213,7 @@ export component TabSlot inherits Rectangle {
             x: 10px;
             y: (parent.height - self.height) / 2;
             size: 16px;
-            source: root.kind-icon(root.item.kind);
+            source: KindIcon.of(root.item.kind);
             colorize: root.item.active ? Theme.accent-ink : Theme.text-soft;
         }
         label := Text {
@@ -313,7 +308,7 @@ export component TabSlot inherits Rectangle {
     property <bool> card-on: ta.has-hover && !root.item.active && !root.item.closing && !root.card-dismissed;
     changed card-on => {
         if self.card-on {
-            TabCard.enter(root.item.id, ta.absolute-position.x, ta.absolute-position.y, root.full, root.height);
+            TabCard.enter(root.item.id, ta.absolute-position.x, ta.absolute-position.y, root.full, root.height, false);
         } else {
             TabCard.leave(root.item.id);
         }

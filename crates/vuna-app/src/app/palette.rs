@@ -65,6 +65,8 @@ named_enum! {
         Forward = "forward",
         CloseTab = "close-tab",
         ReopenTab = "reopen-tab",
+        TabsLeft = "tabs-left",
+        TabsTop = "tabs-top",
         EjectDevice = "eject-device",
         AiOn = "ai-on",
         AiOff = "ai-off",
@@ -321,6 +323,8 @@ impl App {
             C::ZoomIn => crate::zoom::percent() < 300,
             C::ZoomOut => crate::zoom::percent() > 50,
             C::ZoomReset => crate::zoom::percent() != crate::zoom::DEFAULT,
+            C::TabsLeft => !self.tabs_left(),
+            C::TabsTop => self.tabs_left(),
             C::AutoplayOn => !self.autoplay_on(),
             C::AutoplayOff => self.autoplay_on(),
             C::AiOn => !ai_on,
@@ -531,6 +535,8 @@ impl App {
                 }
             }
             C::NewTab => self.new_browse_tab(),
+            C::TabsLeft => self.set_tabs_left(true),
+            C::TabsTop => self.set_tabs_left(false),
             C::NewWindow => self.new_window(),
             C::CloseWindow => self.close_this_window(),
             C::TabSwitcher => self.palette_open_tabs(),

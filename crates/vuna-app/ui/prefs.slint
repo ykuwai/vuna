@@ -156,6 +156,137 @@ component ThemeSample inherits Rectangle {
     }
 }
 
+// A tiny vuna window with the tabs along the top, or down the left edge (`left`), in the colors
+// of the theme in use.
+component TabPositionSample inherits Rectangle {
+    in property <bool> left;
+    property <bool> dark: Theme.dark;
+    property <color> bar: root.dark ? Theme.sample-dark-bar : Theme.sample-light-bar;
+    property <color> card: root.dark ? Theme.sample-dark-card : Theme.sample-light-card;
+    property <color> line: root.dark ? Theme.sample-dark-line : Theme.sample-light-line;
+    property <color> accent: root.dark ? Theme.accent : Theme.accent-on-light;
+    background: root.dark ? Theme.sample-dark-bg : Theme.sample-light-bg;
+    // The frame: the strip with its tabs, or the one slim row.
+    Rectangle {
+        x: 0px;
+        y: 0px;
+        width: parent.width;
+        height: root.left ? 9px : 18px;
+        background: root.bar;
+    }
+    if !root.left: Rectangle {
+        y: 2px;
+        x: 5px;
+        width: 22px;
+        height: 7px;
+        border-radius: 2px;
+        background: root.accent;
+    }
+    if !root.left: Rectangle {
+        y: 2px;
+        x: 30px;
+        width: 22px;
+        height: 7px;
+        border-radius: 2px;
+        background: root.line;
+    }
+    if !root.left: Rectangle {
+        y: 2px;
+        x: 55px;
+        width: 22px;
+        height: 7px;
+        border-radius: 2px;
+        background: root.line;
+    }
+    Rectangle {
+        x: (parent.width - self.width) / 2;
+        y: root.left ? 2px : 11px;
+        width: 30px;
+        height: 5px;
+        border-radius: self.height / 2;
+        background: root.line;
+    }
+    // The tab column.
+    if root.left: Rectangle {
+        x: 0px;
+        y: 9px;
+        width: 24px;
+        height: parent.height - 9px;
+        background: root.bar;
+    }
+    if root.left: Rectangle {
+        x: 4px;
+        y: 14px;
+        width: 16px;
+        height: 5px;
+        border-radius: 2px;
+        background: root.accent;
+    }
+    for i in 2: Rectangle {
+        visible: root.left;
+        x: 4px;
+        y: 22px + i * 8px;
+        width: 16px;
+        height: 5px;
+        border-radius: 2px;
+        background: root.line;
+    }
+    // The page: two cards.
+    for i in 2: Rectangle {
+        x: (root.left ? 30px : 8px) + i * ((parent.width - (root.left ? 36px : 14px)) / 2 + 3px);
+        y: root.left ? 17px : 26px;
+        width: (parent.width - (root.left ? 36px : 14px)) / 2 - 3px;
+        height: self.width * 9 / 16;
+        border-radius: 3px;
+        background: root.card;
+    }
+}
+
+// One choice of where the tabs go: its picture, then the name.
+component TabPositionChoice inherits VerticalLayout {
+    in property <bool> left;
+    in property <string> label;
+    in property <bool> selected;
+    callback picked;
+    spacing: Theme.gap-m;
+    Rectangle {
+        width: 132px;
+        height: 82px;
+        border-radius: Theme.radius-panel;
+        border-width: root.selected ? 2px : 1px;
+        border-color: root.selected ? Theme.accent-ink : ta.has-hover ? Theme.outline-strong : Theme.outline;
+        animate border-color { duration: Theme.quick; }
+        Rectangle {
+            x: 4px;
+            y: 4px;
+            width: parent.width - 8px;
+            height: parent.height - 8px;
+            border-radius: Theme.radius-control;
+            clip: true;
+            TabPositionSample {
+                left: root.left;
+            }
+        }
+        ta := TouchArea {
+            mouse-cursor: MouseCursor.pointer;
+            accessible-role: radio-button;
+            accessible-label: root.label;
+            accessible-checkable: true;
+            accessible-checked: root.selected;
+            clicked => {
+                root.picked();
+            }
+        }
+    }
+    Text {
+        text: root.label;
+        color: root.selected ? Theme.text : Theme.text-muted;
+        font-size: Theme.font-small;
+        font-weight: root.selected ? 600 : 400;
+        horizontal-alignment: center;
+    }
+}
+
 // One theme choice: its picture, then an icon and the name. `mode` 0 System, 1 Light, 2 Dark.
 component ThemeChoice inherits VerticalLayout {
     in property <int> mode;
@@ -224,6 +355,8 @@ component ThemeChoice inherits VerticalLayout {
 export component Preferences inherits ModalSheet {
     in property <int> theme-mode;             // 0 System, 1 Light, 2 Dark
     callback pick-theme(int);
+    in property <bool> tabs-left;
+    callback set-tabs-left(bool);
     in property <int> zoom-percent: 100;
     callback zoom-step(int);
     callback zoom-reset;
@@ -348,6 +481,39 @@ export component Preferences inherits ModalSheet {
                         horizontal-alignment: center;
                     }
                 }
+            }
+
+            Rectangle {
+                height: 1px;
+                background: Theme.divider;
+            }
+
+            // ---- Tab position ----
+            Heading {
+                text: @tr("Tab position");
+            }
+            HorizontalLayout {
+                spacing: Theme.gap-xl;
+                alignment: start;
+                TabPositionChoice {
+                    left: false;
+                    label: @tr("Top");
+                    selected: !root.tabs-left;
+                    picked => {
+                        root.set-tabs-left(false);
+                    }
+                }
+                TabPositionChoice {
+                    left: true;
+                    label: @tr("Left");
+                    selected: root.tabs-left;
+                    picked => {
+                        root.set-tabs-left(true);
+                    }
+                }
+            }
+            Note {
+                text: @tr("Tabs run along the top of the window, or down the left edge, where they stay in reach over a video too.");
             }
 
             Rectangle {

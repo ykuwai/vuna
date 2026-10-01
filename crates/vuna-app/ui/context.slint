@@ -198,6 +198,10 @@ export component ContextMenu inherits Rectangle {
         if action == "new-window" { return @tr("New window"); }
         if action == "move-to-new-window" { return @tr("Move to a new window"); }
         if action == "move-to-window" { return @tr("Move to another window"); }
+        if action == "tabs-left" { return @tr("Show tabs on the left"); }
+        if action == "tabs-top" { return @tr("Show tabs on the top"); }
+        if action == "tab-column-collapse" { return @tr("Collapse the tab list"); }
+        if action == "tab-column-expand" { return @tr("Expand the tab list"); }
         return action;
     }
 
@@ -217,6 +221,8 @@ export component ContextMenu inherits Rectangle {
         if action == "new-window" { return Icons.new-window; }
         if action == "move-to-new-window" || action == "move-to-window" { return Icons.open-in-new; }
         if action == "move-to-window-pick" { return Icons.new-window; }
+        if action == "tabs-left" || action == "tabs-top" { return Icons.list; }
+        if action == "tab-column-collapse" || action == "tab-column-expand" { return Icons.menu; }
         if action == "thumbnail" { return Icons.image; }
         if action == "chapter" { return Icons.bookmark; }
         if action == "star-chapter" { return Icons.star-outline; }

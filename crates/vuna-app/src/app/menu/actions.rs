@@ -253,6 +253,11 @@ impl App {
             (MenuAction::CloseTab, Target::BrowseTab(id)) => self.close_by_id(*id),
             (MenuAction::NewTab, _) => self.new_browse_tab(),
             (MenuAction::NewWindow, _) => self.new_window(),
+            (MenuAction::TabsLeft, _) => self.set_tabs_left(true),
+            (MenuAction::TabsTop, _) => self.set_tabs_left(false),
+            (MenuAction::TabColumnCollapse | MenuAction::TabColumnExpand, _) => {
+                self.toggle_tab_column()
+            }
             (MenuAction::MoveToNewWindow, Target::Tab(id) | Target::BrowseTab(id)) => {
                 self.move_tab_to_new_window(*id, None)
             }

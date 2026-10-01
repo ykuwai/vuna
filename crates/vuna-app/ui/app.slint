@@ -11,6 +11,7 @@ import { SettingsMenu, MenuItem } from "settings.slint";
 import { StartScreen } from "start.slint";
 import { RecentItem, FolderSection, SidebarDevice, SidebarFolder, FolderTile, Crumb } from "types.slint";
 import { TitleBar } from "titlebar.slint";
+import { TabColumn } from "tabcolumn.slint";
 import { ResizeBorders } from "resize.slint";
 import { TabDrag, TabItem, TabSlot } from "tabslot.slint";
 import { SuggestPopup, SuggestItem } from "suggest.slint";
@@ -89,6 +90,12 @@ export component AppWindow inherits Window {
     // Bumped when the page in front changes identity (D-063), to fade its content in.
     in-out property <int> home-fade-serial;
     in property <int> tab-active-row: -1;   // the visible tab's row in tab-items
+    // Tabs down the left edge instead of along the top (D-092), and the column as an icon rail.
+    // Rust sets them in every window from the settings.
+    in-out property <bool> tabs-left;
+    in-out property <bool> tab-col-collapsed;
+    callback toggle-tab-col;
+    callback set-tabs-left(bool);
     in property <bool> controls-visible: true;
     in property <bool> cursor-hidden;
     in property <bool> drop-hover;          // files are being dragged over the window
@@ -265,17 +272,24 @@ export component AppWindow inherits Window {
     in-out property <length> sidebar-width: 232px;
     property <bool> sidebar-resizing;
     callback sidebar-resized(length);
+    // The tab column (D-092) stands at the very left edge, left of the sidebar, over a video too
+    // (the tabs stay in reach), and only in full screen is it gone. Its width glides when it is
+    // folded to the rail, and is direct otherwise (a change of the setting, full screen).
+    property <length> tab-col-width: root.tab-col-collapsed ? 48px : 220px;
+    animate tab-col-width { duration: Theme.hover; easing: Ease.standard; }
+    out property <length> tab-col-shown: root.tabs-left && !root.fullscreen ? root.tab-col-width : 0px;
     // The room the sidebar takes from the page: none over a video.
     property <length> browse-inset: root.fullscreen ? 0px : root.sidebar-rail ? 72px : root.sidebar-width;
-    out property <length> left-inset: root.has-media ? 0px : root.browse-inset;
+    out property <length> left-inset: root.tab-col-shown + (root.has-media ? 0px : root.browse-inset);
     property <length> browse-shown: root.browse-inset;
     // Almost direct while dragging (a snap to the rail still glides), the usual ease otherwise.
     animate browse-shown { duration: root.sidebar-resizing ? 60ms : Theme.hover; easing: Ease.standard; }
     // A switch to or from a video tab is direct, so the video never resizes step by step.
-    property <length> left-shown: root.has-media ? 0px : root.browse-shown;
+    property <length> left-shown: root.tab-col-shown + (root.has-media ? 0px : root.browse-shown);
     out property <length> video-shown-width: root.width - root.left-shown - root.panel-shown;
     // The title bar's two rows: tabs (36px) and toolbar (48px), D-057. A video tab leaves out
-    // the toolbar row (D-061), so the picture reaches up to the tabs.
+    // the toolbar row (D-061), so the picture reaches up to the tabs. With the tabs in the column
+    // it is one row of 40px, whatever is in front.
     out property <length> top-inset: root.fullscreen ? 0px : titlebar.height;
 
     // ---- to Rust ----
@@ -717,6 +731,8 @@ export component AppWindow inherits Window {
     // ---- scrim behind the sidebar while it is over a video ----
     sidebar-scrim := Rectangle {
         visible: root.has-media && (root.video-sidebar-on || self.opacity > 0);
+        x: root.tab-col-shown;
+        width: root.width - root.tab-col-shown;
         y: root.top-inset;
         height: root.height - root.top-inset;
         background: Theme.over-scrim.transparentize(0.4);
@@ -733,13 +749,15 @@ export component AppWindow inherits Window {
     }
 
     // ---- left sidebar (Home; over the video on Ctrl+B) ----
+    // How far left of its place the sidebar waits over a video (it comes from behind the tab column).
+    property <length> sidebar-off: root.has-media && !root.video-sidebar-on ? -sidebar.width - 12px : 0px;
+    animate sidebar-off { duration: Theme.hover; easing: Ease.standard; }
     sidebar := AppSidebar {
         // Over a video it sits left of the window until asked for, then slides over the picture.
-        x: root.has-media && !root.video-sidebar-on ? -self.width - 12px : 0px;
-        animate x { duration: Theme.hover; easing: Ease.standard; }
+        x: root.tab-col-shown + root.sidebar-off;
         y: root.top-inset;
         height: root.height - root.top-inset;
-        visible: !root.fullscreen && (!root.has-media || self.x > -self.width - 12px);
+        visible: !root.fullscreen && (!root.has-media || root.sidebar-off > -self.width - 12px);
         page: root.has-media ? -1 : root.home-page;
         collapsed: root.sidebar-rail;
         expanded-width: root.sidebar-width;
@@ -837,6 +855,53 @@ export component AppWindow inherits Window {
         }
     }
 
+    // ---- tab column (D-092): over the sidebar's slide, under the resize borders ----
+    if root.tabs-left: TabColumn {
+        x: 0px;
+        y: root.top-inset;
+        width: root.tab-col-shown;
+        height: root.height - root.top-inset;
+        visible: !root.fullscreen;
+        tabs: root.tab-items;
+        tab-count: root.tab-count;
+        active-row: root.tab-active-row;
+        collapsed: root.tab-col-collapsed;
+        tab-activate(i) => {
+            root.video-sidebar-open = false;
+            root.tab-activate(i);
+            keys.focus();
+        }
+        tab-menu(i, x, y) => {
+            root.menu-request("tab", i, 0, x, y);
+        }
+        tab-close(i) => {
+            root.tab-close(i);
+            keys.focus();
+        }
+        tab-mute(i) => {
+            root.tab-mute(i);
+            keys.focus();
+        }
+        tab-tear-off(i, x, y) => {
+            root.tab-tear-off(i, x, y);
+            keys.focus();
+        }
+        tab-tearing(tearing) => {
+            root.tab-tearing(tearing);
+        }
+        new-tab => {
+            root.new-tab();
+            keys.focus();
+        }
+        toggle-collapsed => {
+            root.toggle-tab-col();
+            keys.focus();
+        }
+        bar-menu(x, y) => {
+            root.menu-request("tabbar", 0, 0, x, y);
+        }
+    }
+
     // ---- title bar (replaces the OS frame) ----
     titlebar := TitleBar {
         y: 0;
@@ -849,6 +914,10 @@ export component AppWindow inherits Window {
         tab-count: root.tab-count;
         active-row: root.tab-active-row;
         compact: root.has-media;
+        vertical: root.tabs-left;
+        bar-menu(x, y) => {
+            root.menu-request("tabbar", 0, 0, x, y);
+        }
         open-settings => {
             root.prefs-open = true;
         }
@@ -978,6 +1047,10 @@ export component AppWindow inherits Window {
     prefs := Preferences {
         open: root.prefs-open;
         theme-mode: root.theme-mode;
+        tabs-left: root.tabs-left;
+        set-tabs-left(left) => {
+            root.set-tabs-left(left);
+        }
         zoom-percent: root.zoom-percent;
         accents: root.accent-choices;
         claude-command: root.mcp-command;

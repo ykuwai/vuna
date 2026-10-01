@@ -28,6 +28,28 @@ pub struct StripEntry {
 }
 
 impl App {
+    /// Whether the tabs stand in a column down the left edge (D-092).
+    pub fn tabs_left(&self) -> bool {
+        self.prefs.borrow().tabs_left
+    }
+
+    /// Settings, the palette and the tab bar's menu: the tabs along the top or down the left
+    /// edge, in every window (a setting of the app, D-062).
+    pub fn set_tabs_left(&mut self, left: bool) {
+        if self.tabs_left() == left {
+            return;
+        }
+        crate::prefs::update(&self.prefs, |p| p.tabs_left = left);
+        crate::windows::each_ui(|ui| ui.set_tabs_left(left));
+    }
+
+    /// The column's toggle: the full column or the rail of icons, in every window.
+    pub fn toggle_tab_column(&mut self) {
+        let collapsed = !self.prefs.borrow().tab_column_collapsed;
+        crate::prefs::update(&self.prefs, |p| p.tab_column_collapsed = collapsed);
+        crate::windows::each_ui(|ui| ui.set_tab_col_collapsed(collapsed));
+    }
+
     /// Goes to `page` in the browse tab in front (or the one seen last while a video shows), as
     /// a new entry of its history. The caller brings the tab forward.
     pub(super) fn navigate_front(&mut self, page: Page) {

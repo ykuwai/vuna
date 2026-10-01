@@ -4,7 +4,7 @@
 // the top of the window, as the tips are, so no panel clips it.
 
 import { Theme } from "theme.slint";
-import { Icon, Icons } from "icons.slint";
+import { Icon, Icons, KindIcon } from "icons.slint";
 
 export global TabCard {
     // The tab being pointed at (its id in Rust) and its rectangle in window coordinates.
@@ -13,6 +13,8 @@ export global TabCard {
     in-out property <length> ay;
     in-out property <length> aw;
     in-out property <length> ah;
+    // The tab is a row of the tab column (D-092): the card sits to its right, not below it.
+    in-out property <bool> beside;
     // Asked for, and the rest before it shows is still running / over.
     in-out property <bool> pending;
     in-out property <bool> shown;
@@ -33,7 +35,8 @@ export global TabCard {
     // The card went away: what Rust made for it can be dropped.
     callback closed;
 
-    public function enter(id: int, x: length, y: length, w: length, h: length) {
+    public function enter(id: int, x: length, y: length, w: length, h: length, beside: bool) {
+        root.beside = beside;
         root.ax = x;
         root.ay = y;
         root.aw = w;
@@ -90,8 +93,8 @@ export component TabCardLayer inherits Rectangle {
         property <length> pic-h: self.w * (1 / max(0.5, TabCard.aspect));
         height: self.video ? self.pic-h + 74px : TabCard.detail == "" ? 48px : 64px;
         width: self.w;
-        x: max(6px, min(TabCard.ax + TabCard.aw / 2 - self.w / 2, root.width - self.w - 6px));
-        y: min(TabCard.ay + TabCard.ah + 6px, root.height - self.height - 6px);
+        x: TabCard.beside ? max(6px, min(TabCard.ax + TabCard.aw + 6px, root.width - self.w - 6px)) : max(6px, min(TabCard.ax + TabCard.aw / 2 - self.w / 2, root.width - self.w - 6px));
+        y: TabCard.beside ? max(6px, min(TabCard.ay - 8px, root.height - self.height - 6px)) : min(TabCard.ay + TabCard.ah + 6px, root.height - self.height - 6px);
         border-radius: Theme.radius-card;
         background: Theme.menu;
         border-width: 1px;
@@ -156,7 +159,7 @@ export component TabCardLayer inherits Rectangle {
             Icon {
                 y: (parent.height - self.height) / 2;
                 size: 20px;
-                source: TabCard.kind == 1 ? Icons.home : TabCard.kind == 2 ? Icons.library : TabCard.kind == 3 ? Icons.history : TabCard.kind == 4 ? Icons.star : TabCard.kind == 5 ? Icons.folder : TabCard.kind == 6 ? Icons.playlist : TabCard.kind == 8 ? Icons.duplicates-fill : Icons.search;
+                source: KindIcon.of(TabCard.kind);
                 colorize: Theme.text-soft;
             }
             VerticalLayout {

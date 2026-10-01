@@ -1,0 +1,439 @@
+// The tab column (D-092): the tabs listed down the left edge of the window, an option next to the
+// strip in the title bar. Expanded it shows icon, name, speaker and close button of each tab;
+// collapsed it is a rail of icons. Rows are the same `TabItem`s as the strip's and are dragged
+// by the same code (tabdrive.rs), along the y axis.
+
+import { Ease, Theme } from "theme.slint";
+import { Icon, Icons, KindIcon } from "icons.slint";
+import { TabCard } from "tabcard.slint";
+import { TabDrag, TabItem } from "tabslot.slint";
+import { Tip, TipState } from "tip.slint";
+
+// One tab of the column: a row `row-h` tall, shaped like the slot of the strip. A new tab grows
+// in from nothing and a closed one shrinks away while the rows below slide up; the contents are
+// laid out for the settled size and only clipped meanwhile.
+export component TabRow inherits Rectangle {
+    in property <TabItem> item;
+    in property <bool> collapsed;
+    in property <length> row-h: 36px;
+    callback activate;
+    callback close(bool);           // true when closed with the pointer (close button, middle click)
+    callback menu(length, length);
+    callback toggle-mute;
+    // Where Rust does not drive the drag (TabDrag.native is false): dragged out of the column
+    // sideways and let go, the tab leaves for a new window.
+    callback tear-off(length, length);
+    callback tearing-changed(bool);
+    out property <bool> hovered: ta.has-hover || close-ta.has-hover || mute-ta.has-hover;
+    property <bool> tearing;
+    // Where the row is drawn (see `TabItem`): the carried row follows the pointer, the others
+    // slide aside to make room.
+    property <length> lead: root.item.gap;
+    animate lead {
+        duration: root.item.instant ? 0ms : Theme.tab-motion;
+        easing: Ease.tab;
+    }
+    property <length> off: root.item.offset;
+    animate off {
+        duration: root.item.instant || root.item.mode == 1 ? 0ms : Theme.tab-motion;
+        easing: Ease.tab;
+    }
+    property <length> top: root.lead + root.off;
+    changed tearing => {
+        root.tearing-changed(self.tearing);
+    }
+
+    property <length> inner-h: root.row-h - 4px;
+    property <length> full: max(0px, root.width - 12px);
+    // Room on the right of the name: the close button, and the speaker when there is one.
+    property <length> right-w: (root.item.closable ? 28px : 8px) + (root.item.playing || root.item.muted ? 24px : 0px);
+    property <bool> born: root.item.settled;
+    property <float> shown: root.born && !root.item.closing ? 1 : 0;
+    animate shown {
+        duration: Theme.tab-motion;
+        easing: Ease.tab;
+    }
+    init => {
+        // As in the strip: evaluated once at zero so that a new tab grows in.
+        if root.shown >= 0 {
+            root.born = true;
+        }
+    }
+
+    height: root.row-h * root.shown + root.lead;
+    z: root.item.mode == 1 ? 10 : 0;
+    clip: root.shown < 1 && root.off == 0 && root.item.mode != 1;
+
+    shape := Rectangle {
+        x: 6px;
+        y: root.top + 2px;
+        width: root.full;
+        height: root.inner-h * root.shown;
+        border-radius: min(8px, self.height / 2);
+        background: root.item.active ? Theme.toolbar : root.hovered ? Theme.tab-hover : transparent;
+        animate background { duration: Theme.quick; }
+        opacity: root.item.closing ? 0 : 1;
+        animate opacity {
+            duration: Theme.tab-motion;
+            easing: Ease.decelerate;
+        }
+    }
+    pill := Rectangle {
+        x: 6px;
+        y: root.top + 2px;
+        width: root.full;
+        height: root.inner-h * root.shown;
+        clip: true;
+        // Faded while it is being torn off: letting go now takes it to a new window.
+        opacity: root.item.closing ? 0 : root.tearing || root.item.mode == 2 ? 0.45 : 1;
+        animate opacity {
+            duration: Theme.tab-motion;
+            easing: Ease.decelerate;
+        }
+        ta := TouchArea {
+            x: 0;
+            y: 0;
+            width: root.full;
+            height: root.inner-h;
+            enabled: !root.item.closing;
+            accessible-role: tab;
+            accessible-label: root.item.title;
+            accessible-action-default => {
+                root.activate();
+            }
+            clicked => {
+                root.activate();
+            }
+            moved => {
+                if self.pressed && root.item.closable {
+                    root.tearing = !TabDrag.native && (self.mouse-x > root.full + 40px || self.mouse-x < -40px);
+                }
+            }
+            // A press ends the card until the pointer has left and come back.
+            changed pressed => {
+                if self.pressed {
+                    root.card-dismissed = true;
+                    TabCard.leave(root.item.id);
+                    TabDrag.begin(root.item.id, self.mouse-x, self.mouse-y);
+                }
+            }
+            pointer-event(e) => {
+                if e.button == PointerEventButton.middle && e.kind == PointerEventKind.up {
+                    root.close(true);
+                }
+                if e.button == PointerEventButton.left && e.kind == PointerEventKind.up && root.tearing {
+                    root.tearing = false;
+                    if !TabDrag.native {
+                        root.tear-off(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                    }
+                }
+                if e.kind == PointerEventKind.cancel {
+                    root.tearing = false;
+                }
+                if e.button == PointerEventButton.right && e.kind == PointerEventKind.up {
+                    root.menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                }
+            }
+        }
+        // The rail has no room for names: the tab in front says its name in a tip beside the
+        // row; the others show the preview card, which names them too.
+        Tip {
+            hover: ta.has-hover && root.item.active && !root.item.closing;
+            pressed: ta.pressed;
+            text: root.item.title;
+            side: 2;
+        }
+        // The line on the tab in front, at the row's left edge.
+        Rectangle {
+            visible: root.item.active && !root.item.closing;
+            x: 0px;
+            y: (root.inner-h - self.height) / 2;
+            width: 3px;
+            height: 16px;
+            border-radius: 1.5px;
+            background: Theme.accent-ink;
+        }
+        Icon {
+            x: 10px;
+            y: (root.inner-h - self.height) / 2;
+            size: 16px;
+            source: KindIcon.of(root.item.kind);
+            colorize: root.item.active ? Theme.accent-ink : Theme.text-soft;
+        }
+        // In the rail a tab that plays sound (or is muted) wears a small speaker on its icon.
+        Rectangle {
+            visible: root.collapsed && (root.item.playing || root.item.muted);
+            x: 20px;
+            y: 15px;
+            width: 14px;
+            height: 14px;
+            border-radius: 7px;
+            background: root.item.active ? Theme.toolbar : Theme.strip;
+            Icon {
+                source: root.item.muted ? Icons.volume-off : Icons.volume-up;
+                size: 10px;
+                colorize: root.item.muted ? Theme.text-faint : Theme.accent-ink;
+            }
+        }
+        label := Text {
+            visible: !root.collapsed;
+            x: 34px;
+            width: max(0px, root.full - self.x - root.right-w);
+            height: root.inner-h;
+            text: root.item.title;
+            color: root.item.active ? Theme.text : Theme.text-muted;
+            font-size: Theme.font-small;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        mute-btn := Rectangle {
+            visible: !root.collapsed && (root.item.playing || root.item.muted);
+            x: root.full - (root.item.closable ? 28px : 8px) - 22px;
+            y: (root.inner-h - 22px) / 2;
+            width: 22px;
+            height: 22px;
+            border-radius: self.height / 2;
+            background: mute-ta.has-hover ? Theme.pressed : transparent;
+            Icon {
+                source: root.item.muted ? Icons.volume-off : Icons.volume-up;
+                size: 16px;
+                colorize: root.item.muted ? Theme.text-faint : Theme.accent-ink;
+            }
+            mute-ta := TouchArea {
+                enabled: (root.item.playing || root.item.muted) && !root.item.closing;
+                accessible-role: button;
+                accessible-label: root.item.muted ? @tr("Unmute this tab") : @tr("Mute this tab");
+                clicked => {
+                    root.toggle-mute();
+                }
+                // A middle click closes the tab wherever it lands on it.
+                pointer-event(e) => {
+                    if e.button == PointerEventButton.middle && e.kind == PointerEventKind.up {
+                        root.close(true);
+                    }
+                }
+            }
+            Tip {
+                hover: mute-ta.has-hover;
+                pressed: mute-ta.pressed;
+                text: root.item.muted ? @tr("Unmute this tab") : @tr("Mute this tab");
+            }
+        }
+        // The close button shows while the row is pointed at, and on the tab in front.
+        close-btn := Rectangle {
+            visible: !root.collapsed && root.item.closable && (root.item.active || root.hovered);
+            x: root.full - 26px;
+            y: (root.inner-h - 22px) / 2;
+            width: 22px;
+            height: 22px;
+            border-radius: self.height / 2;
+            background: close-ta.has-hover ? Theme.pressed : transparent;
+            Icon {
+                source: Icons.close;
+                size: 14px;
+                colorize: Theme.text;
+            }
+            close-ta := TouchArea {
+                enabled: !root.item.closing && root.item.closable;
+                accessible-role: button;
+                accessible-label: @tr("Close tab");
+                clicked => {
+                    root.close(true);
+                }
+                pointer-event(e) => {
+                    if e.button == PointerEventButton.middle && e.kind == PointerEventKind.up && root.item.closable {
+                        root.close(true);
+                    }
+                }
+            }
+            Tip {
+                hover: close-ta.has-hover;
+                pressed: close-ta.pressed;
+                text: @tr("Close tab");
+                key: root.item.active ? TipState.cmd + " + W" : "";
+            }
+        }
+    }
+
+    // The preview card (TabCard) beside the row, after the pointer rests here, unless it is the
+    // tab in front.
+    property <bool> card-dismissed;
+    property <bool> card-on: ta.has-hover && !root.item.active && !root.item.closing && !root.card-dismissed;
+    changed card-on => {
+        if self.card-on {
+            TabCard.enter(root.item.id, ta.absolute-position.x, ta.absolute-position.y, root.full, root.inner-h, true);
+        } else {
+            TabCard.leave(root.item.id);
+        }
+    }
+    changed hovered => {
+        if !self.hovered {
+            self.card-dismissed = false;
+        }
+    }
+}
+
+// A round button of the column's header.
+component HeaderButton inherits Rectangle {
+    in property <image> icon;
+    in property <string> tip;
+    in property <string> key;
+    callback clicked;
+    width: 32px;
+    height: 32px;
+    border-radius: Theme.radius-control;
+    background: ta.pressed ? Theme.pressed : ta.has-hover ? Theme.tab-hover : transparent;
+    animate background { duration: Theme.quick; }
+    Icon {
+        source: root.icon;
+        size: 20px;
+        colorize: ta.has-hover ? Theme.text : Theme.text-soft;
+    }
+    ta := TouchArea {
+        accessible-role: button;
+        accessible-label: root.tip;
+        clicked => {
+            root.clicked();
+        }
+    }
+    Tip {
+        hover: ta.has-hover;
+        pressed: ta.pressed;
+        text: root.tip;
+        key: root.key;
+        side: 2;
+    }
+}
+
+export component TabColumn inherits Rectangle {
+    in property <[TabItem]> tabs;
+    in property <int> tab-count;
+    in property <int> active-row: -1;
+    // The icon rail instead of the full column.
+    in property <bool> collapsed;
+    callback tab-activate(int);
+    callback tab-close(int);
+    callback tab-menu(int, length, length);
+    callback tab-mute(int);
+    callback tab-tear-off(int, length, length);
+    callback tab-tearing(bool);
+    callback new-tab;
+    callback toggle-collapsed;
+    // A right click on the header or the empty part: the tab bar's menu.
+    callback bar-menu(length, length);
+    // For finding the rows from Rust (tabdrive.rs): a row's height, where the first row starts
+    // below the top of the column, and how far the rows are scrolled up.
+    out property <length> row-h: TabDrag.row-h;
+    property <length> header-h: root.collapsed ? 76px : 44px;
+    animate header-h {
+        duration: Theme.hover;
+        easing: Ease.standard;
+    }
+    init => {
+        TabDrag.col-header-h = root.header-h;
+        TabDrag.col-scroll = -flick.content-y;
+    }
+    changed header-h => {
+        TabDrag.col-header-h = self.header-h;
+    }
+    background: Theme.strip;
+
+    // Clicks that miss a row stop here, and never reach the video behind.
+    TouchArea {
+        pointer-event(e) => {
+            if e.button == PointerEventButton.right && e.kind == PointerEventKind.up {
+                root.bar-menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            }
+        }
+    }
+    HeaderButton {
+        x: root.collapsed ? (root.width - self.width) / 2 : 8px;
+        y: 6px;
+        icon: Icons.menu;
+        tip: root.collapsed ? @tr("Show the tab names") : @tr("Hide the tab names");
+        clicked => {
+            root.toggle-collapsed();
+        }
+    }
+    HeaderButton {
+        x: root.collapsed ? (root.width - self.width) / 2 : root.width - self.width - 8px;
+        y: root.collapsed ? 40px : 6px;
+        icon: Icons.add;
+        tip: @tr("New tab");
+        key: TipState.cmd + " + T";
+        clicked => {
+            root.new-tab();
+        }
+    }
+
+    // Rows beyond the height scroll with the wheel; the tab in front is kept in view.
+    property <length> list-h: max(0, root.tab-count) * root.row-h + 4px;
+    function reveal() {
+        if root.active-row < 0 {
+            return;
+        }
+        let top = root.active-row * root.row-h;
+        let room = flick.height;
+        let most = min(0px, room - root.list-h);
+        if top < -flick.content-y {
+            flick.content-y = max(most, -top);
+        } else if top + root.row-h > -flick.content-y + room {
+            flick.content-y = max(most, -(top + root.row-h - room));
+        }
+    }
+    changed active-row => {
+        root.reveal();
+    }
+    changed tab-count => {
+        root.reveal();
+    }
+    flick := Flickable {
+        x: 0px;
+        y: root.header-h;
+        width: parent.width;
+        height: max(0px, parent.height - root.header-h);
+        interactive: false;
+        changed content-y => {
+            TabDrag.col-scroll = -self.content-y;
+        }
+        content-width: self.width;
+        // Counted from the tabs, not from the layout: a row that grows in or shrinks away would
+        // otherwise limit how far the list can be scrolled while it moves.
+        content-height: max(self.height, root.list-h + TabDrag.tail-gap);
+        list := VerticalLayout {
+            width: flick.width;
+            alignment: start;
+            for tab[i] in root.tabs: TabRow {
+                item: tab;
+                collapsed: root.collapsed;
+                row-h: root.row-h;
+                activate => {
+                    root.tab-activate(tab.id);
+                }
+                close(pointer) => {
+                    root.tab-close(tab.id);
+                }
+                menu(x, y) => {
+                    root.tab-menu(tab.id, x, y);
+                }
+                toggle-mute => {
+                    root.tab-mute(tab.id);
+                }
+                tear-off(x, y) => {
+                    root.tab-tear-off(tab.id, x, y);
+                }
+                tearing-changed(tearing) => {
+                    root.tab-tearing(tearing);
+                }
+            }
+            // Room for a tab about to join the column at its end (D-090).
+            Rectangle {
+                height: TabDrag.tail-gap;
+                animate height {
+                    duration: Theme.tab-motion;
+                    easing: Ease.tab;
+                }
+            }
+        }
+    }
+}

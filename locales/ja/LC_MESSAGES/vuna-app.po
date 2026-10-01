@@ -1990,3 +1990,67 @@ msgstr "再読み込み"
 msgctxt "FolderPage"
 msgid "This is taking a while to read."
 msgstr "読み込みに時間がかかっています。"
+
+msgctxt "TabRow"
+msgid "Close tab"
+msgstr "タブを閉じる"
+
+msgctxt "TabRow"
+msgid "Mute this tab"
+msgstr "タブをミュート"
+
+msgctxt "TabRow"
+msgid "Unmute this tab"
+msgstr "ミュートを解除"
+
+msgctxt "TabColumn"
+msgid "Show the tab names"
+msgstr "タブの名前を表示"
+
+msgctxt "TabColumn"
+msgid "Hide the tab names"
+msgstr "タブの名前を隠す"
+
+msgctxt "TabColumn"
+msgid "New tab"
+msgstr "新しいタブ"
+
+msgctxt "ContextMenu"
+msgid "Show tabs on the left"
+msgstr "タブを左に表示"
+
+msgctxt "ContextMenu"
+msgid "Show tabs on the top"
+msgstr "タブを上に表示"
+
+msgctxt "ContextMenu"
+msgid "Collapse the tab list"
+msgstr "タブの一覧を畳む"
+
+msgctxt "ContextMenu"
+msgid "Expand the tab list"
+msgstr "タブの一覧を広げる"
+
+msgctxt "PaletteState"
+msgid "Show tabs on the left"
+msgstr "タブを左に表示"
+
+msgctxt "PaletteState"
+msgid "Show tabs on the top"
+msgstr "タブを上に表示"
+
+msgctxt "Preferences"
+msgid "Tab position"
+msgstr "タブの位置"
+
+msgctxt "Preferences"
+msgid "Top"
+msgstr "上"
+
+msgctxt "Preferences"
+msgid "Left"
+msgstr "左"
+
+msgctxt "Preferences"
+msgid "Tabs run along the top of the window, or down the left edge, where they stay in reach over a video too."
+msgstr "タブをウィンドウの上に並べるか、左端に縦に並べます。左端に置くと、動画を見ているときもタブに手が届きます。"

@@ -53,6 +53,8 @@ component WindowButton inherits Rectangle {
 component MoveArea inherits TouchArea {
     callback drag;
     callback toggle-maximize;
+    // A right click, at the pointer's place in the window.
+    callback menu(length, length);
     property <length> press-x;
     property <length> press-y;
     property <bool> dragging;
@@ -61,6 +63,9 @@ component MoveArea inherits TouchArea {
             self.press-x = self.mouse-x;
             self.press-y = self.mouse-y;
             self.dragging = false;
+        }
+        if e.button == PointerEventButton.right && e.kind == PointerEventKind.up {
+            root.menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
         }
     }
     moved => {
@@ -83,6 +88,9 @@ export component TitleBar inherits Rectangle {
     in property <int> active-row: -1;      // row of the visible tab in `tabs`, -1 when none
     /// A video is in front: the toolbar row is left out and only the tab strip remains (D-061).
     in property <bool> compact;
+    /// The tabs are in the column down the left edge (D-092): the title bar is one slim row with
+    /// the search box in it, and the strip is left out.
+    in property <bool> vertical;
     /// Narrow caption cells with smaller glyphs (Linux) instead of the wide Windows-style ones.
     in property <bool> narrow-caption;
     in-out property <string> search-text;
@@ -112,6 +120,8 @@ export component TitleBar inherits Rectangle {
     callback tab-tear-off(int, length, length);   // by tab id, where the pointer let go
     callback tab-tearing(bool);                   // a tab is carried past the tear-off distance
     callback new-tab;
+    // A right click on the empty part of the tab strip.
+    callback bar-menu(length, length);
     callback drag;
     callback minimize <=> min-btn.clicked;
     callback toggle-maximize <=> max-btn.clicked;
@@ -121,13 +131,16 @@ export component TitleBar inherits Rectangle {
     // Two rows, like a browser (D-057): the tab strip on top with the window buttons, and
     // below it the toolbar with the search box in the middle and the buttons at the right.
     // The active tab has the toolbar's color, so it runs into the toolbar row.
-    out property <length> strip-h: 36px;
+    out property <length> strip-h: root.vertical ? 40px : 36px;
     out property <length> tool-h: 48px;
-    height: root.strip-h + (root.compact ? 0px : root.tool-h);
+    // The toolbar row: below the strip, or, with the tabs in the column, the only row.
+    property <length> tool-y: root.vertical ? 0px : root.strip-h;
+    property <length> bar-h: root.vertical ? root.strip-h : root.tool-h;
+    height: root.vertical ? root.strip-h : root.strip-h + (root.compact ? 0px : root.tool-h);
     background: Theme.strip;
 
     toolbar-bg := Rectangle {
-        visible: !root.compact;
+        visible: !root.compact && !root.vertical;
         y: root.strip-h;
         height: root.tool-h;
         background: Theme.toolbar;
@@ -141,6 +154,11 @@ export component TitleBar inherits Rectangle {
 
     // Dragging the empty part of either row moves the window; double-click maximizes.
     drag-area := MoveArea {
+        menu(x, y) => {
+            if !root.vertical && y < root.strip-h {
+                root.bar-menu(x, y);
+            }
+        }
         drag => {
             root.drag();
         }
@@ -153,7 +171,8 @@ export component TitleBar inherits Rectangle {
     // The search box is centered on the window and can only be squeezed by those buttons: idle
     // it is narrow and grows with the window (`idle-w`), focused it widens (`wide-w`). Under
     // 180px there is no box, only the magnifier button next to the buttons.
-    property <length> right-w: tool-row.preferred-width + 12px;
+    // With the tabs in the column the window buttons share the row, so they are at the right too.
+    property <length> right-w: tool-row.preferred-width + 12px + (root.vertical ? root.caption-w : 0px);
     property <length> box-avail: root.width - 2 * (root.right-w + 8px);
     property <bool> search-compact: root.box-avail < 180px;
     property <length> idle-w: min(root.box-avail, clamp(root.width * 0.3, 220px, 340px));
@@ -182,7 +201,7 @@ export component TitleBar inherits Rectangle {
     // (D-058). It takes the whole width up to the window buttons (it sits in the bottom 30px
     // of the row; the 6px above stay the window's top resize edge). The "+" follows the last
     // tab and stays at the right end once the tabs fill the strip.
-    HorizontalLayout {
+    if !root.vertical: HorizontalLayout {
         x: 0px;
         y: root.strip-h - 30px;
         width: root.strip-right;
@@ -237,6 +256,9 @@ export component TitleBar inherits Rectangle {
                         if !self.has-hover {
                             zone.held-count = 0;
                         }
+                    }
+                    menu(x, y) => {
+                        root.bar-menu(x, y);
                     }
                     drag => {
                         root.drag();
@@ -324,10 +346,10 @@ export component TitleBar inherits Rectangle {
     // pill over the video, D-061.)
     tool-row := HorizontalLayout {
         visible: !root.compact;
-        x: root.width - self.preferred-width - 12px;
-        y: root.strip-h;
+        x: root.width - self.preferred-width - 12px - (root.vertical ? root.caption-w : 0px);
+        y: root.tool-y;
         width: self.preferred-width;
-        height: root.tool-h;
+        height: root.bar-h;
         spacing: Theme.gap-xs;
         // App settings (appearance, AI assistants)
         gear-btn := Rectangle {
@@ -374,7 +396,7 @@ export component TitleBar inherits Rectangle {
     }
     search := SearchBox {
         visible: !root.compact;
-        y: root.strip-h + (root.tool-h - self.height) / 2;
+        y: root.tool-y + (root.bar-h - self.height) / 2;
         x: root.search-x;
         width: root.search-w;
         // The bar follows the window's size: no easing while it is resized.

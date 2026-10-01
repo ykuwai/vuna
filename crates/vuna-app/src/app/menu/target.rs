@@ -40,6 +40,8 @@ pub enum Target {
     Tab(TabId),
     /// A browse tab in the strip (D-056).
     BrowseTab(TabId),
+    /// The empty part of the tab strip, or the tab column (D-092).
+    TabBar,
     /// A folder in the sidebar tree.
     Tree(PathBuf),
     /// A playlist in the sidebar.
@@ -221,6 +223,7 @@ impl App {
                 }
                 Some(PanelList::Queue) | None => Target::Queued(self.queue.get(index)?.clone()),
             },
+            MenuKind::TabBar => Target::TabBar,
             // The strip names tabs by id (see `view::tabs::sync_tabs`).
             MenuKind::Tab => match self.open_tab_by_id(a as TabId) {
                 Some(i) => Target::Tab(self.tabs[i].id),
@@ -288,6 +291,7 @@ impl App {
             Target::Chapter { .. }
             | Target::Playlist(_)
             | Target::BrowseTab(_)
+            | Target::TabBar
             | Target::AddFolder(_)
             | Target::RailFolders(_)
             | Target::RailPlaylists(_)
@@ -442,6 +446,7 @@ impl App {
             Target::Chapter { time, bookmark } => self.chapter_items(*time, *bookmark),
             Target::Tab(id) => self.tab_items(*id),
             Target::BrowseTab(_) => self.browse_tab_items(),
+            Target::TabBar => self.tab_bar_items(),
             Target::HomeFolder(_) => {
                 let Some(dir) = path else { return Vec::new() };
                 let mut items = vec![
@@ -644,6 +649,25 @@ impl App {
         if self.tabs.get(i).is_some_and(|t| t.path.is_some()) {
             items.push(after_line(MenuAction::CopyPath));
             items.push(item(MenuAction::Reveal));
+        }
+        items
+    }
+
+    /// The tab strip's empty part and the column's header: a tab, a window, where the tabs go.
+    fn tab_bar_items(&self) -> Vec<ContextItem> {
+        let left = self.tabs_left();
+        let mut items = vec![item(MenuAction::NewTab), item(MenuAction::NewWindow)];
+        items.push(after_line(if left {
+            MenuAction::TabsTop
+        } else {
+            MenuAction::TabsLeft
+        }));
+        if left {
+            items.push(item(if self.prefs.borrow().tab_column_collapsed {
+                MenuAction::TabColumnExpand
+            } else {
+                MenuAction::TabColumnCollapse
+            }));
         }
         items
     }

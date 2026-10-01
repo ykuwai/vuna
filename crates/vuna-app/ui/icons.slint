@@ -90,6 +90,21 @@ export global Icons {
 // truncated physical size and then stretches it to the element, so a size like 22px at a scale of
 // 1.25 (27.5) draws a 27 px bitmap over 27.5 px and looks soft. The 0.002 keeps the float error
 // of `n phx * scale` from truncating to n - 1 (the stretch it leaves cannot be seen).
+// The icon of a tab by its `kind` (TabItem.kind, TabCard.kind): 0 a video, else the browse page.
+export global KindIcon {
+    public pure function of(kind: int) -> image {
+        if kind == 0 { return Icons.movie; }
+        if kind == 1 { return Icons.home; }
+        if kind == 2 { return Icons.library; }
+        if kind == 3 { return Icons.history; }
+        if kind == 4 { return Icons.star; }
+        if kind == 5 { return Icons.folder; }
+        if kind == 6 { return Icons.playlist; }
+        if kind == 8 { return Icons.duplicates-fill; }
+        return Icons.search;
+    }
+}
+
 export component Icon inherits Image {
     in property <length> size: 20px;
     width: (max(1, round(root.size / 1phx)) + 0.002) * 1phx;

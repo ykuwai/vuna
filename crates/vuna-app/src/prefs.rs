@@ -41,6 +41,11 @@ pub struct Prefs {
     /// The named order of the player's "same folder" list, by folder path, when it is not by
     /// name. A folder the user reordered by hand has its order in the library instead.
     pub panel_sorts: Sorts,
+    /// Settings → "Tab position" is Left: the tabs stand in a column down the left edge instead
+    /// of along the top (D-092).
+    pub tabs_left: bool,
+    /// The tab column is folded to the rail of icons.
+    pub tab_column_collapsed: bool,
 }
 
 /// The sort remembered for `dir` in `map` (by name unless another one was picked).

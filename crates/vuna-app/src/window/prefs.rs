@@ -104,6 +104,10 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>, shared: &Rc<Shared>) 
         let on = !app.autoplay_on();
         app.set_autoplay(on);
     });
+    ui.set_tabs_left(prefs.borrow().tabs_left);
+    ui.set_tab_col_collapsed(prefs.borrow().tab_column_collapsed);
+    on!(app, ui.on_set_tabs_left, |a, left| a.set_tabs_left(left));
+    on!(app, ui.on_toggle_tab_col, |a| a.toggle_tab_column());
     ui.set_tidy_folders(!prefs.borrow().tidy_folders_off);
     let a = app.clone();
     ui.on_toggle_tidy_folders(move || {
