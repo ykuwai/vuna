@@ -113,7 +113,8 @@ impl App {
         tab.path = Some(path.clone());
         tab.open_paused = background;
         let tab_id = tab.id;
-        crate::spawn::named("vuna-open-prepare", move || {
+        // A worker that cannot start would leave the tab "opening" for ever.
+        let spawned = crate::spawn::named("vuna-open-prepare", move || {
             let mut ready = prepare_open(tab_id, path, library.as_deref());
             if start.is_some() {
                 ready.start = start;
@@ -121,6 +122,9 @@ impl App {
             pending.locked().push(ready);
             notify::tick(&ui);
         });
+        if !spawned {
+            self.tabs[index].opening = None;
+        }
     }
 
     /// Opens `path` in a new tab without switching to it, like a middle click on a link

@@ -175,7 +175,12 @@ pub fn start(
     DRAGGING.store(true, Ordering::Release);
     let id = inner.state.locked().drag_id;
     let bg = inner.clone();
-    crate::spawn::try_named("xdnd-poll", move || bg.poll(id))?;
+    // Without the poll thread (the safety net) the drag is not started: nothing would end it.
+    if let Err(e) = crate::spawn::try_named("xdnd-poll", move || bg.poll(id)) {
+        DRAGGING.store(false, Ordering::Release);
+        inner.abort();
+        return Err(e.into());
+    }
     Ok(Outcome::Running)
 }
 

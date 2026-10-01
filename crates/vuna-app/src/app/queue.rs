@@ -58,7 +58,8 @@ impl App {
         let running = self.thumb_worker.clone();
         let thumbs = self.sibling_thumbs.clone();
         let ui = self.ui.clone();
-        crate::spawn::named("vuna-sibling-thumbs", move || {
+        let guard = self.thumb_worker.clone();
+        crate::spawn::named_guarded(&guard, "vuna-sibling-thumbs", move || {
             loop {
                 let next = jobs.locked().pop_front();
                 let Some(path) = next else {

@@ -86,7 +86,8 @@ impl App {
         let library = self.library.clone();
         let pending = self.pending_autoplay.clone();
         let ui = self.ui.clone();
-        crate::spawn::named("vuna-autoplay-next", move || {
+        // A worker that cannot start would leave the tab waiting for a choice for ever.
+        let spawned = crate::spawn::named("vuna-autoplay-next", move || {
             let list = folder::list_folder(library.as_deref(), &dir, sort, Some(&from));
             // The listing has already left out the videos marked not interested (D-034).
             let next = folder::next_in_folder(
@@ -103,6 +104,9 @@ impl App {
             });
             super::notify::tick(&ui);
         });
+        if !spawned {
+            self.tabs[index].autoplay_pending = false;
+        }
     }
 
     fn push_chosen(&mut self, tab: TabId, from: PathBuf, next: Option<PathBuf>) {
