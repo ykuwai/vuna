@@ -32,6 +32,7 @@ export component StartScreen inherits Rectangle {
     in property <[FolderTile]> page-folders;  // a folder page's subfolders
     in property <[Crumb]> page-crumbs;        // a folder page's breadcrumb
     in property <bool> page-loading;          // the page's lists are still being read
+    in property <bool> has-folders;           // the sidebar has a folder (the search results page says so)
     in property <bool> page-gone;             // the folder's drive was taken out (D-085)
     in property <string> page-gone-name;
     callback reload-page;
@@ -402,6 +403,7 @@ export component StartScreen inherits Rectangle {
                     page-videos: root.page-videos;
                     page-title: root.page-title;
                     page-loading: root.page-loading;
+                    has-folders: root.has-folders;
                     search-selected: root.search-selected;
                     search-active: root.search-active;
                     result-thumb: root.result-thumb;

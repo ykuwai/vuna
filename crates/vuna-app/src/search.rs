@@ -3,7 +3,10 @@
 //!
 //! The sidebar folders are walked once into a small in-memory index (file paths only) that
 //! later keystrokes reuse. The walk is bounded (depth, count, time), follows no symlinks,
-//! skips hidden and unreadable folders, and is rebuilt when the folders change or it gets old.
+//! skips hidden, system and unreadable folders, and is rebuilt when the folders change. While
+//! the file watcher (`watch.rs`) holds a watch on every folder, the index is kept up to date by
+//! inserting and removing the changed paths ([`apply`]); only without it does the index age
+//! and get walked again (and as a safety net, after half an hour anyway).
 
 use crate::app::is_video_file;
 use crate::folder::{
@@ -11,24 +14,31 @@ use crate::folder::{
 };
 use crate::home::{NotInterested, VideoEntry, file_entry, known_entries};
 use crate::sync::MutexExt;
+use crate::watch::Change;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex, TryLockError};
 use std::time::{Duration, Instant};
 use vuna_library::{Candidate, Facts, KnownMedia, Library, SearchFilter};
 
 /// Results shown at most.
 pub const MAX_RESULTS: usize = 120;
 /// Folder levels below a sidebar folder that are searched.
-const MAX_DEPTH: usize = 12;
+pub const MAX_DEPTH: usize = 12;
 /// Files and folders the walk looks at before it stops (a sidebar folder can be a whole drive).
 const MAX_ENTRIES: usize = 60_000;
 /// How long one walk may take.
 const MAX_WALK: Duration = Duration::from_secs(3);
 /// How long an index is reused before it is walked again (files come and go).
 const INDEX_TTL: Duration = Duration::from_secs(60);
+/// How long an index that the watcher keeps current is trusted before the next search walks it
+/// again anyway: a folder on a network drive does not tell this machine about other machines'
+/// changes, and a lost notification must not stay wrong for good.
+const LIVE_TTL: Duration = Duration::from_secs(30 * 60);
 
 /// A file found in a sidebar folder, with its path as it is matched: lowercased and folded,
 /// from the sidebar folder's own name down (so a folder name finds everything inside it).
+#[derive(Clone)]
 struct Indexed {
     path: PathBuf,
     /// Folded file name (without the folders).
@@ -39,9 +49,29 @@ struct Indexed {
 
 struct Index {
     roots: Vec<PathBuf>,
+    /// The folders the walk started from (canonical, outermost only) with the sidebar name each
+    /// is matched under, to give a path found later the same key a walk would.
+    bases: Vec<(PathBuf, String)>,
     built: Instant,
     files: Arc<Vec<Indexed>>,
+    /// The watcher held a watch on every folder from before the walk, and the walk saw all of
+    /// them: the index is kept current without walking again.
+    live: bool,
 }
+
+impl Index {
+    fn is_fresh(&self, roots: &[PathBuf]) -> bool {
+        self.roots == roots
+            && !RESCAN.load(Ordering::Acquire)
+            && ((self.live && crate::watch::is_complete() && self.built.elapsed() < LIVE_TTL)
+                || self.built.elapsed() < INDEX_TTL)
+    }
+}
+
+/// Changes the watcher reported while the index was locked by a walk; applied when it is done.
+static PENDING: Mutex<Vec<Change>> = Mutex::new(Vec::new());
+/// Events were lost: the next search walks again.
+static RESCAN: AtomicBool = AtomicBool::new(false);
 
 /// The one index; held locked while it is being built, so a keystroke arriving meanwhile
 /// waits for that walk instead of starting another one.
@@ -339,29 +369,144 @@ pub fn warm(roots: Vec<PathBuf>) {
     });
 }
 
-/// The index of `roots`, walking them if there is none yet, it is for other folders, or old.
+/// The index of `roots`, walking them if there is none yet, it is for other folders, or it is
+/// not kept current and old.
 fn index_for(roots: &[PathBuf]) -> Arc<Vec<Indexed>> {
     let mut slot = INDEX.locked();
     if let Some(index) = slot.as_ref()
-        && index.roots == roots
-        && index.built.elapsed() < INDEX_TTL
+        && index.is_fresh(roots)
     {
         return index.files.clone();
     }
-    let files = Arc::new(walk(roots));
-    *slot = Some(Index {
+    // Watches first, so that nothing that happens during the walk is missed: it reaches the
+    // index afterwards, and a path seen twice is listed once.
+    crate::watch::ensure(roots);
+    let watched = crate::watch::is_complete();
+    RESCAN.store(false, Ordering::Release);
+    let walked = walk_all(roots);
+    let mut index = Index {
         roots: roots.to_vec(),
+        bases: walked.bases,
         built: Instant::now(),
-        files: files.clone(),
-    });
+        files: Arc::new(walked.files),
+        live: watched && walked.complete,
+    };
+    let queued = std::mem::take(&mut *PENDING.locked());
+    apply_to(&mut index, &queued);
+    let files = index.files.clone();
+    *slot = Some(index);
     files
 }
 
-/// Video files under `roots` (breadth first, so a huge tree still yields its upper folders).
-fn walk(roots: &[PathBuf]) -> Vec<Indexed> {
+/// Updates the index for what the watcher saw, without walking: `Added` files are inserted,
+/// `Removed` paths take everything under them out, a folder that appeared is walked on its own.
+/// Returns whether the index may have changed. Never waits for a walk that is running: the
+/// changes are kept and applied when it is done.
+pub fn apply(changes: &[Change]) -> bool {
+    if changes.iter().any(|c| matches!(c, Change::Rescan)) {
+        RESCAN.store(true, Ordering::Release);
+        return true;
+    }
+    let mut slot = match INDEX.try_lock() {
+        Ok(slot) => slot,
+        Err(TryLockError::Poisoned(p)) => p.into_inner(),
+        Err(TryLockError::WouldBlock) => {
+            PENDING.locked().extend_from_slice(changes);
+            return true;
+        }
+    };
+    slot.as_mut().is_some_and(|index| apply_to(index, changes))
+}
+
+fn apply_to(index: &mut Index, changes: &[Change]) -> bool {
+    use std::collections::HashSet;
+    let mut changed = false;
+    // The paths listed, built when first needed and dropped when a removal makes it stale.
+    let mut have: Option<HashSet<PathBuf>> = None;
     let started = Instant::now();
-    let mut out = Vec::new();
+    for change in changes {
+        match change {
+            Change::Removed(path) => {
+                if index.files.iter().any(|f| f.path.starts_with(path)) {
+                    Arc::make_mut(&mut index.files).retain(|f| !f.path.starts_with(path));
+                    have = None;
+                    changed = true;
+                }
+            }
+            Change::Added(path) => {
+                let Some((name, key)) = key_for(&index.bases, path) else {
+                    continue;
+                };
+                let have = have.get_or_insert_with(|| paths_of(&index.files));
+                if have.insert(path.clone()) {
+                    Arc::make_mut(&mut index.files).push(Indexed {
+                        path: path.clone(),
+                        name,
+                        key,
+                    });
+                    changed = true;
+                }
+            }
+            Change::DirAppeared(dir) => {
+                let Some((prefix, depth)) = dir_start(&index.bases, dir) else {
+                    continue;
+                };
+                let mut found = Vec::new();
+                let mut looked = 0usize;
+                walk_tree(dir.clone(), prefix, depth, started, &mut looked, &mut found);
+                let have = have.get_or_insert_with(|| paths_of(&index.files));
+                found.retain(|f| have.insert(f.path.clone()));
+                if !found.is_empty() {
+                    Arc::make_mut(&mut index.files).extend(found);
+                    changed = true;
+                }
+            }
+            Change::Rescan => {}
+        }
+    }
+    changed
+}
+
+fn paths_of(files: &[Indexed]) -> std::collections::HashSet<PathBuf> {
+    files.iter().map(|f| f.path.clone()).collect()
+}
+
+/// The folded name and key of a file at `path`, as the walk would make them, or `None` if it is
+/// not under any folder of the index.
+fn key_for(bases: &[(PathBuf, String)], path: &Path) -> Option<(String, String)> {
+    let (prefix, _) = dir_start(bases, path.parent()?)?;
+    let name = fold(&path.file_name()?.to_string_lossy());
+    Some((name.clone(), format!("{prefix}/{name}")))
+}
+
+/// The key prefix and depth (below its sidebar folder) of `dir`, if it lies in one.
+fn dir_start(bases: &[(PathBuf, String)], dir: &Path) -> Option<(String, usize)> {
+    let (root, base) = bases.iter().find(|(r, _)| dir.starts_with(r))?;
+    let rel = dir.strip_prefix(root).ok()?;
+    let mut prefix = base.clone();
+    let mut depth = 0;
+    for part in rel.components() {
+        prefix.push('/');
+        prefix.push_str(&fold(&part.as_os_str().to_string_lossy()));
+        depth += 1;
+    }
+    Some((prefix, depth))
+}
+
+/// What a walk found, and what it started from.
+struct Walked {
+    files: Vec<Indexed>,
+    bases: Vec<(PathBuf, String)>,
+    /// Every folder was read: no limit stopped it.
+    complete: bool,
+}
+
+/// Video files under `roots` (breadth first, so a huge tree still yields its upper folders).
+fn walk_all(roots: &[PathBuf]) -> Walked {
+    let started = Instant::now();
+    let mut files = Vec::new();
     let mut looked = 0usize;
+    let mut complete = true;
     // Paths as the library records them (canonical: the real case on Windows, no symlinked
     // folder or mapped drive in between), so a video vuna knows is recognised in the index.
     // The folder keeps the name it has in the sidebar.
@@ -370,52 +515,80 @@ fn walk(roots: &[PathBuf]) -> Vec<Indexed> {
         .map(|r| (canonical(r), fold(&file_name(r))))
         .collect();
     // A sidebar folder inside another one would be listed twice.
-    let kept = outermost(roots, |(r, _)| r);
-    'roots: for (root, base) in kept {
-        let mut queue = std::collections::VecDeque::from([(root, base, 0usize)]);
-        while let Some((dir, prefix, depth)) = queue.pop_front() {
-            // The folders walked are the user's own; only a volume being ejected is left
-            // alone (D-084).
-            if crate::volumes::is_released(&dir) {
+    let bases = outermost(roots, |(r, _)| r);
+    for (root, base) in &bases {
+        if !walk_tree(
+            root.clone(),
+            base.clone(),
+            0,
+            started,
+            &mut looked,
+            &mut files,
+        ) {
+            complete = false;
+            break;
+        }
+    }
+    Walked {
+        files,
+        bases,
+        complete,
+    }
+}
+
+/// Walks `start` (at `depth` below its sidebar folder, matched under `prefix`) breadth first
+/// into `out`. False when a limit stopped it before it was done.
+fn walk_tree(
+    start: PathBuf,
+    prefix: String,
+    depth: usize,
+    started: Instant,
+    looked: &mut usize,
+    out: &mut Vec<Indexed>,
+) -> bool {
+    let mut queue = std::collections::VecDeque::from([(start, prefix, depth)]);
+    while let Some((dir, prefix, depth)) = queue.pop_front() {
+        // The folders walked are the user's own; only a volume being ejected is left
+        // alone (D-084).
+        if crate::volumes::is_released(&dir) {
+            continue;
+        }
+        // Unreadable folders are skipped silently (requirement L8).
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.filter_map(|e| e.ok()) {
+            *looked += 1;
+            if *looked > MAX_ENTRIES || started.elapsed() > MAX_WALK {
+                tracing::info!("search index stopped early after {looked} entries");
+                return false;
+            }
+            let name = entry.file_name().to_string_lossy().into_owned();
+            if name.starts_with('.') {
                 continue;
             }
-            // Unreadable folders are skipped silently (requirement L8).
-            let Ok(entries) = std::fs::read_dir(&dir) else {
+            // The entry's own type: symlinks are neither, so they aren't followed.
+            let Ok(kind) = entry.file_type() else {
                 continue;
             };
-            for entry in entries.filter_map(|e| e.ok()) {
-                looked += 1;
-                if looked > MAX_ENTRIES || started.elapsed() > MAX_WALK {
-                    tracing::info!("search index stopped early after {looked} entries");
-                    break 'roots;
+            let key = format!("{prefix}/{}", fold(&name));
+            if kind.is_dir() {
+                if depth < MAX_DEPTH && !crate::folder::media_tree::is_system_folder(&name) {
+                    queue.push_back((entry.path(), key, depth + 1));
                 }
-                let name = entry.file_name().to_string_lossy().into_owned();
-                if name.starts_with('.') {
-                    continue;
-                }
-                // The entry's own type: symlinks are neither, so they aren't followed.
-                let Ok(kind) = entry.file_type() else {
-                    continue;
-                };
-                let key = format!("{prefix}/{}", fold(&name));
-                if kind.is_dir() {
-                    if depth < MAX_DEPTH {
-                        queue.push_back((entry.path(), key, depth + 1));
-                    }
-                } else if kind.is_file() {
-                    let path = entry.path();
-                    if is_video_file(&path) {
-                        out.push(Indexed {
-                            name: fold(&name),
-                            key,
-                            path,
-                        });
-                    }
+            } else if kind.is_file() {
+                let path = entry.path();
+                if is_video_file(&path) {
+                    out.push(Indexed {
+                        name: fold(&name),
+                        key,
+                        path,
+                    });
                 }
             }
         }
     }
-    out
+    true
 }
 
 #[cfg(test)]
@@ -448,7 +621,7 @@ mod tests {
         ] {
             std::fs::write(root.join(f), b"").unwrap();
         }
-        let files = walk(std::slice::from_ref(&root));
+        let files = walk_all(std::slice::from_ref(&root)).files;
         let mut keys: Vec<&str> = files.iter().map(|f| f.key.as_str()).collect();
         keys.sort_by(|a, b| natural_cmp(a, b));
         assert_eq!(
@@ -460,7 +633,12 @@ mod tests {
             ]
         );
         // A folder inside another sidebar folder isn't listed twice.
-        assert_eq!(walk(&[root.clone(), root.join("Rust Basics")]).len(), 3);
+        assert_eq!(
+            walk_all(&[root.clone(), root.join("Rust Basics")])
+                .files
+                .len(),
+            3
+        );
         // A sidebar folder reached through a symlink: its files get their real paths (as the
         // library records them) but keep the sidebar name; symlinks inside aren't followed.
         #[cfg(unix)]
@@ -468,12 +646,116 @@ mod tests {
             let link = dir.join("Linked");
             std::os::unix::fs::symlink(&root, &link).unwrap();
             std::os::unix::fs::symlink(root.join("Rust Basics"), root.join("loop")).unwrap();
-            let files = walk(std::slice::from_ref(&link));
+            let files = walk_all(std::slice::from_ref(&link)).files;
             assert_eq!(files.len(), 3);
             let real = dunce::canonicalize(&root).unwrap();
             assert!(files.iter().all(|f| f.path.starts_with(&real)));
             assert!(files.iter().any(|f| f.key == "linked/intro.mp4"));
         }
+    }
+
+    fn index_of(roots: &[PathBuf]) -> Index {
+        let walked = walk_all(roots);
+        Index {
+            roots: roots.to_vec(),
+            bases: walked.bases,
+            built: Instant::now(),
+            files: Arc::new(walked.files),
+            live: true,
+        }
+    }
+
+    fn keys(index: &Index) -> Vec<String> {
+        let mut keys: Vec<String> = index.files.iter().map(|f| f.key.clone()).collect();
+        keys.sort_by(|a, b| natural_cmp(a, b));
+        keys
+    }
+
+    #[test]
+    fn the_index_follows_added_removed_and_renamed_files_without_a_walk() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(tmp.path()).unwrap().join("Courses");
+        std::fs::create_dir_all(root.join("Rust")).unwrap();
+        std::fs::write(root.join("Rust/lesson1.mp4"), b"").unwrap();
+        std::fs::write(root.join("intro.mp4"), b"").unwrap();
+        let mut index = index_of(std::slice::from_ref(&root));
+        assert_eq!(
+            keys(&index),
+            ["courses/intro.mp4", "courses/rust/lesson1.mp4"]
+        );
+
+        // A new file gets the key a walk would give it, once, however often it is reported.
+        let new = root.join("Rust/Lesson２.mp4");
+        assert!(apply_to(&mut index, &[Change::Added(new.clone())]));
+        assert!(!apply_to(&mut index, &[Change::Added(new.clone())]));
+        assert_eq!(
+            keys(&index),
+            [
+                "courses/intro.mp4",
+                "courses/rust/lesson1.mp4",
+                "courses/rust/lesson2.mp4"
+            ]
+        );
+        let added = index.files.iter().find(|f| f.path == new).unwrap();
+        assert_eq!(added.name, "lesson2.mp4");
+
+        // A file outside every folder of the index is not listed.
+        let elsewhere = root.with_file_name("Other").join("x.mp4");
+        assert!(!apply_to(&mut index, &[Change::Added(elsewhere)]));
+
+        // Removing a file, and removing a folder takes everything under it.
+        assert!(apply_to(
+            &mut index,
+            &[Change::Removed(root.join("intro.mp4"))]
+        ));
+        assert!(!apply_to(
+            &mut index,
+            &[Change::Removed(root.join("intro.mp4"))]
+        ));
+        assert!(apply_to(&mut index, &[Change::Removed(root.join("Rust"))]));
+        assert!(keys(&index).is_empty());
+    }
+
+    #[test]
+    fn a_folder_that_appears_is_walked_on_its_own_under_its_key() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(tmp.path()).unwrap().join("Courses");
+        std::fs::create_dir_all(&root).unwrap();
+        let mut index = index_of(std::slice::from_ref(&root));
+        assert!(keys(&index).is_empty());
+        // A folder moved in with files, a subfolder, a hidden one and a non-video.
+        let moved = root.join("Season 1");
+        std::fs::create_dir_all(moved.join("extras")).unwrap();
+        std::fs::create_dir_all(moved.join(".thumbs")).unwrap();
+        for f in ["ep1.mp4", "extras/making.mkv", ".thumbs/a.mp4", "notes.txt"] {
+            std::fs::write(moved.join(f), b"").unwrap();
+        }
+        assert!(apply_to(&mut index, &[Change::DirAppeared(moved.clone())]));
+        assert_eq!(
+            keys(&index),
+            [
+                "courses/season 1/ep1.mp4",
+                "courses/season 1/extras/making.mkv"
+            ]
+        );
+        // Reported again: nothing is listed twice.
+        assert!(!apply_to(&mut index, &[Change::DirAppeared(moved)]));
+        assert_eq!(index.files.len(), 2);
+    }
+
+    #[test]
+    fn a_rename_is_a_removal_and_an_addition_in_one_batch() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(tmp.path()).unwrap().join("Clips");
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::write(root.join("old.mp4"), b"").unwrap();
+        let mut index = index_of(std::slice::from_ref(&root));
+        let batch = [
+            Change::Removed(root.join("old.mp4")),
+            Change::Added(root.join("new.mp4")),
+        ];
+        assert!(apply_to(&mut index, &batch));
+        assert_eq!(keys(&index), ["clips/new.mp4"]);
     }
 
     /// The search index reaches a clip deep in a camcorder card's folder tree, by file name and
@@ -489,7 +771,7 @@ mod tests {
             );
             return;
         }
-        let files = walk(std::slice::from_ref(&root));
+        let files = walk_all(std::slice::from_ref(&root)).files;
         let mut keys: Vec<&str> = files.iter().map(|f| f.key.as_str()).collect();
         keys.sort();
         assert_eq!(

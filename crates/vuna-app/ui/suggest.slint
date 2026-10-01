@@ -22,6 +22,8 @@ export component SuggestPopup inherits Rectangle {
     in property <[SuggestItem]> items;
     in property <int> selected;
     in property <string> query;
+    // The search finished and found nothing: a line says so above "see all results".
+    in property <bool> no-match;
     callback hover(int);
     callback pick(int);
 
@@ -93,7 +95,29 @@ export component SuggestPopup inherits Rectangle {
                 }
             }
         }
-        if root.items.length > 0: Rectangle {
+        // Not a row to pick: no pointer, and ↑ ↓ never stop here.
+        if root.no-match && root.items.length == 0: Rectangle {
+            height: 44px;
+            HorizontalLayout {
+                padding-left: 6px;
+                padding-right: Theme.pad-control;
+                spacing: Theme.gap-l;
+                // The thumbnails' column stays empty so the words line up with the rows.
+                Rectangle {
+                    width: 64px;
+                }
+                Text {
+                    horizontal-stretch: 1;
+                    text: @tr("No videos match “{}”", root.query);
+                    color: Theme.text-muted;
+                    font-size: Theme.font-label;
+                    vertical-alignment: center;
+                    wrap: no-wrap;
+                    overflow: elide;
+                }
+            }
+        }
+        if root.items.length > 0 || root.no-match: Rectangle {
             height: 9px;
             Rectangle {
                 height: 1px;

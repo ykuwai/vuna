@@ -232,6 +232,14 @@ impl Scanner {
         self.cache.lock().unwrap_or_else(|e| e.into_inner()).clear();
     }
 
+    /// Forgets the answers for `dir` and everything below it (files came or went there).
+    pub fn forget_under(&self, dir: &Path) {
+        self.cache
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .retain(|d, _| !d.starts_with(dir));
+    }
+
     /// Whether a file of one of `kinds` lies in `dir` or below it, within the limits and before
     /// `deadline`. Symlinked folders are not followed (a directory entry's own type says
     /// "symlink"), which also rules out loops.

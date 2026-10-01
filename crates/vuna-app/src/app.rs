@@ -12,6 +12,7 @@ pub mod filters;
 pub(crate) mod frames;
 mod hover;
 mod keyfeedback;
+mod live;
 mod memory;
 mod menu;
 mod moves;
@@ -158,6 +159,8 @@ pub struct App {
     pub(crate) prefs: std::rc::Rc<std::cell::RefCell<crate::prefs::Prefs>>,
     /// The search box and its results page (see `app/search.rs`).
     search: search::SearchState,
+    /// What the file watcher's changes do to this window (see `app/live.rs`).
+    live: live::State,
     /// The command palette's rows while it is open (see `app/palette.rs`).
     palette: palette::Palette,
     /// Bumped by every `refresh_history`; see there.
@@ -302,6 +305,7 @@ impl App {
             home_gen: Arc::default(),
             prefs: shared.prefs.clone(),
             search: Default::default(),
+            live: Default::default(),
             palette: Default::default(),
             menu_target: None,
             menu_input: None,
@@ -411,6 +415,7 @@ impl App {
         self.record_details();
         self.drain_scenes();
         self.refresh_folder();
+        self.sync_live();
         self.rest_tabs();
         self.publish_status();
         self.open_search_result_when_ready();

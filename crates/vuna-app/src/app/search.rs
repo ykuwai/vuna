@@ -95,19 +95,22 @@ impl App {
         if self.on_search_page() {
             self.search_typed(text);
         } else {
-            self.search_suggest(text);
+            self.search_suggest(text, false);
         }
     }
 
     /// Looks for the videos to suggest for `text` on a worker thread and shows them when they
     /// are in (only the latest request may). Thumbnails that aren't made yet follow one by one.
-    fn search_suggest(&mut self, text: &str) {
+    /// `keep`: the popup is already open and its rows are being updated (a file came or went),
+    /// so the row picked stays on the same video when it is still listed.
+    pub(super) fn search_suggest(&mut self, text: &str, keep: bool) {
         let query = text.trim().to_owned();
         let generation = self.search.suggest_gen.fetch_add(1, Ordering::AcqRel) + 1;
         let ui = self.ui();
         let Some(lib) = self.library.clone().filter(|_| !query.is_empty()) else {
             self.search.suggest_paths.locked().clear();
             ui.set_suggest_ready(false);
+            ui.set_suggest_empty(false);
             return;
         };
         let roots = self.saved_dirs();
@@ -120,15 +123,28 @@ impl App {
             // (or its rows are replaced) and nothing is picked; later calls only add thumbnails.
             let show = |entries: Vec<VideoEntry>, first: bool| {
                 let (weak, paths, latest) = (weak.clone(), paths.clone(), latest.clone());
+                let query = query.clone();
                 let _ = slint::invoke_from_event_loop(move || {
                     if latest.load(Ordering::Acquire) != generation {
                         return;
                     }
                     let Some(ui) = weak.upgrade() else { return };
+                    let was = usize::try_from(ui.get_suggest_selected())
+                        .ok()
+                        .and_then(|row| paths.locked().get(row).cloned());
                     *paths.locked() = entries.iter().map(|e| e.path.clone()).collect();
                     ui.set_suggestions(ModelRc::new(VecModel::from(suggest_items(&entries))));
                     if first {
-                        ui.set_suggest_selected(-1);
+                        let row = if keep {
+                            was.and_then(|p| entries.iter().position(|e| e.path == p))
+                        } else {
+                            None
+                        };
+                        ui.set_suggest_selected(row.map_or(-1, |r| r as i32));
+                        // Only for the text now in the box: a keystroke that has not been
+                        // searched yet must not be told it matches nothing.
+                        let typed = ui.get_search_text();
+                        ui.set_suggest_empty(entries.is_empty() && typed.trim() == query);
                         ui.set_suggest_ready(true);
                     }
                 });
