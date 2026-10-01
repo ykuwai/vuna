@@ -9,7 +9,10 @@ pub struct OpenReady {
     media: Option<MediaId>,
     start: Option<f64>,
     bookmarks: Vec<Bookmark>,
+    /// Scene detection ran with the current rules (it is offered once per video).
     scenes_done: bool,
+    /// It ran with older rules (D-093): the chapters are made again when the tab is in front.
+    scenes_outdated: bool,
     /// The speed remembered for the file's folder (D-044); `None` means normal speed.
     speed: Option<f64>,
 }
@@ -161,6 +164,7 @@ impl App {
     /// Applies finished background opens to their tabs.
     pub(super) fn finish_opens(&mut self) {
         let ready: Vec<OpenReady> = std::mem::take(&mut *self.pending_opens.locked());
+        let mut rescan = Vec::new();
         for r in ready {
             let Some(tab) = self.tabs.iter_mut().find(|t| t.id == r.tab) else {
                 continue;
@@ -186,6 +190,9 @@ impl App {
             tab.media = r.media;
             tab.bookmarks = r.bookmarks;
             tab.scenes_done = r.scenes_done;
+            if r.scenes_outdated {
+                rescan.push(tab.id);
+            }
             tab.last_saved = Instant::now();
             tab.mpv_path = Some(r.path.clone());
             // mpv's speed belongs to the player, not the file: every open sets the folder's
@@ -211,6 +218,15 @@ impl App {
                 ));
             }
         }
+        // Chapters made by the old scene detection are made again, but only for the video in
+        // front: it is the one being looked at, and the scan is a whole read of the file.
+        if self
+            .tabs
+            .get(self.active)
+            .is_some_and(|t| rescan.contains(&t.id))
+        {
+            self.detect_scenes();
+        }
     }
 }
 
@@ -223,6 +239,7 @@ fn prepare_open(tab: TabId, path: PathBuf, library: Option<&Library>) -> OpenRea
         start: None,
         bookmarks: Vec::new(),
         scenes_done: false,
+        scenes_outdated: false,
         speed: None,
     };
     let Some(lib) = library else {
@@ -251,7 +268,8 @@ fn prepare_open(tab: TabId, path: PathBuf, library: Option<&Library>) -> OpenRea
         .flatten()
         .and_then(|rec| vuna_core::resume_position(&rec));
     ready.bookmarks = lib.bookmarks(&id).unwrap_or_default();
-    ready.scenes_done = lib.scenes_scanned(&id).unwrap_or(false);
+    ready.scenes_outdated = lib.scenes_outdated(&id).unwrap_or(false);
+    ready.scenes_done = !ready.scenes_outdated && lib.scenes_scanned(&id).unwrap_or(false);
     ready.media = Some(id);
     ready
 }

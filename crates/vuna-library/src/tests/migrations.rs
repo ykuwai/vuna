@@ -460,6 +460,39 @@ fn v8_database_counts_existing_scene_bookmarks_as_scanned() {
 }
 
 #[test]
+fn v12_database_marks_earlier_scene_scans_as_outdated() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(DB_FILE);
+    let (a, b) = (id(1), id(2));
+    {
+        let conn = db_at(&path, 12);
+        for m in [&a, &b] {
+            conn.execute(
+                "INSERT INTO media (id, title, first_seen) VALUES (?1, 'A', 1)",
+                [m.as_str()],
+            )
+            .unwrap();
+        }
+        conn.execute(
+            "UPDATE media SET scenes_scanned_at = 5 WHERE id = ?1",
+            [a.as_str()],
+        )
+        .unwrap();
+    }
+
+    let lib = Library::open(&path).unwrap();
+    assert_eq!(pragma::<i64>(&lib, "user_version"), schema::LATEST);
+    assert!(lib.scenes_scanned(&a).unwrap());
+    assert!(lib.scenes_outdated(&a).unwrap());
+    // Never scanned: nothing to redo.
+    assert!(!lib.scenes_outdated(&b).unwrap());
+    // Scanning again with the current rules clears it.
+    lib.set_scenes_scanned(&a).unwrap();
+    assert!(!lib.scenes_outdated(&a).unwrap());
+    assert!(lib.scenes_scanned(&a).unwrap());
+}
+
+#[test]
 fn v10_database_gains_the_folder_order_table() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join(DB_FILE);
