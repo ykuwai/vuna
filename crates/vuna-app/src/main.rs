@@ -90,9 +90,15 @@ fn run_mcp_bridge() -> Result<(), slint::PlatformError> {
 /// Logging to stdout, or to stderr for the bridge (stdout carries its protocol). The level
 /// comes from `VUNA_LOG` (default: warnings).
 fn init_logging(to_stderr: bool) {
-    let builder = tracing_subscriber::fmt().with_env_filter(
-        tracing_subscriber::EnvFilter::try_from_env("VUNA_LOG").unwrap_or_else(|_| "warn".into()),
-    );
+    let mut filter =
+        tracing_subscriber::EnvFilter::try_from_env("VUNA_LOG").unwrap_or_else(|_| "warn".into());
+    // `VUNA_SCENE_TRACE` is useless unless its info lines get through.
+    if std::env::var_os("VUNA_SCENE_TRACE").is_some_and(|v| v != "0")
+        && let Ok(directive) = "vuna_player::scene=info".parse()
+    {
+        filter = filter.add_directive(directive);
+    }
+    let builder = tracing_subscriber::fmt().with_env_filter(filter);
     if to_stderr {
         builder.with_writer(std::io::stderr).init();
     } else {
