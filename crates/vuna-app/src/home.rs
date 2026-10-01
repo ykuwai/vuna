@@ -104,16 +104,19 @@ pub enum FolderSort {
     /// Last modified, oldest first. Only the player's side panel offers it (D-060); the folder
     /// page has no chip for it.
     Oldest,
+    /// A random order made when the user picks it and kept for the session (D-094).
+    Shuffle,
 }
 
 impl FolderSort {
     /// In the order of the chips on the folder page.
-    pub const ALL: [FolderSort; 5] = [
+    pub const ALL: [FolderSort; 6] = [
         FolderSort::Name,
         FolderSort::Newest,
         FolderSort::Size,
         FolderSort::Length,
         FolderSort::Oldest,
+        FolderSort::Shuffle,
     ];
 }
 
@@ -668,7 +671,7 @@ fn folder_videos(
             e.duration = lengths.get(&e.path);
         }
     }
-    crate::folder::sort_items(&mut entries, |e| &e.path, |e| e.duration, sort);
+    crate::folder::sort_items(&mut entries, dir, |e| &e.path, |e| e.duration, sort);
     // Stable: each part keeps the chosen order.
     entries.sort_by_key(|e| e.not_interested);
     entries
@@ -925,7 +928,13 @@ mod tests {
             entry("c", None),
             entry("d", Some(600.0)),
         ];
-        crate::folder::sort_items(&mut v, |e| &e.path, |e| e.duration, FolderSort::Length);
+        crate::folder::sort_items(
+            &mut v,
+            Path::new(""),
+            |e| &e.path,
+            |e| e.duration,
+            FolderSort::Length,
+        );
         let names: Vec<_> = v.iter().map(|e| e.path.to_str().unwrap()).collect();
         assert_eq!(names, ["d", "b", "a", "c"]);
     }
@@ -936,6 +945,56 @@ mod tests {
             serde_json::to_string(&FolderSort::Newest).unwrap(),
             "\"newest\""
         );
+    }
+
+    #[test]
+    fn shuffle_is_the_last_sort_and_is_saved_by_name() {
+        assert_eq!(FolderSort::ALL.len(), 6);
+        assert_eq!(FolderSort::ALL[0], FolderSort::Name);
+        assert_eq!(FolderSort::ALL[4], FolderSort::Oldest);
+        assert_eq!(FolderSort::ALL[5], FolderSort::Shuffle);
+        assert_eq!(
+            serde_json::to_string(&FolderSort::Shuffle).unwrap(),
+            "\"shuffle\""
+        );
+        let mut prefs = crate::prefs::Prefs::default();
+        prefs.set_folder_sort(Path::new("/v"), FolderSort::Shuffle);
+        prefs.set_panel_sort(Path::new("/v"), FolderSort::Shuffle);
+        let back: crate::prefs::Prefs =
+            serde_json::from_str(&serde_json::to_string(&prefs).unwrap()).unwrap();
+        assert_eq!(back.folder_sort(Path::new("/v")), FolderSort::Shuffle);
+        assert_eq!(back.panel_sort(Path::new("/v")), FolderSort::Shuffle);
+        // Settings written before Shuffle existed still load.
+        let old: crate::prefs::Prefs =
+            serde_json::from_str(r#"{"folder_sorts":{"/v":"size"}}"#).unwrap();
+        assert_eq!(old.folder_sort(Path::new("/v")), FolderSort::Size);
+        assert_eq!(old.panel_sort(Path::new("/v")), FolderSort::Name);
+    }
+
+    #[test]
+    fn shuffled_items_keep_one_order_and_all_items() {
+        let dir = Path::new("/shuffle-test-folder");
+        let by_name: Vec<PathBuf> = (0..20)
+            .map(|i| PathBuf::from(format!("/shuffle-test-folder/{i:02}.mp4")))
+            .collect();
+        let shuffled = || {
+            let mut v: Vec<VideoEntry> = by_name.iter().map(|p| VideoEntry::bare(p)).collect();
+            crate::folder::sort_items(
+                &mut v,
+                dir,
+                |e| &e.path,
+                |e| e.duration,
+                FolderSort::Shuffle,
+            );
+            v.into_iter().map(|e| e.path).collect::<Vec<_>>()
+        };
+        let first = shuffled();
+        assert_ne!(first, by_name);
+        assert_eq!(shuffled(), first);
+        let mut sorted = first.clone();
+        sorted.sort();
+        assert_eq!(sorted, by_name);
+        crate::shuffle::reshuffle(dir);
     }
 
     #[test]

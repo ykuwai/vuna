@@ -120,6 +120,15 @@ export component FolderPage inherits VerticalLayout {
                     root.sort-folder(i);
                 }
             }
+            // A random order; clicking it again shuffles again (D-094).
+            Chip {
+                text: SortNames.label(5);
+                icon: Icons.shuffle;
+                selected: root.folder-sort == 5;
+                clicked => {
+                    root.sort-folder(5);
+                }
+            }
         }
         CardGrid {
             items: root.page-videos;

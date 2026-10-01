@@ -15,6 +15,7 @@ import { PanelItem, PanelRow } from "panelrow.slint";
 component SortRow inherits Rectangle {
     in property <string> text;
     in property <bool> selected;
+    in property <image> icon;
     callback clicked <=> ta.clicked;
     height: 34px;
     border-radius: Theme.radius-small;
@@ -36,6 +37,12 @@ component SortRow inherits Rectangle {
             font-size: Theme.font-label;
             font-weight: root.selected ? 600 : 400;
             vertical-alignment: center;
+        }
+        if root.icon.width > 0: Icon {
+            source: root.icon;
+            size: 16px;
+            y: (parent.height - 16px) / 2;
+            colorize: Theme.text-muted;
         }
     }
     ta := ClickArea {
@@ -191,6 +198,12 @@ export component SidePanel inherits Rectangle {
                     x: 12px;
                     width: parent.width - 20px;
                     spacing: 2px;
+                    if root.sort == 5: Icon {
+                        source: Icons.shuffle;
+                        size: 16px;
+                        y: (parent.height - 16px) / 2;
+                        colorize: Theme.text-muted;
+                    }
                     Text {
                         text: SortNames.label(root.sort);
                         color: Theme.text-muted;
@@ -419,6 +432,15 @@ export component SidePanel inherits Rectangle {
                 clicked => {
                     root.sort-open = false;
                     root.sort-pick(i);
+                }
+            }
+            SortRow {
+                text: SortNames.label(5);
+                icon: Icons.shuffle;
+                selected: root.sort == 5;
+                clicked => {
+                    root.sort-open = false;
+                    root.sort-pick(5);
                 }
             }
             if root.sort == -1: Rectangle {

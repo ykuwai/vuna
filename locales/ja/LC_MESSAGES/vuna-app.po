@@ -1735,6 +1735,10 @@ msgctxt "SortNames"
 msgid "Longest"
 msgstr "長い順"
 
+msgctxt "SortNames"
+msgid "Shuffle"
+msgstr "シャッフル"
+
 msgctxt "SidePanel"
 msgid "Back to the original order"
 msgstr "元の並びに戻す"

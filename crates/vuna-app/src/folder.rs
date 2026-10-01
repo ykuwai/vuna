@@ -241,9 +241,11 @@ impl KnownLengths {
 }
 
 /// Puts `items` (in natural name order, each with a path in the folder) in the order `sort`
-/// names. Ties keep the name order. `length` gives an item's length when it is known.
+/// names. Ties keep the name order. `length` gives an item's length when it is known. `dir` is
+/// the folder the items are in (the key of its shuffled order).
 pub fn sort_items<T>(
     items: &mut [T],
+    dir: &Path,
     path: impl Fn(&T) -> &Path,
     length: impl Fn(&T) -> Option<f64>,
     sort: FolderSort,
@@ -251,6 +253,16 @@ pub fn sort_items<T>(
     let meta = |i: &T| std::fs::metadata(path(i)).ok();
     match sort {
         FolderSort::Name => {}
+        FolderSort::Shuffle => {
+            let paths: Vec<PathBuf> = items.iter().map(|i| path(i).to_path_buf()).collect();
+            let rank: std::collections::HashMap<&Path, usize> =
+                crate::shuffle::arrange(dir, &paths)
+                    .into_iter()
+                    .enumerate()
+                    .map(|(at, from)| (paths[from].as_path(), at))
+                    .collect();
+            items.sort_by_cached_key(|i| rank.get(path(i)).copied());
+        }
         FolderSort::Newest => {
             items.sort_by_cached_key(|i| std::cmp::Reverse(meta(i).and_then(|m| m.modified().ok())))
         }
@@ -278,6 +290,7 @@ pub fn sort_paths(lib: Option<&Library>, dir: &Path, files: &mut [PathBuf], sort
     };
     sort_items(
         files,
+        dir,
         |p| p.as_path(),
         |p| lengths.as_ref().and_then(|l| l.get(p)),
         sort,
