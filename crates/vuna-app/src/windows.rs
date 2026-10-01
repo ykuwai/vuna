@@ -229,6 +229,11 @@ pub fn is_open(id: WindowId) -> bool {
     entry(id).is_some()
 }
 
+/// The UI of window `id`, if it is open.
+pub fn ui(id: WindowId) -> Option<AppWindow> {
+    entry(id).map(|e| e.ui.clone_strong())
+}
+
 /// The other open windows for a tab's "move to another window", in the order they opened: the
 /// window's number (its place in that order, from 1), its id and the title of its tab in front.
 /// Read from the window's UI, so no window's `App` is borrowed.
@@ -406,6 +411,7 @@ fn merge(target: WindowId, moved: Moved, index: Option<usize>, from: WindowId) {
         .and_then(|e| e.app.try_borrow_mut().ok());
     let (Some(entry), Some(mut app)) = (target_entry.as_ref(), app) else {
         tracing::warn!("window {target} is gone or busy; the tab opens in a new window");
+        crate::tabdrive::set_gap(target, None);
         if let Err(e) = open(moved.into(), Placement::Cascade(from)) {
             tracing::warn!("new window: {e}");
         }
@@ -416,6 +422,8 @@ fn merge(target: WindowId, moved: Moved, index: Option<usize>, from: WindowId) {
         Moved::Page(page) => app.adopt_page_tab(page, index),
     }
     drop(app);
+    // The gap the drag opened for it closes as the tab grows into it.
+    crate::tabdrive::set_gap(target, None);
     raise(&entry.ui);
 }
 
@@ -519,6 +527,7 @@ pub fn close(id: WindowId) {
     }
     crate::dupes::get().forget_window(id);
     crate::tabdrag::forget(id);
+    crate::tabdrive::window_closed(id);
     let Ok(entry) = Rc::try_unwrap(entry) else {
         return;
     };
@@ -548,6 +557,7 @@ pub fn close(id: WindowId) {
 
 /// After the event loop: saves every window that is still open (none, normally).
 pub fn shutdown() {
+    crate::tabdrive::shutdown();
     for e in entries() {
         if let Ok(mut app) = e.app.try_borrow_mut() {
             app.shutdown();

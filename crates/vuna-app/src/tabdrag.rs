@@ -3,9 +3,6 @@
 //! carried. Everything here is plain data in physical screen pixels, so it can be tested
 //! without a window.
 
-// Until the drag is wired to the windows (the next commits).
-#![allow(dead_code)]
-
 use crate::AppWindow;
 use crate::windows::WindowId;
 use slint::ComponentHandle;

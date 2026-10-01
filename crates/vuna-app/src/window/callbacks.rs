@@ -5,8 +5,8 @@ use crate::app::{self, App};
 use crate::codes::{PanelList, Section, SettingsPage, idx};
 use crate::sync::MutexExt;
 use crate::{
-    AppWindow, CardEdit, PaletteState, PreviewState, Strings, TabCard, VideoDrag, home, keys,
-    pointer, tabdrag, windows,
+    AppWindow, CardEdit, PaletteState, PreviewState, Strings, TabCard, TabDrag, VideoDrag, home,
+    keys, pointer, tabdrag, tabdrive, windows,
 };
 use slint::winit_030::{WinitWindowAccessor, winit};
 use slint::{ComponentHandle, SharedString};
@@ -124,6 +124,15 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
             return;
         }
         a.borrow_mut().move_tab_to_new_window(id as TabId, Some(at));
+    });
+    // A tab was pressed: where the pointer can be asked for, the drag is driven from here
+    // (D-090); else the strip's own tear-off above works.
+    let a = app.clone();
+    let weak = ui.as_weak();
+    ui.global::<TabDrag>().on_begin(move |id, x, y| {
+        let Some(ui) = weak.upgrade() else { return };
+        let window = a.borrow().window;
+        tabdrive::begin(&ui, &a, window, id as TabId, (f64::from(x), f64::from(y)));
     });
     let a = app.clone();
     let weak = ui.as_weak();

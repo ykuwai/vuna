@@ -6,7 +6,7 @@ import { Theme, Ease, WindowResize } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
 import { Tip, TipState } from "tip.slint";
 import { SearchBox } from "searchbox.slint";
-import { TabItem, TabSlot } from "tabslot.slint";
+import { TabDrag, TabItem, TabSlot } from "tabslot.slint";
 
 // Window caption button. Every platform gets a flat rectangle as tall as the strip and as wide
 // as the button, which fills on hover (D-068). Windows and macOS use the wide cell with a thin
@@ -277,6 +277,14 @@ export component TitleBar inherits Rectangle {
                             }
                             tearing-changed(tearing) => {
                                 root.tab-tearing(tearing);
+                            }
+                        }
+                        // Room for a tab about to join the strip at its end (D-090).
+                        Rectangle {
+                            width: TabDrag.tail-gap;
+                            animate width {
+                                duration: Theme.tab-motion;
+                                easing: Ease.tab;
                             }
                         }
                     }
