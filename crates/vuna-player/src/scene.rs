@@ -38,11 +38,12 @@ use libmpv2_sys as sys;
 use tracing::{debug, trace, warn};
 
 mod analysis;
+mod chapters;
 mod engine;
 
 use crate::Error;
 use crate::sw_core::{Exit, SW_ALIGN, SwCore};
-use analysis::{DenseCuts, Frame, GopProbe, KeyframeCuts, Mode};
+use analysis::{DenseCuts, Frame, GopProbe, KeyframeCuts, Mode, Sample};
 use engine::Engine;
 
 /// Size of the analysed image. Tiny on purpose: cuts are big changes, and this ignores noise.
@@ -63,8 +64,11 @@ const STRIDE: usize = (THUMB_W * 4).next_multiple_of(SW_ALIGN);
 const LONG_GOP: f64 = 15.0;
 /// Keyframe gaps to look at before deciding between keyframe and dense mode.
 const GOP_PROBE_GAPS: usize = 8;
-/// Two reported cuts are at least this far apart (seconds); flashes and flicker don't spam.
+/// Two candidate cuts are at least this far apart (seconds); flashes and flicker don't spam.
 const MIN_CUT_SPACING: f64 = 2.0;
+/// The pictures kept for judging the cuts are at least this far apart (seconds), the frames at
+/// cuts excepted.
+const SAMPLE_SPACING: f64 = 0.5;
 /// Keyframe mode: minimum [`score`] between consecutive keyframes for a cut. On the synthetic
 /// test clip, keyframes inside one shot score up to 0.16 and real cuts from 0.39.
 const KEYFRAME_THRESHOLD: f32 = 0.25;
@@ -92,8 +96,10 @@ const NICE: std::ffi::c_int = 10;
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum SceneEvent {
-    /// A scene starts at this time (seconds). Emitted in increasing time order, at least 2 s
-    /// apart and at least 2 s after the start of the file (0 s is never sent).
+    /// A scene (chapter) starts at this time (seconds). Emitted in increasing time order, at
+    /// least 3 s apart and at least 3 s after the start of the file (0 s is never sent). They all
+    /// arrive after the scan has read the whole file, right before `Progress(1.0)`: which cuts
+    /// are chapters depends on the whole video (see `chapters`).
     Cut(f64),
     /// Fraction of the file scanned, 0..1. Never decreases, at most ~5 per second; 1.0 is sent
     /// right before `Done` when the scan completed.
@@ -192,12 +198,17 @@ fn lower_thread_priority() {
     }
 }
 
-/// Sends events to the owner: throttles progress, keeps cuts increasing and spaced.
+/// Collects what the scan sees and sends events to the owner: throttles progress, and at the end
+/// turns the candidate cuts into chapters.
 struct Output<'a> {
     on_event: &'a dyn Fn(SceneEvent),
     last_progress: f32,
     last_progress_at: Option<Instant>,
-    last_cut: f64,
+    /// Candidate cuts: increasing and spaced.
+    candidates: Vec<f64>,
+    samples: Vec<Sample>,
+    /// Duration of the file, once known.
+    duration: Option<f64>,
     cuts: usize,
 }
 
@@ -207,12 +218,36 @@ impl<'a> Output<'a> {
             on_event,
             last_progress: 0.0,
             last_progress_at: None,
-            last_cut: 0.0,
+            candidates: Vec::new(),
+            samples: Vec::new(),
+            duration: None,
             cuts: 0,
         }
     }
 
+    /// Forgets the candidates and pictures (the scan starts over in another mode).
+    fn restart(&mut self) {
+        self.candidates.clear();
+        self.samples.clear();
+    }
+
+    /// Keeps the picture of a frame for judging the cuts; always at a cut.
+    fn sample(&mut self, frame: &Frame, cut: bool) {
+        if cut
+            || self
+                .samples
+                .last()
+                .is_none_or(|last| frame.time - last.time >= SAMPLE_SPACING)
+        {
+            self.samples.push(Sample {
+                time: frame.time,
+                sig: frame.sig.clone(),
+            });
+        }
+    }
+
     fn progress(&mut self, time: f64, duration: Option<f64>) {
+        self.duration = duration;
         let Some(duration) = duration else {
             return;
         };
@@ -232,15 +267,28 @@ impl<'a> Output<'a> {
     }
 
     fn cut(&mut self, time: f64) {
-        if time - self.last_cut < MIN_CUT_SPACING {
+        if time - self.candidates.last().copied().unwrap_or(0.0) < MIN_CUT_SPACING {
             return;
         }
-        self.last_cut = time;
-        self.cuts += 1;
-        (self.on_event)(SceneEvent::Cut(time));
+        self.candidates.push(time);
     }
 
     fn finish(&mut self) {
+        let duration = self
+            .duration
+            .or_else(|| self.samples.last().map(|s| s.time))
+            .unwrap_or(0.0);
+        let policy = chapters::Policy::for_duration(duration);
+        let kept = chapters::select(&self.samples, &self.candidates, duration, policy);
+        debug!(
+            "scene detection: {} candidate cuts, {} chapter starts ({policy:?})",
+            self.candidates.len(),
+            kept.len()
+        );
+        for time in kept {
+            self.cuts += 1;
+            (self.on_event)(SceneEvent::Cut(time));
+        }
         (self.on_event)(SceneEvent::Progress(1.0));
         (self.on_event)(SceneEvent::Done);
     }
@@ -257,6 +305,8 @@ fn scan(shared: &Arc<Shared>, path: &str, out: &mut Output) -> Result<(), Exit> 
     let mut confirmed = false;
     while let Some(frame) = engine.next_frame()? {
         let cut = cuts.push(&frame);
+        out.sample(&frame, cut.is_some());
+        out.duration = engine.duration;
         if confirmed {
             out.progress(frame.time, engine.duration);
             cut.into_iter().for_each(|cut| out.cut(cut));
@@ -283,12 +333,15 @@ fn scan_dense(keyframe_engine: Engine, path: &str, out: &mut Output) -> Result<(
     debug!("scene detection: keyframes are sparse, decoding all frames of {path}");
     let shared = Arc::clone(keyframe_engine.core.shared());
     drop(keyframe_engine);
+    out.restart();
     let mut engine = Engine::new(shared, Mode::Dense)?;
     engine.open(path)?;
     let mut cuts = DenseCuts::default();
     while let Some(frame) = engine.next_frame()? {
         out.progress(frame.time, engine.duration);
-        if let Some(cut) = cuts.push(&frame) {
+        let cut = cuts.push(&frame);
+        out.sample(&frame, cut.is_some());
+        if let Some(cut) = cut {
             out.cut(cut);
         }
     }
@@ -362,15 +415,15 @@ mod tests {
         for t in [0.5, 3.0, 4.0, 6.0] {
             out.cut(t);
         }
+        assert_eq!(out.candidates, [3.0, 6.0]);
         out.progress(10.0, Some(100.0));
         out.progress(20.0, Some(100.0)); // throttled
         out.progress(5.0, None);
+        // Candidates with no picture to judge them by are not chapters.
         out.finish();
         assert_eq!(
             events.into_inner(),
             vec![
-                SceneEvent::Cut(3.0),
-                SceneEvent::Cut(6.0),
                 SceneEvent::Progress(0.1),
                 SceneEvent::Progress(1.0),
                 SceneEvent::Done,

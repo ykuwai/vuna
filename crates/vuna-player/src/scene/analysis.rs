@@ -51,6 +51,7 @@ pub(super) struct Frame {
     luma: [u8; THUMB_PIXELS],
     /// `HIST_BINS` bins for R, then G, then B.
     hist: [u16; 3 * HIST_BINS],
+    pub(super) sig: Signature,
 }
 
 impl Frame {
@@ -71,6 +72,165 @@ impl Frame {
             time,
             luma: luma_px,
             hist,
+            sig: Signature::from_rgb0(image, stride),
+        }
+    }
+}
+
+/// Hue bins of a [`Signature`], plus three for pictures without colour (dark, grey, light).
+const HUES: usize = 12;
+const COLOUR_BINS: usize = HUES + 3;
+/// Brightness bins of a [`Signature`].
+const LEVELS: usize = 6;
+/// Pixels with less saturation or brightness than this have no hue worth counting.
+const MIN_SATURATION: f32 = 0.2;
+const MIN_VALUE: f32 = 0.15;
+
+/// What a picture looks like as a whole, for telling places apart (see [`super::chapters`]): the
+/// colours (a hue histogram, in which the pixels without colour count as dark, grey or light),
+/// the brightness distribution, the mean brightness and saturation and how busy the picture is.
+/// A different camera angle in the same room changes the layout, which this hardly notices; a
+/// different place changes the colours and brightness.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Signature {
+    colour: [f32; COLOUR_BINS],
+    level: [f32; LEVELS],
+    /// Mean brightness and mean saturation, each 0..=1.
+    scalars: [f32; 2],
+}
+
+/// What the detector keeps of a picture over the whole scan: one per half second at most.
+#[derive(Clone, Debug)]
+pub(super) struct Sample {
+    pub(super) time: f64,
+    pub(super) sig: Signature,
+}
+
+impl Signature {
+    fn from_rgb0(image: &[u8], stride: usize) -> Self {
+        let mut colour = [0f32; COLOUR_BINS];
+        let mut level = [0f32; LEVELS];
+        let (mut value_sum, mut saturation_sum) = (0f32, 0f32);
+        for row in image.chunks(stride).take(THUMB_H) {
+            for &[r, g, b, _] in row[..THUMB_W * 4].as_chunks::<4>().0 {
+                let (r, g, b) = (
+                    f32::from(r) / 255.0,
+                    f32::from(g) / 255.0,
+                    f32::from(b) / 255.0,
+                );
+                let max = r.max(g).max(b);
+                let delta = max - r.min(g).min(b);
+                let saturation = if max > 0.0 { delta / max } else { 0.0 };
+                if saturation >= MIN_SATURATION && max >= MIN_VALUE {
+                    let sector = if max == r {
+                        ((g - b) / delta).rem_euclid(6.0)
+                    } else if max == g {
+                        (b - r) / delta + 2.0
+                    } else {
+                        (r - g) / delta + 4.0
+                    };
+                    colour[((sector * HUES as f32 / 6.0) as usize).min(HUES - 1)] += 1.0;
+                } else if max < 0.25 {
+                    colour[HUES] += 1.0;
+                } else if max < 0.7 {
+                    colour[HUES + 1] += 1.0;
+                } else {
+                    colour[HUES + 2] += 1.0;
+                }
+                level[((max * LEVELS as f32) as usize).min(LEVELS - 1)] += 1.0;
+                value_sum += max;
+                saturation_sum += saturation;
+            }
+        }
+        let pixels = THUMB_PIXELS as f32;
+        colour
+            .iter_mut()
+            .chain(&mut level)
+            .for_each(|v| *v /= pixels);
+        // Neighbouring hues and brightnesses are alike: spread every pixel over its neighbours,
+        // so that orange and yellow overlap while orange and blue do not.
+        let mut hues = [0f32; HUES];
+        hues.copy_from_slice(&colour[..HUES]);
+        for _ in 0..2 {
+            let mut next = [0f32; HUES];
+            for (i, v) in next.iter_mut().enumerate() {
+                *v = 0.25 * hues[(i + HUES - 1) % HUES]
+                    + 0.5 * hues[i]
+                    + 0.25 * hues[(i + 1) % HUES];
+            }
+            hues = next;
+        }
+        colour[..HUES].copy_from_slice(&hues);
+        let mut smooth = level;
+        for (i, v) in smooth.iter_mut().enumerate() {
+            *v = 0.25 * level[i.saturating_sub(1)]
+                + 0.5 * level[i]
+                + 0.25 * level[(i + 1).min(LEVELS - 1)];
+        }
+        let level = smooth;
+        Self {
+            colour,
+            level,
+            scalars: [value_sum / pixels, saturation_sum / pixels],
+        }
+    }
+
+    /// The mean of several signatures (at least one).
+    pub(super) fn mean<'a>(all: impl Iterator<Item = &'a Signature>) -> Self {
+        let mut sum = Self {
+            colour: [0.0; COLOUR_BINS],
+            level: [0.0; LEVELS],
+            scalars: [0.0; 2],
+        };
+        let mut n = 0.0;
+        for s in all {
+            n += 1.0;
+            sum.colour
+                .iter_mut()
+                .zip(&s.colour)
+                .for_each(|(a, b)| *a += b);
+            sum.level
+                .iter_mut()
+                .zip(&s.level)
+                .for_each(|(a, b)| *a += b);
+            sum.scalars
+                .iter_mut()
+                .zip(&s.scalars)
+                .for_each(|(a, b)| *a += b);
+        }
+        let n = f32::max(n, 1.0);
+        sum.colour
+            .iter_mut()
+            .chain(&mut sum.level)
+            .chain(&mut sum.scalars)
+            .for_each(|v| *v /= n);
+        sum
+    }
+
+    /// How different two pictures (or scene averages) look, 0 (alike) ..= 1. The colours count
+    /// most, since a place keeps its palette while the camera moves about in it; hues far apart
+    /// differ fully, grey (or dark) pixels count half.
+    pub(super) fn distance(&self, other: &Self) -> f32 {
+        let l1 =
+            |a: &[f32], b: &[f32]| a.iter().zip(b).map(|(x, y)| (x - y).abs()).sum::<f32>() / 2.0;
+        let scalar = |i: usize| (self.scalars[i] - other.scalars[i]).abs();
+        let colour = (l1(&self.colour[..HUES], &other.colour[..HUES])
+            + 0.5 * l1(&self.colour[HUES..], &other.colour[HUES..]))
+        .min(1.0);
+        0.65 * colour + 0.15 * l1(&self.level, &other.level) + 0.1 * scalar(0) + 0.1 * scalar(1)
+    }
+
+    /// A picture of one palette: `hue` picks the colour bin (wraps), `level` the brightness.
+    #[cfg(test)]
+    pub(super) fn synthetic(hue: usize, level: f32) -> Self {
+        let mut colour = [0.0; COLOUR_BINS];
+        colour[hue % HUES] = 1.0;
+        let mut levels = [0.0; LEVELS];
+        levels[((level * LEVELS as f32) as usize).min(LEVELS - 1)] = 1.0;
+        Self {
+            colour,
+            level: levels,
+            scalars: [level, 0.6],
         }
     }
 }
