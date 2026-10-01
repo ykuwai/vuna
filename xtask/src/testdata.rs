@@ -12,6 +12,7 @@ use anyhow::{Context, Result, bail};
 use crate::util::{self, TargetOs};
 
 mod rooms;
+mod rotated;
 mod soft;
 
 const CLIP_4K: &str = "clip-4k.mkv";
@@ -141,6 +142,7 @@ pub fn expected_files() -> Vec<PathBuf> {
     ]
     .into_iter()
     .chain(camcorder_files())
+    .chain(rotated::files())
     .collect()
 }
 
@@ -237,6 +239,7 @@ pub fn run(force: bool) -> Result<()> {
 
     generator.dupes_tree(&dir.join(DUPES_DIR))?;
     generator.camcorder_tree(&dir.join(CAMCORDER_DIR))?;
+    generator.rotated_files(&dir.join(rotated::DIR))?;
 
     generator.print_summary();
     Ok(())
