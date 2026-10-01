@@ -98,7 +98,9 @@ export component SkipCue inherits Rectangle {
     cue := Rectangle {
         // Slides 20px towards the edge while it fades in (YouTube's arrow does).
         property <length> slide: root.on ? 0px : (root.forward ? -20 : 20) * root.unit;
-        property <float> phase: mod(animation-tick() / 1ms, 720) / 720;
+        // Reading the clock only while the cue shows: a binding that reads it keeps the window
+        // redrawing, even when the item is invisible.
+        property <float> phase: root.visible ? mod(animation-tick() / 1ms, 720) / 720 : 0;
         width: max(root.chevrons-width, word.preferred-width);
         height: 34 * root.unit + word.preferred-height;
         y: (root.height - self.height) / 2;
