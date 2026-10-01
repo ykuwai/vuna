@@ -1,7 +1,7 @@
 //! The order of the side panel's lists (D-060) and the folder page's sort. The "same folder"
 //! list can be dragged into any order, which is remembered for the folder, or sorted by name,
-//! date, size or length. The list of a playlist the video was started from follows the playlist
-//! and its moves are saved to the playlist. The queue can be dragged too; it is only kept for
+//! date, size, length or at random (D-094). The list of a playlist the video was started from
+//! follows the playlist and its moves are saved to the playlist. The queue can be dragged too; it is only kept for
 //! the window.
 
 use super::App;
@@ -54,6 +54,12 @@ impl App {
                 return;
             };
             crate::prefs::update(&self.prefs, |p| p.set_panel_sort(&dir, sort));
+            // Picking Shuffle, again too, makes a new random order, and the folder page shows
+            // the same choice (D-094).
+            if sort == FolderSort::Shuffle {
+                crate::shuffle::reshuffle(&dir);
+                crate::prefs::update(&self.prefs, |p| p.set_folder_sort(&dir, sort));
+            }
         }
         if let Some(lib) = &self.library
             && let Err(e) = lib.set_folder_order(&dir, &[])
@@ -163,10 +169,23 @@ impl App {
         else {
             return;
         };
-        if self.prefs.borrow().folder_sort(&dir) == sort {
+        // Picking Shuffle while it is on shuffles again (D-094).
+        if sort == FolderSort::Shuffle {
+            crate::shuffle::reshuffle(&dir);
+        } else if self.prefs.borrow().folder_sort(&dir) == sort {
             return;
         }
         crate::prefs::update(&self.prefs, |p| p.set_folder_sort(&dir, sort));
+        // Shuffle is meant for playing: the side panel, Shift+N and autoplay follow it too, in
+        // place of any order the user dragged the rows into (D-094).
+        if sort == FolderSort::Shuffle {
+            crate::prefs::update(&self.prefs, |p| p.set_panel_sort(&dir, sort));
+            if let Some(lib) = &self.library
+                && let Err(e) = lib.set_folder_order(&dir, &[])
+            {
+                tracing::warn!("set_folder_order: {e}");
+            }
+        }
         // Hover previews are keyed by position, which is about to change.
         self.stop_preview();
         self.refresh_history();

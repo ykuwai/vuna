@@ -22,6 +22,7 @@ mod prefs;
 mod preview;
 mod resize;
 mod search;
+mod shuffle;
 mod spawn;
 mod surface;
 mod sync;
