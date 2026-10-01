@@ -111,8 +111,11 @@ impl App {
                     vuna_player::SceneEvent::Done => done = true,
                 }
             }
-            // Save as they arrive so chapters show up while the scan runs.
-            if (scan.cuts.len() != scan.saved_cuts || done)
+            // The detector sends its chapters when the scan has read the whole file, and
+            // `Progress(1.0)` right after them. A scan that failed sends only `Done`: it must
+            // neither replace the chapters (old ones stay) nor count as made.
+            let completed = done && scan.progress >= 1.0;
+            if (scan.cuts.len() != scan.saved_cuts || completed)
                 && let (Some(lib), Some(media)) = (&lib, &tab.media)
             {
                 let cuts = crate::tab::chapter_cuts(
@@ -130,6 +133,8 @@ impl App {
             }
             if done {
                 tab.scenes = None;
+            }
+            if completed {
                 tab.scenes_done = true;
                 if let (Some(lib), Some(media)) = (&lib, &tab.media)
                     && let Err(e) = lib.set_scenes_scanned(media)

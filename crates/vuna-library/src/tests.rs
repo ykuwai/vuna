@@ -26,7 +26,7 @@ fn connection_settings() {
     assert_eq!(pragma::<i64>(&lib, "foreign_keys"), 1);
     assert_eq!(pragma::<i64>(&lib, "busy_timeout"), 5000);
     assert_eq!(pragma::<i64>(&lib, "user_version"), schema::LATEST);
-    assert_eq!(schema::LATEST, 12);
+    assert_eq!(schema::LATEST, 13);
 }
 
 #[test]
@@ -406,6 +406,9 @@ fn scene_scan_is_remembered_per_media() {
     // Setting it again is fine.
     lib.set_scenes_scanned(&a).unwrap();
     assert!(lib.scenes_scanned(&a).unwrap());
+    // A scan with the current rules is not outdated; a media never scanned is not either.
+    assert!(!lib.scenes_outdated(&a).unwrap());
+    assert!(!lib.scenes_outdated(&b).unwrap());
 }
 
 #[test]

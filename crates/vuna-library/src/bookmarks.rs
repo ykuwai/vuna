@@ -101,7 +101,8 @@ impl Library {
     }
 
     /// Replaces the `Scene` bookmarks of `media` with cuts at `times` (seconds, any order).
-    /// User bookmarks and favorite scene bookmarks are untouched. Returns the new scene
+    /// User bookmarks and favorite scene bookmarks are untouched (a scene bookmark the user
+    /// names becomes a user bookmark, so renamed chapters survive too). Returns the new scene
     /// bookmarks sorted by time.
     ///
     /// Times that are not finite or negative are skipped; a time less than 0.25 s after the
@@ -142,18 +143,33 @@ impl Library {
         })
     }
 
-    /// Records that scene detection ran to the end on `media` (it is offered once per video).
+    /// Records that scene detection ran to the end on `media` (it is offered once per video),
+    /// with the current rules ([`SCENES_ALGORITHM`]).
     pub fn set_scenes_scanned(&self, media: &MediaId) -> Result<()> {
         let now = now();
         self.write(|tx| {
             ensure_media(tx, media, now)?;
             tx.execute(
-                "UPDATE media SET scenes_scanned_at = ?2 WHERE id = ?1",
-                params![media.as_str(), now],
+                "UPDATE media SET scenes_scanned_at = ?2, scenes_algo = ?3 WHERE id = ?1",
+                params![media.as_str(), now, SCENES_ALGORITHM],
             )
             .db()?;
             Ok(())
         })
+    }
+
+    /// Whether `media` was scanned by an older version of the scene detection than this one, so
+    /// that its scene bookmarks are worth making again (D-093). False when never scanned.
+    pub fn scenes_outdated(&self, media: &MediaId) -> Result<bool> {
+        let conn = self.lock();
+        conn.query_row(
+            "SELECT scenes_scanned_at IS NOT NULL AND scenes_algo < ?2 FROM media WHERE id = ?1",
+            params![media.as_str(), SCENES_ALGORITHM],
+            |row| row.get::<_, bool>(0),
+        )
+        .optional()
+        .map(|v| v.unwrap_or(false))
+        .db()
     }
 
     /// Whether scene detection already ran to the end on `media` (false for unknown media).
@@ -169,6 +185,11 @@ impl Library {
         .db()
     }
 }
+
+/// The version of the scene detection's chapter rules that [`Library::set_scenes_scanned`]
+/// records: 1 keeps only the distinct changes of scene (D-093). Raise it when the rules change
+/// so much that earlier scans should be redone.
+const SCENES_ALGORITHM: i64 = 1;
 
 /// Scene cuts closer than this (seconds) to the previous kept cut are dropped.
 const SCENE_MERGE_WINDOW: f64 = 0.25;

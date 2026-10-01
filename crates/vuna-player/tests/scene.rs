@@ -2,7 +2,9 @@
 //! `cargo xtask testdata`. Each test skips (passes with a note) when its file is missing.
 //!
 //! `scenes.mp4` has 9 shots (8 cuts, times in `scenes.txt`) encoded with default x264 settings;
-//! `scenes-longgop.mp4` is the same picture with a keyframe only every 20 s.
+//! `scenes-longgop.mp4` is the same picture with a keyframe only every 20 s. `scenes-rooms.mp4`
+//! is 6 minutes with about 36 cuts between shots of an indoor, an outdoor and an indoor place
+//! (D-093).
 
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
@@ -74,7 +76,16 @@ fn scan_checked(path: &Path, completes: bool) -> Scan {
 }
 
 fn truth() -> Option<Vec<f64>> {
-    let text = std::fs::read_to_string(testdata("scenes.txt")?).expect("read scenes.txt");
+    times("scenes.txt")
+}
+
+/// The changes of place of `scenes-rooms.mp4`.
+fn places() -> Option<Vec<f64>> {
+    times("scenes-rooms.txt")
+}
+
+fn times(name: &str) -> Option<Vec<f64>> {
+    let text = std::fs::read_to_string(testdata(name)?).expect("read the times");
     Some(
         text.lines()
             .filter(|l| !l.starts_with('#') && !l.trim().is_empty())
@@ -153,6 +164,26 @@ fn scenes_long_gop_falls_back_to_dense_decoding() {
         "every cut is found when all frames are decoded"
     );
     assert!(false_positives <= 1, "{false_positives} false positives");
+}
+
+#[test]
+fn many_cuts_in_one_place_make_one_chapter() {
+    let (Some(path), Some(places)) = (testdata("scenes-rooms.mp4"), places()) else {
+        return;
+    };
+    let s = scan(&path);
+    eprintln!("scenes-rooms.mp4 scanned in {:?}: {:?}", s.elapsed, s.cuts);
+    // Indoor, outdoor, indoor: the two changes of place and nothing else. The keyframe is the
+    // first picture of the new shot, which can be a moment after the cut.
+    assert_eq!(s.cuts.len(), places.len(), "chapter starts {:?}", s.cuts);
+    for (cut, place) in s.cuts.iter().zip(&places) {
+        assert!((cut - place).abs() <= TOLERANCE, "{cut} is not at {place}");
+    }
+    // A chapter is at least a twentieth of the video long.
+    let mut starts = vec![0.0];
+    starts.extend(&s.cuts);
+    starts.push(361.0);
+    assert!(starts.windows(2).all(|w| w[1] - w[0] >= 18.0));
 }
 
 #[test]

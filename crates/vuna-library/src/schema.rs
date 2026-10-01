@@ -192,7 +192,14 @@ CREATE TABLE file_scan (
 );
 ";
 
-pub(crate) const MIGRATIONS: &[&str] = &[V1, V2, V3, V4, V5, V6, V7, V8, V9, V10, V11, V12];
+/// Which version of the scene detection's chapter rules made the scene bookmarks of a media
+/// (D-093). 0 is every scan before the versions existed (D-039, a chapter for every camera cut):
+/// such videos are scanned again when opened.
+pub(crate) const V13: &str = "
+ALTER TABLE media ADD COLUMN scenes_algo INTEGER NOT NULL DEFAULT 0;
+";
+
+pub(crate) const MIGRATIONS: &[&str] = &[V1, V2, V3, V4, V5, V6, V7, V8, V9, V10, V11, V12, V13];
 
 /// The schema version this build writes.
 pub(crate) const LATEST: i64 = MIGRATIONS.len() as i64;
