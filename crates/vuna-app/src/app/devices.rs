@@ -743,6 +743,8 @@ fn release_everywhere(this: &mut App, mount: &Path) {
         app.release_volume(mount);
     });
     crate::dupes::get().let_go();
+    // The watches under it first: on Windows an open watch makes the eject fail.
+    crate::watch::forget_under(mount);
     crate::search::forget_under(mount);
 }
 

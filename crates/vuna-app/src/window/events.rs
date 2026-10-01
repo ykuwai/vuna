@@ -155,6 +155,9 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>, id: WindowId, pacer: 
         }
         if let E::Focused(true) = event {
             crate::volumes::rescan();
+            if let Ok(app) = app.try_borrow() {
+                app.live_recheck_on_focus();
+            }
         }
         if let E::Focused(true) = event
             && windows::activated(id)

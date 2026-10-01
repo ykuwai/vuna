@@ -209,6 +209,7 @@ impl App {
     /// The window is closing: every tab's position is saved, and every player and the hover
     /// preview stop, so the sound ends at once.
     pub fn close_window(&mut self) {
+        crate::watch::forget_window(self.window);
         self.save_position(true);
         self.stop_preview();
         for tab in &self.tabs {
