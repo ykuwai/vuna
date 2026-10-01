@@ -607,7 +607,7 @@ component FilterPanel inherits Rectangle {
                             background: Theme.chip;
                             border-width: 1px;
                             border-color: query-input.has-focus ? Theme.accent-ink : Theme.field-border;
-                            if query-input.text == "": Text {
+                            if query-input.text == "" && query-input.preedit-text == "": Text {
                                 x: 10px;
                                 text: @tr("Search folders");
                                 color: Theme.text-faint;

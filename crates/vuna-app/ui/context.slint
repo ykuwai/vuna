@@ -91,7 +91,7 @@ component InputRow inherits Rectangle {
             }
             reject
         }
-        if input.text == "": Text {
+        if input.text == "" && input.preedit-text == "": Text {
             x: 12px;
             text: root.placeholder;
             color: root.colors.muted;

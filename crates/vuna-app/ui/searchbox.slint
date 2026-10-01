@@ -69,7 +69,7 @@ export component SearchBox inherits Rectangle {
         text: @tr("Search your videos");
         key: "/";
     }
-    if root.text == "" && !(root.compact && !root.active): Text {
+    if root.text == "" && input.preedit-text == "" && !(root.compact && !root.active): Text {
         x: 16px;
         y: root.text-dy;
         width: max(0px, parent.width - 16px - root.reserve);

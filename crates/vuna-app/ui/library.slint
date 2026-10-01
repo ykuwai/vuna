@@ -299,7 +299,7 @@ component NewPlaylistCard inherits Rectangle {
                         }
                         reject
                     }
-                    if name.text == "": Text {
+                    if name.text == "" && name.preedit-text == "": Text {
                         text: @tr("Playlist name");
                         color: Theme.text-muted;
                         font-size: Theme.font-body;
