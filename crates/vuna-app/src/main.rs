@@ -174,12 +174,9 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     };
 
-    // The first window, with the files from the command line (or "Open with").
-    let start = if initial_paths.is_empty() {
-        windows::Start::Home
-    } else {
-        windows::Start::Files(initial_paths)
-    };
+    // The first window, with the files from the command line (or "Open with"), or the page of
+    // the folder given there.
+    let start = windows::Launch::from_paths(initial_paths).start(false);
     windows::open(start, windows::Placement::Default)?;
 
     // Duplicate files are looked for in the background a little after start-up, out of the
@@ -274,6 +271,14 @@ mod tests {
         let (paths, new_window) = parse_args(std::iter::once("c.mp4".into()));
         assert!(!new_window);
         assert_eq!(paths, [PathBuf::from("c.mp4")]);
+    }
+
+    #[test]
+    fn folder_arguments_pass_through_parse_args() {
+        let args = ["--new-window", "/videos/trip"].map(std::ffi::OsString::from);
+        let (paths, new_window) = parse_args(args.into_iter());
+        assert!(new_window);
+        assert_eq!(paths, [PathBuf::from("/videos/trip")]);
     }
 
     /// `x11_backend` (set by build.rs) must mean exactly what the triple it replaced meant.

@@ -16,7 +16,7 @@ use crate::{AppWindow, window};
 use slint::ComponentHandle;
 use slint::winit_030::{WinitWindowAccessor, winit};
 use std::cell::{Cell, RefCell};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
@@ -119,6 +119,9 @@ pub enum Start {
     /// Files of a later launch with `--new-window`: a window of videos only, with no Home tab
     /// (D-088).
     FilesAlone(Vec<PathBuf>),
+    /// A folder given on the command line: Home, which goes on to the folder's page, as if its
+    /// card had been clicked. The folder is not saved to the sidebar.
+    Folder(PathBuf),
     /// A video tab moved from another window: a window of that video only (D-088).
     Video(Box<MovedVideo>),
     /// A browse tab moved from another window: its leftmost tab shows the page.
@@ -129,8 +132,49 @@ impl Start {
     /// Whether the window starts with a Home tab. A video-only window has none (D-088).
     pub fn has_home(&self) -> bool {
         match self {
-            Start::Home | Start::Files(_) | Start::Page(_) => true,
+            Start::Home | Start::Files(_) | Start::Folder(_) | Start::Page(_) => true,
             Start::FilesAlone(_) | Start::Video(_) => false,
+        }
+    }
+}
+
+/// What the paths of a launch (the command line, "Open with", a later launch) ask for.
+#[derive(Debug, PartialEq)]
+pub enum Launch {
+    Home,
+    Files(Vec<PathBuf>),
+    Folder(PathBuf),
+}
+
+impl Launch {
+    /// Files win: when any path is not a folder (a video, a subtitle, or something that does not
+    /// exist), the folders among them are ignored and the files open as always. Only with no
+    /// file at all, the first folder opens as a page. No paths means Home.
+    pub fn of(paths: Vec<PathBuf>, is_dir: impl Fn(&Path) -> bool) -> Launch {
+        let (dirs, files): (Vec<PathBuf>, Vec<PathBuf>) =
+            paths.into_iter().partition(|p| is_dir(p));
+        if !files.is_empty() {
+            Launch::Files(files)
+        } else if let Some(dir) = dirs.into_iter().next() {
+            Launch::Folder(dir)
+        } else {
+            Launch::Home
+        }
+    }
+
+    /// The paths as the file system sees them.
+    pub fn from_paths(paths: Vec<PathBuf>) -> Launch {
+        Launch::of(paths, |p| p.is_dir())
+    }
+
+    /// The start of a new window. `alone` is a window made by a later launch (`--new-window`),
+    /// whose files get no Home tab (D-088).
+    pub fn start(self, alone: bool) -> Start {
+        match self {
+            Launch::Home => Start::Home,
+            Launch::Files(paths) if alone => Start::FilesAlone(paths),
+            Launch::Files(paths) => Start::Files(paths),
+            Launch::Folder(dir) => Start::Folder(dir),
         }
     }
 }
@@ -376,6 +420,10 @@ pub fn open(start: Start, placement: Placement) -> Result<WindowId, slint::Platf
                 app.sync();
                 app.open_many(&paths);
             }
+            Start::Folder(dir) => {
+                app.sync();
+                app.show_page(Page::Folder(dir));
+            }
             Start::FilesAlone(paths) => {
                 app.sync();
                 app.open_many(&paths);
@@ -585,21 +633,22 @@ pub fn handoff() {
     let batches: Vec<Handoff> = std::mem::take(&mut *shared().handoff.locked());
     for (paths, new_window) in batches {
         let target = if new_window { None } else { last_active() };
+        let launch = Launch::from_paths(paths);
         match target {
             Some(e) => {
                 if let Ok(mut app) = e.app.try_borrow_mut() {
-                    app.open_many(&paths);
+                    match launch {
+                        Launch::Files(paths) => app.open_many(&paths),
+                        Launch::Folder(dir) => app.show_page(Page::Folder(dir)),
+                        Launch::Home => {}
+                    }
                 }
                 raise(&e.ui);
             }
             None => {
                 let placement =
                     last_active().map_or(Placement::Default, |e| Placement::Cascade(e.id));
-                let start = if paths.is_empty() {
-                    Start::Home
-                } else {
-                    Start::FilesAlone(paths)
-                };
+                let start = launch.start(true);
                 match open(start, placement) {
                     Ok(id) => {
                         if let Some(e) = entry(id) {
@@ -632,6 +681,69 @@ pub fn drag_source() -> Option<WindowId> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn paths(list: &[&str]) -> Vec<PathBuf> {
+        list.iter().map(PathBuf::from).collect()
+    }
+
+    /// Folders end in a slash in these tests; nothing touches the disk.
+    fn launch(list: &[&str]) -> Launch {
+        Launch::of(paths(list), |p| p.to_string_lossy().ends_with('/'))
+    }
+
+    #[test]
+    fn a_folder_argument_opens_its_page() {
+        assert_eq!(launch(&[]), Launch::Home);
+        assert_eq!(launch(&["/v/"]), Launch::Folder("/v/".into()));
+        // Several folders: the first one.
+        assert_eq!(launch(&["/v/", "/w/"]), Launch::Folder("/v/".into()));
+    }
+
+    #[test]
+    fn files_win_over_folders() {
+        assert_eq!(
+            launch(&["/v/", "/a.mp4", "/w/", "/b.mkv"]),
+            Launch::Files(paths(&["/a.mp4", "/b.mkv"]))
+        );
+        // A subtitle alone and a missing file still count as files.
+        assert_eq!(launch(&["/a.srt"]), Launch::Files(paths(&["/a.srt"])));
+        assert_eq!(launch(&["/gone.mp4"]), Launch::Files(paths(&["/gone.mp4"])));
+    }
+
+    #[test]
+    fn launches_become_starts() {
+        assert!(matches!(launch(&[]).start(false), Start::Home));
+        assert!(matches!(launch(&[]).start(true), Start::Home));
+        assert!(matches!(launch(&["/a.mp4"]).start(false), Start::Files(_)));
+        assert!(matches!(
+            launch(&["/a.mp4"]).start(true),
+            Start::FilesAlone(_)
+        ));
+        for alone in [false, true] {
+            match launch(&["/v/"]).start(alone) {
+                Start::Folder(dir) => assert_eq!(dir, PathBuf::from("/v/")),
+                _ => panic!("a folder starts a folder page"),
+            }
+        }
+        assert!(Start::Folder("/v/".into()).has_home());
+    }
+
+    #[test]
+    fn real_folders_are_told_from_files() {
+        let dir = std::env::temp_dir().join(format!("vuna-launch-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("a.mp4");
+        std::fs::write(&file, b"x").unwrap();
+        assert_eq!(
+            Launch::from_paths(vec![dir.clone()]),
+            Launch::Folder(dir.clone())
+        );
+        assert_eq!(
+            Launch::from_paths(vec![dir.clone(), file.clone()]),
+            Launch::Files(vec![file])
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     #[test]
     fn tab_ids_are_unique_across_windows() {
