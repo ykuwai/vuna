@@ -1,6 +1,7 @@
 //! The side panel and the settings menu: the folder's files and the queue, the chapter list
 //! and the speed, audio and subtitle choices.
 
+use super::tracks::track_names;
 use super::{cached_image, current_marker, set_model, sig};
 use crate::app::App;
 use crate::codes::PanelList;
@@ -235,17 +236,15 @@ pub(super) fn sync_settings_menu(
         AppWindow::set_speed_items,
         speeds,
     );
+    let japanese = crate::app::ui_is_japanese(ui);
     let audio: Vec<&Track> = st.tracks_of(TrackKind::Audio).collect();
-    ui.set_audio_value(
-        st.selected(TrackKind::Audio)
-            .map(|t| track_label(t, &ext))
-            .unwrap_or_default()
-            .into(),
-    );
+    let audio_names = track_names(&audio, japanese, &ext);
+    ui.set_audio_value(selected_name(&audio, &audio_names).into());
     let audio_items: Vec<MenuItem> = audio
         .iter()
-        .map(|t| MenuItem {
-            label: track_label(t, &ext).into(),
+        .zip(audio_names)
+        .map(|(t, label)| MenuItem {
+            label: label.into(),
             selected: t.selected,
         })
         .collect();
@@ -255,11 +254,11 @@ pub(super) fn sync_settings_menu(
         AppWindow::set_audio_items,
         audio_items,
     );
+    let subs: Vec<&Track> = st.tracks_of(TrackKind::Subtitle).collect();
+    let sub_names = track_names(&subs, japanese, &ext);
     ui.set_subtitle_value(
         if subs_on {
-            st.selected(TrackKind::Subtitle)
-                .map(|t| track_label(t, &ext))
-                .unwrap_or_default()
+            selected_name(&subs, &sub_names)
         } else {
             strings.get_off().to_string()
         }
@@ -269,8 +268,8 @@ pub(super) fn sync_settings_menu(
         label: strings.get_off(),
         selected: !subs_on,
     }];
-    subtitle_items.extend(st.tracks_of(TrackKind::Subtitle).map(|t| MenuItem {
-        label: track_label(t, &ext).into(),
+    subtitle_items.extend(subs.iter().zip(sub_names).map(|(t, label)| MenuItem {
+        label: label.into(),
         selected: subs_on && t.selected,
     }));
     set_model(
@@ -281,17 +280,12 @@ pub(super) fn sync_settings_menu(
     );
 }
 
-/// "English 660Hz (eng)", "日本語 (ja) · external", or "Track 2".
-pub fn track_label(t: &Track, external_mark: &str) -> String {
-    let mut label = match (&t.title, &t.language) {
-        (Some(title), Some(lang)) => format!("{title} ({lang})"),
-        (Some(title), None) => title.clone(),
-        (None, Some(lang)) => lang.clone(),
-        (None, None) => format!("#{}", t.id),
-    };
-    if t.external {
-        label.push_str(" · ");
-        label.push_str(external_mark);
-    }
-    label
+/// The name of the selected track, or nothing.
+fn selected_name(tracks: &[&Track], names: &[String]) -> String {
+    tracks
+        .iter()
+        .zip(names)
+        .find(|(t, _)| t.selected)
+        .map(|(_, n)| n.clone())
+        .unwrap_or_default()
 }
