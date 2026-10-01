@@ -8,6 +8,7 @@ pub(crate) mod devices;
 mod home_page;
 mod panel;
 pub(crate) mod tabs;
+mod tracks;
 
 use crate::app::App;
 use crate::tab::Marker;
