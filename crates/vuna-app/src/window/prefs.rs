@@ -5,7 +5,7 @@ use crate::app::App;
 use crate::codes::{PanelList, idx};
 use crate::windows::Shared;
 use crate::{
-    AccentChoice, AppWindow, PaletteState, PreviewState, Strings, Theme, TipState, appearance,
+    AccentChoice, AppWindow, PreviewState, Strings, Theme, TipState, appearance,
     prefs, windows,
 };
 use slint::ComponentHandle;
@@ -45,12 +45,9 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>, shared: &Rc<Shared>) 
         }
         .into(),
     );
-    // The palette's shortcut hints use the same names.
+    crate::keymap::publish_hints(ui);
     {
-        let palette = ui.global::<PaletteState>();
         let mac = cfg!(target_os = "macos");
-        palette.set_cmd(if mac { "⌘" } else { "Ctrl" }.into());
-        palette.set_alt(if mac { "⌥" } else { "Alt" }.into());
         let tips = ui.global::<TipState>();
         tips.set_cmd(if mac { "⌘" } else { "Ctrl" }.into());
         tips.set_alt(if mac { "⌥" } else { "Alt" }.into());

@@ -10,6 +10,7 @@ use super::App;
 use crate::codes::named_enum;
 use crate::folder::file_name;
 use crate::home::Page;
+use crate::keymap;
 use crate::sync::MutexExt;
 use crate::{Icons, PaletteRow, PaletteState};
 use slint::{ComponentHandle, Image, Model, ModelRc, VecModel};
@@ -39,6 +40,7 @@ named_enum! {
         ZoomOut = "zoom-out",
         ZoomReset = "zoom-reset",
         Shortcuts = "shortcuts",
+        ShortcutsEdit = "shortcuts-edit",
         Fullscreen = "fullscreen",
         PlayPause = "play-pause",
         Mute = "mute",
@@ -71,6 +73,55 @@ named_enum! {
         EjectDevice = "eject-device",
         AiOn = "ai-on",
         AiOff = "ai-off",
+    }
+}
+
+impl PaletteCommand {
+    /// The shortcut action this command shares its name and keys with, if it has one. Only
+    /// the hint on the row comes from it: what the command does stays `palette_command`, which
+    /// differs from the key in small ways (Settings opens where Ctrl+, toggles, Home shows the
+    /// page where Alt+Home finds the tab).
+    fn action(self) -> Option<keymap::Action> {
+        use keymap::Action as A;
+        Some(match self {
+            Self::OpenFile => A::OpenFile,
+            Self::Home => A::GoHome,
+            Self::Settings => A::Settings,
+            Self::Sidebar => A::SidebarToggle,
+            Self::ZoomIn => A::ZoomIn,
+            Self::ZoomOut => A::ZoomOut,
+            Self::ZoomReset => A::ZoomReset,
+            Self::Shortcuts => A::ShortcutsHelp,
+            Self::ShortcutsEdit => A::ShortcutsEdit,
+            Self::Fullscreen => A::Fullscreen,
+            Self::PlayPause => A::PlayPause,
+            Self::Mute => A::Mute,
+            Self::SpeedUp => A::SpeedUp,
+            Self::SpeedDown => A::SpeedDown,
+            Self::SpeedNormal => A::SpeedNormal,
+            Self::Subtitles => A::SubtitlesToggle,
+            Self::SubtitleTrack => A::SubtitleTrackNext,
+            Self::AudioTrack => A::AudioTrackNext,
+            Self::Bookmark => A::BookmarkAdd,
+            Self::Favorite => A::FavoriteToggle,
+            Self::NextVideo => A::NextVideo,
+            Self::PrevVideo => A::PrevVideo,
+            Self::CopyPath => A::CopyPath,
+            Self::NewTab => A::NewTab,
+            Self::NewWindow => A::NewWindow,
+            Self::CloseWindow => A::CloseWindow,
+            Self::TabSwitcher => A::TabSwitcher,
+            Self::Back => A::HistoryBack,
+            Self::Forward => A::HistoryForward,
+            Self::CloseTab => A::CloseTab,
+            Self::ReopenTab => A::ReopenTab,
+            _ => return None,
+        })
+    }
+
+    /// What the row shows on its right: the action's first key now, nothing when it is off.
+    fn hint(self) -> String {
+        self.action().map(keymap::key_label).unwrap_or_default()
     }
 }
 
@@ -340,6 +391,7 @@ impl App {
             | C::Settings
             | C::Sidebar
             | C::Shortcuts
+            | C::ShortcutsEdit
             | C::Fullscreen
             | C::KeyFeedback
             | C::NewTab
@@ -353,7 +405,6 @@ impl App {
         let ui = self.ui();
         let state = ui.global::<PaletteState>();
         let icons = ui.global::<Icons>();
-        let cmd = state.get_cmd().to_string();
         let mut out = Vec::new();
 
         for c in state.get_commands().iter() {
@@ -367,7 +418,10 @@ impl App {
                 fields: vec![loose(&c.label), literal(&c.alias, 14)],
                 label: c.label.to_string(),
                 detail: String::new(),
-                hint: c.hint.to_string(),
+                hint: match &action {
+                    Action::Command(command) => command.hint(),
+                    _ => String::new(),
+                },
                 icon: c.icon.clone(),
                 action,
             });
@@ -392,11 +446,11 @@ impl App {
                 label,
                 detail: String::new(),
                 // The same numbers Ctrl+1 to 9 go by.
-                hint: if n < 9 {
-                    format!("{cmd} + {}", n + 1)
-                } else {
-                    String::new()
-                },
+                hint: u8::try_from(n + 1)
+                    .ok()
+                    .and_then(keymap::Action::go_tab)
+                    .map(keymap::key_label)
+                    .unwrap_or_default(),
                 icon,
                 action: Action::Tab(id),
             });
@@ -506,6 +560,7 @@ impl App {
             C::ZoomOut => self.zoom_step(-1),
             C::ZoomReset => self.zoom_reset(),
             C::Shortcuts => ui.set_shortcuts_open(true),
+            C::ShortcutsEdit => ui.set_shortcuts_open(true),
             C::Fullscreen => self.toggle_fullscreen(),
             C::PlayPause => self.run_player_shortcut(App::toggle_pause_with_bezel),
             C::Mute => self.run_player_shortcut(App::toggle_mute_with_bezel),

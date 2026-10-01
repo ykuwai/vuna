@@ -299,6 +299,12 @@ impl Action {
         }
     }
 
+    /// The action that picks the n-th tab (1 to 9).
+    pub fn go_tab(n: u8) -> Option<Action> {
+        let id = format!("go-tab-{n}");
+        id.parse().ok()
+    }
+
     /// The digit (0 to 9, or 1 to 9) of a member of a family.
     pub fn digit(self) -> Option<u8> {
         let id = self.as_str();

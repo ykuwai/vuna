@@ -27,7 +27,7 @@ import { FilterState, FolderOpt } from "filterstate.slint";
 import { Strings } from "strings.slint";
 import { Preferences, AccentChoice } from "prefs.slint";
 import { AmbientGlow } from "ambient.slint";
-import { TipState, TipLayer } from "tip.slint";
+import { TipState, TipLayer, KeyHints } from "tip.slint";
 import { ClickIntent } from "intent.slint";
 import { TabCard, TabCardLayer } from "tabcard.slint";
 import { DupeState, DupeGroupItem, DupeCopyItem } from "duplicates.slint";
@@ -41,7 +41,7 @@ import "../../../assets/fonts/Inter-Medium.ttf";
 import "../../../assets/fonts/Inter-SemiBold.ttf";
 import "../../../assets/fonts/Inter-Bold.ttf";
 
-export { DupeState, DupeGroupItem, DupeCopyItem, ClickIntent, TabCard, Theme, WindowResize, Segment, Icons, PanelItem, MenuItem, ContextItem, RecentItem, TabItem, TabDrag, AccentChoice, FolderSection, SidebarDevice, SidebarFolder, SidebarPlaylist, PreviewState, VideoDrag, CardEdit, FolderTile, Crumb, PlaylistTile, PaletteState, PaletteRow, TipState, SuggestItem, FilterState, FolderOpt, Strings }
+export { DupeState, DupeGroupItem, DupeCopyItem, ClickIntent, TabCard, Theme, WindowResize, Segment, Icons, PanelItem, MenuItem, ContextItem, RecentItem, TabItem, TabDrag, AccentChoice, FolderSection, SidebarDevice, SidebarFolder, SidebarPlaylist, PreviewState, VideoDrag, CardEdit, FolderTile, Crumb, PlaylistTile, PaletteState, PaletteRow, TipState, KeyHints, SuggestItem, FilterState, FolderOpt, Strings }
 
 export component AppWindow inherits Window {
     title: root.media-title == "" ? "vuna" : root.media-title + " — vuna";

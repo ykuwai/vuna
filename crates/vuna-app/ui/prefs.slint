@@ -1,6 +1,6 @@
 // Settings (the gear on the title bar): appearance and connecting AI assistants over MCP.
 
-import { Tip, TipState } from "tip.slint";
+import { Tip, TipState, KeyHints } from "tip.slint";
 import { Theme, Ease } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
 import { PillButton, PillKind, RoundIconButton } from "buttons.slint";
@@ -61,7 +61,7 @@ component ResetButton inherits PillButton {
     strong-hover: true;
     text: @tr("Reset");
     tip: @tr("Back to 100%");
-    tip-key: TipState.cmd + " + 0";
+    tip-key: KeyHints.zoom-reset;
 }
 
 component Heading inherits Text {
@@ -565,7 +565,7 @@ export component Preferences inherits ModalSheet {
                     icon: Icons.remove;
                     enabled: root.zoom-percent > 50;
                     tip: @tr("Smaller");
-                    key: TipState.cmd + " + -";
+                    key: KeyHints.zoom-out;
                     clicked => {
                         root.zoom-step(-1);
                     }
@@ -583,7 +583,7 @@ export component Preferences inherits ModalSheet {
                     icon: Icons.add;
                     enabled: root.zoom-percent < 300;
                     tip: @tr("Larger");
-                    key: TipState.cmd + " + +";
+                    key: KeyHints.zoom-in;
                     clicked => {
                         root.zoom-step(1);
                     }

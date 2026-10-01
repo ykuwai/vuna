@@ -3,7 +3,7 @@
 import { Theme, Ease } from "theme.slint";
 import { ClickArea } from "buttons.slint";
 import { Icon, Icons } from "icons.slint";
-import { Tip } from "tip.slint";
+import { Tip, KeyHints } from "tip.slint";
 
 // The soft highlight of a control on a plate: a pill inset by 4px, like YouTube's.
 component PlateHighlight inherits Rectangle {
@@ -96,7 +96,7 @@ export component VolumeControl inherits HorizontalLayout {
     button := IconButton {
         icon: root.muted || root.volume <= 0 ? Icons.volume-off : root.volume < 50 ? Icons.volume-down : Icons.volume-up;
         label: root.muted ? @tr("Unmute") : @tr("Mute");
-        key: "m";
+        key: KeyHints.mute;
         clicked => {
             root.toggle-mute();
         }
@@ -147,7 +147,7 @@ export component VolumeControl inherits HorizontalLayout {
             hover: slider-ta.has-hover;
             pressed: slider-ta.pressed;
             text: @tr("Volume");
-            key: "↑ ↓";
+            key: KeyHints.volume;
             side: 1;
         }
     }

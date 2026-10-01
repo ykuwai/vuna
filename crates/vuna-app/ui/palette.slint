@@ -2,7 +2,7 @@
 // and one list of commands, open tabs, playlists, folders and videos (D-042).
 //
 // The catalogue of commands lives here, so the labels go through the translation files and the
-// shortcut hints follow the platform (`cmd`, `alt`). Which of them apply right now, the fuzzy
+// shortcut hints come from the keymap (Rust). Which of them apply right now, the fuzzy
 // matching and what each one does are in Rust (src/app/palette.rs); Rust fills `rows` and
 // this file only draws them and forwards the keys.
 
@@ -14,8 +14,6 @@ export struct PaletteCommand {
     label: string,
     // Extra words to find it by (English), whatever the UI language is.
     alias: string,
-    // Its shortcut, "Ctrl + O".
-    hint: string,
     icon: image,
 }
 
@@ -24,6 +22,7 @@ export struct PaletteRow {
     kind: int,
     label: string,
     detail: string,
+    // Its shortcut, "Ctrl + O", from the keymap.
     hint: string,
     icon: image,
     // Where the row sits in the list (Rust lays the list out: `RowHeights` below).
@@ -41,9 +40,6 @@ export global PaletteState {
     in-out property <int> selected: -1;
     // Height of all rows together.
     in property <length> content-height;
-    // "Ctrl" or "⌘"; "Alt" or "⌥". Set from Rust with the shortcut list's.
-    in property <string> cmd: "Ctrl";
-    in property <string> alt: "Alt";
 
     callback edited(string);
     callback run(int);
@@ -59,53 +55,54 @@ export global PaletteState {
     out property <string> nothing: @tr("Nothing found");
 
     out property <[PaletteCommand]> commands: [
-        { id: "open-file", label: @tr("Open a file"), alias: "open file video", hint: root.cmd + " + O", icon: Icons.file-open },
-        { id: "home", label: @tr("Go to Home"), alias: "home start", hint: root.alt + " + Home", icon: Icons.home },
-        { id: "history", label: @tr("Go to History"), alias: "history recent watched", hint: "", icon: Icons.history },
-        { id: "library", label: @tr("Go to Library"), alias: "library playlists queue", hint: "", icon: Icons.library },
-        { id: "favorites", label: @tr("Go to Favorites"), alias: "favorites favourites starred", hint: "", icon: Icons.star },
-        { id: "add-folder", label: @tr("Add a folder to the sidebar"), alias: "add folder open folder", hint: "", icon: Icons.new-folder },
-        { id: "settings", label: @tr("Open settings"), alias: "settings preferences options", hint: "", icon: Icons.settings },
-        { id: "sidebar", label: @tr("Show or hide the sidebar"), alias: "sidebar toggle collapse", hint: root.cmd + " + B", icon: Icons.menu },
-        { id: "theme-system", label: @tr("Use the system theme"), alias: "theme appearance system auto", hint: "", icon: Icons.theme-system },
-        { id: "theme-light", label: @tr("Use the light theme"), alias: "theme appearance light bright", hint: "", icon: Icons.theme-light },
-        { id: "theme-dark", label: @tr("Use the dark theme"), alias: "theme appearance dark night", hint: "", icon: Icons.theme-dark },
-        { id: "zoom-in", label: @tr("Make everything larger"), alias: "zoom in bigger larger magnify display size text", hint: root.cmd + " + +", icon: Icons.add },
-        { id: "zoom-out", label: @tr("Make everything smaller"), alias: "zoom out smaller shrink display size text", hint: root.cmd + " + -", icon: Icons.remove },
-        { id: "zoom-reset", label: @tr("Reset the size of the display"), alias: "zoom reset default actual size 100", hint: root.cmd + " + 0", icon: Icons.remove },
-        { id: "shortcuts", label: @tr("Show keyboard shortcuts"), alias: "shortcuts keys keyboard help", hint: "?", icon: Icons.keyboard },
-        { id: "fullscreen", label: @tr("Full screen"), alias: "fullscreen full screen", hint: "f", icon: Icons.fullscreen },
-        { id: "play-pause", label: @tr("Play or pause"), alias: "play pause resume stop", hint: "k", icon: Icons.play },
-        { id: "mute", label: @tr("Mute or unmute"), alias: "mute unmute sound volume", hint: "m", icon: Icons.volume-off },
-        { id: "speed-up", label: @tr("Play faster"), alias: "speed faster increase", hint: ">", icon: Icons.speed },
-        { id: "speed-down", label: @tr("Play slower"), alias: "speed slower decrease", hint: "<", icon: Icons.speed },
-        { id: "speed-normal", label: @tr("Normal speed"), alias: "speed normal reset 1x", hint: "", icon: Icons.speed },
-        { id: "autoplay-on", label: @tr("Turn autoplay on"), alias: "autoplay auto play next video continuous queue", hint: "", icon: Icons.play },
-        { id: "autoplay-off", label: @tr("Turn autoplay off"), alias: "autoplay auto play next video continuous stop", hint: "", icon: Icons.pause },
-        { id: "subtitles", label: @tr("Subtitles on or off"), alias: "subtitles captions cc", hint: "c", icon: Icons.cc-on },
-        { id: "subtitle-track", label: @tr("Next subtitle track"), alias: "subtitles captions track language", hint: "Shift + C", icon: Icons.subtitles },
-        { id: "audio-track", label: @tr("Next audio track"), alias: "audio track language dub", hint: "a", icon: Icons.audio },
-        { id: "bookmark", label: @tr("Bookmark this moment"), alias: "bookmark chapter mark", hint: "b", icon: Icons.bookmark },
-        { id: "favorite", label: @tr("Add to or remove from favorites"), alias: "favorite favourite star like", hint: "s", icon: Icons.star-outline },
-        { id: "scenes", label: @tr("Detect scenes"), alias: "scenes chapters detect scan", hint: "", icon: Icons.scenes },
-        { id: "chapters", label: @tr("Show chapters"), alias: "chapters panel bookmarks list", hint: "", icon: Icons.list },
-        { id: "next-video", label: @tr("Next video in the folder"), alias: "next video skip", hint: "Shift + N", icon: Icons.skip-next },
-        { id: "prev-video", label: @tr("Previous video in the folder"), alias: "previous video back", hint: "Shift + P", icon: Icons.skip-next },
-        { id: "copy-path", label: @tr("Copy the file's path"), alias: "copy path file location", hint: root.cmd + " + Shift + C", icon: Icons.copy },
-        { id: "new-tab", label: @tr("New tab"), alias: "new tab browse", hint: root.cmd + " + T", icon: Icons.add },
-        { id: "new-window", label: @tr("New window"), alias: "new window", hint: root.cmd + " + N", icon: Icons.new-window },
-        { id: "close-window", label: @tr("Close window"), alias: "close window quit", hint: root.cmd + " + Shift + W", icon: Icons.close },
-        { id: "tab-switcher", label: @tr("Switch tabs"), alias: "switch tabs list find window", hint: root.cmd + " + Shift + A", icon: Icons.list },
-        { id: "back", label: @tr("Go back"), alias: "back previous page history", hint: "Alt + ←", icon: Icons.back },
-        { id: "forward", label: @tr("Go forward"), alias: "forward next page history", hint: "Alt + →", icon: Icons.chevron-right },
-        { id: "close-tab", label: @tr("Close tab"), alias: "close tab", hint: root.cmd + " + W", icon: Icons.close },
-        { id: "tabs-left", label: @tr("Show tabs on the left"), alias: "tabs vertical sidebar column left side position layout", hint: "", icon: Icons.list },
-        { id: "tabs-top", label: @tr("Show tabs on the top"), alias: "tabs horizontal strip top position layout", hint: "", icon: Icons.list },
-        { id: "key-feedback", label: @tr("Change what full screen shows for keys"), alias: "fullscreen full screen keyboard keys feedback quiet hide bar cue notes", hint: "", icon: Icons.fullscreen },
-        { id: "reopen-tab", label: @tr("Reopen closed tab"), alias: "reopen closed tab undo", hint: root.cmd + " + Shift + T", icon: Icons.restore },
-        { id: "eject-device", label: @tr("Eject a device"), alias: "eject unmount usb drive", hint: "", icon: Icons.eject },
-        { id: "ai-on", label: @tr("Turn AI control on"), alias: "ai mcp control assistant claude enable", hint: "", icon: Icons.assistant },
-        { id: "ai-off", label: @tr("Turn AI control off"), alias: "ai mcp control assistant claude disable", hint: "", icon: Icons.assistant },
+        { id: "open-file", label: @tr("Open a file"), alias: "open file video", icon: Icons.file-open },
+        { id: "home", label: @tr("Go to Home"), alias: "home start", icon: Icons.home },
+        { id: "history", label: @tr("Go to History"), alias: "history recent watched", icon: Icons.history },
+        { id: "library", label: @tr("Go to Library"), alias: "library playlists queue", icon: Icons.library },
+        { id: "favorites", label: @tr("Go to Favorites"), alias: "favorites favourites starred", icon: Icons.star },
+        { id: "add-folder", label: @tr("Add a folder to the sidebar"), alias: "add folder open folder", icon: Icons.new-folder },
+        { id: "settings", label: @tr("Open settings"), alias: "settings preferences options", icon: Icons.settings },
+        { id: "sidebar", label: @tr("Show or hide the sidebar"), alias: "sidebar toggle collapse", icon: Icons.menu },
+        { id: "theme-system", label: @tr("Use the system theme"), alias: "theme appearance system auto", icon: Icons.theme-system },
+        { id: "theme-light", label: @tr("Use the light theme"), alias: "theme appearance light bright", icon: Icons.theme-light },
+        { id: "theme-dark", label: @tr("Use the dark theme"), alias: "theme appearance dark night", icon: Icons.theme-dark },
+        { id: "zoom-in", label: @tr("Make everything larger"), alias: "zoom in bigger larger magnify display size text", icon: Icons.add },
+        { id: "zoom-out", label: @tr("Make everything smaller"), alias: "zoom out smaller shrink display size text", icon: Icons.remove },
+        { id: "zoom-reset", label: @tr("Reset the size of the display"), alias: "zoom reset default actual size 100", icon: Icons.remove },
+        { id: "shortcuts", label: @tr("Show keyboard shortcuts"), alias: "shortcuts keys keyboard help", icon: Icons.keyboard },
+        { id: "shortcuts-edit", label: @tr("Edit keyboard shortcuts"), alias: "shortcuts keys keyboard edit change customize customise rebind remap assign", icon: Icons.keyboard },
+        { id: "fullscreen", label: @tr("Full screen"), alias: "fullscreen full screen", icon: Icons.fullscreen },
+        { id: "play-pause", label: @tr("Play or pause"), alias: "play pause resume stop", icon: Icons.play },
+        { id: "mute", label: @tr("Mute or unmute"), alias: "mute unmute sound volume", icon: Icons.volume-off },
+        { id: "speed-up", label: @tr("Play faster"), alias: "speed faster increase", icon: Icons.speed },
+        { id: "speed-down", label: @tr("Play slower"), alias: "speed slower decrease", icon: Icons.speed },
+        { id: "speed-normal", label: @tr("Normal speed"), alias: "speed normal reset 1x", icon: Icons.speed },
+        { id: "autoplay-on", label: @tr("Turn autoplay on"), alias: "autoplay auto play next video continuous queue", icon: Icons.play },
+        { id: "autoplay-off", label: @tr("Turn autoplay off"), alias: "autoplay auto play next video continuous stop", icon: Icons.pause },
+        { id: "subtitles", label: @tr("Subtitles on or off"), alias: "subtitles captions cc", icon: Icons.cc-on },
+        { id: "subtitle-track", label: @tr("Next subtitle track"), alias: "subtitles captions track language", icon: Icons.subtitles },
+        { id: "audio-track", label: @tr("Next audio track"), alias: "audio track language dub", icon: Icons.audio },
+        { id: "bookmark", label: @tr("Bookmark this moment"), alias: "bookmark chapter mark", icon: Icons.bookmark },
+        { id: "favorite", label: @tr("Add to or remove from favorites"), alias: "favorite favourite star like", icon: Icons.star-outline },
+        { id: "scenes", label: @tr("Detect scenes"), alias: "scenes chapters detect scan", icon: Icons.scenes },
+        { id: "chapters", label: @tr("Show chapters"), alias: "chapters panel bookmarks list", icon: Icons.list },
+        { id: "next-video", label: @tr("Next video in the folder"), alias: "next video skip", icon: Icons.skip-next },
+        { id: "prev-video", label: @tr("Previous video in the folder"), alias: "previous video back", icon: Icons.skip-next },
+        { id: "copy-path", label: @tr("Copy the file's path"), alias: "copy path file location", icon: Icons.copy },
+        { id: "new-tab", label: @tr("New tab"), alias: "new tab browse", icon: Icons.add },
+        { id: "new-window", label: @tr("New window"), alias: "new window", icon: Icons.new-window },
+        { id: "close-window", label: @tr("Close window"), alias: "close window quit", icon: Icons.close },
+        { id: "tab-switcher", label: @tr("Switch tabs"), alias: "switch tabs list find window", icon: Icons.list },
+        { id: "back", label: @tr("Go back"), alias: "back previous page history", icon: Icons.back },
+        { id: "forward", label: @tr("Go forward"), alias: "forward next page history", icon: Icons.chevron-right },
+        { id: "close-tab", label: @tr("Close tab"), alias: "close tab", icon: Icons.close },
+        { id: "tabs-left", label: @tr("Show tabs on the left"), alias: "tabs vertical sidebar column left side position layout", icon: Icons.list },
+        { id: "tabs-top", label: @tr("Show tabs on the top"), alias: "tabs horizontal strip top position layout", icon: Icons.list },
+        { id: "key-feedback", label: @tr("Change what full screen shows for keys"), alias: "fullscreen full screen keyboard keys feedback quiet hide bar cue notes", icon: Icons.fullscreen },
+        { id: "reopen-tab", label: @tr("Reopen closed tab"), alias: "reopen closed tab undo", icon: Icons.restore },
+        { id: "eject-device", label: @tr("Eject a device"), alias: "eject unmount usb drive", icon: Icons.eject },
+        { id: "ai-on", label: @tr("Turn AI control on"), alias: "ai mcp control assistant claude enable", icon: Icons.assistant },
+        { id: "ai-off", label: @tr("Turn AI control off"), alias: "ai mcp control assistant claude disable", icon: Icons.assistant },
     ];
 }
 

@@ -4,7 +4,7 @@
 import { Ease, Theme } from "theme.slint";
 import { Icon, Icons, KindIcon } from "icons.slint";
 import { TabCard } from "tabcard.slint";
-import { Tip, TipState } from "tip.slint";
+import { Tip, TipState, KeyHints } from "tip.slint";
 
 export struct TabItem {
     /// The tab's id in Rust (`TabId`); callbacks name tabs by id, never by strip position,
@@ -287,7 +287,7 @@ export component TabSlot inherits Rectangle {
                 hover: close-ta.has-hover;
                 pressed: close-ta.pressed;
                 text: @tr("Close tab");
-                key: root.item.active ? TipState.cmd + " + W" : "";
+                key: root.item.active ? KeyHints.close-tab : "";
             }
         }
         // Accent line on the visible tab (not on a closing one: the next tab already has it).

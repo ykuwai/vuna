@@ -8,7 +8,7 @@
 
 import { Theme } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
-import { Tip } from "tip.slint";
+import { Tip, KeyHints } from "tip.slint";
 
 export component SearchBox inherits Rectangle {
     in-out property <string> text;
@@ -67,7 +67,7 @@ export component SearchBox inherits Rectangle {
         hover: ta.has-hover && root.compact && !root.active;
         pressed: ta.pressed;
         text: @tr("Search your videos");
-        key: "/";
+        key: KeyHints.search;
     }
     if root.text == "" && input.preedit-text == "" && !(root.compact && !root.active): Text {
         x: 16px;
@@ -136,7 +136,7 @@ export component SearchBox inherits Rectangle {
         }
     }
     // "/" says how to get here, like GitHub's search box.
-    if root.idle: Rectangle {
+    if root.idle && KeyHints.search-chip != "": Rectangle {
         x: root.btn-x - self.width - 6px;
         y: (parent.height - self.height) / 2;
         width: 20px;
@@ -145,7 +145,7 @@ export component SearchBox inherits Rectangle {
         border-width: 1px;
         border-color: Theme.key-border;
         Text {
-            text: "/";
+            text: KeyHints.search-chip;
             color: Theme.text-muted;
             font-size: Theme.font-caption;
         }

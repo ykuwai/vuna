@@ -100,6 +100,45 @@ pub fn key_label_compact(action: Action) -> String {
     with(|k| k.label_compact(action))
 }
 
+/// Fills the shortcut hints of `ui`'s tips from the keymap. Every window calls it when it is
+/// made, and all of them again whenever the keymap changes.
+pub fn publish_hints(ui: &crate::AppWindow) {
+    use slint::ComponentHandle;
+    let hints = ui.global::<crate::KeyHints>();
+    with(|k| {
+        let label = |a: Action| k.label(a);
+        hints.set_play_pause(label(Action::PlayPause).into());
+        hints.set_subtitles(label(Action::SubtitlesToggle).into());
+        hints.set_fullscreen(label(Action::Fullscreen).into());
+        hints.set_mute(label(Action::Mute).into());
+        let volume = [label(Action::VolumeUp), label(Action::VolumeDown)];
+        hints.set_volume(
+            volume
+                .iter()
+                .filter(|l| !l.is_empty())
+                .cloned()
+                .collect::<Vec<_>>()
+                .join(" ")
+                .into(),
+        );
+        hints.set_search(label(Action::SearchFocus).into());
+        // The little "/" in the idle box: only a lone character key says it in that space.
+        let chip = k
+            .chords(Action::SearchFocus)
+            .iter()
+            .find(|c| !c.mods.any() && matches!(c.key, Key::Char(_)))
+            .map(|c| c.key_label())
+            .unwrap_or_default();
+        hints.set_search_chip(chip.into());
+        hints.set_new_tab(label(Action::NewTab).into());
+        hints.set_close_tab(label(Action::CloseTab).into());
+        hints.set_sidebar(label(Action::SidebarToggle).into());
+        hints.set_zoom_in(label(Action::ZoomIn).into());
+        hints.set_zoom_out(label(Action::ZoomOut).into());
+        hints.set_zoom_reset(label(Action::ZoomReset).into());
+    });
+}
+
 fn path() -> Option<PathBuf> {
     crate::prefs::config_dir().map(|d| d.join("keymap.json"))
 }

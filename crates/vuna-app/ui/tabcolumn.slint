@@ -7,7 +7,7 @@ import { Ease, Theme } from "theme.slint";
 import { Icon, Icons, KindIcon } from "icons.slint";
 import { TabCard } from "tabcard.slint";
 import { TabDrag, TabItem } from "tabslot.slint";
-import { Tip, TipState } from "tip.slint";
+import { Tip, TipState, KeyHints } from "tip.slint";
 
 // One tab of the column: a row `row-h` tall, shaped like the slot of the strip. A new tab grows
 // in from nothing and a closed one shrinks away while the rows below slide up; the contents are
@@ -250,7 +250,7 @@ export component TabRow inherits Rectangle {
                 hover: close-ta.has-hover;
                 pressed: close-ta.pressed;
                 text: @tr("Close tab");
-                key: root.item.active ? TipState.cmd + " + W" : "";
+                key: root.item.active ? KeyHints.close-tab : "";
             }
         }
     }
@@ -360,7 +360,7 @@ export component TabColumn inherits Rectangle {
         y: root.collapsed ? 40px : 6px;
         icon: Icons.add;
         tip: @tr("New tab");
-        key: TipState.cmd + " + T";
+        key: KeyHints.new-tab;
         clicked => {
             root.new-tab();
         }
