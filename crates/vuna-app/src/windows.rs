@@ -332,22 +332,28 @@ pub fn drop_candidates() -> Vec<crate::tabdrag::Candidate> {
             let (pos, size) = client_area(&e.ui);
             let scale = f64::from(window.scale_factor());
             let (x, y) = (f64::from(pos.0), f64::from(pos.1));
+            // Each window is measured by its own layout: a strip along the top, or a column.
+            let line = crate::tabdrive::line_of(&e.ui);
+            let strip_h = f64::from(e.ui.get_strip_h()) * scale;
             let strip = if window.is_fullscreen() {
                 Rect::default()
-            } else {
+            } else if line.vertical {
                 Rect::new(
                     x,
-                    y,
-                    f64::from(e.ui.get_strip_right()) * scale,
-                    f64::from(e.ui.get_strip_h()) * scale,
+                    y + strip_h,
+                    f64::from(e.ui.get_tab_col_shown()) * scale,
+                    (f64::from(size.1) - strip_h).max(0.0),
                 )
+            } else {
+                Rect::new(x, y, f64::from(e.ui.get_strip_right()) * scale, strip_h)
             };
             Some(Candidate {
                 id: e.id,
                 outer: Rect::new(x, y, f64::from(size.0), f64::from(size.1)),
                 strip,
-                tabs_left: f64::from(e.ui.get_strip_left()) * scale,
-                slot: f64::from(e.ui.get_tab_slot()) * scale,
+                vertical: line.vertical,
+                tabs_start: line.start * scale,
+                slot: line.pitch * scale,
                 tabs: usize::try_from(e.ui.get_tab_count()).unwrap_or(0),
             })
         })

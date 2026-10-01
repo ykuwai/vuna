@@ -2,6 +2,11 @@
 //! it joins that window), where it goes in that strip, and the pointer shape while it is
 //! carried. Everything here is plain data in physical screen pixels, so it can be tested
 //! without a window.
+//!
+//! The tabs are in a horizontal strip along the top, or (D-092) a vertical column down the left
+//! edge. Both are a line of equal places, so the same code serves them: a window says which
+//! way its tabs run (`vertical`), where the first one begins along that line and how far apart
+//! they are, and the pointer's place along the line gives the place in the order.
 
 use crate::AppWindow;
 use crate::windows::WindowId;
@@ -43,11 +48,15 @@ pub struct Candidate {
     pub id: WindowId,
     /// The whole client area: a window in front of another hides its strip.
     pub outer: Rect,
-    /// The tab strip, without the window buttons. Empty when the window has none (full screen).
+    /// The tab strip, without the window buttons, or the tab column with its header. Empty when
+    /// the window has none (full screen).
     pub strip: Rect,
-    /// Where the first tab begins, from the window's left edge.
-    pub tabs_left: f64,
-    /// The width of one tab slot.
+    /// The tabs run down a column, not along a strip.
+    pub vertical: bool,
+    /// Where the first tab begins along the line of tabs, from the window's left edge (a strip) or
+    /// its top edge (a column, with its scrolling taken into account).
+    pub tabs_start: f64,
+    /// The width of one tab slot, or the height of one row of the column.
     pub slot: f64,
     pub tabs: usize,
 }
@@ -68,13 +77,14 @@ pub fn hit_test(point: (f64, f64), windows: &[Candidate], source: WindowId) -> O
     if front.id == source || !front.strip.contains(point) {
         return None;
     }
+    let along = if front.vertical {
+        point.1 - front.outer.y
+    } else {
+        point.0 - front.outer.x
+    };
     Some(Hit {
         window: front.id,
-        index: insertion_index(
-            point.0 - front.outer.x - front.tabs_left,
-            front.slot,
-            front.tabs,
-        ),
+        index: insertion_index(along - front.tabs_start, front.slot, front.tabs),
     })
 }
 
@@ -297,13 +307,64 @@ impl Drag {
     }
 }
 
-/// The place in a strip of `tabs` tabs of width `slot` that a tab whose left edge is at `left`
-/// (the first tab's left edge at `tabs_left`) takes: the nearest slot, within the strip.
-pub fn reorder_target(left: f64, tabs_left: f64, slot: f64, tabs: usize) -> usize {
+/// The place in a strip of `tabs` tabs of width `slot` that a tab whose leading edge is at `edge`
+/// (the first tab's at `start`) takes: the nearest slot, within the strip. For a column the
+/// edges are tops.
+pub fn reorder_target(edge: f64, start: f64, slot: f64, tabs: usize) -> usize {
     if slot <= 0.0 || tabs == 0 {
         return 0;
     }
-    (((left - tabs_left) / slot).round().max(0.0) as usize).min(tabs - 1)
+    (((edge - start) / slot).round().max(0.0) as usize).min(tabs - 1)
+}
+
+/// Where the tabs of the window a tab is dragged from are, in logical pixels, for telling when
+/// the tab has left them.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Line {
+    pub vertical: bool,
+    /// Where the first tab begins along the line, from the client area's left (a strip) or top
+    /// (a column, scrolling included).
+    pub start: f64,
+    /// The width of a tab slot, or the height of a row.
+    pub pitch: f64,
+    /// The height of the strip's row (the strip is its bottom 30 px), or of the title bar above
+    /// a column.
+    pub strip_h: f64,
+    /// The width of the column.
+    pub column_w: f64,
+}
+
+/// The height of a tab in the strip (logical pixels; the strip's own layout, `titlebar.slint`).
+pub const STRIP_TAB_H: f64 = 30.0;
+
+impl Line {
+    /// The coordinate of a point (logical pixels, in the client area) along the line.
+    pub fn along(&self, (x, y): (f64, f64)) -> f64 {
+        if self.vertical { y } else { x }
+    }
+
+    /// Whether the pointer at `p` (logical pixels in the client area of a window `win` large) is
+    /// far enough from the tabs that letting go tears the tab off: more than `TEAR_DISTANCE`
+    /// above or below a strip, or to the right of a column, or outside the window.
+    pub fn is_outside(&self, p: (f64, f64), win: (f64, f64)) -> bool {
+        let (x, y) = p;
+        if self.vertical {
+            x > self.column_w + TEAR_DISTANCE
+                || x < 0.0
+                || y < self.strip_h - TEAR_DISTANCE
+                || y > win.1 + TEAR_DISTANCE
+        } else {
+            y < self.strip_h - STRIP_TAB_H - TEAR_DISTANCE
+                || y > self.strip_h + TEAR_DISTANCE
+                || x < 0.0
+                || x >= win.0
+        }
+    }
+
+    /// The place the carried tab takes when its leading edge is at `edge` along the line.
+    pub fn target(&self, edge: f64, tabs: usize) -> usize {
+        reorder_target(edge, self.start, self.pitch, tabs)
+    }
 }
 
 /// How many slots tab `i` slides sideways while the tab at `from` is carried to place `to`: the
@@ -415,8 +476,23 @@ mod tests {
             id,
             outer: Rect::new(x, y, 1000.0 * scale, 600.0 * scale),
             strip: Rect::new(x, y, 900.0 * scale, 36.0 * scale),
-            tabs_left: 6.0 * scale,
+            vertical: false,
+            tabs_start: 6.0 * scale,
             slot: 120.0 * scale,
+            tabs,
+        }
+    }
+
+    /// The same window with its tabs in a column: a 40 px title bar, then a 220 px column whose
+    /// header is 44 px and whose rows are 36 px, scrolled up by `scroll`.
+    fn column(id: WindowId, x: f64, y: f64, tabs: usize, scale: f64, scroll: f64) -> Candidate {
+        Candidate {
+            id,
+            outer: Rect::new(x, y, 1000.0 * scale, 600.0 * scale),
+            strip: Rect::new(x, y + 40.0 * scale, 220.0 * scale, 560.0 * scale),
+            vertical: true,
+            tabs_start: (40.0 + 44.0 - scroll) * scale,
+            slot: 36.0 * scale,
             tabs,
         }
     }
@@ -894,5 +970,180 @@ mod tests {
         assert_eq!(set_dragging(901, false), Some(CursorChange::Default));
         forget(901);
         forget(902);
+    }
+
+    #[test]
+    fn over_a_tab_column_the_place_comes_from_the_height() {
+        // Window 2 at (1200, 100): its column is 220 px wide below the 40 px title bar; the first
+        // row starts at y 100 + 84, rows 36 px tall.
+        let windows = [column(2, 1200.0, 100.0, 4, 1.0, 0.0)];
+        let at = |x: f64, y: f64| hit_test((x, y), &windows, 1).map(|h| h.index);
+        assert_eq!(at(1300.0, 100.0 + 84.0 + 10.0), Some(0));
+        assert_eq!(at(1300.0, 100.0 + 84.0 + 17.0), Some(0));
+        assert_eq!(at(1300.0, 100.0 + 84.0 + 19.0), Some(1));
+        assert_eq!(at(1300.0, 100.0 + 84.0 + 3.0 * 36.0 + 30.0), Some(4));
+        // Over the header (the "+" and the fold button) the tab goes first.
+        assert_eq!(at(1300.0, 100.0 + 60.0), Some(0));
+        // The title bar above, and the page to the right of the column, are no strip.
+        assert_eq!(at(1300.0, 100.0 + 20.0), None);
+        assert_eq!(at(1200.0 + 220.0, 100.0 + 200.0), None);
+        assert_eq!(at(1200.0 + 600.0, 100.0 + 200.0), None);
+    }
+
+    #[test]
+    fn a_scrolled_column_counts_from_the_row_at_its_top() {
+        // 30 rows, scrolled up by 360 px: ten rows are above the visible ones.
+        let windows = [column(2, 0.0, 0.0, 30, 1.0, 360.0)];
+        let at = |y: f64| hit_test((50.0, y), &windows, 1).map(|h| h.index);
+        // The first visible row (index 10) starts at the top of the list, y 84.
+        assert_eq!(at(84.0 + 5.0), Some(10));
+        assert_eq!(at(84.0 + 40.0), Some(11));
+        // Under the header, above the first visible row, is still a place in the list.
+        assert_eq!(at(60.0), Some(9));
+    }
+
+    #[test]
+    fn a_column_is_found_at_any_scale() {
+        // 150 percent overall: the column is 330 px wide, rows 54 px, the first at y 126.
+        let windows = [column(2, 0.0, 0.0, 3, 1.5, 0.0)];
+        assert!(hit_test((300.0, 200.0), &windows, 1).is_some());
+        assert_eq!(hit_test((340.0, 200.0), &windows, 1), None);
+        let at = |y: f64| hit_test((100.0, y), &windows, 1).map(|h| h.index);
+        assert_eq!(at(126.0 + 20.0), Some(0));
+        assert_eq!(at(126.0 + 30.0), Some(1));
+        assert_eq!(at(126.0 + 140.0), Some(3));
+    }
+
+    #[test]
+    fn each_window_is_measured_by_its_own_layout() {
+        // A window with a column in front of a window with a strip, and the reverse.
+        let strip = window(2, 0.0, 0.0, 3, 1.0);
+        let col = column(3, 1100.0, 0.0, 3, 1.0, 0.0);
+        let both = [col.clone(), strip.clone()];
+        // Over the strip window's strip, the x counts.
+        assert_eq!(
+            hit_test((130.0, 10.0), &both, 1),
+            Some(Hit {
+                window: 2,
+                index: 1
+            })
+        );
+        // Over the column window's column, the y counts: the pointer is at the same x as the
+        // second slot would be in a strip, but only the height says where it goes.
+        assert_eq!(
+            hit_test((1130.0, 84.0 + 40.0), &both, 1),
+            Some(Hit {
+                window: 3,
+                index: 1
+            })
+        );
+        // The strip of a window is no hit where a column window covers it.
+        let covering = column(4, 0.0, 0.0, 2, 1.0, 0.0);
+        assert_eq!(hit_test((300.0, 10.0), &[covering, strip], 1), None);
+    }
+
+    #[test]
+    fn a_column_window_can_be_the_source_of_a_strip_merge() {
+        // The machine doesn't know the layouts: a drag from a column docks on a strip.
+        let mut d = Drag::new(1, 7, 2, 5);
+        let strip = [window(2, 1200.0, 0.0, 3, 1.0)];
+        let hit = hit_test((1300.0, 10.0), &strip, 1);
+        assert_eq!(
+            hit,
+            Some(Hit {
+                window: 2,
+                index: 1
+            })
+        );
+        d.apply(motion(300.0, true, hit, 2));
+        assert_eq!(d.phase, Phase::Docking(hit.unwrap()));
+        assert_eq!(
+            d.apply(Input::Release),
+            Some(End::Commit(Commit::Merge(hit.unwrap())))
+        );
+    }
+
+    fn column_line() -> Line {
+        Line {
+            vertical: true,
+            start: 84.0,
+            pitch: 36.0,
+            strip_h: 40.0,
+            column_w: 220.0,
+        }
+    }
+
+    fn strip_line() -> Line {
+        Line {
+            vertical: false,
+            start: 6.0,
+            pitch: 120.0,
+            strip_h: 36.0,
+            column_w: 0.0,
+        }
+    }
+
+    #[test]
+    fn a_tab_leaves_a_column_sideways() {
+        let win = (1000.0, 600.0);
+        let line = column_line();
+        // Inside the column, and up to 40 px past its right edge, it is still carried along.
+        assert!(!line.is_outside((100.0, 300.0), win));
+        assert!(!line.is_outside((260.0, 300.0), win));
+        assert!(line.is_outside((261.0, 300.0), win));
+        // Beside the window, above it, or far below it.
+        assert!(line.is_outside((-1.0, 300.0), win));
+        assert!(line.is_outside((100.0, -1.0), win));
+        assert!(!line.is_outside((100.0, 0.0), win));
+        assert!(line.is_outside((100.0, 641.0), win));
+        // Going down the whole column, or past its last row, is no tear.
+        assert!(!line.is_outside((100.0, 600.0), win));
+    }
+
+    #[test]
+    fn a_tab_leaves_a_strip_up_or_down() {
+        let win = (1000.0, 600.0);
+        let line = strip_line();
+        assert!(!line.is_outside((300.0, 20.0), win));
+        // The strip's tabs are its bottom 30 px: 40 px above the top of the tab, 40 below the strip.
+        assert!(!line.is_outside((300.0, -34.0), win));
+        assert!(line.is_outside((300.0, -35.0), win));
+        assert!(!line.is_outside((300.0, 76.0), win));
+        assert!(line.is_outside((300.0, 77.0), win));
+        assert!(line.is_outside((-1.0, 20.0), win));
+        assert!(line.is_outside((1000.0, 20.0), win));
+    }
+
+    #[test]
+    fn the_carried_tab_is_placed_by_its_leading_edge_along_the_line() {
+        let col = column_line();
+        assert_eq!(col.along((10.0, 200.0)), 200.0);
+        assert_eq!(col.target(84.0, 5), 0);
+        assert_eq!(col.target(84.0 + 36.0 * 2.0 + 10.0, 5), 2);
+        assert_eq!(col.target(84.0 + 36.0 * 2.0 + 20.0, 5), 3);
+        assert_eq!(col.target(5000.0, 5), 4);
+        assert_eq!(col.target(-30.0, 5), 0);
+        let strip = strip_line();
+        assert_eq!(strip.along((10.0, 200.0)), 10.0);
+        assert_eq!(strip.target(6.0 + 120.0, 4), 1);
+    }
+
+    #[test]
+    fn a_column_drag_reorders_floats_and_comes_back() {
+        // Tab 7 is the third row of five; it is carried down two rows, out to the right, and back.
+        let col = column_line();
+        let mut d = Drag::new(1, 7, 2, 5);
+        let at = |y: f64| col.target(y, 5);
+        d.apply(motion(80.0, false, None, at(84.0 + 4.0 * 36.0)));
+        assert_eq!(d.phase, Phase::Reordering { target: 4 });
+        let outside = col.is_outside((400.0, 300.0), (1000.0, 600.0));
+        d.apply(motion(200.0, outside, None, at(300.0)));
+        assert_eq!(d.phase, Phase::Floating);
+        d.apply(motion(100.0, false, None, at(84.0 + 36.0)));
+        assert_eq!(d.phase, Phase::Reordering { target: 1 });
+        assert_eq!(
+            d.apply(Input::Release),
+            Some(End::Commit(Commit::Reorder { to: 1 }))
+        );
     }
 }

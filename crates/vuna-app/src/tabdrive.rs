@@ -4,6 +4,10 @@
 //! in the open, and the strip of another window opens a gap for it. The tab itself stays where
 //! it was (dimmed) until the drag is decided, so every way out can put everything back.
 //!
+//! The tabs run along a strip or (D-092) down a column; the drag only needs to know which way
+//! (`tabdrag::Line`), so the two work alike: the carried tab follows the pointer along the line,
+//! and is torn off by leaving the strip up or down, or the column to the right.
+//!
 //! Where the pointer's place on the screen can't be asked for (Wayland), no drag is started
 //! here and the strip's own tear-off (D-062, D-089) works as before.
 //!
@@ -13,7 +17,7 @@
 
 use crate::app::App;
 use crate::tabdrag::{
-    self, Candidate, Commit, DRAG_START, Drag, End, Hit, Input, Motion, Phase, TEAR_DISTANCE,
+    self, Candidate, Commit, DRAG_START, Drag, End, Hit, Input, Line, Motion, Phase, STRIP_TAB_H,
 };
 use crate::tabghost::{self, Look};
 use crate::view::tabs::{self, Marks};
@@ -26,9 +30,13 @@ use std::rc::{Rc, Weak};
 use std::time::Duration;
 use vuna_core::TabId;
 
-/// Where the pointer is in a tab's strip, in logical pixels, for a tab that is 30 px tall (the
-/// strip's own layout: `titlebar.slint`).
-const TAB_HEIGHT: f64 = 30.0;
+/// Where a tab of the column is in its row, in logical pixels from the row's left edge: rows are
+/// inset from the column's side.
+const ROW_INSET: f64 = 6.0;
+
+/// The ghost is a strip's tab, 200 px wide and 30 tall; a row of the column is wider and taller,
+/// so where it was taken hold of is kept within the ghost.
+const GHOST_GRAB_MAX: (f64, f64) = (190.0, 26.0);
 
 /// How long the rows keep jumping instead of easing after a reorder, so the animation of the
 /// new order is not mixed with the old marks.
@@ -82,11 +90,10 @@ struct Session {
     grab: (f64, f64),
     /// The source window's scale factor (the OS's times the zoom).
     scale: f64,
-    /// The strip, in logical pixels: where the first tab starts, how tall the strip is and how
-    /// wide a tab is.
-    strip_left: f64,
-    strip_h: f64,
-    slot: f64,
+    /// Where the tabs are, in logical pixels.
+    line: Line,
+    /// The height of the tab column's header, for where a new window's column puts its first row.
+    header_h: f32,
     /// The windows a tab could go to, front first, read once the tab is really dragged (a click
     /// asks no window anything), and the same without the source (for the only tab, which
     /// carries the window itself over the others).
@@ -154,6 +161,13 @@ pub fn begin(
     ui.global::<TabDrag>().set_native(true);
     let (inner, size) = windows::client_area(ui);
     let theme = ui.global::<Theme>();
+    let line = line_of(ui);
+    // The ghost is a strip's tab: a grab in a row of the column is brought into it.
+    let grab = if line.vertical {
+        (grab.0.min(GHOST_GRAB_MAX.0), grab.1.min(GHOST_GRAB_MAX.1))
+    } else {
+        grab
+    };
     let pos = ui.window().position();
     put(Session {
         drag: Drag::new(window, tab, from, rows.len()),
@@ -167,9 +181,8 @@ pub fn begin(
         size: (f64::from(size.0), f64::from(size.1)),
         grab,
         scale: f64::from(ui.window().scale_factor()),
-        strip_left: f64::from(ui.get_strip_left()),
-        strip_h: f64::from(ui.get_strip_h()),
-        slot: f64::from(ui.get_tab_slot()),
+        line,
+        header_h: ui.global::<TabDrag>().get_col_header_h(),
         all: None,
         others: Vec::new(),
         item: rows[from].clone(),
@@ -180,6 +193,30 @@ pub fn begin(
         },
         shown: Shown::default(),
     });
+}
+
+/// Where the tabs of `ui` are: along the strip, or down the column with its scrolling.
+pub fn line_of(ui: &AppWindow) -> Line {
+    let vertical = ui.get_tabs_left();
+    let drag = ui.global::<TabDrag>();
+    if vertical {
+        Line {
+            vertical,
+            start: f64::from(ui.get_top_inset()) + f64::from(drag.get_col_header_h())
+                - f64::from(drag.get_col_scroll()),
+            pitch: f64::from(drag.get_row_h()),
+            strip_h: f64::from(ui.get_strip_h()),
+            column_w: f64::from(ui.get_tab_col_shown()),
+        }
+    } else {
+        Line {
+            vertical,
+            start: f64::from(ui.get_strip_left()),
+            pitch: f64::from(ui.get_tab_slot()),
+            strip_h: f64::from(ui.get_strip_h()),
+            column_w: 0.0,
+        }
+    }
 }
 
 /// The raw events of window `id`: the pointer moving, the button coming up, Escape and the
@@ -337,10 +374,8 @@ fn moved(s: &mut Session, ui: &AppWindow, g: (f64, f64)) {
     let (lx, ly) = ((g.0 - s.inner.0) / scale, (g.1 - s.inner.1) / scale);
     let carries_window = s.drag.only_tab();
     let outside = !carries_window
-        && (ly < s.strip_h - TAB_HEIGHT - TEAR_DISTANCE
-            || ly > s.strip_h + TEAR_DISTANCE
-            || lx < 0.0
-            || lx * scale >= s.size.0);
+        && s.line
+            .is_outside((lx, ly), (s.size.0 / scale, s.size.1 / scale));
     let hit = if moved < DRAG_START && s.drag.phase == Phase::Pressed {
         None
     } else {
@@ -360,7 +395,8 @@ fn moved(s: &mut Session, ui: &AppWindow, g: (f64, f64)) {
         };
         tabdrag::hit_test(g, candidates, s.drag.source)
     };
-    let target = tabdrag::reorder_target(lx - s.grab.0, s.strip_left, s.slot, s.drag.tabs);
+    let along = s.line.along((lx - s.grab.0, ly - s.grab.1));
+    let target = s.line.target(along, s.drag.tabs);
     s.drag.apply(Input::Move(Motion {
         moved,
         outside,
@@ -386,11 +422,15 @@ fn show(s: &mut Session, ui: &AppWindow, g: (f64, f64)) {
             hide_ghost(s);
             set_dock(s, None);
             s.shown.marks = Marking::Reorder;
-            let (from, slot) = (s.drag.from, s.slot);
-            let left = (g.0 - s.inner.0) / s.scale - s.grab.0;
-            let home = s.strip_left + from as f64 * slot;
+            let (from, slot) = (s.drag.from, s.line.pitch);
+            let at = (
+                (g.0 - s.inner.0) / s.scale - s.grab.0,
+                (g.1 - s.inner.1) / s.scale - s.grab.1,
+            );
+            let edge = s.line.along(at);
+            let home = s.line.start + from as f64 * slot;
             let reach = (s.drag.tabs.saturating_sub(1 + from)) as f64 * slot;
-            let offset = (left - home).clamp(-(from as f64) * slot, reach);
+            let offset = (edge - home).clamp(-(from as f64) * slot, reach);
             tabs::set_marks(ui, |place| {
                 if place == from {
                     Marks {
@@ -441,7 +481,11 @@ fn float(s: &mut Session, ui: &AppWindow, g: (f64, f64), hit: Option<Hit>) {
             f64::from(s.window_start.0) + g.0 - s.start.0,
             f64::from(s.window_start.1) + g.1 - s.start.1,
         );
+        // Over a strip the window sits just below it; beside a column, just to its right.
         let at = match hit.and_then(|h| s.others.iter().find(|c| c.id == h.window)) {
+            Some(target) if target.vertical => {
+                (target.outer.x + target.strip.w + 4.0 * s.scale, follow.1)
+            }
             Some(target) => (follow.0, target.outer.y + target.strip.h + 4.0 * s.scale),
             None => follow,
         };
@@ -490,7 +534,7 @@ pub fn set_gap(window: WindowId, index: Option<usize>) {
     let Some(ui) = windows::ui(window) else {
         return;
     };
-    let slot = ui.get_tab_slot();
+    let slot = line_of(&ui).pitch as f32;
     let tail = index.is_some_and(|i| i >= usize::try_from(ui.get_tab_count()).unwrap_or(0));
     tabs::set_marks(&ui, |place| Marks {
         gap: if !tail && index == Some(place) {
@@ -579,10 +623,19 @@ fn act(s: &Session, commit: Commit) {
         }
         Commit::NewWindow => {
             // The new window's tab comes under the pointer where it took hold of it.
-            let at = (
-                (s.last.0 - (s.strip_left + s.grab.0) * s.scale).round() as i32,
-                (s.last.1 - (s.strip_h - TAB_HEIGHT + s.grab.1) * s.scale).round() as i32,
-            );
+            let at = if s.line.vertical {
+                // The new window has the column too, its first row under the title bar and header.
+                let header = f64::from(s.header_h);
+                (
+                    (s.last.0 - (ROW_INSET + s.grab.0) * s.scale).round() as i32,
+                    (s.last.1 - (s.line.strip_h + header + s.grab.1) * s.scale).round() as i32,
+                )
+            } else {
+                (
+                    (s.last.0 - (s.line.start + s.grab.0) * s.scale).round() as i32,
+                    (s.last.1 - (s.line.strip_h - STRIP_TAB_H + s.grab.1) * s.scale).round() as i32,
+                )
+            };
             slint::Timer::single_shot(Duration::ZERO, move || {
                 if let Some(app) = app.upgrade()
                     && let Ok(mut app) = app.try_borrow_mut()
