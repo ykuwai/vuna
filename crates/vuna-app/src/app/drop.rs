@@ -127,7 +127,8 @@ impl App {
         else {
             return false;
         };
-        if x >= f64::from(ui.get_left_inset()) {
+        // The sidebar lies between the tab column (D-092) and the page.
+        if x >= f64::from(ui.get_left_inset()) || x < f64::from(ui.get_tab_col_shown()) {
             return false;
         }
         self.drop.over_sidebar = Some(vec![path.to_path_buf()]);
