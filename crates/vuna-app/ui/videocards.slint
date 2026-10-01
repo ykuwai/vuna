@@ -242,8 +242,10 @@ export component RecentCard inherits Rectangle {
         }
         // The mini window: a frame of the hovered moment with its time under it.
         Rectangle {
-            property <length> mw: clamp(parent.width * 0.4, 96px, 168px);
-            property <length> mh: self.mw / PreviewState.thumb-aspect;
+            property <length> wide-w: clamp(parent.width * 0.4, 96px, 168px);
+            // A tall (portrait) frame must still fit above the bar inside the card.
+            property <length> mh: min(self.wide-w / PreviewState.thumb-aspect, max(parent.height - 50px, 40px));
+            property <length> mw: self.mh * PreviewState.thumb-aspect;
             width: self.mw;
             height: self.mh + 26px;
             x: clamp(root.bar-inset + root.bar-at * (parent.width - 2 * root.bar-inset) - self.mw / 2, 6px, max(6px, parent.width - self.mw - 6px));

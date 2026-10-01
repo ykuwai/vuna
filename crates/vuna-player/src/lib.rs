@@ -3,6 +3,7 @@
 
 mod ffi;
 mod frame;
+mod orientation;
 mod player;
 mod probe;
 mod render;

@@ -1,9 +1,12 @@
 //! One full-resolution frame of the playing video, taken with mpv's `screenshot-raw` command.
 //!
 //! The picture is the video as decoded (source size, not the window's), with subtitles on it
-//! when they are showing (mpv's default), and without the OSD or any of vuna's own UI.
+//! when they are showing (mpv's default), and without the OSD or any of vuna's own UI. It is
+//! turned the way the video is shown, so a phone video whose rotation is only a flag in the file
+//! comes out upright.
 
 use crate::Error;
+use crate::orientation::Orientation;
 use libmpv2::Mpv;
 use libmpv2_sys as sys;
 use std::ffi::{CStr, c_char};
@@ -35,7 +38,41 @@ pub(crate) fn grab(mpv: &Mpv) -> Result<Frame, Error> {
     let frame = parse(&result);
     // SAFETY: `result` was filled by mpv_command_node and is freed exactly once.
     unsafe { sys::mpv_free_node_contents(&mut result) };
-    frame
+    frame.map(|f| {
+        let int = |name| mpv.get_property::<i64>(name).unwrap_or(0);
+        straighten(
+            f,
+            int("video-out-params/rotate"),
+            (int("video-params/w"), int("video-params/h")),
+        )
+    })
+}
+
+/// Turns a grabbed frame the way the picture on screen is turned (D-103).
+///
+/// With `vo=libmpv` (the window) mpv leaves a file's rotation to the renderer, so its screenshot
+/// is the picture as decoded, and `video-out-params/rotate` is the angle (clockwise) still to be
+/// applied. When mpv turned the frames itself (a VO without rotation support) that property is 0
+/// and nothing is done. `decoded` is the size of the decoded picture: if a quarter turn is
+/// pending but the frame is already the other way round, a newer mpv has turned the screenshot
+/// and it is left alone.
+fn straighten(frame: Frame, pending: i64, decoded: (i64, i64)) -> Frame {
+    let orientation = Orientation {
+        rotate: (pending.rem_euclid(360) / 90 * 90) as u16,
+        flip_x: false,
+    };
+    let size = (i64::from(frame.width), i64::from(frame.height));
+    let already_turned =
+        orientation.swaps_axes() && decoded.0 != decoded.1 && size == (decoded.1, decoded.0);
+    if orientation.is_identity() || already_turned {
+        return frame;
+    }
+    let (rgba, width, height) = orientation.apply(&frame.rgba, frame.width, frame.height);
+    Frame {
+        width,
+        height,
+        rgba,
+    }
 }
 
 fn parse(node: &sys::mpv_node) -> Result<Frame, Error> {
@@ -126,4 +163,48 @@ fn parse(node: &sys::mpv_node) -> Result<Frame, Error> {
         height: h as u32,
         rgba,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn frame(w: u32, h: u32) -> Frame {
+        Frame {
+            width: w,
+            height: h,
+            rgba: (0..w * h).flat_map(|i| [i as u8, 0, 0, 255]).collect(),
+        }
+    }
+
+    #[test]
+    fn an_unrotated_video_is_left_alone() {
+        let f = straighten(frame(4, 2), 0, (4, 2));
+        assert_eq!((f.width, f.height), (4, 2));
+        assert_eq!(f.rgba, frame(4, 2).rgba);
+    }
+
+    #[test]
+    fn a_pending_quarter_turn_is_applied() {
+        let f = straighten(frame(4, 2), 270, (4, 2));
+        assert_eq!((f.width, f.height), (2, 4));
+        assert_eq!(f.rgba[0], 3, "the top right pixel ends at the top left");
+        let f = straighten(frame(4, 2), 90, (4, 2));
+        assert_eq!((f.width, f.height), (2, 4));
+        assert_eq!(f.rgba[0], 4, "the bottom left pixel ends at the top left");
+    }
+
+    #[test]
+    fn a_pending_half_turn_is_applied() {
+        let f = straighten(frame(4, 2), 180, (4, 2));
+        assert_eq!((f.width, f.height), (4, 2));
+        assert_eq!(f.rgba[0], 7);
+    }
+
+    #[test]
+    fn a_frame_mpv_already_turned_is_left_alone() {
+        let f = straighten(frame(2, 4), 90, (4, 2));
+        assert_eq!((f.width, f.height), (2, 4));
+        assert_eq!(f.rgba, frame(2, 4).rgba);
+    }
 }
