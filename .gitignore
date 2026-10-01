@@ -8,6 +8,9 @@ target/
 # Generated test media (never commit real videos)
 /testdata/
 
+# `cargo xtask dist`: the runnable folder
+/dist/
+
 # OS / editor noise
 .DS_Store
 Thumbs.db

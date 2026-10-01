@@ -4,6 +4,7 @@
 //! on Windows, macOS and Linux.
 
 mod desktop;
+mod dist;
 mod doctor;
 mod libmpv;
 mod testdata;
@@ -26,6 +27,8 @@ Tasks:
                            macOS/Linux: check that libmpv is installed
   doctor                   Check the development environment
   install-desktop          Linux: add vuna (release build) to the app menu and dock with its icon
+  dist                     Build the release binary and gather what runs it into dist/
+                           (vuna, plus libmpv-2.dll on Windows); dist/ is emptied first
   help                     Show this message
 
 Options:
@@ -58,6 +61,10 @@ fn run() -> Result<()> {
         "install-desktop" => {
             opts.reject_force(&task)?;
             desktop::install()
+        }
+        "dist" => {
+            opts.reject_force(&task)?;
+            dist::run()
         }
         "doctor" => {
             opts.reject_force(&task)?;

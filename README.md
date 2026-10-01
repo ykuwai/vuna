@@ -170,6 +170,7 @@ All development tasks go through `cargo xtask`.
 | `testdata-dupes` | Generates only the folder tree the duplicate finder tests use |
 | `testdata-compact` | Generates only the folder tree for hiding empty folders and joining chains (`testdata/compact/`) |
 | `install-desktop` | Linux menu entry and icon for the release build |
+| `dist` | Builds the release binary and gathers only what runs it into `dist/` (git-ignored): `vuna`, plus `libmpv-2.dll` on Windows. The folder is emptied first; nothing outside it is touched |
 
 Run the tests with `cargo test --workspace`. Test media is always synthetic, so real video folders are never touched during development.
 
