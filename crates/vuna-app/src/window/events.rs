@@ -201,19 +201,25 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>, id: WindowId, pacer: 
         let Ok(mut app) = app.try_borrow_mut() else {
             return EventResult::Propagate;
         };
+        // A click or the wheel is the pointer too: a paused video's bar comes back (D-097).
+        if matches!(event, E::MouseInput { .. } | E::MouseWheel { .. }) {
+            app.last_input = crate::feedback::Input::Pointer;
+        }
         match event {
             E::CursorMoved { position, .. } => {
                 app.pointer_inside = true;
                 let scale = app.ui().window().scale_factor();
-                app.pointer.set(Some(slint::LogicalPosition::new(
+                let at = slint::LogicalPosition::new(
                     position.x as f32 / scale,
                     position.y as f32 / scale,
-                )));
-                app.poke();
+                );
+                let moved = app.pointer.get() != Some(at);
+                app.pointer.set(Some(at));
+                app.pointer_activity(moved);
             }
             E::CursorEntered { .. } => {
                 app.pointer_inside = true;
-                app.poke();
+                app.pointer_activity(true);
             }
             E::CursorLeft { .. } => {
                 app.pointer_inside = false;

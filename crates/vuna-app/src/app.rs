@@ -11,6 +11,7 @@ pub mod duplicates;
 pub mod filters;
 pub(crate) mod frames;
 mod hover;
+mod keyfeedback;
 mod memory;
 mod menu;
 mod moves;
@@ -35,6 +36,7 @@ pub(crate) use menu::MenuKind;
 use open::OpenReady;
 
 use crate::codes::Section;
+use crate::feedback::{Feedback, Input, KeyFeedback, feedback_allowed};
 use crate::folder::canonical;
 use crate::sync::MutexExt;
 use crate::tab::Tab;
@@ -53,6 +55,8 @@ use vuna_library::Library;
 
 /// Controls stay up this long after the last pointer or key activity while playing.
 pub const CONTROLS_TIMEOUT: Duration = Duration::from_secs(3);
+/// How long after a key switched full screen pointer reports are taken for the window moving.
+const POINTER_SETTLE: Duration = Duration::from_millis(600);
 
 /// Height of the controls over the video, used to lift subtitles above them.
 const CONTROLS_HEIGHT: f32 = 72.0;
@@ -92,6 +96,12 @@ pub struct App {
     /// "10 seconds", "20 seconds"... like YouTube.
     jump_streak: (f64, Instant),
     pub(crate) last_key: Instant,
+    /// Where the action running now came from (D-097): `Keyboard` only while `keys::handle` runs.
+    pub(crate) input: crate::feedback::Input,
+    /// The user's most recent input, which the control bar follows while a video is paused.
+    pub(crate) last_input: crate::feedback::Input,
+    /// When a key last switched full screen: the pointer reports that follow are the window's.
+    fullscreen_key_at: Option<Instant>,
     pub(crate) pointer_inside: bool,
     /// Where the pointer is in the window (logical), while it is inside.
     pub(crate) pointer: std::rc::Rc<std::cell::Cell<Option<slint::LogicalPosition>>>,
@@ -282,6 +292,9 @@ impl App {
             last_activity: Instant::now(),
             jump_streak: (0.0, Instant::now()),
             last_key: Instant::now() - CONTROLS_TIMEOUT,
+            input: Default::default(),
+            last_input: Default::default(),
+            fullscreen_key_at: None,
             pointer_inside: false,
             pointer: Default::default(),
             last_click: None,

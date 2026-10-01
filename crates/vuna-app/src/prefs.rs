@@ -46,6 +46,8 @@ pub struct Prefs {
     pub tabs_left: bool,
     /// The tab column is folded to the rail of icons.
     pub tab_column_collapsed: bool,
+    /// Settings → "What full screen shows for keyboard actions" (D-097). Missing: Normal.
+    pub key_feedback: crate::feedback::KeyFeedback,
 }
 
 /// The sort remembered for `dir` in `map` (by name unless another one was picked).

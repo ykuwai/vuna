@@ -8,19 +8,60 @@ impl App {
         let fs = !ui.window().is_fullscreen();
         ui.window().set_fullscreen(fs);
         ui.set_fullscreen(fs);
+        if self.input == Input::Keyboard {
+            self.fullscreen_key_at = Some(Instant::now());
+            // The key was counted as a reveal before the window was in full screen.
+            if !self.allow(Feedback::Bar) {
+                self.last_key = Instant::now() - CONTROLS_TIMEOUT;
+            }
+        }
+        self.poke();
+    }
+
+    /// The pointer moved or came into the window. A window that changes size under a still mouse
+    /// (full screen switching on) reports a move too; with a quiet setting that is not the user
+    /// asking for the bar, so it is ignored when the pointer did not really move, or right after a
+    /// key switched full screen (D-097). Normal keeps treating every report as activity.
+    pub fn pointer_activity(&mut self, moved: bool) {
+        let settling = self
+            .fullscreen_key_at
+            .is_some_and(|t| t.elapsed() < POINTER_SETTLE);
+        if self.key_feedback() != KeyFeedback::Normal && (!moved || settling) {
+            return;
+        }
+        self.last_input = Input::Pointer;
         self.poke();
     }
 
     /// A short note at the top of the video or page, with no big icon in the middle: for
     /// what vuna did (added to a playlist, copied, renamed) rather than playback feedback.
     pub fn note(&self, text: impl Into<SharedString>) {
-        self.flash(Image::default(), text);
+        self.show_flash(Feedback::Note, Image::default(), text);
+    }
+
+    /// A note about a failure: shown whatever the keyboard setting says (D-097).
+    pub fn note_error(&self, text: impl Into<SharedString>) {
+        self.show_flash(Feedback::Error, Image::default(), text);
+    }
+
+    /// A note the user asked to see, such as the answer to a palette command (D-097).
+    pub fn note_requested(&self, text: impl Into<SharedString>) {
+        self.show_flash(Feedback::Requested, Image::default(), text);
+    }
+
+    /// Whether `kind` may be shown for the action running now (D-097).
+    pub(crate) fn allow(&self, kind: Feedback) -> bool {
+        let level = self.prefs.borrow().key_feedback;
+        feedback_allowed(level, self.ui().get_fullscreen(), self.input, kind)
     }
 
     /// The cue for a skip of `step` seconds (negative goes back): chevrons and the running total
     /// at the edge of the video on that side. Skips in a row in the same direction add up; the
     /// other direction starts over on its own side (YouTube does the same).
     pub fn skip_cue(&mut self, step: f64) {
+        if !self.allow(Feedback::SkipCue) {
+            return;
+        }
         let (total, at) = self.jump_streak;
         let total = if at.elapsed() < SKIP_STREAK && total * step > 0.0 {
             total + step
@@ -52,6 +93,13 @@ impl App {
     }
 
     pub fn flash(&self, icon: Image, text: impl Into<SharedString>) {
+        self.show_flash(Feedback::Bezel, icon, text);
+    }
+
+    fn show_flash(&self, kind: Feedback, icon: Image, text: impl Into<SharedString>) {
+        if !self.allow(kind) {
+            return;
+        }
         let ui = self.ui();
         ui.set_bezel_icon(icon);
         ui.set_bezel_text(text.into());
@@ -66,8 +114,13 @@ impl App {
         let paused = self.state().paused;
         let recent = self.last_activity.elapsed() < CONTROLS_TIMEOUT;
         let from_key = self.last_key.elapsed() < CONTROLS_TIMEOUT;
+        // A paused video keeps the bar up, unless the last thing the user did was a key in full
+        // screen that is set to leave the bars alone (D-097).
+        let level = self.prefs.borrow().key_feedback;
+        let paused_shows =
+            paused && feedback_allowed(level, fullscreen, self.last_input, Feedback::Bar);
         let visible = self.has_media()
-            && (paused
+            && (paused_shows
                 || ui.get_pointer_over_controls()
                 || ui.get_scrubbing()
                 || (recent && (self.pointer_inside || fullscreen))
@@ -89,7 +142,7 @@ impl App {
             self.tab().set_bottom_inset(covered);
         }
         // Only hide the cursor in full screen (like YouTube). In a window the cursor always stays.
-        let cursor_hidden = fullscreen && !visible && !paused;
+        let cursor_hidden = fullscreen && !visible && !paused_shows;
         if ui.get_cursor_hidden() != cursor_hidden {
             ui.set_cursor_hidden(cursor_hidden);
             // Slint only applies a new cursor on the next pointer event; tell the window directly.
@@ -130,6 +183,8 @@ impl App {
 
     /// Something happened that should show the controls.
     pub fn poke(&mut self) {
-        self.last_activity = Instant::now();
+        if self.allow(Feedback::Bar) {
+            self.last_activity = Instant::now();
+        }
     }
 }

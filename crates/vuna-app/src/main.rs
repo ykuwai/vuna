@@ -11,6 +11,7 @@ mod codes;
 mod dialog;
 mod dragout;
 mod dupes;
+mod feedback;
 mod folder;
 mod home;
 mod instance;
