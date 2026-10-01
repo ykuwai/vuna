@@ -25,7 +25,7 @@ const VARIANTS: [(&str, &[&str]); 6] = [
     ("rot90flip.mp4", &["-display_rotation", "90", "-display_hflip"]),
 ];
 
-const PICTURE: &str = "color=c=0x404040:size=640x360:rate=30:duration=4,\
+const PICTURE: &str = "color=c=0x404040:size=640x360:rate=30:duration=20,\
     drawbox=x=0:y=0:w=160:h=90:color=red:t=fill,\
     drawbox=x=480:y=0:w=160:h=90:color=lime:t=fill,\
     drawbox=x=0:y=270:w=160:h=90:color=blue:t=fill,\
