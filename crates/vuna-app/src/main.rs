@@ -27,6 +27,8 @@ mod surface;
 mod sync;
 mod tab;
 mod tabdrag;
+mod tabdrive;
+mod tabghost;
 mod thumbs;
 mod view;
 mod volumes;
@@ -126,6 +128,10 @@ fn main() -> Result<(), slint::PlatformError> {
                 let attributes = WindowAttributesExtX11::with_name(attributes, "vuna", "vuna");
                 WindowAttributesExtWayland::with_name(attributes, "vuna", "vuna")
             };
+            // The window that follows a dragged tab (D-090) is no ordinary window.
+            if tabghost::creating() {
+                return tabghost::attributes(attributes);
+            }
             attributes
         })
         .select()?;

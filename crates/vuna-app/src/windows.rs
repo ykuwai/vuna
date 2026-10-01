@@ -273,6 +273,11 @@ pub fn is_open(id: WindowId) -> bool {
     entry(id).is_some()
 }
 
+/// The UI of window `id`, if it is open.
+pub fn ui(id: WindowId) -> Option<AppWindow> {
+    entry(id).map(|e| e.ui.clone_strong())
+}
+
 /// The other open windows for a tab's "move to another window", in the order they opened: the
 /// window's number (its place in that order, from 1), its id and the title of its tab in front.
 /// Read from the window's UI, so no window's `App` is borrowed.
@@ -295,6 +300,22 @@ pub fn others(than: WindowId) -> Vec<(usize, WindowId, String)> {
         .collect()
 }
 
+/// A window's client area, where its strip is measured from, rather than the frame: its position
+/// and size in physical screen pixels.
+pub fn client_area(ui: &AppWindow) -> ((i32, i32), (u32, u32)) {
+    let window = ui.window();
+    window
+        .with_winit_window(|w: &winit::window::Window| {
+            w.inner_position().ok().map(|p| (p, w.inner_size()))
+        })
+        .flatten()
+        .map(|(p, s)| ((p.x, p.y), (s.width, s.height)))
+        .unwrap_or_else(|| {
+            let (p, s) = (window.position(), window.size());
+            ((p.x, p.y), (s.width, s.height))
+        })
+}
+
 /// The windows a tab could be let go over, the front one first (the one used last, as the
 /// stacking order isn't known). Minimized windows are left out.
 pub fn drop_candidates() -> Vec<crate::tabdrag::Candidate> {
@@ -308,18 +329,7 @@ pub fn drop_candidates() -> Vec<crate::tabdrag::Candidate> {
             if window.is_minimized() {
                 return None;
             }
-            // The client area, where the strip is measured from, rather than the frame.
-            let (pos, size) =
-                e.ui.window()
-                    .with_winit_window(|w: &winit::window::Window| {
-                        w.inner_position().ok().map(|p| (p, w.inner_size()))
-                    })
-                    .flatten()
-                    .map(|(p, s)| ((p.x, p.y), (s.width, s.height)))
-                    .unwrap_or_else(|| {
-                        let (p, s) = (window.position(), window.size());
-                        ((p.x, p.y), (s.width, s.height))
-                    });
+            let (pos, size) = client_area(&e.ui);
             let scale = f64::from(window.scale_factor());
             let (x, y) = (f64::from(pos.0), f64::from(pos.1));
             let strip = if window.is_fullscreen() {
@@ -454,6 +464,7 @@ fn merge(target: WindowId, moved: Moved, index: Option<usize>, from: WindowId) {
         .and_then(|e| e.app.try_borrow_mut().ok());
     let (Some(entry), Some(mut app)) = (target_entry.as_ref(), app) else {
         tracing::warn!("window {target} is gone or busy; the tab opens in a new window");
+        crate::tabdrive::set_gap(target, None);
         if let Err(e) = open(moved.into(), Placement::Cascade(from)) {
             tracing::warn!("new window: {e}");
         }
@@ -464,6 +475,8 @@ fn merge(target: WindowId, moved: Moved, index: Option<usize>, from: WindowId) {
         Moved::Page(page) => app.adopt_page_tab(page, index),
     }
     drop(app);
+    // The gap the drag opened for it closes as the tab grows into it.
+    crate::tabdrive::set_gap(target, None);
     raise(&entry.ui);
 }
 
@@ -567,6 +580,7 @@ pub fn close(id: WindowId) {
     }
     crate::dupes::get().forget_window(id);
     crate::tabdrag::forget(id);
+    crate::tabdrive::window_closed(id);
     let Ok(entry) = Rc::try_unwrap(entry) else {
         return;
     };
@@ -596,6 +610,7 @@ pub fn close(id: WindowId) {
 
 /// After the event loop: saves every window that is still open (none, normally).
 pub fn shutdown() {
+    crate::tabdrive::shutdown();
     for e in entries() {
         if let Ok(mut app) = e.app.try_borrow_mut() {
             app.shutdown();

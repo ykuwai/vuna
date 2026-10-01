@@ -72,6 +72,15 @@ impl App {
         windows::request_merge(target, moved, index, self.window);
     }
 
+    /// A tab dragged to place `to` of its own strip and let go there (D-090).
+    pub fn reorder_tab(&mut self, id: TabId, to: usize) {
+        let Some(tab) = self.tab_ref_by_id(id) else {
+            return;
+        };
+        self.place_in_strip(tab, to);
+        self.sync();
+    }
+
     /// Takes the video tab `id` out of this window, for another: what it shows and how, and the
     /// tab closes here (it doesn't count as a closed tab for Ctrl+Shift+T).
     pub fn take_video_tab(&mut self, id: TabId) -> Option<MovedVideo> {

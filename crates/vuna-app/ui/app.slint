@@ -12,7 +12,7 @@ import { StartScreen } from "start.slint";
 import { RecentItem, FolderSection, SidebarDevice, SidebarFolder, FolderTile, Crumb } from "types.slint";
 import { TitleBar } from "titlebar.slint";
 import { ResizeBorders } from "resize.slint";
-import { TabItem } from "tabslot.slint";
+import { TabDrag, TabItem, TabSlot } from "tabslot.slint";
 import { SuggestPopup, SuggestItem } from "suggest.slint";
 import { ContextMenu, ContextItem } from "context.slint";
 import { AppSidebar, SidebarPlaylist } from "sidebar.slint";
@@ -40,7 +40,7 @@ import "../../../assets/fonts/Inter-Medium.ttf";
 import "../../../assets/fonts/Inter-SemiBold.ttf";
 import "../../../assets/fonts/Inter-Bold.ttf";
 
-export { DupeState, DupeGroupItem, DupeCopyItem, ClickIntent, TabCard, Theme, WindowResize, Segment, Icons, PanelItem, MenuItem, ContextItem, RecentItem, TabItem, AccentChoice, FolderSection, SidebarDevice, SidebarFolder, SidebarPlaylist, PreviewState, VideoDrag, CardEdit, FolderTile, Crumb, PlaylistTile, PaletteState, PaletteRow, TipState, SuggestItem, FilterState, FolderOpt, Strings }
+export { DupeState, DupeGroupItem, DupeCopyItem, ClickIntent, TabCard, Theme, WindowResize, Segment, Icons, PanelItem, MenuItem, ContextItem, RecentItem, TabItem, TabDrag, AccentChoice, FolderSection, SidebarDevice, SidebarFolder, SidebarPlaylist, PreviewState, VideoDrag, CardEdit, FolderTile, Crumb, PlaylistTile, PaletteState, PaletteRow, TipState, SuggestItem, FilterState, FolderOpt, Strings }
 
 export component AppWindow inherits Window {
     title: root.media-title == "" ? "vuna" : root.media-title + " — vuna";
@@ -1088,5 +1088,25 @@ export component AppWindow inherits Window {
         width: root.width;
         height: root.height;
         blocked: root.menu-open || PaletteState.open || VideoDrag.active || WindowResize.active || root.prefs-open || root.shortcuts-open || root.suggest-open;
+    }
+}
+
+// The window that carries a tab pulled out of its strip (D-090): a small borderless strip with
+// that one tab, which follows the pointer. Rust sets `item` and the theme (tabghost.rs).
+export component TabGhost inherits Window {
+    in property <TabItem> item;
+    no-frame: true;
+    always-on-top: true;
+    background: Theme.strip;
+    preferred-width: 204px;
+    preferred-height: 36px;
+    default-font-size: Theme.font-body;
+    default-font-family: "Inter";
+    TabSlot {
+        x: 4px;
+        y: 6px;
+        height: 30px;
+        item: root.item;
+        slot: 200px;
     }
 }

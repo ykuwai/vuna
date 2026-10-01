@@ -4,7 +4,9 @@ use crate::app::{self, App};
 use crate::codes::ResizeEdge;
 use crate::sync::MutexExt;
 use crate::windows::WindowId;
-use crate::{AppWindow, WindowResize, appearance, dragout, resize, tabdrag, windows, zoom};
+use crate::{
+    AppWindow, WindowResize, appearance, dragout, resize, tabdrag, tabdrive, windows, zoom,
+};
 use slint::ComponentHandle;
 use slint::winit_030::{EventResult, WinitWindowAccessor, winit};
 use std::cell::{Cell, RefCell};
@@ -116,6 +118,11 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>, id: WindowId, pacer: 
                     release_pointer_after_wm_grab(&weak);
                 }
             }
+        }
+        // A dragged tab (D-090): the pointer, the button, Escape and the focus. The Escape that
+        // cancels a drag is not for the window.
+        if let EventResult::PreventDefault = tabdrive::window_event(window, event, id, &weak) {
+            return EventResult::PreventDefault;
         }
         // A carried tab (D-089) is let go, or the window loses its pointer: the grabbing hand
         // goes, whatever else happens to the tab.

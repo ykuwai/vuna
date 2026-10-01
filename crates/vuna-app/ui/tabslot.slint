@@ -24,6 +24,30 @@ export struct TabItem {
     /// while the tab is paused (a muted tab keeps its mark so it can be unmuted).
     playing: bool,
     muted: bool,
+    /// Set from Rust while a tab is dragged (tabdrag.rs, D-090). 1: this tab is carried along its
+    /// own strip, following the pointer by `offset` and drawn over the others. 2: it was pulled
+    /// out and is dimmed until the drag ends.
+    mode: int,
+    /// How far the tab is drawn from its place: the carried tab follows the pointer, the others
+    /// slide aside to make room (animated).
+    offset: length,
+    /// Room opened before this tab for a tab that is about to join the strip (animated).
+    gap: length,
+    /// `offset` and `gap` jump instead of easing: the order just changed under them.
+    instant: bool,
+    /// Born in place, without growing in: the row was moved, not opened.
+    settled: bool,
+}
+
+// The strip of the window a tab is dragged by (D-090). Rust turns the pointer into rows' `mode`,
+// `offset` and `gap`; `native` says it does (it is set when a tab is pressed and the pointer can be
+// asked for on this system), else the slot works out the tear-off itself.
+export global TabDrag {
+    in property <bool> native;
+    // Room after the last tab for a tab about to join the strip.
+    in property <length> tail-gap;
+    // A tab was pressed: its id and where the pointer is in it.
+    callback begin(int, length, length);
 }
 
 // One tab plus the gap after it, like Chrome's: every tab, browse and video alike, has the same
@@ -52,6 +76,18 @@ export component TabSlot inherits Rectangle {
     // Dragged far enough above or below the strip that letting go moves the tab to a new window.
     // The permanent Home never leaves its window.
     property <bool> tearing;
+    // Where the tab is drawn (see `TabItem`).
+    property <length> lead: root.item.gap;
+    animate lead {
+        duration: root.item.instant ? 0ms : Theme.tab-motion;
+        easing: Ease.tab;
+    }
+    property <length> off: root.item.offset;
+    animate off {
+        duration: root.item.instant || root.item.mode == 1 ? 0ms : Theme.tab-motion;
+        easing: Ease.tab;
+    }
+    property <length> left: root.lead + root.off;
 
     changed tearing => {
         root.tearing-changed(self.tearing);
@@ -71,27 +107,31 @@ export component TabSlot inherits Rectangle {
     }
     // Room on the right of the title: the close button, and the speaker when there is one.
     property <length> right-w: (root.item.closable ? 28px : 8px) + (root.item.playing || root.item.muted ? 24px : 0px);
-    property <bool> born;
+    property <bool> born: root.item.settled;
     property <float> shown: root.born && !root.item.closing ? 1 : 0;
     animate shown {
         duration: Theme.tab-motion;
         easing: Ease.tab;
     }
     init => {
-        // Evaluate `shown` once at zero, so that being born below animates (the tab grows in).
-        if root.shown == 0 {
+        // Evaluate `shown` once first (at zero for a new tab), so that being born below animates
+        // (the tab grows in). A tab that `settled` is born grown, and no longer follows the row.
+        if root.shown >= 0 {
             root.born = true;
         }
     }
 
-    width: root.slot * root.shown;
+    width: root.slot * root.shown + root.lead;
+    z: root.item.mode == 1 ? 10 : 0;
     // The active tab's shape is a rounded box taller than the strip; the slot clips its bottom,
     // so only the top corners are round and the tab runs straight down into the toolbar row
     // (D-057). It has the toolbar's color. A tab under the pointer gets a soft rounded pill.
-    clip: true;
+    // Only while it grows or shrinks: a tab that is drawn off its place (carried, or sliding aside
+    // for one) must not be cut at its own edge.
+    clip: root.shown < 1 && root.off == 0 && root.item.mode != 1;
 
     shape := Rectangle {
-        x: 0;
+        x: root.left;
         y: root.item.active ? 0px : 4px;
         width: root.full * root.shown;
         height: root.item.active ? parent.height + 10px : parent.height - 8px;
@@ -107,20 +147,20 @@ export component TabSlot inherits Rectangle {
     // The thin line between two resting tabs, in the gap after this one.
     Rectangle {
         visible: root.separator && !root.item.closing;
-        x: root.full - 1px;
+        x: root.left + root.full - 1px;
         y: (parent.height - self.height) / 2;
         width: 1px;
         height: 16px;
         background: Theme.tab-separator;
     }
     pill := Rectangle {
-        x: 0;
+        x: root.left;
         y: 0;
         width: root.full * root.shown;
         height: parent.height;
         clip: true;
         // Faded while it is being torn off: letting go now takes it to a new window.
-        opacity: root.item.closing ? 0 : root.tearing ? 0.45 : 1;
+        opacity: root.item.closing ? 0 : root.tearing || root.item.mode == 2 ? 0.45 : 1;
         animate opacity {
             duration: Theme.tab-motion;
             easing: Ease.decelerate;
@@ -136,7 +176,8 @@ export component TabSlot inherits Rectangle {
             // Coming back cancels it.
             moved => {
                 if self.pressed && root.item.closable {
-                    root.tearing = self.mouse-y > root.height + 40px || self.mouse-y < -40px;
+                    // Where Rust drives the drag (TabDrag.native) it is not the slot's to decide.
+                    root.tearing = !TabDrag.native && (self.mouse-y > root.height + 40px || self.mouse-y < -40px);
                 }
             }
             // A press ends the card until the pointer has left and come back.
@@ -144,6 +185,7 @@ export component TabSlot inherits Rectangle {
                 if self.pressed {
                     root.card-dismissed = true;
                     TabCard.leave(root.item.id);
+                    TabDrag.begin(root.item.id, self.mouse-x, self.mouse-y);
                 }
             }
             // Middle click closes the tab, like a browser.
@@ -153,7 +195,9 @@ export component TabSlot inherits Rectangle {
                 }
                 if e.button == PointerEventButton.left && e.kind == PointerEventKind.up && root.tearing {
                     root.tearing = false;
-                    root.tear-off(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                    if !TabDrag.native {
+                        root.tear-off(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                    }
                 }
                 if e.kind == PointerEventKind.cancel {
                     root.tearing = false;
