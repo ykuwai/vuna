@@ -6,7 +6,7 @@ import { Theme } from "theme.slint";
 
 // What the keyboard shortcuts of the tips read as: the first key each action has now (D-102),
 // empty when the action is switched off. Rust fills them whenever the keymap changes
-// (`keymap::publish`), so a tip never shows a key that does nothing.
+// (`keymap::publish_hints`), so a tip never shows a key that does nothing.
 export global KeyHints {
     in-out property <string> play-pause;
     in-out property <string> subtitles;
@@ -26,10 +26,6 @@ export global KeyHints {
 }
 
 export global TipState {
-    // "Ctrl" or "⌘", "Alt" or "⌥": set from Rust, like the shortcut list's.
-    in-out property <string> cmd: "Ctrl";
-    in-out property <string> alt: "Alt";
-
     // The tip being asked for: its text, its shortcut, and the button's rectangle in window
     // coordinates. `side` is where it prefers to sit: 0 below, 1 above, 2 to the right.
     in-out property <string> text;

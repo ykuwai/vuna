@@ -1,6 +1,6 @@
 // Settings (the gear on the title bar): appearance and connecting AI assistants over MCP.
 
-import { Tip, TipState, KeyHints } from "tip.slint";
+import { Tip, KeyHints } from "tip.slint";
 import { Theme, Ease } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
 import { PillButton, PillKind, RoundIconButton } from "buttons.slint";
@@ -393,6 +393,7 @@ export component Preferences inherits ModalSheet {
     in property <int> zoom-percent: 100;
     callback zoom-step(int);
     callback zoom-reset;
+    callback edit-shortcuts;
     in property <[AccentChoice]> accents;
     in property <string> claude-command;
     in property <string> mcp-json;
@@ -636,6 +637,35 @@ export component Preferences inherits ModalSheet {
             }
             Note {
                 text: @tr("In full screen, choose what shows when you use the keyboard. Moving the mouse brings up the control bar as always.");
+            }
+
+            Rectangle {
+                height: 1px;
+                background: Theme.divider;
+            }
+
+            // ---- Keyboard shortcuts ----
+            HorizontalLayout {
+                spacing: Theme.gap-l;
+                Heading {
+                    horizontal-stretch: 1;
+                    vertical-alignment: center;
+                    text: @tr("Keyboard shortcuts");
+                }
+                PillButton {
+                    y: (parent.height - self.height) / 2;
+                    pill-height: 32px;
+                    pad: 24px;
+                    font-size: Theme.font-label;
+                    strong-hover: true;
+                    text: @tr("Edit shortcuts…");
+                    clicked => {
+                        root.edit-shortcuts();
+                    }
+                }
+            }
+            Note {
+                text: @tr("Change the key of any action, turn it off, or give it more keys. The list of keys is also on the ? key.");
             }
 
             Rectangle {

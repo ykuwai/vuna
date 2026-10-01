@@ -319,3 +319,57 @@ fn labels_follow_the_keymap() {
     assert_eq!(mac.label(Action::ThemeToggle), "⇧⌘L");
     assert_eq!(mac.label_compact(Action::CopyPath), "⇧⌘C");
 }
+
+/// The table of actions in docs/ja/shortcuts.md says what the code says: every action is
+/// there with the id, and its default keys (the macOS ones too) are on its row.
+#[test]
+fn the_shortcuts_doc_lists_every_action_with_its_default_keys() {
+    let doc = include_str!("../../../../docs/ja/shortcuts.md");
+    let line_of = |id: &str| {
+        let needle = format!("`{id}`");
+        doc.lines()
+            .find(|l| l.starts_with('|') && l.contains(&needle))
+    };
+    for a in Action::ALL {
+        let Some(line) = line_of(a.as_str()) else {
+            // A digit row stands for its first and last member on one line.
+            let family = a.family().expect("an action is missing from the doc table");
+            let members = family.members();
+            let (first, last) = (members[0], members[members.len() - 1]);
+            let l = line_of(first.as_str()).expect("family row");
+            assert!(l.contains(&format!("`{}`", last.as_str())), "{family:?}");
+            continue;
+        };
+        for mac in [false, true] {
+            for text in a.default_texts(mac) {
+                if a.family().is_some() {
+                    continue;
+                }
+                assert!(
+                    line.contains(&format!("`{text}`")),
+                    "{} lacks {text} (mac {mac}): {line}",
+                    a.as_str()
+                );
+            }
+        }
+    }
+}
+
+/// Every row of the sheet is in the translated catalogue of `shortcuts.slint`, and the
+/// catalogue holds no other (a new action must get its name).
+#[test]
+fn the_catalogue_names_every_row_of_the_sheet() {
+    let slint = include_str!("../../ui/shortcuts.slint");
+    let mut ids: Vec<String> = Vec::new();
+    for line in slint.lines() {
+        if let Some(rest) = line.trim().strip_prefix("{ id: \"")
+            && let Some(end) = rest.find('"')
+        {
+            ids.push(rest[..end].to_string());
+        }
+    }
+    let mut want: Vec<String> = rows().iter().map(|r| r.id().to_string()).collect();
+    ids.sort();
+    want.sort();
+    assert_eq!(ids, want);
+}

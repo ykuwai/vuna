@@ -1,133 +1,531 @@
-// The keyboard shortcut list (`?`), shown over everything like YouTube's.
-// Only keys that work today are listed (docs/ja/shortcuts.md has the plan).
+// The keyboard shortcut sheet (`?`, Settings, the palette), shown over everything like YouTube's.
+// It lists every action by group with the keys it has now, and in edit mode turns a key off,
+// changes it, adds another, or puts the action back to its default (D-102). What the keys are,
+// the conflicts and the capture of a pressed key are in Rust (src/app/shortcuts.rs, src/keymap);
+// this file draws the rows Rust hands over and says what the user clicked.
+//
+// The names of the actions live here so they go through the translation files. A test in
+// src/keymap/tests.rs keeps this list in step with the actions.
 
-import { Tip } from "tip.slint";
+import { Tip, TipState } from "tip.slint";
 import { Theme, Ease } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
-import { RoundIconButton } from "buttons.slint";
+import { RoundIconButton, PillButton, PillKind, Chip, ClickArea } from "buttons.slint";
 import { ModalSheet } from "modal.slint";
 
-struct Shortcut {
-    keys: string,
+export struct ShortcutRow {
+    // The action's id, a family's ("seek-percent"), or "fixed" for a key that cannot be changed.
+    id: string,
     label: string,
+    // A group heading instead of a row.
     heading: bool,
+    // The keys as they read ("Ctrl + W", "⌘W").
+    chips: [string],
+    // The keys differ from the defaults.
+    changed: bool,
+    // The action has no key.
+    off: bool,
+    // Its keys can be changed here.
+    editable: bool,
+    // 0 at rest, 1 waiting for a key, 2 the pressed key is taken, 3 the pressed key is refused.
+    state: int,
+    // While waiting, the key being replaced (-1 for a new one).
+    slot: int,
+    // The key that was pressed (states 2 and 3).
+    chord: string,
+    // State 2: the name of the other action. State 3: why it is refused.
+    note: string,
 }
 
-component ShortcutRow inherits Rectangle {
-    in property <Shortcut> item;
-    height: root.item.heading ? 34px : 30px;
+export struct ActionName {
+    id: string,
+    label: string,
+}
+
+export struct FixedKey {
+    label: string,
+    keys: string,
+}
+
+export global ShortcutState {
+    in-out property <[ShortcutRow]> rows;
+    in-out property <bool> editing;
+    in-out property <string> filter;
+    in property <bool> any-changed;
+    // "Reset all?" is being asked.
+    in-out property <bool> confirm-reset;
+    // Goes up when Rust wants the filter field to have the keyboard again.
+    in-out property <int> focus-serial;
+
+    callback filter-edited(string);
+    callback editing-changed(bool);
+    callback add-key(string);
+    callback change-key(string, int);
+    callback remove-key(string, int);
+    callback reset-row(string);
+    callback reset-all();
+    callback cancel-capture();
+    callback swap();
+    callback closed();
+
+    out property <[string]> groups: [
+        @tr("Playback"),
+        @tr("Seek"),
+        @tr("Volume and display"),
+        @tr("Subtitles and audio"),
+        @tr("Tabs and windows"),
+        @tr("Screen"),
+        @tr("Other"),
+    ];
+    out property <string> fixed-heading: @tr("Fixed keys");
+    out property <[FixedKey]> fixed: [
+        { label: @tr("Close menus, panels, the search and full screen"), keys: "Esc" },
+        { label: @tr("Move between buttons and fields"), keys: "Tab / Shift + Tab" },
+        { label: @tr("Press the chosen button, play the chosen result"), keys: "Enter" },
+        { label: @tr("Choose a search result or a duplicate"), keys: "↑ / ↓" },
+        { label: @tr("Play, pause, stop and skip"), keys: @tr("Media keys") },
+    ];
+    // Why a key is refused, by the code Rust uses.
+    out property <[string]> reasons: [
+        @tr("Esc closes whatever is open, so it cannot be used here."),
+        @tr("Enter and Tab move around menus and fields."),
+        @tr("Backspace and Delete edit text."),
+        @tr("The system keeps this key for itself."),
+        @tr("The Super key cannot be used."),
+    ];
+    out property <[ActionName]> names: [
+        { id: "play-pause", label: @tr("Play / pause") },
+        { id: "speed-down", label: @tr("Slower") },
+        { id: "speed-up", label: @tr("Faster") },
+        { id: "speed-normal", label: @tr("Normal speed") },
+        { id: "frame-back", label: @tr("Previous frame (paused)") },
+        { id: "frame-forward", label: @tr("Next frame (paused)") },
+        { id: "next-video", label: @tr("Next video in the folder") },
+        { id: "prev-video", label: @tr("Previous video in the folder") },
+        { id: "seek-back-10", label: @tr("Back 10 seconds") },
+        { id: "seek-forward-10", label: @tr("Forward 10 seconds") },
+        { id: "seek-back-5", label: @tr("Back 5 seconds") },
+        { id: "seek-forward-5", label: @tr("Forward 5 seconds") },
+        { id: "seek-back-60", label: @tr("Back 1 minute") },
+        { id: "seek-forward-60", label: @tr("Forward 1 minute") },
+        { id: "seek-start", label: @tr("Go to the start") },
+        { id: "seek-end", label: @tr("Go to the end") },
+        { id: "chapter-prev", label: @tr("Previous chapter") },
+        { id: "chapter-next", label: @tr("Next chapter") },
+        { id: "seek-percent", label: @tr("Jump to 0% – 90%") },
+        { id: "volume-up", label: @tr("Volume up") },
+        { id: "volume-down", label: @tr("Volume down") },
+        { id: "mute", label: @tr("Mute") },
+        { id: "subtitles-toggle", label: @tr("Subtitles on / off") },
+        { id: "subtitle-track-next", label: @tr("Next subtitle track") },
+        { id: "subtitle-bigger", label: @tr("Bigger subtitles") },
+        { id: "subtitle-smaller", label: @tr("Smaller subtitles") },
+        { id: "audio-track-next", label: @tr("Next audio track") },
+        { id: "new-tab", label: @tr("New tab") },
+        { id: "close-tab", label: @tr("Close tab") },
+        { id: "reopen-tab", label: @tr("Reopen closed tab") },
+        { id: "tab-next", label: @tr("Next tab") },
+        { id: "tab-prev", label: @tr("Previous tab") },
+        { id: "go-tab", label: @tr("Go to tab 1 – 9") },
+        { id: "tab-switcher", label: @tr("Switch tabs") },
+        { id: "new-window", label: @tr("New window") },
+        { id: "close-window", label: @tr("Close window") },
+        { id: "go-home", label: @tr("Home") },
+        { id: "history-back", label: @tr("Back (pages)") },
+        { id: "history-forward", label: @tr("Forward (pages)") },
+        { id: "folder-up", label: @tr("Folder above (folder page)") },
+        { id: "open-file", label: @tr("Open a file (new tab)") },
+        { id: "fullscreen", label: @tr("Full screen") },
+        { id: "zoom-in", label: @tr("Larger display") },
+        { id: "zoom-out", label: @tr("Smaller display") },
+        { id: "zoom-reset", label: @tr("Size of the display back to 100%") },
+        { id: "sidebar-toggle", label: @tr("Sidebar") },
+        { id: "theme-toggle", label: @tr("Switch light and dark") },
+        { id: "bookmark-add", label: @tr("Bookmark this moment") },
+        { id: "favorite-toggle", label: @tr("Add to / remove from favorites") },
+        { id: "copy-frame", label: @tr("Copy this scene as an image") },
+        { id: "copy-path", label: @tr("Copy the file's path") },
+        { id: "search-focus", label: @tr("Search your videos") },
+        { id: "command-palette", label: @tr("Command palette") },
+        { id: "settings", label: @tr("Settings") },
+        { id: "shortcuts-help", label: @tr("This list") },
+        { id: "shortcuts-edit", label: @tr("Edit shortcuts") },
+    ];
+}
+
+// A small square button with an icon, reachable with the keyboard (Tab, then Enter or Space).
+component TinyButton inherits Rectangle {
+    in property <image> icon;
+    in property <string> tip;
+    in property <bool> bordered;
+    callback clicked;
+    callback reveal(length, length);
+    property <bool> focused;
+    width: 26px;
+    height: 26px;
+    border-radius: Theme.radius-small;
+    background: ta.has-hover ? Theme.hover-strong : transparent;
+    border-width: root.focused ? 2px : root.bordered ? 1px : 0px;
+    border-color: root.focused ? Theme.accent-ink : Theme.outline;
+    animate background { duration: Theme.quick; }
+    Icon {
+        source: root.icon;
+        size: 16px;
+        colorize: ta.has-hover ? Theme.text : Theme.text-muted;
+    }
+    FocusScope {
+        changed has-focus => {
+            root.focused = self.has-focus;
+            if self.has-focus {
+                root.reveal(root.absolute-position.y, root.height);
+            }
+        }
+        key-pressed(e) => {
+            if e.text == Key.Return || e.text == " " {
+                root.clicked();
+                return accept;
+            }
+            reject
+        }
+    }
+    ta := ClickArea {
+        accessible-role: button;
+        accessible-label: root.tip;
+        clicked => {
+            root.clicked();
+        }
+    }
+    Tip {
+        hover: ta.has-hover;
+        pressed: ta.pressed;
+        text: root.tip;
+    }
+}
+
+// One key of a row, drawn like a keycap. When the row can be edited it is a button that
+// changes the key, with a small × that turns it off.
+component KeyChip inherits Rectangle {
+    in property <string> text;
+    in property <bool> editable;
+    // The key that is being replaced, or the one just pressed.
+    in property <bool> active;
+    callback clicked;
+    callback remove;
+    callback reveal(length, length);
+    property <bool> focused;
+    height: 26px;
+    width: row.preferred-width;
+    border-radius: Theme.radius-small;
+    background: root.active ? Theme.accent-wash : root.editable && ta.has-hover ? Theme.chip-hover : Theme.well;
+    border-width: root.focused ? 2px : 1px;
+    border-color: root.focused ? Theme.accent-ink : root.active ? Theme.accent-edge : Theme.edge;
+    animate background { duration: Theme.quick; }
+    if root.editable: FocusScope {
+        changed has-focus => {
+            root.focused = self.has-focus;
+            if self.has-focus {
+                root.reveal(root.absolute-position.y, root.height);
+            }
+        }
+        key-pressed(e) => {
+            if e.text == Key.Return || e.text == " " {
+                root.clicked();
+                return accept;
+            }
+            if e.text == Key.Delete || e.text == Key.Backspace {
+                root.remove();
+                return accept;
+            }
+            reject
+        }
+    }
+    ta := ClickArea {
+        enabled: root.editable;
+        accessible-role: button;
+        accessible-label: root.editable ? @tr("Change the key {}", root.text) : root.text;
+        clicked => {
+            root.clicked();
+        }
+    }
+    row := HorizontalLayout {
+        padding-left: 9px;
+        padding-right: root.editable ? 3px : 9px;
+        spacing: 3px;
+        Text {
+            text: root.text;
+            color: Theme.text;
+            font-size: Theme.font-small;
+            font-family: "monospace";
+            vertical-alignment: center;
+        }
+        Rectangle {
+            visible: root.editable;
+            width: root.editable ? 20px : 0px;
+            height: 20px;
+            y: (parent.height - 20px) / 2;
+            border-radius: self.height / 2;
+            background: rm.has-hover ? Theme.hover-strong : transparent;
+            Icon {
+                source: Icons.close;
+                size: 14px;
+                colorize: rm.has-hover ? Theme.text : Theme.text-muted;
+            }
+            rm := ClickArea {
+                enabled: root.editable;
+                accessible-role: button;
+                accessible-label: @tr("Turn the key {} off", root.text);
+                clicked => {
+                    root.remove();
+                }
+            }
+            Tip {
+                hover: rm.has-hover;
+                pressed: rm.pressed;
+                text: @tr("Turn this key off");
+            }
+        }
+    }
+    Tip {
+        hover: root.editable && ta.has-hover && !rm.has-hover;
+        pressed: ta.pressed;
+        text: @tr("Change this key");
+    }
+}
+
+// What stands in place of the keys while the row waits for one.
+component WaitingPill inherits Rectangle {
+    height: 26px;
+    width: row.preferred-width;
+    border-radius: Theme.radius-small;
+    background: Theme.accent-wash;
+    border-width: 1px;
+    border-color: Theme.accent-ink;
+    row := HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 10px;
+        spacing: Theme.gap-m;
+        Text {
+            text: @tr("Press a key");
+            color: Theme.accent-ink;
+            font-size: Theme.font-small;
+            font-weight: 600;
+            vertical-alignment: center;
+        }
+        Text {
+            text: @tr("Esc cancels");
+            color: Theme.text-muted;
+            font-size: Theme.font-caption;
+            vertical-alignment: center;
+        }
+    }
+}
+
+component KeyRow inherits Rectangle {
+    in property <ShortcutRow> item;
+    in property <bool> editing;
+    callback reveal(length, length);
+    // Only a row of an action can be changed, and only in edit mode.
+    property <bool> live: root.editing && root.item.editable;
+    height: root.item.heading ? 38px : root.item.state >= 2 ? 80px : 40px;
+    border-radius: Theme.radius-control;
+    background: !root.item.heading && root.item.state != 0 ? Theme.accent-wash : transparent;
     if root.item.heading: Text {
-        x: 0;
-        width: parent.width;
+        x: 4px;
+        width: parent.width - 8px;
         y: parent.height - self.height - 4px;
         text: root.item.label;
         color: Theme.accent-ink;
         font-size: Theme.font-small;
         font-weight: 700;
+        overflow: elide;
     }
-    if !root.item.heading: HorizontalLayout {
-        spacing: Theme.gap-l;
-        Text {
-            horizontal-stretch: 1;
-            text: root.item.label;
-            color: Theme.text;
-            font-size: Theme.font-label;
-            vertical-alignment: center;
-            overflow: elide;
-        }
-        Rectangle {
-            width: key-text.preferred-width + 16px;
-            height: 24px;
-            y: (parent.height - 24px) / 2;
-            border-radius: Theme.radius-small;
-            background: Theme.well;
-            border-width: 1px;
-            border-color: Theme.edge;
-            key-text := Text {
-                text: root.item.keys;
+    if !root.item.heading: VerticalLayout {
+        HorizontalLayout {
+            height: 40px;
+            padding-left: 6px;
+            padding-right: 6px;
+            spacing: Theme.gap-l;
+            // The mark of a row that differs from the default.
+            Rectangle {
+                width: 8px;
+                height: 8px;
+                y: (parent.height - 8px) / 2;
+                border-radius: 4px;
+                background: root.item.changed ? Theme.accent-ink : transparent;
+                accessible-role: none;
+            }
+            Text {
+                horizontal-stretch: 1;
+                min-width: 80px;
+                text: root.item.label;
                 color: Theme.text;
-                font-size: Theme.font-small;
-                font-family: "monospace";
+                font-size: Theme.font-label;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            HorizontalLayout {
+                horizontal-stretch: 0;
+                spacing: Theme.gap-s;
+                alignment: end;
+                if root.item.state == 1: WaitingPill {
+                    y: (parent.height - self.height) / 2;
+                }
+                for key[i] in root.item.chips: KeyChip {
+                    y: (parent.height - self.height) / 2;
+                    text: key;
+                    editable: root.live;
+                    clicked => {
+                        ShortcutState.change-key(root.item.id, i);
+                    }
+                    remove => {
+                        ShortcutState.remove-key(root.item.id, i);
+                    }
+                    reveal(y, h) => {
+                        root.reveal(y, h);
+                    }
+                }
+                if root.item.state >= 2 && root.item.chord != "": KeyChip {
+                    y: (parent.height - self.height) / 2;
+                    text: root.item.chord;
+                    active: true;
+                }
+                if root.editing && !root.item.editable && root.item.id != "fixed": Text {
+                    text: @tr("Fixed");
+                    color: Theme.text-faint;
+                    font-size: Theme.font-caption;
+                    vertical-alignment: center;
+                }
+                if root.item.off && root.item.state == 0: Rectangle {
+                    y: (parent.height - 26px) / 2;
+                    height: 26px;
+                    width: off-text.preferred-width + 18px;
+                    border-radius: Theme.radius-small;
+                    border-width: 1px;
+                    border-color: Theme.edge;
+                    off-text := Text {
+                        text: @tr("Off");
+                        color: Theme.text-faint;
+                        font-size: Theme.font-small;
+                    }
+                }
+                if root.live && root.item.state == 0: TinyButton {
+                    y: (parent.height - self.height) / 2;
+                    icon: Icons.add;
+                    bordered: true;
+                    tip: @tr("Add a key");
+                    clicked => {
+                        ShortcutState.add-key(root.item.id);
+                    }
+                    reveal(y, h) => {
+                        root.reveal(y, h);
+                    }
+                }
+                if root.live && root.item.changed && root.item.state == 0: TinyButton {
+                    y: (parent.height - self.height) / 2;
+                    icon: Icons.undo;
+                    tip: @tr("Back to the default");
+                    clicked => {
+                        ShortcutState.reset-row(root.item.id);
+                    }
+                    reveal(y, h) => {
+                        root.reveal(y, h);
+                    }
+                }
+                if root.item.state == 1: TinyButton {
+                    y: (parent.height - self.height) / 2;
+                    icon: Icons.close;
+                    tip: @tr("Cancel");
+                    clicked => {
+                        ShortcutState.cancel-capture();
+                    }
+                }
+            }
+        }
+        if root.item.state >= 2: HorizontalLayout {
+            height: 40px;
+            padding-left: 20px;
+            padding-right: 6px;
+            padding-bottom: 6px;
+            spacing: Theme.gap-m;
+            Text {
+                horizontal-stretch: 1;
+                text: root.item.state == 2 ? @tr("\"{}\" also uses this key", root.item.note) : root.item.note;
+                color: root.item.state == 2 ? Theme.text : Theme.danger-text;
+                font-size: Theme.font-label;
+                vertical-alignment: center;
+                overflow: elide;
+            }
+            if root.item.state == 2: PillButton {
+                y: (parent.height - self.height) / 2;
+                kind: PillKind.filled;
+                pill-height: 28px;
+                pad: 24px;
+                font-size: Theme.font-label;
+                text: @tr("Swap");
+                clicked => {
+                    ShortcutState.swap();
+                }
+            }
+            PillButton {
+                y: (parent.height - self.height) / 2;
+                pill-height: 28px;
+                pad: 24px;
+                font-size: Theme.font-label;
+                text: root.item.state == 2 ? @tr("Cancel") : @tr("OK");
+                clicked => {
+                    ShortcutState.cancel-capture();
+                }
             }
         }
     }
 }
 
 export component ShortcutsOverlay inherits ModalSheet {
-    // "Ctrl" or "⌘"
-    in property <string> cmd: "Ctrl";
-    // Chapter jumps: Ctrl on Windows/Linux, ⌥ on macOS.
-    in property <string> chapter-mod: "Ctrl";
-    // Alt, shown as ⌥ (Option) on macOS.
-    in property <string> alt: "Alt";
+    property <int> focus-serial: ShortcutState.focus-serial;
+    changed focus-serial => {
+        filter-input.focus();
+    }
+    changed open => {
+        if self.open {
+            filter-input.focus();
+        } else {
+            ShortcutState.editing = false;
+            ShortcutState.confirm-reset = false;
+            ShortcutState.filter = "";
+            // A tip that was waiting for the pointer under the sheet must not show on its own.
+            TipState.hide();
+            ShortcutState.closed();
+        }
+    }
 
-    property <[Shortcut]> left: [
-        { heading: true, label: @tr("Playback") },
-        { keys: "k / Space", label: @tr("Play / pause") },
-        { keys: "j / l", label: @tr("Back / forward 10 seconds") },
-        { keys: "← / →", label: @tr("Back / forward 5 seconds") },
-        { keys: "[ / ]", label: @tr("Back / forward 1 minute") },
-        { keys: "0 – 9", label: @tr("Jump to 0% – 90%") },
-        { keys: "Home / End", label: @tr("Start / end") },
-        { keys: ", / .", label: @tr("Previous / next frame (paused)") },
-        { keys: "< / >", label: @tr("Slower / faster") },
-        { heading: true, label: @tr("Chapters and videos") },
-        { keys: root.chapter-mod + " + ← / →", label: @tr("Previous / next chapter") },
-        { keys: "b", label: @tr("Bookmark this moment") },
-        { keys: "s", label: @tr("Add to / remove from favorites") },
-        { keys: "Shift + N / P", label: @tr("Next / previous video in the folder") },
-        { heading: true, label: @tr("Search") },
-        { keys: "/ , " + root.cmd + " + F", label: @tr("Search your videos") },
-        { keys: "↑ / ↓", label: @tr("Choose a result") },
-        { keys: "Enter", label: @tr("Play the chosen result") },
-        { keys: "Esc", label: @tr("Close the search and go back") },
-    ];
-    property <[Shortcut]> right: [
-        { heading: true, label: @tr("Sound and subtitles") },
-        { keys: "↑ / ↓", label: @tr("Volume up / down") },
-        { keys: "m", label: @tr("Mute") },
-        { keys: "a", label: @tr("Next audio track") },
-        { keys: "c", label: @tr("Subtitles on / off") },
-        { keys: "Shift + C", label: @tr("Next subtitle track") },
-        { keys: "+ / -", label: @tr("Bigger / smaller subtitles") },
-        { heading: true, label: @tr("Window and tabs") },
-        { keys: "f", label: @tr("Full screen") },
-        { keys: "Esc", label: @tr("Close menus and panels") },
-        { keys: root.cmd + " + T", label: @tr("New tab") },
-        { keys: root.cmd + " + N", label: @tr("New window") },
-        { keys: root.cmd + " + Shift + W", label: @tr("Close window") },
-        { keys: root.cmd + " + O", label: @tr("Open a file (new tab)") },
-        { keys: root.cmd + " + W", label: @tr("Close tab") },
-        { keys: root.cmd + " + Shift + T", label: @tr("Reopen closed tab") },
-        { keys: "Ctrl + Tab / PageDown", label: @tr("Next tab") },
-        { keys: "Ctrl + Shift + Tab / PageUp", label: @tr("Previous tab") },
-        { keys: root.cmd + " + 1 – 9", label: @tr("Go to tab") },
-        { keys: root.cmd + " + Shift + A", label: @tr("Switch tabs") },
-        { keys: root.alt + " + Home", label: @tr("Home") },
-        { keys: root.alt + " + ← / →", label: @tr("Back / forward (pages)") },
-        { keys: root.alt + " + ↑", label: @tr("Folder above (folder page)") },
-        { keys: root.cmd + " + B", label: @tr("Sidebar") },
-        { keys: root.cmd + " + ,", label: @tr("Settings") },
-        { keys: root.cmd + " + Shift + L", label: @tr("Switch light and dark") },
-        { keys: root.cmd + " + + / " + root.cmd + " + -", label: @tr("Larger / smaller display") },
-        { keys: root.cmd + " + 0", label: @tr("Size of the display back to 100%") },
-        { keys: root.cmd + " + Shift + C", label: @tr("Copy the file's path") },
-        { keys: root.cmd + " + C", label: @tr("Copy this scene as an image") },
-        { keys: root.cmd + " + K", label: @tr("Command palette") },
-        { keys: "?", label: @tr("This list") },
-    ];
+    // Scrolls so that the element at window height `y` (and `h` high) is in the list.
+    function reveal(y: length, h: length) {
+        if y < list.absolute-position.y {
+            list.content-y = min(0px, list.content-y + (list.absolute-position.y - y) + 8px);
+        } else if y + h > list.absolute-position.y + list.height {
+            list.content-y = max(min(0px, list.height - list.content-height), list.content-y - ((y + h) - (list.absolute-position.y + list.height)) - 8px);
+        }
+    }
 
-    card-width: 820px;
-    card-margin: 72px;
-    content-height: col.preferred-height;
+    card-width: 760px;
+    card-margin: 64px;
+    content-height: 2000px;
 
-    Flickable {
-        interactive: false;
-        content-height: col.preferred-height;
-        col := VerticalLayout {
-            padding: 24px;
+    // Esc closes the sheet from wherever the keyboard is in it (a field or a button). The
+    // keys of a capture never get here: Rust takes the keyboard back for that.
+    FocusScope {
+        key-pressed(e) => {
+            if e.text == Key.Escape {
+                root.close();
+                return accept;
+            }
+            reject
+        }
+        VerticalLayout {
             padding-top: 18px;
-            spacing: Theme.gap-m;
+            padding-left: 24px;
+            padding-right: 24px;
+            spacing: Theme.gap-l;
             HorizontalLayout {
                 spacing: Theme.gap-l;
                 Icon {
@@ -144,6 +542,20 @@ export component ShortcutsOverlay inherits ModalSheet {
                     font-weight: 700;
                     vertical-alignment: center;
                 }
+                Chip {
+                    y: (parent.height - self.height) / 2;
+                    chip-height: 30px;
+                    font-size: Theme.font-label;
+                    text: ShortcutState.editing ? @tr("Done") : @tr("Edit");
+                    icon: ShortcutState.editing ? Icons.check : Icons.edit;
+                    selected: ShortcutState.editing;
+                    focusable: true;
+                    clicked => {
+                        ShortcutState.editing = !ShortcutState.editing;
+                        ShortcutState.confirm-reset = false;
+                        ShortcutState.editing-changed(ShortcutState.editing);
+                    }
+                }
                 RoundIconButton {
                     icon: Icons.close;
                     tip: @tr("Close");
@@ -153,19 +565,174 @@ export component ShortcutsOverlay inherits ModalSheet {
                     }
                 }
             }
-            HorizontalLayout {
-                spacing: 36px;
-                VerticalLayout {
-                    alignment: start;
-                    for s in root.left: ShortcutRow {
-                        item: s;
+            // The filter: by the name of the action or by its key.
+            Rectangle {
+                height: 34px;
+                border-radius: self.height / 2;
+                background: filter-input.has-focus ? Theme.field : Theme.well;
+                border-width: 1px;
+                border-color: filter-input.has-focus ? Theme.accent-ink.transparentize(35%) : Theme.field-border;
+                animate background, border-color { duration: Theme.quick; }
+                clip: true;
+                TouchArea {
+                    mouse-cursor: MouseCursor.text;
+                    clicked => {
+                        filter-input.focus();
                     }
                 }
-                VerticalLayout {
-                    alignment: start;
-                    for s in root.right: ShortcutRow {
-                        item: s;
+                Icon {
+                    x: 12px;
+                    source: Icons.search;
+                    size: 18px;
+                    y: (parent.height - 18px) / 2;
+                    colorize: Theme.text-muted;
+                }
+                if ShortcutState.filter == "": Text {
+                    x: 40px;
+                    width: parent.width - 80px;
+                    height: parent.height;
+                    text: @tr("Filter by name or key");
+                    color: Theme.text-muted;
+                    font-size: Theme.font-body;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                FocusScope {
+                    x: 40px;
+                    width: parent.width - 80px;
+                    // "?" in an empty field closes the list again, as it opened it.
+                    capture-key-pressed(e) => {
+                        if e.text == "?" && ShortcutState.filter == "" {
+                            root.close();
+                            return accept;
+                        }
+                        if e.text == Key.Escape && ShortcutState.filter != "" {
+                            ShortcutState.filter = "";
+                            ShortcutState.filter-edited("");
+                            return accept;
+                        }
+                        reject
                     }
+                    filter-input := TextInput {
+                        text <=> ShortcutState.filter;
+                        color: Theme.text;
+                        font-size: Theme.font-body;
+                        vertical-alignment: center;
+                        single-line: true;
+                        selection-background-color: Theme.selection;
+                        selection-foreground-color: Theme.selection-text;
+                        accessible-role: text-input;
+                        accessible-placeholder-text: @tr("Filter by name or key");
+                        edited => {
+                            ShortcutState.filter-edited(self.text);
+                            list.content-y = 0px;
+                        }
+                    }
+                }
+                if ShortcutState.filter != "": Rectangle {
+                    x: parent.width - 30px;
+                    width: 24px;
+                    height: 24px;
+                    y: (parent.height - 24px) / 2;
+                    border-radius: 12px;
+                    background: clear-ta.has-hover ? Theme.hover-strong : transparent;
+                    Icon {
+                        source: Icons.close;
+                        size: 16px;
+                        colorize: Theme.text-muted;
+                    }
+                    clear-ta := ClickArea {
+                        accessible-role: button;
+                        accessible-label: @tr("Clear the filter");
+                        clicked => {
+                            ShortcutState.filter = "";
+                            ShortcutState.filter-edited("");
+                            filter-input.focus();
+                        }
+                    }
+                }
+            }
+            // Edit mode: what to do, and the way back to the defaults for all of them.
+            if ShortcutState.editing && !ShortcutState.confirm-reset: HorizontalLayout {
+                spacing: Theme.gap-l;
+                Text {
+                    horizontal-stretch: 1;
+                    text: @tr("Click a key to change it. × turns it off and + adds another.");
+                    color: Theme.text-muted;
+                    font-size: Theme.font-small;
+                    wrap: word-wrap;
+                    vertical-alignment: center;
+                }
+                PillButton {
+                    y: (parent.height - self.height) / 2;
+                    pill-height: 30px;
+                    pad: 24px;
+                    font-size: Theme.font-label;
+                    enabled: ShortcutState.any-changed;
+                    text: @tr("Reset all to the defaults");
+                    clicked => {
+                        ShortcutState.confirm-reset = true;
+                    }
+                }
+            }
+            if ShortcutState.editing && ShortcutState.confirm-reset: HorizontalLayout {
+                spacing: Theme.gap-m;
+                Text {
+                    horizontal-stretch: 1;
+                    text: @tr("Put every shortcut back to its default?");
+                    color: Theme.text;
+                    font-size: Theme.font-label;
+                    vertical-alignment: center;
+                }
+                PillButton {
+                    y: (parent.height - self.height) / 2;
+                    kind: PillKind.filled;
+                    pill-height: 30px;
+                    pad: 24px;
+                    font-size: Theme.font-label;
+                    text: @tr("Reset all");
+                    clicked => {
+                        ShortcutState.confirm-reset = false;
+                        ShortcutState.reset-all();
+                    }
+                }
+                PillButton {
+                    y: (parent.height - self.height) / 2;
+                    pill-height: 30px;
+                    pad: 24px;
+                    font-size: Theme.font-label;
+                    text: @tr("Cancel");
+                    clicked => {
+                        ShortcutState.confirm-reset = false;
+                    }
+                }
+            }
+            Rectangle {
+                height: 1px;
+                background: Theme.divider;
+            }
+            list := Flickable {
+                vertical-stretch: 1;
+                content-height: col.preferred-height;
+                col := VerticalLayout {
+                    alignment: start;
+                    padding-bottom: 16px;
+                    for r in ShortcutState.rows: KeyRow {
+                        item: r;
+                        editing: ShortcutState.editing;
+                        reveal(y, h) => {
+                            root.reveal(y, h);
+                        }
+                    }
+                }
+                if ShortcutState.rows.length == 0: Text {
+                    y: 40px;
+                    width: parent.width;
+                    text: @tr("Nothing found");
+                    color: Theme.text-muted;
+                    font-size: Theme.font-label;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
                 }
             }
         }

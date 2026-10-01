@@ -560,7 +560,7 @@ impl App {
             C::ZoomOut => self.zoom_step(-1),
             C::ZoomReset => self.zoom_reset(),
             C::Shortcuts => ui.set_shortcuts_open(true),
-            C::ShortcutsEdit => ui.set_shortcuts_open(true),
+            C::ShortcutsEdit => self.open_shortcut_editor(),
             C::Fullscreen => self.toggle_fullscreen(),
             C::PlayPause => self.run_player_shortcut(App::toggle_pause_with_bezel),
             C::Mute => self.run_player_shortcut(App::toggle_mute_with_bezel),

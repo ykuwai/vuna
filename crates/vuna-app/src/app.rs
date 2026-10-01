@@ -25,6 +25,7 @@ mod playlists;
 mod queue;
 mod rename;
 mod search;
+mod shortcuts;
 mod sibling_thumbs;
 mod sleep;
 mod tabcard;
@@ -102,6 +103,9 @@ pub struct App {
     pub(crate) input: crate::feedback::Input,
     /// The user's most recent input, which the control bar follows while a video is paused.
     pub(crate) last_input: crate::feedback::Input,
+    /// The shortcut sheet's pending edit: a key being waited for, or one that was refused or
+    /// is taken by another action (D-102).
+    pub(crate) key_edit: shortcuts::KeyEdit,
     /// When a key last switched full screen: the pointer reports that follow are the window's.
     fullscreen_key_at: Option<Instant>,
     pub(crate) pointer_inside: bool,
@@ -269,6 +273,7 @@ impl App {
             last_key: Instant::now() - CONTROLS_TIMEOUT,
             input: Default::default(),
             last_input: Default::default(),
+            key_edit: Default::default(),
             fullscreen_key_at: None,
             pointer_inside: false,
             pointer: Default::default(),

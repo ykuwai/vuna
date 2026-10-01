@@ -40,6 +40,10 @@ fn handle_key(app: &mut App, text: &str, ctrl: bool, shift: bool, alt: bool, met
     if app.allow(Feedback::Bar) {
         app.last_key = std::time::Instant::now();
     }
+    // The shortcut sheet is waiting for a key: this one is for it, whatever it would do.
+    if app.shortcut_capturing() {
+        return app.capture_key(text, ctrl, shift, alt, meta);
+    }
     let ui = app.ui();
     let palette_open = ui.global::<PaletteState>().get_open();
     let ctx = context(app, text, ctrl, shift, alt, meta);
@@ -47,7 +51,15 @@ fn handle_key(app: &mut App, text: &str, ctrl: bool, shift: bool, alt: bool, met
         keymap::with(|map| keymap::classify(map, text, ctrl, shift, alt, meta, &ctx, palette_open));
     match class {
         Class::Swallow => true,
-        Class::Escape => escape(app),
+        Class::Escape => {
+            // A refused or taken key on the shortcut sheet goes away before the sheet does.
+            if app.shortcut_pending() {
+                app.shortcut_cancel();
+                true
+            } else {
+                escape(app)
+            }
+        }
         Class::Act(_) | Class::Unhandled => {
             // The duplicates page (D-069): its keys, and its dialog's, plain keys only.
             if !ctrl && !alt && !meta && app.dupe_key(&cased(text, shift)) {
@@ -149,6 +161,11 @@ fn perform(app: &mut App, action: Action) {
         A::CloseWindow => app.close_this_window(),
         A::SidebarToggle => app.toggle_sidebar(),
         A::CloseTab => app.close_front_tab(),
+        // With the shortcut sheet open, the search key goes to its filter.
+        A::SearchFocus if ui.get_shortcuts_open() => {
+            let st = ui.global::<crate::ShortcutState>();
+            st.set_focus_serial(st.get_focus_serial() + 1);
+        }
         A::SearchFocus => app.focus_search(),
         A::TabNext => app.cycle_tab(1),
         A::TabPrev => app.cycle_tab(-1),
@@ -166,7 +183,7 @@ fn perform(app: &mut App, action: Action) {
             app.folder_up();
         }
         A::ShortcutsHelp => ui.set_shortcuts_open(!ui.get_shortcuts_open()),
-        A::ShortcutsEdit => ui.set_shortcuts_open(true),
+        A::ShortcutsEdit => app.open_shortcut_editor(),
         // The two digit families are matched above.
         A::SeekPercent0
         | A::SeekPercent1

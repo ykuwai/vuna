@@ -31,6 +31,7 @@ macro_rules! on_ref {
 mod callbacks;
 mod events;
 mod prefs;
+mod shortcuts;
 mod video;
 
 use crate::app::App;
@@ -69,6 +70,7 @@ pub fn build(
     events::title_bar(&ui, id);
     prefs::mcp_setup(&ui, shared);
     prefs::wire(&ui, &app, shared);
+    shortcuts::wire(&ui, &app);
     callbacks::home_pages(&ui, &app);
     callbacks::history_and_copy(&ui, &app);
     callbacks::menus(&ui, &app);

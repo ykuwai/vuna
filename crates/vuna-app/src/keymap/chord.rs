@@ -234,6 +234,7 @@ impl KeyChord {
         KeyChord { mods, key }
     }
 
+    #[cfg(test)]
     pub fn plain(key: Key) -> KeyChord {
         KeyChord::new(Mods::NONE, key)
     }

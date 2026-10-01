@@ -72,7 +72,6 @@ pub enum Input {
     RenameFile(PathBuf),
 }
 
-
 pub(super) fn item(action: MenuAction) -> ContextItem {
     ContextItem {
         action: action.as_str().into(),
