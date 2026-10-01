@@ -13,6 +13,8 @@ export component SearchPage inherits VerticalLayout {
     // The text searched for.
     in property <string> page-title;
     in property <bool> page-loading;
+    // Whether any folder is in the sidebar: with none, the empty state says how to widen the search.
+    in property <bool> has-folders;
     // The row picked with the arrow keys, and whether the search box has the focus.
     in property <int> search-selected;
     in property <bool> search-active;
@@ -69,8 +71,15 @@ export component SearchPage inherits VerticalLayout {
             horizontal-alignment: center;
             wrap: word-wrap;
         }
-        if FilterState.active == 0: Text {
+        if root.page-title == "": Text {
             text: @tr("File names, titles and bookmark notes of the videos you've opened, and every video in your sidebar folders");
+            color: Theme.text-muted;
+            font-size: Theme.font-label;
+            horizontal-alignment: center;
+            wrap: word-wrap;
+        }
+        if root.page-title != "" && FilterState.active == 0 && !root.has-folders: Text {
+            text: @tr("Add a folder to widen what can be searched.");
             color: Theme.text-muted;
             font-size: Theme.font-label;
             horizontal-alignment: center;

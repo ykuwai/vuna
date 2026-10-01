@@ -929,7 +929,11 @@ msgstr "キーワードを入力して動画を検索"
 
 msgctxt "SearchPage"
 msgid "No videos match “{}”"
-msgstr "「{}」に一致する動画はありません"
+msgstr "「{}」に一致する動画は見つかりません"
+
+msgctxt "SearchPage"
+msgid "Add a folder to widen what can be searched."
+msgstr "フォルダを追加すると、検索の対象が広がります。"
 
 msgctxt "SearchPage"
 msgid "File names, titles and bookmark notes of the videos you've opened, and every video in your sidebar folders"
@@ -1434,6 +1438,10 @@ msgstr "表示を大きく / 小さく"
 msgctxt "ShortcutsOverlay"
 msgid "Size of the display back to 100%"
 msgstr "表示の大きさを 100% に戻す"
+
+msgctxt "SuggestPopup"
+msgid "No videos match “{}”"
+msgstr "「{}」に一致する動画は見つかりません"
 
 msgctxt "SuggestPopup"
 msgid "See all results for “{}”"

@@ -209,6 +209,9 @@ export component AppWindow inherits Window {
     // until the next keystroke.
     in property <[SuggestItem]> suggestions;
     in-out property <bool> suggest-ready;
+    // The search for the text now in the box has finished and found no video (cleared on every
+    // keystroke, so it never speaks for an older text).
+    in-out property <bool> suggest-empty;
     in-out property <int> suggest-selected: -1;
     in-out property <bool> suggest-dismissed;
     property <bool> suggest-open: titlebar.search-active && root.suggest-ready && !root.suggest-dismissed && root.search-text != "" && !(root.home-page == 6 && !root.has-media);
@@ -482,6 +485,7 @@ export component AppWindow inherits Window {
         page-hidden-open <=> root.page-hidden-open;
         search-selected: root.search-selected;
         search-active: titlebar.search-active;
+        has-folders: root.saved-folders.length > 0;
         folder-sort: root.folder-sort;
         sort-folder(i) => {
             root.sort-folder(i);
@@ -981,6 +985,7 @@ export component AppWindow inherits Window {
         search-edited(t) => {
             root.suggest-dismissed = false;
             root.suggest-selected = -1;
+            root.suggest-empty = false;
             root.search-edited(t);
         }
         search-submit => {
@@ -1152,6 +1157,7 @@ export component AppWindow inherits Window {
             items: root.suggestions;
             selected: root.suggest-selected;
             query: root.search-text;
+            no-match: root.suggest-empty;
             hover(i) => {
                 root.suggest-selected = i;
             }

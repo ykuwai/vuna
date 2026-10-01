@@ -108,6 +108,7 @@ impl App {
         let Some(lib) = self.library.clone().filter(|_| !query.is_empty()) else {
             self.search.suggest_paths.locked().clear();
             ui.set_suggest_ready(false);
+            ui.set_suggest_empty(false);
             return;
         };
         let roots = self.saved_dirs();
@@ -120,6 +121,7 @@ impl App {
             // (or its rows are replaced) and nothing is picked; later calls only add thumbnails.
             let show = |entries: Vec<VideoEntry>, first: bool| {
                 let (weak, paths, latest) = (weak.clone(), paths.clone(), latest.clone());
+                let query = query.clone();
                 let _ = slint::invoke_from_event_loop(move || {
                     if latest.load(Ordering::Acquire) != generation {
                         return;
@@ -129,6 +131,10 @@ impl App {
                     ui.set_suggestions(ModelRc::new(VecModel::from(suggest_items(&entries))));
                     if first {
                         ui.set_suggest_selected(-1);
+                        // Only for the text now in the box: a keystroke that has not been
+                        // searched yet must not be told it matches nothing.
+                        let typed = ui.get_search_text();
+                        ui.set_suggest_empty(entries.is_empty() && typed.trim() == query);
                         ui.set_suggest_ready(true);
                     }
                 });
