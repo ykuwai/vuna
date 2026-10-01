@@ -6,7 +6,7 @@
 //! skips hidden, system and unreadable folders, and is rebuilt when the folders change. While
 //! the file watcher (`watch.rs`) holds a watch on every folder, the index is kept up to date by
 //! inserting and removing the changed paths ([`apply`]); only without it does the index age
-//! and get walked again.
+//! and get walked again (and as a safety net, after half an hour anyway).
 
 use crate::app::is_video_file;
 use crate::folder::{
@@ -31,6 +31,10 @@ const MAX_ENTRIES: usize = 60_000;
 const MAX_WALK: Duration = Duration::from_secs(3);
 /// How long an index is reused before it is walked again (files come and go).
 const INDEX_TTL: Duration = Duration::from_secs(60);
+/// How long an index that the watcher keeps current is trusted before the next search walks it
+/// again anyway: a folder on a network drive does not tell this machine about other machines'
+/// changes, and a lost notification must not stay wrong for good.
+const LIVE_TTL: Duration = Duration::from_secs(30 * 60);
 
 /// A file found in a sidebar folder, with its path as it is matched: lowercased and folded,
 /// from the sidebar folder's own name down (so a folder name finds everything inside it).
@@ -59,7 +63,8 @@ impl Index {
     fn is_fresh(&self, roots: &[PathBuf]) -> bool {
         self.roots == roots
             && !RESCAN.load(Ordering::Acquire)
-            && ((self.live && crate::watch::is_complete()) || self.built.elapsed() < INDEX_TTL)
+            && ((self.live && crate::watch::is_complete() && self.built.elapsed() < LIVE_TTL)
+                || self.built.elapsed() < INDEX_TTL)
     }
 }
 

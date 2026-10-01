@@ -63,7 +63,11 @@ impl Default for Settings {
             is_media: |p| crate::folder::is_media_file(p, crate::folder::active_media_kinds()),
             is_media_file: crate::app::is_video_file,
             allowed: |p| !crate::volumes::is_released(p),
-            budget: MAX_WATCHES,
+            // `VUNA_WATCH_BUDGET` lets a test make the folder budget run out on a small tree.
+            budget: std::env::var("VUNA_WATCH_BUDGET")
+                .ok()
+                .and_then(|v| v.parse().ok())
+                .unwrap_or(MAX_WATCHES),
             quiet: Duration::from_millis(500),
             max_wait: Duration::from_secs(2),
         }
