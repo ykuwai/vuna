@@ -53,9 +53,10 @@ pub fn is_partial_name(path: &Path) -> bool {
     let mut parts = name.rsplit('.');
     let last = parts.next().unwrap_or_default();
     let before = parts.next();
-    // "x.mp4.part": the last part says so. "x.temp.mp4": the one before the extension does.
+    // "x.mp4.part": the last part says so. "x.temp.mp4": the one before the extension does,
+    // but only for the names a muxer uses for its output (a real "x.part.mp4" is a name).
     before.is_some() && PARTIAL.contains(&last)
-        || before.is_some_and(|b| PARTIAL.contains(&b) && parts.next().is_some())
+        || before.is_some_and(|b| matches!(b, "temp" | "tmp") && parts.next().is_some())
 }
 
 /// Whether `path` lies in a hidden folder or one of the system folders below the watched `root`
@@ -186,6 +187,7 @@ mod tests {
             "a.MP4.PART",
             "a.mkv.tmp",
             "a.temp.mp4",
+            "a.tmp.mkv",
             "a.f137.mp4.part",
             "a.mp4.!ut",
         ] {
@@ -195,6 +197,8 @@ mod tests {
             "a.mp4",
             "temp.mp4",
             "part.mkv",
+            "x.part.mp4",
+            "x.download.mp4",
             "my.movie.mp4",
             "tmp",
             ".mp4",

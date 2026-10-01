@@ -173,7 +173,8 @@ impl App {
     /// While the watcher cannot see everything (too many folders, or the OS limit of watches),
     /// look at the folders again every minute, but only while something that shows them is open.
     fn live_poll_when_blind(&mut self) {
-        let blind = self.live_shows_folders()
+        let blind = crate::watch::is_active()
+            && self.live_shows_folders()
             && self
                 .live
                 .told
@@ -197,7 +198,11 @@ impl App {
 
     /// The window got the focus: without a complete watch, this is the moment to look again.
     pub fn live_recheck_on_focus(&self) {
-        if self.live_shows_folders() && !crate::watch::is_complete() && self.live.told.is_some() {
+        if crate::watch::is_active()
+            && self.live_shows_folders()
+            && !crate::watch::is_complete()
+            && self.live.told.is_some()
+        {
             crate::watch::recheck();
         }
     }

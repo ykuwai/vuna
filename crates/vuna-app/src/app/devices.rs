@@ -789,8 +789,9 @@ fn finish_eject(info: &VolumeInfo, result: &Result<(), EjectError>, ui: &slint::
     }
     registry().locked().end_eject(&info.id, outcome);
     if !outcome.removed() {
-        // Still there: it may be read again.
+        // Still there: it may be read again, and watched again.
         volumes::unhold_released(&info.mount_path);
+        crate::watch::resume();
     }
     let name = display_name(info);
     let note = match outcome {

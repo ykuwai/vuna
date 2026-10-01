@@ -30,7 +30,7 @@ use crate::folder::canonical;
 use crate::sync::MutexExt;
 use std::collections::{BTreeMap, VecDeque};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use vuna_core::WindowId;
@@ -66,6 +66,8 @@ static REGISTRY: Mutex<Registry> = Mutex::new(Registry {
 });
 
 static GENERATION: AtomicU64 = AtomicU64::new(0);
+/// The app is closing: nothing starts a watcher again (a late worker may still ask).
+static STOPPED: AtomicBool = AtomicBool::new(false);
 
 struct Entry {
     generation: u64,
@@ -94,7 +96,8 @@ impl Registry {
             depth: PAGE_DEPTH,
         }));
         // A diagnostic switch (docs/ja/development-policy.md): no watcher at all, as before D-098.
-        if (wants.is_empty() && self.watcher.is_none())
+        if STOPPED.load(Ordering::Acquire)
+            || (wants.is_empty() && self.watcher.is_none())
             || std::env::var_os("VUNA_NO_WATCH").is_some()
         {
             return None;
@@ -110,10 +113,11 @@ impl Registry {
 /// Window `id` shows these sidebar folders, and (if it shows a folder page) that folder. Call
 /// it when either changes, from the UI thread; it returns at once.
 pub fn set_window(id: WindowId, saved: &[PathBuf], page: Option<&Path>) {
-    let saved: Vec<PathBuf> = saved.iter().map(|d| canonical(d)).collect();
     let mut reg = REGISTRY.locked();
-    reg.saved.insert(id, saved);
-    match page {
+    reg.saved.insert(id, allowed_roots(saved));
+    // A folder page is something the user opened, so its folder may be watched even on a
+    // removable volume that is not in the sidebar.
+    match page.filter(|dir| crate::volumes::allowed_on_page(dir, saved, Some(dir))) {
         Some(dir) => reg.pages.insert(id, canonical(dir)),
         None => reg.pages.remove(&id),
     };
@@ -138,14 +142,24 @@ pub fn forget_window(id: WindowId) {
 /// The search index is about to be walked over `roots`: have them watched first, and wait until
 /// they are, so that nothing that happens during the walk is missed. For worker threads.
 pub fn ensure(roots: &[PathBuf]) {
-    let roots: Vec<PathBuf> = roots.iter().map(|d| canonical(d)).collect();
     let mut reg = REGISTRY.locked();
-    reg.saved.insert(SEARCH, roots);
+    reg.saved.insert(SEARCH, allowed_roots(roots));
     let request = reg.request();
     drop(reg);
     if let Some((watcher, wants)) = request {
         watcher.set_wanted_wait(wants, crate::volumes::generation(), ENSURE_WAIT);
     }
+}
+
+/// The sidebar folders that may be watched, canonical. Watching reads and notifies on its own,
+/// so it goes through the same rule as every other automatic scan (D-084): a removable volume
+/// only when the folder is in the sidebar, and never while it is being ejected.
+fn allowed_roots(saved: &[PathBuf]) -> Vec<PathBuf> {
+    saved
+        .iter()
+        .filter(|d| crate::volumes::auto_scan_allowed(d, saved))
+        .map(|d| canonical(d))
+        .collect()
 }
 
 /// A volume is being ejected or was pulled out: every watch under it is let go before this
@@ -155,6 +169,19 @@ pub fn forget_under(mount: &Path) {
     if let Some(watcher) = watcher {
         watcher.forget_under(mount, FORGET_WAIT);
     }
+}
+
+/// The eject failed and the volume is readable again: asks for its folders once more.
+pub fn resume() {
+    let request = REGISTRY.locked().request();
+    if let Some((watcher, wants)) = request {
+        watcher.set_wanted(wants, crate::volumes::generation());
+    }
+}
+
+/// A watcher exists (it is made when the first folder is wanted).
+pub fn is_active() -> bool {
+    REGISTRY.locked().watcher.is_some()
 }
 
 /// Every folder asked for is watched and nothing was cut, so what the watcher reports is
@@ -174,7 +201,13 @@ pub fn recheck() {
 
 /// Stops watching (the app is closing).
 pub fn shutdown() {
-    let watcher = REGISTRY.locked().watcher.take();
+    STOPPED.store(true, Ordering::Release);
+    let watcher = {
+        let mut reg = REGISTRY.locked();
+        reg.saved.clear();
+        reg.pages.clear();
+        reg.watcher.take()
+    };
     if let Some(watcher) = watcher {
         watcher.stop();
     }

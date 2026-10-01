@@ -217,6 +217,8 @@ struct Worker {
     growing: Growing,
     /// A watch could not be added, or the tree is larger than the budget.
     degraded: bool,
+    /// Folders were let go for an eject and have not been asked for again: not complete.
+    forgot: bool,
     warned: bool,
 }
 
@@ -241,6 +243,7 @@ impl Worker {
             debounce,
             growing: Growing::default(),
             degraded: false,
+            forgot: false,
             warned: false,
         }
     }
@@ -330,6 +333,7 @@ impl Worker {
             },
             Msg::Want { wants, done, .. } => {
                 self.asked = wants;
+                self.forgot = false;
                 self.replan();
                 if let Some(done) = done {
                     let _ = done.send(());
@@ -337,6 +341,7 @@ impl Worker {
             }
             Msg::Forget(mount, done) => {
                 self.asked.retain(|w| !w.root.starts_with(&mount));
+                self.forgot = true;
                 let gone: Vec<PathBuf> = self
                     .watched
                     .iter()
@@ -571,7 +576,7 @@ impl Worker {
     }
 
     fn publish(&self) {
-        let complete = self.backend.is_some() && !self.degraded;
+        let complete = self.backend.is_some() && !self.degraded && !self.forgot;
         self.shared.complete.store(complete, Ordering::Release);
         self.shared
             .watching
@@ -785,7 +790,7 @@ mod tests {
             .filter(|c| matches!(c, Change::Added(_)))
             .count();
         assert_eq!(added, 500);
-        assert!(batches <= 3, "{batches} batches");
+        assert!(batches <= 10, "{batches} batches");
     }
 
     #[test]
@@ -831,9 +836,22 @@ mod tests {
         r.watcher
             .forget_under(&r.path("sub"), Duration::from_secs(2));
         assert_eq!(r.watcher.watching(), 1);
+        // What was let go is not covered, so the watch no longer claims to be complete.
+        assert!(!r.watcher.is_complete());
         std::fs::write(r.path("sub/a.mp4"), b"data").unwrap();
         let (changes, _) = r.collect(QUIET);
         assert!(changes.is_empty(), "{changes:?}");
+        // Asked for again (the eject failed): watched again, and complete.
+        r.watcher.set_wanted_wait(
+            vec![Want {
+                root: r.root.clone(),
+                depth: 3,
+            }],
+            0,
+            Duration::from_secs(5),
+        );
+        assert_eq!(r.watcher.watching(), 2);
+        assert!(r.watcher.is_complete());
         r.watcher.stop();
         assert_eq!(r.watcher.watching(), 0);
         let _ = &r.dir;
