@@ -24,6 +24,7 @@ mod playlists;
 mod queue;
 mod rename;
 mod search;
+mod sibling_thumbs;
 mod sleep;
 mod tabcard;
 mod tabs;
@@ -149,6 +150,10 @@ pub struct App {
     /// Files waiting for a thumbnail (queue rows), and whether the worker is running.
     thumb_jobs: Arc<Mutex<std::collections::VecDeque<PathBuf>>>,
     thumb_worker: Arc<AtomicBool>,
+    /// The request the same-folder panel's pictures are made for (see `app/sibling_thumbs.rs`),
+    /// and what was last asked for.
+    thumb_requests: Arc<sibling_thumbs::Requests>,
+    thumbs_asked: sibling_thumbs::Asked,
     /// Settings (shared with main.rs, so neither side saves a stale copy over the other).
     pub(crate) prefs: std::rc::Rc<std::cell::RefCell<crate::prefs::Prefs>>,
     /// The search box and its results page (see `app/search.rs`).
@@ -197,39 +202,6 @@ pub struct App {
     device_cursor: usize,
     /// The volume list's generation this window's pages were last built for.
     volume_generation: u64,
-}
-
-/// "Up next" thumbnails for the first files of a folder listing, one by one (cached on disk
-/// for next time). Stops when the panel has moved on to another folder. Worker thread.
-pub(crate) fn load_sibling_thumbs(
-    dir: &Path,
-    files: &[PathBuf],
-    folder: &Mutex<Option<FolderListing>>,
-    thumbs: &Mutex<std::collections::HashMap<PathBuf, crate::home::VideoEntry>>,
-    library: Option<Arc<Library>>,
-    ui: &slint::Weak<AppWindow>,
-    opted: &[PathBuf],
-) {
-    let Some(lib) = library else { return };
-    crate::volumes::wait_ready(crate::volumes::READY_WAIT);
-    for path in files.iter().take(60) {
-        if thumbs.locked().contains_key(path) {
-            continue;
-        }
-        // Fingerprints and thumbnails would read every file: not on a removable volume unless
-        // its folder is saved (D-084).
-        if !crate::volumes::auto_scan_allowed(path, opted) {
-            continue;
-        }
-        let still_here = folder.locked().as_ref().is_some_and(|(d, _)| d == dir);
-        if !still_here {
-            return;
-        }
-        let mut entry = crate::home::VideoEntry::bare(path);
-        crate::home::complete_entry(&lib, &mut entry);
-        thumbs.locked().insert(path.clone(), entry);
-        notify::tick(ui);
-    }
 }
 
 /// The user's home folder.
@@ -325,6 +297,8 @@ impl App {
             queue: Default::default(),
             thumb_jobs: Arc::default(),
             thumb_worker: Arc::default(),
+            thumb_requests: Arc::default(),
+            thumbs_asked: None,
             home_gen: Arc::default(),
             prefs: shared.prefs.clone(),
             search: Default::default(),
@@ -473,6 +447,7 @@ impl App {
             .as_ref()
             .is_some_and(|k| current.as_ref() != Some(k));
         if fresh && !kept_elsewhere {
+            self.refresh_sibling_thumbs(&dir, current.as_deref());
             return;
         }
         *self.folder_kept.locked() = None;
@@ -490,7 +465,7 @@ impl App {
     /// `self.folder` stays until the new one is in, and only lands if the panel is still on
     /// `dir`.
     pub(super) fn spawn_folder_listing(
-        &self,
+        &mut self,
         dir: PathBuf,
         sort: crate::home::FolderSort,
         playing: Option<PathBuf>,
@@ -499,9 +474,9 @@ impl App {
         let library = self.library.clone();
         let kept = self.folder_kept.clone();
         let custom = self.folder_custom.clone();
-        let thumbs = self.sibling_thumbs.clone();
         let ui = self.ui.clone();
-        let opted = self.saved_dirs();
+        self.thumbs_asked = Some((dir.clone(), playing.clone()));
+        let job = self.thumb_job(&dir, playing.clone());
         crate::spawn::named("vuna-list-folder", move || {
             let list =
                 crate::folder::list_folder(library.as_deref(), &dir, sort, playing.as_deref());
@@ -515,7 +490,9 @@ impl App {
                 }
             }
             notify::tick(&ui);
-            load_sibling_thumbs(&dir, &files, &folder, &thumbs, library, &ui, &opted);
+            if let Some(job) = job {
+                job.run(&files);
+            }
         });
     }
 
