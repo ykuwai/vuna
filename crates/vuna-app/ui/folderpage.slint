@@ -6,7 +6,7 @@ import { Chip } from "buttons.slint";
 import { FolderGrid, HiddenFold } from "folders.slint";
 import { FolderTile, RecentItem } from "types.slint";
 import { GhostButton, SectionTitle } from "pageparts.slint";
-import { Icons } from "icons.slint";
+import { Icon, Icons } from "icons.slint";
 import { SortNames } from "sorts.slint";
 import { Theme } from "theme.slint";
 
@@ -50,10 +50,9 @@ export component FolderPage inherits VerticalLayout {
         alignment: start;
         HorizontalLayout {
             alignment: center;
-            Image {
+            Icon {
                 source: Icons.usb-off;
-                width: 56px;
-                height: 56px;
+                size: 56px;
                 colorize: Theme.text-muted;
             }
         }

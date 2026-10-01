@@ -187,11 +187,10 @@ component DeviceRow inherits Rectangle {
         spacing: Theme.gap-xl;
         opacity: root.device.ejecting ? 0.5 : 1;
         animate opacity { duration: Theme.hover; }
-        Image {
+        Icon {
             source: root.device.kind == 0 ? Icons.usb : root.device.kind == 1 ? Icons.sd-card : Icons.hard-drive;
-            width: 22px;
-            height: 22px;
-            y: (parent.height - 22px) / 2;
+            size: 22px;
+            y: (parent.height - self.height) / 2;
             colorize: root.device.active ? Theme.accent-ink : Theme.text;
         }
         Text {
@@ -215,12 +214,11 @@ component DeviceRow inherits Rectangle {
                 vertical-alignment: center;
                 visible: !root.hot && !root.device.ejecting;
             }
-            if root.device.ejecting: Image {
+            if root.device.ejecting: Icon {
                 x: parent.width - self.width - 4px;
                 y: (parent.height - self.height) / 2;
                 source: Icons.busy;
-                width: 18px;
-                height: 18px;
+                size: 18px;
                 colorize: Theme.text-muted;
                 transform-rotation: animation-tick() / 900ms * 360deg;
             }
