@@ -267,7 +267,9 @@ export component AppWindow inherits Window {
     // change of tab. Hidden in full screen.
     in-out property <bool> video-sidebar-open;
     property <bool> video-sidebar-on: root.has-media && root.video-sidebar-open && !root.fullscreen;
-    property <bool> sidebar-rail: root.has-media ? false : root.sidebar-collapsed;
+    // Over a video the sidebar is the expanded one while it is out; kept at the browse setting
+    // while it waits, so a switch of tab does not fold or unfold it in view (D-095).
+    property <bool> sidebar-rail: root.has-media && root.video-sidebar-on ? false : root.sidebar-collapsed;
     // Width of the expanded sidebar: dragged by its edge, remembered (settings.json).
     in-out property <length> sidebar-width: 232px;
     property <bool> sidebar-resizing;
@@ -279,7 +281,7 @@ export component AppWindow inherits Window {
     animate tab-col-width { duration: Theme.hover; easing: Ease.standard; }
     out property <length> tab-col-shown: root.tabs-left && !root.fullscreen ? root.tab-col-width : 0px;
     // The room the sidebar takes from the page: none over a video.
-    property <length> browse-inset: root.fullscreen ? 0px : root.sidebar-rail ? 72px : root.sidebar-width;
+    property <length> browse-inset: root.fullscreen ? 0px : root.sidebar-collapsed ? 72px : root.sidebar-width;
     out property <length> left-inset: root.tab-col-shown + (root.has-media ? 0px : root.browse-inset);
     property <length> browse-shown: root.browse-inset;
     // Almost direct while dragging (a snap to the rail still glides), the usual ease otherwise.
@@ -750,8 +752,11 @@ export component AppWindow inherits Window {
 
     // ---- left sidebar (Home; over the video on Ctrl+B) ----
     // How far left of its place the sidebar waits over a video (it comes from behind the tab column).
-    property <length> sidebar-off: root.has-media && !root.video-sidebar-on ? -sidebar.width - 12px : 0px;
-    animate sidebar-off { duration: Theme.hover; easing: Ease.standard; }
+    // Only Ctrl+B and its dismissals move it: a change of tab (has-media) puts it in place or
+    // takes it away at once, so a browse page always has its sidebar already there (D-095).
+    property <length> overlay-off: root.video-sidebar-on ? 0px : -max(root.sidebar-width, 72px) - 12px;
+    animate overlay-off { duration: Theme.hover; easing: Ease.standard; }
+    property <length> sidebar-off: root.has-media ? root.overlay-off : 0px;
     sidebar := AppSidebar {
         // Over a video it sits left of the window until asked for, then slides over the picture.
         x: root.tab-col-shown + root.sidebar-off;
