@@ -11,6 +11,8 @@ use anyhow::{Context, Result, bail};
 
 use crate::util::{self, TargetOs};
 
+mod rooms;
+
 const CLIP_4K: &str = "clip-4k.mkv";
 const CLIP_4K_SRT: &str = "clip-4k.srt";
 const CLIP_1080P: &str = "clip-1080p.mp4";
@@ -131,6 +133,8 @@ pub fn expected_files() -> Vec<PathBuf> {
         dir.join(SCENES),
         dir.join(SCENES_LONG_GOP),
         dir.join(SCENES_TRUTH),
+        dir.join(rooms::ROOMS),
+        dir.join(rooms::ROOMS_TRUTH),
     ]
     .into_iter()
     .chain(camcorder_files())
@@ -224,6 +228,8 @@ pub fn run(force: bool) -> Result<()> {
         fs::write(out, scene_truth()).context("failed to write scene cut times")?;
         Ok(Outcome::Created)
     })?;
+
+    generator.rooms_files(&dir)?;
 
     generator.dupes_tree(&dir.join(DUPES_DIR))?;
     generator.camcorder_tree(&dir.join(CAMCORDER_DIR))?;
