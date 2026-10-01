@@ -189,7 +189,7 @@ impl Library {
 /// The version of the scene detection's chapter rules that [`Library::set_scenes_scanned`]
 /// records: 1 keeps only the distinct changes of scene (D-093). Raise it when the rules change
 /// so much that earlier scans should be redone.
-const SCENES_ALGORITHM: i64 = 1;
+const SCENES_ALGORITHM: i64 = 2;
 
 /// Scene cuts closer than this (seconds) to the previous kept cut are dropped.
 const SCENE_MERGE_WINDOW: f64 = 0.25;
