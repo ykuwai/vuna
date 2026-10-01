@@ -87,7 +87,11 @@ fn thumbnailer_survives_and_straightens_rotated_clips() {
         let want_h = (320.0 * f64::from(h) / f64::from(w) / 2.0).round() as u32 * 2;
         assert_eq!((t.width, t.height), (320, want_h), "{name}: size");
         assert_eq!(t.rgba.len(), (t.width * t.height * 4) as usize, "{name}");
-        assert_eq!(corners(&t.rgba, t.width, t.height), expect, "{name}: corners");
+        assert_eq!(
+            corners(&t.rgba, t.width, t.height),
+            expect,
+            "{name}: corners"
+        );
     }
 }
 
@@ -110,7 +114,9 @@ fn thumbnailer_survives_mirrored_clips() {
 
 #[test]
 fn thumbnailer_serves_several_positions_of_a_rotated_clip() {
-    let Some(path) = clip("rot90.mp4") else { return };
+    let Some(path) = clip("rot90.mp4") else {
+        return;
+    };
     let (tx, rx) = mpsc::channel();
     let thumbnailer = Thumbnailer::new(&path, 192, move |t| {
         let _ = tx.send(t);
@@ -136,7 +142,10 @@ fn scene_detection_finishes_on_rotated_clips() {
         })
         .expect("start scene detection");
         loop {
-            match rx.recv_timeout(WAIT).unwrap_or_else(|e| panic!("{name}: {e}")) {
+            match rx
+                .recv_timeout(WAIT)
+                .unwrap_or_else(|e| panic!("{name}: {e}"))
+            {
                 SceneEvent::Done => break,
                 SceneEvent::Cut(t) => panic!("{name}: a cut at {t} in a single shot"),
                 SceneEvent::Progress(_) => {}

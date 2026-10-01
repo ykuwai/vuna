@@ -105,17 +105,49 @@ mod tests {
         let p = picture(4, 2);
         let (out, w, h) = turn(90, false).apply(&p, 4, 2);
         assert_eq!((w, h), (2, 4));
-        assert_eq!(pixel(&out, w, 0, 0), (0, 1), "bottom left goes to the top left");
-        assert_eq!(pixel(&out, w, 1, 0), (0, 0), "top left goes to the top right");
-        assert_eq!(pixel(&out, w, 0, 3), (3, 1), "bottom right goes to the bottom left");
-        assert_eq!(pixel(&out, w, 1, 3), (3, 0), "top right goes to the bottom right");
+        assert_eq!(
+            pixel(&out, w, 0, 0),
+            (0, 1),
+            "bottom left goes to the top left"
+        );
+        assert_eq!(
+            pixel(&out, w, 1, 0),
+            (0, 0),
+            "top left goes to the top right"
+        );
+        assert_eq!(
+            pixel(&out, w, 0, 3),
+            (3, 1),
+            "bottom right goes to the bottom left"
+        );
+        assert_eq!(
+            pixel(&out, w, 1, 3),
+            (3, 0),
+            "top right goes to the bottom right"
+        );
 
         let (out, w, h) = turn(270, false).apply(&p, 4, 2);
         assert_eq!((w, h), (2, 4));
-        assert_eq!(pixel(&out, w, 0, 0), (3, 0), "top right goes to the top left");
-        assert_eq!(pixel(&out, w, 1, 0), (3, 1), "bottom right goes to the top right");
-        assert_eq!(pixel(&out, w, 0, 3), (0, 0), "top left goes to the bottom left");
-        assert_eq!(pixel(&out, w, 1, 3), (0, 1), "bottom left goes to the bottom right");
+        assert_eq!(
+            pixel(&out, w, 0, 0),
+            (3, 0),
+            "top right goes to the top left"
+        );
+        assert_eq!(
+            pixel(&out, w, 1, 0),
+            (3, 1),
+            "bottom right goes to the top right"
+        );
+        assert_eq!(
+            pixel(&out, w, 0, 3),
+            (0, 0),
+            "top left goes to the bottom left"
+        );
+        assert_eq!(
+            pixel(&out, w, 1, 3),
+            (0, 1),
+            "bottom left goes to the bottom right"
+        );
 
         let (out, w, h) = turn(180, false).apply(&p, 4, 2);
         assert_eq!((w, h), (4, 2));

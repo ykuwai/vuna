@@ -22,7 +22,10 @@ const VARIANTS: [(&str, &[&str]); 6] = [
     ("rot270.mp4", &["-display_rotation", "270"]),
     ("flip.mp4", &["-display_hflip"]),
     ("vflip.mp4", &["-display_vflip"]),
-    ("rot90flip.mp4", &["-display_rotation", "90", "-display_hflip"]),
+    (
+        "rot90flip.mp4",
+        &["-display_rotation", "90", "-display_hflip"],
+    ),
 ];
 
 const PICTURE: &str = "color=c=0x404040:size=640x360:rate=30:duration=20,\
