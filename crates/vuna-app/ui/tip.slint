@@ -4,11 +4,28 @@
 
 import { Theme } from "theme.slint";
 
-export global TipState {
-    // "Ctrl" or "⌘", "Alt" or "⌥": set from Rust, like the shortcut list's.
-    in-out property <string> cmd: "Ctrl";
-    in-out property <string> alt: "Alt";
+// What the keyboard shortcuts of the tips read as: the first key each action has now (D-102),
+// empty when the action is switched off. Rust fills them whenever the keymap changes
+// (`keymap::publish_hints`), so a tip never shows a key that does nothing.
+export global KeyHints {
+    in-out property <string> play-pause;
+    in-out property <string> subtitles;
+    in-out property <string> fullscreen;
+    in-out property <string> mute;
+    // Volume up and down: "↑ ↓".
+    in-out property <string> volume;
+    in-out property <string> search;
+    // A single plain key of the search action ("/"), for the hint inside the box.
+    in-out property <string> search-chip;
+    in-out property <string> new-tab;
+    in-out property <string> close-tab;
+    in-out property <string> sidebar;
+    in-out property <string> zoom-in;
+    in-out property <string> zoom-out;
+    in-out property <string> zoom-reset;
+}
 
+export global TipState {
     // The tip being asked for: its text, its shortcut, and the button's rectangle in window
     // coordinates. `side` is where it prefers to sit: 0 below, 1 above, 2 to the right.
     in-out property <string> text;

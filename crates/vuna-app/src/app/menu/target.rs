@@ -72,18 +72,6 @@ pub enum Input {
     RenameFile(PathBuf),
 }
 
-/// The shortcut shown next to "Copy frame" and "Copy path".
-const COPY_FRAME_HINT: &str = if cfg!(target_os = "macos") {
-    "⌘C"
-} else {
-    "Ctrl+C"
-};
-const COPY_PATH_HINT: &str = if cfg!(target_os = "macos") {
-    "⌘⇧C"
-} else {
-    "Ctrl+Shift+C"
-};
-
 pub(super) fn item(action: MenuAction) -> ContextItem {
     ContextItem {
         action: action.as_str().into(),
@@ -568,10 +556,16 @@ impl App {
             item(MenuAction::Thumbnail),
             hinted(MenuAction::Chapter, at.clone()),
             hinted(MenuAction::CopyTime, at),
-            hinted(MenuAction::CopyFrame, COPY_FRAME_HINT),
+            hinted(
+                MenuAction::CopyFrame,
+                crate::keymap::key_label_compact(crate::keymap::Action::CopyFrame),
+            ),
             after_line(self.favorite_action(&path)),
             after_line(MenuAction::RenameFile),
-            hinted(MenuAction::CopyPath, COPY_PATH_HINT),
+            hinted(
+                MenuAction::CopyPath,
+                crate::keymap::key_label_compact(crate::keymap::Action::CopyPath),
+            ),
             item(MenuAction::Reveal),
             self.not_interested_item(&path),
         ]

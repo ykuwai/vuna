@@ -20,14 +20,14 @@ import { AppSidebar, SidebarPlaylist } from "sidebar.slint";
 import { VideoCornerPill } from "videopill.slint";
 import { SkipCue } from "skipcue.slint";
 import { PlaylistTile } from "library.slint";
-import { ShortcutsOverlay } from "shortcuts.slint";
+import { ShortcutsOverlay, ShortcutState, ShortcutRow, ActionName, FixedKey } from "shortcuts.slint";
 import { CommandPalette, PaletteState, PaletteRow } from "palette.slint";
 import { PreviewState, VideoDrag, CardEdit } from "preview.slint";
 import { FilterState, FolderOpt } from "filterstate.slint";
 import { Strings } from "strings.slint";
 import { Preferences, AccentChoice } from "prefs.slint";
 import { AmbientGlow } from "ambient.slint";
-import { TipState, TipLayer } from "tip.slint";
+import { TipState, TipLayer, KeyHints } from "tip.slint";
 import { ClickIntent } from "intent.slint";
 import { TabCard, TabCardLayer } from "tabcard.slint";
 import { DupeState, DupeGroupItem, DupeCopyItem } from "duplicates.slint";
@@ -41,7 +41,7 @@ import "../../../assets/fonts/Inter-Medium.ttf";
 import "../../../assets/fonts/Inter-SemiBold.ttf";
 import "../../../assets/fonts/Inter-Bold.ttf";
 
-export { DupeState, DupeGroupItem, DupeCopyItem, ClickIntent, TabCard, Theme, WindowResize, Segment, Icons, PanelItem, MenuItem, ContextItem, RecentItem, TabItem, TabDrag, AccentChoice, FolderSection, SidebarDevice, SidebarFolder, SidebarPlaylist, PreviewState, VideoDrag, CardEdit, FolderTile, Crumb, PlaylistTile, PaletteState, PaletteRow, TipState, SuggestItem, FilterState, FolderOpt, Strings }
+export { DupeState, DupeGroupItem, DupeCopyItem, ClickIntent, TabCard, Theme, WindowResize, Segment, Icons, PanelItem, MenuItem, ContextItem, RecentItem, TabItem, TabDrag, AccentChoice, FolderSection, SidebarDevice, SidebarFolder, SidebarPlaylist, PreviewState, VideoDrag, CardEdit, FolderTile, Crumb, PlaylistTile, PaletteState, PaletteRow, TipState, KeyHints, ShortcutState, ShortcutRow, SuggestItem, FilterState, FolderOpt, Strings }
 
 export component AppWindow inherits Window {
     title: root.media-title == "" ? "vuna" : root.media-title + " — vuna";
@@ -176,9 +176,6 @@ export component AppWindow inherits Window {
     in-out property <bool> shortcuts-open;
     /// Linux uses narrower caption cells with smaller glyphs; Windows and macOS the wide ones.
     in property <bool> narrow-caption;
-    in property <string> cmd-key: "Ctrl";
-    in property <string> chapter-key: "Ctrl";
-    in property <string> alt-key: "Alt";     // "⌥" on macOS
     callback palette-closed;
     callback add-suggested(int);
     callback dismiss-intro;
@@ -1056,9 +1053,6 @@ export component AppWindow inherits Window {
     // ---- keyboard shortcuts (?) ----
     ShortcutsOverlay {
         open: root.shortcuts-open;
-        cmd: root.cmd-key;
-        chapter-mod: root.chapter-key;
-        alt: root.alt-key;
         close => {
             root.shortcuts-open = false;
             keys.focus();
@@ -1086,6 +1080,12 @@ export component AppWindow inherits Window {
         autoplay: root.autoplay;
         tidy-folders: root.tidy-folders;
         mcp-enabled: root.mcp-enabled;
+        edit-shortcuts => {
+            root.prefs-open = false;
+            ShortcutState.editing = true;
+            ShortcutState.editing-changed(true);
+            root.shortcuts-open = true;
+        }
         close => {
             root.prefs-open = false;
             keys.focus();

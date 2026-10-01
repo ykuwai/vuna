@@ -532,138 +532,6 @@ msgid "This playlist is empty. Right-click a video to add it."
 msgstr "このプレイリストは空です。動画を右クリックして追加できます。"
 
 msgctxt "ShortcutsOverlay"
-msgid "Playback"
-msgstr "再生"
-
-msgctxt "ShortcutsOverlay"
-msgid "Play / pause"
-msgstr "再生・一時停止"
-
-msgctxt "ShortcutsOverlay"
-msgid "Back / forward 10 seconds"
-msgstr "10 秒戻る / 進む"
-
-msgctxt "ShortcutsOverlay"
-msgid "Back / forward 5 seconds"
-msgstr "5 秒戻る / 進む"
-
-msgctxt "ShortcutsOverlay"
-msgid "Back / forward 1 minute"
-msgstr "1 分戻る / 進む"
-
-msgctxt "ShortcutsOverlay"
-msgid "Jump to 0% – 90%"
-msgstr "0%〜90% の位置へ"
-
-msgctxt "ShortcutsOverlay"
-msgid "Start / end"
-msgstr "最初 / 最後へ"
-
-msgctxt "ShortcutsOverlay"
-msgid "Previous / next frame (paused)"
-msgstr "1 コマ戻る / 進む（一時停止中）"
-
-msgctxt "ShortcutsOverlay"
-msgid "Slower / faster"
-msgstr "再生速度を下げる / 上げる"
-
-msgctxt "ShortcutsOverlay"
-msgid "Chapters and videos"
-msgstr "チャプターと動画"
-
-msgctxt "ShortcutsOverlay"
-msgid "Previous / next chapter"
-msgstr "前 / 次のチャプター"
-
-msgctxt "ShortcutsOverlay"
-msgid "Bookmark this moment"
-msgstr "今の場面をブックマーク"
-
-msgctxt "ShortcutsOverlay"
-msgid "Add to / remove from favorites"
-msgstr "お気に入りに追加 / 外す"
-
-msgctxt "ShortcutsOverlay"
-msgid "Next / previous video in the folder"
-msgstr "同じフォルダの次 / 前の動画"
-
-msgctxt "ShortcutsOverlay"
-msgid "Sound and subtitles"
-msgstr "音声と字幕"
-
-msgctxt "ShortcutsOverlay"
-msgid "Volume up / down"
-msgstr "音量を上げる / 下げる"
-
-msgctxt "ShortcutsOverlay"
-msgid "Mute"
-msgstr "ミュート"
-
-msgctxt "ShortcutsOverlay"
-msgid "Next audio track"
-msgstr "次の音声トラック"
-
-msgctxt "ShortcutsOverlay"
-msgid "Subtitles on / off"
-msgstr "字幕のオン・オフ"
-
-msgctxt "ShortcutsOverlay"
-msgid "Next subtitle track"
-msgstr "次の字幕トラック"
-
-msgctxt "ShortcutsOverlay"
-msgid "Bigger / smaller subtitles"
-msgstr "字幕を大きく / 小さく"
-
-msgctxt "ShortcutsOverlay"
-msgid "Window and tabs"
-msgstr "ウィンドウとタブ"
-
-msgctxt "ShortcutsOverlay"
-msgid "Full screen"
-msgstr "全画面"
-
-msgctxt "ShortcutsOverlay"
-msgid "Close menus and panels"
-msgstr "メニューやパネルを閉じる"
-
-msgctxt "ShortcutsOverlay"
-msgid "Open a file (new tab)"
-msgstr "ファイルを開く（新しいタブ）"
-
-msgctxt "ShortcutsOverlay"
-msgid "Close tab"
-msgstr "タブを閉じる"
-
-msgctxt "ShortcutsOverlay"
-msgid "Reopen closed tab"
-msgstr "閉じたタブを開き直す"
-
-msgctxt "ShortcutsOverlay"
-msgid "Next tab"
-msgstr "次のタブ"
-
-msgctxt "ShortcutsOverlay"
-msgid "Go to tab"
-msgstr "その番号のタブへ"
-
-msgctxt "ShortcutsOverlay"
-msgid "Home"
-msgstr "ホーム"
-
-msgctxt "ShortcutsOverlay"
-msgid "Sidebar"
-msgstr "サイドバーの表示 / 非表示"
-
-msgctxt "ShortcutsOverlay"
-msgid "Copy the file's path"
-msgstr "ファイルのパスをコピー"
-
-msgctxt "ShortcutsOverlay"
-msgid "This list"
-msgstr "この一覧"
-
-msgctxt "ShortcutsOverlay"
 msgid "Keyboard shortcuts"
 msgstr "キーボードショートカット"
 
@@ -734,10 +602,6 @@ msgstr "ドロップしてフォルダを開く"
 msgctxt "Strings"
 msgid "Added to your folders"
 msgstr "フォルダに追加しました"
-
-msgctxt "ShortcutsOverlay"
-msgid "Folder above (folder page)"
-msgstr "上のフォルダへ（フォルダページ）"
 
 msgctxt "Tour"
 msgid "What vuna can do"
@@ -947,26 +811,6 @@ msgctxt "SearchPage"
 msgid "File names, titles and bookmark notes of the videos you've opened, and every video in your sidebar folders"
 msgstr "開いたことのある動画のファイル名、タイトル、ブックマークのメモと、サイドバーのフォルダにあるすべての動画が対象です"
 
-msgctxt "ShortcutsOverlay"
-msgid "Search"
-msgstr "検索"
-
-msgctxt "ShortcutsOverlay"
-msgid "Search your videos"
-msgstr "動画を検索"
-
-msgctxt "ShortcutsOverlay"
-msgid "Choose a result"
-msgstr "検索結果を選ぶ"
-
-msgctxt "ShortcutsOverlay"
-msgid "Play the chosen result"
-msgstr "選んだ動画を再生"
-
-msgctxt "ShortcutsOverlay"
-msgid "Close the search and go back"
-msgstr "検索を閉じて元の画面へ"
-
 msgctxt "Toasts"
 msgid "Add to “{}”"
 msgstr "「{}」に追加"
@@ -1166,10 +1010,6 @@ msgstr "AI 連携をオフにする"
 msgctxt "CommandPalette"
 msgid "Type a command or search your videos"
 msgstr "コマンドや動画を検索"
-
-msgctxt "ShortcutsOverlay"
-msgid "Command palette"
-msgstr "コマンドパレット"
 
 msgctxt "ControlBar"
 msgid "Close the chapter list"
@@ -1383,22 +1223,6 @@ msgctxt "PaletteState"
 msgid "Go forward"
 msgstr "次のページへ進む"
 
-msgctxt "ShortcutsOverlay"
-msgid "New tab"
-msgstr "新しいタブ"
-
-msgctxt "ShortcutsOverlay"
-msgid "Previous tab"
-msgstr "前のタブ"
-
-msgctxt "ShortcutsOverlay"
-msgid "Switch tabs"
-msgstr "タブを切り替える"
-
-msgctxt "ShortcutsOverlay"
-msgid "Back / forward (pages)"
-msgstr "戻る / 進む（ページ）"
-
 msgctxt "Strings"
 msgid "Zoom {}%"
 msgstr "表示の大きさ {}%"
@@ -1437,14 +1261,6 @@ msgstr "表示を小さくする"
 
 msgctxt "PaletteState"
 msgid "Reset the size of the display"
-msgstr "表示の大きさを 100% に戻す"
-
-msgctxt "ShortcutsOverlay"
-msgid "Larger / smaller display"
-msgstr "表示を大きく / 小さく"
-
-msgctxt "ShortcutsOverlay"
-msgid "Size of the display back to 100%"
 msgstr "表示の大きさを 100% に戻す"
 
 msgctxt "SuggestPopup"
@@ -1679,14 +1495,6 @@ msgctxt "Strings"
 msgid "Light theme"
 msgstr "ライトテーマ"
 
-msgctxt "ShortcutsOverlay"
-msgid "Switch light and dark"
-msgstr "ライトとダークを切り替え"
-
-msgctxt "ShortcutsOverlay"
-msgid "Settings"
-msgstr "設定"
-
 msgctxt "AutoplaySwitch"
 msgid "Autoplay on"
 msgstr "自動再生 オン"
@@ -1778,18 +1586,6 @@ msgstr "新しいウィンドウ"
 msgctxt "PaletteState"
 msgid "Close window"
 msgstr "ウィンドウを閉じる"
-
-msgctxt "ShortcutsOverlay"
-msgid "New window"
-msgstr "新しいウィンドウ"
-
-msgctxt "ShortcutsOverlay"
-msgid "Close window"
-msgstr "ウィンドウを閉じる"
-
-msgctxt "ShortcutsOverlay"
-msgid "Copy this scene as an image"
-msgstr "この場面を画像としてコピー"
 
 msgctxt "ContextMenu"
 msgid "Copy this scene as an image"
@@ -2110,3 +1906,417 @@ msgstr "全画面のキー操作の表示を、控えめにしました"
 msgctxt "Strings"
 msgid "Full screen keys now show nothing"
 msgstr "全画面のキー操作の表示を、なしにしました"
+
+
+msgctxt "ShortcutState"
+msgid "Playback"
+msgstr "再生"
+
+msgctxt "ShortcutState"
+msgid "Seek"
+msgstr "シーク"
+
+msgctxt "ShortcutState"
+msgid "Volume and display"
+msgstr "音量と表示"
+
+msgctxt "ShortcutState"
+msgid "Subtitles and audio"
+msgstr "字幕と音声"
+
+msgctxt "ShortcutState"
+msgid "Tabs and windows"
+msgstr "タブとウィンドウ"
+
+msgctxt "ShortcutState"
+msgid "Screen"
+msgstr "画面"
+
+msgctxt "ShortcutState"
+msgid "Other"
+msgstr "その他"
+
+msgctxt "ShortcutState"
+msgid "Fixed keys"
+msgstr "固定のキー"
+
+msgctxt "ShortcutState"
+msgid "Close menus, panels, the search and full screen"
+msgstr "メニュー、パネル、検索、全画面を閉じる"
+
+msgctxt "ShortcutState"
+msgid "Move between buttons and fields"
+msgstr "ボタンや入力欄の間を移る"
+
+msgctxt "ShortcutState"
+msgid "Press the chosen button, play the chosen result"
+msgstr "選んだボタンを押す、選んだ検索結果を再生する"
+
+msgctxt "ShortcutState"
+msgid "Choose a search result or a duplicate"
+msgstr "検索結果や重複の組を選ぶ"
+
+msgctxt "ShortcutState"
+msgid "Play, pause, stop and skip"
+msgstr "再生、一時停止、停止、スキップ"
+
+msgctxt "ShortcutState"
+msgid "Media keys"
+msgstr "メディアキー"
+
+msgctxt "ShortcutState"
+msgid "Esc closes whatever is open, so it cannot be used here."
+msgstr "Esc は開いているものを閉じるために使うので、ここでは使えません。"
+
+msgctxt "ShortcutState"
+msgid "Enter and Tab move around menus and fields."
+msgstr "Enter と Tab はメニューや入力欄の操作に使うので、使えません。"
+
+msgctxt "ShortcutState"
+msgid "Backspace and Delete edit text."
+msgstr "Backspace と Delete は文字を消すために使うので、使えません。"
+
+msgctxt "ShortcutState"
+msgid "The system keeps this key for itself."
+msgstr "このキーはシステムが使うので、使えません。"
+
+msgctxt "ShortcutState"
+msgid "The Super key cannot be used."
+msgstr "Super キーは使えません。"
+
+msgctxt "ShortcutState"
+msgid "Play / pause"
+msgstr "再生・一時停止"
+
+msgctxt "ShortcutState"
+msgid "Slower"
+msgstr "再生速度を下げる"
+
+msgctxt "ShortcutState"
+msgid "Faster"
+msgstr "再生速度を上げる"
+
+msgctxt "ShortcutState"
+msgid "Normal speed"
+msgstr "通常の速度に戻す"
+
+msgctxt "ShortcutState"
+msgid "Previous frame (paused)"
+msgstr "1 コマ戻る（一時停止中）"
+
+msgctxt "ShortcutState"
+msgid "Next frame (paused)"
+msgstr "1 コマ進む（一時停止中）"
+
+msgctxt "ShortcutState"
+msgid "Next video in the folder"
+msgstr "同じフォルダの次の動画"
+
+msgctxt "ShortcutState"
+msgid "Previous video in the folder"
+msgstr "同じフォルダの前の動画"
+
+msgctxt "ShortcutState"
+msgid "Back 10 seconds"
+msgstr "10 秒戻る"
+
+msgctxt "ShortcutState"
+msgid "Forward 10 seconds"
+msgstr "10 秒進む"
+
+msgctxt "ShortcutState"
+msgid "Back 5 seconds"
+msgstr "5 秒戻る"
+
+msgctxt "ShortcutState"
+msgid "Forward 5 seconds"
+msgstr "5 秒進む"
+
+msgctxt "ShortcutState"
+msgid "Back 1 minute"
+msgstr "1 分戻る"
+
+msgctxt "ShortcutState"
+msgid "Forward 1 minute"
+msgstr "1 分進む"
+
+msgctxt "ShortcutState"
+msgid "Go to the start"
+msgstr "最初へ"
+
+msgctxt "ShortcutState"
+msgid "Go to the end"
+msgstr "最後へ"
+
+msgctxt "ShortcutState"
+msgid "Previous chapter"
+msgstr "前のチャプター"
+
+msgctxt "ShortcutState"
+msgid "Next chapter"
+msgstr "次のチャプター"
+
+msgctxt "ShortcutState"
+msgid "Jump to 0% – 90%"
+msgstr "0%〜90% の位置へ"
+
+msgctxt "ShortcutState"
+msgid "Volume up"
+msgstr "音量を上げる"
+
+msgctxt "ShortcutState"
+msgid "Volume down"
+msgstr "音量を下げる"
+
+msgctxt "ShortcutState"
+msgid "Mute"
+msgstr "ミュート"
+
+msgctxt "ShortcutState"
+msgid "Subtitles on / off"
+msgstr "字幕のオン・オフ"
+
+msgctxt "ShortcutState"
+msgid "Next subtitle track"
+msgstr "次の字幕トラック"
+
+msgctxt "ShortcutState"
+msgid "Bigger subtitles"
+msgstr "字幕を大きく"
+
+msgctxt "ShortcutState"
+msgid "Smaller subtitles"
+msgstr "字幕を小さく"
+
+msgctxt "ShortcutState"
+msgid "Next audio track"
+msgstr "次の音声トラック"
+
+msgctxt "ShortcutState"
+msgid "New tab"
+msgstr "新しいタブ"
+
+msgctxt "ShortcutState"
+msgid "Close tab"
+msgstr "タブを閉じる"
+
+msgctxt "ShortcutState"
+msgid "Reopen closed tab"
+msgstr "閉じたタブを開き直す"
+
+msgctxt "ShortcutState"
+msgid "Next tab"
+msgstr "次のタブ"
+
+msgctxt "ShortcutState"
+msgid "Previous tab"
+msgstr "前のタブ"
+
+msgctxt "ShortcutState"
+msgid "Go to tab 1 – 9"
+msgstr "1〜9 番目のタブへ"
+
+msgctxt "ShortcutState"
+msgid "Switch tabs"
+msgstr "タブの切り替え"
+
+msgctxt "ShortcutState"
+msgid "New window"
+msgstr "新しいウィンドウ"
+
+msgctxt "ShortcutState"
+msgid "Close window"
+msgstr "ウィンドウを閉じる"
+
+msgctxt "ShortcutState"
+msgid "Home"
+msgstr "ホームへ"
+
+msgctxt "ShortcutState"
+msgid "Back (pages)"
+msgstr "前のページへ戻る"
+
+msgctxt "ShortcutState"
+msgid "Forward (pages)"
+msgstr "次のページへ進む"
+
+msgctxt "ShortcutState"
+msgid "Folder above (folder page)"
+msgstr "ひとつ上のフォルダへ（フォルダのページ）"
+
+msgctxt "ShortcutState"
+msgid "Open a file (new tab)"
+msgstr "ファイルを開く（新しいタブ）"
+
+msgctxt "ShortcutState"
+msgid "Full screen"
+msgstr "全画面"
+
+msgctxt "ShortcutState"
+msgid "Larger display"
+msgstr "表示を大きく"
+
+msgctxt "ShortcutState"
+msgid "Smaller display"
+msgstr "表示を小さく"
+
+msgctxt "ShortcutState"
+msgid "Size of the display back to 100%"
+msgstr "表示の大きさを 100% に戻す"
+
+msgctxt "ShortcutState"
+msgid "Sidebar"
+msgstr "サイドバーの表示・非表示"
+
+msgctxt "ShortcutState"
+msgid "Switch light and dark"
+msgstr "ライトとダークの切り替え"
+
+msgctxt "ShortcutState"
+msgid "Bookmark this moment"
+msgstr "この場面にブックマーク"
+
+msgctxt "ShortcutState"
+msgid "Add to / remove from favorites"
+msgstr "お気に入りの追加・解除"
+
+msgctxt "ShortcutState"
+msgid "Copy this scene as an image"
+msgstr "今の場面を画像としてコピー"
+
+msgctxt "ShortcutState"
+msgid "Copy the file's path"
+msgstr "ファイルのパスをコピー"
+
+msgctxt "ShortcutState"
+msgid "Search your videos"
+msgstr "動画を検索"
+
+msgctxt "ShortcutState"
+msgid "Command palette"
+msgstr "コマンドパレット"
+
+msgctxt "ShortcutState"
+msgid "Settings"
+msgstr "設定"
+
+msgctxt "ShortcutState"
+msgid "This list"
+msgstr "このショートカット一覧"
+
+msgctxt "ShortcutState"
+msgid "Edit shortcuts"
+msgstr "ショートカットを編集"
+
+msgctxt "KeyChip"
+msgid "Change the key {}"
+msgstr "「{}」のキーを変更"
+
+msgctxt "KeyChip"
+msgid "Turn the key {} off"
+msgstr "「{}」のキーをオフにする"
+
+msgctxt "KeyChip"
+msgid "Turn this key off"
+msgstr "このキーをオフにする"
+
+msgctxt "KeyChip"
+msgid "Change this key"
+msgstr "このキーを変える"
+
+msgctxt "WaitingPill"
+msgid "Press a key"
+msgstr "キーを押してください"
+
+msgctxt "WaitingPill"
+msgid "Esc cancels"
+msgstr "Esc で取り消し"
+
+msgctxt "KeyRow"
+msgid "Off"
+msgstr "オフ"
+
+msgctxt "KeyRow"
+msgid "Add a key"
+msgstr "キーを追加"
+
+msgctxt "KeyRow"
+msgid "Back to the default"
+msgstr "初期設定に戻す"
+
+msgctxt "KeyRow"
+msgid "Cancel"
+msgstr "やめる"
+
+msgctxt "KeyRow"
+msgid "\"{}\" also uses this key"
+msgstr "「{}」にも割り当てられています"
+
+msgctxt "KeyRow"
+msgid "Swap"
+msgstr "入れ替える"
+
+msgctxt "KeyRow"
+msgid "OK"
+msgstr "OK"
+
+msgctxt "ShortcutsOverlay"
+msgid "Done"
+msgstr "完了"
+
+msgctxt "ShortcutsOverlay"
+msgid "Edit"
+msgstr "編集"
+
+msgctxt "ShortcutsOverlay"
+msgid "Filter by name or key"
+msgstr "名前やキーで絞り込み"
+
+msgctxt "ShortcutsOverlay"
+msgid "Clear the filter"
+msgstr "絞り込みを消す"
+
+msgctxt "ShortcutsOverlay"
+msgid "Click a key to change it. × turns it off and + adds another."
+msgstr "キーをクリックして変更します。× でオフ、+ で別のキーを追加します。"
+
+msgctxt "KeyRow"
+msgid "Fixed"
+msgstr "固定"
+
+msgctxt "ShortcutsOverlay"
+msgid "Reset all to the defaults"
+msgstr "すべて初期設定に戻す"
+
+msgctxt "ShortcutsOverlay"
+msgid "Put every shortcut back to its default?"
+msgstr "すべてのショートカットを初期設定に戻しますか？"
+
+msgctxt "ShortcutsOverlay"
+msgid "Reset all"
+msgstr "すべて戻す"
+
+msgctxt "ShortcutsOverlay"
+msgid "Cancel"
+msgstr "やめる"
+
+msgctxt "ShortcutsOverlay"
+msgid "Nothing found"
+msgstr "見つかりません"
+
+msgctxt "Preferences"
+msgid "Keyboard shortcuts"
+msgstr "キーボードショートカット"
+
+msgctxt "Preferences"
+msgid "Edit shortcuts…"
+msgstr "ショートカットを編集…"
+
+msgctxt "Preferences"
+msgid "Change the key of any action, turn it off, or give it more keys. The list of keys is also on the ? key."
+msgstr "どの操作のキーも、変えたり、オフにしたり、増やしたりできます。キーの一覧は ? キーでも開けます。"
+
+msgctxt "PaletteState"
+msgid "Edit keyboard shortcuts"
+msgstr "ショートカットを編集"
+

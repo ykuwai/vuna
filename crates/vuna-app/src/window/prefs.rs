@@ -4,10 +4,7 @@
 use crate::app::App;
 use crate::codes::{PanelList, idx};
 use crate::windows::Shared;
-use crate::{
-    AccentChoice, AppWindow, PaletteState, PreviewState, Strings, Theme, TipState, appearance,
-    prefs, windows,
-};
+use crate::{AccentChoice, AppWindow, PreviewState, Strings, Theme, appearance, prefs, windows};
 use slint::ComponentHandle;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -37,40 +34,7 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>, shared: &Rc<Shared>) 
     apply_accent(ui, prefs.borrow().accent);
     ui.set_show_intro(!prefs.borrow().intro_dismissed);
     ui.set_narrow_caption(cfg!(target_os = "linux"));
-    ui.set_cmd_key(
-        if cfg!(target_os = "macos") {
-            "⌘"
-        } else {
-            "Ctrl"
-        }
-        .into(),
-    );
-    // The palette's shortcut hints use the same names.
-    {
-        let palette = ui.global::<PaletteState>();
-        let mac = cfg!(target_os = "macos");
-        palette.set_cmd(if mac { "⌘" } else { "Ctrl" }.into());
-        palette.set_alt(if mac { "⌥" } else { "Alt" }.into());
-        let tips = ui.global::<TipState>();
-        tips.set_cmd(if mac { "⌘" } else { "Ctrl" }.into());
-        tips.set_alt(if mac { "⌥" } else { "Alt" }.into());
-    }
-    ui.set_chapter_key(
-        if cfg!(target_os = "macos") {
-            "⌥"
-        } else {
-            "Ctrl"
-        }
-        .into(),
-    );
-    ui.set_alt_key(
-        if cfg!(target_os = "macos") {
-            "⌥"
-        } else {
-            "Alt"
-        }
-        .into(),
-    );
+    crate::keymap::publish_hints(ui);
     let p = prefs.clone();
     ui.on_dismiss_intro(move || {
         prefs::update(&p, |p| p.intro_dismissed = true);

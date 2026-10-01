@@ -28,6 +28,7 @@ It plays almost any format at full quality, and the video is drawn in the same w
 ### 1. Watching
 
 - YouTube's shortcuts and behaviour, with a seek bar that previews the frame under the pointer and shows chapters.
+- Every keyboard shortcut can be changed, turned off or extended.
 - Chapters come from the file, from your bookmarks, or from scene changes that vuna detects for you.
 - Subtitles (embedded or from the same folder), audio track switching, speed control and frame stepping.
 - Camcorder footage plays and lists like any other video: AVCHD (`.mts`, `.m2ts`), HDV (`.m2t`), DV (`.dv`), XAVC S (`.mp4`) and JVC or Panasonic (`.mod`, `.tod`, listed by name; `.mod` only when the file really is MPEG video). Interlaced footage is deinterlaced automatically, and progressive video is left alone.
@@ -98,6 +99,8 @@ Keys vuna adds for its own features.
 | `Ctrl` + `N` | New window |
 | `Ctrl` + `C` | Copy the current frame as an image |
 | `Ctrl` + `Shift` + `L` | Switch between light and dark |
+
+These are the defaults. Press `Shift` + `?` and choose Edit, or use Settings, to change, turn off or add keys.
 
 The complete list is in [docs/ja/shortcuts.md](docs/ja/shortcuts.md). The developer docs under `docs/ja/` are written in Japanese.
 

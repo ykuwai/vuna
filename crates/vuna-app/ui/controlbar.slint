@@ -5,7 +5,7 @@ import { AutoplaySwitch, IconButton, VolumeControl } from "controls.slint";
 import { Ease, Theme } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
 import { SeekBar, Segment } from "seekbar.slint";
-import { Tip } from "tip.slint";
+import { Tip, KeyHints } from "tip.slint";
 
 export component ControlBar inherits Rectangle {
     in property <bool> controls-visible: true;
@@ -97,7 +97,7 @@ export component ControlBar inherits Rectangle {
                 icon: root.paused ? Icons.play : Icons.pause;
                 icon-size: 30px;
                 label: root.paused ? @tr("Play") : @tr("Pause");
-                key: "k";
+                key: KeyHints.play-pause;
                 clicked => {
                     root.toggle-pause();
                     root.focus-keys();
@@ -245,7 +245,7 @@ export component ControlBar inherits Rectangle {
                     button-width: 48px;
                     icon: root.subtitles-on ? Icons.cc-on : Icons.cc-off;
                     label: root.subtitles-on ? @tr("Subtitles off") : @tr("Subtitles on");
-                    key: "c";
+                    key: KeyHints.subtitles;
                     clicked => {
                         root.toggle-subtitles();
                         root.focus-keys();
@@ -275,7 +275,7 @@ export component ControlBar inherits Rectangle {
                     button-width: 48px;
                     icon: root.fullscreen ? Icons.fullscreen-exit : Icons.fullscreen;
                     label: root.fullscreen ? @tr("Exit full screen") : @tr("Full screen");
-                    key: "f";
+                    key: KeyHints.fullscreen;
                     clicked => {
                         root.toggle-fullscreen();
                         root.focus-keys();

@@ -3,7 +3,7 @@
 
 import { Theme, Ease } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
-import { Tip, TipState } from "tip.slint";
+import { Tip, KeyHints } from "tip.slint";
 import { ClickArea, NavTouch, RoundIconButton } from "buttons.slint";
 import { VideoDrag } from "preview.slint";
 import { SidebarDevice, SidebarFolder } from "types.slint";
@@ -329,7 +329,7 @@ export component AppSidebar inherits Rectangle {
         NavItem {
             icon: Icons.menu;
             tip: root.collapsed ? @tr("Open the sidebar") : @tr("Close the sidebar");
-            tip-key: TipState.cmd + " + B";
+            tip-key: KeyHints.sidebar;
             text: "";
             collapsed: true;
             width: 52px;

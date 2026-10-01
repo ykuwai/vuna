@@ -4,7 +4,7 @@
 
 import { Theme, Ease, WindowResize } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
-import { Tip, TipState } from "tip.slint";
+import { Tip, KeyHints } from "tip.slint";
 import { SearchBox } from "searchbox.slint";
 import { TabDrag, TabItem, TabSlot } from "tabslot.slint";
 
@@ -336,7 +336,7 @@ export component TitleBar inherits Rectangle {
                     hover: new-ta.has-hover;
                     pressed: new-ta.pressed;
                     text: @tr("New tab");
-                    key: TipState.cmd + " + T";
+                    key: KeyHints.new-tab;
                 }
             }
         }
