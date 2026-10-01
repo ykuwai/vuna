@@ -63,8 +63,8 @@ windows-sys = { version = "0.60", features = ["Win32_Foundation", "Win32_Graphic
 # macOS: dragging files out of the window (dragout/macos.rs). The same versions winit uses.
 [target.'cfg(target_os = "macos")'.dependencies]
 objc2 = "0.5"
-objc2-foundation = { version = "0.2", features = ["NSArray", "NSGeometry", "NSObject", "NSString", "NSURL"] }
-objc2-app-kit = { version = "0.2", features = ["NSApplication", "NSDragging", "NSDraggingItem", "NSDraggingSession", "NSEvent", "NSImage", "NSPasteboard", "NSResponder", "NSView", "NSWorkspace"] }
+objc2-foundation = { version = "0.2", features = ["NSArray", "NSEnumerator", "NSGeometry", "NSObject", "NSString", "NSURL"] }
+objc2-app-kit = { version = "0.2", features = ["NSApplication", "NSDragging", "NSDraggingItem", "NSDraggingSession", "NSEvent", "NSImage", "NSPasteboard", "NSResponder", "NSScreen", "NSView", "NSWorkspace"] }
 
 [build-dependencies]
 slint-build = "1.18"

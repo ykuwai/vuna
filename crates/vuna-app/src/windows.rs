@@ -103,6 +103,12 @@ pub struct MovedVideo {
     pub context: Option<PlaylistContext>,
 }
 
+/// A tab moving to a window that is open already (D-089).
+pub enum Moved {
+    Video(Box<MovedVideo>),
+    Page(Page),
+}
+
 /// What a new window starts with.
 pub enum Start {
     /// Home, like a new browser window.
@@ -125,6 +131,15 @@ impl Start {
         match self {
             Start::Home | Start::Files(_) | Start::Page(_) => true,
             Start::FilesAlone(_) | Start::Video(_) => false,
+        }
+    }
+}
+
+impl From<Moved> for Start {
+    fn from(moved: Moved) -> Start {
+        match moved {
+            Moved::Video(video) => Start::Video(video),
+            Moved::Page(page) => Start::Page(page),
         }
     }
 }
@@ -167,6 +182,11 @@ impl Recent {
     pub fn latest(&self) -> Option<WindowId> {
         self.0.last().copied()
     }
+
+    /// How recently `id` was used: higher is later, a window never used is 0.
+    pub fn rank(&self, id: WindowId) -> usize {
+        self.0.iter().position(|w| *w == id).map_or(0, |i| i + 1)
+    }
 }
 
 #[derive(Default)]
@@ -203,6 +223,81 @@ fn entry(id: WindowId) -> Option<Rc<Entry>> {
 
 pub fn count() -> usize {
     REGISTRY.with(|r| r.borrow().entries.len())
+}
+
+pub fn is_open(id: WindowId) -> bool {
+    entry(id).is_some()
+}
+
+/// The other open windows for a tab's "move to another window", in the order they opened: the
+/// window's number (its place in that order, from 1), its id and the title of its tab in front.
+/// Read from the window's UI, so no window's `App` is borrowed.
+pub fn others(than: WindowId) -> Vec<(usize, WindowId, String)> {
+    use slint::Model;
+    let mut open = entries();
+    open.sort_by_key(|e| e.id);
+    open.iter()
+        .enumerate()
+        .filter(|(_, e)| e.id != than)
+        .map(|(n, e)| {
+            let title =
+                e.ui.get_tab_items()
+                    .iter()
+                    .find(|t| t.active && !t.closing)
+                    .map(|t| t.title.to_string())
+                    .unwrap_or_default();
+            (n + 1, e.id, title)
+        })
+        .collect()
+}
+
+/// The windows a tab could be let go over, the front one first (the one used last, as the
+/// stacking order isn't known). Minimized windows are left out.
+pub fn drop_candidates() -> Vec<crate::tabdrag::Candidate> {
+    use crate::tabdrag::{Candidate, Rect};
+    let mut open = entries();
+    let recent = REGISTRY.with(|r| r.borrow().recent.clone());
+    open.sort_by_key(|e| std::cmp::Reverse(recent.rank(e.id)));
+    open.iter()
+        .filter_map(|e| {
+            let window = e.ui.window();
+            if window.is_minimized() {
+                return None;
+            }
+            // The client area, where the strip is measured from, rather than the frame.
+            let (pos, size) =
+                e.ui.window()
+                    .with_winit_window(|w: &winit::window::Window| {
+                        w.inner_position().ok().map(|p| (p, w.inner_size()))
+                    })
+                    .flatten()
+                    .map(|(p, s)| ((p.x, p.y), (s.width, s.height)))
+                    .unwrap_or_else(|| {
+                        let (p, s) = (window.position(), window.size());
+                        ((p.x, p.y), (s.width, s.height))
+                    });
+            let scale = f64::from(window.scale_factor());
+            let (x, y) = (f64::from(pos.0), f64::from(pos.1));
+            let strip = if window.is_fullscreen() {
+                Rect::default()
+            } else {
+                Rect::new(
+                    x,
+                    y,
+                    f64::from(e.ui.get_strip_right()) * scale,
+                    f64::from(e.ui.get_strip_h()) * scale,
+                )
+            };
+            Some(Candidate {
+                id: e.id,
+                outer: Rect::new(x, y, f64::from(size.0), f64::from(size.1)),
+                strip,
+                tabs_left: f64::from(e.ui.get_strip_left()) * scale,
+                slot: f64::from(e.ui.get_tab_slot()) * scale,
+                tabs: usize::try_from(e.ui.get_tab_count()).unwrap_or(0),
+            })
+        })
+        .collect()
 }
 
 /// Runs `f` on every window's UI: for the settings of the app (theme, autoplay, AI control),
@@ -288,12 +383,40 @@ pub fn open(start: Start, placement: Placement) -> Result<WindowId, slint::Platf
                 // than a window with no tab at all.
                 app.ensure_not_empty();
             }
-            Start::Video(video) => app.adopt_video(*video),
+            Start::Video(video) => app.adopt_video(*video, None),
             Start::Page(page) => app.adopt_page(page),
         }
     }
     tracing::info!("window {id} opened ({} open)", count());
     Ok(id)
+}
+
+/// Moves a tab from window `from` into the open window `target`, at `index` of its strip (the
+/// end when `None`), on the next turn of the event loop (the caller's window is borrowed), and
+/// brings that window to the front. A target that is gone or busy by then gets the tab in a new
+/// window instead, so it is never lost.
+pub fn request_merge(target: WindowId, moved: Moved, index: Option<usize>, from: WindowId) {
+    slint::Timer::single_shot(Duration::ZERO, move || merge(target, moved, index, from));
+}
+
+fn merge(target: WindowId, moved: Moved, index: Option<usize>, from: WindowId) {
+    let target_entry = entry(target);
+    let app = target_entry
+        .as_ref()
+        .and_then(|e| e.app.try_borrow_mut().ok());
+    let (Some(entry), Some(mut app)) = (target_entry.as_ref(), app) else {
+        tracing::warn!("window {target} is gone or busy; the tab opens in a new window");
+        if let Err(e) = open(moved.into(), Placement::Cascade(from)) {
+            tracing::warn!("new window: {e}");
+        }
+        return;
+    };
+    match moved {
+        Moved::Video(video) => app.adopt_video(*video, index),
+        Moved::Page(page) => app.adopt_page_tab(page, index),
+    }
+    drop(app);
+    raise(&entry.ui);
 }
 
 /// Where a window opened from another goes: `step` (physical pixels) down and to the right of
@@ -395,6 +518,7 @@ pub fn close(id: WindowId) {
         }
     }
     crate::dupes::get().forget_window(id);
+    crate::tabdrag::forget(id);
     let Ok(entry) = Rc::try_unwrap(entry) else {
         return;
     };
@@ -537,6 +661,16 @@ mod tests {
         assert_eq!(recent.latest(), Some(2));
         recent.remove(2);
         assert_eq!(recent.latest(), None);
+    }
+
+    #[test]
+    fn the_window_used_last_is_in_front() {
+        let mut recent = Recent::default();
+        recent.touch(2);
+        recent.touch(1);
+        assert!(recent.rank(1) > recent.rank(2));
+        assert!(recent.rank(2) > recent.rank(9));
+        assert_eq!(recent.rank(9), 0);
     }
 
     #[test]

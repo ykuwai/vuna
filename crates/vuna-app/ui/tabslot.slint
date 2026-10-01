@@ -44,10 +44,18 @@ export component TabSlot inherits Rectangle {
     // The tab was dragged out of the strip and let go there (D-062): it leaves for a new window.
     // The pointer's position in the window.
     callback tear-off(length, length);
+    // The tab went past (or came back from) the point where letting go tears it off. The pointer
+    // shape is set from Rust (tabdrag.rs): Slint only recomputes it on pointer events, and
+    // after a drop onto another window it stayed the grabbing hand.
+    callback tearing-changed(bool);
     out property <bool> hovered: ta.has-hover || close-ta.has-hover || mute-ta.has-hover;
     // Dragged far enough above or below the strip that letting go moves the tab to a new window.
     // The permanent Home never leaves its window.
     property <bool> tearing;
+
+    changed tearing => {
+        root.tearing-changed(self.tearing);
+    }
 
     property <length> full: max(0px, root.slot - 4px);
     pure function kind-icon(kind: int) -> image {
@@ -121,7 +129,6 @@ export component TabSlot inherits Rectangle {
             x: 0;
             width: root.full;
             enabled: !root.item.closing;
-            mouse-cursor: root.tearing ? MouseCursor.grabbing : MouseCursor.default;
             clicked => {
                 root.activate();
             }

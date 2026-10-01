@@ -1,6 +1,8 @@
-//! Where the pointer is over the window, asked of the system directly: winit reports files
-//! dragged in from another app but not where they are dropped. X11 and Windows; elsewhere
-//! (Wayland, macOS for now) `None`, and a drop is handled without a position.
+//! Where the pointer is, asked of the system directly: winit reports files dragged in from
+//! another app but not where they are dropped, and a window that holds a pressed button gets
+//! pointer events with coordinates outside itself, never the window under the pointer.
+//! `in_window` is X11 and Windows; `global` is X11, Windows and macOS. Elsewhere (Wayland, where
+//! clients can't know) `None`, and callers work without a position.
 
 use slint::winit_030::winit;
 
@@ -9,13 +11,61 @@ pub fn in_window(window: &winit::window::Window) -> Option<(f64, f64)> {
     query(window)
 }
 
+/// The pointer on the whole screen, in physical pixels from the screen's top left corner (the
+/// same space as a window's `inner_position`). `window` says which display system to ask: it
+/// must be one of our own windows.
+pub fn global(window: &winit::window::Window) -> Option<(f64, f64)> {
+    query_global(window)
+}
+
+/// One connection to the X server for the pointer queries, kept for the next ones (opening
+/// one takes longer than a frame) and opened again after a failure.
+#[cfg(x11_backend)]
+fn with_x11<R>(
+    f: impl FnOnce(&x11rb::rust_connection::RustConnection, u32) -> Option<R>,
+) -> Option<R> {
+    use std::cell::RefCell;
+    use x11rb::connection::Connection;
+    type Link = (x11rb::rust_connection::RustConnection, u32);
+    thread_local! {
+        static LINK: RefCell<Option<Link>> = const { RefCell::new(None) };
+    }
+    LINK.with(|link| {
+        let mut link = link.borrow_mut();
+        if link.is_none() {
+            let (conn, screen) = x11rb::connect(None).ok()?;
+            let root = conn.setup().roots.get(screen)?.root;
+            *link = Some((conn, root));
+        }
+        let (conn, root) = link.as_ref()?;
+        let answer = f(conn, *root);
+        if answer.is_none() {
+            *link = None;
+        }
+        answer
+    })
+}
+
 #[cfg(x11_backend)]
 fn query(window: &winit::window::Window) -> Option<(f64, f64)> {
     use x11rb::protocol::xproto::ConnectionExt;
     let window = crate::x11_util::x11_window(window)?;
-    let (conn, _) = x11rb::connect(None).ok()?;
-    let reply = conn.query_pointer(window).ok()?.reply().ok()?;
-    Some((f64::from(reply.win_x), f64::from(reply.win_y)))
+    with_x11(|conn, _| {
+        let reply = conn.query_pointer(window).ok()?.reply().ok()?;
+        Some((f64::from(reply.win_x), f64::from(reply.win_y)))
+    })
+}
+
+#[cfg(x11_backend)]
+fn query_global(window: &winit::window::Window) -> Option<(f64, f64)> {
+    use x11rb::protocol::xproto::ConnectionExt;
+    // A Wayland window has no X id: its session may still have an X server (XWayland), which
+    // knows nothing about the pointer over Wayland windows.
+    crate::x11_util::x11_window(window)?;
+    with_x11(|conn, root| {
+        let reply = conn.query_pointer(root).ok()?.reply().ok()?;
+        Some((f64::from(reply.root_x), f64::from(reply.root_y)))
+    })
 }
 
 #[cfg(windows)]
@@ -32,6 +82,36 @@ fn query(window: &winit::window::Window) -> Option<(f64, f64)> {
     // SAFETY: plain Win32 calls on a point we own and the window's own handle.
     let ok = unsafe { GetCursorPos(&mut p) != 0 && ScreenToClient(hwnd, &mut p) != 0 };
     ok.then(|| (f64::from(p.x), f64::from(p.y)))
+}
+
+#[cfg(windows)]
+fn query_global(_window: &winit::window::Window) -> Option<(f64, f64)> {
+    use windows_sys::Win32::Foundation::POINT;
+    use windows_sys::Win32::UI::WindowsAndMessaging::GetCursorPos;
+    let mut p = POINT { x: 0, y: 0 };
+    // SAFETY: a plain Win32 call on a point we own.
+    let ok = unsafe { GetCursorPos(&mut p) != 0 };
+    ok.then(|| (f64::from(p.x), f64::from(p.y)))
+}
+
+/// Cocoa's origin is the bottom left of the primary screen, in points; winit's window
+/// positions are from its top left, in physical pixels (points times the screen's factor).
+#[cfg(target_os = "macos")]
+fn query_global(_window: &winit::window::Window) -> Option<(f64, f64)> {
+    use objc2_app_kit::{NSEvent, NSScreen};
+    use objc2_foundation::MainThreadMarker;
+    let mtm = MainThreadMarker::new()?;
+    let screens = NSScreen::screens(mtm);
+    let primary = screens.iter().next()?;
+    let scale = primary.backingScaleFactor();
+    // SAFETY: a class method that only reads the pointer's position.
+    let p = unsafe { NSEvent::mouseLocation() };
+    Some((p.x * scale, (primary.frame().size.height - p.y) * scale))
+}
+
+#[cfg(any(target_os = "android", target_arch = "wasm32"))]
+fn query_global(_window: &winit::window::Window) -> Option<(f64, f64)> {
+    None
 }
 
 #[cfg(any(target_vendor = "apple", target_os = "android", target_arch = "wasm32"))]

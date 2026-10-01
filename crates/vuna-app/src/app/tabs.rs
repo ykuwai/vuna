@@ -161,7 +161,7 @@ impl App {
     /// Opens a new browse tab on `page`, at the right end of the strip. `show`: bring it to the
     /// front (the "+" button); otherwise it opens in the background, like a link opened with
     /// a middle click.
-    fn open_browse_tab(&mut self, page: Page, show: bool) {
+    pub(super) fn open_browse_tab(&mut self, page: Page, show: bool) {
         let id = self.ids.next();
         let mut tab = BrowseTab::new(id, page);
         tab.seq = self.next_strip_seq();

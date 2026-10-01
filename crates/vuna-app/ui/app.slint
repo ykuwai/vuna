@@ -332,6 +332,12 @@ export component AppWindow inherits Window {
     callback tab-close(int);                // by tab id
     callback tab-mute(int);                 // by tab id: the speaker mark of a playing tab
     callback tab-tear-off(int, length, length); // by tab id: dragged out of the strip, let go at x, y (D-062)
+    callback tab-tearing(bool);                 // a tab is carried past the tear-off distance (D-089)
+    // The tab strip's geometry in logical pixels, for finding it from Rust (D-089).
+    out property <length> strip-left <=> titlebar.strip-left;
+    out property <length> strip-right <=> titlebar.strip-right;
+    out property <length> strip-h <=> titlebar.strip-h;
+    out property <length> tab-slot <=> titlebar.tab-slot;
     callback new-tab;
     // Ctrl+click or middle click on a sidebar item or folder card: the place opens in a new
     // browse tab. Kinds: 0 a page as in `home-nav`, 1 a playlist (row), 2 a saved folder (tree
@@ -865,6 +871,9 @@ export component AppWindow inherits Window {
         tab-tear-off(i, x, y) => {
             root.tab-tear-off(i, x, y);
             keys.focus();
+        }
+        tab-tearing(tearing) => {
+            root.tab-tearing(tearing);
         }
         new-tab => {
             root.new-tab();

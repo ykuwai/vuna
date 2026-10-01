@@ -6,8 +6,9 @@ use crate::codes::{PanelList, Section, SettingsPage, idx};
 use crate::sync::MutexExt;
 use crate::{
     AppWindow, CardEdit, PaletteState, PreviewState, Strings, TabCard, VideoDrag, home, keys,
-    windows,
+    pointer, tabdrag, windows,
 };
+use slint::winit_030::{WinitWindowAccessor, winit};
 use slint::{ComponentHandle, SharedString};
 use std::cell::RefCell;
 use std::path::PathBuf;
@@ -104,7 +105,32 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
             origin.x + ((x - 120.0) * scale).round() as i32,
             origin.y + ((y - 18.0) * scale).round() as i32,
         );
+        let (source, pointer) = {
+            let app = a.borrow();
+            (app.window, app.pointer.get())
+        };
+        // The carried tab's drag is over, whatever comes of it.
+        tabdrag::finish(&ui, source, pointer);
+        // Over another window's tab strip, the tab joins it. The window holding the pressed
+        // button hears about the pointer wherever it goes, so the system says where it is.
+        let hit = ui
+            .window()
+            .with_winit_window(|w: &winit::window::Window| pointer::global(w))
+            .flatten()
+            .and_then(|at| tabdrag::hit_test(at, &windows::drop_candidates(), source));
+        if let Some(hit) = hit {
+            a.borrow_mut()
+                .move_tab_to_window(id as TabId, hit.window, Some(hit.index));
+            return;
+        }
         a.borrow_mut().move_tab_to_new_window(id as TabId, Some(at));
+    });
+    let a = app.clone();
+    let weak = ui.as_weak();
+    ui.on_tab_tearing(move |tearing| {
+        let Some(ui) = weak.upgrade() else { return };
+        let id = a.borrow().window;
+        tabdrag::apply_cursor(ui.window(), tabdrag::set_dragging(id, tearing));
     });
     let a = app.clone();
     let card = ui.global::<TabCard>();

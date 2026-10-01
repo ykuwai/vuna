@@ -3,8 +3,10 @@
 //! another window as it is: it closes here and the same video opens there, where it was.
 
 use super::App;
+use crate::browse::TabRef;
 use crate::home::Page;
-use crate::windows::{self, MovedVideo, Placement, Start};
+use crate::tabdrag;
+use crate::windows::{self, Moved, MovedVideo, Placement, Start, WindowId};
 use vuna_core::{PlayerCommand, TabId};
 
 impl App {
@@ -52,6 +54,24 @@ impl App {
         windows::request_open(start, placement);
     }
 
+    /// The tab menu's "Move to another window" and a tab let go over another window's strip
+    /// (D-089): the tab closes here and opens in window `target` as it was, at place `index` of
+    /// its strip (the end when `None`), and that window comes to the front. Unlike a new
+    /// window, the only tab of a window may go: the window then closes with it.
+    pub fn move_tab_to_window(&mut self, id: TabId, target: WindowId, index: Option<usize>) {
+        if target == self.window || !windows::is_open(target) {
+            return;
+        }
+        let moved = if let Some(video) = self.take_video_tab(id) {
+            Moved::Video(Box::new(video))
+        } else if let Some(page) = self.take_browse_tab(id) {
+            Moved::Page(page)
+        } else {
+            return;
+        };
+        windows::request_merge(target, moved, index, self.window);
+    }
+
     /// Takes the video tab `id` out of this window, for another: what it shows and how, and the
     /// tab closes here (it doesn't count as a closed tab for Ctrl+Shift+T).
     pub fn take_video_tab(&mut self, id: TabId) -> Option<MovedVideo> {
@@ -74,8 +94,13 @@ impl App {
             muted: st.muted,
             context: tab.context.clone(),
         };
+        let remembered = self.closed_tabs.len();
         self.close_tab_at(index);
-        if self.closed_tabs.last().is_some_and(|(p, _)| *p == path) {
+        // The last tab closes the window instead and is not remembered: only drop what this
+        // call added.
+        if self.closed_tabs.len() > remembered
+            && self.closed_tabs.last().is_some_and(|(p, _)| *p == path)
+        {
             self.closed_tabs.pop();
         }
         Some(moved)
@@ -91,8 +116,8 @@ impl App {
     }
 
     /// A video tab moved here from another window: it opens in a new tab in front, at the same
-    /// moment, playing or paused as it was.
-    pub fn adopt_video(&mut self, video: MovedVideo) {
+    /// moment, playing or paused as it was. `at`: its place in the strip (the end if `None`).
+    pub fn adopt_video(&mut self, video: MovedVideo, at: Option<usize>) {
         let Some(index) = self.empty_or_new_tab() else {
             return;
         };
@@ -106,6 +131,9 @@ impl App {
         // Paused, it loads like a tab opened in the background (paused at that moment); playing,
         // like any open.
         self.start_open(index, &video.path, video.position, video.paused);
+        if let Some(at) = at {
+            self.place_in_strip(TabRef::Video(index), at);
+        }
         let tab = &mut self.tabs[index];
         tab.context = video.context;
         tab.apply(PlayerCommand::SetVolume(video.volume));
@@ -122,6 +150,51 @@ impl App {
         self.adopt_front_page();
         self.refresh_history();
         self.sync();
+    }
+
+    /// A browse tab moved here from another window: a new tab in front showing its page, at
+    /// place `at` of the strip (the end if `None`).
+    pub fn adopt_page_tab(&mut self, page: Page, at: Option<usize>) {
+        self.open_browse_tab(page, true);
+        if let Some(at) = at {
+            self.place_in_strip(TabRef::Browse(self.browse.len() - 1), at);
+            self.sync();
+        }
+    }
+
+    /// Moves `tab` to place `at` among the others in the strip. The strip is ordered by the
+    /// number each tab got when it opened, so it takes the number of the tab it pushes right
+    /// and the tabs from there on move up by one.
+    fn place_in_strip(&mut self, tab: TabRef, at: usize) {
+        let others: Vec<u64> = self
+            .strip_order()
+            .into_iter()
+            .filter(|t| *t != tab)
+            .map(|t| self.strip_seq_of(t))
+            .collect();
+        let seq = tabdrag::seq_for_insert(&others, at, self.strip_seq);
+        for (i, t) in self.browse.iter_mut().enumerate() {
+            if TabRef::Browse(i) != tab && t.seq >= seq {
+                t.seq += 1;
+            }
+        }
+        for (i, t) in self.tabs.iter_mut().enumerate() {
+            if t.loaded && TabRef::Video(i) != tab && t.seq >= seq {
+                t.seq += 1;
+            }
+        }
+        match tab {
+            TabRef::Browse(i) => self.browse[i].seq = seq,
+            TabRef::Video(i) => self.tabs[i].seq = seq,
+        }
+        self.strip_seq += 1;
+    }
+
+    fn strip_seq_of(&self, tab: TabRef) -> u64 {
+        match tab {
+            TabRef::Browse(i) => self.browse[i].seq,
+            TabRef::Video(i) => self.tabs[i].seq,
+        }
     }
 
     /// The window is closing: every tab's position is saved, and every player and the hover

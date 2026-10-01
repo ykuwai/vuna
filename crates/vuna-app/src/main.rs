@@ -26,6 +26,7 @@ mod spawn;
 mod surface;
 mod sync;
 mod tab;
+mod tabdrag;
 mod thumbs;
 mod view;
 mod volumes;

@@ -110,6 +110,7 @@ export component TitleBar inherits Rectangle {
     callback tab-menu(int, length, length);
     callback tab-mute(int);
     callback tab-tear-off(int, length, length);   // by tab id, where the pointer let go
+    callback tab-tearing(bool);                   // a tab is carried past the tear-off distance
     callback new-tab;
     callback drag;
     callback minimize <=> min-btn.clicked;
@@ -168,6 +169,14 @@ export component TitleBar inherits Rectangle {
     out property <length> box-bottom: search.y + search.height;
     // The window buttons at the right end of the strip.
     out property <length> caption-w: caption-row.preferred-width;
+    // Where the tabs are, for finding the strip of this window from outside (tabdrag.rs): the
+    // strip runs from the left edge to `strip-right`, the first tab starts `strip-left` in,
+    // and every tab is `tab-slot` wide (the same formula as the zone's `slot`).
+    out property <length> strip-left: 6px;
+    out property <length> strip-right: root.width - root.caption-w - 4px;
+    out property <length> slot-min: 88px;
+    out property <length> slot-max: 204px;
+    out property <length> tab-slot: clamp(max(0px, root.strip-right - root.strip-left - 36px) / max(1, root.tab-count), root.slot-min, root.slot-max);
 
     // The strip: one row of tabs, in the order they were opened, browse and video alike
     // (D-058). It takes the whole width up to the window buttons (it sits in the bottom 30px
@@ -176,9 +185,9 @@ export component TitleBar inherits Rectangle {
     HorizontalLayout {
         x: 0px;
         y: root.strip-h - 30px;
-        width: root.width - root.caption-w - 4px;
+        width: root.strip-right;
         height: 30px;
-        padding-left: 6px;
+        padding-left: root.strip-left;
         spacing: Theme.gap-s;
         if root.tabs.length == 0: Text {
             horizontal-stretch: 1;
@@ -209,7 +218,7 @@ export component TitleBar inherits Rectangle {
             // (204 with the gap) down to 88px, like Chrome's; at the narrowest the title is
             // cut off and the icon and close button stay.
             property <length> avail: max(0px, self.width - 36px);
-            property <length> slot: clamp(self.avail / self.count, 88px, 204px);
+            property <length> slot: clamp(self.avail / self.count, root.slot-min, root.slot-max);
             // The right end of the visible tab, for keeping it in view.
             property <length> active-end: root.active-row < 0 ? 0px : (root.active-row + 1) * self.slot;
             // Where the tabs are seen: as wide as they are, at most up to the "+" button.
@@ -265,6 +274,9 @@ export component TitleBar inherits Rectangle {
                             }
                             tear-off(x, y) => {
                                 root.tab-tear-off(tab.id, x, y);
+                            }
+                            tearing-changed(tearing) => {
+                                root.tab-tearing(tearing);
                             }
                         }
                     }

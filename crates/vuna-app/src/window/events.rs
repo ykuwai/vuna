@@ -4,7 +4,7 @@ use crate::app::{self, App};
 use crate::codes::ResizeEdge;
 use crate::sync::MutexExt;
 use crate::windows::WindowId;
-use crate::{AppWindow, WindowResize, appearance, dragout, resize, windows, zoom};
+use crate::{AppWindow, WindowResize, appearance, dragout, resize, tabdrag, windows, zoom};
 use slint::ComponentHandle;
 use slint::winit_030::{EventResult, WinitWindowAccessor, winit};
 use std::cell::{Cell, RefCell};
@@ -116,6 +116,18 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>, id: WindowId, pacer: 
                     release_pointer_after_wm_grab(&weak);
                 }
             }
+        }
+        // A carried tab (D-089) is let go, or the window loses its pointer: the grabbing hand
+        // goes, whatever else happens to the tab.
+        if matches!(
+            event,
+            E::MouseInput {
+                state: winit::event::ElementState::Released,
+                button: winit::event::MouseButton::Left,
+                ..
+            } | E::Focused(false)
+        ) {
+            tabdrag::apply_cursor(window, tabdrag::set_dragging(id, false));
         }
         if let E::ThemeChanged(theme) = event {
             appearance::winit_theme_changed(*theme);
