@@ -100,12 +100,12 @@ impl<U> SwCore<U> {
             render: ptr::null_mut(),
             mpv,
             shared,
-            width,
+            width: 0,
             height: 0,
             stride: 0,
             buffer: Vec::new(),
         };
-        core.resize(height);
+        core.resize(width, height);
 
         // The one lifetime argument for the callback context pointer: it is `Arc::as_ptr` of
         // `core.shared`, an `Arc` that `core` keeps alive until after `Drop::drop` has cleared
@@ -170,10 +170,11 @@ impl<U> SwCore<U> {
         self.stride
     }
 
-    /// Changes the render target's height (the width stays), clearing its content.
-    pub(crate) fn resize(&mut self, height: u32) {
+    /// Changes the render target's size, clearing its content.
+    pub(crate) fn resize(&mut self, width: u32, height: u32) {
+        self.width = width;
         self.height = height;
-        self.stride = (self.width as usize * 4).next_multiple_of(SW_ALIGN);
+        self.stride = (width as usize * 4).next_multiple_of(SW_ALIGN);
         self.buffer = vec![0; self.stride * height as usize + SW_ALIGN];
     }
 

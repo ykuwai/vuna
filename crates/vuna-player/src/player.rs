@@ -501,6 +501,9 @@ fn event_loop(client: &Mpv, shared: Arc<Shared>, deinterlace: bool) {
 mod camcorder_tests;
 
 #[cfg(test)]
+mod rotation_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 

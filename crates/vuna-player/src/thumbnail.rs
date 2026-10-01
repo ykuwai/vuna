@@ -21,6 +21,7 @@ use libmpv2::Mpv;
 use libmpv2::events::Event;
 use tracing::{debug, warn};
 
+use crate::orientation::Orientation;
 use crate::sw_core::{Exit, SwCore};
 use cache::Cache;
 
@@ -150,6 +151,11 @@ fn run(shared: Arc<Shared>, path: &str, width: u32, on_ready: Box<dyn Fn(Thumbna
 /// The silent mpv core and its software renderer, plus the cache of decoded frames.
 struct Engine {
     core: SwCore<Requests>,
+    /// Width of the pictures handed out; the render target's own size depends on `orientation`.
+    width: u32,
+    /// The file's rotation, which mpv is told to leave alone (see `Engine::new`): the frames are
+    /// rendered as decoded and turned upright in `take_rgba`.
+    orientation: Orientation,
     duration: Option<f64>,
     cache: Cache,
     deinterlace: crate::AutoDeinterlace,
@@ -167,6 +173,9 @@ impl Engine {
                 ("keep-open", "always"),
                 ("config", "no"),
                 ("terminal", "no"),
+                // libmpv 0.37's software renderer aborts the process on a frame rotated by 90 or
+                // 270 degrees (D-103), so the rotation is applied here instead.
+                ("video-rotate", "no"),
             ] {
                 init.set_option(name, value.to_owned())?;
             }
@@ -207,6 +216,8 @@ impl Engine {
         let core = SwCore::new(mpv, shared, width, 0)?;
         Ok(Self {
             core,
+            width,
+            orientation: Orientation::default(),
             duration: None,
             cache: Cache::new(),
             deinterlace: crate::AutoDeinterlace::new(crate::AutoDeinterlace::allowed_by_env()),
@@ -279,7 +290,8 @@ impl Engine {
         self.core.shared().lock().user.duration = duration;
 
         // Provisional size from the container; refined below with the display size, which
-        // includes the pixel aspect ratio and rotation but is only known after decoding.
+        // includes the pixel aspect ratio but is only known after decoding.
+        self.orientation = Orientation::default();
         self.resize(w, h);
         if !self.settle()? {
             return Err(Exit::Failed("the first frame never arrived".into()));
@@ -288,6 +300,7 @@ impl Engine {
         if switched_on && let Err(e) = self.core.mpv.set_property("vd-lavc-fast", "no") {
             debug!("thumbnailer: vd-lavc-fast not switched off: {e}");
         }
+        self.orientation = Orientation::of_video_track(&self.core.mpv);
         if let (Ok(dw), Ok(dh)) = (
             self.core.mpv.get_property::<i64>("dwidth"),
             self.core.mpv.get_property::<i64>("dheight"),
@@ -306,20 +319,30 @@ impl Engine {
         Ok(false)
     }
 
-    /// Sets the output size for a video of `w`x`h` display pixels. Returns true if it changed.
+    /// Sets the output size for a video of `w`x`h` pixels as decoded, with the pixel aspect ratio
+    /// applied but not the rotation. Returns true if it changed.
     fn resize(&mut self, w: i64, h: i64) -> bool {
         if w <= 0 || h <= 0 {
             return false;
         }
-        let height = ((f64::from(self.core.width()) * h as f64 / w as f64 / 2.0).round() as u32
+        let (shown_w, shown_h) = self.orientation.size(w as u32, h as u32);
+        let height = ((f64::from(self.width) * f64::from(shown_h) / f64::from(shown_w) / 2.0)
+            .round() as u32
             * 2)
         .clamp(2, 8192);
-        if height == self.core.height() {
+        // The render target is the picture before it is turned.
+        let (target_w, target_h) = self.orientation.size(self.width, height);
+        if (target_w, target_h) == (self.core.width(), self.core.height()) {
             return false;
         }
-        self.core.resize(height);
+        self.core.resize(target_w, target_h);
         self.cache.clear();
         true
+    }
+
+    /// The size of the pictures handed out.
+    fn output_size(&self) -> (u32, u32) {
+        self.orientation.size(self.core.width(), self.core.height())
     }
 
     /// Main loop: serves the latest request until shutdown.
@@ -371,11 +394,12 @@ impl Engine {
             frame.actual,
             started.elapsed()
         );
+        let (width, height) = self.output_size();
         Ok(Some(Thumbnail {
             requested,
             actual: frame.actual,
-            width: self.core.width(),
-            height: self.core.height(),
+            width,
+            height,
             rgba: frame.rgba.clone(),
         }))
     }
@@ -459,7 +483,12 @@ impl Engine {
                     .flat_map(|&[r, g, b, _]| [r, g, b, 255]),
             );
         }
-        rgba
+        if self.orientation.is_identity() {
+            return rgba;
+        }
+        self.orientation
+            .apply(&rgba, self.core.width(), self.core.height())
+            .0
     }
 
     /// Takes one event from mpv's queue without blocking.
