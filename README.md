@@ -7,12 +7,11 @@
 <p align="center">
   <img src="https://img.shields.io/badge/License-GPL--3.0--or--later-blue.svg" alt="License">
   <img src="https://img.shields.io/badge/Platform-Windows%20%7C%20macOS%20%7C%20Linux-lightgrey.svg" alt="Platform">
-  <img src="https://img.shields.io/badge/Built%20with-Rust%20%2B%20libmpv%20%2B%20Slint-orange.svg" alt="Built with Rust, libmpv and Slint">
 </p>
 
 <h3 align="center">A video player for your own files that feels like watching YouTube.</h3>
 
-<p align="center">vuna plays local videos with libmpv, uses YouTube's keyboard shortcuts and layout, and lets an AI assistant such as Claude Code drive it over MCP.</p>
+<p align="center">vuna plays your local videos with YouTube's keyboard shortcuts and layout, and lets an AI assistant such as Claude Code drive it over MCP.</p>
 
 <p align="center">
   <img src="docs/images/player-chapters-dark.png" alt="A video playing in vuna with the seek bar preview, chapter markers and the chapter panel" width="800">
@@ -22,7 +21,7 @@
 
 Desktop players play almost anything, but most still work through menu bars, cramped toolbars and shortcuts nobody remembers. Video sites got the small things right, such as hover previews, chapters, resume and a next-video list. vuna brings that to files on your own disk.
 
-Playback is libmpv, so the format and quality side is settled. The rest of the app is a Slint interface that draws the video in the same window as the controls, on Windows, macOS and Linux (X11 and Wayland). There is no AI inside the app and no API key to enter. AI assistants connect from the outside through an MCP server.
+It plays almost any format at full quality, and the video is drawn in the same window as the controls, on Windows, macOS and Linux (X11 and Wayland). There is no AI inside the app and no API key to enter. AI assistants connect from the outside through an MCP server.
 
 ## ✨ Features
 
