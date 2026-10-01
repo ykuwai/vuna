@@ -49,7 +49,7 @@ Playback is libmpv, so the format and quality side is settled. The rest of the a
 - Folders without videos are hidden, and a chain of single-child folders such as `PRIVATE / AVCHD / BDMV / STREAM` shows as one entry (can be turned off in Settings).
 - Home, Library, History, Favorites, Playlists and Duplicates pages, plus a queue for "play next".
 - Hovering a thumbnail plays the video itself, jumping through highlights at 10%, 30%, 50% and so on.
-- Search by file name, folder name or bookmark note, with filters and sorting.
+- Search by file name, folder name or bookmark note, with filters and sorting; results update by themselves when files come or go in your folders.
 - A command palette (`Ctrl+K`) finds commands, open tabs, playlists, folders and videos in one box.
 - Drag a card or row out of vuna and drop it into another app as a file.
 
