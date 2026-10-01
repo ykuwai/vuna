@@ -35,6 +35,7 @@ mod tabghost;
 mod thumbs;
 mod view;
 mod volumes;
+mod watch;
 mod window;
 mod windows;
 #[cfg(x11_backend)]
@@ -209,6 +210,7 @@ fn main() -> Result<(), slint::PlatformError> {
     // Until the last window closes (see `windows::close`).
     slint::run_event_loop_until_quit()?;
     dupes::get().shutdown();
+    watch::shutdown();
     windows::shutdown();
     drop(mcp);
     Ok(())
