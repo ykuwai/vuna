@@ -50,6 +50,10 @@ export global Strings {
     public pure function dupes-moved(count: int, size: string) -> string {
         return @tr("Moved {} to the trash, {} freed", count, size);
     }
+    // A window in the "move to another window" menu (D-089), by its number.
+    public pure function window-name(number: int) -> string {
+        return @tr("Window {}", number);
+    }
     out property <string> favorited: @tr("Added to favorites");
     out property <string> unfavorited: @tr("Removed from favorites");
     out property <string> not-interested: @tr("Marked as not interested");

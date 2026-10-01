@@ -6,6 +6,7 @@ use crate::app::App;
 use crate::codes::{PanelList, Section};
 use crate::home::Page;
 use crate::sync::MutexExt;
+use crate::windows;
 use slint::{ModelRc, VecModel};
 use std::path::{Path, PathBuf};
 use vuna_core::{Clock, MediaId, TabId};
@@ -636,6 +637,10 @@ impl App {
         if self.strip_order().len() > 1 {
             items.push(after_line(MenuAction::MoveToNewWindow));
         }
+        // Another window can take even the only tab (D-089).
+        if windows::count() > 1 {
+            items.push(item(MenuAction::MoveToWindow));
+        }
         if self.tabs.get(i).is_some_and(|t| t.path.is_some()) {
             items.push(after_line(MenuAction::CopyPath));
             items.push(item(MenuAction::Reveal));
@@ -653,6 +658,9 @@ impl App {
         // Alone in its window a tab has nowhere to move to.
         if self.strip_order().len() > 1 {
             items.push(item(MenuAction::MoveToNewWindow));
+        }
+        if windows::count() > 1 {
+            items.push(item(MenuAction::MoveToWindow));
         }
         items
     }
@@ -725,6 +733,26 @@ impl App {
         );
         items
     }
+}
+
+/// The windows a tab can move to, one row each (D-089): its number and the tab in front there.
+pub(super) fn window_choices(
+    others: Vec<(usize, crate::windows::WindowId, String)>,
+    name: impl Fn(usize) -> String,
+) -> Vec<ContextItem> {
+    others
+        .into_iter()
+        .map(|(number, id, title)| ContextItem {
+            text: if title.is_empty() {
+                name(number)
+            } else {
+                format!("{}  {title}", name(number))
+            }
+            .into(),
+            arg: id as i32,
+            ..item(MenuAction::MoveToWindowPick)
+        })
+        .collect()
 }
 
 /// The playlists to put a video in, each ticked if the video is in it, and "New playlist".

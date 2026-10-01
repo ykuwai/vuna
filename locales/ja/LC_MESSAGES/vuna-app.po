@@ -1747,6 +1747,10 @@ msgctxt "ContextMenu"
 msgid "Move to a new window"
 msgstr "新しいウィンドウに移す"
 
+msgctxt "ContextMenu"
+msgid "Move to another window"
+msgstr "別のウィンドウへ移す"
+
 msgctxt "PaletteState"
 msgid "New window"
 msgstr "新しいウィンドウ"
@@ -1802,6 +1806,10 @@ msgstr "ゴミ箱に移せませんでした。ファイルはそのままです
 msgctxt "Strings"
 msgid "There is nothing to move."
 msgstr "移すものがありません。"
+
+msgctxt "Strings"
+msgid "Window {}"
+msgstr "ウィンドウ {}"
 
 msgctxt "Strings"
 msgid "Moved {} to the trash, {} freed"

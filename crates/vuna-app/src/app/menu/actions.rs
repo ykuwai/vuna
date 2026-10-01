@@ -1,12 +1,15 @@
 //! Running the chosen menu row: what each action does to the app.
 
-use super::target::{field, file_stem, heading, item, move_target, playlist_choices};
+use super::target::{
+    field, file_stem, heading, item, move_target, playlist_choices, window_choices,
+};
 use super::{Input, MenuAction, Target};
 use crate::Strings;
 use crate::app::App;
 use crate::codes::{CardKey, PanelList, Section, idx};
 use crate::home::Page;
 use crate::sync::MutexExt;
+use crate::windows;
 use slint::ComponentHandle;
 use std::time::Duration;
 use vuna_core::{Clock, MediaId, PlayerCommand, SeekTarget};
@@ -252,6 +255,19 @@ impl App {
             (MenuAction::NewWindow, _) => self.new_window(),
             (MenuAction::MoveToNewWindow, Target::Tab(id) | Target::BrowseTab(id)) => {
                 self.move_tab_to_new_window(*id, None)
+            }
+            (MenuAction::MoveToWindow, Target::Tab(_) | Target::BrowseTab(_)) => {
+                let items = window_choices(windows::others(self.window), |n| {
+                    strings.invoke_window_name(n as i32).into()
+                });
+                if !items.is_empty() {
+                    self.reopen_menu(target, items);
+                }
+            }
+            (MenuAction::MoveToWindowPick, Target::Tab(id) | Target::BrowseTab(id)) => {
+                if let Ok(window) = u32::try_from(arg) {
+                    self.move_tab_to_window(*id, window, None);
+                }
             }
             (MenuAction::OpenFolderNewTab, _) => {
                 if let Some(dir) = path {

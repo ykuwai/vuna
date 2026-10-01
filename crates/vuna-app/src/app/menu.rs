@@ -63,6 +63,8 @@ named_enum! {
         NewTab = "new-tab",
         NewWindow = "new-window",
         MoveToNewWindow = "move-to-new-window",
+        MoveToWindow = "move-to-window",
+        MoveToWindowPick = "move-to-window-pick",
         OpenFolderNewTab = "open-folder-new-tab",
         OpenPlaylistNewTab = "open-playlist-new-tab",
         MuteTab = "mute-tab",

@@ -197,6 +197,7 @@ export component ContextMenu inherits Rectangle {
         if action == "reopen-tab" { return @tr("Reopen closed tab"); }
         if action == "new-window" { return @tr("New window"); }
         if action == "move-to-new-window" { return @tr("Move to a new window"); }
+        if action == "move-to-window" { return @tr("Move to another window"); }
         return action;
     }
 
@@ -214,7 +215,8 @@ export component ContextMenu inherits Rectangle {
         if action == "mute-tab" { return Icons.volume-off; }
         if action == "unmute-tab" { return Icons.volume-up; }
         if action == "new-window" { return Icons.new-window; }
-        if action == "move-to-new-window" { return Icons.open-in-new; }
+        if action == "move-to-new-window" || action == "move-to-window" { return Icons.open-in-new; }
+        if action == "move-to-window-pick" { return Icons.new-window; }
         if action == "thumbnail" { return Icons.image; }
         if action == "chapter" { return Icons.bookmark; }
         if action == "star-chapter" { return Icons.star-outline; }
