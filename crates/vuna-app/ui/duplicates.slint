@@ -6,7 +6,7 @@
 // Enter asks, and in the dialog ← → Tab and Enter) is handled in Rust with the other shortcuts.
 
 import { Theme, Ease } from "theme.slint";
-import { Icons } from "icons.slint";
+import { Icon, Icons } from "icons.slint";
 import { ClickArea, Chip, PillButton } from "buttons.slint";
 import { VideoThumb } from "thumb.slint";
 import { ModalSheet } from "modal.slint";
@@ -88,8 +88,8 @@ component CopyRow inherits Rectangle {
                 Rectangle {
                     width: 8px;
                     height: 8px;
-                    x: 3px;
-                    y: 3px;
+                    x: (parent.width - self.width) / 2;
+                    y: (parent.height - self.height) / 2;
                     border-radius: self.height / 2;
                     background: Theme.accent-ink;
                     opacity: root.item.kept ? 1 : 0;
@@ -336,10 +336,9 @@ export component DuplicatesPage inherits VerticalLayout {
         spacing: Theme.gap-l;
         Rectangle {
             height: 56px;
-            Image {
+            Icon {
                 source: Icons.duplicates;
-                width: 56px;
-                height: 56px;
+                size: 56px;
                 colorize: Theme.glyph-ghost;
             }
         }
