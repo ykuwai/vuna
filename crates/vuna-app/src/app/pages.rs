@@ -259,6 +259,11 @@ impl App {
         true
     }
 
+    /// Whether `folder_up` has a folder to go to.
+    pub fn can_folder_up(&self) -> bool {
+        self.showing_home && self.crumbs().len() >= 2
+    }
+
     /// A subfolder tile on the folder page.
     pub fn open_subfolder(&mut self, index: usize) {
         let dir = self.with_home(|h| h.page_folders.get(index).map(|f| f.path.clone()));

@@ -1,0 +1,321 @@
+//! The mapping from a key event to an action, tested end to end without a window.
+
+use super::*;
+
+const VIDEO: Ctx = Ctx {
+    has_media: true,
+    showing_home: false,
+    folder_up: false,
+};
+const PAGE: Ctx = Ctx {
+    has_media: false,
+    showing_home: true,
+    folder_up: true,
+};
+
+const NONE: (bool, bool, bool) = (false, false, false);
+const CMD: (bool, bool, bool) = (true, false, false);
+const SHIFT: (bool, bool, bool) = (false, true, false);
+const CMD_SHIFT: (bool, bool, bool) = (true, true, false);
+const ALT: (bool, bool, bool) = (false, false, true);
+
+fn key(k: SlintKey) -> String {
+    String::from(char::from(k))
+}
+
+/// One documented shortcut: the key's text, the modifiers (ctrl, shift, alt), the context it is
+/// pressed in and the action it must run.
+type Case = (String, (bool, bool, bool), Ctx, Action);
+
+fn case(text: &str, mods: (bool, bool, bool), ctx: Ctx, action: Action) -> Case {
+    (text.to_string(), mods, ctx, action)
+}
+
+fn press(map: &Keymap, text: &str, mods: (bool, bool, bool), ctx: &Ctx, palette: bool) -> Class {
+    classify(map, text, mods.0, mods.1, mods.2, false, ctx, palette)
+}
+
+/// Every shortcut of docs/ja/shortcuts.md that works today, as the application receives it.
+/// `mac` picks the platform's chapter keys.
+fn documented(mac: bool) -> Vec<Case> {
+    let mut t = vec![
+        case("k", NONE, VIDEO, Action::PlayPause),
+        case(" ", NONE, VIDEO, Action::PlayPause),
+        case("j", NONE, VIDEO, Action::SeekBack10),
+        case("l", NONE, VIDEO, Action::SeekForward10),
+        case(&key(SlintKey::LeftArrow), NONE, VIDEO, Action::SeekBack5),
+        case(
+            &key(SlintKey::RightArrow),
+            NONE,
+            VIDEO,
+            Action::SeekForward5,
+        ),
+        case(&key(SlintKey::UpArrow), NONE, VIDEO, Action::VolumeUp),
+        case(&key(SlintKey::DownArrow), NONE, VIDEO, Action::VolumeDown),
+        case("m", NONE, VIDEO, Action::Mute),
+        case("f", NONE, VIDEO, Action::Fullscreen),
+        case("c", NONE, VIDEO, Action::SubtitlesToggle),
+        case("+", NONE, VIDEO, Action::SubtitleBigger),
+        case("-", NONE, VIDEO, Action::SubtitleSmaller),
+        case(",", NONE, VIDEO, Action::FrameBack),
+        case(".", NONE, VIDEO, Action::FrameForward),
+        case("<", NONE, VIDEO, Action::SpeedDown),
+        case(">", NONE, VIDEO, Action::SpeedUp),
+        case(&key(SlintKey::Home), NONE, VIDEO, Action::SeekStart),
+        case(&key(SlintKey::End), NONE, VIDEO, Action::SeekEnd),
+        case("N", SHIFT, VIDEO, Action::NextVideo),
+        case("P", SHIFT, VIDEO, Action::PrevVideo),
+        case("/", NONE, VIDEO, Action::SearchFocus),
+        case("/", NONE, PAGE, Action::SearchFocus),
+        case("f", CMD, PAGE, Action::SearchFocus),
+        case("?", NONE, PAGE, Action::ShortcutsHelp),
+        case("?", SHIFT, VIDEO, Action::ShortcutsHelp),
+        case("b", NONE, VIDEO, Action::BookmarkAdd),
+        case("s", NONE, VIDEO, Action::FavoriteToggle),
+        case("a", NONE, VIDEO, Action::AudioTrackNext),
+        case("C", SHIFT, VIDEO, Action::SubtitleTrackNext),
+        case("[", NONE, VIDEO, Action::SeekBack60),
+        case("]", NONE, VIDEO, Action::SeekForward60),
+        case("b", CMD, VIDEO, Action::SidebarToggle),
+        case("b", CMD, PAGE, Action::SidebarToggle),
+        case("T", CMD_SHIFT, PAGE, Action::ReopenTab),
+        case("L", CMD_SHIFT, PAGE, Action::ThemeToggle),
+        case(",", CMD, PAGE, Action::Settings),
+        case(&key(SlintKey::Home), ALT, PAGE, Action::GoHome),
+        case(&key(SlintKey::Home), ALT, VIDEO, Action::GoHome),
+        case(&key(SlintKey::LeftArrow), ALT, PAGE, Action::HistoryBack),
+        case(
+            &key(SlintKey::RightArrow),
+            ALT,
+            PAGE,
+            Action::HistoryForward,
+        ),
+        case("+", CMD, PAGE, Action::ZoomIn),
+        case("=", CMD, PAGE, Action::ZoomIn),
+        case("-", CMD, PAGE, Action::ZoomOut),
+        case("_", CMD, PAGE, Action::ZoomOut),
+        case("0", CMD, PAGE, Action::ZoomReset),
+        case(&key(SlintKey::UpArrow), ALT, PAGE, Action::FolderUp),
+        case("C", CMD_SHIFT, VIDEO, Action::CopyPath),
+        case("c", CMD, VIDEO, Action::CopyFrame),
+        case("t", CMD, PAGE, Action::NewTab),
+        case("w", CMD, VIDEO, Action::CloseTab),
+        case("n", CMD, PAGE, Action::NewWindow),
+        case("W", CMD_SHIFT, VIDEO, Action::CloseWindow),
+        case("o", CMD, PAGE, Action::OpenFile),
+        case(&key(SlintKey::Tab), CMD, PAGE, Action::TabNext),
+        case(&key(SlintKey::Tab), CMD_SHIFT, PAGE, Action::TabPrev),
+        case(&key(SlintKey::Backtab), CMD, PAGE, Action::TabPrev),
+        case(&key(SlintKey::PageDown), CMD, PAGE, Action::TabNext),
+        case(&key(SlintKey::PageUp), CMD, PAGE, Action::TabPrev),
+        case("A", CMD_SHIFT, PAGE, Action::TabSwitcher),
+        case("k", CMD, PAGE, Action::CommandPalette),
+        case("k", CMD, VIDEO, Action::CommandPalette),
+    ];
+    // 0 to 9 seek, Ctrl+1 to Ctrl+9 pick a tab.
+    for n in 0..=9u8 {
+        let a = format!("seek-percent-{n}").parse().unwrap();
+        t.push(case(&n.to_string(), NONE, VIDEO, a));
+    }
+    for n in 1..=9u8 {
+        let a = format!("go-tab-{n}").parse().unwrap();
+        t.push(case(&n.to_string(), CMD, PAGE, a));
+        t.push(case(&n.to_string(), CMD, VIDEO, a));
+    }
+    if mac {
+        t.push(case(
+            &key(SlintKey::LeftArrow),
+            ALT,
+            VIDEO,
+            Action::ChapterPrev,
+        ));
+        t.push(case(
+            &key(SlintKey::RightArrow),
+            ALT,
+            VIDEO,
+            Action::ChapterNext,
+        ));
+        t.push(case("[", CMD, PAGE, Action::HistoryBack));
+        t.push(case("]", CMD, PAGE, Action::HistoryForward));
+    } else {
+        t.push(case(
+            &key(SlintKey::LeftArrow),
+            CMD,
+            VIDEO,
+            Action::ChapterPrev,
+        ));
+        t.push(case(
+            &key(SlintKey::RightArrow),
+            CMD,
+            VIDEO,
+            Action::ChapterNext,
+        ));
+    }
+    t
+}
+
+#[test]
+fn every_documented_default_shortcut_runs_its_action() {
+    for mac in [false, true] {
+        let map = Keymap::new(mac);
+        for (text, mods, ctx, want) in documented(mac) {
+            assert_eq!(
+                press(&map, &text, mods, &ctx, false),
+                Class::Act(want),
+                "{text:?} {mods:?} mac={mac}"
+            );
+        }
+    }
+}
+
+#[test]
+fn every_default_key_of_every_action_is_in_the_table_or_not_documented() {
+    // The table above names every default chord that is documented: the ones it leaves out are
+    // the actions without a default and the palette-only ones.
+    let map = Keymap::new(false);
+    let listed: Vec<Action> = documented(false).iter().map(|c| c.3).collect();
+    for a in Action::ALL {
+        if !map.chords(*a).is_empty() {
+            assert!(listed.contains(a), "{a:?} has keys but no row in the table");
+        }
+    }
+}
+
+#[test]
+fn a_japanese_keyboard_sends_the_character_with_or_without_shift() {
+    let map = Keymap::new(false);
+    // `?` is Shift+/, `<` and `>` are Shift+, and Shift+. , `+` is Shift+;
+    for (text, action, ctx) in [
+        ("?", Action::ShortcutsHelp, PAGE),
+        ("<", Action::SpeedDown, VIDEO),
+        (">", Action::SpeedUp, VIDEO),
+        ("+", Action::SubtitleBigger, VIDEO),
+    ] {
+        for shift in [false, true] {
+            assert_eq!(
+                press(&map, text, (false, shift, false), &ctx, false),
+                Class::Act(action),
+                "{text} shift={shift}"
+            );
+        }
+    }
+    assert_eq!(
+        press(&map, "_", CMD_SHIFT, &PAGE, false),
+        Class::Act(Action::ZoomOut)
+    );
+}
+
+#[test]
+fn caps_lock_does_not_change_the_letter_keys() {
+    let map = Keymap::new(false);
+    // CapsLock sends `K` without Shift: still pause. Shift+n is next video even in lower case.
+    assert_eq!(
+        press(&map, "K", NONE, &VIDEO, false),
+        Class::Act(Action::PlayPause)
+    );
+    assert_eq!(
+        press(&map, "n", SHIFT, &VIDEO, false),
+        Class::Act(Action::NextVideo)
+    );
+    assert_eq!(press(&map, "N", NONE, &VIDEO, false), Class::Unhandled);
+}
+
+#[test]
+fn keys_work_only_where_they_belong() {
+    let map = Keymap::new(false);
+    for text in ["k", "j", "m", "f", "5"] {
+        assert_eq!(
+            press(&map, text, NONE, &PAGE, false),
+            Class::Unhandled,
+            "{text} on a page"
+        );
+    }
+    // On Linux Alt+Left is for pages; over a video it does nothing.
+    assert_eq!(
+        press(&map, &key(SlintKey::LeftArrow), ALT, &VIDEO, false),
+        Class::Unhandled
+    );
+}
+
+#[test]
+fn the_open_palette_keeps_the_keyboard() {
+    let map = Keymap::new(false);
+    for (text, mods) in [("k", NONE), (" ", NONE), ("t", CMD), ("/", NONE)] {
+        assert_eq!(
+            press(&map, text, mods, &VIDEO, true),
+            Class::Swallow,
+            "{text}"
+        );
+    }
+    assert_eq!(
+        press(&map, "k", CMD, &VIDEO, true),
+        Class::Act(Action::CommandPalette)
+    );
+    assert_eq!(
+        press(&map, &key(SlintKey::Escape), NONE, &VIDEO, true),
+        Class::Escape
+    );
+}
+
+#[test]
+fn rebinding_the_palette_key_still_closes_it() {
+    let mut map = Keymap::new(false);
+    map.assign(Action::CommandPalette, Some(0), "Mod+P".parse().unwrap());
+    assert_eq!(
+        press(&map, "p", CMD, &PAGE, true),
+        Class::Act(Action::CommandPalette)
+    );
+    // The old key no longer does anything, open or not.
+    assert_eq!(press(&map, "k", CMD, &PAGE, true), Class::Swallow);
+    assert_eq!(press(&map, "k", CMD, &PAGE, false), Class::Unhandled);
+}
+
+#[test]
+fn esc_is_not_in_the_keymap() {
+    let map = Keymap::new(false);
+    for a in Action::ALL {
+        for c in map.chords(*a) {
+            assert_ne!(c.key, Key::Esc);
+        }
+    }
+    // Even a hand-edited file cannot take it: Esc is answered before the keymap.
+    let map = Keymap::from_json(r#"{"bindings":{"mute":["Esc"]}}"#, false).unwrap();
+    assert_eq!(
+        press(&map, &key(SlintKey::Escape), NONE, &VIDEO, false),
+        Class::Escape
+    );
+}
+
+#[test]
+fn a_turned_off_key_does_nothing_and_an_added_key_works() {
+    let mut map = Keymap::new(false);
+    map.remove(Action::Mute, 0);
+    assert_eq!(press(&map, "m", NONE, &VIDEO, false), Class::Unhandled);
+    map.add(Action::Mute, "N".parse().unwrap());
+    assert_eq!(
+        press(&map, "n", NONE, &VIDEO, false),
+        Class::Act(Action::Mute)
+    );
+    map.assign(Action::PlayPause, Some(1), "Q".parse().unwrap());
+    assert_eq!(press(&map, " ", NONE, &VIDEO, false), Class::Unhandled);
+    assert_eq!(
+        press(&map, "q", NONE, &VIDEO, false),
+        Class::Act(Action::PlayPause)
+    );
+}
+
+/// The labels the tips and the palette show come from the same keymap.
+#[test]
+fn labels_follow_the_keymap() {
+    let mut map = Keymap::new(false);
+    assert_eq!(map.label(Action::PlayPause), "k");
+    assert_eq!(map.label(Action::CloseTab), "Ctrl + W");
+    assert_eq!(map.label_compact(Action::CopyFrame), "Ctrl+C");
+    map.set_chords(Action::Mute, vec![]);
+    assert_eq!(map.label(Action::Mute), "");
+    map.set_chords(Action::CloseTab, vec!["Mod+Shift+X".parse().unwrap()]);
+    assert_eq!(map.label(Action::CloseTab), "Ctrl + Shift + X");
+    let mac = Keymap::new(true);
+    assert_eq!(mac.label(Action::ThemeToggle), "⇧⌘L");
+    assert_eq!(mac.label_compact(Action::CopyPath), "⇧⌘C");
+}

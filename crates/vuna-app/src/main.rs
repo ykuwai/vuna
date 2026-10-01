@@ -15,6 +15,7 @@ mod feedback;
 mod folder;
 mod home;
 mod instance;
+mod keymap;
 mod keys;
 mod mcp_host;
 mod png_cache;
