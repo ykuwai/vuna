@@ -8,6 +8,7 @@ impl App {
         let fs = !ui.window().is_fullscreen();
         ui.window().set_fullscreen(fs);
         ui.set_fullscreen(fs);
+        crate::refocus::state_change_requested(self.window, &ui);
         self.poke();
     }
 

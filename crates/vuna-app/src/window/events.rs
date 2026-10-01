@@ -5,7 +5,7 @@ use crate::codes::ResizeEdge;
 use crate::sync::MutexExt;
 use crate::windows::WindowId;
 use crate::{
-    AppWindow, WindowResize, appearance, dragout, resize, tabdrag, tabdrive, windows, zoom,
+    AppWindow, WindowResize, appearance, dragout, refocus, resize, tabdrag, tabdrive, windows, zoom,
 };
 use slint::ComponentHandle;
 use slint::winit_030::{EventResult, WinitWindowAccessor, winit};
@@ -150,6 +150,9 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>, id: WindowId, pacer: 
         // was changed there meanwhile (favorites, playlists, history).
         // Looking at the volumes again is cheap, and covers a plug or unplug whose notice the OS
         // did not send (D-084).
+        if let E::Focused(focused) = event {
+            refocus::focus_changed(id, *focused);
+        }
         if let E::Focused(true) = event {
             crate::volumes::rescan();
         }
@@ -291,6 +294,7 @@ pub(super) fn title_bar(ui: &AppWindow, id: WindowId) {
             let maximized = !ui.window().is_maximized();
             ui.window().set_maximized(maximized);
             ui.set_is_maximized(maximized);
+            refocus::state_change_requested(id, &ui);
         }
     });
     // This window only (D-062): the last one quits the app.

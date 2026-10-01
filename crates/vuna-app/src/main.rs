@@ -20,6 +20,7 @@ mod png_cache;
 mod pointer;
 mod prefs;
 mod preview;
+mod refocus;
 mod resize;
 mod search;
 mod spawn;
