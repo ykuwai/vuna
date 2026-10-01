@@ -175,8 +175,9 @@ export component TabSlot inherits Rectangle {
             // Out of the strip by more than 40px, up or down, with the button held: tearing.
             // Coming back cancels it.
             moved => {
-                if self.pressed && root.item.closable && !TabDrag.native {
-                    root.tearing = self.mouse-y > root.height + 40px || self.mouse-y < -40px;
+                if self.pressed && root.item.closable {
+                    // Where Rust drives the drag (TabDrag.native) it is not the slot's to decide.
+                    root.tearing = !TabDrag.native && (self.mouse-y > root.height + 40px || self.mouse-y < -40px);
                 }
             }
             // A press ends the card until the pointer has left and come back.
@@ -194,7 +195,9 @@ export component TabSlot inherits Rectangle {
                 }
                 if e.button == PointerEventButton.left && e.kind == PointerEventKind.up && root.tearing {
                     root.tearing = false;
-                    root.tear-off(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                    if !TabDrag.native {
+                        root.tear-off(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                    }
                 }
                 if e.kind == PointerEventKind.cancel {
                     root.tearing = false;

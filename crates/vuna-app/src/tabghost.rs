@@ -23,6 +23,7 @@ pub const TAB_AT: (f32, f32) = (4.0, 6.0);
 thread_local! {
     static GHOST: RefCell<Option<TabGhost>> = const { RefCell::new(None) };
     static CREATING: Cell<bool> = const { Cell::new(false) };
+    static HITTEST_DONE: Cell<bool> = const { Cell::new(false) };
 }
 
 /// The theme the ghost wears: the one of the window the tab comes from.
@@ -124,11 +125,25 @@ pub fn show(item: TabItem, look: &Look, scale: f32, at: (i32, i32)) {
             return;
         }
         tracing::debug!("tab ghost shown in {:?}", began.elapsed());
-        // The pointer must reach the windows below it.
-        window.with_winit_window(|w: &winit::window::Window| {
+        HITTEST_DONE.with(|d| d.set(false));
+        pass_pointer_through(ghost);
+    });
+}
+
+/// The pointer must reach the windows below the ghost. The winit window may not exist yet right
+/// after `show`, so this is tried again on every move until it has been set.
+fn pass_pointer_through(ghost: &TabGhost) {
+    if HITTEST_DONE.with(Cell::get) {
+        return;
+    }
+    let done = ghost
+        .window()
+        .with_winit_window(|w: &winit::window::Window| {
             let _ = w.set_cursor_hittest(false);
         });
-    });
+    if done.is_some() {
+        HITTEST_DONE.with(|d| d.set(true));
+    }
 }
 
 /// Moves the ghost (it is showing).
@@ -137,6 +152,7 @@ pub fn move_to(at: (i32, i32)) {
         ghost
             .window()
             .set_position(PhysicalPosition::new(at.0, at.1));
+        pass_pointer_through(ghost);
     });
 }
 
