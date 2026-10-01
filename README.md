@@ -41,6 +41,7 @@ Playback is libmpv, so the format and quality side is settled. The rest of the a
 - Browse pages and videos open as browser-style tabs. Switching tabs does not stop a video, so audio keeps playing in the background, and each tab can be muted on its own.
 - Middle-click or Ctrl-click opens a card in a background tab.
 - Drag a tab out of the strip, or use its menu, to move it into a new window. Every window has its own tabs, sidebar and queue.
+- Tabs along the top or down the left edge.
 
 ### 3. Library
 
