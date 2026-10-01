@@ -2,7 +2,7 @@
 // that reorders or tears it off.
 
 import { Ease, Theme } from "theme.slint";
-import { Icons } from "icons.slint";
+import { Icon, Icons } from "icons.slint";
 import { TabCard } from "tabcard.slint";
 import { Tip, TipState } from "tip.slint";
 
@@ -163,11 +163,10 @@ export component TabSlot inherits Rectangle {
             pressed: ta.pressed;
             text: root.item.title;
         }
-        Image {
+        Icon {
             x: 10px;
             y: (parent.height - self.height) / 2;
-            width: 16px;
-            height: 16px;
+            size: 16px;
             source: root.kind-icon(root.item.kind);
             colorize: root.item.active ? Theme.accent-ink : Theme.text-soft;
         }
@@ -190,10 +189,9 @@ export component TabSlot inherits Rectangle {
             height: 22px;
             border-radius: self.height / 2;
             background: mute-ta.has-hover ? Theme.pressed : transparent;
-            Image {
+            Icon {
                 source: root.item.muted ? Icons.volume-off : Icons.volume-up;
-                width: 16px;
-                height: 16px;
+                size: 16px;
                 colorize: root.item.muted ? Theme.text-faint : Theme.accent-ink;
             }
             mute-ta := TouchArea {
@@ -223,10 +221,9 @@ export component TabSlot inherits Rectangle {
             border-radius: self.height / 2;
             opacity: root.item.active || ta.has-hover || close-ta.has-hover ? 1 : 0.6;
             background: close-ta.has-hover ? Theme.pressed : transparent;
-            Image {
+            Icon {
                 source: Icons.close;
-                width: 14px;
-                height: 14px;
+                size: 14px;
                 colorize: Theme.text;
             }
             close-ta := TouchArea {

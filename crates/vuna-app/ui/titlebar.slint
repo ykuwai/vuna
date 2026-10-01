@@ -3,7 +3,7 @@
 // video is in front only the strip remains (D-061).
 
 import { Theme, Ease, WindowResize } from "theme.slint";
-import { Icons } from "icons.slint";
+import { Icon, Icons } from "icons.slint";
 import { Tip, TipState } from "tip.slint";
 import { SearchBox } from "searchbox.slint";
 import { TabItem, TabSlot } from "tabslot.slint";
@@ -27,12 +27,11 @@ component WindowButton inherits Rectangle {
         background: ta.pressed ? (root.danger ? Theme.close-pressed : Theme.pressed) : ta.has-hover ? (root.danger ? Theme.close-hover : Theme.hover-strong) : transparent;
         animate background { duration: Theme.quick; }
     }
-    Image {
+    Icon {
         source: root.icon;
         // The icon files leave a margin around the glyph, so the box is about twice the
         // glyph: 10px glyphs on Windows, smaller ones in the narrow cells.
-        width: root.narrow ? 16px : 20px;
-        height: self.width;
+        size: root.narrow ? 16px : 20px;
         colorize: ta.has-hover && root.danger ? Theme.close-glyph : Theme.window-glyph;
     }
     ta := TouchArea {
@@ -281,10 +280,9 @@ export component TitleBar inherits Rectangle {
                 border-radius: self.height / 2;
                 background: new-ta.has-hover ? Theme.hover-strong : transparent;
                 animate background { duration: Theme.quick; }
-                Image {
+                Icon {
                     source: Icons.add;
-                    width: 18px;
-                    height: 18px;
+                    size: 18px;
                     colorize: Theme.text-muted;
                 }
                 new-ta := TouchArea {
@@ -318,10 +316,9 @@ export component TitleBar inherits Rectangle {
             y: (parent.height - 32px) / 2;
             border-radius: Theme.radius-control;
             background: gear-ta.has-hover ? Theme.bar-hover : transparent;
-            Image {
+            Icon {
                 source: Icons.settings;
-                width: 20px;
-                height: 20px;
+                size: 20px;
                 colorize: Theme.text-soft;
             }
             gear-ta := TouchArea { }

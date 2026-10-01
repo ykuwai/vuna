@@ -3,7 +3,7 @@
 
 import { AutoplaySwitch, IconButton, VolumeControl } from "controls.slint";
 import { Ease, Theme } from "theme.slint";
-import { Icons } from "icons.slint";
+import { Icon, Icons } from "icons.slint";
 import { SeekBar, Segment } from "seekbar.slint";
 import { Tip } from "tip.slint";
 
@@ -158,10 +158,9 @@ export component ControlBar inherits Rectangle {
                             vertical-alignment: center;
                             overflow: elide;
                         }
-                        Image {
+                        Icon {
                             source: Icons.chevron-right;
-                            width: 18px;
-                            height: 18px;
+                            size: 18px;
                             y: (parent.height - 18px) / 2;
                             colorize: Theme.over-chevron;
                         }

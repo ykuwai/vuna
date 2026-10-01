@@ -3,7 +3,7 @@
 
 import { FilterBar } from "filters.slint";
 import { FilterState } from "filterstate.slint";
-import { Icons } from "icons.slint";
+import { Icon, Icons } from "icons.slint";
 import { RecentItem } from "types.slint";
 import { SearchRow } from "videocards.slint";
 import { Theme } from "theme.slint";
@@ -53,10 +53,9 @@ export component SearchPage inherits VerticalLayout {
         spacing: Theme.gap-l;
         Rectangle {
             height: 56px;
-            Image {
+            Icon {
                 source: Icons.search;
-                width: 56px;
-                height: 56px;
+                size: 56px;
                 colorize: Theme.glyph-ghost;
             }
         }

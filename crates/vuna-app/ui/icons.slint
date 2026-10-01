@@ -78,3 +78,13 @@ export global Icons {
     out property <image> tune: @image-url("../../../assets/icons/tune.svg");
     out property <image> logo: @image-url("../../../assets/logo/vuna-256.png");
 }
+
+// An SVG icon at `size`, rounded to whole physical pixels. Slint rasterises a vector image at the
+// truncated physical size and then stretches it to the element, so a size like 22px at a scale of
+// 1.25 (27.5) draws a 27 px bitmap over 27.5 px and looks soft. The 0.002 keeps the float error
+// of `n phx * scale` from truncating to n - 1 (the stretch it leaves cannot be seen).
+export component Icon inherits Image {
+    in property <length> size: 20px;
+    width: (max(1, round(root.size / 1phx)) + 0.002) * 1phx;
+    height: root.width;
+}

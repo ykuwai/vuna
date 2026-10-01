@@ -4,7 +4,7 @@
 // the top of the window, as the tips are, so no panel clips it.
 
 import { Theme } from "theme.slint";
-import { Icons } from "icons.slint";
+import { Icon, Icons } from "icons.slint";
 
 export global TabCard {
     // The tab being pointed at (its id in Rust) and its rectangle in window coordinates.
@@ -109,10 +109,9 @@ export component TabCardLayer inherits Rectangle {
                 border-radius: Theme.radius-card;
                 clip: true;
                 background: Theme.surface-raised;
-                if !TabCard.has-thumb: Image {
+                if !TabCard.has-thumb: Icon {
                     source: Icons.movie;
-                    width: 30px;
-                    height: 30px;
+                    size: 30px;
                     colorize: Theme.glyph-faint;
                 }
                 if TabCard.has-thumb: Image {
@@ -154,10 +153,9 @@ export component TabCardLayer inherits Rectangle {
             padding-left: 14px;
             padding-right: 14px;
             spacing: Theme.gap-l;
-            Image {
+            Icon {
                 y: (parent.height - self.height) / 2;
-                width: 20px;
-                height: 20px;
+                size: 20px;
                 source: TabCard.kind == 1 ? Icons.home : TabCard.kind == 2 ? Icons.library : TabCard.kind == 3 ? Icons.history : TabCard.kind == 4 ? Icons.star : TabCard.kind == 5 ? Icons.folder : TabCard.kind == 6 ? Icons.playlist : TabCard.kind == 8 ? Icons.duplicates-fill : Icons.search;
                 colorize: Theme.text-soft;
             }

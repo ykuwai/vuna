@@ -6,7 +6,7 @@
 // tour and after two rounds, so an idle Home doesn't keep redrawing.
 
 import { Theme, Ease, WindowResize } from "theme.slint";
-import { Icons } from "icons.slint";
+import { Icon, Icons } from "icons.slint";
 import { Stage } from "tourstage.slint";
 
 // One line of the feature list: a title, and for the current one its text and a progress line.
@@ -155,14 +155,11 @@ export component Tour inherits VerticalLayout {
                     letter-spacing: 1px;
                     vertical-alignment: center;
                 }
-                Image {
-                    source: Icons.expand-less;
-                    width: 18px;
-                    height: 18px;
+                Icon {
+                    source: root.minimized ? Icons.expand-more : Icons.expand-less;
+                    size: 18px;
                     y: (parent.height - 18px) / 2;
                     colorize: heading-ta.has-hover ? Theme.text : Theme.text-muted;
-                    transform-rotation: root.minimized ? 180deg : 0deg;
-                    animate transform-rotation { duration: Theme.hover; easing: Ease.standard; }
                 }
             }
             heading-ta := TouchArea {

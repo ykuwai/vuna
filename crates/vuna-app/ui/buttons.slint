@@ -3,6 +3,7 @@
 // the caller, so `@tr` keeps the caller's component as its context.
 
 import { Theme, Ease } from "theme.slint";
+import { Icon } from "icons.slint";
 import { Tip } from "tip.slint";
 import { ClickIntent } from "intent.slint";
 
@@ -97,10 +98,9 @@ export component Chip inherits Rectangle {
         padding-left: Theme.pad-control;
         padding-right: Theme.pad-control;
         spacing: Theme.gap-s;
-        if root.icon.width > 0 && !root.icon-after: Image {
+        if root.icon.width > 0 && !root.icon-after: Icon {
             source: root.icon;
-            width: 18px;
-            height: 18px;
+            size: 18px;
             y: (parent.height - 18px) / 2;
             colorize: root.ink;
         }
@@ -118,10 +118,9 @@ export component Chip inherits Rectangle {
             font-weight: 600;
             vertical-alignment: center;
         }
-        if root.icon.width > 0 && root.icon-after: Image {
+        if root.icon.width > 0 && root.icon-after: Icon {
             source: root.icon;
-            width: 18px;
-            height: 18px;
+            size: 18px;
             y: (parent.height - 18px) / 2;
             colorize: root.ink;
         }
@@ -213,10 +212,9 @@ export component PillButton inherits Rectangle {
     row := HorizontalLayout {
         alignment: root.icon.width > 0 || root.trailing-icon.width > 0 ? LayoutAlignment.center : LayoutAlignment.stretch;
         spacing: root.gap;
-        if root.icon.width > 0: Image {
+        if root.icon.width > 0: Icon {
             source: root.icon;
-            width: root.icon-size;
-            height: root.icon-size;
+            size: root.icon-size;
             y: (parent.height - root.icon-size) / 2;
             colorize: root.content;
         }
@@ -228,10 +226,9 @@ export component PillButton inherits Rectangle {
             horizontal-alignment: root.icon.width > 0 || root.trailing-icon.width > 0 ? TextHorizontalAlignment.left : TextHorizontalAlignment.center;
             vertical-alignment: center;
         }
-        if root.trailing-icon.width > 0: Image {
+        if root.trailing-icon.width > 0: Icon {
             source: root.trailing-icon;
-            width: root.icon-size;
-            height: root.icon-size;
+            size: root.icon-size;
             y: (parent.height - root.icon-size) / 2;
             colorize: root.content;
         }
@@ -274,10 +271,9 @@ export component RoundIconButton inherits Rectangle {
     background: root.over ? (ta.has-hover ? Theme.over-button-hover : Theme.over-button)
         : root.enabled && ta.has-hover ? Theme.hover-strong : transparent;
     animate opacity { duration: Theme.hover; easing: Ease.decelerate; }
-    Image {
+    Icon {
         source: root.icon;
-        width: root.icon-size;
-        height: root.icon-size;
+        size: root.icon-size;
         colorize: root.over ? Theme.over-fg : !root.enabled ? Theme.text-muted.transparentize(60%) : ta.has-hover ? Theme.text : root.tint;
     }
     ta := ClickArea {
@@ -309,10 +305,9 @@ export component Badge inherits Rectangle {
     row := HorizontalLayout {
         alignment: center;
         spacing: Theme.gap-xs;
-        if root.icon.width > 0: Image {
+        if root.icon.width > 0: Icon {
             source: root.icon;
-            width: root.icon-size;
-            height: root.icon-size;
+            size: root.icon-size;
             y: (parent.height - root.icon-size) / 2;
             colorize: Theme.over-fg;
         }

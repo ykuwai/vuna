@@ -4,7 +4,7 @@
 // which sit over the cover and under the badge.
 
 import { Theme, Ease } from "theme.slint";
-import { Icons } from "icons.slint";
+import { Icon, Icons } from "icons.slint";
 import { Badge, BadgeSize } from "buttons.slint";
 import { HighlightLayer } from "preview.slint";
 
@@ -48,10 +48,9 @@ export component VideoThumb inherits Rectangle {
         border-color: Theme.accent-ink;
         clip: true;
         background: Theme.surface-raised;
-        if !root.has-picture: Image {
+        if !root.has-picture: Icon {
             source: Icons.movie;
-            width: root.placeholder-size;
-            height: root.placeholder-size;
+            size: root.placeholder-size;
             colorize: Theme.glyph-faint;
         }
         if root.has-picture: Image {

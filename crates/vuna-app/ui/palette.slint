@@ -7,7 +7,7 @@
 // this file only draws them and forwards the keys.
 
 import { Theme, Ease } from "theme.slint";
-import { Icons } from "icons.slint";
+import { Icon, Icons } from "icons.slint";
 
 export struct PaletteCommand {
     id: string,
@@ -135,10 +135,9 @@ component PaletteRowView inherits Rectangle {
             padding-left: Theme.pad-control;
             padding-right: Theme.pad-control;
             spacing: Theme.gap-l;
-            Image {
+            Icon {
                 source: root.item.icon;
-                width: 18px;
-                height: 18px;
+                size: 18px;
                 y: (parent.height - 18px) / 2;
                 colorize: root.selected ? Theme.accent-ink : Theme.text-muted;
             }
@@ -247,10 +246,9 @@ export component CommandPalette inherits Rectangle {
                     padding-left: 18px;
                     padding-right: 16px;
                     spacing: Theme.gap-l;
-                    Image {
+                    Icon {
                         source: Icons.search;
-                        width: 18px;
-                        height: 18px;
+                        size: 18px;
                         y: (parent.height - 18px) / 2;
                         colorize: Theme.text-muted;
                     }
