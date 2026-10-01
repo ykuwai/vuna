@@ -157,9 +157,7 @@ mod tests {
     use notify::event::{DataChange, MetadataKind};
 
     fn media(p: &Path) -> bool {
-        p.extension()
-            .and_then(|e| e.to_str())
-            .is_some_and(|e| ["mp4", "mkv"].contains(&e.to_lowercase().as_str()))
+        crate::folder::is_video_file(p)
     }
 
     fn roots() -> Vec<PathBuf> {

@@ -6,10 +6,6 @@ use anyhow::{Context, Result, bail};
 use std::path::PathBuf;
 use std::process::Command;
 
-const MIME_TYPES: &str = "video/mp4;video/x-matroska;video/webm;video/quicktime;video/x-msvideo;\
-video/x-ms-wmv;video/x-flv;video/mp2t;video/mpeg;video/ogg;video/3gpp;application/x-matroska;\
-video/dv;video/3gpp2;application/mxf;application/vnd.ms-asf;video/x-ms-asf;";
-
 pub fn install() -> Result<()> {
     if !cfg!(target_os = "linux") {
         bail!("install-desktop is for Linux; Windows and macOS get their icon from the app bundle");
@@ -47,6 +43,7 @@ pub fn install() -> Result<()> {
     let apps = data.join("applications");
     std::fs::create_dir_all(&apps)?;
     let desktop = apps.join("vuna.desktop");
+    let mime_types = vuna_core::kinds::desktop_mime_types();
     std::fs::write(
         &desktop,
         format!(
@@ -61,7 +58,7 @@ pub fn install() -> Result<()> {
              Icon=vuna\n\
              Terminal=false\n\
              Categories=AudioVideo;Video;Player;\n\
-             MimeType={MIME_TYPES}\n\
+             MimeType={mime_types}\n\
              StartupWMClass=vuna\n\
              StartupNotify=true\n",
             exe.display()

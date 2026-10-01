@@ -8,7 +8,7 @@
 //! inserting and removing the changed paths ([`apply`]); only without it does the index age
 //! and get walked again (and as a safety net, after half an hour anyway).
 
-use crate::app::is_video_file;
+use crate::folder::is_video_file;
 use crate::folder::{
     canonical, file_name, natural_cmp, now_secs, outermost, stem_title, title_or_name,
 };

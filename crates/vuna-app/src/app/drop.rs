@@ -5,9 +5,10 @@
 //! winit tells us what is being dragged (`HoveredFile`, one event per path) but not where the
 //! pointer is, so the whole window is one drop target; the feedback says what will happen.
 
-use super::{App, SUBTITLE_EXTENSIONS, has_extension, is_video_file};
+use super::{App, SUBTITLE_EXTENSIONS, has_extension};
 use crate::Strings;
 use crate::codes::{DropMode, Section, idx};
+use crate::folder::is_video_file;
 use crate::home::Page;
 use slint::ComponentHandle;
 use slint::winit_030::WinitWindowAccessor;

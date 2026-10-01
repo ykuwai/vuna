@@ -3,6 +3,7 @@
 
 pub mod appearance;
 pub mod command;
+pub mod kinds;
 pub mod media;
 pub mod records;
 pub mod seek;

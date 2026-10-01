@@ -61,7 +61,7 @@ impl Default for Settings {
     fn default() -> Self {
         Settings {
             is_media: |p| crate::folder::is_media_file(p, crate::folder::active_media_kinds()),
-            is_media_file: crate::app::is_video_file,
+            is_media_file: |p| crate::folder::is_media_file(p, crate::folder::active_media_kinds()),
             allowed: |p| !crate::volumes::is_released(p),
             // `VUNA_WATCH_BUDGET` lets a test make the folder budget run out on a small tree.
             budget: std::env::var("VUNA_WATCH_BUDGET")
@@ -612,9 +612,7 @@ mod tests {
     use std::sync::mpsc::Receiver;
 
     fn is_clip(p: &Path) -> bool {
-        p.extension()
-            .and_then(|e| e.to_str())
-            .is_some_and(|e| ["mp4", "mkv"].contains(&e))
+        crate::folder::is_video_file(p)
     }
 
     fn quick() -> Settings {

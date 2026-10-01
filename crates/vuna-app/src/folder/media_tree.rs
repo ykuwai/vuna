@@ -701,10 +701,7 @@ mod tests {
         };
         assert_eq!(names(V), ["only-video"]);
         assert_eq!(names(p), ["only-probe/x"]);
-        assert_eq!(
-            names(MediaKinds::ALL_VISUAL),
-            ["only-probe/x", "only-video"]
-        );
+        assert_eq!(names(V.union(p)), ["only-probe/x", "only-video"]);
         assert!(is_media_file(&only_probe.join("x/a.probe"), p));
         assert!(!is_media_file(&only_probe.join("x/a.probe"), V));
     }

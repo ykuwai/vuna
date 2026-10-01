@@ -121,10 +121,10 @@ pub fn renamed_file_name(old: &Path, typed: &str, windows: bool) -> Result<Strin
         .extension()
         .and_then(|e| e.to_str())
         .is_some_and(|e| {
-            crate::VIDEO_EXTENSIONS
-                .iter()
-                .chain(SUBTITLE_EXTENSIONS)
-                .any(|v| v.eq_ignore_ascii_case(e))
+            crate::folder::kinds::is_media_extension(e)
+                || SUBTITLE_EXTENSIONS
+                    .iter()
+                    .any(|v| v.eq_ignore_ascii_case(e))
         });
     Ok(if has_media_extension {
         typed.to_owned()

@@ -52,17 +52,6 @@ use vuna_library::Library;
 
 slint::include_modules!();
 
-/// Every file extension vuna treats as a video: the single list behind folder listings, search,
-/// the duplicate finder, drops and the open dialog's filter. Call sites that look at a file on
-/// disk go through `app::is_video_file`, which also sniffs `mod` (see there).
-pub const VIDEO_EXTENSIONS: &[&str] = &[
-    "mp4", "m4v", "mkv", "webm", "mov", "avi", "wmv", "flv", "ts", "m2ts", "mts", "mpg", "mpeg",
-    "vob", "ogv", "3gp", "divx", "rmvb",
-    // Camcorders and broadcast: HDV (m2t), DV, JVC and Panasonic (mod, tod), MXF, 3GPP2, ASF
-    // and Flash video.
-    "m2t", "dv", "mod", "tod", "mxf", "3g2", "asf", "f4v",
-];
-
 /// `vuna mcp`: a standard stdio MCP server for AI assistants (Claude Code etc.). It relays to
 /// the running vuna window, starting vuna if needed. Nothing may be printed to stdout here: it
 /// carries the protocol.
@@ -241,44 +230,6 @@ fn parse_args(args: impl Iterator<Item = std::ffi::OsString>) -> (Vec<PathBuf>, 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn video_extension_list_is_clean_and_covers_camcorders() {
-        for (i, e) in VIDEO_EXTENSIONS.iter().enumerate() {
-            assert_eq!(*e, e.to_ascii_lowercase(), "{e} must be lower case");
-            assert!(!VIDEO_EXTENSIONS[..i].contains(e), "{e} is listed twice");
-        }
-        // AVCHD, HDV, DV, XAVC S, JVC and Panasonic, MXF and the containers around them.
-        for e in [
-            "mts", "m2ts", "m2t", "dv", "mod", "tod", "mxf", "3g2", "asf", "f4v", "mp4",
-        ] {
-            assert!(VIDEO_EXTENSIONS.contains(&e), "{e} is missing");
-        }
-        // Audio, images and things people keep next to their videos are not videos.
-        for e in ["mp3", "flac", "jpg", "png", "srt", "txt", "wtv", "y4m"] {
-            assert!(!VIDEO_EXTENSIONS.contains(&e), "{e} must not be listed");
-        }
-    }
-
-    #[test]
-    fn mod_files_are_videos_only_when_they_start_like_mpeg() {
-        let dir = std::env::temp_dir().join(format!("vuna-mod-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let camcorder = dir.join("MOV001.MOD");
-        std::fs::write(&camcorder, [0, 0, 1, 0xBA, 0x44, 0, 4, 0]).unwrap();
-        let tracker = dir.join("song.mod");
-        std::fs::write(&tracker, b"my cool tune\0\0\0\0\0\0\0\0").unwrap();
-        let tiny = dir.join("tiny.mod");
-        std::fs::write(&tiny, [0, 0]).unwrap();
-        assert!(app::is_video_file(&camcorder));
-        assert!(!app::is_video_file(&tracker));
-        assert!(!app::is_video_file(&tiny));
-        assert!(!app::is_video_file(&dir.join("missing.mod")));
-        // Other extensions are decided by the name alone, in any case.
-        assert!(app::is_video_file(&dir.join("00001.MTS")));
-        assert!(!app::is_video_file(&dir.join("notes.txt")));
-        let _ = std::fs::remove_dir_all(&dir);
-    }
 
     #[test]
     fn new_window_flag_is_not_a_file() {

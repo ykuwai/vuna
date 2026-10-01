@@ -9,7 +9,7 @@
 
 mod text;
 
-use crate::app::is_video_file;
+use crate::folder::is_video_file;
 use crate::folder::{canonical, outermost};
 use crate::sync::MutexExt;
 use std::collections::{HashMap, HashSet, VecDeque};

@@ -345,7 +345,10 @@ impl App {
         let ui = self.ui();
         let strings = ui.global::<crate::Strings>();
         let dialog = rfd::AsyncFileDialog::new()
-            .add_filter(strings.get_video_files().as_str(), crate::VIDEO_EXTENSIONS)
+            .add_filter(
+                strings.get_video_files().as_str(),
+                &crate::folder::MediaKinds::VIDEO.extensions(),
+            )
             .add_filter(strings.get_all_files().as_str(), &["*"]);
         let queue = self.open_queue.clone();
         self.pick(
