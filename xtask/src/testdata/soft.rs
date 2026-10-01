@@ -2,9 +2,9 @@
 //! between shots of nine places, but every picture is a muted, single-tinted grey pattern, so a
 //! place keeps one palette, the cuts inside a place change only the layout and the brightness
 //! a little, and the places differ by a rotation of the tint. The significances of its cuts are
-//! 0.06 to 0.63 with a median of about 0.2, far below what a clip of unrelated test patterns
-//! scores (D-093 asked 0.45 of a 20 minute video and found no chapter at all here). The chapters
-//! are the nine places, so the detector should find roughly eight changes of place.
+//! 0.10 to 0.60 with a median of 0.22, and only a few reach 0.45 (D-093 asked 0.45 of a 20 minute
+//! video and found no chapter at all here). The places are the chapters one would wish for, but the
+//! tint steps are so small that finding about half of the eight changes is a good result.
 
 use std::path::Path;
 
@@ -20,7 +20,7 @@ const SIZE: &str = "s=320x180";
 const TOTAL: u32 = 1200;
 const PLACES: usize = 9;
 /// Hue rotation between neighbouring places, in degrees.
-const HUE_STEP: usize = 75;
+const HUE_STEP: usize = 45;
 
 /// Shot lengths in seconds (8 to 15), 104 shots that add up to [`TOTAL`].
 fn shots() -> Vec<u32> {

@@ -201,7 +201,7 @@ fn soft_cuts_in_long_footage_still_make_chapters() {
         "chapter starts {:?}",
         s.cuts
     );
-    // Most changes of place are found (a keyframe can come up to 10 s after the cut).
+    // Some changes of place are found (a keyframe can come up to 10 s after the cut).
     let found = places
         .iter()
         .filter(|&&p| s.cuts.iter().any(|&c| (c - p).abs() <= 12.0))
