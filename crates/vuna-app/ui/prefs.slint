@@ -2,7 +2,7 @@
 
 import { Tip, TipState } from "tip.slint";
 import { Theme, Ease } from "theme.slint";
-import { Icons } from "icons.slint";
+import { Icon, Icons } from "icons.slint";
 import { PillButton, PillKind, RoundIconButton } from "buttons.slint";
 import { ModalSheet } from "modal.slint";
 
@@ -205,10 +205,9 @@ component ThemeChoice inherits VerticalLayout {
     HorizontalLayout {
         alignment: center;
         spacing: Theme.gap-s;
-        Image {
+        Icon {
             source: root.icon;
-            width: 16px;
-            height: 16px;
+            size: 16px;
             y: (parent.height - 16px) / 2;
             colorize: root.selected ? Theme.accent-ink : Theme.text-muted;
         }

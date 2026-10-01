@@ -4,7 +4,7 @@
 // pointer.
 
 import { Theme } from "theme.slint";
-import { Icons } from "icons.slint";
+import { Icon, Icons } from "icons.slint";
 import { NavTouch } from "buttons.slint";
 import { VideoThumb } from "thumb.slint";
 
@@ -112,10 +112,9 @@ export component SuggestPopup inherits Rectangle {
                 spacing: Theme.gap-l;
                 Rectangle {
                     width: 64px;
-                    Image {
+                    Icon {
                         source: Icons.search;
-                        width: 18px;
-                        height: 18px;
+                        size: 18px;
                         colorize: Theme.icon-muted;
                     }
                 }

@@ -2,7 +2,7 @@
 // bezel after a shortcut, and the note that an AI assistant made a change.
 
 import { Ease, Theme } from "theme.slint";
-import { Icons } from "icons.slint";
+import { Icon, Icons } from "icons.slint";
 import { VideoDrag } from "preview.slint";
 
 export component Toasts inherits Rectangle {
@@ -45,10 +45,9 @@ export component Toasts inherits Rectangle {
                     source: VideoDrag.thumb;
                     image-fit: cover;
                 }
-                if !VideoDrag.has-thumb: Image {
+                if !VideoDrag.has-thumb: Icon {
                     source: Icons.movie;
-                    width: 26px;
-                    height: 26px;
+                    size: 26px;
                     colorize: Theme.glyph-faint;
                 }
             }
@@ -81,10 +80,9 @@ export component Toasts inherits Rectangle {
         background: Theme.over-bezel;
         opacity: self.on ? 1 : 0;
         animate opacity { duration: self.on ? 60ms : 500ms; easing: Ease.decelerate; }
-        Image {
+        Icon {
             source: root.bezel-icon;
-            width: 36px;
-            height: 36px;
+            size: 36px;
             colorize: Theme.over-fg;
         }
     }
@@ -138,10 +136,9 @@ export component Toasts inherits Rectangle {
             padding-left: Theme.pad-control;
             padding-right: Theme.pad-control;
             spacing: Theme.gap-m;
-            Image {
+            Icon {
                 source: Icons.assistant;
-                width: 16px;
-                height: 16px;
+                size: 16px;
                 y: (parent.height - 16px) / 2;
                 colorize: Theme.accent;
             }

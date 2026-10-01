@@ -4,7 +4,7 @@
 import { Badge, BadgeSize, NavTouch } from "buttons.slint";
 import { CardLayout, Ease, Theme } from "theme.slint";
 import { Crumb, FolderTile } from "types.slint";
-import { Icons } from "icons.slint";
+import { Icon, Icons } from "icons.slint";
 
 // A subfolder, drawn like a YouTube playlist: a stack of sheets behind its first video, with
 // the count on the cover. The stack fans out a little on hover.
@@ -46,10 +46,9 @@ export component FolderCard inherits Rectangle {
                 border-radius: Theme.radius-card;
                 clip: true;
                 background: @linear-gradient(145deg, Theme.cover-top 0%, Theme.cover-bottom 100%);
-                if !root.tile.has-thumb: Image {
+                if !root.tile.has-thumb: Icon {
                     source: Icons.folder;
-                    width: 44px;
-                    height: 44px;
+                    size: 44px;
                     colorize: root.hovered ? Theme.accent-ink.transparentize(30%) : Theme.glyph-ghost;
                     animate colorize { duration: Theme.hover; }
                 }
@@ -129,10 +128,9 @@ export component Breadcrumb inherits HorizontalLayout {
         spacing: 2px;
         // The page's own name gives way first when the row runs out of room.
         horizontal-stretch: i == root.crumbs.length - 1 ? 1 : 0;
-        if i > 0: Image {
+        if i > 0: Icon {
             source: Icons.chevron-right;
-            width: 22px;
-            height: 22px;
+            size: 22px;
             y: (parent.height - 22px) / 2;
             colorize: Theme.text-muted;
         }
@@ -179,12 +177,11 @@ export component HiddenFold inherits Rectangle {
         height: 1px;
         background: Theme.divider;
     }
-    Image {
+    Icon {
         x: 0;
         y: (root.height - self.height) / 2;
         source: root.open ? Icons.expand-less : Icons.expand-more;
-        width: 20px;
-        height: 20px;
+        size: 20px;
         colorize: fold-ta.has-hover ? Theme.text : Theme.text-muted;
     }
     label := Text {

@@ -2,7 +2,7 @@
 // rename field and its little buttons.
 
 import { RoundIconButton, NavTouch } from "buttons.slint";
-import { Icons } from "icons.slint";
+import { Icon, Icons } from "icons.slint";
 import { PreviewGate, PreviewState, VideoDrag } from "preview.slint";
 import { Theme } from "theme.slint";
 import { Tip } from "tip.slint";
@@ -208,11 +208,10 @@ export component PanelRow inherits Rectangle {
                 height: 22px;
                 border-radius: self.height / 2;
                 background: star-ta-f.has-hover ? Theme.over-button-hover : Theme.over-button;
-                Image {
+                Icon {
                     source: root.item.favorite || star-ta-f.has-hover ? Icons.star
                         : root.item.mine ? Icons.bookmark : Icons.bookmark-outline;
-                    width: 14px;
-                    height: 14px;
+                    size: 14px;
                     colorize: root.item.favorite ? Theme.star-ink
                         : star-ta-f.has-hover ? Theme.star-hint
                         : root.item.mine ? Theme.accent : Theme.over-text-soft;
@@ -263,11 +262,10 @@ export component PanelRow inherits Rectangle {
                 x: -2px;
                 border-radius: self.height / 2;
                 background: star-ta.has-hover ? Theme.well-hover : transparent;
-                Image {
+                Icon {
                     source: root.item.favorite || star-ta.has-hover ? Icons.star
                         : root.item.mine ? Icons.bookmark : Icons.bookmark-outline;
-                    width: 16px;
-                    height: 16px;
+                    size: 16px;
                     colorize: root.item.favorite ? Theme.star-ink
                         : star-ta.has-hover ? Theme.star-hint
                         : root.item.mine ? Theme.accent-ink : Theme.mark;
@@ -398,10 +396,9 @@ export component PanelRow inherits Rectangle {
         x: 3px;
         width: 20px;
         height: parent.height;
-        Image {
+        Icon {
             source: Icons.grip;
-            width: 18px;
-            height: 18px;
+            size: 18px;
             colorize: grip.pressed || root.lifted ? Theme.text : Theme.text-muted;
             opacity: grip.pressed || root.lifted || root.hovered ? 1 : 0.4;
             animate opacity { duration: Theme.quick; }

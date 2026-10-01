@@ -7,7 +7,7 @@
 // it because focus is in the field.
 
 import { Theme } from "theme.slint";
-import { Icons } from "icons.slint";
+import { Icon, Icons } from "icons.slint";
 import { Tip } from "tip.slint";
 
 export component SearchBox inherits Rectangle {
@@ -157,10 +157,9 @@ export component SearchBox inherits Rectangle {
         height: 24px;
         border-radius: self.height / 2;
         background: clear-ta.has-hover ? Theme.pressed : transparent;
-        Image {
+        Icon {
             source: Icons.close;
-            width: 14px;
-            height: 14px;
+            size: 14px;
             colorize: Theme.text;
         }
         clear-ta := TouchArea {
@@ -186,10 +185,9 @@ export component SearchBox inherits Rectangle {
         border-radius: root.btn / 2;
         background: go-ta.has-hover && !(root.compact && !root.active) ? Theme.hover-strong : transparent;
         animate background { duration: Theme.quick; }
-        Image {
+        Icon {
             source: Icons.search;
-            width: 20px;
-            height: 20px;
+            size: 20px;
             colorize: root.active || go-ta.has-hover ? Theme.text : Theme.icon-muted;
         }
         go-ta := TouchArea {

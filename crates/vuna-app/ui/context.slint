@@ -4,7 +4,7 @@
 
 import { Theme, Ease } from "theme.slint";
 import { ClickArea } from "buttons.slint";
-import { Icons } from "icons.slint";
+import { Icon, Icons } from "icons.slint";
 
 export struct ContextItem {
     action: string,
@@ -41,10 +41,9 @@ component MenuRow inherits Rectangle {
         padding-left: 10px;
         padding-right: 14px;
         spacing: Theme.gap-l;
-        Image {
+        Icon {
             source: root.checked ? Icons.check : root.icon;
-            width: 18px;
-            height: 18px;
+            size: 18px;
             y: (parent.height - 18px) / 2;
             colorize: root.checked ? root.colors.accent : root.colors.text;
         }

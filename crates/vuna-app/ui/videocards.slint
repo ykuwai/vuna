@@ -4,7 +4,7 @@
 import { Badge, BadgeSize, NavTouch, RoundIconButton } from "buttons.slint";
 import { CardEdit, PreviewGate, PreviewState, VideoDrag } from "preview.slint";
 import { CardLayout, Ease, Theme, WindowResize } from "theme.slint";
-import { Icons } from "icons.slint";
+import { Icon, Icons } from "icons.slint";
 import { RecentItem } from "types.slint";
 import { VideoThumb } from "thumb.slint";
 
@@ -754,10 +754,9 @@ export component SearchRow inherits Rectangle {
             }
             HorizontalLayout {
                 spacing: Theme.gap-s;
-                Image {
+                Icon {
                     source: Icons.folder;
-                    width: 14px;
-                    height: 14px;
+                    size: 14px;
                     y: (parent.height - 14px) / 2;
                     colorize: Theme.text-muted;
                 }

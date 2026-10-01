@@ -3,7 +3,7 @@
 
 import { Badge, BadgeSize, RoundIconButton, NavTouch } from "buttons.slint";
 import { Theme, Ease, WindowResize, CardLayout } from "theme.slint";
-import { Icons } from "icons.slint";
+import { Icon, Icons } from "icons.slint";
 import { VideoDrag } from "preview.slint";
 
 export struct PlaylistTile {
@@ -115,10 +115,9 @@ component PlaylistCard inherits Rectangle {
                 drop-shadow-blur: root.lifted ? 28px : 0px;
                 drop-shadow-offset-y: root.lifted ? 10px : 0px;
                 drop-shadow-color: root.lifted ? Theme.shadow-lift : transparent;
-                if !root.tile.has-thumb: Image {
+                if !root.tile.has-thumb: Icon {
                     source: Icons.playlist;
-                    width: 48px;
-                    height: 48px;
+                    size: 48px;
                     colorize: Theme.glyph-ghost;
                 }
                 if root.tile.has-thumb: Image {
@@ -138,10 +137,9 @@ component PlaylistCard inherits Rectangle {
                     spacing: Theme.gap-s;
                     opacity: root.on-cover && root.tile.count != "" && !root.lifted ? 1 : 0;
                     animate opacity { duration: Theme.hover; easing: Ease.standard; }
-                    Image {
+                    Icon {
                         source: Icons.play;
-                        width: 24px;
-                        height: 24px;
+                        size: 24px;
                         y: (parent.height - 24px) / 2;
                         colorize: Theme.over-fg;
                     }
@@ -268,10 +266,9 @@ component NewPlaylistCard inherits Rectangle {
                     height: self.d;
                     border-radius: self.d / 2;
                     background: Theme.accent-fill;
-                    Image {
+                    Icon {
                         source: Icons.add;
-                        width: parent.d * 0.55;
-                        height: parent.d * 0.55;
+                        size: parent.d * 0.55;
                         colorize: Theme.on-accent;
                     }
                 }

@@ -3,7 +3,7 @@
 // the user picks one.
 
 import { Theme } from "theme.slint";
-import { Icons } from "icons.slint";
+import { Icon, Icons } from "icons.slint";
 import { ClickArea, PillButton, PillKind } from "buttons.slint";
 
 // "Downloads  +": adds the folder to the sidebar and shows it.
@@ -20,10 +20,9 @@ component FolderChip inherits Rectangle {
     row := HorizontalLayout {
         alignment: center;
         spacing: Theme.gap-m;
-        Image {
+        Icon {
             source: Icons.folder;
-            width: 18px;
-            height: 18px;
+            size: 18px;
             y: (parent.height - 18px) / 2;
             colorize: Theme.text-muted;
         }
@@ -33,10 +32,9 @@ component FolderChip inherits Rectangle {
             font-size: Theme.font-label;
             vertical-alignment: center;
         }
-        Image {
+        Icon {
             source: Icons.add;
-            width: 18px;
-            height: 18px;
+            size: 18px;
             y: (parent.height - 18px) / 2;
             colorize: ta.has-hover ? Theme.accent-ink : Theme.text-muted;
         }

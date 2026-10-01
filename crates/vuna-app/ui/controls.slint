@@ -2,7 +2,7 @@
 
 import { Theme, Ease } from "theme.slint";
 import { ClickArea } from "buttons.slint";
-import { Icons } from "icons.slint";
+import { Icon, Icons } from "icons.slint";
 import { Tip } from "tip.slint";
 
 // The soft highlight of a control on a plate: a pill inset by 4px, like YouTube's.
@@ -50,10 +50,9 @@ export component IconButton inherits Rectangle {
     HorizontalLayout {
         alignment: center;
         spacing: Theme.gap-xs;
-        Image {
+        Icon {
             source: root.icon;
-            width: root.icon-size;
-            height: root.icon-size;
+            size: root.icon-size;
             y: (parent.height - root.icon-size) / 2;
             colorize: Theme.over-fg;
         }
@@ -189,10 +188,9 @@ export component AutoplaySwitch inherits Rectangle {
         background: root.on ? Theme.over-fg : Theme.over-text-muted;
         drop-shadow-blur: 3px;
         drop-shadow-color: Theme.over-shadow-soft;
-        Image {
+        Icon {
             source: Icons.play;
-            width: 14px;
-            height: 14px;
+            size: 14px;
             colorize: Theme.video;
         }
     }

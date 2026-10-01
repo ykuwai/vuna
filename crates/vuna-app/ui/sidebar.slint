@@ -2,7 +2,7 @@
 // Expanded on Home; while a video plays it defaults to a slim icon rail (≡ expands it).
 
 import { Theme, Ease } from "theme.slint";
-import { Icons } from "icons.slint";
+import { Icon, Icons } from "icons.slint";
 import { Tip, TipState } from "tip.slint";
 import { ClickArea, NavTouch, RoundIconButton } from "buttons.slint";
 import { VideoDrag } from "preview.slint";
@@ -41,10 +41,9 @@ component NavItem inherits Rectangle {
     HorizontalLayout {
         padding-left: 15px;
         spacing: Theme.gap-xl;
-        Image {
+        Icon {
             source: root.active || root.icon-off.width == 0 ? root.icon : root.icon-off;
-            width: 22px;
-            height: 22px;
+            size: 22px;
             y: (parent.height - 22px) / 2;
             colorize: root.active ? Theme.accent-ink : Theme.text;
         }
@@ -109,14 +108,11 @@ component TreeRow inherits Rectangle {
             width: root.collapsed ? 0px : 22px;
             animate width { duration: Theme.hover; easing: Ease.standard; }
             clip: true;
-            chevron := Image {
+            chevron := Icon {
                 visible: root.folder.has-children;
-                source: Icons.chevron-right;
-                width: 18px;
-                height: 18px;
+                source: root.folder.expanded ? Icons.expand-more : Icons.chevron-right;
+                size: 18px;
                 colorize: Theme.text-muted;
-                transform-rotation: root.folder.expanded ? 90deg : 0deg;
-                animate transform-rotation { duration: Theme.hover; easing: Ease.standard; }
             }
             chev-ta := TouchArea {
                 mouse-cursor: MouseCursor.pointer;
@@ -135,10 +131,9 @@ component TreeRow inherits Rectangle {
                 side: 1;
             }
         }
-        Image {
+        Icon {
             source: Icons.folder;
-            width: 20px;
-            height: 20px;
+            size: 20px;
             y: (parent.height - 20px) / 2;
             colorize: root.folder.active ? Theme.accent-ink : Theme.text-muted;
         }
@@ -271,10 +266,9 @@ component IncomingRow inherits Rectangle {
     HorizontalLayout {
         padding-left: root.collapsed ? 15px : 30px;
         spacing: Theme.gap-xs;
-        Image {
+        Icon {
             source: Icons.new-folder;
-            width: 20px;
-            height: 20px;
+            size: 20px;
             y: (parent.height - 20px) / 2;
             colorize: Theme.accent-ink;
         }
@@ -442,10 +436,9 @@ export component AppSidebar inherits Rectangle {
                             font-weight: 600;
                             vertical-alignment: center;
                         }
-                        Image {
+                        Icon {
                             source: Icons.chevron-right;
-                            width: 16px;
-                            height: 16px;
+                            size: 16px;
                             y: (parent.height - 16px) / 2;
                             colorize: heading-ta.has-hover ? Theme.text : Theme.text-muted;
                         }
@@ -469,10 +462,9 @@ export component AppSidebar inherits Rectangle {
                     border-radius: self.height / 2;
                     background: new-ta.pressed ? Theme.pressed : new-ta.has-hover ? Theme.hover-strong : transparent;
                     animate background { duration: Theme.quick; }
-                    Image {
+                    Icon {
                         source: Icons.add;
-                        width: 18px;
-                        height: 18px;
+                        size: 18px;
                         colorize: new-ta.has-hover ? Theme.text : Theme.text-muted;
                     }
                     new-ta := TouchArea {
@@ -572,10 +564,9 @@ export component AppSidebar inherits Rectangle {
                 border-radius: self.height / 2;
                 background: plus-ta.pressed ? Theme.pressed : plus-ta.has-hover ? Theme.hover-fill : transparent;
                 animate background { duration: Theme.quick; }
-                Image {
+                Icon {
                     source: Icons.add;
-                    width: 18px;
-                    height: 18px;
+                    size: 18px;
                     colorize: plus-ta.has-hover ? Theme.text : Theme.text-muted;
                 }
                 plus-ta := TouchArea {
