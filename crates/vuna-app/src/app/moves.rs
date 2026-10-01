@@ -33,7 +33,7 @@ impl App {
     pub fn move_tab_to_new_window(&mut self, id: TabId, at: Option<(i32, i32)>) {
         // The only tab of a window has nowhere to go, and closing it here would quit the app
         // before the new window opened.
-        if self.strip_order().len() < 2 {
+        if !tabdrag::can_open_new_window(self.strip_order().len()) {
             return;
         }
         let start = if let Some(video) = self.take_video_tab(id) {

@@ -93,6 +93,13 @@ pub fn seq_for_insert(others: &[u64], at: usize, next: u64) -> u64 {
     others.get(at).copied().unwrap_or(next)
 }
 
+/// Whether a tab may leave its window for a new one: not the only tab, which would only clone
+/// it (and closing it first would end the app before the new window opened, D-088). Over
+/// another window's strip the only tab may still go: the window closes, the app stays.
+pub fn can_open_new_window(tabs_in_window: usize) -> bool {
+    tabs_in_window >= 2
+}
+
 /// What the pointer shape should become.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum CursorChange {
@@ -328,6 +335,14 @@ mod tests {
         assert_eq!(seq_for_insert(&others, 4, 7), 7);
         assert_eq!(seq_for_insert(&others, 99, 7), 7);
         assert_eq!(seq_for_insert(&[], 0, 1), 1);
+    }
+
+    #[test]
+    fn the_only_tab_never_makes_a_new_window() {
+        assert!(!can_open_new_window(0));
+        assert!(!can_open_new_window(1));
+        assert!(can_open_new_window(2));
+        assert!(can_open_new_window(9));
     }
 
     #[test]

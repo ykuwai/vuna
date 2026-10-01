@@ -797,6 +797,18 @@ mod tests {
     }
 
     #[test]
+    fn windows_are_named_by_number_and_front_tab() {
+        let name = |n: usize| format!("Window {n}");
+        let items = window_choices(vec![(1, 7, "a.mp4".into()), (3, 9, String::new())], name);
+        let texts: Vec<_> = items.iter().map(|i| i.text.to_string()).collect();
+        assert_eq!(texts, ["Window 1  a.mp4", "Window 3"]);
+        assert_eq!(items[0].arg, 7);
+        assert_eq!(items[1].arg, 9);
+        assert!(items.iter().all(|i| i.action == "move-to-window-pick"));
+        assert!(window_choices(Vec::new(), name).is_empty());
+    }
+
+    #[test]
     fn a_divider_only_after_something() {
         assert!(!divided(MenuAction::NewTab, true).separator);
         assert!(divided(MenuAction::NewTab, false).separator);
