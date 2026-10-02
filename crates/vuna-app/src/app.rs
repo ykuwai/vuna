@@ -779,9 +779,10 @@ impl App {
         });
     }
 
-    /// Before quitting: save every tab.
+    /// Before quitting: save every tab, stop a running export.
     pub fn shutdown(&mut self) {
         self.save_position(true);
+        self.video_edit_stop();
     }
 
     /// Disposes of closed tabs; call with the window's GL context current. Tabs closed less than

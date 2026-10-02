@@ -37,7 +37,7 @@ import { DropOverlay } from "dropoverlay.slint";
 import { Toasts } from "toasts.slint";
 import { PhotoViewer, PhotoState, PhotoRow } from "photoview.slint";
 import { ScrollKeys } from "scrollkeys.slint";
-import { EditPanel, VideoEditState, EditSegment, EditThumb, EditMark } from "videoedit.slint";
+import { EditPanel, ExportStopConfirm, VideoEditState, EditSegment, EditThumb, EditMark } from "videoedit.slint";
 // Inter for Latin letters and digits (times, sizes, names); characters it lacks (Japanese)
 // come from the system's fonts as before. SIL Open Font License, see assets/fonts.
 import "../../../assets/fonts/Inter-Regular.ttf";
@@ -50,7 +50,7 @@ export { Features } from "features.slint";
 export { Selection } from "selection.slint";
 export { PhotoInfoState, InfoRow } from "photoinfo.slint";
 export { SlideshowState } from "slideshow.slint";
-export { VideoEditState, EditSegment, EditThumb, EditMark } from "videoedit.slint";
+export { VideoEditState, EditSegment, EditThumb, EditMark, ExportProblem } from "videoedit.slint";
 
 export component AppWindow inherits Window {
     title: root.media-title == "" ? "vuna" : root.media-title + " — vuna";
@@ -1303,6 +1303,12 @@ export component AppWindow inherits Window {
             root.prefs-open = false;
             keys.focus();
         }
+    }
+
+    // ---- closing while an export runs: over every page and tab ----
+    if VideoEditState.stop-confirm-open: ExportStopConfirm {
+        width: root.width;
+        height: root.height;
     }
 
     // ---- command palette (Ctrl+K): frontmost of all ----

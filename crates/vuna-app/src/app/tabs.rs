@@ -554,6 +554,10 @@ impl App {
         if index >= self.tabs.len() {
             return;
         }
+        // Its video is being exported: closing would stop that, so the user is asked first.
+        if self.video_edit_hold_close(crate::edit_host::Closing::Tab(self.tabs[index].id)) {
+            return;
+        }
         // The last tab of the window: the window closes (`close_window` saves the position and
         // stops the player), no empty tab is left behind.
         if browse::closing_empties_window(&self.browse, &self.video_shown(), TabRef::Video(index)) {

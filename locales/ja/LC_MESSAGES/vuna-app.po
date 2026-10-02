@@ -72,6 +72,14 @@ msgid "This is the end"
 msgstr "最後です"
 
 msgctxt "Strings"
+msgid "The export is finished"
+msgstr "書き出しが終わりました"
+
+msgctxt "Strings"
+msgid "The export failed"
+msgstr "書き出せませんでした"
+
+msgctxt "Strings"
 msgid "Audio"
 msgstr "音声トラック"
 
@@ -3784,6 +3792,62 @@ msgstr "中止"
 msgctxt "ExportSheet"
 msgid "Start exporting"
 msgstr "書き出す"
+
+msgctxt "ExportSheet"
+msgid "It is {0} long instead of the planned {1}."
+msgstr "長さが予定の {1} ではなく {0} になっています。"
+
+msgctxt "ExportSheet"
+msgid "The sound starts {0} s after the picture."
+msgstr "音声が映像より {0} 秒遅れて始まります。"
+
+msgctxt "ExportSheet"
+msgid "The sound starts {0} s before the picture."
+msgstr "音声が映像より {0} 秒早く始まります。"
+
+msgctxt "ExportSheet"
+msgid "Some time stamps are out of order, so seeking may not be smooth."
+msgstr "時刻の順番が乱れているところがあり、シークがなめらかでないかもしれません。"
+
+msgctxt "ExportSheet"
+msgid "It may skip around {0}."
+msgstr "{0} あたりで映像か音声が途切れるかもしれません。"
+
+msgctxt "ExportSheet"
+msgid "The picture is missing."
+msgstr "映像が入っていません。"
+
+msgctxt "ExportSheet"
+msgid "Some of the sound is missing."
+msgstr "音声の一部が入っていません。"
+
+msgctxt "ExportSheet"
+msgid "The subtitles are missing."
+msgstr "字幕が入っていません。"
+
+msgctxt "ExportSheet"
+msgid "The new file could not be read back to check it."
+msgstr "確認のために新しいファイルを読み直せませんでした。"
+
+msgctxt "ExportSheet"
+msgid "A track of the original is missing."
+msgstr "元の動画にあったトラックの一部が入っていません。"
+
+msgctxt "ExportStopConfirm"
+msgid "An export is running"
+msgstr "書き出し中です"
+
+msgctxt "ExportStopConfirm"
+msgid "Closing stops the export."
+msgstr "閉じると書き出しを中止します。"
+
+msgctxt "ExportStopConfirm"
+msgid "Keep exporting"
+msgstr "続ける"
+
+msgctxt "ExportStopConfirm"
+msgid "Stop and close"
+msgstr "中止して閉じる"
 
 msgctxt "ShortcutState"
 msgid "Remove or restore the chosen part in the video editor"

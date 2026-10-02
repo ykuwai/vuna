@@ -37,6 +37,16 @@ pub enum EditKey {
     Preview,
 }
 
+/// What is being closed while an export may run: closing it stops the export, so it waits for
+/// the user's answer first.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Closing {
+    Tab(vuna_core::TabId),
+    Window,
+    /// The whole app (Cmd+Q on macOS).
+    Quit,
+}
+
 /// The video editor of one window. Empty in a build without the `edit` feature.
 #[derive(Default)]
 pub struct VideoEditSlot {
@@ -47,6 +57,17 @@ pub struct VideoEditSlot {
 /// Without the editor the window has no callbacks to connect.
 #[cfg(not(feature = "edit"))]
 pub fn wire_video_edit(_ui: &AppWindow, _app: &std::rc::Rc<std::cell::RefCell<crate::app::App>>) {}
+
+/// Removes what exports cut short by a crash or a kill left next to the user's videos, from the
+/// ledger the exports keep (the user's folders are never searched). `saved` are the sidebar's
+/// folders, which decide what may be looked at without asking (D-084).
+#[cfg(feature = "edit")]
+pub fn clean_export_leftovers(saved: Vec<std::path::PathBuf>) {
+    video::clean_leftovers(move |p| crate::volumes::auto_scan_allowed(p, &saved));
+}
+
+#[cfg(not(feature = "edit"))]
+pub fn clean_export_leftovers(_saved: Vec<std::path::PathBuf>) {}
 
 /// Without the editor its entry points do nothing.
 #[cfg(not(feature = "edit"))]
@@ -60,6 +81,13 @@ impl crate::app::App {
         false
     }
     pub fn video_edit_escape(&mut self) -> bool {
+        false
+    }
+    pub fn video_edit_hold_close(&mut self, _closing: Closing) -> bool {
+        false
+    }
+    pub fn video_edit_stop(&mut self) {}
+    pub fn video_edit_confirm_key(&mut self, _text: &str) -> bool {
         false
     }
 }

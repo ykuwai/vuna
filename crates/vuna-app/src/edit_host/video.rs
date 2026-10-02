@@ -5,12 +5,16 @@
 //! threads with the sidecar ffmpeg (`vuna-videoedit`), and wake the window when they have news.
 //! The strip's frames come from the same silent mpv thumbnailer as the chapter list.
 //! Nothing here runs while the editor is closed, and nothing polls while it is open and idle.
+//!
+//! An export belongs to its editor: closing the editor's tab or window asks first, and dropping
+//! the editor stops the export, kills ffmpeg and removes the unfinished file. The export's news
+//! is picked up on every sync of the window, whichever tab is in front.
 
-use super::{EditKey, video_edit_available};
+use super::{Closing, EditKey, video_edit_available};
 use crate::app::App;
 use crate::chapter_thumbs::ChapterThumbs;
 use crate::sync::MutexExt;
-use crate::{AppWindow, EditMark, EditSegment, EditThumb, VideoEditState};
+use crate::{AppWindow, EditMark, EditSegment, EditThumb, ExportProblem, VideoEditState};
 use slint::{ComponentHandle, ModelRc, SharedString, VecModel};
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
@@ -20,8 +24,9 @@ use std::time::{Duration, Instant, SystemTime};
 use vuna_core::{Clock, MediaId, PlayerCommand, SeekTarget, TabId};
 use vuna_videoedit::edl::{neighbour_keyframes, snap};
 use vuna_videoedit::{
-    Backend, CancelFlag, EditList, ExportError, ExportPlan, ExportRequest, ExportResult, Ffmpeg,
-    MediaIndex, PlanError, PlanOptions, PlanWarning, Precision, naming, plan,
+    Backend, CancelFlag, EditList, ExportError, ExportJob, ExportPlan, ExportRequest, ExportResult,
+    Ffmpeg, MediaIndex, PlanError, PlanOptions, PlanWarning, Precision, StreamKind, TempLedger,
+    VerifyProblem, naming, plan,
 };
 
 /// How many earlier edit lists a window keeps, so closing and reopening the editor (or coming
@@ -37,6 +42,11 @@ const SKIP_RETRY: Duration = Duration::from_millis(400);
 const TICK_ROOM: f64 = 8.0;
 /// Snapping a split to a keyframe in fast mode, within this many pixels of the strip.
 const SNAP_PX: f64 = 6.0;
+/// The question before closing stops an export ignores its stopping button this long after it
+/// opened (as the Slint side's `Theme.arm-delay`), so a held key cannot answer it.
+const ARM_AFTER: Duration = Duration::from_millis(450);
+/// The ledger of temporary export files, in the app's own data folder.
+const LEDGER_FILE: &str = "video-edit-temp.json";
 
 /// The editor state of one window.
 #[derive(Default)]
@@ -46,6 +56,8 @@ pub(crate) struct Slot {
     kept: Vec<(PathBuf, EditList)>,
     /// A file chosen in the "Browse" dialog for ffmpeg, waiting for the UI thread.
     browsed: Arc<Mutex<Option<PathBuf>>>,
+    /// Closing that waits for "stop the export and close?", and when the question opened.
+    confirm: Option<(Closing, Instant)>,
 }
 
 /// Reading the packet index.
@@ -58,19 +70,10 @@ enum Load {
     OldTool(String),
 }
 
-/// An export in progress or finished.
-#[derive(Default)]
-struct JobShared {
-    fraction: f64,
-    result: Option<Result<ExportResult, ExportError>>,
-}
-
+/// An export in progress or finished. Dropping a running one stops it (see [`ExportJob`]).
 enum Job {
     Idle,
-    Running {
-        cancel: CancelFlag,
-        shared: Arc<Mutex<JobShared>>,
-    },
+    Running(ExportJob),
     Done(ExportResult),
     Failed(ExportError),
     Cancelled,
@@ -212,6 +215,30 @@ fn save_settings_path(path: &str) {
     *tools().locked() = None;
 }
 
+fn ledger_file() -> Option<PathBuf> {
+    directories::ProjectDirs::from("", "", "vuna").map(|d| d.data_dir().join(LEDGER_FILE))
+}
+
+/// A new ledger for one export (in memory only when there is no data folder).
+fn new_ledger() -> TempLedger {
+    ledger_file().map(TempLedger::new).unwrap_or_default()
+}
+
+/// Removes, on a worker thread, the leftovers on the ledger that `allowed` lets it look at.
+pub(super) fn clean_leftovers(allowed: impl Fn(&Path) -> bool + Send + 'static) {
+    let Some(file) = ledger_file().filter(|f| f.exists()) else {
+        return;
+    };
+    crate::spawn::named("vuna-edit-leftovers", move || {
+        // Which volumes are removable must be known first (D-084).
+        crate::volumes::wait_ready(crate::volumes::READY_WAIT);
+        let removed = vuna_videoedit::leftovers::sweep(&file, allowed);
+        if !removed.is_empty() {
+            tracing::info!("removed {} unfinished export file(s)", removed.len());
+        }
+    });
+}
+
 /// Starts reading the packet index of `path` on a worker thread (or takes it from the cache).
 fn start_load(path: &Path, ui: &slint::Weak<AppWindow>) -> (Arc<Mutex<Load>>, CancelFlag) {
     let cancel = CancelFlag::new();
@@ -261,7 +288,18 @@ impl Editor {
         edl: Option<EditList>,
         ui: &slint::Weak<AppWindow>,
     ) -> Editor {
-        let (load, load_cancel) = start_load(&path, ui);
+        let load = start_load(&path, ui);
+        Editor::with_load(tab, path, duration, edl, load)
+    }
+
+    /// An editor whose index comes through `load`.
+    fn with_load(
+        tab: TabId,
+        path: PathBuf,
+        duration: f64,
+        edl: Option<EditList>,
+        (load, load_cancel): (Arc<Mutex<Load>>, CancelFlag),
+    ) -> Editor {
         let edl = edl.unwrap_or_else(|| EditList::new(duration.max(0.001)));
         let full = (0.0, edl.duration());
         Editor {
@@ -295,7 +333,7 @@ impl Editor {
     }
 
     fn exporting(&self) -> bool {
-        matches!(self.job, Job::Running { .. })
+        matches!(self.job, Job::Running(_))
     }
 
     fn load_state(&self) -> i32 {
@@ -425,6 +463,14 @@ impl Editor {
     }
 }
 
+impl Drop for Editor {
+    /// The index read stops; a running export stops when `job` goes right after (ffmpeg is
+    /// killed and the unfinished file removed).
+    fn drop(&mut self) {
+        self.load_cancel.cancel();
+    }
+}
+
 /// The step from a list of round values that is at least `raw` seconds.
 fn nice_step(raw: f64) -> f64 {
     const STEPS: [f64; 22] = [
@@ -504,22 +550,25 @@ impl App {
             .iter()
             .position(|(p, _)| *p == path)
             .map(|i| slot.kept.remove(i).1);
+        // Unfinished files that a crash left in this folder go now: the user is working here.
+        if let Some(dir) = path.parent().map(Path::to_path_buf) {
+            clean_leftovers(move |p| p.parent() == Some(dir.as_path()));
+        }
         let editor = Editor::new(tab, path, duration, edl, &self.ui.clone());
         self.slot_mut().editor = Some(editor);
         self.video_edit_sync();
     }
 
-    /// Puts the open editor's edit list aside and drops the editor.
+    /// Puts the open editor's edit list aside and drops the editor (stopping its export).
     fn stash_editor(&mut self) {
         let slot = self.slot_mut();
-        if let Some(e) = slot.editor.take() {
-            e.load_cancel.cancel();
-            if e.edl.is_modified() {
-                slot.kept.retain(|(p, _)| *p != e.path);
-                slot.kept.push((e.path.clone(), e.edl.clone()));
-                if slot.kept.len() > KEPT_LISTS {
-                    slot.kept.remove(0);
-                }
+        if let Some(e) = slot.editor.take()
+            && e.edl.is_modified()
+        {
+            slot.kept.retain(|(p, _)| *p != e.path);
+            slot.kept.push((e.path.clone(), e.edl.clone()));
+            if slot.kept.len() > KEPT_LISTS {
+                slot.kept.remove(0);
             }
         }
     }
@@ -542,7 +591,7 @@ impl App {
         if e.sheet_open {
             if !e.exporting() {
                 e.sheet_open = false;
-                if !matches!(e.job, Job::Running { .. }) {
+                if !matches!(e.job, Job::Running(_)) {
                     e.job = Job::Idle;
                 }
                 e.pushed = None;
@@ -665,14 +714,26 @@ impl App {
         self.pick_up_browsed();
         let ui = self.ui();
         let state = ui.global::<VideoEditState>();
-        // The editor's video was replaced in its tab: its cuts are put aside.
-        let replaced = self.slot().editor.as_ref().is_some_and(|e| {
+        // The export's news first, whichever tab is in front.
+        let finished = self.slot_mut().editor.as_mut().is_some_and(poll_job);
+        // The editor's video was replaced in its tab, or its tab went to another window: its
+        // cuts are put aside (an export runs on until it ends).
+        let gone = self.slot().editor.as_ref().filter(|e| {
             !e.exporting()
                 && self.tabs.iter().find(|t| t.id == e.tab).is_none_or(|t| {
                     t.path.as_deref() != Some(e.path.as_path()) || t.photo.is_some()
                 })
         });
-        if replaced {
+        if let Some(e) = gone {
+            if finished {
+                // It ended out of sight: a word about it, since its sheet cannot show.
+                let strings = ui.global::<crate::Strings>();
+                match &e.job {
+                    Job::Done(_) => self.note(strings.get_export_done()),
+                    Job::Failed(_) => self.note_error(strings.get_export_failed()),
+                    _ => {}
+                }
+            }
             self.stash_editor();
         }
         let position = self.state().position;
@@ -685,7 +746,7 @@ impl App {
             return;
         };
         e.pick_up_index();
-        let job_changed = poll_job(e);
+        let job_changed = finished;
         if e.index.is_some() && (e.sheet_open || e.precision == Precision::Fast) {
             e.refresh_plans();
         }
@@ -890,7 +951,7 @@ impl App {
         };
         if precision != e.precision && !e.exporting() {
             e.precision = precision;
-            if !matches!(e.job, Job::Running { .. }) {
+            if !matches!(e.job, Job::Running(_)) {
                 e.job = Job::Idle;
             }
         }
@@ -929,43 +990,30 @@ impl App {
             index,
             plan: planned,
             dest_dir: None,
+            temps: new_ledger(),
         };
-        let cancel = CancelFlag::new();
-        let shared = Arc::new(Mutex::new(JobShared::default()));
-        let (flag, out) = (cancel.clone(), shared.clone());
-        let started = crate::spawn::named("vuna-edit-export", move || {
-            let _reading = crate::volumes::read_guard(&request.source);
-            let mut last = Instant::now() - Duration::from_secs(1);
-            let result = tools.export(
-                &request,
-                &mut |p| {
-                    out.locked().fraction = p.fraction;
-                    // A redraw at most a few times a second.
-                    if last.elapsed() >= Duration::from_millis(200) {
-                        last = Instant::now();
-                        crate::app::notify::tick(&weak);
-                    }
-                },
-                &flag,
-            );
-            if let Err(err) = &result {
-                tracing::warn!("video export failed: {err}");
-            }
-            out.locked().result = Some(result);
+        // An eject waits for the export (see `volumes::pending_work`): the guard lives in the
+        // waker, which the export's thread keeps until it ends.
+        let reading = crate::volumes::read_guard(&request.source);
+        let wake = move || {
+            let _ = &reading;
             crate::app::notify::tick(&weak);
-        });
-        if started {
-            e.job = Job::Running { cancel, shared };
-            e.sheet_open = true;
+        };
+        match ExportJob::start(tools, request, wake) {
+            Ok(job) => {
+                e.job = Job::Running(job);
+                e.sheet_open = true;
+            }
+            Err(err) => tracing::warn!("thread vuna-edit-export not started: {err}"),
         }
         self.video_edit_sync();
     }
 
     fn video_edit_cancel(&mut self) {
         if let Some(e) = self.slot().editor.as_ref()
-            && let Job::Running { cancel, .. } = &e.job
+            && let Job::Running(job) = &e.job
         {
-            cancel.cancel();
+            job.cancel();
         }
     }
 
@@ -975,14 +1023,128 @@ impl App {
             _ => None,
         }
     }
+
+    /// Before `closing` goes. When it would stop a running export, the question "stop the
+    /// export and close?" opens instead, and `true` says to wait for the answer.
+    pub fn video_edit_hold_close(&mut self, closing: Closing) -> bool {
+        if !self.slot_mut().hold(closing) {
+            return false;
+        }
+        let ui = self.ui();
+        let st = ui.global::<VideoEditState>();
+        if !st.get_stop_confirm_open() {
+            // "Keep exporting" has the ring: Enter alone never stops an export.
+            st.set_stop_confirm_focus(0);
+            st.set_stop_confirm_open(true);
+        }
+        true
+    }
+
+    /// The window or the app is going: a running export stops now (ffmpeg is killed and its
+    /// unfinished file removed) and the editor goes with it.
+    pub fn video_edit_stop(&mut self) {
+        self.slot_mut().confirm = None;
+        self.stash_editor();
+    }
+
+    /// "Keep exporting", Esc, or a click beside the question.
+    fn video_edit_confirm_no(&mut self) {
+        self.slot_mut().confirm = None;
+        self.ui()
+            .global::<VideoEditState>()
+            .set_stop_confirm_open(false);
+    }
+
+    /// "Stop and close": the export stops, then what waited closes.
+    fn video_edit_confirm_yes(&mut self) {
+        let Some(closing) = self.slot_mut().answer_stop() else {
+            return;
+        };
+        self.video_edit_confirm_no();
+        self.video_edit_stop();
+        match closing {
+            Closing::Tab(id) => self.close_by_id(id),
+            Closing::Window => crate::windows::request_close(self.window),
+            // Not from inside this window's callback (see `windows::quit_now`).
+            Closing::Quit => {
+                let _ = slint::invoke_from_event_loop(crate::windows::quit_now);
+            }
+        }
+    }
+
+    /// While the question is open it has the keyboard, and every key stops here. Left, Right
+    /// and Tab move between its two buttons, Enter presses the one with the ring, Esc keeps
+    /// exporting.
+    pub fn video_edit_confirm_key(&mut self, text: &str) -> bool {
+        use slint::platform::Key;
+        if self.slot().confirm.is_none() {
+            return false;
+        }
+        let is = |k: Key| text == SharedString::from(k).as_str();
+        let ui = self.ui();
+        let st = ui.global::<VideoEditState>();
+        if is(Key::LeftArrow) || is(Key::RightArrow) || is(Key::Tab) || is(Key::Backtab) {
+            st.set_stop_confirm_focus(1 - st.get_stop_confirm_focus());
+        } else if is(Key::Return) {
+            if st.get_stop_confirm_focus() == 1 {
+                self.video_edit_confirm_yes();
+            } else {
+                self.video_edit_confirm_no();
+            }
+        } else if is(Key::Escape) {
+            self.video_edit_confirm_no();
+        }
+        true
+    }
+}
+
+impl Slot {
+    /// Whether `closing` stops a running export and must wait for the user's answer. If so, it
+    /// is what the question now waits for.
+    fn hold(&mut self, closing: Closing) -> bool {
+        let Some(e) = self.editor.as_ref() else {
+            return false;
+        };
+        if !e.exporting() || matches!(closing, Closing::Tab(id) if id != e.tab) {
+            return false;
+        }
+        // Asked again while open (the system's close, say): the wider closing is kept, and so
+        // is the moment the question opened.
+        self.confirm = Some(match self.confirm {
+            Some((old, at)) if breadth(old) > breadth(closing) => (old, at),
+            Some((_, at)) => (closing, at),
+            None => (closing, Instant::now()),
+        });
+        true
+    }
+
+    /// "Stop and close" was pressed: what waited, unless the question opened too recently for
+    /// the press to count.
+    fn answer_stop(&mut self) -> Option<Closing> {
+        let (closing, opened) = self.confirm?;
+        if opened.elapsed() < ARM_AFTER {
+            return None;
+        }
+        self.confirm = None;
+        Some(closing)
+    }
+}
+
+/// How much a closing takes with it: the app, then a window, then a tab.
+fn breadth(closing: Closing) -> u8 {
+    match closing {
+        Closing::Tab(_) => 0,
+        Closing::Window => 1,
+        Closing::Quit => 2,
+    }
 }
 
 /// Moves a finished export's result into the editor. `true` when something changed.
 fn poll_job(e: &mut Editor) -> bool {
-    let Job::Running { shared, .. } = &e.job else {
+    let Job::Running(job) = &mut e.job else {
         return false;
     };
-    let Some(result) = shared.locked().result.take() else {
+    let Some(result) = job.take_result() else {
         return false;
     };
     e.job = match result {
@@ -1000,8 +1162,8 @@ fn push_state(e: &mut Editor, ui: &AppWindow, position: f64, force: bool) {
     let st = ui.global::<VideoEditState>();
     st.set_position(position as f32);
     st.set_previewing(e.previewing);
-    if let Job::Running { shared, .. } = &e.job {
-        st.set_progress(shared.locked().fraction as f32);
+    if let Job::Running(job) = &e.job {
+        st.set_progress(job.fraction() as f32);
     }
     let now = Pushed {
         version: e.version,
@@ -1014,7 +1176,7 @@ fn push_state(e: &mut Editor, ui: &AppWindow, position: f64, force: bool) {
         sheet_open: e.sheet_open,
         job: match e.job {
             Job::Idle => 0,
-            Job::Running { .. } => 1,
+            Job::Running(_) => 1,
             Job::Done(_) => 2,
             Job::Failed(_) => 3,
             Job::Cancelled => 4,
@@ -1139,9 +1301,9 @@ fn push_state(e: &mut Editor, ui: &AppWindow, position: f64, force: bool) {
     st.set_max_parts(PlanOptions::default().max_ranges as i32);
     let (job, job_error, job_detail) = match &e.job {
         Job::Idle => (0, 0, String::new()),
-        Job::Running { .. } => (1, 0, String::new()),
+        Job::Running(_) => (1, 0, String::new()),
         Job::Done(r) if r.report.ok() => (2, 0, String::new()),
-        Job::Done(r) => (3, 0, describe_problems(r)),
+        Job::Done(r) => (3, 0, unreadable_detail(r)),
         Job::Failed(err) => {
             let code = match err {
                 ExportError::NoSpace { .. } => 1,
@@ -1155,6 +1317,11 @@ fn push_state(e: &mut Editor, ui: &AppWindow, position: f64, force: bool) {
         }
         Job::Cancelled => (5, 0, String::new()),
     };
+    let problems = match &e.job {
+        Job::Done(r) => problem_rows(&r.report.problems),
+        _ => Vec::new(),
+    };
+    st.set_problems(ModelRc::new(VecModel::from(problems)));
     st.set_job(job);
     st.set_job_error(job_error);
     st.set_detail(
@@ -1234,13 +1401,63 @@ fn output_name(e: &Editor) -> String {
         .unwrap_or_else(|| naming::cut_file_name(&stem, &container.extension, 1))
 }
 
-fn describe_problems(r: &ExportResult) -> String {
+/// What the check after exporting found, one row per finding: `kind` picks the sentence in the
+/// sheet (`ExportSheet.problem-text`), `a` and `b` are the numbers it names.
+fn problem_rows(problems: &[VerifyProblem]) -> Vec<ExportProblem> {
+    let row = |kind: i32, a: String, b: String| ExportProblem {
+        kind,
+        a: a.into(),
+        b: b.into(),
+    };
+    let mut rows: Vec<ExportProblem> = Vec::new();
+    for p in problems {
+        let next = match p {
+            VerifyProblem::DurationOff { expected, actual } => {
+                row(0, fine_clock(*actual), fine_clock(*expected))
+            }
+            VerifyProblem::AvOffset(offset) if *offset >= 0.0 => {
+                row(1, format!("{offset:.2}"), String::new())
+            }
+            VerifyProblem::AvOffset(offset) => row(2, format!("{:.2}", -offset), String::new()),
+            VerifyProblem::NonMonotonic { .. } => row(3, String::new(), String::new()),
+            VerifyProblem::Gap { at, .. } => row(4, Clock(*at).to_string(), String::new()),
+            VerifyProblem::MissingStream(StreamKind::Video) => row(5, String::new(), String::new()),
+            VerifyProblem::MissingStream(StreamKind::Audio) => row(6, String::new(), String::new()),
+            VerifyProblem::MissingStream(StreamKind::Subtitle) => {
+                row(7, String::new(), String::new())
+            }
+            VerifyProblem::MissingStream(_) => row(9, String::new(), String::new()),
+            VerifyProblem::Unreadable(_) => row(8, String::new(), String::new()),
+        };
+        // One sentence says it once (several streams can have the same finding).
+        if !rows
+            .iter()
+            .any(|r| r.kind == next.kind && r.a == next.a && r.b == next.b)
+        {
+            rows.push(next);
+        }
+    }
+    rows
+}
+
+/// A length as the player shows it, with hundredths: `1:02.50`.
+fn fine_clock(secs: f64) -> String {
+    let secs = secs.max(0.0);
+    let whole = secs.floor();
+    let hundredths = (((secs - whole) * 100.0).round() as u32).min(99);
+    format!("{}.{hundredths:02}", Clock(whole))
+}
+
+/// ffprobe's words when the new file could not be read back, for the small print.
+fn unreadable_detail(r: &ExportResult) -> String {
     r.report
         .problems
         .iter()
-        .map(|p| format!("{p:?}"))
-        .collect::<Vec<_>>()
-        .join(", ")
+        .find_map(|p| match p {
+            VerifyProblem::Unreadable(why) => Some(why.chars().take(240).collect()),
+            _ => None,
+        })
+        .unwrap_or_default()
 }
 
 /// The technical end of an error for the small print (ffmpeg's last line).
@@ -1280,6 +1497,8 @@ pub fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     st.on_close_sheet(handle(app, |a| a.video_edit_sheet(false)));
     st.on_export(handle(app, App::video_edit_export));
     st.on_cancel(handle(app, App::video_edit_cancel));
+    st.on_stop_confirm_yes(handle(app, App::video_edit_confirm_yes));
+    st.on_stop_confirm_no(handle(app, App::video_edit_confirm_no));
     st.on_browse_ffmpeg(handle(app, |a| a.video_edit_browse_tool()));
     st.on_retry(handle(app, |a| a.video_edit_set_tool_path("")));
     st.on_reveal(handle(app, |a| {
@@ -1322,6 +1541,267 @@ pub fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::atomic::{AtomicBool, Ordering};
+    use vuna_videoedit::{Progress, Stage, VerifyReport};
+
+    /// A backend whose export waits until it is let go (`finish`) or cancelled, and notes that
+    /// it saw the cancel.
+    struct Fake {
+        finish: Arc<Mutex<Option<Result<ExportResult, ExportError>>>>,
+        saw_cancel: Arc<AtomicBool>,
+    }
+
+    impl Backend for Fake {
+        fn name(&self) -> &str {
+            "fake"
+        }
+        fn probe(&self, _: &Path, _: &CancelFlag) -> Result<MediaIndex, ExportError> {
+            Err(ExportError::ToolMissing)
+        }
+        fn supports(&self, _: Precision, _: &MediaIndex) -> Result<(), String> {
+            Ok(())
+        }
+        fn export(
+            &self,
+            _: &ExportRequest,
+            progress: &mut dyn FnMut(Progress),
+            cancel: &CancelFlag,
+        ) -> Result<ExportResult, ExportError> {
+            progress(Progress {
+                stage: Stage::Copy,
+                fraction: 0.25,
+            });
+            loop {
+                if cancel.is_cancelled() {
+                    self.saw_cancel.store(true, Ordering::Relaxed);
+                    return Err(ExportError::Cancelled);
+                }
+                if let Some(result) = self.finish.locked().take() {
+                    return result;
+                }
+                std::thread::sleep(Duration::from_millis(2));
+            }
+        }
+    }
+
+    type Finish = Arc<Mutex<Option<Result<ExportResult, ExportError>>>>;
+
+    fn editor(tab: TabId) -> Editor {
+        let load = (Arc::new(Mutex::new(Load::Reading)), CancelFlag::new());
+        Editor::with_load(tab, PathBuf::from("/videos/clip.mp4"), 60.0, None, load)
+    }
+
+    /// An editor on tab `tab` with an export running on a fake backend.
+    fn exporting(tab: TabId) -> (Editor, Finish, Arc<AtomicBool>) {
+        let finish: Finish = Arc::default();
+        let saw_cancel = Arc::new(AtomicBool::new(false));
+        let backend = Arc::new(Fake {
+            finish: finish.clone(),
+            saw_cancel: saw_cancel.clone(),
+        });
+        let index = Arc::new(MediaIndex::default());
+        let request = ExportRequest {
+            source: PathBuf::from("/videos/clip.mp4"),
+            index,
+            plan: ExportPlan {
+                precision: Precision::Fast,
+                kept: Vec::new(),
+                streams: Vec::new(),
+                video_pieces: Vec::new(),
+                audio_streams: Vec::new(),
+                chapters: Vec::new(),
+                duration: 1.0,
+                estimated_bytes: 1,
+                seek_to: None,
+                warnings: Vec::new(),
+                identity: false,
+            },
+            dest_dir: None,
+            temps: TempLedger::default(),
+        };
+        let mut e = editor(tab);
+        e.job = Job::Running(ExportJob::start(backend, request, || {}).unwrap());
+        (e, finish, saw_cancel)
+    }
+
+    fn result() -> ExportResult {
+        ExportResult {
+            path: PathBuf::from("/videos/clip cut.mp4"),
+            bytes: 1,
+            elapsed: Duration::ZERO,
+            report: VerifyReport::default(),
+        }
+    }
+
+    /// Polls until the job leaves `Running`.
+    fn poll_until_over(e: &mut Editor) {
+        let start = Instant::now();
+        while !poll_job(e) {
+            assert!(
+                start.elapsed() < Duration::from_secs(5),
+                "the job did not end"
+            );
+            std::thread::sleep(Duration::from_millis(2));
+        }
+    }
+
+    #[test]
+    fn a_finished_export_is_picked_up_once() {
+        let (mut e, finish, _) = exporting(1);
+        assert!(e.exporting());
+        assert!(!poll_job(&mut e));
+        *finish.locked() = Some(Ok(result()));
+        poll_until_over(&mut e);
+        assert!(matches!(e.job, Job::Done(_)));
+        assert!(!e.exporting());
+        assert!(e.sheet_open);
+        assert!(!poll_job(&mut e));
+    }
+
+    #[test]
+    fn a_failed_or_stopped_export_ends_the_job() {
+        let (mut e, finish, _) = exporting(1);
+        *finish.locked() = Some(Err(ExportError::NoFreeName(PathBuf::from("/videos"))));
+        poll_until_over(&mut e);
+        assert!(matches!(e.job, Job::Failed(ExportError::NoFreeName(_))));
+
+        let (mut e, _, saw_cancel) = exporting(1);
+        if let Job::Running(job) = &e.job {
+            job.cancel();
+        }
+        poll_until_over(&mut e);
+        assert!(matches!(e.job, Job::Cancelled));
+        assert!(saw_cancel.load(Ordering::Relaxed));
+    }
+
+    #[test]
+    fn dropping_the_editor_stops_its_export() {
+        let (e, _, saw_cancel) = exporting(1);
+        let load_cancel = e.load_cancel.clone();
+        drop(e);
+        // The drop waited for the export to stop.
+        assert!(saw_cancel.load(Ordering::Relaxed));
+        assert!(load_cancel.is_cancelled());
+    }
+
+    #[test]
+    fn only_closing_what_exports_waits_for_the_question() {
+        let mut slot = Slot::default();
+        assert!(!slot.hold(Closing::Window));
+        slot.editor = Some(editor(1));
+        assert!(!slot.hold(Closing::Window));
+        assert!(!slot.hold(Closing::Quit));
+        let (e, _, _) = exporting(1);
+        slot.editor = Some(e);
+        // Another tab closes as usual.
+        assert!(!slot.hold(Closing::Tab(2)));
+        assert!(slot.confirm.is_none());
+        assert!(slot.hold(Closing::Tab(1)));
+        assert_eq!(slot.confirm.map(|c| c.0), Some(Closing::Tab(1)));
+    }
+
+    #[test]
+    fn the_wider_closing_waits() {
+        let (e, _, _) = exporting(1);
+        let mut slot = Slot {
+            editor: Some(e),
+            ..Slot::default()
+        };
+        assert!(slot.hold(Closing::Tab(1)));
+        let opened = slot.confirm.unwrap().1;
+        assert!(slot.hold(Closing::Quit));
+        assert!(slot.hold(Closing::Window));
+        assert!(slot.hold(Closing::Tab(1)));
+        assert_eq!(slot.confirm, Some((Closing::Quit, opened)));
+    }
+
+    #[test]
+    fn stop_and_close_counts_only_once_armed() {
+        let (e, _, _) = exporting(1);
+        let mut slot = Slot {
+            editor: Some(e),
+            ..Slot::default()
+        };
+        assert_eq!(slot.answer_stop(), None);
+        assert!(slot.hold(Closing::Window));
+        // A key held down from before the question opened.
+        assert_eq!(slot.answer_stop(), None);
+        assert!(slot.confirm.is_some());
+        slot.confirm = Some((Closing::Window, Instant::now() - ARM_AFTER));
+        assert_eq!(slot.answer_stop(), Some(Closing::Window));
+        assert!(slot.confirm.is_none());
+    }
+
+    #[test]
+    fn findings_are_sentences_with_their_numbers() {
+        let rows = problem_rows(&[
+            VerifyProblem::DurationOff {
+                expected: 62.5,
+                actual: 61.25,
+            },
+            VerifyProblem::AvOffset(0.125),
+            VerifyProblem::AvOffset(-0.5),
+            VerifyProblem::NonMonotonic { stream: 0 },
+            VerifyProblem::NonMonotonic { stream: 1 },
+            VerifyProblem::Gap {
+                stream: 0,
+                at: 75.0,
+            },
+            VerifyProblem::MissingStream(StreamKind::Video),
+            VerifyProblem::MissingStream(StreamKind::Audio),
+            VerifyProblem::MissingStream(StreamKind::Subtitle),
+            VerifyProblem::MissingStream(StreamKind::Data),
+            VerifyProblem::Unreadable("moov atom not found".into()),
+        ]);
+        let got: Vec<(i32, String, String)> = rows
+            .iter()
+            .map(|r| (r.kind, r.a.to_string(), r.b.to_string()))
+            .collect();
+        let s = |a: &str| a.to_string();
+        assert_eq!(
+            got,
+            [
+                (0, s("1:01.25"), s("1:02.50")),
+                (1, s("0.12"), s("")),
+                (2, s("0.50"), s("")),
+                // Said once for both streams.
+                (3, s(""), s("")),
+                (4, s("1:15"), s("")),
+                (5, s(""), s("")),
+                (6, s(""), s("")),
+                (7, s(""), s("")),
+                (9, s(""), s("")),
+                (8, s(""), s("")),
+            ]
+        );
+        assert_eq!(fine_clock(3723.999), "1:02:03.99");
+        assert_eq!(fine_clock(-1.0), "0:00.00");
+    }
+
+    #[test]
+    fn every_finding_has_a_sentence_in_the_sheet() {
+        let sheet = include_str!("../../ui/videoedit.slint");
+        let po = include_str!("../../../../locales/ja/LC_MESSAGES/vuna-app.po");
+        let body = sheet
+            .split("function problem-text")
+            .nth(1)
+            .and_then(|s| s.split("\n    }\n").next())
+            .expect("problem-text");
+        // Kinds 0 to 8 by number, 9 as the last word.
+        for kind in 0..=8 {
+            assert!(body.contains(&format!("p.kind == {kind}")), "kind {kind}");
+        }
+        for msgid in body
+            .split("@tr(\"")
+            .skip(1)
+            .filter_map(|s| s.split('"').next())
+        {
+            assert!(
+                po.contains(&format!("msgctxt \"ExportSheet\"\nmsgid \"{msgid}\"")),
+                "no translation for {msgid}"
+            );
+        }
+    }
 
     #[test]
     fn steps_are_round() {

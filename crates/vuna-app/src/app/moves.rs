@@ -219,6 +219,8 @@ impl App {
     /// The window is closing: every tab's position is saved, and every player and the hover
     /// preview stop, so the sound ends at once.
     pub fn close_window(&mut self) {
+        // A running export stops now: the process may end right after this.
+        self.video_edit_stop();
         crate::watch::forget_window(self.window);
         self.save_position(true);
         self.stop_preview();
