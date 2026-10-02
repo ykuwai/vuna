@@ -35,7 +35,9 @@ mod save;
 mod stack;
 pub mod transform;
 
-pub use atomic::{edited_file_name, write_edited_copy, write_new_file_atomic};
+pub use atomic::{
+    create_temp_file, edited_file_name, publish_new_file, write_edited_copy, write_new_file_atomic,
+};
 pub use error::{Error, Result};
 pub use ops::{AspectLock, EditOp, Rect, output_size};
 pub use pixels::RgbaImage;

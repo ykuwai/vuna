@@ -26,7 +26,7 @@ pub fn write_new_file_atomic(dest: &Path, bytes: &[u8]) -> io::Result<()> {
         .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "no file name"))?
         .to_string_lossy();
 
-    let (tmp, mut file) = create_temp(dir, &name)?;
+    let (tmp, mut file) = create_temp_file(dir, &name)?;
     let written = file.write_all(bytes).and_then(|()| file.sync_all());
     drop(file);
     if let Err(e) = written {
@@ -34,18 +34,29 @@ pub fn write_new_file_atomic(dest: &Path, bytes: &[u8]) -> io::Result<()> {
         return Err(e);
     }
 
-    let published = match fs::hard_link(&tmp, dest) {
-        Ok(()) => {
-            let _ = fs::remove_file(&tmp);
-            Ok(())
-        }
-        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Err(e),
-        Err(_) => reserve_and_rename(&tmp, dest),
-    };
-    if published.is_err() {
+    if let Err(e) = publish_new_file(&tmp, dest) {
         let _ = fs::remove_file(&tmp);
-        return published;
+        return Err(e);
     }
+    Ok(())
+}
+
+/// Gives the finished file `tmp` the name `dest`, which must not exist (`ErrorKind::AlreadyExists`
+/// otherwise, and the existing file is left alone). On success `tmp` is gone. On any error `tmp`
+/// is left for the caller to remove. Same hard link, then reservation and rename, as
+/// [`write_new_file_atomic`].
+pub fn publish_new_file(tmp: &Path, dest: &Path) -> io::Result<()> {
+    match fs::hard_link(tmp, dest) {
+        Ok(()) => {
+            let _ = fs::remove_file(tmp);
+        }
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => return Err(e),
+        Err(_) => reserve_and_rename(tmp, dest)?,
+    }
+    let dir = dest
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
     sync_dir(dir);
     Ok(())
 }
@@ -57,7 +68,9 @@ fn reserve_and_rename(tmp: &Path, dest: &Path) -> io::Result<()> {
     })
 }
 
-fn create_temp(dir: &Path, name: &str) -> io::Result<(PathBuf, File)> {
+/// Creates a new, empty, hidden temporary file in `dir` (named after `name`, with an extension
+/// that is not a media kind) and returns it opened for writing. The caller removes it.
+pub fn create_temp_file(dir: &Path, name: &str) -> io::Result<(PathBuf, File)> {
     for _ in 0..100 {
         let n = COUNTER.fetch_add(1, Ordering::Relaxed);
         let tmp = dir.join(format!(".{name}.vuna-tmp-{}-{n}", std::process::id()));
@@ -180,17 +193,53 @@ mod tests {
     fn the_reservation_fallback_works_too() {
         let dir = tempfile::tempdir().unwrap();
         let dest = dir.path().join("b.png");
-        let (tmp, mut f) = create_temp(dir.path(), "b.png").unwrap();
+        let (tmp, mut f) = create_temp_file(dir.path(), "b.png").unwrap();
         f.write_all(b"data").unwrap();
         drop(f);
         reserve_and_rename(&tmp, &dest).unwrap();
         assert_eq!(fs::read(&dest).unwrap(), b"data");
         // The name is taken now: a second reservation fails and removes nothing.
-        let (tmp2, mut f) = create_temp(dir.path(), "b.png").unwrap();
+        let (tmp2, mut f) = create_temp_file(dir.path(), "b.png").unwrap();
         f.write_all(b"other").unwrap();
         drop(f);
         assert!(reserve_and_rename(&tmp2, &dest).is_err());
         assert_eq!(fs::read(&dest).unwrap(), b"data");
+    }
+
+    #[test]
+    fn publish_moves_a_temporary_file_to_a_free_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let (tmp, mut f) = create_temp_file(dir.path(), "v.mp4").unwrap();
+        f.write_all(b"video").unwrap();
+        drop(f);
+        let dest = dir.path().join("v cut.mp4");
+        publish_new_file(&tmp, &dest).unwrap();
+        assert_eq!(fs::read(&dest).unwrap(), b"video");
+        assert_eq!(names(dir.path()), ["v cut.mp4"]);
+    }
+
+    #[test]
+    fn publish_refuses_an_existing_name_and_keeps_the_temporary_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("v cut.mp4");
+        fs::write(&dest, b"original").unwrap();
+        let (tmp, mut f) = create_temp_file(dir.path(), "v.mp4").unwrap();
+        f.write_all(b"video").unwrap();
+        drop(f);
+        let err = publish_new_file(&tmp, &dest).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(fs::read(&dest).unwrap(), b"original");
+        assert_eq!(fs::read(&tmp).unwrap(), b"video");
+    }
+
+    #[test]
+    fn temporary_names_are_hidden_and_unique() {
+        let dir = tempfile::tempdir().unwrap();
+        let (a, _fa) = create_temp_file(dir.path(), "x.mp4").unwrap();
+        let (b, _fb) = create_temp_file(dir.path(), "x.mp4").unwrap();
+        assert_ne!(a, b);
+        assert!(a.file_name().unwrap().to_string_lossy().starts_with('.'));
+        assert!(a.exists() && b.exists());
     }
 
     #[test]
