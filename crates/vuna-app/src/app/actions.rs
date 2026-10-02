@@ -64,7 +64,7 @@ impl App {
         if self.has_media() {
             ui.set_video_sidebar_open(!ui.get_video_sidebar_open());
         } else {
-            ui.set_sidebar_collapsed(!ui.get_sidebar_collapsed());
+            ui.invoke_toggle_rail();
         }
     }
 
