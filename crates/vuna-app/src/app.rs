@@ -115,6 +115,11 @@ pub struct App {
     /// When a key last switched full screen: the pointer reports that follow are the window's.
     fullscreen_key_at: Option<Instant>,
     pub(crate) pointer_inside: bool,
+    /// Pointer activity that counts for the cursor in full screen: a move past a few pixels, a
+    /// click or the wheel. Keys never touch it, so they cannot bring the cursor back.
+    pub(crate) pointer_woke: Instant,
+    /// Where the pointer was when it last counted as moving (logical).
+    pub(crate) pointer_anchor: Option<(f32, f32)>,
     /// Where the pointer is in the window (logical), while it is inside.
     pub(crate) pointer: std::rc::Rc<std::cell::Cell<Option<slint::LogicalPosition>>>,
     pub(crate) last_click: Option<Instant>,
@@ -301,6 +306,8 @@ impl App {
             key_edit: Default::default(),
             fullscreen_key_at: None,
             pointer_inside: false,
+            pointer_woke: Instant::now() - CONTROLS_TIMEOUT,
+            pointer_anchor: None,
             pointer: Default::default(),
             last_click: None,
             ignore_clicks_until: Instant::now(),

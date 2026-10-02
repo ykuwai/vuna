@@ -1,6 +1,7 @@
 //! One playback session: an mpv instance driven by [`PlayerCommand`]s, publishing [`PlayerState`].
 
 mod props;
+mod steps;
 
 use crate::Error;
 use libmpv2::events::{Event, PropertyData};
@@ -11,6 +12,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
+use steps::{Step, StepQueue, back_target};
 use vuna_core::command::step_speed;
 use vuna_core::seek_end::{self, Landing};
 use vuna_core::{PlayerCommand, PlayerState, SeekTarget, TrackKind, TrackSelection};
@@ -69,6 +71,8 @@ struct Shared {
     renderer_attached: AtomicBool,
     /// No file is loaded (mpv's `idle-active`).
     idle: AtomicBool,
+    /// Frame steps in flight, see [`steps`].
+    steps: Mutex<StepQueue>,
     shutdown: AtomicBool,
     /// A user seek ran into the end and the video waits there (see `seek_end`).
     end_hold: Mutex<Option<EndHold>>,
@@ -131,6 +135,7 @@ impl Player {
             pending_open: Mutex::new(None),
             renderer_attached: AtomicBool::new(false),
             idle: AtomicBool::new(true),
+            steps: Mutex::new(StepQueue::default()),
             shutdown: AtomicBool::new(false),
             end_hold: Mutex::new(None),
             end_holds: AtomicU64::new(0),
@@ -215,11 +220,23 @@ impl Player {
             }
             PlayerCommand::Stop => self.command_async(&["stop"]),
             PlayerCommand::Seek(target) => self.seek(target),
-            PlayerCommand::FrameStep { forward } => self.command_async(&[if forward {
-                "frame-step"
-            } else {
-                "frame-back-step"
-            }]),
+            PlayerCommand::FrameStep { forward } => {
+                let next = self
+                    .shared
+                    .steps
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .press(forward, Instant::now());
+                match next {
+                    Some(step) => issue_step(&self.commands, &self.shared, step),
+                    None => {
+                        // The press waits for the event thread, which may be asleep.
+                        // SAFETY: valid handle; waking is always allowed.
+                        unsafe { libmpv2_sys::mpv_wakeup(self.commands.ctx.as_ptr()) };
+                        Ok(())
+                    }
+                }
+            }
             PlayerCommand::SetSpeed(s) => self.set_async("speed", s.clamp(0.1, 4.0)),
             PlayerCommand::StepSpeed { faster } => {
                 let current = self.shared.state().speed;
@@ -374,21 +391,7 @@ impl Player {
     /// Queues a command without waiting for mpv to run it. The UI thread must never block on the
     /// mpv core, which can be busy decoding (e.g. while seeking repeatedly during a drag).
     fn command_async(&self, args: &[&str]) -> libmpv2::Result<()> {
-        let owned: Vec<std::ffi::CString> = args
-            .iter()
-            .map(|a| std::ffi::CString::new(*a))
-            .collect::<Result<_, _>>()
-            .map_err(|_| libmpv2::Error::Null)?;
-        let mut ptrs: Vec<*const std::ffi::c_char> = owned.iter().map(|c| c.as_ptr()).collect();
-        ptrs.push(std::ptr::null());
-        // SAFETY: valid handle; mpv copies the arguments before returning.
-        let err = unsafe {
-            libmpv2_sys::mpv_command_async(self.commands.ctx.as_ptr(), 0, ptrs.as_mut_ptr())
-        };
-        if err < 0 {
-            return Err(libmpv2::Error::Raw(err));
-        }
-        Ok(())
+        send_async(&self.commands, args)
     }
 
     /// Loads an external subtitle file for the current video and shows it.
@@ -544,10 +547,96 @@ fn set_optional<T: libmpv2::SetData>(init: &libmpv2::MpvInitializer, name: &str,
     }
 }
 
+/// See [`Player::command_async`].
+fn send_async(mpv: &Mpv, args: &[&str]) -> libmpv2::Result<()> {
+    let owned: Vec<std::ffi::CString> = args
+        .iter()
+        .map(|a| std::ffi::CString::new(*a))
+        .collect::<Result<_, _>>()
+        .map_err(|_| libmpv2::Error::Null)?;
+    let mut ptrs: Vec<*const std::ffi::c_char> = owned.iter().map(|c| c.as_ptr()).collect();
+    ptrs.push(std::ptr::null());
+    // SAFETY: valid handle; mpv copies the arguments before returning.
+    let err = unsafe { libmpv2_sys::mpv_command_async(mpv.ctx.as_ptr(), 0, ptrs.as_mut_ptr()) };
+    if err < 0 {
+        return Err(libmpv2::Error::Raw(err));
+    }
+    Ok(())
+}
+
+/// Sends a frame step to mpv. A combined backward step is a paused exact seek computed from the
+/// position and frame rate (mpv has no count for `frame-back-step`); without them it falls back
+/// to single steps.
+fn issue_step(mpv: &Mpv, shared: &Shared, step: Step) -> libmpv2::Result<()> {
+    let result = match step {
+        Step::Forward(n) => (0..n).try_for_each(|_| send_async(mpv, &["frame-step"])),
+        Step::Back(1) => send_async(mpv, &["frame-back-step"]),
+        Step::Back(n) => {
+            let fps = ["container-fps", "estimated-vf-fps"]
+                .into_iter()
+                .filter_map(|name| mpv.get_property::<f64>(name).ok())
+                .find(|f| (1.0..=1000.0).contains(f));
+            match (mpv.get_property::<f64>("time-pos"), fps) {
+                (Ok(pos), Some(fps)) => {
+                    let target = back_target(pos, fps, n);
+                    send_async(mpv, &["set", "pause", "yes"]).and_then(|()| {
+                        send_async(mpv, &["seek", &format!("{target:.4}"), "absolute+exact"])
+                    })
+                }
+                _ => {
+                    shared
+                        .steps
+                        .lock()
+                        .unwrap_or_else(std::sync::PoisonError::into_inner)
+                        .defer_back(n - 1);
+                    send_async(mpv, &["frame-back-step"])
+                }
+            }
+        }
+    };
+    if result.is_err() && matches!(step, Step::Back(_)) {
+        // Nothing will report this one finished.
+        shared
+            .steps
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .reset();
+    }
+    result
+}
+
+/// Runs `f` on the step queue and sends what it returns.
+fn run_steps(mpv: &Mpv, shared: &Shared, f: impl FnOnce(&mut StepQueue, Instant) -> Option<Step>) {
+    let next = f(
+        &mut shared
+            .steps
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner),
+        Instant::now(),
+    );
+    if let Some(step) = next
+        && let Err(e) = issue_step(mpv, shared, step)
+    {
+        tracing::warn!("frame step failed: {e}");
+    }
+}
+
 fn event_loop(client: &Mpv, shared: Arc<Shared>, deinterlace: bool) {
     let mut deinterlace = crate::AutoDeinterlace::new(deinterlace);
     while !shared.shutdown.load(Ordering::SeqCst) {
-        let Some(event) = client.wait_event(0.5) else {
+        run_steps(client, &shared, StepQueue::tick);
+        // Frame steps that wait for a moment need waking up in time (`Player::apply` nudges us).
+        let wait = shared
+            .steps
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .next_deadline()
+            .map_or(0.5, |d| {
+                d.saturating_duration_since(Instant::now())
+                    .as_secs_f64()
+                    .clamp(0.001, 0.5)
+            });
+        let Some(event) = client.wait_event(wait) else {
             continue;
         };
         let changed = match event {
@@ -566,11 +655,21 @@ fn event_loop(client: &Mpv, shared: Arc<Shared>, deinterlace: bool) {
                 true
             }
             Ok(Event::StartFile) => {
+                shared
+                    .steps
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .reset();
                 deinterlace.file_started(client);
                 false
             }
-            Ok(Event::VideoReconfig | Event::PlaybackRestart) => {
+            Ok(Event::VideoReconfig) => {
                 deinterlace.frame_shown(client);
+                false
+            }
+            Ok(Event::PlaybackRestart) => {
+                deinterlace.frame_shown(client);
+                run_steps(client, &shared, StepQueue::restarted);
                 false
             }
             Ok(Event::FileLoaded) => {
@@ -595,6 +694,9 @@ mod camcorder_tests;
 
 #[cfg(test)]
 mod rotation_tests;
+
+#[cfg(test)]
+mod step_tests;
 
 #[cfg(test)]
 mod tests {

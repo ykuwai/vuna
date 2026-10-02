@@ -211,6 +211,7 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>, id: WindowId, pacer: 
         // A click or the wheel is the pointer too: a paused video's bar comes back (D-097).
         if matches!(event, E::MouseInput { .. } | E::MouseWheel { .. }) {
             app.last_input = crate::feedback::Input::Pointer;
+            app.pointer_woke_up(None);
         }
         match event {
             E::CursorMoved { position, .. } => {
@@ -222,10 +223,12 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>, id: WindowId, pacer: 
                 );
                 let moved = app.pointer.get() != Some(at);
                 app.pointer.set(Some(at));
+                app.pointer_woke_up(Some(at));
                 app.pointer_activity(moved);
             }
             E::CursorEntered { .. } => {
                 app.pointer_inside = true;
+                app.pointer_anchor = None;
                 app.pointer_activity(true);
             }
             E::CursorLeft { .. } => {
