@@ -37,6 +37,8 @@ export struct ShortcutRow {
     chord: string,
     // State 2: the name of the other action. State 3: why it is refused.
     note: string,
+    // Keys the action always has besides its own, which cannot be changed ("Delete / Backspace").
+    fixed: string,
 }
 
 export struct ActionName {
@@ -424,6 +426,10 @@ component KeyRow inherits Rectangle {
                     reveal(y, h) => {
                         root.reveal(y, h);
                     }
+                }
+                if root.item.fixed != "" && root.item.state == 0: KeyChip {
+                    y: (parent.height - self.height) / 2;
+                    text: root.item.fixed;
                 }
                 if root.item.state >= 2 && root.item.chord != "": KeyChip {
                     y: (parent.height - self.height) / 2;

@@ -312,6 +312,7 @@ impl App {
             slot: -1,
             chord: SharedString::new(),
             note: SharedString::new(),
+            fixed: SharedString::new(),
         };
 
         let mut out = Vec::new();
@@ -322,7 +323,16 @@ impl App {
                     let id = row.id();
                     let label = names.get(id).cloned().unwrap_or_else(|| id.to_string());
                     let chips = map.chips(row);
-                    if !row_matches(&filter, &label, id, &chips) {
+                    let fixed = match row {
+                        Row::Action(a) => a.fixed_keys().unwrap_or_default(),
+                        _ => "",
+                    };
+                    let searchable: Vec<String> = chips
+                        .iter()
+                        .cloned()
+                        .chain(Some(fixed.to_string()))
+                        .collect();
+                    if !row_matches(&filter, &label, id, &searchable) {
                         continue;
                     }
                     let (mut state, mut slot, mut chord, mut note) =
@@ -357,12 +367,14 @@ impl App {
                         // While a key is awaited the row shows that, not its keys.
                         chips: chips_model(if state == 1 { &[] } else { &chips }),
                         changed: map.row_changed(row),
-                        off: row.actions().iter().all(|a| map.is_off(*a)),
+                        // Fixed keys still work when the user gave it none.
+                        off: fixed.is_empty() && row.actions().iter().all(|a| map.is_off(*a)),
                         editable: matches!(row, Row::Action(a) if a.rebindable()),
                         state,
                         slot,
                         chord: chord.into(),
                         note: note.into(),
+                        fixed: fixed.into(),
                     });
                 }
                 if !rows.is_empty() {
@@ -391,6 +403,7 @@ impl App {
                 slot: -1,
                 chord: SharedString::new(),
                 note: SharedString::new(),
+                fixed: SharedString::new(),
             })
             .collect();
         if !fixed.is_empty() {

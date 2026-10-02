@@ -451,6 +451,15 @@ impl Action {
         n.parse().ok()
     }
 
+    /// The keys it always has besides its own, which cannot be changed (as the sheet writes
+    /// them): the editor takes Delete and Backspace in `keys.rs`.
+    pub fn fixed_keys(self) -> Option<&'static str> {
+        match self {
+            Action::EditRemove => Some("Delete / Backspace"),
+            _ => None,
+        }
+    }
+
     /// Whether the user may give it other keys. The digit rows follow their fixed pattern.
     pub fn rebindable(self) -> bool {
         self.family().is_none()
