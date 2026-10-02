@@ -35,6 +35,8 @@ getrandom = "0.4"
 # NFC for search: macOS stores file names decomposed (already in the tree through idna).
 icu_normalizer = { version = "2", default-features = false, features = ["compiled_data"] }
 slint = { version = "1.18", features = ["unstable-winit-030"] }
+# The patched copy in third_party (see the root Cargo.toml): the switch for the resize edges.
+i-slint-backend-winit = "=1.18.1"
 rfd = "0.17"
 pollster = "0.4"
 png = "0.18"

@@ -12,7 +12,7 @@ use crate::AppWindow;
 use crate::windows::WindowId;
 use slint::ComponentHandle;
 use slint::winit_030::{WinitWindowAccessor, winit};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::HashMap;
 use vuna_core::TabId;
 use winit::window::CursorIcon;
@@ -438,6 +438,55 @@ pub fn dims_source(only_tab: bool) -> bool {
     !only_tab
 }
 
+/// Whether the drag is far enough along that the windows are locked (resize borders gone, the
+/// drag's pointer shape everywhere): from the first move that is no click, until it ends.
+pub fn wants_lock(phase: Phase) -> bool {
+    matches!(
+        phase,
+        Phase::Reordering { .. } | Phase::Floating | Phase::Docking(_)
+    )
+}
+
+/// Whether the windows' resize borders are out of play: while a tab is dragged, no window shows a
+/// resize pointer or starts a resize, wherever the pointer passes. Every call is safe to repeat,
+/// so every way out of a drag (and a release anywhere) can clear it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct ResizeLock {
+    on: bool,
+}
+
+impl ResizeLock {
+    /// Sets the lock. Returns whether it changed, so the windows are touched only then.
+    pub fn set(&mut self, on: bool) -> bool {
+        let changed = self.on != on;
+        self.on = on;
+        changed
+    }
+
+    pub fn on(self) -> bool {
+        self.on
+    }
+}
+
+thread_local! {
+    static RESIZE_LOCK: Cell<ResizeLock> = const { Cell::new(ResizeLock { on: false }) };
+}
+
+/// Sets the process-wide lock. Returns whether it changed.
+pub fn set_resize_locked(on: bool) -> bool {
+    RESIZE_LOCK.with(|l| {
+        let mut lock = l.get();
+        let changed = lock.set(on);
+        l.set(lock);
+        changed
+    })
+}
+
+/// Whether the resize borders are out of play (see `ResizeLock`).
+pub fn resize_locked() -> bool {
+    RESIZE_LOCK.with(|l| l.get().on())
+}
+
 /// Updates window `id`'s state; the change to make to its pointer shape, if any.
 pub fn set_dragging(id: WindowId, dragging: bool) -> Option<CursorChange> {
     CURSORS.with(|c| c.borrow_mut().entry(id).or_default().set(dragging))
@@ -765,6 +814,65 @@ mod tests {
         d.apply(motion(30.0, false, None, 2));
         d.apply(motion(700.0, false, Some(hit(2, 0)), 3));
         assert_eq!(d.phase, Phase::Docking(hit(2, 0)));
+    }
+
+    #[test]
+    fn every_way_a_drag_ends_leaves_no_lock_wanted() {
+        let hit = Hit {
+            window: 2,
+            index: 0,
+        };
+        let live = [
+            Phase::Reordering { target: 0 },
+            Phase::Floating,
+            Phase::Docking(hit),
+        ];
+        let ends = [
+            Input::Release,
+            Input::Escape,
+            Input::FocusLost,
+            Input::WindowClosed(1),
+            Input::TabGone(7),
+        ];
+        for phase in live {
+            assert!(wants_lock(phase));
+            for end in ends {
+                let mut d = Drag::new(1, 7, 0, 3);
+                d.phase = phase;
+                let ended = d.apply(end);
+                assert!(ended.is_some(), "{phase:?} {end:?} must end the drag");
+                assert!(!wants_lock(d.phase), "{phase:?} {end:?} left the lock on");
+            }
+        }
+        // A press that has not moved far enough is still a click: nothing is locked.
+        assert!(!wants_lock(Phase::Pressed));
+        assert!(!wants_lock(Phase::Idle));
+        assert!(!wants_lock(Phase::Cancelled));
+    }
+
+    #[test]
+    fn the_resize_lock_reports_only_real_changes() {
+        let mut lock = ResizeLock::default();
+        assert!(!lock.on());
+        assert!(lock.set(true));
+        assert!(lock.on());
+        // Repeating either way touches no window again.
+        assert!(!lock.set(true));
+        assert!(lock.set(false));
+        assert!(!lock.set(false));
+        assert!(!lock.on());
+    }
+
+    #[test]
+    fn the_process_wide_resize_lock_is_set_and_cleared() {
+        assert!(!resize_locked());
+        assert!(set_resize_locked(true));
+        assert!(resize_locked());
+        assert!(!set_resize_locked(true));
+        assert!(set_resize_locked(false));
+        assert!(!resize_locked());
+        // Clearing a lock that is not set (a release anywhere, a window closing) is harmless.
+        assert!(!set_resize_locked(false));
     }
 
     #[test]

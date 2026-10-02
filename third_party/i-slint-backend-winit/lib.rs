@@ -30,6 +30,8 @@ use winit::event_loop::ActiveEventLoop;
 #[cfg(not(target_arch = "wasm32"))]
 mod clipboard;
 mod drag_resize_window;
+// vuna patch: see VUNA_PATCH.md.
+pub use drag_resize_window::set_resize_edges_suspended;
 mod winit_compat;
 mod winitwindowadapter;
 use winitwindowadapter::*;

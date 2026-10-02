@@ -1012,7 +1012,7 @@ export component AppWindow inherits Window {
         }
     }
 
-    if !root.fullscreen && !root.is-maximized: ResizeBorders {
+    if !root.fullscreen && !root.is-maximized && !TabDrag.resize-locked: ResizeBorders {
         caption-w: titlebar.caption-w;
         caption-h: titlebar.strip-h;
         resize(d) => {

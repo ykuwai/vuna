@@ -3,7 +3,18 @@
 
 // cSpell: ignore xdir ydir
 use i_slint_core::lengths::LogicalLength;
+use std::sync::atomic::{AtomicBool, Ordering};
 use winit::window::{CursorIcon, ResizeDirection};
+
+// vuna patch: while set, no window shows a resize cursor or starts a resize from its edges.
+// A frameless window keeps getting the pointer while a button is held, also far outside itself,
+// where every position counts as an edge (the pointer carrying a tab to another window).
+static EDGES_SUSPENDED: AtomicBool = AtomicBool::new(false);
+
+/// vuna patch: puts the resize edges of every window out of play (or back).
+pub fn set_resize_edges_suspended(suspended: bool) {
+    EDGES_SUSPENDED.store(suspended, Ordering::Relaxed);
+}
 
 pub fn handle_cursor_move_for_resize(
     window: &winit::window::Window,
@@ -11,6 +22,9 @@ pub fn handle_cursor_move_for_resize(
     current_direction: Option<ResizeDirection>,
     border_width: LogicalLength,
 ) -> Option<ResizeDirection> {
+    if EDGES_SUSPENDED.load(Ordering::Relaxed) {
+        return None;
+    }
     if !window.is_decorated() && window.is_resizable() {
         let border_size = f64::from(border_width.get()) * window.scale_factor();
         let location = get_resize_direction(window.inner_size(), position, border_size);

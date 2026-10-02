@@ -6346,6 +6346,7 @@ dependencies = [
  "getrandom 0.4.3",
  "glow",
  "i-slint-backend-testing",
+ "i-slint-backend-winit",
  "icu_normalizer",
  "notify",
  "objc2 0.5.2",

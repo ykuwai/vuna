@@ -239,6 +239,7 @@ pub fn window_event(
             LEFT_DOWN.with(|d| d.set(*state == ElementState::Pressed));
             if *state == ElementState::Released {
                 feed(id, weak, Input::Release);
+                settle_lock();
             }
         }
         // Another button pressed: whatever it starts on a tab is no drag.
@@ -287,6 +288,7 @@ fn with_session(
 ) -> bool {
     let Some(mut s) = take(id) else { return false };
     let Some(ui) = weak.upgrade() else {
+        settle_lock();
         return false;
     };
     f(&mut s, &ui);
@@ -312,6 +314,7 @@ fn feed(id: WindowId, weak: &slint::Weak<AppWindow>, input: Input) -> bool {
 /// Window `id` is gone (closed, or emptied by a tab that moved away).
 pub fn window_closed(id: WindowId) {
     let Some(mut s) = SESSION.with(|s| s.borrow_mut().take()) else {
+        settle_lock();
         return;
     };
     if let Some(all) = &mut s.all {
@@ -329,6 +332,7 @@ pub fn window_closed(id: WindowId) {
     if s.drag.live() {
         put(s);
     }
+    settle_lock();
 }
 
 /// The tabs of window `window` (by id) have changed. A tab being dragged that is gone ends the
@@ -359,6 +363,7 @@ pub fn tabs_changed(window: WindowId, ui: &AppWindow, ids: impl Iterator<Item = 
 /// The app is closing.
 pub fn shutdown() {
     SESSION.with(|s| s.borrow_mut().take());
+    unlock_windows();
     tabghost::shutdown();
 }
 
@@ -409,13 +414,10 @@ fn moved(s: &mut Session, ui: &AppWindow, g: (f64, f64)) {
 /// Puts on the screen what the machine's phase says.
 fn show(s: &mut Session, ui: &AppWindow, g: (f64, f64)) {
     let phase = s.drag.phase;
-    if matches!(
-        phase,
-        Phase::Reordering { .. } | Phase::Floating | Phase::Docking(_)
-    ) && !s.shown.cursor
-    {
+    if tabdrag::wants_lock(phase) && !s.shown.cursor {
         s.shown.cursor = true;
         tabdrag::apply_cursor(ui.window(), tabdrag::set_dragging(s.drag.source, true));
+        lock_windows();
     }
     match phase {
         Phase::Reordering { target } => {
@@ -550,9 +552,37 @@ pub fn set_gap(window: WindowId, index: Option<usize>) {
         .set_tail_gap(if tail { slot } else { 0.0 });
 }
 
+/// While a tab is dragged no window has resize edges: the window that holds the drag keeps
+/// getting the pointer outside itself, where the backend would show a resize arrow for the side
+/// it left by, and the borders of the others must not answer a stray press either.
+fn lock_windows() {
+    if tabdrag::set_resize_locked(true) {
+        i_slint_backend_winit::set_resize_edges_suspended(true);
+        windows::each_ui(|ui| ui.global::<TabDrag>().set_resize_locked(true));
+    }
+}
+
+/// Gives the windows their resize edges back. Safe to repeat, and to call when no drag was on.
+fn unlock_windows() {
+    if tabdrag::set_resize_locked(false) {
+        i_slint_backend_winit::set_resize_edges_suspended(false);
+        windows::each_ui(|ui| ui.global::<TabDrag>().set_resize_locked(false));
+    }
+}
+
+/// The safety net for the lock: with no drag running (it ended some way that did not say so, a
+/// window went away, a button came up) the windows are unlocked.
+fn settle_lock() {
+    let running = SESSION.with(|s| s.borrow().as_ref().is_some_and(|s| s.drag.running()));
+    if !running {
+        unlock_windows();
+    }
+}
+
 /// Takes what the drag put on the screen away, for the way it ended.
 fn end_visuals(s: &mut Session, ui: Option<&AppWindow>, end: End) {
     teardown_with(s, ui, end);
+    unlock_windows();
     // The pointer shape goes back, and Slint is told where the pointer is.
     if s.shown.cursor {
         s.shown.cursor = false;

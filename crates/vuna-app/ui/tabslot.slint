@@ -44,6 +44,9 @@ export struct TabItem {
 // asked for on this system), else the slot works out the tear-off itself.
 export global TabDrag {
     in property <bool> native;
+    // A tab is being dragged somewhere in the app (set from Rust on every window): the window's
+    // resize borders give way, so no resize pointer shows and no resize starts (D-113).
+    in property <bool> resize-locked;
     // Room after the last tab for a tab about to join the strip.
     in property <length> tail-gap;
     // The tab column's geometry (D-092), written by the column while it is there: a row's height

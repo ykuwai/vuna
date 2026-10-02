@@ -283,6 +283,10 @@ pub(super) fn title_bar(ui: &AppWindow, id: WindowId) {
     });
     let weak = ui.as_weak();
     ui.on_window_resize(move |direction| {
+        // A tab is being dragged: no window starts a resize from a stray press (D-113).
+        if tabdrag::resize_locked() {
+            return;
+        }
         let direction = resize_direction(direction);
         if let Some(ui) = weak.upgrade() {
             release_pointer_after_wm_grab(&weak);
