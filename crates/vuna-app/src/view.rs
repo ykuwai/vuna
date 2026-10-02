@@ -17,13 +17,37 @@ use crate::{AppWindow, Segment, Strings};
 use slint::ComponentHandle;
 use slint::{ModelRc, VecModel};
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use vuna_core::{Clock, PlayerState, TrackKind};
 
 /// Slint images made from files, kept so a list rebuilt from the same thumbnails doesn't
-/// decode them again.
-type ImageCache = HashMap<PathBuf, slint::Image>;
+/// decode them again. A bounded one (about half a megabyte each): a machine short of memory
+/// keeps fewer, see `budget`.
+pub struct ImageCache(crate::photo::thumbs::Lru<slint::Image>);
+
+/// Pictures kept at most, on a machine with room.
+const IMAGE_CACHE_FULL: usize = 320;
+/// And at the least: a Home page and a screenful of a folder.
+const IMAGE_CACHE_MIN: usize = 64;
+
+impl ImageCache {
+    pub fn get(&mut self, path: &Path) -> Option<&slint::Image> {
+        self.0.get(path)
+    }
+
+    pub fn insert(&mut self, path: PathBuf, image: slint::Image) {
+        self.0.insert(path, image);
+    }
+}
+
+impl Default for ImageCache {
+    fn default() -> Self {
+        ImageCache(crate::photo::thumbs::Lru::new(crate::budget::scaled_here(
+            IMAGE_CACHE_FULL,
+            IMAGE_CACHE_MIN,
+        )))
+    }
+}
 
 /// What the view remembers between syncs: what it last showed, so it only redoes what changed.
 #[derive(Default)]

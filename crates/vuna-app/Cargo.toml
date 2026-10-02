@@ -72,7 +72,7 @@ x11-dl = "2.21"
 # The same on Windows.
 [target.'cfg(windows)'.dependencies]
 # Ole and Shell: dragging files out of the window (dragout/windows.rs).
-windows-sys = { version = "0.60", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_System_Com", "Win32_System_Ole", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.60", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_System_Com", "Win32_System_Ole", "Win32_System_SystemInformation", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_UI_WindowsAndMessaging"] }
 
 # macOS: dragging files out of the window (dragout/macos.rs). The same versions winit uses.
 [target.'cfg(target_os = "macos")'.dependencies]

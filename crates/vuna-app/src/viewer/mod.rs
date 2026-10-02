@@ -70,15 +70,25 @@ pub fn engine() -> &'static Engine {
     let e = ENGINE.get_or_init(|| Engine {
         board: Mutex::new(Board::default()),
         ready: Condvar::new(),
-        cache: Mutex::new(Cache::new(CACHE_BUDGET)),
+        cache: Mutex::new(Cache::new(crate::budget::scaled_here(
+            CACHE_BUDGET,
+            crate::budget::mb(64),
+        ))),
         started: AtomicBool::new(false),
     });
     if !e.started.swap(true, Ordering::AcqRel) {
         // One thread for the quick jobs, so the camera's thumbnail never waits behind a decode,
         // and two for the pictures.
-        let lanes: [&'static [Lane]; 3] =
-            [&[Lane::Quick], &[Lane::Main], &[Lane::Main, Lane::Quick]];
-        for (i, lanes) in lanes.into_iter().enumerate() {
+        // A machine with two cores or little memory runs one thread fewer, taking both kinds of
+        // job (see `budget::workers`).
+        let all: [&'static [Lane]; 3] = [&[Lane::Quick], &[Lane::Main], &[Lane::Main, Lane::Quick]];
+        let lean: [&'static [Lane]; 2] = [&[Lane::Quick], &[Lane::Main, Lane::Quick]];
+        let lanes: &[&'static [Lane]] = if crate::budget::workers_here(3) >= 3 {
+            &all
+        } else {
+            &lean
+        };
+        for (i, lanes) in lanes.iter().copied().enumerate() {
             let started = crate::spawn::named(&format!("vuna-photo-{i}"), move || worker(lanes));
             if !started {
                 tracing::warn!("photo viewer thread {i} not started");
