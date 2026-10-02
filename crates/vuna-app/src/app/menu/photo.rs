@@ -289,25 +289,9 @@ mod tests {
     }
 
     fn info() -> vuna_image::ImageInfo {
-        let mut info = vuna_image::ImageInfo {
-            format: vuna_image::Format::Jpeg,
-            width: 4000,
-            height: 3000,
-            orientation: vuna_image::Orientation::Rotate90,
-            taken: None,
-            make: None,
-            model: None,
-            lens: None,
-            exposure_seconds: None,
-            f_number: None,
-            iso: None,
-            focal_length_mm: None,
-            gps: None,
-            has_icc: false,
-            animated: false,
-            frame_count: None,
-            file_size: 2_400_000,
-        };
+        let mut info = vuna_image::ImageInfo::new(vuna_image::Format::Jpeg, 2_400_000);
+        (info.width, info.height) = (4000, 3000);
+        info.orientation = vuna_image::Orientation::Rotate90;
         info.taken = Some(vuna_image::Taken {
             year: 2024,
             month: 5,

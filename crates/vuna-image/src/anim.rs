@@ -22,7 +22,7 @@ use crate::{CancelToken, Error, Format, Result};
 
 /// Frames shown for no longer than this are treated as "no delay given" and get
 /// [`DEFAULT_DELAY`], the way browsers do.
-const MIN_DELAY: Duration = Duration::from_millis(10);
+pub(crate) const MIN_DELAY: Duration = Duration::from_millis(10);
 /// What a frame with a missing or zero delay lasts.
 pub const DEFAULT_DELAY: Duration = Duration::from_millis(100);
 

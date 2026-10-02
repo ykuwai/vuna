@@ -33,6 +33,17 @@ pub struct ExifSpec {
     pub thumbnail: Option<Vec<u8>>,
     /// The raw MakerNote bytes (tag 0x927C).
     pub maker_note: Option<Vec<u8>>,
+    pub lens_make: Option<String>,
+    /// `Flash` (bit 0 fired).
+    pub flash: Option<u16>,
+    /// `ExposureProgram` (1 manual, 2 program, 3 aperture priority ...).
+    pub exposure_program: Option<u16>,
+    /// `WhiteBalance` (0 auto, 1 manual).
+    pub white_balance: Option<u16>,
+    /// `ColorSpace` (1 sRGB, 0xFFFF uncalibrated).
+    pub color_space: Option<u16>,
+    /// `ExposureBiasValue`, a signed rational.
+    pub exposure_bias: Option<(i32, i32)>,
 }
 
 struct Entry {
@@ -81,6 +92,17 @@ fn rational(tag: u16, values: &[(u32, u32)]) -> Entry {
         tag,
         typ: 5,
         count: values.len() as u32,
+        data,
+    }
+}
+
+fn srational(tag: u16, (n, d): (i32, i32)) -> Entry {
+    let mut data = n.to_be_bytes().to_vec();
+    data.extend_from_slice(&d.to_be_bytes());
+    Entry {
+        tag,
+        typ: 10,
+        count: 1,
         data,
     }
 }
@@ -194,6 +216,24 @@ pub fn build_tiff(spec: &ExifSpec) -> Vec<u8> {
         }
         if let Some(m) = &spec.maker_note {
             e.push(undefined(0x927C, m.clone()));
+        }
+        if let Some(s) = &spec.lens_make {
+            e.push(ascii(0xA433, s));
+        }
+        if let Some(v) = spec.flash {
+            e.push(short(0x9209, v));
+        }
+        if let Some(v) = spec.exposure_program {
+            e.push(short(0x8822, v));
+        }
+        if let Some(v) = spec.white_balance {
+            e.push(short(0xA403, v));
+        }
+        if let Some(v) = spec.color_space {
+            e.push(short(0xA001, v));
+        }
+        if let Some(r) = spec.exposure_bias {
+            e.push(srational(0x9204, r));
         }
         e
     };

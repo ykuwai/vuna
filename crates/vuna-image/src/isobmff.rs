@@ -28,6 +28,8 @@ pub(crate) struct HeifScan {
     /// item's `colr`, or the first grid tile's when the primary has none (as `heif-oxide`
     /// reads it). The decoder converts primaries 12 (Display P3) and 9 (BT.2020) itself.
     pub nclx_primaries: Option<u16>,
+    /// Bits per channel from the `pixi` property of the primary item (or of its first tile).
+    pub bits: Option<u8>,
     /// The TIFF block of the Exif item, starting at the byte order mark.
     pub exif_tiff: Option<Vec<u8>>,
     /// Pixels the decoder will allocate for: the coded size from the SPS of the primary item,
@@ -229,6 +231,15 @@ pub(crate) fn scan<R: Read + Seek>(reader: &mut R) -> Option<HeifScan> {
             .iter()
             .find(|(kind, from, _)| kind == b"dimg" && *from == primary)
             .and_then(|(_, _, to)| to.first().copied());
+        // `pixi`: version and flags, the channel count, then the bits of each channel.
+        let bits_of = |id: u32| {
+            props_of(id)
+                .into_iter()
+                .find(|(kind, _)| kind == b"pixi")
+                .and_then(|(_, p)| p.get(5).copied())
+                .filter(|&b| b > 0)
+        };
+        scan.bits = bits_of(primary).or_else(|| first_tile.and_then(bits_of));
         if let Some(nclx) = nclx_of(primary).or_else(|| first_tile.and_then(nclx_of)) {
             scan.nclx_primaries = nclx.get(4..6).map(|b| u16::from_be_bytes([b[0], b[1]]));
             let listed = scan
