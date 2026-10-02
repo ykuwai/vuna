@@ -100,9 +100,25 @@ fn find_moov<R: Read + Seek>(r: &mut R) -> Option<Vec<u8>> {
 }
 
 fn identifier_in_moov(moov: &[u8]) -> Option<String> {
-    let top = children(moov);
-    let (_, meta) = top.iter().find(|(k, _)| k == b"meta")?;
-    // QuickTime writes `meta` as a plain container, ISO files as a full box.
+    // Apple writes the metadata box straight under `moov`, ffmpeg under `moov/udta`.
+    let mut metas: Vec<&[u8]> = Vec::new();
+    for (kind, payload) in children(moov) {
+        match &kind {
+            b"meta" => metas.push(payload),
+            b"udta" => metas.extend(
+                children(payload)
+                    .into_iter()
+                    .filter(|(k, _)| k == b"meta")
+                    .map(|(_, p)| p),
+            ),
+            _ => {}
+        }
+    }
+    metas.into_iter().find_map(identifier_in_meta)
+}
+
+fn identifier_in_meta(meta: &[u8]) -> Option<String> {
+    // QuickTime writes `meta` as a plain container, ISO files (and ffmpeg) as a full box.
     let mut boxes = children(meta);
     if !boxes.iter().any(|(k, _)| k == b"keys") {
         boxes = children(meta.get(4..)?);
@@ -154,8 +170,9 @@ mod tests {
         v
     }
 
-    /// A QuickTime movie with the content identifier as the second metadata key.
-    fn movie(id: &str) -> Vec<u8> {
+    /// A QuickTime movie with the content identifier as the second metadata key. With
+    /// `ffmpeg_layout` the metadata box is a full box inside `udta`, as ffmpeg writes it.
+    fn movie(id: &str, ffmpeg_layout: bool) -> Vec<u8> {
         let key = |name: &[u8]| bx(b"mdta", name);
         let mut keys = vec![0, 0, 0, 0];
         keys.extend_from_slice(&2u32.to_be_bytes());
@@ -172,7 +189,12 @@ mod tests {
             bx(b"ilst", &ilst),
         ]
         .concat();
-        let moov = bx(b"moov", &bx(b"meta", &meta));
+        let moov = if ffmpeg_layout {
+            let full_meta = [&[0u8; 4][..], &meta].concat();
+            bx(b"moov", &bx(b"udta", &bx(b"meta", &full_meta)))
+        } else {
+            bx(b"moov", &bx(b"meta", &meta))
+        };
         [
             bx(b"ftyp", b"qt  \0\0\0\0qt  "),
             bx(b"mdat", &[0; 32]),
@@ -186,8 +208,14 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("IMG_0001.MOV");
         let id = "A1B2C3D4-0000-4000-8000-0123456789AB";
-        std::fs::write(&path, movie(id)).unwrap();
-        assert_eq!(content_identifier(&path).as_deref(), Some(id));
+        for ffmpeg_layout in [false, true] {
+            std::fs::write(&path, movie(id, ffmpeg_layout)).unwrap();
+            assert_eq!(
+                content_identifier(&path).as_deref(),
+                Some(id),
+                "ffmpeg layout {ffmpeg_layout}"
+            );
+        }
     }
 
     #[test]
@@ -205,7 +233,7 @@ mod tests {
     #[test]
     fn truncated_movies_never_panic() {
         let dir = tempfile::tempdir().unwrap();
-        let full = movie("A1B2C3D4-0000-4000-8000-0123456789AB");
+        let full = movie("A1B2C3D4-0000-4000-8000-0123456789AB", true);
         for n in 0..full.len() {
             let path = dir.path().join("t.mov");
             std::fs::write(&path, &full[..n]).unwrap();

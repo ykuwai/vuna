@@ -7,7 +7,7 @@ use crate::color;
 use crate::format::{PREFIX_LEN, detect, raw_kind_from_extension};
 use crate::info;
 use crate::orient::apply_orientation;
-use crate::resize::{fit_within, resize_rgba};
+use crate::resize::{Channels, fit_within, is_opaque, resize};
 use crate::{CancelToken, Error, Format, Orientation, Result};
 
 /// The default pixel budget: 200 megapixels (800 MB as RGBA).
@@ -128,13 +128,17 @@ fn decode_inner(
         .unwrap_or_default();
     CancelToken::check(options.cancel.as_ref())?;
 
-    let rgba = image::DynamicImage::from_decoder(decoder)?
-        .into_rgba8()
-        .into_raw();
+    // Keep opaque pictures at three bytes per pixel until they have been shrunk.
+    let raster = match image::DynamicImage::from_decoder(decoder)? {
+        image::DynamicImage::ImageRgb8(b) => Raster::rgb(b.into_raw()),
+        image::DynamicImage::ImageRgba8(b) => Raster::rgba(b.into_raw()),
+        other if other.color().has_alpha() => Raster::rgba(other.into_rgba8().into_raw()),
+        other => Raster::rgb(other.into_rgb8().into_raw()),
+    };
     CancelToken::check(options.cancel.as_ref())?;
 
     finish(
-        rgba,
+        raster,
         (width, height),
         orientation,
         true,
@@ -151,10 +155,46 @@ pub(crate) fn check_budget(width: u32, height: u32, limit: u64) -> Result<()> {
     Ok(())
 }
 
+/// Decoded pixels before the last stages: opaque pictures stay at three bytes per pixel until
+/// they are shrunk, which saves a third of the work of the resize.
+pub(crate) struct Raster {
+    pub data: Vec<u8>,
+    pub channels: Channels,
+}
+
+impl Raster {
+    pub fn rgb(data: Vec<u8>) -> Self {
+        Self {
+            data,
+            channels: Channels::Rgb,
+        }
+    }
+
+    pub fn rgba(data: Vec<u8>) -> Self {
+        Self {
+            data,
+            channels: Channels::Rgba { transparent: true },
+        }
+    }
+
+    fn into_rgba(self) -> Vec<u8> {
+        match self.channels {
+            Channels::Rgba { .. } => self.data,
+            Channels::Rgb => {
+                let mut out = Vec::with_capacity(self.data.len() / 3 * 4);
+                for p in self.data.chunks_exact(3) {
+                    out.extend_from_slice(&[p[0], p[1], p[2], 255]);
+                }
+                out
+            }
+        }
+    }
+}
+
 /// The stages after decoding: shrink, colour, orientation. `orientation_pending` says whether
 /// the pixels still have to be turned (false for HEIC).
 pub(crate) fn finish(
-    rgba: Vec<u8>,
+    raster: Raster,
     (width, height): (u32, u32),
     orientation: Orientation,
     orientation_pending: bool,
@@ -162,14 +202,18 @@ pub(crate) fn finish(
     options: &DecodeOptions,
 ) -> Result<DecodedImage> {
     // A decoder that returned the wrong amount of data is damaged input, not a reason to panic.
-    if rgba.len() as u64 != u64::from(width) * u64::from(height) * 4 {
+    let expected = u64::from(width) * u64::from(height) * raster.channels.bytes() as u64;
+    if raster.data.len() as u64 != expected {
         return Err(Error::Malformed(
             "pixel data does not match the size".into(),
         ));
     }
     let turn = orientation_pending && options.apply_orientation;
     let (source_width, source_height) = (width, height);
-    let mut rgba = rgba;
+    let Raster {
+        mut data,
+        mut channels,
+    } = raster;
     let (mut w, mut h) = (width, height);
 
     if let Some(max) = options.max_size {
@@ -186,7 +230,18 @@ pub(crate) fn finish(
             target
         };
         if stored != (w, h) {
-            rgba = resize_rgba(&rgba, w, h, stored.0, stored.1, options.prefer_scaled)?;
+            if matches!(channels, Channels::Rgba { transparent: true }) && is_opaque(&data) {
+                channels = Channels::Rgba { transparent: false };
+            }
+            data = resize(
+                &data,
+                w,
+                h,
+                stored.0,
+                stored.1,
+                channels,
+                options.prefer_scaled,
+            )?;
             (w, h) = stored;
             CancelToken::check(options.cancel.as_ref())?;
         }
@@ -194,10 +249,11 @@ pub(crate) fn finish(
 
     let mut color_converted = false;
     if let Some(icc) = icc {
-        color_converted = color::to_srgb(&mut rgba, icc);
+        color_converted = color::to_srgb(&mut data, icc, channels);
         CancelToken::check(options.cancel.as_ref())?;
     }
 
+    let mut rgba = Raster { data, channels }.into_rgba();
     if turn {
         (rgba, w, h) = apply_orientation(rgba, w, h, orientation);
     }

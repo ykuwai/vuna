@@ -11,7 +11,7 @@
 
 use std::io::Cursor;
 
-use crate::decode::{DecodeOptions, DecodedImage, check_budget, finish};
+use crate::decode::{DecodeOptions, DecodedImage, Raster, check_budget, finish};
 use crate::{CancelToken, Error, Orientation, Result, isobmff};
 
 pub(crate) fn decode(bytes: &[u8], options: &DecodeOptions) -> Result<DecodedImage> {
@@ -31,8 +31,12 @@ pub(crate) fn decode(bytes: &[u8], options: &DecodeOptions) -> Result<DecodedIma
 
     check_budget(decoded.width, decoded.height, options.max_pixels)?;
     let (width, height) = (decoded.width, decoded.height);
-    let rgba = decoded.to_rgba8();
-    drop(decoded);
+    let raster = match decoded.pixels {
+        heif_oxide::Pixels::Rgb8(v) => Raster::rgb(v),
+        heif_oxide::Pixels::Rgba8(v) => Raster::rgba(v),
+        heif_oxide::Pixels::Rgb16(v) => Raster::rgb(v.iter().map(|s| (s >> 8) as u8).collect()),
+        heif_oxide::Pixels::Rgba16(v) => Raster::rgba(v.iter().map(|s| (s >> 8) as u8).collect()),
+    };
 
     // The HEIF decoder converted any nclx colour space; an ICC-only file still needs it.
     let icc = scan
@@ -40,7 +44,7 @@ pub(crate) fn decode(bytes: &[u8], options: &DecodeOptions) -> Result<DecodedIma
         .filter(|s| !s.has_nclx && options.to_srgb)
         .and_then(|s| s.icc.as_deref());
     let mut image = finish(
-        rgba,
+        raster,
         (width, height),
         Orientation::Normal,
         false,

@@ -7,7 +7,7 @@ use image::codecs::jpeg::JpegEncoder;
 use crate::decode::{DEFAULT_MAX_PIXELS, DecodeOptions, decode, decode_bytes};
 use crate::info::scan_path;
 use crate::orient::apply_orientation;
-use crate::resize::{fit_within, resize_rgba};
+use crate::resize::{Channels, fit_within, resize};
 use crate::tiffread::exif_thumbnail;
 use crate::{CancelToken, Error, Format, Result};
 
@@ -187,7 +187,15 @@ fn embedded(path: &Path, spec: &ThumbSpec) -> Result<Option<Thumbnail>> {
     let rgba = if (tw, th) == (w, h) {
         rgba
     } else {
-        resize_rgba(&rgba, w, h, tw, th, false)?
+        resize(
+            &rgba,
+            w,
+            h,
+            tw,
+            th,
+            Channels::Rgba { transparent: false },
+            false,
+        )?
     };
     Ok(Some(shape(rgba, tw, th, spec, true)))
 }

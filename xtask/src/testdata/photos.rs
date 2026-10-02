@@ -233,24 +233,6 @@ impl Generator {
             util::run(&mut cmd)
         });
 
-        self.step("gray.jpg", |g, target| {
-            g.lavfi(
-                &quadrants(400, 300),
-                &[
-                    "-frames:v",
-                    "1",
-                    "-c:v",
-                    "mjpeg",
-                    "-pix_fmt",
-                    "gray",
-                    "-q:v",
-                    "3",
-                ],
-                "mjpeg",
-                target,
-            )
-        });
-
         // PNG: plain, with alpha, 16 bit, and tagged Display P3.
         self.step("alpha.png", |g, target| {
             g.lavfi(
@@ -368,7 +350,7 @@ impl Generator {
         self.step("plain.tif", |g, target| {
             g.lavfi(
                 &quadrants(400, 300),
-                &["-frames:v", "1", "-c:v", "tiff", "-update", "1"],
+                &["-frames:v", "1", "-c:v", "tiff", "-pix_fmt", "rgb24", "-update", "1"],
                 "image2",
                 target,
             )

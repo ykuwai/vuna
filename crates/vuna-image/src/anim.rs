@@ -17,7 +17,7 @@ use image::codecs::webp::WebPDecoder;
 
 use crate::format::{PREFIX_LEN, detect};
 use crate::info;
-use crate::resize::{fit_within, resize_rgba};
+use crate::resize::{Channels, fit_within, resize};
 use crate::{CancelToken, Error, Format, Result};
 
 /// Frames shown for no longer than this are treated as "no delay given" and get
@@ -162,7 +162,18 @@ fn collect(
         let (w, h) = buffer.dimensions();
         let (rgba, size) = if limits.max_size.is_some() && (w, h) != (out_w, out_h) {
             let (tw, th) = fit_within(w, h, limits.max_size.unwrap_or((w, h)));
-            (resize_rgba(buffer.as_raw(), w, h, tw, th, false)?, (tw, th))
+            (
+                resize(
+                    buffer.as_raw(),
+                    w,
+                    h,
+                    tw,
+                    th,
+                    Channels::Rgba { transparent: true },
+                    false,
+                )?,
+                (tw, th),
+            )
         } else {
             (buffer.into_raw(), (w, h))
         };
