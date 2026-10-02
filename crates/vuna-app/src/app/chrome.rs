@@ -34,6 +34,26 @@ impl App {
         self.poke();
     }
 
+    /// The pointer really did something: moved past [`POINTER_SLOP`], clicked or scrolled. Only
+    /// this brings the full screen cursor back; key activity and layout changes never do.
+    pub fn pointer_woke_up(&mut self, at: Option<slint::LogicalPosition>) {
+        let settling = self
+            .fullscreen_key_at
+            .is_some_and(|t| t.elapsed() < POINTER_SETTLE);
+        match at {
+            Some(at) => {
+                let at = (at.x, at.y);
+                if !settling && moved_past_slop(self.pointer_anchor, at) {
+                    self.pointer_anchor = Some(at);
+                    self.pointer_woke = Instant::now();
+                } else if self.pointer_anchor.is_none() {
+                    self.pointer_anchor = Some(at);
+                }
+            }
+            None => self.pointer_woke = Instant::now(),
+        }
+    }
+
     /// A short note at the top of the video or page, with no big icon in the middle: for
     /// what vuna did (added to a playlist, copied, renamed) rather than playback feedback.
     pub fn note(&self, text: impl Into<SharedString>) {
@@ -144,7 +164,11 @@ impl App {
             self.tab().set_bottom_inset(covered);
         }
         // Only hide the cursor in full screen (like YouTube). In a window the cursor always stays.
-        let cursor_hidden = fullscreen && !visible && !paused_shows;
+        // It follows the pointer alone: a bar that a key brought up does not bring it back.
+        let cursor_hidden = fullscreen
+            && self.pointer_woke.elapsed() >= CONTROLS_TIMEOUT
+            && !ui.get_scrubbing()
+            && !ui.get_menu_open();
         if ui.get_cursor_hidden() != cursor_hidden {
             ui.set_cursor_hidden(cursor_hidden);
             // Slint only applies a new cursor on the next pointer event; tell the window directly.
@@ -188,5 +212,28 @@ impl App {
         if self.allow(Feedback::Bar) {
             self.last_activity = Instant::now();
         }
+    }
+}
+
+/// How far (logical pixels) the pointer must travel from where it last counted as moving.
+const POINTER_SLOP: f32 = 3.0;
+
+fn moved_past_slop(anchor: Option<(f32, f32)>, at: (f32, f32)) -> bool {
+    match anchor {
+        None => true,
+        Some((x, y)) => (at.0 - x).hypot(at.1 - y) > POINTER_SLOP,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn jitter_is_not_movement() {
+        assert!(moved_past_slop(None, (10.0, 10.0)));
+        assert!(!moved_past_slop(Some((10.0, 10.0)), (10.0, 10.0)));
+        assert!(!moved_past_slop(Some((10.0, 10.0)), (11.0, 12.0)));
+        assert!(moved_past_slop(Some((10.0, 10.0)), (14.0, 10.0)));
     }
 }
