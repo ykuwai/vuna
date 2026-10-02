@@ -80,6 +80,10 @@ msgid "The export failed"
 msgstr "書き出せませんでした"
 
 msgctxt "Strings"
+msgid "A tab cannot be moved while its video is exported"
+msgstr "書き出し中のタブは移せません"
+
+msgctxt "Strings"
 msgid "Audio"
 msgstr "音声トラック"
 

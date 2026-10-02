@@ -62,23 +62,26 @@ impl TempLedger {
         }))
     }
 
-    /// Notes a temporary file that was just made.
+    /// Notes a temporary file that was just made: on disk first, then in memory, so a file
+    /// [`TempLedger::live`] lists is already on the ledger.
     pub(crate) fn record(&self, path: &Path) {
+        if let Some(file) = &self.0.file {
+            match path.to_str() {
+                Some(text) => {
+                    let (pid, run) = me();
+                    update(file, |book| {
+                        book.files.push(Entry {
+                            pid,
+                            run,
+                            path: text.to_string(),
+                        });
+                    });
+                }
+                // Not UTF-8: it cannot be written down, so a crash would leave it behind.
+                None => tracing::debug!("temporary file not noted: {}", path.display()),
+            }
+        }
         lock(&self.0.live).push(path.to_path_buf());
-        let Some(file) = &self.0.file else { return };
-        let Some(text) = path.to_str() else {
-            // Not UTF-8: it cannot be written down, so a crash would leave it behind.
-            tracing::debug!("temporary file not noted: {}", path.display());
-            return;
-        };
-        let (pid, run) = me();
-        update(file, |book| {
-            book.files.push(Entry {
-                pid,
-                run,
-                path: text.to_string(),
-            });
-        });
     }
 
     /// Takes a file off the list once it is gone (removed, or published under its new name).

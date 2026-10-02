@@ -86,6 +86,9 @@ impl crate::app::App {
     pub fn video_edit_hold_close(&mut self, _closing: Closing) -> bool {
         false
     }
+    pub fn video_edit_exporting(&self, _id: vuna_core::TabId) -> bool {
+        false
+    }
     pub fn video_edit_stop(&mut self) {}
     pub fn video_edit_confirm_key(&mut self, _text: &str) -> bool {
         false

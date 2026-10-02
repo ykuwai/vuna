@@ -716,7 +716,7 @@ impl App {
         let state = ui.global::<VideoEditState>();
         // The export's news first, whichever tab is in front.
         let finished = self.slot_mut().editor.as_mut().is_some_and(poll_job);
-        // The editor's video was replaced in its tab, or its tab went to another window: its
+        // The editor's video was replaced in its tab, or the tab is gone: its
         // cuts are put aside (an export runs on until it ends).
         let gone = self.slot().editor.as_ref().filter(|e| {
             !e.exporting()
@@ -1038,6 +1038,14 @@ impl App {
             st.set_stop_confirm_open(true);
         }
         true
+    }
+
+    /// Whether the video of tab `id` is being exported.
+    pub fn video_edit_exporting(&self, id: TabId) -> bool {
+        self.slot()
+            .editor
+            .as_ref()
+            .is_some_and(|e| e.tab == id && e.exporting())
     }
 
     /// The window or the app is going: a running export stops now (ffmpeg is killed and its
