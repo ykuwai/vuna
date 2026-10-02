@@ -230,6 +230,9 @@ pub fn strip_order(browse: &[(usize, u64)], videos: &[(usize, u64)]) -> Vec<TabR
     all.into_iter().map(|(_, r)| r).collect()
 }
 
+/// The kind code of a tab of photos (D-116).
+pub const PHOTO_KIND: i32 = 9;
+
 /// The kind of a strip tab as the UI numbers it, for the tab's icon: 1 Home, 2 Library,
 /// 3 History, 4 Favorites, 5 folder, 6 playlist, 7 search, 8 duplicates; `None` is a video tab
 /// (0).

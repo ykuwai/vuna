@@ -340,16 +340,19 @@ fn the_new_dispatch_matches_the_old_cascade() {
     let ctxs = [
         Ctx {
             has_media: true,
+            photo: false,
             showing_home: false,
             folder_up: false,
         },
         Ctx {
             has_media: false,
+            photo: false,
             showing_home: true,
             folder_up: false,
         },
         Ctx {
             has_media: false,
+            photo: false,
             showing_home: true,
             folder_up: true,
         },

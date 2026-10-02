@@ -70,6 +70,10 @@ impl App {
         if self.refuse_unopenable(path) {
             return;
         }
+        if photo_view::is_photo(path) {
+            self.open_photo(path, None, photo_view::Target::Tab(index));
+            return;
+        }
         if show {
             self.save_browse_scroll();
         }
@@ -99,6 +103,10 @@ impl App {
         start: Option<f64>,
         background: bool,
     ) {
+        if photo_view::is_photo(path) {
+            self.open_photo(path, None, photo_view::Target::Tab(index));
+            return;
+        }
         let path = canonical(path);
         let ui = self.ui.clone();
         let library = self.library.clone();
@@ -106,6 +114,11 @@ impl App {
         // A video newly opened in a tab that showed none takes the right end of the strip.
         let seq = (!self.tabs[index].loaded).then(|| self.next_strip_seq());
         let tab = &mut self.tabs[index];
+        // A tab that showed photos has no player: it gets one for the video.
+        if let Err(e) = tab.prepare_for_video() {
+            tracing::warn!("no player for the tab: {e}");
+            return;
+        }
         tab.reset_media();
         tab.context = None;
         if let Some(seq) = seq {
@@ -135,6 +148,10 @@ impl App {
     /// video already open in a tab is left alone (the note says so).
     pub fn open_in_background(&mut self, path: &Path, start: Option<f64>) {
         if has_extension(path, SUBTITLE_EXTENSIONS) || self.refuse_unopenable(path) {
+            return;
+        }
+        if photo_view::is_photo(path) {
+            self.open_photo(path, None, photo_view::Target::Background);
             return;
         }
         let wanted = canonical(path);

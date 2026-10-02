@@ -1,0 +1,608 @@
+//! The photo viewer in the window (D-116): a tab that shows photos instead of a video, with the
+//! folder's list, previous and next, zoom and pan, animations, and the few things to do with a
+//! photo (copy it, show it in its folder, open it with another app).
+//!
+//! The tab is an ordinary `Tab` whose `photo` holds a `viewer::Session`; it has no mpv and no
+//! video state, and the window draws nothing of the video while it is in front (`PhotoState.active`
+//! in Slint). The session says where things are, the engine decodes, this file connects them to
+//! the window: it opens photos in tabs, runs the keys and the pointer, and writes what the session
+//! knows into the Slint global `PhotoState` on every sync.
+
+use super::*;
+use crate::PhotoState;
+use crate::codes::Section;
+use crate::folder::{MediaKind, file_name, natural_cmp};
+use crate::viewer::geometry::{Mode, STEP, Size};
+use crate::viewer::load::FailKind;
+use crate::viewer::session::{Env, Session};
+use crate::viewer::{self, position_text};
+
+/// How a wheel notch maps to zoom steps: the pointer's scroll in logical pixels per step. A mouse
+/// wheel sends 120 for each notch (measured under X11); a touchpad sends many small ones that
+/// add up the same way.
+const WHEEL_PER_STEP: f32 = 120.0;
+/// A single wheel event never zooms by more than this many steps.
+const WHEEL_MAX_STEPS: f32 = 3.0;
+/// The arrow keys move a zoomed photo by this fraction of the viewer.
+const PAN_KEY: f32 = 0.2;
+/// How long the zoom stays said over the picture.
+const FLASH: Duration = Duration::from_millis(1100);
+
+/// Whether `path` is shown by the photo viewer (by its name, like everything about kinds).
+pub fn is_photo(path: &Path) -> bool {
+    MediaKind::of(path) == Some(MediaKind::Image)
+}
+
+/// The photos of `dir` in natural name order.
+fn photos_in(dir: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    let mut files: Vec<PathBuf> = entries
+        .filter_map(|e| e.ok())
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
+        .map(|e| e.path())
+        .filter(|p| is_photo(p))
+        .collect();
+    files.sort_by(|a, b| natural_cmp(&file_name(a), &file_name(b)));
+    files
+}
+
+/// Where a photo opens.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Target {
+    /// In front: in the tab already showing that folder's photos, or a tab of its own.
+    Front,
+    /// A tab of its own, in front (a tab that came from another window).
+    New,
+    /// A tab of its own, behind the one in front (a middle click or Ctrl+click).
+    Background,
+    /// In this tab, whatever it holds.
+    Tab(usize),
+}
+
+/// What the window remembers of what it last showed of a photo tab, so that the pictures are only
+/// handed to Slint when they changed (comparing two textures would read all of their pixels).
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+pub(super) struct Presented {
+    tab: TabId,
+    rev: u64,
+}
+
+impl App {
+    /// A photo tab is in front: the viewer shows, and the video's controls and keys do not.
+    pub fn photo_mode(&self) -> bool {
+        self.has_media() && self.tab().is_photo()
+    }
+
+    // ---- opening ----
+
+    /// The click hook of the folder pages (D-116): a card that is a photo opens in the viewer, in
+    /// the order of the page it was clicked on. Returns whether it was a photo.
+    pub(super) fn open_photo_card(&mut self, section: Section, index: usize) -> bool {
+        let Some(entry) = self.home_entry(section, index) else {
+            return false;
+        };
+        if entry.kind != crate::photo::EntryKind::Photo {
+            return false;
+        }
+        let list: Option<Arc<Vec<PathBuf>>> = (section == Section::PageGrid)
+            .then(|| {
+                self.with_home(|h| {
+                    h.page_videos
+                        .iter()
+                        .filter(|e| e.kind == crate::photo::EntryKind::Photo)
+                        .map(|e| e.path.clone())
+                        .collect::<Vec<_>>()
+                })
+            })
+            .map(Arc::new);
+        let target = if self.background_click() {
+            Target::Background
+        } else {
+            Target::Front
+        };
+        self.open_photo(&entry.path, list, target);
+        true
+    }
+
+    /// Opens the photo at `path`. `list` is the photos it is one of, in order (the page it was
+    /// opened from); without one the folder is read.
+    pub(super) fn open_photo(
+        &mut self,
+        path: &Path,
+        list: Option<Arc<Vec<PathBuf>>>,
+        target: Target,
+    ) {
+        // A file that is not there or on a volume that is out says so instead of an empty tab.
+        if self.refuse_unopenable(path) {
+            return;
+        }
+        let list = match list.filter(|l| l.iter().any(|p| p == path)) {
+            Some(l) => l,
+            None => {
+                let mut files = path.parent().map(photos_in).unwrap_or_default();
+                if !files.iter().any(|p| p == path) {
+                    files.push(path.to_path_buf());
+                }
+                Arc::new(files)
+            }
+        };
+        let at = list.iter().position(|p| p == path).unwrap_or(0);
+        let dir = path.parent().map(Path::to_path_buf);
+        let index = match target {
+            Target::Tab(i) if i < self.tabs.len() => i,
+            // The tab already looking at this folder's photos takes the new one.
+            Target::Front => self
+                .tabs
+                .iter()
+                .position(|t| {
+                    t.photo
+                        .as_ref()
+                        .is_some_and(|s| s.path().and_then(Path::parent) == dir.as_deref())
+                })
+                .or_else(|| self.empty_or_new_photo_tab())
+                .unwrap_or(self.active),
+            _ => match self.empty_or_new_photo_tab() {
+                Some(i) => i,
+                None => return,
+            },
+        };
+        let background = target == Target::Background;
+        if !background {
+            if self.showing_home {
+                self.save_browse_scroll();
+            } else {
+                self.save_position(true);
+            }
+            self.stop_preview();
+            self.preview_left_at.clear();
+        }
+        let seq = (!self.tabs[index].loaded).then(|| self.next_strip_seq());
+        let (held, entries, queued, running) = viewer::engine().stats();
+        tracing::info!(
+            "photo viewer: {} opened; {} photos in the list, cache {} MB in {entries} pictures, {queued} jobs waiting, {running} running",
+            path.display(),
+            list.len(),
+            held >> 20
+        );
+        let tab = &mut self.tabs[index];
+        // A video in this tab stops (nothing else of it is kept).
+        tab.apply(PlayerCommand::Stop);
+        tab.reset_media();
+        if let Some(seq) = seq {
+            tab.seq = seq;
+        }
+        tab.loaded = true;
+        tab.path = Some(path.to_path_buf());
+        tab.photo = Some(Box::new(Session::new(list, at, Instant::now())));
+        if background {
+            self.note_opened_in_new_tab();
+            self.sync();
+            return;
+        }
+        self.active = index;
+        self.showing_home = false;
+        let ui = self.ui();
+        ui.set_has_media(true);
+        ui.global::<PhotoState>().set_active(true);
+        self.after_tab_switch();
+        self.poke();
+    }
+
+    /// A tab without a video, or a new one made without an mpv.
+    fn empty_or_new_photo_tab(&mut self) -> Option<usize> {
+        if let Some(i) = self.tabs.iter().position(|t| !t.loaded) {
+            return Some(i);
+        }
+        self.tabs.push(Tab::new_photo(
+            self.ids.next(),
+            self.ui.clone(),
+            self.dirty.clone(),
+        ));
+        Some(self.tabs.len() - 1)
+    }
+
+    // ---- going through the folder ----
+
+    /// ←, →, Page Up, Page Down and the arrows on the picture: `delta` photos on, or back.
+    pub fn photo_step(&mut self, delta: isize) {
+        let now = Instant::now();
+        let moved = self.with_photo(|s, _| s.go_by(delta, now)).unwrap_or(false);
+        self.photo_moved(moved);
+    }
+
+    /// Home and End: the first or the last photo.
+    pub fn photo_edge(&mut self, last: bool) {
+        self.photo_step(if last { isize::MAX } else { isize::MIN });
+    }
+
+    /// The photo on screen changed: the tab is named after it and the viewer asks for it.
+    fn photo_moved(&mut self, moved: bool) {
+        if !moved {
+            return;
+        }
+        let path = self
+            .tabs
+            .get(self.active)
+            .and_then(|t| t.photo.as_ref())
+            .and_then(|s| s.path().map(Path::to_path_buf));
+        if let Some(path) = path {
+            self.tab_mut().path = Some(path);
+        }
+        self.poke();
+        self.photo_sync();
+    }
+
+    // ---- the view ----
+
+    /// The wheel: zoom at the pointer. `dy` is the scroll in logical pixels, up is positive.
+    pub fn photo_wheel(&mut self, dy: f32, at: (f32, f32)) {
+        if dy == 0.0 || !dy.is_finite() {
+            return;
+        }
+        let steps = (dy / WHEEL_PER_STEP).clamp(-WHEEL_MAX_STEPS, WHEEL_MAX_STEPS);
+        self.photo_zoom_at(STEP.powf(steps), at);
+    }
+
+    /// A pinch on a touch screen or a trackpad (where the system sends one): `ratio` is the
+    /// change since the last report.
+    pub fn photo_pinch(&mut self, ratio: f32, at: (f32, f32)) {
+        self.photo_zoom_at(ratio, at);
+    }
+
+    fn photo_zoom_at(&mut self, factor: f32, at: (f32, f32)) {
+        let now = Instant::now();
+        self.with_photo(|s, env| {
+            s.zoom_at(env, factor, at);
+            s.glide = true;
+            s.flash_until = Some(now + FLASH);
+        });
+        self.photo_view_changed();
+    }
+
+    /// `+` and `-`: one step in or out around the middle of the viewer.
+    pub fn photo_zoom_key(&mut self, steps: i32) {
+        let now = Instant::now();
+        self.with_photo(|s, env| {
+            s.zoom_center(env, STEP.powi(steps));
+            s.glide = true;
+            s.flash_until = Some(now + FLASH);
+        });
+        self.photo_view_changed();
+    }
+
+    /// A drag moves the zoomed picture.
+    pub fn photo_drag(&mut self, dx: f32, dy: f32) {
+        self.with_photo(|s, env| {
+            s.pan_by(env, dx, dy);
+            s.glide = false;
+        });
+        self.photo_view_changed();
+    }
+
+    /// The arrow keys move a zoomed picture by a fifth of the viewer.
+    pub fn photo_pan_key(&mut self, x: f32, y: f32) {
+        self.with_photo(|s, env| {
+            let (w, h) = (env.viewport.w, env.viewport.h);
+            s.pan_by(env, -x * w * PAN_KEY, -y * h * PAN_KEY);
+            s.glide = true;
+        });
+        self.photo_view_changed();
+    }
+
+    /// A double click: 100% where the pointer is, or the whole picture again.
+    pub fn photo_double_click(&mut self, at: (f32, f32)) {
+        let now = Instant::now();
+        self.with_photo(|s, env| {
+            s.toggle_actual(env, at);
+            s.glide = true;
+            s.flash_until = Some(now + FLASH);
+        });
+        self.photo_view_changed();
+    }
+
+    /// The bar's three views and their keys.
+    pub fn photo_set_mode(&mut self, mode: i32) {
+        let now = Instant::now();
+        let mode = match mode {
+            1 => Mode::Fill,
+            2 => Mode::Actual,
+            _ => Mode::Fit,
+        };
+        self.with_photo(|s, _| {
+            s.set_mode(mode, now);
+            s.glide = true;
+            s.flash_until = Some(now + FLASH);
+        });
+        self.photo_view_changed();
+    }
+
+    /// The viewer's size, as Slint reports it.
+    pub fn photo_resized(&mut self, w: f32, h: f32) {
+        if self.photo_viewport.get() == (w, h) {
+            return;
+        }
+        self.photo_viewport.set((w, h));
+        if self.photo_mode() {
+            let now = Instant::now();
+            self.with_photo(|s, _| {
+                s.glide = false;
+                s.changed = now;
+            });
+            self.photo_sync();
+        }
+    }
+
+    fn photo_view_changed(&mut self) {
+        self.last_input = Input::Pointer;
+        self.poke();
+        self.photo_sync();
+    }
+
+    /// Space on an animated photo.
+    pub fn photo_toggle_play(&mut self) {
+        let now = Instant::now();
+        if self.with_photo(|s, _| s.toggle_pause(now)).unwrap_or(false) {
+            self.poke();
+            self.photo_sync();
+        }
+    }
+
+    // ---- what to do with the photo ----
+
+    /// The path of the photo on screen.
+    fn photo_path(&self) -> Option<PathBuf> {
+        self.tab().photo.as_ref()?.path().map(Path::to_path_buf)
+    }
+
+    /// Ctrl+C and the button: the photo as an image on the clipboard, as the picture is (turned
+    /// upright, in sRGB). The decode and the copy run on a thread of their own; one of more than
+    /// 100 megapixels is shrunk, as the clipboard of most systems cannot hold such an image.
+    pub fn photo_copy(&self) {
+        let Some(path) = self.photo_path() else {
+            return;
+        };
+        let ui = self.ui.clone();
+        crate::spawn::named("vuna-photo-copy", move || {
+            let _reading = crate::volumes::read_guard(&path);
+            let options = vuna_image::DecodeOptions {
+                max_size: Some((10_000, 10_000)),
+                max_pixels: viewer::load::MAX_PICTURE_PIXELS,
+                ..vuna_image::DecodeOptions::default()
+            };
+            let copied = vuna_image::decode(&path, &options)
+                .map_err(|e| e.to_string())
+                .and_then(|img| crate::clipboard::set_image(img.width, img.height, img.rgba));
+            if let Err(e) = &copied {
+                tracing::warn!("copy photo {}: {e}", path.display());
+            }
+            let _ = slint::invoke_from_event_loop(move || {
+                let Some(ui) = ui.upgrade() else { return };
+                let st = ui.global::<PhotoState>();
+                ui.set_bezel_icon(slint::Image::default());
+                ui.set_bezel_text(if copied.is_ok() {
+                    st.get_copied()
+                } else {
+                    st.get_copy_failed()
+                });
+                ui.set_bezel_seq(ui.get_bezel_seq().wrapping_add(1));
+            });
+        });
+    }
+
+    /// Opens the photo with the app the system uses for it. Not a stand-in for the viewer: for a
+    /// format vuna cannot show, or when something else is wanted.
+    pub fn photo_open_external(&self) {
+        let Some(path) = self.photo_path() else {
+            return;
+        };
+        crate::spawn::named("vuna-photo-open", move || {
+            if let Err(e) = opener::open(&path) {
+                tracing::warn!("open {}: {e}", path.display());
+            }
+        });
+    }
+
+    /// Shows the photo in the file manager, selected.
+    pub fn photo_reveal(&self) {
+        if let Some(path) = self.photo_path() {
+            self.reveal(&path);
+        }
+    }
+
+    // ---- the window follows the session ----
+
+    /// Runs `f` on the session of the tab in front, with what it needs to know about the window.
+    fn with_photo<R>(&mut self, f: impl FnOnce(&mut Session, &Env) -> R) -> Option<R> {
+        if self.showing_home {
+            return None;
+        }
+        let ui = self.ui.upgrade()?;
+        let scale = ui.window().scale_factor();
+        let (w, h) = self.photo_viewport.get();
+        let weak = self.ui.clone();
+        let tab = self.tabs.get_mut(self.active)?;
+        let owner = tab.id;
+        let session = tab.photo.as_deref_mut()?;
+        let env = Env {
+            viewport: Size::new(w, h),
+            scale,
+            now: Instant::now(),
+            owner,
+            ui: &weak,
+            engine: viewer::engine(),
+        };
+        Some(f(session, &env))
+    }
+
+    /// In `sync`, and after anything the user did to the photo: takes what the engine finished,
+    /// asks it for what is missing, moves an animation on and writes the result into the window.
+    /// A photo tab that is not in front lets go of its pictures.
+    pub(super) fn photo_sync(&mut self) {
+        let front = (!self.showing_home).then_some(self.active);
+        if self.tabs.iter().all(|t| !t.is_photo()) {
+            // Nothing of a photo anywhere: no engine is started for a player of videos.
+            return;
+        }
+        let engine = viewer::engine();
+        for (i, tab) in self.tabs.iter_mut().enumerate() {
+            let id = tab.id;
+            if let Some(photo) = tab.photo.as_mut()
+                && Some(i) != front
+            {
+                photo.let_go(engine, id);
+            }
+        }
+        let Some(ui) = self.ui.upgrade() else { return };
+        let state = ui.global::<PhotoState>();
+        let in_front = front.is_some_and(|i| self.tabs[i].is_photo());
+        if state.get_active() != in_front {
+            state.set_active(in_front);
+        }
+        if !in_front {
+            self.photo_timer.stop();
+            return;
+        }
+        let scale = ui.window().scale_factor();
+        let (w, h) = self.photo_viewport.get();
+        let weak = self.ui.clone();
+        let index = self.active;
+        let tab = &mut self.tabs[index];
+        let (id, gone) = (
+            tab.id,
+            tab.path.as_deref().is_some_and(|p| tab.file_let_go(p)),
+        );
+        let Some(session) = tab.photo.as_deref_mut() else {
+            return;
+        };
+        let env = Env {
+            viewport: Size::new(w, h),
+            scale,
+            now: Instant::now(),
+            owner: id,
+            ui: &weak,
+            engine,
+        };
+        let wake = if gone {
+            // Its volume is out: nothing is read until it is back.
+            session.volume_out(&env)
+        } else {
+            session.update(&env)
+        };
+        session.tick_animation(env.now);
+        session.end_fade(env.now);
+        let path = session.path().map(Path::to_path_buf);
+        let shown = Presented {
+            tab: id,
+            rev: session.rev,
+        };
+        let present_pictures = self.photo_presented.get() != shown;
+        self.photo_presented.set(shown);
+        present(&ui, session, &env, present_pictures);
+        // The tab is named after the photo on screen.
+        if let Some(path) = path
+            && tab.path.as_deref() != Some(path.as_path())
+        {
+            tab.path = Some(path);
+        }
+        match wake {
+            Some(after) => {
+                let weak = self.ui.clone();
+                self.photo_timer
+                    .start(slint::TimerMode::SingleShot, after, move || {
+                        super::notify::tick(&weak)
+                    });
+            }
+            None => self.photo_timer.stop(),
+        }
+    }
+}
+
+/// Writes what the session shows into the Slint global.
+fn present(ui: &AppWindow, s: &Session, env: &Env, pictures: bool) {
+    let st = ui.global::<PhotoState>();
+    let layout = s.layout(env);
+    // How the rectangles move is set before they change.
+    st.set_glide(s.glide);
+    if pictures {
+        let picture = s
+            .shown
+            .as_ref()
+            .map(|p| p.image.clone())
+            .or_else(|| s.placeholder.clone());
+        st.set_has_image(picture.is_some());
+        st.set_image(picture.unwrap_or_default());
+        match &s.fading {
+            Some(f) => {
+                st.set_old_image(f.image.clone());
+                st.set_has_old(true);
+            }
+            None => {
+                st.set_has_old(false);
+                st.set_old_image(slint::Image::default());
+            }
+        }
+        match &s.detail {
+            Some(d) => {
+                st.set_detail(d.image.clone());
+                st.set_has_detail(true);
+            }
+            None => {
+                st.set_has_detail(false);
+                st.set_detail(slint::Image::default());
+            }
+        }
+    }
+    let (x, y) = (layout.main.x, layout.main.y);
+    st.set_x(x);
+    st.set_y(y);
+    st.set_w(layout.main.w);
+    st.set_h(layout.main.h);
+    st.set_pixelated(layout.pixelated);
+    match layout.fade {
+        Some((rect, opacity)) => {
+            st.set_old_x(rect.x);
+            st.set_old_y(rect.y);
+            st.set_old_w(rect.w);
+            st.set_old_h(rect.h);
+            st.set_old_opacity(opacity);
+        }
+        None => st.set_old_opacity(0.0),
+    }
+    if let Some(r) = layout.detail {
+        st.set_detail_x(r.x);
+        st.set_detail_y(r.y);
+        st.set_detail_w(r.w);
+        st.set_detail_h(r.h);
+    }
+    st.set_busy(s.spinner(env.now));
+    let failed = s.failure.is_some() && s.shown.is_none();
+    st.set_failed(failed);
+    if let Some(f) = s.failure.as_ref().filter(|_| failed) {
+        st.set_fail_kind(match f.kind {
+            FailKind::Unsupported => 0,
+            FailKind::Damaged => 1,
+            FailKind::Unreadable => 2,
+            FailKind::TooLarge => 3,
+        });
+        st.set_fail_detail(f.detail.as_str().into());
+    }
+    let name = s.path().map(file_name).unwrap_or_default();
+    if st.get_file_name() != name.as_str() {
+        st.set_file_name(name.into());
+    }
+    st.set_position(position_text(s.index, s.len()).into());
+    st.set_mode(layout.mode);
+    st.set_zoom_text(format!("{}%", layout.percent).into());
+    st.set_can_prev(s.index > 0);
+    st.set_can_next(s.index + 1 < s.len());
+    st.set_can_pan(layout.can_pan);
+    st.set_animated(s.is_animated());
+    st.set_paused(s.paused);
+    let flashing = s.flash_until.is_some_and(|t| t > env.now);
+    if flashing {
+        st.set_flash_text(format!("{}%", layout.percent).into());
+    }
+    st.set_flash_visible(flashing);
+}

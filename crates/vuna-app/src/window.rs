@@ -30,6 +30,7 @@ macro_rules! on_ref {
 
 mod callbacks;
 mod events;
+mod photoview;
 mod prefs;
 mod shortcuts;
 mod video;
@@ -68,6 +69,7 @@ pub fn build(
     events::wire(&ui, &app, id, pacer);
     let controls_timer = events::controls_timer(&app);
     callbacks::wire(&ui, &app);
+    photoview::wire(&ui, &app);
     events::title_bar(&ui, id);
     prefs::mcp_setup(&ui, shared);
     prefs::wire(&ui, &app, shared);

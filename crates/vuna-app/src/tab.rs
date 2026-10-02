@@ -86,6 +86,9 @@ pub struct Tab {
     /// The removable volume this tab's file is on was pulled out (its id and label). The tab
     /// sleeps and neither wakes nor opens anything until the volume is back (D-084).
     pub source_gone: Option<(VolumeId, String)>,
+    /// The tab shows photos instead of a video (D-116): the folder's list, the place in it, the
+    /// zoom. Such a tab has no mpv and nothing of a video's state; `path` is the photo on screen.
+    pub photo: Option<Box<crate::viewer::Session>>,
 }
 
 /// A playlist being played through in a tab: its videos in the playlist's own order, without
@@ -105,9 +108,23 @@ impl Tab {
         dirty: Arc<AtomicBool>,
     ) -> Result<Self, String> {
         let player = new_player(&ui, &dirty)?;
-        Ok(Tab {
+        Ok(Self::with_player(id, ui, dirty, Some(Arc::new(player))))
+    }
+
+    /// A tab for photos: no mpv is made for it (D-116).
+    pub fn new_photo(id: TabId, ui: slint::Weak<AppWindow>, dirty: Arc<AtomicBool>) -> Self {
+        Self::with_player(id, ui, dirty, None)
+    }
+
+    fn with_player(
+        id: TabId,
+        ui: slint::Weak<AppWindow>,
+        dirty: Arc<AtomicBool>,
+        player: Option<Arc<Player>>,
+    ) -> Self {
+        Tab {
             id,
-            player: Some(Arc::new(player)),
+            player,
             ui,
             dirty,
             state: PlayerState::default(),
@@ -141,15 +158,17 @@ impl Tab {
             context: None,
             autoplay_pending: false,
             source_gone: None,
-        })
+            photo: None,
+        }
     }
 
     /// Runs a command, or keeps it until the file is back when the tab sleeps or wakes (mpv
     /// drops a seek that comes before the file is loaded). Opening another file or stopping
     /// needs no wait (a stop left waiting would undo the open that follows it on a rename).
     pub fn apply(&self, cmd: PlayerCommand) {
-        // Nothing to run it on, and keys pressed meanwhile must not pile up for the wake.
-        if self.source_gone.is_some() {
+        // Nothing to run it on, and keys pressed meanwhile must not pile up for the wake. A
+        // photo tab has no player at all: a command for a video is not for it.
+        if self.source_gone.is_some() || self.photo.is_some() {
             return;
         }
         let now = matches!(cmd, PlayerCommand::Open { .. } | PlayerCommand::Stop);
@@ -331,8 +350,33 @@ impl Tab {
         *self.chapter_thumbs.get_mut() = None;
     }
 
+    /// The tab shows photos (and holds no video).
+    pub fn is_photo(&self) -> bool {
+        self.photo.is_some()
+    }
+
+    /// Before a video is opened in the tab: the photos it showed are let go, and it gets an mpv
+    /// if it was made without one or emptied of its photos. (A tab asleep with a video in it
+    /// has none either, and wakes by itself.)
+    pub fn prepare_for_video(&mut self) -> Result<(), String> {
+        let was_photo = match self.photo.take() {
+            Some(mut photo) => {
+                photo.let_go(crate::viewer::engine(), self.id);
+                true
+            }
+            None => false,
+        };
+        if self.player.is_none() && (was_photo || !self.loaded) {
+            self.player = Some(Arc::new(new_player(&self.ui, &self.dirty)?));
+        }
+        Ok(())
+    }
+
     /// Forget everything about the previous file.
     pub fn reset_media(&mut self) {
+        if let Some(mut photo) = self.photo.take() {
+            photo.let_go(crate::viewer::engine(), self.id);
+        }
         self.reset_thumbnails();
         self.loaded = false;
         self.path = None;

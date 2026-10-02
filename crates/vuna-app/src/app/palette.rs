@@ -434,6 +434,7 @@ impl App {
         for (n, tab) in self.strip_entries().into_iter().enumerate() {
             let (id, label) = (tab.id, tab.title);
             let icon = match tab.page {
+                None if tab.photo => icons.get_image(),
                 Some(BrowseKind::Home) => icons.get_home(),
                 Some(BrowseKind::Library) => icons.get_library(),
                 Some(BrowseKind::History) => icons.get_history(),

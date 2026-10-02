@@ -61,9 +61,9 @@ impl Remains {
 }
 
 impl Tab {
-    /// Its mpv is closed; it keeps only how it was left.
+    /// Its mpv is closed; it keeps only how it was left. A photo tab never had one.
     pub fn asleep(&self) -> bool {
-        self.player.is_none()
+        self.player.is_none() && self.photo.is_none()
     }
 
     /// Its file is being loaded again after sleeping.
@@ -74,7 +74,8 @@ impl Tab {
     /// Whether this tab could sleep while in the background: its video is loaded and paused or
     /// ended. One that plays (for its sound, say) stays awake.
     pub fn may_sleep(&self) -> bool {
-        self.loaded
+        self.photo.is_none()
+            && self.loaded
             && self.player.is_some()
             && self.waking.is_none()
             && self.opening.is_none()
@@ -93,6 +94,9 @@ impl Tab {
     /// bar's thumbnailer, the chapter frames and a scene scan. What takes long to close is
     /// dropped on a counted thread, which an eject waits for (D-084).
     pub fn let_go(&mut self) -> Option<Remains> {
+        if let Some(photo) = self.photo.as_mut() {
+            photo.let_go(crate::viewer::engine(), self.id);
+        }
         let thumbnailer = self.thumbnailer.take();
         // Dropping the chapter frames only tells their worker to stop (it holds a read guard
         // until it has); the images in it cannot leave this thread.
@@ -127,7 +131,8 @@ impl Tab {
     /// Makes a player again and loads the file where the tab was left. Until it is back,
     /// `state` keeps the old snapshot and commands wait (see `refresh`).
     pub fn wake(&mut self) -> Result<(), String> {
-        if self.player.is_some() {
+        // A photo tab has no player to bring back.
+        if self.player.is_some() || self.photo.is_some() {
             return Ok(());
         }
         // `path`, not `mpv_path`: after a rename the old name is gone.

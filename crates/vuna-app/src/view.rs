@@ -99,6 +99,8 @@ fn sync_transport(
 ) {
     let duration = st.duration();
     ui.set_has_media(app.has_media());
+    ui.global::<crate::PhotoState>()
+        .set_active(app.photo_mode());
 
     ui.set_paused(st.paused || st.eof);
     ui.set_progress(if duration > 0.0 {

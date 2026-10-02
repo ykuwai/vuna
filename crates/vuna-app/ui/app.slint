@@ -34,6 +34,7 @@ import { DupeState, DupeGroupItem, DupeCopyItem } from "duplicates.slint";
 import { ControlBar } from "controlbar.slint";
 import { DropOverlay } from "dropoverlay.slint";
 import { Toasts } from "toasts.slint";
+import { PhotoView, PhotoState } from "photoview.slint";
 // Inter for Latin letters and digits (times, sizes, names); characters it lacks (Japanese)
 // come from the system's fonts as before. SIL Open Font License, see assets/fonts.
 import "../../../assets/fonts/Inter-Regular.ttf";
@@ -41,7 +42,7 @@ import "../../../assets/fonts/Inter-Medium.ttf";
 import "../../../assets/fonts/Inter-SemiBold.ttf";
 import "../../../assets/fonts/Inter-Bold.ttf";
 
-export { DupeState, DupeGroupItem, DupeCopyItem, ClickIntent, TabCard, Theme, WindowResize, Segment, Icons, PanelItem, MenuItem, ContextItem, RecentItem, TabItem, TabDrag, AccentChoice, FolderSection, SidebarDevice, SidebarFolder, SidebarPlaylist, PreviewState, VideoDrag, CardEdit, FolderTile, Crumb, PlaylistTile, PaletteState, PaletteRow, TipState, KeyHints, ShortcutState, ShortcutRow, SuggestItem, FilterState, FolderOpt, Strings }
+export { DupeState, DupeGroupItem, DupeCopyItem, ClickIntent, TabCard, Theme, WindowResize, Segment, Icons, PanelItem, MenuItem, ContextItem, RecentItem, TabItem, TabDrag, AccentChoice, FolderSection, SidebarDevice, SidebarFolder, SidebarPlaylist, PreviewState, VideoDrag, CardEdit, FolderTile, Crumb, PlaylistTile, PaletteState, PaletteRow, TipState, KeyHints, ShortcutState, ShortcutRow, SuggestItem, FilterState, FolderOpt, Strings, PhotoState }
 export { Features } from "features.slint";
 
 export component AppWindow inherits Window {
@@ -62,6 +63,9 @@ export component AppWindow inherits Window {
 
     // ---- state from Rust ----
     in property <bool> has-media;
+    // The tab in front shows photos (D-116): has-media is true too, so the layout is the video's,
+    // but nothing of the video is drawn or shown.
+    property <bool> photo-mode: PhotoState.active;
     in property <bool> fbo-mode;
     in property <image> video-frame;
     // Ambient mode (Settings): the glow in the letterbox bars, sampled from the picture (Rust).
@@ -283,7 +287,7 @@ export component AppWindow inherits Window {
     property <bool> panel-resizing;
     callback panel-resized(length);
     property <length> panel-target: min(max(280px, min(640px, root.panel-size)), max(root.width * 0.4, root.width - root.left-inset - 480px));
-    out property <length> panel-width: root.panel-open && root.has-media ? root.panel-target : 0px;
+    out property <length> panel-width: root.panel-open && root.has-media && !root.photo-mode ? root.panel-target : 0px;
     property <length> panel-shown: root.panel-width;
     // Direct while its edge is dragged or the window resized (the video follows), the usual
     // slide otherwise.
@@ -322,7 +326,7 @@ export component AppWindow inherits Window {
     out property <length> top-inset: root.fullscreen ? 0px : titlebar.height;
 
     // ---- to Rust ----
-    out property <bool> pointer-over-controls: control-bar.hovered || root.settings-open || corner-pill.hovered;
+    out property <bool> pointer-over-controls: control-bar.hovered || root.settings-open || corner-pill.hovered || (root.photo-mode && photo-view.hovered);
     out property <bool> scrubbing: control-bar.scrubbing;
 
     callback key(string, bool, bool, bool, bool) -> bool; // text, ctrl, shift, alt, meta
@@ -423,7 +427,7 @@ export component AppWindow inherits Window {
     // can be larger than the video (it is not re-created on every step of a resize): mpv draws
     // into its top-left corner, this many device pixels, computed the same way as in Rust
     // (window.rs).
-    if root.fbo-mode && root.has-media: Image {
+    if root.fbo-mode && root.has-media && !root.photo-mode: Image {
         x: root.left-shown;
         y: root.top-inset;
         width: root.video-shown-width;
@@ -434,7 +438,7 @@ export component AppWindow inherits Window {
         image-fit: fill;
     }
     // Ambient glow: over the black bars of the picture, under every control.
-    if root.fbo-mode && root.has-media: AmbientGlow {
+    if root.fbo-mode && root.has-media && !root.photo-mode: AmbientGlow {
         x: root.left-shown;
         y: root.top-inset;
         width: root.video-shown-width;
@@ -469,6 +473,21 @@ export component AppWindow inherits Window {
                     root.video-clicked();
                 }
             }
+        }
+    }
+
+    // ---- the photo viewer: over the video's place, under the controls of the window ----
+    photo-view := PhotoView {
+        visible: root.photo-mode;
+        x: root.left-shown;
+        y: root.top-inset;
+        width: root.video-shown-width;
+        height: root.height - root.top-inset;
+        chrome: root.controls-visible;
+        cursor-hidden: root.cursor-hidden;
+        fullscreen: root.fullscreen;
+        focus-keys => {
+            keys.focus();
         }
     }
 
@@ -646,7 +665,7 @@ export component AppWindow inherits Window {
 
     // ---- bottom controls ----
     control-bar := ControlBar {
-        visible: root.has-media;
+        visible: root.has-media && !root.photo-mode;
         x: root.left-shown;
         width: root.width - root.left-shown - root.panel-shown;
         y: parent.height - self.height;
@@ -684,7 +703,7 @@ export component AppWindow inherits Window {
         visible: root.panel-shown > 0;
         y: root.top-inset;
         height: root.height - root.top-inset;
-        open: root.panel-open && root.has-media;
+        open: root.panel-open && root.has-media && !root.photo-mode;
         tab: root.panel-tab;
         scene-status: root.scene-status;
         scenes-done: root.scenes-done;
@@ -738,7 +757,7 @@ export component AppWindow inherits Window {
     SettingsMenu {
         x: root.width - root.panel-shown - self.width - 12px;
         y: root.height - self.height - 64px;
-        open: root.settings-open && root.has-media;
+        open: root.settings-open && root.has-media && !root.photo-mode;
         page <=> root.settings-page;
         speed-value: root.speed-value;
         audio-value: root.audio-value;
@@ -754,7 +773,7 @@ export component AppWindow inherits Window {
 
     // ---- top-right pill over a video: the queue (D-061, D-064) ----
     corner-pill := VideoCornerPill {
-        visible: root.has-media && root.panel-queue.length > 0 && (root.controls-visible || self.opacity > 0);
+        visible: root.has-media && !root.photo-mode && root.panel-queue.length > 0 && (root.controls-visible || self.opacity > 0);
         x: root.width - root.panel-shown - self.width - 12px;
         y: root.top-inset + 12px;
         opacity: root.controls-visible ? 1 : 0;

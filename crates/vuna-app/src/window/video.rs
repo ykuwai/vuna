@@ -105,7 +105,9 @@ pub(super) fn wire(
                             let s = slot.get_or_insert_with(|| {
                                 surface::VideoSurface::new(*get_proc_address)
                             });
-                            if ui.get_has_media() {
+                            // A photo tab draws nothing of the video: no texture is made or drawn.
+                            if ui.get_has_media() && !ui.global::<crate::PhotoState>().get_active()
+                            {
                                 // The texture may be larger than the video: mpv draws into
                                 // its top-left corner, which the Image clips out.
                                 if s.ensure_room(width, height)

@@ -101,6 +101,8 @@ pub struct MovedVideo {
     pub muted: bool,
     /// The playlist it was played from (D-060).
     pub context: Option<PlaylistContext>,
+    /// A photo tab: the photos it was going through (D-116).
+    pub photos: Option<std::sync::Arc<Vec<PathBuf>>>,
 }
 
 /// A tab moving to a window that is open already (D-089).
@@ -856,6 +858,7 @@ mod tests {
             volume: 100.0,
             muted: false,
             context: None,
+            photos: None,
         };
         assert!(Start::Home.has_home());
         assert!(Start::Files(vec![]).has_home());

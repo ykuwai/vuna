@@ -263,14 +263,8 @@ impl App {
     /// Opens a Home card. If it was being previewed, the video continues from the preview's
     /// spot (YouTube does the same).
     pub fn open_card(&mut self, section: Section, index: usize) {
-        // The photo viewer is a later phase (D-112): a click on a photo says so and does
-        // nothing else.
-        if self
-            .home_entry(section, index)
-            .is_some_and(|e| e.kind == crate::photo::EntryKind::Photo)
-        {
-            let text = self.ui().global::<crate::Strings>().get_photo_viewer_soon();
-            self.note(text);
+        // A photo opens in the viewer (D-116).
+        if self.open_photo_card(section, index) {
             return;
         }
         let Some(path) = self.home_video(section, index) else {

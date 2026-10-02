@@ -25,6 +25,8 @@ pub struct StripEntry {
     /// A video tab that is playing sound right now (the speaker mark of the tab).
     pub playing: bool,
     pub muted: bool,
+    /// A tab of photos (`page` is `None` too).
+    pub photo: bool,
 }
 
 impl App {
@@ -499,6 +501,7 @@ impl App {
                         closable: true,
                         playing: false,
                         muted: false,
+                        photo: false,
                     }
                 }
                 TabRef::Video(i) => {
@@ -511,6 +514,7 @@ impl App {
                         closable: true,
                         playing: t.is_playing(),
                         muted: t.state.muted,
+                        photo: t.is_photo(),
                     }
                 }
             })

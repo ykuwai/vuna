@@ -4,13 +4,21 @@ use super::*;
 
 const VIDEO: Ctx = Ctx {
     has_media: true,
+    photo: false,
     showing_home: false,
     folder_up: false,
 };
 const PAGE: Ctx = Ctx {
     has_media: false,
+    photo: false,
     showing_home: true,
     folder_up: true,
+};
+const PHOTO: Ctx = Ctx {
+    has_media: false,
+    photo: true,
+    showing_home: false,
+    folder_up: false,
 };
 
 const NONE: (bool, bool, bool) = (false, false, false);
@@ -112,6 +120,48 @@ fn documented(mac: bool) -> Vec<Case> {
         case("k", CMD, PAGE, Action::CommandPalette),
         case("k", CMD, VIDEO, Action::CommandPalette),
     ];
+    // The photo viewer's keys.
+    t.extend([
+        case(&key(SlintKey::RightArrow), NONE, PHOTO, Action::PhotoNext),
+        case("l", NONE, PHOTO, Action::PhotoNext),
+        case(&key(SlintKey::PageDown), NONE, PHOTO, Action::PhotoNext),
+        case("N", SHIFT, PHOTO, Action::PhotoNext),
+        case(&key(SlintKey::LeftArrow), NONE, PHOTO, Action::PhotoPrev),
+        case("j", NONE, PHOTO, Action::PhotoPrev),
+        case(&key(SlintKey::PageUp), NONE, PHOTO, Action::PhotoPrev),
+        case("P", SHIFT, PHOTO, Action::PhotoPrev),
+        case(&key(SlintKey::Home), NONE, PHOTO, Action::PhotoFirst),
+        case(&key(SlintKey::End), NONE, PHOTO, Action::PhotoLast),
+        case("+", NONE, PHOTO, Action::PhotoZoomIn),
+        case("=", NONE, PHOTO, Action::PhotoZoomIn),
+        case("-", NONE, PHOTO, Action::PhotoZoomOut),
+        case("0", NONE, PHOTO, Action::PhotoFit),
+        case("1", NONE, PHOTO, Action::PhotoActual),
+        case("2", NONE, PHOTO, Action::PhotoFill),
+        case(&key(SlintKey::UpArrow), NONE, PHOTO, Action::PhotoPanUp),
+        case(&key(SlintKey::DownArrow), NONE, PHOTO, Action::PhotoPanDown),
+        case(
+            &key(SlintKey::LeftArrow),
+            SHIFT,
+            PHOTO,
+            Action::PhotoPanLeft,
+        ),
+        case(
+            &key(SlintKey::RightArrow),
+            SHIFT,
+            PHOTO,
+            Action::PhotoPanRight,
+        ),
+        case(" ", NONE, PHOTO, Action::PhotoPlay),
+        case("k", NONE, PHOTO, Action::PhotoPlay),
+        case("c", NONE, PHOTO, Action::PhotoCopy),
+        case("O", SHIFT, PHOTO, Action::PhotoOpenExternal),
+        case("E", SHIFT, PHOTO, Action::PhotoReveal),
+        case("f", NONE, PHOTO, Action::Fullscreen),
+        case("c", CMD, PHOTO, Action::CopyFrame),
+        case("w", CMD, PHOTO, Action::CloseTab),
+        case("t", CMD, PHOTO, Action::NewTab),
+    ]);
     // 0 to 9 seek, Ctrl+1 to Ctrl+9 pick a tab.
     for n in 0..=9u8 {
         let a = format!("seek-percent-{n}").parse().unwrap();
@@ -179,6 +229,61 @@ fn every_default_key_of_every_action_is_in_the_table_or_not_documented() {
             assert!(listed.contains(a), "{a:?} has keys but no row in the table");
         }
     }
+}
+
+#[test]
+fn a_photo_tab_has_its_own_keys_and_none_of_the_videos() {
+    let map = Keymap::new(false);
+    // The same keys mean different things in front of a video and in front of a photo.
+    let right = key(SlintKey::RightArrow);
+    assert_eq!(
+        press(&map, &right, NONE, &VIDEO, false),
+        Class::Act(Action::SeekForward5)
+    );
+    assert_eq!(
+        press(&map, &right, NONE, &PHOTO, false),
+        Class::Act(Action::PhotoNext)
+    );
+    assert_eq!(
+        press(&map, " ", NONE, &VIDEO, false),
+        Class::Act(Action::PlayPause)
+    );
+    assert_eq!(
+        press(&map, " ", NONE, &PHOTO, false),
+        Class::Act(Action::PhotoPlay)
+    );
+    // Nothing of the player runs on a photo: no mute, no seek digits, no speed, no bookmark.
+    for text in ["m", "<", ">", "b", "s", "a", ",", "."] {
+        assert_eq!(
+            press(&map, text, NONE, &PHOTO, false),
+            Class::Unhandled,
+            "{text}"
+        );
+    }
+    assert_eq!(
+        press(&map, "5", NONE, &PHOTO, false),
+        Class::Unhandled,
+        "the seek digits are the video's"
+    );
+    // And nothing of the photo's runs on a video or a page.
+    for ctx in [VIDEO, PAGE] {
+        for text in ["2", "E"] {
+            let mods = if text == "E" { SHIFT } else { NONE };
+            assert!(
+                !matches!(press(&map, text, mods, &ctx, false), Class::Act(a) if a.scope() == Scope::Photo),
+                "{text}"
+            );
+        }
+    }
+    assert_eq!(
+        press(&map, &key(SlintKey::PageDown), NONE, &VIDEO, false),
+        Class::Unhandled
+    );
+    // Esc stays hard-wired.
+    assert_eq!(
+        press(&map, &key(SlintKey::Escape), NONE, &PHOTO, false),
+        Class::Escape
+    );
 }
 
 #[test]

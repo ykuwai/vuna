@@ -50,6 +50,22 @@ impl App {
                     return;
                 }
                 let tab = &self.tabs[i];
+                if tab.is_photo() {
+                    card.set_kind(crate::browse::PHOTO_KIND);
+                    card.set_title(tab.label().into());
+                    card.set_detail(
+                        tab.path
+                            .as_deref()
+                            .and_then(std::path::Path::parent)
+                            .map(crate::folder::file_name)
+                            .unwrap_or_default()
+                            .into(),
+                    );
+                    card.set_time("".into());
+                    card.set_has_thumb(false);
+                    card.set_ready(true);
+                    return;
+                }
                 let (position, duration) = if tab.state_is_current() {
                     (tab.state.position, tab.state.duration())
                 } else {

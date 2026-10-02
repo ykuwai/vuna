@@ -14,6 +14,8 @@ export global Icons {
     out property <image> fullscreen: @image-url("../../../assets/icons/fullscreen.svg");
     out property <image> fullscreen-exit: @image-url("../../../assets/icons/fullscreen-exit.svg");
     out property <image> chevron-right: @image-url("../../../assets/icons/chevron-right.svg");
+    // The same chevron turned to face left (mirrored in the file).
+    out property <image> chevron-left: @image-url("../../../assets/icons/chevron-left.svg");
     out property <image> expand-less: @image-url("../../../assets/icons/expand-less.svg");
     out property <image> shuffle: @image-url("../../../assets/icons/shuffle.svg");
     out property <image> expand-more: @image-url("../../../assets/icons/expand-more.svg");
@@ -94,7 +96,7 @@ export global Icons {
 // truncated physical size and then stretches it to the element, so a size like 22px at a scale of
 // 1.25 (27.5) draws a 27 px bitmap over 27.5 px and looks soft. The 0.002 keeps the float error
 // of `n phx * scale` from truncating to n - 1 (the stretch it leaves cannot be seen).
-// The icon of a tab by its `kind` (TabItem.kind, TabCard.kind): 0 a video, else the browse page.
+// The icon of a tab by its `kind` (TabItem.kind, TabCard.kind): 0 a video, 9 a photo, else the browse page.
 export global KindIcon {
     public pure function of(kind: int) -> image {
         if kind == 0 { return Icons.movie; }
@@ -105,6 +107,7 @@ export global KindIcon {
         if kind == 5 { return Icons.folder; }
         if kind == 6 { return Icons.playlist; }
         if kind == 8 { return Icons.duplicates-fill; }
+        if kind == 9 { return Icons.image; }
         return Icons.search;
     }
 }

@@ -21,6 +21,7 @@ mod open;
 mod pages;
 mod palette;
 mod panel_order;
+mod photo_view;
 mod photos;
 mod playlists;
 mod queue;
@@ -156,6 +157,12 @@ pub struct App {
     tree_kinds: std::cell::Cell<crate::folder::MediaKinds>,
     /// Makes the thumbnails of the photo cards on the folder page (see `app/photos.rs`).
     pub(crate) photo_thumbs: crate::photo::thumbs::PhotoThumbs,
+    /// The photo viewer (see `app/photo_view.rs`): its size as Slint reports it, what of the
+    /// photo tab in front was last handed to Slint, and the timer that wakes it for an
+    /// animation, a fade or a delayed piece.
+    photo_viewport: std::cell::Cell<(f32, f32)>,
+    photo_presented: std::cell::Cell<photo_view::Presented>,
+    photo_timer: slint::Timer,
     /// The folder whose photos are being scanned for the page, so a scan that the page has left
     /// stops (see `photo::scan`).
     photo_scan_dir: Arc<Mutex<Option<PathBuf>>>,
@@ -316,6 +323,9 @@ impl App {
                 crate::photo::thumbs::PhotoThumbs::new(move || notify::tick(&weak))
             },
             photo_scan_dir: Arc::default(),
+            photo_viewport: std::cell::Cell::new((0.0, 0.0)),
+            photo_presented: Default::default(),
+            photo_timer: slint::Timer::default(),
             tree_children: Arc::default(),
             queue: Default::default(),
             thumb_jobs: Arc::default(),
@@ -432,6 +442,7 @@ impl App {
         self.refresh_folder();
         self.sync_live();
         self.rest_tabs();
+        self.photo_sync();
         self.publish_status();
         self.open_search_result_when_ready();
         self.report_open_tabs();
@@ -446,6 +457,10 @@ impl App {
 
     /// Lists the current video's folder on a worker thread when the folder changes.
     fn refresh_folder(&mut self) {
+        // The list of a photo tab is its own (see `Session`); the panel lists videos.
+        if self.photo_mode() {
+            return;
+        }
         let Some(dir) = self
             .current_path()
             .and_then(|p| p.parent().map(Path::to_path_buf))
@@ -580,7 +595,7 @@ impl App {
                 .tabs
                 .iter()
                 .enumerate()
-                .filter(|(_, t)| t.loaded)
+                .filter(|(_, t)| t.loaded && !t.is_photo())
                 .map(|(i, t)| {
                     let mut state = t.state.clone();
                     if let Some(media) = state.media.as_mut() {
@@ -744,6 +759,11 @@ impl App {
         if self.refuse_unopenable(path) {
             return;
         }
+        // A photo is shown by the viewer, in a tab of its own kind.
+        if photo_view::is_photo(path) {
+            self.open_photo(path, None, photo_view::Target::Front);
+            return;
+        }
         let wanted = canonical(path);
         if let Some(i) = self
             .tabs
@@ -817,6 +837,8 @@ impl App {
         self.clear_skip_cue();
         let ui = self.ui();
         ui.set_has_media(self.has_media());
+        ui.global::<crate::PhotoState>()
+            .set_active(self.photo_mode());
         ui.set_thumbnail_ready(false);
         self.reapply_subtitle_lift();
         self.mark_shown();

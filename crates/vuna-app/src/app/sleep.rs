@@ -50,7 +50,8 @@ impl App {
             .iter()
             .enumerate()
             .map(|(i, t)| SleepCandidate {
-                awake: t.loaded && !t.asleep(),
+                // A photo tab holds no mpv: it does not count toward the few that stay open.
+                awake: t.loaded && !t.asleep() && !t.is_photo(),
                 may_sleep: i != self.active && t.may_sleep(),
                 last_shown: t.last_shown,
             })

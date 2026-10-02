@@ -25,7 +25,11 @@ pub(super) fn sync_tabs(app: &App) {
             title: e.title.into(),
             active: e.active,
             closing: false,
-            kind: crate::browse::kind_code(e.page),
+            kind: if e.photo {
+                crate::browse::PHOTO_KIND
+            } else {
+                crate::browse::kind_code(e.page)
+            },
             closable: e.closable,
             playing: e.playing,
             muted: e.muted,
