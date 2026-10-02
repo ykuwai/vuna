@@ -102,7 +102,7 @@ Keys vuna adds for its own features.
 
 These are the defaults. Press `Shift` + `?` and choose Edit, or use Settings, to change, turn off or add keys.
 
-The complete list is in [docs/ja/shortcuts.md](docs/ja/shortcuts.md). The developer docs under `docs/ja/` are written in Japanese.
+Press `Shift` + `?` in the app to see the complete list. Every shortcut can be changed, turned off or extended in that sheet.
 
 <p align="center">
   <img src="docs/images/settings-dark.png" alt="The settings dialog with theme, accent colour, display size, autoplay and ambient mode" width="49%">
@@ -187,10 +187,10 @@ Run the tests with `cargo test --workspace`. Test media is always synthetic, so 
 | `vuna-library` | Folder scanning, the SQLite database, fingerprints and duplicate detection |
 | `vuna-mcp` | The MCP server and the `vuna mcp` stdio bridge |
 | `vuna-image` | Pure Rust photo toolkit covering format detection, EXIF, decoding with orientation and ICC to sRGB, thumbnails, animation frames and HEIC (see [its README](crates/vuna-image/README.md)) |
-| `vuna-edit` | Pure Rust photo editing kept apart from the viewer, covering edit operations as data, undo and redo, rotate, flip, crop, straighten and safe saving. Depends on `vuna-image` only (D-110) |
+| `vuna-edit` | Pure Rust photo editing kept apart from the viewer, covering edit operations as data, undo and redo, rotate, flip, crop, straighten and safe saving. Depends on `vuna-image` only |
 | `xtask` | The `cargo xtask` tasks above |
 
-The keyboard and the MCP server send the same `PlayerCommand`s, so an assistant controls the player through the same path as your keys. Design notes are in [docs/ja/architecture.md](docs/ja/architecture.md).
+The keyboard and the MCP server send the same `PlayerCommand`s, so an assistant controls the player through the same path as your keys.
 
 ## 📄 License
 

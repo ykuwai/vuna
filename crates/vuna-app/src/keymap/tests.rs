@@ -326,11 +326,17 @@ fn labels_follow_the_keymap() {
     assert_eq!(mac.label_compact(Action::CopyPath), "⇧⌘C");
 }
 
-/// The table of actions in docs/ja/shortcuts.md says what the code says: every action is
-/// there with the id, and its default keys (the macOS ones too) are on its row.
+/// The table of actions in the local notes (docs/ja/shortcuts.md, kept outside version control)
+/// says what the code says: every action is there with the id, and its default keys (the macOS
+/// ones too) are on its row. The test is skipped when the notes are not on this machine.
 #[test]
 fn the_shortcuts_doc_lists_every_action_with_its_default_keys() {
-    let doc = include_str!("../../../../docs/ja/shortcuts.md");
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../docs/ja/shortcuts.md");
+    let Ok(doc) = std::fs::read_to_string(&path) else {
+        eprintln!("skipping: {} is not here", path.display());
+        return;
+    };
+    let doc = doc.as_str();
     let line_of = |id: &str| {
         let needle = format!("`{id}`");
         doc.lines()

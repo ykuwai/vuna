@@ -23,3 +23,10 @@ desktop.ini
 
 # Claude Code agent worktrees
 /.claude/worktrees/
+
+# Local development notes (kept on the developer's machine only, never committed)
+/docs/ja/
+/CLAUDE.md
+/docs/research/licensing-and-monetization-*.md
+/docs/research/monetization-precedents-*.md
+/docs/research/seller-individual-vs-company-*.md

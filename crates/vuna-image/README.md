@@ -7,8 +7,6 @@ public type is `Send`; the crate never starts a thread, the app decides where th
 One exception sits inside a dependency: `heif-oxide` decodes the tiles of a HEIC grid on scoped
 threads of its own, one per core, so the app's thread budget does not cover a HEIC decode.
 
-The design is in `docs/ja/photo-design.md` (stage 1 of section 7.3), and the sources and
-measurements are in `docs/research/image-support-2026-10.md`.
 
 ## API
 
@@ -74,7 +72,7 @@ build script that compiles C (the dependency tree has no `cc`, `cmake`, `nasm` o
 | `rawler` (feature `raw-preview`) | 0.8.0 | **LGPL-2.1** | RAW previews |
 | `tempfile`, `gif`, `png` (dev) | 3.27.0, 0.14.2, 0.18.1 | MIT OR Apache-2.0 | tests |
 
-The cache key uses XXH3, not the BLAKE3 of `docs/ja/photo-design.md` 4.1, because `blake3`'s build script
+The cache key uses XXH3, not the BLAKE3 of the original design, because `blake3`'s build script
 compiles C (NEON code on aarch64, assembly on x86_64), which this crate avoids and which does not
 cross-check from Linux to `aarch64-apple-darwin`.
 
