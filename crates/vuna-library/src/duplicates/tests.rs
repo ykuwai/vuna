@@ -673,3 +673,27 @@ fn empty_files_directories_and_missing_paths_are_skipped() {
     ];
     assert!(quick(&lib, &files, vec![]).groups.is_empty());
 }
+
+#[test]
+fn a_recorded_probe_is_found_until_the_file_changes() {
+    let (d, lib) = open_temp();
+    let file = write(&d.path().join("clip.mp4"), &bytes(2000, 1));
+    assert_eq!(lib.probed_info(&file).unwrap(), None);
+
+    let info = FileInfo {
+        width: Some(640),
+        height: Some(360),
+        codec: Some("h264".into()),
+        duration: Some(83.5),
+    };
+    lib.record_probe(&file, &info).unwrap();
+    assert_eq!(lib.probed_info(&file).unwrap(), Some(info));
+
+    // The file grew (a copy still running, an edit): the old length must not be shown.
+    write(&file, &bytes(3000, 1));
+    assert_eq!(lib.probed_info(&file).unwrap(), None);
+
+    // A probe that found nothing is remembered too, so the file is not opened again and again.
+    lib.record_probe(&file, &FileInfo::default()).unwrap();
+    assert_eq!(lib.probed_info(&file).unwrap(), Some(FileInfo::default()));
+}

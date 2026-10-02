@@ -65,6 +65,37 @@ impl Library {
         })
     }
 
+    /// What an earlier probe of `path` found, if it was made for a file of the same size and
+    /// modification time as the one on disk now: `None` when the file was never probed (or has
+    /// changed since), `Some` with the facts (which may all be unknown) otherwise.
+    pub fn probed_info(&self, path: &Path) -> Result<Option<crate::FileInfo>> {
+        let Ok(meta) = std::fs::metadata(path) else {
+            return Ok(None);
+        };
+        let row = self.scan_row(path, meta.len(), crate::mtime_ns(&meta))?;
+        Ok(row.filter(|r| r.probed).map(|r| crate::FileInfo {
+            width: r.width,
+            height: r.height,
+            codec: r.codec,
+            duration: r.duration.filter(|d| d.is_finite() && *d > 0.0),
+        }))
+    }
+
+    /// Records what a probe of `path` found, for the file as it is now (size and modification
+    /// time are read here). A file that cannot be read is not recorded.
+    pub fn record_probe(&self, path: &Path, info: &crate::FileInfo) -> Result<()> {
+        let Ok(meta) = std::fs::metadata(path) else {
+            return Ok(());
+        };
+        self.update_scan_row(path, meta.len(), crate::mtime_ns(&meta), |r| {
+            r.width = info.width;
+            r.height = info.height;
+            r.codec = info.codec.clone();
+            r.duration = info.duration;
+            r.probed = true;
+        })
+    }
+
     /// Forgets what was learned about `path` (it was trashed or is gone).
     pub(crate) fn forget_scan_path(&self, path: &Path) -> Result<()> {
         self.lock()

@@ -5,6 +5,9 @@ use crate::folder::media_tree;
 
 /// How many pictures one refresh makes for files on removable volumes.
 const DEVICE_THUMBS: usize = 60;
+
+/// How often the page is told about lengths found one after another.
+const LENGTH_TICK: Duration = Duration::from_millis(250);
 /// How long one round of listing the sidebar tree may search for media (D-081).
 const TREE_SCAN_TIME: Duration = Duration::from_secs(5);
 
@@ -54,6 +57,17 @@ impl App {
                 .all_entries_mut()
                 .filter(|e| e.thumbnail.is_none() && e.kind == crate::photo::EntryKind::Video)
                 .map(|e| e.clone())
+                .collect();
+            // Videos whose picture is made already but whose length is not known (never
+            // opened): the length badge needs a look into the file.
+            let unmeasured: Vec<PathBuf> = data
+                .all_entries_mut()
+                .filter(|e| {
+                    e.thumbnail.is_some()
+                        && e.duration.is_none()
+                        && e.kind == crate::photo::EntryKind::Video
+                })
+                .map(|e| e.path.clone())
                 .collect();
             // A folder tile covered by a photo gets its picture from the photo thumbnails.
             let covers: Vec<(usize, crate::home::VideoEntry)> = data
@@ -175,6 +189,41 @@ impl App {
                 }
                 notify::tick(&ui);
             }
+            // The lengths come last: the pictures are what a page is waited for.
+            let mut shown = Instant::now();
+            let total = unmeasured.len();
+            for (at, path) in unmeasured.into_iter().enumerate() {
+                if !crate::volumes::allowed_on_page(&path, &opted, page_dir.as_deref()) {
+                    continue;
+                }
+                if crate::volumes::is_removable_path(&path) {
+                    on_device += 1;
+                    if on_device > DEVICE_THUMBS {
+                        continue;
+                    }
+                }
+                let mut entry = crate::home::VideoEntry::bare(&path);
+                if !crate::home::ensure_length(&lib, &mut entry) {
+                    continue;
+                }
+                {
+                    let mut home = slot.locked();
+                    if !latest() {
+                        return;
+                    }
+                    for e in home.all_entries_mut().filter(|e| e.path == path) {
+                        e.duration = entry.duration;
+                    }
+                    home.version += 1;
+                }
+                // Hundreds of files make hundreds of changes: the page is told a few times a
+                // second, and at the end.
+                if at + 1 == total || shown.elapsed() >= LENGTH_TICK {
+                    shown = Instant::now();
+                    notify::tick(&ui);
+                }
+            }
+            notify::tick(&ui);
         });
     }
 
