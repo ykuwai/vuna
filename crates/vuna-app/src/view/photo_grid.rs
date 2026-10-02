@@ -22,11 +22,25 @@ use std::path::{Path, PathBuf};
 /// a megabyte, usually 480 by 320), so this is a bound of a few hundred MB at the very most
 /// and about 150 MB for ordinary photos, far above what is on screen.
 pub const KEEP: usize = 256;
+/// The same bound while the thumbnails are the large ones (960 on the long side, four times the
+/// pixels): about the same memory, and far above what the large rows show on a screen.
+pub const KEEP_LARGE: usize = 96;
+
+/// How many pictures to hold when the thumbnails have a long side of `edge`.
+pub fn keep_for(edge: u32) -> usize {
+    if edge > crate::photo::thumbs::LONG_EDGE {
+        KEEP_LARGE
+    } else {
+        KEEP
+    }
+}
 
 /// A picture on a card: the real thumbnail, or the camera's small one until it arrives.
 pub struct Held {
     pub image: slint::Image,
     pub placeholder: bool,
+    /// The long side it was made for (0 for the camera's small picture).
+    pub edge: u32,
 }
 
 pub struct PhotoView {
@@ -56,10 +70,11 @@ const BUFFER_ROWS: usize = 2;
 /// The justified rows of the folder page being shown: the cards to lay out, the layout for the
 /// width the grid has, and which rows the window currently holds as tiles (see
 /// `ui/justifiedgrid.slint`). Pure bookkeeping; the window is told through [`Update`].
-#[derive(Default)]
 pub struct Section {
     items: Vec<Item>,
     layout: Layout,
+    /// How many times as high as usual the rows are (the user's thumbnail size).
+    scale: f32,
     /// What the grid last said about itself: its width, how far the window's top edge is below
     /// its top edge, and the window's height.
     width: f32,
@@ -69,6 +84,21 @@ pub struct Section {
     held: Range<usize>,
     /// The cards or the width changed: the window is told again whatever the rows are.
     dirty: bool,
+}
+
+impl Default for Section {
+    fn default() -> Self {
+        Section {
+            items: Vec::new(),
+            layout: Layout::default(),
+            scale: 1.0,
+            width: 0.0,
+            above: 0.0,
+            height: 0.0,
+            held: 0..0,
+            dirty: false,
+        }
+    }
 }
 
 /// What the window is to be given: the tiles to draw, how tall the whole section is, and which
@@ -87,6 +117,20 @@ impl Section {
             self.layout = Layout::default();
             self.dirty = true;
         }
+    }
+
+    /// The rows are `scale` times as high as usual (the user picked another size).
+    pub fn set_scale(&mut self, scale: f32) {
+        if (self.scale - scale).abs() > f32::EPSILON {
+            self.scale = scale;
+            self.layout = Layout::default();
+            self.dirty = true;
+        }
+    }
+
+    /// How tall the whole section is at the size it is laid out for now.
+    pub fn total_height(&self) -> f32 {
+        self.layout.height
     }
 
     /// The grid is `width` wide and the window's top edge is `above` below its top edge.
@@ -113,7 +157,7 @@ impl Section {
             return None;
         }
         if self.layout.width != self.width || self.layout.rows.is_empty() {
-            self.layout = Layout::new(&self.items, self.width);
+            self.layout = Layout::scaled(&self.items, self.width, self.scale);
             self.dirty = true;
         }
         let (top, bottom) = (self.above, self.above + self.height.max(0.0));
@@ -213,9 +257,22 @@ impl PhotoView {
         }
     }
 
-    /// The window holds the real thumbnail of `path` (not only the camera's small picture).
-    pub fn holds(&mut self, path: &Path) -> bool {
-        self.images.get(path).is_some_and(|h| !h.placeholder)
+    /// The window holds the real thumbnail of `path` (not only the camera's small picture), at
+    /// least `edge` on the long side.
+    pub fn holds(&mut self, path: &Path, edge: u32) -> bool {
+        self.images
+            .get(path)
+            .is_some_and(|h| !h.placeholder && h.edge >= edge)
+    }
+
+    /// The thumbnails being asked for have a long side of `edge` now: the bound on what is held
+    /// follows. Returns the model rows of the pictures pushed out (they go back to the plain
+    /// tile until their new ones arrive).
+    pub fn set_edge(&mut self, edge: u32) -> Vec<RowChange> {
+        let gone = self.images.set_cap(keep_for(edge));
+        gone.into_iter()
+            .filter_map(|p| self.rows.get(&p).map(|row| (*row, None)))
+            .collect()
     }
 
     /// Keeps the pictures of these photos from being the first to go.
@@ -229,8 +286,13 @@ impl PhotoView {
     /// the pictures pushed out to make room (which go back to the plain tile).
     pub fn take(&mut self, d: Delivery) -> Vec<RowChange> {
         let mut changes = Vec::new();
-        // A camera's small picture never replaces the real thumbnail.
-        if d.placeholder && self.images.get(&d.path).is_some_and(|h| !h.placeholder) {
+        // A camera's small picture never replaces the real thumbnail, nor does a late small one
+        // replace the large one that was asked for after it.
+        if self
+            .images
+            .get(&d.path)
+            .is_some_and(|h| !h.placeholder && (d.placeholder || h.edge > d.edge))
+        {
             return changes;
         }
         let image = slint::Image::from_rgba8(d.image);
@@ -239,6 +301,7 @@ impl PhotoView {
             Held {
                 image: image.clone(),
                 placeholder: d.placeholder,
+                edge: d.edge,
             },
         );
         if let Some(row) = self.rows.get(&d.path) {
@@ -315,7 +378,7 @@ pub(super) fn sync_photos(app: &App) {
 
 /// Gives each row its picture (or takes it away). A row changes only if its card is still the
 /// one the change was made for.
-fn apply(ui: &AppWindow, changes: Vec<RowChange>) {
+pub(crate) fn apply(ui: &AppWindow, changes: Vec<RowChange>) {
     let model = ui.get_page_videos();
     let Some(vec) = model.as_any().downcast_ref::<slint::VecModel<RecentItem>>() else {
         return;
@@ -349,6 +412,11 @@ mod tests {
         Delivery {
             path: PathBuf::from(format!("/p/{name}")),
             image: slint::SharedPixelBuffer::new(4, 3),
+            edge: if placeholder {
+                0
+            } else {
+                crate::photo::thumbs::LONG_EDGE
+            },
             placeholder,
         }
     }
@@ -371,6 +439,70 @@ mod tests {
         // A picture for a photo that is not in the list any more is kept, and changes no row.
         assert!(view.take(delivery("gone.jpg", false)).is_empty());
         assert!(view.image_of(Path::new("/p/gone.jpg")).is_some());
+    }
+
+    fn large(name: &str) -> Delivery {
+        Delivery {
+            edge: crate::photo::thumbs::LONG_EDGE_LARGE,
+            ..delivery(name, false)
+        }
+    }
+
+    #[test]
+    fn a_picture_that_is_too_small_for_larger_rows_is_asked_for_again_and_replaced() {
+        use crate::photo::thumbs::{LONG_EDGE, LONG_EDGE_LARGE};
+        let mut view = PhotoView::default();
+        let entries = [entry("a.jpg", EntryKind::Photo)];
+        view.set_rows(entries.iter());
+        view.take(delivery("a.jpg", false));
+        let path = Path::new("/p/a.jpg");
+        assert!(view.holds(path, LONG_EDGE));
+        // Larger rows need larger thumbnails: the small one does not count as held.
+        assert!(!view.holds(path, LONG_EDGE_LARGE));
+        assert_eq!(view.take(large("a.jpg")).len(), 1);
+        assert!(view.holds(path, LONG_EDGE_LARGE));
+        // Back at the usual size the large one still serves, and a late small one does not
+        // take its place.
+        assert!(view.holds(path, LONG_EDGE));
+        assert!(view.take(delivery("a.jpg", false)).is_empty());
+        assert!(view.holds(path, LONG_EDGE_LARGE));
+    }
+
+    #[test]
+    fn larger_thumbnails_hold_fewer_pictures_and_the_losers_go_back_to_the_plain_tile() {
+        use crate::photo::thumbs::{LONG_EDGE, LONG_EDGE_LARGE};
+        let mut view = PhotoView::default();
+        let entries: Vec<VideoEntry> = (0..KEEP_LARGE + 5)
+            .map(|i| entry(&format!("{i:03}.jpg"), EntryKind::Photo))
+            .collect();
+        view.set_rows(entries.iter());
+        for i in 0..KEEP_LARGE + 5 {
+            view.take(delivery(&format!("{i:03}.jpg"), false));
+        }
+        assert_eq!(view.held(), KEEP_LARGE + 5);
+        let gone = view.set_edge(LONG_EDGE_LARGE);
+        assert_eq!(gone.len(), 5);
+        assert!(gone.iter().all(|(_, image)| image.is_none()));
+        assert_eq!(view.held(), KEEP_LARGE);
+        // The usual size gives the room back.
+        assert!(view.set_edge(LONG_EDGE).is_empty());
+        assert_eq!(keep_for(LONG_EDGE), KEEP);
+    }
+
+    #[test]
+    fn a_new_size_lays_the_rows_out_again_and_keeps_the_cards() {
+        let mut section = Section::default();
+        section.set_items(photo_items(60));
+        section.set_view(1000.0, 0.0, 600.0);
+        let usual = section.update().unwrap();
+        assert!(section.update().is_none());
+        section.set_scale(2.0);
+        let big = section.update().expect("the rows changed");
+        assert!(big.height > usual.height);
+        assert!(big.slots[0].h > usual.slots[0].h);
+        // The same size again changes nothing.
+        section.set_scale(2.0);
+        assert!(section.update().is_none());
     }
 
     #[test]

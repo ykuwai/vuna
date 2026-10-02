@@ -190,6 +190,10 @@ fn perform(app: &mut App, action: Action) {
         A::SearchFocus => app.focus_search(),
         A::TabNext => app.cycle_tab(1),
         A::TabPrev => app.cycle_tab(-1),
+        // On a folder page that shows photos the zoom keys size the thumbnails, not the window.
+        A::ZoomIn if app.thumb_keys_apply() => app.step_thumbs(1),
+        A::ZoomOut if app.thumb_keys_apply() => app.step_thumbs(-1),
+        A::ZoomReset if app.thumb_keys_apply() => app.reset_thumbs(),
         A::ZoomIn => app.zoom_step(1),
         A::ZoomOut => app.zoom_step(-1),
         A::ZoomReset => app.zoom_reset(),
@@ -258,6 +262,9 @@ fn escape(app: &mut App) -> bool {
         ui.set_video_sidebar_open(false);
     } else if ui.get_panel_open() && over_video {
         ui.set_panel_open(false);
+    } else if ui.global::<FilterState>().get_folder_sort_open() {
+        // The folder page's order menu closes before the page does.
+        ui.global::<FilterState>().invoke_close_all();
     } else if app.on_search_page()
         && (ui.global::<FilterState>().get_open() || ui.global::<FilterState>().get_sort_open())
     {

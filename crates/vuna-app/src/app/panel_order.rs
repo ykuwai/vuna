@@ -9,7 +9,7 @@ use crate::codes::PanelList;
 use crate::folder;
 use crate::home::{FolderSort, Page};
 use crate::sync::MutexExt;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 
 impl App {
@@ -58,7 +58,7 @@ impl App {
             // the same choice (D-094).
             if sort == FolderSort::Shuffle {
                 crate::shuffle::reshuffle(&dir);
-                crate::prefs::update(&self.prefs, |p| p.set_folder_sort(&dir, sort));
+                crate::prefs::update(&self.prefs, |p| p.shuffle_on(&dir));
             }
         }
         if let Some(lib) = &self.library
@@ -157,40 +157,92 @@ impl App {
 
     /// How the folder page being shown is sorted.
     pub fn folder_sort(&self) -> FolderSort {
+        self.with_home(|home| self.folder_sort_with(home))
+    }
+
+    /// The named order of the folder page being shown, which is what Shuffle replaces while it
+    /// is on (the order menu marks it).
+    pub fn folder_base_sort_with(&self, home: &crate::home::HomeData) -> FolderSort {
+        match &self.page {
+            Page::Folder(dir) => self
+                .prefs
+                .borrow()
+                .folder_base_sort(dir)
+                .within(self.media_kinds_with(home)),
+            _ => FolderSort::default(),
+        }
+    }
+
+    /// `folder_sort` for a caller that already holds the page's data.
+    pub fn folder_sort_with(&self, home: &crate::home::HomeData) -> FolderSort {
         match &self.page {
             // Date taken is the newest first where there are no photos (D-112).
             Page::Folder(dir) => self
                 .prefs
                 .borrow()
                 .folder_sort(dir)
-                .within(self.active_media_kinds()),
+                .within(self.media_kinds_with(home)),
             _ => FolderSort::default(),
         }
     }
 
-    /// A sort chip on the folder page (remembered for that folder).
+    /// An order picked in the folder page's sort menu (remembered for that folder). It replaces
+    /// Shuffle if that was on.
     pub fn set_folder_sort(&mut self, index: usize) {
         let (Page::Folder(dir), Some(&sort)) = (self.page.clone(), FolderSort::ALL.get(index))
         else {
             return;
         };
-        // Picking Shuffle while it is on shuffles again (D-094).
         if sort == FolderSort::Shuffle {
-            crate::shuffle::reshuffle(&dir);
-        } else if self.prefs.borrow().folder_sort(&dir) == sort {
+            return self.toggle_folder_shuffle();
+        }
+        let shuffled = self.prefs.borrow().folder_sort(&dir) == FolderSort::Shuffle;
+        if !shuffled && self.prefs.borrow().folder_sort(&dir) == sort {
             return;
         }
-        crate::prefs::update(&self.prefs, |p| p.set_folder_sort(&dir, sort));
-        // Shuffle is meant for playing: the side panel, Shift+N and autoplay follow it too, in
-        // place of any order the user dragged the rows into (D-094).
-        if sort == FolderSort::Shuffle {
-            crate::prefs::update(&self.prefs, |p| p.set_panel_sort(&dir, sort));
+        self.leave_shuffle(&dir, shuffled, sort);
+        self.reread_folder_page();
+    }
+
+    /// The Shuffle toggle of the folder page: on, the folder is in a random order that holds
+    /// for the session (D-094); off, the order it replaced is back.
+    pub fn toggle_folder_shuffle(&mut self) {
+        let Page::Folder(dir) = self.page.clone() else {
+            return;
+        };
+        if self.prefs.borrow().folder_sort(&dir) == FolderSort::Shuffle {
+            let base = self.prefs.borrow().folder_base_sort(&dir);
+            self.leave_shuffle(&dir, true, base);
+        } else {
+            crate::shuffle::reshuffle(&dir);
+            crate::prefs::update(&self.prefs, |p| {
+                p.shuffle_on(&dir);
+                // Shuffle is meant for playing: the side panel, Shift+N and autoplay follow it
+                // too, in place of any order the user dragged the rows into (D-094).
+                p.set_panel_sort(&dir, FolderSort::Shuffle);
+            });
             if let Some(lib) = &self.library
                 && let Err(e) = lib.set_folder_order(&dir, &[])
             {
                 tracing::warn!("set_folder_order: {e}");
             }
         }
+        self.reread_folder_page();
+    }
+
+    /// The folder is put in `sort` (replacing Shuffle if `shuffled`); the side panel, which
+    /// followed Shuffle, follows this too.
+    fn leave_shuffle(&mut self, dir: &Path, shuffled: bool, sort: FolderSort) {
+        crate::prefs::update(&self.prefs, |p| {
+            p.pick_folder_sort(dir, sort);
+            if shuffled && p.panel_sort(dir) == FolderSort::Shuffle {
+                p.set_panel_sort(dir, sort);
+            }
+        });
+    }
+
+    /// The folder page is read again in the order now set.
+    fn reread_folder_page(&mut self) {
         // Hover previews are keyed by position, which is about to change.
         self.stop_preview();
         self.refresh_history();

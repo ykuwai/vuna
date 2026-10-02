@@ -32,6 +32,8 @@ pub struct Gate<'a> {
     pub removable: &'a dyn Fn(&Path) -> bool,
     /// The window already holds the real picture of this one: nothing is asked for it.
     pub held: &'a dyn Fn(&Path) -> bool,
+    /// The long side of the thumbnails to make (`thumbs::edge_for` the row size).
+    pub edge: u32,
 }
 
 /// What `plan_requests` decided.
@@ -77,6 +79,13 @@ pub fn plan_requests(list: &[VideoEntry], visible: Range<usize>, gate: &Gate<'_>
             path: e.path.clone(),
             size: e.photo.size,
             mtime: e.photo.mtime(),
+            // What is only made for the cache is kept at the usual size: a large one is made
+            // when the card comes into view.
+            edge: if tier == Tier::Rest {
+                thumbs::LONG_EDGE
+            } else {
+                gate.edge
+            },
             show: tier != Tier::Rest,
         });
     }
@@ -191,6 +200,7 @@ mod tests {
             allowed: &allowed,
             removable: &removable,
             held: &held,
+            edge: thumbs::LONG_EDGE,
         };
         let plan = plan_requests(&list, 10..14, &gate).requests;
         let names = paths(&plan);
@@ -222,6 +232,7 @@ mod tests {
             allowed: &allowed,
             removable: &removable,
             held: &held,
+            edge: thumbs::LONG_EDGE,
         };
         let plan = plan_requests(&list, 100..120, &gate).requests;
         // At most 60 a request, all of them wanted on screen (none only for the cache), the
@@ -236,6 +247,32 @@ mod tests {
     }
 
     #[test]
+    fn the_cards_in_view_ask_for_the_size_the_rows_need_and_the_rest_only_for_the_cache() {
+        let list: Vec<VideoEntry> = (0..60)
+            .map(|i| entry(&format!("/f/p{i:02}.jpg"), EntryKind::Photo))
+            .collect();
+        let allowed = |_: &Path| true;
+        let removable = |_: &Path| false;
+        let held = |_: &Path| false;
+        let gate = Gate {
+            allowed: &allowed,
+            removable: &removable,
+            held: &held,
+            edge: thumbs::LONG_EDGE_LARGE,
+        };
+        let plan = plan_requests(&list, 0..4, &gate).requests;
+        assert!(plan.iter().any(|r| r.show) && plan.iter().any(|r| !r.show));
+        for r in &plan {
+            let want = if r.show {
+                thumbs::LONG_EDGE_LARGE
+            } else {
+                thumbs::LONG_EDGE
+            };
+            assert_eq!(r.edge, want, "{}", r.path.display());
+        }
+    }
+
+    #[test]
     fn what_the_volume_gate_refuses_is_not_asked_for() {
         let list: Vec<VideoEntry> = (0..6)
             .map(|i| entry(&format!("/x/p{i}.jpg"), EntryKind::Photo))
@@ -247,6 +284,7 @@ mod tests {
             allowed: &allowed,
             removable: &removable,
             held: &held,
+            edge: thumbs::LONG_EDGE,
         };
         let plan = plan_requests(&list, 0..3, &gate).requests;
         assert!(!paths(&plan).contains(&"/x/p1.jpg".to_owned()));
@@ -268,6 +306,7 @@ mod tests {
             allowed: &allowed,
             removable: &removable,
             held: &held,
+            edge: thumbs::LONG_EDGE,
         };
         let plan = plan_requests(&list, 5..10, &gate);
         let asked = paths(&plan.requests);

@@ -56,7 +56,9 @@ export component FolderCard inherits Rectangle {
                     width: parent.width;
                     height: parent.height;
                     source: root.tile.thumb;
-                    image-fit: cover;
+                    // A photo, and a video that is not wide, are shown whole on the cover; a
+                    // wide video fills it.
+                    image-fit: root.tile.photo || root.tile.thumb.width < root.tile.thumb.height * 1.6 ? ImageFit.contain : ImageFit.cover;
                 }
                 // A soft shade under the badge, so it reads on bright covers.
                 Rectangle {

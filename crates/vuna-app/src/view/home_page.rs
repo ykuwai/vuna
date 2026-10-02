@@ -90,17 +90,33 @@ pub(super) fn sync_history(app: &App) {
     // The folder page's order: outside the version check, so a chip lights up at once.
     let sort = crate::home::FolderSort::ALL
         .iter()
-        .position(|s| *s == app.folder_sort())
+        .position(|s| *s == app.folder_sort_with(&home))
         .unwrap_or(0) as i32;
     if ui.get_folder_sort() != sort {
         ui.set_folder_sort(sort);
     }
+    let base = crate::home::FolderSort::ALL
+        .iter()
+        .position(|s| *s == app.folder_base_sort_with(&home))
+        .unwrap_or(0) as i32;
+    if ui.get_folder_base_sort() != base {
+        ui.set_folder_base_sort(base);
+    }
+    let thumb_level = app.thumb_level();
+    if ui.get_thumb_level() != thumb_level {
+        ui.set_thumb_level(thumb_level);
+    }
     // The kinds of media the page shows, for the chips: outside the version check too, so a chip
     // lights up at once (D-111).
-    let kinds = app.active_media_kinds();
+    let kinds = app.media_kinds_with(&home);
+    let present = app.folder_present(&home);
     let kinds_number = i32::from(kinds.bits());
     if ui.get_folder_kinds() != kinds_number {
         ui.set_folder_kinds(kinds_number);
+    }
+    let present_number = i32::from(present.bits());
+    if ui.get_folder_present() != present_number {
+        ui.set_folder_present(present_number);
     }
     let library_photos = matches!(app.page, Page::Library) && kinds.has_images();
     if ui.get_library_photos() != library_photos {
@@ -339,6 +355,10 @@ fn build_page_tiles(
                 name: f.name.as_str().into(),
                 badge: badge.into(),
                 detail: detail.into(),
+                photo: f
+                    .cover
+                    .as_ref()
+                    .is_some_and(|c| c.kind == crate::photo::EntryKind::Photo),
                 has_thumb: cover.as_ref().is_some_and(|c| c.has_thumb),
                 thumb: cover.map(|c| c.thumb).unwrap_or_default(),
             }

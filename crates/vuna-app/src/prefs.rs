@@ -62,6 +62,15 @@ pub struct Prefs {
     /// Photo cards show their file names under the picture. Off, a name appears over the bottom
     /// of a photo only while the pointer is on it.
     pub photo_names: bool,
+    /// The size of the thumbnails on folder pages, in steps from the usual size (0): negative is
+    /// smaller, positive larger (see `photo::justified::SCALES`). One choice for every folder,
+    /// for photos and videos alike.
+    pub thumb_step: i32,
+    /// The sort a folder had before Shuffle was switched on, by folder path, so switching it
+    /// off brings that order back (the folder's own entry in `folder_sorts` says Shuffle while
+    /// it is on).
+    #[serde(deserialize_with = "tolerant_sorts")]
+    pub sorts_before_shuffle: Sorts,
     /// Settings → "Tab position" is Left: the tabs stand in a column down the left edge instead
     /// of along the top (D-092).
     pub tabs_left: bool,
@@ -109,7 +118,34 @@ impl Prefs {
         sort_of(&self.folder_sorts, dir)
     }
 
+    #[cfg(test)]
     pub fn set_folder_sort(&mut self, dir: &Path, sort: FolderSort) {
+        set_sort(&mut self.folder_sorts, dir, sort);
+    }
+
+    /// The order the folder page of `dir` is in, not counting Shuffle: while it is on, the sort
+    /// it replaced (by name if there is none to bring back).
+    pub fn folder_base_sort(&self, dir: &Path) -> FolderSort {
+        match self.folder_sort(dir) {
+            FolderSort::Shuffle => sort_of(&self.sorts_before_shuffle, dir),
+            sort => sort,
+        }
+    }
+
+    /// Shuffle was switched on for `dir`: the order it replaces is kept for when it is off.
+    pub fn shuffle_on(&mut self, dir: &Path) {
+        let before = match self.folder_sort(dir) {
+            FolderSort::Shuffle => return,
+            sort => sort,
+        };
+        set_sort(&mut self.sorts_before_shuffle, dir, before);
+        set_sort(&mut self.folder_sorts, dir, FolderSort::Shuffle);
+    }
+
+    /// A named order was picked for `dir` (or Shuffle was switched off): it replaces Shuffle,
+    /// and nothing is kept to bring back.
+    pub fn pick_folder_sort(&mut self, dir: &Path, sort: FolderSort) {
+        set_sort(&mut self.sorts_before_shuffle, dir, FolderSort::default());
         set_sort(&mut self.folder_sorts, dir, sort);
     }
 
@@ -219,6 +255,44 @@ mod tests {
         assert_eq!(prefs.folder_sort(Path::new("/b")), FolderSort::Name);
         assert_eq!(prefs.folder_sort(Path::new("/c")), FolderSort::Size);
         assert_eq!(prefs.panel_sort(Path::new("/a")), FolderSort::Name);
+    }
+
+    #[test]
+    fn shuffle_keeps_the_order_it_replaced_and_gives_it_back() {
+        let dir = Path::new("/p");
+        let mut prefs = Prefs::default();
+        prefs.pick_folder_sort(dir, FolderSort::Newest);
+        prefs.shuffle_on(dir);
+        assert_eq!(prefs.folder_sort(dir), FolderSort::Shuffle);
+        assert_eq!(prefs.folder_base_sort(dir), FolderSort::Newest);
+        // Switching it on again changes nothing.
+        prefs.shuffle_on(dir);
+        assert_eq!(prefs.folder_base_sort(dir), FolderSort::Newest);
+        let back = parse(&serde_json::to_string(&prefs).unwrap());
+        assert_eq!(back.folder_base_sort(dir), FolderSort::Newest);
+        // Picking an order while it is on replaces it for good.
+        prefs.pick_folder_sort(dir, FolderSort::Oldest);
+        assert_eq!(prefs.folder_sort(dir), FolderSort::Oldest);
+        assert_eq!(prefs.folder_base_sort(dir), FolderSort::Oldest);
+        assert!(prefs.sorts_before_shuffle.is_empty());
+    }
+
+    #[test]
+    fn a_shuffled_folder_of_an_older_build_goes_back_to_name() {
+        let prefs = parse(r#"{"folder_sorts":{"/p":"shuffle"}}"#);
+        assert_eq!(prefs.folder_sort(Path::new("/p")), FolderSort::Shuffle);
+        assert_eq!(prefs.folder_base_sort(Path::new("/p")), FolderSort::Name);
+    }
+
+    #[test]
+    fn the_thumbnail_size_is_the_usual_one_until_chosen_and_survives_a_save() {
+        assert_eq!(Prefs::default().thumb_step, 0);
+        let prefs = parse(r#"{"thumb_step":3,"theme":"dark"}"#);
+        assert_eq!(prefs.thumb_step, 3);
+        assert_eq!(parse(&serde_json::to_string(&prefs).unwrap()).thumb_step, 3);
+        // A value out of range is kept within the sizes there are, not a reason to lose settings.
+        let wild = parse(r#"{"thumb_step":900,"theme":"dark"}"#);
+        assert_eq!(crate::photo::justified::scale_of(wild.thumb_step), 2.5);
     }
 
     #[test]

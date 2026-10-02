@@ -1,0 +1,413 @@
+// The toolbar of a folder page and its sort menu. On the left, which kinds of media to show (only
+// where the folder has both), the order, and shuffle. On the right, how large the thumbnails
+// are and whether photos carry their file names. On a narrow page what does not fit moves to a
+// row of its own under the rest.
+
+import { Chip, ClickArea, RoundIconButton } from "buttons.slint";
+import { Icon, Icons } from "icons.slint";
+import { FilterState } from "filterstate.slint";
+import { KindNames, SortNames } from "sorts.slint";
+import { KeyHints } from "tip.slint";
+import { Ease, Theme } from "theme.slint";
+
+// A check box with its label, for a setting of the page that is on or off.
+component CheckToggle inherits Rectangle {
+    in property <string> text;
+    in property <bool> checked;
+    callback toggled <=> ta.clicked;
+    property <bool> focused;
+    width: row.preferred-width;
+    height: 32px;
+    border-radius: Theme.radius-control;
+    border-width: root.focused ? 2px : 0px;
+    border-color: Theme.accent-ink;
+    background: ta.pressed ? Theme.pressed : ta.has-hover ? Theme.hover-fill : transparent;
+    animate background { duration: Theme.quick; }
+    row := HorizontalLayout {
+        padding-left: Theme.gap-m;
+        padding-right: Theme.pad-control;
+        spacing: Theme.gap-s;
+        Icon {
+            source: root.checked ? Icons.check-box : Icons.check-box-blank;
+            size: 20px;
+            y: (parent.height - 20px) / 2;
+            colorize: root.checked ? Theme.accent-ink : Theme.text-muted;
+        }
+        Text {
+            text: root.text;
+            color: Theme.text;
+            font-size: Theme.font-label;
+            vertical-alignment: center;
+        }
+    }
+    FocusScope {
+        changed has-focus => {
+            root.focused = self.has-focus;
+        }
+        key-pressed(e) => {
+            if e.text == Key.Return || e.text == " " {
+                ta.clicked();
+                return accept;
+            }
+            reject
+        }
+    }
+    ta := ClickArea {
+        accessible-role: checkbox;
+        accessible-label: root.text;
+        accessible-checkable: true;
+        accessible-checked: root.checked;
+    }
+}
+
+// The size of the thumbnails as a short track with a mark for every level; a click or a drag
+// picks the level nearest the pointer, the arrow keys move it by one.
+component SizeSlider inherits Rectangle {
+    in property <int> level;
+    in property <int> levels: 9;
+    in property <string> label;
+    callback picked(int);
+    property <length> inset: 8px;
+    property <length> span: root.width - 2 * root.inset;
+    property <bool> focused;
+    width: 96px;
+    height: 32px;
+    function pick-at(x: length) {
+        let at = round((x - root.inset) / root.span * (root.levels - 1));
+        root.picked(max(0, min(root.levels - 1, at)));
+    }
+    Rectangle {
+        x: root.inset;
+        y: (parent.height - self.height) / 2;
+        width: root.span;
+        height: 2px;
+        border-radius: 1px;
+        background: Theme.outline-strong;
+    }
+    // The part of the track up to the level picked.
+    Rectangle {
+        x: root.inset;
+        y: (parent.height - self.height) / 2;
+        width: root.span * root.level / (root.levels - 1);
+        height: 2px;
+        border-radius: 1px;
+        background: Theme.text-muted;
+    }
+    for i in root.levels: Rectangle {
+        x: root.inset + root.span * i / (root.levels - 1) - self.width / 2;
+        y: (parent.height - self.height) / 2;
+        width: 4px;
+        height: 4px;
+        border-radius: 2px;
+        background: i <= root.level ? Theme.text-muted : Theme.outline-strong;
+        visible: i != root.level;
+    }
+    // The knob.
+    Rectangle {
+        x: root.inset + root.span * root.level / (root.levels - 1) - self.width / 2;
+        y: (parent.height - self.height) / 2;
+        width: 14px;
+        height: 14px;
+        border-radius: 7px;
+        background: Theme.text;
+        border-width: root.focused ? 2px : 0px;
+        border-color: Theme.accent-ink;
+        animate x { duration: Theme.quick; easing: Ease.standard; }
+    }
+    FocusScope {
+        changed has-focus => {
+            root.focused = self.has-focus;
+        }
+        key-pressed(e) => {
+            if e.text == Key.LeftArrow || e.text == Key.DownArrow {
+                root.picked(max(0, root.level - 1));
+                return accept;
+            } else if e.text == Key.RightArrow || e.text == Key.UpArrow {
+                root.picked(min(root.levels - 1, root.level + 1));
+                return accept;
+            }
+            reject
+        }
+    }
+    ta := ClickArea {
+        accessible-role: slider;
+        accessible-label: root.label;
+        accessible-value: root.level;
+        accessible-value-minimum: 0;
+        accessible-value-maximum: root.levels - 1;
+        accessible-value-step: 1;
+        pointer-event(e) => {
+            if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                root.pick-at(self.mouse-x);
+            }
+        }
+        moved => {
+            if self.pressed {
+                root.pick-at(self.mouse-x);
+            }
+        }
+    }
+}
+
+export component FolderToolbar inherits Rectangle {
+    // The kinds shown now (1 videos, 2 photos, 3 both) and the kinds the folder holds (the same
+    // numbers; 0 until it is read). A kind the folder lacks has no chip, and with only one
+    // kind there are no chips at all.
+    in property <int> kinds: 3;
+    in property <int> present;
+    // How many cards are listed, and the order (an index into home::FolderSort::ALL): `sort` is
+    // what is in effect, `base-sort` the named order, which Shuffle replaces while it is on.
+    in property <int> count;
+    in property <int> sort;
+    in property <int> base-sort;
+    // The size of the thumbnails (a level, 0 the smallest) and the file names under photos.
+    in property <int> thumb-level: 3;
+    in property <int> thumb-levels: 9;
+    in property <bool> photo-names;
+    callback set-kinds(int);
+    callback toggle-shuffle;
+    callback toggle-names;
+    callback set-thumb-level(int);
+
+    property <bool> both: root.present == 3;
+    property <bool> sortable: root.count > 1;
+    property <bool> sizable: root.count > 0;
+    property <bool> names-shown: root.kinds >= 2 && root.count > 0;
+
+    // Four groups: the kinds (a), the order and shuffle (b), the size of the thumbnails (c) and
+    // the file names (d). They go side by side as far as the width lets them, a and b from the
+    // left, c and d from the right; what does not fit goes to a row of its own under. Measured
+    // from the groups themselves, with a gap where two meet.
+    property <length> row-h: 32px;
+    property <length> row-gap: Theme.gap-m;
+    property <length> meet: 25px;
+    property <length> aw: root.both ? ga.preferred-width : 0px;
+    property <length> bw: root.sortable ? gb.preferred-width : 0px;
+    property <length> cw: root.sizable ? gc.preferred-width : 0px;
+    property <length> dw: root.names-shown ? gd.width : 0px;
+    // The chips of the order and of shuffle lose their words when even a row of their own is
+    // too narrow (a width, not their size, so the two do not chase each other).
+    property <bool> compact: root.width < 250px;
+    // b joins a on its row when both fit; rows are counted from 0.
+    property <bool> b-beside-a: root.aw > 0px && root.bw > 0px && root.aw + root.meet + root.bw <= root.width;
+    property <int> row-b: root.aw > 0px && root.bw > 0px && !root.b-beside-a ? 1 : 0;
+    property <int> last-row: root.bw > 0px ? root.row-b : 0;
+    property <length> used: root.bw > 0px ? (root.b-beside-a ? root.aw + root.meet + root.bw : root.bw) : root.aw;
+    // c and d sit together when both fit one row; otherwise d goes under c.
+    property <bool> cd-together: root.cw + (root.dw > 0px ? Theme.gap-l + root.dw : 0px) <= root.width;
+    property <length> right-w: root.cd-together ? root.cw + (root.dw > 0px ? Theme.gap-l + root.dw : 0px) : root.cw;
+    property <int> row-c: root.cw <= 0px ? root.last-row : (root.used > 0px && root.used + Theme.gap-l + root.right-w > root.width ? root.last-row + 1 : root.last-row);
+    property <int> row-d: root.dw <= 0px ? root.row-c : (root.cd-together ? root.row-c : root.row-c + 1);
+    property <int> rows: max(root.last-row, max(root.row-c, root.row-d)) + 1;
+    height: root.rows * root.row-h + (root.rows - 1) * root.row-gap;
+
+    ga := HorizontalLayout {
+        visible: root.both;
+        x: 0px;
+        y: 0px;
+        width: min(self.preferred-width, root.width);
+        height: root.row-h;
+        spacing: Theme.gap-l;
+        for kinds in [3, 1, 2]: Chip {
+            text: KindNames.label(kinds);
+            selected: root.kinds == kinds;
+            clicked => {
+                root.set-kinds(kinds);
+            }
+        }
+    }
+    Rectangle {
+        visible: root.b-beside-a;
+        x: root.aw + 12px;
+        y: (root.row-h - self.height) / 2;
+        width: 1px;
+        height: 20px;
+        background: Theme.divider;
+    }
+    gb := HorizontalLayout {
+        x: root.b-beside-a ? root.aw + root.meet : 0px;
+        y: root.row-b * (root.row-h + root.row-gap);
+        width: min(self.preferred-width, root.width);
+        height: root.row-h;
+        spacing: Theme.gap-l;
+        if root.sortable: Chip {
+            focusable: true;
+            icon: Icons.sort;
+            text: root.compact ? "" : SortNames.label(root.base-sort);
+            selected: FilterState.folder-sort-open;
+            tip: @tr("Change the order");
+            clicked => {
+                FilterState.anchor-x = self.absolute-position.x;
+                FilterState.anchor-y = self.absolute-position.y;
+                FilterState.anchor-h = self.height;
+                FilterState.open = false;
+                FilterState.sort-open = false;
+                FilterState.folder-sort-open = !FilterState.folder-sort-open;
+                if !FilterState.folder-sort-open {
+                    FilterState.closed();
+                }
+            }
+        }
+        if root.sortable: Chip {
+            focusable: true;
+            icon: Icons.shuffle;
+            text: root.compact ? "" : SortNames.label(5);
+            selected: root.sort == 5;
+            tip: @tr("Show the folder in a random order");
+            clicked => {
+                root.toggle-shuffle();
+            }
+        }
+    }
+    gc := HorizontalLayout {
+        visible: root.sizable;
+        x: root.width - (root.cd-together ? root.right-w : root.cw);
+        y: root.row-c * (root.row-h + root.row-gap);
+        width: self.preferred-width;
+        height: root.row-h;
+        spacing: Theme.gap-s;
+        RoundIconButton {
+            icon: Icons.zoom-out;
+            tip: @tr("Smaller thumbnails");
+            key: root.kinds >= 2 ? KeyHints.zoom-out : "";
+            enabled: root.thumb-level > 0;
+            clicked => {
+                root.set-thumb-level(root.thumb-level - 1);
+            }
+        }
+        SizeSlider {
+            level: root.thumb-level;
+            levels: root.thumb-levels;
+            label: @tr("Thumbnail size");
+            picked(l) => {
+                root.set-thumb-level(l);
+            }
+        }
+        RoundIconButton {
+            icon: Icons.zoom-in;
+            tip: @tr("Larger thumbnails");
+            key: root.kinds >= 2 ? KeyHints.zoom-in : "";
+            enabled: root.thumb-level < root.thumb-levels - 1;
+            clicked => {
+                root.set-thumb-level(root.thumb-level + 1);
+            }
+        }
+    }
+    gd := CheckToggle {
+        visible: root.names-shown;
+        x: root.width - self.width;
+        y: root.row-d * (root.row-h + root.row-gap);
+        text: @tr("Show file names");
+        checked: root.photo-names;
+        toggled => {
+            root.toggle-names();
+        }
+    }
+}
+
+// The order menu under the sort button: one FocusScope, so the arrow keys move, Enter picks and
+// Esc closes. Only the orders that mean something for what is listed are in `options`.
+component SortMenu inherits Rectangle {
+    in property <[int]> options;
+    in property <int> current;
+    callback picked(int);
+    property <int> cur-row;
+    width: 200px;
+    height: root.options.length * 36px + 12px;
+    border-radius: Theme.radius-popup;
+    background: Theme.surface;
+    border-width: 1px;
+    border-color: Theme.menu-border;
+    drop-shadow-blur: Theme.shadow-blur-menu;
+    drop-shadow-color: Theme.shadow;
+
+    menu-fs := FocusScope {
+        init => {
+            self.focus();
+        }
+        key-pressed(e) => {
+            if e.text == Key.Escape {
+                FilterState.close-all();
+                return accept;
+            } else if e.text == Key.DownArrow {
+                root.cur-row = min(root.options.length - 1, root.cur-row + 1);
+                return accept;
+            } else if e.text == Key.UpArrow {
+                root.cur-row = max(0, root.cur-row - 1);
+                return accept;
+            } else if e.text == Key.Return || e.text == " " {
+                root.picked(root.options[root.cur-row]);
+                FilterState.close-all();
+                return accept;
+            }
+            reject
+        }
+        TouchArea { }
+        VerticalLayout {
+            padding: 6px;
+            for option[i] in root.options: Rectangle {
+                height: 36px;
+                border-radius: Theme.radius-control;
+                background: i == root.cur-row ? Theme.hover-fill : ta.has-hover ? Theme.hover-soft : transparent;
+                init => {
+                    if option == root.current {
+                        root.cur-row = i;
+                    }
+                }
+                HorizontalLayout {
+                    padding-left: 10px;
+                    padding-right: 14px;
+                    spacing: Theme.gap-l;
+                    Icon {
+                        source: Icons.check;
+                        size: 18px;
+                        y: (parent.height - 18px) / 2;
+                        colorize: Theme.accent-ink;
+                        opacity: option == root.current ? 1 : 0;
+                    }
+                    Text {
+                        horizontal-stretch: 1;
+                        text: SortNames.label(option);
+                        color: Theme.text;
+                        font-size: Theme.font-label;
+                        vertical-alignment: center;
+                    }
+                }
+                ta := TouchArea {
+                    mouse-cursor: MouseCursor.pointer;
+                    accessible-role: button;
+                    accessible-label: SortNames.label(option);
+                    clicked => {
+                        root.picked(option);
+                        FilterState.close-all();
+                    }
+                }
+            }
+        }
+    }
+}
+
+// Fills the page while the order menu is open: a click outside closes it, and the menu sits under
+// the button that opened it.
+export component FolderSortOverlay inherits Rectangle {
+    in property <[int]> options;
+    in property <int> current;
+    callback picked(int);
+    changed width => {
+        FilterState.close-all();
+    }
+    TouchArea {
+        clicked => {
+            FilterState.close-all();
+        }
+    }
+    SortMenu {
+        options: root.options;
+        current: root.current;
+        x: max(8px, min(FilterState.anchor-x - root.absolute-position.x, root.width - self.width - 8px));
+        y: FilterState.anchor-y - root.absolute-position.y + FilterState.anchor-h + 6px;
+        picked(i) => {
+            root.picked(i);
+        }
+    }
+}

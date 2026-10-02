@@ -4,13 +4,13 @@
 // a videos-only page leaves out.
 
 import { CardGrid } from "videocards.slint";
-import { Chip } from "buttons.slint";
 import { FolderGrid, HiddenFold } from "folders.slint";
 import { FolderTile, PhotoSlot, RecentItem } from "types.slint";
 import { GhostButton, LinkButton, SectionTitle } from "pageparts.slint";
 import { Icon, Icons } from "icons.slint";
 import { JustifiedGrid } from "justifiedgrid.slint";
-import { KindNames, SortNames } from "sorts.slint";
+import { FolderToolbar } from "listtoolbar.slint";
+import { KindNames } from "sorts.slint";
 import { Theme } from "theme.slint";
 
 export component FolderPage inherits VerticalLayout {
@@ -39,12 +39,16 @@ export component FolderPage inherits VerticalLayout {
     in-out property <bool> page-hidden-open;
     // The videos' order (home::FolderSort::ALL).
     in property <int> folder-sort;
-    callback sort-folder(int);
+    in property <int> folder-base-sort;
+    callback toggle-shuffle;
     // The chips for the kinds shown (folder::MediaKinds::bits: 1 videos, 2 photos, 3 both), the
     // photos in a folder that shows only videos, the cards of the justified rows that Rust
     // placed (see JustifiedGrid) with the part of the window the page is looking through, and
     // whether photos show their file names.
     in property <int> folder-kinds: 3;
+    in property <int> folder-present;
+    in property <int> thumb-level: 3;
+    callback set-thumb-level(int);
     in property <int> photo-hint;
     in property <[PhotoSlot]> photo-slots;
     in property <length> photo-section-height;
@@ -54,8 +58,6 @@ export component FolderPage inherits VerticalLayout {
     callback set-kinds(int);
     callback toggle-photo-names;
     callback grid-viewport(length, length, length);
-    property <bool> has-photos: root.folder-kinds >= 2;
-    property <bool> has-videos: root.folder-kinds != 2;
     callback open-subfolder(int);
     callback open-subfolder-new(int);
     callback subfolder-menu(int, length, length);
@@ -128,83 +130,27 @@ export component FolderPage inherits VerticalLayout {
         if root.page-folders.length > 0 && root.page-videos.length > 0: SectionTitle {
             text: root.folder-kinds == 1 ? @tr("Videos") : root.folder-kinds == 2 ? @tr("Photos") : @tr("Videos and photos");
         }
-        // Videos, photos or both, then the order of what is shown. The order for lengths is
-        // for videos, and the one for the date taken is for photos.
-        HorizontalLayout {
-            alignment: start;
-            spacing: Theme.gap-l;
-            for kinds in [3, 1, 2]: Chip {
-                text: KindNames.label(kinds);
-                selected: root.folder-kinds == kinds;
-                clicked => {
-                    root.set-kinds(kinds);
-                }
+        // Which kinds, the order and the size of the thumbnails. Without two kinds to choose
+        // between, or anything to order or size, there is nothing to put here.
+        if root.folder-present == 3 || root.page-videos.length > 0: FolderToolbar {
+            kinds: root.folder-kinds;
+            present: root.folder-present;
+            count: root.page-videos.length - root.page-hidden;
+            sort: root.folder-sort;
+            base-sort: root.folder-base-sort;
+            thumb-level: root.thumb-level;
+            photo-names: root.photo-names;
+            set-kinds(k) => {
+                root.set-kinds(k);
             }
-            if root.page-videos.length > 1: Rectangle {
-                width: 1px;
-                height: 20px;
-                y: (parent.height - self.height) / 2;
-                background: Theme.divider;
+            toggle-shuffle => {
+                root.toggle-shuffle();
             }
-            if root.page-videos.length > 1: HorizontalLayout {
-                spacing: Theme.gap-l;
-                Chip {
-                    text: SortNames.label(0);
-                    selected: root.folder-sort == 0;
-                    clicked => {
-                        root.sort-folder(0);
-                    }
-                }
-                Chip {
-                    text: SortNames.label(1);
-                    selected: root.folder-sort == 1;
-                    clicked => {
-                        root.sort-folder(1);
-                    }
-                }
-                Chip {
-                    text: SortNames.label(2);
-                    selected: root.folder-sort == 2;
-                    clicked => {
-                        root.sort-folder(2);
-                    }
-                }
-                if root.has-videos: Chip {
-                    text: SortNames.label(3);
-                    selected: root.folder-sort == 3;
-                    clicked => {
-                        root.sort-folder(3);
-                    }
-                }
-                if root.has-photos: Chip {
-                    text: SortNames.label(6);
-                    selected: root.folder-sort == 6;
-                    clicked => {
-                        root.sort-folder(6);
-                    }
-                }
-                Chip {
-                    text: SortNames.label(5);
-                    icon: Icons.shuffle;
-                    selected: root.folder-sort == 5;
-                    clicked => {
-                        root.sort-folder(5);
-                    }
-                }
+            toggle-names => {
+                root.toggle-photo-names();
             }
-            // File names under the photos, on or off for every folder.
-            if root.has-photos && root.page-videos.length > 0: Rectangle {
-                width: 1px;
-                height: 20px;
-                y: (parent.height - self.height) / 2;
-                background: Theme.divider;
-            }
-            if root.has-photos && root.page-videos.length > 0: Chip {
-                text: @tr("Names");
-                selected: root.photo-names;
-                clicked => {
-                    root.toggle-photo-names();
-                }
+            set-thumb-level(l) => {
+                root.set-thumb-level(l);
             }
         }
         // A folder that shows only videos has photos in it: say so, once, quietly.
