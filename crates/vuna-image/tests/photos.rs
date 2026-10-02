@@ -258,6 +258,13 @@ fn animations_have_eight_frames_of_a_tenth_of_a_second() {
         assert!(info.animated, "{name}");
         assert_eq!(info.frame_count, Some(8), "{name}");
         assert_eq!((info.width, info.height), (64, 64), "{name}");
+        // The length of one round, from the headers (an APNG's need the details scan).
+        let details = vuna_image::read_details(&path).unwrap();
+        assert_eq!(
+            details.animation_duration,
+            Some(std::time::Duration::from_millis(800)),
+            "{name}"
+        );
 
         let anim = decode_animation(&path, &Default::default()).unwrap();
         assert_eq!(anim.frames.len(), 8, "{name}");

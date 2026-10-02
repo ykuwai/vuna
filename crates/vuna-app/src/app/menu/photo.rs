@@ -2,12 +2,13 @@
 //! rows do that the video menus have no counterpart for: the copy as an image, the facts of
 //! the file and the move to the trash.
 
-use super::target::{after_line, hinted, item};
-use super::{MenuAction, Target};
+use super::target::{after_line, field, file_stem, hinted, item};
+use super::{Input, MenuAction, Target};
 use crate::ContextItem;
 use crate::app::App;
 use crate::dupes::format_size;
 use crate::sync::MutexExt;
+use crate::viewer::info::{camera_name, format_name};
 use slint::ComponentHandle;
 use std::path::Path;
 
@@ -69,39 +70,6 @@ impl Facts {
         .into_iter()
         .filter_map(|(action, text)| Some((action, text.as_deref()?)))
         .collect()
-    }
-}
-
-/// The name of a format, as people write it.
-fn format_name(format: vuna_image::Format) -> &'static str {
-    use vuna_image::Format as F;
-    match format {
-        F::Jpeg => "JPEG",
-        F::Png => "PNG",
-        F::Apng => "APNG",
-        F::Gif => "GIF",
-        F::WebP => "WebP",
-        F::Bmp => "BMP",
-        F::Tiff => "TIFF",
-        F::Heic => "HEIC",
-        F::Avif => "AVIF",
-        F::Jxl => "JPEG XL",
-        F::Raw(_) => "RAW",
-        F::Svg => "SVG",
-    }
-}
-
-/// "Make Model", without saying the make twice when the model already starts with it.
-fn camera_name(make: Option<&str>, model: Option<&str>) -> Option<String> {
-    let make = make.map(str::trim).filter(|s| !s.is_empty());
-    let model = model.map(str::trim).filter(|s| !s.is_empty());
-    match (make, model) {
-        (Some(make), Some(model)) if model.to_lowercase().starts_with(&make.to_lowercase()) => {
-            Some(model.to_owned())
-        }
-        (Some(make), Some(model)) => Some(format!("{make} {model}")),
-        (None, Some(one)) | (Some(one), None) => Some(one.to_owned()),
-        (None, None) => None,
     }
 }
 
@@ -181,6 +149,24 @@ impl App {
             ..item(action)
         }));
         items
+    }
+
+    /// The name field of the menu's "Rename", for the photo on screen, opened at `(x, y)` in
+    /// window coordinates (the info panel's rename button): the same field, checks and errors.
+    pub(in crate::app) fn open_photo_rename(&mut self, x: f32, y: f32) {
+        let Some(target) = self.viewer_target() else {
+            return;
+        };
+        let Some(path) = self.target_path(&target) else {
+            return;
+        };
+        self.end_inline_rename();
+        let stem = file_stem(&path);
+        self.menu_input = Some(Input::RenameFile(path));
+        let ui = self.ui();
+        ui.set_menu_x(x);
+        ui.set_menu_y(y);
+        self.reopen_menu(target, vec![field(MenuAction::NameFile, &stem)]);
     }
 
     /// The second step of "Move to the trash": the question, with "Cancel" first so that a
@@ -289,25 +275,9 @@ mod tests {
     }
 
     fn info() -> vuna_image::ImageInfo {
-        let mut info = vuna_image::ImageInfo {
-            format: vuna_image::Format::Jpeg,
-            width: 4000,
-            height: 3000,
-            orientation: vuna_image::Orientation::Rotate90,
-            taken: None,
-            make: None,
-            model: None,
-            lens: None,
-            exposure_seconds: None,
-            f_number: None,
-            iso: None,
-            focal_length_mm: None,
-            gps: None,
-            has_icc: false,
-            animated: false,
-            frame_count: None,
-            file_size: 2_400_000,
-        };
+        let mut info = vuna_image::ImageInfo::new(vuna_image::Format::Jpeg, 2_400_000);
+        (info.width, info.height) = (4000, 3000);
+        info.orientation = vuna_image::Orientation::Rotate90;
         info.taken = Some(vuna_image::Taken {
             year: 2024,
             month: 5,

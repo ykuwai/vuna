@@ -23,6 +23,7 @@ mod open;
 mod pages;
 mod palette;
 mod panel_order;
+mod photo_info;
 mod photo_panel;
 mod photo_view;
 mod photos;
@@ -183,6 +184,8 @@ pub struct App {
     photo_overlay: Option<photo_view::Overlay>,
     /// The list of the folder's photos beside the viewer (see `app/photo_panel.rs`).
     photo_panel: photo_panel::PanelState,
+    /// The info panel beside the viewer (see `app/photo_info.rs`).
+    photo_info: photo_info::InfoState,
     /// What the viewer's threads call when a picture is ready: asks this window for a refresh.
     photo_wake: viewer::Wake,
     /// The folder whose photos are being scanned for the page, so a scan that the page has left
@@ -364,6 +367,10 @@ impl App {
             photo_panel: {
                 let weak = ui.as_weak();
                 photo_panel::PanelState::new(move || notify::tick(&weak))
+            },
+            photo_info: {
+                let weak = ui.as_weak();
+                photo_info::InfoState::new(move || notify::tick(&weak))
             },
             photo_wake: {
                 let weak = ui.as_weak();

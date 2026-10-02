@@ -3,7 +3,7 @@
 use crate::SearchHit;
 use serde::Serialize;
 use serde_json::{Value, json};
-use vuna_core::{Bookmark, Chapter, Clock, MediaId, TabStatus, Track, TrackKind};
+use vuna_core::{Bookmark, BrowseTabStatus, Chapter, Clock, MediaId, TabStatus, Track, TrackKind};
 
 /// Seconds rounded to milliseconds, so the JSON stays short.
 pub(super) fn secs(t: f64) -> f64 {
@@ -88,6 +88,32 @@ pub(super) fn tab_json(tab: &TabStatus) -> Value {
     video
 }
 
+/// A browse tab (a page), with the photo floating over it when there is one. Only where the
+/// photo is in its list: nothing from inside the picture, and never where it was taken.
+pub(super) fn browse_tab_json(b: &BrowseTabStatus) -> Value {
+    let mut tab = json!({
+        "tab": b.tab,
+        "window": b.window,
+        "kind": "browse",
+        "active": b.active,
+        "page": b.kind.as_str(),
+        "location": b.location,
+    });
+    if b.selected > 0 {
+        tab["selected"] = json!(b.selected);
+    }
+    if let Some(photo) = &b.overlay_photo {
+        tab["overlay_photo"] = json!({
+            "kind": "photo",
+            "path": photo.path.display().to_string(),
+            "index": photo.index,
+            "count": photo.count,
+            "zoom": photo.zoom,
+        });
+    }
+    tab
+}
+
 pub(super) fn bookmark_json(b: &Bookmark) -> Value {
     json!({
         "id": b.id,
@@ -147,6 +173,41 @@ mod tests {
         // A video tab is what it was.
         let video = TabStatus { photo: None, ..tab };
         assert_eq!(tab_json(&video)["kind"], "video");
+    }
+
+    #[test]
+    fn the_photo_over_a_page_says_where_it_is_in_its_list_and_nothing_more() {
+        use vuna_core::BrowseKind;
+        let tab = BrowseTabStatus {
+            tab: 2,
+            window: 1,
+            active: true,
+            kind: BrowseKind::Folder,
+            location: "/pics".into(),
+            selected: 0,
+            overlay_photo: Some(PhotoStatus {
+                path: "/pics/a.jpg".into(),
+                index: 0,
+                count: 3,
+                zoom: 42,
+            }),
+        };
+        let json = browse_tab_json(&tab);
+        assert_eq!(json["location"], "/pics", "the page's folder");
+        let photo = json["overlay_photo"].as_object().expect("an object");
+        let mut keys: Vec<&str> = photo.keys().map(String::as_str).collect();
+        keys.sort_unstable();
+        // Exactly these: a new field has to be added here on purpose.
+        assert_eq!(keys, ["count", "index", "kind", "path", "zoom"]);
+        let text = json.to_string();
+        for word in ["gps", "latitude", "longitude", "coordinates", "altitude"] {
+            assert!(!text.contains(word), "{word} in {text}");
+        }
+        let plain = BrowseTabStatus {
+            overlay_photo: None,
+            ..tab
+        };
+        assert!(browse_tab_json(&plain).get("overlay_photo").is_none());
     }
 
     #[test]

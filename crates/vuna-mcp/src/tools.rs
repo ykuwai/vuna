@@ -10,7 +10,7 @@ use args::{
     AddBookmarkArgs, AudioArgs, MuteArgs, OpenArgs, SearchArgs, SeekArgs, SpeedArgs, SubtitleArgs,
     TabArgs, VolumeArgs,
 };
-use json::{bookmark_json, hit_json, tab_json};
+use json::{bookmark_json, browse_tab_json, hit_json, tab_json};
 use rmcp::handler::server::{router::tool::ToolRouter, wrapper::Parameters};
 use rmcp::model::{CallToolResult, ContentBlock, Implementation, ServerCapabilities, ServerConfig};
 use rmcp::{ServerHandler, tool, tool_handler, tool_router};
@@ -118,33 +118,7 @@ impl VunaServer {
             };
             let mut out = json!({ "tabs": tabs.iter().map(|t| tab_json(t)).collect::<Vec<_>>() });
             if args.tab.is_none() {
-                out["browse_tabs"] = status
-                    .browse_tabs
-                    .iter()
-                    .map(|b| {
-                        let mut tab = json!({
-                            "tab": b.tab,
-                            "window": b.window,
-                            "kind": "browse",
-                            "active": b.active,
-                            "page": b.kind.as_str(),
-                            "location": b.location,
-                        });
-                        if b.selected > 0 {
-                            tab["selected"] = json!(b.selected);
-                        }
-                        if let Some(photo) = &b.overlay_photo {
-                            tab["overlay_photo"] = json!({
-                                "kind": "photo",
-                                "path": photo.path.display().to_string(),
-                                "index": photo.index,
-                                "count": photo.count,
-                                "zoom": photo.zoom,
-                            });
-                        }
-                        tab
-                    })
-                    .collect();
+                out["browse_tabs"] = status.browse_tabs.iter().map(browse_tab_json).collect();
                 out["windows"] = status
                     .windows
                     .iter()

@@ -6,9 +6,10 @@
 
 use std::io::{BufReader, Read, Seek, SeekFrom};
 use std::path::Path;
+use std::time::{Duration, SystemTime};
 
 use crate::format::{PREFIX_LEN, detect};
-use crate::{Error, Format, Orientation, Result, isobmff};
+use crate::{Error, Format, Orientation, Result, icc, isobmff};
 
 /// When a picture was taken, as the camera wrote it. EXIF has no time zone unless the camera
 /// wrote `OffsetTimeOriginal`, so the offset is optional.
@@ -67,8 +68,9 @@ impl Taken {
 }
 
 /// Where a picture was taken. GPS is personal data: show it in the info panel on request, never
-/// write it to an index, an MCP answer or an exported copy.
-#[derive(Clone, Copy, Debug, PartialEq)]
+/// write it to an index, an MCP answer or an exported copy. Its `Debug` says nothing of the
+/// place, so a log line that prints an `ImageInfo` cannot carry it.
+#[derive(Clone, Copy, PartialEq)]
 pub struct Gps {
     /// Degrees, north positive.
     pub latitude: f64,
@@ -76,6 +78,32 @@ pub struct Gps {
     pub longitude: f64,
     /// Metres above sea level, when present.
     pub altitude: Option<f64>,
+}
+
+impl std::fmt::Debug for Gps {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("Gps { .. }")
+    }
+}
+
+/// How many bits a sample of the stored picture has.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct BitDepth {
+    /// Bits per channel, or per palette index when `palette` is set.
+    pub bits: u8,
+    /// The pixels are indices into a palette (GIF, indexed PNG).
+    pub palette: bool,
+}
+
+/// The colour space a picture says it is in.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ColorProfile {
+    Srgb,
+    DisplayP3,
+    AdobeRgb,
+    Rec2020,
+    /// An embedded ICC profile of another space, by its own name.
+    Named(String),
 }
 
 /// What the start of a file says about a picture.
@@ -105,10 +133,30 @@ pub struct ImageInfo {
     /// Frames of an animation, when the header gives it cheaply (APNG, animated WebP, GIF).
     pub frame_count: Option<u32>,
     pub file_size: u64,
+    /// When the file was last written, as the file system says.
+    pub modified: Option<SystemTime>,
+    pub lens_make: Option<String>,
+    /// The EXIF `Flash` value (bit 0 fired, bit 5 no flash function).
+    pub flash: Option<u16>,
+    /// The EXIF `ExposureProgram` value (1 manual, 2 program, 3 aperture priority ...).
+    pub exposure_program: Option<u16>,
+    /// The EXIF `WhiteBalance` value (0 auto, 1 manual).
+    pub white_balance: Option<u16>,
+    /// Exposure compensation in EV.
+    pub exposure_bias: Option<f64>,
+    pub bit_depth: Option<BitDepth>,
+    /// The colour space, when the file names one. An ICC profile is only named by
+    /// [`read_details`]; [`read_info`] does not read the profile.
+    pub color: Option<ColorProfile>,
+    /// How long one round of an animation lasts, frame delays counted the way playback counts
+    /// them (a missing or tiny delay is [`crate::DEFAULT_DELAY`]). APNG gives it only through
+    /// [`read_details`].
+    pub animation_duration: Option<Duration>,
 }
 
 impl ImageInfo {
-    fn new(format: Format, file_size: u64) -> Self {
+    /// Nothing known but the format and the size of the file.
+    pub fn new(format: Format, file_size: u64) -> Self {
         Self {
             format,
             width: 0,
@@ -127,6 +175,15 @@ impl ImageInfo {
             animated: false,
             frame_count: None,
             file_size,
+            modified: None,
+            lens_make: None,
+            flash: None,
+            exposure_program: None,
+            white_balance: None,
+            exposure_bias: None,
+            bit_depth: None,
+            color: None,
+            animation_duration: None,
         }
     }
 
@@ -149,9 +206,30 @@ pub fn read_info(path: &Path) -> Result<ImageInfo> {
     Ok(scan_path(path)?.info)
 }
 
+/// [`read_info`] and what costs a little more to find, for one photo someone is looking at: the
+/// name of an embedded ICC profile (a few more kilobytes read) and the length of an APNG (its
+/// frame headers, after the image data). Still bounded, still no pixels.
+pub fn read_details(path: &Path) -> Result<ImageInfo> {
+    Ok(scan_path_with(path, Depth::Details)?.info)
+}
+
+/// How much a scan looks at.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Depth {
+    /// What the headers give for the cost of finding the size (every scan of a folder).
+    Headers,
+    /// Also the ICC profile's name and an APNG's frame delays (one photo, on request).
+    Details,
+}
+
 pub(crate) fn scan_path(path: &Path) -> Result<Scan> {
+    scan_path_with(path, Depth::Headers)
+}
+
+fn scan_path_with(path: &Path, depth: Depth) -> Result<Scan> {
     let mut file = std::fs::File::open(path)?;
-    let size = file.metadata()?.len();
+    let meta = file.metadata()?;
+    let size = meta.len();
     let mut prefix = Vec::with_capacity(PREFIX_LEN);
     (&mut file)
         .take(PREFIX_LEN as u64)
@@ -163,7 +241,9 @@ pub(crate) fn scan_path(path: &Path) -> Result<Scan> {
         format = Format::Raw(kind);
     }
     let mut reader = BufReader::with_capacity(8 * 1024, file);
-    scan(&mut reader, format, size, Some(path))
+    let mut scan = scan_with(&mut reader, format, size, Some(path), depth)?;
+    scan.info.modified = meta.modified().ok();
+    Ok(scan)
 }
 
 /// Scans a reader whose format is known. `path` lets a TIFF family file be handed to
@@ -174,21 +254,49 @@ pub(crate) fn scan<R: Read + Seek>(
     size: u64,
     path: Option<&Path>,
 ) -> Result<Scan> {
+    scan_with(reader, format, size, path, Depth::Headers)
+}
+
+/// What a file's own colour description says, before the EXIF tag is looked at.
+#[derive(Default)]
+struct ColorHints {
+    /// The ICC profile's bytes, when the scan read them.
+    icc: Option<Vec<u8>>,
+    /// PNG's `sRGB` chunk.
+    srgb: bool,
+    /// The colour primaries of PNG's `cICP` or HEIF's `nclx`.
+    primaries: Option<u16>,
+}
+
+fn scan_with<R: Read + Seek>(
+    reader: &mut R,
+    format: Format,
+    size: u64,
+    path: Option<&Path>,
+    depth: Depth,
+) -> Result<Scan> {
     reader.seek(SeekFrom::Start(0))?;
+    let full = depth == Depth::Details;
     let mut info = ImageInfo::new(format, size);
     let mut exif_tiff = None;
     let mut container_orientation = None;
+    let mut color = ColorHints::default();
 
     match format {
         Format::Jpeg => {
-            if let Some(j) = jpeg_walk(reader) {
+            if let Some(j) = jpeg_walk(reader, full) {
                 (info.width, info.height) = (j.width, j.height);
                 info.has_icc = j.icc;
                 exif_tiff = j.exif;
+                color.icc = j.icc_bytes;
+                info.bit_depth = (j.precision > 0).then_some(BitDepth {
+                    bits: j.precision,
+                    palette: false,
+                });
             }
         }
         Format::Png | Format::Apng => {
-            if let Some(p) = png_walk(reader) {
+            if let Some(p) = png_walk(reader, full) {
                 (info.width, info.height) = (p.width, p.height);
                 info.has_icc = p.icc;
                 exif_tiff = p.exif;
@@ -196,15 +304,34 @@ pub(crate) fn scan<R: Read + Seek>(
                     info.animated = frames > 1;
                     info.frame_count = Some(frames);
                 }
+                info.animation_duration = p.duration.filter(|_| info.animated);
+                info.bit_depth = (p.bits > 0).then_some(BitDepth {
+                    bits: p.bits,
+                    palette: p.palette,
+                });
+                color.srgb = p.srgb;
+                color.primaries = p.cicp_primaries;
+                if full
+                    && p.icc
+                    && let Some(path) = path
+                {
+                    color.icc = png_icc(path);
+                }
             }
         }
         Format::WebP => {
-            if let Some(w) = webp_walk(reader) {
+            if let Some(w) = webp_walk(reader, full) {
                 (info.width, info.height) = (w.width, w.height);
                 info.has_icc = w.icc;
                 exif_tiff = w.exif;
                 info.animated = w.animated;
                 info.frame_count = w.frames;
+                info.animation_duration = w.duration;
+                info.bit_depth = Some(BitDepth {
+                    bits: 8,
+                    palette: false,
+                });
+                color.icc = w.icc_bytes;
             }
         }
         Format::Gif => {
@@ -212,11 +339,17 @@ pub(crate) fn scan<R: Read + Seek>(
                 (info.width, info.height) = (g.width, g.height);
                 info.animated = g.frames > 1;
                 info.frame_count = Some(g.frames);
+                info.animation_duration = info.animated.then_some(g.duration);
+                info.bit_depth = (g.palette_bits > 0).then_some(BitDepth {
+                    bits: g.palette_bits,
+                    palette: true,
+                });
             }
         }
         Format::Bmp => {
-            if let Some((w, h)) = bmp_size(reader) {
+            if let Some((w, h, bits)) = bmp_size(reader) {
                 (info.width, info.height) = (w, h);
+                info.bit_depth = bmp_depth(bits);
             }
         }
         Format::Tiff => {
@@ -230,27 +363,89 @@ pub(crate) fn scan<R: Read + Seek>(
                 info.has_icc = h.icc.is_some();
                 container_orientation = Some(h.orientation);
                 exif_tiff = h.exif_tiff;
+                info.bit_depth = h.bits.map(|bits| BitDepth {
+                    bits,
+                    palette: false,
+                });
+                color.icc = h.icc;
+                color.primaries = h.nclx_primaries;
             }
         }
         Format::Raw(_) | Format::Jxl | Format::Svg => {}
     }
 
     // TIFF and the RAW families keep their EXIF in the file's own IFDs.
+    let mut exif_space = None;
     if matches!(format, Format::Tiff | Format::Raw(_))
         && exif_tiff.is_none()
         && let Some(path) = path
     {
-        apply_exif_from_path(path, &mut info);
+        exif_space = apply_exif_from_path(path, &mut info);
     }
 
     if let Some(tiff) = &exif_tiff {
-        apply_exif(tiff, &mut info);
+        exif_space = apply_exif(tiff, &mut info);
     }
     if let Some(o) = container_orientation {
         // The container wins over the Exif tag for HEIF and AVIF.
         info.orientation = o;
     }
+    info.color = color_profile(&color, exif_space, info.has_icc);
     Ok(Scan { info, exif_tiff })
+}
+
+/// The colour space, from the most specific description the file has: the ICC profile's name,
+/// then PNG's `sRGB` and the CICP or `nclx` primaries, then EXIF's `ColorSpace` (1 is sRGB; the
+/// other value, "uncalibrated", names nothing) when there is no profile.
+fn color_profile(
+    hints: &ColorHints,
+    exif_space: Option<u16>,
+    has_icc: bool,
+) -> Option<ColorProfile> {
+    if let Some(name) = hints.icc.as_deref().and_then(icc::description) {
+        return Some(icc::classify(&name));
+    }
+    if hints.srgb {
+        return Some(ColorProfile::Srgb);
+    }
+    if let Some(p) = hints.primaries.and_then(icc::from_primaries) {
+        return Some(p);
+    }
+    // A profile that was not read (or has no name) may say otherwise than the tag.
+    (exif_space == Some(1) && !has_icc).then_some(ColorProfile::Srgb)
+}
+
+/// The ICC profile of a PNG (`iCCP` is compressed; the `png` decoder inflates it while it reads
+/// the chunks before the image data).
+fn png_icc(path: &Path) -> Option<Vec<u8>> {
+    use image::ImageDecoder;
+    let file = std::fs::File::open(path).ok()?;
+    let mut decoder = image::codecs::png::PngDecoder::new(BufReader::new(file)).ok()?;
+    decoder.icc_profile().ok().flatten()
+}
+
+fn bmp_depth(bits: u16) -> Option<BitDepth> {
+    match bits {
+        1 | 4 | 8 => Some(BitDepth {
+            bits: bits as u8,
+            palette: true,
+        }),
+        24 | 32 => Some(BitDepth {
+            bits: 8,
+            palette: false,
+        }),
+        _ => None,
+    }
+}
+
+/// A frame delay the way playback counts it (see `anim.rs`): a missing or tiny one is
+/// [`crate::DEFAULT_DELAY`].
+fn played_delay(delay: Duration) -> Duration {
+    if delay <= crate::anim::MIN_DELAY {
+        crate::DEFAULT_DELAY
+    } else {
+        delay
+    }
 }
 
 fn tiff_header(path: &Path, info: &mut ImageInfo) {
@@ -266,22 +461,18 @@ fn tiff_header(path: &Path, info: &mut ImageInfo) {
     }
 }
 
-/// EXIF of a TIFF or RAW file, handed to `nom-exif` by path (it reads what it needs).
-fn apply_exif_from_path(path: &Path, info: &mut ImageInfo) {
-    let Ok(exif) = nom_exif::read_exif(path) else {
-        return;
-    };
-    apply_nom_exif(&exif, info);
+/// EXIF of a TIFF or RAW file, handed to `nom-exif` by path (it reads what it needs). Returns
+/// the `ColorSpace` tag.
+fn apply_exif_from_path(path: &Path, info: &mut ImageInfo) -> Option<u16> {
+    let exif = nom_exif::read_exif(path).ok()?;
+    apply_nom_exif(&exif, info)
 }
 
-fn apply_exif(tiff: &[u8], info: &mut ImageInfo) {
-    let Ok(source) = nom_exif::MediaSource::from_memory(tiff.to_vec()) else {
-        return;
-    };
-    let Ok(iter) = nom_exif::MediaParser::new().parse_exif(source) else {
-        return;
-    };
-    apply_nom_exif(&nom_exif::Exif::from(iter), info);
+/// Fills `info` from an EXIF block. Returns the `ColorSpace` tag.
+fn apply_exif(tiff: &[u8], info: &mut ImageInfo) -> Option<u16> {
+    let source = nom_exif::MediaSource::from_memory(tiff.to_vec()).ok()?;
+    let iter = nom_exif::MediaParser::new().parse_exif(source).ok()?;
+    apply_nom_exif(&nom_exif::Exif::from(iter), info)
 }
 
 fn as_uint(v: &nom_exif::EntryValue) -> Option<u32> {
@@ -294,7 +485,7 @@ fn as_uint(v: &nom_exif::EntryValue) -> Option<u32> {
         })
 }
 
-fn apply_nom_exif(exif: &nom_exif::Exif, info: &mut ImageInfo) {
+fn apply_nom_exif(exif: &nom_exif::Exif, info: &mut ImageInfo) -> Option<u16> {
     use nom_exif::ExifTag;
 
     let text = |tag: ExifTag| {
@@ -320,6 +511,19 @@ fn apply_nom_exif(exif: &nom_exif::Exif, info: &mut ImageInfo) {
     info.f_number = number(ExifTag::FNumber).filter(|v| *v > 0.0);
     info.focal_length_mm = number(ExifTag::FocalLength).filter(|v| *v > 0.0);
     info.iso = exif.get(ExifTag::ISOSpeedRatings).and_then(as_uint);
+    let small = |tag: ExifTag| {
+        exif.get(tag)
+            .and_then(as_uint)
+            .and_then(|v| u16::try_from(v).ok())
+    };
+    info.lens_make = text(ExifTag::LensMake);
+    info.flash = small(ExifTag::Flash);
+    info.exposure_program = small(ExifTag::ExposureProgram).filter(|&v| v != 0);
+    info.white_balance = small(ExifTag::WhiteBalanceMode);
+    info.exposure_bias = exif
+        .get(ExifTag::ExposureBiasValue)
+        .and_then(|v| v.try_as_float())
+        .filter(|v| v.is_finite() && v.abs() < 100.0);
     info.taken = exif
         .get(ExifTag::DateTimeOriginal)
         .and_then(|v| v.as_datetime())
@@ -345,6 +549,7 @@ fn apply_nom_exif(exif: &nom_exif::Exif, info: &mut ImageInfo) {
             altitude: gps.altitude_meters(),
         });
     }
+    small(ExifTag::ColorSpace)
 }
 
 fn taken_from(text: &str, offset_minutes: Option<i32>) -> Taken {
@@ -393,22 +598,32 @@ fn skip<R: Read + Seek>(r: &mut R, n: u64) -> Option<()> {
     Some(())
 }
 
+/// The most of an ICC profile a details scan reads (four APP2 segments; real profiles are a few
+/// kilobytes).
+const MAX_ICC: usize = 256 * 1024;
+
 struct JpegScan {
     width: u32,
     height: u32,
+    /// Bits per sample of the frame (8, or 12 for some medical and raw-ish files).
+    precision: u8,
     icc: bool,
     exif: Option<Vec<u8>>,
+    /// The ICC profile, its segments joined in the order they come, when `full`.
+    icc_bytes: Option<Vec<u8>>,
 }
 
-fn jpeg_walk<R: Read + Seek>(r: &mut R) -> Option<JpegScan> {
+fn jpeg_walk<R: Read + Seek>(r: &mut R, full: bool) -> Option<JpegScan> {
     if read_array::<2, _>(r)? != [0xFF, 0xD8] {
         return None;
     }
     let mut out = JpegScan {
         width: 0,
         height: 0,
+        precision: 0,
         icc: false,
         exif: None,
+        icc_bytes: None,
     };
     for _ in 0..256 {
         // Find the next marker: 0xFF, then a byte that is not 0 or 0xFF.
@@ -430,6 +645,7 @@ fn jpeg_walk<R: Read + Seek>(r: &mut R) -> Option<JpegScan> {
         match marker {
             0xC0..=0xCF if !matches!(marker, 0xC4 | 0xC8 | 0xCC) => {
                 let sof = read_array::<5, _>(r)?;
+                out.precision = sof[0];
                 out.height = u32::from(u16::from_be_bytes([sof[1], sof[2]]));
                 out.width = u32::from(u16::from_be_bytes([sof[3], sof[4]]));
                 // The size is known; the EXIF block always comes before the frame header in
@@ -444,8 +660,18 @@ fn jpeg_walk<R: Read + Seek>(r: &mut R) -> Option<JpegScan> {
             }
             0xE2 if body >= 12 => {
                 let tag = read_array::<12, _>(r)?;
-                out.icc |= &tag == b"ICC_PROFILE\0";
-                skip(r, body - 12)?;
+                let is_icc = &tag == b"ICC_PROFILE\0";
+                out.icc |= is_icc;
+                let held = out.icc_bytes.as_ref().map_or(0, Vec::len) as u64;
+                if full && is_icc && body >= 14 && held + body <= MAX_ICC as u64 {
+                    // Two bytes of chunk number and count, then the profile's bytes.
+                    let chunk = read_bounded(r, body - 12, 65_533)?;
+                    out.icc_bytes
+                        .get_or_insert_with(Vec::new)
+                        .extend_from_slice(&chunk[2..]);
+                } else {
+                    skip(r, body - 12)?;
+                }
             }
             _ => skip(r, body)?,
         }
@@ -456,40 +682,86 @@ fn jpeg_walk<R: Read + Seek>(r: &mut R) -> Option<JpegScan> {
 struct PngScan {
     width: u32,
     height: u32,
+    /// Bits per channel, or per palette index.
+    bits: u8,
+    palette: bool,
     icc: bool,
+    srgb: bool,
+    cicp_primaries: Option<u16>,
     exif: Option<Vec<u8>>,
     frames: Option<u32>,
+    /// The frame delays of an APNG added up, when `full` (they sit after the image data).
+    duration: Option<Duration>,
 }
 
-fn png_walk<R: Read + Seek>(r: &mut R) -> Option<PngScan> {
+/// Chunks an APNG may have before its last frame header; more is not a picture anyone made.
+const MAX_APNG_CHUNKS: usize = 200_000;
+
+fn png_walk<R: Read + Seek>(r: &mut R, full: bool) -> Option<PngScan> {
     if &read_array::<8, _>(r)? != b"\x89PNG\r\n\x1a\n" {
         return None;
     }
     let mut out = PngScan {
         width: 0,
         height: 0,
+        bits: 0,
+        palette: false,
         icc: false,
+        srgb: false,
+        cicp_primaries: None,
         exif: None,
         frames: None,
+        duration: None,
     };
-    for _ in 0..256 {
-        let head = read_array::<8, _>(r)?;
+    let mut delays = Duration::ZERO;
+    let mut delay_count = 0u32;
+    let mut past_header = false;
+    // The frame headers of an APNG are only looked for after the image data in a details scan,
+    // and only as long as some are missing.
+    let more_delays =
+        |frames: Option<u32>, count: u32| full && frames.is_some_and(|f| f > 1 && count < f);
+    for i in 0..MAX_APNG_CHUNKS {
+        if (past_header && !more_delays(out.frames, delay_count)) || (!past_header && i >= 256) {
+            break;
+        }
+        let Some(head) = read_array::<8, _>(r) else {
+            break;
+        };
         let len = u64::from(u32::from_be_bytes([head[0], head[1], head[2], head[3]]));
         match &head[4..8] {
-            b"IHDR" if len >= 8 => {
-                let d = read_array::<8, _>(r)?;
+            b"IHDR" if len >= 10 => {
+                let d = read_array::<10, _>(r)?;
                 out.width = u32::from_be_bytes([d[0], d[1], d[2], d[3]]);
                 out.height = u32::from_be_bytes([d[4], d[5], d[6], d[7]]);
-                skip(r, len - 8 + 4)?;
+                out.bits = d[8];
+                out.palette = d[9] == 3;
+                skip(r, len - 10 + 4)?;
             }
             b"acTL" if len >= 4 => {
                 let d = read_array::<4, _>(r)?;
                 out.frames = Some(u32::from_be_bytes(d));
                 skip(r, len - 4 + 4)?;
             }
-            b"iCCP" | b"sRGB" | b"cICP" => {
+            b"fcTL" if len >= 26 => {
+                let d = read_array::<26, _>(r)?;
+                let num = u64::from(u16::from_be_bytes([d[20], d[21]]));
+                let den = match u16::from_be_bytes([d[22], d[23]]) {
+                    0 => 100,
+                    den => u64::from(den),
+                };
+                delays += played_delay(Duration::from_micros(num * 1_000_000 / den));
+                delay_count += 1;
+                skip(r, len - 26 + 4)?;
+            }
+            b"iCCP" | b"sRGB" => {
                 out.icc |= &head[4..8] == b"iCCP";
+                out.srgb |= &head[4..8] == b"sRGB";
                 skip(r, len + 4)?;
+            }
+            b"cICP" if len >= 4 => {
+                let d = read_array::<4, _>(r)?;
+                out.cicp_primaries = Some(u16::from(d[0]));
+                skip(r, len - 4 + 4)?;
             }
             b"eXIf" => {
                 let data = read_bounded(r, len, 4 << 20)?;
@@ -497,9 +769,19 @@ fn png_walk<R: Read + Seek>(r: &mut R) -> Option<PngScan> {
                 out.exif = Some(tiff.to_vec());
                 skip(r, 4)?;
             }
-            b"IDAT" | b"IEND" => break,
+            b"IEND" => break,
+            b"IDAT" => {
+                past_header = true;
+                if !more_delays(out.frames, delay_count) {
+                    break;
+                }
+                skip(r, len + 4)?;
+            }
             _ => skip(r, len + 4)?,
         }
+    }
+    if full && out.frames.is_some_and(|f| f > 1 && delay_count == f) {
+        out.duration = Some(delays);
     }
     (out.width > 0 && out.height > 0).then_some(out)
 }
@@ -511,9 +793,12 @@ struct WebpScan {
     exif: Option<Vec<u8>>,
     animated: bool,
     frames: Option<u32>,
+    duration: Option<Duration>,
+    /// The ICC profile, when `full`.
+    icc_bytes: Option<Vec<u8>>,
 }
 
-fn webp_walk<R: Read + Seek>(r: &mut R) -> Option<WebpScan> {
+fn webp_walk<R: Read + Seek>(r: &mut R, full: bool) -> Option<WebpScan> {
     let head = read_array::<12, _>(r)?;
     if &head[..4] != b"RIFF" || &head[8..12] != b"WEBP" {
         return None;
@@ -525,8 +810,11 @@ fn webp_walk<R: Read + Seek>(r: &mut R) -> Option<WebpScan> {
         exif: None,
         animated: false,
         frames: None,
+        duration: None,
+        icc_bytes: None,
     };
     let mut frames = 0u32;
+    let mut duration = Duration::ZERO;
     for _ in 0..100_000 {
         let Some(chunk) = read_array::<8, _>(r) else {
             break;
@@ -561,11 +849,20 @@ fn webp_walk<R: Read + Seek>(r: &mut R) -> Option<WebpScan> {
             }
             b"ICCP" => {
                 out.icc = true;
-                skip(r, padded)?;
+                if full && out.icc_bytes.is_none() && len <= MAX_ICC as u64 {
+                    out.icc_bytes = Some(read_bounded(r, len, MAX_ICC as u64)?);
+                    skip(r, padded - len)?;
+                } else {
+                    skip(r, padded)?;
+                }
             }
-            b"ANMF" => {
+            b"ANMF" if len >= 16 => {
                 frames += 1;
-                skip(r, padded)?;
+                // Position and size, then the frame's duration in milliseconds (24 bits).
+                let d = read_array::<16, _>(r)?;
+                let ms = u32::from_le_bytes([d[12], d[13], d[14], 0]);
+                duration += played_delay(Duration::from_millis(u64::from(ms)));
+                skip(r, padded - 16)?;
             }
             b"EXIF" if out.exif.is_none() => {
                 let data = read_bounded(r, len, 4 << 20)?;
@@ -578,6 +875,7 @@ fn webp_walk<R: Read + Seek>(r: &mut R) -> Option<WebpScan> {
     }
     if out.animated {
         out.frames = Some(frames);
+        out.duration = (frames > 1).then_some(duration);
     }
     (out.width > 0 && out.height > 0).then_some(out)
 }
@@ -586,6 +884,10 @@ struct GifScan {
     width: u32,
     height: u32,
     frames: u32,
+    /// Bits per index of the global colour table (0 when there is none).
+    palette_bits: u8,
+    /// The frame delays added up.
+    duration: Duration,
 }
 
 fn gif_walk<R: Read + Seek>(r: &mut R) -> Option<GifScan> {
@@ -597,10 +899,15 @@ fn gif_walk<R: Read + Seek>(r: &mut R) -> Option<GifScan> {
         width: u32::from(u16::from_le_bytes([head[6], head[7]])),
         height: u32::from(u16::from_le_bytes([head[8], head[9]])),
         frames: 0,
+        palette_bits: 0,
+        duration: Duration::ZERO,
     };
     if head[10] & 0x80 != 0 {
+        out.palette_bits = (head[10] & 7) + 1;
         skip(r, 3 << ((head[10] & 7) + 1))?;
     }
+    // The delay of the next frame, from its Graphic Control Extension.
+    let mut delay = Duration::ZERO;
     let sub_blocks = |r: &mut R| -> Option<()> {
         for _ in 0..4_000_000u32 {
             let n = read_array::<1, _>(r)?[0];
@@ -614,7 +921,19 @@ fn gif_walk<R: Read + Seek>(r: &mut R) -> Option<GifScan> {
     for _ in 0..100_000 {
         match read_array::<1, _>(r).map(|b| b[0]) {
             Some(0x21) => {
-                read_array::<1, _>(r)?;
+                let label = read_array::<1, _>(r)?[0];
+                if label == 0xF9 {
+                    // Block size 4: flags, the delay in hundredths of a second, transparency.
+                    let n = read_array::<1, _>(r)?[0];
+                    if n >= 3 {
+                        let d = read_array::<3, _>(r)?;
+                        delay =
+                            Duration::from_millis(u64::from(u16::from_le_bytes([d[1], d[2]])) * 10);
+                        skip(r, u64::from(n) - 3)?;
+                    } else {
+                        skip(r, u64::from(n))?;
+                    }
+                }
                 sub_blocks(r)?;
             }
             Some(0x2C) => {
@@ -625,6 +944,8 @@ fn gif_walk<R: Read + Seek>(r: &mut R) -> Option<GifScan> {
                 read_array::<1, _>(r)?;
                 sub_blocks(r)?;
                 out.frames += 1;
+                out.duration += played_delay(delay);
+                delay = Duration::ZERO;
             }
             _ => break,
         }
@@ -632,7 +953,8 @@ fn gif_walk<R: Read + Seek>(r: &mut R) -> Option<GifScan> {
     (out.width > 0 && out.height > 0).then_some(out)
 }
 
-fn bmp_size<R: Read>(r: &mut R) -> Option<(u32, u32)> {
+/// Width, height and bits per pixel (0 when the header ends before it).
+fn bmp_size<R: Read>(r: &mut R) -> Option<(u32, u32, u16)> {
     let head = read_array::<26, _>(r)?;
     if &head[..2] != b"BM" {
         return None;
@@ -641,9 +963,11 @@ fn bmp_size<R: Read>(r: &mut R) -> Option<(u32, u32)> {
     if dib == 12 {
         let w = u32::from(u16::from_le_bytes([head[18], head[19]]));
         let h = u32::from(u16::from_le_bytes([head[20], head[21]]));
-        return Some((w, h));
+        return Some((w, h, u16::from_le_bytes([head[24], head[25]])));
     }
+    // Planes, then bits per pixel.
+    let bits = read_array::<4, _>(r).map_or(0, |b| u16::from_le_bytes([b[2], b[3]]));
     let w = i32::from_le_bytes([head[18], head[19], head[20], head[21]]);
     let h = i32::from_le_bytes([head[22], head[23], head[24], head[25]]);
-    Some((w.unsigned_abs(), h.unsigned_abs()))
+    Some((w.unsigned_abs(), h.unsigned_abs(), bits))
 }

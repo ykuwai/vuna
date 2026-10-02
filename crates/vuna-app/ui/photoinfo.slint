@@ -1,0 +1,361 @@
+// The photo viewer's info panel (I5): what the file and its EXIF say about the photo on screen, in
+// the place of the folder list at the right of the picture (the two share the place: opening one
+// closes the other). Rust (`app/photo_info.rs`) reads the file off the UI thread and hands over
+// the rows; while the next photo's are read the last ones stay, dimmed after a moment.
+//
+// The rows are grouped under small titles. A click on a value copies it. Numbers come written
+// from Rust ("1/250 s"); a value that is a word comes as a code and is said here (the codes are
+// fixed in `viewer/info.rs`). Where the photo was taken stays under the list, apart from it, with
+// the only button that sends it anywhere.
+
+import { Theme, Ease } from "theme.slint";
+import { Icons } from "icons.slint";
+import { RoundIconButton } from "buttons.slint";
+import { Scrollbar } from "scrollbar.slint";
+import { Tip, KeyHints } from "tip.slint";
+
+export struct InfoRow {
+    // What the row is about (`viewer::info::Field`).
+    field: int,
+    // Its group (`viewer::info::Group`); `head` is set on the first row of a group.
+    group: int,
+    head: bool,
+    // The value when it is a number or a name; else `code` says it.
+    text: string,
+    code: int,
+}
+
+export global PhotoInfoState {
+    // The panel is open (the `i` key and the bar's info button).
+    in-out property <bool> open;
+    // The rows are of another photo than the one on screen; the next ones are being read.
+    in property <bool> loading;
+    // The rows are dimmed: `loading` has lasted a moment (Rust waits, so that going through
+    // photos quickly does not make the panel flicker).
+    in property <bool> dimmed;
+    // There is something to show.
+    in property <bool> ready;
+    in property <string> name;
+    // The folder the file is in.
+    in property <string> folder;
+    in property <[InfoRow]> rows;
+    in property <bool> has-location;
+    // The coordinates, written out.
+    in property <string> location;
+    callback toggle;
+    // A value was clicked: its text, as the panel shows it.
+    callback copy(string);
+    callback copy-path;
+    callback reveal;
+    // The rename button, with where the name field should open (window coordinates).
+    callback rename(length, length);
+    callback open-map;
+}
+
+// A small title over a group of rows.
+component GroupTitle inherits Rectangle {
+    in property <string> text;
+    height: 32px;
+    Text {
+        x: 8px;
+        y: parent.height - self.height - 4px;
+        text: root.text;
+        color: Theme.text-faint;
+        font-size: Theme.font-small;
+        font-weight: 600;
+        letter-spacing: 0.6px;
+    }
+}
+
+// One fact: its name at the left, its value at the right. A click copies the value.
+component InfoLine inherits Rectangle {
+    in property <string> label;
+    in property <string> value;
+    in property <length> label-width: 104px;
+    // The value's width, given from outside: a wrapped text that takes its width from the
+    // layout reports the height of fewer lines than it shows, and the list's end would be out of
+    // reach.
+    in property <length> value-width: 120px;
+    callback copy(string);
+
+    border-radius: Theme.radius-small;
+    background: ta.has-hover ? Theme.hover-soft : transparent;
+    animate background { duration: Theme.quick; }
+
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => {
+            root.copy(root.value);
+        }
+    }
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        padding-top: 5px;
+        padding-bottom: 5px;
+        spacing: Theme.gap-m;
+        Text {
+            width: root.label-width;
+            text: root.label;
+            color: Theme.text-muted;
+            font-size: Theme.font-label;
+            wrap: word-wrap;
+        }
+        Text {
+            width: root.value-width;
+            text: root.value;
+            color: Theme.text;
+            font-size: Theme.font-label;
+            wrap: word-wrap;
+        }
+    }
+    Tip {
+        hover: ta.has-hover;
+        pressed: ta.pressed;
+        text: @tr("Click to copy");
+    }
+}
+
+// A quiet line of text under a group.
+component Note inherits Rectangle {
+    in property <string> text;
+    // See `InfoLine.value-width`.
+    in property <length> text-width;
+    HorizontalLayout {
+        padding-left: 8px;
+        padding-right: 8px;
+        padding-bottom: 4px;
+        Text {
+            width: root.text-width;
+            text: root.text;
+            color: Theme.text-faint;
+            font-size: Theme.font-small;
+            wrap: word-wrap;
+        }
+    }
+}
+
+export component PhotoInfoPanel inherits Rectangle {
+    callback focus-keys;
+
+    pure function label(field: int) -> string {
+        return field == 1 ? @tr("Format")
+            : field == 2 ? @tr("File size")
+            : field == 3 ? @tr("Pixels")
+            : field == 4 ? @tr("Color profile")
+            : field == 5 ? @tr("Bit depth")
+            : field == 6 ? @tr("Frames")
+            : field == 7 ? @tr("Length")
+            : field == 8 ? @tr("Taken")
+            : field == 9 ? @tr("Modified")
+            : field == 10 ? @tr("Camera model")
+            : field == 11 ? @tr("Lens")
+            : field == 12 ? @tr("Focal length")
+            : field == 13 ? @tr("Aperture")
+            : field == 14 ? @tr("Shutter speed")
+            : field == 15 ? @tr("ISO")
+            : field == 16 ? @tr("Exposure compensation")
+            : field == 17 ? @tr("Flash")
+            : field == 18 ? @tr("Exposure program")
+            : field == 19 ? @tr("White balance")
+            : "";
+    }
+
+    pure function group-title(group: int) -> string {
+        return group == 0 ? @tr("Picture") : group == 1 ? @tr("Dates") : @tr("Camera");
+    }
+
+    pure function value(row: InfoRow) -> string {
+        return row.field == 5 ? (row.code == 1 ? @tr("{} bit palette", row.text) : @tr("{} bit", row.text))
+            : row.field == 6 ? @tr("{} frames", row.text)
+            : row.field == 17 ? (row.code == 1 ? @tr("Fired") : row.code == 3 ? @tr("No flash") : @tr("Did not fire"))
+            : row.field == 18 ? (row.code == 1 ? @tr("Manual")
+                : row.code == 2 ? @tr("Program")
+                : row.code == 3 ? @tr("Aperture priority")
+                : row.code == 4 ? @tr("Shutter priority")
+                : row.code == 5 ? @tr("Creative")
+                : row.code == 6 ? @tr("Action")
+                : row.code == 7 ? @tr("Portrait")
+                : @tr("Landscape"))
+            : row.field == 19 ? (row.code == 2 ? @tr("Manual white balance") : @tr("Auto white balance"))
+            : row.text;
+    }
+
+    property <length> label-width: clamp(84px, (root.width - 40px) * 0.4, 128px);
+    // The panel's and the row's paddings and the gap between a label and its value.
+    property <length> value-width: max(40px, root.width - 48px - root.label-width);
+
+    background: Theme.surface;
+    clip: true;
+
+    // Swallow clicks so they don't reach the picture underneath.
+    TouchArea { }
+
+    Rectangle {
+        x: 0;
+        width: 1px;
+        background: Theme.divider;
+    }
+
+    VerticalLayout {
+        padding: 12px;
+        padding-bottom: 0px;
+        spacing: Theme.gap-s;
+
+        // ---- the file: its name, where it is ----
+        HorizontalLayout {
+            spacing: Theme.gap-xs;
+            padding-left: 8px;
+            Text {
+                horizontal-stretch: 1;
+                text: PhotoInfoState.name;
+                color: Theme.text;
+                font-size: Theme.font-body;
+                font-weight: 600;
+                wrap: char-wrap;
+                vertical-alignment: center;
+                opacity: PhotoInfoState.dimmed ? 0.45 : 1;
+                animate opacity { duration: Theme.quick; }
+            }
+            rename-button := RoundIconButton {
+                icon: Icons.edit;
+                tip: @tr("Rename");
+                enabled: PhotoInfoState.ready && !PhotoInfoState.loading;
+                clicked => {
+                    PhotoInfoState.rename(self.absolute-position.x, self.absolute-position.y + self.height + 4px);
+                }
+            }
+            RoundIconButton {
+                icon: Icons.close;
+                tip: @tr("Close the info");
+                key: KeyHints.photo-info;
+                clicked => {
+                    PhotoInfoState.toggle();
+                    root.focus-keys();
+                }
+            }
+        }
+        HorizontalLayout {
+            spacing: Theme.gap-xs;
+            padding-left: 8px;
+            Text {
+                horizontal-stretch: 1;
+                text: PhotoInfoState.folder;
+                color: Theme.text-muted;
+                font-size: Theme.font-small;
+                wrap: char-wrap;
+                vertical-alignment: center;
+                opacity: PhotoInfoState.dimmed ? 0.45 : 1;
+                animate opacity { duration: Theme.quick; }
+            }
+            RoundIconButton {
+                icon: Icons.copy;
+                icon-size: 18px;
+                tip: @tr("Copy the path");
+                enabled: PhotoInfoState.ready;
+                clicked => {
+                    PhotoInfoState.copy-path();
+                }
+            }
+            RoundIconButton {
+                icon: Icons.open-folder;
+                icon-size: 18px;
+                tip: @tr("Show in the folder");
+                key: KeyHints.photo-reveal;
+                enabled: PhotoInfoState.ready;
+                clicked => {
+                    PhotoInfoState.reveal();
+                    root.focus-keys();
+                }
+            }
+        }
+        Rectangle {
+            height: 1px;
+            background: Theme.divider;
+        }
+
+        // ---- the facts ----
+        flick := Flickable {
+            // Wheel scrolling only, like the folder list.
+            interactive: false;
+            vertical-stretch: 1;
+            content-height: body.preferred-height;
+            opacity: PhotoInfoState.dimmed ? 0.45 : 1;
+            animate opacity { duration: Theme.quick; }
+            body := VerticalLayout {
+                width: flick.width;
+                padding-top: 4px;
+                padding-bottom: 16px;
+                spacing: 0px;
+
+                for row in PhotoInfoState.rows: VerticalLayout {
+                    if row.head: GroupTitle {
+                        text: root.group-title(row.group);
+                    }
+                    InfoLine {
+                        label: root.label(row.field);
+                        value: root.value(row);
+                        label-width: root.label-width;
+                        value-width: root.value-width;
+                        copy(text) => {
+                            PhotoInfoState.copy(text);
+                        }
+                    }
+                }
+            }
+        }
+
+        // ---- where it was taken: under the list, apart from it ----
+        if PhotoInfoState.has-location: VerticalLayout {
+            padding-bottom: 10px;
+            spacing: 2px;
+            Rectangle {
+                height: 1px;
+                background: Theme.divider;
+            }
+            HorizontalLayout {
+                GroupTitle {
+                    horizontal-stretch: 1;
+                    text: @tr("Location");
+                }
+                VerticalLayout {
+                    alignment: end;
+                    RoundIconButton {
+                        icon: Icons.open-in-new;
+                        icon-size: 18px;
+                        tip: @tr("Open in a map");
+                        enabled: !PhotoInfoState.loading;
+                        clicked => {
+                            PhotoInfoState.open-map();
+                        }
+                    }
+                }
+            }
+            InfoLine {
+                label: @tr("Coordinates");
+                value: PhotoInfoState.location;
+                label-width: root.label-width;
+                value-width: root.value-width;
+                opacity: PhotoInfoState.dimmed ? 0.45 : 1;
+                animate opacity { duration: Theme.quick; }
+                copy(text) => {
+                    PhotoInfoState.copy(text);
+                }
+            }
+            Note {
+                text-width: root.width - 40px;
+                text: @tr("vuna sends the location nowhere. The map opens in your browser only when you press the button.");
+            }
+        }
+    }
+
+    Scrollbar {
+        // In the margin right of the rows (the window's resize border takes the last 6px).
+        x: root.width - self.width;
+        y: flick.absolute-position.y - root.absolute-position.y;
+        height: flick.height;
+        inset: 8px;
+        content-height: flick.content-height;
+        content-y <=> flick.content-y;
+    }
+}

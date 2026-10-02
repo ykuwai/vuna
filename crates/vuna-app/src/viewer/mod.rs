@@ -14,6 +14,7 @@ mod board;
 mod cache;
 mod clock;
 pub mod geometry;
+pub mod info;
 pub mod load;
 pub mod opening;
 pub mod panel;

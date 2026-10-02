@@ -3179,3 +3179,203 @@ msgstr "{} 件をごみ箱に移しました"
 msgctxt "ShortcutState"
 msgid "Select every video and photo of the page"
 msgstr "ページの動画と写真をすべて選択"
+
+msgctxt "PhotoView"
+msgid "Close the info"
+msgstr "情報を閉じる"
+
+msgctxt "PhotoView"
+msgid "Info"
+msgstr "情報"
+
+msgctxt "PhotoInfoPanel"
+msgid "Format"
+msgstr "形式"
+
+msgctxt "PhotoInfoPanel"
+msgid "File size"
+msgstr "ファイルサイズ"
+
+msgctxt "PhotoInfoPanel"
+msgid "Pixels"
+msgstr "画素数"
+
+msgctxt "PhotoInfoPanel"
+msgid "Color profile"
+msgstr "色空間"
+
+msgctxt "PhotoInfoPanel"
+msgid "Bit depth"
+msgstr "ビット深度"
+
+msgctxt "PhotoInfoPanel"
+msgid "Frames"
+msgstr "コマ数"
+
+msgctxt "PhotoInfoPanel"
+msgid "Length"
+msgstr "長さ"
+
+msgctxt "PhotoInfoPanel"
+msgid "Taken"
+msgstr "撮影日時"
+
+msgctxt "PhotoInfoPanel"
+msgid "Modified"
+msgstr "更新日時"
+
+msgctxt "PhotoInfoPanel"
+msgid "Camera model"
+msgstr "機種"
+
+msgctxt "PhotoInfoPanel"
+msgid "Lens"
+msgstr "レンズ"
+
+msgctxt "PhotoInfoPanel"
+msgid "Focal length"
+msgstr "焦点距離"
+
+msgctxt "PhotoInfoPanel"
+msgid "Aperture"
+msgstr "絞り"
+
+msgctxt "PhotoInfoPanel"
+msgid "Shutter speed"
+msgstr "シャッター速度"
+
+msgctxt "PhotoInfoPanel"
+msgid "ISO"
+msgstr "ISO 感度"
+
+msgctxt "PhotoInfoPanel"
+msgid "Exposure compensation"
+msgstr "露出補正"
+
+msgctxt "PhotoInfoPanel"
+msgid "Flash"
+msgstr "フラッシュ"
+
+msgctxt "PhotoInfoPanel"
+msgid "Exposure program"
+msgstr "撮影モード"
+
+msgctxt "PhotoInfoPanel"
+msgid "White balance"
+msgstr "ホワイトバランス"
+
+msgctxt "PhotoInfoPanel"
+msgid "Picture"
+msgstr "画像"
+
+msgctxt "PhotoInfoPanel"
+msgid "Dates"
+msgstr "日時"
+
+msgctxt "PhotoInfoPanel"
+msgid "Camera"
+msgstr "カメラ"
+
+msgctxt "PhotoInfoPanel"
+msgid "{} bit palette"
+msgstr "{} ビットのパレット"
+
+msgctxt "PhotoInfoPanel"
+msgid "{} bit"
+msgstr "{} ビット"
+
+msgctxt "PhotoInfoPanel"
+msgid "{} frames"
+msgstr "{} コマ"
+
+msgctxt "PhotoInfoPanel"
+msgid "Fired"
+msgstr "発光"
+
+msgctxt "PhotoInfoPanel"
+msgid "Did not fire"
+msgstr "発光なし"
+
+msgctxt "PhotoInfoPanel"
+msgid "No flash"
+msgstr "フラッシュなし"
+
+msgctxt "PhotoInfoPanel"
+msgid "Manual"
+msgstr "マニュアル"
+
+msgctxt "PhotoInfoPanel"
+msgid "Program"
+msgstr "プログラム"
+
+msgctxt "PhotoInfoPanel"
+msgid "Aperture priority"
+msgstr "絞り優先"
+
+msgctxt "PhotoInfoPanel"
+msgid "Shutter priority"
+msgstr "シャッター優先"
+
+msgctxt "PhotoInfoPanel"
+msgid "Creative"
+msgstr "クリエイティブ"
+
+msgctxt "PhotoInfoPanel"
+msgid "Action"
+msgstr "アクション"
+
+msgctxt "PhotoInfoPanel"
+msgid "Portrait"
+msgstr "ポートレート"
+
+msgctxt "PhotoInfoPanel"
+msgid "Landscape"
+msgstr "風景"
+
+msgctxt "PhotoInfoPanel"
+msgid "Manual white balance"
+msgstr "マニュアル"
+
+msgctxt "PhotoInfoPanel"
+msgid "Auto white balance"
+msgstr "オート"
+
+msgctxt "PhotoInfoPanel"
+msgid "Rename"
+msgstr "名前を変更"
+
+msgctxt "PhotoInfoPanel"
+msgid "Close the info"
+msgstr "情報を閉じる"
+
+msgctxt "PhotoInfoPanel"
+msgid "Copy the path"
+msgstr "パスをコピー"
+
+msgctxt "PhotoInfoPanel"
+msgid "Show in the folder"
+msgstr "フォルダで表示"
+
+msgctxt "PhotoInfoPanel"
+msgid "Location"
+msgstr "撮影場所"
+
+msgctxt "PhotoInfoPanel"
+msgid "Coordinates"
+msgstr "座標"
+
+msgctxt "PhotoInfoPanel"
+msgid "Open in a map"
+msgstr "地図で開く"
+
+msgctxt "PhotoInfoPanel"
+msgid "vuna sends the location nowhere. The map opens in your browser only when you press the button."
+msgstr "vuna は位置情報を外へ送りません。地図はボタンを押したときだけブラウザーで開きます。"
+
+msgctxt "InfoLine"
+msgid "Click to copy"
+msgstr "クリックでコピー"
+
+msgctxt "ShortcutState"
+msgid "Show or hide the photo's info"
+msgstr "写真の情報の表示を切り替える"

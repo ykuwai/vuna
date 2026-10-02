@@ -8,6 +8,7 @@
 //! |---|---|
 //! | What is this file? | [`detect`], [`detect_path`] |
 //! | Size, orientation, date, camera, GPS | [`read_info`] |
+//! | The same, with the ICC profile's name, for one photo | [`read_details`] |
 //! | The picture as RGBA | [`decode`], [`decode_bytes`] |
 //! | A GIF, WebP or APNG animation | [`decode_animation`] |
 //! | A small picture for a grid | [`thumbnail`], [`thumbnail_jpeg`], [`encode_jpeg`], [`thumb_key`] |
@@ -27,6 +28,7 @@ mod error;
 mod format;
 #[cfg(feature = "heic")]
 mod heic;
+mod icc;
 mod info;
 mod isobmff;
 mod livephoto;
@@ -43,7 +45,7 @@ pub use anim::{
 pub use decode::{DEFAULT_MAX_PIXELS, DecodeOptions, DecodedImage, decode, decode_bytes};
 pub use error::{CancelToken, Error, Result};
 pub use format::{Format, PREFIX_LEN, RawKind, detect, detect_path};
-pub use info::{Gps, ImageInfo, Taken, read_info};
+pub use info::{BitDepth, ColorProfile, Gps, ImageInfo, Taken, read_details, read_info};
 pub use livephoto::content_identifier;
 pub use orient::{Orientation, apply_orientation};
 pub use phash::{PERCEPTUAL_ALGO, PerceptualHash, distance, perceptual_hash, perceptual_hash_rgba};
@@ -66,6 +68,8 @@ mod send_tests {
         assert_send::<super::ImageInfo>();
         assert_send::<super::Taken>();
         assert_send::<super::Gps>();
+        assert_send::<super::BitDepth>();
+        assert_send::<super::ColorProfile>();
         assert_send::<super::Orientation>();
         assert_send::<super::DecodeOptions>();
         assert_send::<super::DecodedImage>();

@@ -13,6 +13,7 @@ import { IconButton } from "controls.slint";
 import { RoundIconButton, PillButton, PillKind } from "buttons.slint";
 import { Tip, KeyHints } from "tip.slint";
 import { PhotoPanel, PhotoRow } from "photopanel.slint";
+import { PhotoInfoPanel, PhotoInfoState } from "photoinfo.slint";
 
 export { PhotoRow }
 
@@ -590,6 +591,18 @@ component PhotoView inherits Rectangle {
                             root.focus-keys();
                         }
                     }
+                    // What the file says, beside the picture in the list's place.
+                    if root.width >= 420px || PhotoInfoState.open: IconButton {
+                        button-width: 48px;
+                        icon: Icons.info;
+                        active: PhotoInfoState.open;
+                        label: PhotoInfoState.open ? @tr("Close the info") : @tr("Info");
+                        key: KeyHints.photo-info;
+                        clicked => {
+                            PhotoInfoState.toggle();
+                            root.focus-keys();
+                        }
+                    }
                     // The photos of the folder, in a list beside the picture (like the video's).
                     if root.width >= 420px || PhotoState.panel-open: IconButton {
                         button-width: 48px;
@@ -639,7 +652,7 @@ export component PhotoViewer inherits Rectangle {
     }
     opacity: root.appear;
 
-    property <length> panel-width: PhotoState.panel-open ? min(320px, max(220px, root.width * 0.34)) : 0px;
+    property <length> panel-width: PhotoState.panel-open || PhotoInfoState.open ? min(320px, max(220px, root.width * 0.34)) : 0px;
     // Fading out: the controls are gone at once and what is left is a picture over the scrim
     // with nothing in it to take a click, so the page under it can already be used (opening
     // another photo during the fade works).
@@ -710,6 +723,16 @@ export component PhotoViewer inherits Rectangle {
         }
         moved(first, end) => {
             PhotoState.panel-moved(first, end);
+        }
+    }
+    PhotoInfoPanel {
+        visible: PhotoInfoState.open && !PhotoState.panel-open && !root.ghosting;
+        x: root.width - self.width;
+        y: 0;
+        width: root.panel-width;
+        height: root.height;
+        focus-keys => {
+            root.focus-keys();
         }
     }
 }

@@ -7,7 +7,7 @@ use std::time::{Duration, SystemTime};
 use vuna_image::{
     CancelToken, DecodeOptions, Error, Fit, Format, Orientation, RawKind, ThumbSpec,
     apply_orientation, content_identifier, decode, decode_animation, decode_bytes, detect_path,
-    embedded_preview, encode_jpeg, read_info, thumb_key, thumbnail, thumbnail_jpeg,
+    embedded_preview, encode_jpeg, read_details, read_info, thumb_key, thumbnail, thumbnail_jpeg,
 };
 
 #[path = "support/exif_builder.rs"]
@@ -231,6 +231,137 @@ fn info_reads_every_exif_field() {
 }
 
 #[test]
+fn info_reads_the_settings_of_the_shot() {
+    let dir = tempfile::tempdir().unwrap();
+    let spec = ExifSpec {
+        lens_make: Some("VUNA".into()),
+        flash: Some(0x10),
+        exposure_program: Some(3),
+        white_balance: Some(1),
+        color_space: Some(1),
+        exposure_bias: Some((-2, 3)),
+        gps: Some(GpsSpec {
+            latitude: 35.658_58,
+            longitude: 139.745_43,
+            altitude: 333.0,
+        }),
+        ..dated()
+    };
+    let path = write(
+        dir.path(),
+        "a.jpg",
+        &exif_jpeg(Orientation::Normal, 64, 48, spec),
+    );
+    for info in [read_info(&path).unwrap(), read_details(&path).unwrap()] {
+        assert_eq!(info.lens_make.as_deref(), Some("VUNA"));
+        assert_eq!(info.flash, Some(0x10));
+        assert_eq!(info.exposure_program, Some(3));
+        assert_eq!(info.white_balance, Some(1));
+        assert!((info.exposure_bias.unwrap() + 2.0 / 3.0).abs() < 1e-9);
+        assert_eq!(info.color, Some(vuna_image::ColorProfile::Srgb));
+        assert_eq!(
+            info.bit_depth,
+            Some(vuna_image::BitDepth {
+                bits: 8,
+                palette: false
+            })
+        );
+        assert!(info.modified.is_some());
+        assert!(info.gps.is_some());
+        // Printing it for a log never says where.
+        let printed = format!("{info:?}");
+        assert!(
+            !printed.contains("35.6") && !printed.contains("139.7"),
+            "{printed}"
+        );
+    }
+}
+
+#[test]
+fn a_missing_setting_is_none_not_zero() {
+    let dir = tempfile::tempdir().unwrap();
+    let spec = ExifSpec {
+        // 0 is "not defined" for the program.
+        exposure_program: Some(0),
+        ..dated()
+    };
+    let path = write(
+        dir.path(),
+        "a.jpg",
+        &exif_jpeg(Orientation::Normal, 64, 48, spec),
+    );
+    let info = read_info(&path).unwrap();
+    assert_eq!(info.exposure_program, None);
+    assert_eq!(info.flash, None);
+    assert_eq!(info.white_balance, None);
+    assert_eq!(info.exposure_bias, None);
+    assert_eq!(info.lens_make, None);
+    assert_eq!(info.color, None);
+}
+
+/// A version 2 ICC profile that holds nothing but its name.
+fn named_profile(name: &str) -> Vec<u8> {
+    let mut tag = b"desc\0\0\0\0".to_vec();
+    tag.extend_from_slice(&(name.len() as u32 + 1).to_be_bytes());
+    tag.extend_from_slice(name.as_bytes());
+    tag.push(0);
+    let mut p = vec![0u8; 128];
+    p[36..40].copy_from_slice(b"acsp");
+    p.extend_from_slice(&1u32.to_be_bytes());
+    p.extend_from_slice(b"desc");
+    p.extend_from_slice(&144u32.to_be_bytes());
+    p.extend_from_slice(&(tag.len() as u32).to_be_bytes());
+    p.extend_from_slice(&tag);
+    let size = p.len() as u32;
+    p[..4].copy_from_slice(&size.to_be_bytes());
+    p
+}
+
+/// `jpeg` with `profile` in one APP2 segment after the SOI.
+fn with_profile(jpeg: &[u8], profile: &[u8]) -> Vec<u8> {
+    let mut seg = vec![0xFF, 0xE2];
+    seg.extend_from_slice(&((2 + 12 + 2 + profile.len()) as u16).to_be_bytes());
+    seg.extend_from_slice(b"ICC_PROFILE\0\x01\x01");
+    seg.extend_from_slice(profile);
+    let mut file = jpeg[..2].to_vec();
+    file.extend_from_slice(&seg);
+    file.extend_from_slice(&jpeg[2..]);
+    file
+}
+
+#[test]
+fn the_profile_is_named_by_a_details_scan_only() {
+    let dir = tempfile::tempdir().unwrap();
+    let jpeg = encode_jpeg(&quadrants(64, 48), 64, 48, 90, [0; 3]).unwrap();
+    let path = write(
+        dir.path(),
+        "p3.jpg",
+        &with_profile(&jpeg, &named_profile("Display P3")),
+    );
+    let quick = read_info(&path).unwrap();
+    assert!(quick.has_icc);
+    assert_eq!(quick.color, None);
+    let details = read_details(&path).unwrap();
+    assert_eq!(details.color, Some(vuna_image::ColorProfile::DisplayP3));
+
+    let path = write(
+        dir.path(),
+        "named.jpg",
+        &with_profile(&jpeg, &named_profile("Studio Monitor 2026")),
+    );
+    assert_eq!(
+        read_details(&path).unwrap().color,
+        Some(vuna_image::ColorProfile::Named(
+            "Studio Monitor 2026".into()
+        ))
+    );
+
+    // A PNG's compressed profile is read through the PNG decoder.
+    let path = write(dir.path(), "p3.png", &p3_png([10, 200, 10]));
+    assert!(read_details(&path).unwrap().color.is_some());
+}
+
+#[test]
 fn a_date_without_an_offset_stays_without_one() {
     let dir = tempfile::tempdir().unwrap();
     let spec = ExifSpec {
@@ -313,6 +444,12 @@ fn info_for_png_gif_webp_bmp_and_tiff() {
         assert_eq!(info.format, format, "{name}");
         assert_eq!((info.width, info.height), (40, 30), "{name}");
         assert!(!info.animated, "{name}");
+        assert!(info.animation_duration.is_none(), "{name}");
+        if format != Format::Tiff {
+            let depth = info.bit_depth.unwrap_or_else(|| panic!("{name} depth"));
+            assert_eq!(depth.palette, format == Format::Gif, "{name}");
+            assert!(depth.bits >= 1 && depth.bits <= 8, "{name}");
+        }
         let img =
             decode(&path, &DecodeOptions::default()).unwrap_or_else(|e| panic!("{name}: {e}"));
         assert_eq!((img.width, img.height), (40, 30), "{name}");
@@ -831,6 +968,8 @@ fn gif_frames_are_composited_with_their_disposal_methods() {
     let info = read_info(&dir.path().join("prev.gif")).unwrap();
     assert!(info.animated);
     assert_eq!(info.frame_count, Some(3));
+    // The header says what playback will take, without decoding a frame.
+    assert_eq!(info.animation_duration, Some(anim.total_duration()));
 }
 
 #[test]
@@ -866,6 +1005,8 @@ fn a_zero_gif_delay_becomes_the_browser_default() {
             .iter()
             .all(|f| f.delay == vuna_image::DEFAULT_DELAY)
     );
+    let info = read_info(&dir.path().join("z.gif")).unwrap();
+    assert_eq!(info.animation_duration, Some(anim.total_duration()));
 }
 
 #[test]
@@ -891,6 +1032,10 @@ fn apng_frames_and_delays() {
     let info = read_info(&path).unwrap();
     assert!(info.animated);
     assert_eq!(info.frame_count, Some(3));
+    // The frame headers sit after the image data: only a details scan reads them.
+    assert_eq!(info.animation_duration, None);
+    let details = read_details(&path).unwrap();
+    assert_eq!(details.animation_duration, Some(Duration::from_millis(600)));
     let anim = decode_animation(&path, &Default::default()).unwrap();
     assert_eq!(anim.frames.len(), 3);
     assert_eq!(

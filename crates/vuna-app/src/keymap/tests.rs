@@ -174,6 +174,7 @@ fn documented(mac: bool) -> Vec<Case> {
         case("c", NONE, PHOTO, Action::PhotoCopy),
         case("O", SHIFT, PHOTO, Action::PhotoOpenExternal),
         case("E", SHIFT, PHOTO, Action::PhotoReveal),
+        case("i", NONE, PHOTO, Action::PhotoInfo),
         case("f", NONE, PHOTO, Action::Fullscreen),
         case("c", CMD, PHOTO, Action::CopyFrame),
         case("w", CMD, PHOTO, Action::CloseTab),

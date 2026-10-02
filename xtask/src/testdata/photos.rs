@@ -187,6 +187,12 @@ impl Generator {
                     longitude: 139.745_43,
                     altitude: 333.0,
                 }),
+                lens_make: Some("VUNA".into()),
+                flash: Some(0x10),
+                exposure_program: Some(3),
+                white_balance: Some(0),
+                color_space: Some(1),
+                exposure_bias: Some((-1, 3)),
                 ..ExifSpec::default()
             };
             fs::write(target, insert_exif(&jpeg, &spec))?;
