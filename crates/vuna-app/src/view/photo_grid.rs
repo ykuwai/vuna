@@ -260,7 +260,12 @@ pub(crate) fn push_layout(app: &App) {
                     }
                 });
         }
-        (false, true) => view.timer.stop(),
+        (false, true) => {
+            view.timer.stop();
+            // The card that glided away from under the pointer lets go of its hover (its name,
+            // its preview), and the one that came under it takes it.
+            super::replay_pointer(app);
+        }
         _ => {}
     }
 }
