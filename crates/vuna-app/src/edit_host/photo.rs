@@ -315,6 +315,7 @@ fn run_worker(worker: Arc<Worker>, path: PathBuf, ui: slint::Weak<AppWindow>) {
                 st = worker.wake.wait(st).unwrap_or_else(|p| p.into_inner());
             }
         };
+        let started = std::time::Instant::now();
         let geometry = Recipe {
             adjust: Adjustments::default(),
             ..request.recipe
@@ -355,6 +356,11 @@ fn run_worker(worker: Arc<Worker>, path: PathBuf, ui: slint::Weak<AppWindow>) {
             }
         }
         let histogram = histogram_image(&luma_histogram(&out));
+        tracing::debug!(
+            "photo editor: preview {w}x{h} in {:.1} ms{}",
+            started.elapsed().as_secs_f64() * 1000.0,
+            if fresh { "" } else { " (geometry kept)" }
+        );
         let pixels = SharedPixelBuffer::clone_from_slice(&out, w, h);
         worker.state.locked().result = Some(Rendered {
             rev: request.rev,
@@ -516,16 +522,16 @@ impl App {
         true
     }
 
-    /// Enter: the crop is taken, and the result shows with the light and colour tools.
+    /// Enter: the crop is taken, and the result shows with the light and colour tools. Over a
+    /// question it answers the safe way (keep editing, do not replace): Enter alone never throws
+    /// an edit away or sends a photo to the trash.
     pub fn photo_edit_enter(&mut self) {
         let ui = self.ui();
         let Some(e) = self.photo_editor() else { return };
-        if e.confirm_discard {
-            self.photo_edit_close();
-            return;
-        }
-        if e.confirm_replace {
-            self.photo_edit_replace();
+        if e.confirm_discard || e.confirm_replace {
+            e.confirm_discard = false;
+            e.confirm_replace = false;
+            self.photo_edit_present();
             return;
         }
         if e.tool == Tool::Crop && ui.global::<crate::Features>().get_photo_adjust() {
@@ -1024,6 +1030,12 @@ fn save_edit(path: &Path, ops: &[EditOp], format: OutputFormat, replace: bool) -
         }
     };
     let full = RgbaImage::from_decoded_owned(decoded);
+    tracing::debug!(
+        "photo editor: {} steps on {}x{}: {ops:?}",
+        ops.len(),
+        full.width,
+        full.height
+    );
     let out = vuna_edit::apply_ops(full, ops);
     let options = SaveOptions::new(format);
     let result = if replace {
@@ -1042,7 +1054,11 @@ fn save_edit(path: &Path, ops: &[EditOp], format: OutputFormat, replace: bool) -
         }
         Err(e) => {
             tracing::warn!("photo editor: save {}: {e}", path.display());
-            let (code, name) = error_code(&e);
+            let (code, name) = match error_code(&e) {
+                // "The copy could not be saved" is not what happened to a replacement.
+                (1 | 2, _) if replace => (5, String::new()),
+                other => other,
+            };
             Saved::Failed(code, name)
         }
     }

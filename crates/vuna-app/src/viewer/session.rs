@@ -378,6 +378,7 @@ impl Session {
 
     /// Shows `path`, put right after the photo on screen when the list does not have it yet (a
     /// copy the editor just saved). Returns whether the photo on screen changed.
+    #[allow(dead_code)] // The photo editor's; a build without it has no caller.
     pub fn adopt(&mut self, path: &Path, now: Instant) -> bool {
         let at = match self.list.iter().position(|p| p == path) {
             Some(i) => i,
@@ -395,6 +396,7 @@ impl Session {
     }
 
     /// The file on screen changed on disk (the editor replaced it): it is read again.
+    #[allow(dead_code)] // The photo editor's; a build without it has no caller.
     pub fn reload(&mut self, now: Instant) {
         self.start_over(now);
     }

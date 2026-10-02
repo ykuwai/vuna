@@ -1200,6 +1200,7 @@ export component PhotoEditor inherits Rectangle {
         TouchArea { }
         menu-col := VerticalLayout {
             padding: 6px;
+            spacing: 2px;
             if Features.photo-replace: Rectangle {
                 height: replace-col.preferred-height + 16px;
                 border-radius: Theme.radius-control;
