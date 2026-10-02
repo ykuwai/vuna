@@ -12,8 +12,7 @@ use vuna_core::kinds::{self, KindFacts};
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MediaKind {
     Video,
-    /// A still picture. Whether photos are listed at all is the user's switch (see
-    /// `active_media_kinds`); `MediaKind::of` only goes by the name.
+    /// A still picture. `MediaKind::of` only goes by the name.
     Image,
     /// Stands in for a further kind in tests.
     #[cfg(test)]
@@ -121,11 +120,6 @@ impl MediaKinds {
         self.0 & other.0 != 0
     }
 
-    /// The kinds in both sets.
-    pub fn intersect(self, other: MediaKinds) -> MediaKinds {
-        MediaKinds(self.0 & other.0)
-    }
-
     /// Photos are in the set.
     pub fn has_images(self) -> bool {
         self.overlaps(MediaKinds::IMAGE)
@@ -158,44 +152,10 @@ impl MediaKinds {
     }
 }
 
-/// The user's switch "Handle photos" (D-112), for the code that has no `App` to ask: the file
-/// watcher's filter and the extension tests. Set from the settings at start and when the switch
-/// changes; nothing else writes it. Tests call the pure functions below with a value instead.
-static PHOTOS_ENABLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
-
-pub fn set_photos_enabled(on: bool) {
-    PHOTOS_ENABLED.store(on, std::sync::atomic::Ordering::Release);
-}
-
-pub fn photos_enabled() -> bool {
-    PHOTOS_ENABLED.load(std::sync::atomic::Ordering::Acquire)
-}
-
-/// The kinds vuna lists at all: videos, and photos too when the switch is on. While it is off
-/// no photo extension matches anywhere and the program is the video player it always was.
-pub fn allowed_kinds(photos_on: bool) -> MediaKinds {
-    if photos_on {
-        MediaKinds::ALL_VISUAL
-    } else {
-        MediaKinds::VIDEO
-    }
-}
-
-/// What the view that asked for `scope` may show: `scope` within `allowed_kinds`, and videos if
-/// nothing is left (a scope of photos only, with the switch off, is the video view again).
-pub fn effective_scope(scope: MediaKinds, photos_on: bool) -> MediaKinds {
-    let kinds = scope.intersect(allowed_kinds(photos_on));
-    if kinds.is_empty() {
-        MediaKinds::VIDEO
-    } else {
-        kinds
-    }
-}
-
-/// The kinds vuna lists at all right now (see `allowed_kinds`). The view being shown may ask for
-/// less, per browse tab: `App::active_media_kinds`.
+/// The kinds vuna lists at all: videos and photos, always. The view being shown may ask for
+/// less, through the kinds chips: `App::active_media_kinds`.
 pub fn active_media_kinds() -> MediaKinds {
-    allowed_kinds(photos_enabled())
+    MediaKinds::ALL_VISUAL
 }
 
 /// Whether `path` is a file of one of `kinds`: the one place that says what "media" is.
@@ -357,28 +317,11 @@ mod tests {
     }
 
     #[test]
-    fn the_switch_decides_what_is_listed_at_all() {
-        // Off: only videos; a photo scope is the video view again, nothing photo is matched.
-        assert_eq!(allowed_kinds(false), MediaKinds::VIDEO);
-        assert_eq!(
-            effective_scope(MediaKinds::ALL_VISUAL, false),
-            MediaKinds::VIDEO
-        );
-        assert_eq!(effective_scope(MediaKinds::IMAGE, false), MediaKinds::VIDEO);
-        assert_eq!(effective_scope(MediaKinds::VIDEO, false), MediaKinds::VIDEO);
-        // On: the scope the view asked for.
-        assert_eq!(allowed_kinds(true), MediaKinds::ALL_VISUAL);
-        for scope in [MediaKinds::VIDEO, MediaKinds::IMAGE, MediaKinds::ALL_VISUAL] {
-            assert_eq!(effective_scope(scope, true), scope);
-        }
-        // A rename keeps a typed photo extension only while photos are handled.
-        assert!(!is_media_extension_in("jpg", allowed_kinds(false)));
-        assert!(is_media_extension_in("jpg", allowed_kinds(true)));
-        assert!(is_media_extension_in("mp4", allowed_kinds(false)));
-        // Whatever the listing code asks with an off-switch scope finds no photo.
-        let off = effective_scope(MediaKinds::ALL_VISUAL, false);
-        assert!(!is_media_file(Path::new("a.jpg"), off));
-        assert!(is_media_file(Path::new("a.mp4"), off));
+    fn a_rename_keeps_a_typed_extension_of_any_listed_kind() {
+        assert!(is_media_extension("jpg"));
+        assert!(is_media_extension("MP4"));
+        assert!(!is_media_extension("txt"));
+        assert_eq!(active_media_kinds(), MediaKinds::ALL_VISUAL);
     }
 
     #[test]

@@ -11,6 +11,9 @@ import { HighlightLayer } from "preview.slint";
 export component VideoThumb inherits Rectangle {
     in property <image> picture;
     in property <bool> has-picture;
+    // The whole frame, with bars where its shape differs from the box (a portrait video in a
+    // 16:9 card); off, the picture fills the box and the edges are cut.
+    in property <bool> whole;
     in property <length> placeholder-size: 36px;
     // What stands in for the picture while there is none (a photo's tile says what it is).
     in property <image> placeholder-icon: Icons.movie;
@@ -69,7 +72,7 @@ export component VideoThumb inherits Rectangle {
             width: parent.width;
             height: parent.height;
             source: root.picture;
-            image-fit: cover;
+            image-fit: root.whole ? contain : cover;
         }
         if root.highlights: HighlightLayer {
             width: parent.width;

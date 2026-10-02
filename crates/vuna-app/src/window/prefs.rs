@@ -83,12 +83,12 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>, shared: &Rc<Shared>) 
         let on = !app.tidy_folders();
         app.set_tidy_folders(on);
     });
-    ui.set_photos_enabled(prefs.borrow().photos_enabled);
+    ui.set_photo_names(prefs.borrow().photo_names);
     let a = app.clone();
-    ui.on_toggle_photos(move || {
+    ui.on_toggle_photo_names(move || {
         let mut app = a.borrow_mut();
-        let on = !app.photos_enabled();
-        app.set_photos_enabled(on);
+        let on = !app.photo_names();
+        app.set_photo_names(on);
     });
     let a = app.clone();
     ui.on_panel_reorder(move |list, from, to| {

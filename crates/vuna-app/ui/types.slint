@@ -15,6 +15,18 @@ export struct RecentItem {
     ext: string,      // a photo's extension, shown on the tile while it has no picture
 }
 
+// One card of a folder page's justified rows (see justifiedgrid.slint): which item it shows, and
+// where it stands in the grid. `h` is the height of the picture; `below` is what hangs under it.
+export struct PhotoSlot {
+    idx: int,
+    x: length,
+    y: length,
+    w: length,
+    h: length,
+    below: length,
+    video: bool,
+}
+
 export struct FolderSection {
     name: string,
     count: string,       // "12 videos"

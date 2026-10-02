@@ -96,21 +96,19 @@ pub(super) fn sync_history(app: &App) {
         ui.set_folder_sort(sort);
     }
     // The kinds of media the page shows, for the chips: outside the version check too, so a chip
-    // lights up at once (D-111). Photos not handled: always the videos.
+    // lights up at once (D-111).
     let kinds = app.active_media_kinds();
     let kinds_number = i32::from(kinds.bits());
     if ui.get_folder_kinds() != kinds_number {
         ui.set_folder_kinds(kinds_number);
     }
-    let library_photos =
-        app.photos_enabled() && matches!(app.page, Page::Library) && kinds.has_images();
+    let library_photos = matches!(app.page, Page::Library) && kinds.has_images();
     if ui.get_library_photos() != library_photos {
         ui.set_library_photos(library_photos);
     }
     // A page that is not the one the pictures were for lets them go.
     if page_changed {
         app.drop_photo_pictures();
-        ui.set_photo_epoch(ui.get_photo_epoch() + 1);
     }
     // Sidebar playlists: outside the version check, the highlight follows Home/playing.
     let playlists: Vec<crate::SidebarPlaylist> = home
@@ -139,13 +137,17 @@ pub(super) fn sync_history(app: &App) {
     let cards = build_cards(app, &home, &strings, loaded, &mut images, &mut photos);
     let (page_folders, playlist_tiles) =
         build_page_tiles(&home, &strings, loaded, library_photos, &mut images);
-    // The grid for photos (and for a very long list), and what it needs.
+    // The justified rows of the folder page: the cards to lay out (the ones folded away as "not
+    // interested" are not in them), and where the photos' pictures go.
     let on_folder = loaded && matches!(app.page, Page::Folder(_));
-    let photo_grid =
-        on_folder && (kinds.has_images() || home.page_videos.len() > crate::app::photo_grid_from());
-    if on_folder {
+    let shown = home.page_videos.len() - cards.page_hidden as usize;
+    let items = if on_folder {
         photos.set_rows(home.page_videos.iter());
-    }
+        photo_grid::layout_items(&home.page_videos, shown, app.photo_names())
+    } else {
+        Vec::new()
+    };
+    photos.section.set_items(items);
     drop(photos);
     drop(images);
     let photo_hint = if on_folder { home.photo_hint as i32 } else { 0 };
@@ -157,7 +159,7 @@ pub(super) fn sync_history(app: &App) {
         .collect();
     let search_summary = home.search.clone();
     let favorites_total = home.favorites_total as i32;
-    let pictures_wanted = photo_grid && kinds.has_images();
+    let pictures_wanted = on_folder && kinds.has_images();
     let cards_built = home.page_videos.len();
     drop(home);
     // The results page's conditions (D-059).
@@ -176,21 +178,19 @@ pub(super) fn sync_history(app: &App) {
             page_changed,
         },
     );
-    if photo_grid {
+    if on_folder {
         tracing::debug!(
             cards = cards_built,
             us = rebuild_started.elapsed().as_micros() as u64,
-            "photo page rebuilt"
+            "folder page rebuilt"
         );
-    }
-    if ui.get_photo_grid() != photo_grid {
-        ui.set_photo_grid(photo_grid);
     }
     if ui.get_photo_hint() != photo_hint {
         ui.set_photo_hint(photo_hint);
     }
-    // The cards were rebuilt, so what is in view may be other photos: ask again. A page that
-    // shows no photos holds no pictures.
+    // The cards were rebuilt, so the tiles and what is in view may be others: place them, and ask
+    // for the pictures again. A page that shows no photos holds no pictures.
+    photo_grid::push_layout(app);
     if pictures_wanted {
         app.request_photo_thumbs();
     } else {
@@ -312,19 +312,28 @@ fn build_page_tiles(
         strings.get_videos_unit()
     };
     let folders_unit = strings.get_folders_unit();
+    let photos_unit = strings.get_photos_unit();
     let page_folders: Vec<crate::FolderTile> = home
         .page_folders
         .iter()
         .filter(|_| loaded)
         .map(|f| {
             let cover = f.cover.as_ref().map(|e| card(images, e, String::new()));
-            let (badge, detail) = match (f.counted, f.videos, f.folders) {
+            // What the folder holds directly: its videos, or only photos if it has no video.
+            let own = if f.videos > 0 {
+                Some(count_text(f.videos, &videos_unit))
+            } else if f.photos > 0 {
+                Some(count_text(f.photos, &photos_unit))
+            } else {
+                None
+            };
+            let (badge, detail) = match (f.counted, own, f.folders) {
                 // Not read, to keep a large folder on a removable drive quick (D-085).
                 (false, ..) => (String::new(), String::new()),
-                (_, 0, 0) => (String::new(), strings.get_empty_folder().to_string()),
-                (_, 0, n) => (count_text(n, &folders_unit), String::new()),
-                (_, v, 0) => (count_text(v, &videos_unit), String::new()),
-                (_, v, n) => (count_text(v, &videos_unit), count_text(n, &folders_unit)),
+                (_, None, 0) => (String::new(), strings.get_empty_folder().to_string()),
+                (_, None, n) => (count_text(n, &folders_unit), String::new()),
+                (_, Some(own), 0) => (own, String::new()),
+                (_, Some(own), n) => (own, count_text(n, &folders_unit)),
             };
             crate::FolderTile {
                 name: f.name.as_str().into(),

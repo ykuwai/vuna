@@ -35,6 +35,8 @@ const PAGE_SCAN_TIME: Duration = Duration::from_millis(1500);
 const TILE_LABEL_WIDTH: usize = 40;
 /// The subfolder tiles of a folder page on a removable volume whose contents are read.
 const DEVICE_TILE_LIMIT: usize = 60;
+/// How many tiles of the Library's photo folders look for a cover.
+const COVER_LIMIT: usize = 60;
 
 #[derive(Clone, PartialEq, Eq, Debug, Default)]
 pub enum Page {
@@ -168,6 +170,9 @@ pub struct VideoEntry {
     /// How many places hold this exact file (D-069): 0 when the scan knows of no duplicate,
     /// else the number of copies. A card says "in 2 places" from 2 on.
     pub copies: usize,
+    /// The shape of the video's picture (width over height) once its thumbnail is known; the
+    /// folder page lays the card out as 16:9 until then.
+    pub aspect: Option<f32>,
     /// A photo (D-112): it has no length, progress or fingerprint, is never played and gets
     /// its picture from the photo thumbnails, not from `thumbnail`.
     pub kind: EntryKind,
@@ -259,6 +264,8 @@ pub struct SubfolderEntry {
     pub name: String,
     pub videos: usize,
     pub folders: usize,
+    /// Photos directly in the folder, counted only while the page shows photos.
+    pub photos: usize,
     pub cover: Option<VideoEntry>,
     /// Whether `videos` and `cover` were read. A folder page on a removable volume reads only
     /// the first [`DEVICE_TILE_LIMIT`] subfolders, so a slow drive with hundreds of folders
@@ -469,6 +476,7 @@ impl HomeData {
                             return SubfolderEntry {
                                 name: chain.label(TILE_LABEL_WIDTH),
                                 videos: 0,
+                                photos: 0,
                                 folders: chain.folders,
                                 cover: None,
                                 path: chain.deepest,
@@ -484,11 +492,21 @@ impl HomeData {
                             .find(|(_, m)| !**m)
                             .map(|(p, _)| p)
                             .or(videos.first());
+                        // A folder that holds only pictures is covered by its first one.
+                        let (photos, first_photo) = if kinds.has_images() {
+                            crate::photo::scan::photo_summary(&chain.deepest)
+                        } else {
+                            (0, None)
+                        };
+                        let cover = cover
+                            .map(|p| file_entry(p))
+                            .or_else(|| first_photo.map(photo_cover));
                         SubfolderEntry {
                             name: chain.label(TILE_LABEL_WIDTH),
                             videos: videos.len(),
+                            photos,
                             folders: chain.folders,
-                            cover: cover.map(|p| file_entry(p)),
+                            cover,
                             path: chain.deepest,
                             counted: true,
                         }
@@ -685,8 +703,10 @@ pub fn known_entries(lib: &Library, known: Vec<vuna_library::KnownMedia>) -> Vec
                 _ => 0.0,
             };
             let thumb_time = crate::thumbs::pick_time(k.thumbnail_time, duration);
+            let thumbnail = crate::thumbs::path_for(&k.media, thumb_time).filter(|p| p.is_file());
             VideoEntry {
-                thumbnail: crate::thumbs::path_for(&k.media, thumb_time).filter(|p| p.is_file()),
+                aspect: thumbnail.as_deref().and_then(thumbnail_aspect),
+                thumbnail,
                 thumb_time: Some(thumb_time),
                 title: crate::folder::title_or_name(&k.title, &k.path),
                 folder: k.path.parent().map(file_name).unwrap_or_default(),
@@ -760,11 +780,17 @@ fn photo_folder_tiles(
             return;
         }
         let count = counts.get(&canonical(&chain.deepest)).copied().unwrap_or(0);
+        // The first photo is the cover, for as many tiles as are worth reading a folder for.
+        let cover = (tiles.len() < COVER_LIMIT)
+            .then(|| crate::photo::scan::photo_summary(&chain.deepest).1)
+            .flatten()
+            .map(photo_cover);
         tiles.push(SubfolderEntry {
             name: chain.label(TILE_LABEL_WIDTH),
             videos: count,
+            photos: 0,
             folders: chain.folders,
-            cover: None,
+            cover,
             // Without a count there is nothing to say yet.
             counted: count > 0,
             path: chain.deepest,
@@ -784,6 +810,16 @@ fn photo_folder_tiles(
         }
     }
     tiles
+}
+
+/// A folder tile's cover that is a photo: its picture is made by the photo thumbnails, not by
+/// the video worker (`thumbnail` stays empty until `thumbs::cover_png` fills it).
+fn photo_cover(file: PhotoFile) -> VideoEntry {
+    VideoEntry {
+        kind: EntryKind::Photo,
+        photo: PhotoFacts::listed(file.size, file.mtime_ns),
+        ..file_entry(&file.path)
+    }
 }
 
 /// A folder page's entries when it shows photos (D-112): what `folder_videos` lists plus the
@@ -955,6 +991,15 @@ pub fn complete_entry_if(lib: &Library, e: &mut VideoEntry, read: bool) {
     {
         e.thumbnail = crate::thumbs::ensure(id, &e.path, t);
     }
+    if e.aspect.is_none() {
+        e.aspect = e.thumbnail.as_deref().and_then(thumbnail_aspect);
+    }
+}
+
+/// The aspect ratio of the cached thumbnail at `path`.
+pub fn thumbnail_aspect(path: &Path) -> Option<f32> {
+    let (w, h) = crate::png_cache::size(path)?;
+    Some(w as f32 / h as f32)
 }
 
 #[cfg(test)]
@@ -1238,6 +1283,40 @@ mod tests {
     }
 
     #[test]
+    fn a_folder_that_holds_only_photos_is_covered_by_its_first_photo() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = canonical(tmp.path());
+        photo_folder(&root, 4, 0);
+        let lib = Library::open(&root.join("library.sqlite3")).unwrap();
+        let page = Page::Folder(root.clone());
+        let all = HomeData::load(&lib, &page, FolderSort::Name, true, MediaKinds::ALL_VISUAL);
+        let tile = &all.page_folders[0];
+        assert_eq!((tile.videos, tile.photos), (0, 4));
+        let cover = tile.cover.as_ref().expect("a photo covers the folder");
+        assert_eq!(cover.kind, EntryKind::Photo);
+        assert!(cover.path.ends_with("p01.jpg"));
+        assert!(cover.photo.size > 0 && cover.thumbnail.is_none());
+        // Where only videos are shown, a folder of photos is not listed at all.
+        let videos = HomeData::load(&lib, &page, FolderSort::Name, true, MediaKinds::VIDEO);
+        assert!(videos.page_folders.is_empty());
+    }
+
+    #[test]
+    fn a_video_covers_a_folder_before_a_photo_does() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = canonical(tmp.path());
+        photo_folder(&root, 4, 2);
+        let lib = Library::open(&root.join("library.sqlite3")).unwrap();
+        let page = Page::Folder(root.clone());
+        let all = HomeData::load(&lib, &page, FolderSort::Name, true, MediaKinds::ALL_VISUAL);
+        let tile = &all.page_folders[0];
+        assert_eq!((tile.videos, tile.photos), (2, 4));
+        let cover = tile.cover.as_ref().unwrap();
+        assert_eq!(cover.kind, EntryKind::Video);
+        assert!(cover.path.ends_with("v1.mp4"));
+    }
+
+    #[test]
     fn a_folder_of_ten_photos_and_three_videos_is_listed_in_each_scope() {
         let tmp = tempfile::tempdir().unwrap();
         let root = canonical(tmp.path());
@@ -1370,19 +1449,15 @@ mod tests {
     }
 
     #[test]
-    fn with_photos_off_no_photo_comes_out_of_a_listing_the_watcher_the_search_or_the_library() {
+    fn a_videos_only_page_the_side_panel_and_the_search_list_no_photo() {
         let tmp = tempfile::tempdir().unwrap();
         let root = canonical(tmp.path());
         let dir = photo_folder(&root, 4, 2);
         let lib = Library::open(&root.join("library.sqlite3")).unwrap();
-        // The scope of a page with the switch off is the videos' whatever the page asked for.
-        let kinds = crate::folder::effective_scope(MediaKinds::ALL_VISUAL, false);
-        let data = load_folder(&lib, &dir, FolderSort::Name, kinds);
+        let data = load_folder(&lib, &dir, FolderSort::Name, MediaKinds::VIDEO);
         assert_eq!(names(&data), ["v1.mp4", "v2.mp4"]);
         assert!(data.photo_todo.is_empty() && data.photo_hint == 0);
-        // The watcher's filter, the side panel's list and the search index know no photo.
-        let watched = crate::folder::kinds::allowed_kinds(false);
-        assert!(!crate::folder::is_media_file(&dir.join("p01.jpg"), watched));
+        // The side panel's list and the search index know no photo.
         assert!(
             crate::folder::videos_in(&dir)
                 .iter()

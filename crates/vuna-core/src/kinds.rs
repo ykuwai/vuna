@@ -29,8 +29,8 @@ pub const VIDEO_EXTENSIONS: &[&str] = &[
 /// Still images (D-105 scope, D-112): JPEG, PNG, GIF, WebP, BMP, TIFF and HEIC/HEIF. RAW files
 /// would join only as embedded previews, behind the `raw-preview` feature of `vuna-image`, which
 /// is off by default, so they are left out. AVIF, JPEG XL and SVG are for a later version.
-/// Whether any of these count as media at all is the user's switch "Handle photos" (see
-/// `folder::kinds::active_media_kinds`); this table only says which names are photos.
+/// This table only says which names are photos; what a page shows of them is up to its kinds
+/// chip.
 pub const IMAGE_EXTENSIONS: &[&str] = &[
     "jpg", "jpeg", "jpe", "jfif", "png", "gif", "webp", "bmp", "tif", "tiff", "heic", "heif", "hif",
 ];

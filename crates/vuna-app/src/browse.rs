@@ -67,8 +67,8 @@ impl BrowseTab {
         self.history[self.at].scroll
     }
 
-    /// The kinds of media the page showing was asked to show (before the switch "Handle
-    /// photos" is applied, see `folder::kinds::effective_scope`).
+    /// The kinds of media the page showing was asked to show. A folder page follows the one
+    /// remembered chip instead (see `App::active_media_kinds`).
     pub fn kinds(&self) -> MediaKinds {
         self.history[self.at].kinds
     }

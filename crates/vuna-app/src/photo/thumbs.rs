@@ -1,7 +1,7 @@
 //! Thumbnails of photos (D-112). One JPEG per photo in the OS cache (`photo-thumbs`), named by
 //! `vuna_image::thumb_key` (path, size, modification time), so a changed file gets a new name
-//! and an unchanged one is never read again. The pictures are 480 by 270, cut to the card's 16:9
-//! (cover), quality 85.
+//! and an unchanged one is never read again. A picture is the whole photo with its own aspect
+//! ratio, 480 pixels on its long side (nothing is cut off), quality 85.
 //!
 //! The work is done by a few low priority threads that take requests from a queue. A new request
 //! list replaces the queue (the user scrolled, so what was wanted is no longer what is wanted),
@@ -18,9 +18,9 @@ use std::sync::{Arc, Condvar, Mutex};
 use std::time::{Duration, SystemTime};
 use vuna_image::{CancelToken, DecodeOptions, Fit, ThumbSpec};
 
-/// The thumbnails' size: the card's 16:9 at 480 pixels wide.
-pub const WIDTH: u32 = 480;
-pub const HEIGHT: u32 = 270;
+/// The long side of a thumbnail. The cache's name carries it, so a thumbnail of another size
+/// (the earlier 16:9 cuts live in `photo-thumbs`) is never taken for one of these.
+pub const LONG_EDGE: u32 = 480;
 pub const QUALITY: u8 = 85;
 
 /// Threads that make thumbnails for one window.
@@ -37,10 +37,10 @@ const GROUND: [u8; 3] = [214, 214, 214];
 /// The thumbnail's cut (see `vuna_image::ThumbSpec`).
 pub fn spec() -> ThumbSpec {
     ThumbSpec {
-        width: WIDTH,
-        height_max: HEIGHT,
+        width: LONG_EDGE,
+        height_max: LONG_EDGE,
         quality: QUALITY,
-        fit: Fit::Cover,
+        fit: Fit::Contain,
         background: GROUND,
         ..ThumbSpec::default()
     }
@@ -48,12 +48,12 @@ pub fn spec() -> ThumbSpec {
 
 /// The folder the thumbnails are kept in (it may not exist yet).
 pub fn cache_dir() -> Option<PathBuf> {
-    crate::png_cache::dir("photo-thumbs")
+    crate::png_cache::dir("photo-thumbs-whole")
 }
 
 /// The name of the thumbnail of a photo as it was listed.
 pub fn cache_name(path: &Path, size: u64, mtime: SystemTime) -> String {
-    vuna_image::thumb_key(path, size, mtime, WIDTH)
+    vuna_image::thumb_key(path, size, mtime, LONG_EDGE)
 }
 
 /// One photo to make a thumbnail for.
@@ -158,6 +158,24 @@ pub fn render(
         Err(e) => tracing::debug!("photo thumbnail not encoded: {e}"),
     }
     Ok(req.show.then(|| pixels_of(thumb)))
+}
+
+/// The picture of a folder tile whose cover is a photo: a PNG in the cover cache, made from the
+/// photo's thumbnail (which is made, and cached, on the way), so the tile shows it like the
+/// picture of a video. `None` if the photo cannot be read as a picture. Blocking.
+pub fn cover_png(req: &Request) -> Option<PathBuf> {
+    let name = cache_name(req.path.as_path(), req.size, req.mtime).replace(".jpg", ".png");
+    let file = crate::png_cache::dir("photo-covers")?.join(name);
+    if file.is_file() {
+        return Some(file);
+    }
+    let want = Request {
+        show: true,
+        ..req.clone()
+    };
+    let pixels = render(&want, &cache_dir()?, None).ok()??;
+    crate::png_cache::write(&file, pixels.width, pixels.height, &pixels.rgba).ok()?;
+    Some(file)
 }
 
 /// The camera's own small picture of `req`, for showing something while `render` works: only
@@ -617,16 +635,16 @@ mod tests {
         let file = cache.join(cache_name(&req.path, req.size, req.mtime));
 
         let made = render(&req, &cache, None).unwrap().unwrap();
-        // Cut to the card's shape: 480 wide, 270 high (1200x800 is 3:2, taller than 16:9).
-        assert_eq!((made.width, made.height), (480, 270));
-        assert_eq!(made.rgba.len(), 480 * 270 * 4);
+        // The whole photo: 480 on the long side, the aspect ratio kept (1200x800 is 3:2).
+        assert_eq!((made.width, made.height), (480, 320));
+        assert_eq!(made.rgba.len(), 480 * 320 * 4);
         assert!(file.is_file());
         assert!(!file.with_extension("jpg.part").exists());
         let stamp = std::fs::metadata(&file).unwrap().modified().unwrap();
 
         // The second time the cache answers: the same size, and the file is not written again.
         let again = render(&req, &cache, None).unwrap().unwrap();
-        assert_eq!((again.width, again.height), (480, 270));
+        assert_eq!((again.width, again.height), (480, 320));
         assert_eq!(std::fs::metadata(&file).unwrap().modified().unwrap(), stamp);
 
         // A request that does not show anything finds it there and does nothing.
@@ -679,7 +697,7 @@ mod tests {
         let file = cache.join(cache_name(&req.path, req.size, req.mtime));
         std::fs::write(&file, b"not a jpeg").unwrap();
         let made = render(&req, &cache, None).unwrap().unwrap();
-        assert_eq!((made.width, made.height), (480, 270));
+        assert_eq!((made.width, made.height), (480, 360));
         assert!(std::fs::metadata(&file).unwrap().len() > 100);
     }
 

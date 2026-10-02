@@ -27,7 +27,6 @@ impl App {
         let sort = self.folder_sort();
         let tree = self.tree_children.clone();
         let (tidy, kinds) = (self.tidy_folders(), self.active_media_kinds());
-        let photos_on = self.photos_enabled();
         let scan_dir = self.photo_scan_dir.clone();
         // Only a folder page that shows photos has a scan to keep going.
         *scan_dir.locked() = match &page {
@@ -40,7 +39,7 @@ impl App {
         let current = self.home_gen.clone();
         let latest = move || current.load(Ordering::Acquire) == generation;
         crate::spawn::named("vuna-home-load", move || {
-            let mut data = load_page(&lib, &page, sort, tidy, kinds, photos_on);
+            let mut data = load_page(&lib, &page, sort, tidy, kinds);
             // Whether saved folders have subfolders decides their chevron in the sidebar. Only
             // listed, not searched: a folder nobody opened is not crawled.
             let opted: Vec<PathBuf> = data.saved.iter().map(|(p, _)| p.clone()).collect();
@@ -55,6 +54,18 @@ impl App {
                 .all_entries_mut()
                 .filter(|e| e.thumbnail.is_none() && e.kind == crate::photo::EntryKind::Video)
                 .map(|e| e.clone())
+                .collect();
+            // A folder tile covered by a photo gets its picture from the photo thumbnails.
+            let covers: Vec<(usize, crate::home::VideoEntry)> = data
+                .page_folders
+                .iter()
+                .enumerate()
+                .filter_map(|(i, f)| {
+                    f.cover
+                        .as_ref()
+                        .filter(|c| c.kind == crate::photo::EntryKind::Photo)
+                        .map(|c| (i, c.clone()))
+                })
                 .collect();
             let scan = (std::mem::take(&mut data.photo_todo), data.photo_dir.clone());
             {
@@ -89,7 +100,7 @@ impl App {
             });
             if pruned > 0 {
                 tracing::info!("forgot {pruned} paths recorded for the wrong media");
-                let mut again = load_page(&lib, &page, sort, tidy, kinds, photos_on);
+                let mut again = load_page(&lib, &page, sort, tidy, kinds);
                 let mut home = slot.locked();
                 if !latest() {
                     return;
@@ -101,6 +112,42 @@ impl App {
             }
             // Thumbnails appear one by one as they are made (cached for next time).
             let mut on_device = 0usize;
+            for (at, entry) in covers {
+                if !crate::volumes::allowed_on_page(&entry.path, &opted, page_dir.as_deref()) {
+                    continue;
+                }
+                if crate::volumes::is_removable_path(&entry.path) {
+                    on_device += 1;
+                    if on_device > DEVICE_THUMBS {
+                        continue;
+                    }
+                }
+                let request = crate::photo::thumbs::Request {
+                    path: entry.path.clone(),
+                    size: entry.photo.size,
+                    mtime: entry.photo.mtime(),
+                    show: false,
+                };
+                let png = {
+                    let _reading = crate::volumes::read_guard(&entry.path);
+                    crate::photo::thumbs::cover_png(&request)
+                };
+                let Some(png) = png else { continue };
+                {
+                    let mut home = slot.locked();
+                    if !latest() {
+                        return;
+                    }
+                    if let Some(cover) =
+                        home.page_folders.get_mut(at).and_then(|f| f.cover.as_mut())
+                        && cover.path == entry.path
+                    {
+                        cover.thumbnail = Some(png);
+                    }
+                    home.version += 1;
+                }
+                notify::tick(&ui);
+            }
             for mut entry in pending {
                 // Not a file on a removable volume the user did not ask for, nor one being
                 // ejected: its fingerprint and thumbnail would read it.
@@ -156,7 +203,7 @@ impl App {
     pub(super) fn fill_tree(&self, dirs: Vec<PathBuf>) {
         let children = self.tree_children.clone();
         let ui = self.ui.clone();
-        let (tidy, kinds) = (self.tidy_folders(), self.active_media_kinds());
+        let (tidy, kinds) = (self.tidy_folders(), super::TREE_KINDS);
         crate::spawn::named("vuna-tree-children", move || {
             let deadline = Instant::now() + TREE_SCAN_TIME;
             for dir in dirs {
@@ -292,14 +339,6 @@ impl App {
     pub fn open_subfolder(&mut self, index: usize) {
         let dir = self.with_home(|h| h.page_folders.get(index).map(|f| f.path.clone()));
         if let Some(dir) = dir {
-            // Coming from the photos in the Library, the folder opens showing its photos.
-            if matches!(self.page, crate::home::Page::Library)
-                && self.active_media_kinds() == crate::folder::MediaKinds::IMAGE
-            {
-                crate::prefs::update(&self.prefs, |p| {
-                    p.set_folder_kinds(&dir, crate::folder::MediaKinds::IMAGE)
-                });
-            }
             self.show_page(crate::home::Page::Folder(dir));
         }
     }
@@ -321,13 +360,9 @@ impl App {
     }
 
     /// The sidebar entry `nav`: a page, and for the photos entry the Library in the photos scope
-    /// (while photos are handled, D-111).
+    /// (D-111).
     pub fn show_nav(&mut self, nav: i32) {
-        let kinds = if self.photos_enabled() {
-            crate::home::Page::kinds_of_nav(nav)
-        } else {
-            crate::folder::MediaKinds::VIDEO
-        };
+        let kinds = crate::home::Page::kinds_of_nav(nav);
         self.show_page_with(crate::home::Page::from_nav(nav), kinds);
     }
 
@@ -540,8 +575,8 @@ impl App {
     }
 }
 
-/// `HomeData::load`, and for a folder page that shows only videos while photos are handled, the
-/// number of photos in the folder for the hint (one directory read by name; the media tree's
+/// `HomeData::load`, and for a folder page that shows only videos, the number of photos in the
+/// folder for the hint (one directory read by name; the media tree's
 /// bounded search is not involved).
 fn load_page(
     lib: &Library,
@@ -549,11 +584,9 @@ fn load_page(
     sort: crate::home::FolderSort,
     tidy: bool,
     kinds: crate::folder::MediaKinds,
-    photos_on: bool,
 ) -> crate::home::HomeData {
     let mut data = crate::home::HomeData::load(lib, page, sort, tidy, kinds);
     if let crate::home::Page::Folder(dir) = page
-        && photos_on
         && !kinds.has_images()
     {
         data.photo_hint = crate::photo::scan::count_photos(dir);

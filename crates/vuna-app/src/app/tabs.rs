@@ -276,12 +276,7 @@ impl App {
         if kind == 0 {
             // A sidebar page; the photos entry opens the Library in the photos scope.
             let nav = index as i32;
-            let kinds = if self.photos_enabled() {
-                Page::kinds_of_nav(nav)
-            } else {
-                crate::folder::MediaKinds::VIDEO
-            };
-            self.show_page_in_new_tab_with(Page::from_nav(nav), kinds);
+            self.show_page_in_new_tab_with(Page::from_nav(nav), Page::kinds_of_nav(nav));
             return;
         }
         let page = match kind {
@@ -454,7 +449,7 @@ impl App {
         let strings = ui.global::<Strings>();
         match page {
             Page::Home => strings.get_tab_home().into(),
-            Page::Library if self.photos_enabled() && kinds == crate::folder::MediaKinds::IMAGE => {
+            Page::Library if kinds == crate::folder::MediaKinds::IMAGE => {
                 strings.get_tab_photos().into()
             }
             Page::Library => strings.get_tab_library().into(),
