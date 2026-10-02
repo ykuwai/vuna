@@ -72,6 +72,7 @@ pub fn snapshot() -> Option<State> {
             photo,
             showing_home: app.showing_home && !app.overlay_open(),
             folder_up: false,
+            editing: app.video_editing(),
         },
         has_path: app.has_media() || photo,
         fullscreen: entry.ui.window().is_fullscreen(),

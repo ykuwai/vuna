@@ -7,6 +7,7 @@
 
 use crate::app::App;
 use crate::app::scroll::ScrollKind;
+use crate::edit_host::EditKey;
 use crate::feedback::{Feedback, Input};
 use crate::keymap::{self, Action, Class, Ctx, Scope};
 use crate::viewer::opening::Escape;
@@ -67,6 +68,18 @@ fn handle_key(app: &mut App, text: &str, ctrl: bool, shift: bool, alt: bool, met
             }
         }
         Class::Act(_) | Class::Unhandled => {
+            // The video editor: Delete and Backspace remove or restore the chosen part (fixed
+            // keys, as text fields keep them everywhere else).
+            if class == Class::Unhandled
+                && !ctrl
+                && !alt
+                && !meta
+                && app.video_editing()
+                && is_delete(text, shift)
+            {
+                app.video_edit_key(EditKey::Remove);
+                return true;
+            }
             // The duplicates page (D-069): its keys, and its dialog's, plain keys only.
             if !ctrl && !alt && !meta && app.dupe_key(&cased(text, shift)) {
                 return true;
@@ -80,6 +93,13 @@ fn handle_key(app: &mut App, text: &str, ctrl: bool, shift: bool, alt: bool, met
             }
         }
     }
+}
+
+/// Delete or Backspace without modifiers.
+fn is_delete(text: &str, shift: bool) -> bool {
+    keymap::KeyChord::from_event(text, false, shift, false, false, false).is_some_and(|c| {
+        matches!(c.key, keymap::Key::Delete | keymap::Key::Backspace) && !c.mods.any()
+    })
 }
 
 /// Runs `action` as a menu item chosen with the pointer does: no key was pressed, so none of the
@@ -104,6 +124,7 @@ fn context(app: &App, text: &str, ctrl: bool, shift: bool, alt: bool, meta: bool
         photo,
         showing_home: page,
         folder_up: folder_key && page && app.can_folder_up(),
+        editing: app.video_editing(),
     }
 }
 
@@ -201,6 +222,16 @@ fn perform(app: &mut App, action: Action) {
         A::ScrollBottom => app.scroll_key(ScrollKind::Bottom),
         A::ScrollLineUp => app.scroll_key(ScrollKind::LineUp),
         A::ScrollLineDown => app.scroll_key(ScrollKind::LineDown),
+        A::EditToggle => app.video_edit_toggle(),
+        A::EditSplit => app.video_edit_key(EditKey::Split),
+        A::EditRemove => app.video_edit_key(EditKey::Remove),
+        A::EditStartHere => app.video_edit_key(EditKey::StartHere),
+        A::EditEndHere => app.video_edit_key(EditKey::EndHere),
+        A::EditKeyframePrev => app.video_edit_key(EditKey::KeyframePrev),
+        A::EditKeyframeNext => app.video_edit_key(EditKey::KeyframeNext),
+        A::EditUndo => app.video_edit_key(EditKey::Undo),
+        A::EditRedo => app.video_edit_key(EditKey::Redo),
+        A::EditPreview => app.video_edit_key(EditKey::Preview),
         A::CopyPath => app.copy_current_path(),
         A::ThemeToggle => app.toggle_theme(),
         A::ReopenTab => app.reopen_closed_tab(),
@@ -267,7 +298,10 @@ fn perform(app: &mut App, action: Action) {
         | A::GoTab8
         | A::GoTab9 => {}
     }
-    if matches!(action.scope(), Scope::Video | Scope::Photo | Scope::Viewer) {
+    if matches!(
+        action.scope(),
+        Scope::Video | Scope::Photo | Scope::Viewer | Scope::Edit
+    ) {
         app.last_input = Input::Keyboard;
         app.poke();
     }
@@ -306,6 +340,8 @@ fn escape(app: &mut App) -> bool {
         }
     } else if ui.get_settings_open() && over_video {
         ui.set_settings_open(false);
+    } else if over_video && app.video_edit_escape() {
+        // The video editor: its export sheet, then the editor itself.
     } else if ui.get_video_sidebar_open() && over_video {
         ui.set_video_sidebar_open(false);
     } else if ui.get_panel_open() && over_video {

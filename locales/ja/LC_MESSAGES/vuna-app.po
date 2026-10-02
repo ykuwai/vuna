@@ -3067,3 +3067,303 @@ msgstr "ヘルプ"
 msgctxt "MenuBar"
 msgid "Keyboard Shortcuts"
 msgstr "キーボードショートカット"
+
+msgctxt "ControlBar"
+msgid "Edit"
+msgstr "編集"
+
+msgctxt "ControlBar"
+msgid "Close the editor"
+msgstr "編集を閉じる"
+
+msgctxt "ContextMenu"
+msgid "Edit this video"
+msgstr "この動画を編集"
+
+msgctxt "ShortcutState"
+msgid "Video editor"
+msgstr "動画の編集"
+
+msgctxt "ShortcutState"
+msgid "Open or close the video editor"
+msgstr "動画の編集を開く、閉じる"
+
+msgctxt "ShortcutState"
+msgid "Split at the playhead"
+msgstr "再生位置で分割"
+
+msgctxt "ShortcutState"
+msgid "Remove or restore the chosen part"
+msgstr "選んだ部分を削除、または復元"
+
+msgctxt "ShortcutState"
+msgid "Start the video here"
+msgstr "開始位置をここにする"
+
+msgctxt "ShortcutState"
+msgid "End the video here"
+msgstr "終了位置をここにする"
+
+msgctxt "ShortcutState"
+msgid "Go to the previous keyframe"
+msgstr "前のキーフレームへ"
+
+msgctxt "ShortcutState"
+msgid "Go to the next keyframe"
+msgstr "次のキーフレームへ"
+
+msgctxt "ShortcutState"
+msgid "Undo an edit"
+msgstr "編集を元に戻す"
+
+msgctxt "ShortcutState"
+msgid "Redo an edit"
+msgstr "編集をやり直す"
+
+msgctxt "ShortcutState"
+msgid "Play the result, skipping the removed parts"
+msgstr "削除した部分を飛ばして仕上がりを再生"
+
+msgctxt "EditPanel"
+msgid "Split here"
+msgstr "ここで分割"
+
+msgctxt "EditPanel"
+msgid "Remove this part"
+msgstr "この部分を削除"
+
+msgctxt "EditPanel"
+msgid "Restore this part"
+msgstr "この部分を復元"
+
+msgctxt "EditPanel"
+msgid "Start here"
+msgstr "開始位置をここに"
+
+msgctxt "EditPanel"
+msgid "End here"
+msgstr "終了位置をここに"
+
+msgctxt "EditPanel"
+msgid "Previous keyframe"
+msgstr "前のキーフレームへ"
+
+msgctxt "EditPanel"
+msgid "Next keyframe"
+msgstr "次のキーフレームへ"
+
+msgctxt "EditPanel"
+msgid "Undo"
+msgstr "元に戻す"
+
+msgctxt "EditPanel"
+msgid "Redo"
+msgstr "やり直す"
+
+msgctxt "EditPanel"
+msgid "Stop playing the result"
+msgstr "仕上がりの再生をやめる"
+
+msgctxt "EditPanel"
+msgid "Play the result, skipping the removed parts"
+msgstr "削除した部分を飛ばして再生"
+
+msgctxt "EditPanel"
+msgid "{0} of {1} kept"
+msgstr "{1} のうち {0} を残します"
+
+msgctxt "EditPanel"
+msgid "Split at the playhead, then choose a part and remove it. The file itself is not changed."
+msgstr "再生位置で分割し、部分を選んで削除します。元のファイルは変わりません。"
+
+msgctxt "EditPanel"
+msgid "Zoom out"
+msgstr "縮小"
+
+msgctxt "EditPanel"
+msgid "Zoom in"
+msgstr "拡大"
+
+msgctxt "EditPanel"
+msgid "Export"
+msgstr "書き出し"
+
+msgctxt "EditPanel"
+msgid "Close the editor"
+msgstr "編集を閉じる"
+
+msgctxt "BandMessage"
+msgid "Reading the video. Nothing is decoded; this reads the file once."
+msgstr "動画を読み込んでいます。デコードはせず、ファイルを一度読むだけです。"
+
+msgctxt "BandMessage"
+msgid "This video could not be read for editing."
+msgstr "この動画は編集のために読み込めませんでした。"
+
+msgctxt "BandMessage"
+msgid "Exporting needs ffmpeg. Install it, or enter where it is."
+msgstr "書き出しには ffmpeg が要ります。入れるか、置いた場所を入れてください。"
+
+msgctxt "BandMessage"
+msgid "This ffmpeg is too old to export. Version 5.1 or later is needed."
+msgstr "この ffmpeg は古いため書き出しに使えません。5.1 以降が要ります。"
+
+msgctxt "BandMessage"
+msgid "On Linux the ffmpeg package works, on a Mac the one from Homebrew, and on Windows a build from ffmpeg.org placed next to vuna."
+msgstr "Linux ではパッケージの ffmpeg、Mac では Homebrew の ffmpeg、Windows では ffmpeg.org で入手したものを vuna の隣に置くと使えます。"
+
+msgctxt "BandMessage"
+msgid "Where ffmpeg is"
+msgstr "ffmpeg の場所"
+
+msgctxt "BandMessage"
+msgid "Browse"
+msgstr "参照"
+
+msgctxt "BandMessage"
+msgid "Look again"
+msgstr "もう一度探す"
+
+msgctxt "ExportSheet"
+msgid "under 1 MB"
+msgstr "1 MB 未満"
+
+msgctxt "ExportSheet"
+msgid "about {0} GB"
+msgstr "約 {0} GB"
+
+msgctxt "ExportSheet"
+msgid "about {0} MB"
+msgstr "約 {0} MB"
+
+msgctxt "ExportSheet"
+msgid "a moment"
+msgstr "すぐ"
+
+msgctxt "ExportSheet"
+msgid "about {0} s"
+msgstr "約 {0} 秒"
+
+msgctxt "ExportSheet"
+msgid "about {0} min"
+msgstr "約 {0} 分"
+
+msgctxt "ExportSheet"
+msgid "{0}, {1}"
+msgstr "{0}、{1}"
+
+msgctxt "ExportSheet"
+msgid "Exporting"
+msgstr "書き出しています"
+
+msgctxt "ExportSheet"
+msgid "Exported"
+msgstr "書き出しました"
+
+msgctxt "ExportSheet"
+msgid "Export"
+msgstr "書き出し"
+
+msgctxt "ExportSheet"
+msgid "Fast (cut at keyframes)"
+msgstr "高速（キーフレームで切る）"
+
+msgctxt "ExportSheet"
+msgid "The video is copied as it is, so the picture and the sound do not change. The cuts move a little, to the nearest keyframes."
+msgstr "映像と音声をそのまま写すので、画質も音も変わりません。切れ目は近くのキーフレームへ少しずれます。"
+
+msgctxt "ExportSheet"
+msgid "Nearly exact (re-encode only at the cuts)"
+msgstr "なるべく正確（境目だけ再エンコード）"
+
+msgctxt "ExportSheet"
+msgid "Only the moments around each cut are made again, so the cuts land almost where you put them."
+msgstr "切れ目のまわりだけを作り直すので、ほぼ指定したとおりに切れます。"
+
+msgctxt "ExportSheet"
+msgid "Not for this video. It works with H.264 videos."
+msgstr "この動画では使えません。H.264 の動画で使えます。"
+
+msgctxt "ExportSheet"
+msgid "Exact (re-encode everything)"
+msgstr "完全に正確（全部再エンコード）"
+
+msgctxt "ExportSheet"
+msgid "The whole video is made again. It takes longer, and the picture changes slightly."
+msgstr "動画全体を作り直します。時間がかかり、画質がわずかに変わります。"
+
+msgctxt "ExportSheet"
+msgid "This needs an ffmpeg that can encode H.264."
+msgstr "H.264 を書き出せる ffmpeg が要ります。"
+
+msgctxt "ExportSheet"
+msgid "{0} of the removed parts are shorter than the distance between keyframes and stay in at this setting."
+msgstr "削除した部分のうち {0} か所は、キーフレームの間隔より短いため、この設定では残ります。"
+
+msgctxt "ExportSheet"
+msgid "Saved as {0} next to the original. The original stays as it is."
+msgstr "元の動画と同じフォルダに {0} として保存します。元の動画はそのままです。"
+
+msgctxt "ExportSheet"
+msgid "There is not enough free space in the folder."
+msgstr "保存先の空きが足りません。"
+
+msgctxt "ExportSheet"
+msgid "The folder cannot be written to."
+msgstr "このフォルダには書き込めません。"
+
+msgctxt "ExportSheet"
+msgid "There are too many parts. Up to {0} kept parts can be exported."
+msgstr "分けた部分が多すぎます。残す部分は {0} か所までです。"
+
+msgctxt "ExportSheet"
+msgid "Nothing is kept."
+msgstr "残す部分がありません。"
+
+msgctxt "ExportSheet"
+msgid "ffmpeg was not found."
+msgstr "ffmpeg が見つかりません。"
+
+msgctxt "ExportSheet"
+msgid "The export failed. No file was made, and the original is unchanged."
+msgstr "書き出しに失敗しました。ファイルは作られず、元の動画もそのままです。"
+
+msgctxt "ExportSheet"
+msgid "The export was stopped. No file was made."
+msgstr "書き出しを中止しました。ファイルは作られていません。"
+
+msgctxt "ExportSheet"
+msgid "{0}%"
+msgstr "{0}%"
+
+msgctxt "ExportSheet"
+msgid "The check after exporting found something unusual. Play it once to make sure."
+msgstr "書き出し後の確認で気になる点がありました。一度再生して確かめてください。"
+
+msgctxt "ExportSheet"
+msgid "Show in folder"
+msgstr "フォルダで表示"
+
+msgctxt "ExportSheet"
+msgid "Open"
+msgstr "開く"
+
+msgctxt "ExportSheet"
+msgid "Close"
+msgstr "閉じる"
+
+msgctxt "ExportSheet"
+msgid "Cancel"
+msgstr "キャンセル"
+
+msgctxt "ExportSheet"
+msgid "Stop"
+msgstr "中止"
+
+msgctxt "ExportSheet"
+msgid "Start exporting"
+msgstr "書き出す"
+
+msgctxt "ShortcutState"
+msgid "Remove or restore the chosen part in the video editor"
+msgstr "動画の編集で、選んだ部分を削除、または復元"

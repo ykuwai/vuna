@@ -75,6 +75,7 @@ named_enum! {
         Chapter = "chapter",
         CopyFrame = "copy-frame",
         CopyTime = "copy-time",
+        EditVideo = "edit-video",
         CloseTab = "close-tab",
         NewTab = "new-tab",
         NewWindow = "new-window",

@@ -282,6 +282,8 @@ enum Why {
     ShiftOnSymbol,
     /// The keys that scroll a page (D-127) are new: the old cascade did nothing with them.
     Scrolling,
+    /// E opens the video editor (phase E4): new, the old cascade did nothing with it.
+    Editor,
 }
 
 /// Whether the difference between the old and the new answer is one of the deliberate ones,
@@ -310,6 +312,9 @@ fn allowed(
         )
     {
         return Some(Why::Scrolling);
+    }
+    if old == Class::Unhandled && new == Class::Act(Action::EditToggle) {
+        return Some(Why::Editor);
     }
     if meta && !mac {
         // The Super key is no modifier of ours: the key does nothing (or the gates answer).
@@ -360,18 +365,21 @@ fn the_new_dispatch_matches_the_old_cascade() {
             photo: false,
             showing_home: false,
             folder_up: false,
+            editing: false,
         },
         Ctx {
             has_media: false,
             photo: false,
             showing_home: true,
             folder_up: false,
+            editing: false,
         },
         Ctx {
             has_media: false,
             photo: false,
             showing_home: true,
             folder_up: true,
+            editing: false,
         },
         Ctx::default(),
     ];

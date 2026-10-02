@@ -7,20 +7,27 @@ const VIDEO: Ctx = Ctx {
     photo: false,
     showing_home: false,
     folder_up: false,
+    editing: false,
 };
 const PAGE: Ctx = Ctx {
     has_media: false,
     photo: false,
     showing_home: true,
     folder_up: true,
+    editing: false,
 };
 const PHOTO: Ctx = Ctx {
     has_media: false,
     photo: true,
     showing_home: false,
     folder_up: false,
+    editing: false,
 };
 
+const EDITING: Ctx = Ctx {
+    editing: true,
+    ..VIDEO
+};
 const NONE: (bool, bool, bool) = (false, false, false);
 const CMD: (bool, bool, bool) = (true, false, false);
 const SHIFT: (bool, bool, bool) = (false, true, false);
@@ -177,6 +184,28 @@ fn documented(mac: bool) -> Vec<Case> {
         case("c", CMD, PHOTO, Action::CopyFrame),
         case("w", CMD, PHOTO, Action::CloseTab),
         case("t", CMD, PHOTO, Action::NewTab),
+        // The video editor (phase E4): E opens it; the rest work while it is open.
+        case("e", NONE, VIDEO, Action::EditToggle),
+        case("x", NONE, EDITING, Action::EditSplit),
+        case("i", NONE, EDITING, Action::EditStartHere),
+        case("o", NONE, EDITING, Action::EditEndHere),
+        case(
+            &key(SlintKey::LeftArrow),
+            SHIFT,
+            EDITING,
+            Action::EditKeyframePrev,
+        ),
+        case(
+            &key(SlintKey::RightArrow),
+            SHIFT,
+            EDITING,
+            Action::EditKeyframeNext,
+        ),
+        case("z", CMD, EDITING, Action::EditUndo),
+        case("Z", CMD_SHIFT, EDITING, Action::EditRedo),
+        case("p", NONE, EDITING, Action::EditPreview),
+        // The player's own keys keep working while editing.
+        case("k", NONE, EDITING, Action::PlayPause),
     ]);
     // 0 to 9 seek, Ctrl+1 to Ctrl+9 pick a tab.
     for n in 0..=9u8 {

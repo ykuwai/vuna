@@ -588,7 +588,7 @@ impl App {
     fn playing_video_items(&self, time: f64, path: Option<PathBuf>) -> Vec<ContextItem> {
         let Some(path) = path else { return Vec::new() };
         let at = Clock(time).to_string();
-        vec![
+        let mut items = vec![
             item(MenuAction::Thumbnail),
             hinted(MenuAction::Chapter, at.clone()),
             hinted(MenuAction::CopyTime, at),
@@ -604,7 +604,18 @@ impl App {
             ),
             item(MenuAction::Reveal),
             self.not_interested_item(&path),
-        ]
+        ];
+        // The video editor (phase E4), after the copies.
+        if crate::edit_host::video_edit_available() && !self.video_editing() {
+            items.insert(
+                4,
+                hinted(
+                    MenuAction::EditVideo,
+                    crate::keymap::key_label_compact(crate::keymap::Action::EditToggle),
+                ),
+            );
+        }
+        items
     }
 
     /// A card or row on Home or in a list page.

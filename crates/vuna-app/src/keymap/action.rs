@@ -107,6 +107,16 @@ named_enum! {
         ScrollBottom = "scroll-bottom",
         ScrollLineUp = "scroll-line-up",
         ScrollLineDown = "scroll-line-down",
+        EditToggle = "edit-toggle",
+        EditSplit = "edit-split",
+        EditRemove = "edit-remove",
+        EditStartHere = "edit-start-here",
+        EditEndHere = "edit-end-here",
+        EditKeyframePrev = "edit-keyframe-prev",
+        EditKeyframeNext = "edit-keyframe-next",
+        EditUndo = "edit-undo",
+        EditRedo = "edit-redo",
+        EditPreview = "edit-preview",
     }
 }
 
@@ -123,6 +133,9 @@ pub enum Scope {
     Viewer,
     /// Only while a browse tab (Home, a folder, a search ...) is in front.
     Browse,
+    /// Only while the video editor is open over a video tab (phase E4). Its keys must differ from
+    /// the video's, which keep working while editing.
+    Edit,
 }
 
 impl Scope {
@@ -134,6 +147,8 @@ impl Scope {
             (Video, Photo) | (Photo, Video) => false,
             (Viewer, Video | Photo | Viewer) | (Video | Photo, Viewer) => true,
             (Browse, Viewer) | (Viewer, Browse) => false,
+            (Edit, Video | Viewer) | (Video | Viewer, Edit) => true,
+            (Edit, Photo | Browse) | (Photo | Browse, Edit) => false,
             (a, b) => a == b,
         }
     }
@@ -150,11 +165,13 @@ pub enum Group {
     Screen,
     /// The photo viewer's keys (D-119).
     Photo,
+    /// The video editor's keys (phase E4).
+    Edit,
     Other,
 }
 
 impl Group {
-    pub const ALL: [Group; 8] = [
+    pub const ALL: [Group; 9] = [
         Group::Playback,
         Group::Seek,
         Group::Volume,
@@ -162,6 +179,7 @@ impl Group {
         Group::Tabs,
         Group::Screen,
         Group::Photo,
+        Group::Edit,
         Group::Other,
     ];
 
@@ -209,6 +227,8 @@ pub struct Ctx {
     pub showing_home: bool,
     /// The browse tab shows a folder that has one above it (within the sidebar's folders).
     pub folder_up: bool,
+    /// The video editor is open over the video tab in front.
+    pub editing: bool,
 }
 
 impl Action {
@@ -242,7 +262,17 @@ impl Action {
             | A::SubtitleSmaller
             | A::AudioTrackNext
             | A::BookmarkAdd
-            | A::FavoriteToggle => Scope::Video,
+            | A::FavoriteToggle
+            | A::EditToggle => Scope::Video,
+            A::EditSplit
+            | A::EditRemove
+            | A::EditStartHere
+            | A::EditEndHere
+            | A::EditKeyframePrev
+            | A::EditKeyframeNext
+            | A::EditUndo
+            | A::EditRedo
+            | A::EditPreview => Scope::Edit,
             A::Fullscreen => Scope::Viewer,
             A::PhotoNext
             | A::PhotoPrev
@@ -344,6 +374,16 @@ impl Action {
             | A::PhotoCopy
             | A::PhotoOpenExternal
             | A::PhotoReveal => Group::Photo,
+            A::EditToggle
+            | A::EditSplit
+            | A::EditRemove
+            | A::EditStartHere
+            | A::EditEndHere
+            | A::EditKeyframePrev
+            | A::EditKeyframeNext
+            | A::EditUndo
+            | A::EditRedo
+            | A::EditPreview => Group::Edit,
             A::BookmarkAdd
             | A::FavoriteToggle
             | A::CopyFrame
@@ -417,6 +457,7 @@ impl Action {
                 Scope::Photo => ctx.photo,
                 Scope::Viewer => ctx.has_media || ctx.photo,
                 Scope::Browse => ctx.showing_home,
+                Scope::Edit => ctx.has_media && ctx.editing,
                 Scope::Global => true,
             },
         }
@@ -505,7 +546,19 @@ impl Action {
             A::ScrollBottom => &["End"],
             A::ScrollLineUp => &["Up"],
             A::ScrollLineDown => &["Down"],
-            A::SpeedNormal | A::ShortcutsEdit => &[],
+            A::EditToggle => &["E"],
+            A::EditSplit => &["X"],
+            A::EditStartHere => &["I"],
+            A::EditEndHere => &["O"],
+            A::EditKeyframePrev => &["Shift+Left"],
+            A::EditKeyframeNext => &["Shift+Right"],
+            A::EditUndo => &["Mod+Z"],
+            A::EditRedo if mac => &["Mod+Shift+Z"],
+            A::EditRedo => &["Mod+Shift+Z", "Mod+Y"],
+            A::EditPreview => &["P"],
+            // Delete and Backspace are kept for text fields (`reserved`): the editor takes them
+            // as fixed keys in `keys.rs`, and this action has none of its own by default.
+            A::SpeedNormal | A::ShortcutsEdit | A::EditRemove => &[],
             digit => {
                 return match (digit.family(), digit.digit()) {
                     (Some(Family::SeekPercent), Some(n)) => vec![n.to_string()],
@@ -663,6 +716,30 @@ mod tests {
         assert_eq!(Action::NewTab.scope(), Scope::Global);
         assert_eq!(Action::SeekPercent4.scope(), Scope::Video);
         assert_eq!(Action::GoTab4.scope(), Scope::Global);
+        // The editor's keys meet the video's (both work while editing), never a page's or a
+        // photo's.
+        assert!(Scope::Edit.overlaps(Scope::Video) && Scope::Video.overlaps(Scope::Edit));
+        assert!(Scope::Edit.overlaps(Scope::Global) && Scope::Edit.overlaps(Scope::Edit));
+        assert!(!Scope::Edit.overlaps(Scope::Photo) && !Scope::Browse.overlaps(Scope::Edit));
+        assert_eq!(Action::EditSplit.scope(), Scope::Edit);
+        assert_eq!(Action::EditToggle.scope(), Scope::Video);
+    }
+
+    #[test]
+    fn the_editor_keys_apply_only_while_editing() {
+        let video = Ctx {
+            has_media: true,
+            ..Ctx::default()
+        };
+        let editing = Ctx {
+            editing: true,
+            ..video
+        };
+        assert!(Action::EditToggle.applies(&video));
+        assert!(!Action::EditSplit.applies(&video));
+        assert!(Action::EditSplit.applies(&editing) && Action::EditUndo.applies(&editing));
+        // The player's own keys keep working while editing.
+        assert!(Action::PlayPause.applies(&editing) && Action::FrameForward.applies(&editing));
     }
 
     #[test]

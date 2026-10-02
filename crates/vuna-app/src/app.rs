@@ -251,6 +251,8 @@ pub struct App {
     device_cursor: usize,
     /// The volume list's generation this window's pages were last built for.
     volume_generation: u64,
+    /// The video editor of this window (phase E4, `edit_host`).
+    pub(crate) video_edit: crate::edit_host::VideoEditSlot,
 }
 
 /// The user's home folder.
@@ -387,6 +389,7 @@ impl App {
             view: Default::default(),
             device_cursor: devices::log_len(),
             volume_generation: crate::volumes::generation(),
+            video_edit: Default::default(),
         })
     }
 
@@ -485,6 +488,7 @@ impl App {
         self.sync_live();
         self.rest_tabs();
         self.photo_sync();
+        self.video_edit_sync();
         self.publish_status();
         self.open_search_result_when_ready();
         self.report_open_tabs();

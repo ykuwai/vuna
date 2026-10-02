@@ -70,6 +70,7 @@ pub fn build(
     let controls_timer = events::controls_timer(&app);
     callbacks::wire(&ui, &app);
     photoview::wire(&ui, &app);
+    crate::edit_host::wire_video_edit(&ui, &app);
     events::title_bar(&ui, id);
     prefs::mcp_setup(&ui, shared);
     prefs::wire(&ui, &app, shared);
