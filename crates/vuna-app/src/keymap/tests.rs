@@ -139,10 +139,14 @@ fn documented(mac: bool) -> Vec<Case> {
         case("l", NONE, PHOTO, Action::PhotoNext),
         case(&key(SlintKey::PageDown), NONE, PHOTO, Action::PhotoNext),
         case("N", SHIFT, PHOTO, Action::PhotoNext),
+        case("n", NONE, PHOTO, Action::PhotoNext),
+        case(" ", NONE, PHOTO, Action::PhotoNext),
         case(&key(SlintKey::LeftArrow), NONE, PHOTO, Action::PhotoPrev),
         case("j", NONE, PHOTO, Action::PhotoPrev),
         case(&key(SlintKey::PageUp), NONE, PHOTO, Action::PhotoPrev),
         case("P", SHIFT, PHOTO, Action::PhotoPrev),
+        case("p", NONE, PHOTO, Action::PhotoPrev),
+        case(" ", SHIFT, PHOTO, Action::PhotoPrev),
         case(&key(SlintKey::Home), NONE, PHOTO, Action::PhotoFirst),
         case(&key(SlintKey::End), NONE, PHOTO, Action::PhotoLast),
         case("+", NONE, PHOTO, Action::PhotoZoomIn),
@@ -165,7 +169,6 @@ fn documented(mac: bool) -> Vec<Case> {
             PHOTO,
             Action::PhotoPanRight,
         ),
-        case(" ", NONE, PHOTO, Action::PhotoPlay),
         case("k", NONE, PHOTO, Action::PhotoPlay),
         case("c", NONE, PHOTO, Action::PhotoCopy),
         case("O", SHIFT, PHOTO, Action::PhotoOpenExternal),
@@ -263,7 +266,7 @@ fn a_photo_tab_has_its_own_keys_and_none_of_the_videos() {
     );
     assert_eq!(
         press(&map, " ", NONE, &PHOTO, false),
-        Class::Act(Action::PhotoPlay)
+        Class::Act(Action::PhotoNext)
     );
     // Nothing of the player runs on a photo: no mute, no seek digits, no speed, no bookmark.
     for text in ["m", "<", ">", "b", "s", "a", ",", "."] {
