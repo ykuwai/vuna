@@ -683,6 +683,7 @@ impl App {
                     kind,
                     location,
                     overlay_photo: if active { self.overlay_status() } else { None },
+                    selected: if active { self.selection_count() } else { 0 },
                 })
                 .collect(),
             windows: Vec::new(),

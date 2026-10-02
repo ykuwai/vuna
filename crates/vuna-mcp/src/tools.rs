@@ -102,7 +102,8 @@ impl VunaServer {
         in percent. `browse_tabs` lists the \
         tabs that show a page instead of a video (kind `browse`, `page` `home`, `library`, \
         `history`, `favorites`, `duplicates`, `folder`, `playlist` or `search`, and the location; \
-        a photo floating over the page has its fields in `overlay_photo`). vuna can have several windows: every \
+        a photo floating over the page has its fields in `overlay_photo`, and `selected` counts the \
+        cards picked on it, without saying which). vuna can have several windows: every \
         tab names its `window`, and `windows` lists them (`active` is the window used last, whose \
         tab in front gets the commands that name no tab). Tab ids are unique across windows. Pass \
         `tab` to get just that video tab.",
@@ -129,6 +130,9 @@ impl VunaServer {
                             "page": b.kind.as_str(),
                             "location": b.location,
                         });
+                        if b.selected > 0 {
+                            tab["selected"] = json!(b.selected);
+                        }
                         if let Some(photo) = &b.overlay_photo {
                             tab["overlay_photo"] = json!({
                                 "kind": "photo",
