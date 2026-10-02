@@ -25,14 +25,24 @@ It plays almost any format at full quality, with the video drawn in the same win
 
 ## ✨ Features
 
-- **Watch like on YouTube.** The same keys and layout, a seek bar that previews the frame under the pointer, chapters from the file, your bookmarks or detected scene changes, subtitles, audio tracks, speed and frame stepping. Playback resumes where you stopped, and autoplay follows the folder, playlist or search results you came from.
-- **Videos and photos together.** A folder shows its videos and photos in one tidy layout, with the whole picture visible whatever its shape. Photos open in a floating viewer with zoom, rotation and a side list of the folder. JPEG, PNG, WebP, GIF, HEIC and more are supported. Thumbnails resize with one control.
-- **Folders are channels.** Add the folders you use and they appear in the sidebar. vuna never scans a folder you have not added. You can search them, sort them, pull in everything below a folder, or run a command palette (`Ctrl+K`) that finds commands, tabs, folders and files.
-- **Tabs and windows.** Open videos and pages as browser-style tabs, keep audio playing in the background, and drag a tab out into its own window.
-- **Bookmarks that stay attached.** Bookmarks, favorites, resume positions and history follow a fingerprint of the file, so they survive a move or a rename. The duplicates page finds identical copies and suggests which to keep.
-- **Safe by design.** vuna never deletes anything for good. Removing a file sends it to the system trash after you confirm.
-- **Yours to shape.** Every keyboard shortcut can be changed, turned off or extended. Light and dark themes, accent colours, UI zoom, and an English or Japanese interface.
-- **Camcorder friendly.** AVCHD, HDV, DV and XAVC S footage plays and lists like any other video, with interlaced footage deinterlaced for you.
+### Watch
+
+- The same keys and layout as YouTube, with a seek bar that previews the frame under the pointer.
+- Chapters from the file, from your bookmarks or from detected scene changes, plus subtitles, audio tracks, speed and frame stepping.
+- Playback resumes where you stopped, and autoplay follows the folder, playlist or search results you came from.
+- Camcorder footage such as AVCHD, HDV, DV and XAVC S plays like any other video.
+
+### Browse
+
+- Videos and photos share one library. A folder shows both in a tidy layout with every picture fully visible, and photos open in a floating viewer.
+- Folders are channels. Add the ones you use and they appear in the sidebar. vuna never scans a folder you have not added.
+- Browser-style tabs, with windows you can drag a tab out into, and a command palette (`Ctrl+K`) for everything else.
+
+### Keep
+
+- Bookmarks, favorites and resume positions follow a fingerprint of the file, so they survive a move or a rename. The duplicates page finds identical copies and suggests which to keep.
+- vuna never deletes anything for good. Removing a file sends it to the system trash after you confirm.
+- Every shortcut can be changed. Light and dark themes, accent colours, UI zoom, and an English or Japanese interface.
 
 <p align="center">
   <img src="docs/images/home-dark.png" alt="The Home page with recently watched videos and the folder list in the sidebar" width="49%">
