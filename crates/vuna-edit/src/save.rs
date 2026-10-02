@@ -259,9 +259,12 @@ pub fn can_replace(original: &Path, format: OutputFormat) -> bool {
 /// the original is where it was. If the trash refuses (a removable volume, no trash), nothing is
 /// changed ([`Error::Trash`]). If the name cannot be taken after the trash step, the new picture
 /// is kept as an edited copy and [`Error::Stranded`] says where it is.
+///
+/// The picture is taken by value and let go once encoded, so the check's decode does not sit
+/// beside it in memory.
 pub fn replace_original(
     original: &Path,
-    image: &RgbaImage,
+    image: RgbaImage,
     options: &SaveOptions,
     trash: impl FnOnce(&Path) -> std::result::Result<(), String>,
 ) -> Result<PathBuf> {
@@ -271,7 +274,9 @@ pub fn replace_original(
         ));
     }
     let (dir, stem) = dir_and_stem(original)?;
-    let bytes = encode_for(original, image, options)?;
+    let bytes = encode_for(original, &image, options)?;
+    let size = image.size();
+    drop(image);
     let name = original
         .file_name()
         .ok_or_else(|| Error::Encode("the original has no file name".into()))?
@@ -282,7 +287,7 @@ pub fn replace_original(
     drop(file);
     let checked = written.map_err(Error::from).and_then(|()| {
         let back = vuna_image::decode_bytes(&bytes, &DecodeOptions::default())?;
-        if (back.width, back.height) == image.size() {
+        if (back.width, back.height) == size {
             Ok(())
         } else {
             Err(Error::Encode("the new file did not read back whole".into()))
@@ -521,7 +526,7 @@ mod tests {
         let new = picture(6, 4);
         let out = replace_original(
             &original,
-            &new,
+            new,
             &SaveOptions::new(OutputFormat::Png),
             bin_trash(bin.path()),
         )
@@ -546,7 +551,7 @@ mod tests {
         let old = std::fs::read(&original).unwrap();
         let err = replace_original(
             &original,
-            &picture(6, 4),
+            picture(6, 4),
             &SaveOptions::new(OutputFormat::Png),
             |_| Err("no trash on this volume".into()),
         )
@@ -557,7 +562,7 @@ mod tests {
         // Another file type is refused before anything is written.
         let err = replace_original(
             &original,
-            &picture(6, 4),
+            picture(6, 4),
             &SaveOptions::new(OutputFormat::Jpeg),
             |_| panic!("must not trash"),
         )
@@ -574,7 +579,7 @@ mod tests {
         // A trash that "moves" the original but something else takes the name at once.
         let err = replace_original(
             &original,
-            &picture(3, 3),
+            picture(3, 3),
             &SaveOptions::new(OutputFormat::Png),
             |p: &Path| {
                 std::fs::write(p, b"someone else").map_err(|e| e.to_string())?;

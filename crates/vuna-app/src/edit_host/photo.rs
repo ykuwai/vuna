@@ -1064,7 +1064,7 @@ fn save_edit(path: &Path, ops: &[EditOp], format: OutputFormat, replace: bool) -
     let out = vuna_edit::apply_ops(full, ops);
     let options = SaveOptions::new(format);
     let result = if replace {
-        vuna_edit::replace_original(path, &out, &options, |p| {
+        vuna_edit::replace_original(path, out, &options, |p| {
             use vuna_library::Trasher;
             crate::dupes::TrashCan.send_to_trash(p)
         })
