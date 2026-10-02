@@ -25,7 +25,18 @@ impl App {
             return None;
         }
         let index = usize::try_from(drag.get_index()).ok()?;
-        let entry = self.home_entry(Section::from_i32(drag.get_section())?, index)?;
+        let section = Section::from_i32(drag.get_section())?;
+        let entry = self.home_entry(section, index)?;
+        // One of several picked cards: all the picked files go along.
+        if section == Section::PageGrid
+            && let Some(paths) = self.carried_selection(&entry.path)
+            && !paths.is_empty()
+        {
+            return Some(Carried {
+                thumbnail: entry.thumbnail.clone().filter(|p| p.is_file()),
+                paths,
+            });
+        }
         entry.path.is_file().then(|| Carried {
             thumbnail: entry.thumbnail.clone().filter(|p| p.is_file()),
             paths: vec![entry.path],

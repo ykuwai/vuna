@@ -88,6 +88,42 @@ export global Strings {
         return @tr("Already in “{}”", name);
     }
     out property <string> removed-from-playlist: @tr("Removed from playlist");
+    // Several picked cards (see selection.slint): what the menu's heading and the notes say.
+    out property <string> paths-copied: @tr("Copied the paths");
+    public pure function picked-summary(videos: int, photos: int) -> string {
+        return videos > 0 && photos > 0 ? @tr("{} videos and {} photos selected", videos, photos) : @tr("{} selected", videos + photos);
+    }
+    public pure function picked-trash-question(videos: int, photos: int) -> string {
+        return videos > 0 && photos > 0 ? @tr("Move {} videos and {} photos to the trash?", videos, photos) : @tr("Move these {} files to the trash?", videos + photos);
+    }
+    public pure function picked-queued(count: int, next: bool, photos: int) -> string {
+        let head = next ? @tr("{} videos play next", count) : @tr("Added {} videos to the queue", count);
+        return photos > 0 ? @tr("{} ({} photos left out)", head, photos) : head;
+    }
+    public pure function picked-to-playlist(name: string, added: int, already: int, photos: int) -> string {
+        if added == 0 {
+            return photos > 0 ? @tr("{} ({} photos left out)", @tr("Already in “{}”", name), photos) : @tr("Already in “{}”", name);
+        }
+        if already > 0 && photos > 0 {
+            return @tr("Added {} videos to “{}” ({} were already in it, {} photos left out)", added, name, already, photos);
+        }
+        if already > 0 {
+            return @tr("Added {} videos to “{}” ({} were already in it)", added, name, already);
+        }
+        if photos > 0 {
+            return @tr("{} ({} photos left out)", @tr("Added {} videos to “{}”", added, name), photos);
+        }
+        return @tr("Added {} videos to “{}”", added, name);
+    }
+    public pure function picked-favorited(count: int, photos: int) -> string {
+        return photos > 0 ? @tr("{} ({} photos left out)", @tr("Added {} videos to favorites", count), photos) : @tr("Added {} videos to favorites", count);
+    }
+    public pure function picked-trashed(sent: int, kept: int) -> string {
+        if sent == 0 {
+            return @tr("Nothing was moved to the trash. Files open in a tab and files on a removable drive stay where they are.");
+        }
+        return kept > 0 ? @tr("Moved {} files to the trash. {} could not be moved and stay where they are.", sent, kept) : @tr("Moved {} files to the trash", sent);
+    }
     out property <string> folder-added: @tr("Added to your folders");
     // The note when the whole UI is zoomed, e.g. "Zoom 125%".
     public pure function zoom-note(percent: int) -> string {

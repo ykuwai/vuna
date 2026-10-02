@@ -38,6 +38,14 @@ export component NavTouch inherits ClickArea {
     in property <bool> menu-enabled: true;
     // Ctrl (⌘) was held when the button went down.
     property <bool> new-tab-click;
+    // A card of a list whose cards can be picked (see selection.slint): Ctrl (⌘) and a click
+    // take it or leave it, Shift and a click pick the span to it, and while cards are being
+    // picked (`picking`) a plain click picks too and a double click opens. A middle click
+    // still opens in the background.
+    in property <bool> pickable;
+    in property <bool> picking;
+    callback pick(int);
+    property <bool> span-click;
     function background() {
         if root.intent {
             ClickIntent.background = true;
@@ -47,11 +55,20 @@ export component NavTouch inherits ClickArea {
     }
     clicked => {
         let new-tab = root.new-tab-click;
+        let span = root.span-click;
         root.new-tab-click = false;
+        root.span-click = false;
         if root.swallow {
+        } else if root.pickable && (new-tab || span || root.picking) {
+            root.pick(span ? 1 : 0);
         } else if new-tab {
             root.background();
         } else {
+            root.activated();
+        }
+    }
+    double-clicked => {
+        if root.pickable && root.picking && !root.swallow {
             root.activated();
         }
     }
@@ -59,6 +76,7 @@ export component NavTouch inherits ClickArea {
         root.pointer(e);
         if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
             root.new-tab-click = e.modifiers.control || e.modifiers.meta;
+            root.span-click = e.modifiers.shift;
         }
         if e.button == PointerEventButton.middle && e.kind == PointerEventKind.up && root.middle-opens {
             root.background();

@@ -71,6 +71,11 @@ fn handle_key(app: &mut App, text: &str, ctrl: bool, shift: bool, alt: bool, met
             if !ctrl && !alt && !meta && app.dupe_key(&cased(text, shift)) {
                 return true;
             }
+            // Delete (and the Finder's Cmd+Backspace) asks to move the picked cards to the
+            // trash. Plain Delete is no shortcut of the keymap: it belongs to text fields.
+            if is_trash_key(text, ctrl, shift, alt, meta) && app.ask_trash_selection() {
+                return true;
+            }
             match class {
                 Class::Act(action) => {
                     perform(app, action);
@@ -80,6 +85,17 @@ fn handle_key(app: &mut App, text: &str, ctrl: bool, shift: bool, alt: bool, met
             }
         }
     }
+}
+
+/// Delete, or ⌘+Backspace on a Mac (as in the Finder; Slint reports ⌘ as Ctrl there).
+fn is_trash_key(text: &str, ctrl: bool, shift: bool, alt: bool, meta: bool) -> bool {
+    const DELETE: &str = "\u{7f}";
+    const BACKSPACE: &str = "\u{8}";
+    if alt || shift {
+        return false;
+    }
+    (text == DELETE && !ctrl && !meta)
+        || (cfg!(target_os = "macos") && text == BACKSPACE && (ctrl || meta))
 }
 
 /// Runs `action` as a menu item chosen with the pointer does: no key was pressed, so none of the
@@ -201,6 +217,7 @@ fn perform(app: &mut App, action: Action) {
         A::ScrollBottom => app.scroll_key(ScrollKind::Bottom),
         A::ScrollLineUp => app.scroll_key(ScrollKind::LineUp),
         A::ScrollLineDown => app.scroll_key(ScrollKind::LineDown),
+        A::SelectAll => app.select_all(),
         A::CopyPath => app.copy_current_path(),
         A::ThemeToggle => app.toggle_theme(),
         A::ReopenTab => app.reopen_closed_tab(),
@@ -318,6 +335,8 @@ fn escape(app: &mut App) -> bool {
     {
         // The results page's filter panel or sort menu (D-059): closes before the page does.
         ui.global::<FilterState>().invoke_close_all();
+    } else if app.clear_selection() {
+        // Picked cards are let go before the page's own Esc (the search) does anything.
     } else if app.on_search_page() {
         app.search_cancel();
     } else if ui.window().is_fullscreen() {

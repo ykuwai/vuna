@@ -7,6 +7,7 @@ import { RenameField } from "renamefield.slint";
 import { CardLayout, Ease, Theme, WindowResize } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
 import { RecentItem } from "types.slint";
+import { PickCheck, PickRing, Selection } from "selection.slint";
 import { VideoThumb } from "thumb.slint";
 
 // A YouTube-style card: thumbnail with watched bar and duration, title and a detail line.
@@ -37,9 +38,12 @@ export component RecentCard inherits Rectangle {
     // Its title is being renamed in place (see CardEdit).
     property <bool> renaming: CardEdit.is-for(root.item.path, root.section);
     property <bool> previewing: PreviewState.ready && PreviewState.key == "\{root.section}:\{root.index}";
+    // Picked with others (see selection.slint): a ring and a check on the picture.
+    property <bool> pickable: Selection.can(root.section) && root.interactive && !root.lifted;
+    property <bool> picked: root.pickable && Selection.on(root.item.path, root.section);
     // Every touch area of the card: moving between them keeps the preview going. Also read by
     // CardGrid, which fades a card marked "not interested" until it is pointed at.
-    out property <bool> hovered: card-ta.has-hover || remove-btn.hovered || bar-ta.has-hover || mute-btn.hovered || cc-btn.hovered;
+    out property <bool> hovered: card-ta.has-hover || remove-btn.hovered || bar-ta.has-hover || mute-btn.hovered || cc-btn.hovered || check.hovered;
     // The pointer is on the preview's seek bar: it thickens and the mini window shows.
     property <bool> bar-hot: root.previewing && bar-ta.has-hover;
     // Like YouTube: while the preview just plays, a thin translucent line flush with the bottom
@@ -82,6 +86,11 @@ export component RecentCard inherits Rectangle {
         intent: true;
         swallow: root.dragging || root.carrying || root.dropped;
         mouse-cursor: root.dragging ? MouseCursor.grabbing : MouseCursor.pointer;
+        pickable: root.pickable;
+        picking: Selection.picking(root.section);
+        pick(how) => {
+            Selection.pick(root.section, root.index, how);
+        }
         activated => {
             root.clicked();
         }
@@ -182,7 +191,7 @@ export component RecentCard inherits Rectangle {
         // steps aside while the card previews.
         if root.item.copies >= 2: Badge {
             size: BadgeSize.large;
-            x: 8px;
+            x: check.opacity > 0 ? 40px : 8px;
             y: 8px;
             border-radius: Theme.radius-tiny;
             opacity: root.previewing ? 0 : 1;
@@ -196,6 +205,18 @@ export component RecentCard inherits Rectangle {
             icon: Icons.image;
             x: 8px;
             y: parent.height - self.height - 10px;
+        }
+        PickRing {
+            border-radius: Theme.radius-card;
+            on: root.picked;
+        }
+        check := PickCheck {
+            x: 8px;
+            y: 8px;
+            list: root.section;
+            index: root.index;
+            on: root.picked;
+            shown: root.pickable && (root.hovered || Selection.picking(root.section));
         }
         // The preview's seek bar (see bar-inset).
         Rectangle {
@@ -667,7 +688,10 @@ export component SearchRow inherits Rectangle {
     }
 
     property <bool> previewing: PreviewState.ready && PreviewState.key == "-2:\{root.index}";
-    property <bool> hovered: ta.has-hover;
+    property <bool> hovered: ta.has-hover || check.hovered;
+    // Picked with others (see selection.slint).
+    property <bool> pickable: Selection.can(-2);
+    property <bool> picked: root.pickable && Selection.on(root.item.path, -2);
     // Its title is being renamed in place (see CardEdit); a result is a card of the page's grid.
     property <bool> renaming: CardEdit.is-for(root.item.path, -2);
     PreviewGate {
@@ -693,6 +717,11 @@ export component SearchRow inherits Rectangle {
     ta := NavTouch {
         enabled: !root.renaming;
         intent: true;
+        pickable: root.pickable;
+        picking: Selection.picking(-2);
+        pick(how) => {
+            Selection.pick(-2, root.index, how);
+        }
         activated => {
             root.clicked();
         }
@@ -726,6 +755,18 @@ export component SearchRow inherits Rectangle {
                 image-fit: fill;
                 opacity: root.previewing ? 1 : 0;
                 animate opacity { duration: Theme.hover; easing: Ease.decelerate; }
+            }
+            PickRing {
+                border-radius: Theme.radius-panel;
+                on: root.picked;
+            }
+            check := PickCheck {
+                x: 8px;
+                y: 8px;
+                list: -2;
+                index: root.index;
+                on: root.picked;
+                shown: root.pickable && (root.hovered || Selection.picking(-2));
             }
         }
         VerticalLayout {

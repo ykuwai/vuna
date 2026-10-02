@@ -1,0 +1,559 @@
+//! Picking several cards of a listing at once, the way a file manager does: Ctrl (⌘) and a
+//! click to take or leave one card, Shift and a click for every card between the last one
+//! clicked and this one, Ctrl+A for all of them, Esc to let them go.
+//!
+//! The picked cards are known by their files, not by their places in the list, so a list that
+//! is sorted again, refreshed by the file watcher or laid out anew keeps them, and a file that
+//! leaves the list simply drops out ([`Selection::retain_listed`]). Memory follows what is
+//! picked, never the length of the list: a folder of 50,000 files with three picked holds
+//! three paths. The window learns what is picked by asking for the cards it draws (see
+//! `ui/selection.slint`), so nothing per card is made for "select all".
+//!
+//! Nothing here touches the window or the disk: the list is passed in, in the order it is
+//! shown, with how much of it is in view (`visible`: the cards folded away as "not interested"
+//! take part only while their fold is open).
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+
+/// What a picked card is: the bar counts the two apart and offers what fits them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum Kind {
+    Video,
+    Photo,
+}
+
+/// A card of the list the selection is made in.
+pub trait Listed {
+    fn path(&self) -> &Path;
+    fn kind(&self) -> Kind;
+}
+
+impl Listed for crate::home::VideoEntry {
+    fn path(&self) -> &Path {
+        &self.path
+    }
+    fn kind(&self) -> Kind {
+        match self.kind {
+            crate::photo::EntryKind::Video => Kind::Video,
+            crate::photo::EntryKind::Photo => Kind::Photo,
+        }
+    }
+}
+
+/// The picked cards of one listing.
+#[derive(Clone, Debug, Default)]
+pub struct Selection {
+    picked: HashMap<PathBuf, Kind>,
+    videos: usize,
+    /// The card a Shift+click spans from: the last one clicked without Shift.
+    anchor: Option<PathBuf>,
+    /// What was picked when the anchor was set. A Shift+click picks this and the span, so a
+    /// second Shift+click moves the end of the span instead of adding to it.
+    base: HashMap<PathBuf, Kind>,
+}
+
+impl Selection {
+    pub fn is_empty(&self) -> bool {
+        self.picked.is_empty()
+    }
+
+    pub fn len(&self) -> usize {
+        self.picked.len()
+    }
+
+    /// How many videos and how many photos are picked.
+    pub fn counts(&self) -> (usize, usize) {
+        (self.videos, self.picked.len() - self.videos)
+    }
+
+    pub fn contains(&self, path: &Path) -> bool {
+        self.picked.contains_key(path)
+    }
+
+    pub fn clear(&mut self) {
+        self.picked.clear();
+        self.videos = 0;
+        self.anchor = None;
+        self.base.clear();
+    }
+
+    fn set(&mut self, picked: HashMap<PathBuf, Kind>) {
+        self.videos = picked.values().filter(|k| **k == Kind::Video).count();
+        self.picked = picked;
+    }
+
+    fn anchor_at(&mut self, path: Option<PathBuf>) {
+        self.anchor = path;
+        self.base = self.picked.clone();
+    }
+
+    /// Ctrl+click, the round check of a card, or a plain click while picking: takes the card
+    /// at `at` or leaves it, and spans from it next time.
+    pub fn toggle<T: Listed>(&mut self, list: &[T], at: usize) {
+        let Some(card) = list.get(at) else { return };
+        let path = card.path().to_path_buf();
+        if self.picked.remove(&path).is_some() {
+            if card.kind() == Kind::Video {
+                self.videos -= 1;
+            }
+        } else {
+            if card.kind() == Kind::Video {
+                self.videos += 1;
+            }
+            self.picked.insert(path.clone(), card.kind());
+        }
+        self.anchor_at(Some(path));
+    }
+
+    /// Only the card at `at`: a right click on a card that was not picked.
+    pub fn only<T: Listed>(&mut self, list: &[T], at: usize) {
+        let Some(card) = list.get(at) else { return };
+        let path = card.path().to_path_buf();
+        self.set(HashMap::from([(path.clone(), card.kind())]));
+        self.anchor_at(Some(path));
+    }
+
+    /// Shift+click: what was picked when the anchor was set, and every card from the anchor to
+    /// the one at `at`, in the order shown (across rows, and into the fold while it is open).
+    /// Without an anchor in view, the card is added and becomes the anchor.
+    pub fn extend<T: Listed>(&mut self, list: &[T], visible: usize, at: usize) {
+        let visible = visible.min(list.len());
+        if at >= visible {
+            return;
+        }
+        let from = self
+            .anchor
+            .as_deref()
+            .and_then(|a| list[..visible].iter().position(|e| e.path() == a));
+        let Some(from) = from else {
+            self.toggle_on(list, at);
+            return;
+        };
+        let (lo, hi) = (from.min(at), from.max(at));
+        let mut picked = self.base.clone();
+        picked.extend(
+            list[lo..=hi]
+                .iter()
+                .map(|e| (e.path().to_path_buf(), e.kind())),
+        );
+        self.set(picked);
+    }
+
+    /// Picks the card at `at` (if it is not already) and anchors there.
+    fn toggle_on<T: Listed>(&mut self, list: &[T], at: usize) {
+        if list.get(at).is_some_and(|e| !self.contains(e.path())) {
+            self.toggle(list, at);
+        } else if let Some(e) = list.get(at) {
+            self.anchor_at(Some(e.path().to_path_buf()));
+        }
+    }
+
+    /// Ctrl+A: every card in view.
+    pub fn all<T: Listed>(&mut self, list: &[T], visible: usize) {
+        let visible = visible.min(list.len());
+        self.set(
+            list[..visible]
+                .iter()
+                .map(|e| (e.path().to_path_buf(), e.kind()))
+                .collect(),
+        );
+        self.anchor_at(None);
+    }
+
+    /// The list changed: the files that left it drop out, silently. Returns whether any did.
+    /// Only the picked files are looked at, so this costs a pass over the list and nothing in
+    /// proportion to it.
+    pub fn retain_listed<T: Listed>(&mut self, list: &[T]) -> bool {
+        if self.picked.is_empty() {
+            return false;
+        }
+        let mut seen: HashMap<PathBuf, Kind> = HashMap::with_capacity(self.picked.len());
+        for e in list {
+            if let Some(k) = self.picked.get(e.path()) {
+                seen.insert(e.path().to_path_buf(), *k);
+            }
+        }
+        if seen.len() == self.picked.len() {
+            return false;
+        }
+        self.base.retain(|p, _| seen.contains_key(p));
+        if self
+            .anchor
+            .as_deref()
+            .is_some_and(|a| list.iter().all(|e| e.path() != a))
+        {
+            self.anchor = None;
+        }
+        self.set(seen);
+        true
+    }
+
+    /// The picked files in the order the list shows them.
+    pub fn ordered<T: Listed>(&self, list: &[T]) -> Vec<(PathBuf, Kind)> {
+        list.iter()
+            .filter_map(|e| {
+                let k = self.picked.get(e.path())?;
+                Some((e.path().to_path_buf(), *k))
+            })
+            .collect()
+    }
+}
+
+/// Why a button of the bar cannot be used for what is picked.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Blocked {
+    /// Only photos are picked: playlists, the queue and the favorites hold videos (D-112).
+    PhotosOnly,
+    /// Nothing is playing, so there is no queue to add to.
+    NothingPlaying,
+}
+
+/// What the bar's buttons can do for what is picked: `None` is usable.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Offer {
+    pub playlist: Option<Blocked>,
+    pub queue: Option<Blocked>,
+    pub favorite: Option<Blocked>,
+    /// The trash takes videos and photos alike; files that cannot go are refused when asked.
+    pub trash: Option<Blocked>,
+}
+
+/// The bar's buttons for `videos` videos and `photos` photos picked, with a player open or not.
+pub fn offer(videos: usize, photos: usize, playing: bool) -> Offer {
+    let video_only = (videos == 0 && photos > 0).then_some(Blocked::PhotosOnly);
+    Offer {
+        playlist: video_only,
+        queue: video_only.or((!playing).then_some(Blocked::NothingPlaying)),
+        favorite: video_only,
+        trash: None,
+    }
+}
+
+/// What a move to the trash would do with the picked files, decided when it is confirmed.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TrashPlan {
+    pub send: Vec<PathBuf>,
+    /// On a removable volume: the OS has no trash there (D-082), so they stay.
+    pub removable: usize,
+    /// Open in a tab of some window: they stay (as on the duplicates page).
+    pub open: usize,
+    /// Not there any more.
+    pub missing: usize,
+}
+
+/// Sorts `paths` into those that may go to the trash and those that stay, and why.
+pub fn trash_plan(
+    paths: &[PathBuf],
+    removable: impl Fn(&Path) -> bool,
+    open: impl Fn(&Path) -> bool,
+    exists: impl Fn(&Path) -> bool,
+) -> TrashPlan {
+    let mut plan = TrashPlan::default();
+    for p in paths {
+        if !exists(p) {
+            plan.missing += 1;
+        } else if removable(p) {
+            plan.removable += 1;
+        } else if open(p) {
+            plan.open += 1;
+        } else {
+            plan.send.push(p.clone());
+        }
+    }
+    plan
+}
+
+/// The videos of what is picked, in order, and how many photos were left out (playlists, the
+/// queue and the favorites hold videos).
+pub fn videos_of(picked: &[(PathBuf, Kind)]) -> (Vec<PathBuf>, usize) {
+    let videos: Vec<PathBuf> = picked
+        .iter()
+        .filter(|(_, k)| *k == Kind::Video)
+        .map(|(p, _)| p.clone())
+        .collect();
+    let photos = picked.len() - videos.len();
+    (videos, photos)
+}
+
+/// The folder to show in the file manager for several files: the one they share, else the
+/// folder of the first.
+pub fn common_folder(paths: &[PathBuf]) -> Option<PathBuf> {
+    let first = paths.first()?.parent()?.to_path_buf();
+    if paths.iter().all(|p| p.parent() == Some(first.as_path())) {
+        return Some(first);
+    }
+    let mut common = first.clone();
+    for p in &paths[1..] {
+        while !p.starts_with(&common) {
+            if !common.pop() {
+                return Some(first);
+            }
+        }
+    }
+    // A shared root says nothing: the first file's own folder is more useful.
+    if common.parent().is_none() {
+        Some(first)
+    } else {
+        Some(common)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    struct Card(PathBuf, Kind);
+
+    impl Listed for Card {
+        fn path(&self) -> &Path {
+            &self.0
+        }
+        fn kind(&self) -> Kind {
+            self.1
+        }
+    }
+
+    /// `v` for a video, `p` for a photo, named by their place.
+    fn list(kinds: &str) -> Vec<Card> {
+        kinds
+            .chars()
+            .enumerate()
+            .map(|(i, c)| {
+                let kind = if c == 'p' { Kind::Photo } else { Kind::Video };
+                Card(PathBuf::from(format!("/f/{i:03}")), kind)
+            })
+            .collect()
+    }
+
+    fn names(s: &Selection, list: &[Card]) -> Vec<usize> {
+        s.ordered(list)
+            .iter()
+            .map(|(p, _)| list.iter().position(|c| c.0 == *p).unwrap())
+            .collect()
+    }
+
+    #[test]
+    fn a_ctrl_click_takes_a_card_and_a_second_one_leaves_it() {
+        let l = list("vvpv");
+        let mut s = Selection::default();
+        s.toggle(&l, 1);
+        s.toggle(&l, 2);
+        assert_eq!(names(&s, &l), [1, 2]);
+        assert_eq!(s.counts(), (1, 1));
+        s.toggle(&l, 1);
+        assert_eq!(names(&s, &l), [2]);
+        assert_eq!(s.counts(), (0, 1));
+        s.toggle(&l, 2);
+        assert!(s.is_empty());
+        // Out of the list: nothing.
+        s.toggle(&l, 99);
+        assert!(s.is_empty());
+    }
+
+    #[test]
+    fn a_shift_click_spans_from_the_anchor_either_way_and_moves_its_end() {
+        let l = list("vvvvvvvvvv");
+        let mut s = Selection::default();
+        s.toggle(&l, 3);
+        s.extend(&l, l.len(), 6);
+        assert_eq!(names(&s, &l), [3, 4, 5, 6]);
+        // Again from the same anchor: the span moves, it does not pile up.
+        s.extend(&l, l.len(), 1);
+        assert_eq!(names(&s, &l), [1, 2, 3]);
+    }
+
+    #[test]
+    fn a_span_keeps_what_was_picked_before_the_anchor() {
+        let l = list("vvvvvvvvvv");
+        let mut s = Selection::default();
+        s.toggle(&l, 0);
+        s.toggle(&l, 5);
+        s.extend(&l, l.len(), 7);
+        assert_eq!(names(&s, &l), [0, 5, 6, 7]);
+        s.extend(&l, l.len(), 6);
+        assert_eq!(names(&s, &l), [0, 5, 6]);
+    }
+
+    #[test]
+    fn a_shift_click_with_nothing_to_span_from_takes_the_card_alone() {
+        let l = list("vvvv");
+        let mut s = Selection::default();
+        s.extend(&l, l.len(), 2);
+        assert_eq!(names(&s, &l), [2]);
+        // It is the anchor now.
+        s.extend(&l, l.len(), 0);
+        assert_eq!(names(&s, &l), [0, 1, 2]);
+    }
+
+    #[test]
+    fn a_span_crosses_rows_and_kinds_in_the_order_shown_after_a_new_sort() {
+        // Rows are only how the window lays the list out; the span is over the list.
+        let mut l = list("vpvpvpvp");
+        let mut s = Selection::default();
+        s.toggle(&l, 1);
+        // Sorted the other way round: the anchor is found where it is now.
+        l.reverse();
+        let anchor_now = l.iter().position(|c| c.0 == Path::new("/f/001")).unwrap();
+        assert_eq!(anchor_now, 6);
+        s.extend(&l, l.len(), 3);
+        assert_eq!(s.len(), 4);
+        assert_eq!(s.counts(), (2, 2));
+        assert_eq!(names(&s, &l), [3, 4, 5, 6]);
+    }
+
+    #[test]
+    fn the_fold_takes_part_only_while_it_is_open() {
+        // The last two are folded away as not interested.
+        let l = list("vvvvvv");
+        let mut s = Selection::default();
+        s.all(&l, 4);
+        assert_eq!(names(&s, &l), [0, 1, 2, 3]);
+        s.clear();
+        s.toggle(&l, 2);
+        // A click in the closed fold cannot happen; a span to it is ignored.
+        s.extend(&l, 4, 5);
+        assert_eq!(names(&s, &l), [2]);
+        // Open: the span runs into it.
+        s.extend(&l, 6, 5);
+        assert_eq!(names(&s, &l), [2, 3, 4, 5]);
+        s.all(&l, 6);
+        assert_eq!(s.len(), 6);
+    }
+
+    #[test]
+    fn select_all_and_clear() {
+        let l = list("vvpp");
+        let mut s = Selection::default();
+        s.all(&l, l.len());
+        assert_eq!(s.counts(), (2, 2));
+        s.toggle(&l, 0);
+        assert_eq!(names(&s, &l), [1, 2, 3]);
+        s.clear();
+        assert!(s.is_empty() && s.counts() == (0, 0));
+    }
+
+    #[test]
+    fn a_right_click_on_a_card_not_picked_picks_only_it() {
+        let l = list("vvvv");
+        let mut s = Selection::default();
+        s.all(&l, 4);
+        s.only(&l, 2);
+        assert_eq!(names(&s, &l), [2]);
+        s.extend(&l, 4, 3);
+        assert_eq!(names(&s, &l), [2, 3]);
+    }
+
+    #[test]
+    fn files_that_leave_the_list_drop_out_and_the_rest_survive_a_refresh() {
+        let l = list("vvpvp");
+        let mut s = Selection::default();
+        s.toggle(&l, 1);
+        s.toggle(&l, 2);
+        s.toggle(&l, 4);
+        // The same files again, in another order: nothing changes.
+        let mut again = list("vvpvp");
+        again.reverse();
+        assert!(!s.retain_listed(&again));
+        assert_eq!(s.len(), 3);
+        // Two of them are gone (moved to the trash, renamed elsewhere).
+        let fewer: Vec<Card> = list("vvpvp")
+            .into_iter()
+            .filter(|c| c.0 != Path::new("/f/002") && c.0 != Path::new("/f/004"))
+            .collect();
+        assert!(s.retain_listed(&fewer));
+        assert_eq!(s.len(), 1);
+        assert_eq!(s.counts(), (1, 0));
+        // The anchor (the last click, 004) went with them: a span starts afresh.
+        s.extend(&fewer, fewer.len(), 0);
+        assert_eq!(s.len(), 2);
+        // Everything gone: nothing left, and nothing to span from.
+        assert!(s.retain_listed::<Card>(&[]));
+        assert!(s.is_empty());
+    }
+
+    #[test]
+    fn what_is_held_follows_what_is_picked_not_the_list() {
+        let l: Vec<Card> = (0..50_000)
+            .map(|i| Card(PathBuf::from(format!("/big/{i:05}")), Kind::Photo))
+            .collect();
+        let mut s = Selection::default();
+        s.toggle(&l, 10);
+        s.toggle(&l, 49_000);
+        assert_eq!(s.picked.len() + s.base.len(), 4);
+        assert!(!s.retain_listed(&l));
+        s.all(&l, l.len());
+        assert_eq!(s.len(), 50_000);
+        assert_eq!(s.counts(), (0, 50_000));
+    }
+
+    #[test]
+    fn the_bar_offers_what_fits_the_kinds_picked() {
+        let both = offer(3, 2, true);
+        assert_eq!(both.playlist, None);
+        assert_eq!(both.queue, None);
+        assert_eq!(both.favorite, None);
+        assert_eq!(both.trash, None);
+        let photos = offer(0, 4, true);
+        assert_eq!(photos.playlist, Some(Blocked::PhotosOnly));
+        assert_eq!(photos.queue, Some(Blocked::PhotosOnly));
+        assert_eq!(photos.favorite, Some(Blocked::PhotosOnly));
+        assert_eq!(photos.trash, None);
+        let idle = offer(2, 0, false);
+        assert_eq!(idle.queue, Some(Blocked::NothingPlaying));
+        assert_eq!(idle.playlist, None);
+        // Photos only and nothing playing: the kind is the reason that matters.
+        assert_eq!(offer(0, 1, false).queue, Some(Blocked::PhotosOnly));
+    }
+
+    #[test]
+    fn the_trash_refuses_removable_open_and_missing_files() {
+        let paths: Vec<PathBuf> = ["/usb/a", "/d/open", "/d/gone", "/d/b", "/d/c"]
+            .iter()
+            .map(PathBuf::from)
+            .collect();
+        let plan = trash_plan(
+            &paths,
+            |p| p.starts_with("/usb"),
+            |p| p == Path::new("/d/open"),
+            |p| p != Path::new("/d/gone"),
+        );
+        assert_eq!(plan.send, [PathBuf::from("/d/b"), PathBuf::from("/d/c")]);
+        assert_eq!((plan.removable, plan.open, plan.missing), (1, 1, 1));
+        // Nothing allowed: nothing sent.
+        let none = trash_plan(&paths, |_| true, |_| false, |_| true);
+        assert!(none.send.is_empty());
+        assert_eq!(none.removable, 5);
+    }
+
+    #[test]
+    fn photos_are_left_out_of_what_takes_videos_and_counted() {
+        let picked = vec![
+            (PathBuf::from("/a.mp4"), Kind::Video),
+            (PathBuf::from("/b.jpg"), Kind::Photo),
+            (PathBuf::from("/c.mp4"), Kind::Video),
+        ];
+        let (videos, photos) = videos_of(&picked);
+        assert_eq!(videos, [PathBuf::from("/a.mp4"), PathBuf::from("/c.mp4")]);
+        assert_eq!(photos, 1);
+    }
+
+    #[test]
+    fn several_files_are_shown_in_the_folder_they_share() {
+        let p = |s: &str| PathBuf::from(s);
+        assert_eq!(
+            common_folder(&[p("/v/trip/a.mp4"), p("/v/trip/b.mp4")]),
+            Some(p("/v/trip"))
+        );
+        assert_eq!(
+            common_folder(&[p("/v/trip/day1/a.mp4"), p("/v/trip/day2/b.jpg")]),
+            Some(p("/v/trip"))
+        );
+        // Nothing shared but the root: the first file's folder.
+        assert_eq!(
+            common_folder(&[p("/a/x.mp4"), p("/b/y.mp4")]),
+            Some(p("/a"))
+        );
+        assert_eq!(common_folder(&[]), None);
+    }
+}

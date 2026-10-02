@@ -32,6 +32,14 @@ impl App {
                 }
                 Err(e) => tracing::warn!("create_playlist: {e}"),
             },
+            Input::NewPlaylistFor(picked) => match lib.create_playlist(text) {
+                Ok(id) => {
+                    let (videos, photos) = crate::selection::videos_of(&picked);
+                    self.add_videos_to_playlist(id, text.trim().to_owned(), videos, photos);
+                    self.refresh_history();
+                }
+                Err(e) => tracing::warn!("create_playlist: {e}"),
+            },
             Input::RenamePlaylist(id) => {
                 if let Err(e) = lib.rename_playlist(id, text) {
                     tracing::warn!("rename_playlist: {e}");
@@ -72,6 +80,10 @@ impl App {
             tracing::debug!("menu action {action} does not apply to {target:?}");
             return;
         };
+        if matches!(target, Target::Selection(_)) {
+            self.selection_menu_action(action, arg, &target);
+            return;
+        }
         let path = self.target_path(&target);
         let ui = self.ui();
         let strings = ui.global::<Strings>();

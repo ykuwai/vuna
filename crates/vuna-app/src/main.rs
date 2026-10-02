@@ -30,6 +30,7 @@ mod rail_peek;
 mod refocus;
 mod resize;
 mod search;
+mod selection;
 mod shuffle;
 mod spawn;
 mod surface;

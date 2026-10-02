@@ -11,6 +11,7 @@ import { Badge, BadgeSize, NavTouch } from "buttons.slint";
 import { Icon, Icons } from "icons.slint";
 import { PhotoSlot, RecentItem } from "types.slint";
 import { RecentCard } from "videocards.slint";
+import { PickCheck, PickRing, Selection } from "selection.slint";
 import { Ease, Theme } from "theme.slint";
 import { Tip } from "tip.slint";
 
@@ -23,7 +24,14 @@ component PhotoTile inherits Rectangle {
     in property <length> picture-height;
     callback clicked;
     callback menu(length, length);
-    out property <bool> hovered: ta.has-hover;
+    out property <bool> hovered: ta.has-hover || check.hovered;
+    // Which card it is, for picking it with others (see selection.slint); a tile that is fading
+    // away is not `live`.
+    in property <int> list;
+    in property <int> index;
+    in property <bool> live: true;
+    property <bool> pickable: Selection.can(root.list) && root.live;
+    property <bool> picked: root.pickable && Selection.on(root.item.path, root.list);
 
     Rectangle {
         // At the top: a Rectangle with a height of its own would be centred in the tile.
@@ -89,9 +97,13 @@ component PhotoTile inherits Rectangle {
         // A format worth saying (an animation, a phone's HEIC).
         if root.item.badge != "": Badge {
             size: BadgeSize.small;
-            x: 6px;
+            x: check.opacity > 0 ? 38px : 6px;
             y: 6px;
             text: root.item.badge;
+        }
+        PickRing {
+            border-radius: Theme.radius-small;
+            on: root.picked;
         }
     }
     // The name under the picture, and at its right where the file is below the page's folder
@@ -121,6 +133,11 @@ component PhotoTile inherits Rectangle {
     }
     ta := NavTouch {
         intent: true;
+        pickable: root.pickable;
+        picking: Selection.picking(root.list);
+        pick(how) => {
+            Selection.pick(root.list, root.index, how);
+        }
         activated => {
             root.clicked();
         }
@@ -130,6 +147,15 @@ component PhotoTile inherits Rectangle {
         menu(x, y) => {
             root.menu(x, y);
         }
+    }
+    // Over the touch area, in the picture's corner.
+    check := PickCheck {
+        x: 6px;
+        y: 6px;
+        list: root.list;
+        index: root.index;
+        on: root.picked;
+        shown: root.pickable && (root.hovered || Selection.picking(root.list));
     }
     Tip {
         hover: ta.has-hover;
@@ -225,6 +251,9 @@ export component JustifiedGrid inherits Rectangle {
             item: slot.ghost ? root.ghosts[slot.idx] : root.items[slot.idx];
             names: root.names;
             picture-height: slot.h;
+            list: root.section;
+            index: slot.idx;
+            live: !slot.ghost;
             clicked => {
                 if !slot.ghost {
                     root.open(slot.idx);

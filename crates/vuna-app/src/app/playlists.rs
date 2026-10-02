@@ -201,6 +201,10 @@ impl App {
         };
         let playlist = self.with_home(|h| h.playlists.get(row).map(|p| (p.id, p.name.clone())));
         if let Some((id, name)) = playlist {
+            // One of several picked cards: they all go in.
+            if section == Section::PageGrid && self.drop_selection_on_playlist(&path, id, &name) {
+                return;
+            }
             self.add_to_playlist_named(id, &name, &path);
         }
     }

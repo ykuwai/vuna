@@ -107,6 +107,7 @@ named_enum! {
         ScrollBottom = "scroll-bottom",
         ScrollLineUp = "scroll-line-up",
         ScrollLineDown = "scroll-line-down",
+        SelectAll = "select-all",
     }
 }
 
@@ -269,7 +270,8 @@ impl Action {
             | A::ScrollTop
             | A::ScrollBottom
             | A::ScrollLineUp
-            | A::ScrollLineDown => Scope::Browse,
+            | A::ScrollLineDown
+            | A::SelectAll => Scope::Browse,
             a if a.family() == Some(Family::SeekPercent) => Scope::Video,
             _ => Scope::Global,
         }
@@ -352,7 +354,8 @@ impl Action {
             | A::CommandPalette
             | A::Settings
             | A::ShortcutsHelp
-            | A::ShortcutsEdit => Group::Other,
+            | A::ShortcutsEdit
+            | A::SelectAll => Group::Other,
             a => match a.family() {
                 Some(Family::SeekPercent) => Group::Seek,
                 _ => Group::Tabs,
@@ -505,6 +508,7 @@ impl Action {
             A::ScrollBottom => &["End"],
             A::ScrollLineUp => &["Up"],
             A::ScrollLineDown => &["Down"],
+            A::SelectAll => &["Mod+A"],
             A::SpeedNormal | A::ShortcutsEdit => &[],
             digit => {
                 return match (digit.family(), digit.digit()) {
