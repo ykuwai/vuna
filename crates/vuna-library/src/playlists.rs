@@ -164,6 +164,35 @@ impl Library {
         })
     }
 
+    /// Appends each of `media` at the end, in the order given, in one transaction, and returns
+    /// how many were new. One already in the playlist (or given twice) stays where it is and is
+    /// not counted. [`Error::NotFound`] if no playlist has this id (then nothing is added).
+    pub fn add_many_to_playlist(&self, id: i64, media: &[MediaId]) -> Result<usize> {
+        let now = now();
+        self.write(|tx| {
+            playlist_exists(tx, id)?;
+            let mut added = 0;
+            for m in media {
+                ensure_media(tx, m, now)?;
+                added += tx
+                    .execute(
+                        "INSERT INTO playlist_item (playlist, media, position, added_at)
+                         VALUES (?1, ?2,
+                                 (SELECT COALESCE(MAX(position), -1) + 1 FROM playlist_item
+                                  WHERE playlist = ?1),
+                                 ?3)
+                         ON CONFLICT (playlist, media) DO NOTHING",
+                        params![id, m.as_str(), now],
+                    )
+                    .db()?;
+            }
+            if added > 0 {
+                touch_playlist(tx, id, now)?;
+            }
+            Ok(added)
+        })
+    }
+
     /// A media that is not in the playlist is not an error. [`Error::NotFound`] if no playlist
     /// has this id.
     pub fn remove_from_playlist(&self, id: i64, media: &MediaId) -> Result<()> {
