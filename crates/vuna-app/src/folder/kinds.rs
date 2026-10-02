@@ -169,6 +169,11 @@ impl MediaKinds {
         }
     }
 
+    /// The kinds of `self` that are not in `other`.
+    pub fn without(self, other: MediaKinds) -> MediaKinds {
+        MediaKinds(self.0 & !other.0)
+    }
+
     /// The set made of the kinds that have a non-zero count.
     pub fn from_counts(videos: usize, photos: usize) -> MediaKinds {
         let mut kinds = MediaKinds::NONE;

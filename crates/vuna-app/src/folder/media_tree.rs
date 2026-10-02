@@ -458,6 +458,23 @@ impl Scanner {
             .collect()
     }
 
+    /// How many of `dir`'s subfolders a page showing only `kinds` leaves out although they hold
+    /// media of the other kind (a folder with nothing at all, or one not yet known, does not
+    /// count). Zero when `kinds` is everything.
+    pub fn hidden_by_kinds(&self, dir: &Path, kinds: MediaKinds, deadline: Instant) -> usize {
+        if kinds == MediaKinds::ALL_VISUAL || kinds.is_empty() {
+            return 0;
+        }
+        subfolders(dir)
+            .into_iter()
+            .filter(|p| !is_system_folder(&file_name(p)))
+            .filter(|p| {
+                self.media_below(p, kinds, deadline) == Media::No
+                    && self.media_below(p, MediaKinds::ALL_VISUAL, deadline) == Media::Yes
+            })
+            .count()
+    }
+
     /// Follows `head` down while a folder has no media of its own and exactly one folder to
     /// show. `head` itself is taken as shown.
     pub fn chain(&self, head: &Path, kinds: MediaKinds, deadline: Instant) -> Chain {
@@ -604,6 +621,31 @@ mod tests {
         // "mixed" has two branches, so the chain stops there and it shows two folders.
         assert_eq!(entries[2].deepest, tmp.path().join("mixed"));
         assert_eq!(entries[2].folders, 2);
+    }
+
+    #[test]
+    fn folders_the_kind_chip_hides_are_counted() {
+        let tmp = tempfile::tempdir().unwrap();
+        let r = tmp.path();
+        touch(&r.join("input/a.jpg"));
+        touch(&r.join("output/v.mp4"));
+        touch(&r.join("clips/v.mp4"));
+        touch(&r.join("both/v.mp4"));
+        touch(&r.join("both/p.jpg"));
+        touch(&r.join("empty/notes.txt"));
+        let scanner = Scanner::new(Limits::default());
+        let hidden = |kinds| scanner.hidden_by_kinds(r, kinds, far());
+        // Photos only: the two folders of videos only are out of sight, the mixed one is not.
+        assert_eq!(hidden(MediaKinds::IMAGE), 2);
+        assert_eq!(hidden(MediaKinds::VIDEO), 1);
+        // Everything shows everything, and a folder without media was never a tile.
+        assert_eq!(hidden(MediaKinds::ALL_VISUAL), 0);
+        // A folder not yet looked at is shown, so it is not counted as hidden.
+        let fresh = Scanner::new(Limits::default());
+        assert_eq!(
+            fresh.hidden_by_kinds(r, MediaKinds::IMAGE, Instant::now()),
+            0
+        );
     }
 
     #[test]

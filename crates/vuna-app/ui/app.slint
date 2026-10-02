@@ -235,6 +235,8 @@ export component AppWindow inherits Window {
     in property <int> flat-limit;
     callback toggle-include-subfolders;
     in property <int> photo-hint;
+    in property <int> hidden-tiles;
+    in property <int> hidden-tiles-kind;
     in property <[PhotoSlot]> photo-slots;
     in property <length> photo-section-height;
     // The cards that have just left the page and are fading out (`PhotoSlot.ghost`).
@@ -601,6 +603,8 @@ export component AppWindow inherits Window {
         }
         folder-kinds: root.folder-kinds;
         photo-hint: root.photo-hint;
+        hidden-tiles: root.hidden-tiles;
+        hidden-tiles-kind: root.hidden-tiles-kind;
         photo-slots: root.photo-slots;
         photo-ghosts: root.photo-ghosts;
         photo-section-height: root.photo-section-height;

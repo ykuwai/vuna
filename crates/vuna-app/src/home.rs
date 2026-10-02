@@ -328,6 +328,10 @@ pub struct HomeData {
     /// A folder page that does not show photos: how many there are in the folder (for the hint
     /// that says so). 0 when photos are not handled or there are none.
     pub photo_hint: usize,
+    /// A folder page whose kind chip leaves out subfolder tiles that hold only the other kind:
+    /// how many, and which kind they hold (the one the chip does not show).
+    pub hidden_tiles: usize,
+    pub hidden_tiles_kind: MediaKinds,
     /// A folder page: the kinds the folder holds directly, by name (none for other pages). The
     /// chips offer a kind only if it is here. It counts what lies below the folder too, as far
     /// as the bounded census got (`present_complete`).
@@ -494,6 +498,12 @@ impl HomeData {
                 })
                 .collect();
         }
+        let hidden_tiles = match page {
+            Page::Folder(dir) if tidy && !flat && tile_kinds != MediaKinds::ALL_VISUAL => {
+                media_tree::shared().hidden_by_kinds(dir, tile_kinds, page_deadline)
+            }
+            _ => 0,
+        };
         let mut search = crate::search::SearchSummary::default();
         let (mut photo_todo, mut photo_dir) = (Vec::new(), PathBuf::new());
         let page_videos = match page {
@@ -613,6 +623,8 @@ impl HomeData {
             photo_todo,
             photo_dir,
             photo_hint,
+            hidden_tiles,
+            hidden_tiles_kind: MediaKinds::ALL_VISUAL.without(tile_kinds),
             present,
             present_complete,
             flat: flat.then(|| FlatState {

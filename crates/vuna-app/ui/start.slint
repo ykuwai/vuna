@@ -46,6 +46,8 @@ export component StartScreen inherits Rectangle {
     callback toggle-include-subfolders;
     in property <int> folder-kinds: 3;
     in property <int> photo-hint;
+    in property <int> hidden-tiles;
+    in property <int> hidden-tiles-kind;
     in property <[PhotoSlot]> photo-slots;
     in property <length> photo-section-height;
     in property <[RecentItem]> photo-ghosts;
@@ -469,6 +471,8 @@ export component StartScreen inherits Rectangle {
                     }
                     folder-kinds: root.folder-kinds;
                     photo-hint: root.photo-hint;
+                    hidden-tiles: root.hidden-tiles;
+                    hidden-tiles-kind: root.hidden-tiles-kind;
                     photo-slots: root.photo-slots;
                     photo-ghosts: root.photo-ghosts;
                     photo-section-height: root.photo-section-height;

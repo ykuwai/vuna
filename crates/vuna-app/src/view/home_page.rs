@@ -180,6 +180,13 @@ pub(super) fn sync_history(app: &App) {
         None if on_folder => home.photo_hint as i32,
         _ => 0,
     };
+    let (hidden_tiles, hidden_tiles_kind) = match flat_info {
+        None if on_folder => (
+            home.hidden_tiles as i32,
+            home.hidden_tiles_kind.bits() as i32,
+        ),
+        _ => (0, 0),
+    };
     let identity = page_identity(app, &home);
     let suggested = home
         .suggested
@@ -213,6 +220,12 @@ pub(super) fn sync_history(app: &App) {
             us = rebuild_started.elapsed().as_micros() as u64,
             "folder page rebuilt"
         );
+    }
+    if ui.get_hidden_tiles() != hidden_tiles {
+        ui.set_hidden_tiles(hidden_tiles);
+    }
+    if ui.get_hidden_tiles_kind() != hidden_tiles_kind {
+        ui.set_hidden_tiles_kind(hidden_tiles_kind);
     }
     if ui.get_photo_hint() != photo_hint {
         ui.set_photo_hint(photo_hint);
