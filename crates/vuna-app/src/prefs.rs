@@ -81,6 +81,9 @@ pub struct Prefs {
     pub tab_column_collapsed: bool,
     /// Settings → "What full screen shows for keyboard actions" (D-097). Missing: Normal.
     pub key_feedback: crate::feedback::KeyFeedback,
+    /// The category Settings was on last (the id the sheet uses: "appearance", "playback", ...).
+    /// Empty or an id this build does not know: the first one.
+    pub settings_category: String,
 }
 
 /// The sort remembered for `dir` in `map` (by name unless another one was picked).
@@ -207,6 +210,25 @@ mod tests {
         assert!(!Prefs::default().photo_in_tab);
         let old = parse(r#"{"theme":"dark","folder_sorts":{"/v":"size"},"autoplay_off":true}"#);
         assert_eq!(old.media_filter(), MediaKinds::ALL_VISUAL);
+    }
+
+    #[test]
+    fn the_settings_category_is_remembered_and_any_id_loads() {
+        // Missing: empty, which the sheet shows as its first category.
+        assert!(Prefs::default().settings_category.is_empty());
+        assert!(parse(r#"{"theme":"dark"}"#).settings_category.is_empty());
+        let prefs = Prefs {
+            settings_category: "playback".into(),
+            ..Prefs::default()
+        };
+        let json = serde_json::to_string(&prefs).unwrap();
+        assert!(json.contains(r#""settings_category":"playback""#));
+        assert_eq!(parse(&json).settings_category, "playback");
+        // An id from a newer build is kept as it is; the sheet falls back to the first category.
+        assert_eq!(
+            parse(r#"{"settings_category":"future"}"#).settings_category,
+            "future"
+        );
     }
 
     #[test]

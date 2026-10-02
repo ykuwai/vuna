@@ -190,7 +190,9 @@ fn perform(app: &mut App, action: Action) {
             }
         }
         // With the shortcut sheet open, the search key goes to its filter.
-        A::SearchFocus if ui.get_shortcuts_open() => {
+        A::SearchFocus
+            if ui.get_shortcuts_open() || ui.global::<crate::ShortcutState>().get_editing() =>
+        {
             let st = ui.global::<crate::ShortcutState>();
             st.set_focus_serial(st.get_focus_serial() + 1);
         }
@@ -214,6 +216,8 @@ fn perform(app: &mut App, action: Action) {
         A::FolderUp => {
             app.folder_up();
         }
+        // Settings are drawn over the list, so with them open the keys are shown there.
+        A::ShortcutsHelp if ui.get_prefs_open() => app.show_shortcut_settings(),
         A::ShortcutsHelp => ui.set_shortcuts_open(!ui.get_shortcuts_open()),
         A::ShortcutsEdit => app.open_shortcut_editor(),
         // The two digit families are matched above.

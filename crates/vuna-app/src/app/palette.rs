@@ -567,6 +567,7 @@ impl App {
             C::ZoomIn => self.zoom_step(1),
             C::ZoomOut => self.zoom_step(-1),
             C::ZoomReset => self.zoom_reset(),
+            C::Shortcuts if ui.get_prefs_open() => self.show_shortcut_settings(),
             C::Shortcuts => ui.set_shortcuts_open(true),
             C::ShortcutsEdit => self.open_shortcut_editor(),
             C::Fullscreen => self.toggle_fullscreen(),

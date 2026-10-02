@@ -2269,22 +2269,18 @@ msgid "OK"
 msgstr "OK"
 
 msgctxt "ShortcutsOverlay"
-msgid "Done"
-msgstr "完了"
-
-msgctxt "ShortcutsOverlay"
 msgid "Edit"
 msgstr "編集"
 
-msgctxt "ShortcutsOverlay"
+msgctxt "ShortcutsPane"
 msgid "Filter by name or key"
 msgstr "名前やキーで絞り込み"
 
-msgctxt "ShortcutsOverlay"
+msgctxt "ShortcutsPane"
 msgid "Clear the filter"
 msgstr "絞り込みを消す"
 
-msgctxt "ShortcutsOverlay"
+msgctxt "ShortcutsPane"
 msgid "Click a key to change it. × turns it off and + adds another."
 msgstr "キーをクリックして変更します。× でオフ、+ で別のキーを追加します。"
 
@@ -2292,37 +2288,29 @@ msgctxt "KeyRow"
 msgid "Fixed"
 msgstr "固定"
 
-msgctxt "ShortcutsOverlay"
+msgctxt "ShortcutsPane"
 msgid "Reset all to the defaults"
 msgstr "すべて初期設定に戻す"
 
-msgctxt "ShortcutsOverlay"
+msgctxt "ShortcutsPane"
 msgid "Put every shortcut back to its default?"
 msgstr "すべてのショートカットを初期設定に戻しますか？"
 
-msgctxt "ShortcutsOverlay"
+msgctxt "ShortcutsPane"
 msgid "Reset all"
 msgstr "すべて戻す"
 
-msgctxt "ShortcutsOverlay"
+msgctxt "ShortcutsPane"
 msgid "Cancel"
 msgstr "やめる"
 
-msgctxt "ShortcutsOverlay"
+msgctxt "ShortcutsPane"
 msgid "Nothing found"
 msgstr "見つかりません"
 
 msgctxt "Preferences"
 msgid "Keyboard shortcuts"
 msgstr "キーボードショートカット"
-
-msgctxt "Preferences"
-msgid "Edit shortcuts…"
-msgstr "ショートカットを編集…"
-
-msgctxt "Preferences"
-msgid "Change the key of any action, turn it off, or give it more keys. The list of keys is also on the ? key."
-msgstr "どの操作のキーも、変えたり、オフにしたり、増やしたりできます。キーの一覧は ? キーでも開けます。"
 
 msgctxt "PaletteState"
 msgid "Edit keyboard shortcuts"
@@ -2632,3 +2620,22 @@ msgstr "サムネイルの大きさ"
 msgctxt "FolderToolbar"
 msgid "Show file names"
 msgstr "ファイル名を表示"
+
+msgid "Appearance"
+msgstr "表示と外観"
+
+msgctxt "Preferences"
+msgid "Playback"
+msgstr "再生"
+
+msgctxt "Preferences"
+msgid "Photos"
+msgstr "写真"
+
+msgctxt "Preferences"
+msgid "Library and folders"
+msgstr "ライブラリとフォルダ"
+
+msgctxt "Preferences"
+msgid "AI assistants"
+msgstr "AI 連携"

@@ -92,6 +92,13 @@ pub fn row_matches(filter: &str, label: &str, id: &str, chips: &[String]) -> boo
 }
 
 impl App {
+    /// Settings on the keyboard shortcuts category.
+    pub fn show_shortcut_settings(&self) {
+        let ui = self.ui();
+        ui.set_prefs_category("shortcuts".into());
+        ui.set_prefs_open(true);
+    }
+
     pub fn shortcut_capturing(&self) -> bool {
         self.key_edit.capture.is_some()
     }
@@ -101,13 +108,14 @@ impl App {
         self.key_edit.pending.is_some()
     }
 
-    /// Opens the sheet in edit mode (Settings, the palette, the action of the same name).
+    /// Opens Settings on the keyboard shortcuts category, which is the editor (the palette, the
+    /// action of the same name, the pencil of the `?` sheet). The category turns edit mode on
+    /// itself once it shows.
     pub fn open_shortcut_editor(&mut self) {
-        let ui = self.ui();
-        ui.global::<ShortcutState>().set_editing(true);
         self.key_edit = KeyEdit::default();
         self.refresh_shortcuts();
-        ui.set_shortcuts_open(true);
+        self.ui().set_shortcuts_open(false);
+        self.show_shortcut_settings();
     }
 
     /// The keymap changed (here or in another window): every window shows the new keys in its
@@ -139,6 +147,9 @@ impl App {
     pub fn shortcut_closed(&mut self) {
         self.key_edit = KeyEdit::default();
         self.refresh_shortcuts();
+        // The filter that had the keyboard is gone (another category of Settings came up): the
+        // keys go back to the window, so Esc and the shortcuts still work.
+        self.ui().invoke_focus_keys();
     }
 
     /// Esc, the row's cancel button, or the end of a message: nothing is waited for any more.
