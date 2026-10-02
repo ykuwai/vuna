@@ -173,6 +173,11 @@ pub struct App {
     photo_viewport: std::cell::Cell<(f32, f32)>,
     photo_presented: std::cell::Cell<photo_view::Presented>,
     photo_timer: slint::Timer,
+    /// Lets go of the overlay's session when its fade-out is over.
+    overlay_timer: slint::Timer,
+    /// When the window last became the active one (a click that only focuses it is not for the
+    /// viewer).
+    window_activated: std::cell::Cell<Option<Instant>>,
     /// The viewer floating over the page in front, if one is open (see `Overlay`).
     photo_overlay: Option<photo_view::Overlay>,
     /// The list of the folder's photos beside the viewer (see `app/photo_panel.rs`).
@@ -350,6 +355,8 @@ impl App {
             photo_viewport: std::cell::Cell::new((0.0, 0.0)),
             photo_presented: Default::default(),
             photo_timer: slint::Timer::default(),
+            overlay_timer: slint::Timer::default(),
+            window_activated: Default::default(),
             photo_overlay: None,
             photo_panel: {
                 let weak = ui.as_weak();

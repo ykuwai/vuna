@@ -15,7 +15,7 @@ use crate::folder::{MediaKind, file_name, natural_cmp};
 use crate::home::Page;
 use crate::viewer::geometry::{Mode, STEP, Size};
 use crate::viewer::load::FailKind;
-use crate::viewer::opening::{self, Place};
+use crate::viewer::opening::{self, Lifecycle, Place};
 use crate::viewer::session::{Env, Session};
 use crate::viewer::{self, position_text};
 
@@ -85,6 +85,7 @@ pub(super) struct Overlay {
     id: u32,
     /// The browse tab and page it floats over; it goes away when either is no longer in front.
     host: (TabId, Page),
+    life: Lifecycle,
     pub(super) session: Session,
 }
 
@@ -110,7 +111,7 @@ impl App {
 
     /// The viewer is on screen, as an overlay or as the tab in front: its keys and pointer apply.
     pub fn viewer_front(&self) -> bool {
-        self.photo_overlay.is_some() || self.photo_mode()
+        self.overlay_open() || self.photo_mode()
     }
 
     /// What Esc does for the viewer, or nothing when it is not about a photo (see
@@ -133,14 +134,37 @@ impl App {
         }
     }
 
-    /// An overlay is open.
+    /// An overlay is open and takes input (not one that is fading out).
     pub fn overlay_open(&self) -> bool {
+        self.live_overlay().is_some()
+    }
+
+    /// An overlay is on screen, fading out or not: it owns the screen and the keyboard.
+    pub fn overlay_exists(&self) -> bool {
         self.photo_overlay.is_some()
+    }
+
+    /// An overlay is on screen and fading out: input is ignored until it is gone.
+    pub fn overlay_closing(&self) -> bool {
+        self.photo_overlay
+            .as_ref()
+            .is_some_and(|o| o.life.is_closing())
+    }
+
+    pub(super) fn live_overlay(&self) -> Option<&Overlay> {
+        self.photo_overlay
+            .as_ref()
+            .filter(|o| o.life.accepts_input())
+    }
+
+    /// The window became the active one.
+    pub fn note_window_activated(&self) {
+        self.window_activated.set(Some(Instant::now()));
     }
 
     /// The photo on the overlay, for the MCP status.
     pub(super) fn overlay_status(&self) -> Option<vuna_core::PhotoStatus> {
-        let s = &self.photo_overlay.as_ref()?.session;
+        let s = &self.live_overlay()?.session;
         Some(vuna_core::PhotoStatus {
             path: s.path()?.to_path_buf(),
             index: s.index,
@@ -239,11 +263,14 @@ impl App {
         if let Some((thumb, size)) = preview {
             session.set_preview(thumb, size);
         }
+        // One that is still fading out is replaced: the new photo fades in from where it is.
         self.photo_overlay = Some(Overlay {
             id: self.ids.next(),
             host: (host, self.page.clone()),
+            life: Lifecycle::new(Instant::now()),
             session,
         });
+        self.overlay_timer.stop();
         self.photo_presented.set(Presented::default());
         self.overlay_changed();
         self.poke();
@@ -254,45 +281,112 @@ impl App {
     fn overlay_changed(&self) {
         let ui = self.ui();
         let st = ui.global::<PhotoState>();
-        st.set_overlay(self.photo_overlay.is_some());
+        st.set_overlay(self.overlay_exists());
+        st.set_overlay_open(self.overlay_open());
+        st.set_overlay_in(opening::FADE_IN.as_millis() as i32);
+        st.set_overlay_out(opening::FADE_OUT.as_millis() as i32);
         st.set_focus_serial(st.get_focus_serial().wrapping_add(1));
     }
 
-    /// Takes the overlay away without drawing anything; what it was showing is returned.
-    fn drop_overlay(&mut self) -> Option<(PathBuf, Arc<Vec<PathBuf>>)> {
-        let overlay = self.photo_overlay.take()?;
-        let shown = overlay
-            .session
-            .path()
-            .map(|p| (p.to_path_buf(), overlay.session.list.clone()));
-        drop(overlay);
-        self.photo_presented.set(Presented::default());
-        self.overlay_changed();
-        shown
-    }
-
-    /// Esc, the close button, a click beside the picture: back to the page, as it was. Returns
-    /// whether there was an overlay.
-    pub fn close_overlay(&mut self) -> bool {
-        if self.drop_overlay().is_none() {
+    /// Starts the fade-out of the overlay; the session lives on until it is over (see
+    /// [`App::overlay_tick`]). False when there is no overlay or it is already closing, so no
+    /// route closes it twice.
+    fn begin_close_overlay(&mut self) -> bool {
+        let now = Instant::now();
+        let Some(overlay) = self.photo_overlay.as_mut() else {
+            return false;
+        };
+        if !overlay.life.close(now) {
             return false;
         }
+        let after = overlay.life.release_in(now).unwrap_or_default();
+        self.overlay_changed();
+        self.release_overlay_in(after);
+        true
+    }
+
+    /// Asks for a `sync` after `after`, when the fade-out may be over.
+    fn release_overlay_in(&self, after: Duration) {
+        let weak = self.ui.clone();
+        self.overlay_timer
+            .start(slint::TimerMode::SingleShot, after, move || {
+                super::notify::tick(&weak)
+            });
+    }
+
+    /// In `sync`: lets go of an overlay whose fade-out is over, and gives the keyboard back.
+    fn overlay_tick(&mut self) {
+        let now = Instant::now();
+        let due = self.photo_overlay.as_ref().is_some_and(|o| {
+            o.life.phase(now) == opening::Phase::Closing && o.life.release_due(now)
+        });
+        if !due {
+            // A timer may fire a hair early: look again when the fade is really over.
+            let rest = self
+                .photo_overlay
+                .as_ref()
+                .and_then(|o| o.life.release_in(now))
+                .filter(|r| !r.is_zero());
+            if let Some(rest) = rest {
+                self.release_overlay_in(rest.max(Duration::from_millis(1)));
+            }
+            return;
+        }
+        self.overlay_timer.stop();
+        drop(self.photo_overlay.take());
+        self.photo_presented.set(Presented::default());
+        self.overlay_changed();
         self.photo_timer.stop();
         self.poke();
-        self.sync();
+    }
+
+    /// Esc, the close button, a click beside the picture: back to the page, as it was, after
+    /// a short fade. Returns whether there was an overlay.
+    pub fn close_overlay(&mut self) -> bool {
+        if self.photo_overlay.is_none() {
+            return false;
+        }
+        if self.begin_close_overlay() {
+            self.poke();
+            self.sync();
+        }
         true
+    }
+
+    /// A click that came up on the viewer's backdrop. Slint says where the press and the
+    /// release were; the rest of the rule is [`opening::backdrop_click_closes`].
+    pub fn overlay_backdrop_click(
+        &mut self,
+        pressed_on: bool,
+        released_on: bool,
+        dragged: bool,
+        zoomed: bool,
+    ) {
+        let since = self.window_activated.get().map(|t| t.elapsed());
+        if self.overlay_open()
+            && opening::backdrop_click_closes(pressed_on, released_on, dragged, zoomed, since)
+        {
+            self.close_overlay();
+        }
     }
 
     /// The overlay's button: the photo moves to a tab of its own, in front, and the page it floated
     /// over is left as it was.
     pub fn overlay_to_tab(&mut self) {
-        if let Some((path, list)) = self.drop_overlay() {
+        let Some(o) = self.live_overlay() else { return };
+        let shown = o
+            .session
+            .path()
+            .map(|p| (p.to_path_buf(), o.session.list.clone()));
+        if let Some((path, list)) = shown
+            && self.begin_close_overlay()
+        {
             self.open_photo(&path, Some(list), Target::New);
         }
     }
 
     /// An overlay belongs to the page it was opened over: when another tab or page is in front,
-    /// or a video or photo tab, it is put away.
+    /// or a video or photo tab, it fades out and is put away.
     fn close_stale_overlay(&mut self) {
         let here = self.browse.get(self.active_browse).map(|t| t.id);
         let stale = self
@@ -300,7 +394,7 @@ impl App {
             .as_ref()
             .is_some_and(|o| !self.showing_home || Some(o.host.0) != here || o.host.1 != self.page);
         if stale {
-            self.drop_overlay();
+            self.begin_close_overlay();
         }
     }
 
@@ -602,7 +696,8 @@ impl App {
 
     /// The path of the photo on screen.
     pub(in crate::app) fn photo_path(&self) -> Option<PathBuf> {
-        if let Some(o) = &self.photo_overlay {
+        if self.photo_overlay.is_some() {
+            let o = self.live_overlay()?;
             return o.session.path().map(Path::to_path_buf);
         }
         self.tab().photo.as_ref()?.path().map(Path::to_path_buf)
@@ -679,6 +774,9 @@ impl App {
         let (w, h) = self.photo_viewport.get();
         let wake = self.photo_wake.clone();
         if let Some(o) = self.photo_overlay.as_mut() {
+            if !o.life.accepts_input() {
+                return None;
+            }
             let env = Env {
                 viewport: Size::new(w, h),
                 scale,
@@ -707,6 +805,7 @@ impl App {
     /// asks it for what is missing, moves an animation on and writes the result into the window.
     /// A photo tab that is not in front lets go of its pictures.
     pub(super) fn photo_sync(&mut self) {
+        self.overlay_tick();
         self.close_stale_overlay();
         let front = (!self.showing_home).then_some(self.active);
         let overlay = self.photo_overlay.is_some();

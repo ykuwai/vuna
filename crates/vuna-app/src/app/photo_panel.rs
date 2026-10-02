@@ -102,7 +102,7 @@ impl PanelState {
 impl App {
     /// The photos the viewer in front goes through, and the place of the one on screen.
     fn viewer_list(&self) -> Option<(Arc<Vec<PathBuf>>, usize)> {
-        if let Some(o) = &self.photo_overlay {
+        if let Some(o) = self.live_overlay() {
             return Some((o.session.list.clone(), o.session.index));
         }
         let s = self.tabs.get(self.active)?.photo.as_ref()?;
