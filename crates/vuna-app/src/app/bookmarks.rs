@@ -87,6 +87,7 @@ impl App {
             }
         };
         self.tab_mut().scenes_outcome = crate::tab::SceneOutcome::None;
+        self.tab_mut().scenes_made = None;
         self.tab_mut().scenes = Some(crate::tab::SceneScan {
             _detector: detector,
             events,
@@ -127,6 +128,9 @@ impl App {
                 match lib.replace_scene_bookmarks(media, &cuts) {
                     Ok(_) => {
                         scan.saved_cuts = scan.cuts.len();
+                        if completed {
+                            tab.scenes_made = Some(cuts.len());
+                        }
                         tab.bookmarks = lib.bookmarks(media).unwrap_or_default();
                     }
                     Err(e) => tracing::warn!("replace_scene_bookmarks: {e}"),
@@ -155,20 +159,18 @@ impl App {
         }
     }
 
-    /// Progress text for the chapter panel's scene button ("" when idle).
-    pub fn scene_status(&self, scanning_word: &str, found_word: &str) -> String {
-        match &self.tab().scenes {
-            Some(scan) => format!(
-                "{scanning_word} {:.0}% · {} {found_word}",
-                scan.progress * 100.0,
-                crate::tab::chapter_cuts(
-                    &scan.cuts,
-                    self.tab().state.duration(),
-                    &crate::tab::kept_marks(&self.tab().bookmarks)
-                )
-                .len()
-            ),
-            None => String::new(),
+    /// What the chapter panel's scene button says while a scan runs ("" otherwise): how far it
+    /// has read. No count: the chapters are decided and saved only once the file is read through.
+    pub fn scene_status(&self, scanning_word: &str) -> String {
+        let tab = self.tab();
+        match crate::tab::scene_label(
+            tab.scenes.as_ref().map(|s| s.progress),
+            tab.scenes_outcome,
+            tab.scenes_done,
+            tab.scenes_made,
+        ) {
+            crate::tab::SceneLabel::Scanning { percent } => format!("{scanning_word} {percent}%"),
+            _ => String::new(),
         }
     }
 

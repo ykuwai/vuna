@@ -148,6 +148,10 @@ msgid "Chapters created from scenes"
 msgstr "シーンからチャプターを作成済み"
 
 msgctxt "SidePanel"
+msgid "{} chapters created from scenes"
+msgstr "シーンから {} 件のチャプターを作成済み"
+
+msgctxt "SidePanel"
 msgid "Scene detection failed. Click to retry"
 msgstr "検出に失敗しました。クリックで再試行"
 
@@ -270,10 +274,6 @@ msgstr "本"
 msgctxt "Strings"
 msgid "Finding scenes…"
 msgstr "シーンを検出中…"
-
-msgctxt "Strings"
-msgid "found"
-msgstr "件"
 
 msgctxt "StartScreen"
 msgid "Clear all history"
