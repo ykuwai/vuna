@@ -208,7 +208,10 @@ mod tests {
                 time: 3.0,
                 path: Some("/x/y.mp4".into()),
             },
-            Target::HomePhoto("/p/a.jpg".into()),
+            Target::HomePhoto {
+                section: Section::PageGrid,
+                path: "/p/a.jpg".into(),
+            },
             Target::Tab(7),
         ] {
             assert_eq!(

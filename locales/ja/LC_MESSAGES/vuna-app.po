@@ -2691,3 +2691,55 @@ msgstr "ライブラリとフォルダ"
 msgctxt "Preferences"
 msgid "AI assistants"
 msgstr "AI 連携"
+
+msgctxt "ContextMenu"
+msgid "Copy the photo as an image"
+msgstr "画像をコピー"
+
+msgctxt "ContextMenu"
+msgid "Copy the file name"
+msgstr "ファイル名をコピー"
+
+msgctxt "ContextMenu"
+msgid "Info"
+msgstr "情報"
+
+msgctxt "ContextMenu"
+msgid "Format"
+msgstr "形式"
+
+msgctxt "ContextMenu"
+msgid "File size"
+msgstr "サイズ"
+
+msgctxt "ContextMenu"
+msgid "Pixels"
+msgstr "画素数"
+
+msgctxt "ContextMenu"
+msgid "Taken"
+msgstr "撮影日時"
+
+msgctxt "ContextMenu"
+msgid "Camera"
+msgstr "カメラ"
+
+msgctxt "ContextMenu"
+msgid "Move to the trash…"
+msgstr "ごみ箱に移す…"
+
+msgctxt "ContextMenu"
+msgid "Move to the trash"
+msgstr "ごみ箱に移す"
+
+msgctxt "ContextMenu"
+msgid "Move this photo to the trash?"
+msgstr "この写真をごみ箱に移しますか"
+
+msgctxt "Strings"
+msgid "Moved the photo to the trash"
+msgstr "写真をごみ箱に移しました"
+
+msgctxt "Strings"
+msgid "The photo could not be moved to the trash. It stays where it is."
+msgstr "写真をごみ箱に移せませんでした。元の場所に残っています。"

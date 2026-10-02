@@ -184,9 +184,51 @@ impl App {
                     self.open(&p);
                 }
             }
-            (MenuAction::PlayNewTab, Target::HomePhoto(p)) => {
+            (MenuAction::PlayNewTab, Target::HomePhoto { path: p, .. }) => {
                 let list = self.page_photo_list();
                 self.open_photo(p, Some(list), super::super::photo_view::Target::New);
+            }
+            (MenuAction::PlayNewTab, Target::Photo { path: p, overlay }) => {
+                // The overlay moves into a tab, with the photos it was stepping through.
+                if *overlay && self.overlay_open() && self.photo_path().as_deref() == Some(p) {
+                    self.overlay_to_tab();
+                } else {
+                    self.open_photo(p, None, super::super::photo_view::Target::New);
+                }
+            }
+            (MenuAction::OpenPhoto, Target::HomePhoto { section, path: p }) => {
+                self.open_photo_tile(*section, p);
+            }
+            (MenuAction::CopyImage, _) => {
+                if let Some(p) = path {
+                    self.copy_photo_at(p);
+                }
+            }
+            (MenuAction::CopyName, _) => {
+                if let Some(p) = path {
+                    self.copy_text(crate::folder::file_name(&p), strings.get_copied());
+                }
+            }
+            (MenuAction::PhotoInfo, _) => {
+                if let Some(p) = path {
+                    let items = self.info_items(&p);
+                    self.reopen_menu(target, items);
+                }
+            }
+            (MenuAction::Trash, _) => {
+                if let Some(p) = path {
+                    if crate::volumes::is_removable_path(&p) {
+                        self.note_error(strings.get_photo_trash_failed());
+                    } else {
+                        let items = self.trash_question();
+                        self.reopen_menu(target, items);
+                    }
+                }
+            }
+            (MenuAction::TrashConfirm, _) => {
+                if let Some(p) = path {
+                    self.trash_photo(&p);
+                }
             }
             (MenuAction::Play | MenuAction::PlayNewTab, _) => {
                 if let Some(p) = path {

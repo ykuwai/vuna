@@ -147,6 +147,8 @@ export component PhotoView inherits Rectangle {
     // The pointer is over the arrows or the bar (it keeps them up).
     out property <bool> hovered: bar-ta.has-hover || prev-arrow.hovered || next-arrow.hovered || close-button.hovered || tab-button.hovered;
     callback focus-keys;
+    // Right click on the viewer, in window coordinates.
+    callback menu(length, length);
 
     background: root.overlay-mode ? Theme.video.transparentize(6%) : Theme.video;
     clip: true;
@@ -224,6 +226,9 @@ export component PhotoView inherits Rectangle {
                     self.last-x = self.mouse-x;
                     self.last-y = self.mouse-y;
                     self.dragged = false;
+                }
+                if e.button == PointerEventButton.right && e.kind == PointerEventKind.up {
+                    root.menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
                 }
             }
             moved => {

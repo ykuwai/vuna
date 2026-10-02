@@ -183,6 +183,23 @@ impl App {
         true
     }
 
+    /// A tile's "Open": the same as a click on it.
+    pub(super) fn open_photo_tile(&mut self, section: Section, path: &Path) {
+        let index = self.with_home(|h| {
+            let list = match section {
+                Section::Recent => &h.recent,
+                Section::PageGrid => &h.page_videos,
+                Section::NextUp => &h.next_up,
+                Section::Folder(n) => &h.folders.get(n)?.videos,
+                _ => return None,
+            };
+            list.iter().position(|e| e.path == path)
+        });
+        if let Some(index) = index {
+            self.open_photo_card(section, index);
+        }
+    }
+
     /// The photos of the page being shown, in the page's order.
     pub(super) fn page_photo_list(&self) -> Arc<Vec<PathBuf>> {
         Arc::new(self.with_home(|h| {
@@ -398,6 +415,42 @@ impl App {
         self.photo_step(if last { isize::MAX } else { isize::MIN });
     }
 
+    /// The viewers (the overlay and the photo tabs) follow a photo that was renamed.
+    pub(super) fn rename_in_viewers(&mut self, old: &Path, new: &Path) {
+        if let Some(o) = self.photo_overlay.as_mut() {
+            o.session.renamed(old, new);
+        }
+        for tab in &mut self.tabs {
+            if let Some(s) = tab.photo.as_mut() {
+                s.renamed(old, new);
+            }
+        }
+    }
+
+    /// The viewers step past a photo that is gone; one left with nothing to show closes.
+    pub(super) fn forget_photo_in_viewers(&mut self, path: &Path) {
+        let now = Instant::now();
+        let overlay_empty = self
+            .photo_overlay
+            .as_mut()
+            .is_some_and(|o| o.session.forget(path, now));
+        if overlay_empty {
+            self.close_overlay();
+        }
+        for i in (0..self.tabs.len()).rev() {
+            let Some(session) = self.tabs[i].photo.as_mut() else {
+                continue;
+            };
+            if session.forget(path, now) {
+                self.close_tab_at(i);
+            } else if let Some(shown) = session.path().map(Path::to_path_buf) {
+                self.tabs[i].path = Some(shown);
+            }
+        }
+        self.photo_presented.set(Presented::default());
+        self.photo_view_changed();
+    }
+
     /// The photo on screen changed: the tab is named after it and the viewer asks for it.
     fn photo_moved(&mut self, moved: bool) {
         if !moved {
@@ -538,7 +591,7 @@ impl App {
     // ---- what to do with the photo ----
 
     /// The path of the photo on screen.
-    fn photo_path(&self) -> Option<PathBuf> {
+    pub(in crate::app) fn photo_path(&self) -> Option<PathBuf> {
         if let Some(o) = &self.photo_overlay {
             return o.session.path().map(Path::to_path_buf);
         }
@@ -549,9 +602,13 @@ impl App {
     /// upright, in sRGB). The decode and the copy run on a thread of their own; one of more than
     /// 100 megapixels is shrunk, as the clipboard of most systems cannot hold such an image.
     pub fn photo_copy(&self) {
-        let Some(path) = self.photo_path() else {
-            return;
-        };
+        if let Some(path) = self.photo_path() {
+            self.copy_photo_at(path);
+        }
+    }
+
+    /// [`App::photo_copy`] for the photo at `path`, from the viewer or from a tile's menu.
+    pub(super) fn copy_photo_at(&self, path: PathBuf) {
         let ui = self.ui.clone();
         crate::spawn::named("vuna-photo-copy", move || {
             let _reading = crate::volumes::read_guard(&path);

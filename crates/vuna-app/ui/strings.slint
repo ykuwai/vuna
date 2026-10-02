@@ -62,6 +62,8 @@ export global Strings {
     public pure function window-name(number: int) -> string {
         return @tr("Window {}", number);
     }
+    out property <string> photo-trashed: @tr("Moved the photo to the trash");
+    out property <string> photo-trash-failed: @tr("The photo could not be moved to the trash. It stays where it is.");
     out property <string> favorited: @tr("Added to favorites");
     out property <string> unfavorited: @tr("Removed from favorites");
     out property <string> not-interested: @tr("Marked as not interested");
