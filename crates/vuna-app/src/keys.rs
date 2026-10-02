@@ -109,11 +109,19 @@ fn perform(app: &mut App, action: Action) {
         A::SeekBack5 => app.skip(-5.0),
         A::SeekForward5 => app.skip(5.0),
         A::ChapterPrev => app.jump_marker(-1),
-        A::ChapterNext => app.jump_marker(1),
+        A::ChapterNext => {
+            if !app.forward_key_at_end() {
+                app.jump_marker(1)
+            }
+        }
         A::VolumeUp => app.change_volume_with_bezel(VOLUME_STEP),
         A::VolumeDown => app.change_volume_with_bezel(-VOLUME_STEP),
         A::SeekStart => app.seek_to(SeekTarget::Absolute(0.0)),
-        A::SeekEnd => app.seek_to(SeekTarget::Percent(100.0)),
+        A::SeekEnd => {
+            if !app.forward_key_at_end() {
+                app.seek_to(SeekTarget::Percent(100.0))
+            }
+        }
         A::Mute => app.toggle_mute_with_bezel(),
         A::Fullscreen => app.toggle_fullscreen(),
         A::SubtitlesToggle => app.toggle_subtitles_with_bezel(),

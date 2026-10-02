@@ -50,6 +50,9 @@ impl App {
     /// Seeks by `secs` (negative goes back) and counts the skip up in the cue at the video's
     /// edge.
     pub fn skip(&mut self, secs: f64) {
+        if secs > 0.0 && self.forward_key_at_end() {
+            return;
+        }
         self.seek_to(SeekTarget::Relative(secs));
         self.skip_cue(secs);
     }

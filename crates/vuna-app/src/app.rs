@@ -8,6 +8,7 @@ mod devices;
 mod dragout;
 mod drop;
 pub mod duplicates;
+mod endhold;
 pub mod filters;
 pub(crate) mod frames;
 mod hover;
@@ -448,6 +449,7 @@ impl App {
             }
         }
         self.play_queue_at_end();
+        self.show_new_end_holds();
         self.sync_preview();
         self.finish_opens();
         self.record_details();

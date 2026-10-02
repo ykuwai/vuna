@@ -64,6 +64,14 @@ msgid "No subtitles"
 msgstr "字幕がありません"
 
 msgctxt "Strings"
+msgid "This is the end. Press again for the next video"
+msgstr "最後です。もう一度押すと次の動画へ"
+
+msgctxt "Strings"
+msgid "This is the end"
+msgstr "最後です"
+
+msgctxt "Strings"
 msgid "Audio"
 msgstr "音声トラック"
 
