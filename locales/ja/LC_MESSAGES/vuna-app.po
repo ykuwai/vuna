@@ -2330,20 +2330,28 @@ msgstr "ショートカットを編集"
 
 
 msgctxt "Preferences"
-msgid "Handle photos"
-msgstr "写真を扱う"
+msgid "Show file names under photos"
+msgstr "写真の下にファイル名を表示"
 
 msgctxt "Preferences"
-msgid "Photos show up in folder pages beside the videos, with a switch for videos, photos or both. Off, vuna only lists videos. Opening a photo is not ready yet."
-msgstr "フォルダのページに、動画と並べて写真を出します。動画だけ、写真だけ、両方を切り替えられます。オフなら、動画だけを扱う今までの vuna のままです。写真を開く機能はまだありません。"
+msgid "Off, a photo shows its name only while you point at it."
+msgstr "オフのときは、ポインターを重ねた写真にだけ名前が出ます。"
 
 msgctxt "PaletteState"
-msgid "Handle photos"
-msgstr "写真を扱う"
+msgid "Show photo names"
+msgstr "写真のファイル名を表示"
 
 msgctxt "PaletteState"
-msgid "Stop handling photos"
-msgstr "写真を扱わない"
+msgid "Hide photo names"
+msgstr "写真のファイル名を隠す"
+
+msgctxt "FolderPage"
+msgid "Names"
+msgstr "名前"
+
+msgctxt "FolderPage"
+msgid "Show everything"
+msgstr "すべて表示"
 
 msgctxt "SortNames"
 msgid "Date taken"

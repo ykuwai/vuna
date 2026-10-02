@@ -6,7 +6,7 @@ import { PlaylistTile } from "library.slint";
 import { FilterOverlay } from "filters.slint";
 import { FilterState } from "filterstate.slint";
 import { DuplicatesPage, DupeConfirm, DupeState } from "duplicates.slint";
-import { Crumb, FolderSection, FolderTile, RecentItem } from "types.slint";
+import { Crumb, FolderSection, FolderTile, PhotoSlot, RecentItem } from "types.slint";
 import { Breadcrumb } from "folders.slint";
 import { GhostButton, LinkButton, OpenButton } from "pageparts.slint";
 import { FolderPage } from "folderpage.slint";
@@ -26,13 +26,14 @@ export component StartScreen inherits Rectangle {
     in property <int> folder-sort;
     callback sort-folder(int);
     // Photos (D-111, D-112): see FolderPage.
-    in property <bool> photos-enabled;
-    in property <int> folder-kinds: 1;
+    in property <bool> photo-names;
+    callback toggle-photo-names;
+    in property <int> folder-kinds: 3;
     in property <int> photo-hint;
-    in property <bool> photo-grid;
-    in property <int> photo-epoch;
+    in property <[PhotoSlot]> photo-slots;
+    in property <length> photo-section-height;
     callback set-kinds(int);
-    callback photo-visible(int, int);
+    callback grid-viewport(length, length, length);
     // The Library page opened from the sidebar's photos entry.
     in property <bool> library-photos;
     in property <string> page-title;          // folder name on the Folder page
@@ -124,6 +125,12 @@ export component StartScreen inherits Rectangle {
             root.fade-shown = true;
         }
     }
+    // The page can get shorter (a chip shows fewer cards) or the window taller while it is
+    // scrolled; the Flickable does not pull its offset back by itself, which leaves the page
+    // scrolled past its end and the window blank.
+    function keep-in-range() {
+        flick.content-y = max(-max(0px, flick.content-height - flick.height), min(0px, flick.content-y));
+    }
     function restore() {
         flick.content-y = max(-max(0px, flick.content-height - flick.height), min(0px, root.restore-y));
     }
@@ -172,6 +179,12 @@ export component StartScreen inherits Rectangle {
             // Wheel scrolling only: drag detection delays presses and swallows quick clicks.
             interactive: false;
             content-height: page-col.preferred-height;
+            changed viewport-height => {
+                root.keep-in-range();
+            }
+            changed height => {
+                root.keep-in-range();
+            }
             page-col := VerticalLayout {
                 padding: 28px;
                 padding-top: 22px;
@@ -389,18 +402,21 @@ export component StartScreen inherits Rectangle {
                     sort-folder(i) => {
                         root.sort-folder(i);
                     }
-                    photos-enabled: root.photos-enabled;
+                    photo-names: root.photo-names;
+                    toggle-photo-names => {
+                        root.toggle-photo-names();
+                    }
                     folder-kinds: root.folder-kinds;
                     photo-hint: root.photo-hint;
-                    photo-grid: root.photo-grid;
-                    photo-epoch: root.photo-epoch;
+                    photo-slots: root.photo-slots;
+                    photo-section-height: root.photo-section-height;
                     view-top: flick.absolute-position.y;
                     view-height: flick.height;
                     set-kinds(k) => {
                         root.set-kinds(k);
                     }
-                    photo-visible(first, end) => {
-                        root.photo-visible(first, end);
+                    grid-viewport(w, above, h) => {
+                        root.grid-viewport(w, above, h);
                     }
                     open-subfolder(i) => {
                         root.open-subfolder(i);

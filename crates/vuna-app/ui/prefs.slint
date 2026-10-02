@@ -406,8 +406,8 @@ export component Preferences inherits ModalSheet {
     callback toggle-autoplay;
     in property <bool> tidy-folders: true;
     callback toggle-tidy-folders;
-    in property <bool> photos-enabled: false;
-    callback toggle-photos;
+    in property <bool> photo-names: false;
+    callback toggle-photo-names;
     callback pick-accent(int);
     callback copy-claude;
     callback copy-json;
@@ -753,18 +753,18 @@ export component Preferences inherits ModalSheet {
                 spacing: Theme.gap-l;
                 Heading {
                     horizontal-stretch: 1;
-                    text: @tr("Handle photos");
+                    text: @tr("Show file names under photos");
                 }
                 Toggle {
                     y: (parent.height - self.height) / 2;
-                    on: root.photos-enabled;
+                    on: root.photo-names;
                     toggled => {
-                        root.toggle-photos();
+                        root.toggle-photo-names();
                     }
                 }
             }
             Note {
-                text: @tr("Photos show up in folder pages beside the videos, with a switch for videos, photos or both. Off, vuna only lists videos. Opening a photo is not ready yet.");
+                text: @tr("Off, a photo shows its name only while you point at it.");
             }
 
             Rectangle {

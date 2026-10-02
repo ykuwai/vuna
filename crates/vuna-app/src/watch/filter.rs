@@ -240,14 +240,8 @@ mod tests {
         assert!(matches!(run(&dir), Verdict::Paths(p) if p.len() == 1));
     }
 
-    /// What the watcher's default filter is made of: a name is media when it is of a kind that
-    /// vuna lists at all, which depends on the switch "Handle photos" (D-112).
-    fn listed_with(photos_on: bool) -> impl Fn(&Path) -> bool {
-        move |p| crate::folder::is_media_file(p, crate::folder::kinds::allowed_kinds(photos_on))
-    }
-
     #[test]
-    fn a_new_photo_matters_to_the_watcher_only_while_photos_are_handled() {
+    fn a_new_photo_matters_to_the_watcher_like_a_video() {
         let photo = ev(
             EventKind::Create(CreateKind::File),
             &["/data/Videos/new.JPG"],
@@ -256,19 +250,13 @@ mod tests {
             EventKind::Create(CreateKind::File),
             &["/data/Videos/new.mp4"],
         );
-        let (on, off) = (listed_with(true), listed_with(false));
-        // On: photos are media like videos, so a copy into the folder is noticed.
+        let on = |p: &Path| crate::folder::is_media_file(p, crate::folder::active_media_kinds());
+        // Photos are media like videos, so a copy into the folder is noticed.
         assert!(matches!(
             classify(&photo, &on, &roots()),
             Verdict::Paths(p) if p.len() == 1
         ));
         assert!(matches!(classify(&video, &on, &roots()), Verdict::Paths(_)));
-        // Off: no photo name is media anywhere, and the video is as it was.
-        assert_eq!(classify(&photo, &off, &roots()), Verdict::Ignore);
-        assert!(matches!(
-            classify(&video, &off, &roots()),
-            Verdict::Paths(_)
-        ));
         // A photo still being written (a camera's transfer, a download) waits for its final name.
         let part = ev(
             EventKind::Create(CreateKind::File),

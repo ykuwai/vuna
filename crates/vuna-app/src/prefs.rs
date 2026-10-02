@@ -10,9 +10,6 @@ use vuna_core::Accent;
 /// that isn't valid Unicode is stored lossily and simply never matches).
 type Sorts = std::collections::BTreeMap<String, FolderSort>;
 
-/// A scope remembered per folder (D-111): the number of a `MediaKinds` set, by folder path.
-type Scopes = std::collections::BTreeMap<String, u8>;
-
 /// Reads a map of sorts and keeps the entries it understands. A sort written by a newer vuna
 /// (one this build has no name for) drops out, so one unknown name never costs the user every
 /// other setting.
@@ -57,12 +54,14 @@ pub struct Prefs {
     /// name. A folder the user reordered by hand has its order in the library instead.
     #[serde(deserialize_with = "tolerant_sorts")]
     pub panel_sorts: Sorts,
-    /// Settings → "Handle photos" (D-111, D-112), off by default: with it off vuna lists only
-    /// videos and shows nothing about photos.
-    pub photos_enabled: bool,
-    /// What a folder page shows, by folder path: videos (the default, stored as no entry),
-    /// photos or both (D-111).
-    pub folder_kinds: Scopes,
+    /// The kinds chip the user chose last (the number of a `MediaKinds` set): one choice
+    /// for every folder page, not one per folder. 0 (never chosen, or a number this build does
+    /// not know) means everything. Older files kept `photos_enabled` and a per-folder
+    /// `folder_kinds`; both are ignored.
+    pub media_filter: u8,
+    /// Photo cards show their file names under the picture. Off, a name appears over the bottom
+    /// of a photo only while the pointer is on it.
+    pub photo_names: bool,
     /// Settings → "Tab position" is Left: the tabs stand in a column down the left edge instead
     /// of along the top (D-092).
     pub tabs_left: bool,
@@ -123,23 +122,10 @@ impl Prefs {
         set_sort(&mut self.panel_sorts, dir, sort);
     }
 
-    /// What the folder page of `dir` shows: videos unless the user picked photos or both.
-    /// Whether photos may show at all is `photos_enabled`; this is only what was chosen.
-    pub fn folder_kinds(&self, dir: &Path) -> crate::folder::MediaKinds {
+    /// What a folder page shows: what the user chose last, everything at first.
+    pub fn media_filter(&self) -> crate::folder::MediaKinds {
         use crate::folder::MediaKinds;
-        self.folder_kinds
-            .get(dir.to_string_lossy().as_ref())
-            .and_then(|b| MediaKinds::from_bits(*b))
-            .unwrap_or(MediaKinds::VIDEO)
-    }
-
-    pub fn set_folder_kinds(&mut self, dir: &Path, kinds: crate::folder::MediaKinds) {
-        let key = dir.to_string_lossy().into_owned();
-        if kinds == crate::folder::MediaKinds::VIDEO {
-            self.folder_kinds.remove(&key);
-        } else {
-            self.folder_kinds.insert(key, kinds.bits());
-        }
+        MediaKinds::from_bits(self.media_filter).unwrap_or(MediaKinds::ALL_VISUAL)
     }
 
     /// Missing or unreadable settings fall back to the defaults.
@@ -176,58 +162,58 @@ mod tests {
     }
 
     #[test]
-    fn photos_are_off_and_folders_show_videos_until_chosen() {
-        let prefs = Prefs::default();
-        assert!(!prefs.photos_enabled);
-        assert_eq!(prefs.folder_kinds(Path::new("/a")), MediaKinds::VIDEO);
-        // Settings written before photos existed load with both defaults.
+    fn everything_shows_until_a_kind_is_chosen() {
+        assert_eq!(Prefs::default().media_filter(), MediaKinds::ALL_VISUAL);
+        assert!(!Prefs::default().photo_names);
         let old = parse(r#"{"theme":"dark","folder_sorts":{"/v":"size"},"autoplay_off":true}"#);
-        assert!(!old.photos_enabled);
-        assert_eq!(old.folder_kinds(Path::new("/v")), MediaKinds::VIDEO);
-        assert!(old.folder_kinds.is_empty());
+        assert_eq!(old.media_filter(), MediaKinds::ALL_VISUAL);
     }
 
     #[test]
-    fn the_scope_is_kept_per_folder_and_the_default_is_no_entry() {
-        let mut prefs = Prefs::default();
-        prefs.set_folder_kinds(Path::new("/trip"), MediaKinds::ALL_VISUAL);
-        prefs.set_folder_kinds(Path::new("/shots"), MediaKinds::IMAGE);
-        assert_eq!(
-            prefs.folder_kinds(Path::new("/trip")),
-            MediaKinds::ALL_VISUAL
-        );
-        assert_eq!(prefs.folder_kinds(Path::new("/shots")), MediaKinds::IMAGE);
-        assert_eq!(prefs.folder_kinds(Path::new("/other")), MediaKinds::VIDEO);
+    fn the_choice_is_one_for_every_folder_and_survives_a_save() {
+        let prefs = Prefs {
+            media_filter: MediaKinds::VIDEO.bits(),
+            ..Prefs::default()
+        };
         let back = parse(&serde_json::to_string(&prefs).unwrap());
-        assert_eq!(
-            back.folder_kinds(Path::new("/trip")),
-            MediaKinds::ALL_VISUAL
-        );
-        assert_eq!(back.folder_kinds(Path::new("/shots")), MediaKinds::IMAGE);
-        // Choosing videos again forgets the folder.
-        prefs.set_folder_kinds(Path::new("/trip"), MediaKinds::VIDEO);
-        assert!(!prefs.folder_kinds.contains_key("/trip"));
-        assert_eq!(prefs.folder_kinds.len(), 1);
+        assert_eq!(back.media_filter(), MediaKinds::VIDEO);
     }
 
     #[test]
-    fn a_scope_this_build_does_not_know_means_videos() {
-        let prefs = parse(r#"{"folder_kinds":{"/a":4,"/b":0,"/c":200,"/d":2}}"#);
-        assert_eq!(prefs.folder_kinds(Path::new("/a")), MediaKinds::VIDEO);
-        assert_eq!(prefs.folder_kinds(Path::new("/b")), MediaKinds::VIDEO);
-        assert_eq!(prefs.folder_kinds(Path::new("/c")), MediaKinds::VIDEO);
-        assert_eq!(prefs.folder_kinds(Path::new("/d")), MediaKinds::IMAGE);
+    fn a_number_this_build_does_not_know_means_everything() {
+        for bits in [0u8, 4, 200] {
+            let prefs = parse(&format!(r#"{{"media_filter":{bits}}}"#));
+            assert_eq!(prefs.media_filter(), MediaKinds::ALL_VISUAL, "{bits}");
+        }
+        assert_eq!(
+            parse(r#"{"media_filter":2}"#).media_filter(),
+            MediaKinds::IMAGE
+        );
+    }
+
+    #[test]
+    fn keys_of_older_builds_are_ignored_and_cost_nothing() {
+        // The switch "Handle photos" and the per-folder choices are gone; a file that has them
+        // still loads, with everything else intact.
+        let prefs = parse(
+            r#"{"theme":"light","photos_enabled":false,"folder_kinds":{"/a":1,"/b":2},
+                "folder_sorts":{"/c":"size"}}"#,
+        );
+        assert_eq!(prefs.theme, vuna_core::Theme::Light);
+        assert_eq!(prefs.media_filter(), MediaKinds::ALL_VISUAL);
+        assert_eq!(prefs.folder_sort(Path::new("/c")), FolderSort::Size);
+        let json = serde_json::to_string(&prefs).unwrap();
+        assert!(!json.contains("photos_enabled") && !json.contains("folder_kinds"));
     }
 
     #[test]
     fn a_sort_from_a_newer_build_does_not_cost_the_other_settings() {
         let prefs = parse(
-            r#"{"theme":"light","photos_enabled":true,
+            r#"{"theme":"light",
                 "folder_sorts":{"/a":"taken","/b":"warp-speed","/c":"size"},
                 "panel_sorts":{"/a":"from-the-future"}}"#,
         );
         assert_eq!(prefs.theme, vuna_core::Theme::Light);
-        assert!(prefs.photos_enabled);
         assert_eq!(prefs.folder_sort(Path::new("/a")), FolderSort::Taken);
         // Unknown names drop out: that folder is sorted by name again.
         assert_eq!(prefs.folder_sort(Path::new("/b")), FolderSort::Name);

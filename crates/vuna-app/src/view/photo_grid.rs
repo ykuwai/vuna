@@ -9,16 +9,18 @@
 
 use crate::app::App;
 use crate::home::VideoEntry;
+use crate::photo::justified::{Item, Layout, Slot};
 use crate::photo::thumbs::{Delivery, Lru};
 use crate::photo::{EntryKind, badge_label, extension_label};
-use crate::{AppWindow, RecentItem};
+use crate::{AppWindow, PhotoSlot, RecentItem};
 use slint::Model;
 use std::collections::HashMap;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
-/// How many thumbnails a window holds as pictures. Each is at most 480 by 270 by 4 bytes (about
-/// half a megabyte), so this is a bound of roughly 130 MB, far above what is on screen.
+/// How many thumbnails a window holds as pictures. Each is at most 480 by 480 by 4 bytes (about
+/// a megabyte, usually 480 by 320), so this is a bound of a few hundred MB at the very most
+/// and about 150 MB for ordinary photos, far above what is on screen.
 pub const KEEP: usize = 256;
 
 /// A picture on a card: the real thumbnail, or the camera's small one until it arrives.
@@ -33,6 +35,8 @@ pub struct PhotoView {
     rows: HashMap<PathBuf, usize>,
     /// The cards in view, as the grid reported them (indices into the page's list).
     pub range: Option<Range<usize>>,
+    /// Where the cards of the folder page stand.
+    pub section: Section,
 }
 
 impl Default for PhotoView {
@@ -41,7 +45,152 @@ impl Default for PhotoView {
             images: Lru::new(KEEP),
             rows: HashMap::new(),
             range: None,
+            section: Section::default(),
         }
+    }
+}
+
+/// Rows of cards built above and below the ones in view.
+const BUFFER_ROWS: usize = 2;
+
+/// The justified rows of the folder page being shown: the cards to lay out, the layout for the
+/// width the grid has, and which rows the window currently holds as tiles (see
+/// `ui/justifiedgrid.slint`). Pure bookkeeping; the window is told through [`Update`].
+#[derive(Default)]
+pub struct Section {
+    items: Vec<Item>,
+    layout: Layout,
+    /// What the grid last said about itself: its width, how far the window's top edge is below
+    /// its top edge, and the window's height.
+    width: f32,
+    above: f32,
+    height: f32,
+    /// The rows the window holds as tiles now.
+    held: Range<usize>,
+    /// The cards or the width changed: the window is told again whatever the rows are.
+    dirty: bool,
+}
+
+/// What the window is to be given: the tiles to draw, how tall the whole section is, and which
+/// cards are in view (indices into the page's list, for the thumbnails).
+pub struct Update {
+    pub slots: Vec<Slot>,
+    pub height: f32,
+    pub visible: Range<usize>,
+}
+
+impl Section {
+    /// The page's cards are other cards.
+    pub fn set_items(&mut self, items: Vec<Item>) {
+        if self.items != items {
+            self.items = items;
+            self.layout = Layout::default();
+            self.dirty = true;
+        }
+    }
+
+    /// The grid is `width` wide and the window's top edge is `above` below its top edge.
+    pub fn set_view(&mut self, width: f32, above: f32, height: f32) {
+        self.width = width;
+        self.above = above;
+        self.height = height;
+    }
+
+    /// What the window must be given now, if anything changed since it was last given.
+    pub fn update(&mut self) -> Option<Update> {
+        if self.items.is_empty() {
+            let had = self.dirty || !self.held.is_empty() || self.layout.height > 0.0;
+            self.layout = Layout::default();
+            self.held = 0..0;
+            self.dirty = false;
+            return had.then(|| Update {
+                slots: Vec::new(),
+                height: 0.0,
+                visible: 0..0,
+            });
+        }
+        if self.width < 1.0 {
+            return None;
+        }
+        if self.layout.width != self.width || self.layout.rows.is_empty() {
+            self.layout = Layout::new(&self.items, self.width);
+            self.dirty = true;
+        }
+        let (top, bottom) = (self.above, self.above + self.height.max(0.0));
+        let rows = self.layout.rows_near(top, bottom, BUFFER_ROWS);
+        if !self.dirty && rows == self.held {
+            return None;
+        }
+        self.dirty = false;
+        self.held = rows.clone();
+        Some(Update {
+            slots: self.layout.slots(&self.items, rows),
+            height: self.layout.height,
+            visible: self.layout.items_in(top, bottom),
+        })
+    }
+}
+
+/// The cards of a folder page's list as the layout sees them: the picture's shape, and what hangs
+/// under it. `shown` is how many of the list's first cards are in the grid (the ones marked
+/// not interested are folded away after them).
+pub fn layout_items(entries: &[VideoEntry], shown: usize, names: bool) -> Vec<Item> {
+    entries
+        .iter()
+        .take(shown)
+        .map(|e| match e.kind {
+            EntryKind::Photo => Item::photo(e.photo.width, e.photo.height, names),
+            EntryKind::Video => Item::video(e.aspect),
+        })
+        .collect()
+}
+
+/// Gives the window the tiles it should hold now, if that changed, and tells the thumbnail
+/// requests which cards are in view.
+pub(crate) fn push_layout(app: &App) {
+    let update = app.view.photos.borrow_mut().section.update();
+    let Some(update) = update else { return };
+    apply_slots(&app.ui(), &update.slots, update.height);
+    app.photo_visible(update.visible.start, update.visible.end);
+}
+
+/// The window's model of tiles made to be `slots`, changing as few rows as it can so the tiles
+/// that stay keep their instances.
+pub fn apply_slots(ui: &AppWindow, slots: &[Slot], height: f32) {
+    use slint::Model;
+    let want: Vec<PhotoSlot> = slots
+        .iter()
+        .map(|s| PhotoSlot {
+            idx: s.index as i32,
+            x: s.x,
+            y: s.y,
+            w: s.w,
+            h: s.h,
+            below: s.below,
+            video: s.video,
+        })
+        .collect();
+    let model = ui.get_photo_slots();
+    match model.as_any().downcast_ref::<slint::VecModel<PhotoSlot>>() {
+        Some(vec) => {
+            let have = vec.row_count();
+            for (i, slot) in want.iter().enumerate() {
+                if i < have {
+                    if vec.row_data(i).as_ref() != Some(slot) {
+                        vec.set_row_data(i, slot.clone());
+                    }
+                } else {
+                    vec.push(slot.clone());
+                }
+            }
+            while vec.row_count() > want.len() {
+                vec.remove(vec.row_count() - 1);
+            }
+        }
+        None => ui.set_photo_slots(slint::ModelRc::new(slint::VecModel::from(want))),
+    }
+    if ui.get_photo_section_height() != height {
+        ui.set_photo_section_height(height);
     }
 }
 
@@ -187,6 +336,7 @@ fn apply(ui: &AppWindow, changes: Vec<RowChange>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use slint::ComponentHandle;
 
     fn entry(name: &str, kind: EntryKind) -> VideoEntry {
         VideoEntry {
@@ -307,5 +457,134 @@ mod tests {
         view.forget();
         assert_eq!(view.held(), 0);
         assert!(view.range.is_none());
+    }
+
+    fn photo_items(n: usize) -> Vec<Item> {
+        (0..n).map(|_| Item::photo(300, 200, false)).collect()
+    }
+
+    #[test]
+    fn the_section_gives_nothing_until_it_knows_its_width() {
+        let mut s = Section::default();
+        s.set_items(photo_items(50));
+        assert!(s.update().is_none());
+        s.set_view(1000.0, 0.0, 600.0);
+        let first = s.update().expect("a width makes the first tiles");
+        assert!(!first.slots.is_empty() && first.height > 600.0);
+        // Nothing changed: nothing to give again.
+        assert!(s.update().is_none());
+    }
+
+    #[test]
+    fn scrolling_within_the_held_rows_changes_nothing_and_past_them_moves_the_tiles() {
+        let mut s = Section::default();
+        s.set_items(photo_items(400));
+        s.set_view(1000.0, 0.0, 600.0);
+        let first = s.update().unwrap();
+        // A few pixels down: the same rows are held.
+        s.set_view(1000.0, 8.0, 600.0);
+        assert!(s.update().is_none());
+        // Far down: other tiles, and the cards in view are further on.
+        s.set_view(1000.0, 4000.0, 600.0);
+        let later = s.update().unwrap();
+        assert!(later.visible.start > first.visible.start);
+        assert!(later.slots.iter().all(|t| t.y > 2000.0));
+        assert_eq!(later.height, first.height);
+    }
+
+    #[test]
+    fn another_width_or_other_cards_are_laid_out_again() {
+        let mut s = Section::default();
+        s.set_items(photo_items(100));
+        s.set_view(1000.0, 0.0, 600.0);
+        let wide = s.update().unwrap();
+        s.set_view(500.0, 0.0, 600.0);
+        let narrow = s.update().unwrap();
+        assert!(narrow.height > wide.height);
+        // The same cards again are no news; other cards are.
+        s.set_items(photo_items(100));
+        assert!(s.update().is_none());
+        s.set_items(photo_items(60));
+        assert!(s.update().is_some());
+    }
+
+    #[test]
+    fn a_page_with_no_cards_empties_the_window_once() {
+        let mut s = Section::default();
+        s.set_items(photo_items(40));
+        s.set_view(1000.0, 0.0, 600.0);
+        assert!(s.update().is_some());
+        s.set_items(Vec::new());
+        let empty = s.update().expect("the window still holds the old tiles");
+        assert!(empty.slots.is_empty() && empty.height == 0.0 && empty.visible.is_empty());
+        assert!(s.update().is_none());
+    }
+
+    #[test]
+    fn a_window_below_the_end_of_the_cards_holds_none() {
+        // The page was scrolled far down and then got shorter: nothing to draw, no panic.
+        let mut s = Section::default();
+        s.set_items(photo_items(10));
+        s.set_view(1000.0, 90_000.0, 600.0);
+        let update = s.update().unwrap();
+        assert!(update.slots.is_empty() && update.visible.is_empty());
+    }
+
+    #[test]
+    fn video_cards_use_their_thumbnail_shape_and_photos_their_size() {
+        let mut video = entry("v.mp4", EntryKind::Video);
+        assert_eq!(
+            layout_items(&[video.clone()], 1, false)[0].aspect,
+            16.0 / 9.0
+        );
+        video.aspect = Some(9.0 / 16.0);
+        let mut photo = entry("p.jpg", EntryKind::Photo);
+        photo.photo.width = 3000;
+        photo.photo.height = 4000;
+        let items = layout_items(&[video, photo.clone(), photo], 2, true);
+        // Only the first two cards are in the grid (the rest are folded away).
+        assert_eq!(items.len(), 2);
+        assert!((items[0].aspect - 0.5625).abs() < 1e-6 && items[0].video);
+        assert!((items[1].aspect - 0.75).abs() < 1e-6 && !items[1].video);
+        assert!(items[1].below > 0.0, "names on: room for the name");
+    }
+
+    /// A page scrolled far down that then gets much shorter (a chip shows fewer cards, the
+    /// window grows) must be pulled back: the scroll area does not do it, and a page left
+    /// scrolled past its end shows nothing at all.
+    #[test]
+    fn a_scrolled_page_that_gets_shorter_is_pulled_back_into_view() {
+        i_slint_backend_testing::init_no_event_loop();
+        let ui = AppWindow::new().unwrap();
+        ui.window().set_size(slint::PhysicalSize::new(1280, 720));
+        ui.show().unwrap();
+        ui.set_home_page(2);
+        let cards =
+            |n: usize| slint::ModelRc::new(slint::VecModel::from(vec![RecentItem::default(); n]));
+        // What a frame does: the handlers of changed properties run, and the layout is made.
+        let frame = |ui: &AppWindow| {
+            slint::platform::update_timers_and_animations();
+            // Looking for what is under the pointer is what makes the layout (and with it the
+            // size of the scroll area) come out, as drawing does in a window.
+            ui.window()
+                .dispatch_event(slint::platform::WindowEvent::PointerMoved {
+                    position: slint::LogicalPosition::new(700.0, 300.0),
+                });
+            slint::platform::update_timers_and_animations();
+        };
+        ui.set_page_videos(cards(3));
+        ui.set_photo_section_height(9000.0);
+        frame(&ui);
+        ui.set_home_scroll(-6000.0);
+        frame(&ui);
+        assert!(
+            ui.get_home_scroll() < -1000.0,
+            "the page is long and scrolled"
+        );
+        // Another chip: no cards, no grid.
+        ui.set_page_videos(cards(0));
+        ui.set_photo_section_height(0.0);
+        frame(&ui);
+        assert_eq!(ui.get_home_scroll(), 0.0);
     }
 }

@@ -7,6 +7,7 @@
 //! threads only carry them out.
 
 pub mod grid;
+pub mod justified;
 pub mod scan;
 pub mod thumbs;
 

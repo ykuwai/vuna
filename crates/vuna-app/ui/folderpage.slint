@@ -1,16 +1,16 @@
-// A folder page: its subfolders first, then its videos in the chosen order, and the videos
-// marked not interested folded away at the bottom. With photos handled (D-111, D-112) the page
-// also has the chips that pick videos, photos or both, a hint about photos it does not show, and
-// a grid that builds only the cards in view.
+// A folder page: its subfolders first, then its videos and photos in the chosen order, in
+// justified rows (D-112), and the videos marked not interested folded away at the bottom. The
+// chips pick videos, photos or both, one choice for every folder, and a hint says how many photos
+// a videos-only page leaves out.
 
 import { CardGrid } from "videocards.slint";
 import { Chip } from "buttons.slint";
 import { FolderGrid, HiddenFold } from "folders.slint";
-import { FolderTile, RecentItem } from "types.slint";
+import { FolderTile, PhotoSlot, RecentItem } from "types.slint";
 import { GhostButton, LinkButton, SectionTitle } from "pageparts.slint";
 import { Icon, Icons } from "icons.slint";
+import { JustifiedGrid } from "justifiedgrid.slint";
 import { KindNames, SortNames } from "sorts.slint";
-import { PhotoGrid } from "photogrid.slint";
 import { Theme } from "theme.slint";
 
 export component FolderPage inherits VerticalLayout {
@@ -40,19 +40,20 @@ export component FolderPage inherits VerticalLayout {
     // The videos' order (home::FolderSort::ALL).
     in property <int> folder-sort;
     callback sort-folder(int);
-    // Photos are handled (Settings): the chips for the kinds shown (folder::MediaKinds::bits: 1
-    // videos, 2 photos, 3 both), the photos in a folder that shows only videos, whether the
-    // cards come from the grid that builds only what is in view, and the part of the window the
-    // page is looking through (for that grid).
-    in property <bool> photos-enabled;
-    in property <int> folder-kinds: 1;
+    // The chips for the kinds shown (folder::MediaKinds::bits: 1 videos, 2 photos, 3 both), the
+    // photos in a folder that shows only videos, the cards of the justified rows that Rust
+    // placed (see JustifiedGrid) with the part of the window the page is looking through, and
+    // whether photos show their file names.
+    in property <int> folder-kinds: 3;
     in property <int> photo-hint;
-    in property <bool> photo-grid;
-    in property <int> photo-epoch;
+    in property <[PhotoSlot]> photo-slots;
+    in property <length> photo-section-height;
+    in property <bool> photo-names;
     in property <length> view-top;
     in property <length> view-height;
     callback set-kinds(int);
-    callback photo-visible(int, int);
+    callback toggle-photo-names;
+    callback grid-viewport(length, length, length);
     property <bool> has-photos: root.folder-kinds >= 2;
     property <bool> has-videos: root.folder-kinds != 2;
     callback open-subfolder(int);
@@ -129,7 +130,7 @@ export component FolderPage inherits VerticalLayout {
         }
         // Videos, photos or both, then the order of what is shown. The order for lengths is
         // for videos, and the one for the date taken is for photos.
-        if root.photos-enabled: HorizontalLayout {
+        HorizontalLayout {
             alignment: start;
             spacing: Theme.gap-l;
             for kinds in [3, 1, 2]: Chip {
@@ -191,9 +192,23 @@ export component FolderPage inherits VerticalLayout {
                     }
                 }
             }
+            // File names under the photos, on or off for every folder.
+            if root.has-photos && root.page-videos.length > 0: Rectangle {
+                width: 1px;
+                height: 20px;
+                y: (parent.height - self.height) / 2;
+                background: Theme.divider;
+            }
+            if root.has-photos && root.page-videos.length > 0: Chip {
+                text: @tr("Names");
+                selected: root.photo-names;
+                clicked => {
+                    root.toggle-photo-names();
+                }
+            }
         }
         // A folder that shows only videos has photos in it: say so, once, quietly.
-        if root.photos-enabled && root.folder-kinds == 1 && root.photo-hint > 0: HorizontalLayout {
+        if root.folder-kinds == 1 && root.photo-hint > 0 && root.page-videos.length > 0: HorizontalLayout {
             alignment: start;
             spacing: Theme.gap-m;
             Text {
@@ -209,53 +224,21 @@ export component FolderPage inherits VerticalLayout {
                 }
             }
         }
-        // The videos' order, as chips (YouTube's channel pages). Folders stay by name.
-        if root.page-videos.length > 1 && !root.photos-enabled: HorizontalLayout {
-            alignment: start;
-            spacing: Theme.gap-l;
-            for i in [0, 1, 2, 3]: Chip {
-                text: SortNames.label(i);
-                selected: root.folder-sort == i;
-                clicked => {
-                    root.sort-folder(i);
-                }
-            }
-            // A random order; clicking it again shuffles again (D-094).
-            Chip {
-                text: SortNames.label(5);
-                icon: Icons.shuffle;
-                selected: root.folder-sort == 5;
-                clicked => {
-                    root.sort-folder(5);
-                }
-            }
-        }
-        if !root.photo-grid: CardGrid {
+        if root.page-videos.length - root.page-hidden > 0: JustifiedGrid {
             items: root.page-videos;
-            count: root.page-videos.length - root.page-hidden;
-            removable: false;
-            open(i) => {
-                root.open-page-video(i);
-            }
-            menu(i, x, y) => {
-                root.item-menu(-2, i, x, y);
-            }
-            section: -2;
-        }
-        if root.photo-grid: PhotoGrid {
-            items: root.page-videos;
-            count: root.page-videos.length - root.page-hidden;
+            slots: root.photo-slots;
+            total-height: root.photo-section-height;
+            names: root.photo-names;
             view-top: root.view-top;
             view-height: root.view-height;
-            epoch: root.photo-epoch;
             open(i) => {
                 root.open-page-video(i);
             }
             menu(i, x, y) => {
                 root.item-menu(-2, i, x, y);
             }
-            range-changed(first, end) => {
-                root.photo-visible(first, end);
+            viewport(w, above, h) => {
+                root.grid-viewport(w, above, h);
             }
             section: -2;
         }
@@ -264,7 +247,7 @@ export component FolderPage inherits VerticalLayout {
             count: root.page-hidden;
             open <=> root.page-hidden-open;
         }
-        if root.page-hidden > 0 && root.page-hidden-open && !root.photo-grid: CardGrid {
+        if root.page-hidden > 0 && root.page-hidden-open: CardGrid {
             items: root.page-videos;
             first: root.page-videos.length - root.page-hidden;
             removable: false;
@@ -276,24 +259,26 @@ export component FolderPage inherits VerticalLayout {
             }
             section: -2;
         }
-        if root.page-hidden > 0 && root.page-hidden-open && root.photo-grid: PhotoGrid {
-            items: root.page-videos;
-            first: root.page-videos.length - root.page-hidden;
-            view-top: root.view-top;
-            view-height: root.view-height;
-            open(i) => {
-                root.open-page-video(i);
+        // Nothing of the kinds chosen. The choice is kept for every folder, so a folder that has
+        // only the other kind says so, and the way back to everything is right here.
+        if !root.page-loading && root.page-videos.length == 0 && root.page-folders.length == 0: VerticalLayout {
+            spacing: Theme.gap-l;
+            padding-top: Theme.gap-xl;
+            Text {
+                text: root.folder-kinds == 1 ? @tr("No videos in this folder") : root.folder-kinds == 2 ? @tr("No photos in this folder") : @tr("No videos or photos in this folder");
+                wrap: word-wrap;
+                color: Theme.text-muted;
+                horizontal-alignment: center;
             }
-            menu(i, x, y) => {
-                root.item-menu(-2, i, x, y);
+            if root.folder-kinds != 3: HorizontalLayout {
+                alignment: center;
+                GhostButton {
+                    text: @tr("Show everything");
+                    clicked => {
+                        root.set-kinds(3);
+                    }
+                }
             }
-            section: -2;
-        }
-        if !root.page-loading && root.page-videos.length == 0 && root.page-folders.length == 0: Text {
-            text: root.folder-kinds == 1 ? @tr("No videos in this folder") : root.folder-kinds == 2 ? @tr("No photos in this folder") : @tr("No videos or photos in this folder");
-            wrap: word-wrap;
-            color: Theme.text-muted;
-            horizontal-alignment: center;
         }
         if root.page-loading && root.slow: Text {
             text: @tr("This is taking a while to read.");

@@ -330,11 +330,14 @@ pub(super) fn home_pages(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     on!(app, ui.on_set_folder_kinds, |a, k| a.set_folder_kinds(k));
     // These two come from the grid's change handlers and a worker's wake-up; a report that finds
     // the app busy is dropped (the page asks again when it is rebuilt).
+    // The folder page's grid says how wide it is and how much of it is in view, from its change
+    // handlers, which run while the app may be busy filling the window: the latest answer is
+    // kept and tried again a moment later.
+    let latest = Rc::new(std::cell::Cell::new((0.0f32, 0.0f32, 0.0f32)));
     let a = app.clone();
-    ui.on_photo_visible(move |first, end| {
-        if let Ok(app) = a.try_borrow() {
-            app.photo_visible(first.max(0) as usize, end.max(0) as usize);
-        }
+    ui.on_grid_viewport(move |width, above, height| {
+        latest.set((width, above, height));
+        place_grid(&a, &latest);
     });
     let a = app.clone();
     let weak = ui.as_weak();
@@ -588,4 +591,19 @@ pub(super) fn open_queue(ui: &AppWindow, app: &Rc<RefCell<App>>) {
         app.open_many(&paths);
         windows::raise(&app.ui());
     });
+}
+
+/// Gives the folder page's grid the cards for what it last said about itself, now or, if the app
+/// is busy, a moment later.
+fn place_grid(app: &Rc<RefCell<App>>, latest: &Rc<std::cell::Cell<(f32, f32, f32)>>) {
+    let (width, above, height) = latest.get();
+    match app.try_borrow() {
+        Ok(app) => app.place_grid(width, above, height),
+        Err(_) => {
+            let (app, latest) = (app.clone(), latest.clone());
+            slint::Timer::single_shot(std::time::Duration::from_millis(1), move || {
+                place_grid(&app, &latest);
+            });
+        }
+    }
 }

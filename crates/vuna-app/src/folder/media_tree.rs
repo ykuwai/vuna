@@ -734,9 +734,6 @@ mod tests {
         // The folder with both is a folder of its own in every scope, so a chain ends there.
         let chain = s.chain(&r.join("DCIM"), photo, far());
         assert_eq!(chain.deepest, r.join("DCIM/100CANON"));
-        // Photos are not matched at all while the switch is off: the scope is the videos'.
-        let off = crate::folder::effective_scope(both, false);
-        assert_eq!(names(off), ["clips", "trip"]);
     }
 
     #[test]

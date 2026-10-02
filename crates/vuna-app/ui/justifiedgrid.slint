@@ -1,0 +1,176 @@
+// The cards of a folder page: videos and photos in justified rows (D-112). Every card keeps the
+// shape of its picture, so a portrait video is narrow and a panorama is wide, and the pictures of
+// a row are all as high as each other. Which cards stand where is decided in Rust (photo/justified.rs,
+// view/photo_grid.rs), because a row ends where the widths run out; this file only draws the
+// cards of the rows near the window, one `PhotoSlot` each, and tells Rust how wide it is and which
+// part of it is in view. The page's own Flickable does the scrolling; the grid is as tall as the
+// whole folder, so the scrollbar, the scroll position kept per page (D-056) and the soft fade of
+// a new page (D-063) work as before.
+
+import { Badge, BadgeSize, NavTouch } from "buttons.slint";
+import { Icon, Icons } from "icons.slint";
+import { PhotoSlot, RecentItem } from "types.slint";
+import { RecentCard } from "videocards.slint";
+import { Ease, Theme } from "theme.slint";
+
+// A photo: only the picture, as tight as the layout puts it. Its name comes up over the bottom
+// of the picture while the pointer is on it, or stays under it when names are shown.
+component PhotoTile inherits Rectangle {
+    in property <RecentItem> item;
+    in property <bool> names;
+    // The picture's own height; what is left under it is for the name.
+    in property <length> picture-height;
+    callback clicked;
+    callback menu(length, length);
+    property <bool> hovered: ta.has-hover;
+
+    Rectangle {
+        // At the top: a Rectangle with a height of its own would be centred in the tile.
+        x: 0;
+        y: 0;
+        height: root.picture-height;
+        border-radius: Theme.radius-small;
+        clip: true;
+        background: Theme.surface-raised;
+        if !root.item.has-thumb: Icon {
+            source: Icons.image;
+            size: 28px;
+            colorize: Theme.glyph-faint;
+        }
+        if !root.item.has-thumb && root.item.ext != "": Text {
+            y: parent.height / 2 + 22px;
+            width: parent.width;
+            text: root.item.ext;
+            color: Theme.glyph-faint;
+            font-size: Theme.font-caption;
+            font-weight: 600;
+            horizontal-alignment: center;
+        }
+        if root.item.has-thumb: Image {
+            width: parent.width;
+            height: parent.height;
+            source: root.item.thumb;
+            image-fit: cover;
+        }
+        // The name over the foot of the picture, on a shade that reads over any photo.
+        if !root.names: Rectangle {
+            y: parent.height - self.height;
+            height: 44px;
+            background: @linear-gradient(180deg, transparent 0%, Theme.over-shade 100%);
+            opacity: root.hovered ? 1 : 0;
+            animate opacity { duration: Theme.hover; easing: Ease.decelerate; }
+            Text {
+                x: 10px;
+                y: parent.height - self.height - 8px;
+                width: parent.width - 20px;
+                text: root.item.title;
+                color: Theme.over-fg;
+                font-size: Theme.font-small;
+                font-weight: 500;
+                overflow: elide;
+            }
+        }
+        // A format worth saying (an animation, a phone's HEIC).
+        if root.item.badge != "": Badge {
+            size: BadgeSize.small;
+            x: 6px;
+            y: 6px;
+            text: root.item.badge;
+        }
+    }
+    if root.names: Text {
+        y: root.picture-height + Theme.gap-m;
+        width: parent.width;
+        height: 16px;
+        vertical-alignment: top;
+        text: root.item.title;
+        color: Theme.text-muted;
+        font-size: Theme.font-small;
+        overflow: elide;
+    }
+    ta := NavTouch {
+        intent: true;
+        activated => {
+            root.clicked();
+        }
+        open-new => {
+            root.clicked();
+        }
+        menu(x, y) => {
+            root.menu(x, y);
+        }
+    }
+}
+
+export component JustifiedGrid inherits Rectangle {
+    in property <[RecentItem]> items;
+    // The cards to draw, set by Rust; and how tall the whole folder is.
+    in property <[PhotoSlot]> slots;
+    in property <length> total-height;
+    // File names under the photos.
+    in property <bool> names;
+    // Which grid this is, for the card menu and hover previews (see CardGrid).
+    in property <int> section;
+    // The window onto the page: where its top edge is (in window coordinates) and how tall it is.
+    in property <length> view-top;
+    in property <length> view-height;
+    callback open(int);
+    callback menu(int, length, length);
+    // How wide the grid is, how far the window's top edge is below the grid's top edge, and how
+    // tall the window is. Rust answers with the cards to draw.
+    callback viewport(length, length, length);
+
+    height: root.total-height;
+
+    // Quantised, so a scroll of a few pixels does not ask again.
+    property <length> above: root.view-top - self.absolute-position.y;
+    property <length> above-step: floor(root.above / 24px) * 24px;
+    changed above-step => {
+        root.viewport(self.width, root.above-step, root.view-height);
+    }
+    changed width => {
+        root.viewport(self.width, root.above-step, root.view-height);
+    }
+    changed view-height => {
+        root.viewport(self.width, root.above-step, root.view-height);
+    }
+    init => {
+        root.viewport(self.width, root.above-step, root.view-height);
+    }
+
+    for slot in root.slots: Rectangle {
+        x: slot.x;
+        y: slot.y;
+        width: slot.w;
+        height: slot.h + slot.below;
+        if slot.video: RecentCard {
+            width: parent.width;
+            height: parent.height;
+            item: root.items[slot.idx];
+            thumb-aspect: slot.w / slot.h;
+            removable: false;
+            opacity: self.item.dimmed && !self.hovered ? 0.45 : 1;
+            clicked => {
+                root.open(slot.idx);
+            }
+            menu(x, y) => {
+                root.menu(slot.idx, x, y);
+            }
+            section: root.section;
+            index: slot.idx;
+        }
+        if !slot.video: PhotoTile {
+            width: parent.width;
+            height: parent.height;
+            item: root.items[slot.idx];
+            names: root.names;
+            picture-height: slot.h;
+            clicked => {
+                root.open(slot.idx);
+            }
+            menu(x, y) => {
+                root.menu(slot.idx, x, y);
+            }
+        }
+    }
+}

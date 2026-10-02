@@ -9,7 +9,7 @@ import { SidePanel } from "panel.slint";
 import { PanelItem } from "panelrow.slint";
 import { SettingsMenu, MenuItem } from "settings.slint";
 import { StartScreen } from "start.slint";
-import { RecentItem, FolderSection, SidebarDevice, SidebarFolder, FolderTile, Crumb } from "types.slint";
+import { RecentItem, FolderSection, SidebarDevice, SidebarFolder, FolderTile, Crumb, PhotoSlot } from "types.slint";
 import { TitleBar } from "titlebar.slint";
 import { TabColumn } from "tabcolumn.slint";
 import { ResizeBorders } from "resize.slint";
@@ -41,7 +41,7 @@ import "../../../assets/fonts/Inter-Medium.ttf";
 import "../../../assets/fonts/Inter-SemiBold.ttf";
 import "../../../assets/fonts/Inter-Bold.ttf";
 
-export { DupeState, DupeGroupItem, DupeCopyItem, ClickIntent, TabCard, Theme, WindowResize, Segment, Icons, PanelItem, MenuItem, ContextItem, RecentItem, TabItem, TabDrag, AccentChoice, FolderSection, SidebarDevice, SidebarFolder, SidebarPlaylist, PreviewState, VideoDrag, CardEdit, FolderTile, Crumb, PlaylistTile, PaletteState, PaletteRow, TipState, KeyHints, ShortcutState, ShortcutRow, SuggestItem, FilterState, FolderOpt, Strings }
+export { DupeState, DupeGroupItem, DupeCopyItem, ClickIntent, TabCard, Theme, WindowResize, Segment, Icons, PanelItem, MenuItem, ContextItem, RecentItem, TabItem, TabDrag, AccentChoice, FolderSection, SidebarDevice, SidebarFolder, SidebarPlaylist, PreviewState, VideoDrag, CardEdit, FolderTile, Crumb, PhotoSlot, PlaylistTile, PaletteState, PaletteRow, TipState, KeyHints, ShortcutState, ShortcutRow, SuggestItem, FilterState, FolderOpt, Strings }
 export { Features } from "features.slint";
 
 export component AppWindow inherits Window {
@@ -150,9 +150,10 @@ export component AppWindow inherits Window {
     // Settings: hide folders without videos and combine chains of folders (D-081).
     in-out property <bool> tidy-folders: true;
     callback toggle-tidy-folders <=> prefs.toggle-tidy-folders;
-    // Settings: handle photos too (D-112). Off, vuna shows nothing about photos.
-    in-out property <bool> photos-enabled: false;
-    callback toggle-photos <=> prefs.toggle-photos;
+    // Settings: photo cards show their file names (off: a name shows over a photo only while it
+    // is pointed at).
+    in-out property <bool> photo-names: false;
+    callback toggle-photo-names <=> prefs.toggle-photo-names;
     // Start screen
     in property <[RecentItem]> recent-items;
     in property <[RecentItem]> next-up-items;
@@ -209,14 +210,15 @@ export component AppWindow inherits Window {
     // Photos (D-111, D-112): the kinds the folder page shows (1 videos, 2 photos, 3 both), how
     // many photos a videos-only folder has, whether the cards come from the grid that builds
     // only what is in view, and the Library page in the photos scope.
-    in property <int> folder-kinds: 1;
+    in property <int> folder-kinds: 3;
     in property <int> photo-hint;
-    in property <bool> photo-grid;
+    in property <[PhotoSlot]> photo-slots;
+    in property <length> photo-section-height;
     in property <bool> library-photos;
-    // Bumped when the page changes, so the grid reports the cards in view again.
-    in-out property <int> photo-epoch;
     callback set-folder-kinds(int);
-    callback photo-visible(int, int);
+    // The folder page's grid is this wide and this much of it is in view: Rust answers with the
+    // cards to draw (`photo-slots`).
+    callback grid-viewport(length, length, length);
     // A background scan of a folder's photos wrote its records: the folder is the argument.
     callback photo-scan-done(string);
     // The suggestions under the box (D-053): up to five videos, set by Rust for the typed text
@@ -523,17 +525,20 @@ export component AppWindow inherits Window {
         sort-folder(i) => {
             root.sort-folder(i);
         }
-        photos-enabled: root.photos-enabled;
+        photo-names: root.photo-names;
+        toggle-photo-names => {
+            root.toggle-photo-names();
+        }
         folder-kinds: root.folder-kinds;
         photo-hint: root.photo-hint;
-        photo-grid: root.photo-grid;
-        photo-epoch: root.photo-epoch;
+        photo-slots: root.photo-slots;
+        photo-section-height: root.photo-section-height;
         library-photos: root.library-photos;
         set-kinds(k) => {
             root.set-folder-kinds(k);
         }
-        photo-visible(first, end) => {
-            root.photo-visible(first, end);
+        grid-viewport(w, above, h) => {
+            root.grid-viewport(w, above, h);
         }
         open-crumb(i) => {
             root.open-crumb(i);
@@ -826,7 +831,6 @@ export component AppWindow inherits Window {
         height: root.height - root.top-inset;
         visible: !root.fullscreen && (!root.has-media || root.sidebar-off > -self.width - 12px);
         page: root.has-media ? -1 : root.home-page;
-        photos-enabled: root.photos-enabled;
         library-photos: root.library-photos;
         collapsed: root.sidebar-rail;
         expanded-width: root.sidebar-width;
@@ -1127,7 +1131,7 @@ export component AppWindow inherits Window {
         ambient-mode: root.ambient-mode;
         autoplay: root.autoplay;
         tidy-folders: root.tidy-folders;
-        photos-enabled: root.photos-enabled;
+        photo-names: root.photo-names;
         mcp-enabled: root.mcp-enabled;
         edit-shortcuts => {
             root.prefs-open = false;

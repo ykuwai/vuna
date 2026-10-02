@@ -80,6 +80,41 @@ pub fn count_photos(dir: &Path) -> usize {
         .count()
 }
 
+/// How many photos lie directly in `dir`, and the first of them in natural name order (the cover
+/// of a folder tile). One directory read; only that photo is stat-ed.
+pub fn photo_summary(dir: &Path) -> (usize, Option<PhotoFile>) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return (0, None);
+    };
+    let mut count = 0;
+    let mut first: Option<PathBuf> = None;
+    for entry in entries.filter_map(|e| e.ok()) {
+        if !entry.file_type().is_ok_and(|t| t.is_file()) {
+            continue;
+        }
+        let path = entry.path();
+        if MediaKind::of(&path) != Some(MediaKind::Image) {
+            continue;
+        }
+        count += 1;
+        let earlier = first
+            .as_ref()
+            .is_none_or(|f| natural_cmp(&file_name(&path), &file_name(f)).is_lt());
+        if earlier {
+            first = Some(path);
+        }
+    }
+    let file = first.and_then(|path| {
+        let meta = std::fs::metadata(&path).ok()?;
+        Some(PhotoFile {
+            size: meta.len(),
+            mtime_ns: vuna_library::mtime_ns(&meta),
+            path,
+        })
+    });
+    (count, file)
+}
+
 /// What each file of `files` is known to be, and which of them still have to be scanned
 /// (indices into `files`). `rows` are the folder's rows from the library, keyed by file name
 /// here, so the folder may be spelled differently from the library's (its canonical form).

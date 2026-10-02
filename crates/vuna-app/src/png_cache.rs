@@ -47,6 +47,19 @@ pub fn write(path: &Path, width: u32, height: u32, rgba: &[u8]) -> std::io::Resu
     std::fs::rename(tmp, path)
 }
 
+/// The size of the PNG at `path`, from its header alone (no pixel is decoded).
+pub fn size(path: &Path) -> Option<(u32, u32)> {
+    use std::io::Read;
+    let mut head = [0u8; 24];
+    std::fs::File::open(path).ok()?.read_exact(&mut head).ok()?;
+    if head[..8] != [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A] || &head[12..16] != b"IHDR" {
+        return None;
+    }
+    let width = u32::from_be_bytes(head[16..20].try_into().ok()?);
+    let height = u32::from_be_bytes(head[20..24].try_into().ok()?);
+    (width > 0 && height > 0).then_some((width, height))
+}
+
 /// The picture at `path`, if it is a readable 8 bit RGBA PNG.
 pub fn read(path: &Path) -> Option<Frame> {
     let file = std::fs::File::open(path).ok()?;
@@ -69,6 +82,18 @@ pub fn read(path: &Path) -> Option<Frame> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_size_comes_from_the_header_and_a_stranger_has_none() {
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("x.png");
+        write(&path, 3, 5, &[0; 3 * 5 * 4]).unwrap();
+        assert_eq!(size(&path), Some((3, 5)));
+        let other = tmp.path().join("y.png");
+        std::fs::write(&other, b"not a png at all, not even close").unwrap();
+        assert_eq!(size(&other), None);
+        assert_eq!(size(&tmp.path().join("gone.png")), None);
+    }
 
     #[test]
     fn a_written_picture_reads_back_and_leaves_no_part_file() {

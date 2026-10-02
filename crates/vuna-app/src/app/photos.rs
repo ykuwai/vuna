@@ -1,26 +1,37 @@
-//! Photos in the browse pages (D-111, D-112): the switch "Handle photos", and which kinds of
-//! media a page shows (its scope). The scope belongs to the browse tab's page (`BrowseTab::kinds`)
-//! and, for a folder, is remembered per folder in the settings. Whether photos may show at all
-//! is the switch; with it off every scope is the videos' and nothing about photos appears.
+//! Photos in the browse pages (D-111, D-112): which kinds of media a page shows (its scope), and
+//! the one chip choice that every folder page follows. Photos are always listed; the choice only
+//! narrows what a page shows.
 
 use super::App;
-use crate::folder::{MediaKinds, effective_scope};
+use crate::folder::MediaKinds;
 use crate::home::Page;
 use crate::windows;
 
+/// The sidebar tree lists every folder that holds a video or a photo, whatever the chip says.
+pub const TREE_KINDS: MediaKinds = MediaKinds::ALL_VISUAL;
+
 impl App {
-    /// Settings, "Handle photos".
-    pub fn photos_enabled(&self) -> bool {
-        self.prefs.borrow().photos_enabled
+    /// The kinds chip the user chose last, for every folder page.
+    pub fn media_filter(&self) -> MediaKinds {
+        self.prefs.borrow().media_filter()
     }
 
-    /// The media kinds the page being shown is about: what the browse tab in front asked for,
-    /// within what the switch allows.
+    /// Settings, "Show file names under photos".
+    pub fn photo_names(&self) -> bool {
+        self.prefs.borrow().photo_names
+    }
+
+    /// The media kinds the page being shown is about. A folder page follows the one remembered
+    /// chip, whatever its tab or history entry once held; any other page asks its browse tab
+    /// (the Library page in the photos scope).
     pub fn active_media_kinds(&self) -> MediaKinds {
-        effective_scope(self.requested_kinds(), self.photos_enabled())
+        match self.page {
+            Page::Folder(_) => self.media_filter(),
+            _ => self.requested_kinds(),
+        }
     }
 
-    /// What the browse tab in front asked for, before the switch is applied.
+    /// What the browse tab in front asked for.
     fn requested_kinds(&self) -> MediaKinds {
         self.browse
             .get(self.active_browse)
@@ -28,10 +39,10 @@ impl App {
     }
 
     /// The kinds a page starts with when it is opened: a folder shows what the user last chose
-    /// for it (videos for a folder never seen), every other page the videos.
+    /// (everything at first), every other page the videos.
     pub(super) fn kinds_for_new_page(&self, page: &Page) -> MediaKinds {
         match page {
-            Page::Folder(dir) => self.prefs.borrow().folder_kinds(dir),
+            Page::Folder(_) => self.media_filter(),
             _ => MediaKinds::VIDEO,
         }
     }
@@ -41,7 +52,7 @@ impl App {
     /// in, so the tree does not blink. One search of a folder answers every kind (see
     /// `media_tree`), which makes this cheap.
     pub(super) fn rescope_tree(&self) {
-        let kinds = self.active_media_kinds();
+        let kinds = TREE_KINDS;
         if self.tree_kinds.replace(kinds) == kinds {
             return;
         }
@@ -55,58 +66,44 @@ impl App {
         self.fill_tree(dirs);
     }
 
-    /// The switch in Settings and the command palette. Every window follows (it is a setting of
-    /// the app), and what was listed with the old answer is read again.
-    pub fn set_photos_enabled(&mut self, on: bool) {
-        if self.photos_enabled() == on {
+    /// Settings and the folder page's names toggle: whether photo cards carry their file names.
+    /// Every window follows (it is a setting of the app).
+    pub fn set_photo_names(&mut self, on: bool) {
+        if self.photo_names() == on {
             return;
         }
-        crate::prefs::update(&self.prefs, |p| p.photos_enabled = on);
-        crate::folder::set_photos_enabled(on);
-        windows::each_ui(|ui| ui.set_photos_enabled(on));
-        self.photos_setting_changed();
-        windows::each_other_app(|app| app.photos_setting_changed());
+        crate::prefs::update(&self.prefs, |p| p.photo_names = on);
+        windows::each_ui(|ui| ui.set_photo_names(on));
+        self.relayout_photos();
+        windows::each_other_app(|app| app.relayout_photos());
     }
 
-    /// The switch changed, here or in another window: listings, the sidebar tree and the
-    /// folder pages are made again for the kinds now allowed.
-    pub fn photos_setting_changed(&mut self) {
-        // Pages that were scoped to photos fall back to videos while the switch is off; the
-        // tab keeps what it asked for and takes it up again when the switch comes back.
-        self.folder_setting_changed();
+    /// The chip choice changed in another window: the page is read again for the kinds now shown.
+    pub fn media_filter_changed(&mut self) {
+        self.stop_preview();
+        self.refresh_history();
+        self.sync();
     }
-}
-
-/// A folder page with more cards than this is made of the grid that builds only the cards in
-/// view, whatever the cards are (D-112). Below it the plain grid is kept, so a folder of a few
-/// videos is exactly what it was.
-const PHOTO_GRID_FROM: usize = 200;
-
-/// `PHOTO_GRID_FROM`, or what `VUNA_PHOTO_GRID_FROM` says (a way to look at the two grids side by
-/// side with the same cards).
-pub fn photo_grid_from() -> usize {
-    std::env::var("VUNA_PHOTO_GRID_FROM")
-        .ok()
-        .and_then(|v| v.parse().ok())
-        .unwrap_or(PHOTO_GRID_FROM)
 }
 
 impl App {
-    /// A chip of the folder page, or the Library page's: which kinds of media the page shows.
-    /// A folder remembers it (D-111); the Library page only for the tab.
+    /// A chip of the folder page: which kinds of media folder pages show. The choice is one for
+    /// all folders and is kept, so the next folder opens with it (a folder that has only one kind
+    /// does not change it).
     pub fn set_folder_kinds(&mut self, bits: i32) {
         let Some(kinds) = u8::try_from(bits).ok().and_then(MediaKinds::from_bits) else {
             return;
         };
-        if !self.photos_enabled() || self.active_media_kinds() == kinds {
+        if self.active_media_kinds() == kinds {
             return;
         }
-        if let Page::Folder(dir) = self.page.clone() {
-            crate::prefs::update(&self.prefs, |p| p.set_folder_kinds(&dir, kinds));
-        }
+        crate::prefs::update(&self.prefs, |p| p.media_filter = kinds.bits());
         if let Some(tab) = self.browse.get_mut(self.active_browse) {
             tab.set_kinds(kinds);
         }
+        windows::each_other_app(|app| app.media_filter_changed());
+        // Other cards are other content: the page starts from its top.
+        self.view.pending_scroll.set(Some(0.0));
         // The cards are about to be other cards: previews are keyed by position.
         self.stop_preview();
         self.refresh_history();
@@ -129,6 +126,28 @@ impl App {
             held: &held,
         };
         self.with_home(|home| crate::photo::plan_requests(&home.page_videos, visible, &gate))
+    }
+
+    /// The folder page's grid is `width` wide and the window's top edge is `above` below its top
+    /// edge: the tiles for what is near the window are given to it.
+    pub fn place_grid(&self, width: f32, above: f32, height: f32) {
+        self.view
+            .photos
+            .borrow_mut()
+            .section
+            .set_view(width, above, height);
+        crate::view::photo_grid::push_layout(self);
+    }
+
+    /// The names under the photos were switched: the rows are laid out again.
+    fn relayout_photos(&self) {
+        let items = self.with_home(|home| {
+            let hidden = home.page_videos.iter().filter(|e| e.not_interested).count();
+            let shown = home.page_videos.len() - hidden;
+            crate::view::photo_grid::layout_items(&home.page_videos, shown, self.photo_names())
+        });
+        self.view.photos.borrow_mut().section.set_items(items);
+        crate::view::photo_grid::push_layout(self);
     }
 
     /// The grid reports the cards in view (`first`, and the one after the last).
