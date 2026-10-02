@@ -123,6 +123,36 @@ fn write_cache(file: &Path, bytes: &[u8]) -> std::io::Result<()> {
     std::fs::rename(part, file)
 }
 
+/// A photo was renamed (`old` to `new`, the file itself unchanged): its thumbnail and cover in
+/// the cache take the new name, so nothing is made again. Best effort; a miss only costs a new
+/// thumbnail.
+pub fn rename_cached(old: &Path, new: &Path) {
+    let Ok(meta) = std::fs::metadata(new) else {
+        return;
+    };
+    let Ok(mtime) = meta.modified() else {
+        return;
+    };
+    let from = cache_name(old, meta.len(), mtime);
+    let to = cache_name(new, meta.len(), mtime);
+    let pairs = [
+        (cache_dir(), from.clone(), to.clone()),
+        (
+            crate::png_cache::dir("photo-covers"),
+            from.replace(".jpg", ".png"),
+            to.replace(".jpg", ".png"),
+        ),
+    ];
+    for (dir, from, to) in pairs {
+        if let Some(dir) = dir {
+            let target = dir.join(&to);
+            if dir.join(&from).is_file() && !target.exists() {
+                let _ = std::fs::rename(dir.join(&from), target);
+            }
+        }
+    }
+}
+
 /// Makes what `req` asks for. With the thumbnail in the cache already, a request that wants the
 /// picture reads it and one that does not does nothing; otherwise the thumbnail is made from the
 /// photo and written to the cache. `Ok(Some)` only for a request that `show`s. A damaged cache
@@ -505,7 +535,7 @@ impl<V> Lru<V> {
         out
     }
 
-    #[cfg(test)]
+    /// Takes the picture of `path` out.
     pub fn remove(&mut self, path: &Path) -> Option<V> {
         self.items.remove(path).map(|e| e.0)
     }

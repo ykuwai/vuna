@@ -203,6 +203,13 @@ impl PhotoView {
         self.images.get(path).map(|h| h.image.clone())
     }
 
+    /// The photo at `old` was renamed: its picture in memory follows to `new`.
+    pub fn renamed(&mut self, old: &Path, new: &Path) {
+        if let Some(held) = self.images.remove(old) {
+            self.images.insert(new.to_path_buf(), held);
+        }
+    }
+
     /// The model was rebuilt from `entries`: remembers where each photo is.
     pub fn set_rows<'a>(&mut self, entries: impl Iterator<Item = &'a VideoEntry>) {
         self.rows.clear();
@@ -280,6 +287,7 @@ pub fn card(photos: &mut PhotoView, e: &VideoEntry, detail: String) -> RecentIte
         thumb: thumb.unwrap_or_default(),
         dimmed: false,
         kind: 1,
+        path: e.path.to_string_lossy().as_ref().into(),
         badge: badge_label(&e.path, e.photo.animated).into(),
         ext: extension_label(&e.path).into(),
         ..RecentItem::default()
