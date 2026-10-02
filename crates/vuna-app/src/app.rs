@@ -595,7 +595,7 @@ impl App {
                 .tabs
                 .iter()
                 .enumerate()
-                .filter(|(_, t)| t.loaded && !t.is_photo())
+                .filter(|(_, t)| t.loaded)
                 .map(|(i, t)| {
                     let mut state = t.state.clone();
                     if let Some(media) = state.media.as_mut() {
@@ -606,6 +606,14 @@ impl App {
                         window: self.window,
                         active: i == self.active && !self.showing_home,
                         state,
+                        photo: t.photo.as_ref().and_then(|s| {
+                            Some(vuna_core::PhotoStatus {
+                                path: s.path()?.to_path_buf(),
+                                index: s.index,
+                                count: s.len(),
+                                zoom: s.percent,
+                            })
+                        }),
                     }
                 })
                 .collect(),

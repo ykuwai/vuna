@@ -86,6 +86,8 @@ pub struct Session {
     pub glide: bool,
     /// The zoom is said over the picture until then.
     pub flash_until: Option<Instant>,
+    /// The zoom in percent as last laid out, for the status an assistant reads.
+    pub percent: u32,
     /// Counts every change of what is on screen as a picture (not of where it is), so that the
     /// window hands textures over only when they changed.
     pub rev: u64,
@@ -140,6 +142,7 @@ impl Session {
             paused: false,
             glide: false,
             flash_until: None,
+            percent: 0,
             rev: 1,
         };
         s.restamp();
@@ -424,6 +427,15 @@ impl Session {
             self.fading = None;
         }
         self.detail = None;
+        tracing::debug!(
+            "photo {} on screen {} ms after it was asked for ({}x{} texture of {}x{})",
+            key.path.display(),
+            now.saturating_duration_since(self.since).as_millis(),
+            tex.0,
+            tex.1,
+            source.0,
+            source.1
+        );
         self.shown = Some(Shown {
             key,
             image,

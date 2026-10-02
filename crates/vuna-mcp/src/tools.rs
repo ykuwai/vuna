@@ -97,7 +97,9 @@ impl VunaServer {
     #[tool(
         description = "What vuna is showing: for every open video tab, the video (title, path), \
         position and duration (seconds and `12:34` text), paused, speed, volume, mute, the \
-        subtitle and audio tracks (available and selected) and the chapters. `browse_tabs` lists the \
+        subtitle and audio tracks (available and selected) and the chapters. A tab that shows photos \
+        has kind `photo` and gives the `path`, the `index` and `count` in its folder and the `zoom` \
+        in percent. `browse_tabs` lists the \
         tabs that show a page instead of a video (kind `browse`, `page` `home`, `library`, \
         `history`, `favorites`, `duplicates`, `folder`, `playlist` or `search`, and the location). vuna can have several windows: every \
         tab names its `window`, and `windows` lists them (`active` is the window used last, whose \

@@ -92,8 +92,6 @@ pub struct Anim {
     pub frames: Vec<SharedPixelBuffer<Rgba8Pixel>>,
     pub delays: Vec<Duration>,
     pub source: (u32, u32),
-    /// A damaged frame cut the animation short.
-    pub truncated: bool,
 }
 
 impl Anim {
@@ -324,6 +322,10 @@ fn upright_source(image: &vuna_image::DecodedImage) -> (u32, u32) {
 
 fn anim_pixels(animation: vuna_image::Animation, source: (u32, u32)) -> Anim {
     let (w, h) = (animation.width, animation.height);
+    if animation.truncated {
+        // A damaged frame cut it short: what came before it plays.
+        tracing::warn!("an animation was cut short by a damaged frame");
+    }
     let mut frames = Vec::with_capacity(animation.frames.len());
     let mut delays = Vec::with_capacity(animation.frames.len());
     for frame in animation.frames {
@@ -334,7 +336,6 @@ fn anim_pixels(animation: vuna_image::Animation, source: (u32, u32)) -> Anim {
         frames,
         delays,
         source,
-        truncated: animation.truncated,
     }
 }
 

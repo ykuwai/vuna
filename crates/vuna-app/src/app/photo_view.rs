@@ -497,6 +497,7 @@ impl App {
             tab: id,
             rev: session.rev,
         };
+        session.percent = session.layout(&env).percent;
         let present_pictures = self.photo_presented.get() != shown;
         self.photo_presented.set(shown);
         present(&ui, session, &env, present_pictures);
