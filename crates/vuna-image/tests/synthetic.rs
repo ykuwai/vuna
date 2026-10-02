@@ -969,6 +969,33 @@ fn animation_limits_refuse_big_animations_before_decoding_them() {
     ));
 }
 
+#[test]
+fn a_huge_canvas_is_refused_even_when_the_frames_would_be_shrunk() {
+    use gif::DisposalMethod::Keep;
+    let dir = tempfile::tempdir().unwrap();
+    // A 60000 x 60000 logical screen (14 GB as RGBA) with one 1x1 frame.
+    let mut out = Vec::new();
+    {
+        let mut enc = gif::Encoder::new(&mut out, 60000, 60000, &[]).unwrap();
+        enc.write_frame(&gif_frame(1, 1, 0, 0, [1, 2, 3, 255], 10, Keep))
+            .unwrap();
+    }
+    let path = write(dir.path(), "huge.gif", &out);
+    for max_size in [None, Some((64, 64))] {
+        let limits = vuna_image::AnimationLimits {
+            max_size,
+            ..Default::default()
+        };
+        assert!(
+            matches!(
+                decode_animation(&path, &limits),
+                Err(Error::AnimationTooLarge { .. })
+            ),
+            "max_size {max_size:?}"
+        );
+    }
+}
+
 // ---------------------------------------------------------------------------------------------
 // Guards: memory, cancel
 
@@ -1171,11 +1198,14 @@ fn poke(dir: &Path, bytes: &[u8]) {
             ..ThumbSpec::default()
         },
     );
-    let limits = vuna_image::AnimationLimits {
-        max_bytes: 16 << 20,
-        ..Default::default()
-    };
-    let _ = decode_animation(&path, &limits);
+    for max_size in [None, Some((16, 16))] {
+        let limits = vuna_image::AnimationLimits {
+            max_bytes: 16 << 20,
+            max_size,
+            ..Default::default()
+        };
+        let _ = decode_animation(&path, &limits);
+    }
 }
 
 /// Every truncation of `bytes` (a stride for big ones), and a few hundred single byte changes.

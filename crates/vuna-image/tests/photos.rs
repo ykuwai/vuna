@@ -318,13 +318,16 @@ fn poke(dir: &Path, bytes: &[u8]) {
             ..ThumbSpec::default()
         },
     );
-    let _ = decode_animation(
-        &path,
-        &vuna_image::AnimationLimits {
-            max_bytes: 32 << 20,
-            ..Default::default()
-        },
-    );
+    for max_size in [None, Some((16, 16))] {
+        let _ = decode_animation(
+            &path,
+            &vuna_image::AnimationLimits {
+                max_bytes: 32 << 20,
+                max_size,
+                ..Default::default()
+            },
+        );
+    }
 }
 
 #[test]
@@ -395,9 +398,10 @@ fn real_heic_files_decode() {
             img.height,
             start.elapsed()
         );
-        assert_eq!(
-            (img.width, img.height),
-            info.display_size(),
+        // A `clap` crop makes the decoded picture smaller than the `ispe` size, never larger.
+        let shown = info.display_size();
+        assert!(
+            img.width <= shown.0 && img.height <= shown.1,
             "{}",
             path.display()
         );

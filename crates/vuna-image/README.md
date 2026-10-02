@@ -1,13 +1,14 @@
 # vuna-image
 
-The photo toolkit of vuna: everything between a picture file and RGBA pixels. Safe, pure Rust.
+This is the photo toolkit of vuna. It covers everything between a picture file and RGBA pixels,
+in safe, pure Rust.
 No GUI, no mpv, no C build scripts, no system libraries. Every function is synchronous and every
 public type is `Send`; the crate never starts a thread, the app decides where the work runs.
 One exception sits inside a dependency: `heif-oxide` decodes the tiles of a HEIC grid on scoped
 threads of its own, one per core, so the app's thread budget does not cover a HEIC decode.
 
-Design: `docs/ja/photo-design.md` (stage 1 of section 7.3). Sources and measurements:
-`docs/research/image-support-2026-10.md`.
+The design is in `docs/ja/photo-design.md` (stage 1 of section 7.3), and the sources and
+measurements are in `docs/research/image-support-2026-10.md`.
 
 ## API
 
@@ -27,17 +28,19 @@ Design: `docs/ja/photo-design.md` (stage 1 of section 7.3). Sources and measurem
 AVIF, JPEG XL, SVG and RAW (as pixels) are recognised by `detect` and give
 `Error::Unsupported` from `decode`.
 
-Things to know:
+A few things to know about how it behaves.
 
 * **JPEG scaling.** `zune-jpeg` 0.5.15 (the decoder inside `image`) has no DCT scaled decode in its
   public API, so a JPEG is always decoded at full size and then shrunk with
   `fast_image_resize` (Lanczos3, or bilinear with `prefer_scaled`). Opaque pictures stay at three
   bytes per pixel until they have been shrunk.
-* **HEIC** (feature `heic`, on by default) comes from `heif-oxide`: it applies `irot`, `imir` and
+* **HEIC** (feature `heic`, on by default) comes from `heif-oxide`, which applies `irot`, `imir` and
   `clap` and converts an nclx colour space (Display P3) itself, so the pixels come back upright
   and the EXIF orientation is ignored. `ImageInfo::orientation` is the container's. A file with an
   ICC profile but no nclx box is converted here with moxcms. Not tried on real iPhone files,
   see "What is not verified".
+* **GIF frame counts** need one sequential pass over the whole file in `read_info` (a 13 MB GIF takes
+  about 2 ms from the page cache); the other formats read a few KB.
 * **Animations** are decoded completely, up to the limits. Frame delays of 10 ms or less become
   100 ms like in browsers.
 * **GPS** is read for the info panel only. Never write it to an index, to MCP output or to an
@@ -56,7 +59,7 @@ Things to know:
 
 Versions as locked. Licences from `cargo tree -p vuna-image -e normal --format "{p} {l}"`, also
 run with `--features raw-preview`. All are compatible with GPL-3.0-or-later. No dependency has a
-build script that compiles C (checked in the tree: no `cc`, `cmake`, `nasm`, `bindgen`).
+build script that compiles C (the dependency tree has no `cc`, `cmake`, `nasm` or `bindgen`).
 
 | Crate | Version | Licence | Used for |
 |---|---|---|---|
@@ -71,26 +74,26 @@ build script that compiles C (checked in the tree: no `cc`, `cmake`, `nasm`, `bi
 | `rawler` (feature `raw-preview`) | 0.8.0 | **LGPL-2.1** | RAW previews |
 | `tempfile`, `gif`, `png` (dev) | 3.27.0, 0.14.2, 0.18.1 | MIT OR Apache-2.0 | tests |
 
-The cache key uses XXH3, not the BLAKE3 of `docs/ja/photo-design.md` 4.1: `blake3`'s build script
+The cache key uses XXH3, not the BLAKE3 of `docs/ja/photo-design.md` 4.1, because `blake3`'s build script
 compiles C (NEON code on aarch64, assembly on x86_64), which this crate avoids and which does not
 cross-check from Linux to `aarch64-apple-darwin`.
 
 ## Tests and timings
 
-`cargo test -p vuna-image --release` runs on a clean checkout: most tests build their pictures in
+`cargo test -p vuna-image --release` runs on a clean checkout, and most tests build their pictures in
 memory (JPEGs with hand written EXIF, PNGs with a Display P3 profile, GIF and APNG with disposal
 and delay, a 50 MP JPEG for the memory guard, and a truncation and bit flip loop over every
 format). The files from `cargo xtask testdata-photos` (4000x3000 JPEGs for the eight
 orientations, ffmpeg made animated WebP, GIF and APNG, a P3 PNG, a Live Photo style JPEG and MOV)
 are used by `tests/photos.rs`, which skips with a note when they are missing.
 
-Real HEIC files: copy `.heic` files into `testdata/photos/` (git-ignored). The test
-`real_heic_files_decode` then decodes each one, and when a `.mov` with the same name sits next
+To try real HEIC files, copy them into `testdata/photos/` (the folder is ignored by the
+repository). The test `real_heic_files_decode` then decodes each one, and when a `.mov` with the same name sits next
 to it, checks that both carry the same Live Photo identifier. One 64x64 HEIC from the
 `heif-oxide` test data is committed in `tests/data/`.
 
-Timings (`cargo run --release -p vuna-image --example bench`, synthetic JPEG with noise, 20 core
-desktop, one thread; camera files are 2 to 3 times slower):
+These timings come from `cargo run --release -p vuna-image --example bench`, on a synthetic JPEG
+with noise, on a 20 core desktop with one thread. Camera files are 2 to 3 times slower.
 
 | | 12 MP | 50 MP |
 |---|---|---|
@@ -100,11 +103,13 @@ desktop, one thread; camera files are 2 to 3 times slower):
 
 ## What is not verified
 
+The following was not run against real files.
+
 * HEIC from real iPhones (grid tiles, HDR, Display P3 as ICC only). Only a 64x64 flat HEIC and
   hand built containers were run.
 * The Apple MakerNote content identifier of a real HEIC or JPEG. The parser follows ExifTool's
   documented layout and is tested against hand built data. The MOV side was checked against a
   movie written by ffmpeg (`com.apple.quicktime.content.identifier`), not an iPhone movie.
-* `raw-preview`: compiles on Linux, Windows (gnu) and macOS targets, but no RAW file was
+* `raw-preview` compiles on Linux, Windows (gnu) and macOS targets, but no RAW file was
   available to run it.
 * Windows and macOS were only cross-checked with `cargo check`.

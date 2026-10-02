@@ -10,10 +10,10 @@ use std::io::Cursor;
 use std::path::Path;
 use std::time::Duration;
 
-use image::AnimationDecoder;
 use image::codecs::gif::GifDecoder;
 use image::codecs::png::PngDecoder;
 use image::codecs::webp::WebPDecoder;
+use image::{AnimationDecoder, ImageDecoder};
 
 use crate::format::{PREFIX_LEN, detect};
 use crate::info;
@@ -90,26 +90,32 @@ pub fn decode_animation_bytes(bytes: &[u8], limits: &AnimationLimits) -> Result<
         Some(max) => fit_within(width, height, max),
         None => (width, height),
     };
+    // The decoders allocate one full canvas whatever `max_size` says, so the canvas itself has to
+    // fit the byte limit, and the decoders get an allocation limit to match.
+    let canvas_bytes = u64::from(width) * u64::from(height) * 4;
+    check_limits(1, canvas_bytes, limits)?;
     // The header often says how many frames there are: refuse before decoding any of them.
     let frame_bytes = u64::from(out_w) * u64::from(out_h) * 4;
-    check_limits(1, frame_bytes, limits)?;
     if let Some(count) = scan.info.frame_count {
         check_limits(count, frame_bytes.saturating_mul(u64::from(count)), limits)?;
     }
+    let mut decoder_limits = image::Limits::default();
+    decoder_limits.max_alloc = Some(limits.max_bytes.saturating_mul(2).max(64 << 20));
 
     let frames = match format {
-        Format::Gif => collect(
-            GifDecoder::new(Cursor::new(bytes))?.into_frames(),
-            limits,
-            (out_w, out_h),
-        ),
-        Format::WebP => collect(
-            WebPDecoder::new(Cursor::new(bytes))?.into_frames(),
-            limits,
-            (out_w, out_h),
-        ),
+        Format::Gif => {
+            let mut decoder = GifDecoder::new(Cursor::new(bytes))?;
+            decoder.set_limits(decoder_limits)?;
+            collect(decoder.into_frames(), limits, (out_w, out_h))
+        }
+        Format::WebP => {
+            let mut decoder = WebPDecoder::new(Cursor::new(bytes))?;
+            decoder.set_limits(decoder_limits)?;
+            collect(decoder.into_frames(), limits, (out_w, out_h))
+        }
         Format::Png | Format::Apng => {
-            let decoder = PngDecoder::new(Cursor::new(bytes))?;
+            let mut decoder = PngDecoder::new(Cursor::new(bytes))?;
+            decoder.set_limits(decoder_limits)?;
             collect(decoder.apng()?.into_frames(), limits, (out_w, out_h))
         }
         other => return Err(Error::Unsupported(other)),

@@ -381,7 +381,14 @@ fn read_bounded<R: Read>(r: &mut R, len: u64, cap: u64) -> Option<Vec<u8>> {
     Some(buf)
 }
 
-fn skip<R: Seek>(r: &mut R, n: u64) -> Option<()> {
+/// Moves forward by `n` bytes. Short skips are read and thrown away, because a seek on a
+/// `BufReader` drops its buffer and the next read would go to the file again; a GIF has one
+/// skip per 255 bytes.
+fn skip<R: Read + Seek>(r: &mut R, n: u64) -> Option<()> {
+    if n <= 16 * 1024 {
+        let copied = std::io::copy(&mut r.by_ref().take(n), &mut std::io::sink()).ok()?;
+        return (copied == n).then_some(());
+    }
     r.seek(SeekFrom::Current(i64::try_from(n).ok()?)).ok()?;
     Some(())
 }
