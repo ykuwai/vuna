@@ -4199,3 +4199,11 @@ msgstr "元の形式のまま"
 msgctxt "PhotoExportSheet"
 msgid "Colors are saved in sRGB. The quality and the information apply to the JPEG copies; PNG and WebP copies carry no camera information."
 msgstr "色は sRGB で保存します。画質と情報の設定は JPEG で保存する写真に効きます。PNG と WebP にはカメラの情報を含めません。"
+
+msgctxt "PhotoEditState"
+msgid "Another photo is still being edited. Save or cancel that edit first."
+msgstr "別の写真を編集しています。先にその編集を保存するか、キャンセルしてください。"
+
+msgctxt "PhotoEditor"
+msgid "Colors are saved in sRGB."
+msgstr "色は sRGB で保存します。"

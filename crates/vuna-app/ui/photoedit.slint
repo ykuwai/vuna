@@ -69,6 +69,7 @@ export global PhotoEditState {
     // Said over the viewer after saving.
     out property <string> saved-note: @tr("Saved a copy of the photo");
     out property <string> replaced-note: @tr("Replaced the photo. The original is in the trash.");
+    out property <string> busy-note: @tr("Another photo is still being edited. Save or cancel that edit first.");
 
     callback open-editor();
     callback set-tool(int);
@@ -1163,15 +1164,22 @@ export component PhotoEditor inherits Rectangle {
                 height: 1px;
                 background: Theme.divider;
             }
-            HorizontalLayout {
+            VerticalLayout {
                 padding: 16px;
                 padding-top: 12px;
                 padding-bottom: 14px;
+                spacing: 2px;
                 Text {
                     text: PhotoEditState.becomes-jpeg
                         ? @tr("Saved as {0} next to the original, as a JPEG because this format cannot be written. The original stays as it is.", PhotoEditState.out-name)
                         : @tr("Saved as {0} next to the original. The original stays as it is.", PhotoEditState.out-name);
                     color: Theme.text-muted;
+                    font-size: Theme.font-small;
+                    wrap: word-wrap;
+                }
+                Text {
+                    text: @tr("Colors are saved in sRGB.");
+                    color: Theme.text-faint;
                     font-size: Theme.font-small;
                     wrap: word-wrap;
                 }

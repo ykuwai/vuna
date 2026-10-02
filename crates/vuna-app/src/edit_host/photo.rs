@@ -62,6 +62,8 @@ struct Editor {
     format: OutputFormat,
     becomes_jpeg: bool,
     can_replace: bool,
+    /// The name the copy will take (looked up when the editor opens and after a save).
+    out_name: String,
     session: EditSession,
     tool: Tool,
     live: Live,
@@ -417,6 +419,18 @@ impl App {
         if !photo_edit_available() || self.photo_editing() {
             return;
         }
+        // An edit with changes over another viewer is not thrown away for this one.
+        if self
+            .photo_edit
+            .inner
+            .editor
+            .as_ref()
+            .is_some_and(|e| e.modified() || e.save.is_some())
+        {
+            let text = self.ui().global::<PhotoEditState>().get_busy_note();
+            self.note_error(text);
+            return;
+        }
         let Some(owner) = self.editor_owner() else {
             return;
         };
@@ -453,6 +467,7 @@ impl App {
         tracing::info!("photo editor: {}", path.display());
         self.photo_edit.inner.editor = Some(Editor {
             owner,
+            out_name: next_copy_name(&path, format),
             path,
             format,
             becomes_jpeg,
@@ -648,7 +663,10 @@ impl App {
                     self.note(text);
                     return;
                 }
-                Saved::Failed(code, name) => e.error = (code, name),
+                Saved::Failed(code, name) => {
+                    e.error = (code, name);
+                    e.out_name = next_copy_name(&e.path, e.format);
+                }
             }
         }
         self.photo_edit_present();
@@ -694,7 +712,7 @@ impl App {
         st.set_can_undo(e.session.stack.can_undo());
         st.set_can_redo(e.session.stack.can_redo());
         st.set_modified(recipe != Recipe::default());
-        st.set_out_name(next_copy_name(&e.path, e.format).into());
+        st.set_out_name(e.out_name.as_str().into());
         st.set_becomes_jpeg(e.becomes_jpeg);
         st.set_can_replace(e.can_replace);
         st.set_saving(e.save.is_some());
@@ -971,7 +989,14 @@ impl App {
         let ops = e.session.stack.active().to_vec();
         let (path, format, done) = (e.path.clone(), e.format, slot.clone());
         let started = crate::spawn::named("vuna-photo-save", move || {
-            let saved = save_edit(&path, &ops, format, replace);
+            // A panic in a decoder or an encoder is a failed save, not an editor stuck saving.
+            let saved = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                save_edit(&path, &ops, format, replace)
+            }))
+            .unwrap_or_else(|_| {
+                tracing::warn!("photo editor: saving {} panicked", path.display());
+                Saved::Failed(5, String::new())
+            });
             *done.locked() = Some(saved);
             let _ = slint::invoke_from_event_loop(move || {
                 if let Some(ui) = ui.upgrade() {

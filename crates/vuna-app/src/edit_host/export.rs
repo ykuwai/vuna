@@ -81,6 +81,30 @@ impl Sheet {
         }
     }
 
+    fn settings(&self) -> Settings {
+        Settings {
+            format: self.format,
+            quality: self.quality,
+            strip_gps: self.strip_gps,
+            strip_all: self.strip_all,
+        }
+    }
+
+    fn target(&self) -> Option<(u32, u32)> {
+        self.source.map(|s| target_size(self.spec(), s))
+    }
+}
+
+/// The choices of the file, apart from the size.
+#[derive(Clone, Copy)]
+struct Settings {
+    format: Option<OutputFormat>,
+    quality: u8,
+    strip_gps: bool,
+    strip_all: bool,
+}
+
+impl Settings {
     /// How `path` is saved: the format chosen, or the photo's own.
     fn options_for(&self, path: &Path) -> SaveOptions {
         let format = self.format.unwrap_or_else(|| own_format(path));
@@ -94,10 +118,6 @@ impl Sheet {
             MetadataPolicy::KeepExif
         };
         o
-    }
-
-    fn target(&self) -> Option<(u32, u32)> {
-        self.source.map(|s| target_size(self.spec(), s))
     }
 }
 
@@ -304,9 +324,10 @@ impl App {
         let Some(first) = s.paths.first() else {
             return;
         };
-        let (asked, options, sample, estimate) = (
+        let (asked, settings, first, sample, estimate) = (
             s.asked,
-            s.options_for(first),
+            s.settings(),
+            first.clone(),
             s.sample.clone(),
             s.estimate.clone(),
         );
@@ -314,6 +335,7 @@ impl App {
             return;
         }
         crate::spawn::named("vuna-photo-estimate", move || {
+            let options = settings.options_for(&first);
             let bytes = sample
                 .locked()
                 .as_ref()
@@ -486,15 +508,18 @@ impl App {
             return;
         }
         let progress = Arc::new(Mutex::new(Progress::default()));
-        let jobs: Vec<(PathBuf, SaveOptions)> = s
-            .paths
-            .iter()
-            .map(|p| (p.clone(), s.options_for(p)))
-            .collect();
-        let (ops, spec, shared) = (s.ops.clone(), s.spec(), progress.clone());
+        // The formats are looked up on the thread: one file read per photo.
+        let settings = s.settings();
+        let (paths, ops, spec, shared) =
+            (s.paths.clone(), s.ops.clone(), s.spec(), progress.clone());
         let started = crate::spawn::named("vuna-photo-resize", move || {
-            for (path, options) in &jobs {
-                match save_one(path, &ops, spec, options) {
+            for path in &paths {
+                let options = settings.options_for(path);
+                let saved = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                    save_one(path, &ops, spec, &options)
+                }))
+                .unwrap_or_else(|_| Err(vuna_edit::Error::Encode("panicked".into())));
+                match saved {
                     Ok(saved) => {
                         tracing::info!("resized {} as {}", path.display(), saved.display());
                         let mut p = shared.locked();
