@@ -4187,3 +4187,15 @@ msgstr "サイズを変更して保存…"
 msgctxt "ShortcutState"
 msgid "Edit the photo"
 msgstr "写真を編集"
+
+msgctxt "SelectionBar"
+msgid "Resize"
+msgstr "サイズを変更"
+
+msgctxt "PhotoExportSheet"
+msgid "As each photo is"
+msgstr "元の形式のまま"
+
+msgctxt "PhotoExportSheet"
+msgid "Colors are saved in sRGB. The quality and the information apply to the JPEG copies; PNG and WebP copies carry no camera information."
+msgstr "色は sRGB で保存します。画質と情報の設定は JPEG で保存する写真に効きます。PNG と WebP にはカメラの情報を含めません。"

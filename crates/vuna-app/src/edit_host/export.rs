@@ -46,7 +46,8 @@ struct Sheet {
     size: Size,
     exact: (u32, u32),
     lock: bool,
-    format: OutputFormat,
+    /// `None`: each photo in its own format (offered for several photos).
+    format: Option<OutputFormat>,
     quality: u8,
     strip_gps: bool,
     strip_all: bool,
@@ -80,8 +81,10 @@ impl Sheet {
         }
     }
 
-    fn options(&self) -> SaveOptions {
-        let mut o = SaveOptions::new(self.format);
+    /// How `path` is saved: the format chosen, or the photo's own.
+    fn options_for(&self, path: &Path) -> SaveOptions {
+        let format = self.format.unwrap_or_else(|| own_format(path));
+        let mut o = SaveOptions::new(format);
         o.quality = self.quality;
         o.metadata = if self.strip_all {
             MetadataPolicy::Strip
@@ -98,12 +101,21 @@ impl Sheet {
     }
 }
 
-fn format_index(f: OutputFormat) -> i32 {
+fn format_index(f: Option<OutputFormat>) -> i32 {
     match f {
-        OutputFormat::Jpeg => 0,
-        OutputFormat::Png => 1,
-        OutputFormat::WebP => 2,
+        Some(OutputFormat::Jpeg) => 0,
+        Some(OutputFormat::Png) => 1,
+        Some(OutputFormat::WebP) => 2,
+        None => 3,
     }
+}
+
+/// The format a copy of the photo at `path` keeps (JPEG for what cannot be written).
+fn own_format(path: &Path) -> OutputFormat {
+    vuna_image::detect_path(path)
+        .ok()
+        .map(OutputFormat::for_source)
+        .unwrap_or(OutputFormat::Jpeg)
 }
 
 /// The edited picture's upright size, from the file's header.
@@ -196,9 +208,8 @@ impl App {
             .then(|| edited_size(&paths[0], &ops))
             .flatten();
         let detected = vuna_image::detect_path(&paths[0]).ok();
-        let format = detected
-            .map(OutputFormat::for_source)
-            .unwrap_or(OutputFormat::Jpeg);
+        // One photo keeps its format; several keep each their own.
+        let format = (paths.len() == 1).then(|| own_format(&paths[0]));
         let from_heic = matches!(detected, Some(vuna_image::Format::Heic));
         let sample = Arc::new(Mutex::new(None));
         if paths.len() == 1 {
@@ -290,8 +301,15 @@ impl App {
         };
         let Some(target) = s.target() else { return };
         s.asked += 1;
-        let (asked, options, sample, estimate) =
-            (s.asked, s.options(), s.sample.clone(), s.estimate.clone());
+        let Some(first) = s.paths.first() else {
+            return;
+        };
+        let (asked, options, sample, estimate) = (
+            s.asked,
+            s.options_for(first),
+            s.sample.clone(),
+            s.estimate.clone(),
+        );
         if sample.locked().is_none() {
             return;
         }
@@ -445,9 +463,10 @@ impl App {
     fn photo_export_set_format(&mut self, f: i32) {
         self.photo_export_change(|s| {
             s.format = match f {
-                1 => OutputFormat::Png,
-                2 => OutputFormat::WebP,
-                _ => OutputFormat::Jpeg,
+                1 => Some(OutputFormat::Png),
+                2 => Some(OutputFormat::WebP),
+                3 if s.paths.len() > 1 => None,
+                _ => Some(OutputFormat::Jpeg),
             };
         });
         self.photo_export_estimate();
@@ -467,16 +486,15 @@ impl App {
             return;
         }
         let progress = Arc::new(Mutex::new(Progress::default()));
-        let (paths, ops, spec, options, shared) = (
-            s.paths.clone(),
-            s.ops.clone(),
-            s.spec(),
-            s.options(),
-            progress.clone(),
-        );
+        let jobs: Vec<(PathBuf, SaveOptions)> = s
+            .paths
+            .iter()
+            .map(|p| (p.clone(), s.options_for(p)))
+            .collect();
+        let (ops, spec, shared) = (s.ops.clone(), s.spec(), progress.clone());
         let started = crate::spawn::named("vuna-photo-resize", move || {
-            for path in &paths {
-                match save_one(path, &ops, spec, &options) {
+            for (path, options) in &jobs {
+                match save_one(path, &ops, spec, options) {
                     Ok(saved) => {
                         tracing::info!("resized {} as {}", path.display(), saved.display());
                         let mut p = shared.locked();

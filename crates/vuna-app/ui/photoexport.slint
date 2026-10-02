@@ -31,7 +31,7 @@ export global PhotoExportState {
     in property <bool> enlarging;
     // About how many bytes, 0 while it is worked out.
     in property <float> estimate-mb;
-    // 0 JPEG, 1 PNG, 2 WebP.
+    // 0 JPEG, 1 PNG, 2 WebP, 3 each photo in its own (several photos).
     in property <int> format;
     in property <int> quality: 92;
     in property <bool> strip-gps: true;
@@ -270,6 +270,15 @@ export component PhotoExportSheet inherits ModalSheet {
                 HorizontalLayout {
                     spacing: Theme.gap-s;
                     alignment: start;
+                    if PhotoExportState.count > 1: Chip {
+                        text: @tr("As each photo is");
+                        chip-height: 30px;
+                        font-size: Theme.font-label;
+                        selected: PhotoExportState.format == 3;
+                        clicked => {
+                            PhotoExportState.set-format(3);
+                        }
+                    }
                     Chip {
                         text: "JPEG";
                         chip-height: 30px;
@@ -298,7 +307,7 @@ export component PhotoExportSheet inherits ModalSheet {
                         }
                     }
                 }
-                if PhotoExportState.format == 0: HorizontalLayout {
+                if PhotoExportState.format == 0 || PhotoExportState.format == 3: HorizontalLayout {
                     spacing: Theme.gap-m;
                     Text {
                         text: @tr("Quality");
@@ -363,7 +372,7 @@ export component PhotoExportSheet inherits ModalSheet {
                     font-size: Theme.font-small;
                     wrap: word-wrap;
                 }
-                if PhotoExportState.format != 0: Text {
+                if PhotoExportState.format == 1 || PhotoExportState.format == 2: Text {
                     text: @tr("Saved without loss. The file is larger than a JPEG.");
                     color: Theme.text-muted;
                     font-size: Theme.font-small;
@@ -380,15 +389,15 @@ export component PhotoExportSheet inherits ModalSheet {
                 CheckRow {
                     text: @tr("Remove the location");
                     checked: PhotoExportState.strip-gps || PhotoExportState.strip-all;
-                    enabled: !PhotoExportState.strip-all && PhotoExportState.format == 0;
+                    enabled: !PhotoExportState.strip-all && (PhotoExportState.format == 0 || PhotoExportState.format == 3);
                     toggled => {
                         PhotoExportState.toggle-gps();
                     }
                 }
                 CheckRow {
                     text: @tr("Remove all information (date, camera and the rest)");
-                    checked: PhotoExportState.strip-all || PhotoExportState.format != 0;
-                    enabled: PhotoExportState.format == 0;
+                    checked: PhotoExportState.strip-all || PhotoExportState.format == 1 || PhotoExportState.format == 2;
+                    enabled: PhotoExportState.format == 0 || PhotoExportState.format == 3;
                     toggled => {
                         PhotoExportState.toggle-all();
                     }
@@ -396,6 +405,8 @@ export component PhotoExportSheet inherits ModalSheet {
                 Text {
                     text: PhotoExportState.format == 0
                         ? @tr("Colors are saved in sRGB.")
+                        : PhotoExportState.format == 3
+                        ? @tr("Colors are saved in sRGB. The quality and the information apply to the JPEG copies; PNG and WebP copies carry no camera information.")
                         : @tr("Colors are saved in sRGB. PNG and WebP copies carry no camera information.");
                     color: Theme.text-faint;
                     font-size: Theme.font-small;
