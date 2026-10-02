@@ -148,6 +148,9 @@ export component AppWindow inherits Window {
     // Settings: hide folders without videos and combine chains of folders (D-081).
     in-out property <bool> tidy-folders: true;
     callback toggle-tidy-folders <=> prefs.toggle-tidy-folders;
+    // Settings: handle photos too (D-112). Off, vuna shows nothing about photos.
+    in-out property <bool> photos-enabled: false;
+    callback toggle-photos <=> prefs.toggle-photos;
     // Start screen
     in property <[RecentItem]> recent-items;
     in property <[RecentItem]> next-up-items;
@@ -1080,6 +1083,7 @@ export component AppWindow inherits Window {
         ambient-mode: root.ambient-mode;
         autoplay: root.autoplay;
         tidy-folders: root.tidy-folders;
+        photos-enabled: root.photos-enabled;
         mcp-enabled: root.mcp-enabled;
         edit-shortcuts => {
             root.prefs-open = false;

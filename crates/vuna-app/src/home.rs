@@ -106,18 +106,34 @@ pub enum FolderSort {
     Oldest,
     /// A random order made when the user picks it and kept for the session (D-094).
     Shuffle,
+    /// Date taken, newest first (D-112). Photos go by the date in the file, and by the
+    /// modification time without one; videos go by the modification time. The chip exists only
+    /// where photos are shown.
+    Taken,
 }
 
 impl FolderSort {
     /// In the order of the chips on the folder page.
-    pub const ALL: [FolderSort; 6] = [
+    pub const ALL: [FolderSort; 7] = [
         FolderSort::Name,
         FolderSort::Newest,
         FolderSort::Size,
         FolderSort::Length,
         FolderSort::Oldest,
         FolderSort::Shuffle,
+        FolderSort::Taken,
     ];
+
+    /// The sort a page of `kinds` really uses. Date taken means the newest first for videos,
+    /// so where there are no photos it is that order (and its chip, which is not shown there,
+    /// is not lit).
+    pub fn within(self, kinds: crate::folder::MediaKinds) -> FolderSort {
+        if self == FolderSort::Taken && !kinds.has_images() {
+            FolderSort::Newest
+        } else {
+            self
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -671,7 +687,7 @@ fn folder_videos(
             e.duration = lengths.get(&e.path);
         }
     }
-    crate::folder::sort_items(&mut entries, dir, |e| &e.path, |e| e.duration, sort);
+    crate::folder::sort_items(&mut entries, dir, |e| &e.path, |e| e.duration, |_| None, sort);
     // Stable: each part keeps the chosen order.
     entries.sort_by_key(|e| e.not_interested);
     entries
@@ -933,6 +949,7 @@ mod tests {
             Path::new(""),
             |e| &e.path,
             |e| e.duration,
+            |_| None,
             FolderSort::Length,
         );
         let names: Vec<_> = v.iter().map(|e| e.path.to_str().unwrap()).collect();
@@ -948,11 +965,12 @@ mod tests {
     }
 
     #[test]
-    fn shuffle_is_the_last_sort_and_is_saved_by_name() {
-        assert_eq!(FolderSort::ALL.len(), 6);
+    fn the_sorts_keep_their_numbers_and_are_saved_by_name() {
+        assert_eq!(FolderSort::ALL.len(), 7);
         assert_eq!(FolderSort::ALL[0], FolderSort::Name);
         assert_eq!(FolderSort::ALL[4], FolderSort::Oldest);
         assert_eq!(FolderSort::ALL[5], FolderSort::Shuffle);
+        assert_eq!(FolderSort::ALL[6], FolderSort::Taken);
         assert_eq!(
             serde_json::to_string(&FolderSort::Shuffle).unwrap(),
             "\"shuffle\""
@@ -984,6 +1002,7 @@ mod tests {
                 dir,
                 |e| &e.path,
                 |e| e.duration,
+                |_| None,
                 FolderSort::Shuffle,
             );
             v.into_iter().map(|e| e.path).collect::<Vec<_>>()

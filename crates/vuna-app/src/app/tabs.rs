@@ -53,9 +53,15 @@ impl App {
     /// Goes to `page` in the browse tab in front (or the one seen last while a video shows), as
     /// a new entry of its history. The caller brings the tab forward.
     pub(super) fn navigate_front(&mut self, page: Page) {
+        let kinds = self.kinds_for_new_page(&page);
+        self.navigate_front_with(page, kinds);
+    }
+
+    /// `navigate_front` to a page that shows the kinds `kinds` (D-111).
+    pub(super) fn navigate_front_with(&mut self, page: Page, kinds: crate::folder::MediaKinds) {
         self.ensure_browse_tab();
         self.save_browse_scroll();
-        self.browse[self.active_browse].navigate(page);
+        self.browse[self.active_browse].navigate_with(page, kinds);
         self.adopt_front_page();
     }
 
@@ -83,6 +89,12 @@ impl App {
             return;
         };
         let (page, scroll) = (tab.page().clone(), tab.scroll());
+        // A folder shows what the user last chose for it, also when it is found again by going
+        // back or by switching tabs: the choice may have been changed in another tab.
+        let kinds = self.kinds_for_new_page(&page);
+        if matches!(page, Page::Folder(_)) {
+            self.browse[self.active_browse].set_kinds(kinds);
+        }
         self.stop_preview();
         self.preview_left_at.clear();
         let ui = self.ui();

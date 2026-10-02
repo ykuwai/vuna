@@ -8,7 +8,10 @@ use vuna_library::Library;
 pub mod kinds;
 pub mod media_tree;
 
-pub use kinds::{MediaKind, MediaKinds, active_media_kinds, is_media_file, is_video_file};
+pub use kinds::{
+    MediaKind, MediaKinds, active_media_kinds, effective_scope, is_media_file, is_video_file,
+    photos_enabled, set_photos_enabled,
+};
 
 /// Video files in `dir`, in natural order ("ep2" before "ep10"). Unreadable folders give an
 /// empty list (no error dialogs for folders we may not read).
@@ -72,6 +75,14 @@ pub fn title_or_name(title: &str, path: &Path) -> String {
 /// A path that can't be resolved (gone, no permission) stays as it is.
 pub fn canonical(path: &Path) -> PathBuf {
     dunce::canonicalize(path).unwrap_or_else(|_| path.to_path_buf())
+}
+
+/// Unix seconds of `time` (negative before 1970).
+pub fn unix_secs(time: std::time::SystemTime) -> i64 {
+    match time.duration_since(std::time::UNIX_EPOCH) {
+        Ok(d) => d.as_secs() as i64,
+        Err(e) => -(e.duration().as_secs() as i64),
+    }
 }
 
 /// Unix seconds now.
@@ -160,13 +171,15 @@ impl KnownLengths {
 }
 
 /// Puts `items` (in natural name order, each with a path in the folder) in the order `sort`
-/// names. Ties keep the name order. `length` gives an item's length when it is known. `dir` is
-/// the folder the items are in (the key of its shuffled order).
+/// names. Ties keep the name order. `length` gives an item's length when it is known, and
+/// `taken` when a photo was taken (unix seconds). `dir` is the folder the items are in (the key
+/// of its shuffled order).
 pub fn sort_items<T>(
     items: &mut [T],
     dir: &Path,
     path: impl Fn(&T) -> &Path,
     length: impl Fn(&T) -> Option<f64>,
+    taken: impl Fn(&T) -> Option<i64>,
     sort: FolderSort,
 ) {
     let meta = |i: &T| std::fs::metadata(path(i)).ok();
@@ -186,6 +199,13 @@ pub fn sort_items<T>(
             items.sort_by_cached_key(|i| std::cmp::Reverse(meta(i).and_then(|m| m.modified().ok())))
         }
         FolderSort::Oldest => items.sort_by_cached_key(|i| meta(i).and_then(|m| m.modified().ok())),
+        // Newest first by the date taken; what has none (videos, photos without EXIF) goes by
+        // its modification time, so one grid of both stays in one time order.
+        FolderSort::Taken => items.sort_by_cached_key(|i| {
+            std::cmp::Reverse(
+                taken(i).or_else(|| meta(i).and_then(|m| m.modified().ok()).map(unix_secs)),
+            )
+        }),
         FolderSort::Size => {
             items.sort_by_cached_key(|i| std::cmp::Reverse(meta(i).map(|m| m.len())))
         }
@@ -212,6 +232,7 @@ pub fn sort_paths(lib: Option<&Library>, dir: &Path, files: &mut [PathBuf], sort
         dir,
         |p| p.as_path(),
         |p| lengths.as_ref().and_then(|l| l.get(p)),
+        |_| None,
         sort,
     );
 }
@@ -497,6 +518,85 @@ mod tests {
         let mut v = files;
         sort_paths(None, &dir, &mut v, FolderSort::Name);
         assert_eq!(names(&v), ["a.mp4", "b.mp4", "c.mp4"]);
+    }
+
+    #[test]
+    fn taken_sorts_photos_by_their_date_and_the_rest_by_modification_time() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path().to_path_buf();
+        // (name, modified, taken): a photo whose file was touched long after it was taken, one
+        // without a date, and two videos.
+        let rows: [(&str, i64, Option<i64>); 5] = [
+            ("p-old-shot.jpg", 5_000_000, Some(1_000_000)),
+            ("p-no-date.jpg", 3_000_000, None),
+            ("v-newest.mp4", 4_000_000, None),
+            ("p-new-shot.jpg", 1_500_000, Some(4_500_000)),
+            ("v-older.mp4", 2_000_000, None),
+        ];
+        let mut items: Vec<(PathBuf, Option<i64>)> = Vec::new();
+        for (name, modified, taken) in rows {
+            let p = dir.join(name);
+            std::fs::File::create(&p)
+                .unwrap()
+                .set_modified(
+                    std::time::UNIX_EPOCH + std::time::Duration::from_secs(modified as u64),
+                )
+                .unwrap();
+            items.push((p, taken));
+        }
+        sort_items(
+            &mut items,
+            &dir,
+            |i| i.0.as_path(),
+            |_| None,
+            |i| i.1,
+            FolderSort::Taken,
+        );
+        let names: Vec<String> = items.iter().map(|i| file_name(&i.0)).collect();
+        // Newest first, photos by the date taken and the others by the file's time.
+        assert_eq!(
+            names,
+            [
+                "p-new-shot.jpg",
+                "v-newest.mp4",
+                "p-no-date.jpg",
+                "v-older.mp4",
+                "p-old-shot.jpg"
+            ]
+        );
+        // Equal times keep the natural name order they came in.
+        let mut same: Vec<(PathBuf, Option<i64>)> = ["a.jpg", "b.jpg", "c.jpg"]
+            .iter()
+            .map(|n| (dir.join(n), Some(7)))
+            .collect();
+        sort_items(
+            &mut same,
+            &dir,
+            |i| i.0.as_path(),
+            |_| None,
+            |i| i.1,
+            FolderSort::Taken,
+        );
+        let names: Vec<String> = same.iter().map(|i| file_name(&i.0)).collect();
+        assert_eq!(names, ["a.jpg", "b.jpg", "c.jpg"]);
+    }
+
+    #[test]
+    fn taken_means_newest_where_there_are_no_photos() {
+        use crate::folder::MediaKinds;
+        assert_eq!(
+            FolderSort::Taken.within(MediaKinds::VIDEO),
+            FolderSort::Newest
+        );
+        assert_eq!(
+            FolderSort::Taken.within(MediaKinds::ALL_VISUAL),
+            FolderSort::Taken
+        );
+        assert_eq!(
+            FolderSort::Taken.within(MediaKinds::IMAGE),
+            FolderSort::Taken
+        );
+        assert_eq!(FolderSort::Size.within(MediaKinds::VIDEO), FolderSort::Size);
     }
 
     /// The folder listing on a camcorder card's layout (`cargo xtask testdata`).

@@ -406,6 +406,8 @@ export component Preferences inherits ModalSheet {
     callback toggle-autoplay;
     in property <bool> tidy-folders: true;
     callback toggle-tidy-folders;
+    in property <bool> photos-enabled: false;
+    callback toggle-photos;
     callback pick-accent(int);
     callback copy-claude;
     callback copy-json;
@@ -739,6 +741,30 @@ export component Preferences inherits ModalSheet {
             }
             Note {
                 text: @tr("Folders that hold no videos, however deep, are left out of the sidebar and the folder pages. A chain of folders with a single subfolder each shows as one entry like PRIVATE / AVCHD / BDMV / STREAM, and opening it goes to the last one.");
+            }
+
+            Rectangle {
+                height: 1px;
+                background: Theme.divider;
+            }
+
+            // ---- Photos ----
+            HorizontalLayout {
+                spacing: Theme.gap-l;
+                Heading {
+                    horizontal-stretch: 1;
+                    text: @tr("Handle photos");
+                }
+                Toggle {
+                    y: (parent.height - self.height) / 2;
+                    on: root.photos-enabled;
+                    toggled => {
+                        root.toggle-photos();
+                    }
+                }
+            }
+            Note {
+                text: @tr("Photos show up in folder pages beside the videos, with a switch for videos, photos or both. Off, vuna only lists videos. Opening a photo is not ready yet.");
             }
 
             Rectangle {

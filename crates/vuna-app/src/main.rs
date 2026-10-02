@@ -147,7 +147,10 @@ fn main() -> Result<(), slint::PlatformError> {
             None
         }
     };
-    let shared = Rc::new(windows::Shared::new(prefs::Prefs::load(), library));
+    let prefs = prefs::Prefs::load();
+    // The file watcher and the extension tests have no window to ask (D-112).
+    folder::set_photos_enabled(prefs.photos_enabled);
+    let shared = Rc::new(windows::Shared::new(prefs, library));
     windows::init(shared.clone());
     // Light or dark and the zoom, before the first window shows.
     appearance::init(shared.prefs.borrow().theme);

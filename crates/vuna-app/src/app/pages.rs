@@ -11,6 +11,7 @@ const TREE_SCAN_TIME: Duration = Duration::from_secs(5);
 impl App {
     /// Rebuilds the Home pages' data on a worker thread, then fills in thumbnails one by one.
     pub fn refresh_history(&self) {
+        self.rescope_tree();
         let Some(lib) = self.library.clone() else {
             return;
         };
@@ -129,7 +130,7 @@ impl App {
     /// Lists the children of the folders `dirs` for the sidebar tree on a worker thread. The
     /// rows appear at once as they are on disk; the folders without media drop out, and chains
     /// are joined, when the search has answered (D-081).
-    fn fill_tree(&self, dirs: Vec<PathBuf>) {
+    pub(super) fn fill_tree(&self, dirs: Vec<PathBuf>) {
         let children = self.tree_children.clone();
         let ui = self.ui.clone();
         let (tidy, kinds) = (self.tidy_folders(), self.active_media_kinds());

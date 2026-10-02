@@ -3,6 +3,7 @@
 //! a scroll position for each. The pure rules for them (history, which tab to reuse, which to
 //! show after a close, the strip's order) live here so they can be tested without a window.
 
+use crate::folder::MediaKinds;
 use crate::home::Page;
 use vuna_core::{BrowseKind, TabId};
 
@@ -15,6 +16,19 @@ pub struct Entry {
     pub page: Page,
     /// Slint's `content-y` (zero or negative), saved when the page is left.
     pub scroll: f32,
+    /// Which kinds of media the page shows (D-111). Changing it makes no history of its own,
+    /// like the conditions of a search (D-059); going back finds each page as it was left.
+    pub kinds: MediaKinds,
+}
+
+impl Entry {
+    fn new(page: Page, kinds: MediaKinds) -> Self {
+        Entry {
+            page,
+            scroll: 0.0,
+            kinds,
+        }
+    }
 }
 
 /// One browse tab. Home is an ordinary one (D-088): it closes and moves like any other, and a
@@ -38,7 +52,7 @@ impl BrowseTab {
     pub fn new(id: TabId, page: Page) -> Self {
         BrowseTab {
             id,
-            history: vec![Entry { page, scroll: 0.0 }],
+            history: vec![Entry::new(page, MediaKinds::VIDEO)],
             at: 0,
             last_shown: 0,
             seq: 0,
@@ -53,6 +67,17 @@ impl BrowseTab {
         self.history[self.at].scroll
     }
 
+    /// The kinds of media the page showing was asked to show (before the switch "Handle
+    /// photos" is applied, see `folder::kinds::effective_scope`).
+    pub fn kinds(&self) -> MediaKinds {
+        self.history[self.at].kinds
+    }
+
+    /// Changes the kinds the page showing shows. Not a new history entry.
+    pub fn set_kinds(&mut self, kinds: MediaKinds) {
+        self.history[self.at].kinds = kinds;
+    }
+
     /// Remembers where the page showing is scrolled to.
     pub fn set_scroll(&mut self, y: f32) {
         self.history[self.at].scroll = y;
@@ -62,21 +87,31 @@ impl BrowseTab {
     /// the top) when it is the page already showing. Search results refine in place while
     /// typing, and leaving the results for the page they came from steps back.
     pub fn navigate(&mut self, page: Page) -> bool {
+        self.navigate_with(page, MediaKinds::VIDEO)
+    }
+
+    /// `navigate` to a page that starts with the kinds `kinds` (a folder with a remembered
+    /// scope, the Library opened from the sidebar's photos entry). Arriving at the page already
+    /// showing only takes on the kinds.
+    pub fn navigate_with(&mut self, page: Page, kinds: MediaKinds) -> bool {
         if *self.page() == page {
             self.history[self.at].scroll = 0.0;
+            self.history[self.at].kinds = kinds;
             return false;
         }
         let on_search = matches!(self.page(), Page::Search(..));
         if on_search && matches!(page, Page::Search(..)) {
-            self.history[self.at] = Entry { page, scroll: 0.0 };
+            let kinds = self.history[self.at].kinds;
+            self.history[self.at] = Entry::new(page, kinds);
             return true;
         }
         if on_search && self.at > 0 && self.history[self.at - 1].page == page {
             self.at -= 1;
+            self.history[self.at].kinds = kinds;
             return true;
         }
         self.history.truncate(self.at + 1);
-        self.history.push(Entry { page, scroll: 0.0 });
+        self.history.push(Entry::new(page, kinds));
         if self.history.len() > HISTORY_LIMIT {
             self.history.remove(0);
         }
@@ -86,7 +121,7 @@ impl BrowseTab {
 
     /// Changes the page showing without making history (the page it was is gone).
     pub fn replace(&mut self, page: Page) {
-        self.history[self.at] = Entry { page, scroll: 0.0 };
+        self.history[self.at] = Entry::new(page, MediaKinds::VIDEO);
     }
 
     pub fn can_go_back(&self) -> bool {
@@ -381,6 +416,39 @@ mod tests {
         assert_eq!(Page::Search(String::new(), Default::default()).kind(), 7);
         assert_eq!(Page::Duplicates.kind(), 8);
         assert_eq!(kind_code(None), 0);
+    }
+
+    #[test]
+    fn each_page_of_the_history_keeps_its_own_kinds() {
+        let mut t = BrowseTab::new(1, Page::Home);
+        assert_eq!(t.kinds(), MediaKinds::VIDEO);
+        t.navigate_with(folder("/trip"), MediaKinds::ALL_VISUAL);
+        assert_eq!(t.kinds(), MediaKinds::ALL_VISUAL);
+        t.navigate(folder("/clips"));
+        assert_eq!(t.kinds(), MediaKinds::VIDEO);
+        // Changing the kinds is no new page: back goes to the page before.
+        t.set_kinds(MediaKinds::IMAGE);
+        assert_eq!(t.kinds(), MediaKinds::IMAGE);
+        assert_eq!(t.history.len(), 3);
+        assert!(t.go_back());
+        assert_eq!(t.kinds(), MediaKinds::ALL_VISUAL);
+        assert!(t.go_back());
+        assert_eq!(t.kinds(), MediaKinds::VIDEO);
+        assert!(t.go_forward() && t.go_forward());
+        assert_eq!(t.kinds(), MediaKinds::IMAGE);
+    }
+
+    #[test]
+    fn opening_the_page_already_showing_takes_on_the_kinds_without_history() {
+        let mut t = BrowseTab::new(1, Page::Library);
+        assert!(!t.navigate_with(Page::Library, MediaKinds::IMAGE));
+        assert_eq!(t.kinds(), MediaKinds::IMAGE);
+        assert!(!t.can_go_back());
+        // Search results refining in place keep the kinds of the search.
+        let mut s = BrowseTab::new(2, Page::Search("a".into(), Default::default()));
+        s.set_kinds(MediaKinds::ALL_VISUAL);
+        s.navigate(Page::Search("ab".into(), Default::default()));
+        assert_eq!(s.kinds(), MediaKinds::ALL_VISUAL);
     }
 
     #[test]

@@ -21,6 +21,7 @@ mod open;
 mod pages;
 mod palette;
 mod panel_order;
+mod photos;
 mod playlists;
 mod queue;
 mod rename;
@@ -150,6 +151,8 @@ pub struct App {
     pub(crate) showing_home: bool,
     /// Sidebar folder tree: expanded folders, and subfolder listings (made on a worker thread).
     pub(crate) tree_expanded: std::collections::HashSet<PathBuf>,
+    /// The kinds the tree's listings were judged for (see `photos::rescope_tree`).
+    tree_kinds: std::cell::Cell<crate::folder::MediaKinds>,
     /// Videos to play after the current one (per window, not saved; like YouTube's queue).
     pub(crate) queue: std::collections::VecDeque<PathBuf>,
     /// Files waiting for a thumbnail (queue rows), and whether the worker is running.
@@ -301,6 +304,7 @@ impl App {
             folder_kept: Arc::default(),
             sibling_thumbs: Arc::default(),
             tree_expanded: Default::default(),
+            tree_kinds: std::cell::Cell::new(crate::folder::MediaKinds::VIDEO),
             tree_children: Arc::default(),
             queue: Default::default(),
             thumb_jobs: Arc::default(),
@@ -347,11 +351,6 @@ impl App {
     /// (Settings, D-081).
     pub fn tidy_folders(&self) -> bool {
         !self.prefs.borrow().tidy_folders_off
-    }
-
-    /// The media kinds the page being shown is about (see `folder::active_media_kinds`).
-    pub fn active_media_kinds(&self) -> crate::folder::MediaKinds {
-        crate::folder::active_media_kinds()
     }
 
     /// The folders in the sidebar, as they were saved.
