@@ -447,12 +447,16 @@ impl App {
         }
     }
 
-    /// Title of a browse tab.
-    pub(super) fn browse_title(&self, page: &Page) -> String {
+    /// Title of a browse tab showing `page` with the kinds `kinds`: the Library page in the photos
+    /// scope is called Photos (D-111).
+    pub(super) fn browse_title(&self, page: &Page, kinds: crate::folder::MediaKinds) -> String {
         let ui = self.ui();
         let strings = ui.global::<Strings>();
         match page {
             Page::Home => strings.get_tab_home().into(),
+            Page::Library if self.photos_enabled() && kinds == crate::folder::MediaKinds::IMAGE => {
+                strings.get_tab_photos().into()
+            }
             Page::Library => strings.get_tab_library().into(),
             Page::History => strings.get_tab_history().into(),
             Page::Duplicates => strings.get_tab_duplicates().into(),
@@ -489,7 +493,7 @@ impl App {
                     let t = &self.browse[i];
                     StripEntry {
                         id: t.id,
-                        title: self.browse_title(t.page()),
+                        title: self.browse_title(t.page(), t.kinds()),
                         active: self.showing_home && i == self.active_browse,
                         page: Some(t.page().browse_kind()),
                         closable: true,

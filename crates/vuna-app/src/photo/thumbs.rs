@@ -430,7 +430,6 @@ impl<V> Lru<V> {
         }
     }
 
-    #[cfg(test)]
     pub fn len(&self) -> usize {
         self.items.len()
     }

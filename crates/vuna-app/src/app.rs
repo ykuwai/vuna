@@ -38,7 +38,7 @@ pub use drop::DropEvent;
 pub use memory::limit_malloc_arenas;
 pub(crate) use menu::MenuKind;
 use open::OpenReady;
-pub use photos::PHOTO_GRID_FROM;
+pub use photos::photo_grid_from;
 
 use crate::codes::Section;
 use crate::feedback::{Feedback, Input, KeyFeedback, feedback_allowed};

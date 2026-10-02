@@ -220,6 +220,21 @@ impl App {
     /// with Esc, Home left for a video) while the pointer didn't move, or, when the lists were
     /// just rebuilt (`rebuilt`), if that row now shows another video.
     pub(super) fn check_row_preview(&mut self, rebuilt: bool) {
+        // A card's preview whose place in a rebuilt list is now a photo's (a photo came in, or the
+        // order changed, under the pointer) stops: a photo has nothing to play (D-112).
+        if rebuilt
+            && let Some(CardKey { section, index }) = self
+                .preview
+                .as_ref()
+                .filter(|p| !p.is_highlights())
+                .and_then(|p| p.key)
+            && self
+                .home_entry(section, index)
+                .is_some_and(|e| e.kind == crate::photo::EntryKind::Photo)
+        {
+            self.stop_preview();
+            return;
+        }
         let Some(p) = self.preview.as_ref().filter(|p| p.is_highlights()) else {
             return;
         };

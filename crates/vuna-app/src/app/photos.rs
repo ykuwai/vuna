@@ -80,7 +80,16 @@ impl App {
 /// A folder page with more cards than this is made of the grid that builds only the cards in
 /// view, whatever the cards are (D-112). Below it the plain grid is kept, so a folder of a few
 /// videos is exactly what it was.
-pub const PHOTO_GRID_FROM: usize = 200;
+const PHOTO_GRID_FROM: usize = 200;
+
+/// `PHOTO_GRID_FROM`, or what `VUNA_PHOTO_GRID_FROM` says (a way to look at the two grids side by
+/// side with the same cards).
+pub fn photo_grid_from() -> usize {
+    std::env::var("VUNA_PHOTO_GRID_FROM")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(PHOTO_GRID_FROM)
+}
 
 impl App {
     /// A chip of the folder page, or the Library page's: which kinds of media the page shows.

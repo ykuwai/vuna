@@ -133,6 +133,7 @@ pub(super) fn sync_history(app: &App) {
     }
     app.view.home_applied.set(home.version);
     *app.view.home_applied_page.borrow_mut() = Some(app.page.clone());
+    let rebuild_started = std::time::Instant::now();
     let mut images = app.view.thumb_images.borrow_mut();
     let mut photos = app.view.photos.borrow_mut();
     let cards = build_cards(app, &home, &strings, loaded, &mut images, &mut photos);
@@ -141,7 +142,7 @@ pub(super) fn sync_history(app: &App) {
     // The grid for photos (and for a very long list), and what it needs.
     let on_folder = loaded && matches!(app.page, Page::Folder(_));
     let photo_grid =
-        on_folder && (kinds.has_images() || home.page_videos.len() > crate::app::PHOTO_GRID_FROM);
+        on_folder && (kinds.has_images() || home.page_videos.len() > crate::app::photo_grid_from());
     if on_folder {
         photos.set_rows(home.page_videos.iter());
     }
@@ -157,6 +158,7 @@ pub(super) fn sync_history(app: &App) {
     let search_summary = home.search.clone();
     let favorites_total = home.favorites_total as i32;
     let pictures_wanted = photo_grid && kinds.has_images();
+    let cards_built = home.page_videos.len();
     drop(home);
     // The results page's conditions (D-059).
     app.sync_filters(&search_summary);
@@ -174,6 +176,13 @@ pub(super) fn sync_history(app: &App) {
             page_changed,
         },
     );
+    if photo_grid {
+        tracing::debug!(
+            cards = cards_built,
+            us = rebuild_started.elapsed().as_micros() as u64,
+            "photo page rebuilt"
+        );
+    }
     if ui.get_photo_grid() != photo_grid {
         ui.set_photo_grid(photo_grid);
     }

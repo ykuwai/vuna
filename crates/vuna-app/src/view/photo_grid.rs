@@ -105,9 +105,14 @@ impl PhotoView {
         self.range = None;
     }
 
+    /// How many pictures are held now.
+    pub fn held_now(&self) -> usize {
+        self.images.len()
+    }
+
     #[cfg(test)]
     pub fn held(&self) -> usize {
-        self.images.len()
+        self.held_now()
     }
 }
 
@@ -133,14 +138,25 @@ pub(super) fn sync_photos(app: &App) {
     if deliveries.is_empty() {
         return;
     }
+    let started = std::time::Instant::now();
+    let count = deliveries.len();
     let ui = app.ui();
     let mut view = app.view.photos.borrow_mut();
     let mut changes: Vec<RowChange> = Vec::new();
     for d in deliveries {
         changes.extend(view.take(d));
     }
+    let held = view.held_now();
     drop(view);
     apply(&ui, changes);
+    // What the window thread spends on pictures: this is the whole of it, and it is small.
+    tracing::debug!(
+        count,
+        held,
+        us = started.elapsed().as_micros() as u64,
+        queued = app.photo_thumbs.queued(),
+        "photo pictures taken"
+    );
 }
 
 /// Gives each row its picture (or takes it away). A row changes only if its card is still the

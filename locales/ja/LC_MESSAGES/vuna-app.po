@@ -2400,3 +2400,7 @@ msgstr "写真のあるフォルダ"
 msgctxt "PhotoFoldersPage"
 msgid "None of the folders in the sidebar has photos yet. Add a folder with photos to the sidebar and it shows up here."
 msgstr "サイドバーのフォルダにはまだ写真がありません。写真のあるフォルダをサイドバーに足すと、ここに出ます。"
+
+msgctxt "Strings"
+msgid "Photos"
+msgstr "写真"
