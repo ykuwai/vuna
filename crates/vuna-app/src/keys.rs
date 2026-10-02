@@ -6,6 +6,7 @@
 //! while it is open, Esc closes the frontmost layer, and the duplicates page has its own keys.
 
 use crate::app::App;
+use crate::app::scroll::ScrollKind;
 use crate::feedback::{Feedback, Input};
 use crate::keymap::{self, Action, Class, Ctx, Scope};
 use crate::viewer::opening::Escape;
@@ -175,6 +176,12 @@ fn perform(app: &mut App, action: Action) {
         A::PhotoCopy => app.photo_copy(),
         A::PhotoOpenExternal => app.photo_open_external(),
         A::PhotoReveal => app.photo_reveal(),
+        A::ScrollPageUp => app.scroll_key(ScrollKind::PageUp),
+        A::ScrollPageDown => app.scroll_key(ScrollKind::PageDown),
+        A::ScrollTop => app.scroll_key(ScrollKind::Top),
+        A::ScrollBottom => app.scroll_key(ScrollKind::Bottom),
+        A::ScrollLineUp => app.scroll_key(ScrollKind::LineUp),
+        A::ScrollLineDown => app.scroll_key(ScrollKind::LineDown),
         A::CopyPath => app.copy_current_path(),
         A::ThemeToggle => app.toggle_theme(),
         A::ReopenTab => app.reopen_closed_tab(),

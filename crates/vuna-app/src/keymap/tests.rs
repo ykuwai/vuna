@@ -118,6 +118,19 @@ fn documented(mac: bool) -> Vec<Case> {
         case(&key(SlintKey::PageUp), CMD, PAGE, Action::TabPrev),
         case("A", CMD_SHIFT, PAGE, Action::TabSwitcher),
         case("k", CMD, PAGE, Action::CommandPalette),
+        case(&key(SlintKey::PageUp), NONE, PAGE, Action::ScrollPageUp),
+        case(" ", SHIFT, PAGE, Action::ScrollPageUp),
+        case(&key(SlintKey::PageDown), NONE, PAGE, Action::ScrollPageDown),
+        case(" ", NONE, PAGE, Action::ScrollPageDown),
+        case(&key(SlintKey::Home), NONE, PAGE, Action::ScrollTop),
+        case(&key(SlintKey::End), NONE, PAGE, Action::ScrollBottom),
+        case(&key(SlintKey::UpArrow), NONE, PAGE, Action::ScrollLineUp),
+        case(
+            &key(SlintKey::DownArrow),
+            NONE,
+            PAGE,
+            Action::ScrollLineDown,
+        ),
         case("k", CMD, VIDEO, Action::CommandPalette),
     ];
     // The photo viewer's keys.
@@ -283,6 +296,75 @@ fn a_photo_tab_has_its_own_keys_and_none_of_the_videos() {
     assert_eq!(
         press(&map, &key(SlintKey::Escape), NONE, &PHOTO, false),
         Class::Escape
+    );
+}
+
+/// The scroll keys belong to the browse pages only: a video and a photo keep Home, End, the page
+/// keys, Space and the arrows for themselves, and an open palette keeps every key.
+#[test]
+fn the_scroll_keys_work_on_pages_and_nowhere_else() {
+    let map = Keymap::new(false);
+    let scrolls: Vec<Action> = Action::ALL
+        .iter()
+        .copied()
+        .filter(|a| {
+            matches!(
+                a,
+                Action::ScrollPageUp
+                    | Action::ScrollPageDown
+                    | Action::ScrollTop
+                    | Action::ScrollBottom
+                    | Action::ScrollLineUp
+                    | Action::ScrollLineDown
+            )
+        })
+        .collect();
+    assert_eq!(scrolls.len(), 6);
+    for a in &scrolls {
+        assert_eq!(a.scope(), Scope::Browse);
+        assert!(a.applies(&PAGE) && !a.applies(&VIDEO) && !a.applies(&PHOTO));
+    }
+    let keys = [
+        (key(SlintKey::PageDown), NONE),
+        (key(SlintKey::PageUp), NONE),
+        (key(SlintKey::Home), NONE),
+        (key(SlintKey::End), NONE),
+        (key(SlintKey::UpArrow), NONE),
+        (key(SlintKey::DownArrow), NONE),
+        (" ".to_string(), NONE),
+        (" ".to_string(), SHIFT),
+    ];
+    for (text, mods) in &keys {
+        for ctx in [VIDEO, PHOTO] {
+            assert!(
+                !matches!(press(&map, text, *mods, &ctx, false), Class::Act(a) if scrolls.contains(&a)),
+                "{text:?} {mods:?} scrolls in front of a media tab"
+            );
+        }
+        assert_eq!(press(&map, text, *mods, &PAGE, true), Class::Swallow);
+    }
+    // A page that is behind an open photo overlay does not hear them either.
+    let overlay = Ctx {
+        showing_home: false,
+        ..PAGE
+    };
+    assert_eq!(
+        press(&map, &key(SlintKey::PageDown), NONE, &overlay, false),
+        Class::Unhandled
+    );
+    // The video's and the photo's own meanings are untouched.
+    assert_eq!(
+        press(&map, &key(SlintKey::Home), NONE, &VIDEO, false),
+        Class::Act(Action::SeekStart)
+    );
+    assert_eq!(
+        press(&map, &key(SlintKey::PageDown), NONE, &PHOTO, false),
+        Class::Act(Action::PhotoNext)
+    );
+    // The tab keys with Ctrl keep the page keys.
+    assert_eq!(
+        press(&map, &key(SlintKey::PageDown), CMD, &PAGE, false),
+        Class::Act(Action::TabNext)
     );
 }
 

@@ -2593,6 +2593,30 @@ msgctxt "ShortcutState"
 msgid "Show the photo in its folder"
 msgstr "写真をフォルダで表示"
 
+msgctxt "ShortcutState"
+msgid "Scroll up one page"
+msgstr "1ページ分上へ"
+
+msgctxt "ShortcutState"
+msgid "Scroll down one page"
+msgstr "1ページ分下へ"
+
+msgctxt "ShortcutState"
+msgid "Scroll to the top"
+msgstr "いちばん上へ"
+
+msgctxt "ShortcutState"
+msgid "Scroll to the bottom"
+msgstr "いちばん下へ"
+
+msgctxt "ShortcutState"
+msgid "Scroll up a little"
+msgstr "少し上へ"
+
+msgctxt "ShortcutState"
+msgid "Scroll down a little"
+msgstr "少し下へ"
+
 msgctxt "Preferences"
 msgid "How photos open"
 msgstr "写真の開き方"

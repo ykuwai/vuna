@@ -13,6 +13,7 @@ import { Icon, Icons } from "icons.slint";
 import { RoundIconButton, PillButton, PillKind, Chip, ClickArea } from "buttons.slint";
 import { ModalSheet } from "modal.slint";
 import { PaneScrollbar } from "panescroll.slint";
+import { ScrollKeys } from "scrollkeys.slint";
 
 export struct ShortcutRow {
     // The action's id, a family's ("seek-percent"), or "fixed" for a key that cannot be changed.
@@ -169,6 +170,12 @@ export global ShortcutState {
         { id: "photo-copy", label: @tr("Copy the photo as an image") },
         { id: "photo-open-external", label: @tr("Open the photo with the default app") },
         { id: "photo-reveal", label: @tr("Show the photo in its folder") },
+        { id: "scroll-page-up", label: @tr("Scroll up one page") },
+        { id: "scroll-page-down", label: @tr("Scroll down one page") },
+        { id: "scroll-top", label: @tr("Scroll to the top") },
+        { id: "scroll-bottom", label: @tr("Scroll to the bottom") },
+        { id: "scroll-line-up", label: @tr("Scroll up a little") },
+        { id: "scroll-line-down", label: @tr("Scroll down a little") },
     ];
 }
 
@@ -519,6 +526,14 @@ export component ShortcutsPane inherits Rectangle {
         filter-input.focus();
     }
 
+    // Keyboard scrolling (D-127): the sheet's own list, or the one in Settings when it shows.
+    property <int> scroll-serial: ScrollKeys.serial;
+    changed scroll-serial => {
+        if root.embedded ? (ScrollKeys.target == 1 && root.active) : ScrollKeys.target == 2 {
+            list.content-y = ScrollKeys.to(list.content-y, list.height, list.content-height);
+        }
+    }
+
     // Scrolls so that the element at window height `y` (and `h` high) is in the list.
     function reveal(y: length, h: length) {
         if y < list.absolute-position.y {
@@ -533,6 +548,17 @@ export component ShortcutsPane inherits Rectangle {
     // itself.
     FocusScope {
         focus-on-tab-navigation: false;
+        // The filter has the keyboard from the start, and a page key is not a typing key, so
+        // the list pages here too (as the command palette's list does). Home and End stay with
+        // the cursor of the field.
+        capture-key-pressed(e) => {
+            if (e.text == Key.PageUp || e.text == Key.PageDown) && !e.modifiers.control && !e.modifiers.alt && !e.modifiers.meta {
+                ScrollKeys.kind = e.text == Key.PageDown ? 1 : 0;
+                list.content-y = ScrollKeys.to(list.content-y, list.height, list.content-height);
+                return accept;
+            }
+            reject
+        }
         key-pressed(e) => {
             if e.text == Key.Escape {
                 root.close();
