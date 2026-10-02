@@ -80,6 +80,26 @@ pub fn count_photos(dir: &Path) -> usize {
         .count()
 }
 
+/// How many videos and photos lie directly in `dir`, by name alone: what a folder page needs to
+/// know to offer only the kinds the folder has. One directory read, no file is opened.
+pub fn census(dir: &Path) -> (usize, usize) {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return (0, 0);
+    };
+    let (mut videos, mut photos) = (0, 0);
+    for entry in entries.filter_map(|e| e.ok()) {
+        if !entry.file_type().is_ok_and(|t| t.is_file()) {
+            continue;
+        }
+        match MediaKind::of(&entry.path()) {
+            Some(MediaKind::Video) => videos += 1,
+            Some(MediaKind::Image) => photos += 1,
+            _ => {}
+        }
+    }
+    (videos, photos)
+}
+
 /// How many photos lie directly in `dir`, and the first of them in natural name order (the cover
 /// of a folder tile). One directory read; only that photo is stat-ed.
 pub fn photo_summary(dir: &Path) -> (usize, Option<PhotoFile>) {
@@ -377,7 +397,9 @@ mod tests {
             touch(tmp.path(), name, b"x");
         }
         assert_eq!(count_photos(tmp.path()), 3);
+        assert_eq!(census(tmp.path()), (1, 3));
         assert_eq!(count_photos(&tmp.path().join("missing")), 0);
+        assert_eq!(census(&tmp.path().join("missing")), (0, 0));
     }
 
     fn row(path: &str, size: u64, mtime_ns: i64, taken: Option<i64>) -> ImageEntry {
