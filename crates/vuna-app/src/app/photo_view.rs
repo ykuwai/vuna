@@ -128,6 +128,7 @@ impl App {
                     crate::browse::TabRef::Video(self.active),
                 ),
             slideshow: self.slideshow_on(),
+            panel: self.photo_side_open(),
         };
         match opening::escape(front) {
             opening::Escape::Pass => None,

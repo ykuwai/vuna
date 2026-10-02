@@ -3,13 +3,17 @@
 //! copy chosen to keep in each group, the order, the group picked with the keys, and the
 //! confirmation before the extra copies go to the trash.
 
+mod list;
+
 use super::App;
 use crate::codes::{DupeFilter, DupeSort};
 use crate::dupes::{self, GroupView, Status};
 use crate::folder::file_name;
 use crate::home::Page;
+use crate::photo::thumbs::{PhotoThumbs, Request};
 use crate::sync::MutexExt;
-use crate::{DupeCopyItem, DupeGroupItem, DupeState, Strings};
+use crate::{DupeCopyItem, DupeGroupItem, DupeMetrics, DupeState, Strings};
+use list::{Kind, Layout, Metrics, Pictures, Shape};
 use slint::platform::Key;
 use slint::{ComponentHandle, Model, ModelRc, SharedString, VecModel};
 use std::cell::{Cell, RefCell};
@@ -31,10 +35,6 @@ const FOLDER_WIDTH: usize = 64;
 /// Groups whose copies are checked for what took the scan a moment: the first scan of a
 /// session starts this long after the window opens, out of the way of the first video.
 pub const FIRST_SCAN_AFTER: Duration = Duration::from_secs(6);
-
-/// Pictures of copies the page loads from the disk in one pass. The rest follow on the next
-/// pass, so a page of hundreds of photos appears at once and fills in.
-const LOADS_PER_PASS: usize = 24;
 
 /// A confirmation waiting for an answer.
 struct Confirm {
@@ -70,6 +70,34 @@ pub struct State {
     done: Arc<Mutex<Vec<Done>>>,
     /// The open tabs and whether one plays, as last told to `crate::dupes`.
     reported: RefCell<(Vec<PathBuf>, bool)>,
+    /// The groups near the view and their pictures.
+    view: RefCell<View>,
+}
+
+/// The window's side of the list of groups (see `list`): only the groups near the view are
+/// built, and only their pictures are held.
+#[derive(Default)]
+struct View {
+    /// What the page last said: how far the top of the view is below the top of the list, how
+    /// tall the view is, and what the blocks measure.
+    above: f32,
+    height: f32,
+    metrics: Metrics,
+    /// Of the groups in `State::order`: where each is in the scan's snapshot, its shape, and
+    /// its heading (which, and the number it counts).
+    at: Vec<usize>,
+    shapes: Vec<Shape>,
+    sections: Vec<(i32, i32)>,
+    /// The place in `order` of each group, by hash.
+    place: HashMap<String, usize>,
+    layout: Layout,
+    /// The group in each lane of the window's model.
+    lanes: Vec<Option<String>>,
+    pictures: Pictures<slint::Image>,
+    /// Reads the copies' thumbnails off the UI thread; made when the first one is wanted.
+    thumbs: Option<PhotoThumbs>,
+    /// The lanes are to be built again (the view moved, pictures came, the list changed).
+    dirty: bool,
 }
 
 /// What the scan tells the windows: progress and pictures now and then, and, when it ends, every
@@ -166,11 +194,13 @@ impl App {
             .unwrap_or_else(|| g.group.copies[0].path.clone())
     }
 
-    /// Fills the page's lists and progress (from `view::sync`). The groups are rebuilt only when
-    /// they or the user's choices changed.
+    /// Fills the page's lists and progress (from `view::sync`). The order of the groups is
+    /// worked out again only when they or the user's choices changed; blocks are built only for
+    /// the groups near the view.
     pub(super) fn sync_dupes(&self) {
         if !self.on_dupes_page() {
             self.dupes.applied.set((usize::MAX, 0));
+            self.leave_dupes();
             return;
         }
         // Just arrived: look again if the last look is old.
@@ -197,21 +227,27 @@ impl App {
         state.set_ready(self.library.is_none() || !matches!(snap.status, Status::Idle));
 
         let key = (snap.generation as usize + 2, self.dupes.rev.get());
-        if self.dupes.applied.get() == key {
-            return;
+        if self.dupes.applied.get() != key {
+            self.dupes.applied.set(key);
+            self.order_dupes(&snap.groups, &state);
+            state.set_similarity(snap.want.similarity.index());
         }
-        self.dupes.applied.set(key);
+        self.place_dupes(&snap.groups, &state);
+    }
+
+    /// The groups in the order they are shown, with their shapes, and what they free in all.
+    fn order_dupes(&self, groups: &[GroupView], state: &DupeState<'_>) {
         let filter = self.dupes.filter;
-        let mut views: Vec<&GroupView> = snap
-            .groups
+        let mut views: Vec<(usize, &GroupView)> = groups
             .iter()
-            .filter(|g| match g.group.kind {
+            .enumerate()
+            .filter(|(_, g)| match g.group.kind {
                 DuplicateKind::Video => filter != DupeFilter::Photos,
                 DuplicateKind::Photo => filter != DupeFilter::Videos,
             })
             .collect();
         if self.dupes.sort == DupeSort::ByName {
-            views.sort_by(|a, b| {
+            views.sort_by(|(_, a), (_, b)| {
                 crate::folder::natural_cmp(
                     &file_name(&self.keep_of(a)),
                     &file_name(&self.keep_of(b)),
@@ -219,24 +255,22 @@ impl App {
             });
         }
         // Videos, then photos, each in the chosen order: the kinds are never mixed.
-        views.sort_by_key(|g| g.group.kind == DuplicateKind::Photo);
-        let count_of = |kind: DuplicateKind| views.iter().filter(|g| g.group.kind == kind).count();
+        views.sort_by_key(|(_, g)| g.group.kind == DuplicateKind::Photo);
+        let count_of =
+            |kind: DuplicateKind| views.iter().filter(|(_, g)| g.group.kind == kind).count();
         let (video_groups, photo_groups) = (
             count_of(DuplicateKind::Video),
             count_of(DuplicateKind::Photo),
         );
-        *self.dupes.order.borrow_mut() = views.iter().map(|g| g.group.hash.clone()).collect();
-        let home = super::home_dir();
-        // The folders in the sidebar, as the scan spells them.
-        let roots = self.saved_roots();
-        let mut images = self.view.thumb_images.borrow_mut();
-        let mut loads = 0usize;
-        let mut unfinished = false;
         // What would go to the trash with the copies as they are kept now.
         let mut freed = 0u64;
-        let mut items = Vec::with_capacity(views.len());
+        let mut v = self.dupes.view.borrow_mut();
+        v.at.clear();
+        v.shapes.clear();
+        v.sections.clear();
+        v.place.clear();
         let mut last_kind = None;
-        for g in &views {
+        for (n, (i, g)) in views.iter().enumerate() {
             let kind = g.group.kind;
             let section = if last_kind == Some(kind) || filter != DupeFilter::All {
                 0
@@ -247,113 +281,277 @@ impl App {
             };
             last_kind = Some(kind);
             let keep = self.keep_of(g);
-            let suggested = keep == g.group.copies[0].path;
-            let mut victims = 0;
-            let mut reclaim = 0;
-            let copies: Vec<DupeCopyItem> = g
+            freed += g
                 .group
                 .copies
                 .iter()
-                .map(|c| {
-                    let kept = c.path == keep;
-                    if !kept && !c.linked() {
-                        victims += 1;
-                        reclaim += c.size;
-                    }
-                    let picture = g.copy_thumbs.get(&c.path).and_then(|p| {
-                        if let Some(img) = images.get(p) {
-                            return Some(img.clone());
-                        }
-                        if loads >= LOADS_PER_PASS {
-                            unfinished = true;
-                            return None;
-                        }
-                        loads += 1;
-                        let img = slint::Image::load_from_path(p).ok()?;
-                        images.insert(p.clone(), img.clone());
-                        Some(img)
-                    });
-                    DupeCopyItem {
-                        has_thumb: picture.is_some(),
-                        thumb: picture.unwrap_or_default(),
-                        name: file_name(&c.path).into(),
-                        folder: dupes::short_folder(&c.path, &roots, home.as_deref(), FOLDER_WIDTH)
-                            .into(),
-                        meta: if kind == DuplicateKind::Photo {
-                            dupes::describe_photo(c).0
-                        } else {
-                            dupes::describe(c)
-                        }
-                        .into(),
-                        meta2: if kind == DuplicateKind::Photo {
-                            dupes::describe_photo(c).1
-                        } else {
-                            String::new()
-                        }
-                        .into(),
-                        kept,
-                        suggested: kept && suggested,
-                        linked: c.linked(),
-                    }
-                })
-                .collect();
-            freed += reclaim;
-            let thumb = g.thumb.as_ref().and_then(|p| {
-                if let Some(img) = images.get(p) {
-                    return Some(img.clone());
-                }
-                let img = slint::Image::load_from_path(p).ok()?;
-                images.insert(p.clone(), img.clone());
-                Some(img)
-            });
-            items.push(DupeGroupItem {
+                .filter(|c| c.path != keep && !c.linked())
+                .map(|c| c.size)
+                .sum::<u64>();
+            v.at.push(*i);
+            v.shapes.push(Shape {
                 kind: match (kind, g.group.similar) {
-                    (DuplicateKind::Video, _) => 0,
-                    (DuplicateKind::Photo, false) => 1,
-                    (DuplicateKind::Photo, true) => 2,
+                    (DuplicateKind::Video, _) => Kind::Video,
+                    (DuplicateKind::Photo, false) => Kind::Same,
+                    (DuplicateKind::Photo, true) => Kind::Alike,
                 },
-                section,
-                section_count: match section {
-                    1 => video_groups as i32,
-                    2 => photo_groups as i32,
-                    _ => 0,
-                },
-                title: file_name(&keep).into(),
-                has_thumb: thumb.is_some(),
-                thumb: thumb.unwrap_or_default(),
-                duration: g.group.copies[0]
-                    .info
-                    .duration
-                    .map(|d| Clock(d).to_string())
-                    .unwrap_or_default()
-                    .into(),
-                copies: ModelRc::new(VecModel::from(copies)),
-                victims,
-                reclaim: dupes::format_size(reclaim).into(),
-                can_trash: victims > 0,
-                selected: self.dupes.selected.as_deref() == Some(g.group.hash.as_str()),
+                copies: g.group.copies.len(),
+                heading: section != 0,
+                divider: section == 0 && n > 0,
             });
+            v.sections.push(match section {
+                1 => (1, video_groups as i32),
+                2 => (2, photo_groups as i32),
+                _ => (0, 0),
+            });
+            v.place.insert(g.group.hash.clone(), n);
         }
-        state.set_group_count(items.len() as i32);
+        *self.dupes.order.borrow_mut() = views.iter().map(|(_, g)| g.group.hash.clone()).collect();
+        v.layout = Layout::default();
+        v.dirty = true;
+        drop(v);
+        state.set_group_count(views.len() as i32);
         state.set_total(dupes::format_size(freed).into());
         state.set_sort(self.dupes.sort.to_i32());
         state.set_filter(filter.to_i32());
-        state.set_similarity(snap.want.similarity.index());
-        if unfinished {
-            // The rest of the pictures come on the next pass.
-            self.dupes.applied.set((usize::MAX - 1, 0));
-            super::notify::tick(&self.ui);
+    }
+
+    /// The groups near the view, in their lanes, with the pictures that are in; and the pictures
+    /// they lack asked for. Nothing is done while the view, the list and the pictures stay as
+    /// they were, so a page that has what it wants costs nothing.
+    fn place_dupes(&self, groups: &[GroupView], state: &DupeState<'_>) {
+        let mut guard = self.dupes.view.borrow_mut();
+        let v = &mut *guard;
+        if let Some(thumbs) = &v.thumbs {
+            for d in thumbs.take() {
+                v.pictures.put(d.path, slint::Image::from_rgba8(d.image));
+                v.dirty = true;
+            }
         }
-        // Updated in place, so a group keeps its hover and the page keeps its place while the
-        // list changes (a picked copy, a picture arriving, a group gone).
-        match state
+        if !v.dirty || !v.metrics.known() {
+            return;
+        }
+        v.dirty = false;
+        if v.layout.tops.len() != v.shapes.len() {
+            v.layout = list::layout(&v.shapes, &v.metrics);
+        }
+        state.set_list_height(v.layout.total);
+        let held = v.layout.held(v.above, v.height);
+        // The copies' pictures, of the groups in view first, and how to ask for each.
+        let mut wanted: Vec<PathBuf> = Vec::new();
+        let mut requests: HashMap<PathBuf, Request> = HashMap::new();
+        for n in v.layout.picture_order(held.clone(), v.above, v.height) {
+            let Some(g) = v.at.get(n).and_then(|i| groups.get(*i)) else {
+                continue;
+            };
+            for c in g.group.copies.iter() {
+                if !g.copy_thumbs.contains_key(&c.path) {
+                    continue;
+                }
+                wanted.push(c.path.clone());
+                requests.insert(
+                    c.path.clone(),
+                    Request {
+                        path: c.path.clone(),
+                        size: c.size,
+                        mtime: std::time::UNIX_EPOCH
+                            + Duration::from_nanos(c.mtime_ns.max(0) as u64),
+                        edge: crate::photo::thumbs::LONG_EDGE,
+                        show: true,
+                    },
+                );
+            }
+        }
+        if let Some(ask) = v.pictures.ask_for(&wanted) {
+            let ask: Vec<Request> = ask.iter().filter_map(|p| requests.remove(p)).collect();
+            let thumbs = v.thumbs.get_or_insert_with(|| {
+                let ui = self.ui.clone();
+                PhotoThumbs::new(move || super::notify::tick(&ui))
+            });
+            thumbs.submit(ask);
+        }
+        let hashes: Vec<String> = held
+            .filter_map(|n| Some(groups.get(*v.at.get(n)?)?.group.hash.clone()))
+            .collect();
+        v.lanes = list::assign_lanes(&v.lanes, &hashes);
+        let home = super::home_dir();
+        // The folders in the sidebar, as the scan spells them.
+        let roots = self.saved_roots();
+        let mut items = Vec::with_capacity(v.lanes.len());
+        for lane in &v.lanes {
+            let found = lane
+                .as_ref()
+                .and_then(|h| v.place.get(h).copied())
+                .and_then(|n| Some((n, groups.get(*v.at.get(n)?)?)));
+            let Some((n, g)) = found else {
+                items.push(DupeGroupItem {
+                    index: -1,
+                    ..Default::default()
+                });
+                continue;
+            };
+            let mut item = self.dupe_item(g, &mut v.pictures, &roots, home.as_deref());
+            item.index = n as i32;
+            item.y = v.layout.tops[n];
+            (item.section, item.section_count) = v.sections[n];
+            items.push(item);
+        }
+        drop(guard);
+        let moved = match state
             .get_groups()
             .as_any()
             .downcast_ref::<VecModel<DupeGroupItem>>()
         {
-            Some(model) => crate::view::update_rows(model, items),
-            None => state.set_groups(ModelRc::new(VecModel::from(items))),
+            Some(model) => put_lanes(model, items),
+            None => {
+                state.set_groups(ModelRc::new(VecModel::from(items)));
+                true
+            }
+        };
+        if moved {
+            // Blocks built or let go under a pointer that did not move.
+            crate::view::replay_pointer(self);
         }
+    }
+
+    /// The block of one group, as the window shows it.
+    fn dupe_item(
+        &self,
+        g: &GroupView,
+        pictures: &mut Pictures<slint::Image>,
+        roots: &[PathBuf],
+        home: Option<&Path>,
+    ) -> DupeGroupItem {
+        let kind = g.group.kind;
+        let keep = self.keep_of(g);
+        let suggested = keep == g.group.copies[0].path;
+        let mut victims = 0;
+        let mut reclaim = 0;
+        let copies: Vec<DupeCopyItem> = g
+            .group
+            .copies
+            .iter()
+            .map(|c| {
+                let kept = c.path == keep;
+                if !kept && !c.linked() {
+                    victims += 1;
+                    reclaim += c.size;
+                }
+                let picture = if g.copy_thumbs.contains_key(&c.path) {
+                    pictures.get(&c.path)
+                } else {
+                    None
+                };
+                let (meta, meta2) = if kind == DuplicateKind::Photo {
+                    dupes::describe_photo(c)
+                } else {
+                    (dupes::describe(c), String::new())
+                };
+                DupeCopyItem {
+                    has_thumb: picture.is_some(),
+                    thumb: picture.unwrap_or_default(),
+                    name: file_name(&c.path).into(),
+                    folder: dupes::short_folder(&c.path, roots, home, FOLDER_WIDTH).into(),
+                    meta: meta.into(),
+                    meta2: meta2.into(),
+                    kept,
+                    suggested: kept && suggested,
+                    linked: c.linked(),
+                }
+            })
+            .collect();
+        // The picture of a group of videos: a small PNG, read here for the few groups built.
+        let thumb = g.thumb.as_ref().and_then(|p| {
+            if let Some(img) = pictures.get(p) {
+                return Some(img);
+            }
+            let img = slint::Image::load_from_path(p).ok()?;
+            pictures.put(p.clone(), img.clone());
+            Some(img)
+        });
+        DupeGroupItem {
+            kind: match (kind, g.group.similar) {
+                (DuplicateKind::Video, _) => 0,
+                (DuplicateKind::Photo, false) => 1,
+                (DuplicateKind::Photo, true) => 2,
+            },
+            title: file_name(&keep).into(),
+            has_thumb: thumb.is_some(),
+            thumb: thumb.unwrap_or_default(),
+            duration: g.group.copies[0]
+                .info
+                .duration
+                .map(|d| Clock(d).to_string())
+                .unwrap_or_default()
+                .into(),
+            copies: ModelRc::new(VecModel::from(copies)),
+            victims,
+            reclaim: dupes::format_size(reclaim).into(),
+            can_trash: victims > 0,
+            selected: self.dupes.selected.as_deref() == Some(g.group.hash.as_str()),
+            ..Default::default()
+        }
+    }
+
+    /// The page says where its view is and what its blocks measure.
+    pub fn dupe_viewport(&self, above: f32, height: f32, metrics: DupeMetrics) {
+        let metrics = Metrics {
+            width: metrics.width,
+            video_two: metrics.video_two,
+            video_three: metrics.video_three,
+            photo_same: metrics.photo_same,
+            photo_alike: metrics.photo_alike,
+            photo_row: metrics.photo_row,
+            photo_cols: metrics.photo_cols.max(1) as usize,
+        };
+        {
+            let mut v = self.dupes.view.borrow_mut();
+            if v.above == above && v.height == height && v.metrics == metrics {
+                return;
+            }
+            if v.metrics != metrics {
+                v.layout = Layout::default();
+            }
+            (v.above, v.height, v.metrics) = (above, height, metrics);
+            v.dirty = true;
+        }
+        // Only while the list is the one worked out for the scan's groups as they are.
+        let snap = dupes::get().snapshot();
+        if self.on_dupes_page() && self.dupes.applied.get().0 == snap.generation as usize + 2 {
+            self.place_dupes(&snap.groups, &self.ui().global::<DupeState>());
+        }
+    }
+
+    /// The page is not in front: its blocks and pictures are let go.
+    fn leave_dupes(&self) {
+        let mut v = self.dupes.view.borrow_mut();
+        if v.lanes.is_empty() && v.pictures.held() == 0 && v.thumbs.is_none() {
+            return;
+        }
+        v.lanes.clear();
+        v.pictures.clear();
+        // Its threads end with it.
+        v.thumbs = None;
+        v.layout = Layout::default();
+        v.dirty = true;
+        drop(v);
+        let ui = self.ui();
+        let state = ui.global::<DupeState>();
+        state.set_groups(ModelRc::default());
+        state.set_list_height(0.0);
+    }
+
+    /// Scrolls the page to the group at `index` of the list, built or not.
+    fn reveal_dupe(&self, index: usize) {
+        let v = self.dupes.view.borrow();
+        let (Some(top), Some(h)) = (v.layout.tops.get(index), v.layout.heights.get(index)) else {
+            return;
+        };
+        let ui = self.ui();
+        let state = ui.global::<DupeState>();
+        state.set_reveal_y(*top);
+        state.set_reveal_h(*h);
+        state.set_reveal_serial(state.get_reveal_serial().wrapping_add(1));
     }
 
     fn bump_dupes(&self) {
@@ -638,6 +836,7 @@ impl App {
             self.dupes.selected = self.dupes.order.borrow().get(next).cloned();
             self.bump_dupes();
             self.sync();
+            self.reveal_dupe(next);
             return true;
         }
         let Some(at) = selected else {
@@ -668,4 +867,33 @@ impl App {
         }
         false
     }
+}
+
+/// Puts the groups into the lanes of the window's model. A lane that keeps its group keeps its
+/// row and has its copies updated in place, so a picture that arrives does not build the block
+/// again (nor take its hover away). Returns whether a lane took another group or went.
+fn put_lanes(model: &VecModel<DupeGroupItem>, items: Vec<DupeGroupItem>) -> bool {
+    let len = items.len();
+    let mut moved = model.row_count() != len;
+    for (i, mut item) in items.into_iter().enumerate() {
+        let Some(old) = model.row_data(i) else {
+            model.push(item);
+            continue;
+        };
+        moved |= old.index != item.index;
+        if old.index == item.index
+            && old.copies.row_count() == item.copies.row_count()
+            && let Some(copies) = old.copies.as_any().downcast_ref::<VecModel<DupeCopyItem>>()
+        {
+            crate::view::update_rows(copies, item.copies.iter().collect());
+            item.copies = old.copies.clone();
+        }
+        if old != item {
+            model.set_row_data(i, item);
+        }
+    }
+    while model.row_count() > len {
+        model.remove(model.row_count() - 1);
+    }
+    moved
 }

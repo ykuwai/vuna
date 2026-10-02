@@ -128,8 +128,9 @@ export component Breadcrumb inherits HorizontalLayout {
     spacing: 2px;
     for crumb[i] in root.crumbs: HorizontalLayout {
         spacing: 2px;
-        // The page's own name gives way first when the row runs out of room.
-        horizontal-stretch: i == root.crumbs.length - 1 ? 1 : 0;
+        // When the row runs out of room the long names of the folders above give way first,
+        // down to a few letters each; then the short ones and the page's own name.
+        horizontal-stretch: i < root.crumbs.length - 1 && label.preferred-width > 96px ? 1 : 0;
         if i > 0: Icon {
             source: Icons.chevron-right;
             size: 22px;
@@ -141,7 +142,7 @@ export component Breadcrumb inherits HorizontalLayout {
             property <bool> link: !self.last && crumb.index >= 0;
             // A lone crumb is a plain page title, aligned with the content below.
             property <length> pad: root.crumbs.length > 1 ? 8px : 0px;
-            min-width: self.last ? 40px : label.preferred-width + 2 * self.pad;
+            min-width: min(label.preferred-width, self.last ? 40px : 28px) + 2 * self.pad;
             preferred-width: label.preferred-width + 2 * self.pad;
             height: 38px;
             border-radius: Theme.radius-card;

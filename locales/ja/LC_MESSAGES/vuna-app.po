@@ -2829,11 +2829,11 @@ msgctxt "DuplicatesPage"
 msgid "Looking at the pictures… ({} of {})"
 msgstr "写真を見比べています…（{} / {}）"
 
-msgctxt "DuplicatesPage"
+msgctxt "GroupList"
 msgid "Videos, {} groups"
 msgstr "動画 {} 組"
 
-msgctxt "DuplicatesPage"
+msgctxt "GroupList"
 msgid "Photos, {} groups"
 msgstr "写真 {} 組"
 

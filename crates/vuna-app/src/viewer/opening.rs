@@ -144,6 +144,8 @@ pub fn place_for_click(setting: PhotoOpening, background: bool, page_in_front: b
 pub enum Escape {
     /// A slideshow is on (running or paused): it stops, and nothing else happens.
     StopSlideshow,
+    /// The info panel or the folder list beside the photo closes.
+    ClosePanel,
     LeaveFullscreen,
     CloseOverlay,
     CloseTab,
@@ -162,13 +164,19 @@ pub struct Front {
     pub other_tabs: bool,
     /// The viewer in front has a slideshow on, running or paused.
     pub slideshow: bool,
+    /// The viewer in front shows its info panel or its folder list.
+    pub panel: bool,
 }
 
-/// Esc stops a slideshow first; then leaves full screen; then closes the overlay; then, in a photo
-/// tab that is not the window's last tab, closes the tab. It never closes a video tab or a page.
+/// Esc stops a slideshow first; then closes the info panel or the folder list; then leaves full
+/// screen; then closes the overlay; then, in a photo tab that is not the window's last tab,
+/// closes the tab. It never closes a video tab or a page.
 pub fn escape(front: Front) -> Escape {
-    if front.slideshow && (front.overlay || front.photo_tab) {
+    let viewer = front.overlay || front.photo_tab;
+    if front.slideshow && viewer {
         Escape::StopSlideshow
+    } else if front.panel && viewer {
+        Escape::ClosePanel
     } else if front.overlay && front.fullscreen {
         Escape::LeaveFullscreen
     } else if front.overlay {
@@ -259,6 +267,7 @@ mod tests {
                     fullscreen,
                     other_tabs: true,
                     slideshow: true,
+                    panel: false,
                 };
                 assert_eq!(escape(showing), Escape::StopSlideshow);
                 // The next Esc follows the usual order.
@@ -276,6 +285,51 @@ mod tests {
         assert_eq!(
             escape(Front {
                 slideshow: true,
+                ..Front::default()
+            }),
+            Escape::Pass
+        );
+    }
+
+    #[test]
+    fn esc_closes_the_panel_after_the_slideshow_and_before_the_rest() {
+        for (overlay, photo_tab) in [(true, false), (false, true)] {
+            for fullscreen in [true, false] {
+                let open = Front {
+                    overlay,
+                    photo_tab,
+                    fullscreen,
+                    other_tabs: true,
+                    slideshow: true,
+                    panel: true,
+                };
+                // The slideshow stops first, then the panel closes.
+                assert_eq!(escape(open), Escape::StopSlideshow);
+                let stopped = Front {
+                    slideshow: false,
+                    ..open
+                };
+                assert_eq!(escape(stopped), Escape::ClosePanel);
+                // Then full screen, then the overlay or the tab, as without a panel.
+                let closed = Front {
+                    panel: false,
+                    ..stopped
+                };
+                let next = escape(closed);
+                if fullscreen {
+                    assert_eq!(next, Escape::LeaveFullscreen);
+                } else if overlay {
+                    assert_eq!(next, Escape::CloseOverlay);
+                } else {
+                    assert_eq!(next, Escape::CloseTab);
+                }
+            }
+        }
+        // A panel left open with no viewer in front is not the viewer's business.
+        assert_eq!(
+            escape(Front {
+                panel: true,
+                other_tabs: true,
                 ..Front::default()
             }),
             Escape::Pass
