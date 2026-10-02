@@ -362,7 +362,7 @@ impl App {
                 );
             }
         }
-        if let Some(ask) = v.pictures.to_ask(&wanted) {
+        if let Some(ask) = v.pictures.ask_for(&wanted) {
             let ask: Vec<Request> = ask.iter().filter_map(|p| requests.remove(p)).collect();
             let thumbs = v.thumbs.get_or_insert_with(|| {
                 let ui = self.ui.clone();

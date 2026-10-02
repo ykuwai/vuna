@@ -217,7 +217,7 @@ impl<V: Clone> Pictures<V> {
     /// first; the rest are cut): the ones not held, in that order, when something among them was
     /// not asked for yet. `None` when there is nothing new to ask: what is missing is on its way
     /// or cannot be had. Each call that returns a list replaces what was asked before.
-    pub fn to_ask(&mut self, wanted: &[PathBuf]) -> Option<Vec<PathBuf>> {
+    pub fn ask_for(&mut self, wanted: &[PathBuf]) -> Option<Vec<PathBuf>> {
         let missing: Vec<PathBuf> = wanted
             .iter()
             .take(WANTED)
@@ -365,19 +365,19 @@ mod tests {
     fn what_is_wanted_is_asked_for_once() {
         let mut pics = Pictures::<u32>::default();
         let want = paths(0..30);
-        assert_eq!(pics.to_ask(&want), Some(want.clone()));
+        assert_eq!(pics.ask_for(&want), Some(want.clone()));
         // Nothing arrived yet: nothing new to ask, however often the page looks.
         for _ in 0..100 {
-            assert_eq!(pics.to_ask(&want), None);
+            assert_eq!(pics.ask_for(&want), None);
         }
         for (i, p) in want.iter().enumerate().take(29) {
             pics.put(p.clone(), i as u32);
         }
         // The last one never comes (a file that cannot be read): still not asked again.
-        assert_eq!(pics.to_ask(&want), None);
+        assert_eq!(pics.ask_for(&want), None);
         // The view moves on: the new ones are asked for, with the one still missing.
         let moved = paths(20..50);
-        let asked = pics.to_ask(&moved).unwrap();
+        let asked = pics.ask_for(&moved).unwrap();
         assert_eq!(asked, paths(29..50));
     }
 
@@ -387,7 +387,7 @@ mod tests {
         // The view goes down a long list, a screenful at a time.
         for screen in 0..20 {
             let want = paths(screen * 100..screen * 100 + WANTED);
-            if let Some(asked) = pics.to_ask(&want) {
+            if let Some(asked) = pics.ask_for(&want) {
                 for p in asked {
                     pics.put(p, screen);
                 }
@@ -397,14 +397,14 @@ mod tests {
             }
             assert!(pics.held() <= WANTED + SPARE);
             // Once all are in, the page looking again asks for nothing.
-            assert_eq!(pics.to_ask(&want), None);
+            assert_eq!(pics.ask_for(&want), None);
         }
     }
 
     #[test]
     fn more_wanted_than_the_bound_is_cut_to_the_most_wanted() {
         let mut pics = Pictures::<u8>::default();
-        let asked = pics.to_ask(&paths(0..1000)).unwrap();
+        let asked = pics.ask_for(&paths(0..1000)).unwrap();
         assert_eq!(asked, paths(0..WANTED));
     }
 }
