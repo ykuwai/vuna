@@ -7,6 +7,8 @@ mod desktop;
 mod dist;
 mod doctor;
 mod libmpv;
+#[path = "testdata/photos.rs"]
+mod photos;
 mod scenes;
 mod testdata;
 mod util;
@@ -24,6 +26,7 @@ Tasks:
   testdata [--force]       Generate synthetic test media into testdata/ (needs ffmpeg)
   testdata-dupes [--force] Only the folder tree for the duplicate finder (testdata/dupes/)
   testdata-compact [--force] Only the folder tree for compact folders (testdata/compact/)
+  testdata-photos [--force] Synthetic pictures for vuna-image into testdata/photos/ (needs ffmpeg)
   scenes <file>...         Run the chapter (scene) detector on videos and print its trace
                            (VUNA_SCENE_TRACE). Reads the files only, writes nothing
   fetch-libmpv [--force]   Windows: download libmpv into vendor/libmpv/
@@ -63,6 +66,7 @@ fn run() -> Result<()> {
         "testdata" => testdata::run(opts.force),
         "testdata-dupes" => testdata::run_dupes(opts.force),
         "testdata-compact" => testdata::run_compact(opts.force),
+        "testdata-photos" => photos::run(opts.force),
         "fetch-libmpv" => libmpv::fetch(opts.target_os, opts.force),
         "install-desktop" => {
             opts.reject_force(&task)?;
