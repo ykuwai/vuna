@@ -582,7 +582,7 @@ pub fn annotate<'a>(entries: impl Iterator<Item = &'a mut crate::home::VideoEntr
         return;
     }
     let mut real = HashMap::new();
-    for e in entries {
+    for e in entries.filter(|e| e.kind == crate::photo::EntryKind::Video) {
         e.copies = index.slot(&e.path, &mut real).map_or(0, |s| s.copies);
     }
 }
@@ -600,7 +600,12 @@ pub fn collapse(entries: Vec<crate::home::VideoEntry>) -> Vec<crate::home::Video
     let mut best: HashMap<String, (usize, usize)> = HashMap::new();
     let slots: Vec<Option<Slot>> = entries
         .iter()
-        .map(|e| index.slot(&e.path, &mut real).cloned())
+        .map(|e| {
+            // Photos are not part of the scan (D-112): they are never collapsed.
+            (e.kind == crate::photo::EntryKind::Video)
+                .then(|| index.slot(&e.path, &mut real).cloned())
+                .flatten()
+        })
         .collect();
     for (pos, slot) in slots.iter().enumerate() {
         if let Some(s) = slot {

@@ -73,6 +73,8 @@ named_enum! {
         EjectDevice = "eject-device",
         AiOn = "ai-on",
         AiOff = "ai-off",
+        PhotosOn = "photos-on",
+        PhotosOff = "photos-off",
     }
 }
 
@@ -381,6 +383,8 @@ impl App {
             C::AutoplayOff => self.autoplay_on(),
             C::AiOn => !ai_on,
             C::AiOff => ai_on,
+            C::PhotosOn => !self.photos_enabled(),
+            C::PhotosOff => self.photos_enabled(),
             // Always on offer.
             C::OpenFile
             | C::Home
@@ -548,6 +552,8 @@ impl App {
             C::Settings => ui.set_prefs_open(true),
             C::AutoplayOn => self.set_autoplay(true),
             C::AutoplayOff => self.set_autoplay(false),
+            C::PhotosOn => self.set_photos_enabled(true),
+            C::PhotosOff => self.set_photos_enabled(false),
             // Like the keys, these show the controls for a moment.
             C::Sidebar => {
                 self.last_key = Instant::now();

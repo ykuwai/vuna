@@ -38,6 +38,10 @@ impl App {
         let Some(entry) = self.home_entry(section, index) else {
             return;
         };
+        // A photo has nothing to play (D-112).
+        if entry.kind == crate::photo::EntryKind::Photo {
+            return;
+        }
         // A pointer passing over a card is not a request to read a removable volume, except on
         // the device's own folder page or for a saved folder (D-084).
         if !self.device_read_allowed(&entry.path) {
@@ -216,6 +220,21 @@ impl App {
     /// with Esc, Home left for a video) while the pointer didn't move, or, when the lists were
     /// just rebuilt (`rebuilt`), if that row now shows another video.
     pub(super) fn check_row_preview(&mut self, rebuilt: bool) {
+        // A card's preview whose place in a rebuilt list is now a photo's (a photo came in, or the
+        // order changed, under the pointer) stops: a photo has nothing to play (D-112).
+        if rebuilt
+            && let Some(CardKey { section, index }) = self
+                .preview
+                .as_ref()
+                .filter(|p| !p.is_highlights())
+                .and_then(|p| p.key)
+            && self
+                .home_entry(section, index)
+                .is_some_and(|e| e.kind == crate::photo::EntryKind::Photo)
+        {
+            self.stop_preview();
+            return;
+        }
         let Some(p) = self.preview.as_ref().filter(|p| p.is_highlights()) else {
             return;
         };
@@ -244,6 +263,16 @@ impl App {
     /// Opens a Home card. If it was being previewed, the video continues from the preview's
     /// spot (YouTube does the same).
     pub fn open_card(&mut self, section: Section, index: usize) {
+        // The photo viewer is a later phase (D-112): a click on a photo says so and does
+        // nothing else.
+        if self
+            .home_entry(section, index)
+            .is_some_and(|e| e.kind == crate::photo::EntryKind::Photo)
+        {
+            let text = self.ui().global::<crate::Strings>().get_photo_viewer_soon();
+            self.note(text);
+            return;
+        }
         let Some(path) = self.home_video(section, index) else {
             return;
         };

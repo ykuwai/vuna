@@ -239,7 +239,10 @@ pub(crate) fn sort_groups(groups: &mut [Group]) {
     });
 }
 
-pub(crate) fn mtime_ns(meta: &std::fs::Metadata) -> i64 {
+/// A file's modification time in nanoseconds since the epoch, 0 when the system has none: the
+/// number the library compares in `file_scan` and `image_scan` rows. Callers that list a
+/// folder use this one so their numbers match the stored ones.
+pub fn mtime_ns(meta: &std::fs::Metadata) -> i64 {
     meta.modified()
         .ok()
         .map(|t| match t.duration_since(UNIX_EPOCH) {

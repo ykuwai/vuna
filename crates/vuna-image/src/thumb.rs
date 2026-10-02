@@ -149,8 +149,17 @@ fn shape(rgba: Vec<u8>, w: u32, h: u32, spec: &ThumbSpec, from_embedded: bool) -
     }
 }
 
-/// The EXIF thumbnail route. `Ok(None)` when it does not apply.
-fn embedded(path: &Path, spec: &ThumbSpec) -> Result<Option<Thumbnail>> {
+/// An EXIF thumbnail made upright, and the displayed size of the main picture it belongs to.
+struct ExifThumbnail {
+    rgba: Vec<u8>,
+    width: u32,
+    height: u32,
+    display: (u32, u32),
+}
+
+/// The EXIF thumbnail of a JPEG as an upright picture of its own size, with the displayed size
+/// of the main picture. `Ok(None)` when the file has none that can be used.
+fn upright_exif_thumbnail(path: &Path, spec: &ThumbSpec) -> Result<Option<ExifThumbnail>> {
     // The decoder gives the better error for a file that is not a picture.
     let Ok(scan) = scan_path(path) else {
         return Ok(None);
@@ -176,11 +185,45 @@ fn embedded(path: &Path, spec: &ThumbSpec) -> Result<Option<Thumbnail>> {
     };
     let (rgba, w, h) =
         apply_orientation(thumb.rgba, thumb.width, thumb.height, scan.info.orientation);
-
     let (dw, dh) = scan.info.display_size();
-    let wanted = target_size(dw, dh, spec);
     let ratio = |w: u32, h: u32| f64::from(w) / f64::from(h.max(1));
-    if w < wanted.0 || h < wanted.1 || (ratio(dw, dh) / ratio(w, h) - 1.0).abs() > 0.015 {
+    if (ratio(dw, dh) / ratio(w, h) - 1.0).abs() > 0.015 {
+        return Ok(None);
+    }
+    Ok(Some(ExifThumbnail {
+        rgba,
+        width: w,
+        height: h,
+        display: (dw, dh),
+    }))
+}
+
+/// What a camera embedded in a JPEG's EXIF block, upright and at its own small size (often
+/// 160x120): something to show at once while the real thumbnail is made. `Ok(None)` when the
+/// file has none, or it does not have the shape of the picture. Reads only the head of the file.
+pub fn embedded_placeholder(path: &Path, spec: &ThumbSpec) -> Result<Option<Thumbnail>> {
+    Ok(upright_exif_thumbnail(path, spec)?.map(|t| Thumbnail {
+        width: t.width,
+        height: t.height,
+        rgba: t.rgba,
+        from_embedded: true,
+    }))
+}
+
+/// The EXIF thumbnail route. `Ok(None)` when it does not apply, which includes a thumbnail
+/// smaller than the wanted size.
+fn embedded(path: &Path, spec: &ThumbSpec) -> Result<Option<Thumbnail>> {
+    let Some(ExifThumbnail {
+        rgba,
+        width: w,
+        height: h,
+        display: (dw, dh),
+    }) = upright_exif_thumbnail(path, spec)?
+    else {
+        return Ok(None);
+    };
+    let wanted = target_size(dw, dh, spec);
+    if w < wanted.0 || h < wanted.1 {
         return Ok(None);
     }
     let (tw, th) = fit_within(w, h, decode_box(spec));

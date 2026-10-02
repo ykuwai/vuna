@@ -3,6 +3,8 @@
 
 use crate::folder::media_tree;
 use crate::folder::{MediaKinds, canonical, file_name, now_secs, stem_title, videos_in};
+use crate::photo::scan::PhotoFile;
+use crate::photo::{EntryKind, PhotoFacts};
 use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
@@ -81,9 +83,21 @@ impl Page {
         match nav {
             1 => Page::History,
             3 => Page::Favorites,
-            5 => Page::Library,
+            // The photos entry opens the Library page too, in the photos scope (see
+            // `kinds_of_nav`).
+            5 | 9 => Page::Library,
             7 => Page::Duplicates,
             _ => Page::Home,
+        }
+    }
+
+    /// The kinds of media the page that sidebar entry `nav` opens starts with: the photos
+    /// entry (9) shows photos, every other one the videos (D-111).
+    pub fn kinds_of_nav(nav: i32) -> MediaKinds {
+        if nav == 9 {
+            MediaKinds::IMAGE
+        } else {
+            MediaKinds::VIDEO
         }
     }
 }
@@ -106,18 +120,34 @@ pub enum FolderSort {
     Oldest,
     /// A random order made when the user picks it and kept for the session (D-094).
     Shuffle,
+    /// Date taken, newest first (D-112). Photos go by the date in the file, and by the
+    /// modification time without one; videos go by the modification time. The chip exists only
+    /// where photos are shown.
+    Taken,
 }
 
 impl FolderSort {
     /// In the order of the chips on the folder page.
-    pub const ALL: [FolderSort; 6] = [
+    pub const ALL: [FolderSort; 7] = [
         FolderSort::Name,
         FolderSort::Newest,
         FolderSort::Size,
         FolderSort::Length,
         FolderSort::Oldest,
         FolderSort::Shuffle,
+        FolderSort::Taken,
     ];
+
+    /// The sort a page of `kinds` really uses. Date taken means the newest first for videos,
+    /// so where there are no photos it is that order (and its chip, which is not shown there,
+    /// is not lit).
+    pub fn within(self, kinds: crate::folder::MediaKinds) -> FolderSort {
+        if self == FolderSort::Taken && !kinds.has_images() {
+            FolderSort::Newest
+        } else {
+            self
+        }
+    }
 }
 
 #[derive(Clone, Debug, Default)]
@@ -138,6 +168,11 @@ pub struct VideoEntry {
     /// How many places hold this exact file (D-069): 0 when the scan knows of no duplicate,
     /// else the number of copies. A card says "in 2 places" from 2 on.
     pub copies: usize,
+    /// A photo (D-112): it has no length, progress or fingerprint, is never played and gets
+    /// its picture from the photo thumbnails, not from `thumbnail`.
+    pub kind: EntryKind,
+    /// What is known of a photo; empty for a video.
+    pub photo: PhotoFacts,
 }
 
 impl VideoEntry {
@@ -263,6 +298,13 @@ pub struct HomeData {
     pub page_folders: Vec<SubfolderEntry>,
     /// Search page: what the results say about the whole match (D-059).
     pub search: crate::search::SearchSummary,
+    /// A folder page's photos that the library has no valid record of yet: the scan's work.
+    pub photo_todo: Vec<PhotoFile>,
+    /// The folder as the library spells it, where the scan files its records.
+    pub photo_dir: PathBuf,
+    /// A folder page that does not show photos: how many there are in the folder (for the hint
+    /// that says so). 0 when photos are not handled or there are none.
+    pub photo_hint: usize,
     /// Bumped on every change, so the UI only rebuilds its lists when something changed.
     pub version: u64,
 }
@@ -373,6 +415,7 @@ impl HomeData {
                 .collect();
         }
         let mut search = crate::search::SearchSummary::default();
+        let (mut photo_todo, mut photo_dir) = (Vec::new(), PathBuf::new());
         let page_videos = match page {
             Page::Home => Vec::new(),
             Page::History => {
@@ -382,6 +425,11 @@ impl HomeData {
                     e.not_interested = hidden.has_entry(e);
                 }
                 videos
+            }
+            Page::Folder(dir) if kinds.has_images() => {
+                let listed = folder_entries(lib, dir, sort, &hidden, kinds);
+                (photo_todo, photo_dir) = (listed.todo, listed.real);
+                listed.entries
             }
             Page::Folder(dir) => folder_videos(lib, dir, sort, &hidden),
             Page::Favorites => known_entries(lib, lib.favorites(LIST_PAGE, 0).unwrap_or_default()),
@@ -447,6 +495,9 @@ impl HomeData {
                     })
                     .collect()
             }
+            // The Library page opened from the sidebar's photos entry: the folders that hold
+            // photos (D-112).
+            Page::Library if kinds == MediaKinds::IMAGE => photo_folder_tiles(lib, &saved, tidy),
             _ => Vec::new(),
         };
         let mut data = HomeData {
@@ -462,6 +513,9 @@ impl HomeData {
             page_videos,
             page_folders,
             search,
+            photo_todo,
+            photo_dir,
+            photo_hint: 0,
             version: 0,
         };
         crate::dupes::annotate(data.all_entries_mut());
@@ -671,10 +725,140 @@ fn folder_videos(
             e.duration = lengths.get(&e.path);
         }
     }
-    crate::folder::sort_items(&mut entries, dir, |e| &e.path, |e| e.duration, sort);
+    crate::folder::sort_items(
+        &mut entries,
+        dir,
+        |e| &e.path,
+        |e| e.duration,
+        |_| None,
+        sort,
+    );
     // Stable: each part keeps the chosen order.
     entries.sort_by_key(|e| e.not_interested);
     entries
+}
+
+/// The folders of the sidebar that hold photos, for the Library page in the photos scope: each
+/// folder with photos of its own, and the folders below it that hold some (compacted chains,
+/// like a folder page). Only folders certain to hold photos, within the bounds of
+/// `media_tree`. The count is what the library has scanned so far; a folder not scanned yet
+/// says nothing rather than "empty".
+fn photo_folder_tiles(
+    lib: &Library,
+    saved: &[(PathBuf, String)],
+    tidy: bool,
+) -> Vec<SubfolderEntry> {
+    let counts: HashMap<PathBuf, usize> =
+        lib.image_counts().unwrap_or_default().into_iter().collect();
+    let scanner = media_tree::shared();
+    let deadline = Instant::now() + PAGE_SCAN_TIME;
+    let roots: Vec<PathBuf> = saved.iter().map(|(p, _)| p.clone()).collect();
+    let roots = crate::folder::outermost(roots, |p| p.as_path());
+    let mut tiles: Vec<SubfolderEntry> = Vec::new();
+    let add = |tiles: &mut Vec<SubfolderEntry>, chain: media_tree::Chain| {
+        if tiles.iter().any(|t| t.path == chain.deepest) {
+            return;
+        }
+        let count = counts.get(&canonical(&chain.deepest)).copied().unwrap_or(0);
+        tiles.push(SubfolderEntry {
+            name: chain.label(TILE_LABEL_WIDTH),
+            videos: count,
+            folders: chain.folders,
+            cover: None,
+            // Without a count there is nothing to say yet.
+            counted: count > 0,
+            path: chain.deepest,
+        });
+    };
+    for root in roots {
+        if !crate::volumes::auto_scan_allowed(&root, std::slice::from_ref(&root))
+            || scanner.media_below(&root, MediaKinds::IMAGE, deadline) != media_tree::Media::Yes
+        {
+            continue;
+        }
+        if crate::photo::scan::count_photos(&root) > 0 {
+            add(&mut tiles, media_tree::Chain::plain(&root));
+        }
+        for chain in media_tree::page_entries(&root, tidy, MediaKinds::IMAGE, deadline) {
+            add(&mut tiles, chain);
+        }
+    }
+    tiles
+}
+
+/// A folder page's entries when it shows photos (D-112): what `folder_videos` lists plus the
+/// photos, in one list in the chosen order, and the photos the library has no valid record of.
+struct FolderEntries {
+    entries: Vec<VideoEntry>,
+    /// The photos still to be scanned.
+    todo: Vec<PhotoFile>,
+    /// The folder as the library spells it.
+    real: PathBuf,
+}
+
+fn folder_entries(
+    lib: &Library,
+    dir: &Path,
+    sort: FolderSort,
+    hidden: &NotInterested,
+    kinds: MediaKinds,
+) -> FolderEntries {
+    // One read of the folder for both kinds; the library answers for the whole folder in one
+    // query (a folder of thousands is still one).
+    let files = crate::photo::scan::read_folder(dir, kinds);
+    let real = canonical(dir);
+    let rows = lib
+        .images_in_folder(&real, vuna_library::ImageOrder::NewestFirst)
+        .unwrap_or_default();
+    let (facts, todo_at) = crate::photo::scan::join_rows(&files.photos, rows);
+    let marked = hidden.in_folder(dir, &files.videos);
+    let mut entries: Vec<VideoEntry> = files
+        .videos
+        .iter()
+        .zip(marked)
+        .map(|(p, m)| VideoEntry {
+            not_interested: m,
+            ..file_entry(p)
+        })
+        .collect();
+    entries.extend(
+        files
+            .photos
+            .iter()
+            .zip(&facts)
+            .map(|(f, facts)| VideoEntry {
+                kind: EntryKind::Photo,
+                photo: *facts,
+                ..file_entry(&f.path)
+            }),
+    );
+    // Both kinds in one natural name order, which is where each other sort starts from.
+    entries.sort_by(|a, b| crate::folder::natural_cmp(&file_name(&a.path), &file_name(&b.path)));
+    if sort == FolderSort::Length {
+        let lengths = crate::folder::KnownLengths::load(lib, dir);
+        for e in entries.iter_mut().filter(|e| e.kind == EntryKind::Video) {
+            e.duration = lengths.get(&e.path);
+        }
+    }
+    crate::folder::sort_items(
+        &mut entries,
+        dir,
+        |e| &e.path,
+        |e| e.duration,
+        |e| e.photo.taken.filter(|_| e.kind == EntryKind::Photo),
+        sort,
+    );
+    // Stable: each part keeps the chosen order.
+    entries.sort_by_key(|e| e.not_interested);
+    let todo = todo_at
+        .into_iter()
+        .map(|i| files.photos[i].clone())
+        .collect();
+    FolderEntries {
+        entries,
+        todo,
+        real,
+    }
 }
 
 /// A file in a folder listing. Only what's cheap now; the fingerprint (for thumbnails and
@@ -933,6 +1117,7 @@ mod tests {
             Path::new(""),
             |e| &e.path,
             |e| e.duration,
+            |_| None,
             FolderSort::Length,
         );
         let names: Vec<_> = v.iter().map(|e| e.path.to_str().unwrap()).collect();
@@ -948,11 +1133,12 @@ mod tests {
     }
 
     #[test]
-    fn shuffle_is_the_last_sort_and_is_saved_by_name() {
-        assert_eq!(FolderSort::ALL.len(), 6);
+    fn the_sorts_keep_their_numbers_and_are_saved_by_name() {
+        assert_eq!(FolderSort::ALL.len(), 7);
         assert_eq!(FolderSort::ALL[0], FolderSort::Name);
         assert_eq!(FolderSort::ALL[4], FolderSort::Oldest);
         assert_eq!(FolderSort::ALL[5], FolderSort::Shuffle);
+        assert_eq!(FolderSort::ALL[6], FolderSort::Taken);
         assert_eq!(
             serde_json::to_string(&FolderSort::Shuffle).unwrap(),
             "\"shuffle\""
@@ -984,6 +1170,7 @@ mod tests {
                 dir,
                 |e| &e.path,
                 |e| e.duration,
+                |_| None,
                 FolderSort::Shuffle,
             );
             v.into_iter().map(|e| e.path).collect::<Vec<_>>()
@@ -1004,6 +1191,242 @@ mod tests {
         assert_eq!(
             unsaved(suggested, &[p("/h/Desktop")]),
             [p("/h/Downloads"), p("/h/Videos")]
+        );
+    }
+
+    /// A folder of `photos` pictures (`p01.jpg` and on) and `videos` stand-in clips, with file
+    /// times that run in the order of the names, so the orders can be told apart.
+    fn photo_folder(root: &Path, photos: usize, videos: usize) -> PathBuf {
+        let dir = root.join("trip");
+        std::fs::create_dir_all(&dir).unwrap();
+        let rgba = vec![180u8; 32 * 24 * 4];
+        let jpeg = vuna_image::encode_jpeg(&rgba, 32, 24, 80, [255, 255, 255]).unwrap();
+        let mut names: Vec<String> = (1..=photos).map(|i| format!("p{i:02}.jpg")).collect();
+        names.extend((1..=videos).map(|i| format!("v{i}.mp4")));
+        for (n, name) in names.iter().enumerate() {
+            let path = dir.join(name);
+            std::fs::write(
+                &path,
+                if name.ends_with(".jpg") {
+                    &jpeg[..]
+                } else {
+                    b"x"
+                },
+            )
+            .unwrap();
+            std::fs::File::options()
+                .append(true)
+                .open(&path)
+                .unwrap()
+                .set_modified(
+                    std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_000_000 + n as u64),
+                )
+                .unwrap();
+        }
+        dir
+    }
+
+    fn load_folder(lib: &Library, dir: &Path, sort: FolderSort, kinds: MediaKinds) -> HomeData {
+        HomeData::load(lib, &Page::Folder(dir.to_path_buf()), sort, true, kinds)
+    }
+
+    fn names(data: &HomeData) -> Vec<String> {
+        data.page_videos
+            .iter()
+            .map(|e| file_name(&e.path))
+            .collect()
+    }
+
+    #[test]
+    fn a_folder_of_ten_photos_and_three_videos_is_listed_in_each_scope() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = canonical(tmp.path());
+        let dir = photo_folder(&root, 10, 3);
+        let lib = Library::open(&root.join("library.sqlite3")).unwrap();
+
+        // Videos only: what the page always listed, and no photo is looked at.
+        let videos = load_folder(&lib, &dir, FolderSort::Name, MediaKinds::VIDEO);
+        assert_eq!(names(&videos), ["v1.mp4", "v2.mp4", "v3.mp4"]);
+        assert!(
+            videos
+                .page_videos
+                .iter()
+                .all(|e| e.kind == EntryKind::Video)
+        );
+        assert!(videos.photo_todo.is_empty());
+
+        // Photos only.
+        let photos = load_folder(&lib, &dir, FolderSort::Name, MediaKinds::IMAGE);
+        assert_eq!(photos.page_videos.len(), 10);
+        assert_eq!(names(&photos)[0], "p01.jpg");
+        assert_eq!(names(&photos)[9], "p10.jpg");
+        assert!(
+            photos
+                .page_videos
+                .iter()
+                .all(|e| e.kind == EntryKind::Photo)
+        );
+        // None of them was scanned yet: all go to the scan, filed under the library's folder.
+        assert_eq!(photos.photo_todo.len(), 10);
+        assert_eq!(photos.photo_dir, dir);
+        assert!(
+            photos
+                .page_videos
+                .iter()
+                .all(|e| !e.photo.scanned && e.photo.size > 0)
+        );
+
+        // Both, in one list in natural name order: p10 after p09, the clips after the photos.
+        let all = load_folder(&lib, &dir, FolderSort::Name, MediaKinds::ALL_VISUAL);
+        let listed = names(&all);
+        assert_eq!(listed.len(), 13);
+        assert_eq!(listed[0], "p01.jpg");
+        assert_eq!(listed[9], "p10.jpg");
+        assert_eq!(&listed[10..], ["v1.mp4", "v2.mp4", "v3.mp4"]);
+        assert_eq!(
+            all.page_videos
+                .iter()
+                .filter(|e| e.kind == EntryKind::Photo)
+                .count(),
+            10
+        );
+    }
+
+    #[test]
+    fn a_scan_gives_the_listing_what_it_needs_and_the_next_load_has_nothing_to_scan() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = canonical(tmp.path());
+        let dir = photo_folder(&root, 10, 3);
+        let lib = Library::open(&root.join("library.sqlite3")).unwrap();
+        let first = load_folder(&lib, &dir, FolderSort::Name, MediaKinds::ALL_VISUAL);
+        let wrote = crate::photo::scan::scan_files(
+            &lib,
+            &first.photo_dir,
+            &first.photo_todo,
+            || true,
+            |_| true,
+        );
+        assert_eq!(wrote, 10);
+        let again = load_folder(&lib, &dir, FolderSort::Name, MediaKinds::ALL_VISUAL);
+        assert!(again.photo_todo.is_empty());
+        for e in again
+            .page_videos
+            .iter()
+            .filter(|e| e.kind == EntryKind::Photo)
+        {
+            assert!(e.photo.scanned, "{}", e.path.display());
+            assert_eq!((e.photo.width, e.photo.height), (32, 24));
+        }
+        // A photo that changes is to be scanned again, the others are not.
+        std::fs::write(dir.join("p05.jpg"), b"replaced").unwrap();
+        let changed = load_folder(&lib, &dir, FolderSort::Name, MediaKinds::ALL_VISUAL);
+        assert_eq!(changed.photo_todo.len(), 1);
+        assert!(changed.photo_todo[0].path.ends_with("p05.jpg"));
+    }
+
+    #[test]
+    fn the_date_taken_orders_photos_and_videos_in_one_grid() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = canonical(tmp.path());
+        let dir = photo_folder(&root, 10, 3);
+        let lib = Library::open(&root.join("library.sqlite3")).unwrap();
+        let first = load_folder(&lib, &dir, FolderSort::Name, MediaKinds::ALL_VISUAL);
+        crate::photo::scan::scan_files(
+            &lib,
+            &first.photo_dir,
+            &first.photo_todo,
+            || true,
+            |_| true,
+        );
+        // The files are `p01..p10` then `v1..v3` with times 1_000_000 to 1_000_012. Give p02 a
+        // date taken later than anything, and p09 one earlier than anything.
+        let mut rows = lib
+            .images_in_folder(&dir, vuna_library::ImageOrder::NewestFirst)
+            .unwrap();
+        for row in &mut rows {
+            if row.path.ends_with("p02.jpg") {
+                row.meta.taken_unix = Some(2_000_000);
+            }
+            if row.path.ends_with("p09.jpg") {
+                row.meta.taken_unix = Some(500_000);
+            }
+        }
+        lib.upsert_image_scans(&rows).unwrap();
+
+        let by_taken = load_folder(&lib, &dir, FolderSort::Taken, MediaKinds::ALL_VISUAL);
+        let listed = names(&by_taken);
+        assert_eq!(listed[0], "p02.jpg", "taken last of all, so first");
+        assert_eq!(listed[12], "p09.jpg", "taken before all, so last");
+        // The videos sit among the photos by their file times: v3 is the newest file of all.
+        assert_eq!(&listed[1..4], ["v3.mp4", "v2.mp4", "v1.mp4"]);
+        assert_eq!(listed[4], "p10.jpg");
+
+        // Videos only: date taken is the newest first (nothing has a date).
+        let videos = load_folder(&lib, &dir, FolderSort::Newest, MediaKinds::VIDEO);
+        assert_eq!(names(&videos), ["v3.mp4", "v2.mp4", "v1.mp4"]);
+        // Name order does not look at dates at all.
+        let by_name = load_folder(&lib, &dir, FolderSort::Name, MediaKinds::ALL_VISUAL);
+        assert_eq!(names(&by_name)[1], "p02.jpg");
+    }
+
+    #[test]
+    fn with_photos_off_no_photo_comes_out_of_a_listing_the_watcher_the_search_or_the_library() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = canonical(tmp.path());
+        let dir = photo_folder(&root, 4, 2);
+        let lib = Library::open(&root.join("library.sqlite3")).unwrap();
+        // The scope of a page with the switch off is the videos' whatever the page asked for.
+        let kinds = crate::folder::effective_scope(MediaKinds::ALL_VISUAL, false);
+        let data = load_folder(&lib, &dir, FolderSort::Name, kinds);
+        assert_eq!(names(&data), ["v1.mp4", "v2.mp4"]);
+        assert!(data.photo_todo.is_empty() && data.photo_hint == 0);
+        // The watcher's filter, the side panel's list and the search index know no photo.
+        let watched = crate::folder::kinds::allowed_kinds(false);
+        assert!(!crate::folder::is_media_file(&dir.join("p01.jpg"), watched));
+        assert!(
+            crate::folder::videos_in(&dir)
+                .iter()
+                .all(|p| p.extension().is_some_and(|e| e == "mp4"))
+        );
+        let found = crate::search::find(&lib, "p0", std::slice::from_ref(&root));
+        assert!(
+            found
+                .files
+                .iter()
+                .all(|f| f.extension().is_some_and(|e| e == "mp4"))
+                && found.known.is_empty()
+        );
+        // Even a photo the library knows (it was viewed) is not a search result or a history
+        // row: photos are for the pages that ask for them (D-109).
+        lib.record_view_image(&dir.join("p01.jpg")).unwrap();
+        let found = crate::search::find(&lib, "p01", std::slice::from_ref(&root));
+        assert!(found.known.is_empty() && found.files.is_empty());
+        assert!(lib.history(10, 0).unwrap().is_empty());
+    }
+
+    #[test]
+    fn a_listing_of_many_photos_is_one_read_and_one_query() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = canonical(tmp.path());
+        let dir = root.join("many");
+        std::fs::create_dir_all(&dir).unwrap();
+        for i in 0..3000 {
+            std::fs::write(dir.join(format!("P_{i:04}.jpg")), b"x").unwrap();
+        }
+        let lib = Library::open(&root.join("library.sqlite3")).unwrap();
+        let started = Instant::now();
+        let data = load_folder(&lib, &dir, FolderSort::Name, MediaKinds::IMAGE);
+        let took = started.elapsed();
+        assert_eq!(data.page_videos.len(), 3000);
+        assert_eq!(data.photo_todo.len(), 3000);
+        eprintln!("listing 3000 photos took {took:?}");
+        // The listing does no work per file beyond a stat, so it stays far from a second.
+        assert!(took < std::time::Duration::from_secs(2), "{took:?}");
+        // The page only holds numbers for the photos: no file was opened.
+        assert!(
+            data.page_videos
+                .iter()
+                .all(|e| e.media.is_none() && e.thumbnail.is_none())
         );
     }
 }

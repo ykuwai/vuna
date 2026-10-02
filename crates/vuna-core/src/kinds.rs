@@ -26,9 +26,14 @@ pub const VIDEO_EXTENSIONS: &[&str] = &[
     "m2t", "dv", "mod", "tod", "mxf", "3g2", "asf", "f4v",
 ];
 
-/// Still images. Empty until phase 3a of docs/ja/photo-design.md fills it, so that nothing
-/// changes before the viewer exists.
-pub const IMAGE_EXTENSIONS: &[&str] = &[];
+/// Still images (D-105 scope, D-112): JPEG, PNG, GIF, WebP, BMP, TIFF and HEIC/HEIF. RAW files
+/// would join only as embedded previews, behind the `raw-preview` feature of `vuna-image`, which
+/// is off by default, so they are left out. AVIF, JPEG XL and SVG are for a later version.
+/// Whether any of these count as media at all is the user's switch "Handle photos" (see
+/// `folder::kinds::active_media_kinds`); this table only says which names are photos.
+pub const IMAGE_EXTENSIONS: &[&str] = &[
+    "jpg", "jpeg", "jpe", "jfif", "png", "gif", "webp", "bmp", "tif", "tiff", "heic", "heif", "hif",
+];
 
 pub const VIDEO_MIME_TYPES: &[&str] = &[
     "video/mp4",
@@ -50,7 +55,9 @@ pub const VIDEO_MIME_TYPES: &[&str] = &[
     "video/x-ms-asf",
 ];
 
-/// Filled together with `IMAGE_EXTENSIONS`.
+/// Deliberately empty: vuna does not register itself as a handler for photos in the desktop
+/// entry (D-112). That is an opt-in for the day the photo viewer exists, so that the produced
+/// `.desktop` stays what it was.
 pub const IMAGE_MIME_TYPES: &[&str] = &[];
 
 pub const VIDEO: KindFacts = KindFacts {

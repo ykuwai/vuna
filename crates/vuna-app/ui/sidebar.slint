@@ -283,6 +283,10 @@ component IncomingRow inherits Rectangle {
 
 export component AppSidebar inherits Rectangle {
     in property <int> page;                   // as StartScreen.page, -1 none (playing)
+    // Photos are handled (D-112): the entry that opens the Library in the photos scope, and
+    // whether the Library showing is that one (D-111).
+    in property <bool> photos-enabled;
+    in property <bool> library-photos;
     in property <[SidebarFolder]> saved-folders;
     in property <[SidebarPlaylist]> playlists;
     in property <[SidebarDevice]> devices;    // removable volumes (D-085)
@@ -357,13 +361,26 @@ export component AppSidebar inherits Rectangle {
             icon: Icons.library;
             icon-off: Icons.library-outline;
             text: @tr("Library");
-            active: root.page == 5;
+            active: root.page == 5 && !root.library-photos;
             collapsed: root.collapsed;
             clicked => {
                 root.nav(5);
             }
             open-new => {
                 root.open-new(0, 5);
+            }
+        }
+        if root.photos-enabled: NavItem {
+            icon: Icons.photos;
+            icon-off: Icons.photos-outline;
+            text: @tr("Photos");
+            active: root.page == 5 && root.library-photos;
+            collapsed: root.collapsed;
+            clicked => {
+                root.nav(9);
+            }
+            open-new => {
+                root.open-new(0, 9);
             }
         }
         NavItem {

@@ -51,11 +51,12 @@ impl App {
     }
 
     /// Goes to `page` in the browse tab in front (or the one seen last while a video shows), as
-    /// a new entry of its history. The caller brings the tab forward.
-    pub(super) fn navigate_front(&mut self, page: Page) {
+    /// a new entry of its history, showing the kinds `kinds` (D-111). The caller brings the tab
+    /// forward.
+    pub(super) fn navigate_front_with(&mut self, page: Page, kinds: crate::folder::MediaKinds) {
         self.ensure_browse_tab();
         self.save_browse_scroll();
-        self.browse[self.active_browse].navigate(page);
+        self.browse[self.active_browse].navigate_with(page, kinds);
         self.adopt_front_page();
     }
 
@@ -83,6 +84,12 @@ impl App {
             return;
         };
         let (page, scroll) = (tab.page().clone(), tab.scroll());
+        // A folder shows what the user last chose for it, also when it is found again by going
+        // back or by switching tabs: the choice may have been changed in another tab.
+        let kinds = self.kinds_for_new_page(&page);
+        if matches!(page, Page::Folder(_)) {
+            self.browse[self.active_browse].set_kinds(kinds);
+        }
         self.stop_preview();
         self.preview_left_at.clear();
         let ui = self.ui();
@@ -184,8 +191,20 @@ impl App {
     /// front (the "+" button); otherwise it opens in the background, like a link opened with
     /// a middle click.
     pub(super) fn open_browse_tab(&mut self, page: Page, show: bool) {
+        let kinds = self.kinds_for_new_page(&page);
+        self.open_browse_tab_with(page, kinds, show);
+    }
+
+    /// `open_browse_tab` for a page that shows the kinds `kinds` (D-111).
+    pub(super) fn open_browse_tab_with(
+        &mut self,
+        page: Page,
+        kinds: crate::folder::MediaKinds,
+        show: bool,
+    ) {
         let id = self.ids.next();
         let mut tab = BrowseTab::new(id, page);
+        tab.set_kinds(kinds);
         tab.seq = self.next_strip_seq();
         self.browse.push(tab);
         if show {
@@ -236,11 +255,17 @@ impl App {
     /// the menus: a new browse tab opens in the background and the front tab stays (D-058). A
     /// browse tab that already shows the location is switched to instead of opening a second.
     pub fn show_page_in_new_tab(&mut self, page: Page) {
+        let kinds = self.kinds_for_new_page(&page);
+        self.show_page_in_new_tab_with(page, kinds);
+    }
+
+    /// `show_page_in_new_tab` for a page that shows the kinds `kinds` (D-111).
+    pub fn show_page_in_new_tab_with(&mut self, page: Page, kinds: crate::folder::MediaKinds) {
         self.save_browse_scroll();
-        match browse::find_same_location(&self.browse, &page) {
+        match browse::find_same_location(&self.browse, &page, kinds) {
             Some(i) => self.enter_browse(i),
             None => {
-                self.open_browse_tab(page, false);
+                self.open_browse_tab_with(page, kinds, false);
                 self.note_opened_in_new_tab();
             }
         }
@@ -248,8 +273,18 @@ impl App {
 
     /// The `open-in-new-tab` callback of the window (see app.slint for the kinds).
     pub fn open_place_in_new_tab(&mut self, kind: i32, index: usize) {
+        if kind == 0 {
+            // A sidebar page; the photos entry opens the Library in the photos scope.
+            let nav = index as i32;
+            let kinds = if self.photos_enabled() {
+                Page::kinds_of_nav(nav)
+            } else {
+                crate::folder::MediaKinds::VIDEO
+            };
+            self.show_page_in_new_tab_with(Page::from_nav(nav), kinds);
+            return;
+        }
         let page = match kind {
-            0 => Some(Page::from_nav(index as i32)),
             1 => self.playlist_at(index).map(Page::Playlist),
             2 => self
                 .view
@@ -412,12 +447,16 @@ impl App {
         }
     }
 
-    /// Title of a browse tab.
-    pub(super) fn browse_title(&self, page: &Page) -> String {
+    /// Title of a browse tab showing `page` with the kinds `kinds`: the Library page in the photos
+    /// scope is called Photos (D-111).
+    pub(super) fn browse_title(&self, page: &Page, kinds: crate::folder::MediaKinds) -> String {
         let ui = self.ui();
         let strings = ui.global::<Strings>();
         match page {
             Page::Home => strings.get_tab_home().into(),
+            Page::Library if self.photos_enabled() && kinds == crate::folder::MediaKinds::IMAGE => {
+                strings.get_tab_photos().into()
+            }
             Page::Library => strings.get_tab_library().into(),
             Page::History => strings.get_tab_history().into(),
             Page::Duplicates => strings.get_tab_duplicates().into(),
@@ -454,7 +493,7 @@ impl App {
                     let t = &self.browse[i];
                     StripEntry {
                         id: t.id,
-                        title: self.browse_title(t.page()),
+                        title: self.browse_title(t.page(), t.kinds()),
                         active: self.showing_home && i == self.active_browse,
                         page: Some(t.page().browse_kind()),
                         closable: true,

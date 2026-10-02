@@ -7,13 +7,13 @@ use super::file_name;
 use std::path::Path;
 use vuna_core::kinds::{self, KindFacts};
 
-/// A kind of media vuna lists. Photos and music will join (Video, Image, Audio, D-083), each
-/// with its own extensions.
+/// A kind of media vuna lists. Music will join (Video, Image, Audio, D-083), with its own
+/// extensions.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum MediaKind {
     Video,
-    /// Has no extensions yet (phase 3a of docs/ja/photo-design.md), so no path is one.
-    #[allow(dead_code)]
+    /// A still picture. Whether photos are listed at all is the user's switch (see
+    /// `active_media_kinds`); `MediaKind::of` only goes by the name.
     Image,
     /// Stands in for a further kind in tests.
     #[cfg(test)]
@@ -99,11 +99,9 @@ pub struct MediaKinds(u8);
 impl MediaKinds {
     pub const NONE: MediaKinds = MediaKinds(0);
     pub const VIDEO: MediaKinds = MediaKinds(1);
-    #[allow(dead_code)]
     pub const IMAGE: MediaKinds = MediaKinds(2);
     /// What the "all media" view shows: video and photos, but not music, which is a scope of
     /// its own (D-083).
-    #[allow(dead_code)]
     pub const ALL_VISUAL: MediaKinds = MediaKinds(1 | 2);
 
     pub fn of(kind: MediaKind) -> MediaKinds {
@@ -123,6 +121,33 @@ impl MediaKinds {
         self.0 & other.0 != 0
     }
 
+    /// The kinds in both sets.
+    pub fn intersect(self, other: MediaKinds) -> MediaKinds {
+        MediaKinds(self.0 & other.0)
+    }
+
+    /// Photos are in the set.
+    pub fn has_images(self) -> bool {
+        self.overlaps(MediaKinds::IMAGE)
+    }
+
+    /// Videos are in the set.
+    pub fn has_videos(self) -> bool {
+        self.overlaps(MediaKinds::VIDEO)
+    }
+
+    /// The set as a number, for the settings file (1 videos, 2 photos, 3 both).
+    pub fn bits(self) -> u8 {
+        self.0
+    }
+
+    /// The set a number from the settings file names, if it names a known one.
+    pub fn from_bits(bits: u8) -> Option<MediaKinds> {
+        [MediaKinds::VIDEO, MediaKinds::IMAGE, MediaKinds::ALL_VISUAL]
+            .into_iter()
+            .find(|k| k.0 == bits)
+    }
+
     /// The extensions of these kinds, for a file dialog's filter.
     pub fn extensions(self) -> Vec<&'static str> {
         MediaKind::real()
@@ -133,11 +158,44 @@ impl MediaKinds {
     }
 }
 
-/// The kinds the view being shown asks for. Today every view is about videos; a view for
-/// photos, or for all media, will answer here (per browse tab), and everything that lists or
-/// hides folders takes the answer as a parameter.
+/// The user's switch "Handle photos" (D-112), for the code that has no `App` to ask: the file
+/// watcher's filter and the extension tests. Set from the settings at start and when the switch
+/// changes; nothing else writes it. Tests call the pure functions below with a value instead.
+static PHOTOS_ENABLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn set_photos_enabled(on: bool) {
+    PHOTOS_ENABLED.store(on, std::sync::atomic::Ordering::Release);
+}
+
+pub fn photos_enabled() -> bool {
+    PHOTOS_ENABLED.load(std::sync::atomic::Ordering::Acquire)
+}
+
+/// The kinds vuna lists at all: videos, and photos too when the switch is on. While it is off
+/// no photo extension matches anywhere and the program is the video player it always was.
+pub fn allowed_kinds(photos_on: bool) -> MediaKinds {
+    if photos_on {
+        MediaKinds::ALL_VISUAL
+    } else {
+        MediaKinds::VIDEO
+    }
+}
+
+/// What the view that asked for `scope` may show: `scope` within `allowed_kinds`, and videos if
+/// nothing is left (a scope of photos only, with the switch off, is the video view again).
+pub fn effective_scope(scope: MediaKinds, photos_on: bool) -> MediaKinds {
+    let kinds = scope.intersect(allowed_kinds(photos_on));
+    if kinds.is_empty() {
+        MediaKinds::VIDEO
+    } else {
+        kinds
+    }
+}
+
+/// The kinds vuna lists at all right now (see `allowed_kinds`). The view being shown may ask for
+/// less, per browse tab: `App::active_media_kinds`.
 pub fn active_media_kinds() -> MediaKinds {
-    MediaKinds::VIDEO
+    allowed_kinds(photos_enabled())
 }
 
 /// Whether `path` is a file of one of `kinds`: the one place that says what "media" is.
@@ -153,10 +211,17 @@ pub fn is_video_file(path: &Path) -> bool {
     is_media_file(path, MediaKinds::VIDEO)
 }
 
-/// Whether `ext` (no dot, any case) is an extension of any media kind. A rename that types
-/// one keeps it instead of appending the old one.
+/// Whether `ext` (no dot, any case) is an extension of a media kind vuna lists right now. A
+/// rename that types one keeps it instead of appending the old one.
 pub fn is_media_extension(ext: &str) -> bool {
-    kinds::ALL.iter().any(|k| lists(k, ext))
+    is_media_extension_in(ext, active_media_kinds())
+}
+
+/// `is_media_extension` for the kinds in `kinds`.
+pub fn is_media_extension_in(ext: &str, kinds: MediaKinds) -> bool {
+    MediaKind::real()
+        .into_iter()
+        .any(|k| kinds.overlaps(MediaKinds::of(k)) && lists(k.facts(), ext))
 }
 
 #[cfg(test)]
@@ -190,7 +255,6 @@ mod tests {
             ".mp4",
             ".hidden",
             "a.txt",
-            "a.jpg",
             "a.mp3",
             "a.srt",
             // Partial downloads and backups keep the real name in front of another extension.
@@ -238,29 +302,93 @@ mod tests {
         // Audio, images and things people keep next to their videos are not videos.
         for e in ["mp3", "flac", "jpg", "png", "srt", "txt", "wtv", "y4m"] {
             assert!(!videos.contains(&e), "{e} must not be listed");
-            assert!(!is_media_extension(e), "{e} is not media yet");
         }
-        assert!(is_media_extension("MKV"));
+        for e in ["mp3", "flac", "srt", "txt", "wtv", "y4m"] {
+            assert!(!is_media_extension_in(e, MediaKinds::ALL_VISUAL), "{e}");
+        }
+        assert!(is_media_extension_in("MKV", MediaKinds::VIDEO));
     }
 
     #[test]
-    fn images_have_no_extensions_before_phase_3a() {
-        // Nothing is an image yet, so nothing changes for the user; the day the list is
-        // filled, `.jpg` becomes `Image` and stays out of `VIDEO`.
-        assert_eq!(kinds::IMAGE.extensions.len(), kinds::IMAGE_EXTENSIONS.len());
-        if kinds::IMAGE_EXTENSIONS.is_empty() {
-            assert_eq!(kind("a.jpg"), None);
+    fn a_photo_is_a_photo_by_name_and_never_a_video() {
+        for name in [
+            "a.jpg",
+            "A.JPEG",
+            "a.jpe",
+            "a.jfif",
+            "a.png",
+            "a.gif",
+            "a.webp",
+            "a.bmp",
+            "a.tif",
+            "a.TIFF",
+            "IMG_1.HEIC",
+            "a.heif",
+            "a.hif",
+        ] {
+            assert_eq!(kind(name), Some(MediaKind::Image), "{name}");
+            assert!(!is_media_file(Path::new(name), MediaKinds::VIDEO), "{name}");
+            assert!(is_media_file(Path::new(name), MediaKinds::IMAGE), "{name}");
+            assert!(
+                is_media_file(Path::new(name), MediaKinds::ALL_VISUAL),
+                "{name}"
+            );
         }
-        for e in kinds::IMAGE_EXTENSIONS {
-            let name = format!("a.{e}");
-            assert_eq!(kind(&name), Some(MediaKind::Image));
-            assert!(!is_media_file(Path::new(&name), MediaKinds::VIDEO));
-            assert!(is_media_file(Path::new(&name), MediaKinds::ALL_VISUAL));
+        // Not in the first version (D-105): the RAW families need the raw-preview feature, and
+        // AVIF, JPEG XL and SVG wait for a later one. Sidecar and metadata files are not photos.
+        for name in [
+            "a.cr2",
+            "a.nef",
+            "a.arw",
+            "a.dng",
+            "a.avif",
+            "a.jxl",
+            "a.svg",
+            "a.xmp",
+            "a.thm",
+            "._a.jpg",
+            "a.jpg.part",
+            "a.jpg~",
+        ] {
+            assert_eq!(kind(name), None, "{name}");
         }
-        assert!(MediaKinds::ALL_VISUAL.overlaps(MediaKinds::VIDEO));
-        assert!(MediaKinds::ALL_VISUAL.overlaps(MediaKinds::IMAGE));
-        assert!(!MediaKinds::VIDEO.overlaps(MediaKinds::IMAGE));
-        assert!(MediaKinds::IMAGE.extensions().is_empty());
+        assert!(MediaKinds::IMAGE.extensions().contains(&"jpg"));
+        assert!(!MediaKinds::VIDEO.extensions().contains(&"jpg"));
+    }
+
+    #[test]
+    fn the_switch_decides_what_is_listed_at_all() {
+        // Off: only videos; a photo scope is the video view again, nothing photo is matched.
+        assert_eq!(allowed_kinds(false), MediaKinds::VIDEO);
+        assert_eq!(
+            effective_scope(MediaKinds::ALL_VISUAL, false),
+            MediaKinds::VIDEO
+        );
+        assert_eq!(effective_scope(MediaKinds::IMAGE, false), MediaKinds::VIDEO);
+        assert_eq!(effective_scope(MediaKinds::VIDEO, false), MediaKinds::VIDEO);
+        // On: the scope the view asked for.
+        assert_eq!(allowed_kinds(true), MediaKinds::ALL_VISUAL);
+        for scope in [MediaKinds::VIDEO, MediaKinds::IMAGE, MediaKinds::ALL_VISUAL] {
+            assert_eq!(effective_scope(scope, true), scope);
+        }
+        // A rename keeps a typed photo extension only while photos are handled.
+        assert!(!is_media_extension_in("jpg", allowed_kinds(false)));
+        assert!(is_media_extension_in("jpg", allowed_kinds(true)));
+        assert!(is_media_extension_in("mp4", allowed_kinds(false)));
+        // Whatever the listing code asks with an off-switch scope finds no photo.
+        let off = effective_scope(MediaKinds::ALL_VISUAL, false);
+        assert!(!is_media_file(Path::new("a.jpg"), off));
+        assert!(is_media_file(Path::new("a.mp4"), off));
+    }
+
+    #[test]
+    fn scope_numbers_round_trip_and_unknown_ones_are_refused() {
+        for k in [MediaKinds::VIDEO, MediaKinds::IMAGE, MediaKinds::ALL_VISUAL] {
+            assert_eq!(MediaKinds::from_bits(k.bits()), Some(k));
+        }
+        assert_eq!(MediaKinds::from_bits(0), None);
+        assert_eq!(MediaKinds::from_bits(4), None);
+        assert_eq!(MediaKinds::from_bits(255), None);
     }
 
     #[test]

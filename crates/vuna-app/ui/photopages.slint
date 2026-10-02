@@ -1,0 +1,39 @@
+// The Library page in the photos scope, opened from the sidebar's photos entry (D-111, D-112):
+// the folders of the sidebar that hold photos. Photos have no history or favorites yet, so this is
+// the way in; a folder opens on its photos.
+
+import { FolderGrid } from "folders.slint";
+import { FolderTile } from "types.slint";
+import { SectionTitle } from "pageparts.slint";
+import { Theme } from "theme.slint";
+
+export component PhotoFoldersPage inherits VerticalLayout {
+    in property <[FolderTile]> tiles;
+    in property <bool> loading;
+    callback open(int);
+    callback open-new(int);
+    callback menu(int, length, length);
+    spacing: Theme.gap-xl;
+
+    if root.tiles.length > 0: SectionTitle {
+        text: @tr("Folders with photos");
+    }
+    if root.tiles.length > 0: FolderGrid {
+        tiles: root.tiles;
+        open(i) => {
+            root.open(i);
+        }
+        open-new(i) => {
+            root.open-new(i);
+        }
+        menu(i, x, y) => {
+            root.menu(i, x, y);
+        }
+    }
+    if !root.loading && root.tiles.length == 0: Text {
+        text: @tr("None of the folders in the sidebar has photos yet. Add a folder with photos to the sidebar and it shows up here.");
+        wrap: word-wrap;
+        color: Theme.text-muted;
+        horizontal-alignment: center;
+    }
+}

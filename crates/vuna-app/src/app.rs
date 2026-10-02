@@ -21,6 +21,7 @@ mod open;
 mod pages;
 mod palette;
 mod panel_order;
+mod photos;
 mod playlists;
 mod queue;
 mod rename;
@@ -37,6 +38,7 @@ pub use drop::DropEvent;
 pub use memory::limit_malloc_arenas;
 pub(crate) use menu::MenuKind;
 use open::OpenReady;
+pub use photos::photo_grid_from;
 
 use crate::codes::Section;
 use crate::feedback::{Feedback, Input, KeyFeedback, feedback_allowed};
@@ -130,7 +132,7 @@ pub struct App {
     pub(crate) home: Arc<Mutex<crate::home::HomeData>>,
     /// Which Home page is showing (Home, History, a folder): always the page of the browse tab
     /// in front (or the one that was in front last, while a video tab shows). Change it with
-    /// `navigate_front` or `replace_page`, which keep the browse tab's history in step.
+    /// `navigate_front_with` or `replace_page`, which keep the browse tab's history in step.
     pub(crate) page: crate::home::Page,
     /// Browse tabs (D-056), in the order they were made. Home is an ordinary one (D-088): a
     /// window opened for a video has none, and the "+" button, Ctrl+T, Alt+Home and search
@@ -150,6 +152,13 @@ pub struct App {
     pub(crate) showing_home: bool,
     /// Sidebar folder tree: expanded folders, and subfolder listings (made on a worker thread).
     pub(crate) tree_expanded: std::collections::HashSet<PathBuf>,
+    /// The kinds the tree's listings were judged for (see `photos::rescope_tree`).
+    tree_kinds: std::cell::Cell<crate::folder::MediaKinds>,
+    /// Makes the thumbnails of the photo cards on the folder page (see `app/photos.rs`).
+    pub(crate) photo_thumbs: crate::photo::thumbs::PhotoThumbs,
+    /// The folder whose photos are being scanned for the page, so a scan that the page has left
+    /// stops (see `photo::scan`).
+    photo_scan_dir: Arc<Mutex<Option<PathBuf>>>,
     /// Videos to play after the current one (per window, not saved; like YouTube's queue).
     pub(crate) queue: std::collections::VecDeque<PathBuf>,
     /// Files waiting for a thumbnail (queue rows), and whether the worker is running.
@@ -301,6 +310,12 @@ impl App {
             folder_kept: Arc::default(),
             sibling_thumbs: Arc::default(),
             tree_expanded: Default::default(),
+            tree_kinds: std::cell::Cell::new(crate::folder::MediaKinds::VIDEO),
+            photo_thumbs: {
+                let weak = ui.as_weak();
+                crate::photo::thumbs::PhotoThumbs::new(move || notify::tick(&weak))
+            },
+            photo_scan_dir: Arc::default(),
             tree_children: Arc::default(),
             queue: Default::default(),
             thumb_jobs: Arc::default(),
@@ -347,11 +362,6 @@ impl App {
     /// (Settings, D-081).
     pub fn tidy_folders(&self) -> bool {
         !self.prefs.borrow().tidy_folders_off
-    }
-
-    /// The media kinds the page being shown is about (see `folder::active_media_kinds`).
-    pub fn active_media_kinds(&self) -> crate::folder::MediaKinds {
-        crate::folder::active_media_kinds()
     }
 
     /// The folders in the sidebar, as they were saved.

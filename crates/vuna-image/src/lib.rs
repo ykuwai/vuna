@@ -46,8 +46,8 @@ pub use livephoto::content_identifier;
 pub use orient::{Orientation, apply_orientation};
 pub use raw::embedded_preview;
 pub use thumb::{
-    EncodedThumbnail, Fit, ThumbSpec, Thumbnail, encode_jpeg, thumb_key, thumb_key_for_file,
-    thumbnail, thumbnail_jpeg,
+    EncodedThumbnail, Fit, ThumbSpec, Thumbnail, embedded_placeholder, encode_jpeg, thumb_key,
+    thumb_key_for_file, thumbnail, thumbnail_jpeg,
 };
 
 #[cfg(test)]

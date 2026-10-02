@@ -707,6 +707,39 @@ mod tests {
     }
 
     #[test]
+    fn folders_that_hold_only_photos_show_in_the_photos_and_all_scopes_only() {
+        // A camera card (a chain of single folders down to the photos), a folder of videos, and
+        // one with both, as D-111 and D-112 ask the folder pages and the sidebar to judge them.
+        let tmp = tempfile::tempdir().unwrap();
+        let r = tmp.path();
+        touch(&r.join("DCIM/100CANON/IMG_0001.JPG"));
+        touch(&r.join("clips/a.mp4"));
+        touch(&r.join("trip/p.heic"));
+        touch(&r.join("trip/v.mp4"));
+        let s = Scanner::new(Limits::default());
+        let (video, photo, both) = (MediaKinds::VIDEO, MediaKinds::IMAGE, MediaKinds::ALL_VISUAL);
+        assert_eq!(s.media_below(&r.join("DCIM"), video, far()), Media::No);
+        assert_eq!(s.media_below(&r.join("DCIM"), photo, far()), Media::Yes);
+        assert_eq!(s.media_below(&r.join("DCIM"), both, far()), Media::Yes);
+        let names = |kinds| {
+            page_entries(r, true, kinds, far())
+                .iter()
+                .map(|c| c.names.join("/"))
+                .collect::<Vec<_>>()
+        };
+        // Compaction works per scope: the card folds into one entry where it is shown.
+        assert_eq!(names(video), ["clips", "trip"]);
+        assert_eq!(names(photo), ["DCIM/100CANON", "trip"]);
+        assert_eq!(names(both), ["clips", "DCIM/100CANON", "trip"]);
+        // The folder with both is a folder of its own in every scope, so a chain ends there.
+        let chain = s.chain(&r.join("DCIM"), photo, far());
+        assert_eq!(chain.deepest, r.join("DCIM/100CANON"));
+        // Photos are not matched at all while the switch is off: the scope is the videos'.
+        let off = crate::folder::effective_scope(both, false);
+        assert_eq!(names(off), ["clips", "trip"]);
+    }
+
+    #[test]
     fn a_folder_with_media_of_another_kind_ends_no_chain_under_video() {
         // `a` holds a photo-like file of its own: under the other kind the chain stops there.
         let tmp = tempfile::tempdir().unwrap();

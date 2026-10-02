@@ -7,6 +7,7 @@
 pub(crate) mod devices;
 mod home_page;
 mod panel;
+pub(crate) mod photo_grid;
 pub(crate) mod tabs;
 mod tracks;
 
@@ -46,6 +47,8 @@ pub struct Cache {
     pub thumb_images: RefCell<ImageCache>,
     /// A scroll position to give the page once its data is in (see `home_page::apply_pending_scroll`).
     pub pending_scroll: Cell<Option<f32>>,
+    /// The pictures of the photo cards and where they go (see `photo_grid`).
+    pub photos: RefCell<photo_grid::PhotoView>,
 }
 
 pub fn sync(app: &App) {
@@ -72,6 +75,7 @@ pub fn sync(app: &App) {
     panel::sync_settings_menu(&ui, st, &strings, subs_on);
 
     home_page::sync_history(app);
+    photo_grid::sync_photos(app);
     home_page::apply_pending_scroll(app);
     home_page::sync_tree(app);
     devices::sync_devices(app);

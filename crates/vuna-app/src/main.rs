@@ -20,6 +20,7 @@ mod instance;
 mod keymap;
 mod keys;
 mod mcp_host;
+mod photo;
 mod png_cache;
 mod pointer;
 mod prefs;
@@ -83,8 +84,14 @@ fn run_mcp_bridge() -> Result<(), slint::PlatformError> {
 /// Logging to stdout, or to stderr for the bridge (stdout carries its protocol). The level
 /// comes from `VUNA_LOG` (default: warnings).
 fn init_logging(to_stderr: bool) {
+    let user_filter = std::env::var_os("VUNA_LOG").is_some();
     let mut filter =
         tracing_subscriber::EnvFilter::try_from_env("VUNA_LOG").unwrap_or_else(|_| "warn".into());
+    // The EXIF reader warns about every photo without a GPS position, which is nearly all of
+    // them (D-112). Left to the user's own filter when there is one.
+    if !user_filter && let Ok(directive) = "nom_exif=error".parse() {
+        filter = filter.add_directive(directive);
+    }
     // `VUNA_SCENE_TRACE` is useless unless its info lines get through.
     if std::env::var_os("VUNA_SCENE_TRACE").is_some_and(|v| v != "0")
         && let Ok(directive) = "vuna_player::scene=info".parse()
@@ -147,7 +154,10 @@ fn main() -> Result<(), slint::PlatformError> {
             None
         }
     };
-    let shared = Rc::new(windows::Shared::new(prefs::Prefs::load(), library));
+    let prefs = prefs::Prefs::load();
+    // The file watcher and the extension tests have no window to ask (D-112).
+    folder::set_photos_enabled(prefs.photos_enabled);
+    let shared = Rc::new(windows::Shared::new(prefs, library));
     windows::init(shared.clone());
     // Light or dark and the zoom, before the first window shows.
     appearance::init(shared.prefs.borrow().theme);
