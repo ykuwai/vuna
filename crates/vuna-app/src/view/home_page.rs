@@ -70,7 +70,7 @@ struct PageModels {
 pub(super) fn sync_history(app: &App) {
     let ui = app.ui();
     let strings = ui.global::<Strings>();
-    let home = app.home.locked();
+    let mut home = app.home.locked();
     // Another page (also another folder) is rebuilt at once, before its data has arrived.
     let page_changed = app.view.home_applied_page.borrow().as_ref() != Some(&app.page);
     // Fade the content in when the page's identity changes: kind and location, in this tab.
@@ -146,6 +146,38 @@ pub(super) fn sync_history(app: &App) {
         AppWindow::set_sidebar_playlists,
         playlists,
     );
+    // A large folder page whose pictures and lengths come in one by one: only those cards
+    // changed, so only those rows are written (see `HomeData::bump_rows`).
+    if loaded
+        && !page_changed
+        && matches!(app.page, Page::Folder(_))
+        && let Some(rows) = home
+            .patch_since(app.view.home_applied.get())
+            .map(<[usize]>::to_vec)
+        && patch_cards(app, &home, &strings, &rows)
+    {
+        app.view.home_applied.set(home.version);
+        let relayout = home.patch.relayout;
+        home.patch = crate::home::Patch {
+            base: home.version,
+            expected: home.version,
+            ..Default::default()
+        };
+        if relayout {
+            let hidden = home.page_videos.iter().filter(|e| e.not_interested).count();
+            let items = photo_grid::layout_items(
+                &home.page_videos,
+                home.page_videos.len() - hidden,
+                app.photo_names(),
+            );
+            // The layout asks for the page's data again (which cards are in view): not while it
+            // is held here.
+            drop(home);
+            photo_grid::set_items(app, &ui, items);
+            photo_grid::push_layout(app);
+        }
+        return;
+    }
     if home.version == app.view.home_applied.get() && home.version != 0 && !page_changed {
         return;
     }
@@ -176,9 +208,20 @@ pub(super) fn sync_history(app: &App) {
     photo_grid::set_items(app, &ui, items);
     // The reading of the tree below the folder, for the page that lists it (D-132).
     let flat_info = home.flat.filter(|_| on_folder);
+    let home_partial = home
+        .partial
+        .filter(|_| on_folder)
+        .map(|_| home.page_videos.len());
     let photo_hint = match flat_info {
         None if on_folder => home.photo_hint as i32,
         _ => 0,
+    };
+    let (hidden_tiles, hidden_tiles_kind) = match flat_info {
+        None if on_folder => (
+            home.hidden_tiles as i32,
+            home.hidden_tiles_kind.bits() as i32,
+        ),
+        _ => (0, 0),
     };
     let identity = page_identity(app, &home);
     let suggested = home
@@ -214,11 +257,21 @@ pub(super) fn sync_history(app: &App) {
             "folder page rebuilt"
         );
     }
+    if ui.get_hidden_tiles() != hidden_tiles {
+        ui.set_hidden_tiles(hidden_tiles);
+    }
+    if ui.get_hidden_tiles_kind() != hidden_tiles_kind {
+        ui.set_hidden_tiles_kind(hidden_tiles_kind);
+    }
     if ui.get_photo_hint() != photo_hint {
         ui.set_photo_hint(photo_hint);
     }
+    let partial = home_partial.filter(|_| flat_info.is_none());
     let (flat_state, flat_count, flat_limit) = match flat_info {
-        None => (0, 0, 0),
+        None => match partial {
+            Some(shown) => (4, shown as i32, 0),
+            None => (0, 0, 0),
+        },
         Some(f) => (
             match (f.reading, f.capped) {
                 (true, _) => 1,
@@ -250,7 +303,18 @@ pub(super) fn sync_history(app: &App) {
 
 /// The card of `e`, with `detail` as its second line.
 fn card(images: &mut ImageCache, e: &VideoEntry, detail: String) -> RecentItem {
-    let thumb = e.thumbnail.as_deref().and_then(|p| cached_image(images, p));
+    card_with(images, e, detail, true)
+}
+
+/// [`card`]; without `picture` the thumbnail is not loaded (the card of a row far from what the
+/// window shows holds none, so a long list holds only a window's worth of pictures; they come
+/// as the list scrolls, see `photo_grid::sync_video_pictures`).
+fn card_with(images: &mut ImageCache, e: &VideoEntry, detail: String, picture: bool) -> RecentItem {
+    let thumb = e
+        .thumbnail
+        .as_deref()
+        .filter(|_| picture)
+        .and_then(|p| cached_image(images, p));
     RecentItem {
         title: e.title.as_str().into(),
         detail: detail.into(),
@@ -267,6 +331,90 @@ fn card(images: &mut ImageCache, e: &VideoEntry, detail: String) -> RecentItem {
         path: e.path.to_string_lossy().as_ref().into(),
         ..RecentItem::default()
     }
+}
+
+/// Writes the cards of `rows` of the page's list again, in place. `false` when the window's list
+/// is not the page's (the page is rebuilt instead).
+fn patch_cards(app: &App, home: &HomeData, strings: &Strings<'_>, rows: &[usize]) -> bool {
+    use slint::Model;
+    let ui = app.ui();
+    let model = ui.get_page_videos();
+    let Some(vec) = model.as_any().downcast_ref::<VecModel<RecentItem>>() else {
+        return false;
+    };
+    if vec.row_count() != home.page_videos.len() {
+        return false;
+    }
+    let flat = home.flat.is_some();
+    let mut images = app.view.thumb_images.borrow_mut();
+    let mut photos = app.view.photos.borrow_mut();
+    for &row in rows {
+        let Some(e) = home.page_videos.get(row) else {
+            return false;
+        };
+        let picture = photos.video_window.contains(&row);
+        let item = page_video_card(
+            &app.page,
+            strings,
+            flat,
+            e,
+            &mut images,
+            &mut photos,
+            picture,
+        );
+        if vec.row_data(row).as_ref() != Some(&item) {
+            vec.set_row_data(row, item);
+        }
+    }
+    true
+}
+
+/// The card of one file of the page's list.
+fn page_video_card(
+    page: &Page,
+    strings: &Strings<'_>,
+    flat: bool,
+    e: &VideoEntry,
+    images: &mut ImageCache,
+    photos: &mut PhotoView,
+    picture: bool,
+) -> RecentItem {
+    // A listing that includes the subfolders says where each file is.
+    let caption = if flat {
+        crate::folder::flat::caption(&e.folder)
+    } else {
+        String::new()
+    };
+    let rel = if flat {
+        crate::folder::flat::relative_name(&e.folder, &crate::folder::file_name(&e.path))
+    } else {
+        String::new()
+    };
+    // A photo's card has no resume point, length or progress: only what it is.
+    if e.kind == EntryKind::Photo {
+        let mut item = photo_grid::card(photos, e, caption);
+        item.rel = rel.into();
+        return item;
+    }
+    let d = match (page, e.resume) {
+        (Page::Folder(_), Some(t)) if flat && !caption.is_empty() => {
+            format!("{caption} · {}", resume_text(strings, t))
+        }
+        (Page::Folder(_), None) if flat => caption,
+        // Search results say where each one is (and where it was left off).
+        (Page::Search(..), Some(t)) => {
+            format!("{} · {}", e.folder, resume_text(strings, t))
+        }
+        (Page::Search(..), None) => e.folder.clone(),
+        (_, Some(t)) => resume_text(strings, t),
+        (Page::History | Page::Favorites | Page::Playlist(_) | Page::Library, None) => {
+            e.folder.clone()
+        }
+        _ => String::new(),
+    };
+    let mut item = card_with(images, e, d, picture);
+    item.rel = rel.into();
+    item
 }
 
 fn build_cards(
@@ -317,48 +465,22 @@ fn build_cards(
     } as i32;
     // A listing that includes the subfolders says where each file is.
     let flat = loaded && matches!(app.page, Page::Folder(_)) && home.flat.is_some();
+    // On a folder page only the cards near the window hold their pictures.
+    let window = (loaded && matches!(app.page, Page::Folder(_)))
+        .then(|| photo_grid::video_window(photos.range.as_ref(), home.page_videos.len()));
     let page_videos: Vec<RecentItem> = home
         .page_videos
         .iter()
+        .enumerate()
         .filter(|_| loaded)
-        .map(|e| {
-            let caption = if flat {
-                crate::folder::flat::caption(&e.folder)
-            } else {
-                String::new()
-            };
-            let rel = if flat {
-                crate::folder::flat::relative_name(&e.folder, &crate::folder::file_name(&e.path))
-            } else {
-                String::new()
-            };
-            // A photo's card has no resume point, length or progress: only what it is.
-            if e.kind == EntryKind::Photo {
-                let mut item = photo_grid::card(photos, e, caption);
-                item.rel = rel.into();
-                return item;
-            }
-            let d = match (&app.page, e.resume) {
-                (Page::Folder(_), Some(t)) if flat && !caption.is_empty() => {
-                    format!("{caption} · {}", resume_text(strings, t))
-                }
-                (Page::Folder(_), None) if flat => caption,
-                // Search results say where each one is (and where it was left off).
-                (Page::Search(..), Some(t)) => {
-                    format!("{} · {}", e.folder, resume_text(strings, t))
-                }
-                (Page::Search(..), None) => e.folder.clone(),
-                (_, Some(t)) => resume_text(strings, t),
-                (Page::History | Page::Favorites | Page::Playlist(_) | Page::Library, None) => {
-                    e.folder.clone()
-                }
-                _ => String::new(),
-            };
-            let mut item = card(images, e, d);
-            item.rel = rel.into();
-            item
+        .map(|(row, e)| {
+            let picture = window.as_ref().is_none_or(|w| w.contains(&row));
+            page_video_card(&app.page, strings, flat, e, images, photos, picture)
         })
         .collect();
+    if let Some(window) = window {
+        photos.video_window = window;
+    }
     Cards {
         recent,
         next_up,

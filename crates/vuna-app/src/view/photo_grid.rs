@@ -13,11 +13,12 @@ use crate::photo::glide::{Entry, Frame, Presenter};
 use crate::photo::justified::Item;
 use crate::photo::thumbs::{Delivery, Lru};
 use crate::photo::{EntryKind, badge_label, extension_label};
+use crate::sync::MutexExt;
 use crate::{AppWindow, PhotoSlot, RecentItem};
 use slint::Model;
 use std::collections::HashMap;
 use std::ops::Range;
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::{Duration, Instant};
 
 /// How many thumbnails a window holds as pictures. Each is at most 480 by 480 by 4 bytes (about
@@ -29,12 +30,100 @@ pub const KEEP: usize = 256;
 pub const KEEP_LARGE: usize = 96;
 
 /// How many pictures to hold when the thumbnails have a long side of `edge`.
+/// A machine short of memory holds fewer (never below [`MIN_KEEP`]); see `budget`.
 pub fn keep_for(edge: u32) -> usize {
-    if edge > crate::photo::thumbs::LONG_EDGE {
+    let full = if edge > crate::photo::thumbs::LONG_EDGE {
         KEEP_LARGE
     } else {
         KEEP
+    };
+    crate::budget::scaled_here(full, MIN_KEEP)
+}
+
+/// The fewest pictures a window holds: a screenful and some, so scrolling never reloads what is
+/// in sight.
+const MIN_KEEP: usize = 40;
+
+/// Rows beyond the cards in view whose video cards hold their picture too, on each side.
+pub const VIDEO_MARGIN: usize = 48;
+/// The rows that hold their picture before the window has said what it shows.
+const VIDEO_FIRST: usize = 90;
+
+/// The rows of a page's list of `rows` files whose video cards hold their picture: the cards in
+/// view and some on each side. A page of thousands of videos then holds a window's worth of
+/// decoded pictures (half a megabyte each) and not all of them.
+pub fn video_window(view: Option<&Range<usize>>, rows: usize) -> Range<usize> {
+    match view {
+        Some(v) => v.start.saturating_sub(VIDEO_MARGIN)..(v.end + VIDEO_MARGIN).min(rows),
+        None => 0..VIDEO_FIRST.min(rows),
     }
+}
+
+/// The parts of `a` that `b` does not cover (at most two).
+pub fn minus(a: &Range<usize>, b: &Range<usize>) -> Vec<Range<usize>> {
+    if a.is_empty() {
+        return Vec::new();
+    }
+    if b.is_empty() || b.end <= a.start || b.start >= a.end {
+        return vec![a.clone()];
+    }
+    let mut out = Vec::new();
+    if b.start > a.start {
+        out.push(a.start..b.start);
+    }
+    if b.end < a.end {
+        out.push(b.end..a.end);
+    }
+    out
+}
+
+/// The window moved: the video cards that came into it get their pictures and those that left it
+/// give theirs up. Only the rows that changed are looked at.
+pub(crate) fn sync_video_pictures(app: &App) {
+    use slint::Model;
+    let ui = app.ui();
+    let model = ui.get_page_videos();
+    let Some(vec) = model.as_any().downcast_ref::<slint::VecModel<RecentItem>>() else {
+        return;
+    };
+    let (entering, leaving) = {
+        let mut photos = app.view.photos.borrow_mut();
+        let new = video_window(photos.range.as_ref(), vec.row_count());
+        let old = std::mem::replace(&mut photos.video_window, new.clone());
+        (minus(&new, &old), minus(&old, &new))
+    };
+    for row in leaving.into_iter().flatten() {
+        if let Some(mut item) = vec.row_data(row)
+            && item.kind == 0
+            && item.has_thumb
+        {
+            item.has_thumb = false;
+            item.thumb = Default::default();
+            vec.set_row_data(row, item);
+        }
+    }
+    if entering.is_empty() {
+        return;
+    }
+    app.with_home(|home| {
+        let mut images = app.view.thumb_images.borrow_mut();
+        for row in entering.into_iter().flatten() {
+            let Some(e) = home.page_videos.get(row) else {
+                continue;
+            };
+            let (Some(png), Some(mut item)) = (e.thumbnail.as_deref(), vec.row_data(row)) else {
+                continue;
+            };
+            if item.kind != 0 || item.has_thumb {
+                continue;
+            }
+            if let Some(image) = super::cached_image(&mut images, png) {
+                item.has_thumb = true;
+                item.thumb = image;
+                vec.set_row_data(row, item);
+            }
+        }
+    });
 }
 
 /// A picture on a card: the real thumbnail, or the camera's small one until it arrives.
@@ -45,14 +134,22 @@ pub struct Held {
     pub edge: u32,
 }
 
+/// Where each photo of the page's list is in it (by [`PhotoKey`]). Shared with the photo scan,
+/// which reads the photos the window shows first.
+pub type Rows = std::sync::Arc<std::sync::Mutex<HashMap<PhotoKey, usize>>>;
+
 pub struct PhotoView {
     images: Lru<Held>,
     /// The row of each photo in the page's model, as last built.
-    rows: HashMap<PathBuf, usize>,
+    rows: Rows,
     /// The cards in view, as the grid reported them (indices into the page's list).
     pub range: Option<Range<usize>>,
     /// Where the cards of the folder page stand.
     pub section: Section,
+    /// The rows of the page's list whose video cards hold their picture (see `video_window`).
+    pub video_window: Range<usize>,
+    /// The cards in view, for the background work of the page (what to make pictures for first).
+    pub focus: std::sync::Arc<crate::folder::background::Focus>,
     /// Moves the tiles frame by frame while they glide, and only then.
     pub timer: slint::Timer,
 }
@@ -60,10 +157,12 @@ pub struct PhotoView {
 impl Default for PhotoView {
     fn default() -> Self {
         PhotoView {
-            images: Lru::new(KEEP),
-            rows: HashMap::new(),
+            images: Lru::new(keep_for(crate::photo::thumbs::LONG_EDGE)),
+            rows: Rows::default(),
             range: None,
             section: Section::default(),
+            focus: Default::default(),
+            video_window: 0..0,
             timer: slint::Timer::default(),
         }
     }
@@ -72,7 +171,21 @@ impl Default for PhotoView {
 /// The justified rows of the folder page being shown (see `photo/glide.rs`): its cards keyed by
 /// their files, laid out for the width the grid has, and moved from one layout to the next when
 /// the list changes. Pure bookkeeping; the window is told through [`Frame`].
-pub type Section = Presenter<PathBuf>;
+pub type Section = Presenter<PhotoKey>;
+
+/// What a card is known by in the layout: a hash of its file's path. A key of eight bytes
+/// instead of a copy of the path, because the layout keeps several lists and maps of them, which
+/// for a folder of a hundred thousand files was most of its memory. A clash of two paths (about
+/// one in 10^9 at that size) only makes two cards share a move.
+pub type PhotoKey = u64;
+
+/// The key of the card of `path`.
+pub fn key_of(path: &Path) -> PhotoKey {
+    use std::hash::{Hash, Hasher};
+    let mut h = std::hash::DefaultHasher::new();
+    path.hash(&mut h);
+    h.finish()
+}
 
 /// How often the tiles are moved while they glide.
 const FRAME: Duration = Duration::from_millis(16);
@@ -81,7 +194,7 @@ const FRAME: Duration = Duration::from_millis(16);
 /// under it. `shown` is how many of the list's first cards are in the grid (the ones marked
 /// not interested are folded away after them). A card is ready once its picture's shape is known
 /// (a photo's size, a video's thumbnail), so a new card does not move the others twice.
-pub fn layout_items(entries: &[VideoEntry], shown: usize, names: bool) -> Vec<Entry<PathBuf>> {
+pub fn layout_items(entries: &[VideoEntry], shown: usize, names: bool) -> Vec<Entry<PhotoKey>> {
     entries
         .iter()
         .take(shown)
@@ -95,7 +208,7 @@ pub fn layout_items(entries: &[VideoEntry], shown: usize, names: bool) -> Vec<En
                 EntryKind::Video => (Item::video(e.aspect), e.aspect.is_some()),
             };
             Entry {
-                key: e.path.clone(),
+                key: key_of(&e.path),
                 item,
                 model,
                 ready,
@@ -106,7 +219,7 @@ pub fn layout_items(entries: &[VideoEntry], shown: usize, names: bool) -> Vec<En
 
 /// The page's cards are these. The tiles of the cards that went away stay on screen, fading,
 /// from copies taken here, so this must run before the page's model changes.
-pub(crate) fn set_items(app: &App, ui: &AppWindow, entries: Vec<Entry<PathBuf>>) {
+pub(crate) fn set_items(app: &App, ui: &AppWindow, entries: Vec<Entry<PhotoKey>>) {
     let departed = app
         .view
         .photos
@@ -154,7 +267,7 @@ pub(crate) fn push_layout(app: &App) {
 
 /// The window's model of tiles made to be `frame`'s lanes, changing as few rows as it can so the
 /// tiles that stay keep their instances.
-pub fn apply_frame(ui: &AppWindow, frame: &Frame<PathBuf>) {
+pub fn apply_frame(ui: &AppWindow, frame: &Frame<PhotoKey>) {
     use slint::Model;
     let want: Vec<PhotoSlot> = frame
         .lanes
@@ -225,10 +338,11 @@ impl PhotoView {
 
     /// The model was rebuilt from `entries`: remembers where each photo is.
     pub fn set_rows<'a>(&mut self, entries: impl Iterator<Item = &'a VideoEntry>) {
-        self.rows.clear();
+        let mut rows = self.rows.locked();
+        rows.clear();
         for (row, e) in entries.enumerate() {
             if e.kind == EntryKind::Photo {
-                self.rows.insert(e.path.clone(), row);
+                rows.insert(key_of(&e.path), row);
             }
         }
     }
@@ -246,9 +360,15 @@ impl PhotoView {
     /// tile until their new ones arrive).
     pub fn set_edge(&mut self, edge: u32) -> Vec<RowChange> {
         let gone = self.images.set_cap(keep_for(edge));
+        let rows = self.rows.locked();
         gone.into_iter()
-            .filter_map(|p| self.rows.get(&p).map(|row| (*row, None)))
+            .filter_map(|p| rows.get(&key_of(&p)).map(|row| (*row, None)))
             .collect()
+    }
+
+    /// The photos' rows, for the scan that reads what the window shows first.
+    pub fn rows(&self) -> Rows {
+        self.rows.clone()
     }
 
     /// Keeps the pictures of these photos from being the first to go.
@@ -280,11 +400,12 @@ impl PhotoView {
                 edge: d.edge,
             },
         );
-        if let Some(row) = self.rows.get(&d.path) {
+        let rows = self.rows.locked();
+        if let Some(row) = rows.get(&key_of(&d.path)) {
             changes.push((*row, Some(image)));
         }
         for gone in evicted {
-            if let Some(row) = self.rows.get(&gone) {
+            if let Some(row) = rows.get(&key_of(&gone)) {
                 changes.push((*row, None));
             }
         }
@@ -294,8 +415,10 @@ impl PhotoView {
     /// The page changed to another folder: the pictures of the old one are let go.
     pub fn forget(&mut self) {
         self.images.clear();
-        self.rows.clear();
+        self.rows.locked().clear();
         self.range = None;
+        self.video_window = 0..0;
+        self.focus.clear();
     }
 
     /// How many pictures are held now.
@@ -377,6 +500,7 @@ pub(crate) fn apply(ui: &AppWindow, changes: Vec<RowChange>) {
 mod tests {
     use super::*;
     use slint::ComponentHandle;
+    use std::path::PathBuf;
 
     fn entry(name: &str, kind: EntryKind) -> VideoEntry {
         VideoEntry {
@@ -396,6 +520,31 @@ mod tests {
             },
             placeholder,
         }
+    }
+
+    #[test]
+    fn the_window_of_video_pictures_follows_the_view_and_stays_inside_the_list() {
+        assert_eq!(video_window(None, 10), 0..10);
+        assert_eq!(video_window(None, 5000), 0..VIDEO_FIRST);
+        assert_eq!(video_window(Some(&(0..9)), 5000), 0..9 + VIDEO_MARGIN);
+        assert_eq!(
+            video_window(Some(&(1000..1012)), 5000),
+            1000 - VIDEO_MARGIN..1012 + VIDEO_MARGIN
+        );
+        assert_eq!(video_window(Some(&(4990..5000)), 5000).end, 5000);
+        // The window never holds more rows than a screenful and its margins.
+        assert!(video_window(Some(&(500..515)), 100_000).len() <= 15 + 2 * VIDEO_MARGIN);
+    }
+
+    #[test]
+    fn what_a_window_gains_and_loses_is_the_difference_of_ranges() {
+        assert_eq!(minus(&(10..20), &(0..5)), vec![10..20]);
+        assert_eq!(minus(&(10..20), &(15..30)), vec![10..15]);
+        assert_eq!(minus(&(10..20), &(5..15)), vec![15..20]);
+        assert_eq!(minus(&(10..20), &(12..14)), vec![10..12, 14..20]);
+        assert!(minus(&(10..20), &(0..100)).is_empty());
+        assert!(minus(&(10..10), &(0..5)).is_empty());
+        assert_eq!(minus(&(10..20), &(0..0)), vec![10..20]);
     }
 
     #[test]
@@ -476,7 +625,7 @@ mod tests {
         section.set_scale(2.0);
         let big = section.update(Instant::now()).expect("the rows changed");
         assert!(big.height > usual.height);
-        let tall = |f: &Frame<PathBuf>| f.lanes.iter().flatten().next().unwrap().rect.h;
+        let tall = |f: &Frame<PhotoKey>| f.lanes.iter().flatten().next().unwrap().rect.h;
         assert!(tall(&big) > tall(&usual));
         // The same size again changes nothing.
         section.set_scale(2.0);
@@ -569,10 +718,10 @@ mod tests {
         assert!(view.range.is_none());
     }
 
-    fn photo_items(n: usize) -> Vec<Entry<PathBuf>> {
+    fn photo_items(n: usize) -> Vec<Entry<PhotoKey>> {
         (0..n)
             .map(|i| Entry {
-                key: PathBuf::from(format!("/p/{i:04}.jpg")),
+                key: key_of(Path::new(&format!("/p/{i:04}.jpg"))),
                 item: Item::photo(300, 200, false),
                 model: i,
                 ready: true,
@@ -676,7 +825,7 @@ mod tests {
         let mut photo = entry("p.jpg", EntryKind::Photo);
         let cards = layout_items(&[video.clone(), photo.clone()], 2, false);
         assert!(!cards[0].ready && !cards[1].ready);
-        assert_eq!(cards[1].key, PathBuf::from("/p/p.jpg"));
+        assert_eq!(cards[1].key, key_of(Path::new("/p/p.jpg")));
         assert_eq!((cards[0].model, cards[1].model), (0, 1));
         video.aspect = Some(1.5);
         photo.photo.width = 40;

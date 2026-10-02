@@ -33,6 +33,9 @@ const CACHE_TTL: Duration = Duration::from_secs(20);
 /// The longest chain followed into one entry.
 const MAX_CHAIN: usize = 32;
 
+/// How many entries a folder usually has, for judging how long reading one takes.
+const USUAL_FOLDER: usize = 256;
+
 /// Whether vuna may look inside `dir` on its own. One hook for later: a removable device is
 /// not crawled unasked.
 pub fn scan_allowed(_dir: &Path) -> bool {
@@ -279,7 +282,7 @@ impl Scanner {
             return hit;
         }
         self.searches.fetch_add(1, Ordering::Relaxed);
-        let seen = self.search(dir, kinds, deadline);
+        let seen = self.search(dir, kinds, deadline, false);
         let answer = seen.answer;
         self.remember(dir, modified, seen);
         answer
@@ -318,7 +321,7 @@ impl Scanner {
             return hit;
         }
         self.searches.fetch_add(1, Ordering::Relaxed);
-        let seen = self.search(dir, MediaKinds::NONE, deadline);
+        let seen = self.search(dir, MediaKinds::NONE, deadline, false);
         let below = Below {
             kinds: seen.found,
             videos: seen.videos,
@@ -327,6 +330,39 @@ impl Scanner {
         };
         self.remember(dir, modified, seen);
         below
+    }
+
+    /// Which kinds lie in `dir` or below it, for a page that only needs to know which chips to
+    /// offer: the search stops as soon as both kinds are found, and says so as complete (nothing
+    /// more can be learned). Otherwise the answer is that of [`Scanner::census_below`].
+    pub fn kinds_below(&self, dir: &Path, deadline: Instant) -> (MediaKinds, bool) {
+        if !scan_allowed(dir) {
+            return (MediaKinds::NONE, false);
+        }
+        let modified = std::fs::metadata(dir).and_then(|m| m.modified()).ok();
+        if let Some(modified) = modified
+            && let Some((found, complete)) = self.cached_kinds(dir, modified)
+        {
+            return (found, complete);
+        }
+        self.searches.fetch_add(1, Ordering::Relaxed);
+        let seen = self.search(dir, MediaKinds::NONE, deadline, true);
+        let answer = (
+            seen.found,
+            seen.complete || seen.found == MediaKinds::ALL_VISUAL,
+        );
+        self.remember(dir, modified, seen);
+        answer
+    }
+
+    /// What a fresh answer says of the kinds: all of them, or everything there is.
+    fn cached_kinds(&self, dir: &Path, modified: SystemTime) -> Option<(MediaKinds, bool)> {
+        let cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
+        let c = cache.get(dir)?;
+        if c.modified != modified || c.at.elapsed() >= self.limits.ttl {
+            return None;
+        }
+        (c.complete || c.found == MediaKinds::ALL_VISUAL).then_some((c.found, true))
     }
 
     fn cached_census(&self, dir: &Path, modified: SystemTime) -> Option<Below> {
@@ -367,8 +403,10 @@ impl Scanner {
     /// Breadth first, so the shallow media is found first; stops at the first file of `kinds`
     /// (with `kinds` empty it reads the whole subtree and counts). Gives the answer, every kind
     /// seen on the way, and whether the whole subtree was seen.
-    fn search(&self, root: &Path, kinds: MediaKinds, deadline: Instant) -> Seen {
-        let deadline = deadline.min(Instant::now() + self.limits.time);
+    fn search(&self, root: &Path, kinds: MediaKinds, deadline: Instant, early: bool) -> Seen {
+        let started = Instant::now();
+        let mut deadline = deadline.min(started + self.limits.time);
+        let mut first_read = true;
         let mut queue = VecDeque::from([(root.to_path_buf(), 0usize)]);
         let mut read = 0usize;
         let mut seen = Seen {
@@ -387,6 +425,8 @@ impl Scanner {
                     ..seen
                 };
             }
+            let reading = Instant::now();
+            let read_before = read;
             let Ok(entries) = std::fs::read_dir(&dir) else {
                 continue;
             };
@@ -411,7 +451,9 @@ impl Scanner {
                             #[cfg(test)]
                             MediaKind::Probe => {}
                         }
-                        if kinds.overlaps(seen.found) {
+                        if kinds.overlaps(seen.found)
+                            || (early && seen.found == MediaKinds::ALL_VISUAL)
+                        {
                             return Seen {
                                 answer: Media::Yes,
                                 complete: false,
@@ -430,6 +472,16 @@ impl Scanner {
                         queue.push_back((entry.path(), depth + 1));
                     }
                 }
+            }
+            // How long the first folder took to read, for a folder of a usual size, says how
+            // slow the machine or the disk is; a slow one is given less time to go on looking.
+            if std::mem::take(&mut first_read) {
+                let entries = (read - read_before).max(USUAL_FOLDER);
+                let usual = reading
+                    .elapsed()
+                    .mul_f64(USUAL_FOLDER as f64 / entries as f64);
+                deadline =
+                    deadline.min(started + crate::budget::census_time(self.limits.time, usual));
             }
         }
         if unexplored {
@@ -456,6 +508,23 @@ impl Scanner {
             .filter(|p| !is_system_folder(&file_name(p)))
             .filter(|p| self.media_below(p, kinds, deadline).shown())
             .collect()
+    }
+
+    /// How many of `dir`'s subfolders a page showing only `kinds` leaves out although they hold
+    /// media of the other kind (a folder with nothing at all, or one not yet known, does not
+    /// count). Zero when `kinds` is everything.
+    pub fn hidden_by_kinds(&self, dir: &Path, kinds: MediaKinds, deadline: Instant) -> usize {
+        if kinds == MediaKinds::ALL_VISUAL || kinds.is_empty() {
+            return 0;
+        }
+        subfolders(dir)
+            .into_iter()
+            .filter(|p| !is_system_folder(&file_name(p)))
+            .filter(|p| {
+                self.media_below(p, kinds, deadline) == Media::No
+                    && self.media_below(p, MediaKinds::ALL_VISUAL, deadline) == Media::Yes
+            })
+            .count()
     }
 
     /// Follows `head` down while a folder has no media of its own and exactly one folder to
@@ -604,6 +673,67 @@ mod tests {
         // "mixed" has two branches, so the chain stops there and it shows two folders.
         assert_eq!(entries[2].deepest, tmp.path().join("mixed"));
         assert_eq!(entries[2].folders, 2);
+    }
+
+    #[test]
+    fn the_kinds_of_a_page_are_known_as_soon_as_both_are_found() {
+        let tmp = tempfile::tempdir().unwrap();
+        let r = tmp.path();
+        // Both kinds in the first folder read, and a deep tree that would take long to finish.
+        touch(&r.join("a.jpg"));
+        touch(&r.join("b.mp4"));
+        for i in 0..40 {
+            touch(&r.join(format!("d{i}/x/y/z.txt")));
+        }
+        let scanner = Scanner::new(Limits::default());
+        let (kinds, complete) = scanner.kinds_below(r, far());
+        assert_eq!(kinds, MediaKinds::ALL_VISUAL);
+        assert!(complete, "both kinds: nothing more to learn");
+        // The early stop is not mistaken for a full census (the counts would be partial).
+        let census = scanner.census_below(r, far());
+        assert!(census.complete);
+        assert_eq!((census.videos, census.photos), (1, 1));
+        // One kind only: the whole tree is read to be sure of the other.
+        let one = tempfile::tempdir().unwrap();
+        touch(&one.path().join("a/b/v.mp4"));
+        let scanner = Scanner::new(Limits::default());
+        assert_eq!(
+            scanner.kinds_below(one.path(), far()),
+            (MediaKinds::VIDEO, true)
+        );
+        let deep = Scanner::new(Limits {
+            depth: 1,
+            ..Limits::default()
+        });
+        assert_eq!(
+            deep.kinds_below(one.path(), far()),
+            (MediaKinds::NONE, false)
+        );
+    }
+
+    #[test]
+    fn folders_the_kind_chip_hides_are_counted() {
+        let tmp = tempfile::tempdir().unwrap();
+        let r = tmp.path();
+        touch(&r.join("input/a.jpg"));
+        touch(&r.join("output/v.mp4"));
+        touch(&r.join("clips/v.mp4"));
+        touch(&r.join("both/v.mp4"));
+        touch(&r.join("both/p.jpg"));
+        touch(&r.join("empty/notes.txt"));
+        let scanner = Scanner::new(Limits::default());
+        let hidden = |kinds| scanner.hidden_by_kinds(r, kinds, far());
+        // Photos only: the two folders of videos only are out of sight, the mixed one is not.
+        assert_eq!(hidden(MediaKinds::IMAGE), 2);
+        assert_eq!(hidden(MediaKinds::VIDEO), 1);
+        // Everything shows everything, and a folder without media was never a tile.
+        assert_eq!(hidden(MediaKinds::ALL_VISUAL), 0);
+        // A folder not yet looked at is shown, so it is not counted as hidden.
+        let fresh = Scanner::new(Limits::default());
+        assert_eq!(
+            fresh.hidden_by_kinds(r, MediaKinds::IMAGE, Instant::now()),
+            0
+        );
     }
 
     #[test]

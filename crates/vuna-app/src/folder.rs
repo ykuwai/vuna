@@ -5,6 +5,7 @@ use std::cmp::Ordering;
 use std::path::{Path, PathBuf};
 use vuna_library::Library;
 
+pub mod background;
 pub mod flat;
 pub mod flat_page;
 pub mod kinds;
@@ -24,7 +25,7 @@ pub fn videos_in(dir: &Path) -> Vec<PathBuf> {
         .map(|e| e.path())
         .filter(|p| is_video_file(p))
         .collect();
-    files.sort_by(|a, b| natural_cmp(&file_name(a), &file_name(b)));
+    files.sort_by(|a, b| name_cmp(a, b));
     files
 }
 
@@ -104,6 +105,16 @@ pub fn outermost<T>(mut items: Vec<T>, path: impl Fn(&T) -> &Path) -> Vec<T> {
     kept
 }
 
+/// [`natural_cmp`] of the names of two paths, without making a `String` of either.
+pub fn name_cmp(a: &Path, b: &Path) -> Ordering {
+    fn name(p: &Path) -> std::borrow::Cow<'_, str> {
+        p.file_name()
+            .map(|n| n.to_string_lossy())
+            .unwrap_or_default()
+    }
+    natural_cmp(&name(a), &name(b))
+}
+
 /// Case-insensitive comparison where digit runs compare by value.
 pub fn natural_cmp(a: &str, b: &str) -> Ordering {
     let (mut a, mut b) = (a.chars().peekable(), b.chars().peekable());
@@ -127,7 +138,14 @@ pub fn natural_cmp(a: &str, b: &str) -> Ordering {
                 }
             }
             (Some(x), Some(y)) => {
-                let ord = x.to_lowercase().cmp(y.to_lowercase());
+                // The same order as the general case, without its iterators, for the names that
+                // are plain ASCII (nearly all): a folder of a hundred thousand sorts in a
+                // fraction of the time.
+                let ord = if x.is_ascii() && y.is_ascii() {
+                    x.to_ascii_lowercase().cmp(&y.to_ascii_lowercase())
+                } else {
+                    x.to_lowercase().cmp(y.to_lowercase())
+                };
                 if ord != Ordering::Equal {
                     return ord;
                 }

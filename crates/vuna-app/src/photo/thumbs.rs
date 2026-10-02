@@ -36,7 +36,8 @@ pub fn edge_for(scale: f32) -> u32 {
 }
 pub const QUALITY: u8 = 85;
 
-/// Threads that make thumbnails for one window.
+/// Threads that make thumbnails for one window, on a machine with cores and memory to spare
+/// (see `budget::workers`).
 const WORKERS: usize = 2;
 
 /// Pictures a window has not taken yet before the threads wait for it. Each is up to 480x270x4
@@ -415,7 +416,7 @@ impl PhotoThumbs {
         if self.shared.cache.is_none() || self.shared.started.swap(true, Ordering::AcqRel) {
             return;
         }
-        for _ in 0..WORKERS {
+        for _ in 0..crate::budget::workers_here(WORKERS) {
             let shared = self.shared.clone();
             crate::spawn::named("vuna-photo-thumbs", move || work(&shared));
         }

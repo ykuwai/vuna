@@ -19,11 +19,6 @@ use vuna_library::Library;
 const PUBLISH_EVERY: Duration = Duration::from_millis(250);
 /// The longest wait between two updates.
 const PUBLISH_MAX: Duration = Duration::from_millis(1500);
-/// How many videos of a tree get their picture made. A tree of thousands would keep the
-/// worker busy for minutes (each picture takes a moment); the photos are not limited by this
-/// (they are made as they come into view).
-pub const VIDEO_PICTURES: usize = 600;
-
 /// What the walk is given.
 pub(super) struct Stream<'a> {
     pub lib: &'a Arc<Library>,

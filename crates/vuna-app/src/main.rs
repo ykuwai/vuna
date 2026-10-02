@@ -5,6 +5,7 @@ mod ambient;
 mod app;
 mod appearance;
 mod browse;
+mod budget;
 mod chapter_thumbs;
 mod clipboard;
 mod codes;

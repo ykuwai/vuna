@@ -109,6 +109,54 @@ fn scan_round_trip_and_validity() {
 }
 
 #[test]
+fn folder_facts_hold_what_a_listing_needs_and_only_for_that_folder() {
+    let (_dir, lib) = open_temp();
+    let mut a = entry("/p/a.jpg", 100, 5_000_000_000, Some(1_700_000_000));
+    a.meta.width = 640;
+    a.meta.height = 480;
+    a.meta.animated = true;
+    a.meta.make = Some("camera".into());
+    lib.upsert_image_scans(&[
+        a,
+        entry("/p/b b.png", 7, 9, None),
+        entry("/p/sub/deep.jpg", 1, 1, None),
+        entry("/q/other.jpg", 1, 1, None),
+    ])
+    .unwrap();
+    let mut facts = lib.image_facts_in_folder(Path::new("/p")).unwrap();
+    facts.sort_by(|x, y| x.name.cmp(&y.name));
+    let names: Vec<&str> = facts.iter().map(|f| f.name.as_str()).collect();
+    assert_eq!(names, ["a.jpg", "b b.png"]);
+    let a = &facts[0];
+    assert_eq!((a.size, a.mtime_ns), (100, 5_000_000_000));
+    assert_eq!((a.width, a.height), (640, 480));
+    assert_eq!(a.taken_unix, Some(1_700_000_000));
+    assert!(a.animated);
+    assert!(
+        lib.image_facts_in_folder(Path::new("/nowhere"))
+            .unwrap()
+            .is_empty()
+    );
+
+    // The rows of named files alone, however many are asked for.
+    let some = lib
+        .image_facts_of(&[
+            PathBuf::from("/p/b b.png"),
+            PathBuf::from("/q/other.jpg"),
+            PathBuf::from("/p/missing.jpg"),
+        ])
+        .unwrap();
+    let mut names: Vec<&str> = some.iter().map(|f| f.name.as_str()).collect();
+    names.sort();
+    assert_eq!(names, ["b b.png", "other.jpg"]);
+    let many: Vec<PathBuf> = (0..1000)
+        .map(|i| PathBuf::from(format!("/p/none{i}.jpg")))
+        .collect();
+    assert!(lib.image_facts_of(&many).unwrap().is_empty());
+    assert!(lib.image_facts_of(&[]).unwrap().is_empty());
+}
+
+#[test]
 fn bad_orientation_is_rejected_and_writes_nothing() {
     let (_dir, lib) = open_temp();
     let good = entry("/p/good.jpg", 1, 1, None);
