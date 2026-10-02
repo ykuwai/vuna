@@ -31,6 +31,7 @@ mod refocus;
 mod resize;
 mod search;
 mod shuffle;
+mod sidebar_width;
 mod spawn;
 mod surface;
 mod sync;

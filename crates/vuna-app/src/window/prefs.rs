@@ -3,6 +3,7 @@
 
 use crate::app::App;
 use crate::codes::{PanelList, idx};
+use crate::sidebar_width::{self, Fit};
 use crate::windows::Shared;
 use crate::{AccentChoice, AppWindow, PreviewState, Strings, Theme, appearance, prefs, windows};
 use slint::ComponentHandle;
@@ -120,9 +121,11 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>, shared: &Rc<Shared>) 
     });
     // The sidebar and the side panel keep the width they were given in each window; a new
     // window starts with the width given last.
+    ui.on_sidebar_fit_for(|prev, w| sidebar_width::fit(Fit::from_code(prev), w).code());
     if let Some(w) = prefs.borrow().sidebar_width {
-        ui.set_sidebar_width(w.clamp(200.0, 400.0));
+        ui.set_sidebar_width(sidebar_width::clamp(w));
     }
+    ui.set_sidebar_fit(sidebar_width::fit(None, ui.get_sidebar_width()).code());
     let p = prefs.clone();
     ui.on_sidebar_resized(move |w| {
         prefs::update(&p, |p| p.sidebar_width = Some(w));

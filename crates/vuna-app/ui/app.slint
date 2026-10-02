@@ -330,10 +330,34 @@ export component AppWindow inherits Window {
     // Over a video the sidebar is the expanded one while it is out; kept at the browse setting
     // while it waits, so a switch of tab does not fold or unfold it in view (D-095).
     property <bool> sidebar-rail: root.has-media && root.video-sidebar-on ? false : root.sidebar-collapsed;
-    // Width of the expanded sidebar: dragged by its edge, remembered (settings.json).
+    // Width of the open sidebar: dragged by its edge anywhere down to the rail's 72px,
+    // remembered (settings.json). What its rows show at that width is `sidebar-fit` (0 all, 1
+    // without the secondary parts, 2 icons only), stepped with some hysteresis by Rust
+    // (sidebar_width.rs) wherever the width is set.
     in-out property <length> sidebar-width: 232px;
+    in-out property <int> sidebar-fit;
+    pure callback sidebar-fit-for(int, length) -> int;
     property <bool> sidebar-resizing;
+    property <length> sidebar-drag-from;
     callback sidebar-resized(length);
+    function set-sidebar-width(w: length) {
+        root.sidebar-width = w;
+        root.sidebar-fit = root.sidebar-fit-for(root.sidebar-fit, w);
+    }
+    // ≡ and Ctrl+B on a browse tab. A sidebar showing its labels folds to the rail; the rail, or
+    // a sidebar dragged so narrow that it shows only icons, opens (to the default width if its
+    // own would show only icons).
+    public function toggle-rail() {
+        if root.sidebar-collapsed || root.sidebar-fit == 2 {
+            if root.sidebar-fit == 2 {
+                root.set-sidebar-width(232px);
+                root.sidebar-resized(root.sidebar-width);
+            }
+            root.sidebar-collapsed = false;
+        } else {
+            root.sidebar-collapsed = true;
+        }
+    }
     // The tab column (D-092) stands at the very left edge, left of the sidebar, over a video too
     // (the tabs stay in reach), and only in full screen is it gone. Its width glides when it is
     // folded to the rail, and is direct otherwise (a change of the setting, full screen).
@@ -344,8 +368,8 @@ export component AppWindow inherits Window {
     property <length> browse-inset: root.fullscreen ? 0px : root.sidebar-collapsed ? 72px : root.sidebar-width;
     out property <length> left-inset: root.tab-col-shown + (root.has-media ? 0px : root.browse-inset);
     property <length> browse-shown: root.browse-inset;
-    // Almost direct while dragging (a snap to the rail still glides), the usual ease otherwise.
-    animate browse-shown { duration: root.sidebar-resizing ? 60ms : Theme.hover; easing: Ease.standard; }
+    // Direct while the edge is dragged (the page follows the pointer), the usual ease otherwise.
+    animate browse-shown { duration: root.sidebar-resizing ? 0ms : Theme.hover; easing: Ease.standard; }
     // A switch to or from a video tab is direct, so the video never resizes step by step.
     property <length> left-shown: root.tab-col-shown + (root.has-media ? 0px : root.browse-shown);
     out property <length> video-shown-width: root.width - root.left-shown - root.panel-shown;
@@ -906,22 +930,25 @@ export component AppWindow inherits Window {
         page: root.has-media ? -1 : root.home-page;
         library-photos: root.library-photos;
         collapsed: root.sidebar-rail;
+        fit: root.sidebar-fit;
         expanded-width: root.sidebar-width;
         resizing: root.sidebar-resizing;
-        resize(x) => {
-            root.sidebar-resizing = true;
-            // Past halfway between the rail and the narrowest sidebar: the rail.
-            let rail = x < 136px;
+        // The width follows the pointer, rail to widest, with no stop or snap between: the rows
+        // give up their detail on the way (sidebar-fit). Dragging the rail's edge opens it from
+        // where it is.
+        resize(w) => {
+            if !root.sidebar-resizing {
+                root.sidebar-resizing = true;
+                root.sidebar-drag-from = root.sidebar-width;
+            }
             if !root.has-media {
-                root.sidebar-collapsed = rail;
+                root.sidebar-collapsed = false;
             }
-            if !rail {
-                root.sidebar-width = max(200px, min(400px, x));
-            }
+            root.set-sidebar-width(max(72px, min(400px, w)));
         }
         reset-width => {
             root.sidebar-resizing = false;
-            root.sidebar-width = 232px;
+            root.set-sidebar-width(232px);
             if !root.has-media {
                 root.sidebar-collapsed = false;
             }
@@ -930,6 +957,12 @@ export component AppWindow inherits Window {
         resized => {
             if root.sidebar-resizing {
                 root.sidebar-resizing = false;
+                // Let go at the rail's width it is the rail, which opens again to the width it
+                // had (a usable one) on ≡; nothing moves now.
+                if !root.has-media && root.sidebar-width <= 72px {
+                    root.sidebar-collapsed = true;
+                    root.set-sidebar-width(root.sidebar-fit-for(-1, root.sidebar-drag-from) == 2 ? 232px : root.sidebar-drag-from);
+                }
                 root.sidebar-resized(root.sidebar-width);
             }
         }
@@ -960,7 +993,7 @@ export component AppWindow inherits Window {
             if root.has-media {
                 root.video-sidebar-open = false;
             } else {
-                root.sidebar-collapsed = !root.sidebar-collapsed;
+                root.toggle-rail();
             }
         }
         nav(p) => {
