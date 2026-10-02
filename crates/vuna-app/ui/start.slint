@@ -42,6 +42,7 @@ export component StartScreen inherits Rectangle {
     in property <int> photo-hint;
     in property <[PhotoSlot]> photo-slots;
     in property <length> photo-section-height;
+    in property <[RecentItem]> photo-ghosts;
     callback set-kinds(int);
     callback grid-viewport(length, length, length);
     // The Library page opened from the sidebar's photos entry.
@@ -456,6 +457,7 @@ export component StartScreen inherits Rectangle {
                     folder-kinds: root.folder-kinds;
                     photo-hint: root.photo-hint;
                     photo-slots: root.photo-slots;
+                    photo-ghosts: root.photo-ghosts;
                     photo-section-height: root.photo-section-height;
                     view-top: flick.absolute-position.y;
                     view-height: flick.height;

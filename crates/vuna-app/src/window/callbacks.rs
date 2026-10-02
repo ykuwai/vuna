@@ -345,6 +345,13 @@ pub(super) fn home_pages(ui: &AppWindow, app: &Rc<RefCell<App>>) {
         latest.set((width, above, height));
         place_grid(&a, &latest);
     });
+    // The tiles of the grid glide to their new places: one step per frame while they do.
+    let a = app.clone();
+    ui.on_photo_anim(move || {
+        if let Ok(app) = a.try_borrow() {
+            crate::view::photo_grid::push_layout(&app);
+        }
+    });
     let a = app.clone();
     let weak = ui.as_weak();
     ui.on_photo_scan_done(move |dir| {

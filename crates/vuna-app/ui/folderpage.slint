@@ -52,6 +52,7 @@ export component FolderPage inherits VerticalLayout {
     in property <int> photo-hint;
     in property <[PhotoSlot]> photo-slots;
     in property <length> photo-section-height;
+    in property <[RecentItem]> photo-ghosts;
     in property <bool> photo-names;
     in property <length> view-top;
     in property <length> view-height;
@@ -173,6 +174,7 @@ export component FolderPage inherits VerticalLayout {
         if root.page-videos.length - root.page-hidden > 0: JustifiedGrid {
             items: root.page-videos;
             slots: root.photo-slots;
+            ghosts: root.photo-ghosts;
             total-height: root.photo-section-height;
             names: root.photo-names;
             view-top: root.view-top;

@@ -46,11 +46,15 @@ component PhotoTile inherits Rectangle {
             font-weight: 600;
             horizontal-alignment: center;
         }
-        if root.item.has-thumb: Image {
+        // Always there, so a picture that arrives after the tile eases in over the plain tile; a
+        // tile made with its picture already held starts fully shown.
+        Image {
             width: parent.width;
             height: parent.height;
             source: root.item.thumb;
             image-fit: cover;
+            opacity: root.item.has-thumb ? 1 : 0;
+            animate opacity { duration: Theme.hover; easing: Ease.decelerate; }
         }
         // The name over the foot of the picture, on a shade that reads over any photo.
         if !root.names: Rectangle {
@@ -106,6 +110,8 @@ export component JustifiedGrid inherits Rectangle {
     in property <[RecentItem]> items;
     // The cards to draw, set by Rust; and how tall the whole folder is.
     in property <[PhotoSlot]> slots;
+    // The cards that have just left the page, which `PhotoSlot.ghost` tiles show while they fade.
+    in property <[RecentItem]> ghosts;
     in property <length> total-height;
     // File names under the photos.
     in property <bool> names;
@@ -138,38 +144,52 @@ export component JustifiedGrid inherits Rectangle {
         root.viewport(self.width, root.above-step, root.view-height);
     }
 
+    // A tile is a lane of Rust's: while its card is near the window it stays this tile, and Rust
+    // moves it frame by frame while the page's list changes (photo/glide.rs). A lane with no card
+    // has `idx` -1.
     for slot in root.slots: Rectangle {
         x: slot.x;
         y: slot.y;
         width: slot.w;
         height: slot.h + slot.below;
-        if slot.video: RecentCard {
+        opacity: slot.alpha;
+        transform-scale: slot.scale;
+        if slot.idx >= 0 && slot.video: RecentCard {
             width: parent.width;
             height: parent.height;
-            item: root.items[slot.idx];
+            item: slot.ghost ? root.ghosts[slot.idx] : root.items[slot.idx];
             thumb-aspect: slot.w / slot.h;
             removable: false;
+            interactive: !slot.ghost;
             opacity: self.item.dimmed && !self.hovered ? 0.45 : 1;
             clicked => {
-                root.open(slot.idx);
+                if !slot.ghost {
+                    root.open(slot.idx);
+                }
             }
             menu(x, y) => {
-                root.menu(slot.idx, x, y);
+                if !slot.ghost {
+                    root.menu(slot.idx, x, y);
+                }
             }
             section: root.section;
             index: slot.idx;
         }
-        if !slot.video: PhotoTile {
+        if slot.idx >= 0 && !slot.video: PhotoTile {
             width: parent.width;
             height: parent.height;
-            item: root.items[slot.idx];
+            item: slot.ghost ? root.ghosts[slot.idx] : root.items[slot.idx];
             names: root.names;
             picture-height: slot.h;
             clicked => {
-                root.open(slot.idx);
+                if !slot.ghost {
+                    root.open(slot.idx);
+                }
             }
             menu(x, y) => {
-                root.menu(slot.idx, x, y);
+                if !slot.ghost {
+                    root.menu(slot.idx, x, y);
+                }
             }
         }
     }

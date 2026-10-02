@@ -1,0 +1,1027 @@
+//! How the tiles of a folder page move when its list changes (a download finished, a file was
+//! renamed or removed, a scan learned a picture's real shape). The page's cards are keyed, and
+//! the listing is updated by what changed, not rebuilt:
+//!
+//! - a card that stays keeps its tile (its lane in the window's model, so its picture, its hover
+//!   and its selection stay with it) and glides from where it was to where the new layout puts it;
+//! - a card that is new waits, for a moment at most, until its shape is known (so the layout does
+//!   not jump twice), then takes its place and eases in;
+//! - a card that is gone fades out where it stood;
+//! - if the page is scrolled, the first card in view stays where it is on the screen, and what
+//!   changed above it does not move the view.
+//!
+//! Positions are interpolated here, frame by frame, from the time the caller passes in; nothing
+//! here sleeps or wakes anything, and the caller runs its frame timer only while
+//! [`Presenter::wants_ticks`] is true, so an idle page costs nothing. Only the tiles near the
+//! window are handed out (see `justified.rs`), whatever the length of the list.
+//!
+//! It is generic over the key of a card, so any list of cards that changes (the folder, or the
+//! folder with its subfolders as they are found) can use it.
+
+use super::justified::{Item, Layout, Slot};
+use std::collections::{HashMap, HashSet};
+use std::hash::Hash;
+use std::ops::Range;
+use std::time::{Duration, Instant};
+
+/// How long tiles glide.
+pub const DURATION: Duration = Duration::from_millis(240);
+/// How long a new card waits for its shape before it takes its place with a guessed one.
+pub const HOLD: Duration = Duration::from_millis(1200);
+/// More new cards than this at once are a different list (a chip, a folder), shown without
+/// waiting.
+pub const HOLD_AT_MOST: usize = 16;
+/// How small a card is as it starts to appear (and ends as it disappears).
+pub const ENTER_SCALE: f32 = 0.94;
+/// Rows built above and below the ones in view.
+pub const BUFFER_ROWS: usize = 2;
+
+/// Where a tile is, in the section's own coordinates.
+#[derive(Clone, Copy, Debug, PartialEq, Default)]
+pub struct Rect {
+    pub x: f32,
+    pub y: f32,
+    pub w: f32,
+    pub h: f32,
+    /// What hangs under the picture.
+    pub below: f32,
+}
+
+impl Rect {
+    fn of(s: &Slot) -> Rect {
+        Rect {
+            x: s.x,
+            y: s.y,
+            w: s.w,
+            h: s.h,
+            below: s.below,
+        }
+    }
+
+    /// Between `self` (at 0) and `to` (at 1).
+    pub fn lerp(self, to: Rect, t: f32) -> Rect {
+        let mix = |a: f32, b: f32| a + (b - a) * t;
+        Rect {
+            x: mix(self.x, to.x),
+            y: mix(self.y, to.y),
+            w: mix(self.w, to.w),
+            h: mix(self.h, to.h),
+            below: mix(self.below, to.below),
+        }
+    }
+
+    fn shifted(self, dy: f32) -> Rect {
+        Rect {
+            y: self.y + dy,
+            ..self
+        }
+    }
+
+    fn bottom(&self) -> f32 {
+        self.y + self.h + self.below
+    }
+}
+
+/// The curve of every move: gentle at both ends.
+pub fn ease(t: f32) -> f32 {
+    let t = t.clamp(0.0, 1.0);
+    if t < 0.5 {
+        4.0 * t * t * t
+    } else {
+        1.0 - (-2.0 * t + 2.0).powi(3) / 2.0
+    }
+}
+
+/// What changed between two lists of keys.
+#[derive(Debug, Default, PartialEq)]
+pub struct Diff {
+    /// Keys in both: (index in the old list, index in the new one), in the new list's order.
+    pub kept: Vec<(usize, usize)>,
+    /// Indices in the new list of the keys that were not in the old one.
+    pub born: Vec<usize>,
+    /// Indices in the old list of the keys that are not in the new one.
+    pub gone: Vec<usize>,
+    /// The kept keys are in the same order as before (a pure insertion or removal, no reorder).
+    pub in_order: bool,
+}
+
+/// Compares two lists of keys.
+pub fn diff<K: Hash + Eq>(old: &[K], new: &[K]) -> Diff {
+    let old_at: HashMap<&K, usize> = old.iter().enumerate().map(|(i, k)| (k, i)).collect();
+    let new_keys: HashSet<&K> = new.iter().collect();
+    let mut d = Diff::default();
+    for (n, key) in new.iter().enumerate() {
+        match old_at.get(key) {
+            Some(&o) => d.kept.push((o, n)),
+            None => d.born.push(n),
+        }
+    }
+    d.gone = (0..old.len())
+        .filter(|&o| !new_keys.contains(&old[o]))
+        .collect();
+    d.in_order = d.kept.windows(2).all(|w| w[0].0 < w[1].0);
+    d
+}
+
+/// One card handed to the presenter.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Entry<K> {
+    pub key: K,
+    /// The shape of the picture and what hangs under it.
+    pub item: Item,
+    /// Where the card's data is in the page's model (what the UI opens and shows).
+    pub model: usize,
+    /// The shape is the real one (a new card waits for that, see [`HOLD`]).
+    pub ready: bool,
+}
+
+/// One tile to draw.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Tile<K> {
+    pub key: K,
+    /// A row of the page's model, or (for a card that has gone) of the model of departed cards.
+    pub model: usize,
+    pub gone: bool,
+    pub rect: Rect,
+    pub video: bool,
+    pub alpha: f32,
+    pub scale: f32,
+}
+
+/// What the window is to be given.
+#[derive(Debug)]
+pub struct Frame<K> {
+    /// The tiles by lane. A lane keeps the same card while it is near the window; a lane that has
+    /// none is `None`.
+    pub lanes: Vec<Option<Tile<K>>>,
+    /// How tall the whole section is.
+    pub height: f32,
+    /// The rows of the page's model that are in view (for the thumbnails).
+    pub visible: Range<usize>,
+    /// How far the page must be scrolled further down (negative: up) to keep the card at the top
+    /// of the view where it was. Taken once.
+    pub shift: f32,
+}
+
+struct Ghost<K> {
+    key: K,
+    rect: Rect,
+    video: bool,
+}
+
+struct Transition<K> {
+    start: Instant,
+    /// Cards that move: from, to.
+    moves: HashMap<K, (Rect, Rect)>,
+    /// Cards that appear, with how far in they already were.
+    born: HashMap<K, f32>,
+    /// Cards that disappear, in the order of the model of departed cards.
+    ghosts: Vec<Ghost<K>>,
+}
+
+impl<K> Transition<K> {
+    fn progress(&self, now: Instant) -> f32 {
+        let t = now.saturating_duration_since(self.start).as_secs_f32() / DURATION.as_secs_f32();
+        t.clamp(0.0, 1.0)
+    }
+}
+
+/// The justified rows of a page, kept up to date as the page's list changes.
+pub struct Presenter<K> {
+    /// What was last given: every card of the page.
+    incoming: Vec<Entry<K>>,
+    /// New cards still waiting for their shape, and since when.
+    first_seen: HashMap<K, Instant>,
+    /// The cards in the layout: `incoming` less the ones that wait.
+    entries: Vec<Entry<K>>,
+    items: Vec<Item>,
+    at: HashMap<K, usize>,
+    layout: Layout,
+    /// How many times as high as usual the rows are (the user's thumbnail size).
+    scale: f32,
+    /// What the grid last said about itself: its width, how far the window's top edge is below
+    /// its top edge, and the window's height.
+    width: f32,
+    above: f32,
+    height: f32,
+    /// The rows the window holds as tiles now.
+    held: Range<usize>,
+    /// The cards or the width changed: the window is told again whatever the rows are.
+    dirty: bool,
+    transition: Option<Transition<K>>,
+    lanes: Vec<Option<K>>,
+    lane_of: HashMap<K, usize>,
+    shift: f32,
+}
+
+impl<K: Hash + Eq + Clone> Default for Presenter<K> {
+    fn default() -> Self {
+        Presenter {
+            incoming: Vec::new(),
+            first_seen: HashMap::new(),
+            entries: Vec::new(),
+            items: Vec::new(),
+            at: HashMap::new(),
+            layout: Layout::default(),
+            scale: 1.0,
+            width: 0.0,
+            above: 0.0,
+            height: 0.0,
+            held: 0..0,
+            dirty: false,
+            transition: None,
+            lanes: Vec::new(),
+            lane_of: HashMap::new(),
+            shift: 0.0,
+        }
+    }
+}
+
+impl<K: Hash + Eq + Clone> Presenter<K> {
+    /// The page's cards are these. Returns the model rows of the cards that went away, which the
+    /// caller must keep a copy of until the glide is over (they fade out; see [`Tile::gone`],
+    /// whose `model` counts in this order). Call it before the page's model is changed.
+    pub fn set_entries(&mut self, list: Vec<Entry<K>>, now: Instant) -> Vec<usize> {
+        self.incoming = list;
+        self.settle(now)
+    }
+
+    /// The rows are `scale` times as high as usual (the user picked another size).
+    pub fn set_scale(&mut self, scale: f32) {
+        if (self.scale - scale).abs() > f32::EPSILON {
+            self.scale = scale;
+            self.snap();
+        }
+    }
+
+    /// The grid is `width` wide and the window's top edge is `above` below its top edge.
+    pub fn set_view(&mut self, width: f32, above: f32, height: f32) {
+        if (self.width - width).abs() > f32::EPSILON {
+            self.snap();
+        }
+        self.width = width;
+        self.above = above;
+        self.height = height;
+    }
+
+    /// How tall the whole section is at the size it is laid out for now.
+    pub fn total_height(&self) -> f32 {
+        self.layout.height
+    }
+
+    /// Whether the caller's frame timer should run: tiles are moving, or a card is waiting for
+    /// its shape.
+    pub fn wants_ticks(&self) -> bool {
+        self.transition.is_some() || !self.first_seen.is_empty()
+    }
+
+    /// The page is another page: nothing carries over, and the next cards appear at once.
+    pub fn reset(&mut self) {
+        *self = Presenter {
+            scale: self.scale,
+            width: self.width,
+            above: self.above,
+            height: self.height,
+            ..Presenter::default()
+        };
+    }
+
+    /// Positions are not carried over a change of the layout itself.
+    fn snap(&mut self) {
+        self.transition = None;
+        self.layout = Layout::default();
+        self.dirty = true;
+    }
+
+    fn ensure_layout(&mut self) {
+        if self.entries.is_empty() || self.width < 1.0 {
+            return;
+        }
+        if self.layout.width != self.width || self.layout.rows.is_empty() {
+            if self.layout.width != self.width {
+                self.transition = None;
+            }
+            self.layout = Layout::scaled(&self.items, self.width, self.scale);
+            self.dirty = true;
+        }
+    }
+
+    /// Decides which of the incoming cards are in the layout now, and moves to it.
+    fn settle(&mut self, now: Instant) -> Vec<usize> {
+        self.ensure_layout();
+        let kept = self
+            .incoming
+            .iter()
+            .filter(|e| self.at.contains_key(&e.key))
+            .count();
+        // A change of the same list (cards came, went or changed shape) glides. Something that
+        // shares less than half with what is shown is another list (a chip, a folder): at once.
+        let animate = self.width >= 1.0
+            && !self.entries.is_empty()
+            && !self.layout.rows.is_empty()
+            && kept * 2 >= self.entries.len();
+        let waiting = self
+            .incoming
+            .iter()
+            .filter(|e| !e.ready && !self.at.contains_key(&e.key))
+            .count();
+        let may_wait = animate && waiting <= HOLD_AT_MOST;
+        let live: HashSet<&K> = self.incoming.iter().map(|e| &e.key).collect();
+        self.first_seen
+            .retain(|k, _| live.contains(k) && !self.at.contains_key(k));
+        let mut next = Vec::with_capacity(self.incoming.len());
+        for e in &self.incoming {
+            let shown = self.at.contains_key(&e.key)
+                || e.ready
+                || !may_wait
+                || now >= *self.first_seen.entry(e.key.clone()).or_insert(now) + HOLD;
+            if shown {
+                self.first_seen.remove(&e.key);
+                next.push(e.clone());
+            }
+        }
+        if next == self.entries {
+            return Vec::new();
+        }
+        let departed = if animate {
+            self.glide_to(next, now)
+        } else {
+            self.transition = None;
+            self.adopt(next);
+            Vec::new()
+        };
+        self.dirty = true;
+        departed
+    }
+
+    fn adopt(&mut self, next: Vec<Entry<K>>) {
+        self.items = next.iter().map(|e| e.item).collect();
+        self.at = next
+            .iter()
+            .enumerate()
+            .map(|(i, e)| (e.key.clone(), i))
+            .collect();
+        self.entries = next;
+        self.layout = if self.width >= 1.0 {
+            Layout::scaled(&self.items, self.width, self.scale)
+        } else {
+            Layout::default()
+        };
+    }
+
+    /// Where card `i` of the current cards is drawn at `now`.
+    fn rect_now(&self, i: usize, now: Instant) -> Rect {
+        if let Some(t) = &self.transition
+            && let Some((from, to)) = t.moves.get(&self.entries[i].key)
+        {
+            return from.lerp(*to, ease(t.progress(now)));
+        }
+        self.layout
+            .slot(&self.items, i)
+            .map(|s| Rect::of(&s))
+            .unwrap_or_default()
+    }
+
+    /// How far in a card is at `now` (1 when it is not appearing).
+    fn presence(&self, key: &K, now: Instant) -> f32 {
+        match &self.transition {
+            Some(t) => t
+                .born
+                .get(key)
+                .map_or(1.0, |from| from + (1.0 - from) * ease(t.progress(now))),
+            None => 1.0,
+        }
+    }
+
+    /// The part of the section around the window that is worth moving tiles in.
+    fn reach(&self) -> (f32, f32) {
+        let h = self.height.max(600.0);
+        (self.above - h, self.above + 2.0 * h)
+    }
+
+    fn glide_to(&mut self, next: Vec<Entry<K>>, now: Instant) -> Vec<usize> {
+        let old_keys: Vec<&K> = self.entries.iter().map(|e| &e.key).collect();
+        let new_keys: Vec<&K> = next.iter().map(|e| &e.key).collect();
+        let d = diff(&old_keys, &new_keys);
+        let new_items: Vec<Item> = next.iter().map(|e| e.item).collect();
+        let new_layout = Layout::scaled(&new_items, self.width, self.scale);
+        let new_at: HashMap<K, usize> = next
+            .iter()
+            .enumerate()
+            .map(|(i, e)| (e.key.clone(), i))
+            .collect();
+
+        // The first card in view stays where it is on the screen.
+        let mut shift = 0.0;
+        if self.above > 1.0 && d.in_order {
+            let rows = self.layout.rows_near(self.above, self.above, 0);
+            let first = self
+                .layout
+                .rows
+                .get(rows.start)
+                .map_or(0, |r| r.items.start);
+            let anchor = (first..self.entries.len()).find_map(|o| {
+                let n = *new_at.get(&self.entries[o].key)?;
+                Some((self.rect_now(o, now).y, new_layout.slot(&new_items, n)?.y))
+            });
+            if let Some((was, is)) = anchor {
+                shift = is - was;
+            }
+        }
+        if shift.abs() < 0.5 {
+            shift = 0.0;
+        }
+
+        let (top, bottom) = self.reach();
+        let old_window = self.layout.rows_near(top, bottom, 0);
+        let old_near: Vec<usize> = self
+            .layout
+            .slots(&self.items, old_window)
+            .into_iter()
+            .map(|s| s.index)
+            .collect();
+        let new_window = new_layout.rows_near(top + shift, bottom + shift, 0);
+        let new_near: Vec<usize> = new_layout
+            .slots(&new_items, new_window)
+            .into_iter()
+            .map(|s| s.index)
+            .collect();
+
+        let mut moves: HashMap<K, (Rect, Rect)> = HashMap::new();
+        let mut born: HashMap<K, f32> = HashMap::new();
+        let mut ghosts = Vec::new();
+        let mut departed = Vec::new();
+        let old_at = &self.at;
+        let consider = |o: usize, n: usize, moves: &mut HashMap<K, (Rect, Rect)>| {
+            let key = &self.entries[o].key;
+            let Some(slot) = new_layout.slot(&new_items, n) else {
+                return;
+            };
+            let (from, to) = (self.rect_now(o, now).shifted(shift), Rect::of(&slot));
+            if from != to {
+                moves.insert(key.clone(), (from, to));
+            }
+        };
+        for &o in &old_near {
+            match new_at.get(&self.entries[o].key) {
+                Some(&n) => consider(o, n, &mut moves),
+                None => {
+                    ghosts.push(Ghost {
+                        key: self.entries[o].key.clone(),
+                        rect: self.rect_now(o, now).shifted(shift),
+                        video: self.entries[o].item.video,
+                    });
+                    departed.push(self.entries[o].model);
+                }
+            }
+        }
+        for &n in &new_near {
+            let key = &next[n].key;
+            match old_at.get(key) {
+                Some(&o) if !moves.contains_key(key) => consider(o, n, &mut moves),
+                Some(_) => {}
+                None => {
+                    born.insert(key.clone(), 0.0);
+                }
+            }
+        }
+        // A card still on its way in keeps how far in it was.
+        if let Some(prev) = &self.transition {
+            for key in prev.born.keys().filter(|k| new_at.contains_key(*k)) {
+                let in_now = self.presence(key, now);
+                if in_now < 1.0 {
+                    born.insert(key.clone(), in_now);
+                }
+            }
+        }
+        self.above += shift;
+        self.shift += shift;
+        self.items = new_items;
+        self.at = new_at;
+        self.entries = next;
+        self.layout = new_layout;
+        self.transition =
+            (!moves.is_empty() || !born.is_empty() || !ghosts.is_empty()).then_some(Transition {
+                start: now,
+                moves,
+                born,
+                ghosts,
+            });
+        departed
+    }
+
+    /// What the window must be given at `now`, if anything changed since it was last given.
+    pub fn update(&mut self, now: Instant) -> Option<Frame<K>> {
+        self.settle_waiting(now);
+        self.ensure_layout();
+        if self
+            .transition
+            .as_ref()
+            .is_some_and(|t| t.progress(now) >= 1.0)
+        {
+            // The last frame of the glide is the settled layout.
+            self.transition = None;
+            self.dirty = true;
+        }
+        if self.entries.is_empty() {
+            let had = self.dirty || !self.held.is_empty() || !self.lanes.is_empty();
+            self.layout = Layout::default();
+            self.held = 0..0;
+            self.dirty = false;
+            self.lanes.clear();
+            self.lane_of.clear();
+            return had.then(|| Frame {
+                lanes: Vec::new(),
+                height: 0.0,
+                visible: 0..0,
+                shift: std::mem::take(&mut self.shift),
+            });
+        }
+        if self.width < 1.0 {
+            return None;
+        }
+        let (top, bottom) = (self.above, self.above + self.height.max(0.0));
+        let rows = self.layout.rows_near(top, bottom, BUFFER_ROWS);
+        if !self.dirty && self.transition.is_none() && rows == self.held {
+            return None;
+        }
+        self.dirty = false;
+        self.held = rows.clone();
+
+        let mut tiles: Vec<Tile<K>> = Vec::new();
+        let mut near: HashSet<K> = HashSet::new();
+        let slots = self.layout.slots(&self.items, rows);
+        let e = self
+            .transition
+            .as_ref()
+            .map_or(1.0, |t| ease(t.progress(now)));
+        for s in &slots {
+            let entry = &self.entries[s.index];
+            near.insert(entry.key.clone());
+            let rect = match self
+                .transition
+                .as_ref()
+                .and_then(|t| t.moves.get(&entry.key))
+            {
+                Some((from, to)) => from.lerp(*to, e),
+                None => Rect::of(s),
+            };
+            tiles.push(self.tile(entry, rect, s.video, now));
+        }
+        if let Some(t) = &self.transition {
+            // Cards gliding from or to somewhere outside the rows held, but still near the window.
+            let (reach_top, reach_bottom) = self.reach();
+            for (key, (from, to)) in &t.moves {
+                if near.contains(key) {
+                    continue;
+                }
+                let Some(&i) = self.at.get(key) else { continue };
+                let rect = from.lerp(*to, e);
+                if rect.bottom() >= reach_top && rect.y <= reach_bottom {
+                    tiles.push(self.tile(&self.entries[i], rect, self.items[i].video, now));
+                }
+            }
+            for (g, ghost) in t.ghosts.iter().enumerate() {
+                tiles.push(Tile {
+                    key: ghost.key.clone(),
+                    model: g,
+                    gone: true,
+                    rect: ghost.rect,
+                    video: ghost.video,
+                    alpha: 1.0 - e,
+                    scale: 1.0 - (1.0 - ENTER_SCALE) * e,
+                });
+            }
+        }
+        let visible = self.layout.items_in(top, bottom);
+        let visible = match (self.entries.get(visible.start), visible.end.checked_sub(1)) {
+            (Some(first), Some(last)) if !visible.is_empty() => {
+                first.model..self.entries[last].model + 1
+            }
+            _ => 0..0,
+        };
+        Some(Frame {
+            lanes: self.assign_lanes(tiles),
+            height: self.layout.height,
+            visible,
+            shift: std::mem::take(&mut self.shift),
+        })
+    }
+
+    fn tile(&self, entry: &Entry<K>, rect: Rect, video: bool, now: Instant) -> Tile<K> {
+        let presence = self.presence(&entry.key, now);
+        Tile {
+            key: entry.key.clone(),
+            model: entry.model,
+            gone: false,
+            rect,
+            video,
+            alpha: presence,
+            scale: ENTER_SCALE + (1.0 - ENTER_SCALE) * presence,
+        }
+    }
+
+    /// Cards that waited long enough take their place.
+    fn settle_waiting(&mut self, now: Instant) {
+        if self.first_seen.values().any(|t| now >= *t + HOLD) {
+            self.settle(now);
+        }
+    }
+
+    /// Puts each tile in the lane its card had, and the others in free lanes.
+    fn assign_lanes(&mut self, tiles: Vec<Tile<K>>) -> Vec<Option<Tile<K>>> {
+        let mut lanes: Vec<Option<Tile<K>>> = (0..self.lanes.len()).map(|_| None).collect();
+        let mut rest = Vec::new();
+        for tile in tiles {
+            match self.lane_of.get(&tile.key) {
+                Some(&l) if l < lanes.len() && lanes[l].is_none() => lanes[l] = Some(tile),
+                _ => rest.push(tile),
+            }
+        }
+        for tile in rest {
+            match lanes.iter().position(Option::is_none) {
+                Some(l) => lanes[l] = Some(tile),
+                None => lanes.push(Some(tile)),
+            }
+        }
+        while lanes.last().is_some_and(Option::is_none) {
+            lanes.pop();
+        }
+        self.lanes = lanes
+            .iter()
+            .map(|t| t.as_ref().map(|t| t.key.clone()))
+            .collect();
+        self.lane_of = self
+            .lanes
+            .iter()
+            .enumerate()
+            .filter_map(|(l, k)| Some((k.clone()?, l)))
+            .collect();
+        lanes
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const W: f32 = 1000.0;
+
+    fn entry(key: u32, aspect: f32) -> Entry<u32> {
+        Entry {
+            key,
+            item: Item {
+                aspect,
+                below: 0.0,
+                video: false,
+            },
+            model: key as usize,
+            ready: true,
+        }
+    }
+
+    /// Cards numbered from `range`, all 3:2, `model` counting from the first.
+    fn list(range: Range<u32>) -> Vec<Entry<u32>> {
+        range
+            .enumerate()
+            .map(|(m, k)| Entry {
+                model: m,
+                ..entry(k, 1.5)
+            })
+            .collect()
+    }
+
+    /// A presenter that has been given `cards` and a window `above` pixels down, and its first
+    /// frame.
+    fn presenter(cards: Vec<Entry<u32>>, above: f32) -> (Presenter<u32>, Instant, Frame<u32>) {
+        let t0 = Instant::now();
+        let mut p = Presenter::default();
+        p.set_view(W, above, 600.0);
+        p.set_entries(cards, t0);
+        let first = p.update(t0).expect("the first frame");
+        (p, t0, first)
+    }
+
+    /// `list(0..n)` with `new` put in at `at`, the model rows counted again.
+    fn with(n: u32, at: usize, new: Vec<Entry<u32>>) -> Vec<Entry<u32>> {
+        let mut cards = list(0..n);
+        for (i, c) in new.into_iter().enumerate() {
+            cards.insert(at + i, c);
+        }
+        for (m, c) in cards.iter_mut().enumerate() {
+            c.model = m;
+        }
+        cards
+    }
+
+    fn tile_of(frame: &Frame<u32>, key: u32) -> Option<Tile<u32>> {
+        frame
+            .lanes
+            .iter()
+            .flatten()
+            .find(|t| t.key == key && !t.gone)
+            .cloned()
+    }
+
+    fn after(t0: Instant, ms: u64) -> Instant {
+        t0 + Duration::from_millis(ms)
+    }
+
+    #[test]
+    fn the_diff_tells_new_and_gone_cards_and_whether_the_order_held() {
+        let d = diff(&[1, 2, 3, 4], &[1, 5, 3, 4, 6]);
+        assert_eq!(d.kept, vec![(0, 0), (2, 2), (3, 3)]);
+        assert_eq!(d.born, vec![1, 4]);
+        assert_eq!(d.gone, vec![1]);
+        assert!(d.in_order);
+        // The same cards in another order are kept, but not in order.
+        let d = diff(&[1, 2, 3], &[3, 1, 2]);
+        assert_eq!(d.kept.len(), 3);
+        assert!(d.born.is_empty() && d.gone.is_empty() && !d.in_order);
+        // Front, middle and end insertions, and nothing.
+        assert_eq!(diff(&[1, 2], &[0, 1, 2]).born, vec![0]);
+        assert_eq!(diff(&[1, 2], &[1, 9, 2]).born, vec![1]);
+        assert_eq!(diff(&[1, 2], &[1, 2, 9]).born, vec![2]);
+        assert_eq!(diff(&[1, 2], &[1, 2]), diff(&[1, 2], &[1, 2]));
+        assert!(diff::<u32>(&[], &[]).in_order);
+        assert_eq!(diff(&[1, 2], &[]).gone, vec![0, 1]);
+    }
+
+    #[test]
+    fn the_curve_starts_and_ends_at_rest_and_never_overshoots() {
+        assert_eq!(ease(0.0), 0.0);
+        assert_eq!(ease(1.0), 1.0);
+        assert!((ease(0.5) - 0.5).abs() < 1e-6);
+        assert_eq!(ease(-3.0), 0.0);
+        assert_eq!(ease(7.0), 1.0);
+        let mut last = 0.0;
+        for i in 0..=100 {
+            let v = ease(i as f32 / 100.0);
+            assert!(v >= last && v <= 1.0);
+            last = v;
+        }
+    }
+
+    #[test]
+    fn rects_are_interpolated_in_every_part() {
+        let a = Rect {
+            x: 0.0,
+            y: 10.0,
+            w: 100.0,
+            h: 50.0,
+            below: 0.0,
+        };
+        let b = Rect {
+            x: 200.0,
+            y: 110.0,
+            w: 300.0,
+            h: 150.0,
+            below: 20.0,
+        };
+        assert_eq!(a.lerp(b, 0.0), a);
+        assert_eq!(a.lerp(b, 1.0), b);
+        let m = a.lerp(b, 0.5);
+        assert_eq!(
+            (m.x, m.y, m.w, m.h, m.below),
+            (100.0, 60.0, 200.0, 100.0, 10.0)
+        );
+    }
+
+    #[test]
+    fn an_inserted_card_makes_the_ones_after_it_glide_and_not_jump() {
+        let (mut p, t0, first) = presenter(list(0..30), 0.0);
+        assert!(
+            p.update(after(t0, 1)).is_none(),
+            "nothing changed, nothing to give"
+        );
+        let was = tile_of(&first, 0).unwrap().rect;
+        assert_eq!(was.x, 0.0);
+        // Card 100 arrives in front of everything.
+        let gone = p.set_entries(with(30, 0, vec![entry(100, 1.5)]), after(t0, 10));
+        assert!(gone.is_empty());
+        let start = p.update(after(t0, 10)).unwrap();
+        let mid = p.update(after(t0, 130)).unwrap();
+        let end = p.update(after(t0, 400)).unwrap();
+        // Card 0 was first; it ends up second, and in between it is somewhere between.
+        let (a, b, c) = (
+            tile_of(&start, 0).unwrap().rect,
+            tile_of(&mid, 0).unwrap().rect,
+            tile_of(&end, 0).unwrap().rect,
+        );
+        assert_eq!(a, was, "the glide starts where the card was");
+        assert!(c.x > 0.0);
+        let travelled = (b.x - a.x).abs() + (b.y - a.y).abs();
+        let whole = (c.x - a.x).abs() + (c.y - a.y).abs();
+        assert!(
+            travelled > 0.0 && travelled < whole,
+            "{travelled} of {whole}"
+        );
+        // The new card is on its way in, then in.
+        let (s, e) = (tile_of(&start, 100).unwrap(), tile_of(&end, 100).unwrap());
+        assert!(s.alpha < 0.05 && s.scale < 0.95);
+        assert_eq!((e.alpha, e.scale), (1.0, 1.0));
+        // And the glide is over: no more ticks wanted.
+        assert!(!p.wants_ticks());
+    }
+
+    #[test]
+    fn a_card_keeps_its_lane_while_the_cards_around_it_change() {
+        let (mut p, t0, first) = presenter(list(0..30), 0.0);
+        let lane_of = |f: &Frame<u32>, key: u32| {
+            f.lanes
+                .iter()
+                .position(|t| t.as_ref().is_some_and(|t| t.key == key && !t.gone))
+        };
+        // Lanes were handed out in layout order: card 10 is in lane 10.
+        assert_eq!(lane_of(&first, 10), Some(10));
+        p.set_entries(with(30, 3, vec![entry(100, 1.0)]), after(t0, 5));
+        let f = p.update(after(t0, 5)).unwrap();
+        // After the insertion it still is, although it now stands one place later in the list.
+        assert_eq!(lane_of(&f, 10), Some(10));
+        assert_eq!(f.lanes[10].as_ref().unwrap().model, 11);
+        assert!(lane_of(&f, 100).is_some());
+    }
+
+    #[test]
+    fn a_removed_card_fades_out_where_it_stood_and_is_gone_when_the_glide_ends() {
+        let (mut p, t0, first) = presenter(list(0..30), 0.0);
+        let stood = tile_of(&first, 4).unwrap().rect;
+        let mut cards = list(0..30);
+        cards.remove(4);
+        for (m, c) in cards.iter_mut().enumerate() {
+            c.model = m;
+        }
+        let gone = p.set_entries(cards, after(t0, 20));
+        assert_eq!(
+            gone,
+            vec![4],
+            "the model row of the card, to be copied before it goes"
+        );
+        let f = p.update(after(t0, 20)).unwrap();
+        let ghost = f.lanes.iter().flatten().find(|t| t.gone).unwrap();
+        assert_eq!(ghost.model, 0);
+        assert_eq!(ghost.rect, stood);
+        assert!(ghost.alpha > 0.99);
+        let f = p.update(after(t0, 20 + 120)).unwrap();
+        let ghost = f.lanes.iter().flatten().find(|t| t.gone).unwrap();
+        assert!(ghost.alpha > 0.2 && ghost.alpha < 0.8);
+        let f = p.update(after(t0, 20 + 300)).unwrap();
+        assert!(f.lanes.iter().flatten().all(|t| !t.gone));
+        assert!(!p.wants_ticks());
+    }
+
+    #[test]
+    fn a_new_card_waits_for_its_shape_but_not_for_long() {
+        let (mut p, t0, _) = presenter(list(0..30), 0.0);
+        let height = p.total_height();
+        let waiting = |key: u32, model: usize| Entry {
+            ready: false,
+            model,
+            ..entry(key, 4.0 / 3.0)
+        };
+        let mut cards = list(0..30);
+        cards.push(waiting(100, 30));
+        p.set_entries(cards.clone(), after(t0, 10));
+        // Held out: not in the layout, but the frame timer is wanted.
+        assert!(p.wants_ticks());
+        assert!(p.update(after(t0, 600)).is_none());
+        assert_eq!(p.total_height(), height);
+        // Its shape is known now: it takes its place.
+        cards[30].ready = true;
+        p.set_entries(cards.clone(), after(t0, 700));
+        assert!(p.update(after(t0, 700)).is_some());
+        assert!(p.at.contains_key(&100));
+        // One that is never ready is let in once the wait is over, and not before.
+        cards.push(waiting(101, 31));
+        p.set_entries(cards, after(t0, 1000));
+        assert!(!p.at.contains_key(&101));
+        let hold = HOLD.as_millis() as u64;
+        let _ = p.update(after(t0, 1000 + hold - 50));
+        assert!(!p.at.contains_key(&101));
+        assert!(p.update(after(t0, 1000 + hold + 50)).is_some());
+        assert!(p.at.contains_key(&101));
+    }
+
+    #[test]
+    fn the_first_cards_of_a_page_and_a_different_list_appear_at_once() {
+        let t0 = Instant::now();
+        let mut p: Presenter<u32> = Presenter::default();
+        p.set_view(W, 0.0, 600.0);
+        let mut cards = list(0..20);
+        cards.iter_mut().for_each(|c| c.ready = false);
+        p.set_entries(cards, t0);
+        let f = p.update(t0).unwrap();
+        assert!(!p.wants_ticks());
+        assert!(
+            f.lanes
+                .iter()
+                .flatten()
+                .all(|t| t.alpha == 1.0 && t.scale == 1.0)
+        );
+        // Almost nothing in common with what is shown: another list, no ghosts and no waiting.
+        let mut other = list(100..120);
+        other.iter_mut().for_each(|c| c.ready = false);
+        let gone = p.set_entries(other, after(t0, 50));
+        assert!(gone.is_empty() && !p.wants_ticks());
+        let f = p.update(after(t0, 50)).unwrap();
+        assert!(f.lanes.iter().flatten().all(|t| !t.gone && t.alpha == 1.0));
+    }
+
+    #[test]
+    fn a_page_scrolled_down_keeps_the_card_at_the_top_of_the_view_where_it_was() {
+        // Far enough down that several rows of cards are above the view.
+        let (mut p, t0, before) = presenter(list(0..200), 1200.0);
+        // The first card of the first row that ends below the view's top edge.
+        let anchor = before
+            .lanes
+            .iter()
+            .flatten()
+            .filter(|t| t.rect.bottom() > 1200.0)
+            .min_by(|a, b| a.rect.y.total_cmp(&b.rect.y).then(a.model.cmp(&b.model)))
+            .unwrap()
+            .clone();
+        // Six cards come in at the very top of the list.
+        p.set_entries(with(200, 0, list(1000..1006)), after(t0, 10));
+        let f = p.update(after(t0, 10)).unwrap();
+        assert!(
+            f.shift > 0.0,
+            "the page must move down by what came in above"
+        );
+        // On the screen a card is at its y less how far the page is scrolled. The page moved by
+        // `shift`, so the anchor is where it was when the glide starts and when it ends.
+        let start = tile_of(&f, anchor.key).unwrap();
+        assert!((start.rect.y - f.shift - anchor.rect.y).abs() < 0.01);
+        let end = p.update(after(t0, 500)).unwrap();
+        let last = tile_of(&end, anchor.key).unwrap();
+        assert!((last.rect.y - f.shift - anchor.rect.y).abs() < 0.01);
+        // Taken once.
+        assert_eq!(end.shift, 0.0);
+    }
+
+    #[test]
+    fn a_page_at_the_top_is_not_anchored_and_a_reorder_is_not_either() {
+        let (mut p, t0, _) = presenter(list(0..60), 0.0);
+        p.set_entries(with(60, 0, list(2000..2004)), after(t0, 5));
+        assert_eq!(p.update(after(t0, 5)).unwrap().shift, 0.0);
+        // Scrolled, but the cards were reordered: the view does not run after one card.
+        let (mut p, t0, _) = presenter(list(0..200), 1200.0);
+        let mut cards = list(0..200);
+        cards.reverse();
+        for (m, c) in cards.iter_mut().enumerate() {
+            c.model = m;
+        }
+        p.set_entries(cards, after(t0, 5));
+        assert_eq!(p.update(after(t0, 5)).unwrap().shift, 0.0);
+    }
+
+    #[test]
+    fn a_change_of_width_or_size_is_not_animated() {
+        let (mut p, t0, _) = presenter(list(0..40), 0.0);
+        p.set_view(500.0, 0.0, 600.0);
+        let f = p.update(after(t0, 5)).unwrap();
+        assert!(!p.wants_ticks());
+        assert!(f.lanes.iter().flatten().all(|t| t.alpha == 1.0));
+        p.set_scale(2.0);
+        assert!(p.update(after(t0, 6)).is_some());
+        assert!(!p.wants_ticks());
+    }
+
+    #[test]
+    fn a_second_change_during_a_glide_goes_on_from_where_the_tiles_are() {
+        let (mut p, t0, _) = presenter(list(0..40), 0.0);
+        p.set_entries(with(40, 0, vec![entry(100, 1.5)]), after(t0, 0));
+        let mid = p.update(after(t0, 120)).unwrap();
+        let seen = tile_of(&mid, 5).unwrap().rect;
+        let fresh = tile_of(&mid, 100).unwrap();
+        // Another card comes in before the first glide is over.
+        let mut cards = with(40, 0, vec![entry(100, 1.5)]);
+        cards.insert(0, entry(101, 1.5));
+        for (m, c) in cards.iter_mut().enumerate() {
+            c.model = m;
+        }
+        p.set_entries(cards, after(t0, 120));
+        let again = p.update(after(t0, 120)).unwrap();
+        assert_eq!(tile_of(&again, 5).unwrap().rect, seen);
+        // The first new card does not start over from nothing.
+        let carried = tile_of(&again, 100).unwrap();
+        assert!((carried.alpha - fresh.alpha).abs() < 1e-5 && carried.alpha > 0.05);
+    }
+
+    #[test]
+    fn nothing_is_given_twice_and_an_empty_page_empties_the_window_once() {
+        let (mut p, t0, _) = presenter(list(0..30), 0.0);
+        assert!(p.update(after(t0, 1)).is_none());
+        p.set_entries(Vec::new(), after(t0, 2));
+        let f = p
+            .update(after(t0, 2))
+            .expect("the window still holds the old tiles");
+        assert!(f.lanes.is_empty() && f.height == 0.0 && f.visible.is_empty());
+        assert!(p.update(after(t0, 3)).is_none());
+    }
+
+    #[test]
+    fn a_window_below_the_end_of_the_cards_holds_none() {
+        let (_, _, f) = presenter(list(0..10), 90_000.0);
+        assert!(f.lanes.is_empty() && f.visible.is_empty());
+    }
+}

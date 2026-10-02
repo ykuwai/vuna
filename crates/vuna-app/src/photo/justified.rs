@@ -207,6 +207,25 @@ impl Layout {
         out
     }
 
+    /// Where card `i` goes, if the layout has it.
+    pub fn slot(&self, items: &[Item], i: usize) -> Option<Slot> {
+        let at = self.rows.partition_point(|r| r.items.end <= i);
+        let row = self.rows.get(at).filter(|r| r.items.contains(&i))?;
+        let x: f32 = items[row.items.start..i]
+            .iter()
+            .map(|c| c.aspect * row.h + GAP)
+            .sum();
+        Some(Slot {
+            index: i,
+            x,
+            y: row.y,
+            w: items[i].aspect * row.h,
+            h: row.h,
+            below: row.below,
+            video: items[i].video,
+        })
+    }
+
     /// The cards of the rows that touch the window itself, without the buffer.
     pub fn items_in(&self, top: f32, bottom: f32) -> Range<usize> {
         let rows = self.rows_near(top, bottom, 0);
@@ -460,6 +479,17 @@ mod tests {
         assert_eq!(a.rows.len(), b.rows.len());
         assert!(b.height > a.height);
         assert_eq!(a.rows[0].h, b.rows[0].h);
+    }
+
+    #[test]
+    fn one_card_can_be_looked_up_without_laying_out_its_row() {
+        let items = photos(&[1.5, 1.0, 2.0, 0.5, 1.2, 1.7, 0.8, 1.1, 1.3]);
+        let layout = Layout::new(&items, 700.0);
+        let all = layout.slots(&items, 0..layout.rows.len());
+        for slot in &all {
+            assert_eq!(layout.slot(&items, slot.index), Some(*slot));
+        }
+        assert_eq!(layout.slot(&items, items.len()), None);
     }
 
     #[test]

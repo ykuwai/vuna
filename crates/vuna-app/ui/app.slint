@@ -231,6 +231,8 @@ export component AppWindow inherits Window {
     in property <int> photo-hint;
     in property <[PhotoSlot]> photo-slots;
     in property <length> photo-section-height;
+    // The cards that have just left the page and are fading out (`PhotoSlot.ghost`).
+    in property <[RecentItem]> photo-ghosts;
     in property <bool> library-photos;
     callback set-folder-kinds(int);
     // The folder page's grid is this wide and this much of it is in view: Rust answers with the
@@ -238,6 +240,8 @@ export component AppWindow inherits Window {
     callback grid-viewport(length, length, length);
     // A background scan of a folder's photos wrote its records: the folder is the argument.
     callback photo-scan-done(string);
+    // The frame timer of the grid's tiles gliding to their new places; Rust runs it only while they move.
+    callback photo-anim;
     // The suggestions under the box (D-053): up to five videos, set by Rust for the typed text
     // (`suggest-ready` once they are in), the row picked with ↑ ↓ or the pointer (the row after
     // the videos is "see all results"), and Esc or a click elsewhere having closed the popup
@@ -581,6 +585,7 @@ export component AppWindow inherits Window {
         folder-kinds: root.folder-kinds;
         photo-hint: root.photo-hint;
         photo-slots: root.photo-slots;
+        photo-ghosts: root.photo-ghosts;
         photo-section-height: root.photo-section-height;
         library-photos: root.library-photos;
         set-kinds(k) => {
