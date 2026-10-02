@@ -6,8 +6,8 @@
 //!
 //! * it spawns its own scoped threads to decode grid tiles (one per core), which the rest of
 //!   this crate never does, so the app's thread budget does not cover a HEIC decode;
-//! * a file that carries only an ICC profile and no nclx box comes back unconverted from
-//!   `heif-oxide`; this module then converts with `moxcms` itself. Such a file has no range or
+//! * a file that carries an ICC profile and no nclx box for P3 or BT.2020 comes back unconverted
+//!   from `heif-oxide`; this module then converts with `moxcms` itself. Such a file has no range or
 //!   matrix either, and the decoder reads it as BT.709 limited range;
 //! * it allocates from the sizes in the HEVC parameter sets, and it needs about 17 bytes per
 //!   pixel at peak (12 MP: 200 MB), so the budget is checked here from those sizes, before the
@@ -57,10 +57,14 @@ pub(crate) fn decode(bytes: &[u8], options: &DecodeOptions) -> Result<DecodedIma
         heif_oxide::Pixels::Rgba16(v) => Raster::rgba(v.iter().map(|s| (s >> 8) as u8).collect()),
     };
 
-    // The HEIF decoder converted any nclx colour space; an ICC-only file still needs it.
-    let icc = Some(&scan)
-        .filter(|s| !s.has_nclx && options.to_srgb)
-        .and_then(|s| s.icc.as_deref());
+    // The HEIF decoder converts Display P3 and BT.2020 from the nclx description (the primary
+    // item's, or the first tile's); an ICC profile that nclx did not already handle still needs
+    // converting here, and doing both would convert twice.
+    let converted = matches!(scan.nclx_primaries, Some(9 | 12));
+    let icc = scan
+        .icc
+        .as_deref()
+        .filter(|_| !converted && options.to_srgb);
     let mut image = finish(
         raster,
         (width, height),

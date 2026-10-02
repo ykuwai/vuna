@@ -35,8 +35,10 @@ A few things to know about how it behaves.
 * **HEIC** (feature `heic`, on by default) comes from `heif-oxide`, which applies `irot`, `imir` and
   `clap` and converts an nclx colour space (Display P3) itself, so the pixels come back upright
   and the EXIF orientation is ignored. `ImageInfo::orientation` is the container's. A file with an
-  ICC profile but no nclx box is converted here with moxcms (such a file has no range or matrix,
-  and `heif-oxide` reads it as BT.709 limited range). Not tried on real iPhone files, see "What is
+  ICC profile that no P3 or BT.2020 nclx box covers is converted here with moxcms (the nclx box
+  of the primary item, or of the first grid tile, is what `heif-oxide` uses, so a profile on the
+  grid and nclx on the tiles is converted once). A file with no nclx box at all has no range or
+  matrix, and `heif-oxide` reads it as BT.709 limited range. Not tried on real iPhone files, see "What is
   not verified".
   * The memory is bounded before the decoder runs: the pixel budget is checked against the size in
     the HEVC parameter sets of the primary item (of every tile for a grid), not against `ispe`,

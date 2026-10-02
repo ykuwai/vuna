@@ -230,6 +230,60 @@ fn a_p3_icc_profile_without_nclx_is_converted_by_the_crate() {
     assert!(read_info_bytes(&picture(colr_icc(&profile))).has_icc);
 }
 
+/// The grid item carries the Display P3 ICC profile and the tiles carry the nclx description, a
+/// layout the HEIF decoder reads the colour from the tile for. The picture must be converted
+/// once, not by the decoder and again by the crate.
+fn icc_on_the_grid_nclx_on_the_tiles(with_thumbnail: bool) -> Vec<u8> {
+    let profile = moxcms::ColorProfile::new_display_p3().encode().unwrap();
+    let tiles: Vec<Item> = (0..4)
+        .map(|i| {
+            hevc_picture(2 + i, &stream(&format!("tile{i}_8")), 64, 64)
+                .hidden()
+                .prop(true, p3_nclx())
+        })
+        .collect();
+    let mut items = vec![
+        Item::new(1, b"grid", grid_payload(2, 2, 128, 128))
+            .prop(false, ispe(128, 128))
+            .prop(true, colr_icc(&profile)),
+    ];
+    items.extend(tiles);
+    let mut refs: Vec<Ref> = vec![(*b"dimg", 1, vec![2, 3, 4, 5])];
+    if with_thumbnail {
+        items.push(hevc_picture(6, &stream("thumb32_8"), 32, 32).hidden());
+        refs.push((*b"thmb", 6, vec![1]));
+    }
+    build(&items, 1, &refs)
+}
+
+#[test]
+fn a_profile_on_the_grid_and_nclx_on_the_tiles_is_converted_once() {
+    let once = decode(&single(8, p3_nclx(), vec![]));
+    let img = decode(&icc_on_the_grid_nclx_on_the_tiles(false));
+    let worst = img
+        .rgba
+        .iter()
+        .zip(&once.rgba)
+        .map(|(a, b)| a.abs_diff(*b))
+        .max()
+        .unwrap();
+    assert!(
+        worst <= 10,
+        "converted twice? differs from one conversion by {worst}"
+    );
+    assert!(!img.color_converted);
+    // The thumbnail has no colour box of its own and gets the same treatment.
+    let t = placeholder(&icc_on_the_grid_nclx_on_the_tiles(true)).expect("a placeholder");
+    let reference = px(&once.rgba, 128, 128, 0.25, 0.25);
+    let got = px(&t.rgba, t.width, t.height, 0.25, 0.25);
+    assert!(
+        got.iter()
+            .zip(&reference)
+            .all(|(a, b)| a.abs_diff(*b) <= 12),
+        "{got:?} {reference:?}"
+    );
+}
+
 #[test]
 fn rotation_and_mirror_come_from_the_container_not_from_exif() {
     // The Exif tag says "rotate 90 clockwise" (6). The container says nothing, or something

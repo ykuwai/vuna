@@ -24,9 +24,10 @@ pub(crate) struct HeifScan {
     pub orientation: Orientation,
     /// An embedded ICC profile (`colr` of type `prof` or `rICC`) of the primary item.
     pub icc: Option<Vec<u8>>,
-    /// A `colr` of type `nclx` is on the primary item, which `heif-oxide` uses for its own
-    /// sRGB conversion.
-    pub has_nclx: bool,
+    /// The colour primaries of the `nclx` description the HEIF decoder will use: the primary
+    /// item's `colr`, or the first grid tile's when the primary has none (as `heif-oxide`
+    /// reads it). The decoder converts primaries 12 (Display P3) and 9 (BT.2020) itself.
+    pub nclx_primaries: Option<u16>,
     /// The TIFF block of the Exif item, starting at the byte order mark.
     pub exif_tiff: Option<Vec<u8>>,
     /// Pixels the decoder will allocate for: the coded size from the SPS of the primary item,
@@ -181,7 +182,6 @@ pub(crate) fn scan<R: Read + Seek>(reader: &mut R) -> Option<HeifScan> {
                     });
                 }
                 b"colr" => match payload.get(..4) {
-                    Some(b"nclx") => scan.has_nclx = true,
                     Some(b"prof") | Some(b"rICC") => {
                         scan.icc = payload
                             .get(4..)
@@ -219,6 +219,26 @@ pub(crate) fn scan<R: Read + Seek>(reader: &mut R) -> Option<HeifScan> {
     let kind_of = |id: u32| items.iter().find(|(i, _)| *i == id).map(|(_, k)| *k);
     if let Some(primary) = primary {
         (scan.coded_pixels, scan.coded_pictures) = coded_size(primary, &items, &refs, &props_of);
+        let nclx_of = |id: u32| {
+            props_of(id)
+                .into_iter()
+                .find(|(kind, p)| kind == b"colr" && p.get(..4) == Some(b"nclx"))
+                .map(|(_, p)| p.to_vec())
+        };
+        let first_tile = refs
+            .iter()
+            .find(|(kind, from, _)| kind == b"dimg" && *from == primary)
+            .and_then(|(_, _, to)| to.first().copied());
+        if let Some(nclx) = nclx_of(primary).or_else(|| first_tile.and_then(nclx_of)) {
+            scan.nclx_primaries = nclx.get(4..6).map(|b| u16::from_be_bytes([b[0], b[1]]));
+            let listed = scan
+                .primary_boxes
+                .iter()
+                .any(|(kind, p)| kind == b"colr" && p.get(..4) == Some(b"nclx"));
+            if !listed {
+                scan.primary_boxes.push((*b"colr", nclx));
+            }
+        }
         if let Some(iloc) = find(&top, b"iloc") {
             let thumb = refs
                 .iter()
@@ -812,7 +832,7 @@ mod tests {
         assert_eq!((scan.width, scan.height), (4032, 3024));
         assert_eq!(scan.orientation, Orientation::Rotate270);
         assert_eq!(scan.icc.as_deref(), Some(&b"ICCDATA"[..]));
-        assert!(!scan.has_nclx);
+        assert_eq!(scan.nclx_primaries, None);
         assert_eq!(scan.exif_tiff.as_deref(), Some(&b"MM\0*\0\0\0\x08"[..]));
     }
 
