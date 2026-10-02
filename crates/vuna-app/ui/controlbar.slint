@@ -10,6 +10,9 @@ import { Tip, KeyHints } from "tip.slint";
 export component ControlBar inherits Rectangle {
     in property <bool> controls-visible: true;
     in property <bool> paused: true;
+    // There is a video before and after this one in its folder or playlist.
+    in property <bool> has-prev;
+    in property <bool> has-next;
     in property <float> progress;
     in property <string> time-text;
     in property <string> chapter-title;
@@ -34,6 +37,8 @@ export component ControlBar inherits Rectangle {
     callback focus-keys;
     callback video-clicked;
     callback toggle-pause;
+    callback prev-video;
+    callback next-video;
     callback toggle-mute;
     callback toggle-autoplay;
     callback toggle-subtitles;
@@ -43,6 +48,11 @@ export component ControlBar inherits Rectangle {
     callback seek-hover(float);
     callback commit-seek(float);
     pure callback describe-position(float) -> string;
+
+    // Previous and next show from this width up; the 88px they add to the left group is taken off
+    // the width the other thresholds below read, so they drop out exactly as they did before.
+    property <bool> skips: root.width >= 600px;
+    property <length> room: root.skips ? root.width - 88px : root.width;
 
     height: 120px;
     opacity: root.controls-visible ? 1 : 0;
@@ -87,36 +97,63 @@ export component ControlBar inherits Rectangle {
         spacing: Theme.gap-m;
         alignment: stretch;
 
-        // Play/pause: its own circle.
+        // Previous, play/pause and next in one pill (YouTube's order). The two skips drop on
+        // narrow bars, leaving play/pause as its own circle.
         Rectangle {
             horizontal-stretch: 0;
-            width: 40px;
+            preferred-width: transport.preferred-width;
             border-radius: self.height / 2;
             background: Theme.over-plate;
-            IconButton {
-                icon: root.paused ? Icons.play : Icons.pause;
-                icon-size: 30px;
-                label: root.paused ? @tr("Play") : @tr("Pause");
-                key: KeyHints.play-pause;
-                clicked => {
-                    root.toggle-pause();
-                    root.focus-keys();
+            transport := HorizontalLayout {
+                if root.skips: IconButton {
+                    button-width: 44px;
+                    icon: Icons.skip-previous;
+                    icon-size: 26px;
+                    enabled: root.has-prev;
+                    label: @tr("Previous video");
+                    key: KeyHints.prev-video;
+                    clicked => {
+                        root.prev-video();
+                        root.focus-keys();
+                    }
+                }
+                IconButton {
+                    icon: root.paused ? Icons.play : Icons.pause;
+                    icon-size: 30px;
+                    label: root.paused ? @tr("Play") : @tr("Pause");
+                    key: KeyHints.play-pause;
+                    clicked => {
+                        root.toggle-pause();
+                        root.focus-keys();
+                    }
+                }
+                if root.skips: IconButton {
+                    button-width: 44px;
+                    icon: Icons.skip-next;
+                    icon-size: 26px;
+                    enabled: root.has-next;
+                    label: @tr("Next video");
+                    key: KeyHints.next-video;
+                    clicked => {
+                        root.next-video();
+                        root.focus-keys();
+                    }
                 }
             }
         }
         // Volume: a pill whose slider opens inside it on hover.
         Rectangle {
             // Dropped on very narrow bars so the groups never overlap.
-            visible: root.width >= 340px;
+            visible: root.room >= 340px;
             horizontal-stretch: 0;
-            min-width: root.width >= 340px ? volume.min-width : 0px;
-            max-width: root.width >= 340px ? 10000px : 0px;
-            preferred-width: root.width >= 340px ? volume.preferred-width : 0px;
+            min-width: root.room >= 340px ? volume.min-width : 0px;
+            max-width: root.room >= 340px ? 10000px : 0px;
+            preferred-width: root.room >= 340px ? volume.preferred-width : 0px;
             border-radius: self.height / 2;
             background: Theme.over-plate;
             volume := VolumeControl {
                 // The slider's 72px would not fit beside the right group below this.
-                can-open: root.width >= 560px;
+                can-open: root.room >= (root.skips ? 620px : 560px);
                 volume: root.volume;
                 muted: root.muted;
                 toggle-mute => {
@@ -133,7 +170,7 @@ export component ControlBar inherits Rectangle {
             background: Theme.over-plate;
             time-row := HorizontalLayout {
                 padding-left: 16px;
-                padding-right: root.chapter-title != "" && root.width >= 600px ? 6px : 16px;
+                padding-right: root.chapter-title != "" && root.room >= 600px ? 6px : 16px;
                 spacing: 0px;
                 Text {
                     horizontal-stretch: 0;
@@ -143,7 +180,7 @@ export component ControlBar inherits Rectangle {
                     font-weight: 500;
                     vertical-alignment: center;
                 }
-                if root.chapter-title != "" && root.width >= 600px: Rectangle {
+                if root.chapter-title != "" && root.room >= 600px: Rectangle {
                     horizontal-stretch: 0;
                     preferred-width: chapter-row.preferred-width + 4px;
                     chapter-row := HorizontalLayout {
@@ -205,14 +242,14 @@ export component ControlBar inherits Rectangle {
                 padding-left: 4px;
                 padding-right: 4px;
                 spacing: 0px;
-                if root.width >= 520px: AutoplaySwitch {
+                if root.room >= 520px: AutoplaySwitch {
                     on: root.autoplay;
                     clicked => {
                         root.toggle-autoplay();
                         root.focus-keys();
                     }
                 }
-                if root.width >= 480px: IconButton {
+                if root.room >= 480px: IconButton {
                     button-width: 48px;
                     icon: Icons.folder;
                     label: root.panel-open && root.panel-tab == 0 ? @tr("Close videos in the same folder") : @tr("Show videos in the same folder");
@@ -227,7 +264,7 @@ export component ControlBar inherits Rectangle {
                         root.focus-keys();
                     }
                 }
-                if root.width >= 440px: IconButton {
+                if root.room >= 440px: IconButton {
                     button-width: 48px;
                     icon: Icons.list;
                     label: root.panel-open && root.panel-tab == 1 ? @tr("Close the chapter list") : @tr("Show the chapter list");
@@ -241,7 +278,7 @@ export component ControlBar inherits Rectangle {
                         root.focus-keys();
                     }
                 }
-                if root.has-subtitles && root.width >= 400px: IconButton {
+                if root.has-subtitles && root.room >= 400px: IconButton {
                     button-width: 48px;
                     icon: root.subtitles-on ? Icons.cc-on : Icons.cc-off;
                     label: root.subtitles-on ? @tr("Subtitles off") : @tr("Subtitles on");

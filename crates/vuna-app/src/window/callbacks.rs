@@ -39,6 +39,12 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     on!(app, ui.on_palette_closed, |a| a.palette_close());
     on_ref!(app, ui.on_toggle_pause, |a| a
         .apply(PlayerCommand::TogglePause));
+    on!(app, ui.on_prev_video, |a| {
+        a.open_sibling(-1);
+    });
+    on!(app, ui.on_next_video, |a| {
+        a.open_sibling(1);
+    });
     on!(app, ui.on_toggle_fullscreen, |a| a.toggle_fullscreen());
     // Clicking the video: wait briefly to see whether it becomes a double click, so a
     // double click only toggles full screen and never pauses the video.

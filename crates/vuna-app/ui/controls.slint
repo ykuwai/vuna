@@ -33,7 +33,10 @@ export component IconButton inherits Rectangle {
     in property <int> count;
     // Which side of the button its tip opens on (see Tip.side).
     in property <int> tip-side: 1;
-    callback clicked <=> ta.clicked;
+    // A button that cannot act now stays in place, dimmed, and swallows the click so it never
+    // reaches the video behind it.
+    in property <bool> enabled: true;
+    callback clicked;
     out property <bool> hovered: ta.has-hover;
 
     in property <length> button-width: 40px;
@@ -43,13 +46,14 @@ export component IconButton inherits Rectangle {
 
     PlateHighlight {
         lit: root.active;
-        pressed: ta.pressed;
-        hovered: ta.has-hover;
+        pressed: ta.pressed && root.enabled;
+        hovered: ta.has-hover && root.enabled;
     }
 
     HorizontalLayout {
         alignment: center;
         spacing: Theme.gap-xs;
+        opacity: root.enabled ? 1 : 0.35;
         Icon {
             source: root.icon;
             size: root.icon-size;
@@ -65,11 +69,17 @@ export component IconButton inherits Rectangle {
         }
     }
     ta := ClickArea {
+        mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
+        clicked => {
+            if root.enabled {
+                root.clicked();
+            }
+        }
     }
 
     Tip {
         hover: ta.has-hover;
-        pressed: ta.pressed;
+        pressed: ta.pressed && root.enabled;
         text: root.label;
         key: root.key;
         side: root.tip-side;

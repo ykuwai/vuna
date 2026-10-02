@@ -529,24 +529,32 @@ impl App {
 
     /// Videos in the current folder and the index of the current one.
     pub fn siblings(&self) -> (Vec<PathBuf>, Option<usize>) {
+        self.with_siblings(|files, index| (files.to_vec(), index))
+    }
+
+    /// Whether the current video has one before it and one after it in [`App::siblings`] order,
+    /// without copying the list (the controls ask on every refresh).
+    pub fn sibling_ends(&self) -> (bool, bool) {
+        self.with_siblings(|files, index| {
+            index.map_or((false, false), |i| (i > 0, i + 1 < files.len()))
+        })
+    }
+
+    fn with_siblings<R>(&self, f: impl FnOnce(&[PathBuf], Option<usize>) -> R) -> R {
         // Started from a playlist: its videos, in the playlist's own order (D-060).
         if let Some(ctx) = &self.tab().context
             && let Some(i) = self
                 .current_path()
                 .and_then(|c| ctx.paths.iter().position(|p| *p == c))
         {
-            return (ctx.paths.clone(), Some(i));
+            return f(&ctx.paths, Some(i));
         }
-        let files = self
-            .folder
-            .locked()
-            .as_ref()
-            .map(|(_, f)| f.clone())
-            .unwrap_or_default();
+        let guard = self.folder.locked();
+        let files = guard.as_ref().map_or(&[][..], |(_, f)| f.as_slice());
         let index = self
             .current_path()
             .and_then(|c| files.iter().position(|f| *f == c));
-        (files, index)
+        f(files, index)
     }
 
     /// The user (keys, the speed menu) or an assistant changed the speed of tab `index`: it

@@ -99,6 +99,9 @@ fn sync_transport(
 ) {
     let duration = st.duration();
     ui.set_has_media(app.has_media());
+    let (has_prev, has_next) = app.sibling_ends();
+    ui.set_has_prev(has_prev);
+    ui.set_has_next(has_next);
 
     ui.set_paused(st.paused || st.eof);
     ui.set_progress(if duration > 0.0 {
