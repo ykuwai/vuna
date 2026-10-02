@@ -825,18 +825,45 @@ impl HomeData {
     }
 
     /// Gives the photos of the page's list what a scan found in their files. `row_of` says where
-    /// a photo is in the list. A result counts only for the file it was read from: the size and
-    /// time must still be those of the listing. Returns the rows that changed.
+    /// a photo is in the list as the window last laid it out; a photo it does not place there
+    /// (the list was read again, with new files, and the scan of those finished before the
+    /// window took the new list) is looked for by its path. A result counts only for the file it
+    /// was read from: the size and time must still be those of the listing. Returns the rows
+    /// that changed.
     pub fn apply_scanned(
         &mut self,
         scanned: &[crate::photo::scan::Scanned],
         row_of: impl Fn(&Path) -> Option<usize>,
     ) -> Vec<usize> {
+        let mut by_path: Option<HashMap<&Path, usize>> = None;
+        let found: Vec<(usize, &crate::photo::scan::Scanned)> = scanned
+            .iter()
+            .filter_map(|s| {
+                let row = row_of(&s.path)
+                    .filter(|r| self.page_videos.get(*r).is_some_and(|e| e.path == s.path))
+                    .or_else(|| {
+                        by_path
+                            .get_or_insert_with(|| {
+                                self.page_videos
+                                    .iter()
+                                    .enumerate()
+                                    .map(|(i, e)| (e.path.as_path(), i))
+                                    .collect()
+                            })
+                            .get(s.path.as_path())
+                            .copied()
+                    })?;
+                Some((row, s))
+            })
+            .collect();
+        if by_path.is_some() {
+            tracing::debug!(
+                scanned = scanned.len(),
+                "scanned photos placed by their path"
+            );
+        }
         let mut rows = Vec::new();
-        for s in scanned {
-            let Some(row) = row_of(&s.path) else {
-                continue;
-            };
+        for (row, s) in found {
             let Some(e) = self.page_videos.get_mut(row) else {
                 continue;
             };
@@ -2125,6 +2152,44 @@ mod tests {
         assert_eq!(data.page_videos[1].photo.width, 0);
         // The same result again changes nothing.
         assert!(data.apply_scanned(&[found("a.jpg", 10, 1)], at).is_empty());
+    }
+
+    /// Files added while the page is open: the list is read again and the new photos are
+    /// scanned, which can end before the window has laid out the new list. Their results must
+    /// still reach them, or their cards keep the guessed shape until something else changes.
+    #[test]
+    fn scanned_photos_the_window_has_not_placed_yet_are_found_by_their_path() {
+        let mut data = HomeData::default();
+        let listed = |name: &str| VideoEntry {
+            kind: EntryKind::Photo,
+            photo: PhotoFacts::listed(10, 1),
+            ..VideoEntry::bare(Path::new(&format!("/p/{name}")))
+        };
+        let found = |name: &str| crate::photo::scan::Scanned {
+            path: PathBuf::from(format!("/p/{name}")),
+            facts: PhotoFacts {
+                width: 1920,
+                height: 1080,
+                scanned: true,
+                ..PhotoFacts::listed(10, 1)
+            },
+        };
+        // The new list, with b.jpg and d.jpg added.
+        data.page_videos = ["a.jpg", "b.jpg", "c.jpg", "d.jpg"].map(listed).to_vec();
+        // Where the window still places the photos: the old list of a and c.
+        let old_rows = |path: &Path| ["a.jpg", "c.jpg"].iter().position(|n| path.ends_with(n));
+        let rows = data.apply_scanned(&[found("b.jpg"), found("c.jpg"), found("d.jpg")], old_rows);
+        // c.jpg was row 1 of the old list and is row 2 now; b and d were in no row.
+        assert_eq!(rows, vec![1, 2, 3]);
+        for e in &data.page_videos[1..] {
+            assert_eq!(
+                (e.photo.width, e.photo.height),
+                (1920, 1080),
+                "{:?}",
+                e.path
+            );
+        }
+        assert_eq!(data.page_videos[0].photo.width, 0);
     }
 
     #[test]
