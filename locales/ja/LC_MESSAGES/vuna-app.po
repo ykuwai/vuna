@@ -2666,8 +2666,8 @@ msgid "In a new tab"
 msgstr "タブで開く"
 
 msgctxt "Preferences"
-msgid "A click on a photo opens it over the page and Esc takes you back. A middle click or Ctrl+click always opens a tab."
-msgstr "写真をクリックするとページの上に重ねて開き、Esc で元の画面に戻れます。中クリックや Ctrl+クリックは、いつも新しいタブで開きます。"
+msgid "A click on a photo opens it over the page and Esc takes you back. A middle click always opens a tab."
+msgstr "写真をクリックするとページの上に重ねて開き、Esc で元の画面に戻れます。中クリックは、いつも新しいタブで開きます。"
 
 msgctxt "PhotoView"
 msgid "Close"
