@@ -64,8 +64,10 @@ impl ExportJob {
                     },
                     &flag,
                 );
-                if let Err(err) = &result {
-                    tracing::warn!("video export failed: {err}");
+                match &result {
+                    Err(ExportError::Cancelled) => tracing::info!("video export stopped"),
+                    Err(err) => tracing::warn!("video export failed: {err}"),
+                    Ok(_) => {}
                 }
                 lock(&out).result = Some(result);
                 wake();
