@@ -280,6 +280,8 @@ enum Why {
     MacRemap,
     /// Shift is not part of a chord for a symbol (`<` `?` `+` ...): Ctrl+Shift+, is Ctrl+,.
     ShiftOnSymbol,
+    /// The keys that scroll a page (D-127) are new: the old cascade did nothing with them.
+    Scrolling,
 }
 
 /// Whether the difference between the old and the new answer is one of the deliberate ones,
@@ -294,6 +296,21 @@ fn allowed(
     new: Class,
 ) -> Option<Why> {
     let mac = map.mac();
+    if old == Class::Unhandled
+        && matches!(
+            new,
+            Class::Act(
+                Action::ScrollPageUp
+                    | Action::ScrollPageDown
+                    | Action::ScrollTop
+                    | Action::ScrollBottom
+                    | Action::ScrollLineUp
+                    | Action::ScrollLineDown
+            )
+        )
+    {
+        return Some(Why::Scrolling);
+    }
     if meta && !mac {
         // The Super key is no modifier of ours: the key does nothing (or the gates answer).
         return matches!(new, Class::Unhandled | Class::Swallow | Class::Escape)

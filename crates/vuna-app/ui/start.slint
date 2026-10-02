@@ -19,6 +19,7 @@ import { ListPage } from "listpage.slint";
 import { SearchPage } from "searchpage.slint";
 import { RoundIconButton } from "buttons.slint";
 import { Scrollbar } from "scrollbar.slint";
+import { ScrollKeys } from "scrollkeys.slint";
 
 export component StartScreen inherits Rectangle {
     in-out property <int> page;               // 0 Home, 1 History, 2 Folder, 3 Favorites, 4 Playlist, 5 Library, 6 Search, 7 Duplicates
@@ -140,6 +141,33 @@ export component StartScreen inherits Rectangle {
     function keep-in-range() {
         flick.content-y = max(-max(0px, flick.content-height - flick.height), min(0px, flick.content-y));
     }
+    // Keyboard scrolling (D-127). The move glides for a moment, and a key pressed meanwhile goes
+    // on from where the glide is headed, not from where it has got to.
+    property <bool> gliding;
+    property <bool> glide-live;
+    property <length> glide-goal;
+    glide-end := Timer {
+        interval: 240ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            root.glide-live = false;
+        }
+    }
+    property <int> scroll-serial: ScrollKeys.serial;
+    changed scroll-serial => {
+        if ScrollKeys.target == 0 {
+            let from = root.glide-live ? root.glide-goal : flick.content-y;
+            let to = ScrollKeys.to(from, flick.height, flick.content-height);
+            root.glide-goal = to;
+            root.glide-live = true;
+            glide-end.running = false;
+            glide-end.running = true;
+            root.gliding = !WindowResize.active;
+            flick.content-y = to;
+            root.gliding = false;
+        }
+    }
     function restore() {
         flick.content-y = max(-max(0px, flick.content-height - flick.height), min(0px, root.restore-y));
     }
@@ -191,6 +219,7 @@ export component StartScreen inherits Rectangle {
             // Wheel scrolling only: drag detection delays presses and swallows quick clicks.
             interactive: false;
             content-height: page-col.preferred-height;
+            animate content-y { duration: root.gliding ? 180ms : 0ms; easing: Ease.standard; }
             changed viewport-height => {
                 root.keep-in-range();
             }

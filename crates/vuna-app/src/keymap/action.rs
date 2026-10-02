@@ -101,6 +101,12 @@ named_enum! {
         PhotoCopy = "photo-copy",
         PhotoOpenExternal = "photo-open-external",
         PhotoReveal = "photo-reveal",
+        ScrollPageUp = "scroll-page-up",
+        ScrollPageDown = "scroll-page-down",
+        ScrollTop = "scroll-top",
+        ScrollBottom = "scroll-bottom",
+        ScrollLineUp = "scroll-line-up",
+        ScrollLineDown = "scroll-line-down",
     }
 }
 
@@ -255,7 +261,15 @@ impl Action {
             | A::PhotoCopy
             | A::PhotoOpenExternal
             | A::PhotoReveal => Scope::Photo,
-            A::HistoryBack | A::HistoryForward | A::FolderUp => Scope::Browse,
+            A::HistoryBack
+            | A::HistoryForward
+            | A::FolderUp
+            | A::ScrollPageUp
+            | A::ScrollPageDown
+            | A::ScrollTop
+            | A::ScrollBottom
+            | A::ScrollLineUp
+            | A::ScrollLineDown => Scope::Browse,
             a if a.family() == Some(Family::SeekPercent) => Scope::Video,
             _ => Scope::Global,
         }
@@ -306,7 +320,13 @@ impl Action {
             | A::ZoomOut
             | A::ZoomReset
             | A::SidebarToggle
-            | A::ThemeToggle => Group::Screen,
+            | A::ThemeToggle
+            | A::ScrollPageUp
+            | A::ScrollPageDown
+            | A::ScrollTop
+            | A::ScrollBottom
+            | A::ScrollLineUp
+            | A::ScrollLineDown => Group::Screen,
             A::PhotoNext
             | A::PhotoPrev
             | A::PhotoFirst
@@ -479,6 +499,12 @@ impl Action {
             A::PhotoCopy => &["C"],
             A::PhotoOpenExternal => &["Shift+O"],
             A::PhotoReveal => &["Shift+E"],
+            A::ScrollPageUp => &["PageUp", "Shift+Space"],
+            A::ScrollPageDown => &["PageDown", "Space"],
+            A::ScrollTop => &["Home"],
+            A::ScrollBottom => &["End"],
+            A::ScrollLineUp => &["Up"],
+            A::ScrollLineDown => &["Down"],
             A::SpeedNormal | A::ShortcutsEdit => &[],
             digit => {
                 return match (digit.family(), digit.digit()) {

@@ -7,6 +7,7 @@ import { PillButton, PillKind, RoundIconButton } from "buttons.slint";
 import { ModalSheet } from "modal.slint";
 import { ShortcutsPane, ShortcutState } from "shortcuts.slint";
 import { PaneScrollbar } from "panescroll.slint";
+import { ScrollKeys } from "scrollkeys.slint";
 
 export struct AccentChoice {
     name: string,
@@ -653,6 +654,13 @@ export component Preferences inherits ModalSheet {
                 vertical-stretch: 1;
                 max-height: 100000px;
                 clip: true;
+                // Keyboard scrolling (D-127). The shortcuts category has its own list.
+                property <int> scroll-serial: ScrollKeys.serial;
+                changed scroll-serial => {
+                    if ScrollKeys.target == 1 && root.open {
+                        root.pane-y = ScrollKeys.to(root.pane-y, pane.height, pane.content-height);
+                    }
+                }
                 pane := Flickable {
                     content-height: col.preferred-height;
                     content-y <=> root.pane-y;

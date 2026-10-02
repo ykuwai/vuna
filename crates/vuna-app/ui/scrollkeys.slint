@@ -1,0 +1,27 @@
+// Keyboard scrolling (the scroll-* actions of the keymap). Rust says which area the keys are for
+// and which key it was, by bumping `serial`; the area that owns the target reacts in a
+// `changed serial` handler and moves itself with `to`.
+
+export global ScrollKeys {
+    // 0 the page, 1 the settings sheet, 2 the shortcut sheet.
+    in-out property <int> target;
+    // 0 page up, 1 page down, 2 top, 3 bottom, 4 line up, 5 line down.
+    in-out property <int> kind;
+    in-out property <int> serial;
+
+    // How far a page and a line move, as a share of the view and in pixels.
+    out property <float> page-share: 0.9;
+    out property <length> line: 56px;
+
+    // Where an area at `y` (zero or negative) goes for the pending key, kept inside the content.
+    public pure function to(y: length, view: length, content: length) -> length {
+        return clamp(
+            root.kind == 0 ? y + view * root.page-share
+            : root.kind == 1 ? y - view * root.page-share
+            : root.kind == 2 ? 0px
+            : root.kind == 3 ? -(content - view)
+            : root.kind == 4 ? y + root.line
+            : y - root.line,
+            -max(0px, content - view), 0px);
+    }
+}

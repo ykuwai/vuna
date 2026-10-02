@@ -26,6 +26,7 @@ mod photos;
 mod playlists;
 mod queue;
 mod rename;
+pub(crate) mod scroll;
 mod search;
 mod shortcuts;
 mod sibling_thumbs;
