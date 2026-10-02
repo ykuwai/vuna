@@ -326,7 +326,7 @@ impl Library {
     }
 
     /// Drops the scans of files that no longer exist, and the provisional photo ids nothing
-    /// refers to any more (no path, no favorite, no playlist). A file that cannot be inspected
+    /// refers to any more (no path, no favorite, no playlist, no not-interested mark). A file that cannot be inspected
     /// for another reason (a drive that is not mounted) is kept. Files are checked without
     /// holding the lock; only database rows change. Returns how many scans were removed.
     pub fn prune_image_scans(&self) -> Result<usize> {
@@ -349,7 +349,8 @@ impl Library {
                  WHERE provisional = 1
                    AND NOT EXISTS (SELECT 1 FROM media_path p WHERE p.media = media.id)
                    AND NOT EXISTS (SELECT 1 FROM favorite f WHERE f.media = media.id)
-                   AND NOT EXISTS (SELECT 1 FROM playlist_item i WHERE i.media = media.id)",
+                   AND NOT EXISTS (SELECT 1 FROM playlist_item i WHERE i.media = media.id)
+                   AND NOT EXISTS (SELECT 1 FROM not_interested n WHERE n.media = media.id)",
                 [],
             )
             .db()?;
@@ -368,6 +369,10 @@ impl Library {
     /// for another content (a different size, or a provisional id of another modification time)
     /// is detached from that row. The size and dimensions of a valid `image_scan` row are
     /// copied to `media.width` and `media.height`.
+    ///
+    /// A provisional id depends on the modification time, so touching the file gives it a new
+    /// one: what the user attached to the old provisional id (favorite, playlists) is moved to the
+    /// new id in the same transaction.
     pub fn record_view_image(&self, path: &Path) -> Result<MediaId> {
         let meta = std::fs::metadata(path)?;
         if !meta.is_file() {
@@ -405,19 +410,25 @@ impl Library {
             let media = match same {
                 Some(media) => media,
                 None => {
-                    for (id, _) in &known {
-                        tx.execute(
-                            "DELETE FROM media_path WHERE media = ?1 AND path = ?2",
-                            params![id, key],
-                        )
-                        .db()?;
-                    }
                     tx.execute(
                         "INSERT OR IGNORE INTO media (id, first_seen, kind, provisional)
                          VALUES (?1, ?2, ?3, 1)",
                         params![wanted.as_str(), now, StoredKind::Image.id()],
                     )
                     .db()?;
+                    for (id, provisional) in &known {
+                        if *provisional && id != wanted.as_str() {
+                            // The same photo under an older modification time: what the user
+                            // attached to it follows to the new id.
+                            move_attachments(tx, id, wanted.as_str())?;
+                        } else {
+                            tx.execute(
+                                "DELETE FROM media_path WHERE media = ?1 AND path = ?2",
+                                params![id, key],
+                            )
+                            .db()?;
+                        }
+                    }
                     wanted
                 }
             };
@@ -529,41 +540,7 @@ impl Library {
                 [old, new],
             )
             .db()?;
-            tx.execute(
-                "INSERT INTO media_path (media, path, last_seen, seq, watched)
-                 SELECT ?2, path, last_seen, seq, watched FROM media_path WHERE media = ?1
-                 ON CONFLICT (media, path) DO UPDATE SET
-                     last_seen = MAX(media_path.last_seen, excluded.last_seen),
-                     seq = MAX(media_path.seq, excluded.seq),
-                     watched = MAX(media_path.watched, excluded.watched)",
-                [old, new],
-            )
-            .db()?;
-            tx.execute(
-                "INSERT OR IGNORE INTO favorite (media, created_at)
-                 SELECT ?2, created_at FROM favorite WHERE media = ?1",
-                [old, new],
-            )
-            .db()?;
-            tx.execute(
-                "INSERT OR IGNORE INTO not_interested (media, created_at)
-                 SELECT ?2, created_at FROM not_interested WHERE media = ?1",
-                [old, new],
-            )
-            .db()?;
-            tx.execute(
-                "INSERT OR IGNORE INTO playlist_item (playlist, media, position, added_at)
-                 SELECT playlist, ?2, position, added_at FROM playlist_item WHERE media = ?1",
-                [old, new],
-            )
-            .db()?;
-            tx.execute(
-                "UPDATE bookmark SET media = ?2 WHERE media = ?1",
-                [old, new],
-            )
-            .db()?;
-            // The provisional row's paths, favorite and playlist items go with it.
-            tx.execute("DELETE FROM media WHERE id = ?1", [old]).db()?;
+            move_attachments(tx, old, new)?;
             Ok(())
         })
     }
@@ -599,4 +576,47 @@ fn provisional_id(path: &str, size: u64, mtime_ns: i64) -> MediaId {
     hasher.update(&size.to_le_bytes());
     hasher.update(&mtime_ns.to_le_bytes());
     MediaId::v1(size, hasher.digest128())
+}
+
+/// Moves everything attached to the media `old` onto `new` and deletes `old`: paths (keeping the
+/// newer recency and `watched`), favorite, not-interested mark, playlist items and bookmarks.
+/// What `new` already has stays as it is. Resume positions are not moved (photos have none).
+fn move_attachments(conn: &Connection, old: &str, new: &str) -> Result<()> {
+    conn.execute(
+        "INSERT INTO media_path (media, path, last_seen, seq, watched)
+     SELECT ?2, path, last_seen, seq, watched FROM media_path WHERE media = ?1
+     ON CONFLICT (media, path) DO UPDATE SET
+         last_seen = MAX(media_path.last_seen, excluded.last_seen),
+         seq = MAX(media_path.seq, excluded.seq),
+         watched = MAX(media_path.watched, excluded.watched)",
+        [old, new],
+    )
+    .db()?;
+    conn.execute(
+        "INSERT OR IGNORE INTO favorite (media, created_at)
+     SELECT ?2, created_at FROM favorite WHERE media = ?1",
+        [old, new],
+    )
+    .db()?;
+    conn.execute(
+        "INSERT OR IGNORE INTO not_interested (media, created_at)
+     SELECT ?2, created_at FROM not_interested WHERE media = ?1",
+        [old, new],
+    )
+    .db()?;
+    conn.execute(
+        "INSERT OR IGNORE INTO playlist_item (playlist, media, position, added_at)
+     SELECT playlist, ?2, position, added_at FROM playlist_item WHERE media = ?1",
+        [old, new],
+    )
+    .db()?;
+    conn.execute(
+        "UPDATE bookmark SET media = ?2 WHERE media = ?1",
+        [old, new],
+    )
+    .db()?;
+    // The provisional row's paths, favorite and playlist items go with it.
+    conn.execute("DELETE FROM media WHERE id = ?1", [old])
+        .db()?;
+    Ok(())
 }

@@ -251,6 +251,10 @@ fn prune_drops_vanished_files_only() {
     let orphan_id = lib.record_view_image(&orphan).unwrap();
     let loved_id = lib.record_view_image(&loved).unwrap();
     lib.set_favorite(&loved_id, true).unwrap();
+    let hidden = photo(dir.path(), "hidden.jpg", 13);
+    let hidden_id = lib.record_view_image(&hidden).unwrap();
+    lib.set_not_interested(&hidden_id, true).unwrap();
+    lib.remove_from_history(&hidden_id).unwrap();
     lib.remove_from_history(&orphan_id).unwrap();
     lib.remove_from_history(&loved_id).unwrap();
 
@@ -264,7 +268,9 @@ fn prune_drops_vanished_files_only() {
     );
     assert!(!lib.is_provisional(&orphan_id).unwrap());
     assert!(lib.is_provisional(&loved_id).unwrap());
-    assert_eq!(lib.pending_fingerprints(10).unwrap().len(), 1);
+    // Marked not interested counts as a reference too.
+    assert!(lib.is_provisional(&hidden_id).unwrap());
+    assert_eq!(lib.pending_fingerprints(10).unwrap().len(), 2);
 }
 
 #[test]
@@ -384,6 +390,29 @@ fn a_replaced_file_gets_a_new_provisional_id() {
     assert_ne!(before, after);
     assert_eq!(lib.paths(&before).unwrap(), Vec::<PathBuf>::new());
     assert_eq!(lib.paths(&after).unwrap(), [p]);
+}
+
+#[test]
+fn touching_a_photo_keeps_its_favorite_and_playlists() {
+    let (dir, lib) = open_temp();
+    let p = photo(dir.path(), "a.jpg", 100);
+    let before = lib.record_view_image(&p).unwrap();
+    let list = lib.create_playlist("Album").unwrap();
+    lib.add_to_playlist(list, &before).unwrap();
+    lib.set_favorite(&before, true).unwrap();
+
+    // Same size, later modification time (an edit by another program, a restore from backup).
+    let file = std::fs::File::options().write(true).open(&p).unwrap();
+    file.set_modified(std::time::SystemTime::now() + std::time::Duration::from_secs(3600))
+        .unwrap();
+    drop(file);
+    let after = lib.record_view_image(&p).unwrap();
+    assert_ne!(before, after);
+    assert!(lib.is_favorite(&after).unwrap());
+    assert_eq!(lib.playlists_containing(&after).unwrap(), [list]);
+    assert!(!lib.is_provisional(&before).unwrap());
+    assert_eq!(lib.paths(&after).unwrap(), [p]);
+    assert_eq!(lib.pending_fingerprints(10).unwrap().len(), 1);
 }
 
 #[test]
