@@ -15,6 +15,8 @@ import { Tip, KeyHints } from "tip.slint";
 import { PhotoPanel, PhotoRow } from "photopanel.slint";
 import { PhotoInfoPanel, PhotoInfoState } from "photoinfo.slint";
 import { SlideshowState, SlideshowPlate, IntervalMenu } from "slideshow.slint";
+import { PhotoEditor, PhotoEditState, EditEntryButton } from "photoedit.slint";
+import { Features } from "features.slint";
 
 export { PhotoRow }
 
@@ -135,7 +137,7 @@ component PhotoView inherits Rectangle {
     // The picture's scale about the middle of the viewer (the overlay grows it while fading in).
     in property <float> pic-scale: 1;
     // The pointer is over the arrows or the bar (it keeps them up).
-    out property <bool> hovered: bar-ta.has-hover || prev-arrow.hovered || next-arrow.hovered || close-button.hovered || tab-button.hovered || interval-menu.hovered;
+    out property <bool> hovered: bar-ta.has-hover || prev-arrow.hovered || next-arrow.hovered || close-button.hovered || tab-button.hovered || interval-menu.hovered || edit-button.hovered;
     callback focus-keys;
     // Right click on the viewer, in window coordinates.
     callback menu(length, length);
@@ -598,6 +600,21 @@ component PhotoView inherits Rectangle {
                     }
                 }
             }
+            // The editor (photo-design.md 8.2): always in sight, with its name.
+            Rectangle {
+                horizontal-stretch: 0;
+                property <bool> shown: Features.photo-edit && !PhotoState.animated && !PhotoState.failed && PhotoState.has-image && root.width >= 460px;
+                width: self.shown ? edit-button.width : 0px;
+                visible: self.shown;
+                edit-button := EditEntryButton {
+                    x: 0;
+                    key: KeyHints.photo-edit;
+                    clicked => {
+                        PhotoEditState.open-editor();
+                        root.focus-keys();
+                    }
+                }
+            }
             // The slideshow: start, pause, stop, and the time per photo.
             slides := SlideshowPlate {
                 focus-keys => {
@@ -782,6 +799,16 @@ export component PhotoViewer inherits Rectangle {
         x: root.width - self.width;
         y: 0;
         width: root.panel-width;
+        height: root.height;
+        focus-keys => {
+            root.focus-keys();
+        }
+    }
+    // The editor covers the viewer it was opened from, list and info included.
+    if PhotoEditState.open && root.live && !root.ghosting: PhotoEditor {
+        x: 0;
+        y: 0;
+        width: root.width;
         height: root.height;
         focus-keys => {
             root.focus-keys();

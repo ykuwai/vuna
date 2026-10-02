@@ -183,6 +183,8 @@ fn documented(mac: bool) -> Vec<Case> {
         case("O", SHIFT, PHOTO, Action::PhotoOpenExternal),
         case("E", SHIFT, PHOTO, Action::PhotoReveal),
         case("i", NONE, PHOTO, Action::PhotoInfo),
+        // E opens the photo editor; Shift+E still shows the photo in its folder.
+        case("e", NONE, PHOTO, Action::PhotoEdit),
         case("f", NONE, PHOTO, Action::Fullscreen),
         case("c", CMD, PHOTO, Action::CopyFrame),
         case("w", CMD, PHOTO, Action::CloseTab),

@@ -1,0 +1,1292 @@
+// The photo editor (photo-design.md 8.2): the picture large on the dark canvas, a quiet bar of
+// history and saving above it, and the tools in a panel at the right, 切り抜き and 調整. It
+// covers the viewer it was opened from (a photo tab or the overlay) and gives it back on leaving.
+//
+// Rust (`edit_host/photo.rs`) keeps the edit and renders the preview off the UI thread; this file
+// only draws what `PhotoEditState` says and sends the pointer and the buttons back. The crop
+// frame travels as fractions of the picture shown, so no layout arithmetic is shared.
+
+import { Theme, Ease } from "theme.slint";
+import { Icon, Icons } from "icons.slint";
+import { ClickArea, Chip, PillButton, PillKind, RoundIconButton } from "buttons.slint";
+import { Tip, KeyHints } from "tip.slint";
+import { Features } from "features.slint";
+
+export global PhotoEditState {
+    // The editor is on screen, over the viewer in front.
+    in property <bool> open;
+    // The working copy is being made: nothing to edit yet.
+    in property <bool> loading;
+    // The photo could not be read for editing.
+    in property <bool> load-failed;
+    // What the canvas shows: the whole straightened picture with the crop tool, else the result.
+    in property <image> preview;
+    in property <bool> has-preview;
+    in property <float> preview-aspect: 1.5;
+    // The photo as it was, for 比較.
+    in property <image> original;
+    in property <float> original-aspect: 1.5;
+    // Held down: the original is shown (the button, or the \ key).
+    in-out property <bool> compare;
+    // 0 切り抜き, 1 調整.
+    in property <int> tool;
+    // The crop frame in fractions of the preview (crop tool).
+    in property <float> fx;
+    in property <float> fy;
+    in property <float> fw: 1;
+    in property <float> fh: 1;
+    // A handle is being dragged: the rule of thirds shows.
+    in property <bool> dragging;
+    // The straighten slider is held: a finer grid shows.
+    in-out property <bool> straightening;
+    // The ratio chosen (see `PhotoEditor.chip-label`) and whether the ratios read tall.
+    in property <int> aspect;
+    in property <bool> portrait;
+    in property <float> angle;
+    in property <int> out-width;
+    in property <int> out-height;
+    // The nine sliders of 調整, in the order of the panel.
+    in property <[float]> values: [0, 0, 0, 0, 0, 0, 0, 0, 0];
+    in property <image> histogram;
+    in property <bool> auto-on;
+    in property <bool> can-undo;
+    in property <bool> can-redo;
+    in property <bool> modified;
+    // The file the copy will be.
+    in property <string> out-name;
+    // The source is a HEIC or another format with no encoder: the copy is a JPEG.
+    in property <bool> becomes-jpeg;
+    // Replacing is possible for this photo (same file type, a volume with a trash).
+    in property <bool> can-replace;
+    in property <bool> saving;
+    // What went wrong saving: 0 nothing, 1 the folder cannot be written, 2 no space, 3 the trash
+    // refused, 4 the new picture was kept under another name, 5 another failure.
+    in property <int> error;
+    in property <string> error-name;
+    in property <bool> confirm-discard;
+    in property <bool> confirm-replace;
+    in-out property <bool> save-menu-open;
+    // Said over the viewer after saving.
+    out property <string> saved-note: @tr("Saved a copy of the photo");
+    out property <string> replaced-note: @tr("Replaced the photo. The original is in the trash.");
+
+    callback open-editor();
+    callback set-tool(int);
+    callback frame-begin();
+    callback frame-drag(int, float, float);
+    callback frame-end();
+    callback set-aspect(int);
+    callback swap-aspect();
+    callback custom-aspect(string, string);
+    callback angle-live(float);
+    callback angle-commit();
+    callback rotate(int);
+    callback flip(bool);
+    callback reset-geometry();
+    callback adjust-live(int, float);
+    callback adjust-commit(int);
+    callback auto-enhance();
+    callback reset-adjust();
+    callback undo();
+    callback redo();
+    callback reset-all();
+    callback cancel();
+    callback discard();
+    callback keep-editing();
+    callback save-copy();
+    callback ask-replace();
+    callback replace();
+    callback cancel-replace();
+    callback open-export();
+    callback dismiss-error();
+    // A worker has something new (the working copy, a preview, a save).
+    callback poll();
+}
+
+// A button on the dark canvas: a round plate with an icon, its name in the tip.
+component CanvasButton inherits Rectangle {
+    in property <image> icon;
+    in property <string> tip;
+    in property <string> key;
+    in property <bool> enabled: true;
+    callback clicked;
+    out property <bool> pressed: ta.pressed && root.enabled;
+    width: 40px;
+    height: 40px;
+    border-radius: self.height / 2;
+    background: ta.pressed && root.enabled ? Theme.over-pressed : ta.has-hover && root.enabled ? Theme.over-hover : Theme.over-clear;
+    animate background { duration: Theme.quick; }
+    Icon {
+        source: root.icon;
+        size: 24px;
+        colorize: Theme.over-fg;
+        opacity: root.enabled ? 1 : 0.35;
+    }
+    ta := ClickArea {
+        enabled: root.enabled;
+        accessible-role: button;
+        accessible-label: root.tip;
+        clicked => {
+            root.clicked();
+        }
+    }
+    Tip {
+        hover: ta.has-hover;
+        pressed: ta.pressed;
+        text: root.tip;
+        key: root.key;
+    }
+}
+
+// A pill on the dark canvas: plain (a plate) or filled with the accent.
+component CanvasPill inherits Rectangle {
+    in property <string> text;
+    in property <bool> filled;
+    in property <bool> enabled: true;
+    in property <length> left-radius: self.height / 2;
+    in property <length> right-radius: self.height / 2;
+    callback clicked;
+    width: label.preferred-width + 32px;
+    height: 36px;
+    border-top-left-radius: root.left-radius;
+    border-bottom-left-radius: root.left-radius;
+    border-top-right-radius: root.right-radius;
+    border-bottom-right-radius: root.right-radius;
+    background: root.filled
+        ? (ta.pressed ? Theme.accent-fill-pressed : ta.has-hover ? Theme.accent-fill-hover : Theme.accent-fill)
+        : (ta.pressed ? Theme.over-pressed : ta.has-hover ? Theme.over-hover : Theme.over-plate);
+    opacity: root.enabled ? 1 : 0.45;
+    animate background { duration: Theme.quick; }
+    label := Text {
+        text: root.text;
+        color: root.filled ? Theme.on-accent : Theme.over-fg;
+        font-size: Theme.font-body;
+        font-weight: 600;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    ta := ClickArea {
+        enabled: root.enabled;
+        accessible-role: button;
+        accessible-label: root.text;
+        clicked => {
+            root.clicked();
+        }
+    }
+}
+
+// A slider of the panel: its name and value above a thin track with a mark at zero. Dragging
+// sends the value as it goes and once more when let go; a double click puts it back to zero.
+component EditSlider inherits Rectangle {
+    in property <string> label;
+    in property <float> value;
+    in property <float> minimum: -100;
+    in property <float> maximum: 100;
+    in property <float> step: 1;
+    // Shown with one decimal (the angle) instead of whole numbers.
+    in property <bool> fine;
+    in property <bool> degrees;
+    in property <bool> enabled: true;
+    callback live(float);
+    callback commit();
+    callback reset();
+    callback held(bool);
+    property <float> drag-value;
+    property <float> shown: ta.pressed ? root.drag-value : root.value;
+    property <length> inset: 8px;
+    property <length> span: root.width - 2 * root.inset;
+    property <bool> focused;
+    height: 56px;
+
+    function at(x: length) -> float {
+        let t = max(0, min(1, (x - root.inset) / root.span));
+        let v = root.minimum + t * (root.maximum - root.minimum);
+        return round(v / root.step) * root.step;
+    }
+    function pos(v: float) -> length {
+        return root.inset + root.span * (v - root.minimum) / (root.maximum - root.minimum);
+    }
+    pure function number(v: float) -> string {
+        let r = root.fine ? round(v * 10) / 10 : round(v);
+        let text = r > 0 ? "+" + r : "" + r;
+        return root.degrees ? @tr("{0}°", text) : text;
+    }
+
+    HorizontalLayout {
+        y: 4px;
+        height: 22px;
+        padding-left: root.inset;
+        padding-right: root.inset;
+        Text {
+            horizontal-stretch: 1;
+            text: root.label;
+            color: root.enabled ? Theme.text : Theme.text-muted;
+            font-size: Theme.font-label;
+            vertical-alignment: center;
+        }
+        Text {
+            text: root.number(root.shown);
+            color: root.shown == 0 ? Theme.text-faint : Theme.text;
+            font-size: Theme.font-label;
+            font-weight: 500;
+            vertical-alignment: center;
+        }
+    }
+    Rectangle {
+        x: root.inset;
+        y: 38px;
+        width: root.span;
+        height: 2px;
+        border-radius: 1px;
+        background: Theme.outline-strong;
+    }
+    // From zero to the value.
+    Rectangle {
+        x: min(root.pos(0), root.pos(root.shown));
+        y: 38px;
+        width: abs(root.pos(root.shown) - root.pos(0));
+        height: 2px;
+        background: Theme.accent-ink;
+    }
+    // The mark at zero.
+    Rectangle {
+        x: root.pos(0) - 1px;
+        y: 34px;
+        width: 2px;
+        height: 10px;
+        background: Theme.outline-strong;
+    }
+    Rectangle {
+        x: root.pos(root.shown) - self.width / 2;
+        y: 39px - self.height / 2;
+        width: 14px;
+        height: 14px;
+        border-radius: 7px;
+        background: Theme.text;
+        border-width: root.focused ? 2px : 0px;
+        border-color: Theme.accent-ink;
+    }
+    ta := TouchArea {
+        y: 24px;
+        height: root.height - 24px;
+        enabled: root.enabled;
+        mouse-cursor: MouseCursor.pointer;
+        pointer-event(e) => {
+            if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                root.drag-value = root.at(self.mouse-x);
+                root.held(true);
+                root.live(root.drag-value);
+            }
+            if e.button == PointerEventButton.left && e.kind == PointerEventKind.up {
+                root.held(false);
+                root.commit();
+            }
+        }
+        moved => {
+            if self.pressed {
+                root.drag-value = root.at(self.mouse-x);
+                root.live(root.drag-value);
+            }
+        }
+        double-clicked => {
+            root.reset();
+        }
+    }
+    fs := FocusScope {
+        width: 0px;
+        height: 0px;
+        changed has-focus => {
+            root.focused = self.has-focus;
+        }
+        key-pressed(e) => {
+            if e.text == Key.LeftArrow || e.text == Key.DownArrow {
+                root.live(max(root.minimum, root.value - root.step));
+                root.commit();
+                return accept;
+            } else if e.text == Key.RightArrow || e.text == Key.UpArrow {
+                root.live(min(root.maximum, root.value + root.step));
+                root.commit();
+                return accept;
+            }
+            reject
+        }
+    }
+}
+
+// A small heading of the panel.
+component PanelHeading inherits Text {
+    color: Theme.text-muted;
+    font-size: Theme.font-small;
+    font-weight: 600;
+}
+
+// A field for one side of a custom ratio.
+component RatioField inherits Rectangle {
+    in-out property <string> text;
+    callback accepted;
+    width: 56px;
+    height: 32px;
+    border-radius: Theme.radius-control;
+    background: Theme.well;
+    border-width: input.has-focus ? 2px : 0px;
+    border-color: Theme.accent-ink;
+    input := TextInput {
+        x: 8px;
+        width: parent.width - 16px;
+        text <=> root.text;
+        color: Theme.text;
+        font-size: Theme.font-body;
+        vertical-alignment: center;
+        horizontal-alignment: center;
+        input-type: number;
+        accepted => {
+            root.accepted();
+        }
+    }
+}
+
+// The crop tool's panel.
+component CropPanel inherits VerticalLayout {
+    callback focus-keys;
+    property <string> custom-w: "5";
+    property <string> custom-h: "4";
+
+    pure function chip-label(i: int) -> string {
+        if i == 0 { return @tr("Free"); }
+        if i == 1 { return @tr("Original"); }
+        if i == 2 { return "1:1"; }
+        if i == 3 { return PhotoEditState.portrait ? "3:4" : "4:3"; }
+        if i == 4 { return PhotoEditState.portrait ? "2:3" : "3:2"; }
+        if i == 5 { return PhotoEditState.portrait ? "9:16" : "16:9"; }
+        if i == 6 { return PhotoEditState.portrait ? "4:5" : "5:4"; }
+        return @tr("Custom");
+    }
+
+    spacing: Theme.gap-l;
+    padding: 16px;
+
+    HorizontalLayout {
+        PanelHeading {
+            horizontal-stretch: 1;
+            text: @tr("Aspect ratio");
+            vertical-alignment: center;
+        }
+        RoundIconButton {
+            icon: Icons.swap-aspect;
+            tip: PhotoEditState.portrait ? @tr("Make the ratios wide") : @tr("Make the ratios tall");
+            clicked => {
+                PhotoEditState.swap-aspect();
+                root.focus-keys();
+            }
+        }
+    }
+    // Two rows of chips.
+    for row in [[0, 1, 2, 3], [4, 5, 6, 7]]: HorizontalLayout {
+        spacing: Theme.gap-s;
+        alignment: start;
+        for i in row: Chip {
+            text: root.chip-label(i);
+            chip-height: 30px;
+            font-size: Theme.font-label;
+            selected: PhotoEditState.aspect == i;
+            clicked => {
+                PhotoEditState.set-aspect(i);
+                root.focus-keys();
+            }
+        }
+    }
+    if PhotoEditState.aspect == 7: HorizontalLayout {
+        spacing: Theme.gap-s;
+        alignment: start;
+        w-field := RatioField {
+            text <=> root.custom-w;
+            accepted => {
+                PhotoEditState.custom-aspect(root.custom-w, root.custom-h);
+            }
+        }
+        Text {
+            text: ":";
+            color: Theme.text-muted;
+            vertical-alignment: center;
+        }
+        RatioField {
+            text <=> root.custom-h;
+            accepted => {
+                PhotoEditState.custom-aspect(root.custom-w, root.custom-h);
+            }
+        }
+        PillButton {
+            text: @tr("Apply");
+            pill-height: 32px;
+            pad: 24px;
+            clicked => {
+                PhotoEditState.custom-aspect(root.custom-w, root.custom-h);
+                root.focus-keys();
+            }
+        }
+    }
+
+    Rectangle {
+        height: 1px;
+        background: Theme.divider;
+    }
+    EditSlider {
+        label: @tr("Straighten");
+        value: PhotoEditState.angle;
+        minimum: -45;
+        maximum: 45;
+        step: 0.1;
+        fine: true;
+        degrees: true;
+        live(v) => {
+            PhotoEditState.angle-live(v);
+        }
+        commit => {
+            PhotoEditState.angle-commit();
+        }
+        reset => {
+            PhotoEditState.angle-live(0);
+            PhotoEditState.angle-commit();
+        }
+        held(on) => {
+            PhotoEditState.straightening = on;
+        }
+    }
+
+    PanelHeading {
+        text: @tr("Rotate and flip");
+    }
+    HorizontalLayout {
+        spacing: Theme.gap-s;
+        alignment: start;
+        RoundIconButton {
+            size: 40px;
+            icon-size: 22px;
+            outlined: true;
+            icon: Icons.rotate-left;
+            tip: @tr("Rotate left");
+            clicked => {
+                PhotoEditState.rotate(-1);
+                root.focus-keys();
+            }
+        }
+        RoundIconButton {
+            size: 40px;
+            icon-size: 22px;
+            outlined: true;
+            icon: Icons.rotate-right;
+            tip: @tr("Rotate right");
+            clicked => {
+                PhotoEditState.rotate(1);
+                root.focus-keys();
+            }
+        }
+        RoundIconButton {
+            size: 40px;
+            icon-size: 22px;
+            outlined: true;
+            icon: Icons.flip;
+            tip: @tr("Flip left to right");
+            clicked => {
+                PhotoEditState.flip(true);
+                root.focus-keys();
+            }
+        }
+        RoundIconButton {
+            size: 40px;
+            icon-size: 22px;
+            outlined: true;
+            icon: Icons.flip-vertical;
+            tip: @tr("Flip upside down");
+            clicked => {
+                PhotoEditState.flip(false);
+                root.focus-keys();
+            }
+        }
+    }
+
+    Rectangle {
+        height: 1px;
+        background: Theme.divider;
+    }
+    HorizontalLayout {
+        Text {
+            horizontal-stretch: 1;
+            text: @tr("{0} × {1} pixels", PhotoEditState.out-width, PhotoEditState.out-height);
+            color: Theme.text-muted;
+            font-size: Theme.font-label;
+            vertical-alignment: center;
+        }
+        PillButton {
+            kind: PillKind.ghost;
+            text: @tr("Reset the crop");
+            pill-height: 30px;
+            pad: 20px;
+            font-size: Theme.font-label;
+            clicked => {
+                PhotoEditState.reset-geometry();
+                root.focus-keys();
+            }
+        }
+    }
+}
+
+// The light and colour panel.
+component AdjustPanel inherits VerticalLayout {
+    callback focus-keys;
+
+    pure function slider-label(i: int) -> string {
+        if i == 0 { return @tr("Brightness"); }
+        if i == 1 { return @tr("Contrast"); }
+        if i == 2 { return @tr("Highlights"); }
+        if i == 3 { return @tr("Shadows"); }
+        if i == 4 { return @tr("Saturation"); }
+        if i == 5 { return @tr("Vibrance"); }
+        if i == 6 { return @tr("Warmth"); }
+        if i == 7 { return @tr("Tint"); }
+        return @tr("Sharpness");
+    }
+
+    spacing: Theme.gap-s;
+    padding: 16px;
+
+    HorizontalLayout {
+        spacing: Theme.gap-m;
+        PillButton {
+            icon: Icons.auto-fix;
+            text: @tr("Auto");
+            pill-height: 32px;
+            pad: 28px;
+            kind: PillKind.outline;
+            focused: PhotoEditState.auto-on;
+            tip: @tr("Stretch the tones gently to the full range");
+            clicked => {
+                PhotoEditState.auto-enhance();
+                root.focus-keys();
+            }
+        }
+        Rectangle {
+            horizontal-stretch: 1;
+        }
+        PillButton {
+            kind: PillKind.ghost;
+            text: @tr("Reset the adjustments");
+            pill-height: 32px;
+            pad: 20px;
+            font-size: Theme.font-label;
+            clicked => {
+                PhotoEditState.reset-adjust();
+                root.focus-keys();
+            }
+        }
+    }
+    // The tones of the result, darkest at the left.
+    Rectangle {
+        height: 56px;
+        border-radius: Theme.radius-small;
+        background: Theme.well-soft;
+        clip: true;
+        Image {
+            x: 4px;
+            y: 4px;
+            width: parent.width - 8px;
+            height: parent.height - 8px;
+            source: PhotoEditState.histogram;
+            image-fit: fill;
+            colorize: Theme.text-faint;
+        }
+    }
+    for i in 9: EditSlider {
+        label: root.slider-label(i);
+        value: PhotoEditState.values[i];
+        live(v) => {
+            PhotoEditState.adjust-live(i, v);
+        }
+        commit => {
+            PhotoEditState.adjust-commit(i);
+        }
+        reset => {
+            PhotoEditState.adjust-live(i, 0);
+            PhotoEditState.adjust-commit(i);
+        }
+    }
+}
+
+// A question over the editor, with the safe answer first.
+component Question inherits Rectangle {
+    in property <string> title;
+    in property <string> body;
+    in property <string> stay;
+    in property <string> go;
+    in property <bool> danger;
+    callback stayed;
+    callback went;
+    background: Theme.scrim;
+    TouchArea {
+        clicked => {
+            root.stayed();
+        }
+    }
+    Rectangle {
+        width: min(420px, root.width - 48px);
+        height: col.preferred-height;
+        border-radius: Theme.radius-popup;
+        background: Theme.surface;
+        border-width: 1px;
+        border-color: Theme.border;
+        drop-shadow-blur: Theme.shadow-blur-dialog;
+        drop-shadow-color: Theme.shadow;
+        TouchArea { }
+        col := VerticalLayout {
+            padding: 20px;
+            spacing: Theme.gap-l;
+            Text {
+                text: root.title;
+                color: Theme.text;
+                font-size: Theme.font-title;
+                font-weight: 600;
+                wrap: word-wrap;
+            }
+            Text {
+                text: root.body;
+                color: Theme.text-muted;
+                font-size: Theme.font-body;
+                wrap: word-wrap;
+            }
+            HorizontalLayout {
+                padding-top: Theme.gap-s;
+                spacing: Theme.gap-m;
+                alignment: end;
+                PillButton {
+                    text: root.stay;
+                    pill-height: 36px;
+                    clicked => {
+                        root.stayed();
+                    }
+                }
+                PillButton {
+                    kind: PillKind.filled;
+                    text: root.go;
+                    pill-height: 36px;
+                    clicked => {
+                        root.went();
+                    }
+                }
+            }
+        }
+    }
+}
+
+// The button of the viewer's bar that opens the editor: a pencil and its name, on a plate like the
+// bar's others.
+export component EditEntryButton inherits Rectangle {
+    in property <string> key;
+    callback clicked;
+    out property <bool> hovered: ta.has-hover;
+    width: row.preferred-width + 28px;
+    height: 40px;
+    border-radius: self.height / 2;
+    background: ta.pressed ? Theme.over-pressed : ta.has-hover ? Theme.over-hover : Theme.over-plate;
+    animate background { duration: Theme.quick; }
+    row := HorizontalLayout {
+        alignment: center;
+        spacing: Theme.gap-s;
+        Icon {
+            source: Icons.edit;
+            size: 20px;
+            y: (parent.height - 20px) / 2;
+            colorize: Theme.over-fg;
+        }
+        Text {
+            text: @tr("Edit");
+            color: Theme.over-fg;
+            font-size: Theme.font-body;
+            font-weight: 500;
+            vertical-alignment: center;
+        }
+    }
+    ta := ClickArea {
+        accessible-role: button;
+        accessible-label: @tr("Edit");
+        clicked => {
+            root.clicked();
+        }
+    }
+    Tip {
+        hover: ta.has-hover;
+        pressed: ta.pressed;
+        text: @tr("Edit this photo");
+        key: root.key;
+    }
+}
+
+export component PhotoEditor inherits Rectangle {
+    callback focus-keys;
+
+    property <length> panel-width: root.width < 720px ? 248px : clamp(288px, root.width * 0.28, 340px);
+    property <length> canvas-width: root.width - root.panel-width;
+    property <length> bar-height: 64px;
+    // Where the picture may go.
+    property <length> area-x: 24px;
+    property <length> area-y: root.bar-height;
+    property <length> area-w: root.canvas-width - 48px;
+    property <length> area-h: root.height - root.bar-height - 24px;
+    property <bool> comparing: PhotoEditState.compare && PhotoEditState.has-preview;
+    property <float> aspect: root.comparing ? PhotoEditState.original-aspect : PhotoEditState.preview-aspect;
+    property <length> pic-w: min(root.area-w, root.area-h * root.aspect);
+    property <length> pic-h: root.pic-w / root.aspect;
+    property <length> pic-x: root.area-x + (root.area-w - root.pic-w) / 2;
+    property <length> pic-y: root.area-y + (root.area-h - root.pic-h) / 2;
+    // The crop frame on screen.
+    property <bool> framing: PhotoEditState.tool == 0 && PhotoEditState.has-preview && !root.comparing;
+    property <length> f-x: root.pic-x + PhotoEditState.fx * root.pic-w;
+    property <length> f-y: root.pic-y + PhotoEditState.fy * root.pic-h;
+    property <length> f-w: PhotoEditState.fw * root.pic-w;
+    property <length> f-h: PhotoEditState.fh * root.pic-h;
+    // Where a drag started, in window coordinates.
+    property <length> press-x;
+    property <length> press-y;
+
+    background: Theme.video;
+    clip: true;
+
+    // Nothing under the editor takes the pointer.
+    TouchArea {
+        clicked => {
+            root.focus-keys();
+        }
+        scroll-event(e) => {
+            accept
+        }
+    }
+
+    // ---- the picture ----
+    if PhotoEditState.has-preview: Image {
+        x: root.pic-x;
+        y: root.pic-y;
+        width: root.pic-w;
+        height: root.pic-h;
+        source: root.comparing ? PhotoEditState.original : PhotoEditState.preview;
+        image-fit: fill;
+    }
+
+    // ---- the crop frame: the picture outside it dimmed, the frame, its handles ----
+    if root.framing: Rectangle {
+        x: root.pic-x;
+        y: root.pic-y;
+        width: root.pic-w;
+        height: root.f-y - root.pic-y;
+        background: Theme.over-shade;
+    }
+    if root.framing: Rectangle {
+        x: root.pic-x;
+        y: root.f-y + root.f-h;
+        width: root.pic-w;
+        height: root.pic-y + root.pic-h - (root.f-y + root.f-h);
+        background: Theme.over-shade;
+    }
+    if root.framing: Rectangle {
+        x: root.pic-x;
+        y: root.f-y;
+        width: root.f-x - root.pic-x;
+        height: root.f-h;
+        background: Theme.over-shade;
+    }
+    if root.framing: Rectangle {
+        x: root.f-x + root.f-w;
+        y: root.f-y;
+        width: root.pic-x + root.pic-w - (root.f-x + root.f-w);
+        height: root.f-h;
+        background: Theme.over-shade;
+    }
+    if root.framing: Rectangle {
+        x: root.f-x;
+        y: root.f-y;
+        width: root.f-w;
+        height: root.f-h;
+        border-width: 1px;
+        border-color: Theme.over-text-soft;
+        // The rule of thirds while a handle moves; a finer grid while straightening.
+        property <int> lines: PhotoEditState.straightening ? 6 : PhotoEditState.dragging ? 3 : 0;
+        for i in max(0, self.lines - 1): Rectangle {
+            x: parent.width * (i + 1) / parent.lines;
+            y: 0;
+            width: 1px;
+            height: parent.height;
+            background: Theme.over-track-soft;
+        }
+        for i in max(0, self.lines - 1): Rectangle {
+            x: 0;
+            y: parent.height * (i + 1) / parent.lines;
+            width: parent.width;
+            height: 1px;
+            background: Theme.over-track-soft;
+        }
+    }
+    // The corners: thick L marks.
+    for c in root.framing ? [0, 1, 2, 3] : []: Rectangle {
+        property <bool> right: c == 1 || c == 3;
+        property <bool> bottom: c >= 2;
+        x: (self.right ? root.f-x + root.f-w - 20px + 3px : root.f-x - 3px);
+        y: (self.bottom ? root.f-y + root.f-h - 20px + 3px : root.f-y - 3px);
+        width: 20px;
+        height: 20px;
+        Rectangle {
+            x: 0;
+            y: parent.bottom ? parent.height - 4px : 0;
+            width: parent.width;
+            height: 4px;
+            background: Theme.over-fg;
+        }
+        Rectangle {
+            x: parent.right ? parent.width - 4px : 0;
+            y: 0;
+            width: 4px;
+            height: parent.height;
+            background: Theme.over-fg;
+        }
+    }
+    // The sides: short bars at their middles.
+    for s in root.framing ? [0, 1, 2, 3] : []: Rectangle {
+        property <bool> across: s < 2;
+        x: s == 2 ? root.f-x - 3px : s == 3 ? root.f-x + root.f-w - 1px : root.f-x + root.f-w / 2 - 12px;
+        y: s == 0 ? root.f-y - 3px : s == 1 ? root.f-y + root.f-h - 1px : root.f-y + root.f-h / 2 - 12px;
+        width: self.across ? 24px : 4px;
+        height: self.across ? 4px : 24px;
+        background: Theme.over-fg;
+    }
+    // The grips, in the order Rust reads them: 0 inside (moves the frame), 1 top, 2 bottom,
+    // 3 left, 4 right, 5 top left, 6 top right, 7 bottom left, 8 bottom right.
+    for h in root.framing ? [0, 1, 2, 3, 4, 5, 6, 7, 8] : []: TouchArea {
+        property <length> grip: 28px;
+        property <bool> corner: h >= 5;
+        property <bool> left-side: h == 3 || h == 5 || h == 7;
+        property <bool> right-side: h == 4 || h == 6 || h == 8;
+        property <bool> top-side: h == 1 || h == 5 || h == 6;
+        property <bool> bottom-side: h == 2 || h == 7 || h == 8;
+        x: h == 0 ? root.f-x + self.grip / 2
+            : self.left-side ? root.f-x - self.grip / 2
+            : self.right-side ? root.f-x + root.f-w - self.grip / 2
+            : root.f-x + self.grip / 2;
+        y: h == 0 ? root.f-y + self.grip / 2
+            : self.top-side ? root.f-y - self.grip / 2
+            : self.bottom-side ? root.f-y + root.f-h - self.grip / 2
+            : root.f-y + self.grip / 2;
+        width: h == 0 || h == 1 || h == 2 ? max(0px, root.f-w - self.grip) : self.grip;
+        height: h == 0 || h == 3 || h == 4 ? max(0px, root.f-h - self.grip) : self.grip;
+        mouse-cursor: h == 0 ? MouseCursor.move
+            : h == 1 || h == 2 ? MouseCursor.ns-resize
+            : h == 3 || h == 4 ? MouseCursor.ew-resize
+            : h == 5 || h == 8 ? MouseCursor.nwse-resize
+            : MouseCursor.nesw-resize;
+        pointer-event(e) => {
+            if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                root.press-x = self.absolute-position.x + self.mouse-x;
+                root.press-y = self.absolute-position.y + self.mouse-y;
+                PhotoEditState.frame-begin();
+            }
+            if e.button == PointerEventButton.left && e.kind == PointerEventKind.up {
+                PhotoEditState.frame-end();
+                root.focus-keys();
+            }
+        }
+        moved => {
+            if self.pressed && root.pic-w > 0 && root.pic-h > 0 {
+                PhotoEditState.frame-drag(h, (self.absolute-position.x + self.mouse-x - root.press-x) / root.pic-w, (self.absolute-position.y + self.mouse-y - root.press-y) / root.pic-h);
+            }
+        }
+    }
+
+    // ---- waiting, and what could not be done ----
+    if PhotoEditState.loading: Rectangle {
+        x: (root.canvas-width - self.width) / 2;
+        y: (root.height - self.height) / 2;
+        width: 56px;
+        height: 56px;
+        border-radius: self.width / 2;
+        background: Theme.over-plate;
+        Icon {
+            source: Icons.busy;
+            size: 28px;
+            colorize: Theme.over-fg;
+            transform-rotation: animation-tick() / 900ms * 360deg;
+        }
+    }
+    if PhotoEditState.load-failed: Text {
+        x: 24px;
+        width: root.canvas-width - 48px;
+        y: (root.height - self.height) / 2;
+        text: @tr("This photo cannot be opened for editing.");
+        color: Theme.over-text;
+        font-size: Theme.font-lead;
+        horizontal-alignment: center;
+        wrap: word-wrap;
+    }
+    if root.comparing: Rectangle {
+        x: (root.canvas-width - self.width) / 2;
+        y: root.bar-height + 8px;
+        width: compare-text.preferred-width + 24px;
+        height: 28px;
+        border-radius: self.height / 2;
+        background: Theme.over-bezel;
+        compare-text := Text {
+            text: @tr("Original");
+            color: Theme.over-fg;
+            font-size: Theme.font-label;
+            font-weight: 600;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+
+    // ---- the bar: leave, history, save ----
+    HorizontalLayout {
+        x: 12px;
+        y: 12px;
+        width: root.canvas-width - 24px;
+        height: 40px;
+        spacing: Theme.gap-m;
+        CanvasPill {
+            text: @tr("Cancel");
+            enabled: !PhotoEditState.saving;
+            clicked => {
+                PhotoEditState.cancel();
+                root.focus-keys();
+            }
+        }
+        Rectangle {
+            horizontal-stretch: 1;
+        }
+        Rectangle {
+            horizontal-stretch: 0;
+            width: history.preferred-width + 8px;
+            border-radius: self.height / 2;
+            background: Theme.over-plate;
+            history := HorizontalLayout {
+                padding-left: 4px;
+                padding-right: 4px;
+                CanvasButton {
+                    icon: Icons.undo;
+                    tip: @tr("Undo");
+                    key: KeyHints.edit-undo;
+                    enabled: PhotoEditState.can-undo && !PhotoEditState.saving;
+                    clicked => {
+                        PhotoEditState.undo();
+                        root.focus-keys();
+                    }
+                }
+                CanvasButton {
+                    icon: Icons.redo;
+                    tip: @tr("Redo");
+                    key: KeyHints.edit-redo;
+                    enabled: PhotoEditState.can-redo && !PhotoEditState.saving;
+                    clicked => {
+                        PhotoEditState.redo();
+                        root.focus-keys();
+                    }
+                }
+                compare-button := CanvasButton {
+                    icon: Icons.compare;
+                    tip: @tr("Hold to see the original");
+                    key: "\\";
+                    enabled: PhotoEditState.has-preview;
+                    changed pressed => {
+                        PhotoEditState.compare = self.pressed;
+                    }
+                }
+                CanvasButton {
+                    icon: Icons.reset;
+                    tip: @tr("Reset all edits");
+                    enabled: PhotoEditState.modified && !PhotoEditState.saving;
+                    clicked => {
+                        PhotoEditState.reset-all();
+                        root.focus-keys();
+                    }
+                }
+            }
+        }
+        Rectangle {
+            horizontal-stretch: 1;
+        }
+        HorizontalLayout {
+            spacing: 2px;
+            CanvasPill {
+                filled: true;
+                text: PhotoEditState.saving ? @tr("Saving") : @tr("Save a copy");
+                enabled: PhotoEditState.modified && !PhotoEditState.saving && PhotoEditState.has-preview;
+                right-radius: 4px;
+                clicked => {
+                    PhotoEditState.save-copy();
+                    root.focus-keys();
+                }
+            }
+            Rectangle {
+                width: 36px;
+                height: 36px;
+                border-top-left-radius: 4px;
+                border-bottom-left-radius: 4px;
+                border-top-right-radius: 18px;
+                border-bottom-right-radius: 18px;
+                background: more-ta.pressed ? Theme.accent-fill-pressed : more-ta.has-hover ? Theme.accent-fill-hover : Theme.accent-fill;
+                opacity: !PhotoEditState.saving && PhotoEditState.has-preview ? 1 : 0.45;
+                Icon {
+                    source: Icons.expand-more;
+                    size: 22px;
+                    colorize: Theme.on-accent;
+                }
+                more-ta := ClickArea {
+                    enabled: !PhotoEditState.saving && PhotoEditState.has-preview;
+                    accessible-role: button;
+                    accessible-label: @tr("More ways to save");
+                    clicked => {
+                        PhotoEditState.save-menu-open = !PhotoEditState.save-menu-open;
+                    }
+                }
+                Tip {
+                    hover: more-ta.has-hover;
+                    pressed: more-ta.pressed;
+                    text: @tr("More ways to save");
+                }
+            }
+        }
+    }
+
+    // ---- what went wrong saving ----
+    if PhotoEditState.error != 0: Rectangle {
+        x: 24px;
+        y: root.bar-height;
+        width: root.canvas-width - 48px;
+        height: err-row.preferred-height;
+        border-radius: Theme.radius-control;
+        background: Theme.over-menu;
+        err-row := HorizontalLayout {
+            padding: 12px;
+            spacing: Theme.gap-m;
+            Text {
+                horizontal-stretch: 1;
+                text: PhotoEditState.error == 1 ? @tr("The copy could not be saved. The folder cannot be written to.")
+                    : PhotoEditState.error == 2 ? @tr("The copy could not be saved. There is not enough free space.")
+                    : PhotoEditState.error == 3 ? @tr("The original was not replaced. It could not be moved to the trash, so nothing was changed.")
+                    : PhotoEditState.error == 4 ? @tr("The original is in the trash, and the edited photo was saved as {0}.", PhotoEditState.error-name)
+                    : @tr("The photo could not be saved. The original is unchanged.");
+                color: Theme.over-text;
+                font-size: Theme.font-label;
+                wrap: word-wrap;
+                vertical-alignment: center;
+            }
+            CanvasButton {
+                icon: Icons.close;
+                tip: @tr("Close");
+                clicked => {
+                    PhotoEditState.dismiss-error();
+                    root.focus-keys();
+                }
+            }
+        }
+    }
+
+    // ---- saving ----
+    if PhotoEditState.saving: Rectangle {
+        x: 0;
+        width: root.canvas-width;
+        background: Theme.over-shade-mid;
+        TouchArea { }
+        Rectangle {
+            width: 56px;
+            height: 56px;
+            border-radius: self.width / 2;
+            background: Theme.over-plate;
+            Icon {
+                source: Icons.busy;
+                size: 28px;
+                colorize: Theme.over-fg;
+                transform-rotation: animation-tick() / 900ms * 360deg;
+            }
+        }
+    }
+
+    // ---- the tools ----
+    Rectangle {
+        x: root.canvas-width;
+        width: root.panel-width;
+        background: Theme.surface;
+        TouchArea { }
+        Rectangle {
+            x: 0;
+            width: 1px;
+            background: Theme.divider;
+        }
+        VerticalLayout {
+            HorizontalLayout {
+                padding: 16px;
+                padding-bottom: 8px;
+                spacing: Theme.gap-s;
+                Chip {
+                    icon: Icons.crop;
+                    text: @tr("Crop");
+                    selected: PhotoEditState.tool == 0;
+                    clicked => {
+                        PhotoEditState.set-tool(0);
+                        root.focus-keys();
+                    }
+                }
+                if Features.photo-adjust: Chip {
+                    icon: Icons.tune;
+                    text: @tr("Adjust");
+                    selected: PhotoEditState.tool == 1;
+                    clicked => {
+                        PhotoEditState.set-tool(1);
+                        root.focus-keys();
+                    }
+                }
+            }
+            flick := Flickable {
+                vertical-stretch: 1;
+                interactive: false;
+                content-height: PhotoEditState.tool == 0 ? crop-panel.preferred-height : adjust-panel.preferred-height;
+                crop-panel := CropPanel {
+                    visible: PhotoEditState.tool == 0;
+                    width: flick.width;
+                    focus-keys => {
+                        root.focus-keys();
+                    }
+                }
+                adjust-panel := AdjustPanel {
+                    visible: PhotoEditState.tool == 1;
+                    width: flick.width;
+                    focus-keys => {
+                        root.focus-keys();
+                    }
+                }
+            }
+            Rectangle {
+                height: 1px;
+                background: Theme.divider;
+            }
+            HorizontalLayout {
+                padding: 16px;
+                padding-top: 12px;
+                padding-bottom: 14px;
+                Text {
+                    text: PhotoEditState.becomes-jpeg
+                        ? @tr("Saved as {0} next to the original, as a JPEG because this format cannot be written. The original stays as it is.", PhotoEditState.out-name)
+                        : @tr("Saved as {0} next to the original. The original stays as it is.", PhotoEditState.out-name);
+                    color: Theme.text-muted;
+                    font-size: Theme.font-small;
+                    wrap: word-wrap;
+                }
+            }
+        }
+    }
+
+    // ---- the save menu, under its button ----
+    if PhotoEditState.save-menu-open: TouchArea {
+        clicked => {
+            PhotoEditState.save-menu-open = false;
+        }
+    }
+    if PhotoEditState.save-menu-open: Rectangle {
+        x: root.canvas-width - self.width - 12px;
+        y: 56px;
+        width: 300px;
+        height: menu-col.preferred-height;
+        border-radius: Theme.radius-popup;
+        background: Theme.menu;
+        border-width: 1px;
+        border-color: Theme.menu-border;
+        drop-shadow-blur: Theme.shadow-blur-menu;
+        drop-shadow-offset-y: 6px;
+        drop-shadow-color: Theme.shadow;
+        TouchArea { }
+        menu-col := VerticalLayout {
+            padding: 6px;
+            if Features.photo-replace: Rectangle {
+                height: replace-col.preferred-height + 16px;
+                border-radius: Theme.radius-control;
+                background: replace-ta.has-hover && PhotoEditState.can-replace && PhotoEditState.modified ? Theme.hover-soft : transparent;
+                replace-col := VerticalLayout {
+                    x: 12px;
+                    y: 8px;
+                    width: parent.width - 24px;
+                    spacing: 2px;
+                    Text {
+                        text: @tr("Replace the original…");
+                        color: PhotoEditState.can-replace && PhotoEditState.modified ? Theme.text : Theme.text-muted;
+                        font-size: Theme.font-body;
+                    }
+                    Text {
+                        text: PhotoEditState.can-replace ? @tr("The original goes to the trash, from where it can be put back.") : @tr("Not for this photo. Its file type would change, or its drive has no trash.");
+                        color: Theme.text-muted;
+                        font-size: Theme.font-small;
+                        wrap: word-wrap;
+                    }
+                }
+                replace-ta := ClickArea {
+                    enabled: PhotoEditState.can-replace && PhotoEditState.modified;
+                    clicked => {
+                        PhotoEditState.save-menu-open = false;
+                        PhotoEditState.ask-replace();
+                    }
+                }
+            }
+            if Features.photo-export: Rectangle {
+                height: export-col.preferred-height + 16px;
+                border-radius: Theme.radius-control;
+                background: export-ta.has-hover ? Theme.hover-soft : transparent;
+                export-col := VerticalLayout {
+                    x: 12px;
+                    y: 8px;
+                    width: parent.width - 24px;
+                    spacing: 2px;
+                    Text {
+                        text: @tr("Save with a size and format…");
+                        color: Theme.text;
+                        font-size: Theme.font-body;
+                    }
+                    Text {
+                        text: @tr("A copy at another size, quality or file type.");
+                        color: Theme.text-muted;
+                        font-size: Theme.font-small;
+                        wrap: word-wrap;
+                    }
+                }
+                export-ta := ClickArea {
+                    clicked => {
+                        PhotoEditState.save-menu-open = false;
+                        PhotoEditState.open-export();
+                    }
+                }
+            }
+        }
+    }
+
+    // ---- the questions ----
+    if PhotoEditState.confirm-discard: Question {
+        title: @tr("Discard the edits?");
+        body: @tr("The changes to this photo have not been saved.");
+        stay: @tr("Keep editing");
+        go: @tr("Discard");
+        stayed => {
+            PhotoEditState.keep-editing();
+            root.focus-keys();
+        }
+        went => {
+            PhotoEditState.discard();
+            root.focus-keys();
+        }
+    }
+    if PhotoEditState.confirm-replace: Question {
+        title: @tr("Replace the original?");
+        body: @tr("The original photo is moved to the trash, where it can be put back from. The edited photo takes its name.");
+        stay: @tr("Cancel");
+        go: @tr("Replace");
+        stayed => {
+            PhotoEditState.cancel-replace();
+            root.focus-keys();
+        }
+        went => {
+            PhotoEditState.replace();
+            root.focus-keys();
+        }
+    }
+}

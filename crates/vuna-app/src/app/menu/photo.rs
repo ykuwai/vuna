@@ -23,14 +23,38 @@ pub(super) enum Surface {
     Overlay,
 }
 
+/// What a photo's menu offers of the editor: 編集 (with its key) on the viewer, and saving at
+/// another size anywhere.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct Editing {
+    pub edit: Option<String>,
+    pub resize: bool,
+}
+
 /// The rows of a photo's menu. The item that would open the photo is left out where it is
 /// already open.
-pub(super) fn photo_items(surface: Surface, copy_hint: &str) -> Vec<ContextItem> {
+pub(super) fn photo_items(
+    surface: Surface,
+    copy_hint: &str,
+    editing: &Editing,
+) -> Vec<ContextItem> {
     let mut items = match surface {
         Surface::Tile => vec![item(MenuAction::OpenPhoto), item(MenuAction::PlayNewTab)],
         Surface::Overlay => vec![item(MenuAction::PlayNewTab)],
         Surface::Tab => Vec::new(),
     };
+    // The editor, first after opening: one group of its own.
+    let mut tools = Vec::new();
+    if let Some(key) = editing.edit.as_deref().filter(|_| surface != Surface::Tile) {
+        tools.push(hinted(MenuAction::EditPhoto, key));
+    }
+    if editing.resize {
+        tools.push(item(MenuAction::ResizePhoto));
+    }
+    if let Some(first) = tools.first_mut() {
+        first.separator = !items.is_empty();
+    }
+    items.extend(tools);
     let mut rows = vec![
         item(MenuAction::RenameFile),
         hinted(MenuAction::CopyImage, copy_hint),
@@ -121,7 +145,14 @@ impl App {
         } else {
             crate::keymap::key_label_compact(crate::keymap::Action::PhotoCopy)
         };
-        photo_items(surface, &hint)
+        let editing = Editing {
+            edit: (crate::edit_host::photo_edit_available()
+                && surface != Surface::Tile
+                && self.editable_photo().is_some())
+            .then(|| crate::keymap::key_label_compact(crate::keymap::Action::PhotoEdit)),
+            resize: crate::edit_host::photo_export_available(),
+        };
+        photo_items(surface, &hint, &editing)
     }
 
     /// The second step of "Info": the facts of the file, read now (a few small reads, only for
@@ -228,12 +259,16 @@ mod tests {
 
     #[test]
     fn a_tile_offers_to_open_and_the_overlay_only_a_tab() {
-        let tile = actions(&photo_items(Surface::Tile, "Ctrl+C"));
+        let tile = actions(&photo_items(Surface::Tile, "Ctrl+C", &Editing::default()));
         assert_eq!(&tile[..2], ["open-photo", "play-new-tab"]);
-        let overlay = actions(&photo_items(Surface::Overlay, "Ctrl+C"));
+        let overlay = actions(&photo_items(
+            Surface::Overlay,
+            "Ctrl+C",
+            &Editing::default(),
+        ));
         assert_eq!(overlay[0], "play-new-tab");
         assert!(!overlay.contains(&"open-photo".to_owned()));
-        let tab = actions(&photo_items(Surface::Tab, "Ctrl+C"));
+        let tab = actions(&photo_items(Surface::Tab, "Ctrl+C", &Editing::default()));
         assert_eq!(tab[0], "rename-file");
         assert!(!tab.contains(&"play-new-tab".to_owned()));
     }
@@ -241,7 +276,7 @@ mod tests {
     #[test]
     fn every_surface_can_copy_rename_reveal_inform_and_trash() {
         for surface in [Surface::Tile, Surface::Tab, Surface::Overlay] {
-            let a = actions(&photo_items(surface, ""));
+            let a = actions(&photo_items(surface, "", &Editing::default()));
             for want in [
                 "rename-file",
                 "copy-image",
@@ -261,15 +296,40 @@ mod tests {
     #[test]
     fn the_trash_comes_last_and_the_first_row_has_no_divider() {
         for surface in [Surface::Tile, Surface::Tab, Surface::Overlay] {
-            let items = photo_items(surface, "");
+            let items = photo_items(surface, "", &Editing::default());
             assert!(!items[0].separator);
             assert_eq!(items.last().unwrap().action, "trash");
         }
     }
 
     #[test]
+    fn the_editor_comes_first_on_the_viewer_and_resizing_everywhere() {
+        let editing = Editing {
+            edit: Some("E".into()),
+            resize: true,
+        };
+        let tab = photo_items(Surface::Tab, "", &editing);
+        assert_eq!(actions(&tab)[..2], ["edit-photo", "resize-photo"]);
+        assert_eq!(tab[0].hint, "E");
+        assert!(!tab[0].separator && tab[2].separator);
+        let overlay = photo_items(Surface::Overlay, "", &editing);
+        assert_eq!(
+            actions(&overlay)[..3],
+            ["play-new-tab", "edit-photo", "resize-photo"]
+        );
+        assert!(overlay[1].separator);
+        // A tile is resized without opening, never edited from the listing.
+        let tile = actions(&photo_items(Surface::Tile, "", &editing));
+        assert!(!tile.contains(&"edit-photo".to_owned()));
+        assert!(tile.contains(&"resize-photo".to_owned()));
+        // Switched off: neither row.
+        let off = actions(&photo_items(Surface::Tab, "", &Editing::default()));
+        assert!(!off.iter().any(|a| a == "edit-photo" || a == "resize-photo"));
+    }
+
+    #[test]
     fn the_copy_row_shows_the_key() {
-        let items = photo_items(Surface::Tab, "Ctrl+C");
+        let items = photo_items(Surface::Tab, "Ctrl+C", &Editing::default());
         let copy = items.iter().find(|i| i.action == "copy-image").unwrap();
         assert_eq!(copy.hint, "Ctrl+C");
     }

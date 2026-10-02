@@ -1,10 +1,18 @@
 // Which optional features this build and licence allow (D-110). Rust sets it when a window is
-// built and again when the licence changes; no screen reads it yet. Components that need to show
-// or hide an editing entry read this property and nothing else.
+// built and again when the licence changes. Components that need to show or hide an editing
+// entry read this property and nothing else.
 
 export global Features {
     // Whether any editing feature can be used. False until Rust says otherwise.
     in property <bool> edit-available: false;
     // Whether the video editor (cut and export, phase E4) can be used.
     in property <bool> video-edit: false;
+    // The photo editor: its crop and turn tools and saving a copy (phases E1 and E2).
+    in property <bool> photo-edit: false;
+    // Its light and colour sliders (phase E3).
+    in property <bool> photo-adjust: false;
+    // Replacing the original (the original goes to the trash).
+    in property <bool> photo-replace: false;
+    // Saving at another size or in another format.
+    in property <bool> photo-export: false;
 }

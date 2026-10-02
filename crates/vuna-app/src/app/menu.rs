@@ -56,6 +56,8 @@ named_enum! {
         OpenPhoto = "open-photo",
         CopyImage = "copy-image",
         CopyName = "copy-name",
+        EditPhoto = "edit-photo",
+        ResizePhoto = "resize-photo",
         PhotoInfo = "photo-info",
         InfoFormat = "info-format",
         InfoSize = "info-size",

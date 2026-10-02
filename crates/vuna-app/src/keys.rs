@@ -51,6 +51,17 @@ fn handle_key(app: &mut App, text: &str, ctrl: bool, shift: bool, alt: bool, met
     if app.shortcut_capturing() {
         return app.capture_key(text, ctrl, shift, alt, meta);
     }
+    // The sheet that resizes a photo, and the photo editor, keep the keyboard while open.
+    if app.photo_export_showing() {
+        if modal_chord(text, ctrl, shift, alt, meta).is_some_and(|(c, _)| c.key == keymap::Key::Esc)
+        {
+            app.photo_export_escape();
+        }
+        return true;
+    }
+    if app.photo_editing() {
+        return photo_edit_key(app, text, ctrl, shift, alt, meta);
+    }
     let ui = app.ui();
     let palette_open = ui.global::<PaletteState>().get_open();
     let ctx = context(app, text, ctrl, shift, alt, meta);
@@ -98,6 +109,52 @@ fn handle_key(app: &mut App, text: &str, ctrl: bool, shift: bool, alt: bool, met
             }
         }
     }
+}
+
+/// The chord of a key event and the actions the keymap gives it.
+fn modal_chord(
+    text: &str,
+    ctrl: bool,
+    shift: bool,
+    alt: bool,
+    meta: bool,
+) -> Option<(keymap::KeyChord, Vec<Action>)> {
+    keymap::with(|map| {
+        let chord = keymap::KeyChord::from_event(text, ctrl, shift, alt, meta, map.mac())?;
+        let actions = map.lookup(&chord).to_vec();
+        Some((chord, actions))
+    })
+}
+
+/// The photo editor's keys: Esc leaves (asking first when there are changes), Enter takes the
+/// crop, \ shows the original while held, and the keys of undo, redo and full screen do those.
+/// Nothing else reaches the viewer under it.
+fn photo_edit_key(
+    app: &mut App,
+    text: &str,
+    ctrl: bool,
+    shift: bool,
+    alt: bool,
+    meta: bool,
+) -> bool {
+    let Some((chord, actions)) = modal_chord(text, ctrl, shift, alt, meta) else {
+        return true;
+    };
+    let plain = !chord.mods.any();
+    if chord.key == keymap::Key::Esc {
+        app.photo_edit_escape();
+    } else if plain && chord.key == keymap::Key::Enter {
+        app.photo_edit_enter();
+    } else if plain && chord.key == keymap::Key::Char('\\') {
+        app.photo_edit_compare();
+    } else if actions.contains(&Action::EditUndo) {
+        app.photo_edit_history(false);
+    } else if actions.contains(&Action::EditRedo) {
+        app.photo_edit_history(true);
+    } else if actions.contains(&Action::Fullscreen) {
+        app.toggle_fullscreen();
+    }
+    true
 }
 
 /// Delete, or ⌘+Backspace on a Mac (as in the Finder; Slint reports ⌘ as Ctrl there).
@@ -235,6 +292,7 @@ fn perform(app: &mut App, action: Action) {
         A::PhotoOpenExternal => app.photo_open_external(),
         A::PhotoReveal => app.photo_reveal(),
         A::PhotoInfo => app.photo_toggle_info(),
+        A::PhotoEdit => app.photo_edit_open(),
         A::ScrollPageUp => app.scroll_key(ScrollKind::PageUp),
         A::ScrollPageDown => app.scroll_key(ScrollKind::PageDown),
         A::ScrollTop => app.scroll_key(ScrollKind::Top),

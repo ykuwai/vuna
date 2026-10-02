@@ -103,6 +103,7 @@ named_enum! {
         PhotoOpenExternal = "photo-open-external",
         PhotoReveal = "photo-reveal",
         PhotoInfo = "photo-info",
+        PhotoEdit = "photo-edit",
         ScrollPageUp = "scroll-page-up",
         ScrollPageDown = "scroll-page-down",
         ScrollTop = "scroll-top",
@@ -295,7 +296,8 @@ impl Action {
             | A::PhotoCopy
             | A::PhotoOpenExternal
             | A::PhotoReveal
-            | A::PhotoInfo => Scope::Photo,
+            | A::PhotoInfo
+            | A::PhotoEdit => Scope::Photo,
             A::HistoryBack
             | A::HistoryForward
             | A::FolderUp
@@ -381,7 +383,8 @@ impl Action {
             | A::PhotoCopy
             | A::PhotoOpenExternal
             | A::PhotoReveal
-            | A::PhotoInfo => Group::Photo,
+            | A::PhotoInfo
+            | A::PhotoEdit => Group::Photo,
             A::EditToggle
             | A::EditSplit
             | A::EditRemove
@@ -551,6 +554,7 @@ impl Action {
             A::PhotoOpenExternal => &["Shift+O"],
             A::PhotoReveal => &["Shift+E"],
             A::PhotoInfo => &["I"],
+            A::PhotoEdit => &["E"],
             A::ScrollPageUp => &["PageUp", "Shift+Space"],
             A::ScrollPageDown => &["PageDown", "Space"],
             A::ScrollTop => &["Home"],

@@ -169,7 +169,8 @@ impl App {
         let cursor_hidden = (fullscreen || self.slideshow_running())
             && self.pointer_woke.elapsed() >= CONTROLS_TIMEOUT
             && !ui.get_scrubbing()
-            && !ui.get_menu_open();
+            && !ui.get_menu_open()
+            && !self.photo_editing();
         if ui.get_cursor_hidden() != cursor_hidden {
             ui.set_cursor_hidden(cursor_hidden);
             // Slint only applies a new cursor on the next pointer event; tell the window directly.

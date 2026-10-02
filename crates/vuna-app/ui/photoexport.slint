@@ -1,0 +1,462 @@
+// The sheet that saves a photo at another size or in another format (サイズを変更して保存): from
+// the viewer's menu and a photo's right-click menu without editing, from the editor's save menu
+// with the edit, and for the photos picked on a page. Rust (`edit_host/export.rs`) works out the
+// sizes and the estimate and does the saving; this file draws the choices.
+
+import { Theme } from "theme.slint";
+import { Icon, Icons } from "icons.slint";
+import { Chip, PillButton, PillKind } from "buttons.slint";
+import { ModalSheet } from "modal.slint";
+
+export global PhotoExportState {
+    in property <bool> open;
+    // How many photos: one, or the ones picked on a page.
+    in property <int> count: 1;
+    in property <string> name;
+    // The size of the picture saved from (edited, upright), when there is one.
+    in property <int> source-width;
+    in property <int> source-height;
+    // The long edges offered (only the ones smaller than the photo for one photo).
+    in property <[int]> edges;
+    in property <[int]> percents;
+    // -1 the size as it is, 0.. a long edge of `edges`, 100.. a percentage of `percents` (100 +
+    // index), 200 an exact size.
+    in property <int> size-choice: -1;
+    in-out property <string> exact-width;
+    in-out property <string> exact-height;
+    in property <bool> lock: true;
+    in property <int> out-width;
+    in property <int> out-height;
+    // Bigger than the photo (only an exact size can be).
+    in property <bool> enlarging;
+    // About how many bytes, 0 while it is worked out.
+    in property <float> estimate-mb;
+    // 0 JPEG, 1 PNG, 2 WebP.
+    in property <int> format;
+    in property <int> quality: 92;
+    in property <bool> strip-gps: true;
+    in property <bool> strip-all;
+    // The photo is in a format vuna cannot write, so JPEG is the first choice.
+    in property <bool> from-heic;
+    // 0 choosing, 1 saving, 2 saved, 3 failed.
+    in property <int> job;
+    in property <int> done;
+    in property <string> result-name;
+    // What went wrong: 1 the folder cannot be written, 2 no space, 3 another failure.
+    in property <int> error;
+
+    callback close();
+    callback pick-size(int);
+    callback exact-edited(bool);
+    callback toggle-lock();
+    callback set-format(int);
+    callback set-quality(int);
+    callback toggle-gps();
+    callback toggle-all();
+    callback save();
+    callback reveal();
+    callback poll();
+}
+
+component SheetHeading inherits Text {
+    color: Theme.text-muted;
+    font-size: Theme.font-small;
+    font-weight: 600;
+}
+
+// A box and its words.
+component CheckRow inherits Rectangle {
+    in property <string> text;
+    in property <bool> checked;
+    in property <bool> enabled: true;
+    callback toggled;
+    height: 32px;
+    HorizontalLayout {
+        spacing: Theme.gap-m;
+        Icon {
+            source: root.checked ? Icons.check-box : Icons.check-box-blank;
+            size: 20px;
+            y: (parent.height - 20px) / 2;
+            colorize: root.checked ? Theme.accent-ink : Theme.text-muted;
+            opacity: root.enabled ? 1 : 0.4;
+        }
+        Text {
+            text: root.text;
+            color: root.enabled ? Theme.text : Theme.text-muted;
+            font-size: Theme.font-body;
+            vertical-alignment: center;
+        }
+    }
+    TouchArea {
+        enabled: root.enabled;
+        mouse-cursor: MouseCursor.pointer;
+        clicked => {
+            root.toggled();
+        }
+    }
+}
+
+component SizeField inherits Rectangle {
+    in-out property <string> text;
+    in property <bool> enabled: true;
+    callback edited;
+    width: 84px;
+    height: 32px;
+    border-radius: Theme.radius-control;
+    background: Theme.well;
+    border-width: input.has-focus ? 2px : 0px;
+    border-color: Theme.accent-ink;
+    opacity: root.enabled ? 1 : 0.5;
+    input := TextInput {
+        x: 10px;
+        width: parent.width - 20px;
+        enabled: root.enabled;
+        text <=> root.text;
+        color: Theme.text;
+        font-size: Theme.font-body;
+        vertical-alignment: center;
+        input-type: number;
+        edited => {
+            root.edited();
+        }
+    }
+}
+
+export component PhotoExportSheet inherits ModalSheet {
+    callback focus-keys;
+    open: PhotoExportState.open;
+    card-width: 520px;
+    content-height: body.preferred-height;
+
+    pure function size-text(mb: float) -> string {
+        if mb <= 0 {
+            return "";
+        }
+        if mb < 0.1 {
+            return @tr("about {0} KB", max(1, round(mb * 1024)));
+        }
+        if mb < 10 {
+            return @tr("about {0} MB", round(mb * 10) / 10);
+        }
+        return @tr("about {0} MB", round(mb));
+    }
+
+    close => {
+        if PhotoExportState.job != 1 {
+            PhotoExportState.close();
+        }
+    }
+
+    body := VerticalLayout {
+        padding: 24px;
+        spacing: Theme.gap-l;
+
+        Text {
+            text: @tr("Resize and save");
+            color: Theme.text;
+            font-size: Theme.font-title;
+            font-weight: 600;
+        }
+        Text {
+            text: PhotoExportState.count > 1
+                ? @tr("{0} photos. Each is saved as a new file next to it.", PhotoExportState.count)
+                : @tr("{0}, {1} × {2} pixels", PhotoExportState.name, PhotoExportState.source-width, PhotoExportState.source-height);
+            color: Theme.text-muted;
+            font-size: Theme.font-label;
+            overflow: elide;
+        }
+
+        if PhotoExportState.job == 0 || PhotoExportState.job == 3: VerticalLayout {
+            spacing: Theme.gap-l;
+            // ---- the size ----
+            VerticalLayout {
+                spacing: Theme.gap-s;
+                SheetHeading {
+                    text: @tr("Size");
+                }
+                HorizontalLayout {
+                    spacing: Theme.gap-s;
+                    alignment: start;
+                    Chip {
+                        text: @tr("As it is");
+                        chip-height: 30px;
+                        font-size: Theme.font-label;
+                        selected: PhotoExportState.size-choice == -1;
+                        clicked => {
+                            PhotoExportState.pick-size(-1);
+                        }
+                    }
+                    for p[i] in PhotoExportState.percents: Chip {
+                        text: @tr("{0}%", p);
+                        chip-height: 30px;
+                        font-size: Theme.font-label;
+                        selected: PhotoExportState.size-choice == 100 + i;
+                        clicked => {
+                            PhotoExportState.pick-size(100 + i);
+                        }
+                    }
+                    if PhotoExportState.count == 1: Chip {
+                        text: @tr("Exact size");
+                        chip-height: 30px;
+                        font-size: Theme.font-label;
+                        selected: PhotoExportState.size-choice == 200;
+                        clicked => {
+                            PhotoExportState.pick-size(200);
+                        }
+                    }
+                }
+                if PhotoExportState.edges.length > 0: Text {
+                    text: @tr("Long edge");
+                    color: Theme.text-faint;
+                    font-size: Theme.font-small;
+                }
+                if PhotoExportState.edges.length > 0: HorizontalLayout {
+                    spacing: Theme.gap-s;
+                    alignment: start;
+                    for e[i] in PhotoExportState.edges: Chip {
+                        text: e;
+                        chip-height: 30px;
+                        font-size: Theme.font-label;
+                        selected: PhotoExportState.size-choice == i;
+                        clicked => {
+                            PhotoExportState.pick-size(i);
+                        }
+                    }
+                }
+                if PhotoExportState.size-choice == 200: HorizontalLayout {
+                    spacing: Theme.gap-m;
+                    alignment: start;
+                    SizeField {
+                        text <=> PhotoExportState.exact-width;
+                        edited => {
+                            PhotoExportState.exact-edited(true);
+                        }
+                    }
+                    Text {
+                        text: "×";
+                        color: Theme.text-muted;
+                        vertical-alignment: center;
+                    }
+                    SizeField {
+                        text <=> PhotoExportState.exact-height;
+                        edited => {
+                            PhotoExportState.exact-edited(false);
+                        }
+                    }
+                    CheckRow {
+                        text: @tr("Keep the shape");
+                        checked: PhotoExportState.lock;
+                        toggled => {
+                            PhotoExportState.toggle-lock();
+                        }
+                    }
+                }
+                if PhotoExportState.count == 1: Text {
+                    text: PhotoExportState.enlarging
+                        ? @tr("{0} × {1} pixels, {2}. Larger than the photo, so it will look softer.", PhotoExportState.out-width, PhotoExportState.out-height, root.size-text(PhotoExportState.estimate-mb))
+                        : @tr("{0} × {1} pixels, {2}", PhotoExportState.out-width, PhotoExportState.out-height, root.size-text(PhotoExportState.estimate-mb));
+                    color: PhotoExportState.enlarging ? Theme.star-ink : Theme.text;
+                    font-size: Theme.font-body;
+                    wrap: word-wrap;
+                }
+            }
+
+            // ---- the file ----
+            VerticalLayout {
+                spacing: Theme.gap-s;
+                SheetHeading {
+                    text: @tr("File type");
+                }
+                HorizontalLayout {
+                    spacing: Theme.gap-s;
+                    alignment: start;
+                    Chip {
+                        text: "JPEG";
+                        chip-height: 30px;
+                        font-size: Theme.font-label;
+                        selected: PhotoExportState.format == 0;
+                        clicked => {
+                            PhotoExportState.set-format(0);
+                        }
+                    }
+                    Chip {
+                        text: "PNG";
+                        chip-height: 30px;
+                        font-size: Theme.font-label;
+                        selected: PhotoExportState.format == 1;
+                        clicked => {
+                            PhotoExportState.set-format(1);
+                        }
+                    }
+                    Chip {
+                        text: "WebP";
+                        chip-height: 30px;
+                        font-size: Theme.font-label;
+                        selected: PhotoExportState.format == 2;
+                        clicked => {
+                            PhotoExportState.set-format(2);
+                        }
+                    }
+                }
+                if PhotoExportState.format == 0: HorizontalLayout {
+                    spacing: Theme.gap-m;
+                    Text {
+                        text: @tr("Quality");
+                        color: Theme.text;
+                        font-size: Theme.font-body;
+                        vertical-alignment: center;
+                    }
+                    quality := Rectangle {
+                        horizontal-stretch: 1;
+                        height: 32px;
+                        property <length> inset: 8px;
+                        property <length> span: self.width - 2 * self.inset;
+                        property <float> t: (PhotoExportState.quality - 50) / 50;
+                        Rectangle {
+                            x: parent.inset;
+                            y: (parent.height - self.height) / 2;
+                            width: parent.span;
+                            height: 2px;
+                            background: Theme.outline-strong;
+                        }
+                        Rectangle {
+                            x: parent.inset;
+                            y: (parent.height - self.height) / 2;
+                            width: parent.span * parent.t;
+                            height: 2px;
+                            background: Theme.accent-ink;
+                        }
+                        Rectangle {
+                            x: parent.inset + parent.span * parent.t - self.width / 2;
+                            y: (parent.height - self.height) / 2;
+                            width: 14px;
+                            height: 14px;
+                            border-radius: 7px;
+                            background: Theme.text;
+                        }
+                        TouchArea {
+                            mouse-cursor: MouseCursor.pointer;
+                            pointer-event(e) => {
+                                if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                                    PhotoExportState.set-quality(round(50 + 50 * max(0, min(1, (self.mouse-x - parent.inset) / parent.span))));
+                                }
+                            }
+                            moved => {
+                                if self.pressed {
+                                    PhotoExportState.set-quality(round(50 + 50 * max(0, min(1, (self.mouse-x - parent.inset) / parent.span))));
+                                }
+                            }
+                        }
+                    }
+                    Text {
+                        width: 32px;
+                        text: PhotoExportState.quality;
+                        color: Theme.text;
+                        font-size: Theme.font-body;
+                        horizontal-alignment: right;
+                        vertical-alignment: center;
+                    }
+                }
+                if PhotoExportState.from-heic: Text {
+                    text: @tr("HEIC can be read but not written, so the copy is in one of these types.");
+                    color: Theme.text-muted;
+                    font-size: Theme.font-small;
+                    wrap: word-wrap;
+                }
+                if PhotoExportState.format != 0: Text {
+                    text: @tr("Saved without loss. The file is larger than a JPEG.");
+                    color: Theme.text-muted;
+                    font-size: Theme.font-small;
+                    wrap: word-wrap;
+                }
+            }
+
+            // ---- what the file carries ----
+            VerticalLayout {
+                spacing: 0px;
+                SheetHeading {
+                    text: @tr("Information in the file");
+                }
+                CheckRow {
+                    text: @tr("Remove the location");
+                    checked: PhotoExportState.strip-gps || PhotoExportState.strip-all;
+                    enabled: !PhotoExportState.strip-all && PhotoExportState.format == 0;
+                    toggled => {
+                        PhotoExportState.toggle-gps();
+                    }
+                }
+                CheckRow {
+                    text: @tr("Remove all information (date, camera and the rest)");
+                    checked: PhotoExportState.strip-all || PhotoExportState.format != 0;
+                    enabled: PhotoExportState.format == 0;
+                    toggled => {
+                        PhotoExportState.toggle-all();
+                    }
+                }
+                Text {
+                    text: PhotoExportState.format == 0
+                        ? @tr("Colors are saved in sRGB.")
+                        : @tr("Colors are saved in sRGB. PNG and WebP copies carry no camera information.");
+                    color: Theme.text-faint;
+                    font-size: Theme.font-small;
+                    wrap: word-wrap;
+                }
+            }
+
+            if PhotoExportState.job == 3: Text {
+                text: PhotoExportState.error == 1 ? @tr("It could not be saved. The folder cannot be written to.")
+                    : PhotoExportState.error == 2 ? @tr("It could not be saved. There is not enough free space.")
+                    : @tr("It could not be saved. The original is unchanged.");
+                color: Theme.danger-text;
+                font-size: Theme.font-small;
+                wrap: word-wrap;
+            }
+        }
+
+        if PhotoExportState.job == 1: Text {
+            text: PhotoExportState.count > 1
+                ? @tr("Saving {0} of {1}", PhotoExportState.done + 1, PhotoExportState.count)
+                : @tr("Saving");
+            color: Theme.text;
+            font-size: Theme.font-body;
+        }
+        if PhotoExportState.job == 2: Text {
+            text: PhotoExportState.count > 1
+                ? @tr("Saved {0} photos next to their originals.", PhotoExportState.done)
+                : @tr("Saved as {0} next to the original.", PhotoExportState.result-name);
+            color: Theme.text;
+            font-size: Theme.font-body;
+            wrap: word-wrap;
+        }
+
+        HorizontalLayout {
+            padding-top: Theme.gap-s;
+            spacing: Theme.gap-m;
+            alignment: end;
+            if PhotoExportState.job == 2: PillButton {
+                text: @tr("Show in folder");
+                pill-height: 36px;
+                clicked => {
+                    PhotoExportState.reveal();
+                }
+            }
+            if PhotoExportState.job != 1: PillButton {
+                kind: PillKind.ghost;
+                text: PhotoExportState.job == 2 ? @tr("Close") : @tr("Cancel");
+                pill-height: 36px;
+                clicked => {
+                    PhotoExportState.close();
+                    root.focus-keys();
+                }
+            }
+            if PhotoExportState.job == 0 || PhotoExportState.job == 3: PillButton {
+                kind: PillKind.filled;
+                text: @tr("Save a copy");
+                pill-height: 36px;
+                clicked => {
+                    PhotoExportState.save();
+                }
+            }
+        }
+    }
+}

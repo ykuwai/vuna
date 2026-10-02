@@ -773,6 +773,45 @@ impl App {
         }
     }
 
+    // ---- for the photo editor (`edit_host`) ----
+
+    /// The id the viewer in front works under: the editor covering it belongs to it.
+    pub(crate) fn editor_owner(&self) -> Option<u32> {
+        self.viewer_owner()
+    }
+
+    /// Whether the viewer with this id is still open (the overlay taking input, or a photo tab).
+    pub(crate) fn viewer_alive(&self, id: u32) -> bool {
+        self.photo_overlay
+            .as_ref()
+            .is_some_and(|o| o.id == id && o.life.accepts_input())
+            || self.tabs.iter().any(|t| t.id == id && t.photo.is_some())
+    }
+
+    /// The photo on screen and its size when it can be edited: a still picture that opened.
+    pub(crate) fn editable_photo(&self) -> Option<(PathBuf, (u32, u32))> {
+        let s = self.front_session()?;
+        if s.is_animated() || (s.failure.is_some() && s.shown.is_none()) {
+            return None;
+        }
+        Some((self.photo_path()?, s.display_size().unwrap_or((1, 1))))
+    }
+
+    /// An edit of the photo on screen was saved as `path`: the viewer goes to it.
+    pub(crate) fn photo_adopt(&mut self, path: &Path) {
+        let now = Instant::now();
+        let moved = self.with_photo(|s, _| s.adopt(path, now)).unwrap_or(false);
+        self.photo_moved(moved);
+    }
+
+    /// The photo on screen was replaced on disk: it is read again.
+    pub(crate) fn photo_reload(&mut self) {
+        let now = Instant::now();
+        self.with_photo(|s, _| s.reload(now));
+        self.photo_presented.set(Presented::default());
+        self.photo_view_changed();
+    }
+
     // ---- the window follows the session ----
 
     /// Runs `f` on the session of the tab in front, with what it needs to know about the window.
