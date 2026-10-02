@@ -1,0 +1,151 @@
+//! What an export backend does, so the sidecar ffmpeg can be swapped for another one (a pure
+//! Rust MP4 copier, a linked libav) without touching the planner or the UI.
+
+use crate::index::{MediaIndex, StreamKind};
+use crate::plan::{ExportPlan, PlanError, Precision};
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::time::Duration;
+
+/// Shared between the UI and a worker: set once to stop.
+#[derive(Clone, Debug, Default)]
+pub struct CancelFlag(Arc<AtomicBool>);
+
+impl CancelFlag {
+    pub fn new() -> CancelFlag {
+        CancelFlag::default()
+    }
+
+    pub fn cancel(&self) {
+        self.0.store(true, Ordering::Relaxed);
+    }
+
+    pub fn is_cancelled(&self) -> bool {
+        self.0.load(Ordering::Relaxed)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Stage {
+    /// Reading the packet index.
+    Index,
+    /// Copying (fast mode, or the copied pieces of smart mode).
+    Copy,
+    /// Re-encoding piece `piece` of `of` (smart mode) or everything (exact mode, `of == 1`).
+    Encode { piece: usize, of: usize },
+    /// Joining the pieces (smart mode).
+    Join,
+    /// Checking the new file.
+    Verify,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Progress {
+    pub stage: Stage,
+    /// Of the whole export, 0 to 1.
+    pub fraction: f64,
+}
+
+/// One export.
+#[derive(Clone, Debug)]
+pub struct ExportRequest {
+    pub source: PathBuf,
+    pub index: Arc<MediaIndex>,
+    pub plan: ExportPlan,
+    /// Where the new file goes. `None`: next to the source, named by [`crate::naming`].
+    pub dest_dir: Option<PathBuf>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum VerifyProblem {
+    /// The new file's duration differs from the plan by more than the tolerance.
+    DurationOff { expected: f64, actual: f64 },
+    /// Audio and video start this far apart (seconds, positive: audio later).
+    AvOffset(f64),
+    /// Decode timestamps go backwards in this container stream.
+    NonMonotonic { stream: usize },
+    /// A hole in the presentation times of this stream at this output time.
+    Gap { stream: usize, at: f64 },
+    /// A stream kind the plan has is missing from the file.
+    MissingStream(StreamKind),
+    /// ffprobe could not read the new file.
+    Unreadable(String),
+}
+
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct VerifyReport {
+    pub expected_duration: f64,
+    pub duration: f64,
+    pub problems: Vec<VerifyProblem>,
+}
+
+impl VerifyReport {
+    pub fn ok(&self) -> bool {
+        self.problems.is_empty()
+    }
+}
+
+#[derive(Clone, Debug)]
+pub struct ExportResult {
+    pub path: PathBuf,
+    pub bytes: u64,
+    pub elapsed: Duration,
+    pub report: VerifyReport,
+}
+
+#[derive(Debug, thiserror::Error)]
+pub enum ExportError {
+    /// No usable ffmpeg and ffprobe were found.
+    #[error("ffmpeg was not found")]
+    ToolMissing,
+    /// ffmpeg was found but lacks something (a bitstream filter, an encoder).
+    #[error("ffmpeg {path} lacks {missing}")]
+    ToolTooOld { path: PathBuf, missing: String },
+    #[error("the file could not be read: {0}")]
+    Probe(String),
+    #[error("{0}")]
+    Unsupported(String),
+    #[error(transparent)]
+    Plan(#[from] PlanError),
+    #[error("{op} {path}: {source}")]
+    Io {
+        op: &'static str,
+        path: PathBuf,
+        source: std::io::Error,
+    },
+    #[error("not enough free space: {needed} bytes needed, {available} available")]
+    NoSpace { needed: u64, available: u64 },
+    #[error("the folder cannot be written: {0}")]
+    ReadOnly(PathBuf),
+    #[error("cancelled")]
+    Cancelled,
+    /// ffmpeg failed; `log` is the end of its error output.
+    #[error("ffmpeg failed ({status:?}): {log}")]
+    Ffmpeg { status: Option<i32>, log: String },
+    #[error("no free file name next to {0}")]
+    NoFreeName(PathBuf),
+}
+
+/// An export engine.
+pub trait Backend: Send + Sync {
+    /// A short name for logs.
+    fn name(&self) -> &str;
+
+    /// Reads the packet index of `source` (one read of the file, no decoding).
+    fn probe(&self, source: &Path, cancel: &CancelFlag) -> Result<MediaIndex, ExportError>;
+
+    /// Whether `precision` can be used for this file with this backend (the encoders it needs
+    /// exist, the codec allows it). The message is for the log; the UI has its own words.
+    fn supports(&self, precision: Precision, index: &MediaIndex) -> Result<(), String>;
+
+    /// Runs the export: writes a temporary file in the destination folder, checks it, and
+    /// publishes it under a free name. Calls `progress` from the calling thread. On error or
+    /// cancel, no file is left behind and the source is untouched.
+    fn export(
+        &self,
+        request: &ExportRequest,
+        progress: &mut dyn FnMut(Progress),
+        cancel: &CancelFlag,
+    ) -> Result<ExportResult, ExportError>;
+}

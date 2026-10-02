@@ -99,7 +99,14 @@ pub(super) fn wire(
                         let width = ((ui.get_video_shown_width() * scale).round() as u32)
                             .clamp(1, size.width.max(1));
                         let top = (ui.get_top_inset() * scale).round() as u32;
-                        let height = size.height.saturating_sub(top).max(1);
+                        // The editor's band takes the bottom of the picture (offscreen path only;
+                        // the direct path draws under it).
+                        let bottom = if fbo_mode {
+                            (ui.get_edit_inset() * scale).round() as u32
+                        } else {
+                            0
+                        };
+                        let height = size.height.saturating_sub(top + bottom).max(1);
                         if fbo_mode {
                             let mut slot = surface.borrow_mut();
                             let s = slot.get_or_insert_with(|| {

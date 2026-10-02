@@ -314,6 +314,7 @@ impl App {
                 }
             }
             (MenuAction::CopyFrame, Target::Video { .. }) => self.copy_frame(),
+            (MenuAction::EditVideo, Target::Video { .. }) => self.video_edit_toggle(),
             (MenuAction::CopyTime, Target::Video { time, .. }) => {
                 let name = self
                     .current_path()

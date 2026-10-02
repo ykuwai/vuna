@@ -398,12 +398,14 @@ mod tests {
         photo: false,
         showing_home: false,
         folder_up: false,
+        editing: false,
     };
     const PAGE: Ctx = Ctx {
         has_media: false,
         photo: false,
         showing_home: true,
         folder_up: false,
+        editing: false,
     };
 
     #[test]

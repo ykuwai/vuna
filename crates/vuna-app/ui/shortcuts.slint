@@ -78,6 +78,7 @@ export global ShortcutState {
         @tr("Tabs and windows"),
         @tr("Screen"),
         @tr("Photos"),
+        @tr("Video editor"),
         @tr("Other"),
     ];
     out property <string> fixed-heading: @tr("Fixed keys");
@@ -87,6 +88,7 @@ export global ShortcutState {
         { label: @tr("Press the chosen button, play the chosen result"), keys: "Enter" },
         { label: @tr("Choose a search result or a duplicate"), keys: "↑ / ↓" },
         { label: @tr("Play, pause, stop and skip"), keys: @tr("Media keys") },
+        { label: @tr("Remove or restore the chosen part in the video editor"), keys: "Delete / Backspace" },
     ];
     // Why a key is refused, by the code Rust uses.
     out property <[string]> reasons: [
@@ -179,6 +181,16 @@ export global ShortcutState {
         { id: "scroll-line-up", label: @tr("Scroll up a little") },
         { id: "scroll-line-down", label: @tr("Scroll down a little") },
         { id: "select-all", label: @tr("Select every video and photo of the page") },
+        { id: "edit-toggle", label: @tr("Open or close the video editor") },
+        { id: "edit-split", label: @tr("Split at the playhead") },
+        { id: "edit-remove", label: @tr("Remove or restore the chosen part") },
+        { id: "edit-start-here", label: @tr("Start the video here") },
+        { id: "edit-end-here", label: @tr("End the video here") },
+        { id: "edit-keyframe-prev", label: @tr("Go to the previous keyframe") },
+        { id: "edit-keyframe-next", label: @tr("Go to the next keyframe") },
+        { id: "edit-undo", label: @tr("Undo an edit") },
+        { id: "edit-redo", label: @tr("Redo an edit") },
+        { id: "edit-preview", label: @tr("Play the result, skipping the removed parts") },
     ];
 }
 

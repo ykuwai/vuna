@@ -6,6 +6,8 @@
 mod desktop;
 mod dist;
 mod doctor;
+#[path = "testdata/edit.rs"]
+mod edit;
 mod libmpv;
 #[path = "testdata/photo_dupes.rs"]
 mod photo_dupes;
@@ -38,6 +40,10 @@ Tasks:
   testdata-photo-folders [--force]
                            Folders of photos and videos for the folder pages into
                            testdata/photo-folders/ (needs ffmpeg; VUNA_MANY sets the size of many/)
+  testdata-edit [--force] [--long]
+                           Clips for the video cutter (long GOP, intra, TS, MKV with subtitles,
+                           HEVC HDR, variable frame rate) into testdata/edit/; --long adds a
+                           10 minute 1080p clip (needs ffmpeg)
   scenes <file>...         Run the chapter (scene) detector on videos and print its trace
                            (VUNA_SCENE_TRACE). Reads the files only, writes nothing
   fetch-libmpv [--force]   Windows: download libmpv into vendor/libmpv/
@@ -70,6 +76,9 @@ fn run() -> Result<()> {
     };
     if task == "scenes" {
         return scenes::run(args.collect());
+    }
+    if task == "testdata-edit" {
+        return edit::run(args.collect());
     }
     let opts = Options::parse(args)?;
 

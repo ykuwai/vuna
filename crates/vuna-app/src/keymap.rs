@@ -169,6 +169,22 @@ pub fn publish_hints(ui: &crate::AppWindow) {
         hints.set_photo_play(label(Action::PhotoPlay).into());
         hints.set_photo_info(label(Action::PhotoInfo).into());
         hints.set_photo_slideshow(label(Action::PhotoSlideshow).into());
+        hints.set_edit(label(Action::EditToggle).into());
+        hints.set_edit_split(label(Action::EditSplit).into());
+        // Delete is the editor's fixed key for this; a key the user gave it comes first.
+        let remove = label(Action::EditRemove);
+        hints.set_edit_remove(if remove.is_empty() {
+            "Delete".into()
+        } else {
+            remove.into()
+        });
+        hints.set_edit_start(label(Action::EditStartHere).into());
+        hints.set_edit_end(label(Action::EditEndHere).into());
+        hints.set_edit_key_prev(label(Action::EditKeyframePrev).into());
+        hints.set_edit_key_next(label(Action::EditKeyframeNext).into());
+        hints.set_edit_undo(label(Action::EditUndo).into());
+        hints.set_edit_redo(label(Action::EditRedo).into());
+        hints.set_edit_preview(label(Action::EditPreview).into());
     });
 }
 

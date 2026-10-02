@@ -866,18 +866,21 @@ mod tests {
         photo: false,
         showing_home: true,
         folder_up: false,
+        editing: false,
     };
     const VIDEO: Ctx = Ctx {
         has_media: true,
         photo: false,
         showing_home: false,
         folder_up: false,
+        editing: false,
     };
     const PHOTO: Ctx = Ctx {
         has_media: false,
         photo: true,
         showing_home: false,
         folder_up: false,
+        editing: false,
     };
 
     fn on(st: &State) -> Vec<Id> {

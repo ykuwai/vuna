@@ -37,6 +37,7 @@ import { DropOverlay } from "dropoverlay.slint";
 import { Toasts } from "toasts.slint";
 import { PhotoViewer, PhotoState, PhotoRow } from "photoview.slint";
 import { ScrollKeys } from "scrollkeys.slint";
+import { EditPanel, VideoEditState, EditSegment, EditThumb, EditMark } from "videoedit.slint";
 // Inter for Latin letters and digits (times, sizes, names); characters it lacks (Japanese)
 // come from the system's fonts as before. SIL Open Font License, see assets/fonts.
 import "../../../assets/fonts/Inter-Regular.ttf";
@@ -49,6 +50,7 @@ export { Features } from "features.slint";
 export { Selection } from "selection.slint";
 export { PhotoInfoState, InfoRow } from "photoinfo.slint";
 export { SlideshowState } from "slideshow.slint";
+export { VideoEditState, EditSegment, EditThumb, EditMark } from "videoedit.slint";
 
 export component AppWindow inherits Window {
     title: root.media-title == "" ? "vuna" : root.media-title + " — vuna";
@@ -382,6 +384,8 @@ export component AppWindow inherits Window {
     // the toolbar row (D-061), so the picture reaches up to the tabs. With the tabs in the column
     // it is one row of 40px, whatever is in front.
     out property <length> top-inset: root.fullscreen ? 0px : titlebar.height;
+    // The video editor's band under the video (phase E4): the picture gets shorter by this.
+    out property <length> edit-inset: VideoEditState.open && root.has-media && !root.photo-mode ? 132px : 0px;
 
     // ---- to Rust ----
     out property <bool> pointer-over-controls: control-bar.hovered || root.settings-open || corner-pill.hovered || (root.photo-mode && photo-view.hovered) || (PhotoState.overlay && overlay-view.hovered);
@@ -477,6 +481,7 @@ export component AppWindow inherits Window {
     callback window-resize(int);
     callback video-clicked <=> control-bar.video-clicked;
     callback toggle-fullscreen <=> control-bar.toggle-fullscreen;
+    callback toggle-edit;
     callback toggle-mute <=> control-bar.toggle-mute;
     callback toggle-subtitles <=> control-bar.toggle-subtitles;
     callback set-volume <=> control-bar.set-volume;
@@ -510,10 +515,10 @@ export component AppWindow inherits Window {
         x: root.left-shown;
         y: root.top-inset;
         width: root.video-shown-width;
-        height: root.height - root.top-inset;
+        height: root.height - root.top-inset - root.edit-inset;
         source: root.video-frame;
         source-clip-width: min(root.video-frame.width, max(1, round(root.video-shown-width / 1phx)));
-        source-clip-height: min(root.video-frame.height, max(1, round(root.height / 1phx) - round(root.top-inset / 1phx)));
+        source-clip-height: min(root.video-frame.height, max(1, round(root.height / 1phx) - round(root.top-inset / 1phx) - round(root.edit-inset / 1phx)));
         image-fit: fill;
     }
     // Ambient glow: over the black bars of the picture, under every control.
@@ -521,7 +526,7 @@ export component AppWindow inherits Window {
         x: root.left-shown;
         y: root.top-inset;
         width: root.video-shown-width;
-        height: root.height - root.top-inset;
+        height: root.height - root.top-inset - root.edit-inset;
         frame: root.ambient-frame;
         aspect: root.ambient-aspect;
         active: root.ambient-mode && !root.fullscreen;
@@ -775,7 +780,7 @@ export component AppWindow inherits Window {
         visible: root.has-media && !root.photo-mode;
         x: root.left-shown;
         width: root.width - root.left-shown - root.panel-shown;
-        y: parent.height - self.height;
+        y: parent.height - self.height - root.edit-inset;
         controls-visible: root.controls-visible;
         paused: root.paused;
         has-prev: root.has-prev;
@@ -797,11 +802,26 @@ export component AppWindow inherits Window {
         panel-tab <=> root.panel-tab;
         settings-open <=> root.settings-open;
         settings-page <=> root.settings-page;
+        editing: VideoEditState.open;
         focus-keys => {
             keys.focus();
         }
         toggle-autoplay => {
             root.toggle-autoplay();
+        }
+        toggle-edit => {
+            root.toggle-edit();
+        }
+    }
+
+    // ---- the video editor's band (phase E4) ----
+    if root.edit-inset > 0: EditPanel {
+        x: root.left-shown;
+        width: root.video-shown-width;
+        y: root.height - root.edit-inset;
+        height: root.edit-inset;
+        focus-keys => {
+            keys.focus();
         }
     }
 
@@ -866,7 +886,7 @@ export component AppWindow inherits Window {
     // ---- settings menu ----
     SettingsMenu {
         x: root.width - root.panel-shown - self.width - 12px;
-        y: root.height - self.height - 64px;
+        y: root.height - self.height - 64px - root.edit-inset;
         open: root.settings-open && root.has-media && !root.photo-mode;
         page <=> root.settings-page;
         speed-value: root.speed-value;

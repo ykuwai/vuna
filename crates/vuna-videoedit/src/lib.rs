@@ -1,0 +1,42 @@
+//! Cutting one video without re-encoding it (phase E4 of `docs/ja/photo-design.md`, research in
+//! `docs/research/video-edit-2026-10.md`).
+//!
+//! | Need | Item |
+//! |---|---|
+//! | Which parts of the source are kept, with undo and redo | [`EditList`] |
+//! | Every packet of the source, from `ffprobe` | [`MediaIndex`] |
+//! | Kept ranges turned into exact packet ranges per stream | [`plan()`], [`ExportPlan`] |
+//! | Running the export off the UI thread | [`Backend`], [`Ffmpeg`] |
+//! | The name of the new file | [`naming`] |
+//!
+//! Times. The UI and the edit list speak *media seconds*: 0 is the start of the file as mpv's
+//! `time-pos` shows it, which is the container's `start_time` (an MPEG-TS file often starts at
+//! 1.4 s). Packets keep the source's own ticks in the stream's time base. [`MediaIndex`] converts
+//! between the two in one place.
+//!
+//! Safety. Nothing here writes to or deletes the source. An export writes a temporary file in the
+//! destination folder and publishes it under a name that did not exist, never replacing a file.
+//!
+//! The crate is pure Rust apart from spawning `ffmpeg` and `ffprobe`; no GUI, no mpv. The app
+//! reaches it through `edit_host.rs` only (D-110).
+
+pub mod backend;
+pub mod edl;
+pub mod ffmpeg;
+pub mod index;
+pub mod naming;
+pub mod plan;
+pub mod time;
+
+pub use backend::{
+    Backend, CancelFlag, ExportError, ExportRequest, ExportResult, Progress, Stage, VerifyProblem,
+    VerifyReport,
+};
+pub use edl::{EditList, Segment};
+pub use ffmpeg::Ffmpeg;
+pub use index::{Chapter, IndexError, MediaIndex, NO_TS, Packet, StreamInfo, StreamKind};
+pub use plan::{
+    ExportPlan, KeptPlan, PacketRange, PlanError, PlanOptions, PlanWarning, Precision, Selector,
+    StartSnap, StreamPlan, VideoPiece, plan,
+};
+pub use time::TimeBase;

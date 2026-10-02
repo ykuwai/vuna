@@ -1,0 +1,374 @@
+//! Running ffmpeg and ffprobe: progress, cancel, error output.
+
+use crate::backend::{CancelFlag, ExportError};
+use crate::index::MediaIndex;
+use std::collections::VecDeque;
+use std::ffi::OsString;
+use std::io::{BufRead, BufReader, Read};
+use std::path::Path;
+use std::process::{Child, Command, ExitStatus, Stdio};
+use std::sync::mpsc::{self, RecvTimeoutError};
+use std::thread::{self, JoinHandle};
+use std::time::Duration;
+
+/// How often a silent child is checked for cancel.
+const POLL: Duration = Duration::from_millis(50);
+/// Lines of stderr kept for the error message.
+const LOG_LINES: usize = 64;
+
+/// A command for `program` that does not flash a console window on Windows.
+pub(super) fn command(program: &Path) -> Command {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let mut cmd = Command::new(program);
+        // CREATE_NO_WINDOW
+        cmd.creation_flags(0x0800_0000);
+        cmd
+    }
+    #[cfg(not(windows))]
+    Command::new(program)
+}
+
+/// stderr of a child, last [`LOG_LINES`] lines, collected by a thread so the pipe never fills.
+struct LogTail(JoinHandle<VecDeque<String>>);
+
+impl LogTail {
+    fn start(stderr: impl Read + Send + 'static) -> LogTail {
+        LogTail(thread::spawn(move || {
+            let mut lines = VecDeque::new();
+            let mut reader = BufReader::new(stderr);
+            let mut buf = Vec::new();
+            loop {
+                buf.clear();
+                match reader.read_until(b'\n', &mut buf) {
+                    Ok(0) | Err(_) => break,
+                    Ok(_) => {
+                        let line = String::from_utf8_lossy(&buf).trim_end().to_string();
+                        if line.is_empty() {
+                            continue;
+                        }
+                        if lines.len() == LOG_LINES {
+                            lines.pop_front();
+                        }
+                        lines.push_back(line);
+                    }
+                }
+            }
+            lines
+        }))
+    }
+
+    fn finish(self) -> String {
+        let lines = self.0.join().unwrap_or_default();
+        lines.into_iter().collect::<Vec<_>>().join("\n")
+    }
+}
+
+fn kill_and_wait(child: &mut Child) {
+    let _ = child.kill();
+    let _ = child.wait();
+}
+
+fn spawn(cmd: &mut Command) -> Result<Child, ExportError> {
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .spawn()
+        .map_err(|source| ExportError::Io {
+            op: "start",
+            path: cmd.get_program().into(),
+            source,
+        })
+}
+
+fn failure(status: ExitStatus, log: String) -> ExportError {
+    ExportError::Ffmpeg {
+        status: status.code(),
+        log,
+    }
+}
+
+/// Microseconds of a `out_time_us=` or `out_time_ms=` progress line (both are microseconds in
+/// ffmpeg), as seconds.
+fn parse_progress(line: &str) -> Option<f64> {
+    let value = line
+        .strip_prefix("out_time_us=")
+        .or_else(|| line.strip_prefix("out_time_ms="))?;
+    let us: i64 = value.trim().parse().ok()?;
+    (us >= 0).then(|| us as f64 / 1e6)
+}
+
+/// Runs `cmd` (the caller added `-progress pipe:1 -nostats -loglevel error`). `on_time` gets the
+/// output time in seconds whenever ffmpeg reports it. Cancel is checked at least every 100 ms;
+/// a cancelled child is killed and waited for.
+pub(super) fn run_ffmpeg(
+    cmd: &mut Command,
+    cancel: &CancelFlag,
+    on_time: &mut dyn FnMut(f64),
+) -> Result<(), ExportError> {
+    if cancel.is_cancelled() {
+        return Err(ExportError::Cancelled);
+    }
+    let mut child = spawn(cmd)?;
+    let stderr = child.stderr.take().expect("stderr is piped");
+    let stdout = child.stdout.take().expect("stdout is piped");
+    let tail = LogTail::start(stderr);
+    let (tx, rx) = mpsc::channel::<String>();
+    let reader = thread::spawn(move || {
+        let mut reader = BufReader::new(stdout);
+        let mut buf = Vec::new();
+        loop {
+            buf.clear();
+            match reader.read_until(b'\n', &mut buf) {
+                Ok(0) | Err(_) => break,
+                Ok(_) => {
+                    let line = String::from_utf8_lossy(&buf).trim_end().to_string();
+                    if tx.send(line).is_err() {
+                        break;
+                    }
+                }
+            }
+        }
+    });
+
+    let mut last = -1.0;
+    loop {
+        if cancel.is_cancelled() {
+            kill_and_wait(&mut child);
+            return Err(ExportError::Cancelled);
+        }
+        match rx.recv_timeout(POLL) {
+            Ok(line) => {
+                if let Some(secs) = parse_progress(&line)
+                    && secs != last
+                {
+                    last = secs;
+                    on_time(secs);
+                }
+            }
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => break,
+        }
+    }
+    let _ = reader.join();
+    let status = child.wait().map_err(|source| ExportError::Io {
+        op: "wait for",
+        path: cmd.get_program().into(),
+        source,
+    })?;
+    let log = tail.finish();
+    if cancel.is_cancelled() && !status.success() {
+        return Err(ExportError::Cancelled);
+    }
+    if status.success() {
+        Ok(())
+    } else {
+        Err(failure(status, log))
+    }
+}
+
+/// Runs `program args`, returns its stdout. For ffprobe. Cancel is checked at least every
+/// 100 ms. A failing run is an [`ExportError::Ffmpeg`] with the end of stderr.
+pub(super) fn run_capture(
+    program: &Path,
+    args: &[OsString],
+    cancel: &CancelFlag,
+) -> Result<String, ExportError> {
+    if cancel.is_cancelled() {
+        return Err(ExportError::Cancelled);
+    }
+    let mut cmd = command(program);
+    cmd.args(args);
+    let mut child = spawn(&mut cmd)?;
+    let stderr = child.stderr.take().expect("stderr is piped");
+    let mut stdout = child.stdout.take().expect("stdout is piped");
+    let tail = LogTail::start(stderr);
+    let (tx, rx) = mpsc::channel::<Vec<u8>>();
+    let reader = thread::spawn(move || {
+        let mut bytes = Vec::new();
+        let _ = stdout.read_to_end(&mut bytes);
+        let _ = tx.send(bytes);
+    });
+
+    let bytes = loop {
+        if cancel.is_cancelled() {
+            kill_and_wait(&mut child);
+            return Err(ExportError::Cancelled);
+        }
+        match rx.recv_timeout(POLL) {
+            Ok(bytes) => break bytes,
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => break Vec::new(),
+        }
+    };
+    let _ = reader.join();
+    let status = child.wait().map_err(|source| ExportError::Io {
+        op: "wait for",
+        path: program.into(),
+        source,
+    })?;
+    let log = tail.finish();
+    if !status.success() {
+        if cancel.is_cancelled() {
+            return Err(ExportError::Cancelled);
+        }
+        return Err(failure(status, log));
+    }
+    Ok(String::from_utf8_lossy(&bytes).into_owned())
+}
+
+/// Reads the packet index of `path` with two ffprobe runs (see [`MediaIndex::from_ffprobe`]).
+/// Failures other than cancel are [`ExportError::Probe`].
+pub(super) fn probe_index(
+    ffprobe: &Path,
+    path: &Path,
+    cancel: &CancelFlag,
+) -> Result<MediaIndex, ExportError> {
+    // Everything except a cancel is a probe failure.
+    let to_probe = |e: ExportError| match e {
+        ExportError::Cancelled => e,
+        ExportError::Ffmpeg { log, .. } => ExportError::Probe(log),
+        other => ExportError::Probe(other.to_string()),
+    };
+    let show: Vec<OsString> = [
+        "-v",
+        "error",
+        "-show_format",
+        "-show_streams",
+        "-show_chapters",
+        "-of",
+        "json",
+    ]
+    .iter()
+    .map(OsString::from)
+    .chain([path.into()])
+    .collect();
+    let json = run_capture(ffprobe, &show, cancel).map_err(to_probe)?;
+    let packets: Vec<OsString> = [
+        "-v",
+        "error",
+        "-show_entries",
+        "packet=stream_index,pts,dts,duration,size,pos,flags",
+        "-of",
+        "compact=p=0",
+    ]
+    .iter()
+    .map(OsString::from)
+    .chain([path.into()])
+    .collect();
+    let packets = run_capture(ffprobe, &packets, cancel).map_err(to_probe)?;
+    MediaIndex::from_ffprobe(&json, &packets).map_err(|e| ExportError::Probe(e.to_string()))
+}
+
+/// Runs a short tool command (a capability check) and returns stdout and stderr joined, or
+/// `None` when it could not run.
+pub(super) fn run_quick(program: &Path, args: &[&str]) -> Option<String> {
+    let out = command(program)
+        .args(args)
+        .stdin(Stdio::null())
+        .output()
+        .ok()?;
+    let mut text = String::from_utf8_lossy(&out.stdout).into_owned();
+    text.push('\n');
+    text.push_str(&String::from_utf8_lossy(&out.stderr));
+    Some(text)
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use std::time::Instant;
+
+    fn sh(script: &str) -> Command {
+        let mut c = command(Path::new("sh"));
+        c.args(["-c", script]);
+        c
+    }
+
+    #[test]
+    fn progress_lines() {
+        assert_eq!(parse_progress("out_time_us=1500000"), Some(1.5));
+        assert_eq!(parse_progress("out_time_ms=2000000"), Some(2.0));
+        assert_eq!(parse_progress("out_time_us=N/A"), None);
+        assert_eq!(parse_progress("out_time_us=-5"), None);
+        assert_eq!(parse_progress("progress=end"), None);
+    }
+
+    #[test]
+    fn reports_progress_and_success() {
+        let mut seen = Vec::new();
+        let mut cmd = sh("echo out_time_us=1000000; echo out_time_us=2000000; echo progress=end");
+        run_ffmpeg(&mut cmd, &CancelFlag::new(), &mut |s| seen.push(s)).unwrap();
+        assert_eq!(seen, [1.0, 2.0]);
+    }
+
+    #[test]
+    fn failure_carries_the_last_stderr_lines() {
+        let mut cmd = sh("i=0; while [ $i -lt 100 ]; do echo line$i >&2; i=$((i+1)); done; exit 3");
+        let err = run_ffmpeg(&mut cmd, &CancelFlag::new(), &mut |_| {}).unwrap_err();
+        match err {
+            ExportError::Ffmpeg { status, log } => {
+                assert_eq!(status, Some(3));
+                assert_eq!(log.lines().count(), LOG_LINES);
+                assert!(log.ends_with("line99"));
+                assert!(!log.contains("line0\n"));
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_silent_child_can_be_cancelled() {
+        let cancel = CancelFlag::new();
+        let c2 = cancel.clone();
+        let t = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(200));
+            c2.cancel();
+        });
+        let start = Instant::now();
+        let mut cmd = sh("exec sleep 30");
+        let err = run_ffmpeg(&mut cmd, &cancel, &mut |_| {}).unwrap_err();
+        t.join().unwrap();
+        assert!(matches!(err, ExportError::Cancelled));
+        assert!(start.elapsed() < Duration::from_secs(5));
+    }
+
+    #[test]
+    fn capture_returns_stdout_and_cancels() {
+        let args: Vec<OsString> = vec!["-c".into(), "echo hello".into()];
+        let out = run_capture(Path::new("sh"), &args, &CancelFlag::new()).unwrap();
+        assert_eq!(out.trim(), "hello");
+        let cancel = CancelFlag::new();
+        cancel.cancel();
+        let args: Vec<OsString> = vec!["-c".into(), "exec sleep 30".into()];
+        assert!(matches!(
+            run_capture(Path::new("sh"), &args, &cancel),
+            Err(ExportError::Cancelled)
+        ));
+        let c2 = CancelFlag::new();
+        let c3 = c2.clone();
+        let t = thread::spawn(move || {
+            thread::sleep(Duration::from_millis(200));
+            c3.cancel();
+        });
+        let args: Vec<OsString> = vec!["-c".into(), "exec sleep 30".into()];
+        assert!(matches!(
+            run_capture(Path::new("sh"), &args, &c2),
+            Err(ExportError::Cancelled)
+        ));
+        t.join().unwrap();
+    }
+
+    #[test]
+    fn capture_failure_is_an_error() {
+        let args: Vec<OsString> = vec!["-c".into(), "echo bad >&2; exit 2".into()];
+        match run_capture(Path::new("sh"), &args, &CancelFlag::new()) {
+            Err(ExportError::Ffmpeg { status, log }) => {
+                assert_eq!(status, Some(2));
+                assert_eq!(log, "bad");
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+}

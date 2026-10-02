@@ -284,6 +284,8 @@ enum Why {
     Scrolling,
     /// Selecting every card of a page is new: the old cascade did nothing with Ctrl+A.
     Selecting,
+    /// E opens the video editor (phase E4): new, the old cascade did nothing with it.
+    Editor,
 }
 
 /// Whether the difference between the old and the new answer is one of the deliberate ones,
@@ -315,6 +317,9 @@ fn allowed(
     }
     if old == Class::Unhandled && matches!(new, Class::Act(Action::SelectAll)) {
         return Some(Why::Selecting);
+    }
+    if old == Class::Unhandled && new == Class::Act(Action::EditToggle) {
+        return Some(Why::Editor);
     }
     if meta && !mac {
         // The Super key is no modifier of ours: the key does nothing (or the gates answer).
@@ -365,18 +370,21 @@ fn the_new_dispatch_matches_the_old_cascade() {
             photo: false,
             showing_home: false,
             folder_up: false,
+            editing: false,
         },
         Ctx {
             has_media: false,
             photo: false,
             showing_home: true,
             folder_up: false,
+            editing: false,
         },
         Ctx {
             has_media: false,
             photo: false,
             showing_home: true,
             folder_up: true,
+            editing: false,
         },
         Ctx::default(),
     ];

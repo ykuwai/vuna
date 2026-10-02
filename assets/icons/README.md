@@ -9,3 +9,5 @@
 `chevron-left.svg` is `chevron-right.svg` mirrored with a transform; it is not a separate Material Symbols file.
 
 `info.svg` is drawn by hand in the same style (a ring, a stem and a dot), not taken from the package.
+
+The video editor's icons are drawn by hand in the same style and licence: `cut.svg` (scissors), `trim-start.svg` and `trim-end.svg` (a bracket with an arrow), `keyframe-prev.svg` and `keyframe-next.svg` (a chevron and a diamond), `restore-part.svg` (a bin with an up arrow), `hatch.svg` (the stripes over a removed part). `redo.svg` is `undo.svg` mirrored with a transform.

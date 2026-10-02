@@ -1,0 +1,429 @@
+//! The sidecar backend: `ffmpeg` and `ffprobe` executables run as child processes.
+//!
+//! Found in this order: the path from the settings (a file, or a folder holding both), the
+//! folder of the running executable (and on macOS the bundle's `Contents/MacOS` and
+//! `Contents/Helpers`), then `PATH`. A candidate is used only when `ffmpeg -h bsf=noise` lists
+//! the `drop` option and `ffmpeg -h bsf=setts` exists (FFmpeg 5.1 or later); the encoders found
+//! in `ffmpeg -encoders` decide whether the precise modes are offered.
+//!
+//! Fast mode is one ffmpeg run: `-copyts`, optionally `-ss` before the input, every selected
+//! stream mapped with `-c copy`, and per output stream the bitstream filters
+//! `noise=drop=<not(any range)>,setts=pts=PTS-<shift>:dts=DTS-<shift>`, where a range is
+//! `gte(pos,lo)*lt(pos,hi)*gte(pts,floor)` (or `n` for ordinal selection, `pts` for subtitles)
+//! and the shift is piecewise in the packet's own `PTS`. Commas inside the expressions are
+//! escaped as `\,`. Never `setts=ts=`, which misbehaves on FFmpeg 6.1.
+//!
+//! Every run writes `-progress pipe:1 -nostats`, keeps the last 64 lines of stderr for the error,
+//! and is killed on cancel. On Windows the child gets `CREATE_NO_WINDOW`.
+
+mod command;
+mod locate;
+mod run;
+mod smart;
+mod verify;
+
+pub use command::{bsf_chain, fast_args};
+pub use locate::Caps;
+pub use verify::verify;
+
+use crate::backend::{
+    Backend, CancelFlag, ExportError, ExportRequest, ExportResult, Progress, Stage,
+};
+use crate::index::{Chapter, MediaIndex};
+use crate::naming::{self, Container};
+use crate::plan::{ExportPlan, Precision};
+use std::ffi::OsString;
+use std::fs;
+use std::io;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Instant;
+
+/// Fast and exact runs map ffmpeg's progress to `0..COPY_END`; verifying takes the rest.
+const COPY_END: f64 = 0.95;
+
+static COUNTER: AtomicU64 = AtomicU64::new(0);
+
+/// A usable ffmpeg and ffprobe pair.
+#[derive(Clone, Debug)]
+pub struct Ffmpeg {
+    pub ffmpeg: PathBuf,
+    pub ffprobe: PathBuf,
+    pub caps: Caps,
+}
+
+impl Ffmpeg {
+    /// Finds and checks the tools. `configured` is the settings path, if any.
+    pub fn locate(configured: Option<&Path>) -> Result<Ffmpeg, ExportError> {
+        locate::locate(configured)
+    }
+
+    /// [`Ffmpeg::locate`] with the folder of the running executable and the value of `PATH`
+    /// given, so a test can look in a place of its choice without changing the environment.
+    pub fn locate_with(
+        configured: Option<&Path>,
+        exe_dir: Option<&Path>,
+        path_var: Option<&std::ffi::OsStr>,
+    ) -> Result<Ffmpeg, ExportError> {
+        locate::locate_with(configured, exe_dir, path_var)
+    }
+}
+
+/// Files removed when this goes out of scope, however the export ends (also on a panic).
+#[derive(Default)]
+struct TempFiles(Vec<PathBuf>);
+
+impl TempFiles {
+    fn add(&mut self, path: PathBuf) {
+        self.0.push(path);
+    }
+}
+
+impl Drop for TempFiles {
+    fn drop(&mut self) {
+        for p in &self.0 {
+            let _ = fs::remove_file(p);
+        }
+    }
+}
+
+/// An ffmetadata file: the chapters on the output timeline, with the escapes the format needs
+/// (`=`, `;`, `#`, `\` and a newline each get a backslash).
+fn ffmetadata(chapters: &[Chapter]) -> String {
+    let mut out = String::from(";FFMETADATA1\n");
+    for c in chapters {
+        let start = (c.start * 1000.0).round() as i64;
+        let end = ((c.end * 1000.0).round() as i64).max(start + 1);
+        out.push_str(&format!(
+            "[CHAPTER]\nTIMEBASE=1/1000\nSTART={start}\nEND={end}\ntitle="
+        ));
+        for ch in c.title.chars() {
+            match ch {
+                '=' | ';' | '#' | '\\' | '\n' => {
+                    out.push('\\');
+                    out.push(ch);
+                }
+                '\r' => {}
+                _ => out.push(ch),
+            }
+        }
+        out.push('\n');
+    }
+    out
+}
+
+/// Bytes available to this user on the file system of `dir`, `None` when unknown.
+#[cfg(unix)]
+#[allow(clippy::unnecessary_cast)]
+fn free_space(dir: &Path) -> Option<u64> {
+    use std::os::unix::ffi::OsStrExt;
+    let path = std::ffi::CString::new(dir.as_os_str().as_bytes()).ok()?;
+    // SAFETY: `path` is a valid C string and `st` is a plain struct that statvfs fills in.
+    let st = unsafe {
+        let mut st: libc::statvfs = std::mem::zeroed();
+        if libc::statvfs(path.as_ptr(), &mut st) != 0 {
+            return None;
+        }
+        st
+    };
+    Some((st.f_bavail as u64).saturating_mul(st.f_frsize as u64))
+}
+
+#[cfg(windows)]
+fn free_space(dir: &Path) -> Option<u64> {
+    use std::os::windows::ffi::OsStrExt;
+    use windows_sys::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
+    let wide: Vec<u16> = dir
+        .as_os_str()
+        .encode_wide()
+        .chain(std::iter::once(0))
+        .collect();
+    let mut available = 0_u64;
+    let mut total = 0_u64;
+    let mut free = 0_u64;
+    // SAFETY: `wide` is NUL terminated and the three out pointers are valid for the call.
+    let ok = unsafe { GetDiskFreeSpaceExW(wide.as_ptr(), &mut available, &mut total, &mut free) };
+    (ok != 0).then_some(available)
+}
+
+#[cfg(not(any(unix, windows)))]
+fn free_space(_dir: &Path) -> Option<u64> {
+    None
+}
+
+fn io_error(op: &'static str, path: &Path, source: io::Error) -> ExportError {
+    ExportError::Io {
+        op,
+        path: path.to_path_buf(),
+        source,
+    }
+}
+
+/// The part of the progress bar a run covers, from ffmpeg's output time.
+fn fraction(secs: f64, plan: &ExportPlan) -> f64 {
+    if plan.duration > 0.0 {
+        (secs / plan.duration).clamp(0.0, 1.0) * COPY_END
+    } else {
+        0.0
+    }
+}
+
+impl Backend for Ffmpeg {
+    fn name(&self) -> &str {
+        "ffmpeg"
+    }
+
+    fn probe(&self, source: &Path, cancel: &CancelFlag) -> Result<MediaIndex, ExportError> {
+        run::probe_index(&self.ffprobe, source, cancel)
+    }
+
+    fn supports(&self, precision: Precision, index: &MediaIndex) -> Result<(), String> {
+        let Some(video) = index.main_video() else {
+            return Err("the file has no video stream".into());
+        };
+        let info = &index.streams[video];
+        match precision {
+            Precision::Fast => Ok(()),
+            Precision::Exact => {
+                let tenbit_hevc = info.codec == "hevc"
+                    && info.pix_fmt.as_deref().is_some_and(|p| p.contains("10le"));
+                if tenbit_hevc {
+                    if !self.caps.libx265 {
+                        return Err("this ffmpeg has no libx265 encoder".into());
+                    }
+                } else if !self.caps.libx264 {
+                    return Err("this ffmpeg has no libx264 encoder".into());
+                }
+                if !self.caps.aac {
+                    return Err("this ffmpeg has no aac encoder".into());
+                }
+                Ok(())
+            }
+            Precision::Smart => smart::supports(&self.caps, info),
+        }
+    }
+
+    fn export(
+        &self,
+        request: &ExportRequest,
+        progress: &mut dyn FnMut(Progress),
+        cancel: &CancelFlag,
+    ) -> Result<ExportResult, ExportError> {
+        let started = Instant::now();
+        let plan = &request.plan;
+        let index = &*request.index;
+        if cancel.is_cancelled() {
+            return Err(ExportError::Cancelled);
+        }
+        self.supports(plan.precision, index)
+            .map_err(ExportError::Unsupported)?;
+
+        let container: Container = match plan.precision {
+            Precision::Exact => command::exact_container(&request.source, index, &self.caps),
+            _ => naming::container_for(&request.source, &index.format_name),
+        };
+        let dir = request
+            .dest_dir
+            .clone()
+            .unwrap_or_else(|| naming::default_dir(&request.source));
+        let stem = request
+            .source
+            .file_stem()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_else(|| "video".into());
+        let first_name = naming::cut_file_name(&stem, &container.extension, 1);
+
+        // Everything made from here on is removed when `files` goes out of scope.
+        let mut files = TempFiles::default();
+        let tmp = match vuna_edit::create_temp_file(&dir, &first_name) {
+            Ok((path, file)) => {
+                drop(file);
+                files.add(path.clone());
+                path
+            }
+            Err(e)
+                if matches!(
+                    e.kind(),
+                    io::ErrorKind::PermissionDenied | io::ErrorKind::ReadOnlyFilesystem
+                ) =>
+            {
+                return Err(ExportError::ReadOnly(dir));
+            }
+            Err(e) => return Err(io_error("create a temporary file in", &dir, e)),
+        };
+
+        let needed = (plan.estimated_bytes as f64 * 1.05) as u64 + (1 << 20);
+        if let Some(available) = free_space(&dir)
+            && available < needed
+        {
+            return Err(ExportError::NoSpace { needed, available });
+        }
+
+        let chapters = if plan.chapters.is_empty() {
+            None
+        } else {
+            let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+            let path =
+                std::env::temp_dir().join(format!("vuna-chapters-{}-{n}.txt", std::process::id()));
+            files.add(path.clone());
+            fs::write(&path, ffmetadata(&plan.chapters))
+                .map_err(|e| io_error("write", &path, e))?;
+            Some(path)
+        };
+
+        progress(Progress {
+            stage: Stage::Copy,
+            fraction: 0.0,
+        });
+        match plan.precision {
+            Precision::Fast => {
+                let args = command::fast_args(
+                    plan,
+                    index,
+                    &request.source,
+                    &tmp,
+                    &container,
+                    chapters.as_deref(),
+                );
+                self.run(args, cancel, &mut |secs| {
+                    progress(Progress {
+                        stage: Stage::Copy,
+                        fraction: fraction(secs, plan),
+                    });
+                })?;
+            }
+            Precision::Exact => {
+                let args = command::exact_args(
+                    plan,
+                    index,
+                    &self.caps,
+                    &request.source,
+                    &tmp,
+                    &container,
+                    chapters.as_deref(),
+                )
+                .map_err(ExportError::Unsupported)?;
+                self.run(args, cancel, &mut |secs| {
+                    progress(Progress {
+                        stage: Stage::Encode { piece: 1, of: 1 },
+                        fraction: fraction(secs, plan),
+                    });
+                })?;
+            }
+            Precision::Smart => {
+                smart::run(
+                    self,
+                    &smart::Job {
+                        request,
+                        container: &container,
+                        dir: &dir,
+                        out: &tmp,
+                        chapters: chapters.as_deref(),
+                    },
+                    &mut files,
+                    progress,
+                    cancel,
+                )?;
+            }
+        }
+
+        progress(Progress {
+            stage: Stage::Verify,
+            fraction: COPY_END,
+        });
+        let report = verify::verify(&self.ffprobe, &tmp, plan, cancel);
+        if cancel.is_cancelled() {
+            return Err(ExportError::Cancelled);
+        }
+
+        let mut published = None;
+        for n in 1..=9999 {
+            let dest = dir.join(naming::cut_file_name(&stem, &container.extension, n));
+            match vuna_edit::publish_new_file(&tmp, &dest) {
+                Ok(()) => {
+                    published = Some(dest);
+                    break;
+                }
+                Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+                Err(e) => return Err(io_error("publish", &dest, e)),
+            }
+        }
+        let Some(path) = published else {
+            return Err(ExportError::NoFreeName(dir));
+        };
+        let bytes = fs::metadata(&path).map(|m| m.len()).unwrap_or(0);
+        progress(Progress {
+            stage: Stage::Verify,
+            fraction: 1.0,
+        });
+        Ok(ExportResult {
+            path,
+            bytes,
+            elapsed: started.elapsed(),
+            report,
+        })
+    }
+}
+
+impl Ffmpeg {
+    /// One ffmpeg run with the usual quiet and progress options.
+    fn run(
+        &self,
+        args: Vec<OsString>,
+        cancel: &CancelFlag,
+        on_time: &mut dyn FnMut(f64),
+    ) -> Result<(), ExportError> {
+        let mut cmd = run::command(&self.ffmpeg);
+        cmd.args(command::base_args()).args(args);
+        tracing::debug!(?cmd, "ffmpeg");
+        run::run_ffmpeg(&mut cmd, cancel, on_time)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn ffmetadata_escapes() {
+        let text = ffmetadata(&[
+            Chapter {
+                start: 0.0,
+                end: 1.5,
+                title: "a=b;c#d\\e".into(),
+            },
+            Chapter {
+                start: 1.5,
+                end: 1.5,
+                title: "line1\nline2".into(),
+            },
+        ]);
+        assert_eq!(
+            text,
+            ";FFMETADATA1\n\
+             [CHAPTER]\nTIMEBASE=1/1000\nSTART=0\nEND=1500\ntitle=a\\=b\\;c\\#d\\\\e\n\
+             [CHAPTER]\nTIMEBASE=1/1000\nSTART=1500\nEND=1501\ntitle=line1\\\nline2\n"
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn free_space_of_a_real_folder() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(free_space(dir.path()).unwrap() > 0);
+        assert!(free_space(Path::new("/no/such/folder/here")).is_none());
+    }
+
+    #[test]
+    fn temp_files_are_removed_on_drop() {
+        let dir = tempfile::tempdir().unwrap();
+        let p = dir.path().join("x");
+        fs::write(&p, b"1").unwrap();
+        {
+            let mut t = TempFiles::default();
+            t.add(p.clone());
+            t.add(dir.path().join("never-existed"));
+        }
+        assert!(!p.exists());
+    }
+}
