@@ -78,6 +78,13 @@ fn handle_key(app: &mut App, text: &str, ctrl: bool, shift: bool, alt: bool, met
     }
 }
 
+/// Runs `action` as a menu item chosen with the pointer does: no key was pressed, so none of the
+/// key path's gates (the shortcut sheet waiting for a key, the palette) apply.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn run_action(app: &mut App, action: Action) {
+    perform(app, action);
+}
+
 /// What is in front. Whether there is a folder above is only looked up when the key could go
 /// there.
 fn context(app: &App, text: &str, ctrl: bool, shift: bool, alt: bool, meta: bool) -> Ctx {

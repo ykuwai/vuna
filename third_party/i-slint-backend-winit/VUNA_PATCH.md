@@ -13,3 +13,11 @@ resize start of a frameless window's edges. While a button is held the window ke
 pointer outside itself, and every position there counts as an edge, so a tab dragged out of a
 window showed resize arrows. vuna switches it on for the length of a tab drag (D-113). Drop it
 when Slint has a way to turn the edges off.
+
+A third change, in `lib.rs` and one condition in `winitwindowadapter.rs` (marked "vuna patch",
+exported as `set_default_menu_bar_suppressed`): on macOS the backend gives every window that has
+no Slint `MenuBar` its own default application menu and installs it as the app's menu each time
+the window is activated. vuna builds its menu bar directly with `muda` (it has to outlive the
+last window), so it switches that default off. Nothing changes on other systems. Drop it when the
+backend lets an application opt out of the default menu bar at run time through
+`BackendSelector`.

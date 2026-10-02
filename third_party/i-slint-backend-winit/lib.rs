@@ -32,6 +32,22 @@ mod clipboard;
 mod drag_resize_window;
 // vuna patch: see VUNA_PATCH.md.
 pub use drag_resize_window::set_resize_edges_suspended;
+
+// vuna patch: see VUNA_PATCH.md. While set, the backend does not install its own default menu
+// bar on macOS, so an application menu made elsewhere (directly with muda) stays in place.
+static DEFAULT_MENU_BAR_SUPPRESSED: std::sync::atomic::AtomicBool =
+    std::sync::atomic::AtomicBool::new(false);
+
+/// vuna patch: stops (or allows again) the backend's default macOS menu bar. Only read where
+/// that menu bar exists (macOS with the `muda` feature); a no-op elsewhere.
+pub fn set_default_menu_bar_suppressed(suppressed: bool) {
+    DEFAULT_MENU_BAR_SUPPRESSED.store(suppressed, std::sync::atomic::Ordering::Relaxed);
+}
+
+#[allow(dead_code)]
+pub(crate) fn default_menu_bar_suppressed() -> bool {
+    DEFAULT_MENU_BAR_SUPPRESSED.load(std::sync::atomic::Ordering::Relaxed)
+}
 mod winit_compat;
 mod winitwindowadapter;
 use winitwindowadapter::*;

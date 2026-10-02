@@ -6348,6 +6348,7 @@ dependencies = [
  "i-slint-backend-testing",
  "i-slint-backend-winit",
  "icu_normalizer",
+ "muda",
  "notify",
  "objc2 0.5.2",
  "objc2-app-kit 0.2.2",

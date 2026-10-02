@@ -14,6 +14,8 @@ mod store;
 mod tests;
 
 pub use action::{Action, Ctx, Family, Group, Row, Scope, rows};
+#[cfg(test)]
+pub use chord::Mods;
 pub use chord::{Key, KeyChord, is_modifier_only};
 pub use store::{Keymap, Reserved, reserved};
 

@@ -74,10 +74,13 @@ x11-dl = "2.21"
 # Ole and Shell: dragging files out of the window (dragout/windows.rs).
 windows-sys = { version = "0.60", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_System_Com", "Win32_System_Ole", "Win32_UI_Shell", "Win32_UI_Shell_Common", "Win32_UI_WindowsAndMessaging"] }
 
-# macOS: dragging files out of the window (dragout/macos.rs). The same versions winit uses.
+# macOS: dragging files out of the window (dragout/macos.rs), and the menu bar and the Dock's
+# requests (menubar/macos.rs). The same versions winit uses. muda is what Slint's own menu
+# support uses (the same version, already in the tree on macOS and Windows).
 [target.'cfg(target_os = "macos")'.dependencies]
+muda = { version = "0.19", default-features = false }
 objc2 = "0.5"
-objc2-foundation = { version = "0.2", features = ["NSArray", "NSEnumerator", "NSGeometry", "NSObject", "NSString", "NSURL"] }
+objc2-foundation = { version = "0.2", features = ["NSAppleEventManager", "NSArray", "NSEnumerator", "NSGeometry", "NSObject", "NSString", "NSURL"] }
 objc2-app-kit = { version = "0.2", features = ["NSApplication", "NSDragging", "NSDraggingItem", "NSDraggingSession", "NSEvent", "NSImage", "NSPasteboard", "NSResponder", "NSScreen", "NSView", "NSWorkspace"] }
 
 [build-dependencies]

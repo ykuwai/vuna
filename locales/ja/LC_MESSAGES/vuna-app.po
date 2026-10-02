@@ -2763,3 +2763,215 @@ msgstr "サブフォルダを読み込み中（{} 件）"
 msgctxt "FolderPage"
 msgid "Showing the first {} files only, there are more below"
 msgstr "先頭の {} 件だけを表示しています。これより下にもファイルがあります"
+
+msgctxt "MenuBar"
+msgid "About vuna"
+msgstr "vuna について"
+
+msgctxt "MenuBar"
+msgid "Settings…"
+msgstr "設定…"
+
+msgctxt "MenuBar"
+msgid "Services"
+msgstr "サービス"
+
+msgctxt "MenuBar"
+msgid "Hide vuna"
+msgstr "vuna を隠す"
+
+msgctxt "MenuBar"
+msgid "Hide Others"
+msgstr "ほかを隠す"
+
+msgctxt "MenuBar"
+msgid "Show All"
+msgstr "すべてを表示"
+
+msgctxt "MenuBar"
+msgid "Quit vuna"
+msgstr "vuna を終了"
+
+msgctxt "MenuBar"
+msgid "File"
+msgstr "ファイル"
+
+msgctxt "MenuBar"
+msgid "New Window"
+msgstr "新しいウィンドウ"
+
+msgctxt "MenuBar"
+msgid "New Tab"
+msgstr "新しいタブ"
+
+msgctxt "MenuBar"
+msgid "Open File…"
+msgstr "ファイルを開く…"
+
+msgctxt "MenuBar"
+msgid "Open Folder…"
+msgstr "フォルダを開く…"
+
+msgctxt "MenuBar"
+msgid "Close Tab"
+msgstr "タブを閉じる"
+
+msgctxt "MenuBar"
+msgid "Close Window"
+msgstr "ウィンドウを閉じる"
+
+msgctxt "MenuBar"
+msgid "Show in Finder"
+msgstr "Finder で表示"
+
+msgctxt "MenuBar"
+msgid "Edit"
+msgstr "編集"
+
+msgctxt "MenuBar"
+msgid "Undo"
+msgstr "取り消す"
+
+msgctxt "MenuBar"
+msgid "Redo"
+msgstr "やり直す"
+
+msgctxt "MenuBar"
+msgid "Cut"
+msgstr "カット"
+
+msgctxt "MenuBar"
+msgid "Copy"
+msgstr "コピー"
+
+msgctxt "MenuBar"
+msgid "Paste"
+msgstr "ペースト"
+
+msgctxt "MenuBar"
+msgid "Select All"
+msgstr "すべてを選択"
+
+msgctxt "MenuBar"
+msgid "View"
+msgstr "表示"
+
+msgctxt "MenuBar"
+msgid "Enter Full Screen"
+msgstr "全画面にする"
+
+msgctxt "MenuBar"
+msgid "Exit Full Screen"
+msgstr "全画面を終了"
+
+msgctxt "MenuBar"
+msgid "Make Larger"
+msgstr "大きくする"
+
+msgctxt "MenuBar"
+msgid "Make Smaller"
+msgstr "小さくする"
+
+msgctxt "MenuBar"
+msgid "Actual Size"
+msgstr "実際の大きさ"
+
+msgctxt "MenuBar"
+msgid "Show or Hide Sidebar"
+msgstr "サイドバーの表示を切り替える"
+
+msgctxt "MenuBar"
+msgid "Switch Between Light and Dark"
+msgstr "ライトとダークを切り替える"
+
+msgctxt "MenuBar"
+msgid "Playback"
+msgstr "再生"
+
+msgctxt "MenuBar"
+msgid "Play"
+msgstr "再生"
+
+msgctxt "MenuBar"
+msgid "Pause"
+msgstr "一時停止"
+
+msgctxt "MenuBar"
+msgid "Previous Video"
+msgstr "前の動画"
+
+msgctxt "MenuBar"
+msgid "Next Video"
+msgstr "次の動画"
+
+msgctxt "MenuBar"
+msgid "Back 10 Seconds"
+msgstr "10秒戻る"
+
+msgctxt "MenuBar"
+msgid "Forward 10 Seconds"
+msgstr "10秒進む"
+
+msgctxt "MenuBar"
+msgid "Back 5 Seconds"
+msgstr "5秒戻る"
+
+msgctxt "MenuBar"
+msgid "Forward 5 Seconds"
+msgstr "5秒進む"
+
+msgctxt "MenuBar"
+msgid "Slower"
+msgstr "遅くする"
+
+msgctxt "MenuBar"
+msgid "Faster"
+msgstr "速くする"
+
+msgctxt "MenuBar"
+msgid "Normal Speed"
+msgstr "通常の速度"
+
+msgctxt "MenuBar"
+msgid "Mute or Unmute"
+msgstr "ミュートを切り替える"
+
+msgctxt "MenuBar"
+msgid "Show or Hide Subtitles"
+msgstr "字幕の表示を切り替える"
+
+msgctxt "MenuBar"
+msgid "Window"
+msgstr "ウィンドウ"
+
+msgctxt "MenuBar"
+msgid "Minimize"
+msgstr "しまう"
+
+msgctxt "MenuBar"
+msgid "Zoom"
+msgstr "ズーム"
+
+msgctxt "MenuBar"
+msgid "Main Window"
+msgstr "メインウィンドウ"
+
+msgctxt "MenuBar"
+msgid "Show Next Tab"
+msgstr "次のタブを表示"
+
+msgctxt "MenuBar"
+msgid "Show Previous Tab"
+msgstr "前のタブを表示"
+
+msgctxt "MenuBar"
+msgid "Bring All to Front"
+msgstr "すべてを手前に移動"
+
+msgctxt "MenuBar"
+msgid "Help"
+msgstr "ヘルプ"
+
+msgctxt "MenuBar"
+msgid "Keyboard Shortcuts"
+msgstr "キーボードショートカット"

@@ -122,6 +122,7 @@ impl App {
     /// tips and in its sheet at once.
     fn keymap_changed(&mut self) {
         crate::windows::each_ui(keymap::publish_hints);
+        crate::menubar::keymap_changed();
         crate::windows::each_other_app(|app| app.refresh_shortcuts());
         self.refresh_shortcuts();
     }

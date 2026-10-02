@@ -20,6 +20,7 @@ mod instance;
 mod keymap;
 mod keys;
 mod mcp_host;
+mod menubar;
 mod photo;
 mod png_cache;
 mod pointer;
@@ -126,6 +127,9 @@ fn main() -> Result<(), slint::PlatformError> {
         return Ok(());
     }
 
+    // macOS: the menu bar is ours (`menubar`), not the backend's default one.
+    menubar::prepare();
+
     // Pin the winit backend: the video underlay and window-event hooks rely on it.
     slint::BackendSelector::new()
         .backend_name("winit".into())
@@ -196,6 +200,8 @@ fn main() -> Result<(), slint::PlatformError> {
     // the folder given there.
     let start = windows::Launch::from_paths(initial_paths).start(false);
     windows::open(start, windows::Placement::Default)?;
+    // macOS: the menu bar, which outlives the windows (a no-op elsewhere).
+    menubar::install();
 
     // Duplicate files are looked for in the background a little after start-up, out of the
     // way of the first video (D-069). Only what vuna already knows is looked at.
@@ -215,7 +221,7 @@ fn main() -> Result<(), slint::PlatformError> {
         });
     }
 
-    // Until the last window closes (see `windows::close`).
+    // Until the last window closes (see `windows::close`), or on macOS until Quit.
     slint::run_event_loop_until_quit()?;
     dupes::get().shutdown();
     watch::shutdown();
