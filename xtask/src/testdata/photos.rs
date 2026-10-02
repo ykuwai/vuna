@@ -8,9 +8,12 @@
 //! left, yellow bottom right. The orientation files hold that picture transformed the way an
 //! EXIF orientation tag undoes, so decoding any of them must give the upright picture back.
 //!
-//! HEIC cannot be made here (no encoder is installed). To try real iPhone files, copy some
-//! `.heic` files into `testdata/photos/` (the `vuna-image` tests pick up `*.heic` there and
-//! skip when there are none). They stay git-ignored.
+//! HEIC is made from HEVC streams that ffmpeg encodes with libx265, wrapped by a small HEIF
+//! writer (`heif_builder`) in the layout of an iPhone photo: a grid of 512 pixel tiles, Display
+//! P3, a hidden thumbnail and depth image, an Exif item. Without libx265 the HEIC files are
+//! skipped. To try real iPhone files, copy some `.heic` files into `testdata/photos/` (the
+//! `vuna-image` tests pick up `*.heic` there and skip when there are none). They stay
+//! untracked.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -23,7 +26,10 @@ use crate::util;
 #[path = "../../../crates/vuna-image/tests/support/exif_builder.rs"]
 pub(crate) mod exif_builder;
 
-use exif_builder::{ExifSpec, GpsSpec, apple_maker_note, insert_exif};
+#[path = "../../../crates/vuna-image/tests/support/heif_builder.rs"]
+mod heif_builder;
+
+use exif_builder::{ExifSpec, GpsSpec, apple_maker_note, build_tiff, insert_exif};
 
 const P3_PROFILE: &[u8] = include_bytes!("../../assets/display-p3.icc");
 
@@ -365,6 +371,8 @@ impl Generator {
             )
         });
 
+        self.heic_files();
+
         // Damaged files.
         self.step("truncated.jpg", |_, target| {
             let full = fs::read(dir().join("orient-1.jpg")).context("orient-1.jpg is needed")?;
@@ -393,6 +401,99 @@ impl Generator {
         Ok(())
     }
 
+    /// HEIC files like an iPhone writes them, at 12 megapixels: `iphone-12mp.heic` (8 bit) and
+    /// `iphone-12mp-10bit.heic`, both a grid of 8 x 6 tiles of 512 pixels cropped to 4032 x
+    /// 3024, Display P3, rotated by `irot` and carrying the matching Exif orientation. The
+    /// picture is the four quadrants plus noise, so the tiles are not trivial to code.
+    fn heic_files(&mut self) {
+        for (name, bits) in [("iphone-12mp.heic", 8u32), ("iphone-12mp-10bit.heic", 10)] {
+            self.step(name, |g, target| g.iphone_heic(bits, target));
+        }
+    }
+
+    fn encode_hevc(&self, source: &Path, filter: &str, pix_fmt: &str) -> Result<Vec<u8>> {
+        let tmp = dir().join("scratch.h265.part");
+        let mut cmd = self.ffmpeg();
+        cmd.arg("-i").arg(source);
+        cmd.args([
+            "-vf",
+            &format!("{filter},scale=out_color_matrix=bt601:out_range=full,format={pix_fmt}"),
+        ]);
+        cmd.args(["-frames:v", "1", "-c:v", "libx265", "-color_range", "pc"]);
+        cmd.args(["-x265-params", "keyint=1:log-level=error", "-f", "hevc"]);
+        cmd.arg(&tmp);
+        let result = util::run(&mut cmd)
+            .map_err(|e| anyhow::anyhow!("this ffmpeg cannot encode HEVC with libx265: {e}"))
+            .and_then(|()| fs::read(&tmp).context("failed to read the scratch stream"));
+        let _ = fs::remove_file(&tmp);
+        result
+    }
+
+    fn iphone_heic(&self, bits: u32, target: &Path) -> Result<()> {
+        use heif_builder::{
+            Item, auxc, build, exif_item_payload, grid_payload, hevc_picture, irot, ispe,
+        };
+
+        let (w, h, tile) = (4032u32, 3024u32, 512u32);
+        let (cols, rows) = (w.div_ceil(tile), h.div_ceil(tile));
+        let pix_fmt = if bits == 10 { "yuv420p10le" } else { "yuv420p" };
+        let source = dir().join("scratch-source.png.part");
+        let mut cmd = self.ffmpeg();
+        cmd.args(["-f", "lavfi", "-i"]);
+        cmd.arg(format!(
+            "{},noise=alls=14:allf=t",
+            quadrants(cols * tile, rows * tile)
+        ));
+        cmd.args(["-frames:v", "1", "-f", "image2", "-update", "1"]);
+        cmd.arg(&source);
+        util::run(&mut cmd)?;
+        let result = (|| {
+            let mut items = vec![
+                Item::new(1, b"grid", grid_payload(rows as u8, cols as u8, w, h))
+                    .prop(false, ispe(w, h))
+                    .prop(true, heif_builder::colr_nclx(12, 13, 6, true))
+                    .prop(true, irot(3)),
+            ];
+            let mut tiles = Vec::new();
+            for r in 0..rows {
+                for c in 0..cols {
+                    let filter = format!("crop={tile}:{tile}:{}:{}", c * tile, r * tile);
+                    let stream = self.encode_hevc(&source, &filter, pix_fmt)?;
+                    let id = 10 + r * cols + c;
+                    tiles.push(id);
+                    items.push(hevc_picture(id, &stream, tile, tile).hidden());
+                }
+            }
+            let thumb = self.encode_hevc(&source, "scale=320:240", pix_fmt)?;
+            items.push(hevc_picture(2, &thumb, 320, 240).hidden());
+            let depth = self.encode_hevc(&source, "scale=160:120", pix_fmt)?;
+            items.push(
+                hevc_picture(3, &depth, 160, 120)
+                    .hidden()
+                    .prop(false, auxc("urn:com:apple:photo:2018:aux:depthmap")),
+            );
+            let exif = ExifSpec {
+                orientation: Some(6),
+                make: Some("VunaCam".into()),
+                model: Some("Synthetic Phone".into()),
+                date_time_original: Some(DATE_TIME.into()),
+                offset_time_original: Some(OFFSET_TIME.into()),
+                ..ExifSpec::default()
+            };
+            items.push(Item::new(4, b"Exif", exif_item_payload(&build_tiff(&exif))).hidden());
+            let refs = vec![
+                (*b"dimg", 1, tiles),
+                (*b"thmb", 2, vec![1]),
+                (*b"auxl", 3, vec![1]),
+                (*b"cdsc", 4, vec![1]),
+            ];
+            fs::write(target, build(&items, 1, &refs))?;
+            Ok(())
+        })();
+        let _ = fs::remove_file(&source);
+        result
+    }
+
     fn print_summary(&self, out: &Path) {
         println!("Photos in {}:", util::display_rel(out));
         for (name, outcome) in &self.report {
@@ -406,7 +507,7 @@ impl Generator {
             }
         }
         println!(
-            "No HEIC can be made here. Copy real .heic files into {} to test them (git-ignored).",
+            "Copy real .heic files into {} to test them too (untracked).",
             util::display_rel(out)
         );
     }
