@@ -28,6 +28,8 @@ pub enum Target {
         index: usize,
         path: PathBuf,
     },
+    /// A photo card of a listing.
+    HomePhoto(PathBuf),
     /// A folder section on Home.
     HomeFolder(PathBuf),
     /// Side panel rows: a file in the same folder, a chapter, a queued video.
@@ -190,10 +192,17 @@ impl App {
             MenuKind::Item => match Section::from_i32(a)? {
                 // The Library page's queue strip: the same actions as the queue panel.
                 Section::Queue => Target::Queued(self.queue.get(index)?.clone()),
-                section => Target::HomeVideo {
-                    section,
-                    index,
-                    path: self.home_video(section, index)?,
+                section => match self.home_video(section, index) {
+                    Some(path) => Target::HomeVideo {
+                        section,
+                        index,
+                        path,
+                    },
+                    None => Target::HomePhoto(
+                        self.home_entry(section, index)
+                            .filter(|e| e.kind == crate::photo::EntryKind::Photo)?
+                            .path,
+                    ),
                 },
             },
             MenuKind::DupeCopy => Target::DupeCopy(self.dupe_copy_path(first, index)?),
@@ -267,6 +276,7 @@ impl App {
         match target {
             Target::Video { .. } => self.current_path(),
             Target::HomeVideo { path, .. }
+            | Target::HomePhoto(path)
             | Target::HomeFolder(path)
             | Target::PanelFile(path)
             | Target::Queued(path)
@@ -394,6 +404,8 @@ impl App {
         match target {
             Target::Video { time } => self.playing_video_items(*time, path),
             Target::HomeVideo { section, .. } => self.home_video_items(*section, path),
+            // The photo menu proper is another piece of work; this is its one item for now.
+            Target::HomePhoto(_) => vec![item(MenuAction::PlayNewTab)],
             Target::PanelFile(_) => {
                 let Some(path) = path else { return Vec::new() };
                 let mut items = if self.current_path().as_deref() == Some(path.as_path()) {

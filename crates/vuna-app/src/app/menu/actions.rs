@@ -173,6 +173,10 @@ impl App {
                     self.open(&p);
                 }
             }
+            (MenuAction::PlayNewTab, Target::HomePhoto(p)) => {
+                let list = self.page_photo_list();
+                self.open_photo(p, Some(list), super::super::photo_view::Target::New);
+            }
             (MenuAction::Play | MenuAction::PlayNewTab, _) => {
                 if let Some(p) = path {
                     self.open_in_new_tab(&p);

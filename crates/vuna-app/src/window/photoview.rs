@@ -23,5 +23,9 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     on!(app, st.on_reveal, |a| a.photo_reveal());
     on!(app, st.on_open_external, |a| a.photo_open_external());
     on!(app, st.on_fullscreen, |a| a.toggle_fullscreen());
+    on!(app, st.on_close_overlay, |a| {
+        a.close_overlay();
+    });
+    on!(app, st.on_open_in_tab, |a| a.overlay_to_tab());
     on!(app, st.on_resized, |a, w, h| a.photo_resized(w, h));
 }

@@ -427,6 +427,7 @@ mod tests {
                 active: !video_in_front,
                 kind: vuna_core::BrowseKind::Home,
                 location: String::new(),
+                overlay_photo: None,
             }],
             windows: Vec::new(),
         }

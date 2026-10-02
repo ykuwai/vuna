@@ -17,6 +17,11 @@ export global PhotoState {
     // A photo tab is in front. Set together with `has-media`, so no frame has a video's
     // controls over a photo.
     in-out property <bool> active;
+    // The viewer floats over the page in front instead (an overlay, no tab). `active` stays
+    // about tabs.
+    in property <bool> overlay;
+    // Bumped when the overlay opens or closes, so the window's key scope takes the keyboard.
+    in property <int> focus-serial;
 
     // The picture, and where it is drawn (the viewer's own coordinates).
     in property <image> image;
@@ -86,6 +91,8 @@ export global PhotoState {
     callback open-external;
     callback fullscreen;
     callback resized(length, length);
+    callback close-overlay;
+    callback open-in-tab;
 }
 
 // One of the three views of the picture on the bar: a text on the plate, lit when it is the one
@@ -132,22 +139,38 @@ export component PhotoView inherits Rectangle {
     in property <bool> chrome: true;
     in property <bool> cursor-hidden;
     in property <bool> fullscreen;
+    // This is the overlay's viewer: a scrim over the page, with buttons to close it or to make it
+    // a tab, and a click beside the picture closes it.
+    in property <bool> overlay-mode;
+    // The viewer that is on screen reports its size (the tab's and the overlay's differ).
+    in property <bool> live: true;
     // The pointer is over the arrows or the bar (it keeps them up).
-    out property <bool> hovered: bar-ta.has-hover || prev-arrow.hovered || next-arrow.hovered;
+    out property <bool> hovered: bar-ta.has-hover || prev-arrow.hovered || next-arrow.hovered || close-button.hovered || tab-button.hovered;
     callback focus-keys;
 
-    background: Theme.video;
+    background: root.overlay-mode ? Theme.video.transparentize(6%) : Theme.video;
     clip: true;
 
     // The viewer's size is what the picture is laid out for.
     changed width => {
-        PhotoState.resized(self.width, self.height);
+        if root.live {
+            PhotoState.resized(self.width, self.height);
+        }
     }
     changed height => {
-        PhotoState.resized(self.width, self.height);
+        if root.live {
+            PhotoState.resized(self.width, self.height);
+        }
+    }
+    changed live => {
+        if root.live {
+            PhotoState.resized(self.width, self.height);
+        }
     }
     init => {
-        PhotoState.resized(self.width, self.height);
+        if root.live {
+            PhotoState.resized(self.width, self.height);
+        }
     }
 
     // ---- the pictures ----
@@ -194,15 +217,18 @@ export component PhotoView inherits Rectangle {
         ta := TouchArea {
             property <length> last-x;
             property <length> last-y;
+            property <bool> dragged;
             mouse-cursor: root.cursor-hidden ? MouseCursor.none : PhotoState.can-pan ? (self.pressed ? MouseCursor.grabbing : MouseCursor.grab) : MouseCursor.default;
             pointer-event(e) => {
                 if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
                     self.last-x = self.mouse-x;
                     self.last-y = self.mouse-y;
+                    self.dragged = false;
                 }
             }
             moved => {
                 if self.pressed {
+                    self.dragged = true;
                     PhotoState.drag(self.mouse-x - self.last-x, self.mouse-y - self.last-y);
                     self.last-x = self.mouse-x;
                     self.last-y = self.mouse-y;
@@ -217,6 +243,10 @@ export component PhotoView inherits Rectangle {
             }
             clicked => {
                 root.focus-keys();
+                // A click on the scrim, beside the picture, puts the overlay away.
+                if root.overlay-mode && !self.dragged && (!PhotoState.has-image || self.mouse-x < PhotoState.x || self.mouse-x > PhotoState.x + PhotoState.w || self.mouse-y < PhotoState.y || self.mouse-y > PhotoState.y + PhotoState.h) {
+                    PhotoState.close-overlay();
+                }
             }
         }
     }
@@ -363,6 +393,39 @@ export component PhotoView inherits Rectangle {
         clicked => {
             PhotoState.step(1);
             root.focus-keys();
+        }
+    }
+
+    // ---- the overlay's two buttons, top right ----
+    close-button := RoundIconButton {
+        visible: root.overlay-mode && (root.chrome || self.opacity > 0);
+        x: parent.width - self.width - 16px;
+        y: 16px;
+        size: 44px;
+        icon-size: 24px;
+        over: true;
+        icon: Icons.close;
+        tip: @tr("Close");
+        key: "Esc";
+        opacity: root.chrome ? 1 : 0;
+        animate opacity { duration: root.chrome ? Theme.show : Theme.hide; easing: root.chrome ? Ease.decelerate : Ease.accelerate; }
+        clicked => {
+            PhotoState.close-overlay();
+        }
+    }
+    tab-button := RoundIconButton {
+        visible: root.overlay-mode && (root.chrome || self.opacity > 0);
+        x: close-button.x - self.width - 8px;
+        y: 16px;
+        size: 44px;
+        icon-size: 24px;
+        over: true;
+        icon: Icons.open-in-new;
+        tip: @tr("Open in a new tab");
+        opacity: root.chrome ? 1 : 0;
+        animate opacity { duration: root.chrome ? Theme.show : Theme.hide; easing: root.chrome ? Ease.decelerate : Ease.accelerate; }
+        clicked => {
+            PhotoState.open-in-tab();
         }
     }
 

@@ -83,6 +83,9 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>, shared: &Rc<Shared>) 
         let on = !app.tidy_folders();
         app.set_tidy_folders(on);
     });
+    ui.set_photo_in_tab(prefs.borrow().photo_in_tab);
+    on!(app, ui.on_set_photo_in_tab, |a, in_tab| a
+        .set_photo_in_tab(in_tab));
     ui.set_photo_names(prefs.borrow().photo_names);
     let a = app.clone();
     ui.on_toggle_photo_names(move || {

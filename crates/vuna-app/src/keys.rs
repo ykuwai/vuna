@@ -8,6 +8,7 @@
 use crate::app::App;
 use crate::feedback::{Feedback, Input};
 use crate::keymap::{self, Action, Class, Ctx, Scope};
+use crate::viewer::opening::Escape;
 use crate::{FilterState, PaletteState};
 use slint::ComponentHandle;
 use std::borrow::Cow;
@@ -83,12 +84,14 @@ fn context(app: &App, text: &str, ctrl: bool, shift: bool, alt: bool, meta: bool
         keymap::KeyChord::from_event(text, ctrl, shift, alt, meta, map.mac())
             .is_some_and(|c| map.lookup(&c).contains(&Action::FolderUp))
     });
-    let photo = app.photo_mode();
+    let photo = app.viewer_front();
+    // An overlay is over the page: the page's own keys wait.
+    let page = app.showing_home && !app.overlay_open();
     Ctx {
         has_media: app.has_media() && !photo,
         photo,
-        showing_home: app.showing_home,
-        folder_up: folder_key && app.can_folder_up(),
+        showing_home: page,
+        folder_up: folder_key && page && app.can_folder_up(),
     }
 }
 
@@ -149,7 +152,7 @@ fn perform(app: &mut App, action: Action) {
         }
         // Text fields take their own Ctrl+C before it gets here. On a photo it copies the photo.
         A::CopyFrame => {
-            if app.photo_mode() {
+            if app.viewer_front() {
                 app.photo_copy();
             } else if app.has_media() {
                 app.copy_frame();
@@ -181,7 +184,11 @@ fn perform(app: &mut App, action: Action) {
         A::NewWindow => app.new_window(),
         A::CloseWindow => app.close_this_window(),
         A::SidebarToggle => app.toggle_sidebar(),
-        A::CloseTab => app.close_front_tab(),
+        A::CloseTab => {
+            if !app.close_overlay() {
+                app.close_front_tab();
+            }
+        }
         // With the shortcut sheet open, the search key goes to its filter.
         A::SearchFocus if ui.get_shortcuts_open() => {
             let st = ui.global::<crate::ShortcutState>();
@@ -238,7 +245,8 @@ fn perform(app: &mut App, action: Action) {
 /// a menu) handle their own Esc before this.
 fn escape(app: &mut App) -> bool {
     let ui = app.ui();
-    let over_video = app.has_media();
+    // The side panel and the player's menu are not drawn over a photo.
+    let over_video = app.has_media() && !app.photo_mode();
     if ui.global::<PaletteState>().get_open() {
         // Frontmost: over the menus, settings and the shortcut list.
         app.palette_close();
@@ -252,6 +260,16 @@ fn escape(app: &mut App) -> bool {
         ui.set_prefs_open(false);
     } else if ui.get_shortcuts_open() {
         ui.set_shortcuts_open(false);
+    } else if let Some(step) = app.viewer_escape() {
+        // The photo viewer: leave full screen, close the overlay, close a photo tab.
+        match step {
+            Escape::LeaveFullscreen => app.toggle_fullscreen(),
+            Escape::CloseOverlay => {
+                app.close_overlay();
+            }
+            Escape::CloseTab => app.close_front_tab(),
+            Escape::Pass => unreachable!("viewer_escape filters Pass"),
+        }
     } else if ui.get_settings_open() && over_video {
         ui.set_settings_open(false);
     } else if ui.get_video_sidebar_open() && over_video {

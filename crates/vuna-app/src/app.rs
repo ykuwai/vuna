@@ -163,6 +163,8 @@ pub struct App {
     photo_viewport: std::cell::Cell<(f32, f32)>,
     photo_presented: std::cell::Cell<photo_view::Presented>,
     photo_timer: slint::Timer,
+    /// The viewer floating over the page in front, if one is open (see `Overlay`).
+    photo_overlay: Option<photo_view::Overlay>,
     /// What the viewer's threads call when a picture is ready: asks this window for a refresh.
     photo_wake: viewer::Wake,
     /// The folder whose photos are being scanned for the page, so a scan that the page has left
@@ -328,6 +330,7 @@ impl App {
             photo_viewport: std::cell::Cell::new((0.0, 0.0)),
             photo_presented: Default::default(),
             photo_timer: slint::Timer::default(),
+            photo_overlay: None,
             photo_wake: {
                 let weak = ui.as_weak();
                 Arc::new(move || notify::tick(&weak))
@@ -640,6 +643,7 @@ impl App {
                     active,
                     kind,
                     location,
+                    overlay_photo: if active { self.overlay_status() } else { None },
                 })
                 .collect(),
             windows: Vec::new(),

@@ -62,6 +62,9 @@ pub struct Prefs {
     /// Photo cards show their file names under the picture. Off, a name appears over the bottom
     /// of a photo only while the pointer is on it.
     pub photo_names: bool,
+    /// Settings, "How photos open": a plain click on a photo opens it in a tab (off, the
+    /// default, it floats over the page in front).
+    pub photo_in_tab: bool,
     /// Settings → "Tab position" is Left: the tabs stand in a column down the left edge instead
     /// of along the top (D-092).
     pub tabs_left: bool,
@@ -165,6 +168,7 @@ mod tests {
     fn everything_shows_until_a_kind_is_chosen() {
         assert_eq!(Prefs::default().media_filter(), MediaKinds::ALL_VISUAL);
         assert!(!Prefs::default().photo_names);
+        assert!(!Prefs::default().photo_in_tab);
         let old = parse(r#"{"theme":"dark","folder_sorts":{"/v":"size"},"autoplay_off":true}"#);
         assert_eq!(old.media_filter(), MediaKinds::ALL_VISUAL);
     }
