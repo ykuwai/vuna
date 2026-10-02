@@ -1,0 +1,64 @@
+// A quiet scrollbar for a Flickable inside a sheet: a thin thumb at the right edge, drawn over the
+// content, that can be dragged. It is a stand-in until the app has one shared scrollbar; swap it
+// where it is used (Settings, the shortcut list) and delete this file.
+//
+// Put it over the Flickable with the same size, and bind
+//   content-y <=> flickable.content-y, view-height: flickable.height,
+//   content-height: flickable.content-height.
+
+import { Theme } from "theme.slint";
+
+export component PaneScrollbar inherits Rectangle {
+    in property <length> view-height;
+    in property <length> content-height;
+    // The Flickable's own offset: 0 at the top, negative below.
+    in-out property <length> content-y;
+
+    property <length> thumb-h: max(28px, root.view-height / max(1px, root.content-height) * root.height);
+    property <length> room: max(1px, root.height - root.thumb-h);
+    property <length> span: max(1px, root.content-height - root.view-height);
+    property <length> thumb-y: clamp(-root.content-y / root.span, 0, 1) * root.room;
+    property <length> grab;
+    property <bool> needed: root.content-height > root.view-height + 1px;
+
+    visible: root.needed;
+    // Under the pointer or being dragged it is a little wider and darker.
+    property <bool> hot: strip.has-hover || strip.pressed;
+
+    function move-to(y: length) {
+        root.content-y = -clamp((y - root.grab) / root.room, 0, 1) * root.span;
+    }
+
+    Rectangle {
+        x: parent.width - self.width - 3px;
+        y: root.thumb-y;
+        width: root.hot ? 6px : 4px;
+        height: root.thumb-h;
+        border-radius: self.width / 2;
+        background: root.hot ? Theme.text-faint : Theme.glyph-faint;
+        animate width, background { duration: Theme.quick; }
+    }
+
+    // The hit strip: a press on the thumb keeps its grip, a press on the empty track centers the
+    // thumb on the pointer.
+    strip := TouchArea {
+        x: parent.width - 14px;
+        width: 14px;
+        mouse-cursor: MouseCursor.default;
+        pointer-event(e) => {
+            if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                if self.mouse-y >= root.thumb-y && self.mouse-y <= root.thumb-y + root.thumb-h {
+                    root.grab = self.mouse-y - root.thumb-y;
+                } else {
+                    root.grab = root.thumb-h / 2;
+                    root.move-to(self.mouse-y);
+                }
+            }
+        }
+        moved => {
+            if self.pressed {
+                root.move-to(self.mouse-y);
+            }
+        }
+    }
+}

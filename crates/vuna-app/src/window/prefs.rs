@@ -68,6 +68,13 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>, shared: &Rc<Shared>) 
         let on = !app.autoplay_on();
         app.set_autoplay(on);
     });
+    if !prefs.borrow().settings_category.is_empty() {
+        ui.set_prefs_category(prefs.borrow().settings_category.as_str().into());
+    }
+    let p = prefs.clone();
+    ui.on_prefs_category_picked(move |id| {
+        prefs::update(&p, |p| p.settings_category = id.to_string());
+    });
     ui.set_key_feedback(prefs.borrow().key_feedback.to_index());
     on!(app, ui.on_set_key_feedback, |a, level| a.set_key_feedback(
         crate::feedback::KeyFeedback::from_index(level)

@@ -1,10 +1,12 @@
-// Settings (the gear on the title bar): appearance and connecting AI assistants over MCP.
+// Settings (the gear on the title bar): categories down the left, the details of one on the right.
 
-import { Tip, KeyHints } from "tip.slint";
+import { Tip, KeyHints, TipState } from "tip.slint";
 import { Theme, Ease } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
 import { PillButton, PillKind, RoundIconButton } from "buttons.slint";
 import { ModalSheet } from "modal.slint";
+import { ShortcutsPane, ShortcutState } from "shortcuts.slint";
+import { PaneScrollbar } from "panescroll.slint";
 
 export struct AccentChoice {
     name: string,
@@ -320,6 +322,8 @@ component ChipChoice inherits Rectangle {
 
 // One theme choice: its picture, then an icon and the name. `mode` 0 System, 1 Light, 2 Dark.
 component ThemeChoice inherits VerticalLayout {
+    // 132px; narrower when the window is, so the three still fit in a row.
+    in property <length> frame-w: 132px;
     in property <int> mode;
     in property <string> label;
     in property <image> icon;
@@ -327,8 +331,8 @@ component ThemeChoice inherits VerticalLayout {
     callback picked;
     spacing: Theme.gap-m;
     frame := Rectangle {
-        width: 132px;
-        height: 82px;
+        width: root.frame-w;
+        height: root.frame-w * 82 / 132;
         border-radius: Theme.radius-panel;
         border-width: root.selected ? 2px : 1px;
         border-color: root.selected ? Theme.accent-ink : ta.has-hover ? Theme.outline-strong : Theme.outline;
@@ -383,6 +387,100 @@ component ThemeChoice inherits VerticalLayout {
     }
 }
 
+// One entry of the left column.
+struct PrefsCategory {
+    id: string,
+    label: string,
+    icon: image,
+}
+
+// A thin line between two settings of a category.
+component Divider inherits Rectangle {
+    height: 1px;
+    background: Theme.divider;
+}
+
+// A setting that is a switch: its name and the switch, then a line saying what it does.
+component ToggleRow inherits VerticalLayout {
+    in property <string> heading;
+    in property <string> note;
+    in property <bool> on;
+    callback toggled;
+    spacing: Theme.gap-xl;
+    HorizontalLayout {
+        spacing: Theme.gap-l;
+        Heading {
+            horizontal-stretch: 1;
+            text: root.heading;
+            wrap: word-wrap;
+        }
+        Toggle {
+            y: (parent.height - self.height) / 2;
+            on: root.on;
+            toggled => {
+                root.toggled();
+            }
+        }
+    }
+    Note {
+        text: root.note;
+    }
+}
+
+// A category in the left column: an icon and the name, or only the icon when the column is
+// narrow (then the name is its tip).
+component CategoryRow inherits Rectangle {
+    in property <PrefsCategory> item;
+    in property <bool> selected;
+    in property <bool> rail;
+    callback picked;
+    height: root.rail ? 36px : 40px;
+    border-radius: Theme.radius-control;
+    background: root.selected ? Theme.row-selected : ta.has-hover ? Theme.hover-soft : transparent;
+    animate background { duration: Theme.quick; }
+    HorizontalLayout {
+        padding-left: root.rail ? 0px : Theme.pad-control;
+        padding-right: root.rail ? 0px : Theme.pad-control;
+        spacing: Theme.gap-l;
+        alignment: root.rail ? center : start;
+        Icon {
+            source: root.item.icon;
+            size: 20px;
+            y: (parent.height - 20px) / 2;
+            colorize: root.selected ? Theme.accent-ink : Theme.text-muted;
+        }
+        if !root.rail: Text {
+            horizontal-stretch: 1;
+            text: root.item.label;
+            color: root.selected ? Theme.text : Theme.text-muted;
+            font-size: Theme.font-label;
+            font-weight: root.selected ? 600 : 400;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        accessible-role: button;
+        accessible-label: root.item.label;
+        clicked => {
+            root.picked();
+        }
+    }
+    Tip {
+        hover: ta.has-hover;
+        pressed: ta.pressed;
+        text: root.rail ? root.item.label : "";
+        side: 2;
+    }
+}
+
+// The settings sheet: the categories down the left, the selected one on the right. The right side
+// scrolls on its own. Below a width the column shrinks to its icons.
+//
+// To add a setting, put its row in the block of its category below (the blocks start with
+// "---- Category:"), and add the property and callback it needs near the top. To add a category,
+// add it to `categories` and to `shown-index`, and write a block for it.
 export component Preferences inherits ModalSheet {
     in property <int> theme-mode;             // 0 System, 1 Light, 2 Dark
     callback pick-theme(int);
@@ -393,7 +491,6 @@ export component Preferences inherits ModalSheet {
     in property <int> zoom-percent: 100;
     callback zoom-step(int);
     callback zoom-reset;
-    callback edit-shortcuts;
     in property <[AccentChoice]> accents;
     in property <string> claude-command;
     in property <string> mcp-json;
@@ -412,24 +509,120 @@ export component Preferences inherits ModalSheet {
     callback copy-claude;
     callback copy-json;
 
-    card-width: 620px;
-    card-margin: 96px;
-    content-height: col.preferred-height;
+    // The category on show (its id), kept while the window lives and between runs (Rust).
+    in-out property <string> category: "appearance";
+    callback category-picked(string);
 
-    Flickable {
-        interactive: false;
-        content-height: col.preferred-height;
-        col := VerticalLayout {
-            padding: 24px;
-            spacing: Theme.gap-xl;
+    property <[PrefsCategory]> categories: [
+        { id: "appearance", label: @tr("Appearance"), icon: Icons.palette },
+        { id: "playback", label: @tr("Playback"), icon: Icons.movie-outline },
+        { id: "photos", label: @tr("Photos"), icon: Icons.photos-outline },
+        { id: "library", label: @tr("Library and folders"), icon: Icons.folder-outline },
+        { id: "shortcuts", label: @tr("Keyboard shortcuts"), icon: Icons.keyboard },
+        { id: "assistant", label: @tr("AI assistants"), icon: Icons.assistant },
+    ];
+    // What shows: the stored id, or the first category when it is one this version doesn't know.
+    property <int> shown-index: root.category == "playback" ? 1 : root.category == "photos" ? 2 : root.category == "library" ? 3 : root.category == "shortcuts" ? 4 : root.category == "assistant" ? 5 : 0;
+    property <string> shown: root.categories[root.shown-index].id;
+    property <length> nav-w: root.rail ? 64px : 248px;
+    // Whether the column shrinks to its icons: below this width of the card. Set when the width
+    // changes (not bound to it): the column's width changes what the sheet asks for, and a
+    // binding would make the sheet's size depend on itself.
+    property <bool> rail;
+    // The width of one theme picture: three in a row, 132px at most.
+    property <length> choice-w: 132px;
+    function fit() {
+        let card = min(root.card-width, root.width - 48px);
+        root.rail = card < 640px;
+        root.choice-w = clamp((card - (root.rail ? 64px : 248px) - 1px - 48px - 2 * Theme.gap-xl) / 3, 80px, 132px);
+    }
+    init => {
+        root.fit();
+    }
+    changed width => {
+        root.fit();
+    }
+    // The scroll of the right side, back to the top when another category comes up.
+    property <length> pane-y;
+    changed shown => {
+        root.pane-y = 0px;
+    }
+    // The editor of the keyboard shortcuts is the category itself: it is in edit mode while it
+    // shows, and whatever it had under way ends when it goes away or Settings closes.
+    property <bool> editor-shown: root.open && root.shown == "shortcuts";
+    changed editor-shown => {
+        ShortcutState.editing = root.editor-shown;
+        ShortcutState.confirm-reset = false;
+        ShortcutState.editing-changed(root.editor-shown);
+        if !root.editor-shown {
+            ShortcutState.filter = "";
+            TipState.hide();
+            ShortcutState.closed();
+        }
+    }
+
+    card-width: 880px;
+    card-margin: 48px;
+    // The same height for every category, so the sheet does not jump when another one is picked.
+    content-height: 680px;
+
+    HorizontalLayout {
+        // ---- the left column ----
+        Rectangle {
+            width: root.nav-w;
+            // A Flickable would give the window the height of its content as the largest.
+            max-height: 100000px;
+            Flickable {
+                content-height: nav.preferred-height;
+                nav := VerticalLayout {
+                    padding: root.rail ? 12px : 16px;
+                    padding-top: root.rail ? 10px : 20px;
+                    spacing: root.rail ? 0px : Theme.gap-xs;
+                    if !root.rail: Text {
+                        height: 40px;
+                        text: @tr("Settings");
+                        color: Theme.text;
+                        font-size: Theme.font-heading;
+                        font-weight: 700;
+                        vertical-alignment: center;
+                        horizontal-alignment: left;
+                    }
+                    if !root.rail: Rectangle {
+                        height: Theme.gap-m;
+                    }
+                    for c in root.categories: CategoryRow {
+                        item: c;
+                        rail: root.rail;
+                        selected: c.id == root.shown;
+                        picked => {
+                            root.category = c.id;
+                            root.category-picked(c.id);
+                        }
+                    }
+                }
+            }
+        }
+        Rectangle {
+            width: 1px;
+            background: Theme.divider;
+        }
+        // ---- the right side ----
+        VerticalLayout {
+            horizontal-stretch: 1;
             HorizontalLayout {
+                padding-top: 20px;
+                padding-left: root.rail ? 16px : 24px;
+                padding-right: 16px;
+                padding-bottom: Theme.gap-m;
+                spacing: Theme.gap-l;
                 Text {
                     horizontal-stretch: 1;
-                    text: @tr("Settings");
+                    text: root.categories[root.shown-index].label;
                     color: Theme.text;
                     font-size: Theme.font-heading;
                     font-weight: 700;
                     vertical-alignment: center;
+                    overflow: elide;
                 }
                 RoundIconButton {
                     icon: Icons.close;
@@ -440,400 +633,345 @@ export component Preferences inherits ModalSheet {
                     }
                 }
             }
+            if root.shown == "shortcuts": VerticalLayout {
+                vertical-stretch: 1;
+                padding-left: root.rail ? 16px : 24px;
+                padding-right: root.rail ? 16px : 24px;
+                padding-bottom: 16px;
+                ShortcutsPane {
+                    vertical-stretch: 1;
+                    embedded: true;
+                    active: root.editor-shown;
+                    close => {
+                        root.close();
+                    }
+                }
+            }
+            if root.shown != "shortcuts": Rectangle {
+                vertical-stretch: 1;
+                max-height: 100000px;
+                clip: true;
+                pane := Flickable {
+                    content-height: col.preferred-height;
+                    content-y <=> root.pane-y;
+                    col := VerticalLayout {
+                        padding-left: root.rail ? 16px : 24px;
+                        padding-right: root.rail ? 16px : 24px;
+                        padding-top: 8px;
+                        padding-bottom: 24px;
+                        spacing: Theme.gap-xl;
 
-            // ---- Appearance ----
-            Heading {
-                text: @tr("Theme");
-            }
-            HorizontalLayout {
-                spacing: Theme.gap-xl;
-                alignment: start;
-                ThemeChoice {
-                    mode: 0;
-                    label: @tr("System");
-                    icon: Icons.theme-system;
-                    selected: root.theme-mode == 0;
-                    picked => {
-                        root.pick-theme(0);
-                    }
-                }
-                ThemeChoice {
-                    mode: 1;
-                    label: @tr("Light");
-                    icon: Icons.theme-light;
-                    selected: root.theme-mode == 1;
-                    picked => {
-                        root.pick-theme(1);
-                    }
-                }
-                ThemeChoice {
-                    mode: 2;
-                    label: @tr("Dark");
-                    icon: Icons.theme-dark;
-                    selected: root.theme-mode == 2;
-                    picked => {
-                        root.pick-theme(2);
-                    }
-                }
-            }
-            // Always shown, so the dialog doesn't change height (and jump) when picking.
-            Note {
-                text: @tr("System follows the light or dark setting of your computer.");
-            }
-            Rectangle {
-                height: 2px;
-            }
-            Heading {
-                text: @tr("Accent color");
-            }
-            HorizontalLayout {
-                spacing: Theme.gap-l;
-                alignment: start;
-                for a[i] in root.accents: VerticalLayout {
-                    spacing: Theme.gap-s;
-                    Rectangle {
-                        width: 44px;
-                        height: 44px;
-                        border-radius: self.height / 2;
-                        border-width: a.selected ? 3px : 1px;
-                        border-color: a.selected ? Theme.text : Theme.outline;
-                        Rectangle {
-                            width: 32px;
-                            height: 32px;
-                            border-radius: self.height / 2;
-                            background: Theme.dark ? a.color : a.ink;
+                        // ---- Category: appearance ----
+                        if root.shown == "appearance": VerticalLayout {
+                            spacing: Theme.gap-xl;
+                            Heading {
+                                text: @tr("Theme");
+                            }
+                            HorizontalLayout {
+                                spacing: Theme.gap-xl;
+                                alignment: start;
+                                ThemeChoice {
+                                    frame-w: root.choice-w;
+                                    mode: 0;
+                                    label: @tr("System");
+                                    icon: Icons.theme-system;
+                                    selected: root.theme-mode == 0;
+                                    picked => {
+                                        root.pick-theme(0);
+                                    }
+                                }
+                                ThemeChoice {
+                                    frame-w: root.choice-w;
+                                    mode: 1;
+                                    label: @tr("Light");
+                                    icon: Icons.theme-light;
+                                    selected: root.theme-mode == 1;
+                                    picked => {
+                                        root.pick-theme(1);
+                                    }
+                                }
+                                ThemeChoice {
+                                    frame-w: root.choice-w;
+                                    mode: 2;
+                                    label: @tr("Dark");
+                                    icon: Icons.theme-dark;
+                                    selected: root.theme-mode == 2;
+                                    picked => {
+                                        root.pick-theme(2);
+                                    }
+                                }
+                            }
+                            // Always shown, so the page doesn't change height (and jump) when picking.
+                            Note {
+                                text: @tr("System follows the light or dark setting of your computer.");
+                            }
+                            Rectangle {
+                                height: 2px;
+                            }
+                            Heading {
+                                text: @tr("Accent color");
+                            }
+                            HorizontalLayout {
+                                spacing: root.rail ? Theme.gap-s : Theme.gap-l;
+                                alignment: start;
+                                for a[i] in root.accents: VerticalLayout {
+                                    spacing: Theme.gap-s;
+                                    Rectangle {
+                                        width: 44px;
+                                        height: 44px;
+                                        border-radius: self.height / 2;
+                                        border-width: a.selected ? 3px : 1px;
+                                        border-color: a.selected ? Theme.text : Theme.outline;
+                                        Rectangle {
+                                            width: 32px;
+                                            height: 32px;
+                                            border-radius: self.height / 2;
+                                            background: Theme.dark ? a.color : a.ink;
+                                        }
+                                        TouchArea {
+                                            mouse-cursor: MouseCursor.pointer;
+                                            clicked => {
+                                                root.pick-accent(i);
+                                            }
+                                        }
+                                    }
+                                    Text {
+                                        text: a.name;
+                                        color: a.selected ? Theme.text : Theme.text-muted;
+                                        font-size: Theme.font-caption;
+                                        horizontal-alignment: center;
+                                    }
+                                }
+                            }
+
+                            Divider { }
+
+                            Heading {
+                                text: @tr("Tab position");
+                            }
+                            HorizontalLayout {
+                                spacing: Theme.gap-xl;
+                                alignment: start;
+                                TabPositionChoice {
+                                    left: false;
+                                    label: @tr("Top");
+                                    selected: !root.tabs-left;
+                                    picked => {
+                                        root.set-tabs-left(false);
+                                    }
+                                }
+                                TabPositionChoice {
+                                    left: true;
+                                    label: @tr("Left");
+                                    selected: root.tabs-left;
+                                    picked => {
+                                        root.set-tabs-left(true);
+                                    }
+                                }
+                            }
+                            Note {
+                                text: @tr("Tabs run along the top of the window, or down the left edge, where they stay in reach over a video too.");
+                            }
+
+                            Divider { }
+
+                            HorizontalLayout {
+                                spacing: Theme.gap-m;
+                                Heading {
+                                    horizontal-stretch: 1;
+                                    text: @tr("Size of the display");
+                                    wrap: word-wrap;
+                                }
+                                ZoomButton {
+                                    icon: Icons.remove;
+                                    enabled: root.zoom-percent > 50;
+                                    tip: @tr("Smaller");
+                                    key: KeyHints.zoom-out;
+                                    clicked => {
+                                        root.zoom-step(-1);
+                                    }
+                                }
+                                Text {
+                                    width: 56px;
+                                    text: root.zoom-percent + "%";
+                                    color: Theme.text;
+                                    font-size: Theme.font-lead;
+                                    font-weight: 600;
+                                    horizontal-alignment: center;
+                                    vertical-alignment: center;
+                                }
+                                ZoomButton {
+                                    icon: Icons.add;
+                                    enabled: root.zoom-percent < 300;
+                                    tip: @tr("Larger");
+                                    key: KeyHints.zoom-in;
+                                    clicked => {
+                                        root.zoom-step(1);
+                                    }
+                                }
+                                ResetButton {
+                                    enabled: root.zoom-percent != 100;
+                                    clicked => {
+                                        root.zoom-reset();
+                                    }
+                                }
+                            }
+                            Note {
+                                text: @tr("Makes text and everything else bigger or smaller. It is kept the next time vuna starts.");
+                            }
                         }
-                        TouchArea {
-                            mouse-cursor: MouseCursor.pointer;
-                            clicked => {
-                                root.pick-accent(i);
+
+                        // ---- Category: playback ----
+                        if root.shown == "playback": VerticalLayout {
+                            spacing: Theme.gap-xl;
+                            ToggleRow {
+                                heading: @tr("Autoplay");
+                                note: @tr("When a video ends, the next one in the same folder or playlist plays by itself. The switch is also on the control bar.");
+                                on: root.autoplay;
+                                toggled => {
+                                    root.toggle-autoplay();
+                                }
+                            }
+
+                            Divider { }
+
+                            ToggleRow {
+                                heading: @tr("Ambient mode");
+                                note: @tr("The colors of the picture softly light the black bars around a video. Not in full screen.");
+                                on: root.ambient-mode;
+                                toggled => {
+                                    root.toggle-ambient();
+                                }
+                            }
+
+                            Divider { }
+
+                            Heading {
+                                text: @tr("What full screen shows for keyboard actions");
+                                wrap: word-wrap;
+                            }
+                            HorizontalLayout {
+                                spacing: Theme.gap-m;
+                                alignment: start;
+                                ChipChoice {
+                                    label: @tr("Normal");
+                                    selected: root.key-feedback == 0;
+                                    picked => {
+                                        root.set-key-feedback(0);
+                                    }
+                                }
+                                ChipChoice {
+                                    label: @tr("Quiet");
+                                    selected: root.key-feedback == 1;
+                                    picked => {
+                                        root.set-key-feedback(1);
+                                    }
+                                }
+                                ChipChoice {
+                                    label: @tr("None");
+                                    selected: root.key-feedback == 2;
+                                    picked => {
+                                        root.set-key-feedback(2);
+                                    }
+                                }
+                            }
+                            Note {
+                                text: @tr("In full screen, choose what shows when you use the keyboard. Moving the mouse brings up the control bar as always.");
+                            }
+                        }
+
+                        // ---- Category: photos ----
+                        if root.shown == "photos": VerticalLayout {
+                            spacing: Theme.gap-xl;
+                            ToggleRow {
+                                heading: @tr("Show file names under photos");
+                                note: @tr("Off, a photo shows its name only while you point at it.");
+                                on: root.photo-names;
+                                toggled => {
+                                    root.toggle-photo-names();
+                                }
+                            }
+                        }
+
+                        // ---- Category: library and folders ----
+                        if root.shown == "library": VerticalLayout {
+                            spacing: Theme.gap-xl;
+                            ToggleRow {
+                                heading: @tr("Hide folders without videos and combine deep folders");
+                                note: @tr("Folders that hold no videos, however deep, are left out of the sidebar and the folder pages. A chain of folders with a single subfolder each shows as one entry like PRIVATE / AVCHD / BDMV / STREAM, and opening it goes to the last one.");
+                                on: root.tidy-folders;
+                                toggled => {
+                                    root.toggle-tidy-folders();
+                                }
+                            }
+                        }
+
+                        // ---- Category: AI assistants ----
+                        if root.shown == "assistant": VerticalLayout {
+                            spacing: Theme.gap-xl;
+                            ToggleRow {
+                                heading: @tr("AI assistant (MCP)");
+                                note: root.mcp-enabled
+                                    ? @tr("While vuna is running, AI assistants can control it: play from 12:34, turn on subtitles, add a bookmark, find a video in your history.")
+                                    : @tr("Off: vuna refuses every request from AI assistants, including reading what is playing or your history.");
+                                on: root.mcp-enabled;
+                                toggled => {
+                                    root.toggle-mcp();
+                                }
+                            }
+                            if root.mcp-status != "": Note {
+                                text: root.mcp-status;
+                                color: Theme.danger-text;
+                            }
+                            Text {
+                                text: @tr("In Claude Code, run this once in a terminal");
+                                color: Theme.text;
+                                font-size: Theme.font-label;
+                                wrap: word-wrap;
+                            }
+                            HorizontalLayout {
+                                spacing: Theme.gap-l;
+                                CodeBlock {
+                                    horizontal-stretch: 1;
+                                    text: root.claude-command;
+                                }
+                                CopyButton {
+                                    y: 0;
+                                    clicked => {
+                                        root.copy-claude();
+                                    }
+                                }
+                            }
+                            Text {
+                                text: @tr("For other MCP clients, add this to mcp.json");
+                                color: Theme.text;
+                                font-size: Theme.font-label;
+                                wrap: word-wrap;
+                            }
+                            HorizontalLayout {
+                                spacing: Theme.gap-l;
+                                CodeBlock {
+                                    horizontal-stretch: 1;
+                                    text: root.mcp-json;
+                                }
+                                CopyButton {
+                                    y: 0;
+                                    clicked => {
+                                        root.copy-json();
+                                    }
+                                }
+                            }
+                            Note {
+                                text: @tr("The assistant starts vuna if it isn't running.");
                             }
                         }
                     }
-                    Text {
-                        text: a.name;
-                        color: a.selected ? Theme.text : Theme.text-muted;
-                        font-size: Theme.font-caption;
-                        horizontal-alignment: center;
-                    }
                 }
-            }
-
-            Rectangle {
-                height: 1px;
-                background: Theme.divider;
-            }
-
-            // ---- Tab position ----
-            Heading {
-                text: @tr("Tab position");
-            }
-            HorizontalLayout {
-                spacing: Theme.gap-xl;
-                alignment: start;
-                TabPositionChoice {
-                    left: false;
-                    label: @tr("Top");
-                    selected: !root.tabs-left;
-                    picked => {
-                        root.set-tabs-left(false);
-                    }
+                PaneScrollbar {
+                    view-height: pane.height;
+                    content-height: pane.content-height;
+                    content-y <=> root.pane-y;
                 }
-                TabPositionChoice {
-                    left: true;
-                    label: @tr("Left");
-                    selected: root.tabs-left;
-                    picked => {
-                        root.set-tabs-left(true);
-                    }
-                }
-            }
-            Note {
-                text: @tr("Tabs run along the top of the window, or down the left edge, where they stay in reach over a video too.");
-            }
-
-            Rectangle {
-                height: 1px;
-                background: Theme.divider;
-            }
-
-            // ---- Size of the display ----
-            HorizontalLayout {
-                spacing: Theme.gap-m;
-                Heading {
-                    horizontal-stretch: 1;
-                    text: @tr("Size of the display");
-                }
-                ZoomButton {
-                    icon: Icons.remove;
-                    enabled: root.zoom-percent > 50;
-                    tip: @tr("Smaller");
-                    key: KeyHints.zoom-out;
-                    clicked => {
-                        root.zoom-step(-1);
-                    }
-                }
-                Text {
-                    width: 56px;
-                    text: root.zoom-percent + "%";
-                    color: Theme.text;
-                    font-size: Theme.font-lead;
-                    font-weight: 600;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
-                }
-                ZoomButton {
-                    icon: Icons.add;
-                    enabled: root.zoom-percent < 300;
-                    tip: @tr("Larger");
-                    key: KeyHints.zoom-in;
-                    clicked => {
-                        root.zoom-step(1);
-                    }
-                }
-                ResetButton {
-                    enabled: root.zoom-percent != 100;
-                    clicked => {
-                        root.zoom-reset();
-                    }
-                }
-            }
-            Note {
-                text: @tr("Makes text and everything else bigger or smaller. It is kept the next time vuna starts.");
-            }
-
-            Rectangle {
-                height: 1px;
-                background: Theme.divider;
-            }
-
-            // ---- What full screen shows for keyboard actions ----
-            Heading {
-                text: @tr("What full screen shows for keyboard actions");
-                wrap: word-wrap;
-            }
-            HorizontalLayout {
-                spacing: Theme.gap-m;
-                alignment: start;
-                ChipChoice {
-                    label: @tr("Normal");
-                    selected: root.key-feedback == 0;
-                    picked => {
-                        root.set-key-feedback(0);
-                    }
-                }
-                ChipChoice {
-                    label: @tr("Quiet");
-                    selected: root.key-feedback == 1;
-                    picked => {
-                        root.set-key-feedback(1);
-                    }
-                }
-                ChipChoice {
-                    label: @tr("None");
-                    selected: root.key-feedback == 2;
-                    picked => {
-                        root.set-key-feedback(2);
-                    }
-                }
-            }
-            Note {
-                text: @tr("In full screen, choose what shows when you use the keyboard. Moving the mouse brings up the control bar as always.");
-            }
-
-            Rectangle {
-                height: 1px;
-                background: Theme.divider;
-            }
-
-            // ---- Keyboard shortcuts ----
-            HorizontalLayout {
-                spacing: Theme.gap-l;
-                Heading {
-                    horizontal-stretch: 1;
-                    vertical-alignment: center;
-                    text: @tr("Keyboard shortcuts");
-                }
-                PillButton {
-                    y: (parent.height - self.height) / 2;
-                    pill-height: 32px;
-                    pad: 24px;
-                    font-size: Theme.font-label;
-                    strong-hover: true;
-                    text: @tr("Edit shortcuts…");
-                    clicked => {
-                        root.edit-shortcuts();
-                    }
-                }
-            }
-            Note {
-                text: @tr("Change the key of any action, turn it off, or give it more keys. The list of keys is also on the ? key.");
-            }
-
-            Rectangle {
-                height: 1px;
-                background: Theme.divider;
-            }
-
-            // ---- Autoplay ----
-            HorizontalLayout {
-                spacing: Theme.gap-l;
-                Heading {
-                    horizontal-stretch: 1;
-                    text: @tr("Autoplay");
-                }
-                Toggle {
-                    y: (parent.height - self.height) / 2;
-                    on: root.autoplay;
-                    toggled => {
-                        root.toggle-autoplay();
-                    }
-                }
-            }
-            Note {
-                text: @tr("When a video ends, the next one in the same folder or playlist plays by itself. The switch is also on the control bar.");
-            }
-
-            Rectangle {
-                height: 1px;
-                background: Theme.divider;
-            }
-
-            // ---- Ambient mode ----
-            HorizontalLayout {
-                spacing: Theme.gap-l;
-                Heading {
-                    horizontal-stretch: 1;
-                    text: @tr("Ambient mode");
-                }
-                Toggle {
-                    y: (parent.height - self.height) / 2;
-                    on: root.ambient-mode;
-                    toggled => {
-                        root.toggle-ambient();
-                    }
-                }
-            }
-            Note {
-                text: @tr("The colors of the picture softly light the black bars around a video. Not in full screen.");
-            }
-
-            Rectangle {
-                height: 1px;
-                background: Theme.divider;
-            }
-
-            // ---- Folders ----
-            HorizontalLayout {
-                spacing: Theme.gap-l;
-                Heading {
-                    horizontal-stretch: 1;
-                    text: @tr("Hide folders without videos and combine deep folders");
-                    wrap: word-wrap;
-                }
-                Toggle {
-                    y: (parent.height - self.height) / 2;
-                    on: root.tidy-folders;
-                    toggled => {
-                        root.toggle-tidy-folders();
-                    }
-                }
-            }
-            Note {
-                text: @tr("Folders that hold no videos, however deep, are left out of the sidebar and the folder pages. A chain of folders with a single subfolder each shows as one entry like PRIVATE / AVCHD / BDMV / STREAM, and opening it goes to the last one.");
-            }
-
-            Rectangle {
-                height: 1px;
-                background: Theme.divider;
-            }
-
-            // ---- Photos ----
-            HorizontalLayout {
-                spacing: Theme.gap-l;
-                Heading {
-                    horizontal-stretch: 1;
-                    text: @tr("Show file names under photos");
-                }
-                Toggle {
-                    y: (parent.height - self.height) / 2;
-                    on: root.photo-names;
-                    toggled => {
-                        root.toggle-photo-names();
-                    }
-                }
-            }
-            Note {
-                text: @tr("Off, a photo shows its name only while you point at it.");
-            }
-
-            Rectangle {
-                height: 1px;
-                background: Theme.divider;
-            }
-
-            // ---- AI assistants ----
-            HorizontalLayout {
-                spacing: Theme.gap-l;
-                Heading {
-                    horizontal-stretch: 1;
-                    text: @tr("AI assistant (MCP)");
-                }
-                Toggle {
-                    y: (parent.height - self.height) / 2;
-                    on: root.mcp-enabled;
-                    toggled => {
-                        root.toggle-mcp();
-                    }
-                }
-            }
-            Note {
-                text: root.mcp-enabled
-                    ? @tr("While vuna is running, AI assistants can control it: play from 12:34, turn on subtitles, add a bookmark, find a video in your history.")
-                    : @tr("Off: vuna refuses every request from AI assistants, including reading what is playing or your history.");
-            }
-            if root.mcp-status != "": Note {
-                text: root.mcp-status;
-                color: Theme.danger-text;
-            }
-            Text {
-                text: @tr("In Claude Code, run this once in a terminal");
-                color: Theme.text;
-                font-size: Theme.font-label;
-            }
-            HorizontalLayout {
-                spacing: Theme.gap-l;
-                CodeBlock {
-                    horizontal-stretch: 1;
-                    text: root.claude-command;
-                }
-                CopyButton {
-                    y: 0;
-                    clicked => {
-                        root.copy-claude();
-                    }
-                }
-            }
-            Text {
-                text: @tr("For other MCP clients, add this to mcp.json");
-                color: Theme.text;
-                font-size: Theme.font-label;
-            }
-            HorizontalLayout {
-                spacing: Theme.gap-l;
-                CodeBlock {
-                    horizontal-stretch: 1;
-                    text: root.mcp-json;
-                }
-                CopyButton {
-                    y: 0;
-                    clicked => {
-                        root.copy-json();
-                    }
-                }
-            }
-            Note {
-                text: @tr("The assistant starts vuna if it isn't running.");
             }
         }
     }

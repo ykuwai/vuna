@@ -12,6 +12,7 @@ import { Theme, Ease } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
 import { RoundIconButton, PillButton, PillKind, Chip, ClickArea } from "buttons.slint";
 import { ModalSheet } from "modal.slint";
+import { PaneScrollbar } from "panescroll.slint";
 
 export struct ShortcutRow {
     // The action's id, a family's ("seek-percent"), or "fixed" for a key that cannot be changed.
@@ -498,22 +499,24 @@ component KeyRow inherits Rectangle {
     }
 }
 
-export component ShortcutsOverlay inherits ModalSheet {
+// The filter, the edit controls and the list of actions with their keys. The `?` sheet shows it
+// under its title bar, and Settings shows it as the "Keyboard shortcuts" category (`embedded`).
+export component ShortcutsPane inherits Rectangle {
+    // The pane is on screen. Only then does it take the keyboard when Rust asks for the filter.
+    in property <bool> active;
+    // In Settings: there "?" is an ordinary character in the filter.
+    in property <bool> embedded;
+    // Esc while the keyboard is in the pane, and "?" in an empty filter (the sheet only).
+    callback close;
     property <int> focus-serial: ShortcutState.focus-serial;
     changed focus-serial => {
-        filter-input.focus();
-    }
-    changed open => {
-        if self.open {
+        if root.active {
             filter-input.focus();
-        } else {
-            ShortcutState.editing = false;
-            ShortcutState.confirm-reset = false;
-            ShortcutState.filter = "";
-            // A tip that was waiting for the pointer under the sheet must not show on its own.
-            TipState.hide();
-            ShortcutState.closed();
         }
+    }
+
+    public function focus-filter() {
+        filter-input.focus();
     }
 
     // Scrolls so that the element at window height `y` (and `h` high) is in the list.
@@ -525,13 +528,9 @@ export component ShortcutsOverlay inherits ModalSheet {
         }
     }
 
-    card-width: 760px;
-    card-margin: 64px;
-    content-height: 2000px;
-
-    // Esc closes the sheet from wherever the keyboard is in it (a field or a button). The
-    // keys of a capture never get here: Rust takes the keyboard back for that. It is not a
-    // stop of Tab itself.
+    // Esc closes from wherever the keyboard is in the pane (a field or a button). The keys of a
+    // capture never get here: Rust takes the keyboard back for that. It is not a stop of Tab
+    // itself.
     FocusScope {
         focus-on-tab-navigation: false;
         key-pressed(e) => {
@@ -542,49 +541,7 @@ export component ShortcutsOverlay inherits ModalSheet {
             reject
         }
         VerticalLayout {
-            padding-top: 18px;
-            padding-left: 24px;
-            padding-right: 24px;
             spacing: Theme.gap-l;
-            HorizontalLayout {
-                spacing: Theme.gap-l;
-                Icon {
-                    source: Icons.keyboard;
-                    size: 22px;
-                    y: (parent.height - 22px) / 2;
-                    colorize: Theme.text-muted;
-                }
-                Text {
-                    horizontal-stretch: 1;
-                    text: @tr("Keyboard shortcuts");
-                    color: Theme.text;
-                    font-size: Theme.font-title;
-                    font-weight: 700;
-                    vertical-alignment: center;
-                }
-                Chip {
-                    y: (parent.height - self.height) / 2;
-                    chip-height: 30px;
-                    font-size: Theme.font-label;
-                    text: ShortcutState.editing ? @tr("Done") : @tr("Edit");
-                    icon: ShortcutState.editing ? Icons.check : Icons.edit;
-                    selected: ShortcutState.editing;
-                    focusable: true;
-                    clicked => {
-                        ShortcutState.editing = !ShortcutState.editing;
-                        ShortcutState.confirm-reset = false;
-                        ShortcutState.editing-changed(ShortcutState.editing);
-                    }
-                }
-                RoundIconButton {
-                    icon: Icons.close;
-                    tip: @tr("Close");
-                    key: "Esc";
-                    clicked => {
-                        root.close();
-                    }
-                }
-            }
             // The filter: by the name of the action or by its key.
             Rectangle {
                 height: 34px;
@@ -623,7 +580,7 @@ export component ShortcutsOverlay inherits ModalSheet {
                     width: parent.width - 80px;
                     // "?" in an empty field closes the list again, as it opened it.
                     capture-key-pressed(e) => {
-                        if e.text == "?" && ShortcutState.filter == "" {
+                        if e.text == "?" && ShortcutState.filter == "" && !root.embedded {
                             root.close();
                             return accept;
                         }
@@ -704,6 +661,7 @@ export component ShortcutsOverlay inherits ModalSheet {
                     color: Theme.text;
                     font-size: Theme.font-label;
                     vertical-alignment: center;
+                    wrap: word-wrap;
                 }
                 PillButton {
                     y: (parent.height - self.height) / 2;
@@ -732,28 +690,121 @@ export component ShortcutsOverlay inherits ModalSheet {
                 height: 1px;
                 background: Theme.divider;
             }
-            list := Flickable {
+            Rectangle {
                 vertical-stretch: 1;
-                content-height: col.preferred-height;
-                col := VerticalLayout {
-                    alignment: start;
-                    padding-bottom: 16px;
-                    for r in ShortcutState.rows: KeyRow {
-                        item: r;
-                        editing: ShortcutState.editing;
-                        reveal(y, h) => {
-                            root.reveal(y, h);
+                min-height: 0px;
+                preferred-height: 0px;
+                max-height: 100000px;
+                list := Flickable {
+                    content-height: col.preferred-height;
+                    col := VerticalLayout {
+                        alignment: start;
+                        padding-bottom: 16px;
+                        for r in ShortcutState.rows: KeyRow {
+                            item: r;
+                            editing: ShortcutState.editing;
+                            reveal(y, h) => {
+                                root.reveal(y, h);
+                            }
                         }
                     }
+                    if ShortcutState.rows.length == 0: Text {
+                        y: 40px;
+                        width: parent.width;
+                        text: @tr("Nothing found");
+                        color: Theme.text-muted;
+                        font-size: Theme.font-label;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
                 }
-                if ShortcutState.rows.length == 0: Text {
-                    y: 40px;
-                    width: parent.width;
-                    text: @tr("Nothing found");
-                    color: Theme.text-muted;
-                    font-size: Theme.font-label;
-                    horizontal-alignment: center;
+                PaneScrollbar {
+                    view-height: list.height;
+                    content-height: list.content-height;
+                    content-y <=> list.content-y;
+                }
+            }
+        }
+    }
+}
+
+// The `?` sheet, shown over everything like YouTube's: the list of keys as they are now. Editing
+// them is in Settings (the pencil goes there).
+export component ShortcutsOverlay inherits ModalSheet {
+    // The pencil: the keys are changed in Settings, in the keyboard shortcuts category.
+    callback edit-requested;
+    changed open => {
+        if self.open {
+            pane.focus-filter();
+        } else {
+            ShortcutState.confirm-reset = false;
+            ShortcutState.filter = "";
+            // A tip that was waiting for the pointer under the sheet must not show on its own.
+            TipState.hide();
+            ShortcutState.closed();
+        }
+    }
+
+    card-width: 760px;
+    card-margin: 64px;
+    content-height: 2000px;
+
+    // Esc closes from the pencil or the close button too.
+    FocusScope {
+        focus-on-tab-navigation: false;
+        key-pressed(e) => {
+            if e.text == Key.Escape {
+                root.close();
+                return accept;
+            }
+            reject
+        }
+        VerticalLayout {
+            padding-top: 18px;
+            padding-left: 24px;
+            padding-right: 24px;
+            spacing: Theme.gap-l;
+            HorizontalLayout {
+                spacing: Theme.gap-l;
+                Icon {
+                    source: Icons.keyboard;
+                    size: 22px;
+                    y: (parent.height - 22px) / 2;
+                    colorize: Theme.text-muted;
+                }
+                Text {
+                    horizontal-stretch: 1;
+                    text: @tr("Keyboard shortcuts");
+                    color: Theme.text;
+                    font-size: Theme.font-title;
+                    font-weight: 700;
                     vertical-alignment: center;
+                }
+                Chip {
+                    y: (parent.height - self.height) / 2;
+                    chip-height: 30px;
+                    font-size: Theme.font-label;
+                    text: @tr("Edit");
+                    icon: Icons.edit;
+                    focusable: true;
+                    clicked => {
+                        root.edit-requested();
+                    }
+                }
+                RoundIconButton {
+                    icon: Icons.close;
+                    tip: @tr("Close");
+                    key: "Esc";
+                    clicked => {
+                        root.close();
+                    }
+                }
+            }
+            pane := ShortcutsPane {
+                vertical-stretch: 1;
+                active: root.open;
+                close => {
+                    root.close();
                 }
             }
         }

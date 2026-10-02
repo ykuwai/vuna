@@ -341,6 +341,10 @@ export component AppWindow inherits Window {
     callback next-video <=> control-bar.next-video;
     // Settings (appearance, AI assistants)
     in-out property <bool> prefs-open;
+    // The category on show in Settings (its id; Rust sets it from settings.json, and opens
+    // the keyboard shortcuts one for the editor).
+    in-out property <string> prefs-category: "appearance";
+    callback prefs-category-picked <=> prefs.category-picked;
     in property <[AccentChoice]> accent-choices;
     // Settings → Theme: 0 System, 1 Light, 2 Dark (Theme.dark is what is showing).
     in property <int> theme-mode;
@@ -1124,6 +1128,11 @@ export component AppWindow inherits Window {
     // ---- keyboard shortcuts (?) ----
     ShortcutsOverlay {
         open: root.shortcuts-open;
+        edit-requested => {
+            root.shortcuts-open = false;
+            root.prefs-category = "shortcuts";
+            root.prefs-open = true;
+        }
         close => {
             root.shortcuts-open = false;
             keys.focus();
@@ -1152,12 +1161,7 @@ export component AppWindow inherits Window {
         tidy-folders: root.tidy-folders;
         photo-names: root.photo-names;
         mcp-enabled: root.mcp-enabled;
-        edit-shortcuts => {
-            root.prefs-open = false;
-            ShortcutState.editing = true;
-            ShortcutState.editing-changed(true);
-            root.shortcuts-open = true;
-        }
+        category <=> root.prefs-category;
         close => {
             root.prefs-open = false;
             keys.focus();
