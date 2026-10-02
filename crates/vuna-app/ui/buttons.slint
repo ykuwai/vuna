@@ -311,7 +311,7 @@ export component Badge inherits Rectangle {
             y: (parent.height - root.icon-size) / 2;
             colorize: Theme.over-fg;
         }
-        Text {
+        if root.text != "": Text {
             text: root.text;
             color: Theme.over-fg;
             font-size: Theme.font-caption;

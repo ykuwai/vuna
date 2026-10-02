@@ -50,7 +50,10 @@ export component RecentCard inherits Rectangle {
         blocked: root.leaving || card-ta.pressed;
         delay: Theme.preview-delay;
         ask => {
-            PreviewState.start(root.section, root.index, thumb.width, thumb.height);
+            // A photo has nothing to play (D-112).
+            if root.item.kind == 0 {
+                PreviewState.start(root.section, root.index, thumb.width, thumb.height);
+            }
         }
         release => {
             PreviewState.end();
@@ -95,7 +98,7 @@ export component RecentCard inherits Rectangle {
                     root.dragging = true;
                     root.drag(self.mouse-x - self.pressed-x, self.mouse-y - self.pressed-y);
                 }
-            } else if self.pressed && root.interactive {
+            } else if self.pressed && root.interactive && root.item.kind == 0 {
                 if root.carrying || abs(self.mouse-x - self.pressed-x) > 8px || abs(self.mouse-y - self.pressed-y) > 8px {
                     if !root.carrying {
                         if gate.asked {
@@ -139,9 +142,12 @@ export component RecentCard inherits Rectangle {
         lifted: root.lifted;
         picture: root.item.thumb;
         has-picture: root.item.has-thumb;
+        placeholder-icon: root.item.kind == 1 ? Icons.image : Icons.movie;
+        placeholder-text: root.item.kind == 1 ? root.item.ext : "";
         // Length, or the time left while previewing (YouTube counts down). It steps up out of
-        // the seek bar's way, and hides while the mini window is up.
-        badge-text: root.item.duration == "" ? "" : root.previewing && PreviewState.time-left != "" ? PreviewState.time-left : root.item.duration;
+        // the seek bar's way, and hides while the mini window is up. A photo says its format
+        // where that is worth saying (GIF, HEIC).
+        badge-text: root.item.kind == 1 ? root.item.badge : root.item.duration == "" ? "" : root.previewing && PreviewState.time-left != "" ? PreviewState.time-left : root.item.duration;
         badge-bottom: root.previewing ? 18px : 10px;
         badge-opacity: root.bar-hot ? 0 : 1;
         // Watched progress, like the bar under YouTube thumbnails (the preview's own bar takes
@@ -178,6 +184,14 @@ export component RecentCard inherits Rectangle {
             opacity: root.previewing ? 0 : 1;
             animate opacity { duration: Theme.hover; }
             text: @tr("In {} places", root.item.copies);
+        }
+        // A photo is marked with a small picture icon at the bottom left, where a video has
+        // nothing, so a grid of both reads at a glance (D-112).
+        if root.item.kind == 1: Badge {
+            size: BadgeSize.medium;
+            icon: Icons.image;
+            x: 8px;
+            y: parent.height - self.height - 10px;
         }
         // The preview's seek bar (see bar-inset).
         Rectangle {

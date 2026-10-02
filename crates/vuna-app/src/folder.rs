@@ -10,7 +10,7 @@ pub mod media_tree;
 
 pub use kinds::{
     MediaKind, MediaKinds, active_media_kinds, effective_scope, is_media_file, is_video_file,
-    photos_enabled, set_photos_enabled,
+    set_photos_enabled,
 };
 
 /// Video files in `dir`, in natural order ("ep2" before "ep10"). Unreadable folders give an

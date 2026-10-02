@@ -86,6 +86,7 @@ impl BrowseTab {
     /// Goes to `page`, starting at its top. Returns false (and only sends the scroll back to
     /// the top) when it is the page already showing. Search results refine in place while
     /// typing, and leaving the results for the page they came from steps back.
+    #[cfg(test)]
     pub fn navigate(&mut self, page: Page) -> bool {
         self.navigate_with(page, MediaKinds::VIDEO)
     }
@@ -155,12 +156,15 @@ pub enum TabRef {
 }
 
 /// A browse tab already showing `page`, so a request for a new tab can switch to it instead.
-/// Search results never count: each search is its own thing.
-pub fn find_same_location(tabs: &[BrowseTab], page: &Page) -> Option<usize> {
+/// Search results never count: each search is its own thing. The Library page in the photos
+/// scope is not the Library page in the videos scope; a folder is the same whatever it shows,
+/// since its scope is remembered for the folder.
+pub fn find_same_location(tabs: &[BrowseTab], page: &Page, kinds: MediaKinds) -> Option<usize> {
     if matches!(page, Page::Search(..)) {
         return None;
     }
-    tabs.iter().position(|t| t.page() == page)
+    tabs.iter()
+        .position(|t| t.page() == page && (*page != Page::Library || t.kinds() == kinds))
 }
 
 /// The tab that was in front most recently before `closing` (browse tabs, then the video tabs
@@ -266,11 +270,26 @@ mod tests {
             tab(2, folder("/a"), 0),
             tab(3, Page::Playlist(7), 0),
         ];
-        assert_eq!(find_same_location(&tabs, &folder("/a")), Some(1));
-        assert_eq!(find_same_location(&tabs, &Page::Playlist(7)), Some(2));
-        assert_eq!(find_same_location(&tabs, &Page::Home), Some(0));
-        assert_eq!(find_same_location(&tabs, &folder("/b")), None);
-        assert_eq!(find_same_location(&tabs, &Page::History), None);
+        assert_eq!(
+            find_same_location(&tabs, &folder("/a"), MediaKinds::VIDEO),
+            Some(1)
+        );
+        assert_eq!(
+            find_same_location(&tabs, &Page::Playlist(7), MediaKinds::VIDEO),
+            Some(2)
+        );
+        assert_eq!(
+            find_same_location(&tabs, &Page::Home, MediaKinds::VIDEO),
+            Some(0)
+        );
+        assert_eq!(
+            find_same_location(&tabs, &folder("/b"), MediaKinds::VIDEO),
+            None
+        );
+        assert_eq!(
+            find_same_location(&tabs, &Page::History, MediaKinds::VIDEO),
+            None
+        );
     }
 
     #[test]
@@ -278,15 +297,25 @@ mod tests {
         let mut t = tab(1, Page::Home, 0);
         t.navigate(folder("/a"));
         let tabs = [t];
-        assert_eq!(find_same_location(&tabs, &Page::Home), None);
-        assert_eq!(find_same_location(&tabs, &folder("/a")), Some(0));
+        assert_eq!(
+            find_same_location(&tabs, &Page::Home, MediaKinds::VIDEO),
+            None
+        );
+        assert_eq!(
+            find_same_location(&tabs, &folder("/a"), MediaKinds::VIDEO),
+            Some(0)
+        );
     }
 
     #[test]
     fn search_results_are_never_shared() {
         let tabs = [tab(1, Page::Search("cat".into(), Default::default()), 0)];
         assert_eq!(
-            find_same_location(&tabs, &Page::Search("cat".into(), Default::default())),
+            find_same_location(
+                &tabs,
+                &Page::Search("cat".into(), Default::default()),
+                MediaKinds::VIDEO
+            ),
             None
         );
     }

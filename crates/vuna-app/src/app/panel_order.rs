@@ -158,7 +158,12 @@ impl App {
     /// How the folder page being shown is sorted.
     pub fn folder_sort(&self) -> FolderSort {
         match &self.page {
-            Page::Folder(dir) => self.prefs.borrow().folder_sort(dir),
+            // Date taken is the newest first where there are no photos (D-112).
+            Page::Folder(dir) => self
+                .prefs
+                .borrow()
+                .folder_sort(dir)
+                .within(self.active_media_kinds()),
             _ => FolderSort::default(),
         }
     }

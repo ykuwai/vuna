@@ -51,13 +51,8 @@ impl App {
     }
 
     /// Goes to `page` in the browse tab in front (or the one seen last while a video shows), as
-    /// a new entry of its history. The caller brings the tab forward.
-    pub(super) fn navigate_front(&mut self, page: Page) {
-        let kinds = self.kinds_for_new_page(&page);
-        self.navigate_front_with(page, kinds);
-    }
-
-    /// `navigate_front` to a page that shows the kinds `kinds` (D-111).
+    /// a new entry of its history, showing the kinds `kinds` (D-111). The caller brings the tab
+    /// forward.
     pub(super) fn navigate_front_with(&mut self, page: Page, kinds: crate::folder::MediaKinds) {
         self.ensure_browse_tab();
         self.save_browse_scroll();
@@ -196,8 +191,20 @@ impl App {
     /// front (the "+" button); otherwise it opens in the background, like a link opened with
     /// a middle click.
     pub(super) fn open_browse_tab(&mut self, page: Page, show: bool) {
+        let kinds = self.kinds_for_new_page(&page);
+        self.open_browse_tab_with(page, kinds, show);
+    }
+
+    /// `open_browse_tab` for a page that shows the kinds `kinds` (D-111).
+    pub(super) fn open_browse_tab_with(
+        &mut self,
+        page: Page,
+        kinds: crate::folder::MediaKinds,
+        show: bool,
+    ) {
         let id = self.ids.next();
         let mut tab = BrowseTab::new(id, page);
+        tab.set_kinds(kinds);
         tab.seq = self.next_strip_seq();
         self.browse.push(tab);
         if show {
@@ -248,11 +255,17 @@ impl App {
     /// the menus: a new browse tab opens in the background and the front tab stays (D-058). A
     /// browse tab that already shows the location is switched to instead of opening a second.
     pub fn show_page_in_new_tab(&mut self, page: Page) {
+        let kinds = self.kinds_for_new_page(&page);
+        self.show_page_in_new_tab_with(page, kinds);
+    }
+
+    /// `show_page_in_new_tab` for a page that shows the kinds `kinds` (D-111).
+    pub fn show_page_in_new_tab_with(&mut self, page: Page, kinds: crate::folder::MediaKinds) {
         self.save_browse_scroll();
-        match browse::find_same_location(&self.browse, &page) {
+        match browse::find_same_location(&self.browse, &page, kinds) {
             Some(i) => self.enter_browse(i),
             None => {
-                self.open_browse_tab(page, false);
+                self.open_browse_tab_with(page, kinds, false);
                 self.note_opened_in_new_tab();
             }
         }
@@ -260,8 +273,18 @@ impl App {
 
     /// The `open-in-new-tab` callback of the window (see app.slint for the kinds).
     pub fn open_place_in_new_tab(&mut self, kind: i32, index: usize) {
+        if kind == 0 {
+            // A sidebar page; the photos entry opens the Library in the photos scope.
+            let nav = index as i32;
+            let kinds = if self.photos_enabled() {
+                Page::kinds_of_nav(nav)
+            } else {
+                crate::folder::MediaKinds::VIDEO
+            };
+            self.show_page_in_new_tab_with(Page::from_nav(nav), kinds);
+            return;
+        }
         let page = match kind {
-            0 => Some(Page::from_nav(index as i32)),
             1 => self.playlist_at(index).map(Page::Playlist),
             2 => self
                 .view

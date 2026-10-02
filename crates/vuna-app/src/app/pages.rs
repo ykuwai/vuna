@@ -27,13 +27,20 @@ impl App {
         let sort = self.folder_sort();
         let tree = self.tree_children.clone();
         let (tidy, kinds) = (self.tidy_folders(), self.active_media_kinds());
+        let photos_on = self.photos_enabled();
+        let scan_dir = self.photo_scan_dir.clone();
+        // Only a folder page that shows photos has a scan to keep going.
+        *scan_dir.locked() = match &page {
+            crate::home::Page::Folder(dir) if kinds.has_images() => Some(dir.clone()),
+            _ => None,
+        };
         // Only the newest refresh may write: an older one finishing late would bring back what
         // was just removed.
         let generation = self.home_gen.fetch_add(1, Ordering::AcqRel) + 1;
         let current = self.home_gen.clone();
         let latest = move || current.load(Ordering::Acquire) == generation;
         crate::spawn::named("vuna-home-load", move || {
-            let mut data = crate::home::HomeData::load(&lib, &page, sort, tidy, kinds);
+            let mut data = load_page(&lib, &page, sort, tidy, kinds, photos_on);
             // Whether saved folders have subfolders decides their chevron in the sidebar. Only
             // listed, not searched: a folder nobody opened is not crawled.
             let opted: Vec<PathBuf> = data.saved.iter().map(|(p, _)| p.clone()).collect();
@@ -43,11 +50,13 @@ impl App {
                     tree.locked().insert(dir.clone(), nodes);
                 }
             }
+            // Photos get their pictures from the photo thumbnails, and are never fingerprinted.
             let pending: Vec<crate::home::VideoEntry> = data
                 .all_entries_mut()
-                .filter(|e| e.thumbnail.is_none())
+                .filter(|e| e.thumbnail.is_none() && e.kind == crate::photo::EntryKind::Video)
                 .map(|e| e.clone())
                 .collect();
+            let scan = (std::mem::take(&mut data.photo_todo), data.photo_dir.clone());
             {
                 let mut home = slot.locked();
                 if !latest() {
@@ -57,6 +66,20 @@ impl App {
                 *home = data;
             }
             notify::tick(&ui);
+            // The photos the library has no record of yet are read in the background: the page
+            // is up already, and a removable volume is read only for the page the user opened.
+            if let crate::home::Page::Folder(dir) = &page
+                && !scan.0.is_empty()
+            {
+                submit_photo_scan(
+                    &lib,
+                    dir,
+                    scan,
+                    (&opted, page_dir.clone()),
+                    scan_dir.clone(),
+                    ui.clone(),
+                );
+            }
             // Once per run, after Home is up (it stats every recorded path, slow on a network
             // drive): forget paths recorded for the wrong media (see `Tab::state_is_current`).
             let mut pruned = 0;
@@ -66,7 +89,7 @@ impl App {
             });
             if pruned > 0 {
                 tracing::info!("forgot {pruned} paths recorded for the wrong media");
-                let mut again = crate::home::HomeData::load(&lib, &page, sort, tidy, kinds);
+                let mut again = load_page(&lib, &page, sort, tidy, kinds, photos_on);
                 let mut home = slot.locked();
                 if !latest() {
                     return;
@@ -269,6 +292,14 @@ impl App {
     pub fn open_subfolder(&mut self, index: usize) {
         let dir = self.with_home(|h| h.page_folders.get(index).map(|f| f.path.clone()));
         if let Some(dir) = dir {
+            // Coming from the photos in the Library, the folder opens showing its photos.
+            if matches!(self.page, crate::home::Page::Library)
+                && self.active_media_kinds() == crate::folder::MediaKinds::IMAGE
+            {
+                crate::prefs::update(&self.prefs, |p| {
+                    p.set_folder_kinds(&dir, crate::folder::MediaKinds::IMAGE)
+                });
+            }
             self.show_page(crate::home::Page::Folder(dir));
         }
     }
@@ -285,6 +316,23 @@ impl App {
     /// browser. While a video tab shows, the browse tab seen last is navigated and brought
     /// forward.
     pub fn show_page(&mut self, page: crate::home::Page) {
+        let kinds = self.kinds_for_new_page(&page);
+        self.show_page_with(page, kinds);
+    }
+
+    /// The sidebar entry `nav`: a page, and for the photos entry the Library in the photos scope
+    /// (while photos are handled, D-111).
+    pub fn show_nav(&mut self, nav: i32) {
+        let kinds = if self.photos_enabled() {
+            crate::home::Page::kinds_of_nav(nav)
+        } else {
+            crate::folder::MediaKinds::VIDEO
+        };
+        self.show_page_with(crate::home::Page::from_nav(nav), kinds);
+    }
+
+    /// `show_page`, for a page that shows the kinds `kinds` (D-111).
+    pub fn show_page_with(&mut self, page: crate::home::Page, kinds: crate::folder::MediaKinds) {
         self.stop_preview();
         self.preview_left_at.clear();
         if !matches!(page, crate::home::Page::Search(..)) {
@@ -293,7 +341,7 @@ impl App {
         // A page on a removable volume may take long to list: show it at once, in its loading
         // state, instead of leaving the old page up until the listing arrives (D-085).
         let slow = matches!(&page, crate::home::Page::Folder(dir) if crate::volumes::is_removable_path(dir));
-        self.navigate_front(page);
+        self.navigate_front_with(page, kinds);
         if !self.showing_home {
             self.go_home();
         } else {
@@ -304,9 +352,13 @@ impl App {
         }
     }
 
-    /// The video behind a Home click (`section` as in [`App::home_entry`]).
+    /// The video behind a Home click (`section` as in [`App::home_entry`]). A photo is not a
+    /// video: playing, renaming, queueing and the card's menu all go through this, so none of
+    /// them ever sees one (D-112).
     pub fn home_video(&self, section: Section, index: usize) -> Option<PathBuf> {
-        self.home_entry(section, index).map(|e| e.path)
+        self.home_entry(section, index)
+            .filter(|e| e.kind == crate::photo::EntryKind::Video)
+            .map(|e| e.path)
     }
 
     /// A card on Home (its recent row, the page's grid, the Library page's queue strip, "next
@@ -486,4 +538,58 @@ impl App {
         self.remember_folder(dir);
         self.show_page(crate::home::Page::Folder(dir.to_path_buf()));
     }
+}
+
+/// `HomeData::load`, and for a folder page that shows only videos while photos are handled, the
+/// number of photos in the folder for the hint (one directory read by name; the media tree's
+/// bounded search is not involved).
+fn load_page(
+    lib: &Library,
+    page: &crate::home::Page,
+    sort: crate::home::FolderSort,
+    tidy: bool,
+    kinds: crate::folder::MediaKinds,
+    photos_on: bool,
+) -> crate::home::HomeData {
+    let mut data = crate::home::HomeData::load(lib, page, sort, tidy, kinds);
+    if let crate::home::Page::Folder(dir) = page
+        && photos_on
+        && !kinds.has_images()
+    {
+        data.photo_hint = crate::photo::scan::count_photos(dir);
+    }
+    data
+}
+
+/// Hands the photos of `dir` that the library has no record of to the scan thread.
+fn submit_photo_scan(
+    lib: &std::sync::Arc<Library>,
+    dir: &Path,
+    scan: (Vec<crate::photo::scan::PhotoFile>, PathBuf),
+    gate: (&[PathBuf], Option<PathBuf>),
+    current_dir: std::sync::Arc<std::sync::Mutex<Option<PathBuf>>>,
+    ui: slint::Weak<crate::AppWindow>,
+) {
+    let (files, real) = scan;
+    let (opted, page_dir) = (gate.0.to_vec(), gate.1);
+    let (dir_now, dir_done) = (dir.to_path_buf(), dir.to_path_buf());
+    let job = crate::photo::scan::Job {
+        lib: lib.clone(),
+        dir: real,
+        files,
+        allowed: Box::new(move |p| crate::volumes::allowed_on_page(p, &opted, page_dir.as_deref())),
+        current: Box::new(move || current_dir.locked().as_deref() == Some(dir_now.as_path())),
+        done: Box::new(move |written| {
+            if written == 0 {
+                return;
+            }
+            let dir = dir_done.to_string_lossy().into_owned();
+            let _ = slint::invoke_from_event_loop(move || {
+                if let Some(ui) = ui.upgrade() {
+                    ui.invoke_photo_scan_done(dir.into());
+                }
+            });
+        }),
+    };
+    crate::photo::scan::submit(job);
 }

@@ -12,6 +12,7 @@ import { GhostButton, LinkButton, OpenButton } from "pageparts.slint";
 import { FolderPage } from "folderpage.slint";
 import { HomePage } from "homepage.slint";
 import { LibraryPage } from "librarypage.slint";
+import { PhotoFoldersPage } from "photopages.slint";
 import { ListPage } from "listpage.slint";
 import { SearchPage } from "searchpage.slint";
 import { RoundIconButton } from "buttons.slint";
@@ -24,6 +25,16 @@ export component StartScreen inherits Rectangle {
     // Folder page: the videos' order (home::FolderSort::ALL), and a chip picked.
     in property <int> folder-sort;
     callback sort-folder(int);
+    // Photos (D-111, D-112): see FolderPage.
+    in property <bool> photos-enabled;
+    in property <int> folder-kinds: 1;
+    in property <int> photo-hint;
+    in property <bool> photo-grid;
+    in property <int> photo-epoch;
+    callback set-kinds(int);
+    callback photo-visible(int, int);
+    // The Library page opened from the sidebar's photos entry.
+    in property <bool> library-photos;
     in property <string> page-title;          // folder name on the Folder page
     in property <[RecentItem]> recent;
     in property <[RecentItem]> next-up;       // Home: the next episode of each series being watched
@@ -177,7 +188,7 @@ export component StartScreen inherits Rectangle {
                     }
                     if root.page != 2: Text {
                         horizontal-stretch: 1;
-                        text: root.page == 0 ? "" : root.page == 1 ? @tr("History") : root.page == 3 ? @tr("Favorites") : root.page == 5 ? @tr("Library") : root.page == 7 ? @tr("Duplicates")
+                        text: root.page == 0 ? "" : root.page == 1 ? @tr("History") : root.page == 3 ? @tr("Favorites") : root.page == 5 ? (root.library-photos ? @tr("Photos") : @tr("Library")) : root.page == 7 ? @tr("Duplicates")
                             : root.page == 6 ? (root.page-title == "" ? @tr("Search") : @tr("Results for “{}”", root.page-title)) : root.page-title;
                         color: Theme.text;
                         font-size: Theme.font-heading;
@@ -303,7 +314,20 @@ export component StartScreen inherits Rectangle {
                         root.folder-menu(s, x, y);
                     }
                 }
-                if root.page == 5: LibraryPage {
+                if root.page == 5 && root.library-photos: PhotoFoldersPage {
+                    tiles: root.page-folders;
+                    loading: root.page-loading;
+                    open(i) => {
+                        root.open-subfolder(i);
+                    }
+                    open-new(i) => {
+                        root.open-subfolder-new(i);
+                    }
+                    menu(i, x, y) => {
+                        root.subfolder-menu(i, x, y);
+                    }
+                }
+                if root.page == 5 && !root.library-photos: LibraryPage {
                     playlists: root.playlists;
                     queue: root.queue;
                     recent: root.recent;
@@ -364,6 +388,19 @@ export component StartScreen inherits Rectangle {
                     folder-sort: root.folder-sort;
                     sort-folder(i) => {
                         root.sort-folder(i);
+                    }
+                    photos-enabled: root.photos-enabled;
+                    folder-kinds: root.folder-kinds;
+                    photo-hint: root.photo-hint;
+                    photo-grid: root.photo-grid;
+                    photo-epoch: root.photo-epoch;
+                    view-top: flick.absolute-position.y;
+                    view-height: flick.height;
+                    set-kinds(k) => {
+                        root.set-kinds(k);
+                    }
+                    photo-visible(first, end) => {
+                        root.photo-visible(first, end);
                     }
                     open-subfolder(i) => {
                         root.open-subfolder(i);

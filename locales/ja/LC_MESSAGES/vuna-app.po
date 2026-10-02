@@ -2336,3 +2336,67 @@ msgstr "写真を扱う"
 msgctxt "PaletteState"
 msgid "Stop handling photos"
 msgstr "写真を扱わない"
+
+msgctxt "SortNames"
+msgid "Date taken"
+msgstr "撮影日時順"
+
+msgctxt "KindNames"
+msgid "Videos"
+msgstr "動画"
+
+msgctxt "KindNames"
+msgid "Photos"
+msgstr "写真"
+
+msgctxt "KindNames"
+msgid "All"
+msgstr "すべて"
+
+msgctxt "FolderPage"
+msgid "Photos"
+msgstr "写真"
+
+msgctxt "FolderPage"
+msgid "Videos and photos"
+msgstr "動画と写真"
+
+msgctxt "FolderPage"
+msgid "This folder has {} photos"
+msgstr "このフォルダには写真が {} 枚あります"
+
+msgctxt "FolderPage"
+msgid "Show them too"
+msgstr "写真も表示"
+
+msgctxt "FolderPage"
+msgid "No photos in this folder"
+msgstr "このフォルダに写真はありません"
+
+msgctxt "FolderPage"
+msgid "No videos or photos in this folder"
+msgstr "このフォルダに動画も写真もありません"
+
+msgctxt "Strings"
+msgid "photos"
+msgstr "枚"
+
+msgctxt "Strings"
+msgid "Opening photos is coming soon"
+msgstr "写真を開く機能は準備中です"
+
+msgctxt "StartScreen"
+msgid "Photos"
+msgstr "写真"
+
+msgctxt "AppSidebar"
+msgid "Photos"
+msgstr "写真"
+
+msgctxt "PhotoFoldersPage"
+msgid "Folders with photos"
+msgstr "写真のあるフォルダ"
+
+msgctxt "PhotoFoldersPage"
+msgid "None of the folders in the sidebar has photos yet. Add a folder with photos to the sidebar and it shows up here."
+msgstr "サイドバーのフォルダにはまだ写真がありません。写真のあるフォルダをサイドバーに足すと、ここに出ます。"

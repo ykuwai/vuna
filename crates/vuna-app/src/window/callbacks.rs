@@ -320,6 +320,22 @@ pub(super) fn home_pages(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     on!(app, preview.on_toggle_mute, |a| a.toggle_preview_mute());
     on!(app, ui.on_open_page_video, |a, i| a
         .open_card(Section::PageGrid, i as usize));
+    // Photos (D-112): the chips of the folder page, the cards in view, a finished scan.
+    on!(app, ui.on_set_folder_kinds, |a, k| a.set_folder_kinds(k));
+    // These two come from the grid's change handlers and a worker's wake-up; a report that finds
+    // the app busy is dropped (the page asks again when it is rebuilt).
+    let a = app.clone();
+    ui.on_photo_visible(move |first, end| {
+        if let Ok(app) = a.try_borrow() {
+            app.photo_visible(first.max(0) as usize, end.max(0) as usize);
+        }
+    });
+    let a = app.clone();
+    ui.on_photo_scan_done(move |dir| {
+        if let Ok(mut app) = a.try_borrow_mut() {
+            app.photo_scan_done(std::path::Path::new(dir.as_str()));
+        }
+    });
     // Search: suggestions (or, on the results page, the results) follow the typing once it
     // pauses for a moment (the search runs on a worker thread); Enter doesn't wait for that.
     let search_timer = Rc::new(slint::Timer::default());
@@ -360,8 +376,7 @@ pub(super) fn home_pages(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     on!(app, ui.on_sort_folder, |a, i| if let Some(i) = idx(i) {
         a.set_folder_sort(i);
     });
-    on!(app, ui.on_home_nav, |a, p| a
-        .show_page(home::Page::from_nav(p)));
+    on!(app, ui.on_home_nav, |a, p| a.show_nav(p));
     // The duplicates page (D-069).
     {
         let state = ui.global::<crate::DupeState>();

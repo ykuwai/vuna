@@ -9,6 +9,17 @@ export global SortNames {
             : index == 2 ? @tr("Largest")
             : index == 3 ? @tr("Longest")
             : index == 5 ? @tr("Shuffle")
+            : index == 6 ? @tr("Date taken")
             : @tr("Oldest");
+    }
+}
+
+// The kinds a folder page can show (D-111): the numbers are folder::MediaKinds::bits, so 1 is
+// videos, 2 photos and 3 both.
+export global KindNames {
+    public pure function label(kinds: int) -> string {
+        return kinds == 1 ? @tr("Videos")
+            : kinds == 2 ? @tr("Photos")
+            : @tr("All");
     }
 }

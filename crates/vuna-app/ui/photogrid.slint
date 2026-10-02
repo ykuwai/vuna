@@ -1,0 +1,92 @@
+// The grid of a folder page that shows photos, or a very long one (D-112). It lays cards out
+// exactly as CardGrid does (same columns, widths, gaps and heights, so a folder looks the same
+// in either), but it builds only the cards in view and a few rows around them, and reuses each
+// card as the page scrolls: a built row keeps its place on screen while it is given another row
+// of the folder, so scrolling by one row changes one built row (see photo/grid.rs, which pins
+// the arithmetic). The page's own Flickable does the scrolling; the grid is as tall as the whole
+// folder, so the scrollbar, the scroll position kept per page (D-056) and the soft fade of a new
+// page (D-063) work as before.
+
+import { RecentItem } from "types.slint";
+import { RecentCard } from "videocards.slint";
+import { CardLayout } from "theme.slint";
+
+export component PhotoGrid inherits Rectangle {
+    in property <[RecentItem]> items;
+    // Which grid this is, for the card menu and hover previews (see CardGrid).
+    in property <int> section;
+    // Only the items from `first`, `count` of them (-1: to the end), laid out as if they were
+    // the whole list. Callbacks still report indices into `items`.
+    in property <int> first: 0;
+    in property <int> count: -1;
+    // The window onto the page: where its top edge is (in window coordinates) and how tall it
+    // is. The grid builds the rows that are in it.
+    in property <length> view-top;
+    in property <length> view-height;
+    // Changes when the page's cards are other cards that may have the same count, so the cards
+    // in view are reported again.
+    in property <int> epoch;
+    callback open(int);
+    callback menu(int, length, length);
+    // The cards in view changed: the first and the one after the last (indices into `items`).
+    callback range-changed(int, int);
+
+    property <int> end: root.count < 0 ? root.items.length : min(root.items.length, root.first + root.count);
+    property <int> shown: max(0, root.end - root.first);
+    property <int> columns: CardLayout.columns(self.width);
+    property <length> card-width: CardLayout.card-width(self.width, self.columns);
+    property <length> pitch: self.card-width + CardLayout.spacing(self.width, self.columns);
+    property <length> card-height: self.card-width * 9 / 16 + 64px;
+    property <length> row-height: self.card-height + 20px;
+    property <int> rows: ceil(root.shown / root.columns);
+    height: root.rows * root.row-height;
+
+    // How far the window's top edge is below the grid's top edge.
+    property <length> above: root.view-top - self.absolute-position.y;
+    property <int> top-row: max(0, min(root.rows - 1, floor(root.above / root.row-height)));
+    property <int> bottom-row: max(0, min(root.rows - 1, floor((root.above + root.view-height) / root.row-height)));
+    // Rows built beyond the ones in view, above and below.
+    property <int> buffer: 2;
+    property <int> pool: min(root.rows, ceil(root.view-height / root.row-height) + 1 + 2 * root.buffer);
+    property <int> pool-first: max(0, min(root.rows - root.pool, root.top-row - root.buffer));
+    property <int> in-view-first: root.first + root.top-row * root.columns;
+    property <int> in-view-end: root.first + min(root.shown, (root.bottom-row + 1) * root.columns);
+    changed in-view-first => {
+        root.range-changed(root.in-view-first, root.in-view-end);
+    }
+    changed in-view-end => {
+        root.range-changed(root.in-view-first, root.in-view-end);
+    }
+    changed shown => {
+        root.range-changed(root.in-view-first, root.in-view-end);
+    }
+    changed epoch => {
+        root.range-changed(root.in-view-first, root.in-view-end);
+    }
+    init => {
+        root.range-changed(root.in-view-first, root.in-view-end);
+    }
+
+    for slot in root.pool * root.columns: RecentCard {
+        // The built row `built` shows the grid row `of-row` (see photo/grid.rs: pooled_row).
+        property <int> built: floor(slot / root.columns);
+        property <int> of-row: root.pool-first + mod(self.built + root.pool - mod(root.pool-first, root.pool), root.pool);
+        property <int> idx: root.first + self.of-row * root.columns + mod(slot, root.columns);
+        visible: self.idx < root.end;
+        x: mod(slot, root.columns) * root.pitch;
+        y: self.of-row * root.row-height;
+        width: root.card-width;
+        height: root.card-height;
+        opacity: root.items[self.idx].dimmed && !self.hovered ? 0.45 : 1;
+        item: root.items[self.idx];
+        removable: false;
+        clicked => {
+            root.open(self.idx);
+        }
+        menu(x, y) => {
+            root.menu(self.idx, x, y);
+        }
+        section: root.section;
+        index: self.idx;
+    }
+}

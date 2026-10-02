@@ -143,13 +143,9 @@ impl MediaKinds {
 
     /// The set a number from the settings file names, if it names a known one.
     pub fn from_bits(bits: u8) -> Option<MediaKinds> {
-        [
-            MediaKinds::VIDEO,
-            MediaKinds::IMAGE,
-            MediaKinds::ALL_VISUAL,
-        ]
-        .into_iter()
-        .find(|k| k.0 == bits)
+        [MediaKinds::VIDEO, MediaKinds::IMAGE, MediaKinds::ALL_VISUAL]
+            .into_iter()
+            .find(|k| k.0 == bits)
     }
 
     /// The extensions of these kinds, for a file dialog's filter.
@@ -316,19 +312,43 @@ mod tests {
     #[test]
     fn a_photo_is_a_photo_by_name_and_never_a_video() {
         for name in [
-            "a.jpg", "A.JPEG", "a.jpe", "a.jfif", "a.png", "a.gif", "a.webp", "a.bmp", "a.tif",
-            "a.TIFF", "IMG_1.HEIC", "a.heif", "a.hif",
+            "a.jpg",
+            "A.JPEG",
+            "a.jpe",
+            "a.jfif",
+            "a.png",
+            "a.gif",
+            "a.webp",
+            "a.bmp",
+            "a.tif",
+            "a.TIFF",
+            "IMG_1.HEIC",
+            "a.heif",
+            "a.hif",
         ] {
             assert_eq!(kind(name), Some(MediaKind::Image), "{name}");
             assert!(!is_media_file(Path::new(name), MediaKinds::VIDEO), "{name}");
             assert!(is_media_file(Path::new(name), MediaKinds::IMAGE), "{name}");
-            assert!(is_media_file(Path::new(name), MediaKinds::ALL_VISUAL), "{name}");
+            assert!(
+                is_media_file(Path::new(name), MediaKinds::ALL_VISUAL),
+                "{name}"
+            );
         }
         // Not in the first version (D-105): the RAW families need the raw-preview feature, and
         // AVIF, JPEG XL and SVG wait for a later one. Sidecar and metadata files are not photos.
         for name in [
-            "a.cr2", "a.nef", "a.arw", "a.dng", "a.avif", "a.jxl", "a.svg", "a.xmp", "a.thm",
-            "._a.jpg", "a.jpg.part", "a.jpg~",
+            "a.cr2",
+            "a.nef",
+            "a.arw",
+            "a.dng",
+            "a.avif",
+            "a.jxl",
+            "a.svg",
+            "a.xmp",
+            "a.thm",
+            "._a.jpg",
+            "a.jpg.part",
+            "a.jpg~",
         ] {
             assert_eq!(kind(name), None, "{name}");
         }
@@ -340,7 +360,10 @@ mod tests {
     fn the_switch_decides_what_is_listed_at_all() {
         // Off: only videos; a photo scope is the video view again, nothing photo is matched.
         assert_eq!(allowed_kinds(false), MediaKinds::VIDEO);
-        assert_eq!(effective_scope(MediaKinds::ALL_VISUAL, false), MediaKinds::VIDEO);
+        assert_eq!(
+            effective_scope(MediaKinds::ALL_VISUAL, false),
+            MediaKinds::VIDEO
+        );
         assert_eq!(effective_scope(MediaKinds::IMAGE, false), MediaKinds::VIDEO);
         assert_eq!(effective_scope(MediaKinds::VIDEO, false), MediaKinds::VIDEO);
         // On: the scope the view asked for.

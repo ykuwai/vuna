@@ -6366,6 +6366,7 @@ dependencies = [
  "trash",
  "vuna-core",
  "vuna-edit",
+ "vuna-image",
  "vuna-library",
  "vuna-mcp",
  "vuna-player",

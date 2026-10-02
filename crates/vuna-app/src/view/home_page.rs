@@ -1,9 +1,11 @@
 //! The Home pages (recent cards, folder sections, History, Favorites, Library, a folder, search
 //! results) and the sidebar's playlists and folder tree.
 
+use super::photo_grid::{self, PhotoView};
 use super::{ImageCache, cached_image, count_text, resume_text, set_model};
 use crate::app::App;
 use crate::home::{HomeData, Page, VideoEntry};
+use crate::photo::EntryKind;
 use crate::sync::MutexExt;
 use crate::{AppWindow, RecentItem, Strings};
 use slint::ComponentHandle;
@@ -93,6 +95,23 @@ pub(super) fn sync_history(app: &App) {
     if ui.get_folder_sort() != sort {
         ui.set_folder_sort(sort);
     }
+    // The kinds of media the page shows, for the chips: outside the version check too, so a chip
+    // lights up at once (D-111). Photos not handled: always the videos.
+    let kinds = app.active_media_kinds();
+    let kinds_number = i32::from(kinds.bits());
+    if ui.get_folder_kinds() != kinds_number {
+        ui.set_folder_kinds(kinds_number);
+    }
+    let library_photos =
+        app.photos_enabled() && matches!(app.page, Page::Library) && kinds.has_images();
+    if ui.get_library_photos() != library_photos {
+        ui.set_library_photos(library_photos);
+    }
+    // A page that is not the one the pictures were for lets them go.
+    if page_changed {
+        app.drop_photo_pictures();
+        ui.set_photo_epoch(ui.get_photo_epoch() + 1);
+    }
     // Sidebar playlists: outside the version check, the highlight follows Home/playing.
     let playlists: Vec<crate::SidebarPlaylist> = home
         .playlists
@@ -115,9 +134,20 @@ pub(super) fn sync_history(app: &App) {
     app.view.home_applied.set(home.version);
     *app.view.home_applied_page.borrow_mut() = Some(app.page.clone());
     let mut images = app.view.thumb_images.borrow_mut();
-    let cards = build_cards(app, &home, &strings, loaded, &mut images);
-    let (page_folders, playlist_tiles) = build_page_tiles(&home, &strings, loaded, &mut images);
+    let mut photos = app.view.photos.borrow_mut();
+    let cards = build_cards(app, &home, &strings, loaded, &mut images, &mut photos);
+    let (page_folders, playlist_tiles) =
+        build_page_tiles(&home, &strings, loaded, library_photos, &mut images);
+    // The grid for photos (and for a very long list), and what it needs.
+    let on_folder = loaded && matches!(app.page, Page::Folder(_));
+    let photo_grid =
+        on_folder && (kinds.has_images() || home.page_videos.len() > crate::app::PHOTO_GRID_FROM);
+    if on_folder {
+        photos.set_rows(home.page_videos.iter());
+    }
+    drop(photos);
     drop(images);
+    let photo_hint = if on_folder { home.photo_hint as i32 } else { 0 };
     let identity = page_identity(app, &home);
     let suggested = home
         .suggested
@@ -126,6 +156,7 @@ pub(super) fn sync_history(app: &App) {
         .collect();
     let search_summary = home.search.clone();
     let favorites_total = home.favorites_total as i32;
+    let pictures_wanted = photo_grid && kinds.has_images();
     drop(home);
     // The results page's conditions (D-059).
     app.sync_filters(&search_summary);
@@ -143,6 +174,19 @@ pub(super) fn sync_history(app: &App) {
             page_changed,
         },
     );
+    if ui.get_photo_grid() != photo_grid {
+        ui.set_photo_grid(photo_grid);
+    }
+    if ui.get_photo_hint() != photo_hint {
+        ui.set_photo_hint(photo_hint);
+    }
+    // The cards were rebuilt, so what is in view may be other photos: ask again. A page that
+    // shows no photos holds no pictures.
+    if pictures_wanted {
+        app.request_photo_thumbs();
+    } else {
+        app.drop_photo_pictures();
+    }
 }
 
 /// The card of `e`, with `detail` as its second line.
@@ -161,6 +205,7 @@ fn card(images: &mut ImageCache, e: &VideoEntry, detail: String) -> RecentItem {
             .into(),
         dimmed: e.not_interested,
         copies: e.copies as i32,
+        ..RecentItem::default()
     }
 }
 
@@ -170,6 +215,7 @@ fn build_cards(
     strings: &Strings<'_>,
     loaded: bool,
     images: &mut ImageCache,
+    photos: &mut PhotoView,
 ) -> Cards {
     let resume_detail = |e: &VideoEntry| match e.resume {
         Some(t) => resume_text(strings, t),
@@ -214,6 +260,10 @@ fn build_cards(
         .iter()
         .filter(|_| loaded)
         .map(|e| {
+            // A photo's card has no resume point, length or progress: only what it is.
+            if e.kind == EntryKind::Photo {
+                return photo_grid::card(photos, e, String::new());
+            }
             let d = match (&app.page, e.resume) {
                 // Search results say where each one is (and where it was left off).
                 (Page::Search(..), Some(t)) => {
@@ -243,9 +293,16 @@ fn build_page_tiles(
     home: &HomeData,
     strings: &Strings<'_>,
     loaded: bool,
+    photos: bool,
     images: &mut ImageCache,
 ) -> (Vec<crate::FolderTile>, Vec<crate::PlaylistTile>) {
-    let (videos_unit, folders_unit) = (strings.get_videos_unit(), strings.get_folders_unit());
+    // The Library page in the photos scope counts photos in its folder tiles.
+    let videos_unit = if photos {
+        strings.get_photos_unit()
+    } else {
+        strings.get_videos_unit()
+    };
+    let folders_unit = strings.get_folders_unit();
     let page_folders: Vec<crate::FolderTile> = home
         .page_folders
         .iter()

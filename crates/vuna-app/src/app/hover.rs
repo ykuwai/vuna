@@ -38,6 +38,10 @@ impl App {
         let Some(entry) = self.home_entry(section, index) else {
             return;
         };
+        // A photo has nothing to play (D-112).
+        if entry.kind == crate::photo::EntryKind::Photo {
+            return;
+        }
         // A pointer passing over a card is not a request to read a removable volume, except on
         // the device's own folder page or for a saved folder (D-084).
         if !self.device_read_allowed(&entry.path) {
@@ -244,6 +248,16 @@ impl App {
     /// Opens a Home card. If it was being previewed, the video continues from the preview's
     /// spot (YouTube does the same).
     pub fn open_card(&mut self, section: Section, index: usize) {
+        // The photo viewer is a later phase (D-112): a click on a photo says so and does
+        // nothing else.
+        if self
+            .home_entry(section, index)
+            .is_some_and(|e| e.kind == crate::photo::EntryKind::Photo)
+        {
+            let text = self.ui().global::<crate::Strings>().get_photo_viewer_soon();
+            self.note(text);
+            return;
+        }
         let Some(path) = self.home_video(section, index) else {
             return;
         };

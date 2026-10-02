@@ -20,6 +20,7 @@ mod instance;
 mod keymap;
 mod keys;
 mod mcp_host;
+mod photo;
 mod png_cache;
 mod pointer;
 mod prefs;

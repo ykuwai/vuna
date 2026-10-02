@@ -12,6 +12,9 @@ export component VideoThumb inherits Rectangle {
     in property <image> picture;
     in property <bool> has-picture;
     in property <length> placeholder-size: 36px;
+    // What stands in for the picture while there is none (a photo's tile says what it is).
+    in property <image> placeholder-icon: Icons.movie;
+    in property <string> placeholder-text;
     // The small rows play highlights over the cover.
     in property <bool> highlights;
     in property <bool> highlighting;
@@ -49,9 +52,18 @@ export component VideoThumb inherits Rectangle {
         clip: true;
         background: Theme.surface-raised;
         if !root.has-picture: Icon {
-            source: Icons.movie;
+            source: root.placeholder-icon;
             size: root.placeholder-size;
             colorize: Theme.glyph-faint;
+        }
+        if !root.has-picture && root.placeholder-text != "": Text {
+            y: parent.height / 2 + root.placeholder-size / 2 + 4px;
+            width: parent.width;
+            text: root.placeholder-text;
+            color: Theme.glyph-faint;
+            font-size: Theme.font-caption;
+            font-weight: 600;
+            horizontal-alignment: center;
         }
         if root.has-picture: Image {
             width: parent.width;
