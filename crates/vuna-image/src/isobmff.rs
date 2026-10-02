@@ -24,12 +24,37 @@ pub(crate) struct HeifScan {
     pub orientation: Orientation,
     /// An embedded ICC profile (`colr` of type `prof` or `rICC`) of the primary item.
     pub icc: Option<Vec<u8>>,
-    /// A `colr` of type `nclx` is on the primary item, which `heif-oxide` uses for its own
-    /// sRGB conversion.
-    pub has_nclx: bool,
+    /// The colour primaries of the `nclx` description the HEIF decoder will use: the primary
+    /// item's `colr`, or the first grid tile's when the primary has none (as `heif-oxide`
+    /// reads it). The decoder converts primaries 12 (Display P3) and 9 (BT.2020) itself.
+    pub nclx_primaries: Option<u16>,
     /// The TIFF block of the Exif item, starting at the byte order mark.
     pub exif_tiff: Option<Vec<u8>>,
+    /// Pixels the decoder will allocate for: the coded size from the SPS of the primary item,
+    /// or, for a grid, of every tile it names (the `ispe` of a picture is only a claim).
+    /// `None` when a coded size could not be read.
+    pub coded_pixels: Option<u64>,
+    /// How many coded pictures the primary item is made of (1, or the number of grid tiles).
+    pub coded_pictures: u32,
+    /// The hidden thumbnail item that points at the primary item, when there is one.
+    pub thumbnail: Option<ThumbItem>,
+    /// The primary item's `irot`, `imir` and `colr` boxes whole, for a thumbnail that has none.
+    primary_boxes: Vec<([u8; 4], Vec<u8>)>,
 }
+
+/// Where a thumbnail item is and what describes it.
+#[derive(Debug)]
+pub(crate) struct ThumbItem {
+    offset: u64,
+    length: u64,
+    /// Its own property boxes, whole, in association order.
+    boxes: Vec<([u8; 4], Vec<u8>)>,
+}
+
+/// The largest thumbnail item that is read.
+const MAX_THUMB: u64 = 8 << 20;
+/// A grid of more tiles than this is not a photo.
+const MAX_TILES: usize = 4096;
 
 struct Cursor<'a> {
     data: &'a [u8],
@@ -114,24 +139,23 @@ pub(crate) fn scan<R: Read + Seek>(reader: &mut R) -> Option<HeifScan> {
     let primary = find(&top, b"pitm").and_then(parse_pitm);
     let mut scan = HeifScan::default();
 
-    if let Some(iprp) = find(&top, b"iprp") {
-        let iprp = children(iprp);
-        let props: Vec<([u8; 4], &[u8])> = find(&iprp, b"ipco").map(children).unwrap_or_default();
-        let associations = find(&iprp, b"ipma").map(parse_ipma).unwrap_or_default();
-        let wanted: Vec<usize> = match primary {
-            Some(id) => associations
-                .iter()
-                .filter(|(item, _)| *item == id)
-                .flat_map(|(_, props)| props.iter().copied())
-                .collect(),
-            None => Vec::new(),
-        };
+    let iprp = find(&top, b"iprp").map(children).unwrap_or_default();
+    let props: Vec<([u8; 4], &[u8])> = find(&iprp, b"ipco").map(children).unwrap_or_default();
+    let associations = find(&iprp, b"ipma").map(parse_ipma).unwrap_or_default();
+    let props_of = |id: u32| -> Vec<([u8; 4], &[u8])> {
+        associations
+            .iter()
+            .filter(|(item, _)| *item == id)
+            .flat_map(|(_, list)| list.iter().copied())
+            .filter_map(|index| index.checked_sub(1).and_then(|i| props.get(i)).copied())
+            .collect()
+    };
+
+    if !props.is_empty() {
+        let wanted = primary.map(props_of).unwrap_or_default();
         let mut ops: Vec<Orientation> = Vec::new();
-        for index in wanted {
-            let Some((kind, payload)) = index.checked_sub(1).and_then(|i| props.get(i)) else {
-                continue;
-            };
-            match kind {
+        for (kind, payload) in wanted {
+            match &kind {
                 b"ispe" => {
                     let mut c = Cursor::new(payload);
                     if let (Some(_), Some(w), Some(h)) = (c.u32(), c.u32(), c.u32()) {
@@ -158,7 +182,6 @@ pub(crate) fn scan<R: Read + Seek>(reader: &mut R) -> Option<HeifScan> {
                     });
                 }
                 b"colr" => match payload.get(..4) {
-                    Some(b"nclx") => scan.has_nclx = true,
                     Some(b"prof") | Some(b"rICC") => {
                         scan.icc = payload
                             .get(4..)
@@ -168,6 +191,9 @@ pub(crate) fn scan<R: Read + Seek>(reader: &mut R) -> Option<HeifScan> {
                     _ => {}
                 },
                 _ => {}
+            }
+            if matches!(&kind, b"irot" | b"imir" | b"colr") {
+                scan.primary_boxes.push((kind, payload.to_vec()));
             }
         }
         scan.orientation = compose(&ops);
@@ -188,10 +214,56 @@ pub(crate) fn scan<R: Read + Seek>(reader: &mut R) -> Option<HeifScan> {
         }
     }
 
-    if let Some(iinf) = find(&top, b"iinf")
-        && let Some(iloc) = find(&top, b"iloc")
-        && let Some(item) = exif_item_id(iinf)
-        && let Some((offset, length)) = item_extent(iloc, item)
+    let items = find(&top, b"iinf").map(parse_iinf).unwrap_or_default();
+    let refs = find(&top, b"iref").map(parse_iref).unwrap_or_default();
+    let kind_of = |id: u32| items.iter().find(|(i, _)| *i == id).map(|(_, k)| *k);
+    if let Some(primary) = primary {
+        (scan.coded_pixels, scan.coded_pictures) = coded_size(primary, &items, &refs, &props_of);
+        let nclx_of = |id: u32| {
+            props_of(id)
+                .into_iter()
+                .find(|(kind, p)| kind == b"colr" && p.get(..4) == Some(b"nclx"))
+                .map(|(_, p)| p.to_vec())
+        };
+        let first_tile = refs
+            .iter()
+            .find(|(kind, from, _)| kind == b"dimg" && *from == primary)
+            .and_then(|(_, _, to)| to.first().copied());
+        if let Some(nclx) = nclx_of(primary).or_else(|| first_tile.and_then(nclx_of)) {
+            scan.nclx_primaries = nclx.get(4..6).map(|b| u16::from_be_bytes([b[0], b[1]]));
+            let listed = scan
+                .primary_boxes
+                .iter()
+                .any(|(kind, p)| kind == b"colr" && p.get(..4) == Some(b"nclx"));
+            if !listed {
+                scan.primary_boxes.push((*b"colr", nclx));
+            }
+        }
+        if let Some(iloc) = find(&top, b"iloc") {
+            let thumb = refs
+                .iter()
+                .find(|(kind, _, to)| kind == b"thmb" && to.contains(&primary))
+                .map(|(_, from, _)| *from)
+                .filter(|from| kind_of(*from) == Some(*b"hvc1"));
+            if let Some(from) = thumb
+                && let Some((offset, length)) = item_extent(iloc, from)
+                && (1..=MAX_THUMB).contains(&length)
+            {
+                scan.thumbnail = Some(ThumbItem {
+                    offset,
+                    length,
+                    boxes: props_of(from)
+                        .into_iter()
+                        .map(|(kind, payload)| (kind, payload.to_vec()))
+                        .collect(),
+                });
+            }
+        }
+    }
+
+    if let Some(iloc) = find(&top, b"iloc")
+        && let Some((item, _)) = items.iter().find(|(_, kind)| kind == b"Exif")
+        && let Some((offset, length)) = item_extent(iloc, *item)
     {
         scan.exif_tiff = read_exif_item(reader, offset, length);
     }
@@ -280,23 +352,29 @@ fn parse_ipma(payload: &[u8]) -> Vec<(u32, Vec<usize>)> {
     out
 }
 
-/// The item id of the `Exif` item in an `iinf` box.
-fn exif_item_id(payload: &[u8]) -> Option<u32> {
+/// (item id, item type) of every `infe` in an `iinf` box.
+fn parse_iinf(payload: &[u8]) -> Vec<(u32, [u8; 4])> {
+    let mut out = Vec::new();
     let mut c = Cursor::new(payload);
-    let version = c.u8()?;
-    c.take(3)?;
-    if version == 0 {
-        c.u16()?;
+    let (Some(version), Some(_)) = (c.u8(), c.take(3)) else {
+        return out;
+    };
+    let counted = if version == 0 {
+        c.u16().map(u32::from)
     } else {
-        c.u32()?;
+        c.u32()
+    };
+    if counted.is_none() {
+        return out;
     }
-    for (kind, infe) in children(payload.get(c.pos..)?) {
+    for (kind, infe) in children(payload.get(c.pos..).unwrap_or_default()) {
         if &kind != b"infe" {
             continue;
         }
         let mut i = Cursor::new(infe);
-        let version = i.u8()?;
-        i.take(3)?;
+        let (Some(version), Some(_)) = (i.u8(), i.take(3)) else {
+            continue;
+        };
         if version < 2 {
             continue;
         }
@@ -304,13 +382,271 @@ fn exif_item_id(payload: &[u8]) -> Option<u32> {
             i.u16().map(u32::from)
         } else {
             i.u32()
-        }?;
-        i.u16()?;
-        if i.take(4)? == b"Exif" {
-            return Some(id);
+        };
+        let (Some(id), Some(_), Some(kind)) = (id, i.u16(), i.take(4)) else {
+            continue;
+        };
+        out.push((id, [kind[0], kind[1], kind[2], kind[3]]));
+    }
+    out
+}
+
+/// (reference type, from item, to items) of an `iref` entry.
+type ItemRef = ([u8; 4], u32, Vec<u32>);
+
+fn parse_iref(payload: &[u8]) -> Vec<ItemRef> {
+    let mut out = Vec::new();
+    let mut c = Cursor::new(payload);
+    let (Some(version), Some(_)) = (c.u8(), c.take(3)) else {
+        return out;
+    };
+    for (kind, body) in children(payload.get(c.pos..).unwrap_or_default()) {
+        let mut r = Cursor::new(body);
+        let from = if version == 0 {
+            r.u16().map(u32::from)
+        } else {
+            r.u32()
+        };
+        let (Some(from), Some(count)) = (from, r.u16()) else {
+            continue;
+        };
+        let mut to = Vec::new();
+        for _ in 0..count.min(MAX_TILES as u16 + 1) {
+            let id = if version == 0 {
+                r.u16().map(u32::from)
+            } else {
+                r.u32()
+            };
+            let Some(id) = id else { break };
+            to.push(id);
+        }
+        out.push((kind, from, to));
+    }
+    out
+}
+
+/// The pixels the decoder will allocate for the primary item, and how many coded pictures that
+/// takes. Sizes come from the SPS in `hvcC`, because the decoder allocates from those and a
+/// hostile file can claim any `ispe`.
+fn coded_size<'a>(
+    primary: u32,
+    items: &[(u32, [u8; 4])],
+    refs: &[ItemRef],
+    props_of: &dyn Fn(u32) -> Vec<([u8; 4], &'a [u8])>,
+) -> (Option<u64>, u32) {
+    let area = |id: u32| {
+        props_of(id)
+            .iter()
+            .find(|(kind, _)| kind == b"hvcC")
+            .and_then(|(_, payload)| hvcc_size(payload))
+            .map(|(w, h)| u64::from(w) * u64::from(h))
+    };
+    let kind = items.iter().find(|(id, _)| *id == primary).map(|(_, k)| *k);
+    if kind == Some(*b"grid") {
+        let tiles: Vec<u32> = refs
+            .iter()
+            .filter(|(kind, from, _)| kind == b"dimg" && *from == primary)
+            .flat_map(|(_, _, to)| to.iter().copied())
+            .collect();
+        let count = u32::try_from(tiles.len()).unwrap_or(u32::MAX);
+        if tiles.is_empty() || tiles.len() > MAX_TILES {
+            return (None, count);
+        }
+        let total = tiles
+            .iter()
+            .try_fold(0u64, |sum, id| area(*id).and_then(|a| sum.checked_add(a)));
+        return (total, count);
+    }
+    (area(primary), 1)
+}
+
+/// The luma size from the first SPS of an `hvcC` box.
+fn hvcc_size(hvcc: &[u8]) -> Option<(u32, u32)> {
+    let mut c = Cursor::new(hvcc);
+    c.take(22)?;
+    let arrays = c.u8()?;
+    for _ in 0..arrays {
+        let kind = c.u8()? & 0x3F;
+        let count = c.u16()?;
+        for _ in 0..count {
+            let len = usize::from(c.u16()?);
+            let nal = c.take(len)?;
+            if kind == 33 {
+                return sps_size(nal);
+            }
         }
     }
     None
+}
+
+/// Reads bits of an RBSP, most significant first.
+struct Bits<'a> {
+    data: &'a [u8],
+    pos: usize,
+}
+
+impl Bits<'_> {
+    fn bit(&mut self) -> Option<u32> {
+        let byte = self.data.get(self.pos / 8)?;
+        let bit = (byte >> (7 - self.pos % 8)) & 1;
+        self.pos += 1;
+        Some(u32::from(bit))
+    }
+
+    fn skip(&mut self, n: usize) -> Option<()> {
+        self.pos = self.pos.checked_add(n)?;
+        (self.pos <= self.data.len() * 8).then_some(())
+    }
+
+    /// An unsigned Exp-Golomb number.
+    fn ue(&mut self) -> Option<u32> {
+        let mut zeros = 0;
+        while self.bit()? == 0 {
+            zeros += 1;
+            if zeros > 31 {
+                return None;
+            }
+        }
+        let mut value = 0u64;
+        for _ in 0..zeros {
+            value = value << 1 | u64::from(self.bit()?);
+        }
+        u32::try_from((1u64 << zeros) - 1 + value).ok()
+    }
+}
+
+/// `pic_width_in_luma_samples` and `pic_height_in_luma_samples` of an SPS NAL unit (H.265
+/// section 7.3.2.2.1), with its emulation prevention bytes.
+fn sps_size(nal: &[u8]) -> Option<(u32, u32)> {
+    let mut rbsp = Vec::with_capacity(nal.len());
+    let mut zeros = 0;
+    for &b in nal.get(2..)? {
+        if zeros >= 2 && b == 3 {
+            zeros = 0;
+            continue;
+        }
+        zeros = if b == 0 { zeros + 1 } else { 0 };
+        rbsp.push(b);
+    }
+    let mut r = Bits {
+        data: &rbsp,
+        pos: 0,
+    };
+    r.skip(4)?; // sps_video_parameter_set_id
+    let mut max_sub_layers = 0usize;
+    for _ in 0..3 {
+        max_sub_layers = max_sub_layers << 1 | r.bit()? as usize;
+    }
+    r.skip(1)?; // sps_temporal_id_nesting_flag
+    r.skip(96)?; // profile_tier_level: the general profile (88 bits) and level (8 bits)
+    let mut present = Vec::new();
+    for _ in 0..max_sub_layers {
+        present.push((r.bit()? == 1, r.bit()? == 1));
+    }
+    if max_sub_layers > 0 {
+        r.skip(2 * (8 - max_sub_layers))?;
+    }
+    for (profile, level) in present {
+        if profile {
+            r.skip(88)?;
+        }
+        if level {
+            r.skip(8)?;
+        }
+    }
+    r.ue()?; // sps_seq_parameter_set_id
+    if r.ue()? == 3 {
+        r.skip(1)?; // separate_colour_plane_flag
+    }
+    let (w, h) = (r.ue()?, r.ue()?);
+    (w > 0 && h > 0).then_some((w, h))
+}
+
+fn write_box(kind: &[u8; 4], version: Option<u8>, body: &[u8]) -> Vec<u8> {
+    let extra = if version.is_some() { 4 } else { 0 };
+    let mut out = ((body.len() + extra + 8) as u32).to_be_bytes().to_vec();
+    out.extend_from_slice(kind);
+    if let Some(v) = version {
+        out.extend_from_slice(&[v, 0, 0, 0]);
+    }
+    out.extend_from_slice(body);
+    out
+}
+
+/// A small standalone HEIF around the thumbnail item: its own `hvcC`, `ispe` and colour
+/// description, and the rotation of the primary item when the thumbnail has none of its own.
+/// The result goes to the HEIF decoder like any file. Reads only the thumbnail's bytes.
+pub(crate) fn thumbnail_file<R: Read + Seek>(reader: &mut R, scan: &HeifScan) -> Option<Vec<u8>> {
+    let thumb = scan.thumbnail.as_ref()?;
+    let own = |kind: &[u8; 4]| thumb.boxes.iter().any(|(k, _)| k == kind);
+    if !own(b"hvcC") {
+        return None;
+    }
+    reader.seek(SeekFrom::Start(thumb.offset)).ok()?;
+    let mut payload = vec![0u8; usize::try_from(thumb.length).ok()?];
+    reader.read_exact(&mut payload).ok()?;
+
+    let turned = own(b"irot") || own(b"imir");
+    let mut boxes: Vec<(&[u8; 4], &[u8])> =
+        thumb.boxes.iter().map(|(k, p)| (k, p.as_slice())).collect();
+    for (kind, body) in &scan.primary_boxes {
+        if !(if kind == b"colr" {
+            own(b"colr")
+        } else {
+            turned
+        }) {
+            boxes.push((kind, body));
+        }
+    }
+    boxes.truncate(127);
+
+    let mut ipco = Vec::new();
+    let mut ipma = 1u32.to_be_bytes().to_vec();
+    ipma.extend_from_slice(&1u16.to_be_bytes());
+    ipma.push(boxes.len() as u8);
+    for (n, (kind, body)) in boxes.iter().enumerate() {
+        ipco.extend_from_slice(&write_box(kind, None, body));
+        ipma.push(0x80 | (n as u8 + 1));
+    }
+    let iprp = write_box(
+        b"iprp",
+        None,
+        &[
+            write_box(b"ipco", None, &ipco),
+            write_box(b"ipma", Some(0), &ipma),
+        ]
+        .concat(),
+    );
+    let pitm = write_box(b"pitm", Some(0), &1u16.to_be_bytes());
+    let mut infe = 1u16.to_be_bytes().to_vec();
+    infe.extend_from_slice(&[0, 0]);
+    infe.extend_from_slice(b"hvc1\0");
+    let mut iinf = 1u16.to_be_bytes().to_vec();
+    iinf.extend_from_slice(&write_box(b"infe", Some(2), &infe));
+    let iinf = write_box(b"iinf", Some(0), &iinf);
+    let iloc = |offset: u32| {
+        let mut p = vec![0x44, 0x00];
+        p.extend_from_slice(&1u16.to_be_bytes()); // item count
+        p.extend_from_slice(&1u16.to_be_bytes()); // item id
+        p.extend_from_slice(&0u16.to_be_bytes()); // data reference index
+        p.extend_from_slice(&1u16.to_be_bytes()); // extent count
+        p.extend_from_slice(&offset.to_be_bytes());
+        p.extend_from_slice(&(payload.len() as u32).to_be_bytes());
+        write_box(b"iloc", Some(0), &p)
+    };
+    let meta = |offset: u32| {
+        write_box(
+            b"meta",
+            Some(0),
+            &[pitm.clone(), iinf.clone(), iloc(offset), iprp.clone()].concat(),
+        )
+    };
+    let ftyp = write_box(b"ftyp", None, b"heic\0\0\0\0mif1heic");
+    let offset = (ftyp.len() + meta(0).len() + 8) as u32;
+    let mut file = ftyp;
+    file.extend_from_slice(&meta(offset));
+    file.extend_from_slice(&write_box(b"mdat", None, &payload));
+    Some(file)
 }
 
 /// The file offset and length of an item stored directly in the file (construction method 0).
@@ -496,7 +832,7 @@ mod tests {
         assert_eq!((scan.width, scan.height), (4032, 3024));
         assert_eq!(scan.orientation, Orientation::Rotate270);
         assert_eq!(scan.icc.as_deref(), Some(&b"ICCDATA"[..]));
-        assert!(!scan.has_nclx);
+        assert_eq!(scan.nclx_primaries, None);
         assert_eq!(scan.exif_tiff.as_deref(), Some(&b"MM\0*\0\0\0\x08"[..]));
     }
 

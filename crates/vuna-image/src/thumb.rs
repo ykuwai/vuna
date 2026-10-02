@@ -157,37 +157,49 @@ struct ExifThumbnail {
     display: (u32, u32),
 }
 
-/// The EXIF thumbnail of a JPEG as an upright picture of its own size, with the displayed size
-/// of the main picture. `Ok(None)` when the file has none that can be used.
+/// The small picture a camera embedded, as an upright picture of its own size, with the
+/// displayed size of the main picture: the EXIF thumbnail of a JPEG, or the thumbnail item of a
+/// HEIC. `Ok(None)` when the file has none that can be used.
 fn upright_exif_thumbnail(path: &Path, spec: &ThumbSpec) -> Result<Option<ExifThumbnail>> {
     // The decoder gives the better error for a file that is not a picture.
     let Ok(scan) = scan_path(path) else {
         return Ok(None);
     };
-    if scan.info.format != Format::Jpeg || scan.info.has_icc || scan.info.width == 0 {
-        return Ok(None);
-    }
-    let Some(jpeg) = scan.exif_tiff.as_deref().and_then(exif_thumbnail) else {
-        return Ok(None);
+    let (rgba, w, h, (dw, dh)) = match scan.info.format {
+        Format::Jpeg if !scan.info.has_icc && scan.info.width != 0 => {
+            let Some(jpeg) = scan.exif_tiff.as_deref().and_then(exif_thumbnail) else {
+                return Ok(None);
+            };
+            CancelToken::check(spec.cancel.as_ref())?;
+            // The thumbnail is stored in the sensor's orientation like the main picture, so
+            // the main picture's orientation turns it upright.
+            let options = DecodeOptions {
+                apply_orientation: false,
+                to_srgb: false,
+                max_pixels: spec.max_pixels,
+                cancel: spec.cancel.clone(),
+                ..DecodeOptions::default()
+            };
+            let Ok(thumb) = decode_bytes(jpeg, &options) else {
+                return Ok(None);
+            };
+            let (rgba, w, h) =
+                apply_orientation(thumb.rgba, thumb.width, thumb.height, scan.info.orientation);
+            (rgba, w, h, scan.info.display_size())
+        }
+        #[cfg(feature = "heic")]
+        Format::Heic => {
+            let Some((thumb, display)) =
+                crate::heic::embedded_thumbnail(path, spec.cancel.as_ref())?
+            else {
+                return Ok(None);
+            };
+            (thumb.rgba, thumb.width, thumb.height, display)
+        }
+        _ => return Ok(None),
     };
-    CancelToken::check(spec.cancel.as_ref())?;
-    // The thumbnail is stored in the sensor's orientation like the main picture, so the main
-    // picture's orientation turns it upright.
-    let options = DecodeOptions {
-        apply_orientation: false,
-        to_srgb: false,
-        max_pixels: spec.max_pixels,
-        cancel: spec.cancel.clone(),
-        ..DecodeOptions::default()
-    };
-    let Ok(thumb) = decode_bytes(jpeg, &options) else {
-        return Ok(None);
-    };
-    let (rgba, w, h) =
-        apply_orientation(thumb.rgba, thumb.width, thumb.height, scan.info.orientation);
-    let (dw, dh) = scan.info.display_size();
     let ratio = |w: u32, h: u32| f64::from(w) / f64::from(h.max(1));
-    if (ratio(dw, dh) / ratio(w, h) - 1.0).abs() > 0.015 {
+    if dw == 0 || (ratio(dw, dh) / ratio(w, h) - 1.0).abs() > 0.015 {
         return Ok(None);
     }
     Ok(Some(ExifThumbnail {
@@ -198,8 +210,8 @@ fn upright_exif_thumbnail(path: &Path, spec: &ThumbSpec) -> Result<Option<ExifTh
     }))
 }
 
-/// What a camera embedded in a JPEG's EXIF block, upright and at its own small size (often
-/// 160x120): something to show at once while the real thumbnail is made. `Ok(None)` when the
+/// What a camera embedded in a JPEG's EXIF block or in a HEIC, upright and at its own small size
+/// (often 160x120, 320x240 on an iPhone): something to show at once while the real thumbnail is made. `Ok(None)` when the
 /// file has none, or it does not have the shape of the picture. Reads only the head of the file.
 pub fn embedded_placeholder(path: &Path, spec: &ThumbSpec) -> Result<Option<Thumbnail>> {
     Ok(upright_exif_thumbnail(path, spec)?.map(|t| Thumbnail {

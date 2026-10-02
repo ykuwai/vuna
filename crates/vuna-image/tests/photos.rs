@@ -3,8 +3,9 @@
 //! HEIC files if the owner drops some in. Each test skips (passes with a note) when its file is
 //! missing, like the other tests that use `testdata/`.
 //!
-//! Real HEIC samples: copy `.heic` files (iPhone photos, Live Photo stills) into
-//! `testdata/photos/`. They are git-ignored. `real_heic_files_decode` decodes each one and, when
+//! HEIC samples: `cargo xtask testdata-photos` writes two synthetic 12 MP files in the iPhone
+//! layout there (made from x265 streams, not photographs). To try real files, copy `.heic`
+//! files (iPhone photos, Live Photo stills) into `testdata/photos/`. They are git-ignored. `real_heic_files_decode` decodes each one and, when
 //! a `.mov` with the same stem sits next to it, checks that both carry the same Live Photo
 //! content identifier.
 
@@ -406,6 +407,33 @@ fn real_heic_files_decode() {
             path.display()
         );
         assert!(img.orientation_applied);
+        if path
+            .file_name()
+            .and_then(|n| n.to_str())
+            .is_some_and(|n| n.starts_with("iphone-12mp"))
+        {
+            // Stored upright and tagged `irot` 3, with an Exif tag of 6 that must be ignored:
+            // the picture is shown turned a quarter clockwise.
+            assert_eq!(info.orientation, Orientation::Rotate90);
+            assert_eq!((img.width, img.height), (3024, 4032));
+            for (fx, fy, want) in [
+                (0.25, 0.25, BLUE),
+                (0.75, 0.25, RED),
+                (0.25, 0.75, YELLOW),
+                (0.75, 0.75, GREEN),
+            ] {
+                let got = pixel(&img.rgba, img.width, img.height, fx, fy);
+                assert!(
+                    got.iter().zip(&want).all(|(a, b)| a.abs_diff(*b) <= 60),
+                    "{}: {got:?} at {fx},{fy}, want {want:?}",
+                    path.display()
+                );
+            }
+            let small = vuna_image::embedded_placeholder(&path, &ThumbSpec::default())
+                .unwrap()
+                .expect("the thumbnail item");
+            assert_eq!((small.width, small.height), (240, 320));
+        }
         let t = thumbnail(&path, &ThumbSpec::default()).unwrap();
         assert!(t.width <= 480 && t.height <= 480);
         if let Some(id) = content_identifier(&path) {
