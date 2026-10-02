@@ -262,3 +262,19 @@ Verified here [V]: everything marked so above, on synthetic clips. Needs real fi
 3. Video editing in the paid tier: the gate exists (`video.trim`, `video.export`), and a source
    build has everything, as for photos.
 4. Default start snapping in fast mode: keyframe before (keeps a little extra) or nearest.
+
+## 9. After implementing (2026-10-03)
+
+- Fast mode through the app, 10 minute 1080p30 file (1.17 GB), keep [0, 180) and [420, 600):
+  about 1.3 s from the click to the published file, 700 MB, 10800 frames, no gaps, no decode
+  errors [V, warm cache]. The backend's own timing test (keep [0, 200.4) and [400.7, 600)):
+  index 0.36 s, plan about 1 ms, fast 1.6 s, exact 68 s with libx264 `medium` CRF 18 [V].
+- Smart mode must decode its re-encoded pieces with `-noautorotate`: otherwise ffmpeg turns the
+  pixels of a rotated phone clip while the copied pieces keep the display matrix, and the joined
+  file shows those frames turned and mirrored [V, found in the app, fixed and tested].
+- `setts` counts only the packets that `noise` let through, so a shift keyed on the ordinal `N`
+  is wrong; the shift is keyed on the packet's own `PTS` [V].
+- Smart mode re-encodes with `-frames:v N` rather than `-t`, because an input `-t` cuts by decode
+  time and lets extra B frames through [V].
+- Known small gap: in smart mode a chapter boundary at a cut can land one frame after the cut
+  (the video itself is exact) [V].
