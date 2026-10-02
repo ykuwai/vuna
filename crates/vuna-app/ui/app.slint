@@ -363,6 +363,20 @@ export component AppWindow inherits Window {
     changed menu-open => {
         if !self.menu-open {
             self.menu-over-video = false;
+            self.menu-peek = false;
+        }
+    }
+    // A rail button's list (sidebar.slint) is shown for as long as the pointer is on the button or
+    // the list: no catcher under it, and Rust (rail_peek.rs) opens and closes it.
+    in-out property <bool> menu-peek;
+    callback rail-hover(int, length, length);
+    callback rail-click(int, length, length);
+    callback rail-list-hover(bool);
+    callback rail-list-gone;
+    property <bool> peek-live: root.menu-open && root.menu-peek;
+    changed peek-live => {
+        if !self.peek-live {
+            root.rail-list-gone();
         }
     }
     callback menu-activate(string, int);
@@ -858,11 +872,6 @@ export component AppWindow inherits Window {
         device-menu(i, x, y) => {
             root.menu-request("device", i, 0, x, y);
         }
-        devices-menu(x, y) => {
-            if !root.menu-open {
-                root.menu-request("rail-devices", 0, 0, x, y);
-            }
-        }
         open-playlist(i) => {
             root.open-playlist(i);
             keys.focus();
@@ -895,19 +904,16 @@ export component AppWindow inherits Window {
         folder-menu(i, x, y) => {
             root.menu-request("tree", i, 0, x, y);
         }
-        playlists-menu(x, y) => {
-            if !root.menu-open {
-                root.menu-request("rail-playlists", 0, 0, x, y);
-            }
-        }
         create-playlist(x, y) => {
             root.menu-request("create-playlist", 0, 0, x, y);
         }
-        folders-menu(x, y) => {
-            if !root.menu-open {
-                root.menu-request("rail-folders", 0, 0, x, y);
-            }
+        rail-hover(kind, x, y) => {
+            root.rail-hover(kind, x, y);
         }
+        rail-click(kind, x, y) => {
+            root.rail-click(kind, x, y);
+        }
+        peek-open: root.menu-open && root.menu-peek;
     }
 
     // ---- tab column (D-092): over the sidebar's slide, under the resize borders ----
@@ -1058,7 +1064,7 @@ export component AppWindow inherits Window {
 
     // ---- right-click menu ----
     // A click anywhere outside the menu closes it (and does nothing else).
-    if root.menu-open: TouchArea {
+    if root.menu-open && !root.menu-peek: TouchArea {
         pointer-event(e) => {
             if e.kind == PointerEventKind.down {
                 root.menu-open = false;
@@ -1071,6 +1077,11 @@ export component AppWindow inherits Window {
         y: root.menu-y + self.height + 4px > root.height ? max(4px, root.menu-y - self.height) : root.menu-y;
         items: root.menu-items;
         over-video: root.menu-over-video;
+        changed hovered => {
+            if root.menu-peek {
+                root.rail-list-hover(self.hovered);
+            }
+        }
         activate(action, arg) => {
             root.menu-open = false;
             keys.focus();

@@ -174,6 +174,7 @@ impl App {
         ui.set_menu_items(ModelRc::new(VecModel::from(items)));
         ui.set_menu_x(x);
         ui.set_menu_y(y);
+        ui.set_menu_peek(false);
         ui.set_menu_open(true);
         self.menu_target = Some(target);
     }
@@ -711,6 +712,7 @@ impl App {
     pub(super) fn reopen_menu(&mut self, target: Target, items: Vec<ContextItem>) {
         let ui = self.ui();
         ui.set_menu_items(ModelRc::new(VecModel::from(items)));
+        ui.set_menu_peek(false);
         ui.set_menu_open(true);
         self.menu_target = Some(target);
     }

@@ -25,6 +25,7 @@ mod png_cache;
 mod pointer;
 mod prefs;
 mod preview;
+mod rail_peek;
 mod refocus;
 mod resize;
 mod search;
