@@ -38,6 +38,7 @@ mod tabdrive;
 mod tabghost;
 mod thumbs;
 mod view;
+mod viewer;
 mod volumes;
 mod watch;
 mod window;
