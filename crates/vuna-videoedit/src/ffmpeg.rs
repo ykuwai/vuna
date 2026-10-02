@@ -14,7 +14,10 @@
 //! escaped as `\,`. Never `setts=ts=`, which misbehaves on FFmpeg 6.1.
 //!
 //! Every run writes `-progress pipe:1 -nostats`, keeps the last 64 lines of stderr for the error,
-//! and is killed on cancel. On Windows the child gets `CREATE_NO_WINDOW`.
+//! and is killed on cancel. ffmpeg does not outlive vuna: on Unix it runs in a process group of
+//! its own that is killed as a whole (on Linux it also gets `SIGKILL` when the thread that
+//! started it ends, a crash included); on Windows it gets `CREATE_NO_WINDOW` and joins a job
+//! object that kills it when vuna exits, however it exits.
 
 mod command;
 mod locate;
@@ -30,6 +33,7 @@ use crate::backend::{
     Backend, CancelFlag, ExportError, ExportRequest, ExportResult, Progress, Stage,
 };
 use crate::index::{Chapter, MediaIndex};
+use crate::leftovers::TempLedger;
 use crate::naming::{self, Container};
 use crate::plan::{ExportPlan, Precision};
 use std::ffi::OsString;
@@ -69,20 +73,49 @@ impl Ffmpeg {
     }
 }
 
-/// Files removed when this goes out of scope, however the export ends (also on a panic).
+/// Files removed when this goes out of scope, however the export ends (also on a panic). The
+/// ones made in the destination folder are on the ledger while they exist.
 #[derive(Default)]
-struct TempFiles(Vec<PathBuf>);
+struct TempFiles {
+    files: Vec<PathBuf>,
+    noted: Vec<PathBuf>,
+    ledger: TempLedger,
+}
 
 impl TempFiles {
+    fn new(ledger: TempLedger) -> TempFiles {
+        TempFiles {
+            files: Vec::new(),
+            noted: Vec::new(),
+            ledger,
+        }
+    }
+
+    /// A file in the system's temporary folder.
     fn add(&mut self, path: PathBuf) {
-        self.0.push(path);
+        self.files.push(path);
+    }
+
+    /// A file next to the user's video, just made.
+    fn add_noted(&mut self, path: PathBuf) {
+        self.ledger.record(&path);
+        self.noted.push(path);
     }
 }
 
 impl Drop for TempFiles {
     fn drop(&mut self) {
-        for p in &self.0 {
+        for p in &self.files {
             let _ = fs::remove_file(p);
+        }
+        for p in &self.noted {
+            match fs::remove_file(p) {
+                Err(e) if e.kind() != io::ErrorKind::NotFound => {
+                    tracing::warn!("temporary file {} not removed: {e}", p.display());
+                }
+                // Removed, or published under its new name.
+                _ => self.ledger.forget(p),
+            }
         }
     }
 }
@@ -234,11 +267,11 @@ impl Backend for Ffmpeg {
         let first_name = naming::cut_file_name(&stem, &container.extension, 1);
 
         // Everything made from here on is removed when `files` goes out of scope.
-        let mut files = TempFiles::default();
+        let mut files = TempFiles::new(request.temps.clone());
         let tmp = match vuna_edit::create_temp_file(&dir, &first_name) {
             Ok((path, file)) => {
                 drop(file);
-                files.add(path.clone());
+                files.add_noted(path.clone());
                 path
             }
             Err(e)
@@ -425,5 +458,26 @@ mod tests {
             t.add(dir.path().join("never-existed"));
         }
         assert!(!p.exists());
+    }
+
+    #[test]
+    fn files_next_to_the_video_are_on_the_ledger_while_they_exist() {
+        let dir = tempfile::tempdir().unwrap();
+        let ledger_file = dir.path().join("ledger.json");
+        let ledger = TempLedger::new(ledger_file.clone());
+        let (tmp, file) = vuna_edit::create_temp_file(dir.path(), "clip cut.mp4").unwrap();
+        drop(file);
+        let published = dir.path().join("clip cut.mp4");
+        {
+            let mut t = TempFiles::new(ledger.clone());
+            t.add_noted(tmp.clone());
+            assert!(ledger_file.exists());
+            assert_eq!(ledger.live(), std::slice::from_ref(&tmp));
+            vuna_edit::publish_new_file(&tmp, &published).unwrap();
+        }
+        // Published: the new file stays, the ledger forgets the temporary name.
+        assert!(published.exists());
+        assert!(ledger.live().is_empty());
+        assert!(!ledger_file.exists());
     }
 }

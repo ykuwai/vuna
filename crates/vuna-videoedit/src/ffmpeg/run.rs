@@ -16,7 +16,10 @@ const POLL: Duration = Duration::from_millis(50);
 /// Lines of stderr kept for the error message.
 const LOG_LINES: usize = 64;
 
-/// A command for `program` that does not flash a console window on Windows.
+/// A command for `program` that does not flash a console window on Windows. On Unix the child
+/// leads a process group of its own, so a cancel can kill it with anything it started; on Linux
+/// it is also killed when the thread that starts it ends (every caller waits for its child, so
+/// that only happens when vuna dies).
 pub(super) fn command(program: &Path) -> Command {
     #[cfg(windows)]
     {
@@ -26,8 +29,92 @@ pub(super) fn command(program: &Path) -> Command {
         cmd.creation_flags(0x0800_0000);
         cmd
     }
-    #[cfg(not(windows))]
+    #[cfg(unix)]
+    {
+        use std::os::unix::process::CommandExt;
+        let mut cmd = Command::new(program);
+        cmd.process_group(0);
+        #[cfg(target_os = "linux")]
+        {
+            let parent = std::process::id();
+            // SAFETY: only async-signal-safe calls (prctl, getppid) run between fork and exec.
+            unsafe {
+                cmd.pre_exec(move || {
+                    if libc::prctl(libc::PR_SET_PDEATHSIG, libc::SIGKILL) != 0 {
+                        return Err(std::io::Error::last_os_error());
+                    }
+                    // vuna died before the line above: nobody would ever kill this child.
+                    if libc::getppid() as u32 != parent {
+                        return Err(std::io::Error::other("the parent is gone"));
+                    }
+                    Ok(())
+                });
+            }
+        }
+        cmd
+    }
+    #[cfg(not(any(unix, windows)))]
     Command::new(program)
+}
+
+/// Windows: every child joins one job object of this process that kills its members when the
+/// last handle to it closes. vuna holds that handle until it exits, so a crash or a kill from
+/// the Task Manager takes ffmpeg with it.
+#[cfg(windows)]
+mod kill_on_exit {
+    use std::os::windows::io::AsRawHandle;
+    use std::process::Child;
+    use std::sync::OnceLock;
+    use windows_sys::Win32::Foundation::HANDLE;
+    use windows_sys::Win32::System::JobObjects::{
+        AssignProcessToJobObject, CreateJobObjectW, JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE,
+        JOBOBJECT_EXTENDED_LIMIT_INFORMATION, JobObjectExtendedLimitInformation,
+        SetInformationJobObject,
+    };
+
+    /// The job's handle as a number (a raw handle is not `Sync`); 0 when it could not be made.
+    fn job() -> usize {
+        static JOB: OnceLock<usize> = OnceLock::new();
+        *JOB.get_or_init(|| {
+            // SAFETY: plain calls; the info struct lives across the call and the handle is
+            // kept open for the life of the process on purpose.
+            unsafe {
+                let job = CreateJobObjectW(std::ptr::null(), std::ptr::null());
+                if job.is_null() {
+                    return 0;
+                }
+                let mut info: JOBOBJECT_EXTENDED_LIMIT_INFORMATION = std::mem::zeroed();
+                info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+                let ok = SetInformationJobObject(
+                    job,
+                    JobObjectExtendedLimitInformation,
+                    (&raw const info).cast(),
+                    std::mem::size_of::<JOBOBJECT_EXTENDED_LIMIT_INFORMATION>() as u32,
+                );
+                if ok == 0 {
+                    return 0;
+                }
+                job as usize
+            }
+        })
+    }
+
+    pub(super) fn adopt(child: &Child) {
+        let job = job();
+        if job == 0 {
+            return;
+        }
+        // SAFETY: both handles are valid: the job's is never closed, the child's lives as long
+        // as `child`.
+        let ok =
+            unsafe { AssignProcessToJobObject(job as HANDLE, child.as_raw_handle() as HANDLE) };
+        if ok == 0 {
+            tracing::debug!(
+                "ffmpeg not added to the job object: {}",
+                std::io::Error::last_os_error()
+            );
+        }
+    }
 }
 
 /// stderr of a child, last [`LOG_LINES`] lines, collected by a thread so the pipe never fills.
@@ -65,13 +152,23 @@ impl LogTail {
     }
 }
 
+/// Kills the child (on Unix its whole process group) and waits for it.
 fn kill_and_wait(child: &mut Child) {
+    #[cfg(unix)]
+    if let Ok(pid) = libc::pid_t::try_from(child.id()) {
+        // SAFETY: a plain syscall. The child has not been waited for, so its group id still
+        // belongs to it.
+        unsafe {
+            libc::kill(-pid, libc::SIGKILL);
+        }
+    }
     let _ = child.kill();
     let _ = child.wait();
 }
 
 fn spawn(cmd: &mut Command) -> Result<Child, ExportError> {
-    cmd.stdin(Stdio::null())
+    let child = cmd
+        .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped())
         .spawn()
@@ -79,7 +176,10 @@ fn spawn(cmd: &mut Command) -> Result<Child, ExportError> {
             op: "start",
             path: cmd.get_program().into(),
             source,
-        })
+        })?;
+    #[cfg(windows)]
+    kill_on_exit::adopt(&child);
+    Ok(child)
 }
 
 fn failure(status: ExitStatus, log: String) -> ExportError {

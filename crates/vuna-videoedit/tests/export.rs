@@ -173,6 +173,7 @@ fn export_with(
         index,
         plan: plan.clone(),
         dest_dir: dest.map(Path::to_path_buf),
+        temps: Default::default(),
     };
     let mut fractions: Vec<f64> = Vec::new();
     let result = ff.export(
@@ -1131,6 +1132,7 @@ fn cancel_case(precision: Precision, inline: bool) {
         index,
         plan: p,
         dest_dir: None,
+        temps: Default::default(),
     };
     let cancel = CancelFlag::new();
     let flag = cancel.clone();
@@ -1351,6 +1353,7 @@ fn measure_long_clip() {
             index: index.clone(),
             plan: p,
             dest_dir: Some(out.path().to_path_buf()),
+            temps: Default::default(),
         };
         let result = ff
             .export(&request, &mut |_| {}, &CancelFlag::new())

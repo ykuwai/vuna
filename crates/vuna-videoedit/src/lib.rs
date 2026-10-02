@@ -6,7 +6,8 @@
 //! | Which parts of the source are kept, with undo and redo | [`EditList`] |
 //! | Every packet of the source, from `ffprobe` | [`MediaIndex`] |
 //! | Kept ranges turned into exact packet ranges per stream | [`plan()`], [`ExportPlan`] |
-//! | Running the export off the UI thread | [`Backend`], [`Ffmpeg`] |
+//! | Running the export off the UI thread | [`Backend`], [`Ffmpeg`], [`ExportJob`] |
+//! | Temporary files left by a crash, removed later | [`leftovers`] |
 //! | The name of the new file | [`naming`] |
 //!
 //! Times. The UI and the edit list speak *media seconds*: 0 is the start of the file as mpv's
@@ -16,6 +17,8 @@
 //!
 //! Safety. Nothing here writes to or deletes the source. An export writes a temporary file in the
 //! destination folder and publishes it under a name that did not exist, never replacing a file.
+//! The temporary file is noted in a ledger of the app's own while it exists ([`TempLedger`]),
+//! and ffmpeg does not outlive the export: dropping an [`ExportJob`] kills it.
 //!
 //! The crate is pure Rust apart from spawning `ffmpeg` and `ffprobe`; no GUI, no mpv. The app
 //! reaches it through `edit_host.rs` only (D-110).
@@ -24,6 +27,8 @@ pub mod backend;
 pub mod edl;
 pub mod ffmpeg;
 pub mod index;
+pub mod job;
+pub mod leftovers;
 pub mod naming;
 pub mod plan;
 pub mod time;
@@ -35,6 +40,8 @@ pub use backend::{
 pub use edl::{EditList, Segment};
 pub use ffmpeg::Ffmpeg;
 pub use index::{Chapter, IndexError, MediaIndex, NO_TS, Packet, StreamInfo, StreamKind};
+pub use job::ExportJob;
+pub use leftovers::TempLedger;
 pub use plan::{
     ExportPlan, KeptPlan, PacketRange, PlanError, PlanOptions, PlanWarning, Precision, Selector,
     StartSnap, StreamPlan, VideoPiece, plan,

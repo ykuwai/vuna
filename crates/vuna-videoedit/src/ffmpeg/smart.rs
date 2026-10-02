@@ -390,7 +390,7 @@ pub(super) fn run(
         let (path, file) = vuna_edit::create_temp_file(job.dir, &format!("{stem}.part{n}"))
             .map_err(|e| temp_error(job.dir, e))?;
         drop(file);
-        files.add(path.clone());
+        files.add_noted(path.clone());
         let (stage, args) = match piece {
             Piece::Encode { first, frames, .. } => {
                 encoded += 1;

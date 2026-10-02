@@ -2,6 +2,7 @@
 //! Rust MP4 copier, a linked libav) without touching the planner or the UI.
 
 use crate::index::{MediaIndex, StreamKind};
+use crate::leftovers::TempLedger;
 use crate::plan::{ExportPlan, PlanError, Precision};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -55,6 +56,8 @@ pub struct ExportRequest {
     pub plan: ExportPlan,
     /// Where the new file goes. `None`: next to the source, named by [`crate::naming`].
     pub dest_dir: Option<PathBuf>,
+    /// Where the temporary files made in the destination folder are noted while they exist.
+    pub temps: TempLedger,
 }
 
 #[derive(Clone, Debug, PartialEq)]
