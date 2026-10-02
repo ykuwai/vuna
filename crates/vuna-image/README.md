@@ -35,8 +35,19 @@ A few things to know about how it behaves.
 * **HEIC** (feature `heic`, on by default) comes from `heif-oxide`, which applies `irot`, `imir` and
   `clap` and converts an nclx colour space (Display P3) itself, so the pixels come back upright
   and the EXIF orientation is ignored. `ImageInfo::orientation` is the container's. A file with an
-  ICC profile but no nclx box is converted here with moxcms. Not tried on real iPhone files,
-  see "What is not verified".
+  ICC profile but no nclx box is converted here with moxcms (such a file has no range or matrix,
+  and `heif-oxide` reads it as BT.709 limited range). Not tried on real iPhone files, see "What is
+  not verified".
+  * The memory is bounded before the decoder runs: the pixel budget is checked against the size in
+    the HEVC parameter sets of the primary item (of every tile for a grid), not against `ispe`,
+    and a HEIC is capped at 100 MP whatever `max_pixels` says. The decoder needs about 17 bytes
+    per pixel at peak (12 MP: 200 MB RSS).
+  * `embedded_placeholder` and `thumbnail` use the hidden `thmb` item of the file (an iPhone writes
+    320x240) the way they use an EXIF thumbnail: only its bytes are read, it is wrapped in a
+    small HEIF of its own, and it takes the primary item's `irot` and `imir` when it has none.
+    About 5 ms against 150 ms for the 12 MP picture on 20 cores (1 s on one core).
+  * Depth maps, gain maps and other auxiliary items are ignored. AVIF shares the container reader
+    (`read_info` works) but the pixels of `av01` items are not decoded.
 * **GIF frame counts** need one sequential pass over the whole file in `read_info` (a 13 MB GIF takes
   about 2 ms from the page cache); the other formats read a few KB.
 * **Animations** are decoded completely, up to the limits. Frame delays of 10 ms or less become
@@ -85,10 +96,16 @@ format). The files from `cargo xtask testdata-photos` (4000x3000 JPEGs for the e
 orientations, ffmpeg made animated WebP, GIF and APNG, a P3 PNG, a Live Photo style JPEG and MOV)
 are used by `tests/photos.rs`, which skips with a note when they are missing.
 
-To try real HEIC files, copy them into `testdata/photos/` (the folder is ignored by the
-repository). The test `real_heic_files_decode` then decodes each one, and when a `.mov` with the same name sits next
-to it, checks that both carry the same Live Photo identifier. One 64x64 HEIC from the
-`heif-oxide` test data is committed in `tests/data/`.
+`tests/heic.rs` builds HEIC files in memory from small HEVC streams that x265 encoded (in
+`tests/data/hevc/`, a few KB each) with `tests/support/heif_builder.rs`, a writer for the layout of an
+iPhone photo: grids of tiles, hidden thumbnail and depth items, `irot`, `imir`, `clap`, nclx and ICC
+colour, Exif. They cover 8 and 10 bit, Display P3, rotation against the Exif tag, the budget, and
+truncation and bit flip loops over the whole file. `cargo xtask testdata-photos` also writes two
+12 MP files of the same layout (`iphone-12mp.heic`, `iphone-12mp-10bit.heic`); `real_heic_files_decode`
+decodes them, and any `.heic` copied into `testdata/photos/` (the folder is untracked), and when a
+`.mov` with the same name sits next to it checks that both carry the same Live Photo identifier.
+One 64x64 HEIC from the `heif-oxide` test data is committed in `tests/data/`. `cargo run --release
+-p vuna-image --example pictime -- file.heic` times `read_info`, `decode` and the thumbnail routes.
 
 These timings come from `cargo run --release -p vuna-image --example bench`, on a synthetic JPEG
 with noise, on a 20 core desktop with one thread. Camera files are 2 to 3 times slower.
@@ -103,8 +120,13 @@ with noise, on a 20 core desktop with one thread. Camera files are 2 to 3 times 
 
 The following was not run against real files.
 
-* HEIC from real iPhones (grid tiles, HDR, Display P3 as ICC only). Only a 64x64 flat HEIC and
-  hand built containers were run.
+* HEIC from real iPhones and Android phones (HDR gain maps, iOS 18 `tmap` items, Display P3 as ICC
+  only, Live Photo stills, burst and portrait files). What ran are files built here from x265
+  streams in the iPhone layout (up to 12 MP, 8 and 10 bit), a 64x64 flat HEIC from the
+  `heif-oxide` tests and hand built containers. The HEIF container was written by the same
+  author as the reader, so a shared misreading of the specification would not show.
+* HEIC on macOS and Windows (the code is the same Rust path, but it was only built and run on
+  Linux).
 * The Apple MakerNote content identifier of a real HEIC or JPEG. The parser follows ExifTool's
   documented layout and is tested against hand built data. The MOV side was checked against a
   movie written by ffmpeg (`com.apple.quicktime.content.identifier`), not an iPhone movie.
