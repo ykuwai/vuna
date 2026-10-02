@@ -3,7 +3,9 @@
 use crate::SearchHit;
 use serde::Serialize;
 use serde_json::{Value, json};
-use vuna_core::{Bookmark, BrowseTabStatus, Chapter, Clock, MediaId, TabStatus, Track, TrackKind};
+use vuna_core::{
+    Bookmark, BrowseTabStatus, Chapter, Clock, MediaId, PhotoStatus, TabStatus, Track, TrackKind,
+};
 
 /// Seconds rounded to milliseconds, so the JSON stays short.
 pub(super) fn secs(t: f64) -> f64 {
@@ -33,18 +35,29 @@ pub(super) fn chapter_json(c: &Chapter) -> Value {
     json!({ "time": secs(c.time), "time_text": Clock(c.time).to_string(), "title": c.title })
 }
 
+/// A photo in a viewer (a tab or the overlay): the file, its place in the list, the zoom, and the
+/// slideshow when one is on. Nothing from inside the picture.
+pub(super) fn photo_json(photo: &PhotoStatus) -> Value {
+    let mut out = json!({
+        "kind": "photo",
+        "path": photo.path.display().to_string(),
+        "index": photo.index,
+        "count": photo.count,
+        "zoom": photo.zoom,
+    });
+    if let Some(show) = &photo.slideshow {
+        out["slideshow"] = json!(show);
+    }
+    out
+}
+
 pub(super) fn tab_json(tab: &TabStatus) -> Value {
     if let Some(photo) = &tab.photo {
-        return json!({
-            "tab": tab.tab,
-            "window": tab.window,
-            "kind": "photo",
-            "active": tab.active,
-            "path": photo.path.display().to_string(),
-            "index": photo.index,
-            "count": photo.count,
-            "zoom": photo.zoom,
-        });
+        let mut out = photo_json(photo);
+        out["tab"] = json!(tab.tab);
+        out["window"] = json!(tab.window);
+        out["active"] = json!(tab.active);
+        return out;
     }
     let s = &tab.state;
     let media = s.media.as_ref();
@@ -103,13 +116,7 @@ pub(super) fn browse_tab_json(b: &BrowseTabStatus) -> Value {
         tab["selected"] = json!(b.selected);
     }
     if let Some(photo) = &b.overlay_photo {
-        tab["overlay_photo"] = json!({
-            "kind": "photo",
-            "path": photo.path.display().to_string(),
-            "index": photo.index,
-            "count": photo.count,
-            "zoom": photo.zoom,
-        });
+        tab["overlay_photo"] = photo_json(photo);
     }
     tab
 }
@@ -138,7 +145,7 @@ pub(super) fn hit_json(h: &SearchHit) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use vuna_core::{PhotoStatus, PlayerState};
+    use vuna_core::{PlayerState, SlideshowStatus};
 
     #[test]
     fn a_photo_tab_says_what_it_shows_and_nothing_from_inside_the_picture() {
@@ -152,6 +159,7 @@ mod tests {
                 index: 2,
                 count: 10,
                 zoom: 100,
+                slideshow: None,
             }),
             list: None,
         };
@@ -170,6 +178,41 @@ mod tests {
                 .all(|k| !k.contains("gps") && !k.contains("location"))
         );
         assert!(json.get("position").is_none());
+        assert!(json.get("slideshow").is_none());
+        assert_eq!(
+            (json["tab"].as_u64(), json["active"].as_bool()),
+            (Some(4), Some(true))
+        );
+        // A slideshow is said as it is, and still nothing about where.
+        let mut showing = tab.clone();
+        if let Some(p) = showing.photo.as_mut() {
+            p.slideshow = Some(SlideshowStatus {
+                running: false,
+                interval_secs: 8,
+                index: 2,
+                count: 10,
+                shuffle: true,
+                looping: false,
+            });
+        }
+        let json = tab_json(&showing);
+        let show = &json["slideshow"];
+        assert_eq!(show["running"], false);
+        assert_eq!(show["interval_secs"], 8);
+        assert_eq!(
+            (show["shuffle"].as_bool(), show["loop"].as_bool()),
+            (Some(true), Some(false))
+        );
+        assert_eq!(
+            (show["index"].as_u64(), show["count"].as_u64()),
+            (Some(2), Some(10))
+        );
+        assert!(
+            show.as_object()
+                .expect("an object")
+                .keys()
+                .all(|k| !k.contains("gps") && !k.contains("location"))
+        );
         // A video tab is what it was.
         let video = TabStatus { photo: None, ..tab };
         assert_eq!(tab_json(&video)["kind"], "video");
@@ -190,6 +233,7 @@ mod tests {
                 index: 0,
                 count: 3,
                 zoom: 42,
+                slideshow: None,
             }),
         };
         let json = browse_tab_json(&tab);

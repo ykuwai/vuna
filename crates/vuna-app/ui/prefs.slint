@@ -8,6 +8,7 @@ import { ModalSheet } from "modal.slint";
 import { ShortcutsPane, ShortcutState } from "shortcuts.slint";
 import { PaneScrollbar } from "panescroll.slint";
 import { ScrollKeys } from "scrollkeys.slint";
+import { SlideshowState } from "slideshow.slint";
 
 export struct AccentChoice {
     name: string,
@@ -927,6 +928,53 @@ export component Preferences inherits ModalSheet {
                                 }
                                 Note {
                                     text: @tr("A click on a photo opens it over the page and Esc takes you back. A middle click or Ctrl+click always opens a tab.");
+                                }
+                            }
+                            // The slideshow (its button is in the viewer's bar).
+                            VerticalLayout {
+                                spacing: Theme.gap-m;
+                                Heading {
+                                    text: @tr("Time per photo in the slideshow");
+                                    wrap: word-wrap;
+                                }
+                                HorizontalLayout {
+                                    spacing: Theme.gap-s;
+                                    alignment: start;
+                                    for secs in SlideshowState.choices: ChipChoice {
+                                        min-width: 52px;
+                                        label: @tr("{} s", secs);
+                                        selected: SlideshowState.secs == secs;
+                                        picked => {
+                                            SlideshowState.pick-secs(secs);
+                                        }
+                                    }
+                                }
+                                Note {
+                                    text: @tr("{} starts and stops the slideshow and {} pauses it. Videos in the folder are skipped, and an animated photo plays through once before the next one.", KeyHints.photo-slideshow, KeyHints.photo-play);
+                                }
+                            }
+                            ToggleRow {
+                                heading: @tr("Start over after the last photo");
+                                note: @tr("Off, the slideshow stops at the last photo.");
+                                on: SlideshowState.looping;
+                                toggled => {
+                                    SlideshowState.set-looping(!SlideshowState.looping);
+                                }
+                            }
+                            ToggleRow {
+                                heading: @tr("Shuffle the slideshow");
+                                note: @tr("Every photo is shown once before any of them comes again.");
+                                on: SlideshowState.shuffle;
+                                toggled => {
+                                    SlideshowState.set-shuffle(!SlideshowState.shuffle);
+                                }
+                            }
+                            ToggleRow {
+                                heading: @tr("Start the slideshow in full screen");
+                                note: @tr("Stopping the slideshow leaves full screen again.");
+                                on: SlideshowState.fullscreen;
+                                toggled => {
+                                    SlideshowState.set-fullscreen(!SlideshowState.fullscreen);
                                 }
                             }
                         }

@@ -98,6 +98,7 @@ named_enum! {
         PhotoPanLeft = "photo-pan-left",
         PhotoPanRight = "photo-pan-right",
         PhotoPlay = "photo-play",
+        PhotoSlideshow = "photo-slideshow",
         PhotoCopy = "photo-copy",
         PhotoOpenExternal = "photo-open-external",
         PhotoReveal = "photo-reveal",
@@ -260,6 +261,7 @@ impl Action {
             | A::PhotoPanLeft
             | A::PhotoPanRight
             | A::PhotoPlay
+            | A::PhotoSlideshow
             | A::PhotoCopy
             | A::PhotoOpenExternal
             | A::PhotoReveal
@@ -345,6 +347,7 @@ impl Action {
             | A::PhotoPanLeft
             | A::PhotoPanRight
             | A::PhotoPlay
+            | A::PhotoSlideshow
             | A::PhotoCopy
             | A::PhotoOpenExternal
             | A::PhotoReveal
@@ -502,6 +505,7 @@ impl Action {
             A::PhotoPanLeft => &["Shift+Left"],
             A::PhotoPanRight => &["Shift+Right"],
             A::PhotoPlay => &["K"],
+            A::PhotoSlideshow => &["S"],
             A::PhotoCopy => &["C"],
             A::PhotoOpenExternal => &["Shift+O"],
             A::PhotoReveal => &["Shift+E"],
@@ -666,6 +670,14 @@ mod tests {
         assert!(!Scope::Viewer.overlaps(Scope::Browse));
         assert_eq!(Action::Fullscreen.scope(), Scope::Viewer);
         assert_eq!(Action::PhotoNext.scope(), Scope::Photo);
+        // S is the favourite of a video and the slideshow of a photo: they never meet.
+        assert_eq!(Action::PhotoSlideshow.scope(), Scope::Photo);
+        assert_eq!(Action::PhotoSlideshow.group(), Group::Photo);
+        assert!(
+            !Action::PhotoSlideshow
+                .scope()
+                .overlaps(Action::FavoriteToggle.scope())
+        );
         assert_eq!(Action::Mute.scope(), Scope::Video);
         assert_eq!(Action::HistoryBack.scope(), Scope::Browse);
         assert_eq!(Action::NewTab.scope(), Scope::Global);

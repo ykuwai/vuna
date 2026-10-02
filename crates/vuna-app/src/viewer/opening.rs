@@ -142,6 +142,8 @@ pub fn place_for_click(setting: PhotoOpening, background: bool, page_in_front: b
 /// their Esc before this is asked).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Escape {
+    /// A slideshow is on (running or paused): it stops, and nothing else happens.
+    StopSlideshow,
     LeaveFullscreen,
     CloseOverlay,
     CloseTab,
@@ -158,12 +160,16 @@ pub struct Front {
     pub photo_tab: bool,
     /// The window has another tab, so closing this one does not close the window.
     pub other_tabs: bool,
+    /// The viewer in front has a slideshow on, running or paused.
+    pub slideshow: bool,
 }
 
-/// Esc leaves full screen first; then closes the overlay; then, in a photo tab that is not the
-/// window's last tab, closes the tab. It never closes a video tab or a page.
+/// Esc stops a slideshow first; then leaves full screen; then closes the overlay; then, in a photo
+/// tab that is not the window's last tab, closes the tab. It never closes a video tab or a page.
 pub fn escape(front: Front) -> Escape {
-    if front.overlay && front.fullscreen {
+    if front.slideshow && (front.overlay || front.photo_tab) {
+        Escape::StopSlideshow
+    } else if front.overlay && front.fullscreen {
         Escape::LeaveFullscreen
     } else if front.overlay {
         Escape::CloseOverlay
@@ -238,6 +244,39 @@ mod tests {
             escape(Front {
                 other_tabs: false,
                 ..tab
+            }),
+            Escape::Pass
+        );
+    }
+
+    #[test]
+    fn esc_stops_a_slideshow_before_anything_else() {
+        for (overlay, photo_tab) in [(true, false), (false, true)] {
+            for fullscreen in [true, false] {
+                let showing = Front {
+                    overlay,
+                    photo_tab,
+                    fullscreen,
+                    other_tabs: true,
+                    slideshow: true,
+                };
+                assert_eq!(escape(showing), Escape::StopSlideshow);
+                // The next Esc follows the usual order.
+                let after = escape(Front {
+                    slideshow: false,
+                    ..showing
+                });
+                assert_ne!(after, Escape::StopSlideshow);
+                if fullscreen {
+                    assert_eq!(after, Escape::LeaveFullscreen);
+                }
+            }
+        }
+        // Nothing of the viewer in front: not its business.
+        assert_eq!(
+            escape(Front {
+                slideshow: true,
+                ..Front::default()
             }),
             Escape::Pass
         );

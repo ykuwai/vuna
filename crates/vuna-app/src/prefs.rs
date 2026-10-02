@@ -87,6 +87,14 @@ pub struct Prefs {
     /// The category Settings was on last (the id the sheet uses: "appearance", "playback", ...).
     /// Empty or an id this build does not know: the first one.
     pub settings_category: String,
+    /// The photo slideshow's interval in seconds. 0 (never chosen) is the default, and a number
+    /// that is not on offer is read as the nearest one (see `viewer::slideshow::snap_secs`).
+    pub slideshow_secs: u32,
+    /// The slideshow stops at the last photo instead of starting over.
+    pub slideshow_loop_off: bool,
+    pub slideshow_shuffle: bool,
+    /// Starting a slideshow puts the window in full screen.
+    pub slideshow_fullscreen: bool,
 }
 
 /// The sort remembered for `dir` in `map` (by name unless another one was picked).
@@ -122,6 +130,22 @@ pub fn update(prefs: &RefCell<Prefs>, change: impl FnOnce(&mut Prefs)) {
 }
 
 impl Prefs {
+    /// The slideshow's interval in seconds, one of the choices on offer.
+    pub fn slideshow_secs(&self) -> u32 {
+        crate::viewer::slideshow::snap_secs(self.slideshow_secs)
+    }
+
+    /// How a slideshow started now runs. The viewer's list holds photos only, so videos are
+    /// always passed over.
+    pub fn slideshow(&self) -> crate::viewer::slideshow::Settings {
+        crate::viewer::slideshow::Settings {
+            interval: std::time::Duration::from_secs(u64::from(self.slideshow_secs())),
+            looping: !self.slideshow_loop_off,
+            shuffle: self.slideshow_shuffle,
+            skip_videos: true,
+        }
+    }
+
     /// How the folder page of `dir` is sorted (by name unless the user picked another order).
     pub fn folder_sort(&self, dir: &Path) -> FolderSort {
         sort_of(&self.folder_sorts, dir)
@@ -228,6 +252,27 @@ mod tests {
         assert!(!Prefs::default().photo_in_tab);
         let old = parse(r#"{"theme":"dark","folder_sorts":{"/v":"size"},"autoplay_off":true}"#);
         assert_eq!(old.media_filter(), MediaKinds::ALL_VISUAL);
+    }
+
+    #[test]
+    fn the_slideshow_starts_from_four_seconds_looping_in_order_in_the_window() {
+        use std::time::Duration;
+        for prefs in [Prefs::default(), parse(r#"{"theme":"dark"}"#)] {
+            let s = prefs.slideshow();
+            assert_eq!(s.interval, Duration::from_secs(4));
+            assert!(s.looping && !s.shuffle && s.skip_videos);
+            assert!(!prefs.slideshow_fullscreen);
+        }
+        let chosen = parse(
+            r#"{"slideshow_secs":10,"slideshow_loop_off":true,"slideshow_shuffle":true,
+                "slideshow_fullscreen":true}"#,
+        );
+        let s = chosen.slideshow();
+        assert_eq!(s.interval, Duration::from_secs(10));
+        assert!(!s.looping && s.shuffle && chosen.slideshow_fullscreen);
+        // A number that is not on offer (an edited file) is read as the nearest choice.
+        assert_eq!(parse(r#"{"slideshow_secs":7}"#).slideshow_secs(), 8);
+        assert_eq!(parse(r#"{"slideshow_secs":600}"#).slideshow_secs(), 15);
     }
 
     #[test]

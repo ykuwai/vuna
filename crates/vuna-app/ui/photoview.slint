@@ -14,6 +14,7 @@ import { RoundIconButton, PillButton, PillKind } from "buttons.slint";
 import { Tip, KeyHints } from "tip.slint";
 import { PhotoPanel, PhotoRow } from "photopanel.slint";
 import { PhotoInfoPanel, PhotoInfoState } from "photoinfo.slint";
+import { SlideshowState, SlideshowPlate, IntervalMenu } from "slideshow.slint";
 
 export { PhotoRow }
 
@@ -134,13 +135,20 @@ component PhotoView inherits Rectangle {
     // The picture's scale about the middle of the viewer (the overlay grows it while fading in).
     in property <float> pic-scale: 1;
     // The pointer is over the arrows or the bar (it keeps them up).
-    out property <bool> hovered: bar-ta.has-hover || prev-arrow.hovered || next-arrow.hovered || close-button.hovered || tab-button.hovered;
+    out property <bool> hovered: bar-ta.has-hover || prev-arrow.hovered || next-arrow.hovered || close-button.hovered || tab-button.hovered || interval-menu.hovered;
     callback focus-keys;
     // Right click on the viewer, in window coordinates.
     callback menu(length, length);
 
     background: root.overlay-mode ? Theme.video.transparentize(6%) : Theme.video;
     clip: true;
+
+    // The slideshow's menu goes with the bar.
+    changed chrome => {
+        if !self.chrome {
+            SlideshowState.menu-open = false;
+        }
+    }
 
     // The viewer's size is what the picture is laid out for.
     changed width => {
@@ -178,7 +186,27 @@ component PhotoView inherits Rectangle {
             height: PhotoState.old-h;
             source: PhotoState.old-image;
             image-fit: fill;
-            opacity: PhotoState.old-opacity;
+            // In a slideshow's dissolve under a new picture that covers it all, the old one
+            // stays whole and the new one comes in over it.
+            opacity: SlideshowState.cross && SlideshowState.covers ? 1 : PhotoState.old-opacity;
+        }
+        // The slideshow's dissolve between photos of other shapes: where the new picture covers
+        // the old one, the old one stays whole under it, so the two mix without the screen
+        // dimming in between, and the rest of the old one fades out.
+        if PhotoState.has-old && SlideshowState.cross && !SlideshowState.covers: Rectangle {
+            x: PhotoState.x;
+            y: PhotoState.y;
+            width: PhotoState.w;
+            height: PhotoState.h;
+            clip: true;
+            Image {
+                x: PhotoState.old-x - PhotoState.x;
+                y: PhotoState.old-y - PhotoState.y;
+                width: PhotoState.old-w;
+                height: PhotoState.old-h;
+                source: PhotoState.old-image;
+                image-fit: fill;
+            }
         }
         if PhotoState.has-image: Image {
             x: PhotoState.x;
@@ -188,6 +216,7 @@ component PhotoView inherits Rectangle {
             source: PhotoState.image;
             image-fit: fill;
             image-rendering: PhotoState.pixelated ? ImageRendering.pixelated : ImageRendering.smooth;
+            opacity: SlideshowState.cross ? SlideshowState.mix : 1;
             animate x, y, width, height { duration: PhotoState.glide ? 140ms : 0ms; easing: Ease.standard; }
         }
         if PhotoState.has-detail: Image {
@@ -254,6 +283,14 @@ component PhotoView inherits Rectangle {
                     PhotoState.backdrop-clicked(self.down-on-backdrop, on-backdrop(self.mouse-x, self.mouse-y), self.dragged, PhotoState.can-pan || PhotoState.mode == 3);
                 }
             }
+        }
+    }
+
+    // A click beside the slideshow's menu closes it.
+    if SlideshowState.menu-open: TouchArea {
+        clicked => {
+            SlideshowState.menu-open = false;
+            root.focus-keys();
         }
     }
 
@@ -561,6 +598,12 @@ component PhotoView inherits Rectangle {
                     }
                 }
             }
+            // The slideshow: start, pause, stop, and the time per photo.
+            slides := SlideshowPlate {
+                focus-keys => {
+                    root.focus-keys();
+                }
+            }
             // The rest: play or pause an animation, copy, show in the folder, full screen.
             Rectangle {
                 horizontal-stretch: 0;
@@ -626,6 +669,15 @@ component PhotoView inherits Rectangle {
                     }
                 }
             }
+        }
+    }
+
+    // ---- the slideshow's menu of intervals, above its plate in the bar ----
+    interval-menu := IntervalMenu {
+        x: min(root.width - self.width - 8px, slides.absolute-position.x - root.absolute-position.x + slides.width - self.width);
+        y: slides.absolute-position.y - root.absolute-position.y - self.height - 10px;
+        focus-keys => {
+            root.focus-keys();
         }
     }
 }

@@ -2610,8 +2610,12 @@ msgid "Move the zoomed photo right"
 msgstr "拡大した写真を右へ動かす"
 
 msgctxt "ShortcutState"
-msgid "Play / pause an animated photo"
-msgstr "動く写真の再生と一時停止"
+msgid "Pause the slideshow, or play and pause an animated photo"
+msgstr "スライドショーの一時停止、または動く写真の再生と一時停止"
+
+msgctxt "ShortcutState"
+msgid "Start or stop the slideshow"
+msgstr "スライドショーの開始と停止"
 
 msgctxt "ShortcutState"
 msgid "Copy the photo as an image"
@@ -3395,3 +3399,91 @@ msgstr "クリックでコピー"
 msgctxt "ShortcutState"
 msgid "Show or hide the photo's info"
 msgstr "写真の情報の表示を切り替える"
+
+msgctxt "SlideshowState"
+msgid "Slideshow"
+msgstr "スライドショー"
+
+msgctxt "SlideshowState"
+msgid "The slideshow is over"
+msgstr "スライドショーが終わりました"
+
+msgctxt "SlideshowState"
+msgid "There are no other photos to show"
+msgstr "ほかに表示できる写真がありません"
+
+msgctxt "IntervalButton"
+msgid "{} s"
+msgstr "{} 秒"
+
+msgctxt "IntervalButton"
+msgid "Time per photo"
+msgstr "1 枚の表示時間"
+
+msgctxt "IntervalRow"
+msgid "{} seconds"
+msgstr "{} 秒"
+
+msgctxt "SlideshowPlate"
+msgid "Start the slideshow"
+msgstr "スライドショーを開始"
+
+msgctxt "SlideshowPlate"
+msgid "Resume the slideshow"
+msgstr "スライドショーを再開"
+
+msgctxt "SlideshowPlate"
+msgid "Pause the slideshow"
+msgstr "スライドショーを一時停止"
+
+msgctxt "SlideshowPlate"
+msgid "Stop the slideshow"
+msgstr "スライドショーを停止"
+
+msgctxt "IntervalMenu"
+msgid "Time per photo"
+msgstr "1 枚の表示時間"
+
+msgctxt "PaletteState"
+msgid "Start the slideshow"
+msgstr "スライドショーを開始"
+
+msgctxt "PaletteState"
+msgid "Stop the slideshow"
+msgstr "スライドショーを停止"
+
+msgctxt "Preferences"
+msgid "Time per photo in the slideshow"
+msgstr "スライドショーで 1 枚を表示する時間"
+
+msgctxt "Preferences"
+msgid "{} s"
+msgstr "{} 秒"
+
+msgctxt "Preferences"
+msgid "{} starts and stops the slideshow and {} pauses it. Videos in the folder are skipped, and an animated photo plays through once before the next one."
+msgstr "{} キーで開始と停止、{} キーで一時停止します。フォルダ内の動画は飛ばし、動く写真は一巡してから次へ進みます。"
+
+msgctxt "Preferences"
+msgid "Start over after the last photo"
+msgstr "最後の写真のあと最初に戻る"
+
+msgctxt "Preferences"
+msgid "Off, the slideshow stops at the last photo."
+msgstr "オフにすると、最後の写真で止まります。"
+
+msgctxt "Preferences"
+msgid "Shuffle the slideshow"
+msgstr "スライドショーの順番を混ぜる"
+
+msgctxt "Preferences"
+msgid "Every photo is shown once before any of them comes again."
+msgstr "すべての写真を一度ずつ見せてから、次の一巡に入ります。"
+
+msgctxt "Preferences"
+msgid "Start the slideshow in full screen"
+msgstr "スライドショーを全画面で始める"
+
+msgctxt "Preferences"
+msgid "Stopping the slideshow leaves full screen again."
+msgstr "スライドショーを止めると、全画面も終わります。"

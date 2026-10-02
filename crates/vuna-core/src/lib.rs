@@ -18,5 +18,5 @@ pub use records::{Bookmark, BookmarkKind, PlaybackRecord, resume_position};
 pub use seek::{Clock, SeekTarget};
 pub use state::{
     AppStatus, BrowseKind, BrowseTabStatus, Chapter, ListKind, ListStatus, MediaInfo, PhotoStatus,
-    PlayerState, TabId, TabStatus, Track, TrackKind, WindowId, WindowStatus,
+    PlayerState, SlideshowStatus, TabId, TabStatus, Track, TrackKind, WindowId, WindowStatus,
 };

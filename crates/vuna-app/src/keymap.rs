@@ -168,6 +168,7 @@ pub fn publish_hints(ui: &crate::AppWindow) {
         hints.set_photo_copy(label(Action::PhotoCopy).into());
         hints.set_photo_play(label(Action::PhotoPlay).into());
         hints.set_photo_info(label(Action::PhotoInfo).into());
+        hints.set_photo_slideshow(label(Action::PhotoSlideshow).into());
     });
 }
 

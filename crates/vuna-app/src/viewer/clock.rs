@@ -28,6 +28,16 @@ impl Clock {
         self.index
     }
 
+    /// How long one play through takes.
+    pub fn cycle(&self) -> Duration {
+        Self::cycle_of(&self.delays)
+    }
+
+    /// How long one play through of frames with these delays takes, as the clock plays them.
+    pub fn cycle_of(delays: &[Duration]) -> Duration {
+        delays.iter().map(|d| (*d).max(MIN_FRAME)).sum()
+    }
+
     #[cfg(test)]
     pub fn is_playing(&self) -> bool {
         self.due.is_some()
@@ -171,6 +181,13 @@ mod tests {
         assert_eq!(c.index(), 0);
         assert!(c.is_playing());
         assert_eq!(c.next_due(), Some(t0 + ms(500)));
+    }
+
+    #[test]
+    fn one_play_through_adds_up_the_frames() {
+        let c = Clock::new(vec![ms(100), ms(50), Duration::ZERO], Instant::now());
+        assert_eq!(c.cycle(), ms(151));
+        assert_eq!(Clock::cycle_of(&[]), Duration::ZERO);
     }
 
     #[test]
