@@ -280,6 +280,20 @@ fn set_model<T: Clone + PartialEq + 'static>(
     }
 }
 
+/// Things moved under a pointer that did not (tiles that glided, blocks built as the page
+/// scrolled): Slint only looks at what is under the pointer when it moves, so what left it would
+/// keep its hover. Replays where the pointer is, once the app is free again (what the pointer is
+/// over may call into it).
+pub(crate) fn replay_pointer(app: &App) {
+    let (weak, pointer) = (app.ui.clone(), app.pointer.clone());
+    slint::Timer::single_shot(std::time::Duration::ZERO, move || {
+        if let (Some(ui), Some(position)) = (weak.upgrade(), pointer.get()) {
+            ui.window()
+                .dispatch_event(slint::platform::WindowEvent::PointerMoved { position });
+        }
+    });
+}
+
 /// Makes `model` hold `rows`, pushing, replacing and removing only where they differ.
 pub(crate) fn update_rows<T: Clone + PartialEq + 'static>(model: &VecModel<T>, rows: Vec<T>) {
     use slint::Model;

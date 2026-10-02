@@ -544,6 +544,8 @@ export component StartScreen inherits Rectangle {
                 }
                 if root.page == 7: DuplicatesPage {
                     wide: root.width > 760px;
+                    view-top: flick.absolute-position.y;
+                    view-height: flick.height;
                     reveal(y, h) => {
                         root.reveal(y, h);
                     }

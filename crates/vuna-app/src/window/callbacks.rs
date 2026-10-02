@@ -451,6 +451,14 @@ pub(super) fn home_pages(ui: &AppWindow, app: &Rc<RefCell<App>>) {
         });
         on!(app, state.on_confirm_yes, |a| a.dupe_confirm_yes());
         on!(app, state.on_confirm_no, |a| a.dupe_confirm_no());
+        // From the list's change handlers, which may run while the app is busy: the latest
+        // report is kept and tried again a moment later.
+        let latest = Rc::new(RefCell::new(None));
+        let a = app.clone();
+        state.on_viewport(move |above, height, metrics| {
+            *latest.borrow_mut() = Some((above, height, metrics));
+            place_dupes(&a, &latest);
+        });
     }
     on!(
         app,
@@ -627,6 +635,24 @@ pub(super) fn open_queue(ui: &AppWindow, app: &Rc<RefCell<App>>) {
 
 /// Gives the folder page's grid the cards for what it last said about itself, now or, if the app
 /// is busy, a moment later.
+type DupeView = Rc<RefCell<Option<(f32, f32, crate::DupeMetrics)>>>;
+
+/// [`place_grid`] for the duplicates page's list.
+fn place_dupes(app: &Rc<RefCell<App>>, latest: &DupeView) {
+    let Some((above, height, metrics)) = latest.borrow().clone() else {
+        return;
+    };
+    match app.try_borrow() {
+        Ok(app) => app.dupe_viewport(above, height, metrics),
+        Err(_) => {
+            let (app, latest) = (app.clone(), latest.clone());
+            slint::Timer::single_shot(std::time::Duration::from_millis(1), move || {
+                place_dupes(&app, &latest);
+            });
+        }
+    }
+}
+
 fn place_grid(app: &Rc<RefCell<App>>, latest: &Rc<std::cell::Cell<(f32, f32, f32)>>) {
     let (width, above, height) = latest.get();
     match app.try_borrow() {

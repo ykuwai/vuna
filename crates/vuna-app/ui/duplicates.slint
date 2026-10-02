@@ -37,10 +37,30 @@ export struct DupeGroupItem {
     kind: int,            // 0 videos, 1 photos with the same content, 2 photos that look alike
     section: int,         // 1 or 2 on the first group of the videos or of the photos: a heading
     section-count: int,   // how many groups the heading counts
+    index: int,           // the group's place in the whole list; -1 for a lane with no group
+    y: length,            // where the group goes in the list
+}
+
+// What the page measured of blocks it never shows, so Rust can place the groups it does not
+// build (see src/app/duplicates/list.rs).
+export struct DupeMetrics {
+    width: length,
+    video-two: length,    // a group of two videos
+    video-three: length,  // and of three
+    photo-same: length,   // a group of identical photos, one row of pictures
+    photo-alike: length,  // a group of photos that look alike, one row of pictures
+    photo-row: length,    // each further row of pictures
+    photo-cols: int,      // pictures in a row
 }
 
 export global DupeState {
+    // Only the groups near the view, each in the lane it keeps while it stays near.
     in-out property <[DupeGroupItem]> groups;
+    in-out property <length> list-height;     // all the groups, built or not
+    // A group picked with the keys that may not be built: where it is in the list.
+    in-out property <length> reveal-y;
+    in-out property <length> reveal-h;
+    in-out property <int> reveal-serial;
     in-out property <int> group-count;
     in-out property <string> total;           // what all the groups could free
     in-out property <bool> scanning;
@@ -73,6 +93,9 @@ export global DupeState {
     callback copy-menu(int, int, length, length);
     callback confirm-yes;
     callback confirm-no;
+    // How far the top of the view is below the top of the list, how tall the view is, and what
+    // the blocks measure: Rust answers with the groups to build.
+    callback viewport(length, length, DupeMetrics);
 }
 
 // One copy of a file: the ring says whether it stays, the lines say where it is and what it is.
@@ -279,9 +302,10 @@ component PhotoTiles inherits Rectangle {
     in property <int> index;
     in property <[DupeCopyItem]> copies;
     property <length> gap: 16px;
-    property <int> cols: max(1, Math.floor((self.width + root.gap) / (216px + root.gap)));
+    out property <int> cols: max(1, Math.floor((self.width + root.gap) / (216px + root.gap)));
     property <int> rows: Math.ceil(root.copies.length / root.cols);
     property <length> tile-height: 162px + Theme.gap-m + 108px;
+    out property <length> row-step: root.tile-height + root.gap;
     height: root.rows * root.tile-height + max(0, root.rows - 1) * root.gap;
     for copy[ci] in root.copies: PhotoTile {
         x: Math.mod(ci, root.cols) * (216px + root.gap);
@@ -404,6 +428,9 @@ component GroupBlock inherits Rectangle {
 component PhotoGroupBlock inherits Rectangle {
     in property <DupeGroupItem> item;
     in property <int> index;
+    // How the pictures are laid out at this width (measured by the list).
+    out property <int> cols: tiles.cols;
+    out property <length> row-step: tiles.row-step;
     callback reveal(length, length);
     property <bool> picked: root.item.selected;
     changed picked => {
@@ -456,7 +483,7 @@ component PhotoGroupBlock inherits Rectangle {
             font-size: Theme.font-label;
             wrap: word-wrap;
         }
-        PhotoTiles {
+        tiles := PhotoTiles {
             index: root.index;
             copies: root.item.copies;
         }
@@ -476,9 +503,124 @@ component PhotoGroupBlock inherits Rectangle {
     }
 }
 
+// The groups, as tall as all of them, with only those near the view built (Rust decides which,
+// and where each goes, from what the blocks below measure). A page of a thousand groups of
+// photos so builds a screenful of blocks and holds the pictures of a screenful.
+component GroupList inherits Rectangle {
+    in property <bool> wide;
+    in property <length> view-top;
+    in property <length> view-height;
+    callback reveal(length, length);
+    height: DupeState.list-height;
+
+    // Blocks never shown, measured at the list's width.
+    property <DupeCopyItem> sample: { name: "x", folder: "x", meta: "x", meta2: "x" };
+    video-two := GroupBlock {
+        visible: false;
+        width: root.width;
+        index: -1;
+        wide: root.wide;
+        item: { kind: 0, copies: [root.sample, root.sample] };
+    }
+    video-three := GroupBlock {
+        visible: false;
+        width: root.width;
+        index: -1;
+        wide: root.wide;
+        item: { kind: 0, copies: [root.sample, root.sample, root.sample] };
+    }
+    photo-same := PhotoGroupBlock {
+        visible: false;
+        width: root.width;
+        index: -1;
+        item: { kind: 1, copies: [root.sample] };
+    }
+    photo-alike := PhotoGroupBlock {
+        visible: false;
+        width: root.width;
+        index: -1;
+        item: { kind: 2, copies: [root.sample] };
+    }
+    property <DupeMetrics> metrics: {
+        width: root.width,
+        video-two: video-two.height,
+        video-three: video-three.height,
+        photo-same: photo-same.height,
+        photo-alike: photo-alike.height,
+        photo-row: photo-same.row-step,
+        photo-cols: photo-same.cols,
+    };
+
+    // Quantised, so a scroll of a few pixels does not ask again.
+    property <length> above: root.view-top - self.absolute-position.y;
+    property <length> above-step: floor(root.above / 24px) * 24px;
+    function report() {
+        DupeState.viewport(root.above-step, root.view-height, root.metrics);
+    }
+    changed above-step => {
+        root.report();
+    }
+    changed view-height => {
+        root.report();
+    }
+    changed metrics => {
+        root.report();
+    }
+    init => {
+        root.report();
+    }
+
+    // A group picked with the keys that is not built yet: the page scrolls to where it goes.
+    property <int> reveal-serial: DupeState.reveal-serial;
+    changed reveal-serial => {
+        root.reveal(root.absolute-position.y + DupeState.reveal-y, DupeState.reveal-h);
+    }
+
+    for group in DupeState.groups: VerticalLayout {
+        y: group.y;
+        width: root.width;
+        height: self.preferred-height;
+        spacing: 0px;
+        // The kinds are kept apart: a heading where the videos begin and where the photos do.
+        if group.index >= 0 && group.section != 0: Rectangle {
+            height: 52px;
+            Text {
+                y: parent.height - self.height - 8px;
+                x: 16px;
+                text: group.section == 1 ? @tr("Videos, {} groups", group.section-count) : @tr("Photos, {} groups", group.section-count);
+                color: Theme.text;
+                font-size: Theme.font-title;
+                font-weight: 600;
+            }
+        }
+        if group.index > 0 && group.section == 0: Rectangle {
+            height: 1px;
+            background: Theme.divider;
+        }
+        if group.index >= 0 && group.kind == 0: GroupBlock {
+            item: group;
+            index: group.index;
+            wide: root.wide;
+            reveal(y, h) => {
+                root.reveal(y, h);
+            }
+        }
+        if group.index >= 0 && group.kind != 0: PhotoGroupBlock {
+            item: group;
+            index: group.index;
+            reveal(y, h) => {
+                root.reveal(y, h);
+            }
+        }
+    }
+}
+
 export component DuplicatesPage inherits VerticalLayout {
     // The window is wide enough for a picture beside each group (decided by the page).
     in property <bool> wide;
+    // The window onto the page: where its top edge is (window coordinates) and how tall it is.
+    in property <length> view-top;
+    in property <length> view-height;
     callback reveal(length, length);
     spacing: 18px;
 
@@ -626,38 +768,12 @@ export component DuplicatesPage inherits VerticalLayout {
         }
     }
 
-    for group[gi] in DupeState.groups: VerticalLayout {
-        spacing: 0px;
-        // The kinds are kept apart: a heading where the videos begin and where the photos do.
-        if group.section != 0: Rectangle {
-            height: 52px;
-            Text {
-                y: parent.height - self.height - 8px;
-                x: 16px;
-                text: group.section == 1 ? @tr("Videos, {} groups", group.section-count) : @tr("Photos, {} groups", group.section-count);
-                color: Theme.text;
-                font-size: Theme.font-title;
-                font-weight: 600;
-            }
-        }
-        if group.section == 0 && gi > 0: Rectangle {
-            height: 1px;
-            background: Theme.divider;
-        }
-        if group.kind == 0: GroupBlock {
-            item: group;
-            index: gi;
-            wide: root.wide;
-            reveal(y, h) => {
-                root.reveal(y, h);
-            }
-        }
-        if group.kind != 0: PhotoGroupBlock {
-            item: group;
-            index: gi;
-            reveal(y, h) => {
-                root.reveal(y, h);
-            }
+    if DupeState.group-count > 0: GroupList {
+        wide: root.wide;
+        view-top: root.view-top;
+        view-height: root.view-height;
+        reveal(y, h) => {
+            root.reveal(y, h);
         }
     }
 
