@@ -163,9 +163,10 @@ impl App {
             };
             self.tab().set_bottom_inset(covered);
         }
-        // Only hide the cursor in full screen (like YouTube). In a window the cursor always stays.
-        // It follows the pointer alone: a bar that a key brought up does not bring it back.
-        let cursor_hidden = fullscreen
+        // Only hide the cursor in full screen (like YouTube), and during a slideshow. In a window
+        // the cursor otherwise stays. It follows the pointer alone: a bar that a key brought up
+        // does not bring it back.
+        let cursor_hidden = (fullscreen || self.slideshow_running())
             && self.pointer_woke.elapsed() >= CONTROLS_TIMEOUT
             && !ui.get_scrubbing()
             && !ui.get_menu_open();

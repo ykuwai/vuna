@@ -233,6 +233,23 @@ pub struct PhotoStatus {
     pub count: usize,
     /// The zoom in percent, 100 being one pixel of the photo on one pixel of the screen.
     pub zoom: u32,
+    /// The slideshow, when one is on in this viewer.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slideshow: Option<SlideshowStatus>,
+}
+
+/// A photo viewer's slideshow, read only: whether it moves on by itself, how often, and where it
+/// is in the list (the order may be shuffled; `index` is the place in the viewer's list).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SlideshowStatus {
+    /// Moving on by itself (false while paused).
+    pub running: bool,
+    pub interval_secs: u32,
+    pub index: usize,
+    pub count: usize,
+    pub shuffle: bool,
+    #[serde(rename = "loop")]
+    pub looping: bool,
 }
 
 impl AppStatus {
@@ -272,9 +289,28 @@ mod tests {
             index: 2,
             count: 9,
             zoom: 100,
+            slideshow: None,
         });
         let json = serde_json::to_value(&tab).unwrap();
         assert_eq!(json["overlay_photo"]["index"], 2);
+        assert!(json["overlay_photo"].get("slideshow").is_none());
+        if let Some(p) = tab.overlay_photo.as_mut() {
+            p.slideshow = Some(SlideshowStatus {
+                running: true,
+                interval_secs: 4,
+                index: 2,
+                count: 9,
+                shuffle: false,
+                looping: true,
+            });
+        }
+        let json = serde_json::to_value(&tab).unwrap();
+        let show = &json["overlay_photo"]["slideshow"];
+        assert_eq!(
+            (show["running"].as_bool(), show["loop"].as_bool()),
+            (Some(true), Some(true))
+        );
+        assert_eq!(show["interval_secs"], 4);
         // An older status without the field still reads.
         let old: BrowseTabStatus = serde_json::from_value(plain).unwrap();
         assert!(old.overlay_photo.is_none());

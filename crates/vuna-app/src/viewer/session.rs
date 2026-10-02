@@ -4,6 +4,7 @@
 
 use super::geometry::{Direction, Frame, Mode, Rect, Size, View, detail_piece, texture_box};
 use super::load::{FailKind, Failure, Key, Output, Stamp, Task};
+use super::slideshow::{self, Readiness};
 use super::{Clock, Engine, Lane, TEXTURE_EDGE, TEXTURE_PIXELS, Wake, preload_order, step};
 use slint::Image;
 use std::collections::HashMap;
@@ -53,6 +54,11 @@ pub struct Fading {
     /// How it was laid out when it left.
     pub view: View,
     pub since: Option<Instant>,
+    /// How long it takes to go.
+    pub len: Duration,
+    /// The slideshow's dissolve: the new picture fades in over it as it fades out (otherwise the
+    /// new one is simply there and only the edges of the old one fade).
+    pub cross: bool,
 }
 
 /// A sharper piece of the zoomed picture, drawn over the main one.
@@ -91,6 +97,9 @@ pub struct Session {
     stamps: HashMap<PathBuf, Option<Stamp>>,
     /// What the engine was last asked for, so that it is only asked again when it changes.
     last_plan: Vec<Key>,
+    /// The photo a slideshow shows next, decoded ahead with the neighbours (in a shuffled show
+    /// it is rarely one of them).
+    ahead: Option<usize>,
     /// When the picture was asked for.
     pub since: Instant,
     /// The last zoom, pan or resize.
@@ -133,6 +142,9 @@ pub struct Layout {
     /// The texture is drawn at least this many times larger than its own pixels: crisp pixels
     /// are better than a blur.
     pub pixelated: bool,
+    /// A slideshow's dissolve: how opaque the new picture is (the old one is drawn under it, at
+    /// full strength where the new one covers it).
+    pub cross: Option<f32>,
 }
 
 impl Session {
@@ -154,6 +166,7 @@ impl Session {
             stamp: None,
             stamps: HashMap::new(),
             last_plan: Vec::new(),
+            ahead: None,
             since: now,
             changed: now,
             idle: false,
@@ -182,7 +195,11 @@ impl Session {
     /// The file's own stamp and the neighbours', read now.
     fn restamp(&mut self) {
         self.stamps.clear();
-        for i in preload_order(self.index, self.list.len(), self.direction) {
+        let ahead = self.ahead.filter(|&a| a < self.list.len());
+        for i in preload_order(self.index, self.list.len(), self.direction)
+            .into_iter()
+            .chain(ahead)
+        {
             let p = self.list[i].clone();
             let stamp = Stamp::of(&p);
             self.stamps.insert(p, stamp);
@@ -210,10 +227,88 @@ impl Session {
             source: s.source,
             view: self.view,
             since: None,
+            len: FADE,
+            cross: false,
         });
-        self.fading = leaving.or_else(|| self.fading.take().map(|f| Fading { since: None, ..f }));
+        self.fading = leaving.or_else(|| {
+            self.fading.take().map(|f| Fading {
+                since: None,
+                len: FADE,
+                cross: false,
+                ..f
+            })
+        });
         self.index = to;
         self.start_over(now);
+    }
+
+    /// The slideshow's move to photo `to`: the picture on screen dissolves into it over `len`.
+    pub fn go_cross(&mut self, to: usize, now: Instant, len: Duration) {
+        self.go(to, now);
+        if let Some(f) = &mut self.fading {
+            f.len = len;
+            f.cross = true;
+        }
+    }
+
+    /// A slideshow's dissolve is under way.
+    pub fn cross_fading(&self) -> bool {
+        self.fading
+            .as_ref()
+            .is_some_and(|f| f.cross && f.since.is_some())
+    }
+
+    /// The slideshow will show photo `i` next: it is decoded ahead with the neighbours.
+    pub fn set_ahead(&mut self, i: Option<usize>) {
+        let i = i.filter(|&i| i < self.list.len() && i != self.index);
+        if i == self.ahead {
+            return;
+        }
+        self.ahead = i;
+        if let Some(p) = i.map(|i| self.list[i].clone())
+            && !self.stamps.contains_key(&p)
+        {
+            let stamp = Stamp::of(&p);
+            self.stamps.insert(p, stamp);
+        }
+    }
+
+    /// Whether photo `i` could be shown now: decoded for the window as it is (the very texture
+    /// the viewer would ask for), still being decoded, or not to be shown at all.
+    pub fn readiness(&self, i: usize, env: &Env) -> Readiness {
+        let Some(path) = self.list.get(i) else {
+            return Readiness::Unusable;
+        };
+        let Some(stamp) = self.stamps.get(path).copied().flatten() else {
+            // Not there (gone, or its drive is out), or not looked at yet: unusable once looked
+            // at, else it is about to be (see `set_ahead`).
+            return if self.stamps.contains_key(path) {
+                Readiness::Unusable
+            } else {
+                Readiness::Pending
+            };
+        };
+        let (w, h) = Self::tex_box(env);
+        let key = Key {
+            path: path.clone(),
+            stamp,
+            task: Task::View { w, h },
+        };
+        match env.engine.get(&key).as_deref() {
+            None => Readiness::Pending,
+            Some(Output::Still(_)) => Readiness::Ready { animation: None },
+            Some(Output::Anim(anim)) => Readiness::Ready {
+                animation: Some(Clock::cycle_of(&anim.delays)),
+            },
+            Some(Output::Failed(_) | Output::Hint { .. } | Output::Detail { .. }) => {
+                Readiness::Unusable
+            }
+        }
+    }
+
+    /// How long one play through of the animation on screen takes.
+    pub fn animation_length(&self) -> Option<Duration> {
+        self.play.as_ref().map(|p| p.clock.cycle())
     }
 
     /// What a photo that was just put in front starts with: its own view, no old picture state.
@@ -594,7 +689,7 @@ impl Session {
     fn plan_and_want(&mut self, env: &Env, detail: Option<Rect>) {
         let tex_box = Self::tex_box(env);
         let stamps = &self.stamps;
-        let plan = plan(
+        let mut plan = plan(
             &self.list,
             self.index,
             self.direction,
@@ -602,6 +697,27 @@ impl Session {
             tex_box,
             detail,
         );
+        if let Some(path) = self.ahead.and_then(|i| self.list.get(i))
+            && let Some(stamp) = stamps.get(path).copied().flatten()
+        {
+            let key = Key {
+                path: path.clone(),
+                stamp,
+                task: Task::View {
+                    w: tex_box.0,
+                    h: tex_box.1,
+                },
+            };
+            if !plan.iter().any(|(k, _)| *k == key) {
+                // Right after the photo on screen: it is the one wanted next.
+                let current = self.list.get(self.index);
+                let at = plan
+                    .iter()
+                    .position(|(k, _)| Some(&k.path) != current)
+                    .unwrap_or(plan.len());
+                plan.insert(at, (key, Lane::Main));
+            }
+        }
         let keys: Vec<Key> = plan.iter().map(|(k, _)| k.clone()).collect();
         if keys != self.last_plan {
             env.engine.want(env.owner, env.wake, &plan);
@@ -686,8 +802,12 @@ impl Session {
 
     /// Where everything is drawn now.
     pub fn layout(&self, env: &Env) -> Layout {
+        let fade = self.fade_layout(env);
         let mut out = Layout {
-            fade: self.fade_layout(env),
+            fade,
+            cross: fade
+                .filter(|_| self.fading.as_ref().is_some_and(|f| f.cross))
+                .map(|(_, old)| 1.0 - old),
             ..Layout::default()
         };
         let Some((w, h)) = self.display_size() else {
@@ -733,11 +853,16 @@ impl Session {
         let opacity = match fading.since {
             None => 1.0,
             Some(since) => {
-                let t = env.now.saturating_duration_since(since).as_secs_f32() / FADE.as_secs_f32();
+                let t = env.now.saturating_duration_since(since).as_secs_f32()
+                    / fading.len.as_secs_f32().max(f32::EPSILON);
                 if t >= 1.0 {
                     return None;
                 }
-                1.0 - t
+                if fading.cross {
+                    1.0 - slideshow::ease(t)
+                } else {
+                    1.0 - t
+                }
             }
         };
         let old = Frame {
@@ -753,8 +878,8 @@ impl Session {
         if self
             .fading
             .as_ref()
-            .and_then(|f| f.since)
-            .is_some_and(|s| now.saturating_duration_since(s) >= FADE)
+            .and_then(|f| Some((f.since?, f.len)))
+            .is_some_and(|(s, len)| now.saturating_duration_since(s) >= len)
         {
             self.fading = None;
             self.bump();
@@ -1144,6 +1269,118 @@ mod tests {
         assert!(s.layout(&done).fade.is_none());
         s.end_fade(done.now);
         assert!(s.fading.is_none());
+    }
+
+    #[test]
+    fn the_slideshow_dissolves_over_its_own_length_with_an_eased_cross_fade() {
+        let now = Instant::now();
+        let wake: super::super::Wake = Arc::new(|| {});
+        let env = env(&wake, now);
+        let mut s = session(3, 0);
+        s.shown = Some(Shown {
+            key: Key {
+                path: PathBuf::from("/p/000.jpg"),
+                stamp: Stamp {
+                    size: 1,
+                    mtime_ns: 1,
+                },
+                task: Task::View { w: 10, h: 10 },
+            },
+            image: thumb(),
+            tex: (480, 270),
+            source: (1920, 1080),
+        });
+        let len = Duration::from_millis(400);
+        s.go_cross(1, now, len);
+        // Nothing of the new photo yet: the old one whole, the new one not drawn.
+        assert!(!s.cross_fading());
+        assert_eq!(s.layout(&env).cross, Some(0.0));
+        s.start_fade(now);
+        assert!(s.cross_fading());
+        let (mut last_old, mut last_new) = (1.0f32, 0.0f32);
+        for ms in (0..400).step_by(16) {
+            let at = Env {
+                now: now + Duration::from_millis(ms),
+                ..env
+            };
+            let l = s.layout(&at);
+            let (_, old) = l.fade.expect("still dissolving");
+            let new = l.cross.expect("a cross fade");
+            assert!(old <= last_old && new >= last_new, "at {ms} ms");
+            assert!((old + new - 1.0).abs() < 1e-5);
+            (last_old, last_new) = (old, new);
+        }
+        // Past the old 160 ms fade it is still going, and over at its own length.
+        let mid = Env {
+            now: now + Duration::from_millis(200),
+            ..env
+        };
+        assert!(s.layout(&mid).cross.is_some_and(|c| (c - 0.5).abs() < 1e-3));
+        s.end_fade(mid.now);
+        assert!(s.fading.is_some());
+        let done = Env {
+            now: now + len,
+            ..env
+        };
+        assert!(s.layout(&done).fade.is_none() && s.layout(&done).cross.is_none());
+        s.end_fade(done.now);
+        assert!(s.fading.is_none());
+    }
+
+    #[test]
+    fn a_move_by_hand_during_a_dissolve_is_the_usual_quick_change() {
+        let now = Instant::now();
+        let mut s = session(4, 0);
+        s.fading = Some(Fading {
+            image: thumb(),
+            source: (10, 10),
+            view: View::default(),
+            since: Some(now),
+            len: Duration::from_millis(400),
+            cross: true,
+        });
+        s.go(2, now);
+        let f = s
+            .fading
+            .as_ref()
+            .expect("the old picture stays until the new one is there");
+        assert!(!f.cross && f.len == FADE && f.since.is_none());
+    }
+
+    #[test]
+    fn the_photo_a_slideshow_shows_next_is_decoded_right_after_the_one_on_screen() {
+        let dir = tempfile::tempdir().expect("dir");
+        let files: Vec<PathBuf> = (0..6)
+            .map(|i| {
+                let p = dir.path().join(format!("{i}.jpg"));
+                std::fs::write(&p, b"x").expect("write");
+                p
+            })
+            .collect();
+        let mut s = Session::new(Arc::new(files), 0, Instant::now());
+        s.set_ahead(Some(4));
+        let wake: super::super::Wake = Arc::new(|| {});
+        let env = env(&wake, Instant::now());
+        // Not decoded yet.
+        assert_eq!(s.readiness(4, &env), Readiness::Pending);
+        s.plan_and_want(&env, None);
+        let names: Vec<String> = s.last_plan.iter().map(|k| file_name_of(&k.path)).collect();
+        assert_eq!(names, ["0.jpg", "0.jpg", "4.jpg", "1.jpg"]);
+        // The photo on screen is not "ahead", and a gone file cannot be shown.
+        s.set_ahead(Some(0));
+        assert_eq!(s.ahead, None);
+        assert_eq!(s.readiness(99, &env), Readiness::Unusable);
+        std::fs::remove_file(dir.path().join("5.jpg")).expect("remove");
+        s.set_ahead(Some(5));
+        assert_eq!(s.readiness(5, &env), Readiness::Unusable);
+        super::super::engine().release(7);
+    }
+
+    fn file_name_of(p: &Path) -> String {
+        p.file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("")
+            .to_string()
     }
 
     #[test]

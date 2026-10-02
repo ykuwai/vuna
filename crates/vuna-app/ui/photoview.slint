@@ -13,6 +13,7 @@ import { IconButton } from "controls.slint";
 import { RoundIconButton, PillButton, PillKind } from "buttons.slint";
 import { Tip, KeyHints } from "tip.slint";
 import { PhotoPanel, PhotoRow } from "photopanel.slint";
+import { SlideshowState, SlideshowPlate } from "slideshow.slint";
 
 export { PhotoRow }
 
@@ -133,13 +134,20 @@ component PhotoView inherits Rectangle {
     // The picture's scale about the middle of the viewer (the overlay grows it while fading in).
     in property <float> pic-scale: 1;
     // The pointer is over the arrows or the bar (it keeps them up).
-    out property <bool> hovered: bar-ta.has-hover || prev-arrow.hovered || next-arrow.hovered || close-button.hovered || tab-button.hovered;
+    out property <bool> hovered: bar-ta.has-hover || prev-arrow.hovered || next-arrow.hovered || close-button.hovered || tab-button.hovered || slides.menu-hovered;
     callback focus-keys;
     // Right click on the viewer, in window coordinates.
     callback menu(length, length);
 
     background: root.overlay-mode ? Theme.video.transparentize(6%) : Theme.video;
     clip: true;
+
+    // The slideshow's menu goes with the bar.
+    changed chrome => {
+        if !self.chrome {
+            SlideshowState.menu-open = false;
+        }
+    }
 
     // The viewer's size is what the picture is laid out for.
     changed width => {
@@ -179,6 +187,23 @@ component PhotoView inherits Rectangle {
             image-fit: fill;
             opacity: PhotoState.old-opacity;
         }
+        // The slideshow's dissolve: where the new picture covers the old one, the old one stays
+        // whole under it, so the two mix without the screen dimming in between.
+        if PhotoState.has-old && SlideshowState.cross: Rectangle {
+            x: PhotoState.x;
+            y: PhotoState.y;
+            width: PhotoState.w;
+            height: PhotoState.h;
+            clip: true;
+            Image {
+                x: PhotoState.old-x - PhotoState.x;
+                y: PhotoState.old-y - PhotoState.y;
+                width: PhotoState.old-w;
+                height: PhotoState.old-h;
+                source: PhotoState.old-image;
+                image-fit: fill;
+            }
+        }
         if PhotoState.has-image: Image {
             x: PhotoState.x;
             y: PhotoState.y;
@@ -187,6 +212,7 @@ component PhotoView inherits Rectangle {
             source: PhotoState.image;
             image-fit: fill;
             image-rendering: PhotoState.pixelated ? ImageRendering.pixelated : ImageRendering.smooth;
+            opacity: SlideshowState.cross ? SlideshowState.mix : 1;
             animate x, y, width, height { duration: PhotoState.glide ? 140ms : 0ms; easing: Ease.standard; }
         }
         if PhotoState.has-detail: Image {
@@ -253,6 +279,14 @@ component PhotoView inherits Rectangle {
                     PhotoState.backdrop-clicked(self.down-on-backdrop, on-backdrop(self.mouse-x, self.mouse-y), self.dragged, PhotoState.can-pan || PhotoState.mode == 3);
                 }
             }
+        }
+    }
+
+    // A click beside the slideshow's menu closes it.
+    if SlideshowState.menu-open: TouchArea {
+        clicked => {
+            SlideshowState.menu-open = false;
+            root.focus-keys();
         }
     }
 
@@ -558,6 +592,12 @@ component PhotoView inherits Rectangle {
                             root.focus-keys();
                         }
                     }
+                }
+            }
+            // The slideshow: start, pause, stop, and the time per photo.
+            slides := SlideshowPlate {
+                focus-keys => {
+                    root.focus-keys();
                 }
             }
             // The rest: play or pause an animation, copy, show in the folder, full screen.

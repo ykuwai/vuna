@@ -191,7 +191,9 @@ fn perform(app: &mut App, action: Action) {
         A::PhotoPanDown => app.photo_pan_key(0.0, 1.0),
         A::PhotoPanLeft => app.photo_pan_key(-1.0, 0.0),
         A::PhotoPanRight => app.photo_pan_key(1.0, 0.0),
-        A::PhotoPlay => app.photo_toggle_play(),
+        // While a slideshow is on, K pauses it; otherwise it plays or pauses an animation.
+        A::PhotoPlay => app.photo_play_key(),
+        A::PhotoSlideshow => app.slideshow_toggle(),
         A::PhotoCopy => app.photo_copy(),
         A::PhotoOpenExternal => app.photo_open_external(),
         A::PhotoReveal => app.photo_reveal(),
@@ -294,9 +296,14 @@ fn escape(app: &mut App) -> bool {
         ui.set_prefs_open(false);
     } else if ui.get_shortcuts_open() {
         ui.set_shortcuts_open(false);
+    } else if app.slideshow_menu_open() {
+        // The slideshow's interval menu, over the viewer's bar.
+        app.slideshow_menu_close();
     } else if let Some(step) = app.viewer_escape() {
-        // The photo viewer: leave full screen, close the overlay, close a photo tab.
+        // The photo viewer: stop the slideshow, leave full screen, close the overlay, close a
+        // photo tab.
         match step {
+            Escape::StopSlideshow => app.slideshow_stop(),
             Escape::LeaveFullscreen => app.toggle_fullscreen(),
             Escape::CloseOverlay => {
                 app.close_overlay();

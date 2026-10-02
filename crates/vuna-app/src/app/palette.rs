@@ -75,6 +75,8 @@ named_enum! {
         AiOff = "ai-off",
         PhotoNamesOn = "photo-names-on",
         PhotoNamesOff = "photo-names-off",
+        SlideshowStart = "slideshow-start",
+        SlideshowStop = "slideshow-stop",
     }
 }
 
@@ -117,6 +119,7 @@ impl PaletteCommand {
             Self::Forward => A::HistoryForward,
             Self::CloseTab => A::CloseTab,
             Self::ReopenTab => A::ReopenTab,
+            Self::SlideshowStart | Self::SlideshowStop => A::PhotoSlideshow,
             _ => return None,
         })
     }
@@ -386,6 +389,8 @@ impl App {
             C::AiOff => ai_on,
             C::PhotoNamesOn => !self.photo_names(),
             C::PhotoNamesOff => self.photo_names(),
+            C::SlideshowStart => self.viewer_front() && !self.slideshow_on(),
+            C::SlideshowStop => self.slideshow_on(),
             // Always on offer.
             C::OpenFile
             | C::Home
@@ -556,6 +561,12 @@ impl App {
             C::AutoplayOff => self.set_autoplay(false),
             C::PhotoNamesOn => self.set_photo_names(true),
             C::PhotoNamesOff => self.set_photo_names(false),
+            C::SlideshowStart => {
+                if !self.slideshow_on() {
+                    self.slideshow_start();
+                }
+            }
+            C::SlideshowStop => self.slideshow_stop(),
             // Like the keys, these show the controls for a moment.
             C::Sidebar => {
                 self.last_key = Instant::now();

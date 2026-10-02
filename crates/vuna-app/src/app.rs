@@ -35,6 +35,7 @@ mod search;
 mod shortcuts;
 mod sibling_thumbs;
 mod sleep;
+mod slideshow;
 mod tabcard;
 mod tabs;
 
@@ -175,6 +176,8 @@ pub struct App {
     photo_timer: slint::Timer,
     /// Lets go of the overlay's session when its fade-out is over.
     overlay_timer: slint::Timer,
+    /// The viewer's slideshow (see `app/slideshow.rs`).
+    slides: slideshow::Slides,
     /// When the window last became the active one (a click that only focuses it is not for the
     /// viewer).
     window_activated: std::cell::Cell<Option<Instant>>,
@@ -356,6 +359,7 @@ impl App {
             photo_presented: Default::default(),
             photo_timer: slint::Timer::default(),
             overlay_timer: slint::Timer::default(),
+            slides: Default::default(),
             window_activated: Default::default(),
             photo_overlay: None,
             photo_panel: {
@@ -662,6 +666,7 @@ impl App {
                                 index: s.index,
                                 count: s.len(),
                                 zoom: s.percent,
+                                slideshow: self.slideshow_status(t.id),
                             })
                         }),
                         list: t.list_status(),

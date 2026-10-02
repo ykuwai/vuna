@@ -91,7 +91,9 @@ enum State {
         due: Instant,
     },
     /// The time is up but the next photo is still being decoded; the decoder's wake comes next.
-    Waiting,
+    Waiting {
+        on: usize,
+    },
     Paused {
         left: Duration,
     },
@@ -157,7 +159,7 @@ impl Slideshow {
     pub fn phase(&self) -> Phase {
         match self.state {
             State::Stopped => Phase::Stopped,
-            State::Running { .. } | State::Waiting => Phase::Running,
+            State::Running { .. } | State::Waiting { .. } => Phase::Running,
             State::Paused { .. } => Phase::Paused,
             State::Transitioning { .. } => Phase::Transitioning,
         }
@@ -172,7 +174,7 @@ impl Slideshow {
     pub fn is_running(&self) -> bool {
         matches!(
             self.state,
-            State::Running { .. } | State::Waiting | State::Transitioning { .. }
+            State::Running { .. } | State::Waiting { .. } | State::Transitioning { .. }
         )
     }
 
@@ -205,7 +207,7 @@ impl Slideshow {
             State::Running { due } => State::Paused {
                 left: due.saturating_duration_since(now),
             },
-            State::Waiting => State::Paused {
+            State::Waiting { .. } => State::Paused {
                 left: Duration::ZERO,
             },
             State::Transitioning { since, dwell } => State::Paused {
@@ -255,13 +257,16 @@ impl Slideshow {
         match self.state {
             State::Running { due } => Some(due),
             State::Transitioning { since, .. } => Some(since + CROSSFADE),
-            State::Stopped | State::Waiting | State::Paused { .. } => None,
+            State::Stopped | State::Waiting { .. } | State::Paused { .. } => None,
         }
     }
 
     /// The photo that comes next as far as the order goes (it may still turn out unreadable), for
-    /// the viewer to decode ahead.
+    /// the viewer to decode ahead. While waiting, the one waited for.
     pub fn upcoming(&self, is_video: &dyn Fn(usize) -> bool) -> Option<usize> {
+        if let State::Waiting { on } = self.state {
+            return Some(on);
+        }
         if !self.is_on() {
             return None;
         }
@@ -293,7 +298,7 @@ impl Slideshow {
                 Step::Settled
             }
             State::Running { due } if now < due => Step::Idle,
-            State::Running { .. } | State::Waiting => {
+            State::Running { .. } | State::Waiting { .. } => {
                 let step = if self.settings.shuffle {
                     self.next_shuffled(ready, is_video)
                 } else {
@@ -308,8 +313,8 @@ impl Slideshow {
                         };
                         Step::Advance(to)
                     }
-                    Found::Wait => {
-                        self.state = State::Waiting;
+                    Found::Wait(on) => {
+                        self.state = State::Waiting { on };
                         Step::Wait
                     }
                     Found::End => {
@@ -341,7 +346,7 @@ impl Slideshow {
             }
             match ready(i) {
                 Readiness::Ready { animation } => return Found::Photo(i, animation),
-                Readiness::Pending => return Found::Wait,
+                Readiness::Pending => return Found::Wait(i),
                 Readiness::Unusable => continue,
             }
         }
@@ -381,7 +386,7 @@ impl Slideshow {
                     self.bag.pop();
                     return Found::Photo(i, animation);
                 }
-                Readiness::Pending => return Found::Wait,
+                Readiness::Pending => return Found::Wait(i),
                 Readiness::Unusable => {
                     self.bag.pop();
                 }
@@ -406,7 +411,7 @@ impl Slideshow {
 
 enum Found {
     Photo(usize, Option<Duration>),
-    Wait,
+    Wait(usize),
     End,
     Nothing,
 }
@@ -523,6 +528,7 @@ mod tests {
         assert_eq!(s.poll(t0 + secs(4), &pending, &no_video), Step::Wait);
         // No timer to set: the decoder's wake comes next. The photo stays meanwhile.
         assert_eq!(s.next_due(), None);
+        assert_eq!(s.upcoming(&no_video), Some(1));
         assert_eq!(s.current(), 0);
         assert_eq!(s.phase(), Phase::Running);
         assert!(s.is_running());
@@ -559,6 +565,38 @@ mod tests {
         all.start(0, 6, None, t0);
         assert_eq!(all.upcoming(&video), Some(1));
         assert_eq!(all.poll(t0 + secs(4), &ready, &video), Step::Advance(1));
+    }
+
+    #[test]
+    fn past_an_unreadable_photo_the_one_after_is_decoded_and_waited_for() {
+        let t0 = Instant::now();
+        for shuffle in [false, true] {
+            let mut s = Slideshow::new(settings(shuffle, true), 2);
+            s.start(0, 3, None, t0);
+            let first = s.upcoming(&no_video).expect("one");
+            let other = 3 - first;
+            let state = |i: usize| {
+                if i == first {
+                    Readiness::Unusable
+                } else {
+                    Readiness::Pending
+                }
+            };
+            assert_eq!(s.poll(t0 + secs(4), &state, &no_video), Step::Wait);
+            // The viewer is told to decode the one after the unreadable photo.
+            assert_eq!(s.upcoming(&no_video), Some(other));
+            let decoded = |i: usize| {
+                if i == first {
+                    Readiness::Unusable
+                } else {
+                    Readiness::Ready { animation: None }
+                }
+            };
+            assert_eq!(
+                s.poll(t0 + secs(5), &decoded, &no_video),
+                Step::Advance(other)
+            );
+        }
     }
 
     #[test]
@@ -637,7 +675,10 @@ mod tests {
         let mut s = Slideshow::new(settings(true, true), 11);
         s.start(0, 9, None, t0);
         let ahead = s.upcoming(&no_video).expect("one");
-        assert_eq!(s.poll(t0 + secs(4), &ready, &no_video), Step::Advance(ahead));
+        assert_eq!(
+            s.poll(t0 + secs(4), &ready, &no_video),
+            Step::Advance(ahead)
+        );
     }
 
     #[test]

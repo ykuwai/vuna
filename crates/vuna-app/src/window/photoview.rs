@@ -2,7 +2,7 @@
 //! the buttons of its arrows and bar. Each one forwards to a method of `App` (`app/photo_view.rs`).
 
 use crate::app::App;
-use crate::{AppWindow, PhotoState};
+use crate::{AppWindow, PhotoState, SlideshowState};
 use slint::ComponentHandle;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -39,4 +39,16 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     on!(app, st.on_panel_pick, |a, index| a
         .photo_panel_pick(index.max(0) as usize));
     on!(app, st.on_resized, |a, w, h| a.photo_resized(w, h));
+
+    let ss = ui.global::<SlideshowState>();
+    app.borrow().slideshow_publish();
+    on!(app, ss.on_toggle, |a| a.slideshow_toggle());
+    on!(app, ss.on_pause, |a| a.slideshow_pause_toggle());
+    on!(app, ss.on_pick_secs, |a, secs| a
+        .slideshow_set_secs(secs.max(0) as u32));
+    on!(app, ss.on_set_looping, |a, on| a.slideshow_set_looping(on));
+    on!(app, ss.on_set_shuffle, |a, on| a.slideshow_set_shuffle(on));
+    on!(app, ss.on_set_fullscreen, |a, on| a
+        .slideshow_set_fullscreen(on));
+    on!(app, ss.on_frame_tick, |a| a.photo_frame());
 }

@@ -127,6 +127,7 @@ impl App {
                     &self.video_shown(),
                     crate::browse::TabRef::Video(self.active),
                 ),
+            slideshow: self.slideshow_on(),
         };
         match opening::escape(front) {
             opening::Escape::Pass => None,
@@ -170,7 +171,17 @@ impl App {
             index: s.index,
             count: s.len(),
             zoom: s.percent,
+            slideshow: self.slideshow_status(self.live_overlay()?.id),
         })
+    }
+
+    /// The id the viewer in front asks the engine under: the overlay's (while it takes input), or
+    /// the photo tab's.
+    pub(super) fn viewer_owner(&self) -> Option<u32> {
+        if let Some(o) = &self.photo_overlay {
+            return o.life.accepts_input().then_some(o.id);
+        }
+        self.photo_mode().then(|| self.tab().id)
     }
 
     // ---- opening ----
@@ -807,6 +818,7 @@ impl App {
     pub(super) fn photo_sync(&mut self) {
         self.overlay_tick();
         self.close_stale_overlay();
+        self.slideshow_step();
         let front = (!self.showing_home).then_some(self.active);
         let overlay = self.photo_overlay.is_some();
         if !overlay && self.tabs.iter().all(|t| !t.is_photo()) {
@@ -871,12 +883,18 @@ impl App {
             wake
         };
         self.sync_photo_panel();
+        // A slideshow's dissolve is drawn frame by frame without the rest of the window's sync.
+        let dissolving = self.front_session().is_some_and(Session::cross_fading);
         match wake {
             Some(after) => {
                 let weak = self.ui.clone();
                 self.photo_timer
                     .start(slint::TimerMode::SingleShot, after, move || {
-                        super::notify::tick(&weak)
+                        if dissolving {
+                            super::slideshow::frame(&weak);
+                        } else {
+                            super::notify::tick(&weak);
+                        }
                     });
             }
             None => self.photo_timer.stop(),
@@ -962,6 +980,7 @@ fn present(ui: &AppWindow, s: &Session, env: &Env, pictures: bool) {
     st.set_y(y);
     st.set_w(layout.main.w);
     st.set_h(layout.main.h);
+    super::slideshow::present_dissolve(ui, layout.cross);
     st.set_pixelated(layout.pixelated);
     match layout.fade {
         Some((rect, opacity)) => {

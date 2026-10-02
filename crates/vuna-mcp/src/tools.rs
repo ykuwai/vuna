@@ -10,7 +10,7 @@ use args::{
     AddBookmarkArgs, AudioArgs, MuteArgs, OpenArgs, SearchArgs, SeekArgs, SpeedArgs, SubtitleArgs,
     TabArgs, VolumeArgs,
 };
-use json::{bookmark_json, hit_json, tab_json};
+use json::{bookmark_json, hit_json, photo_json, tab_json};
 use rmcp::handler::server::{router::tool::ToolRouter, wrapper::Parameters};
 use rmcp::model::{CallToolResult, ContentBlock, Implementation, ServerCapabilities, ServerConfig};
 use rmcp::{ServerHandler, tool, tool_handler, tool_router};
@@ -99,7 +99,9 @@ impl VunaServer {
         position and duration (seconds and `12:34` text), paused, speed, volume, mute, the \
         subtitle and audio tracks (available and selected) and the chapters. A tab that shows photos \
         has kind `photo` and gives the `path`, the `index` and `count` in its folder and the `zoom` \
-        in percent. `browse_tabs` lists the \
+        in percent; while a slideshow is on, `slideshow` says whether it is `running` (false when \
+        paused), its `interval_secs`, `shuffle`, `loop`, and the `index` and `count` it is at. \
+        `browse_tabs` lists the \
         tabs that show a page instead of a video (kind `browse`, `page` `home`, `library`, \
         `history`, `favorites`, `duplicates`, `folder`, `playlist` or `search`, and the location; \
         a photo floating over the page has its fields in `overlay_photo`). vuna can have several windows: every \
@@ -130,13 +132,7 @@ impl VunaServer {
                             "location": b.location,
                         });
                         if let Some(photo) = &b.overlay_photo {
-                            tab["overlay_photo"] = json!({
-                                "kind": "photo",
-                                "path": photo.path.display().to_string(),
-                                "index": photo.index,
-                                "count": photo.count,
-                                "zoom": photo.zoom,
-                            });
+                            tab["overlay_photo"] = photo_json(photo);
                         }
                         tab
                     })

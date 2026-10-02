@@ -1,0 +1,216 @@
+// The photo viewer's slideshow (photo-design.md 7.3, stage 7): its state as Rust keeps it, and the
+// plate in the viewer's bar with the button and the menu of intervals over it.
+//
+// Rust (`app/slideshow.rs`) runs the show and writes `SlideshowState`; the settings rows in
+// Settings, Photos read and change the same properties.
+
+import { Theme, Ease } from "theme.slint";
+import { Icon, Icons } from "icons.slint";
+import { IconButton } from "controls.slint";
+import { ClickArea } from "buttons.slint";
+import { Tip, KeyHints } from "tip.slint";
+
+export global SlideshowState {
+    // 0 stopped, 1 running (moving on by itself or dissolving), 2 paused.
+    in property <int> phase;
+    // The settings: seconds per photo, start over after the last one, shuffled, full screen.
+    in property <int> secs: 4;
+    in property <bool> looping: true;
+    in property <bool> shuffle;
+    in property <bool> fullscreen;
+    // The menu of intervals over the bar.
+    in-out property <bool> menu-open;
+    // A dissolve from one photo to the next, drawn by Rust frame by frame: how opaque the new
+    // picture is (the old one stays whole under it where it covers it).
+    in property <bool> cross;
+    in property <float> mix: 1;
+
+    out property <[int]> choices: [2, 3, 4, 5, 8, 10, 15];
+    // Said over the window.
+    out property <string> started: @tr("Slideshow");
+    out property <string> ended: @tr("The slideshow reached the last photo");
+    out property <string> nothing: @tr("There are no other photos to show");
+
+    callback toggle;
+    callback pause;
+    callback pick-secs(int);
+    callback set-looping(bool);
+    callback set-shuffle(bool);
+    callback set-fullscreen(bool);
+    // A frame of the dissolve is due.
+    callback frame-tick;
+}
+
+// "4 s" in the bar: opens the menu of intervals.
+component IntervalButton inherits Rectangle {
+    in property <bool> open;
+    callback clicked;
+    out property <bool> hovered: ta.has-hover;
+    width: label.preferred-width + 28px;
+    height: 40px;
+    Rectangle {
+        x: 4px;
+        y: 4px;
+        width: parent.width - 8px;
+        height: parent.height - 8px;
+        border-radius: self.height / 2;
+        background: ta.pressed || root.open ? Theme.over-pressed : ta.has-hover ? Theme.over-hover : Theme.over-clear;
+        animate background { duration: Theme.quick; easing: Ease.standard; }
+    }
+    label := Text {
+        text: @tr("{} s", SlideshowState.secs);
+        color: Theme.over-time;
+        font-size: Theme.font-label;
+        font-weight: 500;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    ta := ClickArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => {
+            root.clicked();
+        }
+    }
+    Tip {
+        hover: ta.has-hover && !root.open;
+        pressed: ta.pressed;
+        text: @tr("Time per photo");
+        side: 1;
+    }
+}
+
+// One interval in the menu, with a check on the one in use.
+component IntervalRow inherits Rectangle {
+    in property <int> secs;
+    in property <bool> selected;
+    callback picked;
+    height: 36px;
+    border-radius: Theme.radius-control;
+    background: ta.has-hover ? Theme.over-row-hover : transparent;
+    animate background { duration: Theme.quick; }
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: Theme.pad-control;
+        spacing: Theme.gap-l;
+        Rectangle {
+            width: 20px;
+            Icon {
+                visible: root.selected;
+                source: Icons.check;
+                size: 18px;
+                colorize: Theme.accent;
+            }
+        }
+        Text {
+            horizontal-stretch: 1;
+            text: @tr("{} seconds", root.secs);
+            color: root.selected ? Theme.over-text : Theme.over-text-soft;
+            font-weight: root.selected ? 600 : 400;
+            font-size: Theme.font-label;
+            vertical-alignment: center;
+        }
+    }
+    ta := ClickArea {
+        clicked => {
+            root.picked();
+        }
+    }
+}
+
+// The plate in the viewer's bar: start (or pause and go on), stop while it is on, and the
+// interval with its menu above the plate.
+export component SlideshowPlate inherits Rectangle {
+    callback focus-keys;
+    // The pointer is on the menu, which is outside the bar (it keeps the bar up).
+    out property <bool> menu-hovered: SlideshowState.menu-open && menu-ta.has-hover;
+    property <bool> on: SlideshowState.phase != 0;
+
+    horizontal-stretch: 0;
+    preferred-width: row.preferred-width + 8px;
+    border-radius: self.height / 2;
+    background: Theme.over-plate;
+
+    row := HorizontalLayout {
+        padding-left: 4px;
+        padding-right: 4px;
+        IconButton {
+            button-width: 48px;
+            icon: SlideshowState.phase == 0 ? Icons.slideshow : SlideshowState.phase == 2 ? Icons.play : Icons.pause;
+            icon-size: SlideshowState.phase == 0 ? 26px : 28px;
+            label: SlideshowState.phase == 0 ? @tr("Start the slideshow") : SlideshowState.phase == 2 ? @tr("Resume the slideshow") : @tr("Pause the slideshow");
+            key: SlideshowState.phase == 0 ? KeyHints.photo-slideshow : KeyHints.photo-play;
+            clicked => {
+                SlideshowState.menu-open = false;
+                if root.on {
+                    SlideshowState.pause();
+                } else {
+                    SlideshowState.toggle();
+                }
+                root.focus-keys();
+            }
+        }
+        if root.on: IconButton {
+            button-width: 44px;
+            icon: Icons.stop;
+            icon-size: 26px;
+            label: @tr("Stop the slideshow");
+            key: KeyHints.photo-slideshow;
+            clicked => {
+                SlideshowState.menu-open = false;
+                SlideshowState.toggle();
+                root.focus-keys();
+            }
+        }
+        IntervalButton {
+            open: SlideshowState.menu-open;
+            clicked => {
+                SlideshowState.menu-open = !SlideshowState.menu-open;
+                root.focus-keys();
+            }
+        }
+    }
+
+    // The menu of intervals, above the plate and aligned with its right end.
+    menu := Rectangle {
+        x: root.width - self.width;
+        y: -self.height - 10px;
+        width: 184px;
+        height: content.preferred-height;
+        visible: self.opacity > 0;
+        opacity: SlideshowState.menu-open ? 1 : 0;
+        animate opacity { duration: SlideshowState.menu-open ? Theme.show : Theme.hide; easing: SlideshowState.menu-open ? Ease.decelerate : Ease.accelerate; }
+        border-radius: Theme.radius-panel;
+        background: Theme.over-menu;
+        border-width: 1px;
+        border-color: Theme.over-row-hover;
+        drop-shadow-blur: 24px;
+        drop-shadow-color: Theme.over-shadow;
+
+        // Keeps clicks between the rows off the picture beneath.
+        menu-ta := TouchArea { }
+
+        content := VerticalLayout {
+            padding: 8px;
+            spacing: 2px;
+            HorizontalLayout {
+                padding-left: 10px;
+                height: 28px;
+                Text {
+                    text: @tr("Time per photo");
+                    color: Theme.over-text-muted;
+                    font-size: Theme.font-small;
+                    vertical-alignment: center;
+                }
+            }
+            for s in SlideshowState.choices: IntervalRow {
+                secs: s;
+                selected: s == SlideshowState.secs;
+                picked => {
+                    SlideshowState.pick-secs(s);
+                    SlideshowState.menu-open = false;
+                    root.focus-keys();
+                }
+            }
+        }
+    }
+}

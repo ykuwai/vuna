@@ -4,6 +4,7 @@
 mod ambient;
 mod app;
 mod appearance;
+mod awake;
 mod browse;
 mod chapter_thumbs;
 mod clipboard;
