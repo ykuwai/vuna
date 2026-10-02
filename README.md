@@ -187,6 +187,7 @@ Run the tests with `cargo test --workspace`. Test media is always synthetic, so 
 | `vuna-library` | Folder scanning, the SQLite database, fingerprints and duplicate detection |
 | `vuna-mcp` | The MCP server and the `vuna mcp` stdio bridge |
 | `vuna-image` | Pure Rust photo toolkit covering format detection, EXIF, decoding with orientation and ICC to sRGB, thumbnails, animation frames and HEIC (see [its README](crates/vuna-image/README.md)) |
+| `vuna-edit` | Pure Rust photo editing kept apart from the viewer, covering edit operations as data, undo and redo, rotate, flip, crop, straighten and safe saving. Depends on `vuna-image` only (D-110) |
 | `xtask` | The `cargo xtask` tasks above |
 
 The keyboard and the MCP server send the same `PlayerCommand`s, so an assistant controls the player through the same path as your keys. Design notes are in [docs/ja/architecture.md](docs/ja/architecture.md).

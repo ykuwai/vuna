@@ -1,0 +1,23 @@
+[package]
+name = "vuna-edit"
+description = "vuna's photo editing: edit operations as data, pure pixel transforms, undo and redo, safe saving. Pure Rust, no GUI, no mpv, no threads (D-110)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+vuna-image.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+# The PNG and WebP encoders (the same crate and licence as vuna-image's decoders). JPEG is
+# encoded through `vuna_image::encode_jpeg`.
+image = { version = "0.25", default-features = false, features = ["png", "webp"] }
+
+[dev-dependencies]
+serde_json.workspace = true
+tempfile.workspace = true
+
+[lints]
+workspace = true

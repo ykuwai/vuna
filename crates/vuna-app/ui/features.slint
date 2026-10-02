@@ -1,0 +1,8 @@
+// Which optional features this build and licence allow (D-110). Rust sets it when a window is
+// built and again when the licence changes; no screen reads it yet. Components that need to show
+// or hide an editing entry read this property and nothing else.
+
+export global Features {
+    // Whether any editing feature can be used. False until Rust says otherwise.
+    in property <bool> edit-available: false;
+}

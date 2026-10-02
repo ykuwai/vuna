@@ -1,0 +1,239 @@
+//! Writing a new file safely: the bytes go to a temporary name in the same directory, are
+//! flushed to disk, and only then appear under the final name. A crash leaves either nothing or
+//! a stray temporary file, never a half written picture. An existing file is never replaced.
+
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Write};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+static COUNTER: AtomicU64 = AtomicU64::new(0);
+
+/// Writes `bytes` to `dest`, which must not exist (`ErrorKind::AlreadyExists` otherwise, and
+/// the existing file is left alone). The directory of `dest` must exist.
+///
+/// The name appears in one step: a hard link from the finished temporary file, which fails if
+/// `dest` exists. On a file system without hard links (FAT, some network shares) the name is
+/// first reserved with an exclusive create and the temporary file is renamed over that empty
+/// reservation; there another process can see an empty file for an instant.
+pub fn write_new_file_atomic(dest: &Path, bytes: &[u8]) -> io::Result<()> {
+    let dir = dest
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let name = dest
+        .file_name()
+        .ok_or_else(|| io::Error::new(io::ErrorKind::InvalidInput, "no file name"))?
+        .to_string_lossy();
+
+    let (tmp, mut file) = create_temp(dir, &name)?;
+    let written = file.write_all(bytes).and_then(|()| file.sync_all());
+    drop(file);
+    if let Err(e) = written {
+        let _ = fs::remove_file(&tmp);
+        return Err(e);
+    }
+
+    let published = match fs::hard_link(&tmp, dest) {
+        Ok(()) => {
+            let _ = fs::remove_file(&tmp);
+            Ok(())
+        }
+        Err(e) if e.kind() == io::ErrorKind::AlreadyExists => Err(e),
+        Err(_) => reserve_and_rename(&tmp, dest),
+    };
+    if published.is_err() {
+        let _ = fs::remove_file(&tmp);
+        return published;
+    }
+    sync_dir(dir);
+    Ok(())
+}
+
+fn reserve_and_rename(tmp: &Path, dest: &Path) -> io::Result<()> {
+    OpenOptions::new().write(true).create_new(true).open(dest)?;
+    fs::rename(tmp, dest).inspect_err(|_| {
+        let _ = fs::remove_file(dest);
+    })
+}
+
+fn create_temp(dir: &Path, name: &str) -> io::Result<(PathBuf, File)> {
+    for _ in 0..100 {
+        let n = COUNTER.fetch_add(1, Ordering::Relaxed);
+        let tmp = dir.join(format!(".{name}.vuna-tmp-{}-{n}", std::process::id()));
+        match OpenOptions::new().write(true).create_new(true).open(&tmp) {
+            Ok(file) => return Ok((tmp, file)),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        }
+    }
+    Err(io::Error::new(
+        io::ErrorKind::AlreadyExists,
+        "no free temporary name",
+    ))
+}
+
+/// Makes the new directory entry durable. Best effort, and a no-op where directories cannot be
+/// opened for syncing (Windows).
+fn sync_dir(dir: &Path) {
+    #[cfg(unix)]
+    if let Ok(d) = File::open(dir) {
+        let _ = d.sync_all();
+    }
+    #[cfg(not(unix))]
+    let _ = dir;
+}
+
+/// The name of the `n`th edited copy of a picture called `stem`: `IMG_1234-edited.jpg`, then
+/// `IMG_1234-edited-2.jpg`, `-edited-3`. A stem that already ends in `-edited` or `-edited-N`
+/// (the picture is itself a copy) is not extended again.
+pub fn edited_file_name(stem: &str, extension: &str, n: u32) -> String {
+    let base = strip_edited_suffix(stem);
+    let tail = if n <= 1 {
+        "-edited".to_string()
+    } else {
+        format!("-edited-{n}")
+    };
+    format!("{base}{tail}.{extension}")
+}
+
+fn strip_edited_suffix(stem: &str) -> &str {
+    if let Some(s) = stem.strip_suffix("-edited") {
+        return s;
+    }
+    if let Some((s, n)) = stem.rsplit_once("-edited-")
+        && !n.is_empty()
+        && n.bytes().all(|c| c.is_ascii_digit())
+    {
+        return s;
+    }
+    stem
+}
+
+/// Writes `bytes` into `dir` under the first free edited name for `stem` (see
+/// [`edited_file_name`]) and returns the path. Existing files, including ones that appear while
+/// this runs, are never touched.
+pub fn write_edited_copy(
+    dir: &Path,
+    stem: &str,
+    extension: &str,
+    bytes: &[u8],
+) -> io::Result<PathBuf> {
+    for n in 1..=9999 {
+        let dest = dir.join(edited_file_name(stem, extension, n));
+        match write_new_file_atomic(&dest, bytes) {
+            Ok(()) => return Ok(dest),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        }
+    }
+    Err(io::Error::new(
+        io::ErrorKind::AlreadyExists,
+        "no free edited name",
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn names(dir: &Path) -> Vec<String> {
+        let mut v: Vec<String> = fs::read_dir(dir)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        v.sort();
+        v
+    }
+
+    #[test]
+    fn writes_a_new_file_and_leaves_no_temporary() {
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("a.jpg");
+        write_new_file_atomic(&dest, b"hello").unwrap();
+        assert_eq!(fs::read(&dest).unwrap(), b"hello");
+        assert_eq!(names(dir.path()), ["a.jpg"]);
+    }
+
+    #[test]
+    fn never_overwrites() {
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("a.jpg");
+        fs::write(&dest, b"original").unwrap();
+        let err = write_new_file_atomic(&dest, b"new").unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::AlreadyExists);
+        assert_eq!(fs::read(&dest).unwrap(), b"original");
+        assert_eq!(
+            names(dir.path()),
+            ["a.jpg"],
+            "temporary file must be cleaned up"
+        );
+    }
+
+    #[test]
+    fn missing_directory_is_an_error() {
+        let dir = tempfile::tempdir().unwrap();
+        assert!(write_new_file_atomic(&dir.path().join("nope").join("a.jpg"), b"x").is_err());
+    }
+
+    #[test]
+    fn the_reservation_fallback_works_too() {
+        let dir = tempfile::tempdir().unwrap();
+        let dest = dir.path().join("b.png");
+        let (tmp, mut f) = create_temp(dir.path(), "b.png").unwrap();
+        f.write_all(b"data").unwrap();
+        drop(f);
+        reserve_and_rename(&tmp, &dest).unwrap();
+        assert_eq!(fs::read(&dest).unwrap(), b"data");
+        // The name is taken now: a second reservation fails and removes nothing.
+        let (tmp2, mut f) = create_temp(dir.path(), "b.png").unwrap();
+        f.write_all(b"other").unwrap();
+        drop(f);
+        assert!(reserve_and_rename(&tmp2, &dest).is_err());
+        assert_eq!(fs::read(&dest).unwrap(), b"data");
+    }
+
+    #[test]
+    fn edited_names() {
+        assert_eq!(
+            edited_file_name("IMG_1234", "jpg", 1),
+            "IMG_1234-edited.jpg"
+        );
+        assert_eq!(
+            edited_file_name("IMG_1234", "jpg", 2),
+            "IMG_1234-edited-2.jpg"
+        );
+        assert_eq!(
+            edited_file_name("IMG_1234-edited", "jpg", 1),
+            "IMG_1234-edited.jpg"
+        );
+        assert_eq!(
+            edited_file_name("IMG_1234-edited-3", "png", 1),
+            "IMG_1234-edited.png"
+        );
+        assert_eq!(
+            edited_file_name("a-edited-x", "jpg", 1),
+            "a-edited-x-edited.jpg"
+        );
+        assert_eq!(
+            edited_file_name("a-edited-", "jpg", 1),
+            "a-edited--edited.jpg"
+        );
+        assert_eq!(edited_file_name("写真", "webp", 1), "写真-edited.webp");
+    }
+
+    #[test]
+    fn free_names_are_found_in_order() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("IMG_1.jpg"), b"orig").unwrap();
+        let a = write_edited_copy(dir.path(), "IMG_1", "jpg", b"1").unwrap();
+        let b = write_edited_copy(dir.path(), "IMG_1", "jpg", b"2").unwrap();
+        let c = write_edited_copy(dir.path(), "IMG_1-edited", "jpg", b"3").unwrap();
+        assert_eq!(a.file_name().unwrap(), "IMG_1-edited.jpg");
+        assert_eq!(b.file_name().unwrap(), "IMG_1-edited-2.jpg");
+        assert_eq!(c.file_name().unwrap(), "IMG_1-edited-3.jpg");
+        assert_eq!(fs::read(dir.path().join("IMG_1.jpg")).unwrap(), b"orig");
+        assert_eq!(fs::read(&a).unwrap(), b"1");
+        assert_eq!(names(dir.path()).len(), 4);
+    }
+}

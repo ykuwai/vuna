@@ -12,6 +12,14 @@ default-run = "vuna"
 name = "vuna"
 path = "src/main.rs"
 
+[features]
+default = ["edit"]
+# Photo editing (D-110). Without it the editing code is not built at all. Every `cfg` on it lives
+# in `edit_host.rs` and `edit_entry.rs`.
+edit = ["dep:vuna-edit"]
+# The official download build: editing starts locked and opens with a signed licence key.
+official-build = ["vuna-core/official-build"]
+
 [dependencies]
 dunce = "1"
 vuna-core.workspace = true
@@ -19,6 +27,7 @@ vuna-player.workspace = true
 vuna-library.workspace = true
 vuna-mcp.workspace = true
 vuna-volumes.workspace = true
+vuna-edit = { workspace = true, optional = true }
 serde.workspace = true
 serde_json.workspace = true
 directories.workspace = true
@@ -75,6 +84,8 @@ winresource = "0.1"
 
 [dev-dependencies]
 tempfile.workspace = true
+# Already in the tree through Slint; lets a test create the window without a display.
+i-slint-backend-testing = "=1.18.1"
 
 [lints]
 workspace = true

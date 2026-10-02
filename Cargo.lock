@@ -1321,6 +1321,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d0881ea181b1df73ff77ffaaf9c7544ecc11e82fba9b5f27b262a3c73a332555"
 
 [[package]]
+name = "ed25519-compact"
+version = "2.6.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "1454db4f2edb7f0e8fe0c5b375b0c978fc63244cc9f010d160e417eb10139aa8"
+
+[[package]]
 name = "either"
 version = "1.18.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6339,6 +6345,7 @@ dependencies = [
  "dunce",
  "getrandom 0.4.3",
  "glow",
+ "i-slint-backend-testing",
  "icu_normalizer",
  "notify",
  "objc2 0.5.2",
@@ -6358,6 +6365,7 @@ dependencies = [
  "tracing-subscriber",
  "trash",
  "vuna-core",
+ "vuna-edit",
  "vuna-library",
  "vuna-mcp",
  "vuna-player",
@@ -6373,9 +6381,23 @@ dependencies = [
 name = "vuna-core"
 version = "0.1.0"
 dependencies = [
+ "base64",
+ "ed25519-compact",
  "serde",
  "serde_json",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "vuna-edit"
+version = "0.1.0"
+dependencies = [
+ "image",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "vuna-image",
 ]
 
 [[package]]
