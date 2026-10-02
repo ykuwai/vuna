@@ -13,7 +13,7 @@ use super::*;
 use crate::folder::file_name;
 use crate::photo::thumbs::{Delivery, Lru, PhotoThumbs, Request};
 use crate::viewer::panel::{self, UpDown};
-use crate::{PhotoRow, PhotoState};
+use crate::{PhotoInfoState, PhotoRow, PhotoState};
 use slint::Model;
 use std::collections::HashMap;
 use std::ops::Range;
@@ -117,6 +117,22 @@ impl App {
         if st.get_panel_open() {
             self.photo_info_yield();
         }
+        self.photo_panel.at = None;
+        self.poke();
+        self.photo_sync();
+    }
+
+    /// The info panel or the folder list is open beside the photo.
+    pub(super) fn photo_side_open(&self) -> bool {
+        let ui = self.ui();
+        ui.global::<PhotoState>().get_panel_open() || ui.global::<PhotoInfoState>().get_open()
+    }
+
+    /// Esc: the info panel and the folder list close.
+    pub fn photo_close_side(&mut self) {
+        let ui = self.ui();
+        ui.global::<PhotoState>().set_panel_open(false);
+        ui.global::<PhotoInfoState>().set_open(false);
         self.photo_panel.at = None;
         self.poke();
         self.photo_sync();

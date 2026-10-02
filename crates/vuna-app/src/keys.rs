@@ -352,10 +352,11 @@ fn escape(app: &mut App) -> bool {
         // The slideshow's interval menu, over the viewer's bar.
         app.slideshow_menu_close();
     } else if let Some(step) = app.viewer_escape() {
-        // The photo viewer: stop the slideshow, leave full screen, close the overlay, close a
-        // photo tab.
+        // The photo viewer: stop the slideshow, close the info panel or the folder list, leave
+        // full screen, close the overlay, close a photo tab.
         match step {
             Escape::StopSlideshow => app.slideshow_stop(),
+            Escape::ClosePanel => app.photo_close_side(),
             Escape::LeaveFullscreen => app.toggle_fullscreen(),
             Escape::CloseOverlay => {
                 app.close_overlay();
