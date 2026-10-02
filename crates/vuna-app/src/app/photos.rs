@@ -149,6 +149,10 @@ impl App {
     /// keeps the pictures in view from being the first to be let go. Called when the grid
     /// reports a new window and when the page's cards were rebuilt.
     pub(crate) fn request_photo_thumbs(&self) {
+        // Only a page that shows photos has any (a long list of videos is made of the same grid).
+        if !self.active_media_kinds().has_images() {
+            return;
+        }
         let Some(range) = self.view.photos.borrow().range.clone() else {
             return;
         };

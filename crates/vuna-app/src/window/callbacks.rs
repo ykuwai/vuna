@@ -331,9 +331,18 @@ pub(super) fn home_pages(ui: &AppWindow, app: &Rc<RefCell<App>>) {
         }
     });
     let a = app.clone();
+    let weak = ui.as_weak();
     ui.on_photo_scan_done(move |dir| {
         if let Ok(mut app) = a.try_borrow_mut() {
             app.photo_scan_done(std::path::Path::new(dir.as_str()));
+        } else {
+            // The app was busy: say it again a moment later, so the page does read again.
+            let weak = weak.clone();
+            slint::Timer::single_shot(std::time::Duration::from_millis(100), move || {
+                if let Some(ui) = weak.upgrade() {
+                    ui.invoke_photo_scan_done(dir);
+                }
+            });
         }
     });
     // Search: suggestions (or, on the results page, the results) follow the typing once it

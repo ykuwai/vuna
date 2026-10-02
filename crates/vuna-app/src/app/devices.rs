@@ -674,6 +674,8 @@ impl App {
     /// - the queue's thumbnail jobs (files waiting on the volume are dropped, the worker
     ///   checks `volumes::is_released` for the rest) and the Home thumbnail worker (its
     ///   generation counter is bumped, so it stops);
+    /// - the photo thumbnails (the queue is emptied and a decode under way stops, and the
+    ///   worker also skips what `volumes::is_released`);
     /// - `retired` players, which the eject waits for (`device_files_released`).
     ///
     /// The duplicate scan and the search index are process-wide and let go by
@@ -718,6 +720,7 @@ impl App {
         self.thumb_jobs
             .locked()
             .retain(|p| !volumes::path_under(p, mount));
+        self.drop_photo_pictures();
         self.home_gen
             .fetch_add(1, std::sync::atomic::Ordering::AcqRel);
         if !self.retired.is_empty()

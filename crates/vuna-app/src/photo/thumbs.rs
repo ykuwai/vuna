@@ -297,8 +297,11 @@ impl PhotoThumbs {
             made = self.made(),
             "photo thumbnails requested"
         );
-        self.start_workers();
-        self.shared.wake.notify_all();
+        // Nothing to make: no thread is started for it (a page that only asked for nothing).
+        if total > 0 {
+            self.start_workers();
+            self.shared.wake.notify_all();
+        }
     }
 
     /// The page is gone: forgets the requests and stops what is being decoded.
@@ -341,8 +344,11 @@ impl PhotoThumbs {
 
 impl Drop for PhotoThumbs {
     fn drop(&mut self) {
-        self.shared.stop.store(true, Ordering::Release);
         self.shared.cancel.locked().cancel();
+        // Under the queue's lock, so a worker is either before its check of `stop` (and sees it)
+        // or already waiting (and is woken): the wake-up cannot be missed.
+        let _queue = self.shared.queue.locked();
+        self.shared.stop.store(true, Ordering::Release);
         self.shared.wake.notify_all();
     }
 }
@@ -362,13 +368,14 @@ fn work(shared: &Shared) {
                 if let Some(req) = queue.pop() {
                     break req;
                 }
-                queue = shared
-                    .wake
-                    .wait_timeout(queue, Duration::from_secs(5))
-                    .map(|(q, _)| q)
-                    .unwrap_or_else(|e| e.into_inner().0);
+                // Idle workers sleep until asked: nothing wakes them on a timer.
+                queue = shared.wake.wait(queue).unwrap_or_else(|e| e.into_inner());
             }
         };
+        // A volume being ejected is not read any more, whatever was queued before (D-084).
+        if crate::volumes::is_released(&req.path) {
+            continue;
+        }
         // A window that cannot keep up is waited for: the pictures are not made faster than
         // they are taken.
         while shared.inbox.len() >= INBOX_LIMIT && !shared.stop.load(Ordering::Acquire) {
@@ -721,6 +728,19 @@ mod tests {
         assert!(placeholder(&req, &cache).is_none());
         // A request that is not shown never asks for one.
         assert!(placeholder(&request_of(&path, false), &cache).is_none());
+    }
+
+    #[test]
+    fn asking_for_nothing_starts_no_thread() {
+        let tmp = tempfile::tempdir().unwrap();
+        let thumbs = PhotoThumbs::in_dir(Some(tmp.path().join("cache")), || {});
+        thumbs.submit(Vec::new());
+        thumbs.reset();
+        assert!(!thumbs.shared.started.load(Ordering::Acquire));
+        // The first real request starts them.
+        let path = photo(tmp.path(), "a.jpg", 64, 48);
+        thumbs.submit(vec![request_of(&path, true)]);
+        assert!(thumbs.shared.started.load(Ordering::Acquire));
     }
 
     #[test]
