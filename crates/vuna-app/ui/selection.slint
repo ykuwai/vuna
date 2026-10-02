@@ -109,12 +109,22 @@ component BarButton inherits Rectangle {
     in property <bool> compact;
     in property <bool> enabled: true;
     callback clicked;
+    // How wide it is with its label, shown or not (the bar decides from this when to drop the
+    // labels).
+    out property <length> full-width: 20px + Theme.gap-m + measure.preferred-width + 28px;
+    out property <length> icon-width: 20px + 18px;
     height: 36px;
     width: row.preferred-width + (root.compact ? 18px : 28px);
     border-radius: self.height / 2;
     background: root.enabled && ta.has-hover ? Theme.hover-fill : transparent;
     animate background { duration: Theme.quick; }
     property <color> ink: root.enabled ? Theme.text : Theme.text-muted.transparentize(55%);
+    measure := Text {
+        visible: false;
+        text: root.text;
+        font-size: Theme.font-label;
+        font-weight: 500;
+    }
     row := HorizontalLayout {
         alignment: center;
         spacing: Theme.gap-m;
@@ -154,12 +164,30 @@ component BarButton inherits Rectangle {
 // The slim bar at the foot of the page while cards are picked.
 export component SelectionBar inherits Rectangle {
     in property <bool> shown;
-    // The width the page has for it: the buttons drop their labels, then the queue's buttons
-    // go, when it is narrow. The bar is as wide as what it holds.
+    // The width the page has for it: when it is short, the buttons drop their labels, then the
+    // queue's buttons go, and only then does the count give way. The bar is as wide as what it
+    // holds.
     in property <length> room;
     out property <length> natural: bar-row.preferred-width;
-    property <bool> compact: root.room < 820px;
-    property <bool> tiny: root.room < 520px;
+    // The clear button, the count in full, the air before the buttons, the padding and the
+    // spaces between the eight parts of the row.
+    property <length> fixed-part: 36px + summary-text.preferred-width + Theme.gap-xl + 2 * Theme.gap-m + 7 * Theme.gap-xs;
+    // The queue's two buttons come and go, so their labels are measured here.
+    next-label := Text {
+        visible: false;
+        text: @tr("Play next");
+        font-size: Theme.font-label;
+        font-weight: 500;
+    }
+    queue-label := Text {
+        visible: false;
+        text: @tr("Add to queue");
+        font-size: Theme.font-label;
+        font-weight: 500;
+    }
+    property <length> queue-full: 2 * (20px + Theme.gap-m + 28px) + next-label.preferred-width + queue-label.preferred-width;
+    property <bool> compact: root.room < root.fixed-part + playlist-btn.full-width + root.queue-full + favorite-btn.full-width + trash-btn.full-width;
+    property <bool> tiny: root.room < root.fixed-part + 5 * trash-btn.icon-width;
     height: 52px;
     border-radius: Theme.radius-sheet;
     background: Theme.menu;
@@ -224,7 +252,7 @@ export component SelectionBar inherits Rectangle {
                 side: 1;
             }
         }
-        Text {
+        summary-text := Text {
             horizontal-stretch: 1;
             min-width: 60px;
             text: root.summary;
@@ -238,7 +266,7 @@ export component SelectionBar inherits Rectangle {
         Rectangle {
             width: Theme.gap-xl;
         }
-        BarButton {
+        playlist-btn := BarButton {
             y: (parent.height - self.height) / 2;
             icon: Icons.playlist-add;
             text: @tr("Add to playlist");
@@ -271,7 +299,7 @@ export component SelectionBar inherits Rectangle {
                 Selection.act("queue", self.absolute-position.x, self.absolute-position.y);
             }
         }
-        BarButton {
+        favorite-btn := BarButton {
             y: (parent.height - self.height) / 2;
             icon: Icons.star-outline;
             text: @tr("Add to favorites");
