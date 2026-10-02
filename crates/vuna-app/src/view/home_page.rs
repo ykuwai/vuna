@@ -214,6 +214,7 @@ fn card(images: &mut ImageCache, e: &VideoEntry, detail: String) -> RecentItem {
             .into(),
         dimmed: e.not_interested,
         copies: e.copies as i32,
+        path: e.path.to_string_lossy().as_ref().into(),
         ..RecentItem::default()
     }
 }

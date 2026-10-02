@@ -56,6 +56,7 @@ pub fn sync(app: &App) {
     let st = app.state();
     let strings = ui.global::<Strings>();
 
+    app.drop_stale_inline_rename();
     tabs::sync_tabs(app);
 
     // Chapters and bookmarks: the time text, the chapter list and the seek bar all read them.

@@ -4,12 +4,13 @@ use super::target::{
     field, file_stem, heading, item, move_target, playlist_choices, window_choices,
 };
 use super::{Input, MenuAction, Target};
-use crate::Strings;
 use crate::app::App;
-use crate::codes::{CardKey, PanelList, Section, idx};
+use crate::app::rename_edit::{Route, route};
+use crate::codes::{PanelList, Section, idx};
 use crate::home::Page;
 use crate::sync::MutexExt;
 use crate::windows;
+use crate::{ContextItem, Strings};
 use slint::ComponentHandle;
 use std::time::Duration;
 use vuna_core::{Clock, MediaId, PlayerCommand, SeekTarget};
@@ -38,8 +39,25 @@ impl App {
                 self.refresh_history();
             }
             Input::RenameFile(path) => {
-                if self.rename_file_or_explain(&path, text) {
-                    self.refresh_history();
+                if let Err(e) = self.rename_file(&path, text) {
+                    // The menu opens again with the name as typed and what went wrong above it.
+                    let message = self.rename_error_text(&e);
+                    self.menu_input = Some(Input::RenameFile(path));
+                    match self.menu_target.clone() {
+                        Some(target) => self.reopen_menu(
+                            target,
+                            vec![
+                                ContextItem {
+                                    kind: 3,
+                                    checked: true,
+                                    text: message.into(),
+                                    ..Default::default()
+                                },
+                                field(MenuAction::NameFile, text),
+                            ],
+                        ),
+                        None => self.note_error(message),
+                    }
                 }
             }
         }
@@ -68,25 +86,18 @@ impl App {
                     self.reveal(&p);
                 }
             }
-            // A Home card: its title turns into the field, in place.
-            (MenuAction::RenameFile, Target::HomeVideo { section, index, .. }) => {
-                if let Some(p) = path {
-                    let edit = ui.global::<crate::CardEdit>();
-                    edit.set_text(file_stem(&p).into());
-                    let card = CardKey {
-                        section: *section,
-                        index: *index,
-                    };
-                    edit.set_key(card.to_key().into());
-                }
-            }
-            (MenuAction::RenameFile, _) => {
-                if let Some(p) = path {
+            // A card or row of a list: its title turns into the field, in place. Where there is
+            // nothing to edit in place (the playing video, a tab, a photo tile) the menu itself
+            // shows the field.
+            (MenuAction::RenameFile, _) => match route(&target, path) {
+                Some(Route::Inline { section, path }) => self.begin_inline_rename(section, path),
+                Some(Route::MenuField(p)) => {
                     let stem = file_stem(&p);
                     self.menu_input = Some(Input::RenameFile(p));
                     self.reopen_menu(target, vec![field(MenuAction::NameFile, &stem)]);
                 }
-            }
+                None => {}
+            },
             (MenuAction::Favorite | MenuAction::Unfavorite, _) => {
                 let on = action == MenuAction::Favorite;
                 if let (Some(p), Some(lib)) = (path, self.library.clone())
@@ -235,18 +246,18 @@ impl App {
             ) => {
                 self.toggle_bookmark_favorite(*id);
             }
-            (MenuAction::Thumbnail, Target::Video { time }) => {
+            (MenuAction::Thumbnail, Target::Video { time, .. }) => {
                 if self.set_thumbnail_at(*time) {
                     self.note(strings.get_thumbnail_set());
                 }
             }
-            (MenuAction::Chapter, Target::Video { time }) => {
+            (MenuAction::Chapter, Target::Video { time, .. }) => {
                 if let Some(row) = self.add_chapter_at(*time) {
                     self.edit_panel_row(PanelList::Chapters, row);
                 }
             }
             (MenuAction::CopyFrame, Target::Video { .. }) => self.copy_frame(),
-            (MenuAction::CopyTime, Target::Video { time }) => {
+            (MenuAction::CopyTime, Target::Video { time, .. }) => {
                 let name = self
                     .current_path()
                     .map(|p| crate::folder::file_name(&p))

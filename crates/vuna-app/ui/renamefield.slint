@@ -1,0 +1,61 @@
+// The name field that takes the place of a card's or row's title while it is renamed in place
+// (right-click, Rename). It is a plain TextInput that holds the keyboard: the app's shortcuts
+// only see keys that no field wants, so paste, copy, cut, select all, Home and End, selecting
+// with Shift, and typing with an input method all work as in any text field.
+//
+// The edit belongs to a file (`CardEdit.path`), and Rust ends it: Enter asks Rust to rename, and
+// the field stays until Rust has done it, so a refused name stays open with its reason under it.
+// Esc, and the keyboard going elsewhere (a click on something else), give the edit up.
+
+import { Theme } from "theme.slint";
+import { CardEdit } from "preview.slint";
+
+export component RenameField inherits Rectangle {
+    // The file of the card or row this field is on.
+    in property <string> path;
+    in property <length> font-size: Theme.font-body;
+    in property <int> font-weight: 500;
+    height: 32px;
+    border-radius: Theme.radius-small;
+    border-width: 1.5px;
+    border-color: CardEdit.error != "" ? Theme.danger-text : Theme.accent-ink;
+    background: Theme.field;
+    input := TextInput {
+        x: 8px;
+        width: parent.width - 16px;
+        // The text lives in CardEdit, so a card that is built again (the page was refreshed)
+        // shows what was typed so far.
+        text <=> CardEdit.text;
+        color: Theme.text;
+        font-size: root.font-size;
+        font-weight: root.font-weight;
+        single-line: true;
+        vertical-alignment: center;
+        selection-background-color: Theme.selection;
+        // The text keeps its color under the selection (black on the dark selection is faint).
+        selection-foreground-color: Theme.text;
+        init => {
+            self.focus();
+            // The text is the name without its extension, which Rust puts back.
+            self.select-all();
+        }
+        edited => {
+            CardEdit.error = "";
+        }
+        accepted => {
+            CardEdit.commit(root.path, self.text);
+        }
+        key-pressed(e) => {
+            if e.text == Key.Escape {
+                CardEdit.cancel();
+                return accept;
+            }
+            reject
+        }
+        changed has-focus => {
+            if !self.has-focus && CardEdit.path == root.path {
+                CardEdit.abandon();
+            }
+        }
+    }
+}

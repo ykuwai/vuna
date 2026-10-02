@@ -79,6 +79,7 @@ pub(super) fn sync_side_panel(app: &App, ui: &AppWindow) {
                 thumb: row.thumb.clone(),
                 has_thumb: row.has_thumb,
                 duration: row.detail.clone(),
+                path: path.to_string_lossy().as_ref().into(),
                 ..RecentItem::default()
             })
             .collect();

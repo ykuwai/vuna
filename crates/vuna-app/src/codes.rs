@@ -92,7 +92,7 @@ impl Section {
 }
 
 /// A card as the UI names it: its section and its place in it. The UI takes the text
-/// (`PreviewState.key`, `CardEdit.key`) and compares it with the one it builds itself.
+/// (`PreviewState.key`) and compares it with the one it builds itself.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub struct CardKey {
     pub section: Section,
