@@ -447,7 +447,9 @@ fn show(s: &mut Session, ui: &AppWindow, g: (f64, f64)) {
             });
         }
         Phase::Floating | Phase::Docking(_) => {
-            dim(s, ui);
+            if tabdrag::dims_source(s.drag.only_tab()) {
+                dim(s, ui);
+            }
             let hit = match phase {
                 Phase::Docking(hit) => Some(hit),
                 _ => None,

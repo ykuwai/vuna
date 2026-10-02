@@ -431,6 +431,13 @@ thread_local! {
     static CURSORS: RefCell<HashMap<WindowId, TearCursor>> = RefCell::default();
 }
 
+/// Whether the carried tab is drawn dimmed in its strip. The tab that is torn off or docked
+/// stays behind, dimmed, until the drag is decided; the only tab of a window moves the window
+/// itself, which needs no mark, and dimming it would only fade back in at the release.
+pub fn dims_source(only_tab: bool) -> bool {
+    !only_tab
+}
+
 /// Updates window `id`'s state; the change to make to its pointer shape, if any.
 pub fn set_dragging(id: WindowId, dragging: bool) -> Option<CursorChange> {
     CURSORS.with(|c| c.borrow_mut().entry(id).or_default().set(dragging))
@@ -758,6 +765,14 @@ mod tests {
         d.apply(motion(30.0, false, None, 2));
         d.apply(motion(700.0, false, Some(hit(2, 0)), 3));
         assert_eq!(d.phase, Phase::Docking(hit(2, 0)));
+    }
+
+    #[test]
+    fn the_carried_tab_is_dimmed_only_when_it_stays_behind() {
+        // Torn off or docked, a tab of several waits dimmed where it was.
+        assert!(dims_source(Drag::new(1, 7, 0, 2).only_tab()));
+        // The only tab moves its window: nothing is dimmed, so nothing fades back at the release.
+        assert!(!dims_source(Drag::new(1, 7, 0, 1).only_tab()));
     }
 
     #[test]
