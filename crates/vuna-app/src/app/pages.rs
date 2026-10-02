@@ -54,7 +54,16 @@ impl App {
         crate::spawn::named("vuna-home-load", move || {
             let loading = Instant::now();
             // The head of a huge folder first, so the top of the page is not waited for the rest.
-            let mut data = if !flat && matches!(page, crate::home::Page::Folder(_)) {
+            // (Not when the page already holds the whole of this folder: shrinking it to its head
+            // for a moment would throw away where the user has scrolled to.)
+            let holds_all = {
+                let held = slot.locked();
+                held.page == page
+                    && held.chip == kinds
+                    && held.partial.is_none()
+                    && held.page_videos.len() > crate::home::HEAD_ITEMS
+            };
+            let mut data = if !flat && !holds_all && matches!(page, crate::home::Page::Folder(_)) {
                 let head = crate::home::HomeData::load_head(&lib, &page, sort, tidy, kinds);
                 if head.partial.is_some() {
                     tracing::debug!(
@@ -68,6 +77,7 @@ impl App {
                             return;
                         }
                         let mut head = head;
+                        carry_home_lists(&mut head, &home);
                         head.version = home.version + 1;
                         *home = head;
                     }
@@ -116,6 +126,7 @@ impl App {
                 if !latest() {
                     return;
                 }
+                carry_home_lists(&mut data, &home);
                 data.version = home.version + 1;
                 *home = data;
             }
@@ -716,4 +727,13 @@ fn submit_photo_scan(
         }),
     };
     crate::photo::scan::submit(job);
+}
+
+/// A folder page does not read Home's cards, so going back to Home shows what Home last had
+/// instead of nothing until it is read again.
+fn carry_home_lists(new: &mut crate::home::HomeData, old: &crate::home::HomeData) {
+    if matches!(new.page, crate::home::Page::Folder(_)) {
+        new.recent = old.recent.clone();
+        new.folders = old.folders.clone();
+    }
 }

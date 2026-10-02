@@ -350,6 +350,8 @@ pub struct HomeData {
     /// A folder page that holds only the head of a huge folder, the rest still being read: how
     /// many files the folder has in all. `None` for a page that is complete.
     pub partial: Option<usize>,
+    /// The kinds chip the page was read for (what was asked, not what the folder shows).
+    pub chip: MediaKinds,
     /// Bumped on every change, so the UI only rebuilds its lists when something changed.
     pub version: u64,
     /// The cards of the page's list that changed in place since the window last rebuilt it, when
@@ -442,6 +444,7 @@ impl HomeData {
         head: bool,
     ) -> Self {
         let flat = flat && matches!(page, Page::Folder(_));
+        let kinds_asked = kinds;
         // Which volumes are removable must be known before any folder is listed (D-084).
         crate::volumes::wait_ready(crate::volumes::READY_WAIT);
         let hidden = NotInterested::load(lib);
@@ -705,6 +708,7 @@ impl HomeData {
             photo_dir,
             photo_hint,
             partial,
+            chip: kinds_asked,
             hidden_tiles,
             hidden_tiles_kind: MediaKinds::ALL_VISUAL.without(tile_kinds),
             present,
@@ -1167,7 +1171,7 @@ fn folder_entries(
     let head = head
         .then(|| crate::photo::scan::read_folder_head(dir, kinds, HEAD_ITEMS, HEAD_FROM))
         .flatten();
-    let (files, partial) = match head {
+    let (mut files, partial) = match head {
         Some((files, total)) => (files, Some(total)),
         None => (crate::photo::scan::read_folder(dir, kinds), None),
     };
@@ -1231,9 +1235,18 @@ fn folder_entries(
     );
     // Stable: each part keeps the chosen order.
     entries.sort_by_key(|e| e.not_interested);
+    // Moved, not copied: the listing is not needed any more, and for a folder of a hundred
+    // thousand new photos the copy is some 25 MB.
     let todo = todo_at
         .into_iter()
-        .map(|i| files.photos[i].clone())
+        .map(|i| {
+            let empty = PhotoFile {
+                path: PathBuf::new(),
+                size: 0,
+                mtime_ns: 0,
+            };
+            std::mem::replace(&mut files.photos[i], empty)
+        })
         .collect();
     FolderEntries {
         entries,

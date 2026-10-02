@@ -1,9 +1,9 @@
 //! The work a folder page does after it is up: the pictures of its videos, their lengths and the
 //! covers of its tiles (D-122). The page is shown first from a cheap listing; this fills it in
-//! behind it, at the lowest priority, in the order the user needs it: what is in view first,
-//! then what is near, then the rest, a little at a time. Scrolling far away re-orders the work
-//! (what was wanted is no longer what is wanted), and a new page ends it. While a video plays
-//! it waits.
+//! behind it, in the order the user needs it: what is in view first, then what is near, both at
+//! the usual priority, because somebody waits for them; then the rest, a little at a time and at
+//! the lowest priority, on a thread of its own. Scrolling far away re-orders the work (what was
+//! wanted is no longer what is wanted), and a new page ends it. While a video plays it waits.
 //!
 //! What decides something is pure and tested here: the order (`tier`, `pick`) and the pace
 //! (`tick_gap`). `run` is the loop that applies them.
@@ -121,13 +121,6 @@ pub fn tier(distance: usize) -> u8 {
 /// and 1 for a length, so what is in view gets both before what is near gets either.
 pub type Key = (u8, u8, usize);
 
-/// The index of the job to do next out of `keys` (the smallest; the earliest of equals).
-pub fn pick(keys: impl Iterator<Item = Key>) -> Option<usize> {
-    keys.enumerate()
-        .min_by_key(|(i, key)| (*key, *i))
-        .map(|(i, _)| i)
-}
-
 /// How long to wait between two full updates of a page of `cards` cards: building them again
 /// takes about two microseconds a card, so the window is given a few times that to breathe in
 /// between (a quarter of its time at most), and never less than a quarter second.
@@ -196,11 +189,11 @@ pub struct Work<'a> {
     pub lib: &'a Arc<Library>,
     pub slot: &'a Mutex<HomeData>,
     /// Whether this refresh is still the newest.
-    pub latest: &'a dyn Fn() -> bool,
+    pub latest: &'a (dyn Fn() -> bool + Sync),
     /// Asks the window to show what changed.
-    pub tick: &'a dyn Fn(),
+    pub tick: &'a (dyn Fn() + Sync),
     /// Whether the file may be read (`volumes::allowed_on_page`).
-    pub allowed: &'a dyn Fn(&Path) -> bool,
+    pub allowed: &'a (dyn Fn(&Path) -> bool + Sync),
     pub focus: &'a Focus,
     /// The page lists the tree below its folder, which is read as the page is up.
     pub flat: bool,
@@ -226,16 +219,22 @@ impl Queue {
         }
     }
 
-    /// The place in the queue of the most urgent job, and its key.
-    fn pick(&self, key: &dyn Fn(&Job) -> Key) -> Option<(usize, Key)> {
-        let keys = self
-            .todo
+    fn is_empty(&self) -> bool {
+        self.todo.is_empty()
+    }
+
+    /// The place in the queue of the most urgent job that `accept` takes, and its key.
+    fn pick(
+        &self,
+        key: &dyn Fn(&Job) -> Key,
+        accept: &dyn Fn(&Key) -> bool,
+    ) -> Option<(usize, Key)> {
+        self.todo
             .iter()
-            .filter_map(|&i| self.jobs[i].as_ref())
-            .map(key);
-        let at = pick(keys)?;
-        let job = self.jobs[self.todo[at]].as_ref()?;
-        Some((at, key(job)))
+            .enumerate()
+            .filter_map(|(at, &i)| self.jobs[i].as_ref().map(|job| (at, key(job))))
+            .filter(|(_, k)| accept(k))
+            .min_by_key(|(at, k)| (*k, *at))
     }
 
     /// Takes the job at `at` (a place in the queue) out of it.
@@ -254,6 +253,37 @@ struct Batch {
     since: Option<Instant>,
 }
 
+/// What the workers share.
+struct State {
+    pictures: Queue,
+    lengths: Queue,
+    batch: Batch,
+    told: Instant,
+    /// Files far from the view worked on so far.
+    far_done: usize,
+    /// Files on a removable volume worked on so far.
+    on_device: usize,
+}
+
+/// Which jobs a worker takes.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Role {
+    /// What is in view or near it, at the usual priority.
+    Near,
+    /// What is far from it, at the lowest priority.
+    Far,
+    /// All of it (when the thread for the far work could not start).
+    All,
+}
+
+/// How often the page is told, and whether it is large.
+#[derive(Clone, Copy)]
+struct Pace {
+    large: bool,
+    gap: Duration,
+    far_limit: usize,
+}
+
 /// Lowers the priority of the calling thread as far as the OS allows (and of the threads it
 /// starts, on the systems where those inherit it).
 fn lower_priority() {
@@ -264,20 +294,13 @@ fn lower_priority() {
 }
 
 /// Does the work, in the order of the view, until it is all done, or the page is not the newest
-/// any more. Blocking: a worker thread.
+/// any more. Blocking: a worker thread. What is in view or near is done on this thread; the far
+/// rest, at the lowest priority, on a thread of its own.
 pub fn run(mut w: Work<'_>) {
-    lower_priority();
-    let mut on_device = 0usize;
-    let mut limited = |path: &Path| -> bool {
-        if crate::volumes::is_removable_path(path) {
-            on_device += 1;
-            return on_device <= DEVICE_LIMIT;
-        }
-        true
-    };
     // The covers of the tiles come first: they are at the top of the page.
+    let mut on_device = 0usize;
     for (at, entry) in &w.covers {
-        if !(w.allowed)(&entry.path) || !limited(&entry.path) {
+        if !(w.allowed)(&entry.path) || !device_ok(&mut on_device, &entry.path) {
             continue;
         }
         let request = crate::photo::thumbs::Request {
@@ -312,22 +335,64 @@ pub fn run(mut w: Work<'_>) {
 
     let cards = w.slot.locked().page_videos.len();
     let large = cards >= LARGE_PAGE;
-    let gap = match (w.flat, large) {
-        (_, true) => tick_gap(cards),
-        (true, false) => FLAT_TICK,
-        (false, false) => Duration::ZERO,
+    let pace = Pace {
+        large,
+        gap: match (w.flat, large) {
+            (_, true) => tick_gap(cards),
+            (true, false) => FLAT_TICK,
+            (false, false) => Duration::ZERO,
+        },
+        // A small machine makes fewer pictures that nobody asked for.
+        far_limit: crate::budget::scaled_here(FAR_LIMIT, 24),
     };
-    let mut pictures = Queue::new(std::mem::take(&mut w.pictures));
-    let mut lengths = Queue::new(std::mem::take(&mut w.lengths));
-    let mut batch = Batch::default();
-    let mut told = Instant::now().checked_sub(gap).unwrap_or_else(Instant::now);
-    let mut far_done = 0usize;
-    // A small machine makes fewer pictures that nobody asked for.
-    let far_limit = crate::budget::scaled_here(FAR_LIMIT, 24);
+    let state = Mutex::new(State {
+        pictures: Queue::new(std::mem::take(&mut w.pictures)),
+        lengths: Queue::new(std::mem::take(&mut w.lengths)),
+        batch: Batch::default(),
+        told: Instant::now()
+            .checked_sub(pace.gap)
+            .unwrap_or_else(Instant::now),
+        far_done: 0,
+        on_device,
+    });
+    std::thread::scope(|scope| {
+        let (w, state) = (&w, &state);
+        let far = std::thread::Builder::new()
+            .name("vuna-page-far".into())
+            .spawn_scoped(scope, move || {
+                lower_priority();
+                work(w, state, Role::Far, pace);
+            });
+        let role = if far.is_ok() { Role::Near } else { Role::All };
+        work(w, state, role, pace);
+        if let Ok(far) = far {
+            let _ = far.join();
+        }
+    });
+    let mut st = state.locked();
+    flush(&w, &mut st, pace);
+    drop(st);
+    (w.tick)();
+}
+
+/// A file on a removable volume counts against the few that one refresh may read.
+fn device_ok(on_device: &mut usize, path: &Path) -> bool {
+    if crate::volumes::is_removable_path(path) {
+        *on_device += 1;
+        return *on_device <= DEVICE_LIMIT;
+    }
+    true
+}
+
+/// One worker's loop: takes the most urgent job its role takes, does it, and tells the window.
+/// Waits while there is nothing for it but jobs remain (the view may move), and ends when none
+/// remain or the page is not the newest.
+fn work(w: &Work<'_>, state: &Mutex<State>, role: Role, pace: Pace) {
     loop {
         if !(w.latest)() {
             return;
         }
+        let seen = w.focus.generation();
         let view = w.focus.get();
         let key = |phase: u8| {
             let view = view.clone();
@@ -337,32 +402,55 @@ pub fn run(mut w: Work<'_>) {
             }
         };
         let (kp, kl) = (key(0), key(1));
-        let next_picture = pictures.pick(&kp);
-        let next_length = lengths.pick(&kl);
-        let (from_pictures, at, urgency) = match (next_picture, next_length) {
-            (None, None) => break,
-            (Some((p, kp)), None) => (true, p, kp.0),
-            (None, Some((l, kl))) => (false, l, kl.0),
-            (Some((p, kp)), Some((l, kl))) => {
-                if kp <= kl {
+        // Taken under the lock; done outside it.
+        let (job, from_pictures, urgency) = {
+            let mut st = state.locked();
+            let far_open = st.far_done < pace.far_limit;
+            let accept = |k: &Key| match role {
+                Role::Near => k.0 <= 1,
+                Role::Far => k.0 == 2 && far_open,
+                Role::All => k.0 <= 1 || far_open,
+            };
+            let next = match (
+                st.pictures.pick(&kp, &accept),
+                st.lengths.pick(&kl, &accept),
+            ) {
+                (None, None) => None,
+                (Some((p, k)), None) => Some((true, p, k.0)),
+                (None, Some((l, k))) => Some((false, l, k.0)),
+                (Some((p, kp)), Some((l, kl))) => Some(if kp <= kl {
                     (true, p, kp.0)
                 } else {
                     (false, l, kl.0)
+                }),
+            };
+            match next {
+                Some((from_pictures, at, urgency)) => {
+                    if urgency == 2 {
+                        st.far_done += 1;
+                    }
+                    let job = if from_pictures {
+                        st.pictures.take(at)
+                    } else {
+                        st.lengths.take(at)
+                    };
+                    (job, from_pictures, urgency)
+                }
+                None => {
+                    // Nothing for this role. Jobs that remain may come to it when the view moves.
+                    let done = st.pictures.is_empty() && st.lengths.is_empty();
+                    drop(st);
+                    if done {
+                        return;
+                    }
+                    w.focus.wait_for_move(seen, Duration::from_secs(2));
+                    continue;
                 }
             }
         };
         if urgency == 2 {
-            // Only the rest is left. A little of it is made without being asked; then the
-            // worker waits for the view to move, and the page to end.
-            if far_done >= far_limit {
-                flush(&w, &mut batch, large, &mut told);
-                let seen = w.focus.generation();
-                while w.focus.generation() == seen && (w.latest)() {
-                    w.focus.wait_for_move(seen, Duration::from_secs(2));
-                }
-                continue;
-            }
-            far_done += 1;
+            // The rest is made a little at a time, so the machine is not kept busy for minutes
+            // on what nobody looks at.
             std::thread::sleep(FAR_PAUSE);
         }
         // A video playing has the machine to itself.
@@ -372,23 +460,21 @@ pub fn run(mut w: Work<'_>) {
             }
             std::thread::sleep(Duration::from_millis(500));
         }
-        let job = if from_pictures {
-            pictures.take(at)
-        } else {
-            lengths.take(at)
+        let allowed = (w.allowed)(&job.entry.path) && {
+            let mut st = state.locked();
+            device_ok(&mut st.on_device, &job.entry.path)
         };
-        if !(w.allowed)(&job.entry.path) || !limited(&job.entry.path) {
+        if !allowed {
             continue;
         }
-        if from_pictures {
+        let replaced = if from_pictures {
             let mut entry = job.entry;
             crate::home::complete_entry(w.lib, &mut entry);
             let mut home = w.slot.locked();
             if !(w.latest)() {
                 return;
             }
-            let replaced = home.replace_entry(&entry, job.row);
-            note(&mut batch, replaced);
+            home.replace_entry(&entry, job.row)
         } else {
             let mut entry = VideoEntry::bare(&job.entry.path);
             if !crate::home::ensure_length(w.lib, &mut entry) {
@@ -398,20 +484,23 @@ pub fn run(mut w: Work<'_>) {
             if !(w.latest)() {
                 return;
             }
-            let replaced = home.set_length(&entry.path, entry.duration, job.row);
-            note(&mut batch, replaced);
-        }
-        batch.since.get_or_insert_with(Instant::now);
-        // What is in view is shown at once (a cheap patch on a large page); the rest waits
-        // for its turn.
-        let in_view = urgency == 0 && !batch.full;
-        let wait = if in_view { gap.min(PATCH_TICK) } else { gap };
-        if told.elapsed() >= wait {
-            flush(&w, &mut batch, large, &mut told);
+            home.set_length(&entry.path, entry.duration, job.row)
+        };
+        let mut st = state.locked();
+        note(&mut st.batch, replaced);
+        st.batch.since.get_or_insert_with(Instant::now);
+        // What is in view is shown at once (a cheap patch on a large page); the rest waits for
+        // its turn.
+        let in_view = urgency == 0 && !st.batch.full;
+        let wait = if in_view {
+            pace.gap.min(PATCH_TICK)
+        } else {
+            pace.gap
+        };
+        if st.told.elapsed() >= wait {
+            flush(w, &mut st, pace);
         }
     }
-    flush(&w, &mut batch, large, &mut told);
-    (w.tick)();
 }
 
 fn note(batch: &mut Batch, replaced: crate::home::Replaced) {
@@ -423,8 +512,8 @@ fn note(batch: &mut Batch, replaced: crate::home::Replaced) {
 
 /// Tells the window what changed, as one update: cards changed in place on a large page are
 /// patched, the rest is a full one.
-fn flush(w: &Work<'_>, batch: &mut Batch, large: bool, told: &mut Instant) {
-    if batch.since.is_none() {
+fn flush(w: &Work<'_>, st: &mut State, pace: Pace) {
+    if st.batch.since.is_none() {
         return;
     }
     {
@@ -432,14 +521,14 @@ fn flush(w: &Work<'_>, batch: &mut Batch, large: bool, told: &mut Instant) {
         if !(w.latest)() {
             return;
         }
-        if batch.full || !large {
+        if st.batch.full || !pace.large {
             home.version += 1;
         } else {
-            home.bump_rows(std::mem::take(&mut batch.rows));
+            home.bump_rows(std::mem::take(&mut st.batch.rows));
         }
     }
-    *batch = Batch::default();
-    *told = Instant::now();
+    st.batch = Batch::default();
+    st.told = Instant::now();
     (w.tick)();
 }
 
@@ -475,19 +564,18 @@ mod tests {
     }
 
     #[test]
-    fn the_next_job_is_the_nearest_with_pictures_before_lengths() {
-        let keys = [
-            (1, 0, 50),
-            (0, 1, 0), // a length in view
-            (0, 0, 0), // a picture in view
-            (2, 0, 300),
+    fn the_order_of_work_is_view_then_near_then_far_with_pictures_before_lengths() {
+        let ordered: [Key; 6] = [
             (0, 0, 0),
+            (0, 1, 0),
+            (1, 0, 3),
+            (1, 0, 90),
+            (1, 1, 3),
+            (2, 0, 200),
         ];
-        assert_eq!(pick(keys.iter().copied()), Some(2));
-        assert_eq!(pick(std::iter::empty()), None);
-        // A near picture comes before a near length, which comes before a far picture.
-        let later = [(2, 0, 200), (1, 1, 3), (1, 0, 90)];
-        assert_eq!(pick(later.iter().copied()), Some(2));
+        assert!(ordered.windows(2).all(|w| w[0] < w[1]));
+        // A far picture comes after a near length, which comes after a near picture.
+        assert!((1, 1, 3) < (2, 0, 100));
     }
 
     #[test]
@@ -524,11 +612,24 @@ mod tests {
             job(None, "c"),
         ]);
         let mut order = Vec::new();
-        while let Some((at, _)) = q.pick(&key) {
+        while let Some((at, _)) = q.pick(&key, &|_| true) {
             order.push(q.take(at).entry.path.to_string_lossy().into_owned());
         }
         assert_eq!(order, ["a", "b", "in view", "c", "near", "far"]);
-        assert!(q.pick(&key).is_none());
+        assert!(q.pick(&key, &|_| true).is_none());
+        // A worker for the far rest takes none of what is near, whatever its place in the queue.
+        let mut q = Queue::new(vec![
+            job(Some(101), "in view"),
+            job(Some(500), "far"),
+            job(None, "x"),
+        ]);
+        let (at, _) = q.pick(&key, &|k| k.0 == 2).unwrap();
+        assert_eq!(q.take(at).entry.path.to_string_lossy(), "far");
+        assert!(q.pick(&key, &|k| k.0 == 2).is_none());
+        let (at, _) = q.pick(&key, &|k| k.0 <= 1).unwrap();
+        assert_eq!(q.take(at).entry.path.to_string_lossy(), "in view");
+        let (at, _) = q.pick(&key, &|k| k.0 <= 1).unwrap();
+        assert_eq!(q.take(at).entry.path.to_string_lossy(), "x");
     }
 
     #[test]

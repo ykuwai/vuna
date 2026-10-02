@@ -176,13 +176,6 @@ export component FolderPage inherits VerticalLayout {
             font-size: Theme.font-label;
             overflow: elide;
         }
-        // The head of a huge folder is up; the rest is being read.
-        if root.flat-state == 4: Text {
-            text: @tr("Showing the first {} files, reading the rest", root.flat-count);
-            color: Theme.text-muted;
-            font-size: Theme.font-label;
-            overflow: elide;
-        }
         if root.flat-state == 3: Text {
             text: @tr("Showing the first {} files only, there are more below", root.flat-limit);
             color: Theme.text-muted;
@@ -240,6 +233,14 @@ export component FolderPage inherits VerticalLayout {
                 root.grid-viewport(w, above, h);
             }
             section: -2;
+        }
+        // The head of a huge folder is up; the rest is being read. The line is below the cards, so nothing above it moves
+        // when the whole listing arrives.
+        if root.flat-state == 4: Text {
+            text: @tr("Showing the first {} files, reading the rest", root.flat-count);
+            color: Theme.text-muted;
+            font-size: Theme.font-label;
+            overflow: elide;
         }
         // Folder page: what the user marked not interested, folded away at the bottom.
         if root.page-hidden > 0: HiddenFold {

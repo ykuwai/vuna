@@ -53,12 +53,12 @@ pub fn workers(cores: usize, memory: Memory, wanted: usize) -> usize {
 }
 
 /// The time a search of a folder's subtree may take, given what it is at best (`base`) and how
-/// long the first folder read took. Reads under 5 ms are a normal disk and keep the whole `base`;
+/// long the first folder read took. Reads under 20 ms (cold caches included) are a normal disk and keep the whole `base`;
 /// a slow one (a network share, an old disk, a busy machine) gets a share, down to an eighth,
 /// because the search would only find the same few answers at a great cost. Never below 150 ms
 /// (or `base` itself when that is less).
 pub fn census_time(base: Duration, first_read: Duration) -> Duration {
-    const NORMAL: Duration = Duration::from_millis(5);
+    const NORMAL: Duration = Duration::from_millis(20);
     const FLOOR: Duration = Duration::from_millis(150);
     if first_read <= NORMAL {
         return base;
@@ -271,16 +271,16 @@ mod tests {
         let base = Duration::from_millis(1500);
         let ms = Duration::from_millis;
         assert_eq!(census_time(base, ms(0)), base);
-        assert_eq!(census_time(base, ms(5)), base);
-        assert_eq!(census_time(base, ms(10)), ms(750));
-        assert_eq!(census_time(base, ms(20)), ms(375));
+        assert_eq!(census_time(base, ms(20)), base);
+        assert_eq!(census_time(base, ms(40)), ms(750));
+        assert_eq!(census_time(base, ms(80)), ms(375));
         // At the slowest it is an eighth, and that is still above the floor here.
         assert_eq!(census_time(base, Duration::from_secs(2)), base.div_f64(8.0));
         // The floor holds for a small base, and a base below it is left alone.
-        assert_eq!(census_time(ms(400), ms(200)), ms(150));
-        assert_eq!(census_time(ms(100), ms(200)), ms(100));
+        assert_eq!(census_time(ms(400), ms(1000)), ms(150));
+        assert_eq!(census_time(ms(100), ms(1000)), ms(100));
         let mut last = base;
-        for slow in [6, 9, 15, 30, 80] {
+        for slow in [25, 40, 60, 120, 300] {
             let t = census_time(base, ms(slow));
             assert!(t <= last);
             last = t;

@@ -170,6 +170,9 @@ pub(super) fn sync_history(app: &App) {
                 home.page_videos.len() - hidden,
                 app.photo_names(),
             );
+            // The layout asks for the page's data again (which cards are in view): not while it
+            // is held here.
+            drop(home);
             photo_grid::set_items(app, &ui, items);
             photo_grid::push_layout(app);
         }
