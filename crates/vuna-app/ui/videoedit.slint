@@ -625,7 +625,7 @@ component EditStrip inherits Rectangle {
         }
         scroll-event(e) => {
             if e.modifiers.control || e.modifiers.meta {
-                VideoEditState.zoom(e.delta-y > 0 ? 1.25 : 0.8, clamp(self.mouse-x / max(1px, root.width), 0, 1));
+                VideoEditState.zoom(e.delta-y > 0 ? 0.8 : 1.25, clamp(self.mouse-x / max(1px, root.width), 0, 1));
             } else {
                 VideoEditState.scroll((e.delta-x != 0 ? -e.delta-x : -e.delta-y) / max(1px, root.width) * 0.5);
             }

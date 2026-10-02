@@ -34,7 +34,7 @@ const CACHED_INDEXES: usize = 3;
 /// How long a preview's skip waits for its seek before trying again.
 const SKIP_RETRY: Duration = Duration::from_millis(400);
 /// Keyframe ticks are drawn only when they are at least this far apart on average (px).
-const TICK_ROOM: f64 = 4.0;
+const TICK_ROOM: f64 = 8.0;
 /// Snapping a split to a keyframe in fast mode, within this many pixels of the strip.
 const SNAP_PX: f64 = 6.0;
 
@@ -123,6 +123,8 @@ struct Pushed {
     load_state: i32,
     precision: Precision,
     plans_for: u64,
+    sheet_open: bool,
+    job: u8,
 }
 
 /// Packet indexes read lately, oldest first.
@@ -1009,6 +1011,14 @@ fn push_state(e: &mut Editor, ui: &AppWindow, position: f64, force: bool) {
         load_state: e.load_state(),
         precision: e.precision,
         plans_for: e.plans_for,
+        sheet_open: e.sheet_open,
+        job: match e.job {
+            Job::Idle => 0,
+            Job::Running { .. } => 1,
+            Job::Done(_) => 2,
+            Job::Failed(_) => 3,
+            Job::Cancelled => 4,
+        },
     };
     let same = !force && e.pushed.as_ref() == Some(&now);
     // Frames arrive on their own: the strip's are looked at on every sync while the editor
