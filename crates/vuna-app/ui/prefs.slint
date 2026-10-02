@@ -935,8 +935,8 @@ export component Preferences inherits ModalSheet {
                         if root.shown == "library": VerticalLayout {
                             spacing: Theme.gap-xl;
                             ToggleRow {
-                                heading: @tr("Hide folders without videos and combine deep folders");
-                                note: @tr("Folders that hold no videos, however deep, are left out of the sidebar and the folder pages. A chain of folders with a single subfolder each shows as one entry like PRIVATE / AVCHD / BDMV / STREAM, and opening it goes to the last one.");
+                                heading: @tr("Hide folders without videos or photos and combine deep folders");
+                                note: @tr("Folders that hold neither videos nor photos, however deep, are left out of the sidebar and the folder pages. A folder with photos only stays. A chain of folders with a single subfolder each shows as one entry like PRIVATE / AVCHD / BDMV / STREAM, and opening it goes to the last one.");
                                 on: root.tidy-folders;
                                 toggled => {
                                     root.toggle-tidy-folders();
