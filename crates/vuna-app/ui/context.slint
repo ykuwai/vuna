@@ -34,6 +34,7 @@ component MenuRow inherits Rectangle {
     in property <string> hint;
     in property <bool> checked;
     callback clicked <=> ta.clicked;
+    out property <bool> hovered: ta.has-hover;
     height: 36px;
     border-radius: Theme.radius-control;
     background: ta.has-hover ? root.colors.hover : transparent;
@@ -138,6 +139,13 @@ export component ContextMenu inherits Rectangle {
     callback activate(string, int);
     callback submit(string);
     callback cancel;
+    // The pointer is anywhere on the menu: on a row, or on the padding between them (the rows
+    // and the plate under them are separate touch areas, each of which says when it is entered).
+    out property <bool> hovered: root.pointer-parts > 0;
+    property <int> pointer-parts;
+    function part(on: bool) {
+        root.pointer-parts = max(0, root.pointer-parts + (on ? 1 : -1));
+    }
 
     pure function label(action: string) -> string {
         if action == "play" { return @tr("Play"); }
@@ -264,7 +272,11 @@ export component ContextMenu inherits Rectangle {
     opacity: self.shown ? 1 : 0;
     animate opacity { duration: Theme.quick; easing: Ease.decelerate; }
 
-    TouchArea { }
+    TouchArea {
+        changed has-hover => {
+            root.part(self.has-hover);
+        }
+    }
 
     col := VerticalLayout {
         padding: 6px;
@@ -284,6 +296,9 @@ export component ContextMenu inherits Rectangle {
                 label: item.text != "" ? item.text : root.label(item.action);
                 hint: item.hint;
                 checked: item.checked;
+                changed hovered => {
+                    root.part(self.hovered);
+                }
                 clicked => {
                     root.activate(item.action, item.arg);
                 }

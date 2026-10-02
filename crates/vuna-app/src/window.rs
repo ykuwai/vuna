@@ -75,6 +75,7 @@ pub fn build(
     callbacks::home_pages(&ui, &app);
     callbacks::history_and_copy(&ui, &app);
     callbacks::menus(&ui, &app);
+    crate::rail_peek::wire(&ui, &app);
     app.borrow().refresh_history();
     callbacks::open_queue(&ui, &app);
 

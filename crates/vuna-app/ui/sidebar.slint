@@ -30,7 +30,12 @@ component NavItem inherits Rectangle {
     // label of its own, and `tip-key` its shortcut.
     in property <string> tip;
     in property <string> tip-key;
+    // Its list is open beside it: the name would only sit on top of the list.
+    in property <bool> quiet;
     height: 40px;
+    // Folded away (the rail's buttons without anything to list): a button of no height still
+    // draws a sliver of its icon.
+    visible: self.height > 1px;
     border-radius: Theme.radius-card;
     clip: true;
     background: root.drop-target ? Theme.accent-ink.transparentize(80%) : root.active ? Theme.selected : ta.has-hover ? Theme.hover-soft : transparent;
@@ -60,7 +65,7 @@ component NavItem inherits Rectangle {
     }
     ta := NavTouch { }
     Tip {
-        hover: ta.has-hover && root.height > 20px;
+        hover: ta.has-hover && root.height > 20px && !root.quiet;
         pressed: ta.pressed;
         text: root.tip != "" ? root.tip : root.collapsed ? root.text : "";
         key: root.tip-key;
@@ -84,6 +89,8 @@ component TreeRow inherits Rectangle {
         self.shown = 1;
     }
     height: 36px;
+    // Folded away in the rail: a row of no height still draws a sliver of its icon.
+    visible: self.height > 1px;
     border-radius: Theme.radius-card;
     clip: true;
     background: root.folder.active ? Theme.selected : ta.has-hover ? Theme.hover-soft : transparent;
@@ -306,15 +313,34 @@ export component AppSidebar inherits Rectangle {
     callback open-device(int);
     callback eject-device(int);
     callback device-menu(int, length, length);
-    callback devices-menu(length, length);    // the rail's device button: the devices
     callback open-saved(int);
     callback toggle-folder(int);
     callback add-folder(length, length);    // where to open the "add a folder" menu
     callback folder-menu(int, length, length);
-    callback folders-menu(length, length);    // the rail's folder button: saved folders, add one
-    callback playlists-menu(length, length);  // the rail's playlist button: the playlists, a new one
+    // The rail's list buttons (0 playlists, 1 folders, 2 devices): which one the pointer rests on
+    // (-1 none) with where its list goes, and a click on one. Rust decides when a list opens.
+    callback rail-hover(int, length, length);
+    callback rail-click(int, length, length);
+    in property <bool> peek-open;             // a rail list is open (no names over it)
     callback create-playlist(length, length); // the + beside "Playlists"
 
+    // Which rail list button the pointer rests on, -1 for none. Never while the rail is moving
+    // under the pointer, or a video is being carried.
+    property <int> rail-hot: !root.collapsed || root.resizing || VideoDrag.active ? -1
+        : rail-playlists.hovered && rail-playlists.height > 20px ? 0
+        : rail-folders.hovered && rail-folders.height > 20px ? 1
+        : rail-devices.hovered && rail-devices.height > 20px ? 2 : -1;
+    changed rail-hot => {
+        if self.rail-hot == 0 {
+            root.rail-hover(0, rail-playlists.absolute-position.x + rail-playlists.width + 8px, rail-playlists.absolute-position.y);
+        } else if self.rail-hot == 1 {
+            root.rail-hover(1, rail-folders.absolute-position.x + rail-folders.width + 8px, rail-folders.absolute-position.y);
+        } else if self.rail-hot == 2 {
+            root.rail-hover(2, rail-devices.absolute-position.x + rail-devices.width + 8px, rail-devices.absolute-position.y);
+        } else {
+            root.rail-hover(-1, 0px, 0px);
+        }
+    }
     width: root.collapsed ? 72px : root.expanded-width;
     animate width { duration: root.resizing ? 60ms : Theme.hover; easing: Ease.standard; }
     background: Theme.bg;
@@ -539,20 +565,16 @@ export component AppSidebar inherits Rectangle {
             text: @tr("Playlists");
             active: root.page == 4;
             collapsed: true;
+            quiet: root.peek-open;
             clicked => {
-                root.playlists-menu(self.absolute-position.x + self.width + 8px, self.absolute-position.y);
+                root.rail-click(0, self.absolute-position.x + self.width + 8px, self.absolute-position.y);
             }
         }
-        Timer {
-            interval: 220ms;
-            running: root.collapsed && rail-playlists.hovered;
-            triggered => {
-                self.running = false;
-                root.playlists-menu(rail-playlists.absolute-position.x + rail-playlists.width + 8px, rail-playlists.absolute-position.y);
-            }
-        }
+        // Without playlists the rail has no playlist button, and this line would only sit
+        // right under the one above.
         Rectangle {
-            height: 1px;
+            height: root.collapsed && root.playlists.length == 0 ? 0px : 1px;
+            animate height { duration: Theme.hover; easing: Ease.standard; }
             background: Theme.divider;
         }
         // "Folders" and a + that offers the OS folders not added yet, then "Choose a folder…".
@@ -645,16 +667,9 @@ export component AppSidebar inherits Rectangle {
             text: @tr("Folders");
             active: root.page == 2 && !root.page-on-device;
             collapsed: true;
+            quiet: root.peek-open;
             clicked => {
-                root.folders-menu(self.absolute-position.x + self.width + 8px, self.absolute-position.y);
-            }
-        }
-        Timer {
-            interval: 220ms;
-            running: root.collapsed && rail-folders.hovered;
-            triggered => {
-                self.running = false;
-                root.folders-menu(rail-folders.absolute-position.x + rail-folders.width + 8px, rail-folders.absolute-position.y);
+                root.rail-click(1, self.absolute-position.x + self.width + 8px, self.absolute-position.y);
             }
         }
         // The devices come and go with the hardware: with none plugged in, the whole section
@@ -725,19 +740,12 @@ export component AppSidebar inherits Rectangle {
                         text: @tr("Devices");
                         active: root.page-on-device;
                         collapsed: true;
+                        quiet: root.peek-open;
                         clicked => {
-                            root.devices-menu(self.absolute-position.x + self.width + 8px, self.absolute-position.y);
+                            root.rail-click(2, self.absolute-position.x + self.width + 8px, self.absolute-position.y);
                         }
                     }
                 }
-            }
-        }
-        Timer {
-            interval: 220ms;
-            running: root.collapsed && rail-devices.hovered;
-            triggered => {
-                self.running = false;
-                root.devices-menu(rail-devices.absolute-position.x + rail-devices.width + 8px, rail-devices.absolute-position.y);
             }
         }
         Rectangle {
