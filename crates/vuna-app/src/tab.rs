@@ -61,6 +61,8 @@ pub struct Tab {
     pub scenes_done: bool,
     /// How the last scene scan of this tab's video ended (shown in the chapter panel).
     pub scenes_outcome: SceneOutcome,
+    /// How many chapters the last scene scan of this session added.
+    pub scenes_made: Option<usize>,
     /// Content fingerprint of the open file (library key).
     pub media: Option<MediaId>,
     pub bookmarks: Vec<Bookmark>,
@@ -154,6 +156,7 @@ impl Tab {
             scenes: None,
             scenes_done: false,
             scenes_outcome: SceneOutcome::None,
+            scenes_made: None,
             media: None,
             bookmarks: Vec::new(),
             session_started: false,
@@ -393,6 +396,7 @@ impl Tab {
         self.scenes = None;
         self.scenes_done = false;
         self.scenes_outcome = SceneOutcome::None;
+        self.scenes_made = None;
         self.opening = None;
         self.media = None;
         self.bookmarks.clear();
@@ -639,6 +643,44 @@ pub enum SceneOutcome {
     NoChanges = 2,
 }
 
+/// What the chapter panel's scene button says. A count appears only for a scan that is over:
+/// the detector hands its chapters over when it has read the whole file, so while it runs there
+/// is no number to give, only how far it has read.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum SceneLabel {
+    /// Not run yet (the button is offered).
+    Offer,
+    /// Running, `percent` of the file read.
+    Scanning { percent: u8 },
+    /// Stopped before the end; can be run again.
+    Failed,
+    /// Read to the end and found nothing.
+    NoChanges,
+    /// Ran to the end. `made` is how many chapters this run added, when this run is known.
+    Done { made: Option<usize> },
+}
+
+/// The label for a tab: `scanning` is the progress (0 to 1) of a scan that is running.
+pub fn scene_label(
+    scanning: Option<f32>,
+    outcome: SceneOutcome,
+    done: bool,
+    made: Option<usize>,
+) -> SceneLabel {
+    if let Some(progress) = scanning {
+        let percent = (progress.clamp(0.0, 1.0) * 100.0).floor() as u8;
+        return SceneLabel::Scanning { percent };
+    }
+    match outcome {
+        SceneOutcome::Failed => SceneLabel::Failed,
+        SceneOutcome::NoChanges => SceneLabel::NoChanges,
+        SceneOutcome::None if done => SceneLabel::Done {
+            made: made.filter(|n| *n > 0),
+        },
+        SceneOutcome::None => SceneLabel::Offer,
+    }
+}
+
 /// State of a scene scan: events arrive from the detector thread.
 pub struct SceneScan {
     pub _detector: vuna_player::SceneDetector,
@@ -650,7 +692,57 @@ pub struct SceneScan {
 
 #[cfg(test)]
 mod chapter_tests {
-    use super::chapter_cuts;
+    use super::{SceneLabel, SceneOutcome, chapter_cuts, scene_label};
+
+    #[test]
+    fn a_running_scan_shows_progress_and_never_a_count() {
+        assert_eq!(
+            scene_label(Some(0.0), SceneOutcome::None, false, None),
+            SceneLabel::Scanning { percent: 0 }
+        );
+        assert_eq!(
+            scene_label(Some(0.376), SceneOutcome::None, false, Some(0)),
+            SceneLabel::Scanning { percent: 37 }
+        );
+        // A scan run again over an earlier result still just says it is running.
+        assert_eq!(
+            scene_label(Some(2.0), SceneOutcome::NoChanges, true, Some(5)),
+            SceneLabel::Scanning { percent: 100 }
+        );
+    }
+
+    #[test]
+    fn a_scan_that_is_over_says_how_it_ended() {
+        assert_eq!(
+            scene_label(None, SceneOutcome::None, false, None),
+            SceneLabel::Offer
+        );
+        assert_eq!(
+            scene_label(None, SceneOutcome::Failed, false, Some(0)),
+            SceneLabel::Failed
+        );
+        assert_eq!(
+            scene_label(None, SceneOutcome::NoChanges, true, Some(0)),
+            SceneLabel::NoChanges
+        );
+        assert_eq!(
+            scene_label(None, SceneOutcome::None, true, Some(7)),
+            SceneLabel::Done { made: Some(7) }
+        );
+    }
+
+    #[test]
+    fn a_finished_scan_never_claims_zero_chapters() {
+        // Finished earlier (the count is not known) or every cut was merged away.
+        assert_eq!(
+            scene_label(None, SceneOutcome::None, true, None),
+            SceneLabel::Done { made: None }
+        );
+        assert_eq!(
+            scene_label(None, SceneOutcome::None, true, Some(0)),
+            SceneLabel::Done { made: None }
+        );
+    }
 
     #[test]
     fn short_chapters_are_merged() {

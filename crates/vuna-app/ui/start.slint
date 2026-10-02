@@ -16,6 +16,7 @@ import { PhotoFoldersPage } from "photopages.slint";
 import { ListPage } from "listpage.slint";
 import { SearchPage } from "searchpage.slint";
 import { RoundIconButton } from "buttons.slint";
+import { Scrollbar } from "scrollbar.slint";
 
 export component StartScreen inherits Rectangle {
     in-out property <int> page;               // 0 Home, 1 History, 2 Folder, 3 Favorites, 4 Playlist, 5 Library, 6 Search, 7 Duplicates
@@ -481,6 +482,15 @@ export component StartScreen inherits Rectangle {
                 }
             }
         }
+    }
+
+    // The page's scrollbar, along its right edge (the window's resize border takes the last 6px).
+    Scrollbar {
+        x: root.width - self.width;
+        height: root.height;
+        inset: 6px;
+        content-height: flick.content-height;
+        content-y <=> flick.content-y;
     }
 
     // The duplicates page's confirmation, over the whole page.

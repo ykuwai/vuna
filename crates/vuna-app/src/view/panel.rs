@@ -200,12 +200,13 @@ pub(super) fn sync_chapters(
     );
 
     // Scene scan progress in the chapter panel
-    let status = app.scene_status(&strings.get_scanning(), &strings.get_scenes_found());
+    let status = app.scene_status(&strings.get_scanning());
     if ui.get_scene_status() != status.as_str() {
         ui.set_scene_status(status.into());
     }
     ui.set_scenes_done(app.tab().scenes_done);
     ui.set_scenes_outcome(app.tab().scenes_outcome as i32);
+    ui.set_scenes_made(app.tab().scenes_made.map_or(0, |n| n as i32));
 }
 
 /// The settings menu: speed, audio and subtitle tracks.

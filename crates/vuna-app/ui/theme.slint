@@ -91,7 +91,12 @@ export global Theme {
     out property <color> glyph-faint: root.dark ? #ffffff33 : #00000038;
     out property <color> glyph-ghost: root.dark ? #ffffff2e : #0000002e;
     // An outlined scene bookmark (not starred, not the user's own).
-    out property <color> mark: root.dark ? #ffffff80 : #00000073;
+    // The scrollbar thumb (scrollbar.slint): at rest while shown, under the pointer, dragged.
+    out property <color> scroll-thumb: root.dark ? #ffffff40 : #00000040;
+    out property <color> scroll-thumb-hover: root.dark ? #ffffff66 : #00000066;
+    out property <color> scroll-thumb-drag: root.dark ? #ffffff8c : #0000008c;
+
+    out property <color> mark:root.dark ? #ffffff80 : #00000073;
     // Favorite chapters on the page (the seek bar uses `star`).
     out property <color> star-ink: root.dark ? #ffc940 : #e8a300;
     out property <color> star-hint: root.dark ? #ffc940b3 : #e8a300b3;

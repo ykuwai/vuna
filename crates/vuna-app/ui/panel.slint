@@ -10,6 +10,7 @@ import { Tip } from "tip.slint";
 import { ClickArea, RoundIconButton } from "buttons.slint";
 import { SortNames } from "sorts.slint";
 import { PanelItem, PanelRow } from "panelrow.slint";
+import { Scrollbar } from "scrollbar.slint";
 
 // A choice in the sort menu: a check mark where it is the current one.
 component SortRow inherits Rectangle {
@@ -66,6 +67,7 @@ export component SidePanel inherits Rectangle {
     property <bool> sort-open;
     in property <string> scene-status;     // "" idle, otherwise progress text
     in property <bool> scenes-done;        // scene detection already ran on this video (once only)
+    in property <int> scenes-made;         // chapters the last scan of this session added (0 unknown)
     in property <int> scenes-outcome;      // the last scan of this video: 0 none yet, 1 did not finish, 2 found no changes
     in property <bool> resizing;           // the left edge is being dragged
     in property <int> edit-index: -1;      // row to start renaming (set from Rust)
@@ -269,6 +271,7 @@ export component SidePanel inherits Rectangle {
                     text: root.scene-status != "" ? root.scene-status
                         : root.scenes-outcome == 1 ? @tr("Scene detection failed. Click to retry")
                         : root.scenes-outcome == 2 ? @tr("No scene changes were found")
+                        : root.scenes-done && root.scenes-made > 0 ? @tr("{} chapters created from scenes", root.scenes-made)
                         : root.scenes-done ? @tr("Chapters created from scenes")
                         : @tr("Create chapters from scene changes");
                     color: detect.idle ? Theme.text : Theme.text-muted;
@@ -391,13 +394,24 @@ export component SidePanel inherits Rectangle {
                 root.settling = false;
             }
         }
-        if root.tab != 2 && (root.tab == 0 ? root.files.length : root.chapters.length) == 0: Text {
+        // While scenes are being found the list is empty only for now: it must not say so.
+        if root.tab != 2 && (root.tab == 0 ? root.files.length : root.chapters.length) == 0 && !(root.tab == 1 && root.scene-status != ""): Text {
             text: root.tab == 0 ? @tr("No other videos in this folder") : @tr("This video has no chapters");
             color: Theme.text-muted;
             font-size: Theme.font-label;
             horizontal-alignment: center;
             vertical-alignment: center;
         }
+    }
+
+    Scrollbar {
+        // In the margin right of the rows (the window's resize border takes the last 6px).
+        x: root.width - self.width;
+        y: flick.absolute-position.y - root.absolute-position.y;
+        height: flick.height;
+        inset: 8px;
+        content-height: flick.content-height;
+        content-y <=> flick.content-y;
     }
 
     // The sort menu under the header's chip. A click anywhere else closes it.

@@ -704,6 +704,8 @@ pub fn known_entries(lib: &Library, known: Vec<vuna_library::KnownMedia>) -> Vec
             };
             let thumb_time = crate::thumbs::pick_time(k.thumbnail_time, duration);
             let thumbnail = crate::thumbs::path_for(&k.media, thumb_time).filter(|p| p.is_file());
+            // A length found by a probe is for the badge only: the picture stays where it is.
+            let duration = duration.or_else(|| probed_length(lib, &k.path));
             VideoEntry {
                 aspect: thumbnail.as_deref().and_then(thumbnail_aspect),
                 thumbnail,
@@ -994,6 +996,43 @@ pub fn complete_entry_if(lib: &Library, e: &mut VideoEntry, read: bool) {
     if e.aspect.is_none() {
         e.aspect = e.thumbnail.as_deref().and_then(thumbnail_aspect);
     }
+    ensure_length(lib, e);
+}
+
+/// The length an earlier probe of `path` found, if the file is unchanged since (no file is read).
+pub fn probed_length(lib: &Library, path: &Path) -> Option<f64> {
+    lib.probed_info(path).ok().flatten()?.duration
+}
+
+/// Gives a video without a length the one in the library's probe cache or, when the file was
+/// never probed, the one a probe of the file finds (blocking: opens the file, so call it on a
+/// worker and only for files the caller may read, see `volumes::allowed_on_page`). What a probe
+/// found is remembered with the file's size and modification time, so it is never shown for a
+/// file that has changed. Returns whether the entry changed.
+pub fn ensure_length(lib: &Library, e: &mut VideoEntry) -> bool {
+    if e.duration.is_some() || e.kind != EntryKind::Video {
+        return false;
+    }
+    let info = match lib.probed_info(&e.path) {
+        Ok(Some(info)) => info,
+        Ok(None) => {
+            let _reading = crate::volumes::read_guard(&e.path);
+            let probe = vuna_player::probe(&e.path).unwrap_or_default();
+            let info = vuna_library::FileInfo {
+                width: probe.width,
+                height: probe.height,
+                codec: probe.codec,
+                duration: probe.duration,
+            };
+            if let Err(err) = lib.record_probe(&e.path, &info) {
+                tracing::debug!("record_probe: {err}");
+            }
+            info
+        }
+        Err(_) => return false,
+    };
+    e.duration = info.duration;
+    e.duration.is_some()
 }
 
 /// The aspect ratio of the cached thumbnail at `path`.
@@ -1038,6 +1077,45 @@ mod tests {
             2
         );
         assert!(suggestions(&lib, "zzz", std::slice::from_ref(&clips), 5).is_empty());
+    }
+
+    /// A video nobody opened still gets its length (for the badge), from a probe of the file
+    /// that is remembered, and never one that belongs to an older version of the file.
+    #[test]
+    fn a_never_opened_video_gets_its_length_from_a_remembered_probe() {
+        let tmp = tempfile::tempdir().unwrap();
+        let clip = tmp.path().join("clip.mp4");
+        let made = std::process::Command::new("ffmpeg")
+            .args(["-hide_banner", "-loglevel", "error", "-y", "-f", "lavfi"])
+            .args(["-i", "testsrc2=s=160x90:r=10:d=3"])
+            .args(["-c:v", "libx264", "-pix_fmt", "yuv420p"])
+            .arg(&clip)
+            .stdin(std::process::Stdio::null())
+            .status();
+        if !made.is_ok_and(|s| s.success()) {
+            return; // no ffmpeg here
+        }
+        let lib = Library::open(&tmp.path().join("library.sqlite3")).unwrap();
+        assert_eq!(probed_length(&lib, &clip), None);
+
+        let mut entry = VideoEntry::bare(&clip);
+        assert!(ensure_length(&lib, &mut entry));
+        assert!(entry.duration.is_some_and(|d| (2.5..3.5).contains(&d)));
+        // Remembered: known without opening the file again.
+        assert_eq!(probed_length(&lib, &clip), entry.duration);
+
+        // A video that already has a length is left alone.
+        let mut known = VideoEntry::bare(&clip);
+        known.duration = Some(99.0);
+        assert!(!ensure_length(&lib, &mut known));
+        assert_eq!(known.duration, Some(99.0));
+
+        // The file changed: the remembered length is not used for it.
+        std::fs::write(&clip, b"not a video any more").unwrap();
+        assert_eq!(probed_length(&lib, &clip), None);
+        let mut changed = VideoEntry::bare(&clip);
+        assert!(!ensure_length(&lib, &mut changed));
+        assert_eq!(changed.duration, None);
     }
 
     /// D-084: Home lists folders on a removable volume only when the user saved them.

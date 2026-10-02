@@ -10,6 +10,7 @@ import { Icon, Icons } from "icons.slint";
 import { ClickArea, Chip, PillButton } from "buttons.slint";
 import { VideoThumb } from "thumb.slint";
 import { ModalSheet } from "modal.slint";
+import { Scrollbar } from "scrollbar.slint";
 
 export struct DupeCopyItem {
     name: string,
@@ -416,18 +417,26 @@ export component DupeConfirm inherits ModalSheet {
                 color: Theme.text-muted;
                 font-size: Theme.font-small;
             }
-            Flickable {
+            Rectangle {
                 height: min(list.preferred-height, 168px);
-                content-height: list.preferred-height;
-                interactive: false;
-                list := VerticalLayout {
-                    spacing: Theme.gap-s;
-                    for path in DupeState.confirm-paths: Text {
-                        text: path;
-                        color: Theme.text;
-                        font-size: Theme.font-label;
-                        wrap: word-wrap;
+                confirm-flick := Flickable {
+                    content-height: list.preferred-height;
+                    interactive: false;
+                    list := VerticalLayout {
+                        spacing: Theme.gap-s;
+                        for path in DupeState.confirm-paths: Text {
+                            text: path;
+                            color: Theme.text;
+                            font-size: Theme.font-label;
+                            wrap: word-wrap;
+                        }
                     }
+                }
+                Scrollbar {
+                    x: parent.width - self.width;
+                    height: parent.height;
+                    content-height: confirm-flick.content-height;
+                    content-y <=> confirm-flick.content-y;
                 }
             }
         }

@@ -12,6 +12,7 @@ import { Theme, Ease } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
 import { RoundIconButton, PillButton, PillKind, Chip, ClickArea } from "buttons.slint";
 import { ModalSheet } from "modal.slint";
+import { Scrollbar } from "scrollbar.slint";
 
 export struct ShortcutRow {
     // The action's id, a family's ("seek-percent"), or "fixed" for a key that cannot be changed.
@@ -732,28 +733,37 @@ export component ShortcutsOverlay inherits ModalSheet {
                 height: 1px;
                 background: Theme.divider;
             }
-            list := Flickable {
+            Rectangle {
                 vertical-stretch: 1;
-                content-height: col.preferred-height;
-                col := VerticalLayout {
-                    alignment: start;
-                    padding-bottom: 16px;
-                    for r in ShortcutState.rows: KeyRow {
-                        item: r;
-                        editing: ShortcutState.editing;
-                        reveal(y, h) => {
-                            root.reveal(y, h);
+                list := Flickable {
+                    content-height: col.preferred-height;
+                    col := VerticalLayout {
+                        alignment: start;
+                        padding-bottom: 16px;
+                        for r in ShortcutState.rows: KeyRow {
+                            item: r;
+                            editing: ShortcutState.editing;
+                            reveal(y, h) => {
+                                root.reveal(y, h);
+                            }
                         }
                     }
+                    if ShortcutState.rows.length == 0: Text {
+                        y: 40px;
+                        width: parent.width;
+                        text: @tr("Nothing found");
+                        color: Theme.text-muted;
+                        font-size: Theme.font-label;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
                 }
-                if ShortcutState.rows.length == 0: Text {
-                    y: 40px;
-                    width: parent.width;
-                    text: @tr("Nothing found");
-                    color: Theme.text-muted;
-                    font-size: Theme.font-label;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
+                // In the sheet's margin, clear of the key chips.
+                Scrollbar {
+                    x: parent.width - self.width + 14px;
+                    height: parent.height;
+                    content-height: list.content-height;
+                    content-y <=> list.content-y;
                 }
             }
         }
