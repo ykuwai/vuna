@@ -49,8 +49,13 @@ has run on a Mac. Nothing below was run on a Mac.
   `third_party/i-slint-backend-winit/VUNA_PATCH.md`). Without it the first window activation
   would replace this menu. [V by reading]
 - `muda`'s event handler is global and first-set-wins. Slint installs its own only for a Slint
-  `MenuBar` or a native context menu, and vuna uses neither. A native Slint menu added later would
-  have to share the handler. [V]
+  `MenuBar` or a native context menu, and vuna uses neither (the UI has no `std-widgets`,
+  `LineEdit`, `TextEdit` or `ContextMenuArea`, which are what would bring one in, and Slint's
+  `TextInput` has no native context menu). A native Slint menu added later would have to share the
+  handler, or its items would be dropped silently. [V]
+- Quit (Cmd+Q and the menu item) closes every window through `windows::close`, then ends the loop.
+  Checked on Linux with a throwaway hook: two windows closed one after the other, and the process
+  exited. [V on Linux]
 - Menus: application (About, Settings, Services, Hide, Hide Others, Show All, Quit), File, Edit,
   View, Playback, Window, Help. The model (ids, which command each runs, enabled state, shown
   keys, menu structure) is plain data in `menubar/model.rs` and is unit tested on every platform.

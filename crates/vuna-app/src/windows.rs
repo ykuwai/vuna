@@ -663,7 +663,10 @@ pub fn close(id: WindowId) {
 /// saved and players stop, then the event loop ends. Not from inside a window's callback.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub fn quit() {
-    for id in entries().iter().map(|e| e.id) {
+    // The ids first: a window is closed only when nothing else holds it (see `close`), and the
+    // snapshot of the registry would.
+    let ids: Vec<WindowId> = entries().iter().map(|e| e.id).collect();
+    for id in ids {
         close(id);
     }
     let _ = slint::quit_event_loop();

@@ -83,10 +83,13 @@ pub fn snapshot() -> Option<State> {
 /// shows. On the UI thread, never inside a window's callback.
 pub fn run(id: Id, pressed: Option<KeyChord>) {
     let command = model::command(id);
+    // Before any window is taken in hand: closing them needs that nothing else holds one.
+    if command == Command::Quit {
+        return windows::quit();
+    }
     if windows::count() == 0 {
         // Only what brings a window back works; the rest is dimmed in the menu.
         match command {
-            Command::Quit => return windows::quit(),
             Command::NewWindow
             | Command::MainWindow
             | Command::Act(crate::keymap::Action::NewTab) => {
@@ -137,7 +140,8 @@ fn run_direct(entry: &Entry, command: Command) {
             refocus::state_change_requested(entry.id, ui);
         }
         Command::Edit(op) => edit(ui, op),
-        Command::Quit => windows::quit(),
+        // Done at the top of `run`, where no window is held.
+        Command::Quit => {}
     }
 }
 
