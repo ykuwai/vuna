@@ -15,6 +15,7 @@ mod cache;
 mod clock;
 pub mod geometry;
 pub mod load;
+pub mod opening;
 mod schedule;
 pub mod session;
 

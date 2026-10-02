@@ -2584,3 +2584,27 @@ msgstr "写真を既定のアプリで開く"
 msgctxt "ShortcutState"
 msgid "Show the photo in its folder"
 msgstr "写真をフォルダで表示"
+
+msgctxt "Preferences"
+msgid "How photos open"
+msgstr "写真の開き方"
+
+msgctxt "Preferences"
+msgid "Over the page"
+msgstr "重ねて開く"
+
+msgctxt "Preferences"
+msgid "In a new tab"
+msgstr "タブで開く"
+
+msgctxt "Preferences"
+msgid "A click on a photo opens it over the page and Esc takes you back. A middle click or Ctrl+click always opens a tab."
+msgstr "写真をクリックするとページの上に重ねて開き、Esc で元の画面に戻れます。中クリックや Ctrl+クリックは、いつも新しいタブで開きます。"
+
+msgctxt "PhotoView"
+msgid "Close"
+msgstr "閉じる"
+
+msgctxt "PhotoView"
+msgid "Open in a new tab"
+msgstr "新しいタブで開く"

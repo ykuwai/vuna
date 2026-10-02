@@ -358,7 +358,7 @@ impl App {
 
     /// The video tabs holding a video as `(index, last shown)`, for choosing the tab that comes
     /// back and for telling whether a window has any tab left.
-    fn video_shown(&self) -> Vec<(usize, u64)> {
+    pub(super) fn video_shown(&self) -> Vec<(usize, u64)> {
         (0..self.tabs.len())
             .filter(|&i| self.tabs[i].loaded)
             .map(|i| (i, self.tabs[i].last_shown))

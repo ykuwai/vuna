@@ -157,6 +157,9 @@ export component AppWindow inherits Window {
     // Settings: photo cards show their file names (off: a name shows over a photo only while it
     // is pointed at).
     in-out property <bool> photo-names: false;
+    // Settings, "How photos open": true makes a plain click open a tab, false floats the viewer.
+    in-out property <bool> photo-in-tab: false;
+    callback set-photo-in-tab <=> prefs.set-photo-in-tab;
     callback toggle-photo-names <=> prefs.toggle-photo-names;
     // Start screen
     in property <[RecentItem]> recent-items;
@@ -330,7 +333,7 @@ export component AppWindow inherits Window {
     out property <length> top-inset: root.fullscreen ? 0px : titlebar.height;
 
     // ---- to Rust ----
-    out property <bool> pointer-over-controls: control-bar.hovered || root.settings-open || corner-pill.hovered || (root.photo-mode && photo-view.hovered);
+    out property <bool> pointer-over-controls: control-bar.hovered || root.settings-open || corner-pill.hovered || (root.photo-mode && photo-view.hovered) || (PhotoState.overlay && overlay-view.hovered);
     out property <bool> scrubbing: control-bar.scrubbing;
 
     callback key(string, bool, bool, bool, bool) -> bool; // text, ctrl, shift, alt, meta
@@ -506,6 +509,7 @@ export component AppWindow inherits Window {
         chrome: root.controls-visible;
         cursor-hidden: root.cursor-hidden;
         fullscreen: root.fullscreen;
+        live: !PhotoState.overlay;
         focus-keys => {
             keys.focus();
         }
@@ -1085,6 +1089,28 @@ export component AppWindow inherits Window {
         }
     }
 
+    // ---- the photo overlay: the viewer floating over the page in front ----
+    // Under the menus, settings and palette, over everything of the page including the sidebar.
+    property <int> overlay-focus: PhotoState.focus-serial;
+    changed overlay-focus => {
+        keys.focus();
+    }
+    overlay-view := PhotoView {
+        visible: PhotoState.overlay;
+        x: 0;
+        y: root.top-inset;
+        width: root.width;
+        height: root.height - root.top-inset;
+        chrome: root.controls-visible;
+        cursor-hidden: root.cursor-hidden;
+        fullscreen: root.fullscreen;
+        overlay-mode: true;
+        live: PhotoState.overlay;
+        focus-keys => {
+            keys.focus();
+        }
+    }
+
     // ---- right-click menu ----
     // A click anywhere outside the menu closes it (and does nothing else).
     if root.menu-open && !root.menu-peek: TouchArea {
@@ -1151,6 +1177,7 @@ export component AppWindow inherits Window {
         autoplay: root.autoplay;
         tidy-folders: root.tidy-folders;
         photo-names: root.photo-names;
+        photo-in-tab: root.photo-in-tab;
         mcp-enabled: root.mcp-enabled;
         edit-shortcuts => {
             root.prefs-open = false;

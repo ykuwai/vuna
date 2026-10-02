@@ -12,8 +12,10 @@ use super::*;
 use crate::PhotoState;
 use crate::codes::Section;
 use crate::folder::{MediaKind, file_name, natural_cmp};
+use crate::home::Page;
 use crate::viewer::geometry::{Mode, STEP, Size};
 use crate::viewer::load::FailKind;
+use crate::viewer::opening::{self, Place};
 use crate::viewer::session::{Env, Session};
 use crate::viewer::{self, position_text};
 
@@ -48,6 +50,21 @@ fn photos_in(dir: &Path) -> Vec<PathBuf> {
     files
 }
 
+/// The list a photo is gone through in: the one it was opened from if it is in it, else its
+/// folder's photos.
+fn photo_list(path: &Path, from: Option<Arc<Vec<PathBuf>>>) -> Arc<Vec<PathBuf>> {
+    match from.filter(|l| l.iter().any(|p| p == path)) {
+        Some(l) => l,
+        None => {
+            let mut files = path.parent().map(photos_in).unwrap_or_default();
+            if !files.iter().any(|p| p == path) {
+                files.push(path.to_path_buf());
+            }
+            Arc::new(files)
+        }
+    }
+}
+
 /// Where a photo opens.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Target {
@@ -59,6 +76,22 @@ pub(super) enum Target {
     Background,
     /// In this tab, whatever it holds.
     Tab(usize),
+}
+
+/// The viewer floating over the page in front (no tab, no mpv): its own session, owned by an id
+/// of its own so that what it asked the engine for can be told apart from any tab's. It lives
+/// while the page it was opened over is in front and is never saved or restored.
+pub(super) struct Overlay {
+    id: u32,
+    /// The browse tab and page it floats over; it goes away when either is no longer in front.
+    host: (TabId, Page),
+    session: Session,
+}
+
+impl Drop for Overlay {
+    fn drop(&mut self) {
+        self.session.let_go(viewer::engine(), self.id);
+    }
 }
 
 /// What the window remembers of what it last showed of a photo tab, so that the pictures are only
@@ -75,6 +108,47 @@ impl App {
         self.has_media() && self.tab().is_photo()
     }
 
+    /// The viewer is on screen, as an overlay or as the tab in front: its keys and pointer apply.
+    pub fn viewer_front(&self) -> bool {
+        self.photo_overlay.is_some() || self.photo_mode()
+    }
+
+    /// What Esc does for the viewer, or nothing when it is not about a photo (see
+    /// `opening::escape`).
+    pub fn viewer_escape(&self) -> Option<opening::Escape> {
+        let front = opening::Front {
+            overlay: self.overlay_open(),
+            fullscreen: self.ui().window().is_fullscreen(),
+            photo_tab: self.photo_mode(),
+            other_tabs: self.photo_mode()
+                && !crate::browse::closing_empties_window(
+                    &self.browse,
+                    &self.video_shown(),
+                    crate::browse::TabRef::Video(self.active),
+                ),
+        };
+        match opening::escape(front) {
+            opening::Escape::Pass => None,
+            step => Some(step),
+        }
+    }
+
+    /// An overlay is open.
+    pub fn overlay_open(&self) -> bool {
+        self.photo_overlay.is_some()
+    }
+
+    /// The photo on the overlay, for the MCP status.
+    pub(super) fn overlay_status(&self) -> Option<vuna_core::PhotoStatus> {
+        let s = &self.photo_overlay.as_ref()?.session;
+        Some(vuna_core::PhotoStatus {
+            path: s.path()?.to_path_buf(),
+            index: s.index,
+            count: s.len(),
+            zoom: s.percent,
+        })
+    }
+
     // ---- opening ----
 
     /// The click hook of the folder pages (D-119): a card that is a photo opens in the viewer, in
@@ -86,22 +160,12 @@ impl App {
         if entry.kind != crate::photo::EntryKind::Photo {
             return false;
         }
-        let list: Option<Arc<Vec<PathBuf>>> = (section == Section::PageGrid)
-            .then(|| {
-                self.with_home(|h| {
-                    h.page_videos
-                        .iter()
-                        .filter(|e| e.kind == crate::photo::EntryKind::Photo)
-                        .map(|e| e.path.clone())
-                        .collect::<Vec<_>>()
-                })
-            })
-            .map(Arc::new);
-        let target = if self.background_click() {
-            Target::Background
-        } else {
-            Target::Front
-        };
+        let list = (section == Section::PageGrid).then(|| self.page_photo_list());
+        let place = opening::place_for_click(
+            self.photo_opening(),
+            self.background_click(),
+            self.showing_home,
+        );
         // The card's picture is on screen at once while the photo is decoded.
         let preview = self
             .view
@@ -109,8 +173,112 @@ impl App {
             .borrow_mut()
             .image_of(&entry.path)
             .map(|image| (image, (entry.photo.width, entry.photo.height)));
-        self.open_photo_with(&entry.path, list, target, preview);
+        match place {
+            Place::Overlay => self.open_overlay(&entry.path, list, preview),
+            Place::FrontTab => self.open_photo_with(&entry.path, list, Target::Front, preview),
+            Place::BackgroundTab => {
+                self.open_photo_with(&entry.path, list, Target::Background, preview)
+            }
+        }
         true
+    }
+
+    /// The photos of the page being shown, in the page's order.
+    pub(super) fn page_photo_list(&self) -> Arc<Vec<PathBuf>> {
+        Arc::new(self.with_home(|h| {
+            h.page_videos
+                .iter()
+                .filter(|e| e.kind == crate::photo::EntryKind::Photo)
+                .map(|e| e.path.clone())
+                .collect::<Vec<_>>()
+        }))
+    }
+
+    /// Opens the photo over the page in front: the page keeps its place, and closing the overlay
+    /// shows it as it was.
+    fn open_overlay(
+        &mut self,
+        path: &Path,
+        list: Option<Arc<Vec<PathBuf>>>,
+        preview: Option<(slint::Image, (u32, u32))>,
+    ) {
+        if self.refuse_unopenable(path) {
+            return;
+        }
+        let Some(host) = self.browse.get(self.active_browse).map(|t| t.id) else {
+            return;
+        };
+        let list = photo_list(path, list);
+        let at = list.iter().position(|p| p == path).unwrap_or(0);
+        // The cards under the overlay do not play.
+        self.stop_preview();
+        let mut session = Session::new(list, at, Instant::now());
+        if let Some((thumb, size)) = preview {
+            session.set_preview(thumb, size);
+        }
+        self.photo_overlay = Some(Overlay {
+            id: self.ids.next(),
+            host: (host, self.page.clone()),
+            session,
+        });
+        self.photo_presented.set(Presented::default());
+        self.overlay_changed();
+        self.poke();
+        self.photo_sync();
+    }
+
+    /// Tells Slint whether an overlay is open and gives the keyboard to the window's key scope.
+    fn overlay_changed(&self) {
+        let ui = self.ui();
+        let st = ui.global::<PhotoState>();
+        st.set_overlay(self.photo_overlay.is_some());
+        st.set_focus_serial(st.get_focus_serial().wrapping_add(1));
+    }
+
+    /// Takes the overlay away without drawing anything; what it was showing is returned.
+    fn drop_overlay(&mut self) -> Option<(PathBuf, Arc<Vec<PathBuf>>)> {
+        let overlay = self.photo_overlay.take()?;
+        let shown = overlay
+            .session
+            .path()
+            .map(|p| (p.to_path_buf(), overlay.session.list.clone()));
+        drop(overlay);
+        self.photo_presented.set(Presented::default());
+        self.overlay_changed();
+        shown
+    }
+
+    /// Esc, the close button, a click beside the picture: back to the page, as it was. Returns
+    /// whether there was an overlay.
+    pub fn close_overlay(&mut self) -> bool {
+        if self.drop_overlay().is_none() {
+            return false;
+        }
+        self.photo_timer.stop();
+        self.poke();
+        self.sync();
+        true
+    }
+
+    /// The overlay's button: the photo moves to a tab of its own, in front, and the page it floated
+    /// over is left as it was.
+    pub fn overlay_to_tab(&mut self) {
+        if let Some((path, list)) = self.drop_overlay() {
+            self.open_photo(&path, Some(list), Target::New);
+        }
+    }
+
+    /// An overlay belongs to the page it was opened over: when another tab or page is in front,
+    /// or a video or photo tab, it is put away.
+    fn close_stale_overlay(&mut self) {
+        let here = self.browse.get(self.active_browse).map(|t| t.id);
+        let stale = self
+            .photo_overlay
+            .as_ref()
+            .is_some_and(|o| !self.showing_home || Some(o.host.0) != here || o.host.1 != self.page);
+        if stale {
+            self.drop_overlay();
+        }
     }
 
     /// Opens the photo at `path`. `list` is the photos it is one of, in order (the page it was
@@ -136,16 +304,7 @@ impl App {
         if self.refuse_unopenable(path) {
             return;
         }
-        let list = match list.filter(|l| l.iter().any(|p| p == path)) {
-            Some(l) => l,
-            None => {
-                let mut files = path.parent().map(photos_in).unwrap_or_default();
-                if !files.iter().any(|p| p == path) {
-                    files.push(path.to_path_buf());
-                }
-                Arc::new(files)
-            }
-        };
+        let list = photo_list(path, list);
         let at = list.iter().position(|p| p == path).unwrap_or(0);
         let dir = path.parent().map(Path::to_path_buf);
         let index = match target {
@@ -242,6 +401,11 @@ impl App {
     /// The photo on screen changed: the tab is named after it and the viewer asks for it.
     fn photo_moved(&mut self, moved: bool) {
         if !moved {
+            return;
+        }
+        if self.photo_overlay.is_some() {
+            self.poke();
+            self.photo_sync();
             return;
         }
         let path = self
@@ -347,7 +511,7 @@ impl App {
             return;
         }
         self.photo_viewport.set((w, h));
-        if self.photo_mode() {
+        if self.viewer_front() {
             let now = Instant::now();
             self.with_photo(|s, _| {
                 s.glide = false;
@@ -375,6 +539,9 @@ impl App {
 
     /// The path of the photo on screen.
     fn photo_path(&self) -> Option<PathBuf> {
+        if let Some(o) = &self.photo_overlay {
+            return o.session.path().map(Path::to_path_buf);
+        }
         self.tab().photo.as_ref()?.path().map(Path::to_path_buf)
     }
 
@@ -437,13 +604,24 @@ impl App {
 
     /// Runs `f` on the session of the tab in front, with what it needs to know about the window.
     fn with_photo<R>(&mut self, f: impl FnOnce(&mut Session, &Env) -> R) -> Option<R> {
-        if self.showing_home {
+        if self.showing_home && self.photo_overlay.is_none() {
             return None;
         }
         let ui = self.ui.upgrade()?;
         let scale = ui.window().scale_factor();
         let (w, h) = self.photo_viewport.get();
         let wake = self.photo_wake.clone();
+        if let Some(o) = self.photo_overlay.as_mut() {
+            let env = Env {
+                viewport: Size::new(w, h),
+                scale,
+                now: Instant::now(),
+                owner: o.id,
+                wake: &wake,
+                engine: viewer::engine(),
+            };
+            return Some(f(&mut o.session, &env));
+        }
         let tab = self.tabs.get_mut(self.active)?;
         let owner = tab.id;
         let session = tab.photo.as_deref_mut()?;
@@ -462,8 +640,10 @@ impl App {
     /// asks it for what is missing, moves an animation on and writes the result into the window.
     /// A photo tab that is not in front lets go of its pictures.
     pub(super) fn photo_sync(&mut self) {
+        self.close_stale_overlay();
         let front = (!self.showing_home).then_some(self.active);
-        if self.tabs.iter().all(|t| !t.is_photo()) {
+        let overlay = self.photo_overlay.is_some();
+        if !overlay && self.tabs.iter().all(|t| !t.is_photo()) {
             // Nothing of a photo anywhere: no engine is started for a player of videos.
             return;
         }
@@ -482,53 +662,48 @@ impl App {
         if state.get_active() != in_front {
             state.set_active(in_front);
         }
-        if !in_front {
+        if !in_front && !overlay {
             self.photo_timer.stop();
             return;
         }
-        let scale = ui.window().scale_factor();
-        let (w, h) = self.photo_viewport.get();
-        let wake = self.photo_wake.clone();
-        let index = self.active;
-        let tab = &mut self.tabs[index];
-        let (id, gone) = (
-            tab.id,
-            tab.path.as_deref().is_some_and(|p| tab.file_let_go(p)),
-        );
-        let Some(session) = tab.photo.as_deref_mut() else {
-            return;
-        };
-        let env = Env {
-            viewport: Size::new(w, h),
-            scale,
-            now: Instant::now(),
-            owner: id,
-            wake: &wake,
-            engine,
-        };
-        let wake = if gone {
-            // Its volume is out: nothing is read until it is back.
-            session.volume_out(&env)
+        let viewport = self.photo_viewport.get();
+        let wake = if let Some(o) = self.photo_overlay.as_mut() {
+            let gone = o.session.path().is_some_and(crate::volumes::is_released);
+            drive(
+                &ui,
+                &mut o.session,
+                o.id,
+                gone,
+                viewport,
+                &self.photo_wake,
+                &self.photo_presented,
+            )
         } else {
-            session.update(&env)
+            let tab = &mut self.tabs[self.active];
+            let (id, gone) = (
+                tab.id,
+                tab.path.as_deref().is_some_and(|p| tab.file_let_go(p)),
+            );
+            let Some(session) = tab.photo.as_deref_mut() else {
+                return;
+            };
+            let wake = drive(
+                &ui,
+                session,
+                id,
+                gone,
+                viewport,
+                &self.photo_wake,
+                &self.photo_presented,
+            );
+            // The tab is named after the photo on screen.
+            if let Some(path) = session.path().map(Path::to_path_buf)
+                && tab.path.as_deref() != Some(path.as_path())
+            {
+                tab.path = Some(path);
+            }
+            wake
         };
-        session.tick_animation(env.now);
-        session.end_fade(env.now);
-        let path = session.path().map(Path::to_path_buf);
-        let shown = Presented {
-            tab: id,
-            rev: session.rev,
-        };
-        session.percent = session.layout(&env).percent;
-        let present_pictures = self.photo_presented.get() != shown;
-        self.photo_presented.set(shown);
-        present(&ui, session, &env, present_pictures);
-        // The tab is named after the photo on screen.
-        if let Some(path) = path
-            && tab.path.as_deref() != Some(path.as_path())
-        {
-            tab.path = Some(path);
-        }
         match wake {
             Some(after) => {
                 let weak = self.ui.clone();
@@ -540,6 +715,44 @@ impl App {
             None => self.photo_timer.stop(),
         }
     }
+}
+
+/// Takes what the engine finished for a session, asks it for what is missing, moves an animation
+/// on and writes the result into the window. Returns when it wants to be called again.
+fn drive(
+    ui: &AppWindow,
+    session: &mut Session,
+    owner: u32,
+    gone: bool,
+    viewport: (f32, f32),
+    wake: &viewer::Wake,
+    presented: &std::cell::Cell<Presented>,
+) -> Option<Duration> {
+    let env = Env {
+        viewport: Size::new(viewport.0, viewport.1),
+        scale: ui.window().scale_factor(),
+        now: Instant::now(),
+        owner,
+        wake,
+        engine: viewer::engine(),
+    };
+    let after = if gone {
+        // Its volume is out: nothing is read until it is back.
+        session.volume_out(&env)
+    } else {
+        session.update(&env)
+    };
+    session.tick_animation(env.now);
+    session.end_fade(env.now);
+    let shown = Presented {
+        tab: owner,
+        rev: session.rev,
+    };
+    session.percent = session.layout(&env).percent;
+    let pictures = presented.get() != shown;
+    presented.set(shown);
+    present(ui, session, &env, pictures);
+    after
 }
 
 /// Writes what the session shows into the Slint global.

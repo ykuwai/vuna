@@ -21,6 +21,18 @@ impl App {
         self.prefs.borrow().photo_names
     }
 
+    /// Settings, "How photos open".
+    pub fn photo_opening(&self) -> crate::viewer::opening::PhotoOpening {
+        crate::viewer::opening::PhotoOpening::from_tab_pref(self.prefs.borrow().photo_in_tab)
+    }
+
+    /// Settings: true opens a photo in a tab on a plain click, false floats it over the page.
+    /// Every window follows (it is a setting of the app).
+    pub fn set_photo_in_tab(&mut self, in_tab: bool) {
+        crate::prefs::update(&self.prefs, |p| p.photo_in_tab = in_tab);
+        windows::each_ui(|ui| ui.set_photo_in_tab(in_tab));
+    }
+
     /// The media kinds the page being shown is about. A folder page follows the one remembered
     /// chip, whatever its tab or history entry once held; any other page asks its browse tab
     /// (the Library page in the photos scope).

@@ -82,6 +82,7 @@ impl Host for MockHost {
                 active: false,
                 kind: vuna_core::BrowseKind::Folder,
                 location: "/videos".into(),
+                overlay_photo: None,
             }],
             tabs: vec![
                 TabStatus {

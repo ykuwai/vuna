@@ -179,6 +179,9 @@ pub struct BrowseTabStatus {
     pub kind: BrowseKind,
     /// The folder path, the playlist id or the search text; empty for the other kinds.
     pub location: String,
+    /// A photo floating over this page (an overlay, not a tab): what it shows, as for a photo tab.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub overlay_photo: Option<PhotoStatus>,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -225,5 +228,30 @@ mod tests {
                 format!("\"{}\"", kind.as_str())
             );
         }
+    }
+
+    #[test]
+    fn an_overlay_photo_is_only_said_when_there_is_one() {
+        let mut tab = BrowseTabStatus {
+            tab: 1,
+            window: 1,
+            active: true,
+            kind: BrowseKind::Folder,
+            location: "/p".into(),
+            overlay_photo: None,
+        };
+        let plain = serde_json::to_value(&tab).unwrap();
+        assert!(plain.get("overlay_photo").is_none());
+        tab.overlay_photo = Some(PhotoStatus {
+            path: "/p/a.jpg".into(),
+            index: 2,
+            count: 9,
+            zoom: 100,
+        });
+        let json = serde_json::to_value(&tab).unwrap();
+        assert_eq!(json["overlay_photo"]["index"], 2);
+        // An older status without the field still reads.
+        let old: BrowseTabStatus = serde_json::from_value(plain).unwrap();
+        assert!(old.overlay_photo.is_none());
     }
 }

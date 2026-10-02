@@ -101,7 +101,8 @@ impl VunaServer {
         has kind `photo` and gives the `path`, the `index` and `count` in its folder and the `zoom` \
         in percent. `browse_tabs` lists the \
         tabs that show a page instead of a video (kind `browse`, `page` `home`, `library`, \
-        `history`, `favorites`, `duplicates`, `folder`, `playlist` or `search`, and the location). vuna can have several windows: every \
+        `history`, `favorites`, `duplicates`, `folder`, `playlist` or `search`, and the location; \
+        a photo floating over the page has its fields in `overlay_photo`). vuna can have several windows: every \
         tab names its `window`, and `windows` lists them (`active` is the window used last, whose \
         tab in front gets the commands that name no tab). Tab ids are unique across windows. Pass \
         `tab` to get just that video tab.",
@@ -120,14 +121,24 @@ impl VunaServer {
                     .browse_tabs
                     .iter()
                     .map(|b| {
-                        json!({
+                        let mut tab = json!({
                             "tab": b.tab,
                             "window": b.window,
                             "kind": "browse",
                             "active": b.active,
                             "page": b.kind.as_str(),
                             "location": b.location,
-                        })
+                        });
+                        if let Some(photo) = &b.overlay_photo {
+                            tab["overlay_photo"] = json!({
+                                "kind": "photo",
+                                "path": photo.path.display().to_string(),
+                                "index": photo.index,
+                                "count": photo.count,
+                                "zoom": photo.zoom,
+                            });
+                        }
+                        tab
                     })
                     .collect();
                 out["windows"] = status

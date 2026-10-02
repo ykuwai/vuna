@@ -408,6 +408,8 @@ export component Preferences inherits ModalSheet {
     callback toggle-tidy-folders;
     in property <bool> photo-names: false;
     callback toggle-photo-names;
+    in property <bool> photo-in-tab: false;
+    callback set-photo-in-tab(bool);
     callback pick-accent(int);
     callback copy-claude;
     callback copy-json;
@@ -765,6 +767,37 @@ export component Preferences inherits ModalSheet {
             }
             Note {
                 text: @tr("Off, a photo shows its name only while you point at it.");
+            }
+
+            Rectangle {
+                height: 1px;
+                background: Theme.divider;
+            }
+
+            Heading {
+                text: @tr("How photos open");
+                wrap: word-wrap;
+            }
+            HorizontalLayout {
+                spacing: Theme.gap-m;
+                alignment: start;
+                ChipChoice {
+                    label: @tr("Over the page");
+                    selected: !root.photo-in-tab;
+                    picked => {
+                        root.set-photo-in-tab(false);
+                    }
+                }
+                ChipChoice {
+                    label: @tr("In a new tab");
+                    selected: root.photo-in-tab;
+                    picked => {
+                        root.set-photo-in-tab(true);
+                    }
+                }
+            }
+            Note {
+                text: @tr("A click on a photo opens it over the page and Esc takes you back. A middle click or Ctrl+click always opens a tab.");
             }
 
             Rectangle {
