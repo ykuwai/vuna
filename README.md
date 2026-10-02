@@ -39,7 +39,7 @@ It plays almost any format at full quality, with the video drawn in the same win
 
 ### Stay organized, make it yours
 
-- Bookmarks, favorites and resume positions follow a fingerprint of the file, so they survive a move or a rename. The duplicates page finds identical copies and suggests which to keep.
+- Bookmarks, favorites and resume positions follow a fingerprint of the file, so they survive a move or a rename. The duplicates page finds identical videos and photos, and near-identical photos, and suggests which to keep.
 - vuna never deletes anything for good. Removing a file sends it to the system trash after you confirm.
 - Every shortcut can be changed. Light and dark themes, accent colours, UI zoom, and an English or Japanese interface.
 
