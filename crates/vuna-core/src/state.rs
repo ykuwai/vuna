@@ -196,6 +196,29 @@ pub struct TabStatus {
     /// Set for a tab that shows photos instead of a video (`state` is then empty).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub photo: Option<PhotoStatus>,
+    /// The list the tab goes through with next / previous and autoplay, when it was started
+    /// from one (a playlist or a search); absent when it follows its folder.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub list: Option<ListStatus>,
+}
+
+/// What kind of list a tab was started from.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ListKind {
+    Playlist,
+    Search,
+}
+
+/// The list a video tab goes through (see `TabStatus::list`).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct ListStatus {
+    pub kind: ListKind,
+    /// The playlist's name, or the search text.
+    pub name: String,
+    /// The place of the video in the list, counted from 0.
+    pub index: usize,
+    pub count: usize,
 }
 
 /// What an assistant may know of a photo tab: the photo on screen and where it is in its folder.

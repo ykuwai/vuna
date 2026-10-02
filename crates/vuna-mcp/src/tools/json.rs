@@ -50,7 +50,7 @@ pub(super) fn tab_json(tab: &TabStatus) -> Value {
     let media = s.media.as_ref();
     let duration = media.and_then(|m| m.duration);
     let tracks = |kind| -> Vec<TrackJson<'_>> { s.tracks_of(kind).map(track_json).collect() };
-    json!({
+    let mut video = json!({
         "tab": tab.tab,
         "window": tab.window,
         "kind": "video",
@@ -75,7 +75,17 @@ pub(super) fn tab_json(tab: &TabStatus) -> Value {
         "audio_tracks": tracks(TrackKind::Audio),
         "subtitle_tracks": tracks(TrackKind::Subtitle),
         "chapters": s.chapters.iter().map(chapter_json).collect::<Vec<_>>(),
-    })
+    });
+    // What next / previous and autoplay follow, when the tab was started from a list.
+    if let Some(list) = &tab.list {
+        video["queue_source"] = json!({
+            "kind": list.kind,
+            "name": list.name,
+            "index": list.index,
+            "count": list.count,
+        });
+    }
+    video
 }
 
 pub(super) fn bookmark_json(b: &Bookmark) -> Value {
@@ -117,6 +127,7 @@ mod tests {
                 count: 10,
                 zoom: 100,
             }),
+            list: None,
         };
         let json = tab_json(&tab);
         assert_eq!(json["kind"], "photo");
@@ -136,5 +147,30 @@ mod tests {
         // A video tab is what it was.
         let video = TabStatus { photo: None, ..tab };
         assert_eq!(tab_json(&video)["kind"], "video");
+    }
+
+    #[test]
+    fn a_video_tab_started_from_a_search_names_it() {
+        use vuna_core::{ListKind, ListStatus};
+        let mut tab = TabStatus {
+            tab: 1,
+            window: 1,
+            active: true,
+            state: PlayerState::default(),
+            photo: None,
+            list: None,
+        };
+        assert!(tab_json(&tab).get("queue_source").is_none());
+        tab.list = Some(ListStatus {
+            kind: ListKind::Search,
+            name: "holiday".into(),
+            index: 2,
+            count: 7,
+        });
+        let json = tab_json(&tab);
+        assert_eq!(json["queue_source"]["kind"], "search");
+        assert_eq!(json["queue_source"]["name"], "holiday");
+        assert_eq!(json["queue_source"]["index"], 2);
+        assert_eq!(json["queue_source"]["count"], 7);
     }
 }

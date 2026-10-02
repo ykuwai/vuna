@@ -282,7 +282,21 @@ impl App {
         if self.background_click() {
             // A middle click or Ctrl+click: a tab in the background, the page stays as it is.
             // The preview's spot carries over as the tab's start, as for a plain click.
+            let wanted = crate::folder::canonical(&path);
+            let held = |app: &Self| {
+                app.tabs
+                    .iter()
+                    .position(|t| t.loaded && t.path.as_deref() == Some(wanted.as_path()))
+            };
+            let was_open = held(self).is_some();
             self.open_in_background(&path, at.or(from_start.then_some(0.0)));
+            // A tab it made goes through the search results too.
+            if section == Section::PageGrid
+                && !was_open
+                && let Some(index) = held(self)
+            {
+                self.attach_search(index, &path);
+            }
             return;
         }
         self.stop_preview();
@@ -294,6 +308,10 @@ impl App {
             && let Page::Playlist(id) = self.page.clone()
         {
             self.attach_playlist(id);
+        }
+        // A video picked on the search results goes on through them (a snapshot).
+        if section == Section::PageGrid {
+            self.attach_search(self.active, &path);
         }
         if let Some(position) = at.or(from_start.then_some(0.0)) {
             let wanted = crate::folder::canonical(&path);

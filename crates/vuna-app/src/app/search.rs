@@ -10,7 +10,7 @@ use crate::codes::Section;
 use crate::home::{Page, VideoEntry};
 use crate::sync::MutexExt;
 use slint::{ComponentHandle, ModelRc, VecModel};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex};
 use vuna_core::{PlayerCommand, TabId};
@@ -30,6 +30,15 @@ pub struct SearchState {
     suggest_gen: Arc<AtomicU64>,
     /// The files behind the suggestions on screen, row by row.
     suggest_paths: Arc<Mutex<Vec<PathBuf>>>,
+}
+
+/// The paths of the results to play through: the videos, in the order the page shows them.
+pub(super) fn search_snapshot(entries: &[VideoEntry]) -> Vec<PathBuf> {
+    entries
+        .iter()
+        .filter(|e| e.kind == crate::photo::EntryKind::Video)
+        .map(|e| e.path.clone())
+        .collect()
 }
 
 /// The suggestion rows for `entries`. Thumbnails are loaded here, on the UI thread.
@@ -308,6 +317,34 @@ impl App {
         }
     }
 
+    /// A video was opened from the results page into tab `index`: the page's videos, in the
+    /// order shown, become that tab's list (a snapshot: later searches leave it alone), so
+    /// Shift+N / Shift+P, autoplay and the side panel follow the results from the clicked
+    /// video on. Does nothing on another page or when the tab did not open `path`.
+    pub(super) fn attach_search(&mut self, index: usize, path: &Path) {
+        let Page::Search(query, _) = self.page.clone() else {
+            return;
+        };
+        let opened = crate::folder::canonical(path);
+        if self.tabs.get(index).and_then(|t| t.path.as_deref()) != Some(opened.as_path()) {
+            return;
+        }
+        // The tab knows the file by its canonical path, and the list must say the same.
+        let paths = self.with_home(|h| {
+            search_snapshot(&h.page_videos)
+                .into_iter()
+                .map(|p| if p == path { opened.clone() } else { p })
+                .collect::<Vec<_>>()
+        });
+        if !paths.contains(&opened) {
+            return;
+        }
+        for p in &paths {
+            self.ensure_thumb(p);
+        }
+        self.tabs[index].context = Some(crate::tab::PlaylistContext::of_search(&query, paths));
+    }
+
     /// The results page is showing.
     pub fn on_search_page(&self) -> bool {
         self.showing_home && matches!(self.page, Page::Search(..))
@@ -325,5 +362,44 @@ impl App {
             ui.set_search_selected(0);
             ui.set_suggest_ready(false);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::photo::EntryKind;
+
+    fn entry(path: &str, kind: EntryKind) -> VideoEntry {
+        VideoEntry {
+            kind,
+            ..VideoEntry::bare(Path::new(path))
+        }
+    }
+
+    #[test]
+    fn the_snapshot_keeps_the_displayed_order_and_leaves_photos_out() {
+        let shown = [
+            entry("/v/c.mp4", EntryKind::Video),
+            entry("/v/p.jpg", EntryKind::Photo),
+            entry("/v/a.mp4", EntryKind::Video),
+            entry("/v/b.mp4", EntryKind::Video),
+        ];
+        let paths = search_snapshot(&shown);
+        assert_eq!(
+            paths,
+            ["/v/c.mp4", "/v/a.mp4", "/v/b.mp4"].map(PathBuf::from)
+        );
+        // Next and previous from the middle one follow that order, and stop at the ends.
+        let ctx = crate::tab::PlaylistContext::of_search("clip", paths);
+        assert_eq!(ctx.name, "clip");
+        assert_eq!(ctx.source, crate::tab::ListSource::Search);
+        let step = |from: &str, by: isize| {
+            crate::folder::step_in(&ctx.paths, Path::new(from), by, |_| false)
+        };
+        assert_eq!(step("/v/a.mp4", 1), Some(PathBuf::from("/v/b.mp4")));
+        assert_eq!(step("/v/a.mp4", -1), Some(PathBuf::from("/v/c.mp4")));
+        assert_eq!(step("/v/b.mp4", 1), None);
+        assert_eq!(step("/v/c.mp4", -1), None);
     }
 }

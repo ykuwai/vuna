@@ -631,6 +631,7 @@ impl App {
                                 zoom: s.percent,
                             })
                         }),
+                        list: t.list_status(),
                     }
                 })
                 .collect(),

@@ -67,6 +67,9 @@ export global Strings {
     public pure function mcp-failed(reason: string) -> string {
         return @tr("AI control couldn't start ({}).", reason);
     }
+    public pure function search-results-of(query: string) -> string {
+        return @tr("Results for “{}”", query);
+    }
     public pure function added-to(name: string) -> string {
         return @tr("Added to “{}”", name);
     }

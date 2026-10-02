@@ -828,6 +828,10 @@ msgid "Drop on a playlist"
 msgstr "プレイリストにドロップして追加"
 
 msgctxt "Strings"
+msgid "Results for “{}”"
+msgstr "「{}」の検索結果"
+
+msgctxt "Strings"
 msgid "Added to “{}”"
 msgstr "「{}」に追加しました"
 

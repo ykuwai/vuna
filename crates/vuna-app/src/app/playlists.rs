@@ -63,7 +63,7 @@ impl App {
             self.ensure_thumb(p);
         }
         self.tab_mut().context = Some(crate::tab::PlaylistContext {
-            id,
+            source: crate::tab::ListSource::Playlist(id),
             name: name.unwrap_or_default(),
             paths,
         });
