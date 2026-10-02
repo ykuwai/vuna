@@ -871,6 +871,7 @@ impl App {
             wake
         };
         self.sync_photo_panel();
+        self.sync_photo_info();
         match wake {
             Some(after) => {
                 let weak = self.ui.clone();

@@ -195,6 +195,7 @@ fn perform(app: &mut App, action: Action) {
         A::PhotoCopy => app.photo_copy(),
         A::PhotoOpenExternal => app.photo_open_external(),
         A::PhotoReveal => app.photo_reveal(),
+        A::PhotoInfo => app.photo_toggle_info(),
         A::ScrollPageUp => app.scroll_key(ScrollKind::PageUp),
         A::ScrollPageDown => app.scroll_key(ScrollKind::PageDown),
         A::ScrollTop => app.scroll_key(ScrollKind::Top),

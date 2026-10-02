@@ -114,6 +114,9 @@ impl App {
         let ui = self.ui();
         let st = ui.global::<PhotoState>();
         st.set_panel_open(!st.get_panel_open());
+        if st.get_panel_open() {
+            self.photo_info_yield();
+        }
         self.photo_panel.at = None;
         self.poke();
         self.photo_sync();

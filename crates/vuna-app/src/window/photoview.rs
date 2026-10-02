@@ -2,7 +2,7 @@
 //! the buttons of its arrows and bar. Each one forwards to a method of `App` (`app/photo_view.rs`).
 
 use crate::app::App;
-use crate::{AppWindow, PhotoState};
+use crate::{AppWindow, PhotoInfoState, PhotoState};
 use slint::ComponentHandle;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -39,4 +39,13 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     on!(app, st.on_panel_pick, |a, index| a
         .photo_panel_pick(index.max(0) as usize));
     on!(app, st.on_resized, |a, w, h| a.photo_resized(w, h));
+
+    // The info panel (I5).
+    let info = ui.global::<PhotoInfoState>();
+    on!(app, info.on_toggle, |a| a.photo_toggle_info());
+    on_ref!(app, info.on_copy, |a, text| a.photo_info_copy(&text));
+    on_ref!(app, info.on_copy_path, |a| a.photo_info_copy_path());
+    on_ref!(app, info.on_reveal, |a| a.photo_reveal());
+    on!(app, info.on_rename, |a, x, y| a.photo_info_rename(x, y));
+    on_ref!(app, info.on_open_map, |a| a.photo_info_open_map());
 }
