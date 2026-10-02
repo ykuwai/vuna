@@ -11,8 +11,14 @@ const TABLE_FILES: &[&str] = &[
 ];
 
 /// Files that legitimately say "mp4" and the like as something other than an extension test:
-/// the test-data generator names ffmpeg muxers and codecs.
-const OTHER_ALLOWED: &[&str] = &["xtask/src/testdata.rs", "xtask/src/testdata/"];
+/// the test-data generator names ffmpeg muxers and codecs, and the video exporter (phase E4)
+/// maps a source's container to ffmpeg's muxer for the new file.
+const OTHER_ALLOWED: &[&str] = &[
+    "xtask/src/testdata.rs",
+    "xtask/src/testdata/",
+    "crates/vuna-videoedit/src/naming.rs",
+    "crates/vuna-videoedit/src/ffmpeg/",
+];
 
 /// Literals that must not appear outside the tables, as a whole string.
 const FORBIDDEN_LITERALS: &[&str] = &["\"mkv\"", "\"mp4\"", "\"m2ts\"", "\"m4v\"", "\"webm\""];

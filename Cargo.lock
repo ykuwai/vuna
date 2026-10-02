@@ -6373,6 +6373,7 @@ dependencies = [
  "vuna-library",
  "vuna-mcp",
  "vuna-player",
+ "vuna-videoedit",
  "vuna-volumes",
  "windows-sys 0.60.2",
  "winresource",
@@ -6466,6 +6467,20 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "vuna-core",
+]
+
+[[package]]
+name = "vuna-videoedit"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "thiserror 2.0.21",
+ "tracing",
+ "vuna-edit",
+ "windows-sys 0.60.2",
 ]
 
 [[package]]

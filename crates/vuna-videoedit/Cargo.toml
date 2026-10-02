@@ -1,0 +1,30 @@
+[package]
+name = "vuna-videoedit"
+description = "vuna's video cutting: an edit list of one source, a planner that turns it into packet exact copy ranges, and a sidecar ffmpeg backend that exports without re-encoding (phase E4)"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[dependencies]
+# The one rule for publishing a new file without ever replacing an existing one (atomic.rs).
+vuna-edit.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+tracing.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+# Free space of the destination folder (statvfs).
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+# Free space of the destination folder (GetDiskFreeSpaceExW).
+windows-sys = { version = "0.60", features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
+
+[dev-dependencies]
+tempfile.workspace = true
+
+[lints]
+workspace = true

@@ -1,0 +1,169 @@
+//! Names and containers of the new file.
+//!
+//! The new file sits next to the source as `name cut.ext`, then `name cut (2).ext`,
+//! `name cut (3).ext`. A source that is itself a cut (`name cut.ext`, `name cut (4).ext`) is not
+//! extended again. An existing file is never replaced: the name is only proposed here, and the
+//! publishing step ([`vuna_edit::publish_new_file`]) refuses a name that exists and moves on.
+
+use std::path::{Path, PathBuf};
+
+/// How the output is written.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Container {
+    /// The output's extension, without the dot, as the user will see it (the source's own case
+    /// when the container is the same).
+    pub extension: String,
+    /// ffmpeg's muxer name (`-f`), needed because the temporary file has no media extension.
+    pub muxer: &'static str,
+    /// MP4 or MOV: gets `+faststart` and Apple metadata keys.
+    pub mp4_like: bool,
+    /// MPEG-TS with 192 byte packets (`.m2ts`, `.mts`).
+    pub m2ts: bool,
+}
+
+/// The container for a source with this extension and ffprobe `format_name`. The source's
+/// extension keeps its case (`.MTS` stays `.MTS`). MPEG-PS (`.mod`, `.tod`, `.mpg`, `.vob`) is
+/// written as MKV. Unknown ones are written as MKV.
+pub fn container_for(source: &Path, format_name: &str) -> Container {
+    let ext = source
+        .extension()
+        .map(|e| e.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    let lower = ext.to_ascii_lowercase();
+    // (muxer, mp4_like, m2ts, the source's own extension is right for it)
+    let (muxer, mp4_like, m2ts, keep_own) = match lower.as_str() {
+        "mp4" | "m4v" => ("mp4", true, false, true),
+        "mov" => ("mov", true, false, true),
+        "3gp" => ("3gp", true, false, true),
+        "mkv" => ("matroska", false, false, true),
+        "webm" => ("webm", false, false, true),
+        "ts" => ("mpegts", false, false, true),
+        "m2ts" | "mts" => ("mpegts", false, true, true),
+        "avi" => ("avi", false, false, true),
+        "flv" => ("flv", false, false, true),
+        "wmv" | "asf" => ("asf", false, false, true),
+        "mod" | "tod" | "mpg" | "mpeg" | "vob" | "m2p" | "ps" => ("matroska", false, false, false),
+        _ => {
+            // An unknown extension: the probed format name decides the few clear cases.
+            match format_name.split(',').next().unwrap_or("") {
+                "mov" => ("mp4", true, false, false),
+                "mpegts" => ("mpegts", false, false, false),
+                "avi" => ("avi", false, false, false),
+                _ => ("matroska", false, false, false),
+            }
+        }
+    };
+    let extension = if keep_own && !ext.is_empty() {
+        ext
+    } else {
+        match muxer {
+            "mp4" => "mp4",
+            "mpegts" => "ts",
+            "avi" => "avi",
+            _ => "mkv",
+        }
+        .to_string()
+    };
+    Container {
+        extension,
+        muxer,
+        mp4_like,
+        m2ts,
+    }
+}
+
+/// The `n`th candidate file name (1 based) for a cut of a source whose file stem is `stem`:
+/// `stem cut.ext`, then `stem cut (2).ext`. A stem that already ends in ` cut` or ` cut (k)` is
+/// not extended again.
+pub fn cut_file_name(stem: &str, extension: &str, n: u32) -> String {
+    let base = strip_cut_suffix(stem);
+    if n <= 1 {
+        format!("{base} cut.{extension}")
+    } else {
+        format!("{base} cut ({n}).{extension}")
+    }
+}
+
+fn strip_cut_suffix(stem: &str) -> &str {
+    if let Some(s) = stem.strip_suffix(" cut") {
+        return s;
+    }
+    if let Some(rest) = stem.strip_suffix(')')
+        && let Some((s, n)) = rest.rsplit_once(" cut (")
+        && !n.is_empty()
+        && n.bytes().all(|c| c.is_ascii_digit())
+    {
+        return s;
+    }
+    stem
+}
+
+/// The folder a cut of `source` goes to by default: the source's own folder.
+pub fn default_dir(source: &Path) -> PathBuf {
+    source
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .map(Path::to_path_buf)
+        .unwrap_or_else(|| PathBuf::from("."))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn c(name: &str, fmt: &str) -> (String, &'static str, bool, bool) {
+        let c = container_for(Path::new(name), fmt);
+        (c.extension, c.muxer, c.mp4_like, c.m2ts)
+    }
+
+    #[test]
+    fn containers_by_extension() {
+        assert_eq!(c("a.mp4", ""), ("mp4".into(), "mp4", true, false));
+        assert_eq!(c("a.MP4", ""), ("MP4".into(), "mp4", true, false));
+        assert_eq!(c("a.m4v", ""), ("m4v".into(), "mp4", true, false));
+        assert_eq!(c("a.MOV", ""), ("MOV".into(), "mov", true, false));
+        assert_eq!(c("a.3gp", ""), ("3gp".into(), "3gp", true, false));
+        assert_eq!(c("a.mkv", ""), ("mkv".into(), "matroska", false, false));
+        assert_eq!(c("a.webm", ""), ("webm".into(), "webm", false, false));
+        assert_eq!(c("a.ts", ""), ("ts".into(), "mpegts", false, false));
+        assert_eq!(c("a.MTS", ""), ("MTS".into(), "mpegts", false, true));
+        assert_eq!(c("a.m2ts", ""), ("m2ts".into(), "mpegts", false, true));
+        assert_eq!(c("a.avi", ""), ("avi".into(), "avi", false, false));
+        assert_eq!(c("a.flv", ""), ("flv".into(), "flv", false, false));
+        assert_eq!(c("a.wmv", ""), ("wmv".into(), "asf", false, false));
+        assert_eq!(c("a.asf", ""), ("asf".into(), "asf", false, false));
+    }
+
+    #[test]
+    fn program_streams_and_unknown_become_mkv() {
+        for ext in ["mod", "TOD", "mpg", "mpeg", "vob", "m2p", "ps", "xyz"] {
+            assert_eq!(
+                c(&format!("a.{ext}"), "mpeg"),
+                ("mkv".into(), "matroska", false, false),
+                "{ext}"
+            );
+        }
+        assert_eq!(c("noext", "x"), ("mkv".into(), "matroska", false, false));
+    }
+
+    #[test]
+    fn cut_names() {
+        assert_eq!(cut_file_name("trip", "mp4", 1), "trip cut.mp4");
+        assert_eq!(cut_file_name("trip", "mp4", 2), "trip cut (2).mp4");
+        assert_eq!(cut_file_name("trip cut", "mp4", 1), "trip cut.mp4");
+        assert_eq!(cut_file_name("trip cut (4)", "MP4", 1), "trip cut.MP4");
+        assert_eq!(cut_file_name("trip cut (4)", "mp4", 3), "trip cut (3).mp4");
+        assert_eq!(
+            cut_file_name("trip cut ()", "mp4", 1),
+            "trip cut () cut.mp4"
+        );
+        assert_eq!(cut_file_name("trip cuts", "mp4", 1), "trip cuts cut.mp4");
+        assert_eq!(cut_file_name("旅 cut", "mkv", 2), "旅 cut (2).mkv");
+    }
+
+    #[test]
+    fn default_dir_is_the_source_folder() {
+        assert_eq!(default_dir(Path::new("a/b.mp4")), PathBuf::from("a"));
+        assert_eq!(default_dir(Path::new("b.mp4")), PathBuf::from("."));
+    }
+}
