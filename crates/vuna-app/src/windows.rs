@@ -101,7 +101,7 @@ pub struct MovedVideo {
     pub muted: bool,
     /// The playlist it was played from (D-060).
     pub context: Option<PlaylistContext>,
-    /// A photo tab: the photos it was going through (D-116).
+    /// A photo tab: the photos it was going through (D-119).
     pub photos: Option<std::sync::Arc<Vec<PathBuf>>>,
 }
 

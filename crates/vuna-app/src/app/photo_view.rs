@@ -1,4 +1,4 @@
-//! The photo viewer in the window (D-116): a tab that shows photos instead of a video, with the
+//! The photo viewer in the window (D-119): a tab that shows photos instead of a video, with the
 //! folder's list, previous and next, zoom and pan, animations, and the few things to do with a
 //! photo (copy it, show it in its folder, open it with another app).
 //!
@@ -77,7 +77,7 @@ impl App {
 
     // ---- opening ----
 
-    /// The click hook of the folder pages (D-116): a card that is a photo opens in the viewer, in
+    /// The click hook of the folder pages (D-119): a card that is a photo opens in the viewer, in
     /// the order of the page it was clicked on. Returns whether it was a photo.
     pub(super) fn open_photo_card(&mut self, section: Section, index: usize) -> bool {
         let Some(entry) = self.home_entry(section, index) else {
@@ -102,7 +102,14 @@ impl App {
         } else {
             Target::Front
         };
-        self.open_photo(&entry.path, list, target);
+        // The card's picture is on screen at once while the photo is decoded.
+        let preview = self
+            .view
+            .photos
+            .borrow_mut()
+            .image_of(&entry.path)
+            .map(|image| (image, (entry.photo.width, entry.photo.height)));
+        self.open_photo_with(&entry.path, list, target, preview);
         true
     }
 
@@ -113,6 +120,17 @@ impl App {
         path: &Path,
         list: Option<Arc<Vec<PathBuf>>>,
         target: Target,
+    ) {
+        self.open_photo_with(path, list, target, None);
+    }
+
+    /// [`App::open_photo`] with the thumbnail the page holds for the photo and the photo's size.
+    fn open_photo_with(
+        &mut self,
+        path: &Path,
+        list: Option<Arc<Vec<PathBuf>>>,
+        target: Target,
+        preview: Option<(slint::Image, (u32, u32))>,
     ) {
         // A file that is not there or on a volume that is out says so instead of an empty tab.
         if self.refuse_unopenable(path) {
@@ -175,7 +193,11 @@ impl App {
         }
         tab.loaded = true;
         tab.path = Some(path.to_path_buf());
-        tab.photo = Some(Box::new(Session::new(list, at, Instant::now())));
+        let mut session = Session::new(list, at, Instant::now());
+        if let Some((thumb, size)) = preview {
+            session.set_preview(thumb, size);
+        }
+        tab.photo = Some(Box::new(session));
         if background {
             self.note_opened_in_new_tab();
             self.sync();
@@ -231,7 +253,8 @@ impl App {
             self.tab_mut().path = Some(path);
         }
         self.poke();
-        self.photo_sync();
+        // The tab strip and the window's title follow the photo too.
+        self.sync();
     }
 
     // ---- the view ----

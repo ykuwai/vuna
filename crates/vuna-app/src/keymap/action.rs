@@ -111,7 +111,7 @@ pub enum Scope {
     Global,
     /// Only while a video tab is in front.
     Video,
-    /// Only while a photo tab is in front (D-116).
+    /// Only while a photo tab is in front (D-119).
     Photo,
     /// While a video tab or a photo tab is in front.
     Viewer,
@@ -142,7 +142,7 @@ pub enum Group {
     Subtitles,
     Tabs,
     Screen,
-    /// The photo viewer's keys (D-116).
+    /// The photo viewer's keys (D-119).
     Photo,
     Other,
 }

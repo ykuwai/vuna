@@ -86,7 +86,7 @@ pub struct Tab {
     /// The removable volume this tab's file is on was pulled out (its id and label). The tab
     /// sleeps and neither wakes nor opens anything until the volume is back (D-084).
     pub source_gone: Option<(VolumeId, String)>,
-    /// The tab shows photos instead of a video (D-116): the folder's list, the place in it, the
+    /// The tab shows photos instead of a video (D-119): the folder's list, the place in it, the
     /// zoom. Such a tab has no mpv and nothing of a video's state; `path` is the photo on screen.
     pub photo: Option<Box<crate::viewer::Session>>,
 }
@@ -120,7 +120,7 @@ impl Tab {
         Ok(Self::with_player(id, ui, dirty, Some(Arc::new(player))))
     }
 
-    /// A tab for photos: no mpv is made for it (D-116).
+    /// A tab for photos: no mpv is made for it (D-119).
     pub fn new_photo(id: TabId, ui: slint::Weak<AppWindow>, dirty: Arc<AtomicBool>) -> Self {
         Self::with_player(id, ui, dirty, None)
     }

@@ -20,6 +20,21 @@ pub const FADE: Duration = Duration::from_millis(160);
 const DETAIL_DELAY: Duration = Duration::from_millis(180);
 /// The frame rate of the fade.
 const FADE_STEP: Duration = Duration::from_millis(16);
+/// The page's thumbnail is drawn as the stand-in only when it shows at least this much of the
+/// photo's height (a portrait's 16:9 thumbnail is a thin band of it and would only mislead).
+const PREVIEW_MIN_SHOWN: f32 = 0.6;
+
+/// How much of the photo's height a page thumbnail of `thumb` pixels shows of a photo of `photo`
+/// pixels. The thumbnail has the photo's full width (it is cut to 16:9 from the middle), so a
+/// photo wider than the thumbnail is shown whole (1.0) and a taller one only as a band.
+pub fn shown_height(thumb: (u32, u32), photo: (u32, u32)) -> f32 {
+    if thumb.0 == 0 || thumb.1 == 0 || photo.0 == 0 || photo.1 == 0 {
+        return 0.0;
+    }
+    let thumb_aspect = thumb.0 as f32 / thumb.1 as f32;
+    let photo_aspect = photo.0 as f32 / photo.1 as f32;
+    (photo_aspect / thumb_aspect).min(1.0)
+}
 
 /// The main picture on screen.
 pub struct Shown {
@@ -66,6 +81,9 @@ pub struct Session {
     pub play: Option<Play>,
     /// The camera's thumbnail (or the page's card) until the picture is there.
     pub placeholder: Option<Image>,
+    /// How much of the picture's height the placeholder shows, drawn as a band across the middle
+    /// of where the picture will be (1.0: all of it).
+    pub placeholder_shown: f32,
     /// The picture's size, known before it is decoded.
     pub hint: Option<(u32, u32)>,
     /// The file as it is now, for the keys of the jobs.
@@ -131,6 +149,7 @@ impl Session {
             failure: None,
             play: None,
             placeholder: None,
+            placeholder_shown: 1.0,
             hint: None,
             stamp: None,
             stamps: HashMap::new(),
@@ -183,13 +202,16 @@ impl Session {
         } else {
             Direction::Backward
         };
-        // A picture that was fading out gives way at once to the one now leaving.
-        self.fading = self.shown.take().map(|s| Fading {
+        // The picture now leaving stays on screen until the next one has something to show. A
+        // move made before that (keys pressed in quick succession) keeps the last picture that
+        // was really seen, whole, instead of going black in between.
+        let leaving = self.shown.take().map(|s| Fading {
             image: s.image,
             source: s.source,
             view: self.view,
             since: None,
         });
+        self.fading = leaving.or_else(|| self.fading.take().map(|f| Fading { since: None, ..f }));
         self.index = to;
         self.view = View::default();
         self.glide = false;
@@ -200,6 +222,7 @@ impl Session {
         self.play = None;
         self.paused = false;
         self.placeholder = None;
+        self.placeholder_shown = 1.0;
         self.hint = None;
         self.since = now;
         self.changed = now;
@@ -215,6 +238,21 @@ impl Session {
             }
             None => false,
         }
+    }
+
+    /// The thumbnail the page already holds for this photo, to show at once while it is decoded.
+    /// `photo` is the photo's size as the page knows it, upright. Left out when it would show too
+    /// little of the photo to stand in for it.
+    pub fn set_preview(&mut self, thumb: Image, photo: (u32, u32)) {
+        let size = thumb.size();
+        let shown = shown_height((size.width, size.height), photo);
+        if shown < PREVIEW_MIN_SHOWN || self.shown.is_some() {
+            return;
+        }
+        self.hint = Some(photo);
+        self.placeholder = Some(thumb);
+        self.placeholder_shown = shown;
+        self.bump();
     }
 
     /// The size of what is being looked at, as far as it is known.
@@ -302,6 +340,10 @@ impl Session {
         if self.view.mode == Mode::Fit && self.detail.take().is_some() {
             self.bump();
         }
+        // A photo that cannot be shown does not sit over the one before it.
+        if self.failure.is_some() && self.fading.take().is_some() {
+            self.bump();
+        }
         self.take_detail(env, &path, stamp);
         let detail_piece = self.detail_wanted(env);
         self.plan_and_want(env, detail_piece);
@@ -339,6 +381,8 @@ impl Session {
                 && let Some(pic) = pic
             {
                 self.placeholder = Some(Image::from_rgba8(pic.buf.clone()));
+                self.placeholder_shown = 1.0;
+                self.start_fade(env.now);
                 self.bump();
             }
         }
@@ -404,6 +448,15 @@ impl Session {
         }
     }
 
+    /// The old picture starts to fade out: there is something of the new one to show.
+    fn start_fade(&mut self, now: Instant) {
+        if let Some(fading) = &mut self.fading
+            && fading.since.is_none()
+        {
+            fading.since = Some(now);
+        }
+    }
+
     fn install(
         &mut self,
         key: Key,
@@ -414,11 +467,8 @@ impl Session {
     ) {
         self.hint = Some(source);
         self.placeholder = None;
-        if let Some(fading) = &mut self.fading
-            && fading.since.is_none()
-        {
-            fading.since = Some(now);
-        }
+        self.placeholder_shown = 1.0;
+        self.start_fade(now);
         // Another size of the same picture is not a change of picture: no fade.
         if self.shown.as_ref().is_some_and(|s| s.key.path == key.path) {
             self.fading = None;
@@ -586,9 +636,11 @@ impl Session {
 
     /// Where everything is drawn now.
     pub fn layout(&self, env: &Env) -> Layout {
-        let mut out = Layout::default();
-        let shown_or_hint = self.display_size();
-        let Some((w, h)) = shown_or_hint else {
+        let mut out = Layout {
+            fade: self.fade_layout(env),
+            ..Layout::default()
+        };
+        let Some((w, h)) = self.display_size() else {
             return out;
         };
         let frame = Frame {
@@ -614,20 +666,36 @@ impl Session {
                 d.piece.h * z,
             ));
         }
-        if let Some(fading) = &self.fading
-            && let Some(since) = fading.since
-        {
-            let t = env.now.saturating_duration_since(since).as_secs_f32() / FADE.as_secs_f32();
-            if t < 1.0 {
-                let old = Frame {
-                    image: Size::of(fading.source.0, fading.source.1),
-                    viewport: env.viewport,
-                    scale: env.scale,
-                };
-                out.fade = Some((fading.view.placement(&old), 1.0 - t));
-            }
+        // Only a stand-in is on screen: the band of the picture it shows.
+        if self.shown.is_none() && self.placeholder.is_some() && self.placeholder_shown < 1.0 {
+            let band = out.main.h * self.placeholder_shown;
+            out.main.y += (out.main.h - band) / 2.0;
+            out.main.h = band;
         }
         out
+    }
+
+    /// Where the photo that was on screen before a move is drawn, and how opaque. It stays whole
+    /// (even before the size of the new one is known) until something of the new one is there,
+    /// then fades out.
+    fn fade_layout(&self, env: &Env) -> Option<(Rect, f32)> {
+        let fading = self.fading.as_ref()?;
+        let opacity = match fading.since {
+            None => 1.0,
+            Some(since) => {
+                let t = env.now.saturating_duration_since(since).as_secs_f32() / FADE.as_secs_f32();
+                if t >= 1.0 {
+                    return None;
+                }
+                1.0 - t
+            }
+        };
+        let old = Frame {
+            image: Size::of(fading.source.0, fading.source.1),
+            viewport: env.viewport,
+            scale: env.scale,
+        };
+        Some((fading.view.placement(&old), opacity))
     }
 
     /// Clears a fade that is over.
@@ -891,5 +959,140 @@ mod tests {
         let t = s.since;
         assert!(!s.spinner(t + Duration::from_millis(50)));
         assert!(s.spinner(t + Duration::from_millis(300)));
+    }
+
+    fn thumb() -> Image {
+        // The page's thumbnail: 480 by 270.
+        Image::from_rgba8(slint::SharedPixelBuffer::<slint::Rgba8Pixel>::new(480, 270))
+    }
+
+    fn env<'a>(wake: &'a super::super::Wake, now: Instant) -> Env<'a> {
+        Env {
+            viewport: Size::new(1000.0, 800.0),
+            scale: 1.0,
+            now,
+            owner: 7,
+            wake,
+            engine: super::super::engine(),
+        }
+    }
+
+    #[test]
+    fn a_page_thumbnail_shows_the_whole_of_a_wide_photo_and_a_band_of_a_taller_one() {
+        // A 3:2 photo is cut to 16:9: the thumbnail has its full width and 84% of its height.
+        let shown = shown_height((480, 270), (3000, 2000));
+        assert!((shown - 0.844).abs() < 0.01, "{shown}");
+        // 16:9 and wider are whole.
+        assert_eq!(shown_height((480, 270), (1920, 1080)), 1.0);
+        assert_eq!(shown_height((480, 270), (9000, 1500)), 1.0);
+        // A portrait is a thin band.
+        assert!(shown_height((480, 270), (2000, 3000)) < 0.4);
+        // The camera's small picture has the photo's own shape: all of it.
+        assert!((shown_height((160, 120), (4000, 3000)) - 1.0).abs() < 0.01);
+        // Nothing is nothing.
+        assert_eq!(shown_height((0, 0), (10, 10)), 0.0);
+        assert_eq!(shown_height((10, 10), (0, 10)), 0.0);
+    }
+
+    #[test]
+    fn the_page_thumbnail_stands_in_only_when_it_shows_enough() {
+        let now = Instant::now();
+        let mut s = session(3, 1);
+        s.set_preview(thumb(), (2000, 3000));
+        assert!(s.placeholder.is_none(), "a portrait's band is too thin");
+        s.set_preview(thumb(), (3000, 2000));
+        assert!(s.placeholder.is_some());
+        assert_eq!(s.hint, Some((3000, 2000)));
+        assert!(s.placeholder_shown < 1.0);
+        // Moving on forgets it.
+        s.go(2, now);
+        assert!(s.placeholder.is_none() && s.placeholder_shown == 1.0);
+    }
+
+    #[test]
+    fn the_stand_in_is_drawn_as_a_band_across_the_middle_of_where_the_photo_will_be() {
+        let now = Instant::now();
+        let wake: super::super::Wake = Arc::new(|| {});
+        let env = env(&wake, now);
+        let mut s = session(2, 0);
+        s.set_preview(thumb(), (1500, 1000));
+        let l = s.layout(&env);
+        // The photo fitted in 1000x800 is 1000x667, centred.
+        let (full_y, full_h) = ((800.0 - 666.67) / 2.0, 666.67);
+        let band = full_h * s.placeholder_shown;
+        assert!((l.main.w - 1000.0).abs() < 0.5);
+        assert!((l.main.h - band).abs() < 0.5);
+        assert!((l.main.y - (full_y + (full_h - band) / 2.0)).abs() < 0.5);
+        // The camera's picture, whole, fills the place.
+        s.placeholder_shown = 1.0;
+        let l = s.layout(&env);
+        assert!((l.main.h - full_h).abs() < 0.5 && (l.main.y - full_y).abs() < 0.5);
+    }
+
+    #[test]
+    fn keys_pressed_in_quick_succession_keep_the_last_photo_really_seen() {
+        let now = Instant::now();
+        let wake: super::super::Wake = Arc::new(|| {});
+        let env = env(&wake, now);
+        let mut s = session(5, 0);
+        s.shown = Some(Shown {
+            key: Key {
+                path: PathBuf::from("/p/000.jpg"),
+                stamp: Stamp {
+                    size: 1,
+                    mtime_ns: 1,
+                },
+                task: Task::View { w: 10, h: 10 },
+            },
+            image: thumb(),
+            tex: (480, 270),
+            source: (1920, 1080),
+        });
+        s.go(1, now);
+        // The next move comes before the second photo was ever shown.
+        s.go(2, now + Duration::from_millis(30));
+        let fade = s.layout(&env).fade.expect("the first photo is still there");
+        assert_eq!(fade.1, 1.0);
+        assert_eq!(s.fading.as_ref().map(|f| f.source), Some((1920, 1080)));
+    }
+
+    #[test]
+    fn the_old_photo_stays_whole_until_something_of_the_new_one_is_there() {
+        let now = Instant::now();
+        let wake: super::super::Wake = Arc::new(|| {});
+        let env = env(&wake, now);
+        let mut s = session(3, 0);
+        // A photo on screen, then a move.
+        s.shown = Some(Shown {
+            key: Key {
+                path: PathBuf::from("/p/000.jpg"),
+                stamp: Stamp {
+                    size: 1,
+                    mtime_ns: 1,
+                },
+                task: Task::View { w: 10, h: 10 },
+            },
+            image: thumb(),
+            tex: (480, 270),
+            source: (1920, 1080),
+        });
+        s.go(1, now);
+        let fade = s.layout(&env).fade.expect("the old photo is still there");
+        assert_eq!(fade.1, 1.0);
+        // The new one's stand-in arrives: the old one fades out and then is gone.
+        s.start_fade(now);
+        let half = Env {
+            now: now + FADE / 2,
+            ..env
+        };
+        let l = s.layout(&half);
+        assert!(l.fade.is_some_and(|(_, o)| o > 0.4 && o < 0.6));
+        let done = Env {
+            now: now + FADE * 2,
+            ..half
+        };
+        assert!(s.layout(&done).fade.is_none());
+        s.end_fade(done.now);
+        assert!(s.fading.is_none());
     }
 }

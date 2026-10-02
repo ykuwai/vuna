@@ -263,7 +263,7 @@ impl App {
     /// Opens a Home card. If it was being previewed, the video continues from the preview's
     /// spot (YouTube does the same).
     pub fn open_card(&mut self, section: Section, index: usize) {
-        // A photo opens in the viewer (D-116).
+        // A photo opens in the viewer (D-119).
         if self.open_photo_card(section, index) {
             return;
         }

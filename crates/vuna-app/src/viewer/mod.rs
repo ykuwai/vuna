@@ -1,4 +1,4 @@
-//! The photo viewer's engine (D-116): everything between a photo tab and the pixels it shows,
+//! The photo viewer's engine (D-119): everything between a photo tab and the pixels it shows,
 //! apart from the window itself.
 //!
 //! Pictures are decoded by a few threads of the process, for whichever window asked, fitted to a

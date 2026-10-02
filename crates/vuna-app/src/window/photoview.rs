@@ -1,4 +1,4 @@
-//! The photo viewer's callbacks (D-116): the pointer's wheel, drag, double click and pinch, and
+//! The photo viewer's callbacks (D-119): the pointer's wheel, drag, double click and pinch, and
 //! the buttons of its arrows and bar. Each one forwards to a method of `App` (`app/photo_view.rs`).
 
 use crate::app::App;
