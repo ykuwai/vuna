@@ -25,7 +25,7 @@ It plays almost any format at full quality, with the video drawn in the same win
 
 ## ✨ Features
 
-### Watch videos the way you know
+### Watch videos like on YouTube
 
 - The same keys and layout as YouTube, with a seek bar that previews the frame under the pointer.
 - Chapters from the file, from your bookmarks or from detected scene changes, plus subtitles, audio tracks, speed and frame stepping.
@@ -37,7 +37,7 @@ It plays almost any format at full quality, with the video drawn in the same win
 - Folders are channels. Add the ones you use and they appear in the sidebar. vuna never scans a folder you have not added.
 - Browser-style tabs, with windows you can drag a tab out into, and a command palette (`Ctrl+K`) for everything else.
 
-### Keep your library safe and yours
+### Stay organized, make it yours
 
 - Bookmarks, favorites and resume positions follow a fingerprint of the file, so they survive a move or a rename. The duplicates page finds identical copies and suggests which to keep.
 - vuna never deletes anything for good. Removing a file sends it to the system trash after you confirm.
