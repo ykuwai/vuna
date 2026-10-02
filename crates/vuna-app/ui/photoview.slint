@@ -23,6 +23,12 @@ export global PhotoState {
     // The viewer floats over the page in front instead (an overlay, no tab). `active` stays
     // about tabs.
     in property <bool> overlay;
+    // The overlay is open and wanted (false while it fades out, when `overlay` stays true until
+    // the host lets go of its session). The fade follows this.
+    in property <bool> overlay-open;
+    // The fade lengths in ms, from Rust (`viewer/opening.rs`), which keeps the session that long.
+    in property <int> overlay-in: 200;
+    in property <int> overlay-out: 170;
     // Bumped when the overlay opens or closes, so the window's key scope takes the keyboard.
     in property <int> focus-serial;
 
@@ -108,6 +114,9 @@ export global PhotoState {
     callback fullscreen;
     callback resized(length, length);
     callback close-overlay;
+    // A click came up on the viewer: whether it went down and came up beside the picture, whether
+    // the pointer was dragged, and whether the picture is zoomed. Rust decides.
+    callback backdrop-clicked(bool, bool, bool, bool);
     callback open-in-tab;
 }
 
@@ -121,6 +130,8 @@ component PhotoView inherits Rectangle {
     in property <bool> overlay-mode;
     // The viewer that is on screen reports its size (the tab's and the overlay's differ).
     in property <bool> live: true;
+    // The picture's scale about the middle of the viewer (the overlay grows it while fading in).
+    in property <float> pic-scale: 1;
     // The pointer is over the arrows or the bar (it keeps them up).
     out property <bool> hovered: bar-ta.has-hover || prev-arrow.hovered || next-arrow.hovered || close-button.hovered || tab-button.hovered;
     callback focus-keys;
@@ -153,34 +164,41 @@ component PhotoView inherits Rectangle {
     }
 
     // ---- the pictures ----
-    if PhotoState.has-old: Image {
-        x: PhotoState.old-x;
-        y: PhotoState.old-y;
-        width: PhotoState.old-w;
-        height: PhotoState.old-h;
-        source: PhotoState.old-image;
-        image-fit: fill;
-        opacity: PhotoState.old-opacity;
-    }
-    if PhotoState.has-image: Image {
-        x: PhotoState.x;
-        y: PhotoState.y;
-        width: PhotoState.w;
-        height: PhotoState.h;
-        source: PhotoState.image;
-        image-fit: fill;
-        image-rendering: PhotoState.pixelated ? ImageRendering.pixelated : ImageRendering.smooth;
-        animate x, y, width, height { duration: PhotoState.glide ? 140ms : 0ms; easing: Ease.standard; }
-    }
-    if PhotoState.has-detail: Image {
-        x: PhotoState.detail-x;
-        y: PhotoState.detail-y;
-        width: PhotoState.detail-w;
-        height: PhotoState.detail-h;
-        source: PhotoState.detail;
-        image-fit: fill;
-        image-rendering: PhotoState.pixelated ? ImageRendering.pixelated : ImageRendering.smooth;
-        animate x, y, width, height { duration: PhotoState.glide ? 140ms : 0ms; easing: Ease.standard; }
+    Rectangle {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: parent.height;
+        transform-scale: root.pic-scale;
+        if PhotoState.has-old: Image {
+            x: PhotoState.old-x;
+            y: PhotoState.old-y;
+            width: PhotoState.old-w;
+            height: PhotoState.old-h;
+            source: PhotoState.old-image;
+            image-fit: fill;
+            opacity: PhotoState.old-opacity;
+        }
+        if PhotoState.has-image: Image {
+            x: PhotoState.x;
+            y: PhotoState.y;
+            width: PhotoState.w;
+            height: PhotoState.h;
+            source: PhotoState.image;
+            image-fit: fill;
+            image-rendering: PhotoState.pixelated ? ImageRendering.pixelated : ImageRendering.smooth;
+            animate x, y, width, height { duration: PhotoState.glide ? 140ms : 0ms; easing: Ease.standard; }
+        }
+        if PhotoState.has-detail: Image {
+            x: PhotoState.detail-x;
+            y: PhotoState.detail-y;
+            width: PhotoState.detail-w;
+            height: PhotoState.detail-h;
+            source: PhotoState.detail;
+            image-fit: fill;
+            image-rendering: PhotoState.pixelated ? ImageRendering.pixelated : ImageRendering.smooth;
+            animate x, y, width, height { duration: PhotoState.glide ? 140ms : 0ms; easing: Ease.standard; }
+        }
     }
 
     // ---- the pointer: wheel, drag, double click, pinch ----
@@ -197,12 +215,17 @@ component PhotoView inherits Rectangle {
             property <length> last-x;
             property <length> last-y;
             property <bool> dragged;
+            property <bool> down-on-backdrop;
             mouse-cursor: root.cursor-hidden ? MouseCursor.none : PhotoState.can-pan ? (self.pressed ? MouseCursor.grabbing : MouseCursor.grab) : MouseCursor.default;
+            pure function on-backdrop(x: length, y: length) -> bool {
+                return !PhotoState.has-image || x < PhotoState.x || x > PhotoState.x + PhotoState.w || y < PhotoState.y || y > PhotoState.y + PhotoState.h;
+            }
             pointer-event(e) => {
                 if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
                     self.last-x = self.mouse-x;
                     self.last-y = self.mouse-y;
                     self.dragged = false;
+                    self.down-on-backdrop = on-backdrop(self.mouse-x, self.mouse-y);
                 }
                 if e.button == PointerEventButton.right && e.kind == PointerEventKind.up {
                     root.menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
@@ -225,9 +248,9 @@ component PhotoView inherits Rectangle {
             }
             clicked => {
                 root.focus-keys();
-                // A click on the scrim, beside the picture, puts the overlay away.
-                if root.overlay-mode && !self.dragged && (!PhotoState.has-image || self.mouse-x < PhotoState.x || self.mouse-x > PhotoState.x + PhotoState.w || self.mouse-y < PhotoState.y || self.mouse-y > PhotoState.y + PhotoState.h) {
-                    PhotoState.close-overlay();
+                // A click on the scrim, beside the picture, puts the overlay away (Rust decides).
+                if root.overlay-mode {
+                    PhotoState.backdrop-clicked(self.down-on-backdrop, on-backdrop(self.mouse-x, self.mouse-y), self.dragged, PhotoState.can-pan || PhotoState.mode == 3);
                 }
             }
         }
@@ -378,10 +401,10 @@ component PhotoView inherits Rectangle {
         }
     }
 
-    // ---- the overlay's two buttons, top right ----
+    // ---- the overlay's buttons: close at the top left, open in a tab at the top right ----
     close-button := RoundIconButton {
         visible: root.overlay-mode && (root.chrome || self.opacity > 0);
-        x: parent.width - self.width - 16px;
+        x: 16px;
         y: 16px;
         size: 44px;
         icon-size: 24px;
@@ -397,7 +420,7 @@ component PhotoView inherits Rectangle {
     }
     tab-button := RoundIconButton {
         visible: root.overlay-mode && (root.chrome || self.opacity > 0);
-        x: close-button.x - self.width - 8px;
+        x: max(parent.width - self.width - 16px, close-button.x + close-button.width + 8px);
         y: 16px;
         size: 44px;
         icon-size: 24px;
@@ -608,9 +631,47 @@ export component PhotoViewer inherits Rectangle {
     callback focus-keys <=> stage.focus-keys;
     callback menu <=> stage.menu;
 
+    // The overlay fades in and out as a whole, the picture growing a little as it comes.
+    property <float> appear: (!root.overlay-mode || PhotoState.overlay-open) ? 1 : 0;
+    animate appear {
+        duration: PhotoState.overlay-open ? PhotoState.overlay-in * 1ms : PhotoState.overlay-out * 1ms;
+        easing: PhotoState.overlay-open ? Ease.decelerate : Ease.accelerate;
+    }
+    opacity: root.appear;
+
     property <length> panel-width: PhotoState.panel-open ? min(320px, max(220px, root.width * 0.34)) : 0px;
+    // Fading out: the controls are gone at once and what is left is a picture over the scrim
+    // with nothing in it to take a click, so the page under it can already be used (opening
+    // another photo during the fade works).
+    property <bool> ghosting: root.overlay-mode && !PhotoState.overlay-open;
+
+    if root.ghosting: Rectangle {
+        x: 0;
+        y: 0;
+        width: root.width;
+        height: root.height;
+        background: Theme.video.transparentize(6%);
+        clip: true;
+        Rectangle {
+            x: 0;
+            y: 0;
+            width: root.width - root.panel-width;
+            height: root.height;
+            transform-scale: 0.98 + 0.02 * root.appear;
+            if PhotoState.has-image: Image {
+                x: PhotoState.x;
+                y: PhotoState.y;
+                width: PhotoState.w;
+                height: PhotoState.h;
+                source: PhotoState.image;
+                image-fit: fill;
+                image-rendering: PhotoState.pixelated ? ImageRendering.pixelated : ImageRendering.smooth;
+            }
+        }
+    }
 
     stage := PhotoView {
+        visible: !root.ghosting;
         x: 0;
         y: 0;
         width: root.width - root.panel-width;
@@ -620,9 +681,10 @@ export component PhotoViewer inherits Rectangle {
         fullscreen: root.fullscreen;
         overlay-mode: root.overlay-mode;
         live: root.live;
+        pic-scale: 0.98 + 0.02 * root.appear;
     }
     PhotoPanel {
-        visible: PhotoState.panel-open;
+        visible: PhotoState.panel-open && !root.ghosting;
         x: root.width - self.width;
         y: 0;
         width: root.panel-width;

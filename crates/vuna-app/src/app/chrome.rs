@@ -141,7 +141,7 @@ impl App {
         let level = self.prefs.borrow().key_feedback;
         let paused_shows =
             paused && feedback_allowed(level, fullscreen, self.last_input, Feedback::Bar);
-        let visible = (self.has_media() || self.overlay_open())
+        let visible = (self.has_media() || self.overlay_exists())
             && (paused_shows
                 || ui.get_pointer_over_controls()
                 || ui.get_scrubbing()

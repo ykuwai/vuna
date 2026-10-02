@@ -42,6 +42,10 @@ fn handle_key(app: &mut App, text: &str, ctrl: bool, shift: bool, alt: bool, met
     if app.allow(Feedback::Bar) {
         app.last_key = std::time::Instant::now();
     }
+    // An overlay that is fading out takes no input; the key is dropped, not kept for later.
+    if app.overlay_closing() {
+        return true;
+    }
     // The shortcut sheet is waiting for a key: this one is for it, whatever it would do.
     if app.shortcut_capturing() {
         return app.capture_key(text, ctrl, shift, alt, meta);
@@ -87,7 +91,7 @@ fn context(app: &App, text: &str, ctrl: bool, shift: bool, alt: bool, meta: bool
     });
     let photo = app.viewer_front();
     // An overlay is over the page: the page's own keys wait.
-    let page = app.showing_home && !app.overlay_open();
+    let page = app.showing_home && !app.overlay_exists();
     Ctx {
         has_media: app.has_media() && !photo,
         photo,
