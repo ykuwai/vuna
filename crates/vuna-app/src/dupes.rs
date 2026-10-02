@@ -6,11 +6,15 @@
 //! already knows: paths in the library, the folders in the sidebar (all the way down) and the
 //! folders videos were opened from (their own files). Everything it learns is cached in the
 //! library, so a second scan of an unchanged tree only lists it.
+//!
+//! Photos (D-132) are looked at only when the duplicates page asks for them (`Want::photos`):
+//! the start-up scan and the scan after a cleanup stay with videos, so a library of tens of
+//! thousands of photos costs nothing until the page is opened with photos in view. The pictures
+//! are compared by a perceptual hash, made one photo at a time at the lowest priority and cached.
 
 mod text;
 
-use crate::folder::is_video_file;
-use crate::folder::{canonical, outermost};
+use crate::folder::{MediaKinds, canonical, is_media_file, is_video_file, outermost};
 use crate::sync::MutexExt;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
@@ -18,11 +22,14 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::{Duration, Instant};
 use vuna_core::WindowId;
-use vuna_library::{DuplicateGroup, FileInfo, Library, Phase, Progress};
+use vuna_library::{
+    DuplicateGroup, DuplicateKind, FileInfo, Library, Phase, PhotoScan, PhotoSig, Progress,
+    Similarity,
+};
 
 #[cfg(test)]
 use text::{codec_name, format_bitrate};
-pub use text::{describe, format_size, short_folder};
+pub use text::{describe, describe_photo, format_size, short_folder};
 
 /// Folders videos were opened from that are listed for duplicates (their own files only).
 const RECENT_FOLDERS: usize = 50;
@@ -36,6 +43,22 @@ const DUTY: f32 = 0.5;
 const NOTIFY_EVERY: Duration = Duration::from_millis(350);
 /// A visit to the duplicates page starts a new scan only if the last one ended this long ago.
 const RESCAN_AFTER: Duration = Duration::from_secs(45);
+
+/// What the next scan is asked to look at.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Want {
+    /// Photos too, not only videos.
+    pub photos: bool,
+    /// How alike two photos must look (see `vuna_library::Similarity`).
+    pub similarity: Similarity,
+}
+
+impl Want {
+    pub const VIDEOS: Want = Want {
+        photos: false,
+        similarity: Similarity::Normal,
+    };
+}
 
 /// Where the scan stands.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -51,15 +74,21 @@ pub enum Status {
 #[derive(Debug, Clone)]
 pub struct GroupView {
     pub group: DuplicateGroup,
+    /// The picture of a group of videos.
     pub thumb: Option<PathBuf>,
+    /// The picture of each copy of a group of photos, in the photo thumbnail cache.
+    pub copy_thumbs: HashMap<PathBuf, PathBuf>,
 }
 
 #[derive(Debug, Clone)]
 pub struct Snapshot {
     pub status: Status,
-    /// Largest reclaimable size first. A new `Arc` whenever the groups or their pictures
-    /// change, so a window can tell by the pointer whether to rebuild its lists.
+    /// Largest reclaimable size first. A new `Arc` and a higher `generation` whenever the groups
+    /// or their pictures change, so a window can tell whether to rebuild its lists.
     pub groups: Arc<Vec<GroupView>>,
+    pub generation: u64,
+    /// What the next scan will look at.
+    pub want: Want,
 }
 
 /// Where a path sits in its group.
@@ -81,7 +110,12 @@ pub struct Index {
 impl Index {
     fn build(groups: &[GroupView]) -> Self {
         let mut paths = HashMap::new();
-        for g in groups {
+        // Only videos: a card of the library says "in 2 places" for the same bytes, and a photo
+        // that merely looks like another is not that.
+        for g in groups
+            .iter()
+            .filter(|g| g.group.kind == DuplicateKind::Video)
+        {
             for (rank, c) in g.group.copies.iter().enumerate() {
                 let slot = Slot {
                     hash: g.group.hash.clone(),
@@ -122,6 +156,22 @@ struct Inner {
     running: bool,
     dirty: bool,
     finished_at: Option<Instant>,
+    /// What the next scan looks at, and what the groups held now were found with.
+    want: Want,
+    scanned: Option<Want>,
+    /// Counts every replacement of `groups`.
+    generation: u64,
+    /// What the scan that is running now looks at.
+    running_want: Option<Want>,
+}
+
+impl Inner {
+    /// Replaces the groups. A window tells that they changed by `generation`, not by the
+    /// pointer: a new `Arc` can be given the address of the one just dropped.
+    fn set_groups(&mut self, groups: Vec<GroupView>) {
+        self.groups = Arc::new(groups);
+        self.generation += 1;
+    }
 }
 
 /// What the scan tells the windows: `finished` is false for progress and thumbnails. It may be
@@ -164,6 +214,10 @@ impl Dupes {
                 running: false,
                 dirty: false,
                 finished_at: None,
+                want: Want::VIDEOS,
+                scanned: None,
+                generation: 0,
+                running_want: None,
             }),
             cancel: AtomicBool::new(false),
             closing: AtomicBool::new(false),
@@ -176,7 +230,38 @@ impl Dupes {
         Snapshot {
             status: i.status,
             groups: i.groups.clone(),
+            generation: i.generation,
+            want: i.want,
         }
+    }
+
+    /// Asks for photos to be looked at too, from the next scan on (it stays asked for: what was
+    /// learned is cached, so looking again costs little). True when that is new.
+    pub fn want_photos(&self) -> bool {
+        let mut i = self.inner.locked();
+        let new = !i.want.photos;
+        i.want.photos = true;
+        new
+    }
+
+    /// Photos are not wanted any more (the page went back to videos, or "Stop" was pressed): the
+    /// next scans leave them out, and a scan that is looking at them stops at its next file.
+    /// What it learned stays cached. The wish is cleared first, so the scan that ends by this
+    /// does not start again for photos.
+    pub fn drop_photos(&self) {
+        let mut i = self.inner.locked();
+        i.want.photos = false;
+        if i.running_want.is_some_and(|w| w.photos) {
+            self.cancel.store(true, Ordering::Relaxed);
+        }
+    }
+
+    /// Sets how alike two photos must look. True when it changed.
+    pub fn set_similarity(&self, similarity: Similarity) -> bool {
+        let mut i = self.inner.locked();
+        let changed = i.want.similarity != similarity;
+        i.want.similarity = similarity;
+        changed
     }
 
     pub fn index(&self) -> Arc<Index> {
@@ -237,10 +322,13 @@ impl Dupes {
         }
     }
 
-    /// Whether a visit to the duplicates page should start a scan.
+    /// Whether a visit to the duplicates page should start a scan: the last look is old, or it
+    /// was made without what the page now shows (photos, another similarity).
     pub fn stale(&self) -> bool {
         let i = self.inner.locked();
-        !i.running && i.finished_at.is_none_or(|t| t.elapsed() > RESCAN_AFTER)
+        !i.running
+            && (i.finished_at.is_none_or(|t| t.elapsed() > RESCAN_AFTER)
+                || i.scanned != Some(i.want))
     }
 
     /// Starts a scan, or, if one is running, asks it to go round once more when it ends (the
@@ -278,7 +366,7 @@ impl Dupes {
                 .then_with(|| a.group.copies[0].path.cmp(&b.group.copies[0].path))
         });
         i.index = Arc::new(Index::build(&groups));
-        i.groups = Arc::new(groups);
+        i.set_groups(groups);
     }
 
     /// A file was renamed: the copies that were it follow, so the page does not offer a path
@@ -295,16 +383,22 @@ impl Dupes {
             return;
         }
         let mut groups: Vec<GroupView> = i.groups.iter().cloned().collect();
-        for c in groups.iter_mut().flat_map(|g| g.group.copies.iter_mut()) {
-            if c.path == old {
-                c.path = new.to_path_buf();
+        for g in &mut groups {
+            // The picture made for the old name stays the picture of the file.
+            if let Some(thumb) = g.copy_thumbs.remove(old) {
+                g.copy_thumbs.insert(new.to_path_buf(), thumb);
             }
-            for a in c.aliases.iter_mut().filter(|a| *a == old) {
-                *a = new.to_path_buf();
+            for c in &mut g.group.copies {
+                if c.path == old {
+                    c.path = new.to_path_buf();
+                }
+                for a in c.aliases.iter_mut().filter(|a| *a == old) {
+                    *a = new.to_path_buf();
+                }
             }
         }
         i.index = Arc::new(Index::build(&groups));
-        i.groups = Arc::new(groups);
+        i.set_groups(groups);
     }
 
     fn run(&'static self, lib: &Library, notify: &Notify) {
@@ -328,21 +422,35 @@ impl Dupes {
                 if !self.closing.load(Ordering::Relaxed) {
                     self.cancel.store(false, Ordering::Relaxed);
                 }
-                if i.dirty && !self.closing.load(Ordering::Relaxed) {
+                // Photos or another similarity were asked for while the scan ran: go round again
+                // with them.
+                let outdated = i.scanned.is_some_and(|s| s != i.want);
+                i.running_want = None;
+                if (i.dirty || outdated) && !self.closing.load(Ordering::Relaxed) {
                     true
                 } else {
                     i.running = false;
+                    // A scan stopped by the user leaves no result to wait for.
+                    if matches!(i.status, Status::Scanning(_)) {
+                        i.status = Status::Ready;
+                    }
                     false
                 }
             };
             if !again {
+                notify(false);
                 break;
             }
         }
     }
 
     fn scan_once(&self, lib: &Library, notify: &Notify) {
-        let (candidates, roots) = candidates(lib, &self.cancel);
+        let want = {
+            let mut i = self.inner.locked();
+            i.running_want = Some(i.want);
+            i.want
+        };
+        let (candidates, roots) = candidates(lib, &self.cancel, want.photos);
         let gate = NotifyGate::new();
         let progress = |p: Progress| {
             {
@@ -354,6 +462,9 @@ impl Dupes {
             }
         };
         let probe = |path: &Path| {
+            if is_photo(path) {
+                return photo_info(path);
+            }
             vuna_player::probe(path).map(|p| FileInfo {
                 width: p.width,
                 height: p.height,
@@ -362,6 +473,13 @@ impl Dupes {
             })
         };
         let paused = || self.is_paused();
+        let photo_hash = |path: &Path| photo_sig(path);
+        let photos = want.photos.then_some(PhotoScan {
+            is_photo: &is_photo,
+            algo: vuna_image::PERCEPTUAL_ALGO,
+            hash: &photo_hash,
+            similarity: want.similarity,
+        });
         let result = lib.find_duplicates(
             &candidates,
             &vuna_library::ScanContext {
@@ -371,6 +489,7 @@ impl Dupes {
                 probe: &probe,
                 roots: &roots,
                 throttle: vuna_library::Throttle { duty: DUTY },
+                photos,
             },
         );
         match result {
@@ -380,18 +499,20 @@ impl Dupes {
                 let groups: Vec<GroupView> = scan
                     .groups
                     .into_iter()
-                    .map(|group| GroupView {
-                        thumb: old
-                            .iter()
-                            .find(|o| o.group.hash == group.hash)
-                            .and_then(|o| o.thumb.clone()),
-                        group,
+                    .map(|group| {
+                        let before = old.iter().find(|o| o.group.hash == group.hash);
+                        GroupView {
+                            thumb: before.and_then(|o| o.thumb.clone()),
+                            copy_thumbs: before.map(|o| o.copy_thumbs.clone()).unwrap_or_default(),
+                            group,
+                        }
                     })
                     .collect();
                 i.index = Arc::new(Index::build(&groups));
-                i.groups = Arc::new(groups);
+                i.set_groups(groups);
                 i.status = Status::Ready;
                 i.finished_at = Some(Instant::now());
+                i.scanned = Some(want);
             }
             Ok(_) => return,
             Err(e) => {
@@ -399,6 +520,7 @@ impl Dupes {
                 let mut i = self.inner.locked();
                 i.status = Status::Ready;
                 i.finished_at = Some(Instant::now());
+                i.scanned = Some(want);
             }
         }
         // The page and the cards show now; the pictures follow one by one.
@@ -410,19 +532,34 @@ impl Dupes {
         self.make_thumbnails(lib, notify);
     }
 
-    /// One picture per group, made with the thumbnail mpv (cached for good).
+    /// One picture per group of videos, made with the thumbnail mpv, and one per copy for groups
+    /// of photos, from the photo thumbnail cache (both cached for good). Photos come first: they
+    /// are quick, and a page of photos is what the user is waiting for.
     fn make_thumbnails(&self, lib: &Library, notify: &Notify) {
         let gate = NotifyGate::new();
-        let todo: Vec<String> = self
-            .inner
-            .locked()
-            .groups
-            .iter()
-            .filter(|g| g.thumb.is_none())
-            .map(|g| g.group.hash.clone())
-            .collect();
+        let mut todo: Vec<String> = Vec::new();
+        {
+            let i = self.inner.locked();
+            let wants = |g: &&GroupView| match g.group.kind {
+                DuplicateKind::Photo => g
+                    .group
+                    .copies
+                    .iter()
+                    .any(|c| !g.copy_thumbs.contains_key(&c.path)),
+                DuplicateKind::Video => g.thumb.is_none(),
+            };
+            let mut photos: Vec<String> = Vec::new();
+            for g in i.groups.iter().filter(wants) {
+                match g.group.kind {
+                    DuplicateKind::Photo => photos.push(g.group.hash.clone()),
+                    DuplicateKind::Video => todo.push(g.group.hash.clone()),
+                }
+            }
+            todo.splice(0..0, photos);
+        }
         for hash in todo {
-            if self.cancel.load(Ordering::Relaxed) {
+            // Another scan was asked for (other photos, a click on the page): it comes first.
+            if self.cancel.load(Ordering::Relaxed) || self.inner.locked().dirty {
                 return;
             }
             while self.is_paused() {
@@ -441,6 +578,10 @@ impl Dupes {
             else {
                 continue;
             };
+            if view.group.kind == DuplicateKind::Photo {
+                self.make_photo_thumbnails(&view, notify, &gate);
+                continue;
+            }
             let (Some(media), Some(best)) = (view.group.media.clone(), view.group.copies.first())
             else {
                 continue;
@@ -462,13 +603,65 @@ impl Dupes {
                 if let Some(g) = groups.iter_mut().find(|g| g.group.hash == hash) {
                     g.thumb = Some(thumb);
                 }
-                i.groups = Arc::new(groups);
+                i.set_groups(groups);
             }
             if gate.due() {
                 notify(false);
             }
         }
         notify(false);
+    }
+
+    /// The thumbnail of every copy of a group of photos, in the cache the folder pages share.
+    fn make_photo_thumbnails(&self, view: &GroupView, notify: &Notify, gate: &NotifyGate) {
+        let Some(dir) = crate::photo::thumbs::cache_dir() else {
+            return;
+        };
+        let mut made: Vec<(PathBuf, PathBuf)> = Vec::new();
+        for c in &view.group.copies {
+            if self.cancel.load(Ordering::Relaxed) {
+                return;
+            }
+            if view.copy_thumbs.contains_key(&c.path) || crate::volumes::is_released(&c.path) {
+                continue;
+            }
+            let mtime = std::time::UNIX_EPOCH + Duration::from_nanos(c.mtime_ns.max(0) as u64);
+            let req = crate::photo::thumbs::Request {
+                path: c.path.clone(),
+                size: c.size,
+                mtime,
+                edge: crate::photo::thumbs::LONG_EDGE,
+                show: false,
+            };
+            if let Err(e) = crate::photo::thumbs::render(&req, &dir, None) {
+                tracing::debug!("duplicate photo thumbnail: {e:?}");
+                continue;
+            }
+            let file = dir.join(crate::photo::thumbs::cache_name_at(
+                &c.path,
+                c.size,
+                mtime,
+                crate::photo::thumbs::LONG_EDGE,
+            ));
+            if !file.is_file() {
+                continue;
+            }
+            made.push((c.path.clone(), file));
+        }
+        if made.is_empty() {
+            return;
+        }
+        {
+            let mut i = self.inner.locked();
+            let mut groups = (*i.groups).clone();
+            if let Some(g) = groups.iter_mut().find(|g| g.group.hash == view.group.hash) {
+                g.copy_thumbs.extend(made);
+            }
+            i.set_groups(groups);
+        }
+        if gate.due() {
+            notify(false);
+        }
     }
 }
 
@@ -505,10 +698,49 @@ fn is_video(path: &Path) -> bool {
     is_video_file(path)
 }
 
+fn is_photo(path: &Path) -> bool {
+    is_media_file(path, MediaKinds::IMAGE)
+}
+
+/// The perceptual hash of a photo, or `None` when it cannot be decoded.
+fn photo_sig(path: &Path) -> Option<PhotoSig> {
+    let h = vuna_image::perceptual_hash(path, None).ok()?;
+    Some(PhotoSig {
+        bits: h.bits,
+        aspect: h.aspect,
+        contrast: h.contrast,
+    })
+}
+
+/// What the page shows of a photo: its size once upright, and its format in the codec's place.
+fn photo_info(path: &Path) -> Option<FileInfo> {
+    let info = vuna_image::read_info(path).ok()?;
+    let (w, h) = info.display_size();
+    Some(FileInfo {
+        width: (w > 0).then_some(w),
+        height: (h > 0).then_some(h),
+        codec: Some(text::format_label(info.format).to_owned()),
+        duration: None,
+    })
+}
+
+/// The photos directly inside `dir`.
+fn photos_in(dir: &Path) -> Vec<PathBuf> {
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return Vec::new();
+    };
+    entries
+        .filter_map(|e| e.ok())
+        .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
+        .map(|e| e.path())
+        .filter(|p| is_photo(p))
+        .collect()
+}
+
 /// The files to compare and the registered folders they may sit in (canonical). Only what vuna
 /// already knows: the library's paths, the sidebar folders and the folders videos were opened
 /// from. Blocking: stats and lists directories.
-fn candidates(lib: &Library, cancel: &AtomicBool) -> (Vec<PathBuf>, Vec<PathBuf>) {
+fn candidates(lib: &Library, cancel: &AtomicBool, photos: bool) -> (Vec<PathBuf>, Vec<PathBuf>) {
     // Which volumes are removable must be known before anything is read (D-084).
     crate::volumes::wait_ready(crate::volumes::READY_WAIT);
     let saved: Vec<PathBuf> = lib
@@ -525,7 +757,7 @@ fn candidates(lib: &Library, cancel: &AtomicBool) -> (Vec<PathBuf>, Vec<PathBuf>
     let mut seen: HashSet<PathBuf> = HashSet::new();
     let mut out: Vec<PathBuf> = Vec::new();
     let mut add = |p: PathBuf, out: &mut Vec<PathBuf>| {
-        if allowed(&p) && is_video(&p) && seen.insert(p.clone()) {
+        if allowed(&p) && (is_video(&p) || (photos && is_photo(&p))) && seen.insert(p.clone()) {
             out.push(p);
         }
     };
@@ -535,7 +767,7 @@ fn candidates(lib: &Library, cancel: &AtomicBool) -> (Vec<PathBuf>, Vec<PathBuf>
     // A sidebar folder inside another one is walked once.
     let kept = outermost(roots, |r| r);
     for root in &kept {
-        for p in walk(root, cancel) {
+        for p in walk(root, cancel, photos) {
             add(p, &mut out);
         }
     }
@@ -551,14 +783,19 @@ fn candidates(lib: &Library, cancel: &AtomicBool) -> (Vec<PathBuf>, Vec<PathBuf>
         for p in crate::folder::videos_in(&dir) {
             add(p, &mut out);
         }
+        if photos {
+            for p in photos_in(&dir) {
+                add(p, &mut out);
+            }
+        }
     }
     (out, kept)
 }
 
-/// Video files under `root`, breadth first. Hidden folders and symlinked folders are not
+/// Video files (and photos, when asked) under `root`, breadth first. Hidden folders and symlinked folders are not
 /// entered; folders that cannot be read are skipped silently (requirement L8). A symlink to a
 /// file is listed, so the finder can tell that it names a file it already has.
-fn walk(root: &Path, cancel: &AtomicBool) -> Vec<PathBuf> {
+fn walk(root: &Path, cancel: &AtomicBool, photos: bool) -> Vec<PathBuf> {
     let mut out = Vec::new();
     let mut looked = 0usize;
     let mut queue = VecDeque::from([(root.to_path_buf(), 0usize)]);
@@ -589,7 +826,9 @@ fn walk(root: &Path, cancel: &AtomicBool) -> Vec<PathBuf> {
                 if depth < MAX_DEPTH {
                     queue.push_back((entry.path(), depth + 1));
                 }
-            } else if (kind.is_file() || kind.is_symlink()) && is_video(&entry.path()) {
+            } else if (kind.is_file() || kind.is_symlink())
+                && (is_video(&entry.path()) || (photos && is_photo(&entry.path())))
+            {
                 out.push(entry.path());
             }
         }

@@ -88,6 +88,8 @@ winresource = "0.1"
 
 [dev-dependencies]
 tempfile.workspace = true
+# Pictures for the photo duplicate tests (already in the tree through vuna-image).
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "webp", "bmp", "tiff"] }
 # Already in the tree through Slint; lets a test create the window without a display.
 i-slint-backend-testing = "=1.18.1"
 

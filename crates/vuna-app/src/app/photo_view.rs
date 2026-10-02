@@ -211,6 +211,12 @@ impl App {
         }))
     }
 
+    /// Opens `path` over the page in front, with `list` (the photos the page is about) to go
+    /// through: the duplicates page's pictures.
+    pub(super) fn open_photo_over_page(&mut self, path: &Path, list: Vec<PathBuf>) {
+        self.open_overlay(path, Some(Arc::new(list)), None);
+    }
+
     /// Opens the photo over the page in front: the page keeps its place, and closing the overlay
     /// shows it as it was.
     fn open_overlay(

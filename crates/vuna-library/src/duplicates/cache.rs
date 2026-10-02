@@ -1,6 +1,7 @@
 //! The `file_scan` table: what earlier scans learned about each file, valid while its size and
 //! modification time still match.
 
+use super::photos::PhotoSig;
 use crate::paths::path_to_db;
 use crate::{DbExt, Library, Result, query_rows};
 use rusqlite::{Connection, OptionalExtension, params};
@@ -96,10 +97,62 @@ impl Library {
         })
     }
 
+    /// The perceptual hash recorded for `path` by `algo`, if it was made for a file of this size
+    /// and modification time: `None` when there is no such record, `Some(None)` when the file was
+    /// tried and cannot be hashed.
+    pub(super) fn photo_sig(
+        &self,
+        path: &Path,
+        size: u64,
+        mtime_ns: i64,
+        algo: &str,
+    ) -> Result<Option<Option<PhotoSig>>> {
+        let row: Option<Option<Vec<u8>>> = self
+            .lock()
+            .query_row(
+                "SELECT sig FROM photo_hash
+                 WHERE path = ?1 AND size = ?2 AND mtime_ns = ?3 AND algo = ?4",
+                params![path_to_db(path), size as i64, mtime_ns, algo],
+                |r| r.get(0),
+            )
+            .optional()
+            .db()?;
+        Ok(row.map(|blob| blob.and_then(|b| PhotoSig::from_bytes(&b))))
+    }
+
+    /// Records the perceptual hash of `path` as it is now (`None`: it cannot be hashed).
+    pub(super) fn put_photo_sig(
+        &self,
+        path: &Path,
+        size: u64,
+        mtime_ns: i64,
+        algo: &str,
+        sig: Option<&PhotoSig>,
+    ) -> Result<()> {
+        self.lock()
+            .execute(
+                "INSERT OR REPLACE INTO photo_hash (path, size, mtime_ns, algo, sig, scanned_at)
+                 VALUES (?1, ?2, ?3, ?4, ?5, ?6)",
+                params![
+                    path_to_db(path),
+                    size as i64,
+                    mtime_ns,
+                    algo,
+                    sig.map(|s| s.to_bytes().to_vec()),
+                    crate::now()
+                ],
+            )
+            .db()?;
+        Ok(())
+    }
+
     /// Forgets what was learned about `path` (it was trashed or is gone).
     pub(crate) fn forget_scan_path(&self, path: &Path) -> Result<()> {
-        self.lock()
-            .execute("DELETE FROM file_scan WHERE path = ?1", [path_to_db(path)])
+        let conn = self.lock();
+        let key = path_to_db(path);
+        conn.execute("DELETE FROM file_scan WHERE path = ?1", [&key])
+            .db()?;
+        conn.execute("DELETE FROM photo_hash WHERE path = ?1", [&key])
             .db()?;
         Ok(())
     }
@@ -108,7 +161,9 @@ impl Library {
     pub fn prune_scan_cache(&self) -> Result<usize> {
         let paths: Vec<String> = {
             let conn = self.lock();
-            let mut stmt = conn.prepare("SELECT path FROM file_scan").db()?;
+            let mut stmt = conn
+                .prepare("SELECT path FROM file_scan UNION SELECT path FROM photo_hash")
+                .db()?;
             query_rows(&mut stmt, [], |r| r.get(0))?
         };
         let gone: Vec<&String> = paths
@@ -118,6 +173,8 @@ impl Library {
         self.write(|tx| {
             for p in &gone {
                 tx.execute("DELETE FROM file_scan WHERE path = ?1", [p])
+                    .db()?;
+                tx.execute("DELETE FROM photo_hash WHERE path = ?1", [p])
                     .db()?;
             }
             Ok(gone.len())

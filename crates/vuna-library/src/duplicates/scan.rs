@@ -1,8 +1,8 @@
 //! Finding the groups of identical files: sizes, then samples, then whole-content hashes.
 
 use super::{
-    FileCopy, FileId, FileInfo, Group, Phase, Progress, Scan, ScanContext, Throttle, file_id,
-    keep_order, mtime_ns, sort_groups,
+    FileCopy, FileId, FileInfo, Group, GroupKind, Phase, Progress, Scan, ScanContext, Throttle,
+    file_id, keep_order, keep_order_photo, mtime_ns, sort_groups,
 };
 use crate::{Library, Result, fingerprint};
 use std::collections::HashMap;
@@ -37,6 +37,12 @@ impl Library {
         let Some(mut groups) = self.build_groups(confirmed, ctx)? else {
             return Ok(Scan::cancelled());
         };
+        if let Some(photos) = &ctx.photos {
+            let Some(found) = self.group_similar_photos(candidates, photos, ctx, &control)? else {
+                return Ok(Scan::cancelled());
+            };
+            super::photos::merge(&mut groups, found);
+        }
         sort_groups(&mut groups);
         Ok(Scan {
             groups,
@@ -181,7 +187,12 @@ impl Library {
                 total: 0,
             });
             let size = files[0].primary.size;
+            let kind = match &ctx.photos {
+                Some(p) if (p.is_photo)(&files[0].primary.path) => GroupKind::Photo,
+                _ => GroupKind::Video,
+            };
             let info = self.probe_group(&files, ctx)?;
+            let content = hash.clone();
             let mut copies: Vec<FileCopy> = files
                 .into_iter()
                 .map(|f| {
@@ -193,11 +204,17 @@ impl Library {
                         mtime_ns: f.primary.mtime_ns,
                         info: info.clone(),
                         registered,
+                        content: Some(content.clone()),
                     }
                 })
                 .collect();
-            copies.sort_by(keep_order);
+            copies.sort_by(match kind {
+                GroupKind::Video => keep_order,
+                GroupKind::Photo => keep_order_photo,
+            });
             groups.push(Group {
+                kind,
+                similar: false,
                 hash,
                 size,
                 media: Some(media),
@@ -209,7 +226,7 @@ impl Library {
 
     /// The copies are the same bytes, so one probe serves them all: the cached one if any copy
     /// has it, else a fresh probe of the first, cached for every copy.
-    fn probe_group(&self, files: &[OneFile], ctx: &ScanContext) -> Result<FileInfo> {
+    pub(super) fn probe_group(&self, files: &[OneFile], ctx: &ScanContext) -> Result<FileInfo> {
         for f in files {
             let p = &f.primary;
             if let Some(r) = self.scan_row(&p.path, p.size, p.mtime_ns)?
@@ -239,7 +256,7 @@ impl Library {
     }
 }
 
-fn stopped(ctx: &ScanContext) -> bool {
+pub(super) fn stopped(ctx: &ScanContext) -> bool {
     ctx.cancel.load(Ordering::Relaxed)
 }
 
@@ -306,24 +323,24 @@ struct Confirmed {
 }
 
 #[derive(Debug, Clone)]
-struct Entry {
-    path: PathBuf,
-    size: u64,
-    mtime_ns: i64,
-    symlink: bool,
+pub(super) struct Entry {
+    pub(super) path: PathBuf,
+    pub(super) size: u64,
+    pub(super) mtime_ns: i64,
+    pub(super) symlink: bool,
 }
 
 /// One file on disk with every path it was found under. `primary` is a real path (not a
 /// symlink); the others are aliases.
-struct OneFile {
-    primary: Entry,
-    aliases: Vec<PathBuf>,
+pub(super) struct OneFile {
+    pub(super) primary: Entry,
+    pub(super) aliases: Vec<PathBuf>,
 }
 
 /// Groups `entries` (all one size) by the file they name. A group with only symlinks has no
 /// real path among the candidates and is dropped: it would be a link to a file we were not
 /// given.
-fn collapse_names(mut entries: Vec<Entry>) -> Vec<OneFile> {
+pub(super) fn collapse_names(mut entries: Vec<Entry>) -> Vec<OneFile> {
     entries.sort_by(|a, b| a.symlink.cmp(&b.symlink).then_with(|| a.path.cmp(&b.path)));
     let mut ids: Vec<(FileId, OneFile)> = Vec::new();
     for e in entries {
@@ -349,14 +366,14 @@ fn collapse_names(mut entries: Vec<Entry>) -> Vec<OneFile> {
 }
 
 /// The file still has the size and modification time it was listed with.
-fn unchanged(e: &Entry) -> bool {
+pub(super) fn unchanged(e: &Entry) -> bool {
     std::fs::metadata(&e.path).is_ok_and(|m| m.len() == e.size && mtime_ns(&m) == e.mtime_ns)
 }
 
-struct Control<'a> {
-    cancel: &'a AtomicBool,
-    paused: &'a dyn Fn() -> bool,
-    throttle: Throttle,
+pub(super) struct Control<'a> {
+    pub(super) cancel: &'a AtomicBool,
+    pub(super) paused: &'a dyn Fn() -> bool,
+    pub(super) throttle: Throttle,
 }
 
 impl<'a> Control<'a> {
@@ -371,7 +388,7 @@ impl<'a> Control<'a> {
 
 /// BLAKE3 of the whole file, read in 1 MiB chunks. `None` if the scan was cancelled, the file
 /// cannot be read, or it is not `size` bytes long.
-fn hash_content(path: &Path, size: u64, control: &Control) -> Option<String> {
+pub(super) fn hash_content(path: &Path, size: u64, control: &Control) -> Option<String> {
     let mut file = File::open(path).ok()?;
     let mut hasher = blake3::Hasher::new();
     let mut buf = vec![0u8; HASH_CHUNK];

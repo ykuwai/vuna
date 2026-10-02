@@ -14,6 +14,13 @@
 //! unchanged file is never read again and an interrupted scan resumes where it stopped (per file;
 //! a file cut off half way is hashed again from its start).
 //!
+//! Photos (D-132) go through the same four steps, and then a fifth that finds the same picture
+//! saved another way (`photos`): a perceptual hash of each photo (cached in `photo_hash`), an
+//! index (`index`) that finds hashes within a radius without comparing every pair, and groups of
+//! photos that look alike. A group of those is *similar*, not identical: it is listed for the
+//! user to judge, and what goes to the trash is checked against what was shown, never against a
+//! shared content hash.
+//!
 //! This module only ever reads the files it is given. Choosing them (the library index and the
 //! folders the user registered) is up to the caller. The one destructive step, sending copies
 //! to the OS trash, goes through [`Trasher`], which cannot delete anything permanently, after
@@ -26,9 +33,12 @@ use vuna_core::MediaId;
 
 mod cache;
 mod cleanup;
+mod index;
+mod photos;
 mod scan;
 
 pub use cleanup::{CleanupPlan, Outcome, Refusal, Trasher, execute_cleanup, plan_cleanup};
+pub use photos::{MIN_CONTRAST, PhotoScan, PhotoSig, Similarity};
 
 // ---------------------------------------------------------------------------------------------
 // File identity.
@@ -99,6 +109,10 @@ pub struct FileCopy {
     pub info: FileInfo,
     /// Inside a folder the user registered.
     pub registered: bool,
+    /// BLAKE3 of the whole file as the scan saw it. In a group of identical files it is the
+    /// group's hash; in a group of similar photos it is what that very file hashed to, which
+    /// cleanup checks again before the file is touched.
+    pub content: Option<String>,
 }
 
 impl FileCopy {
@@ -119,11 +133,23 @@ impl FileCopy {
     }
 }
 
-/// Files with identical content. `copies` is ordered best first: `copies[0]` is the one
-/// proposed to keep ([`keep_order`]).
+/// What the files of a group are.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum GroupKind {
+    Video,
+    Photo,
+}
+
+/// Files with identical content, or (`similar`) photos of the same picture. `copies` is ordered
+/// best first: `copies[0]` is the one proposed to keep ([`keep_order`], [`keep_order_photo`]).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Group {
-    /// Hash of the whole content (`blake3`).
+    pub kind: GroupKind,
+    /// The photos look alike but their bytes differ (resized, recompressed, another format).
+    /// Always false for a video. The copies' `content` hashes then differ.
+    pub similar: bool,
+    /// Hash of the whole content (`blake3`) of identical files. For a group of similar photos a
+    /// key that starts with `near:` and names the group, stable while its first path stays.
     pub hash: String,
     pub size: u64,
     /// The v1 fingerprint all the copies share, i.e. the media whose bookmarks, position and
@@ -158,6 +184,17 @@ pub(crate) fn keep_order(a: &FileCopy, b: &FileCopy) -> std::cmp::Ordering {
         .then_with(|| a.path.cmp(&b.path))
 }
 
+/// The order for photos, best first: the most pixels, then the larger file (the less
+/// compressed), then one inside a registered folder, then the oldest, then the path.
+pub(crate) fn keep_order_photo(a: &FileCopy, b: &FileCopy) -> std::cmp::Ordering {
+    b.pixels()
+        .cmp(&a.pixels())
+        .then_with(|| b.size.cmp(&a.size))
+        .then_with(|| b.registered.cmp(&a.registered))
+        .then_with(|| a.mtime_ns.cmp(&b.mtime_ns))
+        .then_with(|| a.path.cmp(&b.path))
+}
+
 /// How the scan is throttled: after each read it sleeps so that reading takes at most `duty` of
 /// the time (`1.0` never sleeps).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -187,6 +224,8 @@ pub enum Phase {
     Hashing,
     /// Asking the probe for resolution and codec.
     Probing,
+    /// Making the perceptual hash of each photo (the long step of a photo scan).
+    Pictures,
 }
 
 /// "`done` of `total`" for the running phase. In [`Phase::Hashing`] the numbers count files, and
@@ -205,11 +244,15 @@ pub struct ScanContext<'a> {
     /// While it returns true the scan waits (a video is playing).
     pub paused: &'a dyn Fn() -> bool,
     pub progress: &'a dyn Fn(Progress),
-    /// Resolution and codec of a video, from the player. Called once per group.
+    /// Resolution and codec of a video or photo. Called once per group of identical files, and
+    /// once per file of a group of similar photos.
     pub probe: &'a dyn Fn(&Path) -> Option<FileInfo>,
     /// The folders the user registered, as the paths of the candidates are spelled.
     pub roots: &'a [PathBuf],
     pub throttle: Throttle,
+    /// Look at photos too (the candidates that `is_photo` accepts); without it every candidate
+    /// is treated as a video, as before.
+    pub photos: Option<PhotoScan<'a>>,
 }
 
 /// The result of [`Library::find_duplicates`].
@@ -252,5 +295,7 @@ pub fn mtime_ns(meta: &std::fs::Metadata) -> i64 {
         .unwrap_or(0)
 }
 
+#[cfg(test)]
+mod photo_tests;
 #[cfg(test)]
 mod tests;

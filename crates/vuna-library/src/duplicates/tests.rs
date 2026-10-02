@@ -46,6 +46,7 @@ fn scan(lib: &Library, files: &[PathBuf], run: &Run) -> Scan {
             probe: &probe,
             roots: &run.roots,
             throttle: Throttle::NONE,
+            photos: None,
         },
     )
     .unwrap()
@@ -198,6 +199,7 @@ fn keep_proposal_prefers_resolution_bitrate_registered_folder_age_then_path() {
         mtime_ns: mtime,
         info: i,
         registered,
+        content: None,
     };
     let mut c = [
         copy("/z/registered-old", info(1280, 720, 10.0), 100, true, 1),
@@ -312,6 +314,7 @@ fn a_cancelled_scan_stops_and_the_next_one_resumes_from_the_cache() {
                 probe: &probe,
                 roots: &[],
                 throttle: Throttle::NONE,
+                photos: None,
             },
         )
         .unwrap();
@@ -353,6 +356,7 @@ fn pausing_waits_and_throttling_still_finishes() {
                 probe: &probe,
                 roots: &[],
                 throttle: Throttle { duty: 0.5 },
+                photos: None,
             },
         )
         .unwrap();

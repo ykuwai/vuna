@@ -4,7 +4,7 @@
 //! confirmation before the extra copies go to the trash.
 
 use super::App;
-use crate::codes::DupeSort;
+use crate::codes::{DupeFilter, DupeSort};
 use crate::dupes::{self, GroupView, Status};
 use crate::folder::file_name;
 use crate::home::Page;
@@ -19,7 +19,9 @@ use std::sync::atomic::AtomicBool;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use vuna_core::Clock;
-use vuna_library::{CleanupOutcome, CleanupPlan, Library, Phase, Refusal};
+use vuna_library::{
+    CleanupOutcome, CleanupPlan, DuplicateKind, Library, Phase, Refusal, Similarity,
+};
 
 /// The confirmation's "Move to the trash" ignores presses for this long after it opens, so a
 /// double click or a key held down cannot land on it.
@@ -29,6 +31,10 @@ const FOLDER_WIDTH: usize = 64;
 /// Groups whose copies are checked for what took the scan a moment: the first scan of a
 /// session starts this long after the window opens, out of the way of the first video.
 pub const FIRST_SCAN_AFTER: Duration = Duration::from_secs(6);
+
+/// Pictures of copies the page loads from the disk in one pass. The rest follow on the next
+/// pass, so a page of hundreds of photos appears at once and fills in.
+const LOADS_PER_PASS: usize = 24;
 
 /// A confirmation waiting for an answer.
 struct Confirm {
@@ -50,6 +56,8 @@ pub struct State {
     keep: HashMap<String, PathBuf>,
     /// 0 by what can be freed, 1 by name.
     sort: DupeSort,
+    /// Which kinds are listed.
+    filter: DupeFilter,
     /// The group picked with the keys.
     selected: Option<String>,
     /// The hashes of the groups in the order they are shown, so a row number means a group.
@@ -90,6 +98,7 @@ fn phase_index(phase: Phase) -> i32 {
         Phase::Sampling => 1,
         Phase::Hashing => 2,
         Phase::Probing => 3,
+        Phase::Pictures => 4,
     }
 }
 
@@ -125,6 +134,9 @@ impl App {
 
     /// A visit to the page: look again if the last look is old.
     pub(super) fn dupes_page_shown(&self) {
+        if self.dupes.filter.shows_photos() {
+            dupes::get().want_photos();
+        }
         if dupes::get().stale() {
             start_scan(self.library.clone());
         }
@@ -184,12 +196,20 @@ impl App {
         // Without a library nothing is ever scanned: say there is nothing, not "looking".
         state.set_ready(self.library.is_none() || !matches!(snap.status, Status::Idle));
 
-        let key = (Arc::as_ptr(&snap.groups) as usize, self.dupes.rev.get());
+        let key = (snap.generation as usize + 2, self.dupes.rev.get());
         if self.dupes.applied.get() == key {
             return;
         }
         self.dupes.applied.set(key);
-        let mut views: Vec<&GroupView> = snap.groups.iter().collect();
+        let filter = self.dupes.filter;
+        let mut views: Vec<&GroupView> = snap
+            .groups
+            .iter()
+            .filter(|g| match g.group.kind {
+                DuplicateKind::Video => filter != DupeFilter::Photos,
+                DuplicateKind::Photo => filter != DupeFilter::Videos,
+            })
+            .collect();
         if self.dupes.sort == DupeSort::ByName {
             views.sort_by(|a, b| {
                 crate::folder::natural_cmp(
@@ -198,15 +218,34 @@ impl App {
                 )
             });
         }
+        // Videos, then photos, each in the chosen order: the kinds are never mixed.
+        views.sort_by_key(|g| g.group.kind == DuplicateKind::Photo);
+        let count_of = |kind: DuplicateKind| views.iter().filter(|g| g.group.kind == kind).count();
+        let (video_groups, photo_groups) = (
+            count_of(DuplicateKind::Video),
+            count_of(DuplicateKind::Photo),
+        );
         *self.dupes.order.borrow_mut() = views.iter().map(|g| g.group.hash.clone()).collect();
         let home = super::home_dir();
         // The folders in the sidebar, as the scan spells them.
         let roots = self.saved_roots();
         let mut images = self.view.thumb_images.borrow_mut();
+        let mut loads = 0usize;
+        let mut unfinished = false;
         // What would go to the trash with the copies as they are kept now.
         let mut freed = 0u64;
         let mut items = Vec::with_capacity(views.len());
+        let mut last_kind = None;
         for g in &views {
+            let kind = g.group.kind;
+            let section = if last_kind == Some(kind) || filter != DupeFilter::All {
+                0
+            } else if kind == DuplicateKind::Video {
+                1
+            } else {
+                2
+            };
+            last_kind = Some(kind);
             let keep = self.keep_of(g);
             let suggested = keep == g.group.copies[0].path;
             let mut victims = 0;
@@ -221,11 +260,37 @@ impl App {
                         victims += 1;
                         reclaim += c.size;
                     }
+                    let picture = g.copy_thumbs.get(&c.path).and_then(|p| {
+                        if let Some(img) = images.get(p) {
+                            return Some(img.clone());
+                        }
+                        if loads >= LOADS_PER_PASS {
+                            unfinished = true;
+                            return None;
+                        }
+                        loads += 1;
+                        let img = slint::Image::load_from_path(p).ok()?;
+                        images.insert(p.clone(), img.clone());
+                        Some(img)
+                    });
                     DupeCopyItem {
+                        has_thumb: picture.is_some(),
+                        thumb: picture.unwrap_or_default(),
                         name: file_name(&c.path).into(),
                         folder: dupes::short_folder(&c.path, &roots, home.as_deref(), FOLDER_WIDTH)
                             .into(),
-                        meta: dupes::describe(c).into(),
+                        meta: if kind == DuplicateKind::Photo {
+                            dupes::describe_photo(c).0
+                        } else {
+                            dupes::describe(c)
+                        }
+                        .into(),
+                        meta2: if kind == DuplicateKind::Photo {
+                            dupes::describe_photo(c).1
+                        } else {
+                            String::new()
+                        }
+                        .into(),
                         kept,
                         suggested: kept && suggested,
                         linked: c.linked(),
@@ -242,6 +307,17 @@ impl App {
                 Some(img)
             });
             items.push(DupeGroupItem {
+                kind: match (kind, g.group.similar) {
+                    (DuplicateKind::Video, _) => 0,
+                    (DuplicateKind::Photo, false) => 1,
+                    (DuplicateKind::Photo, true) => 2,
+                },
+                section,
+                section_count: match section {
+                    1 => video_groups as i32,
+                    2 => photo_groups as i32,
+                    _ => 0,
+                },
                 title: file_name(&keep).into(),
                 has_thumb: thumb.is_some(),
                 thumb: thumb.unwrap_or_default(),
@@ -261,6 +337,13 @@ impl App {
         state.set_group_count(items.len() as i32);
         state.set_total(dupes::format_size(freed).into());
         state.set_sort(self.dupes.sort.to_i32());
+        state.set_filter(filter.to_i32());
+        state.set_similarity(snap.want.similarity.index());
+        if unfinished {
+            // The rest of the pictures come on the next pass.
+            self.dupes.applied.set((usize::MAX - 1, 0));
+            super::notify::tick(&self.ui);
+        }
         // Updated in place, so a group keeps its hover and the page keeps its place while the
         // list changes (a picked copy, a picture arriving, a group gone).
         match state
@@ -282,6 +365,58 @@ impl App {
         self.dupes.sort = DupeSort::from_i32(sort);
         self.bump_dupes();
         self.sync();
+    }
+
+    /// The kind chips.
+    pub fn dupe_set_filter(&mut self, filter: i32) {
+        let filter = DupeFilter::from_i32(filter);
+        self.dupes.filter = filter;
+        self.dupes.selected = None;
+        if !filter.shows_photos() {
+            // Videos only: photos are no longer worth the work, and a pass over them stops.
+            dupes::get().drop_photos();
+        } else if dupes::get().want_photos() {
+            start_scan(self.library.clone());
+        }
+        self.bump_dupes();
+        self.sync();
+    }
+
+    /// "Stop" beside the progress of the photo pass: the pass ends, the page goes back to videos.
+    /// Every photo already looked at stays recorded, so choosing photos again goes on from there.
+    pub fn dupe_stop_scan(&mut self) {
+        dupes::get().drop_photos();
+        self.dupes.filter = DupeFilter::Videos;
+        self.dupes.selected = None;
+        self.bump_dupes();
+        self.sync();
+    }
+
+    /// The similarity chips: how alike two photos must look. The hashes are cached, so the scan
+    /// that follows only groups them again.
+    pub fn dupe_set_similarity(&mut self, similarity: i32) {
+        if dupes::get().set_similarity(Similarity::from_index(similarity)) {
+            start_scan(self.library.clone());
+        }
+        self.bump_dupes();
+        self.sync();
+    }
+
+    /// A picture was clicked: a photo opens in the viewer over the page, with the group's
+    /// photos to go through; a video plays.
+    pub fn dupe_open_copy(&mut self, group: usize, copy: usize) {
+        let Some(g) = self.group_at(group) else {
+            return;
+        };
+        let Some(c) = g.group.copies.get(copy) else {
+            return;
+        };
+        if g.group.kind == DuplicateKind::Photo {
+            let list: Vec<PathBuf> = g.group.copies.iter().map(|c| c.path.clone()).collect();
+            self.open_photo_over_page(&c.path, list);
+        } else {
+            self.open(&c.path);
+        }
     }
 
     /// A copy was clicked: keep this one.
@@ -346,6 +481,7 @@ impl App {
                     .collect();
                 state.set_confirm_paths(ModelRc::new(VecModel::from(paths)));
                 state.set_confirm_size(dupes::format_size(plan.bytes).into());
+                state.set_confirm_similar(g.group.similar);
                 // Cancel has the focus: Enter alone can never trash anything.
                 state.set_confirm_focus(0);
                 state.set_confirm_open(true);
@@ -463,7 +599,8 @@ impl App {
     /// Keys on the duplicates page and in its dialog. `text` is the key as Slint names it; no
     /// modifier is held. True when the key was used.
     pub fn dupe_key(&mut self, text: &str) -> bool {
-        if !self.on_dupes_page() {
+        // A photo floating over the page has the keys (the viewer's arrows are its own).
+        if !self.on_dupes_page() || self.overlay_open() {
             return false;
         }
         let is = |k: Key| text == SharedString::from(k).as_str();
