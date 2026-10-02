@@ -36,8 +36,8 @@ use vuna_core::MediaId;
 
 pub use duplicates::{
     CleanupPlan, FileCopy, FileInfo, Group as DuplicateGroup, Outcome as CleanupOutcome, Phase,
-    Progress, Refusal, Scan, ScanContext, Throttle, Trasher, execute_cleanup, plan_cleanup,
-    same_file,
+    Progress, Refusal, Scan, ScanContext, Throttle, Trasher, execute_cleanup, mtime_ns,
+    plan_cleanup, same_file,
 };
 
 pub use filter::{

@@ -21,7 +21,7 @@ use anyhow::{Context, Result, bail};
 use crate::util;
 
 #[path = "../../../crates/vuna-image/tests/support/exif_builder.rs"]
-mod exif_builder;
+pub(crate) mod exif_builder;
 
 use exif_builder::{ExifSpec, GpsSpec, apple_maker_note, insert_exif};
 
