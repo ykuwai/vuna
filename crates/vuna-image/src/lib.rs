@@ -13,6 +13,7 @@
 //! | A GIF, WebP or APNG animation | [`decode_animation`] |
 //! | A small picture for a grid | [`thumbnail`], [`thumbnail_jpeg`], [`encode_jpeg`], [`thumb_key`] |
 //! | The same picture saved another way | [`perceptual_hash`] |
+//! | A picture at another size (Lanczos3) | [`resize_rgba`] |
 //! | RAW preview (feature `raw-preview`) | [`embedded_preview`] |
 //! | Pair a HEIC with its movie | [`content_identifier`] |
 //!
@@ -50,6 +51,7 @@ pub use livephoto::content_identifier;
 pub use orient::{Orientation, apply_orientation};
 pub use phash::{PERCEPTUAL_ALGO, PerceptualHash, distance, perceptual_hash, perceptual_hash_rgba};
 pub use raw::embedded_preview;
+pub use resize::resize_rgba;
 pub use thumb::{
     EncodedThumbnail, Fit, ThumbSpec, Thumbnail, embedded_placeholder, encode_jpeg, thumb_key,
     thumb_key_for_file, thumbnail, thumbnail_jpeg,
