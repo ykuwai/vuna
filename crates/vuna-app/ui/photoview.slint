@@ -13,7 +13,7 @@ import { IconButton } from "controls.slint";
 import { RoundIconButton, PillButton, PillKind } from "buttons.slint";
 import { Tip, KeyHints } from "tip.slint";
 import { PhotoPanel, PhotoRow } from "photopanel.slint";
-import { SlideshowState, SlideshowPlate } from "slideshow.slint";
+import { SlideshowState, SlideshowPlate, IntervalMenu } from "slideshow.slint";
 
 export { PhotoRow }
 
@@ -134,7 +134,7 @@ component PhotoView inherits Rectangle {
     // The picture's scale about the middle of the viewer (the overlay grows it while fading in).
     in property <float> pic-scale: 1;
     // The pointer is over the arrows or the bar (it keeps them up).
-    out property <bool> hovered: bar-ta.has-hover || prev-arrow.hovered || next-arrow.hovered || close-button.hovered || tab-button.hovered || slides.menu-hovered;
+    out property <bool> hovered: bar-ta.has-hover || prev-arrow.hovered || next-arrow.hovered || close-button.hovered || tab-button.hovered || interval-menu.hovered;
     callback focus-keys;
     // Right click on the viewer, in window coordinates.
     callback menu(length, length);
@@ -185,11 +185,14 @@ component PhotoView inherits Rectangle {
             height: PhotoState.old-h;
             source: PhotoState.old-image;
             image-fit: fill;
-            opacity: PhotoState.old-opacity;
+            // In a slideshow's dissolve under a new picture that covers it all, the old one
+            // stays whole and the new one comes in over it.
+            opacity: SlideshowState.cross && SlideshowState.covers ? 1 : PhotoState.old-opacity;
         }
-        // The slideshow's dissolve: where the new picture covers the old one, the old one stays
-        // whole under it, so the two mix without the screen dimming in between.
-        if PhotoState.has-old && SlideshowState.cross: Rectangle {
+        // The slideshow's dissolve between photos of other shapes: where the new picture covers
+        // the old one, the old one stays whole under it, so the two mix without the screen
+        // dimming in between, and the rest of the old one fades out.
+        if PhotoState.has-old && SlideshowState.cross && !SlideshowState.covers: Rectangle {
             x: PhotoState.x;
             y: PhotoState.y;
             width: PhotoState.w;
@@ -653,6 +656,15 @@ component PhotoView inherits Rectangle {
                     }
                 }
             }
+        }
+    }
+
+    // ---- the slideshow's menu of intervals, above its plate in the bar ----
+    interval-menu := IntervalMenu {
+        x: min(root.width - self.width - 8px, slides.absolute-position.x - root.absolute-position.x + slides.width - self.width);
+        y: slides.absolute-position.y - root.absolute-position.y - self.height - 10px;
+        focus-keys => {
+            root.focus-keys();
         }
     }
 }

@@ -9,6 +9,7 @@
 //! repeat until every photo was shown. At the end it starts over or stops, as the settings say.
 
 use crate::shuffle::Rng;
+use std::collections::HashSet;
 use std::time::{Duration, Instant};
 
 /// The intervals on offer, in seconds.
@@ -129,6 +130,9 @@ pub struct Slideshow {
     len: usize,
     /// Shuffled: the photos still to come in this round, the next one last.
     bag: Vec<usize>,
+    /// Photos found to be unreadable: passed over without asking again until the list changes
+    /// (asking again would have the viewer read them again, and the show wait for that).
+    unusable: HashSet<usize>,
     rng: Rng,
 }
 
@@ -140,6 +144,7 @@ impl Slideshow {
             current: 0,
             len: 0,
             bag: Vec::new(),
+            unusable: HashSet::new(),
             rng: Rng::new(seed),
         }
     }
@@ -189,6 +194,7 @@ impl Slideshow {
     pub fn start(&mut self, current: usize, len: usize, animation: Option<Duration>, now: Instant) {
         self.current = current;
         self.len = len;
+        self.unusable.clear();
         self.refill();
         self.state = State::Running {
             due: now + self.dwell(animation),
@@ -239,6 +245,7 @@ impl Slideshow {
     pub fn resize(&mut self, len: usize, current: usize) {
         self.len = len;
         self.current = current;
+        self.unusable.clear();
         self.refill();
     }
 
@@ -270,7 +277,8 @@ impl Slideshow {
         if !self.is_on() {
             return None;
         }
-        let skip = |i: usize| self.settings.skip_videos && is_video(i);
+        let skip =
+            |i: usize| self.unusable.contains(&i) || (self.settings.skip_videos && is_video(i));
         if self.settings.shuffle {
             return self.bag.iter().rev().copied().find(|&i| !skip(i));
         }
@@ -331,7 +339,7 @@ impl Slideshow {
     }
 
     fn next_in_order(
-        &self,
+        &mut self,
         ready: &dyn Fn(usize) -> Readiness,
         is_video: &dyn Fn(usize) -> bool,
     ) -> Found {
@@ -341,13 +349,15 @@ impl Slideshow {
                 return Found::End;
             }
             let i = i % self.len;
-            if self.settings.skip_videos && is_video(i) {
+            if self.unusable.contains(&i) || (self.settings.skip_videos && is_video(i)) {
                 continue;
             }
             match ready(i) {
                 Readiness::Ready { animation } => return Found::Photo(i, animation),
                 Readiness::Pending => return Found::Wait(i),
-                Readiness::Unusable => continue,
+                Readiness::Unusable => {
+                    self.unusable.insert(i);
+                }
             }
         }
         if self.settings.looping || self.len <= 1 {
@@ -377,7 +387,7 @@ impl Slideshow {
                 dealt = true;
                 continue;
             };
-            if self.settings.skip_videos && is_video(i) {
+            if self.unusable.contains(&i) || (self.settings.skip_videos && is_video(i)) {
                 self.bag.pop();
                 continue;
             }
@@ -388,6 +398,7 @@ impl Slideshow {
                 }
                 Readiness::Pending => return Found::Wait(i),
                 Readiness::Unusable => {
+                    self.unusable.insert(i);
                     self.bag.pop();
                 }
             }
@@ -401,7 +412,9 @@ impl Slideshow {
         if !self.settings.shuffle {
             return;
         }
-        self.bag = (0..self.len).filter(|&i| i != self.current).collect();
+        self.bag = (0..self.len)
+            .filter(|&i| i != self.current && !self.unusable.contains(&i))
+            .collect();
         for i in (1..self.bag.len()).rev() {
             let j = self.rng.below(i + 1);
             self.bag.swap(i, j);
@@ -596,6 +609,49 @@ mod tests {
                 s.poll(t0 + secs(5), &decoded, &no_video),
                 Step::Advance(other)
             );
+        }
+    }
+
+    #[test]
+    fn an_unreadable_photo_is_not_asked_about_again() {
+        // The viewer reads a photo that could not be read again when it is asked for, so for a
+        // moment it is "not decoded yet" once more. The show must not go back to wait for it.
+        let t0 = Instant::now();
+        for shuffle in [false, true] {
+            let mut s = Slideshow::new(settings(shuffle, true), 4);
+            s.start(0, 4, None, t0);
+            let bad = s.upcoming(&no_video).expect("one");
+            let asked = std::cell::Cell::new(0);
+            let first = |i: usize| {
+                if i == bad {
+                    asked.set(asked.get() + 1);
+                    Readiness::Unusable
+                } else {
+                    Readiness::Pending
+                }
+            };
+            assert_eq!(s.poll(t0 + secs(4), &first, &no_video), Step::Wait);
+            let waited = s.upcoming(&no_video).expect("waits for one");
+            assert_ne!(waited, bad);
+            // Now the unreadable one reads as being decoded again, the other one is there.
+            let later = |i: usize| {
+                if i == bad {
+                    asked.set(asked.get() + 1);
+                    Readiness::Pending
+                } else {
+                    Readiness::Ready { animation: None }
+                }
+            };
+            assert_eq!(
+                s.poll(t0 + secs(5), &later, &no_video),
+                Step::Advance(waited)
+            );
+            assert_eq!(asked.get(), 1, "asked about the unreadable photo once");
+            // Not in the next rounds either, until the list changes.
+            let (seen, _) = advance_all(&mut s, 6, t0 + secs(5));
+            assert!(!seen.contains(&bad), "{seen:?}");
+            s.resize(4, s.current());
+            assert!(s.upcoming(&no_video).is_some());
         }
     }
 

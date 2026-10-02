@@ -1,5 +1,5 @@
 // The photo viewer's slideshow (photo-design.md 7.3, stage 7): its state as Rust keeps it, and the
-// plate in the viewer's bar with the button and the menu of intervals over it.
+// plate in the viewer's bar with the button, and the menu of intervals over it.
 //
 // Rust (`app/slideshow.rs`) runs the show and writes `SlideshowState`; the settings rows in
 // Settings, Photos read and change the same properties.
@@ -24,11 +24,13 @@ export global SlideshowState {
     // picture is (the old one stays whole under it where it covers it).
     in property <bool> cross;
     in property <float> mix: 1;
+    // The new picture covers all of the old one (photos of the same shape).
+    in property <bool> covers;
 
     out property <[int]> choices: [2, 3, 4, 5, 8, 10, 15];
     // Said over the window.
     out property <string> started: @tr("Slideshow");
-    out property <string> ended: @tr("The slideshow reached the last photo");
+    out property <string> ended: @tr("The slideshow is over");
     out property <string> nothing: @tr("There are no other photos to show");
 
     callback toggle;
@@ -118,11 +120,9 @@ component IntervalRow inherits Rectangle {
 }
 
 // The plate in the viewer's bar: start (or pause and go on), stop while it is on, and the
-// interval with its menu above the plate.
+// interval, which opens the menu of intervals.
 export component SlideshowPlate inherits Rectangle {
     callback focus-keys;
-    // The pointer is on the menu, which is outside the bar (it keeps the bar up).
-    out property <bool> menu-hovered: SlideshowState.menu-open && menu-ta.has-hover;
     property <bool> on: SlideshowState.phase != 0;
 
     horizontal-stretch: 0;
@@ -169,47 +169,48 @@ export component SlideshowPlate inherits Rectangle {
             }
         }
     }
+}
 
-    // The menu of intervals, above the plate and aligned with its right end.
-    menu := Rectangle {
-        x: root.width - self.width;
-        y: -self.height - 10px;
-        width: 184px;
-        height: content.preferred-height;
-        visible: self.opacity > 0;
-        opacity: SlideshowState.menu-open ? 1 : 0;
-        animate opacity { duration: SlideshowState.menu-open ? Theme.show : Theme.hide; easing: SlideshowState.menu-open ? Ease.decelerate : Ease.accelerate; }
-        border-radius: Theme.radius-panel;
-        background: Theme.over-menu;
-        border-width: 1px;
-        border-color: Theme.over-row-hover;
-        drop-shadow-blur: 24px;
-        drop-shadow-color: Theme.over-shadow;
+// The menu of intervals. The viewer places it above the plate, aligned with its right end (it is
+// not inside the bar, so that the pointer reaches it).
+export component IntervalMenu inherits Rectangle {
+    callback focus-keys;
+    out property <bool> hovered: SlideshowState.menu-open && menu-ta.has-hover;
+    width: 184px;
+    height: content.preferred-height;
+    visible: self.opacity > 0;
+    opacity: SlideshowState.menu-open ? 1 : 0;
+    animate opacity { duration: SlideshowState.menu-open ? Theme.show : Theme.hide; easing: SlideshowState.menu-open ? Ease.decelerate : Ease.accelerate; }
+    border-radius: Theme.radius-panel;
+    background: Theme.over-menu;
+    border-width: 1px;
+    border-color: Theme.over-row-hover;
+    drop-shadow-blur: 24px;
+    drop-shadow-color: Theme.over-shadow;
 
-        // Keeps clicks between the rows off the picture beneath.
-        menu-ta := TouchArea { }
+    // Keeps clicks between the rows off the picture beneath.
+    menu-ta := TouchArea { }
 
-        content := VerticalLayout {
-            padding: 8px;
-            spacing: 2px;
-            HorizontalLayout {
-                padding-left: 10px;
-                height: 28px;
-                Text {
-                    text: @tr("Time per photo");
-                    color: Theme.over-text-muted;
-                    font-size: Theme.font-small;
-                    vertical-alignment: center;
-                }
+    content := VerticalLayout {
+        padding: 8px;
+        spacing: 2px;
+        HorizontalLayout {
+            padding-left: 10px;
+            height: 28px;
+            Text {
+                text: @tr("Time per photo");
+                color: Theme.over-text-muted;
+                font-size: Theme.font-small;
+                vertical-alignment: center;
             }
-            for s in SlideshowState.choices: IntervalRow {
-                secs: s;
-                selected: s == SlideshowState.secs;
-                picked => {
-                    SlideshowState.pick-secs(s);
-                    SlideshowState.menu-open = false;
-                    root.focus-keys();
-                }
+        }
+        for s in SlideshowState.choices: IntervalRow {
+            secs: s;
+            selected: s == SlideshowState.secs;
+            picked => {
+                SlideshowState.pick-secs(s);
+                SlideshowState.menu-open = false;
+                root.focus-keys();
             }
         }
     }

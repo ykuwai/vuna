@@ -279,14 +279,16 @@ impl Session {
         let Some(path) = self.list.get(i) else {
             return Readiness::Unusable;
         };
-        let Some(stamp) = self.stamps.get(path).copied().flatten() else {
-            // Not there (gone, or its drive is out), or not looked at yet: unusable once looked
-            // at, else it is about to be (see `set_ahead`).
-            return if self.stamps.contains_key(path) {
-                Readiness::Unusable
-            } else {
-                Readiness::Pending
-            };
+        // A photo the session has not looked at yet is looked at now: it may well be decoded
+        // already (the engine keeps what it made for any tab), and then nothing would wake the
+        // show if it were taken for one still to come.
+        let stamp = match self.stamps.get(path) {
+            Some(stamp) => *stamp,
+            None => Stamp::of(path),
+        };
+        let Some(stamp) = stamp else {
+            // Not there: gone, or its drive is out.
+            return Readiness::Unusable;
         };
         let (w, h) = Self::tex_box(env);
         let key = Key {
@@ -1374,6 +1376,46 @@ mod tests {
         s.set_ahead(Some(5));
         assert_eq!(s.readiness(5, &env), Readiness::Unusable);
         super::super::engine().release(7);
+    }
+
+    #[test]
+    fn a_photo_decoded_before_the_session_looked_at_it_is_ready() {
+        // Another tab (or an earlier show) had the engine decode it: it is ready at once, though
+        // this session never stamped it, so the show does not wait for a wake that never comes.
+        let dir = tempfile::tempdir().expect("dir");
+        let files: Vec<PathBuf> = (0..5)
+            .map(|i| {
+                let p = dir.path().join(format!("{i}.png"));
+                let file = std::fs::File::create(&p).expect("create");
+                let mut enc = png::Encoder::new(std::io::BufWriter::new(file), 40, 30);
+                enc.set_color(png::ColorType::Rgb);
+                let mut w = enc.write_header().expect("header");
+                w.write_image_data(&[90u8; 40 * 30 * 3]).expect("data");
+                drop(w);
+                p
+            })
+            .collect();
+        let wake: super::super::Wake = Arc::new(|| {});
+        let env = Env {
+            owner: 9101,
+            ..env(&wake, Instant::now())
+        };
+        let (w, h) = Session::tex_box(&env);
+        let key = Key {
+            path: files[3].clone(),
+            stamp: Stamp::of(&files[3]).expect("stamp"),
+            task: Task::View { w, h },
+        };
+        env.engine.want(9102, &wake, &[(key.clone(), Lane::Main)]);
+        let until = Instant::now() + Duration::from_secs(20);
+        while env.engine.get(&key).is_none() {
+            assert!(Instant::now() < until, "not decoded in time");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        let s = Session::new(Arc::new(files), 0, Instant::now());
+        assert!(!s.stamps.contains_key(&s.list[3]));
+        assert_eq!(s.readiness(3, &env), Readiness::Ready { animation: None });
+        env.engine.release(9102);
     }
 
     fn file_name_of(p: &Path) -> String {

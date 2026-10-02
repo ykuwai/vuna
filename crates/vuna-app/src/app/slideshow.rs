@@ -13,9 +13,12 @@
 use super::*;
 use crate::awake::Awake;
 use crate::folder::MediaKind;
-use crate::viewer::session::Session;
+use crate::viewer::session::{Layout, Session};
 use crate::viewer::slideshow::{CROSSFADE, Phase, Slideshow, Step, snap_secs};
 use crate::{Icons, SlideshowState};
+
+/// How often a show that waits for the next photo to be decoded looks again by itself.
+const WAIT_LOOK: Duration = Duration::from_secs(1);
 
 /// A slideshow under way in this window.
 struct Run {
@@ -56,10 +59,18 @@ pub(super) fn frame(ui: &slint::Weak<AppWindow>) {
 }
 
 /// Tells the window how far the dissolve is (`None`: none under way).
-pub(super) fn present_dissolve(ui: &AppWindow, cross: Option<f32>) {
+pub(super) fn present_dissolve(ui: &AppWindow, layout: &Layout) {
     let st = ui.global::<SlideshowState>();
+    let cross = layout.cross;
     if st.get_cross() != cross.is_some() {
         st.set_cross(cross.is_some());
+    }
+    // The new picture covers the old one: the old one is drawn once, whole, under it.
+    let covers = layout
+        .fade
+        .is_some_and(|(old, _)| layout.main.contains(&old));
+    if st.get_covers() != covers {
+        st.set_covers(covers);
     }
     st.set_mix(cross.unwrap_or(1.0));
 }
@@ -161,16 +172,18 @@ impl App {
         }
         let text = ui.global::<SlideshowState>().get_started();
         self.flash(ui.global::<Icons>().get_slideshow(), text);
-        self.photo_sync();
+        // A whole sync: the status an assistant reads follows at once.
+        self.sync();
     }
 
     /// Esc, the stop button, S again: the slideshow stops where it is.
     pub fn slideshow_stop(&mut self) {
         if let Some(run) = self.slides.run.take() {
+            tracing::info!("slideshow stopped");
             self.end_run(run, None);
             let ui = self.ui();
             self.flash(ui.global::<Icons>().get_stop(), "");
-            self.photo_sync();
+            self.sync();
         }
     }
 
@@ -196,7 +209,7 @@ impl App {
             },
             "",
         );
-        self.photo_sync();
+        self.sync();
     }
 
     /// K: the slideshow's pause while one is on, else an animation's play and pause.
@@ -217,7 +230,7 @@ impl App {
                 .set_interval(Duration::from_secs(u64::from(secs)), Instant::now());
         }
         self.slideshow_publish();
-        self.photo_sync();
+        self.sync();
     }
 
     /// Settings, Photos: start over after the last photo.
@@ -324,7 +337,14 @@ impl App {
             return;
         }
         let now = Instant::now();
-        match run.show.next_due() {
+        // While it waits for a decode the engine's wake moves it on; a look now and then as well
+        // keeps a wake that went astray from stopping the show for good.
+        let waiting = run.show.is_running() && run.show.next_due().is_none();
+        let due = run
+            .show
+            .next_due()
+            .or_else(|| waiting.then(|| now + WAIT_LOOK));
+        match due {
             Some(due) => {
                 let weak = self.ui.clone();
                 let after = due

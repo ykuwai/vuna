@@ -980,7 +980,7 @@ fn present(ui: &AppWindow, s: &Session, env: &Env, pictures: bool) {
     st.set_y(y);
     st.set_w(layout.main.w);
     st.set_h(layout.main.h);
-    super::slideshow::present_dissolve(ui, layout.cross);
+    super::slideshow::present_dissolve(ui, &layout);
     st.set_pixelated(layout.pixelated);
     match layout.fade {
         Some((rect, opacity)) => {

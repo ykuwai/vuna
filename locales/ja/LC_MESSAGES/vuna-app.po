@@ -3077,8 +3077,8 @@ msgid "Slideshow"
 msgstr "スライドショー"
 
 msgctxt "SlideshowState"
-msgid "The slideshow reached the last photo"
-msgstr "最後の写真まで進みました"
+msgid "The slideshow is over"
+msgstr "スライドショーが終わりました"
 
 msgctxt "SlideshowState"
 msgid "There are no other photos to show"
@@ -3112,7 +3112,7 @@ msgctxt "SlideshowPlate"
 msgid "Stop the slideshow"
 msgstr "スライドショーを停止"
 
-msgctxt "SlideshowPlate"
+msgctxt "IntervalMenu"
 msgid "Time per photo"
 msgstr "1 枚の表示時間"
 
