@@ -35,9 +35,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use vuna_core::MediaId;
 
 pub use duplicates::{
-    CleanupPlan, FileCopy, FileInfo, Group as DuplicateGroup, Outcome as CleanupOutcome, Phase,
-    Progress, Refusal, Scan, ScanContext, Throttle, Trasher, execute_cleanup, mtime_ns,
-    plan_cleanup, same_file,
+    CleanupPlan, FileCopy, FileInfo, Group as DuplicateGroup, GroupKind as DuplicateKind,
+    MIN_CONTRAST, Outcome as CleanupOutcome, Phase, PhotoScan, PhotoSig, Progress, Refusal, Scan,
+    ScanContext, Similarity, Throttle, Trasher, execute_cleanup, mtime_ns, plan_cleanup, same_file,
 };
 
 pub use filter::{

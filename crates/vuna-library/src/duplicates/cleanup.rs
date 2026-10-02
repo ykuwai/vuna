@@ -118,6 +118,11 @@ pub struct Outcome {
 /// it is. After a copy is trashed the library's records of its path follow the kept copy (the
 /// history and favorites keep pointing at a file that exists).
 ///
+/// In a group of similar photos the files do not share a hash, so each file (the kept one and
+/// every victim) is checked against the hash it had when the scan listed it: what goes to the
+/// trash is exactly the file the user was shown. The records follow the kept copy only for a
+/// victim whose bytes are the kept file's; a different picture keeps its own.
+///
 /// Blocking (it reads the files): call on a worker thread.
 pub fn execute_cleanup(
     lib: &Library,
@@ -137,8 +142,17 @@ pub fn execute_cleanup(
         return out;
     };
     // The file that stays must be exactly what the group says.
+    let expected = |c: &FileCopy| -> Option<String> {
+        if group.similar {
+            c.content.clone()
+        } else {
+            Some(group.hash.clone())
+        }
+    };
     let keep_ok = matches_scan(&kept.path, kept)
-        && hash_file_now(&kept.path, kept.size, cancel).as_deref() == Some(group.hash.as_str());
+        && expected(kept).is_some_and(|h| {
+            hash_file_now(&kept.path, kept.size, cancel).as_deref() == Some(h.as_str())
+        });
     if !keep_ok {
         let reason = if std::fs::metadata(&kept.path).is_err() {
             Refusal::Missing(kept.path.clone())
@@ -181,7 +195,10 @@ pub fn execute_cleanup(
             refuse(&mut out, Refusal::Changed(victim.clone()));
             continue;
         }
-        if hash_file_now(victim, copy.size, cancel).as_deref() != Some(group.hash.as_str()) {
+        let hash_ok = expected(copy).is_some_and(|h| {
+            hash_file_now(victim, copy.size, cancel).as_deref() == Some(h.as_str())
+        });
+        if !hash_ok {
             refuse(&mut out, Refusal::ContentDiffers(victim.clone()));
             continue;
         }
@@ -194,7 +211,11 @@ pub fn execute_cleanup(
             Ok(()) => {
                 remaining -= 1;
                 out.trashed.push(victim.clone());
-                if let Err(e) = lib.rename_path(victim, &kept.path) {
+                // Another picture keeps its own bookmarks and place: they are not the kept
+                // file's to take over.
+                if (!group.similar || copy.content == kept.content)
+                    && let Err(e) = lib.rename_path(victim, &kept.path)
+                {
                     tracing::warn!("cleanup: library update for {}: {e}", victim.display());
                 }
                 if let Err(e) = lib.forget_scan_path(victim) {

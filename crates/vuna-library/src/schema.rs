@@ -243,8 +243,24 @@ CREATE INDEX image_scan_content_identifier ON image_scan(content_identifier)
     WHERE content_identifier IS NOT NULL;
 ";
 
-pub(crate) const MIGRATIONS: &[&str] =
-    &[V1, V2, V3, V4, V5, V6, V7, V8, V9, V10, V11, V12, V13, V14];
+/// The perceptual hash of a photo, for finding the same picture saved another way (D-132). Keyed by
+/// the stored path like `file_scan` and valid only while `size` and `mtime_ns` match the file and
+/// `algo` names the algorithm this build uses. `sig` is NULL when the file could not be hashed
+/// (damaged, or a format that cannot be decoded), which is remembered so it is not decoded again.
+pub(crate) const V15: &str = "
+CREATE TABLE photo_hash (
+    path       TEXT PRIMARY KEY NOT NULL,
+    size       INTEGER NOT NULL,
+    mtime_ns   INTEGER NOT NULL,
+    algo       TEXT NOT NULL,
+    sig        BLOB,
+    scanned_at INTEGER NOT NULL
+);
+";
+
+pub(crate) const MIGRATIONS: &[&str] = &[
+    V1, V2, V3, V4, V5, V6, V7, V8, V9, V10, V11, V12, V13, V14, V15,
+];
 
 /// The schema version this build writes.
 pub(crate) const LATEST: i64 = MIGRATIONS.len() as i64;
