@@ -8,6 +8,7 @@
 
 import { Theme, Ease } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
+import { Scrollbar } from "scrollbar.slint";
 
 export struct PaletteCommand {
     id: string,
@@ -361,6 +362,12 @@ export component CommandPalette inherits Rectangle {
                             PaletteState.run(i);
                         }
                     }
+                }
+                Scrollbar {
+                    x: parent.width - self.width;
+                    height: parent.height;
+                    content-height: list.content-height;
+                    content-y <=> list.content-y;
                 }
             }
         }

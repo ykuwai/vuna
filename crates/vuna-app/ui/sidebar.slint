@@ -7,6 +7,7 @@ import { Tip, KeyHints } from "tip.slint";
 import { ClickArea, NavTouch, RoundIconButton } from "buttons.slint";
 import { VideoDrag } from "preview.slint";
 import { SidebarDevice, SidebarFolder } from "types.slint";
+import { Scrollbar } from "scrollbar.slint";
 
 export struct SidebarPlaylist {
     name: string,
@@ -619,39 +620,48 @@ export component AppSidebar inherits Rectangle {
         }
         }
         // Folder tree (only top-level folders in the rail)
-        Flickable {
-            interactive: false;
+        Rectangle {
             vertical-stretch: 1;
             max-height: tree.preferred-height;
             // The devices below never take more than their share.
             min-height: min(tree.preferred-height, 120px);
-            content-height: tree.preferred-height;
-            tree := VerticalLayout {
-                spacing: 2px;
-                alignment: start;
-                for f[i] in root.saved-folders: TreeRow {
-                    // The rail folds the tree away: its folder button lists them instead.
-                    height: root.collapsed ? 0px : 36px;
-                    animate height { duration: Theme.hover; easing: Ease.standard; }
-                    folder: f;
-                    collapsed: root.collapsed;
-                    open => {
-                        root.open-saved(i);
+            preferred-height: tree.preferred-height;
+            tree-flick := Flickable {
+                interactive: false;
+                content-height: tree.preferred-height;
+                tree := VerticalLayout {
+                    spacing: 2px;
+                    alignment: start;
+                    for f[i] in root.saved-folders: TreeRow {
+                        // The rail folds the tree away: its folder button lists them instead.
+                        height: root.collapsed ? 0px : 36px;
+                        animate height { duration: Theme.hover; easing: Ease.standard; }
+                        folder: f;
+                        collapsed: root.collapsed;
+                        open => {
+                            root.open-saved(i);
+                        }
+                        open-new => {
+                            root.open-new(2, i);
+                        }
+                        toggle => {
+                            root.toggle-folder(i);
+                        }
+                        menu(x, y) => {
+                            root.folder-menu(i, x, y);
+                        }
                     }
-                    open-new => {
-                        root.open-new(2, i);
-                    }
-                    toggle => {
-                        root.toggle-folder(i);
-                    }
-                    menu(x, y) => {
-                        root.folder-menu(i, x, y);
+                    for name in root.incoming: IncomingRow {
+                        name: name;
+                        collapsed: root.collapsed;
                     }
                 }
-                for name in root.incoming: IncomingRow {
-                    name: name;
-                    collapsed: root.collapsed;
-                }
+            }
+            Scrollbar {
+                x: parent.width - self.width;
+                height: parent.height;
+                content-height: tree-flick.content-height;
+                content-y <=> tree-flick.content-y;
             }
         }
         // The rail shows one folder button instead of the tree: resting on it (or a click)
@@ -679,7 +689,7 @@ export component AppSidebar inherits Rectangle {
             max-height: self.preferred-height;
             animate preferred-height, min-height { duration: Theme.hover; easing: Ease.standard; }
             clip: true;
-            Flickable {
+            devices-flick := Flickable {
                 interactive: false;
                 content-height: devices-col.preferred-height;
                 devices-col := VerticalLayout {
@@ -744,6 +754,12 @@ export component AppSidebar inherits Rectangle {
                         }
                     }
                 }
+            }
+            Scrollbar {
+                x: parent.width - self.width;
+                height: parent.height;
+                content-height: devices-flick.content-height;
+                content-y <=> devices-flick.content-y;
             }
         }
         Rectangle {

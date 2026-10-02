@@ -12,6 +12,7 @@
 import { Theme } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
 import { Chip } from "buttons.slint";
+import { Scrollbar } from "scrollbar.slint";
 import { FilterState, FolderOpt } from "filterstate.slint";
 
 // ---- small parts ----
@@ -502,7 +503,7 @@ component FilterPanel inherits Rectangle {
             reject
         }
         TouchArea { }
-        Flickable {
+        body-flick := Flickable {
             x: 12px;
             y: 12px;
             width: parent.width - 24px;
@@ -629,22 +630,39 @@ component FilterPanel inherits Rectangle {
                                 }
                             }
                         }
-                        Flickable {
+                        Rectangle {
                             height: min(FilterState.folders.length * 32px, 160px);
-                            interactive: false;
-                            content-height: FilterState.folders.length * 32px;
-                            VerticalLayout {
-                                for opt in FilterState.folders: FolderRow {
-                                    opt: opt;
-                                    clicked => {
-                                        FilterState.toggle-folder(opt.key);
+                            folder-flick := Flickable {
+                                interactive: false;
+                                content-height: FilterState.folders.length * 32px;
+                                VerticalLayout {
+                                    for opt in FilterState.folders: FolderRow {
+                                        opt: opt;
+                                        clicked => {
+                                            FilterState.toggle-folder(opt.key);
+                                        }
                                     }
                                 }
+                            }
+                            Scrollbar {
+                                x: parent.width - self.width;
+                                height: parent.height;
+                                content-height: folder-flick.content-height;
+                                content-y <=> folder-flick.content-y;
                             }
                         }
                     }
                 }
             }
+        }
+        // In the popover's margin, so the groups keep their full width.
+        Scrollbar {
+            x: parent.width - self.width;
+            y: body-flick.y;
+            height: body-flick.height;
+            inset: 2px;
+            content-height: body-flick.content-height;
+            content-y <=> body-flick.content-y;
         }
         HorizontalLayout {
             x: 12px;

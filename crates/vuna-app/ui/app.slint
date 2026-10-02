@@ -396,6 +396,7 @@ export component AppWindow inherits Window {
     in property <string> scene-status;
     in property <bool> scenes-done;   // scene detection already ran on the visible video
     in property <int> scenes-outcome; // 0 none yet, 1 the last scan did not finish, 2 it found no changes
+    in property <int> scenes-made; // chapters the last scan of this session added, 0 when unknown
     callback tab-activate(int);             // by tab id
     callback tab-close(int);                // by tab id
     callback tab-mute(int);                 // by tab id: the speaker mark of a playing tab
@@ -733,6 +734,7 @@ export component AppWindow inherits Window {
         scene-status: root.scene-status;
         scenes-done: root.scenes-done;
         scenes-outcome: root.scenes-outcome;
+        scenes-made: root.scenes-made;
         edit-index: root.panel-edit-index;
         resizing: root.panel-resizing;
         resize(x) => {

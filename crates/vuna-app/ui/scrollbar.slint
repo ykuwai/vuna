@@ -1,0 +1,153 @@
+// The one vertical scrollbar of the app: a thin thumb on the right edge of a scrolling area that
+// shows while the pointer is on the edge, while the area scrolls and while the thumb is dragged,
+// and fades out a moment later. It draws and moves nothing but itself: the area keeps its own
+// wheel, keyboard and programmatic scrolling, and this component only reads where the area is
+// and writes where the thumb takes it.
+//
+// Use. Put it after the scrolling area, in the same parent, along its right edge, and bind the
+// scroll position both ways:
+//
+//     Rectangle {
+//         flick := Flickable { content-height: list.preferred-height; list := VerticalLayout { ... } }
+//         Scrollbar {
+//             x: parent.width - self.width;
+//             height: parent.height;
+//             content-height: flick.content-height;
+//             content-y <=> flick.content-y;
+//         }
+//     }
+//
+// `content-y` is the area's offset (zero, or negative once scrolled), and `content-height` the
+// whole height of what scrolls, so a list that is not all built (a virtual listing) passes the
+// height it stands for. When everything fits, the component draws nothing and takes no clicks,
+// so rows underneath stay clickable. A press on the thumb drags it; a press on the track pages
+// toward the pointer and repeats while held.
+
+import { Theme } from "theme.slint";
+
+export component Scrollbar inherits Rectangle {
+    // The scrolled area's offset: zero at the top, negative below. Two-way.
+    in-out property <length> content-y;
+    // The whole height of the scrolled content.
+    in property <length> content-height;
+    // Space between the thumb and the area's right edge (more where the window's own resize
+    // border takes the outermost pixels).
+    in property <length> inset: 3px;
+    // Vertical room kept free at both ends of the track.
+    in property <length> pad: 4px;
+    // The thumb's width at rest while shown, and under the pointer.
+    in property <length> thumb-width: 4px;
+    in property <length> thumb-width-hover: 7px;
+    // Whether the thumb is on screen now.
+    out property <bool> shown: root.scrollable && (ta.has-hover || ta.pressed || root.flash);
+    out property <bool> scrollable: root.max-scroll > 1px;
+    out property <bool> dragging: ta.pressed && ta.grabbed;
+
+    // Wide enough to be caught with the pointer; the thumb inside is thinner.
+    width: 12px + root.inset;
+
+    property <length> view: root.height;
+    property <length> max-scroll: max(0px, root.content-height - root.view);
+    property <length> track: max(1px, root.view - 2 * root.pad);
+    property <length> thumb-h: min(root.track, max(32px, root.track * (root.view / max(root.content-height, 1px))));
+    property <float> fraction: root.max-scroll > 0px ? clamp(-root.content-y / root.max-scroll, 0, 1) : 0;
+    property <length> thumb-y: root.pad + (root.track - root.thumb-h) * root.fraction;
+    property <bool> flash;
+
+    opacity: root.shown ? 1 : 0;
+    animate opacity { duration: root.shown ? 120ms : 320ms; easing: ease-out; }
+
+    function put(y: length) {
+        root.content-y = clamp(y, -root.max-scroll, 0px);
+    }
+    // One page toward `to` (the pointer's y inside the bar), stopping where the thumb reaches it.
+    function page(to: length) {
+        if to < root.thumb-y {
+            root.put(root.content-y + root.view * 0.9);
+        } else if to > root.thumb-y + root.thumb-h {
+            root.put(root.content-y - root.view * 0.9);
+        }
+    }
+
+    // A scroll of any kind brings the thumb up for a moment.
+    changed content-y => {
+        if root.scrollable {
+            root.flash = true;
+            rest.running = false;
+            rest.running = true;
+        }
+    }
+    rest := Timer {
+        interval: 900ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            root.flash = false;
+        }
+    }
+    // Holding on the track keeps paging, after a pause like a keyboard's repeat.
+    repeat := Timer {
+        interval: 380ms;
+        running: false;
+        triggered => {
+            self.interval = 70ms;
+            root.page(ta.mouse-y);
+        }
+    }
+
+    // The faint track while the pointer is on the bar.
+    Rectangle {
+        x: parent.width - root.inset - root.thumb-width-hover - 2px;
+        width: root.thumb-width-hover + 4px;
+        y: root.pad - 2px;
+        height: root.track + 4px;
+        border-radius: self.width / 2;
+        background: ta.has-hover || ta.pressed ? Theme.hover-faint : transparent;
+        animate background { duration: Theme.hover; }
+    }
+    Rectangle {
+        property <length> w: ta.has-hover || ta.pressed ? root.thumb-width-hover : root.thumb-width;
+        animate w { duration: Theme.quick; easing: ease-out; }
+        x: parent.width - root.inset - self.w;
+        width: self.w;
+        y: root.thumb-y;
+        height: root.thumb-h;
+        border-radius: self.width / 2;
+        background: ta.pressed && ta.grabbed ? Theme.scroll-thumb-drag
+            : ta.has-hover ? Theme.scroll-thumb-hover : Theme.scroll-thumb;
+        animate background { duration: Theme.quick; }
+    }
+
+    ta := TouchArea {
+        // Off when there is nothing to scroll: the rows underneath keep their clicks.
+        enabled: root.scrollable;
+        property <bool> grabbed;
+        property <length> grab-y;
+        property <length> grab-offset;
+        pointer-event(e) => {
+            if e.button != PointerEventButton.left {
+                return;
+            }
+            if e.kind == PointerEventKind.down {
+                if self.mouse-y >= root.thumb-y && self.mouse-y <= root.thumb-y + root.thumb-h {
+                    self.grabbed = true;
+                    self.grab-y = self.mouse-y;
+                    self.grab-offset = root.content-y;
+                } else {
+                    self.grabbed = false;
+                    root.page(self.mouse-y);
+                    repeat.interval = 380ms;
+                    repeat.running = true;
+                }
+            } else if e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel {
+                self.grabbed = false;
+                repeat.running = false;
+            }
+        }
+        moved => {
+            if self.grabbed && root.track > root.thumb-h {
+                root.put(self.grab-offset - (self.mouse-y - self.grab-y) * (root.max-scroll / (root.track - root.thumb-h)));
+            }
+        }
+    }
+}
