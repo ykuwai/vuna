@@ -73,7 +73,7 @@ pub(crate) fn resize(
 
 /// Whether every pixel of tightly packed RGBA8 data is fully opaque.
 pub(crate) fn is_opaque(rgba: &[u8]) -> bool {
-    rgba.chunks_exact(4).all(|p| p[3] == 255)
+    rgba.as_chunks::<4>().0.iter().all(|p| p[3] == 255)
 }
 
 #[cfg(test)]
@@ -106,7 +106,7 @@ mod tests {
         )
         .unwrap();
         assert_eq!(out.len(), 16 * 12 * 4);
-        for px in out.chunks_exact(4) {
+        for px in out.as_chunks::<4>().0 {
             assert!(px[0].abs_diff(10) <= 1 && px[1].abs_diff(200) <= 1 && px[2].abs_diff(30) <= 1);
             assert_eq!(px[3], 255);
         }
@@ -120,7 +120,9 @@ mod tests {
         let out = resize(&src, 64, 48, 16, 12, Channels::Rgb, true).unwrap();
         assert_eq!(out.len(), 16 * 12 * 3);
         assert!(
-            out.chunks_exact(3)
+            out.as_chunks::<3>()
+                .0
+                .iter()
                 .all(|p| p[0].abs_diff(10) <= 1 && p[1].abs_diff(200) <= 1)
         );
         assert!(is_opaque(&[1, 2, 3, 255, 4, 5, 6, 255]));

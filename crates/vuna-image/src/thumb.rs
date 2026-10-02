@@ -218,7 +218,7 @@ pub fn encode_jpeg(
         ));
     }
     let mut rgb = Vec::with_capacity(rgba.len() / 4 * 3);
-    for px in rgba.chunks_exact(4) {
+    for px in rgba.as_chunks::<4>().0 {
         let a = u32::from(px[3]);
         for c in 0..3 {
             let v = (u32::from(px[c]) * a + u32::from(background[c]) * (255 - a) + 127) / 255;
@@ -235,12 +235,15 @@ pub fn encode_jpeg(
     Ok(out)
 }
 
-/// The file name for a thumbnail in the on-disk cache: the first 16 hex digits of the BLAKE3
-/// hash of the path, the file's length and its modification time, then the width. An edited or
-/// replaced photo gets a new name, so a stale thumbnail is never read.
+/// The file name for a thumbnail in the on-disk cache: 16 hex numerals of the XXH3 hash of the
+/// path, the file's length and its modification time, then the width. An edited or replaced
+/// photo gets a new name, so a stale thumbnail is never read.
 ///
 /// The path is only normalised textually (backslashes become slashes, and Windows paths are
-/// lower cased); nothing touches the disk. BLAKE3 matches the hash `vuna-library` already uses.
+/// lower cased); nothing touches the disk. The hash is XXH3 and not the BLAKE3 that
+/// `vuna-library` uses for file contents: BLAKE3's build script compiles C code, this crate
+/// builds without any, and a cache name needs no cryptographic strength (64 bits keep the
+/// chance of two of 100 000 photos colliding near one in a million).
 pub fn thumb_key(path: &Path, file_len: u64, mtime: SystemTime, width: u32) -> String {
     let mut text = path.to_string_lossy().replace('\\', "/");
     if cfg!(windows) {
@@ -253,14 +256,13 @@ pub fn thumb_key(path: &Path, file_len: u64, mtime: SystemTime, width: u32) -> S
             e.duration().subsec_nanos(),
         ),
     };
-    let mut hasher = blake3::Hasher::new();
+    let mut hasher = xxhash_rust::xxh3::Xxh3::new();
     hasher.update(text.as_bytes());
     hasher.update(&[0]);
     hasher.update(&file_len.to_le_bytes());
     hasher.update(&secs.to_le_bytes());
     hasher.update(&nanos.to_le_bytes());
-    let hex = hasher.finalize().to_hex();
-    format!("{}-{width}.jpg", &hex.as_str()[..16])
+    format!("{:016x}-{width}.jpg", hasher.digest())
 }
 
 /// [`thumb_key`] for the file as it is on disk now.

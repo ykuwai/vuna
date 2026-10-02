@@ -99,17 +99,18 @@ pub fn apply_orientation(
     match orientation {
         Orientation::MirrorHorizontal => {
             for (src_row, dst_row) in rgba.chunks_exact(w * 4).zip(out.chunks_exact_mut(w * 4)) {
-                for (s, d) in src_row
-                    .chunks_exact(4)
-                    .zip(dst_row.chunks_exact_mut(4).rev())
-                {
-                    d.copy_from_slice(s);
+                let (src_px, _) = src_row.as_chunks::<4>();
+                let (dst_px, _) = dst_row.as_chunks_mut::<4>();
+                for (s, d) in src_px.iter().zip(dst_px.iter_mut().rev()) {
+                    *d = *s;
                 }
             }
         }
         Orientation::Rotate180 => {
-            for (s, d) in rgba.chunks_exact(4).zip(out.chunks_exact_mut(4).rev()) {
-                d.copy_from_slice(s);
+            let (src_px, _) = rgba.as_chunks::<4>();
+            let (dst_px, _) = out.as_chunks_mut::<4>();
+            for (s, d) in src_px.iter().zip(dst_px.iter_mut().rev()) {
+                *d = *s;
             }
         }
         Orientation::MirrorVertical => {
@@ -145,7 +146,7 @@ mod tests {
     }
 
     fn reds(rgba: &[u8]) -> Vec<u8> {
-        rgba.chunks_exact(4).map(|p| p[0]).collect()
+        rgba.as_chunks::<4>().0.iter().map(|p| p[0]).collect()
     }
 
     #[test]

@@ -199,7 +199,7 @@ fn ftyp_format(prefix: &[u8]) -> Option<Format> {
     let major = &prefix[8..12];
     let mut brands = vec![major];
     if end > 16 {
-        brands.extend(prefix[16..end].chunks_exact(4));
+        brands.extend(prefix[16..end].as_chunks::<4>().0.iter().map(|b| &b[..]));
     }
     let has = |wanted: &[&[u8; 4]]| brands.iter().any(|b| wanted.iter().any(|w| &w[..] == *b));
     if has(&[b"crx "]) {

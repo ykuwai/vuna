@@ -350,7 +350,16 @@ impl Generator {
         self.step("plain.tif", |g, target| {
             g.lavfi(
                 &quadrants(400, 300),
-                &["-frames:v", "1", "-c:v", "tiff", "-pix_fmt", "rgb24", "-update", "1"],
+                &[
+                    "-frames:v",
+                    "1",
+                    "-c:v",
+                    "tiff",
+                    "-pix_fmt",
+                    "rgb24",
+                    "-update",
+                    "1",
+                ],
                 "image2",
                 target,
             )

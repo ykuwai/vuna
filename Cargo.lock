@@ -6382,7 +6382,6 @@ dependencies = [
 name = "vuna-image"
 version = "0.1.0"
 dependencies = [
- "blake3",
  "fast_image_resize",
  "gif",
  "heif-oxide",
@@ -6392,6 +6391,7 @@ dependencies = [
  "png",
  "rawler",
  "tempfile",
+ "xxhash-rust",
 ]
 
 [[package]]

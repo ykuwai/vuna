@@ -365,11 +365,16 @@ fn a_tiff_with_a_raw_extension_is_that_raw_family() {
         decode(&dir.path().join("a.nef"), &DecodeOptions::default()),
         Err(Error::Unsupported(Format::Raw(RawKind::Nef)))
     ));
-    #[cfg(not(feature = "raw-preview"))]
-    assert!(matches!(
-        embedded_preview(&dir.path().join("a.nef"), &DecodeOptions::default()),
-        Err(Error::FeatureDisabled("raw-preview"))
-    ));
+    // A TIFF that is not a camera file has no RAW preview, with the feature or without it.
+    let preview = embedded_preview(&dir.path().join("a.nef"), &DecodeOptions::default());
+    if cfg!(feature = "raw-preview") {
+        assert!(preview.is_err());
+    } else {
+        assert!(matches!(
+            preview,
+            Err(Error::FeatureDisabled("raw-preview"))
+        ));
+    }
 }
 
 #[test]

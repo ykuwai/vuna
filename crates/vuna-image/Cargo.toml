@@ -20,7 +20,9 @@ image = { version = "0.25", default-features = false, features = ["png", "jpeg",
 moxcms = "0.8"
 fast_image_resize = "6"
 nom-exif = "3.8"
-blake3 = "1"
+# Cache keys only need a fast, stable, pure Rust hash. (blake3, which vuna-library uses,
+# compiles C for NEON on aarch64 and assembly on x86_64.)
+xxhash-rust = { version = "0.8", default-features = false, features = ["xxh3"] }
 heif-oxide = { version = "0.1", optional = true }
 rawler = { version = "0.8", optional = true }
 

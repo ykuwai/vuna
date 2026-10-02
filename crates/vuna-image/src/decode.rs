@@ -182,7 +182,7 @@ impl Raster {
             Channels::Rgba { .. } => self.data,
             Channels::Rgb => {
                 let mut out = Vec::with_capacity(self.data.len() / 3 * 4);
-                for p in self.data.chunks_exact(3) {
+                for p in self.data.as_chunks::<3>().0 {
                     out.extend_from_slice(&[p[0], p[1], p[2], 255]);
                 }
                 out
