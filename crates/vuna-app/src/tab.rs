@@ -111,6 +111,9 @@ pub enum ListSource {
     Playlist(i64),
     /// The results page of a search, as they stood when a video was opened from it.
     Search,
+    /// A folder page that lists the folders below it too (D-132), as it stood when a video was
+    /// opened from it. The name is the folder's.
+    Subfolders,
 }
 
 /// A list being played through in a tab: a playlist's videos in its own order (without the
@@ -124,11 +127,11 @@ pub struct PlaylistContext {
 }
 
 impl PlaylistContext {
-    /// The results of the search for `query`, as a list to go through.
-    pub fn of_search(query: &str, paths: Vec<PathBuf>) -> Self {
+    /// The videos of a page as it stood, in the order shown.
+    pub fn of_snapshot(source: ListSource, name: &str, paths: Vec<PathBuf>) -> Self {
         PlaylistContext {
-            source: ListSource::Search,
-            name: query.to_owned(),
+            source,
+            name: name.to_owned(),
             paths,
         }
     }
@@ -145,6 +148,7 @@ impl Tab {
             kind: match ctx.source {
                 ListSource::Playlist(_) => vuna_core::ListKind::Playlist,
                 ListSource::Search => vuna_core::ListKind::Search,
+                ListSource::Subfolders => vuna_core::ListKind::Folder,
             },
             name: ctx.name.clone(),
             index,

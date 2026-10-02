@@ -409,6 +409,10 @@ pub(super) fn home_pages(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     });
     on!(app, ui.on_toggle_folder_shuffle, |a| a
         .toggle_folder_shuffle());
+    on!(app, ui.on_toggle_include_subfolders, |a| {
+        let on = !a.on_flat_page();
+        a.set_include_subfolders(on);
+    });
     on!(app, ui.on_set_thumb_level, |a, l| a.set_thumb_level(l));
     on!(app, ui.on_home_nav, |a, p| a.show_nav(p));
     // The duplicates page (D-069).

@@ -322,8 +322,15 @@ impl App {
     /// Shift+N / Shift+P, autoplay and the side panel follow the results from the clicked
     /// video on. Does nothing on another page or when the tab did not open `path`.
     pub(super) fn attach_search(&mut self, index: usize, path: &Path) {
-        let Page::Search(query, _) = self.page.clone() else {
-            return;
+        // The results page, or a folder page that lists the folders below too (D-132): the
+        // list is what the page shows, so next and previous walk the whole tree in its order.
+        let (name, source) = match self.page.clone() {
+            Page::Search(query, _) => (query, crate::tab::ListSource::Search),
+            Page::Folder(dir) if self.flat_listing() => (
+                crate::folder::file_name(&dir),
+                crate::tab::ListSource::Subfolders,
+            ),
+            _ => return,
         };
         let opened = crate::folder::canonical(path);
         if self.tabs.get(index).and_then(|t| t.path.as_deref()) != Some(opened.as_path()) {
@@ -342,7 +349,9 @@ impl App {
         for p in &paths {
             self.ensure_thumb(p);
         }
-        self.tabs[index].context = Some(crate::tab::PlaylistContext::of_search(&query, paths));
+        self.tabs[index].context = Some(crate::tab::PlaylistContext::of_snapshot(
+            source, &name, paths,
+        ));
     }
 
     /// The results page is showing.
@@ -391,7 +400,8 @@ mod tests {
             ["/v/c.mp4", "/v/a.mp4", "/v/b.mp4"].map(PathBuf::from)
         );
         // Next and previous from the middle one follow that order, and stop at the ends.
-        let ctx = crate::tab::PlaylistContext::of_search("clip", paths);
+        let ctx =
+            crate::tab::PlaylistContext::of_snapshot(crate::tab::ListSource::Search, "clip", paths);
         assert_eq!(ctx.name, "clip");
         assert_eq!(ctx.source, crate::tab::ListSource::Search);
         let step = |from: &str, by: isize| {
@@ -401,5 +411,39 @@ mod tests {
         assert_eq!(step("/v/a.mp4", -1), Some(PathBuf::from("/v/c.mp4")));
         assert_eq!(step("/v/b.mp4", 1), None);
         assert_eq!(step("/v/c.mp4", -1), None);
+    }
+
+    /// A folder page that includes its subfolders hands over the whole tree in its own order:
+    /// next and previous cross from one subfolder into the next, and photos stay out.
+    #[test]
+    fn a_flat_folder_listing_is_the_context_across_subfolders() {
+        let shown = [
+            entry("/m/a.mp4", EntryKind::Video),
+            entry("/m/p.jpg", EntryKind::Photo),
+            entry("/m/2020/jan/b.mp4", EntryKind::Video),
+            entry("/m/2021/c.mp4", EntryKind::Video),
+        ];
+        let ctx = crate::tab::PlaylistContext::of_snapshot(
+            crate::tab::ListSource::Subfolders,
+            "m",
+            search_snapshot(&shown),
+        );
+        assert_eq!(ctx.name, "m");
+        let step = |from: &str, by: isize| {
+            crate::folder::step_in(&ctx.paths, Path::new(from), by, |_| false)
+        };
+        assert_eq!(
+            step("/m/a.mp4", 1),
+            Some(PathBuf::from("/m/2020/jan/b.mp4"))
+        );
+        assert_eq!(
+            step("/m/2020/jan/b.mp4", 1),
+            Some(PathBuf::from("/m/2021/c.mp4"))
+        );
+        assert_eq!(step("/m/2021/c.mp4", 1), None);
+        assert_eq!(
+            step("/m/2021/c.mp4", -1),
+            Some(PathBuf::from("/m/2020/jan/b.mp4"))
+        );
     }
 }

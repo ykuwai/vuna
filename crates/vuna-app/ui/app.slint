@@ -228,6 +228,12 @@ export component AppWindow inherits Window {
     // many photos a videos-only folder has, whether the cards come from the grid that builds
     // only what is in view, and the Library page in the photos scope.
     in property <int> folder-kinds: 3;
+    // The folder page that lists the folders below too (D-132).
+    in property <bool> include-subfolders;
+    in property <int> flat-state;
+    in property <int> flat-count;
+    in property <int> flat-limit;
+    callback toggle-include-subfolders;
     in property <int> photo-hint;
     in property <[PhotoSlot]> photo-slots;
     in property <length> photo-section-height;
@@ -585,6 +591,13 @@ export component AppWindow inherits Window {
         photo-names: root.photo-names;
         toggle-photo-names => {
             root.toggle-photo-names();
+        }
+        include-subfolders: root.include-subfolders;
+        flat-state: root.flat-state;
+        flat-count: root.flat-count;
+        flat-limit: root.flat-limit;
+        toggle-include-subfolders => {
+            root.toggle-include-subfolders();
         }
         folder-kinds: root.folder-kinds;
         photo-hint: root.photo-hint;

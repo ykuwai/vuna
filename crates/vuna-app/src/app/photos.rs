@@ -240,7 +240,16 @@ impl App {
             held: &held,
             edge,
         };
-        self.with_home(|home| crate::photo::plan_requests(&home.page_videos, visible, &gate))
+        self.with_home(|home| {
+            // A list that is still being read (the subfolders, D-132) is not warmed: it changes
+            // under the plan, and what is to be scrolled to is not there yet.
+            let warm = if home.flat.is_some_and(|f| f.reading) {
+                0
+            } else {
+                crate::photo::WARM_CAP
+            };
+            crate::photo::plan_requests_warming(&home.page_videos, visible, &gate, warm)
+        })
     }
 
     /// The folder page's grid is `width` wide and the window's top edge is `above` below its top

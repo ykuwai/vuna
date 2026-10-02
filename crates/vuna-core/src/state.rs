@@ -208,6 +208,8 @@ pub struct TabStatus {
 pub enum ListKind {
     Playlist,
     Search,
+    /// A folder page that lists the folders below it too, as it stood when a video was opened.
+    Folder,
 }
 
 /// The list a video tab goes through (see `TabStatus::list`).

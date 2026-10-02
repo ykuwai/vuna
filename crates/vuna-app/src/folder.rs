@@ -5,6 +5,8 @@ use std::cmp::Ordering;
 use std::path::{Path, PathBuf};
 use vuna_library::Library;
 
+pub mod flat;
+pub mod flat_page;
 pub mod kinds;
 pub mod media_tree;
 
@@ -163,6 +165,18 @@ impl KnownLengths {
         self.known
             .get(path)
             .or_else(|| self.known.get(&self.real.join(path.file_name()?)))
+            .copied()
+    }
+
+    /// `get` for a file anywhere below `root`, the folder this was loaded for: the canonical
+    /// form is tried with the whole way below `root`, not only the file's name.
+    pub fn get_below(&self, root: &Path, path: &Path) -> Option<f64> {
+        self.known
+            .get(path)
+            .or_else(|| {
+                self.known
+                    .get(&self.real.join(path.strip_prefix(root).ok()?))
+            })
             .copied()
     }
 }

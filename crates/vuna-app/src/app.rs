@@ -10,6 +10,7 @@ mod drop;
 pub mod duplicates;
 mod endhold;
 pub mod filters;
+mod flat;
 pub(crate) mod frames;
 mod hover;
 mod keyfeedback;
@@ -178,6 +179,9 @@ pub struct App {
     /// The folder whose photos are being scanned for the page, so a scan that the page has left
     /// stops (see `photo::scan`).
     photo_scan_dir: Arc<Mutex<Option<PathBuf>>>,
+    /// The scan the page keeps going is for the tree below the folder (it includes its
+    /// subfolders), not for the folder alone.
+    photo_scan_flat: Arc<AtomicBool>,
     /// Videos to play after the current one (per window, not saved; like YouTube's queue).
     pub(crate) queue: std::collections::VecDeque<PathBuf>,
     /// Files waiting for a thumbnail (queue rows), and whether the worker is running.
@@ -339,6 +343,7 @@ impl App {
                 crate::photo::thumbs::PhotoThumbs::new(move || notify::tick(&weak))
             },
             photo_scan_dir: Arc::default(),
+            photo_scan_flat: Arc::default(),
             photo_viewport: std::cell::Cell::new((0.0, 0.0)),
             photo_presented: Default::default(),
             photo_timer: slint::Timer::default(),

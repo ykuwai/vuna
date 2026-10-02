@@ -1,6 +1,6 @@
 // The toolbar of a folder page and its sort menu. On the left, which kinds of media to show (only
 // where the folder has both), the order, and shuffle. On the right, how large the thumbnails
-// are and whether photos carry their file names. On a narrow page what does not fit moves to a
+// are, whether the folders below are listed too and whether photos carry their file names. On a narrow page what does not fit moves to a
 // row of its own under the rest.
 
 import { Chip, ClickArea, RoundIconButton } from "buttons.slint";
@@ -164,9 +164,12 @@ export component FolderToolbar inherits Rectangle {
     in property <int> thumb-level: 3;
     in property <int> thumb-levels: 9;
     in property <bool> photo-names;
+    // Whether the page lists the folders below too (D-132).
+    in property <bool> include-subfolders;
     callback set-kinds(int);
     callback toggle-shuffle;
     callback toggle-names;
+    callback toggle-include-subfolders;
     callback set-thumb-level(int);
 
     property <bool> both: root.present == 3;
@@ -184,7 +187,7 @@ export component FolderToolbar inherits Rectangle {
     property <length> aw: root.both ? ga.preferred-width : 0px;
     property <length> bw: root.sortable ? gb.preferred-width : 0px;
     property <length> cw: root.sizable ? gc.preferred-width : 0px;
-    property <length> dw: root.names-shown ? gd.width : 0px;
+    property <length> dw: gd.preferred-width;
     // The chips of the order and of shuffle lose their words when even a row of their own is
     // too narrow (a width, not their size, so the two do not chase each other).
     property <bool> compact: root.width < 250px;
@@ -293,14 +296,26 @@ export component FolderToolbar inherits Rectangle {
             }
         }
     }
-    gd := CheckToggle {
-        visible: root.names-shown;
-        x: root.width - self.width;
+    // The last group: whether the folders below are listed too, and the file names.
+    gd := HorizontalLayout {
+        x: root.width - min(self.preferred-width, root.width);
         y: root.row-d * (root.row-h + root.row-gap);
-        text: @tr("Show file names");
-        checked: root.photo-names;
-        toggled => {
-            root.toggle-names();
+        width: min(self.preferred-width, root.width);
+        height: root.row-h;
+        spacing: Theme.gap-s;
+        CheckToggle {
+            text: @tr("Include subfolders");
+            checked: root.include-subfolders;
+            toggled => {
+                root.toggle-include-subfolders();
+            }
+        }
+        if root.names-shown: CheckToggle {
+            text: @tr("Show file names");
+            checked: root.photo-names;
+            toggled => {
+                root.toggle-names();
+            }
         }
     }
 }

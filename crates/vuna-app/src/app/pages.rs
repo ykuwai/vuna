@@ -36,6 +36,11 @@ impl App {
         };
         let tidy = self.tidy_folders();
         let scan_dir = self.photo_scan_dir.clone();
+        // A folder page that includes its subfolders reads the whole tree (D-132).
+        let flat = matches!(&page, crate::home::Page::Folder(dir) if self.include_subfolders(dir));
+        let scan_flat = self.photo_scan_flat.clone();
+        scan_flat.store(flat, Ordering::Release);
+        let chip = kinds;
         // Only a folder page has a scan to keep going (and only one that shows photos lists
         // any photo the library does not know).
         *scan_dir.locked() = match &page {
@@ -48,7 +53,7 @@ impl App {
         let current = self.home_gen.clone();
         let latest = move || current.load(Ordering::Acquire) == generation;
         crate::spawn::named("vuna-home-load", move || {
-            let mut data = crate::home::HomeData::load(&lib, &page, sort, tidy, kinds);
+            let mut data = crate::home::HomeData::load_with(&lib, &page, sort, tidy, kinds, flat);
             // Whether saved folders have subfolders decides their chevron in the sidebar. Only
             // listed, not searched: a folder nobody opened is not crawled.
             let opted: Vec<PathBuf> = data.saved.iter().map(|(p, _)| p.clone()).collect();
@@ -59,14 +64,14 @@ impl App {
                 }
             }
             // Photos get their pictures from the photo thumbnails, and are never fingerprinted.
-            let pending: Vec<crate::home::VideoEntry> = data
+            let mut pending: Vec<crate::home::VideoEntry> = data
                 .all_entries_mut()
                 .filter(|e| e.thumbnail.is_none() && e.kind == crate::photo::EntryKind::Video)
                 .map(|e| e.clone())
                 .collect();
             // Videos whose picture is made already but whose length is not known (never
             // opened): the length badge needs a look into the file.
-            let unmeasured: Vec<PathBuf> = data
+            let mut unmeasured: Vec<PathBuf> = data
                 .all_entries_mut()
                 .filter(|e| {
                     e.thumbnail.is_some()
@@ -87,7 +92,7 @@ impl App {
                         .map(|c| (i, c.clone()))
                 })
                 .collect();
-            let scan = (std::mem::take(&mut data.photo_todo), data.photo_dir.clone());
+            let mut scan = (std::mem::take(&mut data.photo_todo), data.photo_dir.clone());
             {
                 let mut home = slot.locked();
                 if !latest() {
@@ -97,6 +102,42 @@ impl App {
                 *home = data;
             }
             notify::tick(&ui);
+            // The tree below the folder is read into the page as it is found, and what is to be
+            // made of it (pictures, lengths, the photo scan) is worked out once it is in.
+            if let crate::home::Page::Folder(dir) = &page
+                && flat
+            {
+                let stream = super::flat::Stream {
+                    lib: &lib,
+                    slot: &slot,
+                    ui: &ui,
+                    dir,
+                    chip,
+                    sort,
+                };
+                let Some(found) = super::flat::stream(&stream, &latest) else {
+                    return;
+                };
+                scan = found;
+                let home = slot.locked();
+                pending = home
+                    .page_videos
+                    .iter()
+                    .filter(|e| e.thumbnail.is_none() && e.kind == crate::photo::EntryKind::Video)
+                    .take(super::flat::VIDEO_PICTURES)
+                    .cloned()
+                    .collect();
+                unmeasured = home
+                    .page_videos
+                    .iter()
+                    .filter(|e| {
+                        e.thumbnail.is_some()
+                            && e.duration.is_none()
+                            && e.kind == crate::photo::EntryKind::Video
+                    })
+                    .map(|e| e.path.clone())
+                    .collect();
+            }
             // The photos the library has no record of yet are read in the background: the page
             // is up already, and a removable volume is read only for the page the user opened.
             if let crate::home::Page::Folder(dir) = &page
@@ -107,7 +148,7 @@ impl App {
                     dir,
                     scan,
                     (&opted, page_dir.clone()),
-                    scan_dir.clone(),
+                    (scan_dir.clone(), scan_flat.clone(), flat),
                     ui.clone(),
                 );
             }
@@ -118,7 +159,8 @@ impl App {
                 Ok(n) => pruned = n,
                 Err(e) => tracing::warn!("prune_mismatched_paths: {e}"),
             });
-            if pruned > 0 {
+            // (A flat page keeps what the walk gave it: it has no Home data to refresh.)
+            if pruned > 0 && !flat {
                 tracing::info!("forgot {pruned} paths recorded for the wrong media");
                 let mut again = crate::home::HomeData::load(&lib, &page, sort, tidy, kinds);
                 let mut home = slot.locked();
@@ -169,7 +211,10 @@ impl App {
                 }
                 notify::tick(&ui);
             }
-            for mut entry in pending {
+            let mut shown_at = Instant::now();
+            let last = pending.len().saturating_sub(1);
+            for (n, mut entry) in pending.into_iter().enumerate() {
+                let at_end = n == last;
                 // Not a file on a removable volume the user did not ask for, nor one being
                 // ejected: its fingerprint and thumbnail would read it.
                 if !crate::volumes::allowed_on_page(&entry.path, &opted, page_dir.as_deref()) {
@@ -194,7 +239,12 @@ impl App {
                     }
                     home.version += 1;
                 }
-                notify::tick(&ui);
+                // Every change rebuilds the cards of the whole list: a tree of thousands is
+                // told a few times a second, and at the end.
+                if !flat || at_end || shown_at.elapsed() >= LENGTH_TICK {
+                    shown_at = Instant::now();
+                    notify::tick(&ui);
+                }
             }
             // The lengths come last: the pictures are what a page is waited for.
             let mut shown = Instant::now();
@@ -637,9 +687,16 @@ fn submit_photo_scan(
     dir: &Path,
     scan: (Vec<crate::photo::scan::PhotoFile>, PathBuf),
     gate: (&[PathBuf], Option<PathBuf>),
-    current_dir: std::sync::Arc<std::sync::Mutex<Option<PathBuf>>>,
+    current: (
+        std::sync::Arc<std::sync::Mutex<Option<PathBuf>>>,
+        std::sync::Arc<std::sync::atomic::AtomicBool>,
+        bool,
+    ),
     ui: slint::Weak<crate::AppWindow>,
 ) {
+    // `flat`: the files lie anywhere below the folder, and the scan goes on only while the page
+    // still lists the folder that way (and a scan of the folder alone, only while it does not).
+    let (current_dir, page_flat, flat) = current;
     let (files, real) = scan;
     let (opted, page_dir) = (gate.0.to_vec(), gate.1);
     let (dir_now, dir_done) = (dir.to_path_buf(), dir.to_path_buf());
@@ -647,8 +704,12 @@ fn submit_photo_scan(
         lib: lib.clone(),
         dir: real,
         files,
+        tree: flat.then(|| dir.to_path_buf()),
         allowed: Box::new(move |p| crate::volumes::allowed_on_page(p, &opted, page_dir.as_deref())),
-        current: Box::new(move || current_dir.locked().as_deref() == Some(dir_now.as_path())),
+        current: Box::new(move || {
+            current_dir.locked().as_deref() == Some(dir_now.as_path())
+                && page_flat.load(std::sync::atomic::Ordering::Acquire) == flat
+        }),
         done: Box::new(move |written| {
             if written == 0 {
                 return;

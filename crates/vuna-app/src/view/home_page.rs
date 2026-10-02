@@ -118,6 +118,10 @@ pub(super) fn sync_history(app: &App) {
     if ui.get_folder_present() != present_number {
         ui.set_folder_present(present_number);
     }
+    let include = matches!(&app.page, Page::Folder(dir) if app.include_subfolders(dir));
+    if ui.get_include_subfolders() != include {
+        ui.set_include_subfolders(include);
+    }
     let library_photos = matches!(app.page, Page::Library) && kinds.has_images();
     if ui.get_library_photos() != library_photos {
         ui.set_library_photos(library_photos);
@@ -170,7 +174,12 @@ pub(super) fn sync_history(app: &App) {
     drop(images);
     // Before the page's models change: the cards that went away fade out from copies.
     photo_grid::set_items(app, &ui, items);
-    let photo_hint = if on_folder { home.photo_hint as i32 } else { 0 };
+    // The reading of the tree below the folder, for the page that lists it (D-132).
+    let flat_info = home.flat.filter(|_| on_folder);
+    let photo_hint = match flat_info {
+        None if on_folder => home.photo_hint as i32,
+        _ => 0,
+    };
     let identity = page_identity(app, &home);
     let suggested = home
         .suggested
@@ -207,6 +216,27 @@ pub(super) fn sync_history(app: &App) {
     }
     if ui.get_photo_hint() != photo_hint {
         ui.set_photo_hint(photo_hint);
+    }
+    let (flat_state, flat_count, flat_limit) = match flat_info {
+        None => (0, 0, 0),
+        Some(f) => (
+            match (f.reading, f.capped) {
+                (true, _) => 1,
+                (false, true) => 3,
+                (false, false) => 2,
+            },
+            f.found as i32,
+            f.limit as i32,
+        ),
+    };
+    if ui.get_flat_state() != flat_state {
+        ui.set_flat_state(flat_state);
+    }
+    if ui.get_flat_count() != flat_count {
+        ui.set_flat_count(flat_count);
+    }
+    if ui.get_flat_limit() != flat_limit {
+        ui.set_flat_limit(flat_limit);
     }
     // The cards were rebuilt, so the tiles and what is in view may be others: place them, and ask
     // for the pictures again. A page that shows no photos holds no pictures.
@@ -285,16 +315,34 @@ fn build_cards(
         Page::Folder(_) if loaded => home.page_videos.iter().filter(|e| e.not_interested).count(),
         _ => 0,
     } as i32;
+    // A listing that includes the subfolders says where each file is.
+    let flat = loaded && matches!(app.page, Page::Folder(_)) && home.flat.is_some();
     let page_videos: Vec<RecentItem> = home
         .page_videos
         .iter()
         .filter(|_| loaded)
         .map(|e| {
+            let caption = if flat {
+                crate::folder::flat::caption(&e.folder)
+            } else {
+                String::new()
+            };
+            let rel = if flat {
+                crate::folder::flat::relative_name(&e.folder, &crate::folder::file_name(&e.path))
+            } else {
+                String::new()
+            };
             // A photo's card has no resume point, length or progress: only what it is.
             if e.kind == EntryKind::Photo {
-                return photo_grid::card(photos, e, String::new());
+                let mut item = photo_grid::card(photos, e, caption);
+                item.rel = rel.into();
+                return item;
             }
             let d = match (&app.page, e.resume) {
+                (Page::Folder(_), Some(t)) if flat && !caption.is_empty() => {
+                    format!("{caption} · {}", resume_text(strings, t))
+                }
+                (Page::Folder(_), None) if flat => caption,
                 // Search results say where each one is (and where it was left off).
                 (Page::Search(..), Some(t)) => {
                     format!("{} · {}", e.folder, resume_text(strings, t))
@@ -306,7 +354,9 @@ fn build_cards(
                 }
                 _ => String::new(),
             };
-            card(images, e, d)
+            let mut item = card(images, e, d);
+            item.rel = rel.into();
+            item
         })
         .collect();
     Cards {

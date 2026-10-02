@@ -54,12 +54,24 @@ pub struct Plan {
 /// [`DEVICE_THUMBS`] a request: a camera card of thousands is read as it is scrolled, not all at
 /// once. A picture the window already holds is not asked for again (scrolling by a row does not
 /// read and decode the twenty on screen once more).
+#[cfg(test)]
 pub fn plan_requests(list: &[VideoEntry], visible: Range<usize>, gate: &Gate<'_>) -> Plan {
+    plan_requests_warming(list, visible, gate, WARM_CAP)
+}
+
+/// [`plan_requests`] with the number of cards of the rest of the folder that are made into the
+/// disk cache (0 while a list is still being read: it changes under the plan).
+pub fn plan_requests_warming(
+    list: &[VideoEntry],
+    visible: Range<usize>,
+    gate: &Gate<'_>,
+    warm: usize,
+) -> Plan {
     use grid::{Tier, priorities};
     let near = (visible.len() * 2).max(12);
     let mut on_device = 0;
     let mut plan = Plan::default();
-    for (i, tier) in priorities(list.len(), visible, near, WARM_CAP) {
+    for (i, tier) in priorities(list.len(), visible, near, warm) {
         let e = &list[i];
         if e.kind != EntryKind::Photo {
             continue;

@@ -54,6 +54,14 @@ export component FolderPage inherits VerticalLayout {
     in property <length> photo-section-height;
     in property <[RecentItem]> photo-ghosts;
     in property <bool> photo-names;
+    // The page lists the folders below too (D-132): the choice, and how the reading of the tree
+    // stands (0 not flat, 1 reading, 2 done, 3 done and cut at `flat-limit`), with the number of
+    // files found so far.
+    in property <bool> include-subfolders;
+    in property <int> flat-state;
+    in property <int> flat-count;
+    in property <int> flat-limit;
+    callback toggle-include-subfolders;
     in property <length> view-top;
     in property <length> view-height;
     callback set-kinds(int);
@@ -133,7 +141,7 @@ export component FolderPage inherits VerticalLayout {
         }
         // Which kinds, the order and the size of the thumbnails. Without two kinds to choose
         // between, or anything to order or size, there is nothing to put here.
-        if root.folder-present == 3 || root.page-videos.length > 0: FolderToolbar {
+        if root.folder-present == 3 || root.page-videos.length > 0 || root.page-folders.length > 0 || root.include-subfolders: FolderToolbar {
             kinds: root.folder-kinds;
             present: root.folder-present;
             count: root.page-videos.length - root.page-hidden;
@@ -141,6 +149,10 @@ export component FolderPage inherits VerticalLayout {
             base-sort: root.folder-base-sort;
             thumb-level: root.thumb-level;
             photo-names: root.photo-names;
+            include-subfolders: root.include-subfolders;
+            toggle-include-subfolders => {
+                root.toggle-include-subfolders();
+            }
             set-kinds(k) => {
                 root.set-kinds(k);
             }
@@ -153,6 +165,19 @@ export component FolderPage inherits VerticalLayout {
             set-thumb-level(l) => {
                 root.set-thumb-level(l);
             }
+        }
+        // The reading of the tree below, quietly; and the limit, once it was hit.
+        if root.flat-state == 1: Text {
+            text: @tr("Reading the subfolders, {} files so far", root.flat-count);
+            color: Theme.text-muted;
+            font-size: Theme.font-label;
+            overflow: elide;
+        }
+        if root.flat-state == 3: Text {
+            text: @tr("Showing the first {} files only, there are more below", root.flat-limit);
+            color: Theme.text-muted;
+            font-size: Theme.font-label;
+            wrap: word-wrap;
         }
         // A folder that shows only videos has photos in it: say so, once, quietly.
         if root.folder-kinds == 1 && root.photo-hint > 0 && root.page-videos.length > 0: HorizontalLayout {
@@ -209,7 +234,7 @@ export component FolderPage inherits VerticalLayout {
         }
         // Nothing of the kinds chosen. The choice is kept for every folder, so a folder that has
         // only the other kind says so, and the way back to everything is right here.
-        if !root.page-loading && root.page-videos.length == 0 && root.page-folders.length == 0: VerticalLayout {
+        if !root.page-loading && root.flat-state != 1 && root.page-videos.length == 0 && root.page-folders.length == 0: VerticalLayout {
             spacing: Theme.gap-l;
             padding-top: Theme.gap-xl;
             Text {

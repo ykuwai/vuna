@@ -2743,3 +2743,15 @@ msgstr "写真をごみ箱に移しました"
 msgctxt "Strings"
 msgid "The photo could not be moved to the trash. It stays where it is."
 msgstr "写真をごみ箱に移せませんでした。元の場所に残っています。"
+
+msgctxt "FolderToolbar"
+msgid "Include subfolders"
+msgstr "サブフォルダも含める"
+
+msgctxt "FolderPage"
+msgid "Reading the subfolders, {} files so far"
+msgstr "サブフォルダを読み込み中（{} 件）"
+
+msgctxt "FolderPage"
+msgid "Showing the first {} files only, there are more below"
+msgstr "先頭の {} 件だけを表示しています。これより下にもファイルがあります"
