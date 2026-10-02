@@ -129,7 +129,9 @@ impl App {
     /// folder), once the folder was read.
     pub fn media_kinds_with(&self, home: &crate::home::HomeData) -> MediaKinds {
         match &self.page {
-            Page::Folder(_) if home.page == self.page => self.media_filter().shown_in(home.present),
+            Page::Folder(_) if home.page == self.page => self
+                .media_filter()
+                .effective(home.present, home.present_complete),
             Page::Folder(_) => self.media_filter(),
             _ => self.requested_kinds(),
         }

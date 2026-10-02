@@ -88,6 +88,31 @@ struct Cached {
     at: Instant,
     found: MediaKinds,
     complete: bool,
+    /// Files of each kind in the whole subtree; only meaningful when `complete`.
+    videos: usize,
+    photos: usize,
+}
+
+/// What a whole-subtree census of a folder found (see [`Scanner::census_below`]).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Below {
+    /// The kinds seen, in the folder itself and anywhere below it, as far as the search got.
+    pub kinds: MediaKinds,
+    /// Videos and photos in the whole subtree. Exact only when `complete`.
+    pub videos: usize,
+    pub photos: usize,
+    /// The whole subtree was seen: the kinds not in `kinds` are absent and the counts are exact.
+    /// Otherwise a bound ran out (or the folder cannot be read) and the answer is partial.
+    pub complete: bool,
+}
+
+/// What one search saw.
+struct Seen {
+    answer: Media,
+    found: MediaKinds,
+    complete: bool,
+    videos: usize,
+    photos: usize,
 }
 
 pub struct Scanner {
@@ -254,21 +279,68 @@ impl Scanner {
             return hit;
         }
         self.searches.fetch_add(1, Ordering::Relaxed);
-        let (answer, found, complete) = self.search(dir, kinds, deadline);
+        let seen = self.search(dir, kinds, deadline);
+        let answer = seen.answer;
+        self.remember(dir, modified, seen);
+        answer
+    }
+
+    fn remember(&self, dir: &Path, modified: Option<SystemTime>, seen: Seen) {
         if let Some(modified) = modified
-            && (complete || !found.is_empty())
+            && (seen.complete || !seen.found.is_empty())
         {
             self.cache.lock().unwrap_or_else(|e| e.into_inner()).insert(
                 dir.to_path_buf(),
                 Cached {
                     modified,
                     at: Instant::now(),
-                    found,
-                    complete,
+                    found: seen.found,
+                    complete: seen.complete,
+                    videos: seen.videos,
+                    photos: seen.photos,
                 },
             );
         }
-        answer
+    }
+
+    /// Which kinds lie in `dir` or below it, and how many of each, reading the whole subtree
+    /// within the limits and before `deadline` (an early-out search would not know the other
+    /// kind). A bound that runs out gives a partial answer (`complete` false), which callers
+    /// treat as unknown. Cached like [`Scanner::media_below`].
+    pub fn census_below(&self, dir: &Path, deadline: Instant) -> Below {
+        if !scan_allowed(dir) {
+            return Below::default();
+        }
+        let modified = std::fs::metadata(dir).and_then(|m| m.modified()).ok();
+        if let Some(modified) = modified
+            && let Some(hit) = self.cached_census(dir, modified)
+        {
+            return hit;
+        }
+        self.searches.fetch_add(1, Ordering::Relaxed);
+        let seen = self.search(dir, MediaKinds::NONE, deadline);
+        let below = Below {
+            kinds: seen.found,
+            videos: seen.videos,
+            photos: seen.photos,
+            complete: seen.complete,
+        };
+        self.remember(dir, modified, seen);
+        below
+    }
+
+    fn cached_census(&self, dir: &Path, modified: SystemTime) -> Option<Below> {
+        let cache = self.cache.lock().unwrap_or_else(|e| e.into_inner());
+        let c = cache.get(dir)?;
+        if c.modified != modified || c.at.elapsed() >= self.limits.ttl || !c.complete {
+            return None;
+        }
+        Some(Below {
+            kinds: c.found,
+            videos: c.videos,
+            photos: c.photos,
+            complete: true,
+        })
     }
 
     fn cached(&self, dir: &Path, modified: SystemTime, kinds: MediaKinds) -> Option<Media> {
@@ -292,22 +364,28 @@ impl Scanner {
         self.searches.load(Ordering::Relaxed)
     }
 
-    /// Breadth first, so the shallow media is found first; stops at the first file of `kinds`.
-    /// Gives the answer, every kind seen on the way, and whether the whole subtree was seen.
-    fn search(
-        &self,
-        root: &Path,
-        kinds: MediaKinds,
-        deadline: Instant,
-    ) -> (Media, MediaKinds, bool) {
+    /// Breadth first, so the shallow media is found first; stops at the first file of `kinds`
+    /// (with `kinds` empty it reads the whole subtree and counts). Gives the answer, every kind
+    /// seen on the way, and whether the whole subtree was seen.
+    fn search(&self, root: &Path, kinds: MediaKinds, deadline: Instant) -> Seen {
         let deadline = deadline.min(Instant::now() + self.limits.time);
         let mut queue = VecDeque::from([(root.to_path_buf(), 0usize)]);
         let mut read = 0usize;
-        let mut found = MediaKinds::NONE;
+        let mut seen = Seen {
+            answer: Media::No,
+            found: MediaKinds::NONE,
+            complete: true,
+            videos: 0,
+            photos: 0,
+        };
         let mut unexplored = false;
         while let Some((dir, depth)) = queue.pop_front() {
             if Instant::now() >= deadline {
-                return (Media::Unknown, found, false);
+                return Seen {
+                    answer: Media::Unknown,
+                    complete: false,
+                    ..seen
+                };
             }
             let Ok(entries) = std::fs::read_dir(&dir) else {
                 continue;
@@ -315,16 +393,30 @@ impl Scanner {
             for entry in entries.filter_map(|e| e.ok()) {
                 read += 1;
                 if read > self.limits.entries {
-                    return (Media::Unknown, found, false);
+                    return Seen {
+                        answer: Media::Unknown,
+                        complete: false,
+                        ..seen
+                    };
                 }
                 let Ok(kind) = entry.file_type() else {
                     continue;
                 };
                 if kind.is_file() {
                     if let Some(k) = MediaKind::of(&entry.path()) {
-                        found = found.union(MediaKinds::of(k));
-                        if kinds.overlaps(found) {
-                            return (Media::Yes, found, false);
+                        seen.found = seen.found.union(MediaKinds::of(k));
+                        match k {
+                            MediaKind::Video => seen.videos += 1,
+                            MediaKind::Image => seen.photos += 1,
+                            #[cfg(test)]
+                            MediaKind::Probe => {}
+                        }
+                        if kinds.overlaps(seen.found) {
+                            return Seen {
+                                answer: Media::Yes,
+                                complete: false,
+                                ..seen
+                            };
                         }
                     }
                 } else if kind.is_dir() {
@@ -341,9 +433,13 @@ impl Scanner {
             }
         }
         if unexplored {
-            (Media::Unknown, found, false)
+            Seen {
+                answer: Media::Unknown,
+                complete: false,
+                ..seen
+            }
         } else {
-            (Media::No, found, true)
+            seen
         }
     }
 
@@ -508,6 +604,61 @@ mod tests {
         // "mixed" has two branches, so the chain stops there and it shows two folders.
         assert_eq!(entries[2].deepest, tmp.path().join("mixed"));
         assert_eq!(entries[2].folders, 2);
+    }
+
+    #[test]
+    fn a_census_counts_both_kinds_below_a_folder_and_is_cached() {
+        let tmp = tempfile::tempdir().unwrap();
+        let r = tmp.path();
+        touch(&r.join("input/a.jpg"));
+        touch(&r.join("input/b.jpg"));
+        touch(&r.join("output/2024/x.mp4"));
+        touch(&r.join("output/2024/y.mp4"));
+        touch(&r.join("output/2024/z.mp4"));
+        touch(&r.join("output/notes.txt"));
+        touch(&r.join(".hidden/h.mp4"));
+        let scanner = Scanner::new(Limits::default());
+        let root = scanner.census_below(r, far());
+        assert!(root.complete);
+        assert_eq!(root.kinds, MediaKinds::ALL_VISUAL);
+        assert_eq!((root.videos, root.photos), (3, 2));
+        let output = scanner.census_below(&r.join("output"), far());
+        assert_eq!(output.kinds, MediaKinds::VIDEO);
+        assert_eq!((output.videos, output.photos), (3, 0));
+        let before = scanner.searches();
+        assert_eq!(scanner.census_below(r, far()), root);
+        assert_eq!(scanner.searches(), before, "answered from memory");
+        // The early-out search of one kind does not poison the census with partial counts.
+        let fresh = Scanner::new(Limits::default());
+        assert_eq!(fresh.media_below(r, V, far()), Media::Yes);
+        let full = fresh.census_below(r, far());
+        assert!(full.complete);
+        assert_eq!((full.videos, full.photos), (3, 2));
+    }
+
+    #[test]
+    fn a_census_that_runs_out_of_bounds_is_partial_and_says_so() {
+        let tmp = tempfile::tempdir().unwrap();
+        let r = tmp.path();
+        touch(&r.join("a/b/c/deep.mp4"));
+        touch(&r.join("top.jpg"));
+        let shallow = Scanner::new(Limits {
+            depth: 1,
+            ..Limits::default()
+        });
+        let c = shallow.census_below(r, far());
+        assert!(!c.complete, "the video lies below the depth limit");
+        assert_eq!(c.kinds, MediaKinds::IMAGE);
+        let few = Scanner::new(Limits {
+            entries: 1,
+            ..Limits::default()
+        });
+        assert!(!few.census_below(r, far()).complete);
+        // Out of time before a single folder was read: nothing is claimed.
+        let late = Scanner::new(Limits::default()).census_below(r, Instant::now());
+        assert!(!late.complete && late.kinds.is_empty());
+        // A partial answer is not reused as a complete one.
+        assert!(!shallow.census_below(r, far()).complete);
     }
 
     #[test]

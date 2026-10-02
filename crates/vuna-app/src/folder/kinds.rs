@@ -154,6 +154,33 @@ impl MediaKinds {
         }
     }
 
+    /// What a folder page shows, given the chip choice `self` and the kinds the folder holds
+    /// directly or anywhere below it (`present`). With `complete` the whole subtree was seen,
+    /// so a folder of one kind shows that kind. Otherwise `present` is only what was found so
+    /// far: a choice that finds nothing of it still shows everything, and a choice that finds
+    /// something is kept. Either way a stale choice never gives an empty-looking page.
+    pub fn effective(self, present: MediaKinds, complete: bool) -> MediaKinds {
+        if complete {
+            self.shown_in(present)
+        } else if present.is_empty() || self.overlaps(present) {
+            self
+        } else {
+            MediaKinds::ALL_VISUAL
+        }
+    }
+
+    /// The set made of the kinds that have a non-zero count.
+    pub fn from_counts(videos: usize, photos: usize) -> MediaKinds {
+        let mut kinds = MediaKinds::NONE;
+        if videos > 0 {
+            kinds = kinds.union(MediaKinds::VIDEO);
+        }
+        if photos > 0 {
+            kinds = kinds.union(MediaKinds::IMAGE);
+        }
+        kinds
+    }
+
     /// The extensions of these kinds, for a file dialog's filter.
     pub fn extensions(self) -> Vec<&'static str> {
         MediaKind::real()
@@ -214,6 +241,39 @@ mod tests {
             assert_eq!(chip.shown_in(all), chip);
             assert_eq!(chip.shown_in(MediaKinds::NONE), chip);
         }
+    }
+
+    #[test]
+    fn a_stale_choice_never_empties_a_page() {
+        let (v, i, all, none) = (
+            MediaKinds::VIDEO,
+            MediaKinds::IMAGE,
+            MediaKinds::ALL_VISUAL,
+            MediaKinds::NONE,
+        );
+        // The whole subtree seen: one kind shows that kind, both follow the chip.
+        for chip in [v, i, all] {
+            assert_eq!(chip.effective(v, true), v);
+            assert_eq!(chip.effective(i, true), i);
+            assert_eq!(chip.effective(all, true), chip);
+            assert_eq!(chip.effective(none, true), chip);
+        }
+        // Only part of the subtree seen: a choice that found something is kept, one that found
+        // nothing shows everything instead of an empty page, and nothing found yet is no reason
+        // to change the choice.
+        assert_eq!(i.effective(v, false), all);
+        assert_eq!(v.effective(v, false), v);
+        assert_eq!(all.effective(v, false), all);
+        assert_eq!(i.effective(none, false), i);
+        assert_eq!(i.effective(all, false), i);
+    }
+
+    #[test]
+    fn kinds_from_counts() {
+        assert_eq!(MediaKinds::from_counts(0, 0), MediaKinds::NONE);
+        assert_eq!(MediaKinds::from_counts(3, 0), MediaKinds::VIDEO);
+        assert_eq!(MediaKinds::from_counts(0, 2), MediaKinds::IMAGE);
+        assert_eq!(MediaKinds::from_counts(1, 1), MediaKinds::ALL_VISUAL);
     }
 
     #[test]

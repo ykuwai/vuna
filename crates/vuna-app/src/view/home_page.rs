@@ -390,11 +390,20 @@ fn build_page_tiles(
         .filter(|_| loaded)
         .map(|f| {
             let cover = f.cover.as_ref().map(|e| card(images, e, String::new()));
-            // What the folder holds directly: its videos, or only photos if it has no video.
-            let own = if f.videos > 0 {
-                Some(count_text(f.videos, &videos_unit))
-            } else if f.photos > 0 {
-                Some(count_text(f.photos, &photos_unit))
+            // What the folder holds: both kinds named when it has both, else the count of the
+            // one it has. The whole subtree counts when it was read (a folder whose files are
+            // all deeper), else only what lies directly in it.
+            let (videos, photos) = f.below.unwrap_or((f.videos, f.photos));
+            let own = if videos > 0 && photos > 0 {
+                Some(format!(
+                    "{} {videos} / {} {photos}",
+                    strings.get_kind_videos(),
+                    strings.get_kind_photos()
+                ))
+            } else if videos > 0 {
+                Some(count_text(videos, &videos_unit))
+            } else if photos > 0 {
+                Some(count_text(photos, &photos_unit))
             } else {
                 None
             };

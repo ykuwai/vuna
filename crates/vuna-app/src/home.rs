@@ -267,6 +267,9 @@ pub struct SubfolderEntry {
     /// Photos directly in the folder, counted only while the page shows photos.
     pub photos: usize,
     pub cover: Option<VideoEntry>,
+    /// Videos and photos in the whole subtree, when the census finished within its bounds (so
+    /// a folder whose files are all deeper still says what it holds). `None` while unknown.
+    pub below: Option<(usize, usize)>,
     /// Whether `videos` and `cover` were read. A folder page on a removable volume reads only
     /// the first [`DEVICE_TILE_LIMIT`] subfolders, so a slow drive with hundreds of folders
     /// stays quick (D-085); the others are listed by name.
@@ -326,8 +329,11 @@ pub struct HomeData {
     /// that says so). 0 when photos are not handled or there are none.
     pub photo_hint: usize,
     /// A folder page: the kinds the folder holds directly, by name (none for other pages). The
-    /// chips offer a kind only if it is here.
+    /// chips offer a kind only if it is here. It counts what lies below the folder too, as far
+    /// as the bounded census got (`present_complete`).
     pub present: MediaKinds,
+    /// The census behind `present` saw the whole subtree, so a kind not in it is absent.
+    pub present_complete: bool,
     /// A folder page that lists the folders below it too: how far the reading is. `None` for
     /// every other page.
     pub flat: Option<FlatState>,
@@ -369,30 +375,35 @@ impl HomeData {
         // A folder page offers, and shows, only the kinds the folder holds (a stored chip choice
         // never empties a folder of one kind). Its subfolder tiles follow the chip only where
         // the folder holds both.
-        let (present, kinds, tile_kinds, photo_hint) = match page {
+        let page_deadline = Instant::now() + PAGE_SCAN_TIME;
+        let (present, present_complete, kinds, tile_kinds, photo_hint) = match page {
             Page::Folder(dir) => {
                 let (videos, photos) = crate::photo::scan::census(dir);
-                let present = [
-                    (videos > 0, MediaKinds::VIDEO),
-                    (photos > 0, MediaKinds::IMAGE),
-                ]
-                .into_iter()
-                .filter(|(on, _)| *on)
-                .fold(MediaKinds::NONE, |all, (_, k)| all.union(k));
-                let shown = kinds.shown_in(present);
+                let direct = MediaKinds::from_counts(videos, photos);
+                // A folder with both kinds of its own needs no look below; any other may hold
+                // the rest deeper (a root with an "input" and an "output" folder).
+                let (below, complete) = if direct == MediaKinds::ALL_VISUAL {
+                    (direct, true)
+                } else {
+                    let c = media_tree::shared().census_below(dir, page_deadline);
+                    (c.kinds, c.complete)
+                };
+                let present = direct.union(below);
+                let shown = kinds.effective(present, complete);
                 let tiles = if present == MediaKinds::ALL_VISUAL || present.is_empty() {
-                    kinds
+                    shown
                 } else {
                     MediaKinds::ALL_VISUAL
                 };
                 (
                     present,
+                    complete,
                     shown,
                     tiles,
                     if shown.has_images() { 0 } else { photos },
                 )
             }
-            _ => (MediaKinds::NONE, kinds, kinds, 0),
+            _ => (MediaKinds::NONE, false, kinds, kinds, 0),
         };
         let sort = sort.within(kinds);
         let recent = known_entries(
@@ -531,7 +542,7 @@ impl HomeData {
                 // Judged here, before the page is delivered, so its tiles do not jump around:
                 // a folder that holds a video of its own needs no search, and a search is
                 // bounded, and the whole page has a time budget too (see `media_tree`).
-                let deadline = Instant::now() + PAGE_SCAN_TIME;
+                let deadline = page_deadline;
                 let removable = crate::volumes::is_removable_path(dir);
                 media_tree::page_entries(dir, tidy, tile_kinds, deadline)
                     .into_iter()
@@ -544,6 +555,7 @@ impl HomeData {
                                 photos: 0,
                                 folders: chain.folders,
                                 cover: None,
+                                below: None,
                                 path: chain.deepest,
                                 counted: false,
                             };
@@ -566,12 +578,14 @@ impl HomeData {
                         let cover = cover
                             .map(|p| file_entry(p))
                             .or_else(|| first_photo.map(photo_cover));
+                        let census = media_tree::shared().census_below(&chain.deepest, deadline);
                         SubfolderEntry {
                             name: chain.label(TILE_LABEL_WIDTH),
                             videos: videos.len(),
                             photos,
                             folders: chain.folders,
                             cover,
+                            below: census.complete.then_some((census.videos, census.photos)),
                             path: chain.deepest,
                             counted: true,
                         }
@@ -600,6 +614,7 @@ impl HomeData {
             photo_dir,
             photo_hint,
             present,
+            present_complete,
             flat: flat.then(|| FlatState {
                 reading: true,
                 limit: match page {
@@ -869,6 +884,7 @@ fn photo_folder_tiles(
             photos: 0,
             folders: chain.folders,
             cover,
+            below: None,
             // Without a count there is nothing to say yet.
             counted: count > 0,
             path: chain.deepest,
@@ -1450,9 +1466,17 @@ mod tests {
         assert_eq!(cover.kind, EntryKind::Photo);
         assert!(cover.path.ends_with("p01.jpg"));
         assert!(cover.photo.size > 0 && cover.thumbnail.is_none());
-        // Where only videos are shown, a folder of photos is not listed at all.
+        // A root that holds only photos lists the folder whatever the chip says: the stored
+        // choice must not empty the page.
+        let stale = HomeData::load(&lib, &page, FolderSort::Name, true, MediaKinds::VIDEO);
+        assert_eq!(stale.page_folders.len(), 1);
+        // Once a sibling holds videos both kinds are present, and the video chip leaves the
+        // folder of photos out.
+        std::fs::create_dir_all(root.join("clips")).unwrap();
+        std::fs::write(root.join("clips/a.mp4"), b"x").unwrap();
+        media_tree::shared().forget_all();
         let videos = HomeData::load(&lib, &page, FolderSort::Name, true, MediaKinds::VIDEO);
-        assert!(videos.page_folders.is_empty());
+        assert_eq!(tile_names(&videos), ["clips"]);
     }
 
     #[test]
@@ -1649,15 +1673,112 @@ mod tests {
         let tmp = tempfile::tempdir().unwrap();
         let root = canonical(tmp.path());
         let lib = Library::open(&root.join("library.sqlite3")).unwrap();
-        // The folder holds a video of its own and a subfolder that holds only photos.
+        // The folder holds a video of its own and a subfolder that holds only photos: both
+        // kinds are present (below counts), the chip decides, and the photo folder stays
+        // listed.
         std::fs::write(root.join("own.mp4"), b"x").unwrap();
         let pics = photo_folder(&root, 3, 0);
         let page = Page::Folder(root.clone());
         let data = HomeData::load(&lib, &page, FolderSort::Name, true, MediaKinds::IMAGE);
-        assert_eq!(data.present, MediaKinds::VIDEO);
-        assert_eq!(names(&data), ["own.mp4"]);
+        assert_eq!(data.present, MediaKinds::ALL_VISUAL);
+        assert!(data.present_complete);
+        assert!(names(&data).is_empty(), "the chip is on photos");
         assert_eq!(data.page_folders.len(), 1);
         assert_eq!(data.page_folders[0].path, pics);
+        let all = HomeData::load(&lib, &page, FolderSort::Name, true, MediaKinds::ALL_VISUAL);
+        assert_eq!(names(&all), ["own.mp4"]);
+    }
+
+    /// `input` of photos beside `output` of videos, files either directly in them or one level
+    /// further (`nested`), under a root with no files of its own.
+    fn input_and_output(root: &Path, nested: bool) -> PathBuf {
+        let top = root.join("ROOT");
+        std::fs::create_dir_all(top.join("input")).unwrap();
+        for i in 1..=4 {
+            std::fs::write(top.join("input").join(format!("p{i}.jpg")), b"x").unwrap();
+        }
+        let out = if nested {
+            top.join("output/2024")
+        } else {
+            top.join("output")
+        };
+        std::fs::create_dir_all(&out).unwrap();
+        for i in 1..=3 {
+            std::fs::write(out.join(format!("v{i}.mp4")), b"x").unwrap();
+        }
+        top
+    }
+
+    fn tile_names(data: &HomeData) -> Vec<String> {
+        data.page_folders
+            .iter()
+            .map(|t| t.name.replace(" / ", "/"))
+            .collect()
+    }
+
+    #[test]
+    fn a_root_holding_photos_in_one_folder_and_videos_in_another_offers_both_chips() {
+        for nested in [false, true] {
+            let tmp = tempfile::tempdir().unwrap();
+            let root = canonical(tmp.path());
+            let lib = Library::open(&root.join("library.sqlite3")).unwrap();
+            let top = input_and_output(&root, nested);
+            let page = Page::Folder(top.clone());
+            let out_name = if nested { "output/2024" } else { "output" };
+            for (chip, tiles) in [
+                (MediaKinds::ALL_VISUAL, vec!["input", out_name]),
+                (MediaKinds::IMAGE, vec!["input"]),
+                (MediaKinds::VIDEO, vec![out_name]),
+            ] {
+                let data = HomeData::load(&lib, &page, FolderSort::Name, true, chip);
+                assert_eq!(data.present, MediaKinds::ALL_VISUAL, "{nested} {chip:?}");
+                assert!(data.present_complete);
+                assert_eq!(tile_names(&data), tiles, "{nested} {chip:?}");
+                assert_eq!(
+                    chip.effective(data.present, data.present_complete),
+                    chip,
+                    "the chip is honoured where both kinds are below"
+                );
+            }
+            // The tiles say what each holds, even when the files are one level deeper.
+            let data = HomeData::load(&lib, &page, FolderSort::Name, true, MediaKinds::ALL_VISUAL);
+            assert_eq!(data.page_folders[0].below, Some((0, 4)));
+            assert_eq!(data.page_folders[1].below, Some((3, 0)));
+            // With the tidy setting off every folder is listed, whatever the chip says.
+            let off = HomeData::load(&lib, &page, FolderSort::Name, false, MediaKinds::IMAGE);
+            assert_eq!(tile_names(&off), ["input", "output"]);
+        }
+    }
+
+    #[test]
+    fn a_root_whose_videos_all_lie_deeper_shows_them_whatever_the_stored_chip_is() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = canonical(tmp.path());
+        let lib = Library::open(&root.join("library.sqlite3")).unwrap();
+        let top = root.join("output");
+        std::fs::create_dir_all(top.join("2024")).unwrap();
+        std::fs::write(top.join("2024/a.mp4"), b"x").unwrap();
+        let page = Page::Folder(top.clone());
+        for chip in [MediaKinds::IMAGE, MediaKinds::VIDEO, MediaKinds::ALL_VISUAL] {
+            let data = HomeData::load(&lib, &page, FolderSort::Name, true, chip);
+            // One kind below, so no chips, and the tile leads on: not an empty page.
+            assert_eq!(data.present, MediaKinds::VIDEO, "{chip:?}");
+            assert_eq!(
+                chip.effective(data.present, data.present_complete),
+                MediaKinds::VIDEO
+            );
+            assert_eq!(tile_names(&data), ["2024"], "{chip:?}");
+            assert_eq!(data.page_folders[0].below, Some((1, 0)));
+        }
+    }
+
+    #[test]
+    fn folders_not_yet_looked_at_are_listed_not_hidden() {
+        let tmp = tempfile::tempdir().unwrap();
+        let top = input_and_output(&canonical(tmp.path()), false);
+        // A deadline that has passed leaves every folder unknown, and unknown is shown.
+        let chains = media_tree::page_entries(&top, true, MediaKinds::IMAGE, Instant::now());
+        assert_eq!(chains.len(), 2);
     }
 
     #[test]

@@ -324,12 +324,12 @@ msgid "The colors of the picture softly light the black bars around a video. Not
 msgstr "映像の色が、動画のまわりの黒い帯をやわらかく照らします。全画面では無効です。"
 
 msgctxt "Preferences"
-msgid "Hide folders without videos and combine deep folders"
-msgstr "動画のないフォルダを隠し、深い階層をまとめる"
+msgid "Hide folders without videos or photos and combine deep folders"
+msgstr "動画も写真もないフォルダを隠し、深い階層をまとめる"
 
 msgctxt "Preferences"
-msgid "Folders that hold no videos, however deep, are left out of the sidebar and the folder pages. A chain of folders with a single subfolder each shows as one entry like PRIVATE / AVCHD / BDMV / STREAM, and opening it goes to the last one."
-msgstr "どの階層にも動画がないフォルダは、サイドバーとフォルダのページに出しません。サブフォルダが1つずつ続く階層は、PRIVATE / AVCHD / BDMV / STREAM のように1行にまとめ、開くと一番奥のフォルダに移ります。"
+msgid "Folders that hold neither videos nor photos, however deep, are left out of the sidebar and the folder pages. A folder with photos only stays. A chain of folders with a single subfolder each shows as one entry like PRIVATE / AVCHD / BDMV / STREAM, and opening it goes to the last one."
+msgstr "どの階層にも動画と写真のどちらもないフォルダは、サイドバーとフォルダのページに出しません。写真だけのフォルダは残ります。サブフォルダが1つずつ続く階層は、PRIVATE / AVCHD / BDMV / STREAM のように1行にまとめ、開くと一番奥のフォルダに移ります。"
 
 msgctxt "Preferences"
 msgid "The assistant starts vuna if it isn't running."
