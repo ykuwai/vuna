@@ -74,6 +74,8 @@ pub struct Tab {
     pub details_recorded: bool,
     /// The end of this file was already acted on (queue), until playback leaves the end.
     pub end_handled: bool,
+    /// How many end holds of the player were already told to the user.
+    pub end_holds_seen: u64,
     /// Opened in the background (D-058): the file is handed to mpv paused.
     pub open_paused: bool,
     /// Where a tab opened in the background waits, until mpv loads it (its resume point).
@@ -202,6 +204,7 @@ impl Tab {
             saved_while_paused: false,
             details_recorded: false,
             end_handled: false,
+            end_holds_seen: 0,
             open_paused: false,
             waiting_at: None,
             mpv_path: None,

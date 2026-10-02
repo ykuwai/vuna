@@ -7,10 +7,12 @@ use libmpv2::events::{Event, PropertyData};
 use libmpv2::{Format, Mpv};
 use props::{apply_property, lang_matches};
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::thread::JoinHandle;
+use std::time::{Duration, Instant};
 use vuna_core::command::step_speed;
+use vuna_core::seek_end::{self, Landing};
 use vuna_core::{PlayerCommand, PlayerState, SeekTarget, TrackKind, TrackSelection};
 
 /// Properties mirrored into [`PlayerState`]. The index is the observe id.
@@ -68,7 +70,19 @@ struct Shared {
     /// No file is loaded (mpv's `idle-active`).
     idle: AtomicBool,
     shutdown: AtomicBool,
+    /// A user seek ran into the end and the video waits there (see `seek_end`).
+    end_hold: Mutex<Option<EndHold>>,
+    /// Counts the times a video was held at its end, so a poller notices a new one.
+    end_holds: AtomicU64,
     on_change: Box<dyn Fn() + Send + Sync>,
+}
+
+/// A video stopped just before its end by a seek.
+struct EndHold {
+    /// It was playing before the seek: seeking back plays it on.
+    was_playing: bool,
+    /// The hold began, or a forward press last arrived.
+    last: Instant,
 }
 
 impl Player {
@@ -118,6 +132,8 @@ impl Player {
             renderer_attached: AtomicBool::new(false),
             idle: AtomicBool::new(true),
             shutdown: AtomicBool::new(false),
+            end_hold: Mutex::new(None),
+            end_holds: AtomicU64::new(0),
             on_change: Box::new(on_change),
         });
 
@@ -182,9 +198,13 @@ impl Player {
                 );
                 Ok(())
             }
-            PlayerCommand::Play => self.set_flag_async("pause", false),
+            PlayerCommand::Play => {
+                self.shared.end_hold.lock().unwrap().take();
+                self.set_flag_async("pause", false)
+            }
             PlayerCommand::Pause => self.set_flag_async("pause", true),
             PlayerCommand::TogglePause => {
+                self.shared.end_hold.lock().unwrap().take();
                 // Like YouTube: play from the start again when the video has ended.
                 if self.shared.state().eof {
                     let _ = self.command_async(&["seek", "0", "absolute"]);
@@ -194,10 +214,7 @@ impl Player {
                 }
             }
             PlayerCommand::Stop => self.command_async(&["stop"]),
-            PlayerCommand::Seek(target) => {
-                let t = self.resolve(target);
-                self.command_async(&["seek", &format!("{t:.3}"), "absolute+exact"])
-            }
+            PlayerCommand::Seek(target) => self.seek(target),
             PlayerCommand::FrameStep { forward } => self.command_async(&[if forward {
                 "frame-step"
             } else {
@@ -232,9 +249,89 @@ impl Player {
     }
 
     /// Fast, approximate seek for dragging the seek bar. Follow it with an exact
-    /// [`PlayerCommand::Seek`] when the drag ends.
+    /// [`PlayerCommand::Seek`] when the drag ends. It stops short of the end, which the exact
+    /// seek that follows then holds at.
     pub fn scrub(&self, seconds: f64) {
+        let duration = self.shared.state().duration();
+        let seconds = if duration > 0.0 && duration.is_finite() {
+            seconds.min((duration - seek_end::END_MARGIN).max(0.0))
+        } else {
+            seconds
+        };
         let _ = self.command_async(&["seek", &format!("{seconds:.3}"), "absolute+keyframes"]);
+    }
+
+    /// A seek by the user, a key or an assistant. One that would reach the end stops just before
+    /// it and pauses there (mpv would end the file, and autoplay would move on); a seek that
+    /// lands inside leaves the hold and plays on if the video was playing before it.
+    fn seek(&self, target: SeekTarget) -> libmpv2::Result<()> {
+        let landing = {
+            let st = self.shared.state();
+            let starts: Vec<f64> = st.chapters.iter().map(|c| c.time).collect();
+            seek_end::land(target, st.position, st.duration(), &starts)
+        };
+        match landing {
+            Landing::Nowhere => Ok(()),
+            Landing::Seek(t) => {
+                let held = self.shared.end_hold.lock().unwrap().take();
+                let result = self.command_async(&["seek", &format!("{t:.3}"), "absolute+exact"]);
+                if held.is_some_and(|h| h.was_playing) {
+                    let _ = self.set_flag_async("pause", false);
+                }
+                result
+            }
+            Landing::End(t) => {
+                let new_hold = {
+                    let mut hold = self.shared.end_hold.lock().unwrap();
+                    match hold.as_mut() {
+                        Some(h) => {
+                            h.last = Instant::now();
+                            false
+                        }
+                        None => {
+                            let st = self.shared.state();
+                            *hold = Some(EndHold {
+                                was_playing: !st.paused && !st.eof,
+                                last: Instant::now(),
+                            });
+                            true
+                        }
+                    }
+                };
+                if !new_hold {
+                    return Ok(());
+                }
+                self.shared.end_holds.fetch_add(1, Ordering::SeqCst);
+                let result = self.command_async(&["seek", &format!("{t:.3}"), "absolute+exact"]);
+                let _ = self.set_flag_async("pause", true);
+                (self.shared.on_change)();
+                result
+            }
+        }
+    }
+
+    /// How long the video has waited at its end since it got there or since the last
+    /// [`Player::touch_end_hold`], if a seek holds it there.
+    pub fn end_hold_quiet(&self) -> Option<Duration> {
+        let hold = self.shared.end_hold.lock().unwrap();
+        hold.as_ref().map(|h| h.last.elapsed())
+    }
+
+    /// A forward press arrived while the video waits at its end: the quiet time starts over.
+    pub fn touch_end_hold(&self) {
+        if let Some(h) = self.shared.end_hold.lock().unwrap().as_mut() {
+            h.last = Instant::now();
+        }
+    }
+
+    /// Lets go of the end hold without playing (the app moves on to another video).
+    pub fn clear_end_hold(&self) {
+        self.shared.end_hold.lock().unwrap().take();
+    }
+
+    /// Goes up each time a seek holds the video at its end.
+    pub fn end_holds(&self) -> u64 {
+        self.shared.end_holds.load(Ordering::SeqCst)
     }
 
     /// Keeps subtitles clear of controls covering the bottom `fraction` (0..1) of the video,
@@ -325,6 +422,7 @@ impl Player {
     }
 
     fn load(&self, path: &str, how: &OpenOptions) {
+        self.shared.end_hold.lock().unwrap().take();
         let _ = self.set_flag_async("pause", how.paused);
         // Start and tracks are passed as per-file options: mpv restores them when that file
         // ends, however it ends. (Setting the global options instead leaks them into the next
@@ -373,12 +471,6 @@ impl Player {
             return Err(format!("{} ({err})", libmpv2_sys::mpv_error_str(err)));
         }
         Ok(())
-    }
-
-    fn resolve(&self, target: SeekTarget) -> f64 {
-        let st = self.shared.state();
-        let starts: Vec<f64> = st.chapters.iter().map(|c| c.time).collect();
-        target.resolve(st.position, st.duration(), &starts)
     }
 
     fn select(&self, kind: TrackKind, sel: TrackSelection) -> libmpv2::Result<()> {
@@ -482,6 +574,7 @@ fn event_loop(client: &Mpv, shared: Arc<Shared>, deinterlace: bool) {
                 false
             }
             Ok(Event::FileLoaded) => {
+                shared.end_hold.lock().unwrap().take();
                 shared.state().eof = false;
                 true
             }
@@ -742,5 +835,77 @@ mod tests {
         assert!(wait_for(&player, |st| !st.subtitle_visible));
         player.apply(PlayerCommand::ToggleSubtitle);
         assert!(wait_for(&player, |st| sub(st) && st.subtitle_visible));
+    }
+
+    /// A player playing a 20 s file of the synthetic test data (`lavfi` sources report a
+    /// guessed duration); `None` when the data or playback is missing.
+    fn end_clip_player() -> Option<Player> {
+        let clip = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/rotated/base.mp4");
+        if !clip.exists() || !lavfi_plays() {
+            eprintln!("skipping: {} or lavfi missing", clip.display());
+            return None;
+        }
+        let player = headless_player();
+        open(&player, &clip.to_string_lossy(), None);
+        let ready = |st: &PlayerState| st.duration() > 19.0 && st.position > 0.05;
+        assert!(wait_for(&player, ready), "clip did not play");
+        Some(player)
+    }
+
+    /// A seek that would run off the end stops 0.1 s before it, paused and not at eof (so
+    /// nothing moves on by itself); a seek back leaves the hold and plays on again.
+    #[test]
+    fn a_seek_past_the_end_holds_before_it_and_a_seek_back_plays_on() {
+        let Some(player) = end_clip_player() else {
+            return;
+        };
+        player.apply(PlayerCommand::Seek(SeekTarget::Relative(100.0)));
+        assert!(wait_for(&player, |st| st.paused && st.position > 19.8));
+        std::thread::sleep(std::time::Duration::from_millis(400));
+        let st = player.state();
+        assert!(!st.eof, "reached eof at {}", st.position);
+        assert!((19.8..20.0).contains(&st.position), "at {}", st.position);
+        assert_eq!(player.end_holds(), 1);
+        assert!(player.end_hold_quiet().is_some());
+        // Mashing on changes nothing and does not count as a new hold.
+        player.apply(PlayerCommand::Seek(SeekTarget::Relative(10.0)));
+        player.apply(PlayerCommand::Seek(SeekTarget::Percent(100.0)));
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        assert_eq!(player.end_holds(), 1);
+        assert!(!player.state().eof);
+        // Back: it was playing before the hold, so it plays again.
+        player.apply(PlayerCommand::Seek(SeekTarget::Relative(-10.0)));
+        assert!(wait_for(&player, |st| !st.paused && st.position < 15.0));
+        assert!(player.end_hold_quiet().is_none());
+    }
+
+    /// A video paused by the user stays paused through the hold and the seek back.
+    #[test]
+    fn a_paused_video_stays_paused_through_the_end_hold() {
+        let Some(player) = end_clip_player() else {
+            return;
+        };
+        player.apply(PlayerCommand::Pause);
+        assert!(wait_for(&player, |st| st.paused));
+        player.apply(PlayerCommand::Seek(SeekTarget::Absolute(20.0)));
+        assert!(wait_for(&player, |st| st.position > 19.8));
+        player.apply(PlayerCommand::Seek(SeekTarget::Relative(-5.0)));
+        assert!(wait_for(&player, |st| st.position < 16.0));
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        assert!(player.state().paused);
+    }
+
+    /// Playing to the end by itself still reaches eof, and a hold is gone once playing resumes.
+    #[test]
+    fn natural_play_reaches_eof_and_play_leaves_the_hold() {
+        let Some(player) = end_clip_player() else {
+            return;
+        };
+        player.apply(PlayerCommand::Seek(SeekTarget::Absolute(20.0)));
+        assert!(wait_for(&player, |st| st.paused && st.position > 19.8));
+        assert!(player.end_hold_quiet().is_some());
+        player.apply(PlayerCommand::Play);
+        assert!(player.end_hold_quiet().is_none());
+        assert!(wait_for(&player, |st| st.eof), "no eof after playing on");
     }
 }

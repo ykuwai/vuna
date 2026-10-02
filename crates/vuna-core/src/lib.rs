@@ -8,6 +8,7 @@ pub mod kinds;
 pub mod media;
 pub mod records;
 pub mod seek;
+pub mod seek_end;
 pub mod state;
 
 pub use appearance::{Accent, Theme};

@@ -109,6 +109,8 @@ export component AppWindow inherits Window {
     callback set-tabs-left(bool);
     in property <bool> controls-visible: true;
     in property <bool> cursor-hidden;
+    // The key being handled is an auto-repeat (set before `key` runs; read by seek keys).
+    in-out property <bool> key-repeat;
     in property <bool> drop-hover;          // files are being dragged over the window
     in property <int> drop-mode;            // 0 play, 1 add folders to the sidebar, 2 open a saved folder, 3 add to the playlist on screen
     in property <string> drop-playlist;     // its name, for mode 3
@@ -488,6 +490,7 @@ export component AppWindow inherits Window {
     keys := FocusScope {
         key-pressed(e) => {
             TipState.hide();
+            root.key-repeat = e.repeat;
             if root.key(e.text, e.modifiers.control, e.modifiers.shift, e.modifiers.alt, e.modifiers.meta) {
                 return accept;
             }
