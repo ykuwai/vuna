@@ -63,6 +63,7 @@ export global DupeState {
     in-out property <bool> confirm-similar;   // the files look alike, they are not the same
 
     callback set-sort(int);
+    callback stop-scan;                       // stop looking at the photos
     callback set-filter(int);
     callback set-similarity(int);
     callback open-copy(int, int);             // group, copy: show this picture or play this video
@@ -588,14 +589,28 @@ export component DuplicatesPage inherits VerticalLayout {
     // The scan: what it is doing, quietly, and a thin bar once the number of files is known.
     if DupeState.scanning: VerticalLayout {
         spacing: Theme.gap-m;
-        Text {
-            text: DupeState.paused ? @tr("Paused while a video plays ({} of {})", DupeState.done, DupeState.of)
-                : DupeState.phase == 4 && DupeState.of > 0 ? @tr("Looking at the pictures… ({} of {})", DupeState.done, DupeState.of)
-                : DupeState.phase >= 2 && DupeState.of > 0 ? @tr("Comparing file contents… ({} of {})", DupeState.done, DupeState.of)
-                : DupeState.phase == 1 && DupeState.of > 0 ? @tr("Narrowing down candidates… ({} of {})", DupeState.done, DupeState.of)
-                : @tr("Looking through your folders…");
-            color: Theme.text-muted;
-            font-size: Theme.font-label;
+        HorizontalLayout {
+            spacing: Theme.gap-l;
+            Text {
+                horizontal-stretch: 1;
+                text: DupeState.paused ? @tr("Paused while a video plays ({} of {})", DupeState.done, DupeState.of)
+                    : DupeState.phase == 4 && DupeState.of > 0 ? @tr("Looking at the pictures… ({} of {})", DupeState.done, DupeState.of)
+                    : DupeState.phase >= 2 && DupeState.of > 0 ? @tr("Comparing file contents… ({} of {})", DupeState.done, DupeState.of)
+                    : DupeState.phase == 1 && DupeState.of > 0 ? @tr("Narrowing down candidates… ({} of {})", DupeState.done, DupeState.of)
+                    : @tr("Looking through your folders…");
+                color: Theme.text-muted;
+                font-size: Theme.font-label;
+                vertical-alignment: center;
+            }
+            // What was looked at stays recorded, so asking for photos again goes on from there.
+            if DupeState.phase == 4: Chip {
+                text: @tr("Stop");
+                chip-height: 26px;
+                font-size: Theme.font-label;
+                clicked => {
+                    DupeState.stop-scan();
+                }
+            }
         }
         if DupeState.phase >= 1 && DupeState.of > 0: Rectangle {
             height: 3px;

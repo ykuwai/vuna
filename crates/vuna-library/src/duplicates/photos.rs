@@ -7,7 +7,7 @@
 //! yet becomes the centre of a new one, taking every other free photo within the radius of it.
 //! Every member of a group is therefore close to the group's centre (never only to another
 //! member), so a chain of shots that each differ a little from the next, as in a burst, does not
-//! grow into one group. A photo is in at most one group.
+//! grow into one group. A photo is in at most one group, and a group has at most `MAX_GROUP`.
 //!
 //! Left out on purpose: pictures with almost no structure (a flat colour or a smooth sky has
 //! hash bits made of rounding noise and would match anything), pairs whose width over height
@@ -23,6 +23,11 @@ use crate::{Library, Result};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant};
+
+/// The most photos in one group. A page of hundreds of tiles is no use for judging, and a
+/// collection of near-blank pictures (screenshots of a white page) could otherwise make one group
+/// of thousands. Photos beyond it start groups of their own.
+const MAX_GROUP: usize = 48;
 
 /// Pictures whose grey values vary less than this (standard deviation, 0 to 255) are not
 /// compared by look.
@@ -220,16 +225,20 @@ impl Library {
             }
             hits.clear();
             index.within(&hashed[seed].sig.bits, &mut hits);
-            let mut members: Vec<usize> = hits
+            let mut near: Vec<(u32, usize)> = hits
                 .iter()
-                .map(|&(i, _)| i)
-                .filter(|&i| {
+                .filter(|&&(i, _)| {
                     i != seed && !taken[i] && aspect_fits(&hashed[seed].sig, &hashed[i].sig, ratio)
                 })
+                .map(|&(i, d)| (d, i))
                 .collect();
-            if members.is_empty() {
+            if near.is_empty() {
                 continue;
             }
+            // The closest to the centre stay; the others are free for groups of their own.
+            near.sort_by_key(|&(d, i)| (d, rank[i]));
+            near.truncate(MAX_GROUP - 1);
+            let mut members: Vec<usize> = near.into_iter().map(|(_, i)| i).collect();
             members.sort_by_key(|&i| rank[i]);
             members.insert(0, seed);
             for &i in &members {

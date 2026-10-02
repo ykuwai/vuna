@@ -551,6 +551,22 @@ fn the_keeper_is_the_sharpest_then_the_largest_then_the_oldest() {
 }
 
 #[test]
+fn a_crowd_of_look_alikes_is_split_into_groups_of_a_manageable_size() {
+    let (_d, lib) = open_temp();
+    let dir = tempfile::tempdir().unwrap();
+    let r = dir.path();
+    // 130 different files that all look the same (as near-blank screenshots would).
+    let files: Vec<PathBuf> = (0..130usize)
+        .map(|n| Pic::new(bits_of(3), 4000 + n).write(&r.join(format!("{n:03}.png"))))
+        .collect();
+    let found = scan_with(&lib, &files, Similarity::Normal);
+    assert_disjoint(&found);
+    let sizes: Vec<usize> = found.groups.iter().map(|g| g.copies.len()).collect();
+    assert!(sizes.iter().all(|&n| (2..=48).contains(&n)), "{sizes:?}");
+    assert_eq!(sizes.iter().sum::<usize>(), 130, "{sizes:?}");
+}
+
+#[test]
 fn many_photos_group_correctly_through_the_index() {
     // 300 pictures in 100 families of three (a copy a few bits off, and one further off):
     // every family is found and nothing else, whichever index strategy the size picks.

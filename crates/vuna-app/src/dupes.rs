@@ -161,6 +161,8 @@ struct Inner {
     scanned: Option<Want>,
     /// Counts every replacement of `groups`.
     generation: u64,
+    /// What the scan that is running now looks at.
+    running_want: Option<Want>,
 }
 
 impl Inner {
@@ -215,6 +217,7 @@ impl Dupes {
                 want: Want::VIDEOS,
                 scanned: None,
                 generation: 0,
+                running_want: None,
             }),
             cancel: AtomicBool::new(false),
             closing: AtomicBool::new(false),
@@ -239,6 +242,18 @@ impl Dupes {
         let new = !i.want.photos;
         i.want.photos = true;
         new
+    }
+
+    /// Photos are not wanted any more (the page went back to videos, or "Stop" was pressed): the
+    /// next scans leave them out, and a scan that is looking at them stops at its next file.
+    /// What it learned stays cached. The wish is cleared first, so the scan that ends by this
+    /// does not start again for photos.
+    pub fn drop_photos(&self) {
+        let mut i = self.inner.locked();
+        i.want.photos = false;
+        if i.running_want.is_some_and(|w| w.photos) {
+            self.cancel.store(true, Ordering::Relaxed);
+        }
     }
 
     /// Sets how alike two photos must look. True when it changed.
@@ -410,21 +425,31 @@ impl Dupes {
                 // Photos or another similarity were asked for while the scan ran: go round again
                 // with them.
                 let outdated = i.scanned.is_some_and(|s| s != i.want);
+                i.running_want = None;
                 if (i.dirty || outdated) && !self.closing.load(Ordering::Relaxed) {
                     true
                 } else {
                     i.running = false;
+                    // A scan stopped by the user leaves no result to wait for.
+                    if matches!(i.status, Status::Scanning(_)) {
+                        i.status = Status::Ready;
+                    }
                     false
                 }
             };
             if !again {
+                notify(false);
                 break;
             }
         }
     }
 
     fn scan_once(&self, lib: &Library, notify: &Notify) {
-        let want = self.inner.locked().want;
+        let want = {
+            let mut i = self.inner.locked();
+            i.running_want = Some(i.want);
+            i.want
+        };
         let (candidates, roots) = candidates(lib, &self.cancel, want.photos);
         let gate = NotifyGate::new();
         let progress = |p: Progress| {

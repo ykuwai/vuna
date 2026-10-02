@@ -338,6 +338,34 @@ mod tests {
         assert_eq!(NearIndex::build(many, 40).strategy(), Strategy::Linear);
     }
 
+    /// Wall time of a whole scan's worth of searches (every hash looked up once, as the grouping
+    /// does at worst) among 50 000 hashes, per radius. Run with `--ignored --nocapture`.
+    #[test]
+    #[ignore = "timing only"]
+    fn the_time_of_all_the_searches_of_a_large_library() {
+        let all = collection(50_000, 5);
+        for radius in [6u32, 14, 24] {
+            let started = std::time::Instant::now();
+            let mut index = NearIndex::build(all.clone(), radius);
+            let built = started.elapsed();
+            let mut found = 0usize;
+            let mut compared = 0usize;
+            let mut got = Vec::new();
+            for h in &all {
+                got.clear();
+                compared += index.within(h, &mut got).compared;
+                found += got.len();
+            }
+            println!(
+                "radius {radius}: {:?}, build {built:?}, all {} searches {:?} ({} comparisons each, {found} hits)",
+                index.strategy(),
+                all.len(),
+                started.elapsed() - built,
+                compared / all.len()
+            );
+        }
+    }
+
     /// The evidence for the index: comparisons per query among 20 000 hashes, against the 20 000
     /// a full scan takes.
     #[test]

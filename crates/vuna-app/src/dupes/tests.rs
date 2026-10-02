@@ -777,6 +777,30 @@ fn asking_for_photos_or_another_similarity_makes_the_last_scan_stale() {
 }
 
 #[test]
+fn dropping_photos_clears_the_wish_and_stops_only_a_scan_that_looks_at_photos() {
+    let d = Dupes::new();
+    // Nothing runs: the wish is cleared and no stop is left standing for the next scan.
+    d.want_photos();
+    d.drop_photos();
+    assert!(!d.snapshot().want.photos);
+    assert!(!d.cancel.load(Ordering::Relaxed));
+    // A videos only scan is not stopped by it.
+    d.inner.locked().running_want = Some(Want::VIDEOS);
+    d.want_photos();
+    d.drop_photos();
+    assert!(!d.cancel.load(Ordering::Relaxed));
+    // A scan with photos is, and photos are no longer asked for, so it does not start again.
+    d.inner.locked().running_want = Some(Want {
+        photos: true,
+        similarity: Similarity::Normal,
+    });
+    d.want_photos();
+    d.drop_photos();
+    assert!(d.cancel.load(Ordering::Relaxed));
+    assert!(!d.snapshot().want.photos);
+}
+
+#[test]
 fn every_replacement_of_the_groups_counts_as_a_change() {
     // A window rebuilds its lists when this number moves, not when the pointer does (a new
     // allocation can land where the last one was freed).

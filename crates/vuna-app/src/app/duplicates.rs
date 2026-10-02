@@ -129,8 +129,7 @@ impl App {
 
     /// The page in front is the duplicates page.
     fn on_dupes_page(&self) -> bool {
-        // A photo floating over the page has the keys (the viewer's arrows are its own).
-        self.showing_home && self.page == Page::Duplicates && !self.overlay_open()
+        self.showing_home && self.page == Page::Duplicates
     }
 
     /// A visit to the page: look again if the last look is old.
@@ -373,9 +372,22 @@ impl App {
         let filter = DupeFilter::from_i32(filter);
         self.dupes.filter = filter;
         self.dupes.selected = None;
-        if filter.shows_photos() && dupes::get().want_photos() {
+        if !filter.shows_photos() {
+            // Videos only: photos are no longer worth the work, and a pass over them stops.
+            dupes::get().drop_photos();
+        } else if dupes::get().want_photos() {
             start_scan(self.library.clone());
         }
+        self.bump_dupes();
+        self.sync();
+    }
+
+    /// "Stop" beside the progress of the photo pass: the pass ends, the page goes back to videos.
+    /// Every photo already looked at stays recorded, so choosing photos again goes on from there.
+    pub fn dupe_stop_scan(&mut self) {
+        dupes::get().drop_photos();
+        self.dupes.filter = DupeFilter::Videos;
+        self.dupes.selected = None;
         self.bump_dupes();
         self.sync();
     }
@@ -587,7 +599,8 @@ impl App {
     /// Keys on the duplicates page and in its dialog. `text` is the key as Slint names it; no
     /// modifier is held. True when the key was used.
     pub fn dupe_key(&mut self, text: &str) -> bool {
-        if !self.on_dupes_page() {
+        // A photo floating over the page has the keys (the viewer's arrows are its own).
+        if !self.on_dupes_page() || self.overlay_open() {
             return false;
         }
         let is = |k: Key| text == SharedString::from(k).as_str();

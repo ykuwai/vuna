@@ -421,6 +421,7 @@ pub(super) fn home_pages(ui: &AppWindow, app: &Rc<RefCell<App>>) {
         on!(app, state.on_open_group, |a, g| if let Some(g) = idx(g) {
             a.dupe_open(g);
         });
+        on!(app, state.on_stop_scan, |a| a.dupe_stop_scan());
         on!(app, state.on_set_filter, |a, f| a.dupe_set_filter(f));
         on!(app, state.on_set_similarity, |a, f| a
             .dupe_set_similarity(f));

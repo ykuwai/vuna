@@ -2779,3 +2779,7 @@ msgstr "ほかの {} 件をゴミ箱へ…"
 msgctxt "DupeConfirm"
 msgid "These photos look alike but are not the same file. They are moved to the trash, not deleted, and you can put them back from there."
 msgstr "似ている写真で、同じファイルではありません。完全には削除せず、ゴミ箱に移します。あとでゴミ箱から戻せます。"
+
+msgctxt "DuplicatesPage"
+msgid "Stop"
+msgstr "止める"
