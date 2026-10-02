@@ -114,10 +114,7 @@ impl App {
     }
 
     /// The thumbnails the window wants now (see `photo::plan_requests`).
-    fn photo_requests(
-        &self,
-        visible: std::ops::Range<usize>,
-    ) -> Vec<crate::photo::thumbs::Request> {
+    fn photo_requests(&self, visible: std::ops::Range<usize>) -> crate::photo::Plan {
         let page_dir = match &self.page {
             Page::Folder(dir) => Some(dir.clone()),
             _ => None,
@@ -125,9 +122,11 @@ impl App {
         let opted = self.saved_dirs();
         let allowed =
             |p: &std::path::Path| crate::volumes::allowed_on_page(p, &opted, page_dir.as_deref());
+        let held = |p: &std::path::Path| self.view.photos.borrow_mut().holds(p);
         let gate = crate::photo::Gate {
             allowed: &allowed,
             removable: &crate::volumes::is_removable_path,
+            held: &held,
         };
         self.with_home(|home| crate::photo::plan_requests(&home.page_videos, visible, &gate))
     }
@@ -156,13 +155,12 @@ impl App {
         let Some(range) = self.view.photos.borrow().range.clone() else {
             return;
         };
-        let requests = self.photo_requests(range);
-        {
-            let mut view = self.view.photos.borrow_mut();
-            let shown = requests.iter().filter(|r| r.show);
-            view.touch(shown.map(|r| r.path.as_path()));
-        }
-        self.photo_thumbs.submit(requests);
+        let plan = self.photo_requests(range);
+        self.view
+            .photos
+            .borrow_mut()
+            .touch(plan.keep.iter().map(|p| p.as_path()));
+        self.photo_thumbs.submit(plan.requests);
     }
 
     /// The page is not a photo page any more (another folder, or the photos were switched

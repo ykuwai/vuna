@@ -64,6 +64,11 @@ impl PhotoView {
         }
     }
 
+    /// The window holds the real thumbnail of `path` (not only the camera's small picture).
+    pub fn holds(&mut self, path: &Path) -> bool {
+        self.images.get(path).is_some_and(|h| !h.placeholder)
+    }
+
     /// Keeps the pictures of these photos from being the first to go.
     pub fn touch<'a>(&mut self, paths: impl Iterator<Item = &'a Path>) {
         for p in paths {

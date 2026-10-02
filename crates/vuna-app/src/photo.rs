@@ -29,6 +29,18 @@ pub struct Gate<'a> {
     pub allowed: &'a dyn Fn(&Path) -> bool,
     /// A file on a removable volume.
     pub removable: &'a dyn Fn(&Path) -> bool,
+    /// The window already holds the real picture of this one: nothing is asked for it.
+    pub held: &'a dyn Fn(&Path) -> bool,
+}
+
+/// What `plan_requests` decided.
+#[derive(Debug, Default)]
+pub struct Plan {
+    /// The thumbnails to make, in order.
+    pub requests: Vec<thumbs::Request>,
+    /// The photos in view and near them, whether or not anything is asked for them: the window
+    /// keeps their pictures for last when it has to let some go.
+    pub keep: Vec<std::path::PathBuf>,
 }
 
 /// The thumbnails to ask for while `visible` (indices into `list`) is on screen, in the order to
@@ -36,19 +48,22 @@ pub struct Gate<'a> {
 /// of the folder into the disk cache. Only photos are asked for. What the gate refuses is left
 /// out, and on a removable volume only the cards in view and near them are made, at most
 /// [`DEVICE_THUMBS`] a request: a camera card of thousands is read as it is scrolled, not all at
-/// once.
-pub fn plan_requests(
-    list: &[VideoEntry],
-    visible: Range<usize>,
-    gate: &Gate<'_>,
-) -> Vec<thumbs::Request> {
+/// once. A picture the window already holds is not asked for again (scrolling by a row does not
+/// read and decode the twenty on screen once more).
+pub fn plan_requests(list: &[VideoEntry], visible: Range<usize>, gate: &Gate<'_>) -> Plan {
     use grid::{Tier, priorities};
     let near = (visible.len() * 2).max(12);
     let mut on_device = 0;
-    let mut out = Vec::new();
+    let mut plan = Plan::default();
     for (i, tier) in priorities(list.len(), visible, near, WARM_CAP) {
         let e = &list[i];
-        if e.kind != EntryKind::Photo || !(gate.allowed)(&e.path) {
+        if e.kind != EntryKind::Photo {
+            continue;
+        }
+        if tier != Tier::Rest {
+            plan.keep.push(e.path.clone());
+        }
+        if !(gate.allowed)(&e.path) || (gate.held)(&e.path) {
             continue;
         }
         if (gate.removable)(&e.path) {
@@ -57,14 +72,14 @@ pub fn plan_requests(
             }
             on_device += 1;
         }
-        out.push(thumbs::Request {
+        plan.requests.push(thumbs::Request {
             path: e.path.clone(),
             size: e.photo.size,
             mtime: e.photo.mtime(),
             show: tier != Tier::Rest,
         });
     }
-    out
+    plan
 }
 
 /// What an entry of a page's list is.
@@ -145,6 +160,7 @@ pub fn extension_label(path: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::path::PathBuf;
 
     fn entry(name: &str, kind: EntryKind) -> VideoEntry {
         VideoEntry {
@@ -169,11 +185,13 @@ mod tests {
         list[11] = entry("/f/clip.mp4", EntryKind::Video);
         let allowed = |_: &Path| true;
         let removable = |_: &Path| false;
+        let held = |_: &Path| false;
         let gate = Gate {
             allowed: &allowed,
             removable: &removable,
+            held: &held,
         };
-        let plan = plan_requests(&list, 10..14, &gate);
+        let plan = plan_requests(&list, 10..14, &gate).requests;
         let names = paths(&plan);
         // The visible ones first, in order, wanted on screen.
         assert_eq!(&names[..3], ["/f/p10.jpg", "/f/p12.jpg", "/f/p13.jpg"]);
@@ -198,18 +216,20 @@ mod tests {
             .collect();
         let allowed = |_: &Path| true;
         let removable = |p: &Path| p.starts_with("/card");
+        let held = |_: &Path| false;
         let gate = Gate {
             allowed: &allowed,
             removable: &removable,
+            held: &held,
         };
-        let plan = plan_requests(&list, 100..120, &gate);
+        let plan = plan_requests(&list, 100..120, &gate).requests;
         // At most 60 a request, all of them wanted on screen (none only for the cache), the
         // ones in view first.
         assert_eq!(plan.len(), DEVICE_THUMBS);
         assert!(plan.iter().all(|r| r.show));
         assert_eq!(plan[0].path, Path::new("/card/IMG_0100.JPG"));
         // Scrolling on asks again for the cards now in view.
-        let later = plan_requests(&list, 300..320, &gate);
+        let later = plan_requests(&list, 300..320, &gate).requests;
         assert_eq!(later[0].path, Path::new("/card/IMG_0300.JPG"));
         assert_eq!(later.len(), DEVICE_THUMBS);
     }
@@ -221,15 +241,47 @@ mod tests {
             .collect();
         let allowed = |p: &Path| !p.ends_with("p1.jpg");
         let removable = |_: &Path| false;
+        let held = |_: &Path| false;
         let gate = Gate {
             allowed: &allowed,
             removable: &removable,
+            held: &held,
         };
-        let plan = plan_requests(&list, 0..3, &gate);
+        let plan = plan_requests(&list, 0..3, &gate).requests;
         assert!(!paths(&plan).contains(&"/x/p1.jpg".to_owned()));
         assert_eq!(plan.len(), 5);
         // Nothing in the list, nothing to ask.
-        assert!(plan_requests(&[], 0..0, &gate).is_empty());
+        assert!(plan_requests(&[], 0..0, &gate).requests.is_empty());
+    }
+
+    #[test]
+    fn a_picture_the_window_holds_is_not_asked_for_again_but_is_kept() {
+        let list: Vec<VideoEntry> = (0..40)
+            .map(|i| entry(&format!("/f/p{i:02}.jpg"), EntryKind::Photo))
+            .collect();
+        let allowed = |_: &Path| true;
+        let removable = |_: &Path| false;
+        // The first twenty are held already.
+        let held = |p: &Path| p < Path::new("/f/p20.jpg");
+        let gate = Gate {
+            allowed: &allowed,
+            removable: &removable,
+            held: &held,
+        };
+        let plan = plan_requests(&list, 5..10, &gate);
+        let asked = paths(&plan.requests);
+        assert!(
+            plan.requests
+                .iter()
+                .all(|r| r.path.as_path() >= Path::new("/f/p20.jpg"))
+        );
+        assert_eq!(asked[0], "/f/p20.jpg");
+        // Everything in view and near it is kept, held or not, and nothing past the near ones.
+        assert!(plan.keep.contains(&PathBuf::from("/f/p05.jpg")));
+        assert!(plan.keep.contains(&PathBuf::from("/f/p09.jpg")));
+        assert!(plan.keep.contains(&PathBuf::from("/f/p20.jpg")));
+        assert!(plan.keep.len() < 40);
+        assert!(plan.requests.iter().any(|r| !r.show));
     }
 
     #[test]
