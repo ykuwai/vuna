@@ -2701,6 +2701,7 @@ msgctxt "FolderToolbar"
 msgid "Show file names"
 msgstr "ファイル名を表示"
 
+msgctxt "Preferences"
 msgid "Appearance"
 msgstr "表示と外観"
 
