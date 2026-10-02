@@ -30,6 +30,9 @@ export global PhotoInfoState {
     in-out property <bool> open;
     // The rows are of another photo than the one on screen; the next ones are being read.
     in property <bool> loading;
+    // The rows are dimmed: `loading` has lasted a moment (Rust waits, so that going through
+    // photos quickly does not make the panel flicker).
+    in property <bool> dimmed;
     // There is something to show.
     in property <bool> ready;
     in property <string> name;
@@ -69,6 +72,10 @@ component InfoLine inherits Rectangle {
     in property <string> label;
     in property <string> value;
     in property <length> label-width: 104px;
+    // The value's width, given from outside: a wrapped text that takes its width from the
+    // layout reports the height of fewer lines than it shows, and the list's end would be out of
+    // reach.
+    in property <length> value-width: 120px;
     callback copy(string);
 
     border-radius: Theme.radius-small;
@@ -95,7 +102,7 @@ component InfoLine inherits Rectangle {
             wrap: word-wrap;
         }
         Text {
-            horizontal-stretch: 1;
+            width: root.value-width;
             text: root.value;
             color: Theme.text;
             font-size: Theme.font-label;
@@ -109,15 +116,17 @@ component InfoLine inherits Rectangle {
     }
 }
 
-// A quiet line of text under a group. (A wrapped text gets its height from the layout only inside
-// an element of its own, like the rows.)
+// A quiet line of text under a group.
 component Note inherits Rectangle {
     in property <string> text;
+    // See `InfoLine.value-width`.
+    in property <length> text-width;
     HorizontalLayout {
         padding-left: 8px;
         padding-right: 8px;
         padding-bottom: 4px;
         Text {
+            width: root.text-width;
             text: root.text;
             color: Theme.text-faint;
             font-size: Theme.font-small;
@@ -173,6 +182,8 @@ export component PhotoInfoPanel inherits Rectangle {
     }
 
     property <length> label-width: clamp(84px, (root.width - 40px) * 0.4, 128px);
+    // The panel's and the row's paddings and the gap between a label and its value.
+    property <length> value-width: max(40px, root.width - 48px - root.label-width);
 
     background: Theme.surface;
     clip: true;
@@ -203,8 +214,8 @@ export component PhotoInfoPanel inherits Rectangle {
                 font-weight: 600;
                 wrap: char-wrap;
                 vertical-alignment: center;
-                opacity: PhotoInfoState.loading ? 0.45 : 1;
-                animate opacity { delay: PhotoInfoState.loading ? 150ms : 0ms; duration: Theme.quick; }
+                opacity: PhotoInfoState.dimmed ? 0.45 : 1;
+                animate opacity { duration: Theme.quick; }
             }
             rename-button := RoundIconButton {
                 icon: Icons.edit;
@@ -234,8 +245,8 @@ export component PhotoInfoPanel inherits Rectangle {
                 font-size: Theme.font-small;
                 wrap: char-wrap;
                 vertical-alignment: center;
-                opacity: PhotoInfoState.loading ? 0.45 : 1;
-                animate opacity { delay: PhotoInfoState.loading ? 150ms : 0ms; duration: Theme.quick; }
+                opacity: PhotoInfoState.dimmed ? 0.45 : 1;
+                animate opacity { duration: Theme.quick; }
             }
             RoundIconButton {
                 icon: Icons.copy;
@@ -269,8 +280,8 @@ export component PhotoInfoPanel inherits Rectangle {
             interactive: false;
             vertical-stretch: 1;
             content-height: body.preferred-height;
-            opacity: PhotoInfoState.loading ? 0.45 : 1;
-            animate opacity { delay: PhotoInfoState.loading ? 150ms : 0ms; duration: Theme.quick; }
+            opacity: PhotoInfoState.dimmed ? 0.45 : 1;
+            animate opacity { duration: Theme.quick; }
             body := VerticalLayout {
                 width: flick.width;
                 padding-top: 4px;
@@ -285,6 +296,7 @@ export component PhotoInfoPanel inherits Rectangle {
                         label: root.label(row.field);
                         value: root.value(row);
                         label-width: root.label-width;
+                        value-width: root.value-width;
                         copy(text) => {
                             PhotoInfoState.copy(text);
                         }
@@ -323,13 +335,15 @@ export component PhotoInfoPanel inherits Rectangle {
                 label: @tr("Coordinates");
                 value: PhotoInfoState.location;
                 label-width: root.label-width;
-                opacity: PhotoInfoState.loading ? 0.45 : 1;
-                animate opacity { delay: PhotoInfoState.loading ? 150ms : 0ms; duration: Theme.quick; }
+                value-width: root.value-width;
+                opacity: PhotoInfoState.dimmed ? 0.45 : 1;
+                animate opacity { duration: Theme.quick; }
                 copy(text) => {
                     PhotoInfoState.copy(text);
                 }
             }
             Note {
+                text-width: root.width - 40px;
                 text: @tr("vuna sends the location nowhere. The map opens in your browser only when you press the button.");
             }
         }

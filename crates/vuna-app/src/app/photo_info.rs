@@ -23,7 +23,12 @@ pub(super) struct InfoState {
     ring: Arc<dyn Fn() + Send + Sync>,
     /// The location of the photo shown, for the map button.
     location: Option<Location>,
+    /// Dims the rows when a read has lasted [`DIM_AFTER`].
+    dim_timer: slint::Timer,
 }
+
+/// How long the last photo's rows stay as they are before they dim, waiting for the next ones.
+const DIM_AFTER: Duration = Duration::from_millis(150);
 
 impl InfoState {
     pub(super) fn new(ring: impl Fn() + Send + Sync + 'static) -> Self {
@@ -33,6 +38,7 @@ impl InfoState {
             done: Arc::default(),
             ring: Arc::new(ring),
             location: None,
+            dim_timer: slint::Timer::default(),
         }
     }
 
@@ -155,6 +161,20 @@ impl App {
         }
         if st.get_loading() != loading {
             st.set_loading(loading);
+            if loading {
+                let weak = self.ui.clone();
+                state
+                    .dim_timer
+                    .start(slint::TimerMode::SingleShot, DIM_AFTER, move || {
+                        if let Some(ui) = weak.upgrade() {
+                            let st = ui.global::<PhotoInfoState>();
+                            st.set_dimmed(st.get_loading());
+                        }
+                    });
+            } else {
+                state.dim_timer.stop();
+                st.set_dimmed(false);
+            }
         }
     }
 
