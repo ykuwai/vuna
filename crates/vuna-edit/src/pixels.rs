@@ -44,6 +44,26 @@ impl RgbaImage {
         }
     }
 
+    /// [`RgbaImage::from_decoded`] taking the pixels instead of copying them (a 24 MP picture is
+    /// 96 MB).
+    pub fn from_decoded_owned(decoded: DecodedImage) -> Self {
+        let (rgba, width, height) = if decoded.orientation_applied {
+            (decoded.rgba, decoded.width, decoded.height)
+        } else {
+            apply_orientation(
+                decoded.rgba,
+                decoded.width,
+                decoded.height,
+                decoded.orientation,
+            )
+        };
+        Self {
+            width,
+            height,
+            rgba,
+        }
+    }
+
     pub fn pixel(&self, x: u32, y: u32) -> [u8; 4] {
         let i = (y as usize * self.width as usize + x as usize) * 4;
         [

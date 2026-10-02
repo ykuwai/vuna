@@ -619,15 +619,27 @@ pub fn render_rows(
     let kx = region.w / f64::from(ow);
     let ky = region.h / f64::from(oh);
     let row_len = ow as usize * 4;
+    // A sample further than a pixel outside the picture is an empty corner of the canvas.
+    let (limit_x, limit_y) = (
+        f64::from(source.width) + OUTSIDE,
+        f64::from(source.height) + OUTSIDE,
+    );
     for (j, row) in rows.zip(dest.chunks_exact_mut(row_len)) {
         let py = region.y + (f64::from(j) + 0.5) * ky;
         for (i, px) in row.as_chunks_mut::<4>().0.iter_mut().enumerate() {
             let p = region.x + (i as f64 + 0.5) * kx;
             let (sx, sy) = map.apply(p, py);
-            *px = bilinear(source, sx, sy);
+            *px = if sx < -OUTSIDE || sy < -OUTSIDE || sx > limit_x || sy > limit_y {
+                [0, 0, 0, 0]
+            } else {
+                bilinear(source, sx, sy)
+            };
         }
     }
 }
+
+/// How far outside the picture (in its pixels) a sample still takes the edge's colour.
+const OUTSIDE: f64 = 1.0;
 
 /// [`render_rows`] for the whole output, in one buffer.
 pub fn render_region(
@@ -871,6 +883,17 @@ mod tests {
                 "{deg}"
             );
         }
+    }
+
+    #[test]
+    fn the_empty_corners_of_a_straightened_canvas_are_empty() {
+        let flat = RgbaImage::new(120, 80, [90u8, 120, 150, 255].repeat(120 * 80)).unwrap();
+        let r = Recipe::from_ops(&[EditOp::Straighten { degrees: 20.0 }], (120, 80));
+        let whole = RectF::new(0.0, 0.0, 120.0, 80.0);
+        let canvas = render_region(&flat, (120, 80), &r, whole, (120, 80));
+        assert_eq!(canvas.pixel(0, 0), [0, 0, 0, 0]);
+        assert_eq!(canvas.pixel(119, 79), [0, 0, 0, 0]);
+        assert_eq!(canvas.pixel(60, 40), [90, 120, 150, 255]);
     }
 
     #[test]
