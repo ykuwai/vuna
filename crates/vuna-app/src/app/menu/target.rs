@@ -438,11 +438,16 @@ impl App {
                 ]
             }
             Target::DupeCopy(_) => {
-                if path.is_none() {
+                let Some(path) = path else {
                     return Vec::new();
-                }
+                };
+                let photo = crate::folder::is_media_file(&path, crate::folder::MediaKinds::IMAGE);
                 vec![
-                    item(MenuAction::Play),
+                    item(if photo {
+                        MenuAction::PlayNewTab
+                    } else {
+                        MenuAction::Play
+                    }),
                     after_line(MenuAction::RenameFile),
                     item(MenuAction::CopyPath),
                     item(MenuAction::Reveal),

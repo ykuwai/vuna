@@ -2691,3 +2691,91 @@ msgstr "ライブラリとフォルダ"
 msgctxt "Preferences"
 msgid "AI assistants"
 msgstr "AI 連携"
+
+msgctxt "DuplicatesPage"
+msgid "All"
+msgstr "すべて"
+
+msgctxt "DuplicatesPage"
+msgid "Videos"
+msgstr "動画"
+
+msgctxt "DuplicatesPage"
+msgid "Photos"
+msgstr "写真"
+
+msgctxt "DuplicatesPage"
+msgid "How alike photos must look"
+msgstr "写真が似ているとみなす基準"
+
+msgctxt "DuplicatesPage"
+msgid "Strict"
+msgstr "厳しめ"
+
+msgctxt "DuplicatesPage"
+msgid "Normal"
+msgstr "ふつう"
+
+msgctxt "DuplicatesPage"
+msgid "Loose"
+msgstr "ゆるめ"
+
+msgctxt "DuplicatesPage"
+msgid "Looking at the pictures… ({} of {})"
+msgstr "写真を見比べています…（{} / {}）"
+
+msgctxt "DuplicatesPage"
+msgid "Videos, {} groups"
+msgstr "動画 {} 組"
+
+msgctxt "DuplicatesPage"
+msgid "Photos, {} groups"
+msgstr "写真 {} 組"
+
+msgctxt "DuplicatesPage"
+msgid "When the same photo sits in two places, or the same picture was saved at another size or in another format, it is listed here. Only the folders in your sidebar and the folders you have opened videos from are looked at."
+msgstr "同じ写真が 2 か所以上にあるときや、同じ絵が別の大きさや別の形式で保存されているときに、ここに並びます。調べるのは、サイドバーのフォルダと、動画を開いたことのあるフォルダだけです。"
+
+msgctxt "DuplicatesPage"
+msgid "When the same video or photo sits in two places, it is listed here. Photos that are the same picture at another size or in another format are listed too. Only the folders in your sidebar and the folders you have opened videos from are looked at."
+msgstr "同じ動画や写真が 2 か所以上にあると、ここに並びます。同じ絵が別の大きさや別の形式で保存されている写真も並びます。調べるのは、サイドバーのフォルダと、動画を開いたことのあるフォルダだけです。"
+
+msgctxt "PhotoTile"
+msgid "Show this photo larger"
+msgstr "この写真を大きく見る"
+
+msgctxt "PhotoTile"
+msgid "Suggested to keep"
+msgstr "残す候補"
+
+msgctxt "PhotoTile"
+msgid "Keep this one"
+msgstr "残す"
+
+msgctxt "PhotoTile"
+msgid "Has other names, stays"
+msgstr "別名があるため残します"
+
+msgctxt "PhotoGroupBlock"
+msgid "{} can be freed"
+msgstr "{} 減らせます"
+
+msgctxt "PhotoGroupBlock"
+msgid "The same photo, byte for byte"
+msgstr "中身がまったく同じ写真です"
+
+msgctxt "PhotoGroupBlock"
+msgid "These photos look alike, but the files differ. Look at them before you remove one."
+msgstr "似ている写真です。ファイルは同じではないので、見比べてから取り除いてください。"
+
+msgctxt "PhotoGroupBlock"
+msgid "Move the other copy to the trash…"
+msgstr "ほかの 1 件をゴミ箱へ…"
+
+msgctxt "PhotoGroupBlock"
+msgid "Move the other {} copies to the trash…"
+msgstr "ほかの {} 件をゴミ箱へ…"
+
+msgctxt "DupeConfirm"
+msgid "These photos look alike but are not the same file. They are moved to the trash, not deleted, and you can put them back from there."
+msgstr "似ている写真で、同じファイルではありません。完全には削除せず、ゴミ箱に移します。あとでゴミ箱から戻せます。"

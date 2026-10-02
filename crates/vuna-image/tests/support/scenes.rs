@@ -88,7 +88,7 @@ pub fn scene(seed: u64, w: u32, h: u32) -> RgbaImage {
             (rng.unit() * 255.0) as u8,
             (rng.unit() * 255.0) as u8,
         ];
-        let ellipse = rng.next() % 2 == 0;
+        let ellipse = rng.next().is_multiple_of(2);
         for y in 0..h {
             for x in 0..w {
                 let (ux, uy) = ((x as f32 - cx) / rx, (y as f32 - cy) / ry);

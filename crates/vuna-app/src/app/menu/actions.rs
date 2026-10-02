@@ -184,6 +184,9 @@ impl App {
                     self.open(&p);
                 }
             }
+            (MenuAction::PlayNewTab, Target::DupeCopy(p)) if is_photo_path(p) => {
+                self.open_photo(p, None, super::super::photo_view::Target::New);
+            }
             (MenuAction::PlayNewTab, Target::HomePhoto(p)) => {
                 let list = self.page_photo_list();
                 self.open_photo(p, Some(list), super::super::photo_view::Target::New);
@@ -535,4 +538,9 @@ pub(in crate::app) fn remember_path(
 ) -> vuna_library::Result<()> {
     let path = crate::folder::canonical(path);
     lib.remember_path(media, &path)
+}
+
+/// The path is a picture, not a video.
+fn is_photo_path(path: &std::path::Path) -> bool {
+    crate::folder::is_media_file(path, crate::folder::MediaKinds::IMAGE)
 }

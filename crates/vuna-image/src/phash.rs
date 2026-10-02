@@ -79,7 +79,7 @@ pub fn perceptual_hash_rgba(rgba: &[u8], width: u32, height: u32) -> Result<Perc
         return Err(Error::Malformed("no pixels to hash".into()));
     }
     let mut grey = Vec::with_capacity(w * h);
-    for px in rgba.chunks_exact(4).take(w * h) {
+    for px in rgba.as_chunks::<4>().0.iter().take(w * h) {
         // Transparent pixels count as middle grey.
         let a = f32::from(px[3]) / 255.0;
         let luma = 0.299 * f32::from(px[0]) + 0.587 * f32::from(px[1]) + 0.114 * f32::from(px[2]);

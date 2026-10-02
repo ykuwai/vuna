@@ -7,6 +7,8 @@ mod desktop;
 mod dist;
 mod doctor;
 mod libmpv;
+#[path = "testdata/photo_dupes.rs"]
+mod photo_dupes;
 #[path = "testdata/photo_folders.rs"]
 mod photo_folders;
 #[path = "testdata/photos.rs"]
@@ -29,6 +31,10 @@ Tasks:
   testdata-dupes [--force] Only the folder tree for the duplicate finder (testdata/dupes/)
   testdata-compact [--force] Only the folder tree for compact folders (testdata/compact/)
   testdata-photos [--force] Synthetic pictures for vuna-image into testdata/photos/ (needs ffmpeg)
+  testdata-photo-dupes [--force]
+                           Pictures saved in many ways (copies, resized, other formats, turned,
+                           trimmed) for the photo side of the duplicates page into
+                           testdata/photo-dupes/ (needs ffmpeg)
   testdata-photo-folders [--force]
                            Folders of photos and videos for the folder pages into
                            testdata/photo-folders/ (needs ffmpeg; VUNA_MANY sets the size of many/)
@@ -73,6 +79,7 @@ fn run() -> Result<()> {
         "testdata-compact" => testdata::run_compact(opts.force),
         "testdata-photos" => photos::run(opts.force),
         "testdata-photo-folders" => photo_folders::run(opts.force),
+        "testdata-photo-dupes" => photo_dupes::run(opts.force),
         "fetch-libmpv" => libmpv::fetch(opts.target_os, opts.force),
         "install-desktop" => {
             opts.reject_force(&task)?;

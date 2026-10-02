@@ -27,7 +27,7 @@ use crate::util;
 pub(crate) mod exif_builder;
 
 #[path = "../../../crates/vuna-image/tests/support/heif_builder.rs"]
-mod heif_builder;
+pub(crate) mod heif_builder;
 
 use exif_builder::{ExifSpec, GpsSpec, apple_maker_note, build_tiff, insert_exif};
 

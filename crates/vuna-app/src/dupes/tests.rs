@@ -1,5 +1,5 @@
 use super::*;
-use vuna_library::{FileCopy, Trasher};
+use vuna_library::{DuplicateKind, FileCopy, Trasher};
 
 fn copy(path: &str, size: u64) -> FileCopy {
     FileCopy {
@@ -9,18 +9,22 @@ fn copy(path: &str, size: u64) -> FileCopy {
         mtime_ns: 0,
         info: FileInfo::default(),
         registered: false,
+        content: None,
     }
 }
 
 fn group(hash: &str, paths: &[&str], size: u64) -> GroupView {
     GroupView {
         group: DuplicateGroup {
+            kind: DuplicateKind::Video,
+            similar: false,
             hash: hash.into(),
             size,
             media: None,
             copies: paths.iter().map(|p| copy(p, size)).collect(),
         },
         thumb: None,
+        copy_thumbs: HashMap::new(),
     }
 }
 
@@ -215,14 +219,14 @@ fn walk_lists_videos_below_a_folder_and_skips_hidden_and_linked_folders() {
     // A link to a folder is not entered; a link to a file is listed.
     std::os::unix::fs::symlink(root.join("elsewhere"), root.join("a/linked-dir")).unwrap();
     std::os::unix::fs::symlink(root.join("elsewhere/four.mp4"), root.join("a/link.mp4")).unwrap();
-    let mut found: Vec<String> = walk(&root.join("a"), &AtomicBool::new(false))
+    let mut found: Vec<String> = walk(&root.join("a"), &AtomicBool::new(false), false)
         .iter()
         .map(|p| p.strip_prefix(&root).unwrap().display().to_string())
         .collect();
     found.sort();
     assert_eq!(found, ["a/deep/two.mkv", "a/link.mp4", "a/one.mp4"]);
     // Cancelling stops it.
-    assert!(walk(&root, &AtomicBool::new(true)).is_empty());
+    assert!(walk(&root, &AtomicBool::new(true), false).is_empty());
 }
 
 #[test]
@@ -251,7 +255,7 @@ fn candidates_are_the_library_paths_the_sidebar_folders_and_the_folders_videos_w
     lib.remember_path(&other, &root.join("known/e.mp4"))
         .unwrap();
 
-    let (mut files, roots) = candidates(&lib, &AtomicBool::new(false));
+    let (mut files, roots) = candidates(&lib, &AtomicBool::new(false), false);
     files.sort();
     let names: Vec<String> = files
         .iter()
@@ -325,7 +329,7 @@ fn candidates_leave_out_removable_volumes_except_their_saved_folders() {
     ]);
     crate::volumes::install_for_test(&source);
 
-    let (mut files, roots) = candidates(&lib, &AtomicBool::new(false));
+    let (mut files, roots) = candidates(&lib, &AtomicBool::new(false), false);
     files.sort();
     let names: Vec<String> = files
         .iter()
@@ -337,7 +341,7 @@ fn candidates_leave_out_removable_volumes_except_their_saved_folders() {
 
     // While the stick is let go of for an eject, even its saved folder is left alone.
     crate::volumes::hold_released(&stick);
-    let (files, _) = candidates(&lib, &AtomicBool::new(false));
+    let (files, _) = candidates(&lib, &AtomicBool::new(false), false);
     crate::volumes::unhold_released(&stick);
     assert!(files.iter().all(|p| !p.starts_with(&stick)));
 }
@@ -432,7 +436,7 @@ fn walk_lists_camcorder_clips_in_a_deep_tree() {
         return;
     }
     let root = dunce::canonicalize(root).unwrap();
-    let mut found: Vec<String> = walk(&root, &AtomicBool::new(false))
+    let mut found: Vec<String> = walk(&root, &AtomicBool::new(false), false)
         .iter()
         .map(|p| p.strip_prefix(&root).unwrap().display().to_string())
         .collect();
@@ -449,5 +453,391 @@ fn walk_lists_camcorder_clips_in_a_deep_tree() {
     );
     for name in &found {
         vuna_library::fingerprint(&root.join(name)).expect("a fingerprint");
+    }
+}
+
+// ---------------------------------------------------------------------------------------------
+// Photos (D-132).
+
+#[path = "../../../vuna-image/tests/support/exif_builder.rs"]
+mod exif_builder;
+#[path = "../../../vuna-image/tests/support/scenes.rs"]
+mod scenes;
+
+fn photo_scan_of<'a>(
+    similarity: Similarity,
+    hash: &'a dyn Fn(&Path) -> Option<PhotoSig>,
+) -> vuna_library::PhotoScan<'a> {
+    vuna_library::PhotoScan {
+        is_photo: &is_photo,
+        algo: vuna_image::PERCEPTUAL_ALGO,
+        hash,
+        similarity,
+    }
+}
+
+/// Runs the library's finder with the app's own hash and probe functions, as `scan_once` does.
+fn find(lib: &Library, files: &[PathBuf], similarity: Similarity) -> vuna_library::Scan {
+    let probe = |p: &Path| photo_info(p);
+    let hash = |p: &Path| photo_sig(p);
+    lib.find_duplicates(
+        files,
+        &vuna_library::ScanContext {
+            cancel: &AtomicBool::new(false),
+            paused: &|| false,
+            progress: &|_| {},
+            probe: &probe,
+            roots: &[],
+            throttle: vuna_library::Throttle::NONE,
+            photos: Some(photo_scan_of(similarity, &hash)),
+        },
+    )
+    .unwrap()
+}
+
+fn names_of(g: &DuplicateGroup) -> Vec<String> {
+    let mut v: Vec<String> = g
+        .copies
+        .iter()
+        .map(|c| c.path.file_name().unwrap().to_string_lossy().into_owned())
+        .collect();
+    v.sort();
+    v
+}
+
+/// Real pictures made by the tests: one scene saved in a dozen ways, and other scenes that must
+/// never be joined to it. What the page would show is checked in each case.
+#[test]
+fn the_same_picture_saved_in_other_ways_is_one_group_and_other_pictures_are_not() {
+    use image::imageops;
+    let dir = tempfile::tempdir().unwrap();
+    let r = dunce::canonicalize(dir.path()).unwrap();
+    let lib = Library::open(&r.join("library.sqlite3")).unwrap();
+    let original = scenes::scene(101, 960, 640);
+    let mut files = Vec::new();
+    let mut add = |name: &str| {
+        let p = r.join(name);
+        std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+        files.push(p.clone());
+        p
+    };
+    scenes::save_as(&original, &add("a/original.png"));
+    scenes::save_jpeg(&original, &add("b/recompressed.jpg"), 60);
+    scenes::save_as(&scenes::resized(&original, 0.4), &add("c/small.png"));
+    scenes::save_as(&original, &add("d/other format.webp"));
+    scenes::save_as(&original, &add("d/bitmap.bmp"));
+    // Orientation 6 with the pixels turned the other way: it shows upright.
+    {
+        let spec = exif_builder::ExifSpec {
+            orientation: Some(6),
+            ..Default::default()
+        };
+        let stored = imageops::rotate270(&original);
+        let jpeg = exif_builder::insert_exif(&scenes::jpeg_bytes(&stored, 88), &spec);
+        std::fs::write(add("e/phone.jpg"), jpeg).unwrap();
+    }
+    scenes::save_as(&scenes::crop_percent(&original, 2.0), &add("f/trimmed.png"));
+    // Not the same picture: other scenes, one in the same shape, one of another shape.
+    scenes::save_as(&scenes::scene(102, 960, 640), &add("g/other scene.png"));
+    scenes::save_jpeg(&scenes::scene(103, 640, 960), &add("g/portrait.jpg"), 90);
+    // And one that is no picture at all.
+    std::fs::write(add("h/broken.jpg"), vec![7u8; 4000]).unwrap();
+
+    let found = find(&lib, &files, Similarity::Normal);
+    assert_eq!(
+        found.groups.len(),
+        1,
+        "{:?}",
+        found.groups.iter().map(names_of).collect::<Vec<_>>()
+    );
+    let g = &found.groups[0];
+    assert_eq!(g.kind, DuplicateKind::Photo);
+    assert!(g.similar);
+    assert_eq!(
+        names_of(g),
+        [
+            "bitmap.bmp",
+            "original.png",
+            "other format.webp",
+            "phone.jpg",
+            "recompressed.jpg",
+            "small.png",
+            "trimmed.png",
+        ]
+    );
+    // The suggested keeper is the one with the most pixels, and among the equal ones the
+    // larger file: the uncompressed bitmap.
+    assert_eq!(g.copies[0].path.file_name().unwrap(), "bitmap.bmp");
+    assert_eq!(
+        (g.copies[0].info.width, g.copies[0].info.height),
+        (Some(960), Some(640))
+    );
+    // The upright size of the phone's picture, not its stored one.
+    let phone = g
+        .copies
+        .iter()
+        .find(|c| c.path.ends_with("phone.jpg"))
+        .unwrap();
+    assert_eq!(
+        (phone.info.width, phone.info.height),
+        (Some(960), Some(640))
+    );
+    assert_eq!(phone.info.codec.as_deref(), Some("JPEG"));
+    let original = g
+        .copies
+        .iter()
+        .find(|c| c.path.ends_with("original.png"))
+        .unwrap();
+    assert_eq!(original.info.codec.as_deref(), Some("PNG"));
+
+    // Strictly, the trimmed one is left out, and still nothing foreign joins.
+    let strict = find(&lib, &files, Similarity::Strict);
+    let strict_names = names_of(&strict.groups[0]);
+    assert!(!strict_names.contains(&"trimmed.png".to_owned()));
+    assert!(strict_names.contains(&"recompressed.jpg".to_owned()));
+    assert!(
+        strict
+            .groups
+            .iter()
+            .flat_map(|g| g.copies.iter())
+            .all(|c| !c.path.starts_with(r.join("g")) && !c.path.starts_with(r.join("h")))
+    );
+
+    // The page's index counts only videos: a photo that looks like another is not "in 2 places".
+    let views: Vec<GroupView> = found
+        .groups
+        .into_iter()
+        .map(|group| GroupView {
+            group,
+            thumb: None,
+            copy_thumbs: HashMap::new(),
+        })
+        .collect();
+    assert!(Index::build(&views).is_empty());
+}
+
+#[test]
+fn a_rescan_of_unchanged_photos_reads_no_picture_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let r = dunce::canonicalize(dir.path()).unwrap();
+    let lib = Library::open(&r.join("library.sqlite3")).unwrap();
+    let a = scenes::scene(7, 320, 240);
+    scenes::save_as(&a, &r.join("one.png"));
+    scenes::save_jpeg(&a, &r.join("two.jpg"), 80);
+    let files = vec![r.join("one.png"), r.join("two.jpg")];
+    let count = std::cell::Cell::new(0);
+    let hash = |p: &Path| {
+        count.set(count.get() + 1);
+        photo_sig(p)
+    };
+    let probe = |p: &Path| photo_info(p);
+    let scan = |similarity| {
+        lib.find_duplicates(
+            &files,
+            &vuna_library::ScanContext {
+                cancel: &AtomicBool::new(false),
+                paused: &|| false,
+                progress: &|_| {},
+                probe: &probe,
+                roots: &[],
+                throttle: vuna_library::Throttle::NONE,
+                photos: Some(photo_scan_of(similarity, &hash)),
+            },
+        )
+        .unwrap()
+    };
+    assert_eq!(scan(Similarity::Normal).groups.len(), 1);
+    assert_eq!(count.get(), 2);
+    assert_eq!(scan(Similarity::Normal).groups.len(), 1);
+    assert_eq!(scan(Similarity::Loose).groups.len(), 1);
+    assert_eq!(count.get(), 2, "the second and third scan used the cache");
+}
+
+#[test]
+fn photos_are_listed_only_when_asked_and_only_where_videos_are() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dunce::canonicalize(dir.path()).unwrap();
+    for sub in ["side/inner", "side/.hidden", "opened", "known", "stranger"] {
+        std::fs::create_dir_all(root.join(sub)).unwrap();
+    }
+    for f in [
+        "side/a.mp4",
+        "side/p1.jpg",
+        "side/inner/p2.png",
+        "side/.hidden/p3.jpg",
+        "side/notes.txt",
+        "opened/c.mp4",
+        "opened/p4.heic",
+        "known/p5.jpg",
+        "stranger/p6.jpg",
+    ] {
+        std::fs::write(root.join(f), b"x").unwrap();
+    }
+    let lib = Library::open(&root.join("library.sqlite3")).unwrap();
+    lib.save_folder(&root.join("side")).unwrap();
+    lib.record_open(
+        &vuna_core::MediaId::v1(1, 1),
+        &root.join("opened/c.mp4"),
+        "",
+        None,
+    )
+    .unwrap();
+    lib.remember_path(&vuna_core::MediaId::v1(1, 2), &root.join("known/p5.jpg"))
+        .unwrap();
+
+    let names = |photos: bool| -> Vec<String> {
+        let (mut files, _) = candidates(&lib, &AtomicBool::new(false), photos);
+        files.sort();
+        files
+            .iter()
+            .map(|p| p.strip_prefix(&root).unwrap().display().to_string())
+            .collect()
+    };
+    // The start-up scan and the scan after a cleanup: videos only, as before.
+    assert_eq!(names(false), ["opened/c.mp4", "side/a.mp4"]);
+    // The page with photos in view: the same folders, same rules (no hidden folders, nothing
+    // from a folder vuna was never told about).
+    assert_eq!(
+        names(true),
+        [
+            "known/p5.jpg",
+            "opened/c.mp4",
+            "opened/p4.heic",
+            "side/a.mp4",
+            "side/inner/p2.png",
+            "side/p1.jpg",
+        ]
+    );
+}
+
+#[test]
+fn photos_on_removable_volumes_follow_the_same_gate_as_videos() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dunce::canonicalize(dir.path()).unwrap();
+    let (stick, card) = (root.join("stick"), root.join("card"));
+    for sub in ["stick/DCIM", "stick/saved", "card/DCIM", "home"] {
+        std::fs::create_dir_all(root.join(sub)).unwrap();
+    }
+    for f in [
+        "stick/DCIM/a.jpg",
+        "stick/saved/b.jpg",
+        "card/DCIM/c.jpg",
+        "home/d.jpg",
+    ] {
+        std::fs::write(root.join(f), b"x").unwrap();
+    }
+    let lib = Library::open(&root.join("library.sqlite3")).unwrap();
+    for (i, f) in ["stick/DCIM/a.jpg", "card/DCIM/c.jpg", "home/d.jpg"]
+        .into_iter()
+        .enumerate()
+    {
+        lib.remember_path(&vuna_core::MediaId::v1(1, i as u128 + 10), &root.join(f))
+            .unwrap();
+    }
+    lib.save_folder(&stick.join("saved")).unwrap();
+    let source = vuna_volumes::FakeSource::with_volumes(vec![
+        crate::volumes::test_volume("uuid:S", "stick", &stick.to_string_lossy()),
+        crate::volumes::test_volume("uuid:C", "card", &card.to_string_lossy()),
+    ]);
+    crate::volumes::install_for_test(&source);
+    let (mut files, _) = candidates(&lib, &AtomicBool::new(false), true);
+    files.sort();
+    let names: Vec<String> = files
+        .iter()
+        .map(|p| p.strip_prefix(&root).unwrap().display().to_string())
+        .collect();
+    assert_eq!(names, ["home/d.jpg", "stick/saved/b.jpg"]);
+}
+
+#[test]
+fn asking_for_photos_or_another_similarity_makes_the_last_scan_stale() {
+    let d = Dupes::new();
+    assert_eq!(d.snapshot().want, Want::VIDEOS);
+    // Never scanned: stale. A finished scan of the same wishes is fresh for a while.
+    assert!(d.stale());
+    {
+        let mut i = d.inner.locked();
+        i.finished_at = Some(Instant::now());
+        i.scanned = Some(i.want);
+    }
+    assert!(!d.stale());
+    // Photos asked for: stale at once, and asking again is not news.
+    assert!(d.want_photos());
+    assert!(!d.want_photos());
+    assert!(d.stale());
+    {
+        let mut i = d.inner.locked();
+        i.scanned = Some(i.want);
+    }
+    assert!(!d.stale());
+    assert!(d.set_similarity(Similarity::Loose));
+    assert!(!d.set_similarity(Similarity::Loose));
+    assert!(d.stale());
+    assert_eq!(d.snapshot().want.similarity, Similarity::Loose);
+}
+
+#[test]
+fn every_replacement_of_the_groups_counts_as_a_change() {
+    // A window rebuilds its lists when this number moves, not when the pointer does (a new
+    // allocation can land where the last one was freed).
+    let d = Dupes::new();
+    let start = d.snapshot().generation;
+    d.inner
+        .locked()
+        .set_groups(vec![group("h", &["/a", "/b", "/c"], 10)]);
+    let first = d.snapshot().generation;
+    assert!(first > start);
+    d.remove(&[PathBuf::from("/a")]);
+    let second = d.snapshot().generation;
+    assert!(second > first);
+    d.renamed(Path::new("/b"), Path::new("/d"));
+    assert!(d.snapshot().generation > second);
+}
+
+#[test]
+fn photo_formats_are_named_on_the_page() {
+    assert_eq!(text::format_label(vuna_image::Format::Jpeg), "JPEG");
+    assert_eq!(text::format_label(vuna_image::Format::Heic), "HEIC");
+    assert_eq!(text::format_label(vuna_image::Format::Apng), "PNG");
+    assert_eq!(codec_name("WebP"), "WebP");
+    assert_eq!(codec_name("HEIC"), "HEIC");
+    let c = FileCopy {
+        info: FileInfo {
+            width: Some(4000),
+            height: Some(3000),
+            codec: Some("HEIC".into()),
+            duration: None,
+        },
+        ..copy("/p/a.heic", 3_200_000)
+    };
+    let line = describe(&c);
+    assert!(line.starts_with("3.2 MB · 4000×3000 · HEIC"), "{line}");
+    let (picture, file) = describe_photo(&c);
+    assert_eq!(picture, "4000×3000 · HEIC");
+    assert!(file.starts_with("3.2 MB"), "{file}");
+}
+
+/// The tree `cargo xtask testdata-photo-dupes` makes (skipped when it is not there).
+#[test]
+fn the_generated_photo_dupes_tree_groups_as_documented() {
+    let tree = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/photo-dupes");
+    if !tree.is_dir() {
+        return;
+    }
+    let tree = dunce::canonicalize(tree).unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let lib = Library::open(&dir.path().join("library.sqlite3")).unwrap();
+    let mut files: Vec<PathBuf> = walk(&tree, &AtomicBool::new(false), true);
+    files.sort();
+    for pass in 0..2 {
+        let found = find(&lib, &files, Similarity::Normal);
+        let mut sets: Vec<Vec<String>> = found.groups.iter().map(names_of).collect();
+        sets.sort();
+        println!("pass {pass}: {sets:#?}");
+        assert!(
+            !sets.is_empty(),
+            "pass {pass} found nothing among {} files",
+            files.len()
+        );
     }
 }

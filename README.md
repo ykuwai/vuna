@@ -56,7 +56,7 @@ It plays almost any format at full quality, and the video is drawn in the same w
 ### 4. Bookmarks and duplicates
 
 - Bookmarks, favorites, playback position and history are tied to a fingerprint of the file's contents, not its path. Move or rename a file, or open a copy from another folder, and they stay attached.
-- The duplicates page groups byte-identical files, compares their size, resolution, bitrate and codec, and suggests which copy to keep.
+- The duplicates page groups byte-identical files, compares their size, resolution, bitrate and codec, and suggests which copy to keep. For photos it also finds the same picture saved another way (resized, recompressed, in another format, turned by an EXIF tag, slightly cropped) with a perceptual hash, at a strict, normal or loose setting, and lists those groups apart from the identical ones. Photos are only looked at once the page is opened with photos in view.
 - vuna never deletes anything for good. A copy you remove goes to the operating system's trash, only after you confirm, and the confirmation dialog starts on Cancel.
 
 ### 5. Look and feel
@@ -171,6 +171,7 @@ All development tasks go through `cargo xtask`.
 | `fetch-libmpv` | Windows downloads libmpv, macOS and Linux check that it is installed |
 | `testdata` | Generates synthetic test videos into `testdata/` (git-ignored) with ffmpeg |
 | `testdata-dupes` | Generates only the folder tree the duplicate finder tests use |
+| `testdata-photo-dupes` | Generates pictures saved in many ways (copies, resized, other formats, turned, trimmed) for the photo side of the duplicates page (`testdata/photo-dupes/`) |
 | `testdata-compact` | Generates only the folder tree for hiding empty folders and joining chains (`testdata/compact/`) |
 | `install-desktop` | Linux menu entry and icon for the release build |
 | `dist` | Builds the release binary and gathers only what runs it into `dist/` (git-ignored): `vuna`, plus `libmpv-2.dll` on Windows. The folder is emptied first; nothing outside it is touched |

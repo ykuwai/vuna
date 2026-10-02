@@ -1,5 +1,5 @@
-// The duplicates page (D-069): groups of identical files, which copy to keep, and the
-// confirmation before the others go to the OS trash.
+// The duplicates page (D-069, D-132): groups of identical videos and of photos that are the same
+// or look alike, which copy to keep, and the confirmation before the others go to the OS trash.
 //
 // The data comes from Rust (`DupeState`, filled from the background scan); this file only draws
 // it and reports what was clicked. The keyboard (↑ ↓ pick a group, ← → pick the copy to keep,
@@ -15,10 +15,13 @@ import { Scrollbar } from "scrollbar.slint";
 export struct DupeCopyItem {
     name: string,
     folder: string,       // shortened
-    meta: string,         // size · picture · bitrate · codec · date
+    meta: string,         // size · picture · bitrate · codec · date (a photo: picture and format)
+    meta2: string,        // a photo's file: size · date
     kept: bool,           // the copy that stays
     suggested: bool,      // the kept copy is the one vuna proposed
     linked: bool,         // also has other names (a link): never moved
+    thumb: image,         // photo groups only: the picture of this copy
+    has-thumb: bool,
 }
 
 export struct DupeGroupItem {
@@ -31,6 +34,9 @@ export struct DupeGroupItem {
     reclaim: string,      // what they take together
     can-trash: bool,
     selected: bool,       // picked with the keys
+    kind: int,            // 0 videos, 1 photos with the same content, 2 photos that look alike
+    section: int,         // 1 or 2 on the first group of the videos or of the photos: a heading
+    section-count: int,   // how many groups the heading counts
 }
 
 export global DupeState {
@@ -38,12 +44,14 @@ export global DupeState {
     in-out property <int> group-count;
     in-out property <string> total;           // what all the groups could free
     in-out property <bool> scanning;
-    in-out property <int> phase;              // 0 listing, 1 sampling, 2 hashing, 3 probing
+    in-out property <int> phase;              // 0 listing, 1 sampling, 2 hashing, 3 probing, 4 pictures
     in-out property <int> done;
     in-out property <int> of;
     in-out property <bool> paused;            // waiting because a video is playing
     in-out property <bool> ready;             // a scan has ended at least once
     in-out property <int> sort: 0;            // 0 by what can be freed, 1 by name
+    in-out property <int> filter: 0;          // 0 all, 1 videos, 2 photos
+    in-out property <int> similarity: 1;      // 0 strict, 1 normal, 2 loose
 
     // The confirmation dialog.
     in-out property <bool> confirm-open;
@@ -52,8 +60,12 @@ export global DupeState {
     in-out property <string> confirm-keep;    // the file that stays, its whole path
     in-out property <[string]> confirm-paths; // the files that go, whole paths
     in-out property <string> confirm-size;
+    in-out property <bool> confirm-similar;   // the files look alike, they are not the same
 
     callback set-sort(int);
+    callback set-filter(int);
+    callback set-similarity(int);
+    callback open-copy(int, int);             // group, copy: show this picture or play this video
     callback choose(int, int);                // group, copy: keep this one
     callback ask-trash(int);
     callback open-group(int);                 // play the copy that is kept
@@ -144,6 +156,144 @@ component CopyRow inherits Rectangle {
             if e.button == PointerEventButton.right && e.kind == PointerEventKind.up {
                 root.menu(self.at-x, self.at-y);
             }
+        }
+    }
+}
+
+// One photo of a group: its picture (a click shows it larger), whether it stays, and what it is.
+component PhotoTile inherits Rectangle {
+    in property <DupeCopyItem> item;
+    callback open;
+    callback choose;
+    callback menu(length, length);
+    width: 216px;
+    height: col.preferred-height;
+    col := VerticalLayout {
+        spacing: Theme.gap-m;
+        VideoThumb {
+            height: 162px;
+            border-radius: Theme.radius-card;
+            picture: root.item.thumb;
+            has-picture: root.item.has-thumb;
+            whole: true;
+            placeholder-icon: Icons.image;
+            ring-width: root.item.kept ? 2px : 0px;
+            ClickArea {
+                accessible-role: button;
+                accessible-label: @tr("Show this photo larger");
+                clicked => {
+                    root.open();
+                }
+                pointer-event(e) => {
+                    if e.button == PointerEventButton.right && e.kind == PointerEventKind.up {
+                        root.menu(self.at-x, self.at-y);
+                    }
+                }
+            }
+        }
+        pick := Rectangle {
+            height: info.preferred-height + 12px;
+            border-radius: Theme.radius-card;
+            background: pick-ta.has-hover ? Theme.hover-soft : transparent;
+            animate background { duration: Theme.quick; }
+            info := HorizontalLayout {
+                padding: 6px;
+                spacing: Theme.gap-l;
+                Rectangle {
+                    width: 18px;
+                    Rectangle {
+                        y: 2px;
+                        width: 18px;
+                        height: 18px;
+                        border-radius: self.height / 2;
+                        border-width: 2px;
+                        border-color: root.item.kept ? Theme.accent-ink : Theme.outline-strong;
+                        animate border-color { duration: Theme.quick; }
+                        Rectangle {
+                            width: 8px;
+                            height: 8px;
+                            x: (parent.width - self.width) / 2;
+                            y: (parent.height - self.height) / 2;
+                            border-radius: self.height / 2;
+                            background: Theme.accent-ink;
+                            opacity: root.item.kept ? 1 : 0;
+                            animate opacity { duration: Theme.quick; }
+                        }
+                    }
+                }
+                VerticalLayout {
+                    horizontal-stretch: 1;
+                    spacing: 2px;
+                    Text {
+                        text: root.item.name;
+                        color: Theme.text;
+                        font-size: Theme.font-label;
+                        font-weight: 500;
+                        overflow: elide;
+                    }
+                    Text {
+                        text: root.item.kept ? (root.item.suggested ? @tr("Suggested to keep") : @tr("Keep this one"))
+                            : root.item.linked ? @tr("Has other names, stays") : " ";
+                        color: root.item.kept ? Theme.accent-ink : Theme.text-muted;
+                        font-size: Theme.font-small;
+                        font-weight: root.item.kept ? 600 : 400;
+                        overflow: elide;
+                    }
+                    Text {
+                        text: root.item.meta;
+                        color: Theme.text-muted;
+                        font-size: Theme.font-small;
+                        overflow: elide;
+                    }
+                    Text {
+                        text: root.item.meta2;
+                        color: Theme.text-muted;
+                        font-size: Theme.font-small;
+                        overflow: elide;
+                    }
+                    Text {
+                        text: root.item.folder;
+                        color: Theme.text-muted;
+                        font-size: Theme.font-small;
+                        overflow: elide;
+                    }
+                }
+            }
+            pick-ta := ClickArea {
+                clicked => {
+                    root.choose();
+                }
+                pointer-event(e) => {
+                    if e.button == PointerEventButton.right && e.kind == PointerEventKind.up {
+                        root.menu(self.at-x, self.at-y);
+                    }
+                }
+            }
+        }
+    }
+}
+
+// The photos of a group side by side, wrapping onto the next row where the page is too narrow.
+component PhotoTiles inherits Rectangle {
+    in property <int> index;
+    in property <[DupeCopyItem]> copies;
+    property <length> gap: 16px;
+    property <int> cols: max(1, Math.floor((self.width + root.gap) / (216px + root.gap)));
+    property <int> rows: Math.ceil(root.copies.length / root.cols);
+    property <length> tile-height: 162px + Theme.gap-m + 108px;
+    height: root.rows * root.tile-height + max(0, root.rows - 1) * root.gap;
+    for copy[ci] in root.copies: PhotoTile {
+        x: Math.mod(ci, root.cols) * (216px + root.gap);
+        y: Math.floor(ci / root.cols) * (root.tile-height + root.gap);
+        item: copy;
+        open => {
+            DupeState.open-copy(root.index, ci);
+        }
+        choose => {
+            DupeState.choose(root.index, ci);
+        }
+        menu(x, y) => {
+            DupeState.copy-menu(root.index, ci, x, y);
         }
     }
 }
@@ -249,11 +399,155 @@ component GroupBlock inherits Rectangle {
     }
 }
 
+// A group of photos: their pictures side by side, which one stays, and what to do with the rest.
+component PhotoGroupBlock inherits Rectangle {
+    in property <DupeGroupItem> item;
+    in property <int> index;
+    callback reveal(length, length);
+    property <bool> picked: root.item.selected;
+    changed picked => {
+        if root.picked {
+            root.reveal(root.absolute-position.y, root.height);
+        }
+    }
+    height: pbox.preferred-height + 8px;
+    background: root.item.selected ? Theme.hover-faint : transparent;
+    border-radius: Theme.radius-panel;
+    animate background { duration: Theme.quick; }
+    Rectangle {
+        x: 0;
+        y: 12px;
+        width: 3px;
+        height: parent.height - 24px;
+        border-radius: self.width / 2;
+        background: Theme.accent-ink;
+        opacity: root.item.selected ? 1 : 0;
+        animate opacity { duration: Theme.quick; }
+    }
+    pbox := VerticalLayout {
+        padding: 4px;
+        padding-top: 8px;
+        padding-left: 16px;
+        padding-right: 8px;
+        spacing: Theme.gap-l;
+        HorizontalLayout {
+            spacing: Theme.gap-l;
+            Text {
+                horizontal-stretch: 1;
+                text: root.item.title;
+                color: Theme.text;
+                font-size: Theme.font-section;
+                font-weight: 700;
+                overflow: elide;
+                vertical-alignment: center;
+            }
+            Text {
+                text: @tr("{} can be freed", root.item.reclaim);
+                color: Theme.text-muted;
+                font-size: Theme.font-label;
+                vertical-alignment: center;
+            }
+        }
+        Text {
+            text: root.item.kind == 1 ? @tr("The same photo, byte for byte")
+                : @tr("These photos look alike, but the files differ. Look at them before you remove one.");
+            color: Theme.text-muted;
+            font-size: Theme.font-label;
+            wrap: word-wrap;
+        }
+        PhotoTiles {
+            index: root.index;
+            copies: root.item.copies;
+        }
+        HorizontalLayout {
+            padding-top: 2px;
+            alignment: start;
+            PillButton {
+                font-weight: 500;
+                dim-disabled: true;
+                text: root.item.victims == 1 ? @tr("Move the other copy to the trash…") : @tr("Move the other {} copies to the trash…", root.item.victims);
+                enabled: root.item.can-trash;
+                clicked => {
+                    DupeState.ask-trash(root.index);
+                }
+            }
+        }
+    }
+}
+
 export component DuplicatesPage inherits VerticalLayout {
     // The window is wide enough for a picture beside each group (decided by the page).
     in property <bool> wide;
     callback reveal(length, length);
     spacing: 18px;
+
+    // Which kinds, and for photos how alike they must look. Always there once a scan has run, so
+    // a kind with nothing found can be left again.
+    if DupeState.ready || DupeState.scanning: VerticalLayout {
+        spacing: Theme.gap-l;
+        HorizontalLayout {
+            alignment: start;
+            spacing: Theme.gap-l;
+            Chip {
+                text: @tr("All");
+                selected: DupeState.filter == 0;
+                clicked => {
+                    DupeState.set-filter(0);
+                }
+            }
+            Chip {
+                text: @tr("Videos");
+                selected: DupeState.filter == 1;
+                clicked => {
+                    DupeState.set-filter(1);
+                }
+            }
+            Chip {
+                text: @tr("Photos");
+                selected: DupeState.filter == 2;
+                clicked => {
+                    DupeState.set-filter(2);
+                }
+            }
+        }
+        if DupeState.filter != 1: HorizontalLayout {
+            alignment: start;
+            spacing: Theme.gap-l;
+            Text {
+                text: @tr("How alike photos must look");
+                color: Theme.text-muted;
+                font-size: Theme.font-label;
+                vertical-alignment: center;
+            }
+            Chip {
+                text: @tr("Strict");
+                chip-height: 28px;
+                font-size: Theme.font-label;
+                selected: DupeState.similarity == 0;
+                clicked => {
+                    DupeState.set-similarity(0);
+                }
+            }
+            Chip {
+                text: @tr("Normal");
+                chip-height: 28px;
+                font-size: Theme.font-label;
+                selected: DupeState.similarity == 1;
+                clicked => {
+                    DupeState.set-similarity(1);
+                }
+            }
+            Chip {
+                text: @tr("Loose");
+                chip-height: 28px;
+                font-size: Theme.font-label;
+                selected: DupeState.similarity == 2;
+                clicked => {
+                    DupeState.set-similarity(2);
+                }
+            }
+        }
+    }
 
     // What was found, and the order.
     if DupeState.group-count > 0: VerticalLayout {
@@ -296,6 +590,7 @@ export component DuplicatesPage inherits VerticalLayout {
         spacing: Theme.gap-m;
         Text {
             text: DupeState.paused ? @tr("Paused while a video plays ({} of {})", DupeState.done, DupeState.of)
+                : DupeState.phase == 4 && DupeState.of > 0 ? @tr("Looking at the pictures… ({} of {})", DupeState.done, DupeState.of)
                 : DupeState.phase >= 2 && DupeState.of > 0 ? @tr("Comparing file contents… ({} of {})", DupeState.done, DupeState.of)
                 : DupeState.phase == 1 && DupeState.of > 0 ? @tr("Narrowing down candidates… ({} of {})", DupeState.done, DupeState.of)
                 : @tr("Looking through your folders…");
@@ -318,14 +613,33 @@ export component DuplicatesPage inherits VerticalLayout {
 
     for group[gi] in DupeState.groups: VerticalLayout {
         spacing: 0px;
-        if gi > 0: Rectangle {
+        // The kinds are kept apart: a heading where the videos begin and where the photos do.
+        if group.section != 0: Rectangle {
+            height: 52px;
+            Text {
+                y: parent.height - self.height - 8px;
+                x: 16px;
+                text: group.section == 1 ? @tr("Videos, {} groups", group.section-count) : @tr("Photos, {} groups", group.section-count);
+                color: Theme.text;
+                font-size: Theme.font-title;
+                font-weight: 600;
+            }
+        }
+        if group.section == 0 && gi > 0: Rectangle {
             height: 1px;
             background: Theme.divider;
         }
-        GroupBlock {
+        if group.kind == 0: GroupBlock {
             item: group;
             index: gi;
             wide: root.wide;
+            reveal(y, h) => {
+                root.reveal(y, h);
+            }
+        }
+        if group.kind != 0: PhotoGroupBlock {
+            item: group;
+            index: gi;
             reveal(y, h) => {
                 root.reveal(y, h);
             }
@@ -351,7 +665,9 @@ export component DuplicatesPage inherits VerticalLayout {
             horizontal-alignment: center;
         }
         Text {
-            text: @tr("When the same video sits in two places, it is listed here. Only the videos you have opened and the folders in your sidebar are looked at.");
+            text: DupeState.filter == 1 ? @tr("When the same video sits in two places, it is listed here. Only the videos you have opened and the folders in your sidebar are looked at.")
+                : DupeState.filter == 2 ? @tr("When the same photo sits in two places, or the same picture was saved at another size or in another format, it is listed here. Only the folders in your sidebar and the folders you have opened videos from are looked at.")
+                : @tr("When the same video or photo sits in two places, it is listed here. Photos that are the same picture at another size or in another format are listed too. Only the folders in your sidebar and the folders you have opened videos from are looked at.");
             color: Theme.text-muted;
             font-size: Theme.font-label;
             horizontal-alignment: center;
@@ -441,7 +757,8 @@ export component DupeConfirm inherits ModalSheet {
             }
         }
         Text {
-            text: @tr("They are moved to the trash, not deleted, and the file that stays keeps your bookmarks and place.");
+            text: DupeState.confirm-similar ? @tr("These photos look alike but are not the same file. They are moved to the trash, not deleted, and you can put them back from there.")
+                : @tr("They are moved to the trash, not deleted, and the file that stays keeps your bookmarks and place.");
             color: Theme.text-muted;
             font-size: Theme.font-small;
             wrap: word-wrap;

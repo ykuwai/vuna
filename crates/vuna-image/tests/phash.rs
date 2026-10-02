@@ -150,3 +150,91 @@ fn distances_by_change() {
         all[0]
     );
 }
+
+/// The distances inside the tree `cargo xtask testdata-photo-dupes` makes (skipped without it):
+/// the copies of scene 1 to the original, and the other scenes and the flat pictures to it. The
+/// HEIC and the WebP are decoded by the real decoders here, so this is the check that the
+/// formats do not shift the hash.
+#[test]
+fn distances_in_the_generated_photo_tree() {
+    let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../testdata/photo-dupes");
+    if !root.is_dir() {
+        return;
+    }
+    let h = |rel: &str| {
+        let p = root.join(rel);
+        p.exists().then(|| hash_of(&p))
+    };
+    let original = h("camera/IMG_0001.jpg").unwrap();
+    println!(
+        "{:<28} {:>4} {:>7} {:>8}",
+        "file", "bits", "aspect", "contrast"
+    );
+    let mut copies = Vec::new();
+    for rel in [
+        "backup/IMG_0001.jpg",
+        "downloads/IMG_0001.png",
+        "downloads/IMG_0001_small.jpg",
+        "downloads/IMG_0001_trim.jpg",
+        "phone/IMG_0001_turned.jpg",
+        "phone/IMG_0001.heic",
+    ] {
+        if let Some(x) = h(rel) {
+            println!(
+                "{rel:<28} {:>4} {:>7.3} {:>8}",
+                x.distance(&original),
+                x.aspect,
+                x.contrast
+            );
+            copies.push((rel, x.distance(&original)));
+        }
+    }
+    for (a, b) in [
+        ("camera/IMG_0003.jpg", "phone/IMG_0003.webp"),
+        ("camera/IMG_0004.jpg", "downloads/IMG_0004_edit.jpg"),
+        ("camera/IMG_0002.jpg", "camera/IMG_0002_next.jpg"),
+    ] {
+        if let (Some(x), Some(y)) = (h(a), h(b)) {
+            println!("{a} vs {b}: {} bits", x.distance(&y));
+        }
+    }
+    for rel in [
+        "camera/IMG_0002.jpg",
+        "camera/IMG_0003.jpg",
+        "camera/IMG_0004.jpg",
+        "camera/IMG_0005.jpg",
+        "flat/white_a.png",
+        "flat/dark.png",
+    ] {
+        if let Some(x) = h(rel) {
+            println!(
+                "{rel:<28} {:>4} {:>7.3} {:>8}  (to scene 1)",
+                x.distance(&original),
+                x.aspect,
+                x.contrast
+            );
+        }
+    }
+    for (rel, d) in copies {
+        assert!(d <= 14, "{rel} is {d} bits from the original");
+    }
+}
+
+/// How long one hash takes for a 12 megapixel JPEG (run with `--ignored --nocapture`): what a
+/// scan of tens of thousands of photos costs.
+#[test]
+#[ignore = "timing only"]
+fn hash_time_of_a_12_megapixel_jpeg() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("big.jpg");
+    save_jpeg(&scene(77, 4000, 3000), &path, 90);
+    let started = std::time::Instant::now();
+    let runs = 10;
+    for _ in 0..runs {
+        hash_of(&path);
+    }
+    println!(
+        "perceptual hash of a 4000x3000 jpeg: {:?} each",
+        started.elapsed() / runs
+    );
+}

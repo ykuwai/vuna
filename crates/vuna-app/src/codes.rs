@@ -243,9 +243,51 @@ impl DupeSort {
     }
 }
 
+/// Which kinds the duplicates page lists (`DupeState.filter`, D-132).
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub enum DupeFilter {
+    #[default]
+    All,
+    Videos,
+    Photos,
+}
+
+impl DupeFilter {
+    /// Anything unknown is "all".
+    pub fn from_i32(n: i32) -> Self {
+        match n {
+            1 => DupeFilter::Videos,
+            2 => DupeFilter::Photos,
+            _ => DupeFilter::All,
+        }
+    }
+
+    pub fn to_i32(self) -> i32 {
+        match self {
+            DupeFilter::All => 0,
+            DupeFilter::Videos => 1,
+            DupeFilter::Photos => 2,
+        }
+    }
+
+    /// Whether photos are in view, so the scan has to look at them.
+    pub fn shows_photos(self) -> bool {
+        self != DupeFilter::Videos
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dupe_filter_round_trips_and_defaults_to_all() {
+        for f in [DupeFilter::All, DupeFilter::Videos, DupeFilter::Photos] {
+            assert_eq!(DupeFilter::from_i32(f.to_i32()), f);
+        }
+        assert_eq!(DupeFilter::from_i32(9), DupeFilter::All);
+        assert!(DupeFilter::All.shows_photos() && !DupeFilter::Videos.shows_photos());
+    }
 
     #[test]
     fn sections_round_trip() {

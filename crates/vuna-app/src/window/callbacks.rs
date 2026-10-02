@@ -421,6 +421,16 @@ pub(super) fn home_pages(ui: &AppWindow, app: &Rc<RefCell<App>>) {
         on!(app, state.on_open_group, |a, g| if let Some(g) = idx(g) {
             a.dupe_open(g);
         });
+        on!(app, state.on_set_filter, |a, f| a.dupe_set_filter(f));
+        on!(app, state.on_set_similarity, |a, f| a
+            .dupe_set_similarity(f));
+        on!(
+            app,
+            state.on_open_copy,
+            |a, g, c| if let (Some(g), Some(c)) = (idx(g), idx(c)) {
+                a.dupe_open_copy(g, c);
+            }
+        );
         let a = app.clone();
         state.on_copy_menu(move |g, c, x, y| {
             a.borrow_mut()

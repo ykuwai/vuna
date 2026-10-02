@@ -45,7 +45,28 @@ pub fn codec_name(codec: &str) -> String {
         "mpeg4" => "MPEG-4".into(),
         "mpeg2video" => "MPEG-2".into(),
         "wmv3" | "vc1" => "VC-1".into(),
+        // Photo formats arrive as the labels of `format_label`.
+        "WebP" => "WebP".into(),
+        "JPEG XL" => "JPEG XL".into(),
         other => other.to_uppercase(),
+    }
+}
+
+/// How a picture format is written on the page.
+pub fn format_label(format: vuna_image::Format) -> &'static str {
+    use vuna_image::Format;
+    match format {
+        Format::Jpeg => "JPEG",
+        Format::Png | Format::Apng => "PNG",
+        Format::Gif => "GIF",
+        Format::WebP => "WebP",
+        Format::Bmp => "BMP",
+        Format::Tiff => "TIFF",
+        Format::Heic => "HEIC",
+        Format::Avif => "AVIF",
+        Format::Jxl => "JPEG XL",
+        Format::Raw(_) => "RAW",
+        Format::Svg => "SVG",
     }
 }
 
@@ -66,6 +87,23 @@ pub fn describe(copy: &FileCopy) -> String {
         parts.push(day);
     }
     parts.join(" · ")
+}
+
+/// The facts of a photo as two short lines for its tile: the picture (size in pixels and
+/// format), then the file (size and date). What is unknown is left out.
+pub fn describe_photo(copy: &FileCopy) -> (String, String) {
+    let mut picture = Vec::new();
+    if let (Some(w), Some(h)) = (copy.info.width, copy.info.height) {
+        picture.push(format!("{w}×{h}"));
+    }
+    if let Some(c) = &copy.info.codec {
+        picture.push(codec_name(c));
+    }
+    let mut file = vec![format_size(copy.size)];
+    if let Some(day) = modified_day(copy.mtime_ns) {
+        file.push(day);
+    }
+    (picture.join(" · "), file.join(" · "))
 }
 
 /// The modification day in the local time zone, `2026-09-28`.
