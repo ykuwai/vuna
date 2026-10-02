@@ -606,6 +606,7 @@ export component PhotoViewer inherits Rectangle {
     in property <bool> live: true;
     out property <bool> hovered: stage.hovered;
     callback focus-keys <=> stage.focus-keys;
+    callback menu <=> stage.menu;
 
     property <length> panel-width: PhotoState.panel-open ? min(320px, max(220px, root.width * 0.34)) : 0px;
 
