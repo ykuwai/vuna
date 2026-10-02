@@ -164,8 +164,9 @@ pub fn encode(
     }
 }
 
-/// The EXIF TIFF block of a JPEG file on disk (reads at most the first 256 KiB), or `None` for
-/// other formats and files without EXIF.
+/// The EXIF TIFF block of a JPEG (its APP1 segment, in the first 256 KiB) or a HEIC (its Exif
+/// item) on disk, or `None` for other formats and files without EXIF. A HEIC saved as a JPEG
+/// copy so keeps its date, camera and the rest.
 pub fn read_source_exif(path: &Path) -> Option<Vec<u8>> {
     let mut head = Vec::new();
     std::fs::File::open(path)
@@ -173,7 +174,10 @@ pub fn read_source_exif(path: &Path) -> Option<Vec<u8>> {
         .take(EXIF_SCAN_LEN)
         .read_to_end(&mut head)
         .ok()?;
-    exif::jpeg_exif_tiff(&head).map(<[u8]>::to_vec)
+    if head.starts_with(&[0xFF, 0xD8]) {
+        return exif::jpeg_exif_tiff(&head).map(<[u8]>::to_vec);
+    }
+    vuna_image::heif_exif_tiff(path)
 }
 
 fn dir_and_stem(original: &Path) -> Result<(&Path, String)> {

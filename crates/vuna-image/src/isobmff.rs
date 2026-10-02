@@ -132,6 +132,14 @@ fn find<'a>(boxes: &[([u8; 4], &'a [u8])], kind: &[u8; 4]) -> Option<&'a [u8]> {
     boxes.iter().find(|(k, _)| k == kind).map(|(_, p)| *p)
 }
 
+/// The TIFF block of the Exif item of a HEIF file (HEIC, AVIF) at `path`, from its byte order
+/// mark: what its date, camera and position are read from, for carrying it into a copy saved in
+/// another format. `None` for other files and files without an Exif item.
+pub fn heif_exif_tiff(path: &std::path::Path) -> Option<Vec<u8>> {
+    let mut file = std::io::BufReader::new(std::fs::File::open(path).ok()?);
+    scan(&mut file)?.exif_tiff
+}
+
 /// Reads what it can from a HEIF or AVIF file. Returns `None` when there is no `meta` box.
 pub(crate) fn scan<R: Read + Seek>(reader: &mut R) -> Option<HeifScan> {
     let meta = read_meta(reader)?;
@@ -845,6 +853,21 @@ mod tests {
         assert_eq!(scan.icc.as_deref(), Some(&b"ICCDATA"[..]));
         assert_eq!(scan.nclx_primaries, None);
         assert_eq!(scan.exif_tiff.as_deref(), Some(&b"MM\0*\0\0\0\x08"[..]));
+    }
+
+    #[test]
+    fn the_exif_block_of_a_file_on_disk() {
+        let dir = tempfile::tempdir().unwrap();
+        let heic = dir.path().join("a.heic");
+        std::fs::write(&heic, sample(0, None, b"II*\0\x08\0\0\0")).unwrap();
+        assert_eq!(
+            heif_exif_tiff(&heic).as_deref(),
+            Some(&b"II*\0\x08\0\0\0"[..])
+        );
+        let other = dir.path().join("b.jpg");
+        std::fs::write(&other, b"\xFF\xD8\xFF\xD9").unwrap();
+        assert_eq!(heif_exif_tiff(&other), None);
+        assert_eq!(heif_exif_tiff(&dir.path().join("none.heic")), None);
     }
 
     #[test]
