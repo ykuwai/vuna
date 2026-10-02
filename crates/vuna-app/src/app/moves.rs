@@ -102,6 +102,7 @@ impl App {
             volume: st.volume,
             muted: st.muted,
             context: tab.context.clone(),
+            photos: tab.photo.as_ref().map(|s| s.list.clone()),
         };
         let remembered = self.closed_tabs.len();
         self.close_tab_at(index);
@@ -127,6 +128,15 @@ impl App {
     /// A video tab moved here from another window: it opens in a new tab in front, at the same
     /// moment, playing or paused as it was. `at`: its place in the strip (the end if `None`).
     pub fn adopt_video(&mut self, video: MovedVideo, at: Option<usize>) {
+        // A photo tab comes over as a photo tab, with the list it was going through.
+        if super::photo_view::is_photo(&video.path) {
+            self.open_photo(&video.path, video.photos, super::photo_view::Target::New);
+            if let Some(at) = at {
+                self.place_in_strip(TabRef::Video(self.active), at);
+                self.sync();
+            }
+            return;
+        }
         let Some(index) = self.empty_or_new_tab() else {
             return;
         };

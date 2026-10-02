@@ -14,7 +14,7 @@ impl App {
     /// pressed (the controls come up for a moment), and only over a video.
     pub(super) fn run_player_shortcut(&mut self, action: impl FnOnce(&mut App)) {
         self.last_key = Instant::now();
-        if !self.has_media() {
+        if !self.has_media() || self.photo_mode() {
             return;
         }
         action(self);

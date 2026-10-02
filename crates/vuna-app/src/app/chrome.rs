@@ -112,7 +112,8 @@ impl App {
         let fullscreen = ui.window().is_fullscreen();
         ui.set_fullscreen(fullscreen);
         ui.set_is_maximized(ui.window().is_maximized());
-        let paused = self.state().paused;
+        // A photo is never paused: its controls go after a moment like a playing video's.
+        let paused = self.state().paused && !self.photo_mode();
         let recent = self.last_activity.elapsed() < CONTROLS_TIMEOUT;
         let from_key = self.last_key.elapsed() < CONTROLS_TIMEOUT;
         // A paused video keeps the bar up, unless the last thing the user did was a key in full

@@ -620,14 +620,19 @@ impl App {
         let i = self.tab_by_id(id).unwrap_or(usize::MAX);
         // Per-tab mute (the tab keeps playing, D-058); the state is that tab's mpv `mute`.
         let muted = self.tabs.get(i).is_some_and(|t| t.state.muted);
-        let mut items = vec![
-            item(if muted {
-                MenuAction::UnmuteTab
-            } else {
-                MenuAction::MuteTab
-            }),
-            after_line(MenuAction::CloseTab),
-        ];
+        // A photo has no sound to mute.
+        let mut items = if self.tabs.get(i).is_some_and(|t| t.is_photo()) {
+            vec![item(MenuAction::CloseTab)]
+        } else {
+            vec![
+                item(if muted {
+                    MenuAction::UnmuteTab
+                } else {
+                    MenuAction::MuteTab
+                }),
+                after_line(MenuAction::CloseTab),
+            ]
+        };
         if self.open_tab_indices().len() > 1 {
             items.push(item(MenuAction::CloseOthers));
         }

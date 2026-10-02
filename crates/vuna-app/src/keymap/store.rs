@@ -395,11 +395,13 @@ mod tests {
 
     const PLAYING: Ctx = Ctx {
         has_media: true,
+        photo: false,
         showing_home: false,
         folder_up: false,
     };
     const PAGE: Ctx = Ctx {
         has_media: false,
+        photo: false,
         showing_home: true,
         folder_up: false,
     };
@@ -512,8 +514,11 @@ mod tests {
         // A global action competes with everything on that key.
         assert_eq!(
             m.conflicts(Action::NewTab, &chord("K")),
-            [Action::PlayPause]
+            [Action::PhotoPlay, Action::PlayPause]
         );
+        // A photo's keys and a video's never compete, so they may share a key.
+        assert_eq!(m.conflicts(Action::PhotoPlay, &chord("K")), []);
+        assert!(m.conflicts(Action::PhotoNext, &chord("L")).is_empty());
         // A page-only action and a player-only one do not compete.
         assert!(m.conflicts(Action::FolderUp, &chord("K")).is_empty());
         assert!(m.conflicts(Action::PlayPause, &chord("Alt+Up")).is_empty());

@@ -2397,10 +2397,6 @@ msgctxt "Strings"
 msgid "photos"
 msgstr "枚"
 
-msgctxt "Strings"
-msgid "Opening photos is coming soon"
-msgstr "写真を開く機能は準備中です"
-
 msgctxt "StartScreen"
 msgid "Photos"
 msgstr "写真"
@@ -2420,3 +2416,171 @@ msgstr "サイドバーのフォルダにはまだ写真がありません。写
 msgctxt "Strings"
 msgid "Photos"
 msgstr "写真"
+
+msgctxt "PhotoView"
+msgid "vuna cannot show this format yet"
+msgstr "この形式はまだ vuna では表示できません"
+
+msgctxt "PhotoView"
+msgid "This photo cannot be read"
+msgstr "この写真を読み込めません"
+
+msgctxt "PhotoView"
+msgid "This photo is too large to open"
+msgstr "この写真は大きすぎて開けません"
+
+msgctxt "PhotoView"
+msgid "This photo cannot be opened"
+msgstr "この写真を開けません"
+
+msgctxt "PhotoView"
+msgid "Another app on this computer may be able to open it."
+msgstr "このコンピューターにある別のアプリなら開けるかもしれません。"
+
+msgctxt "PhotoView"
+msgid "The file may have been moved or deleted, or its drive may be disconnected."
+msgstr "ファイルが移動か削除されたか、ドライブが外れているようです。"
+
+msgctxt "PhotoView"
+msgid "It has more pixels than vuna can hold in memory."
+msgstr "画素数が多すぎて、メモリに載せられません。"
+
+msgctxt "PhotoView"
+msgid "The file may be damaged, or it may not be a picture."
+msgstr "ファイルが壊れているか、写真ではないようです。"
+
+msgctxt "PhotoView"
+msgid "Open with the default app"
+msgstr "既定のアプリで開く"
+
+msgctxt "PhotoView"
+msgid "Show in the folder"
+msgstr "フォルダで表示"
+
+msgctxt "PhotoView"
+msgid "Previous photo"
+msgstr "前の写真"
+
+msgctxt "PhotoView"
+msgid "Next photo"
+msgstr "次の写真"
+
+msgctxt "PhotoView"
+msgid "Fit"
+msgstr "全体"
+
+msgctxt "PhotoView"
+msgid "Fill"
+msgstr "いっぱい"
+
+msgctxt "PhotoView"
+msgid "Show the whole photo"
+msgstr "写真全体を表示"
+
+msgctxt "PhotoView"
+msgid "Actual size"
+msgstr "実際の大きさ"
+
+msgctxt "PhotoView"
+msgid "Fill the window"
+msgstr "ウィンドウいっぱいに表示"
+
+msgctxt "PhotoView"
+msgid "Play the animation"
+msgstr "アニメーションを再生"
+
+msgctxt "PhotoView"
+msgid "Pause the animation"
+msgstr "アニメーションを一時停止"
+
+msgctxt "PhotoView"
+msgid "Copy the photo"
+msgstr "写真をコピー"
+
+msgctxt "PhotoView"
+msgid "Exit full screen"
+msgstr "全画面を終了"
+
+msgctxt "PhotoView"
+msgid "Full screen"
+msgstr "全画面"
+
+msgctxt "PhotoState"
+msgid "Copied the photo as an image"
+msgstr "写真を画像としてコピーしました"
+
+msgctxt "PhotoState"
+msgid "The photo could not be copied"
+msgstr "写真をコピーできませんでした"
+
+msgctxt "ShortcutState"
+msgid "Photos"
+msgstr "写真"
+
+msgctxt "ShortcutState"
+msgid "Next photo"
+msgstr "次の写真"
+
+msgctxt "ShortcutState"
+msgid "Previous photo"
+msgstr "前の写真"
+
+msgctxt "ShortcutState"
+msgid "First photo of the folder"
+msgstr "フォルダの最初の写真"
+
+msgctxt "ShortcutState"
+msgid "Last photo of the folder"
+msgstr "フォルダの最後の写真"
+
+msgctxt "ShortcutState"
+msgid "Zoom in on the photo"
+msgstr "写真を拡大"
+
+msgctxt "ShortcutState"
+msgid "Zoom out of the photo"
+msgstr "写真を縮小"
+
+msgctxt "ShortcutState"
+msgid "Show the whole photo"
+msgstr "写真全体を表示"
+
+msgctxt "ShortcutState"
+msgid "Actual size (100%)"
+msgstr "実際の大きさ（100%）"
+
+msgctxt "ShortcutState"
+msgid "Fill the window with the photo"
+msgstr "写真でウィンドウを埋める"
+
+msgctxt "ShortcutState"
+msgid "Move the zoomed photo up"
+msgstr "拡大した写真を上へ動かす"
+
+msgctxt "ShortcutState"
+msgid "Move the zoomed photo down"
+msgstr "拡大した写真を下へ動かす"
+
+msgctxt "ShortcutState"
+msgid "Move the zoomed photo left"
+msgstr "拡大した写真を左へ動かす"
+
+msgctxt "ShortcutState"
+msgid "Move the zoomed photo right"
+msgstr "拡大した写真を右へ動かす"
+
+msgctxt "ShortcutState"
+msgid "Play / pause an animated photo"
+msgstr "動く写真の再生と一時停止"
+
+msgctxt "ShortcutState"
+msgid "Copy the photo as an image"
+msgstr "写真を画像としてコピー"
+
+msgctxt "ShortcutState"
+msgid "Open the photo with the default app"
+msgstr "写真を既定のアプリで開く"
+
+msgctxt "ShortcutState"
+msgid "Show the photo in its folder"
+msgstr "写真をフォルダで表示"

@@ -84,6 +84,23 @@ named_enum! {
         Settings = "settings",
         ShortcutsHelp = "shortcuts-help",
         ShortcutsEdit = "shortcuts-edit",
+        PhotoNext = "photo-next",
+        PhotoPrev = "photo-prev",
+        PhotoFirst = "photo-first",
+        PhotoLast = "photo-last",
+        PhotoZoomIn = "photo-zoom-in",
+        PhotoZoomOut = "photo-zoom-out",
+        PhotoFit = "photo-fit",
+        PhotoActual = "photo-actual",
+        PhotoFill = "photo-fill",
+        PhotoPanUp = "photo-pan-up",
+        PhotoPanDown = "photo-pan-down",
+        PhotoPanLeft = "photo-pan-left",
+        PhotoPanRight = "photo-pan-right",
+        PhotoPlay = "photo-play",
+        PhotoCopy = "photo-copy",
+        PhotoOpenExternal = "photo-open-external",
+        PhotoReveal = "photo-reveal",
     }
 }
 
@@ -94,13 +111,25 @@ pub enum Scope {
     Global,
     /// Only while a video tab is in front.
     Video,
+    /// Only while a photo tab is in front (D-119).
+    Photo,
+    /// While a video tab or a photo tab is in front.
+    Viewer,
     /// Only while a browse tab (Home, a folder, a search ...) is in front.
     Browse,
 }
 
 impl Scope {
     pub fn overlaps(self, other: Scope) -> bool {
-        self == Scope::Global || other == Scope::Global || self == other
+        use Scope::*;
+        match (self, other) {
+            (Global, _) | (_, Global) => true,
+            // A video's keys and a photo's never meet: one tab is in front.
+            (Video, Photo) | (Photo, Video) => false,
+            (Viewer, Video | Photo | Viewer) | (Video | Photo, Viewer) => true,
+            (Browse, Viewer) | (Viewer, Browse) => false,
+            (a, b) => a == b,
+        }
     }
 }
 
@@ -113,17 +142,20 @@ pub enum Group {
     Subtitles,
     Tabs,
     Screen,
+    /// The photo viewer's keys (D-119).
+    Photo,
     Other,
 }
 
 impl Group {
-    pub const ALL: [Group; 7] = [
+    pub const ALL: [Group; 8] = [
         Group::Playback,
         Group::Seek,
         Group::Volume,
         Group::Subtitles,
         Group::Tabs,
         Group::Screen,
+        Group::Photo,
         Group::Other,
     ];
 
@@ -165,6 +197,8 @@ impl Family {
 pub struct Ctx {
     /// A video tab is in front.
     pub has_media: bool,
+    /// A photo tab is in front (`has_media` is then false).
+    pub photo: bool,
     /// A browse tab is in front.
     pub showing_home: bool,
     /// The browse tab shows a folder that has one above it (within the sidebar's folders).
@@ -201,9 +235,26 @@ impl Action {
             | A::SubtitleBigger
             | A::SubtitleSmaller
             | A::AudioTrackNext
-            | A::Fullscreen
             | A::BookmarkAdd
             | A::FavoriteToggle => Scope::Video,
+            A::Fullscreen => Scope::Viewer,
+            A::PhotoNext
+            | A::PhotoPrev
+            | A::PhotoFirst
+            | A::PhotoLast
+            | A::PhotoZoomIn
+            | A::PhotoZoomOut
+            | A::PhotoFit
+            | A::PhotoActual
+            | A::PhotoFill
+            | A::PhotoPanUp
+            | A::PhotoPanDown
+            | A::PhotoPanLeft
+            | A::PhotoPanRight
+            | A::PhotoPlay
+            | A::PhotoCopy
+            | A::PhotoOpenExternal
+            | A::PhotoReveal => Scope::Photo,
             A::HistoryBack | A::HistoryForward | A::FolderUp => Scope::Browse,
             a if a.family() == Some(Family::SeekPercent) => Scope::Video,
             _ => Scope::Global,
@@ -256,6 +307,23 @@ impl Action {
             | A::ZoomReset
             | A::SidebarToggle
             | A::ThemeToggle => Group::Screen,
+            A::PhotoNext
+            | A::PhotoPrev
+            | A::PhotoFirst
+            | A::PhotoLast
+            | A::PhotoZoomIn
+            | A::PhotoZoomOut
+            | A::PhotoFit
+            | A::PhotoActual
+            | A::PhotoFill
+            | A::PhotoPanUp
+            | A::PhotoPanDown
+            | A::PhotoPanLeft
+            | A::PhotoPanRight
+            | A::PhotoPlay
+            | A::PhotoCopy
+            | A::PhotoOpenExternal
+            | A::PhotoReveal => Group::Photo,
             A::BookmarkAdd
             | A::FavoriteToggle
             | A::CopyFrame
@@ -326,6 +394,8 @@ impl Action {
             Action::FolderUp => ctx.showing_home && ctx.folder_up,
             _ => match self.scope() {
                 Scope::Video => ctx.has_media,
+                Scope::Photo => ctx.photo,
+                Scope::Viewer => ctx.has_media || ctx.photo,
                 Scope::Browse => ctx.showing_home,
                 Scope::Global => true,
             },
@@ -392,6 +462,23 @@ impl Action {
             A::CommandPalette => &["Mod+K"],
             A::Settings => &["Mod+Comma"],
             A::ShortcutsHelp => &["Question"],
+            A::PhotoNext => &["Right", "L", "PageDown", "Shift+N"],
+            A::PhotoPrev => &["Left", "J", "PageUp", "Shift+P"],
+            A::PhotoFirst => &["Home"],
+            A::PhotoLast => &["End"],
+            A::PhotoZoomIn => &["Plus", "Equal"],
+            A::PhotoZoomOut => &["Minus"],
+            A::PhotoFit => &["0"],
+            A::PhotoActual => &["1"],
+            A::PhotoFill => &["2"],
+            A::PhotoPanUp => &["Up"],
+            A::PhotoPanDown => &["Down"],
+            A::PhotoPanLeft => &["Shift+Left"],
+            A::PhotoPanRight => &["Shift+Right"],
+            A::PhotoPlay => &["Space", "K"],
+            A::PhotoCopy => &["C"],
+            A::PhotoOpenExternal => &["Shift+O"],
+            A::PhotoReveal => &["Shift+E"],
             A::SpeedNormal | A::ShortcutsEdit => &[],
             digit => {
                 return match (digit.family(), digit.digit()) {
@@ -535,6 +622,16 @@ mod tests {
         assert!(Scope::Video.overlaps(Scope::Video));
         assert!(!Scope::Video.overlaps(Scope::Browse));
         assert!(Scope::Browse.overlaps(Scope::Global));
+        // The keys of a video and of a photo never meet, so they can share keys; the actions
+        // for both (full screen) meet both.
+        assert!(!Scope::Video.overlaps(Scope::Photo));
+        assert!(!Scope::Photo.overlaps(Scope::Video));
+        assert!(!Scope::Photo.overlaps(Scope::Browse));
+        assert!(Scope::Viewer.overlaps(Scope::Photo) && Scope::Viewer.overlaps(Scope::Video));
+        assert!(Scope::Photo.overlaps(Scope::Viewer) && Scope::Video.overlaps(Scope::Viewer));
+        assert!(!Scope::Viewer.overlaps(Scope::Browse));
+        assert_eq!(Action::Fullscreen.scope(), Scope::Viewer);
+        assert_eq!(Action::PhotoNext.scope(), Scope::Photo);
         assert_eq!(Action::Mute.scope(), Scope::Video);
         assert_eq!(Action::HistoryBack.scope(), Scope::Browse);
         assert_eq!(Action::NewTab.scope(), Scope::Global);
@@ -552,6 +649,17 @@ mod tests {
             showing_home: true,
             ..Ctx::default()
         };
+        let photo = Ctx {
+            photo: true,
+            ..Ctx::default()
+        };
+        // A photo tab has the photo's keys and full screen, and none of the video's.
+        assert!(Action::PhotoNext.applies(&photo) && !Action::PhotoNext.applies(&video));
+        assert!(!Action::PhotoNext.applies(&page));
+        assert!(Action::Fullscreen.applies(&photo) && Action::Fullscreen.applies(&video));
+        assert!(!Action::Fullscreen.applies(&page));
+        assert!(!Action::PlayPause.applies(&photo) && !Action::SeekBack5.applies(&photo));
+        assert!(Action::NewTab.applies(&photo));
         assert!(Action::PlayPause.applies(&video));
         assert!(!Action::PlayPause.applies(&page));
         assert!(Action::NewTab.applies(&video) && Action::NewTab.applies(&page));

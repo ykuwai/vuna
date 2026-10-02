@@ -1,0 +1,27 @@
+//! The photo viewer's callbacks (D-119): the pointer's wheel, drag, double click and pinch, and
+//! the buttons of its arrows and bar. Each one forwards to a method of `App` (`app/photo_view.rs`).
+
+use crate::app::App;
+use crate::{AppWindow, PhotoState};
+use slint::ComponentHandle;
+use std::cell::RefCell;
+use std::rc::Rc;
+
+pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
+    let st = ui.global::<PhotoState>();
+    on!(app, st.on_wheel, |a, dy, x, y, _ctrl| a
+        .photo_wheel(dy, (x, y)));
+    on!(app, st.on_drag, |a, dx, dy| a.photo_drag(dx, dy));
+    on!(app, st.on_double_clicked, |a, x, y| a
+        .photo_double_click((x, y)));
+    on!(app, st.on_pinch, |a, ratio, x, y| a
+        .photo_pinch(ratio, (x, y)));
+    on!(app, st.on_step, |a, delta| a.photo_step(delta as isize));
+    on!(app, st.on_set_mode, |a, mode| a.photo_set_mode(mode));
+    on!(app, st.on_toggle_play, |a| a.photo_toggle_play());
+    on!(app, st.on_copy, |a| a.photo_copy());
+    on!(app, st.on_reveal, |a| a.photo_reveal());
+    on!(app, st.on_open_external, |a| a.photo_open_external());
+    on!(app, st.on_fullscreen, |a| a.toggle_fullscreen());
+    on!(app, st.on_resized, |a, w, h| a.photo_resized(w, h));
+}

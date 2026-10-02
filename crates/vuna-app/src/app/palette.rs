@@ -336,7 +336,7 @@ impl App {
 
     /// The rows before anything is typed: which commands come first depends on what shows.
     fn palette_idle(&self) -> &'static [PaletteCommand] {
-        if self.has_media() {
+        if self.has_media() && !self.photo_mode() {
             IDLE_ON_VIDEO
         } else {
             IDLE_ON_PAGES
@@ -347,7 +347,9 @@ impl App {
     /// closed, the theme already in use).
     fn palette_applies(&self, command: PaletteCommand) -> bool {
         use PaletteCommand as C;
-        let media = self.has_media();
+        // The player's commands are for a video; closing a tab and copying a path fit a photo too.
+        let media = self.has_media() && !self.photo_mode();
+        let any_tab = self.has_media();
         let theme = self.prefs.borrow().theme;
         let ai_on = !self.prefs.borrow().mcp_disabled;
         match command {
@@ -363,9 +365,8 @@ impl App {
             | C::Favorite
             | C::Chapters
             | C::NextVideo
-            | C::PrevVideo
-            | C::CopyPath
-            | C::CloseTab => media,
+            | C::PrevVideo => media,
+            C::CopyPath | C::CloseTab => any_tab,
             C::Scenes => media && !self.tab().scenes_done,
             C::ReopenTab => !self.closed_tabs.is_empty(),
             C::EjectDevice => self.device_to_eject().is_some(),
@@ -434,6 +435,7 @@ impl App {
         for (n, tab) in self.strip_entries().into_iter().enumerate() {
             let (id, label) = (tab.id, tab.title);
             let icon = match tab.page {
+                None if tab.photo => icons.get_image(),
                 Some(BrowseKind::Home) => icons.get_home(),
                 Some(BrowseKind::Library) => icons.get_library(),
                 Some(BrowseKind::History) => icons.get_history(),

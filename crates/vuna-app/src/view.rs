@@ -102,6 +102,8 @@ fn sync_transport(
     let (has_prev, has_next) = app.sibling_ends();
     ui.set_has_prev(has_prev);
     ui.set_has_next(has_next);
+    ui.global::<crate::PhotoState>()
+        .set_active(app.photo_mode());
 
     ui.set_paused(st.paused || st.eof);
     ui.set_progress(if duration > 0.0 {

@@ -190,6 +190,21 @@ pub struct TabStatus {
     /// The visible tab of the most recently used window; commands without a tab go here.
     pub active: bool,
     pub state: PlayerState,
+    /// Set for a tab that shows photos instead of a video (`state` is then empty).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub photo: Option<PhotoStatus>,
+}
+
+/// What an assistant may know of a photo tab: the photo on screen and where it is in its folder.
+/// Nothing from inside the picture is part of it (no location data, no camera).
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct PhotoStatus {
+    pub path: std::path::PathBuf,
+    /// The place of the photo in the list the tab goes through, counted from 0.
+    pub index: usize,
+    pub count: usize,
+    /// The zoom in percent, 100 being one pixel of the photo on one pixel of the screen.
+    pub zoom: u32,
 }
 
 impl AppStatus {

@@ -34,6 +34,18 @@ pub(super) fn chapter_json(c: &Chapter) -> Value {
 }
 
 pub(super) fn tab_json(tab: &TabStatus) -> Value {
+    if let Some(photo) = &tab.photo {
+        return json!({
+            "tab": tab.tab,
+            "window": tab.window,
+            "kind": "photo",
+            "active": tab.active,
+            "path": photo.path.display().to_string(),
+            "index": photo.index,
+            "count": photo.count,
+            "zoom": photo.zoom,
+        });
+    }
     let s = &tab.state;
     let media = s.media.as_ref();
     let duration = media.and_then(|m| m.duration);
@@ -85,4 +97,44 @@ pub(super) fn hit_json(h: &SearchHit) -> Value {
         "duration_text": h.duration.map(|d| Clock(d).to_string()),
         "not_interested": h.not_interested,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use vuna_core::{PhotoStatus, PlayerState};
+
+    #[test]
+    fn a_photo_tab_says_what_it_shows_and_nothing_from_inside_the_picture() {
+        let tab = TabStatus {
+            tab: 4,
+            window: 1,
+            active: true,
+            state: PlayerState::default(),
+            photo: Some(PhotoStatus {
+                path: "/pics/a.jpg".into(),
+                index: 2,
+                count: 10,
+                zoom: 100,
+            }),
+        };
+        let json = tab_json(&tab);
+        assert_eq!(json["kind"], "photo");
+        assert_eq!(json["path"], "/pics/a.jpg");
+        assert_eq!(
+            (json["index"].as_u64(), json["count"].as_u64()),
+            (Some(2), Some(10))
+        );
+        assert_eq!(json["zoom"], 100);
+        // No video fields, and no field at all that could carry where a photo was taken.
+        let keys: Vec<&String> = json.as_object().expect("an object").keys().collect();
+        assert!(
+            keys.iter()
+                .all(|k| !k.contains("gps") && !k.contains("location"))
+        );
+        assert!(json.get("position").is_none());
+        // A video tab is what it was.
+        let video = TabStatus { photo: None, ..tab };
+        assert_eq!(tab_json(&video)["kind"], "video");
+    }
 }

@@ -83,8 +83,10 @@ fn context(app: &App, text: &str, ctrl: bool, shift: bool, alt: bool, meta: bool
         keymap::KeyChord::from_event(text, ctrl, shift, alt, meta, map.mac())
             .is_some_and(|c| map.lookup(&c).contains(&Action::FolderUp))
     });
+    let photo = app.photo_mode();
     Ctx {
-        has_media: app.has_media(),
+        has_media: app.has_media() && !photo,
+        photo,
         showing_home: app.showing_home,
         folder_up: folder_key && app.can_folder_up(),
     }
@@ -145,12 +147,31 @@ fn perform(app: &mut App, action: Action) {
                 app.palette_open();
             }
         }
-        // Text fields take their own Ctrl+C before it gets here.
+        // Text fields take their own Ctrl+C before it gets here. On a photo it copies the photo.
         A::CopyFrame => {
-            if app.has_media() {
+            if app.photo_mode() {
+                app.photo_copy();
+            } else if app.has_media() {
                 app.copy_frame();
             }
         }
+        A::PhotoNext => app.photo_step(1),
+        A::PhotoPrev => app.photo_step(-1),
+        A::PhotoFirst => app.photo_edge(false),
+        A::PhotoLast => app.photo_edge(true),
+        A::PhotoZoomIn => app.photo_zoom_key(1),
+        A::PhotoZoomOut => app.photo_zoom_key(-1),
+        A::PhotoFit => app.photo_set_mode(0),
+        A::PhotoActual => app.photo_set_mode(2),
+        A::PhotoFill => app.photo_set_mode(1),
+        A::PhotoPanUp => app.photo_pan_key(0.0, -1.0),
+        A::PhotoPanDown => app.photo_pan_key(0.0, 1.0),
+        A::PhotoPanLeft => app.photo_pan_key(-1.0, 0.0),
+        A::PhotoPanRight => app.photo_pan_key(1.0, 0.0),
+        A::PhotoPlay => app.photo_toggle_play(),
+        A::PhotoCopy => app.photo_copy(),
+        A::PhotoOpenExternal => app.photo_open_external(),
+        A::PhotoReveal => app.photo_reveal(),
         A::CopyPath => app.copy_current_path(),
         A::ThemeToggle => app.toggle_theme(),
         A::ReopenTab => app.reopen_closed_tab(),
@@ -205,7 +226,7 @@ fn perform(app: &mut App, action: Action) {
         | A::GoTab8
         | A::GoTab9 => {}
     }
-    if action.scope() == Scope::Video {
+    if matches!(action.scope(), Scope::Video | Scope::Photo | Scope::Viewer) {
         app.last_input = Input::Keyboard;
         app.poke();
     }

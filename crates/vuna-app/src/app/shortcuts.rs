@@ -460,7 +460,7 @@ mod tests {
         // A global action does.
         assert_eq!(
             judge(&map, Action::NewTab, None, chord("K")),
-            Verdict::Taken(vec![Action::PlayPause])
+            Verdict::Taken(vec![Action::PhotoPlay, Action::PlayPause])
         );
     }
 
