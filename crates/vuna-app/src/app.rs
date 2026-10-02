@@ -46,7 +46,7 @@ use crate::feedback::{Feedback, Input, KeyFeedback, feedback_allowed};
 use crate::folder::canonical;
 use crate::sync::MutexExt;
 use crate::tab::Tab;
-use crate::{AppWindow, view};
+use crate::{AppWindow, view, viewer};
 use slint::winit_030::{WinitWindowAccessor, winit};
 use slint::{ComponentHandle, Image, Model as _, SharedString};
 use std::path::{Path, PathBuf};
@@ -163,6 +163,8 @@ pub struct App {
     photo_viewport: std::cell::Cell<(f32, f32)>,
     photo_presented: std::cell::Cell<photo_view::Presented>,
     photo_timer: slint::Timer,
+    /// What the viewer's threads call when a picture is ready: asks this window for a refresh.
+    photo_wake: viewer::Wake,
     /// The folder whose photos are being scanned for the page, so a scan that the page has left
     /// stops (see `photo::scan`).
     photo_scan_dir: Arc<Mutex<Option<PathBuf>>>,
@@ -326,6 +328,10 @@ impl App {
             photo_viewport: std::cell::Cell::new((0.0, 0.0)),
             photo_presented: Default::default(),
             photo_timer: slint::Timer::default(),
+            photo_wake: {
+                let weak = ui.as_weak();
+                Arc::new(move || notify::tick(&weak))
+            },
             tree_children: Arc::default(),
             queue: Default::default(),
             thumb_jobs: Arc::default(),

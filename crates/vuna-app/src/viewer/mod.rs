@@ -23,7 +23,6 @@ pub use clock::Clock;
 pub use schedule::{position_text, preload_order, step};
 pub use session::Session;
 
-use crate::AppWindow;
 use crate::sync::MutexExt;
 use board::Board;
 use cache::Cache;
@@ -45,9 +44,13 @@ pub const TEXTURE_EDGE: u32 = 8192;
 /// The most pixels one texture has (96 MB as RGBA).
 pub const TEXTURE_PIXELS: u64 = 24_000_000;
 
+/// What a window gives the engine to be told when a job of its is over (it asks the window for a
+/// refresh).
+pub type Wake = Arc<dyn Fn() + Send + Sync>;
+
 /// What the board remembers of whom to tell when a job is over.
 pub struct Notify {
-    ui: slint::Weak<AppWindow>,
+    wake: Wake,
 }
 
 /// The state every window shares: the queue, the threads' wake-up, the cache.
@@ -117,14 +120,14 @@ fn worker(lanes: &'static [Lane]) {
             }
         }
         e.board.locked().finish(owner, &key);
-        crate::app::notify::tick(&job.payload.ui);
+        (job.payload.wake)();
     }
 }
 
 impl Engine {
     /// Window `owner` (a tab id) wants these jobs now, most urgent first, and nothing else.
     /// What is in the cache already is not asked for again.
-    pub fn want(&self, owner: u32, ui: &slint::Weak<AppWindow>, keys: &[(Key, Lane)]) {
+    pub fn want(&self, owner: u32, wake: &Wake, keys: &[(Key, Lane)]) {
         let jobs: Vec<Job<Key, Notify>> = {
             let mut cache = self.cache.locked();
             keys.iter()
@@ -144,7 +147,7 @@ impl Engine {
                 })
                 .map(|(key, lane)| Job {
                     key: key.clone(),
-                    payload: Notify { ui: ui.clone() },
+                    payload: Notify { wake: wake.clone() },
                     lane: *lane,
                     cancel: CancelToken::new(),
                 })
@@ -182,5 +185,153 @@ impl Engine {
         };
         let b = self.board.locked();
         (used, len, b.queued(), b.running())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::load::{FailKind, Stamp, Task};
+    use super::*;
+    use std::path::{Path, PathBuf};
+    use std::sync::atomic::AtomicUsize;
+    use std::time::{Duration, Instant};
+
+    fn png(dir: &Path, name: &str, w: u32, h: u32) -> PathBuf {
+        let path = dir.join(name);
+        let file = std::fs::File::create(&path).expect("create");
+        let mut enc = png::Encoder::new(std::io::BufWriter::new(file), w, h);
+        enc.set_color(png::ColorType::Rgb);
+        enc.set_depth(png::BitDepth::Eight);
+        let mut writer = enc.write_header().expect("header");
+        writer
+            .write_image_data(&vec![120u8; (w * h * 3) as usize])
+            .expect("data");
+        drop(writer);
+        path
+    }
+
+    fn key(path: &Path, w: u32, h: u32) -> Key {
+        Key {
+            path: path.to_path_buf(),
+            stamp: Stamp::of(path).unwrap_or(Stamp {
+                size: 0,
+                mtime_ns: 0,
+            }),
+            task: Task::View { w, h },
+        }
+    }
+
+    /// A wake that counts how many times the threads called it.
+    fn counter() -> (Wake, Arc<AtomicUsize>) {
+        let n = Arc::new(AtomicUsize::new(0));
+        let seen = n.clone();
+        (
+            Arc::new(move || {
+                seen.fetch_add(1, Ordering::SeqCst);
+            }),
+            n,
+        )
+    }
+
+    fn wait_for(key: &Key) -> Shared {
+        let until = Instant::now() + Duration::from_secs(20);
+        while Instant::now() < until {
+            if let Some(out) = engine().get(key) {
+                return out;
+            }
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        panic!("{key:?} was not made in time");
+    }
+
+    #[test]
+    fn what_a_window_asks_for_is_decoded_and_the_window_is_told() {
+        let dir = tempfile::tempdir().expect("dir");
+        let a = png(dir.path(), "a.png", 300, 200);
+        let b = png(dir.path(), "b.png", 80, 60);
+        let (wake, told) = counter();
+        let (ka, kb) = (key(&a, 100, 100), key(&b, 100, 100));
+        engine().want(
+            9001,
+            &wake,
+            &[(ka.clone(), Lane::Main), (kb.clone(), Lane::Main)],
+        );
+        let Output::Still(pic) = &*wait_for(&ka) else {
+            panic!("a still picture");
+        };
+        assert_eq!(pic.size(), (100, 67));
+        let Output::Still(pic) = &*wait_for(&kb) else {
+            panic!("a still picture");
+        };
+        // Smaller than the box: not enlarged.
+        assert_eq!(pic.size(), (80, 60));
+        assert!(told.load(Ordering::SeqCst) >= 2);
+        // What is in the cache is not asked for again.
+        let before = told.load(Ordering::SeqCst);
+        engine().want(9001, &wake, &[(ka, Lane::Main)]);
+        std::thread::sleep(Duration::from_millis(50));
+        assert_eq!(told.load(Ordering::SeqCst), before);
+        engine().release(9001);
+    }
+
+    #[test]
+    fn a_damaged_file_is_answered_once_and_a_missing_one_is_tried_again_when_it_appears() {
+        let dir = tempfile::tempdir().expect("dir");
+        let bad = dir.path().join("bad.jpg");
+        std::fs::write(&bad, b"\xFF\xD8\xFF\xE0 not a picture").expect("write");
+        let (wake, _) = counter();
+        let kbad = key(&bad, 100, 100);
+        engine().want(9002, &wake, &[(kbad.clone(), Lane::Main)]);
+        let Output::Failed(f) = &*wait_for(&kbad) else {
+            panic!("a failure");
+        };
+        assert_eq!(f.kind, FailKind::Damaged);
+        // A file that is not there: unreadable. When it comes (same name, same key), it opens.
+        let late = dir.path().join("late.png");
+        let klate = key(&late, 100, 100);
+        engine().want(9002, &wake, &[(klate.clone(), Lane::Main)]);
+        let Output::Failed(f) = &*wait_for(&klate) else {
+            panic!("a failure");
+        };
+        assert_eq!(f.kind, FailKind::Unreadable);
+        png(dir.path(), "late.png", 50, 40);
+        // The stamp of the key was taken when the file was missing: the same key.
+        engine().want(9002, &wake, &[(klate.clone(), Lane::Main)]);
+        let until = Instant::now() + Duration::from_secs(20);
+        loop {
+            if let Some(out) = engine().get(&klate)
+                && matches!(&*out, Output::Still(_))
+            {
+                break;
+            }
+            assert!(Instant::now() < until, "the file was not tried again");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+        engine().release(9002);
+    }
+
+    #[test]
+    fn a_texture_made_for_another_window_size_is_found_for_the_same_file() {
+        let dir = tempfile::tempdir().expect("dir");
+        let a = png(dir.path(), "any.png", 300, 200);
+        let (wake, _) = counter();
+        let small = key(&a, 64, 64);
+        engine().want(9003, &wake, &[(small.clone(), Lane::Main)]);
+        wait_for(&small);
+        let stamp = Stamp::of(&a).expect("stamp");
+        let (found, _) = engine().any_view(&a, stamp).expect("a texture");
+        assert_eq!(found, small);
+        // Another file's, or the same file changed, is not found.
+        assert!(
+            engine()
+                .any_view(&dir.path().join("other.png"), stamp)
+                .is_none()
+        );
+        let changed = Stamp {
+            mtime_ns: stamp.mtime_ns + 1,
+            ..stamp
+        };
+        assert!(engine().any_view(&a, changed).is_none());
+        engine().release(9003);
     }
 }

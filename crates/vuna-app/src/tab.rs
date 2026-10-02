@@ -91,6 +91,15 @@ pub struct Tab {
     pub photo: Option<Box<crate::viewer::Session>>,
 }
 
+impl Drop for Tab {
+    /// A photo tab that goes, in whatever way, stops what its decoding was asked for.
+    fn drop(&mut self) {
+        if let Some(photo) = self.photo.as_mut() {
+            photo.let_go(crate::viewer::engine(), self.id);
+        }
+    }
+}
+
 /// A playlist being played through in a tab: its videos in the playlist's own order, without
 /// the files that were missing when it started.
 #[derive(Clone, Debug)]

@@ -335,7 +335,6 @@ impl App {
     }
 
     fn photo_view_changed(&mut self) {
-        self.last_input = Input::Pointer;
         self.poke();
         self.photo_sync();
     }
@@ -421,7 +420,7 @@ impl App {
         let ui = self.ui.upgrade()?;
         let scale = ui.window().scale_factor();
         let (w, h) = self.photo_viewport.get();
-        let weak = self.ui.clone();
+        let wake = self.photo_wake.clone();
         let tab = self.tabs.get_mut(self.active)?;
         let owner = tab.id;
         let session = tab.photo.as_deref_mut()?;
@@ -430,7 +429,7 @@ impl App {
             scale,
             now: Instant::now(),
             owner,
-            ui: &weak,
+            wake: &wake,
             engine: viewer::engine(),
         };
         Some(f(session, &env))
@@ -466,7 +465,7 @@ impl App {
         }
         let scale = ui.window().scale_factor();
         let (w, h) = self.photo_viewport.get();
-        let weak = self.ui.clone();
+        let wake = self.photo_wake.clone();
         let index = self.active;
         let tab = &mut self.tabs[index];
         let (id, gone) = (
@@ -481,7 +480,7 @@ impl App {
             scale,
             now: Instant::now(),
             owner: id,
-            ui: &weak,
+            wake: &wake,
             engine,
         };
         let wake = if gone {
@@ -606,4 +605,40 @@ fn present(ui: &AppWindow, s: &Session, env: &Env, pictures: bool) {
         st.set_flash_text(format!("{}%", layout.percent).into());
     }
     st.set_flash_visible(flashing);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn photos_are_told_by_their_names() {
+        assert!(is_photo(Path::new("/a/b.jpg")));
+        assert!(is_photo(Path::new("/a/B.PNG")));
+        assert!(is_photo(Path::new("/a/anim.gif")));
+        assert!(!is_photo(Path::new("/a/clip.mp4")));
+        assert!(!is_photo(Path::new("/a/notes.txt")));
+        // macOS's records beside files on exFAT are not photos.
+        assert!(!is_photo(Path::new("/a/._b.jpg")));
+    }
+
+    #[test]
+    fn a_folder_is_read_for_its_photos_in_natural_order() {
+        let dir = tempfile::tempdir().expect("dir");
+        for name in [
+            "img10.jpg",
+            "img2.jpg",
+            "img1.png",
+            "clip.mp4",
+            "notes.txt",
+            "._img3.jpg",
+        ] {
+            std::fs::write(dir.path().join(name), b"x").expect("write");
+        }
+        std::fs::create_dir(dir.path().join("sub.jpg")).expect("dir");
+        let names: Vec<String> = photos_in(dir.path()).iter().map(|p| file_name(p)).collect();
+        assert_eq!(names, ["img1.png", "img2.jpg", "img10.jpg"]);
+        // A folder that cannot be read gives nothing, and no error.
+        assert!(photos_in(&dir.path().join("gone")).is_empty());
+    }
 }

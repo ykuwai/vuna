@@ -303,9 +303,9 @@ impl App {
         // Without a tab named, the command is for the video in front; a named tab may play in
         // the background (D-058).
         let has_video = if tab.is_some() {
-            self.tabs[index].loaded
+            self.tabs[index].loaded && !self.tabs[index].is_photo()
         } else {
-            self.has_media()
+            self.has_media() && !self.photo_mode()
         };
         if !has_video {
             return Err("no video is open; use `open` first".into());

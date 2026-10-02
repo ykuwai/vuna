@@ -4,8 +4,7 @@
 
 use super::geometry::{Direction, Frame, Mode, Rect, Size, View, detail_piece, texture_box};
 use super::load::{FailKind, Failure, Key, Output, Stamp, Task};
-use super::{Clock, Engine, Lane, TEXTURE_EDGE, TEXTURE_PIXELS, preload_order, step};
-use crate::AppWindow;
+use super::{Clock, Engine, Lane, TEXTURE_EDGE, TEXTURE_PIXELS, Wake, preload_order, step};
 use slint::Image;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -100,7 +99,7 @@ pub struct Env<'a> {
     pub now: Instant,
     /// The tab's id.
     pub owner: u32,
-    pub ui: &'a slint::Weak<AppWindow>,
+    pub wake: &'a Wake,
     pub engine: &'a Engine,
 }
 
@@ -276,9 +275,7 @@ impl Session {
     /// animation. Returns when to look again, if something is going on.
     pub fn update(&mut self, env: &Env) -> Option<Duration> {
         self.idle = false;
-        let Some(path) = self.path().map(Path::to_path_buf) else {
-            return None;
-        };
+        let path = self.path().map(Path::to_path_buf)?;
         let Some(stamp) = self.stamp else {
             // The file is not there (it was deleted or its volume is out).
             if self.failure.is_none() {
@@ -507,7 +504,7 @@ impl Session {
         );
         let keys: Vec<Key> = plan.iter().map(|(k, _)| k.clone()).collect();
         if keys != self.last_plan {
-            env.engine.want(env.owner, env.ui, &plan);
+            env.engine.want(env.owner, env.wake, &plan);
             self.last_plan = keys;
         }
     }
