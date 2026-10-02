@@ -536,21 +536,58 @@ pub fn request_close(id: WindowId) {
 pub enum CloseAction {
     /// Other windows stay open; only this one goes.
     CloseOnlyThis,
-    /// It is the last window: closing it ends the app (on every platform, for now).
+    /// It is the last window and closing it ends the app.
     QuitApp,
+    /// It is the last window, and the app stays up with no window (only its menu bar on macOS);
+    /// a Dock click or a menu item brings a window back.
+    KeepAppAlive,
 }
+
+/// What closing the last window does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LastWindow {
+    Quits,
+    KeepsAppAlive,
+}
+
+/// Closing the last window ends the app, except on macOS, where an app lives on in the menu bar
+/// until it is quit (Cmd+Q).
+pub const LAST_WINDOW: LastWindow = if cfg!(target_os = "macos") {
+    LastWindow::KeepsAppAlive
+} else {
+    LastWindow::Quits
+};
 
 /// What closing window `closing` does, given the open windows. `None` when it is not open
 /// (closed already, or never was).
-pub fn decide_close(open: &[WindowId], closing: WindowId) -> Option<CloseAction> {
+pub fn decide_close(open: &[WindowId], closing: WindowId, last: LastWindow) -> Option<CloseAction> {
     if !open.contains(&closing) {
         return None;
     }
-    Some(if open.iter().all(|w| *w == closing) {
-        CloseAction::QuitApp
-    } else {
+    Some(if !open.iter().all(|w| *w == closing) {
         CloseAction::CloseOnlyThis
+    } else if last == LastWindow::KeepsAppAlive {
+        CloseAction::KeepAppAlive
+    } else {
+        CloseAction::QuitApp
     })
+}
+
+/// What a click on the Dock icon (or any other "reopen" request) does.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Reopen {
+    /// Windows are open: the one used last comes to the front, out of the Dock if minimized.
+    RaiseLatest,
+    /// None is open: a new one on Home (the last window's tabs are not remembered).
+    OpenHome,
+}
+
+pub fn decide_reopen(open_windows: usize) -> Reopen {
+    if open_windows > 0 {
+        Reopen::RaiseLatest
+    } else {
+        Reopen::OpenHome
+    }
 }
 
 /// Closes window `id`: its videos stop (their positions saved), its GL resources go while its
@@ -561,7 +598,7 @@ pub fn close(id: WindowId) {
         return;
     };
     let open: Vec<WindowId> = entries().iter().map(|e| e.id).collect();
-    let Some(action) = decide_close(&open, id) else {
+    let Some(action) = decide_close(&open, id, LAST_WINDOW) else {
         return;
     };
     // The registry's handle and ours: nobody else may hold it while it is torn down (can't
@@ -611,8 +648,53 @@ pub fn close(id: WindowId) {
     drop(app);
     let left = count();
     tracing::info!("window {id} closed ({left} open)");
-    if action == CloseAction::QuitApp {
-        let _ = slint::quit_event_loop();
+    match action {
+        CloseAction::QuitApp => {
+            let _ = slint::quit_event_loop();
+        }
+        // Everything of the window is gone (players stopped, GL resources freed). What is left
+        // is the process, its menu bar and idle background work.
+        CloseAction::KeepAppAlive => tracing::info!("no window left; vuna stays up"),
+        CloseAction::CloseOnlyThis => {}
+    }
+}
+
+/// Quits the app from its menu (Cmd+Q): every window closes the usual way, so positions are
+/// saved and players stop, then the event loop ends. Not from inside a window's callback.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn quit() {
+    // The ids first: a window is closed only when nothing else holds it (see `close`), and the
+    // snapshot of the registry would.
+    let ids: Vec<WindowId> = entries().iter().map(|e| e.id).collect();
+    for id in ids {
+        close(id);
+    }
+    let _ = slint::quit_event_loop();
+}
+
+/// A window to work in: the one used last, or a new one on Home when none is open.
+pub fn last_active_or_new() -> Option<Rc<Entry>> {
+    if let Some(e) = last_active() {
+        return Some(e);
+    }
+    match open(Start::Home, Placement::Default) {
+        Ok(id) => entry(id),
+        Err(e) => {
+            tracing::warn!("new window: {e}");
+            None
+        }
+    }
+}
+
+/// A click on the Dock icon, or the Window menu's main window: shows the app again.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn reopen() {
+    let window = match decide_reopen(count()) {
+        Reopen::RaiseLatest => last_active(),
+        Reopen::OpenHome => last_active_or_new(),
+    };
+    if let Some(e) = window {
+        raise(&e.ui);
     }
 }
 
@@ -639,7 +721,15 @@ pub fn drain_mcp() {
                     .into_iter()
                     .find(|e| e.app.try_borrow().is_ok_and(|app| app.has_tab(tab)))
             })
-            .or_else(last_active);
+            .or_else(last_active)
+            // An app that outlives its last window (macOS) opens one for the request.
+            .or_else(|| {
+                if LAST_WINDOW == LastWindow::KeepsAppAlive {
+                    last_active_or_new()
+                } else {
+                    None
+                }
+            });
         match target {
             Some(e) => match e.app.try_borrow_mut() {
                 Ok(mut app) => crate::mcp_host::run(&mut app, request),
@@ -812,25 +902,70 @@ mod tests {
     fn closing_one_of_several_windows_keeps_the_app() {
         for closing in [1, 2, 3] {
             assert_eq!(
-                decide_close(&[1, 2, 3], closing),
+                decide_close(&[1, 2, 3], closing, LastWindow::Quits),
                 Some(CloseAction::CloseOnlyThis),
                 "window {closing}"
             );
         }
-        assert_eq!(decide_close(&[1, 2], 1), Some(CloseAction::CloseOnlyThis));
+        assert_eq!(
+            decide_close(&[1, 2], 1, LastWindow::Quits),
+            Some(CloseAction::CloseOnlyThis)
+        );
     }
 
     #[test]
     fn closing_the_last_window_quits() {
-        assert_eq!(decide_close(&[7], 7), Some(CloseAction::QuitApp));
+        assert_eq!(
+            decide_close(&[7], 7, LastWindow::Quits),
+            Some(CloseAction::QuitApp)
+        );
         // Whichever window is left, first or later opened.
-        assert_eq!(decide_close(&[1], 1), Some(CloseAction::QuitApp));
+        assert_eq!(
+            decide_close(&[1], 1, LastWindow::Quits),
+            Some(CloseAction::QuitApp)
+        );
+    }
+
+    #[test]
+    fn a_keep_alive_app_outlives_its_last_window_only() {
+        let alive = LastWindow::KeepsAppAlive;
+        assert_eq!(
+            decide_close(&[7], 7, alive),
+            Some(CloseAction::KeepAppAlive)
+        );
+        // With others open nothing differs between the two policies.
+        assert_eq!(
+            decide_close(&[1, 2], 2, alive),
+            Some(CloseAction::CloseOnlyThis)
+        );
+        assert_eq!(decide_close(&[], 1, alive), None);
+        assert_eq!(decide_close(&[1, 2], 3, alive), None);
+    }
+
+    #[test]
+    fn the_platform_decides_what_the_last_window_does() {
+        // macOS keeps the app in the menu bar; Linux and Windows end it, as always.
+        assert_eq!(
+            LAST_WINDOW,
+            if cfg!(target_os = "macos") {
+                LastWindow::KeepsAppAlive
+            } else {
+                LastWindow::Quits
+            }
+        );
+    }
+
+    #[test]
+    fn a_dock_click_raises_a_window_or_opens_home() {
+        assert_eq!(decide_reopen(0), Reopen::OpenHome);
+        assert_eq!(decide_reopen(1), Reopen::RaiseLatest);
+        assert_eq!(decide_reopen(4), Reopen::RaiseLatest);
     }
 
     #[test]
     fn closing_a_window_that_is_not_open_does_nothing() {
-        assert_eq!(decide_close(&[], 1), None);
-        assert_eq!(decide_close(&[1, 2], 3), None);
+        assert_eq!(decide_close(&[], 1, LastWindow::Quits), None);
+        assert_eq!(decide_close(&[1, 2], 3, LastWindow::Quits), None);
     }
 
     #[test]
@@ -839,8 +974,14 @@ mod tests {
         // A video-only window: its one video is the last tab.
         assert!(closing_empties_window(&[], &[(0, 1)], TabRef::Video(0)));
         // With another window open only this one goes; alone, the app ends.
-        assert_eq!(decide_close(&[1, 2], 2), Some(CloseAction::CloseOnlyThis));
-        assert_eq!(decide_close(&[2], 2), Some(CloseAction::QuitApp));
+        assert_eq!(
+            decide_close(&[1, 2], 2, LastWindow::Quits),
+            Some(CloseAction::CloseOnlyThis)
+        );
+        assert_eq!(
+            decide_close(&[2], 2, LastWindow::Quits),
+            Some(CloseAction::QuitApp)
+        );
         // A window that still has a tab does not close at all.
         assert!(!closing_empties_window(
             &[],

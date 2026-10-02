@@ -1240,6 +1240,8 @@ impl WinitWindowAdapter {
             {
                 if muda_adapter.borrow().is_none()
                     && self.muda_enable_default_menu_bar
+                    // vuna patch: see VUNA_PATCH.md.
+                    && !crate::default_menu_bar_suppressed()
                     && self.menubar().is_none()
                 {
                     *muda_adapter.borrow_mut() =

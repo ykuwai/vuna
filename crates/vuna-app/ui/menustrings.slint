@@ -1,0 +1,69 @@
+// The words of the macOS menu bar (see `menubar.rs`). The menu is made in Rust, directly on the
+// system's menu, so it has to read its text from here. The context "MenuBar" is spelled out so
+// the catalogue's section is the menu's, whatever component holds the text. Every key the
+// menu model uses has a branch here; a test in `menubar/model.rs` keeps the two in step.
+
+export global MenuStrings {
+    public pure function text(key: string) -> string {
+        if (key == "app-about") { return @tr("MenuBar" => "About vuna"); }
+        if (key == "app-settings") { return @tr("MenuBar" => "Settings…"); }
+        if (key == "app-services") { return @tr("MenuBar" => "Services"); }
+        if (key == "app-hide") { return @tr("MenuBar" => "Hide vuna"); }
+        if (key == "app-hide-others") { return @tr("MenuBar" => "Hide Others"); }
+        if (key == "app-show-all") { return @tr("MenuBar" => "Show All"); }
+        if (key == "app-quit") { return @tr("MenuBar" => "Quit vuna"); }
+
+        if (key == "file") { return @tr("MenuBar" => "File"); }
+        if (key == "file-new-window") { return @tr("MenuBar" => "New Window"); }
+        if (key == "file-new-tab") { return @tr("MenuBar" => "New Tab"); }
+        if (key == "file-open-file") { return @tr("MenuBar" => "Open File…"); }
+        if (key == "file-open-folder") { return @tr("MenuBar" => "Open Folder…"); }
+        if (key == "file-close-tab") { return @tr("MenuBar" => "Close Tab"); }
+        if (key == "file-close-window") { return @tr("MenuBar" => "Close Window"); }
+        if (key == "file-reveal") { return @tr("MenuBar" => "Show in Finder"); }
+
+        if (key == "edit") { return @tr("MenuBar" => "Edit"); }
+        if (key == "edit-undo") { return @tr("MenuBar" => "Undo"); }
+        if (key == "edit-redo") { return @tr("MenuBar" => "Redo"); }
+        if (key == "edit-cut") { return @tr("MenuBar" => "Cut"); }
+        if (key == "edit-copy") { return @tr("MenuBar" => "Copy"); }
+        if (key == "edit-paste") { return @tr("MenuBar" => "Paste"); }
+        if (key == "edit-select-all") { return @tr("MenuBar" => "Select All"); }
+
+        if (key == "view") { return @tr("MenuBar" => "View"); }
+        if (key == "view-enter-fullscreen") { return @tr("MenuBar" => "Enter Full Screen"); }
+        if (key == "view-exit-fullscreen") { return @tr("MenuBar" => "Exit Full Screen"); }
+        if (key == "view-zoom-in") { return @tr("MenuBar" => "Make Larger"); }
+        if (key == "view-zoom-out") { return @tr("MenuBar" => "Make Smaller"); }
+        if (key == "view-zoom-reset") { return @tr("MenuBar" => "Actual Size"); }
+        if (key == "view-sidebar") { return @tr("MenuBar" => "Show or Hide Sidebar"); }
+        if (key == "view-theme") { return @tr("MenuBar" => "Switch Between Light and Dark"); }
+
+        if (key == "playback") { return @tr("MenuBar" => "Playback"); }
+        if (key == "playback-play") { return @tr("MenuBar" => "Play"); }
+        if (key == "playback-pause") { return @tr("MenuBar" => "Pause"); }
+        if (key == "playback-prev") { return @tr("MenuBar" => "Previous Video"); }
+        if (key == "playback-next") { return @tr("MenuBar" => "Next Video"); }
+        if (key == "playback-back-10") { return @tr("MenuBar" => "Back 10 Seconds"); }
+        if (key == "playback-forward-10") { return @tr("MenuBar" => "Forward 10 Seconds"); }
+        if (key == "playback-back-5") { return @tr("MenuBar" => "Back 5 Seconds"); }
+        if (key == "playback-forward-5") { return @tr("MenuBar" => "Forward 5 Seconds"); }
+        if (key == "playback-slower") { return @tr("MenuBar" => "Slower"); }
+        if (key == "playback-faster") { return @tr("MenuBar" => "Faster"); }
+        if (key == "playback-normal-speed") { return @tr("MenuBar" => "Normal Speed"); }
+        if (key == "playback-mute") { return @tr("MenuBar" => "Mute or Unmute"); }
+        if (key == "playback-subtitles") { return @tr("MenuBar" => "Show or Hide Subtitles"); }
+
+        if (key == "window") { return @tr("MenuBar" => "Window"); }
+        if (key == "window-minimize") { return @tr("MenuBar" => "Minimize"); }
+        if (key == "window-zoom") { return @tr("MenuBar" => "Zoom"); }
+        if (key == "window-main") { return @tr("MenuBar" => "Main Window"); }
+        if (key == "window-next-tab") { return @tr("MenuBar" => "Show Next Tab"); }
+        if (key == "window-prev-tab") { return @tr("MenuBar" => "Show Previous Tab"); }
+        if (key == "window-bring-all") { return @tr("MenuBar" => "Bring All to Front"); }
+
+        if (key == "help") { return @tr("MenuBar" => "Help"); }
+        if (key == "help-shortcuts") { return @tr("MenuBar" => "Keyboard Shortcuts"); }
+        return key;
+    }
+}

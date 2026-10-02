@@ -1,0 +1,1021 @@
+//! The menu bar as data: what menus there are, what each item is called, which command it runs,
+//! when it is enabled and which key it shows. No window, no AppKit: the whole mapping is covered
+//! by unit tests on every platform, and the macOS glue (`macos.rs`) only turns it into `muda`
+//! items.
+//!
+//! Items carry stable ids (`Id::as_str`, `file-new-window`). Their text is looked up by a key
+//! (`Id::label_key`) in `ui/menustrings.slint`, which is where the translations live.
+
+use crate::keymap::{Action, Ctx, Key, KeyChord, Keymap, reserved};
+use std::collections::HashSet;
+
+/// One chosable item of the menu bar.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub enum Id {
+    Settings,
+    Quit,
+    NewWindow,
+    NewTab,
+    OpenFile,
+    OpenFolder,
+    CloseTab,
+    CloseWindow,
+    Reveal,
+    Undo,
+    Redo,
+    Cut,
+    Copy,
+    Paste,
+    SelectAll,
+    Fullscreen,
+    ZoomIn,
+    ZoomOut,
+    ZoomReset,
+    Sidebar,
+    Theme,
+    PlayPause,
+    PrevVideo,
+    NextVideo,
+    Back10,
+    Forward10,
+    Back5,
+    Forward5,
+    Slower,
+    Faster,
+    NormalSpeed,
+    Mute,
+    Subtitles,
+    Minimize,
+    ZoomWindow,
+    MainWindow,
+    NextTab,
+    PrevTab,
+    Shortcuts,
+}
+
+impl Id {
+    pub const ALL: [Id; 39] = [
+        Id::Settings,
+        Id::Quit,
+        Id::NewWindow,
+        Id::NewTab,
+        Id::OpenFile,
+        Id::OpenFolder,
+        Id::CloseTab,
+        Id::CloseWindow,
+        Id::Reveal,
+        Id::Undo,
+        Id::Redo,
+        Id::Cut,
+        Id::Copy,
+        Id::Paste,
+        Id::SelectAll,
+        Id::Fullscreen,
+        Id::ZoomIn,
+        Id::ZoomOut,
+        Id::ZoomReset,
+        Id::Sidebar,
+        Id::Theme,
+        Id::PlayPause,
+        Id::PrevVideo,
+        Id::NextVideo,
+        Id::Back10,
+        Id::Forward10,
+        Id::Back5,
+        Id::Forward5,
+        Id::Slower,
+        Id::Faster,
+        Id::NormalSpeed,
+        Id::Mute,
+        Id::Subtitles,
+        Id::Minimize,
+        Id::ZoomWindow,
+        Id::MainWindow,
+        Id::NextTab,
+        Id::PrevTab,
+        Id::Shortcuts,
+    ];
+
+    /// The id muda carries and the logs show.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Id::Settings => "app-settings",
+            Id::Quit => "app-quit",
+            Id::NewWindow => "file-new-window",
+            Id::NewTab => "file-new-tab",
+            Id::OpenFile => "file-open-file",
+            Id::OpenFolder => "file-open-folder",
+            Id::CloseTab => "file-close-tab",
+            Id::CloseWindow => "file-close-window",
+            Id::Reveal => "file-reveal",
+            Id::Undo => "edit-undo",
+            Id::Redo => "edit-redo",
+            Id::Cut => "edit-cut",
+            Id::Copy => "edit-copy",
+            Id::Paste => "edit-paste",
+            Id::SelectAll => "edit-select-all",
+            Id::Fullscreen => "view-fullscreen",
+            Id::ZoomIn => "view-zoom-in",
+            Id::ZoomOut => "view-zoom-out",
+            Id::ZoomReset => "view-zoom-reset",
+            Id::Sidebar => "view-sidebar",
+            Id::Theme => "view-theme",
+            Id::PlayPause => "playback-play-pause",
+            Id::PrevVideo => "playback-prev",
+            Id::NextVideo => "playback-next",
+            Id::Back10 => "playback-back-10",
+            Id::Forward10 => "playback-forward-10",
+            Id::Back5 => "playback-back-5",
+            Id::Forward5 => "playback-forward-5",
+            Id::Slower => "playback-slower",
+            Id::Faster => "playback-faster",
+            Id::NormalSpeed => "playback-normal-speed",
+            Id::Mute => "playback-mute",
+            Id::Subtitles => "playback-subtitles",
+            Id::Minimize => "window-minimize",
+            Id::ZoomWindow => "window-zoom",
+            Id::MainWindow => "window-main",
+            Id::NextTab => "window-next-tab",
+            Id::PrevTab => "window-prev-tab",
+            Id::Shortcuts => "help-shortcuts",
+        }
+    }
+
+    pub fn from_str(s: &str) -> Option<Id> {
+        Id::ALL.into_iter().find(|id| id.as_str() == s)
+    }
+
+    /// The key of the item's text in `MenuStrings.text`, which can follow the state (Play or
+    /// Pause, Enter or Exit Full Screen).
+    pub fn label_key(self, st: &State) -> &'static str {
+        match self {
+            Id::PlayPause if st.paused => "playback-play",
+            Id::PlayPause => "playback-pause",
+            Id::Fullscreen if st.fullscreen => "view-exit-fullscreen",
+            Id::Fullscreen => "view-enter-fullscreen",
+            other => other.as_str(),
+        }
+    }
+
+    /// Every key the item's text can have.
+    fn label_keys(self) -> Vec<&'static str> {
+        match self {
+            Id::PlayPause => vec!["playback-play", "playback-pause"],
+            Id::Fullscreen => vec!["view-enter-fullscreen", "view-exit-fullscreen"],
+            other => vec![other.as_str()],
+        }
+    }
+}
+
+/// Text editing in whatever text field has the keyboard, for the Edit menu.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum EditOp {
+    Undo,
+    Redo,
+    Cut,
+    Copy,
+    Paste,
+    SelectAll,
+}
+
+impl EditOp {
+    /// The key a text field answers to (with the Command key held, and Shift for redo).
+    pub fn key(self) -> (char, bool) {
+        match self {
+            EditOp::Undo => ('z', false),
+            EditOp::Redo => ('z', true),
+            EditOp::Cut => ('x', false),
+            EditOp::Copy => ('c', false),
+            EditOp::Paste => ('v', false),
+            EditOp::SelectAll => ('a', false),
+        }
+    }
+}
+
+/// What choosing an item does. Each is run by `menubar::run`.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Command {
+    /// An action of the keymap: the same one its key runs.
+    Act(Action),
+    /// Opens Settings (the key's action toggles them; a menu item only opens).
+    OpenSettings,
+    /// Opens the keyboard shortcut sheet.
+    OpenShortcuts,
+    OpenFolder,
+    NewWindow,
+    /// Brings the window forward, or opens one when none is open.
+    MainWindow,
+    Reveal,
+    Minimize,
+    /// The window's own maximize and restore.
+    ZoomWindow,
+    Edit(EditOp),
+    Quit,
+}
+
+pub fn command(id: Id) -> Command {
+    use Action as A;
+    match id {
+        Id::Settings => Command::OpenSettings,
+        Id::Quit => Command::Quit,
+        Id::NewWindow => Command::NewWindow,
+        Id::NewTab => Command::Act(A::NewTab),
+        Id::OpenFile => Command::Act(A::OpenFile),
+        Id::OpenFolder => Command::OpenFolder,
+        Id::CloseTab => Command::Act(A::CloseTab),
+        Id::CloseWindow => Command::Act(A::CloseWindow),
+        Id::Reveal => Command::Reveal,
+        Id::Undo => Command::Edit(EditOp::Undo),
+        Id::Redo => Command::Edit(EditOp::Redo),
+        Id::Cut => Command::Edit(EditOp::Cut),
+        Id::Copy => Command::Edit(EditOp::Copy),
+        Id::Paste => Command::Edit(EditOp::Paste),
+        Id::SelectAll => Command::Edit(EditOp::SelectAll),
+        Id::Fullscreen => Command::Act(A::Fullscreen),
+        Id::ZoomIn => Command::Act(A::ZoomIn),
+        Id::ZoomOut => Command::Act(A::ZoomOut),
+        Id::ZoomReset => Command::Act(A::ZoomReset),
+        Id::Sidebar => Command::Act(A::SidebarToggle),
+        Id::Theme => Command::Act(A::ThemeToggle),
+        Id::PlayPause => Command::Act(A::PlayPause),
+        Id::PrevVideo => Command::Act(A::PrevVideo),
+        Id::NextVideo => Command::Act(A::NextVideo),
+        Id::Back10 => Command::Act(A::SeekBack10),
+        Id::Forward10 => Command::Act(A::SeekForward10),
+        Id::Back5 => Command::Act(A::SeekBack5),
+        Id::Forward5 => Command::Act(A::SeekForward5),
+        Id::Slower => Command::Act(A::SpeedDown),
+        Id::Faster => Command::Act(A::SpeedUp),
+        Id::NormalSpeed => Command::Act(A::SpeedNormal),
+        Id::Mute => Command::Act(A::Mute),
+        Id::Subtitles => Command::Act(A::SubtitlesToggle),
+        Id::Minimize => Command::Minimize,
+        Id::ZoomWindow => Command::ZoomWindow,
+        Id::MainWindow => Command::MainWindow,
+        Id::NextTab => Command::Act(A::TabNext),
+        Id::PrevTab => Command::Act(A::TabPrev),
+        Id::Shortcuts => Command::OpenShortcuts,
+    }
+}
+
+/// The keymap action whose key the item shows (and answers to), if it has one.
+fn shown_action(id: Id) -> Option<Action> {
+    match command(id) {
+        Command::Act(a) => Some(a),
+        Command::OpenSettings => Some(Action::Settings),
+        Command::NewWindow => Some(Action::NewWindow),
+        Command::Reveal => Some(Action::PhotoReveal),
+        _ => None,
+    }
+}
+
+/// Items native to AppKit, which `muda` makes from a role.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Native {
+    About,
+    Services,
+    Hide,
+    HideOthers,
+    ShowAll,
+    BringAllToFront,
+}
+
+impl Native {
+    pub fn label_key(self) -> &'static str {
+        match self {
+            Native::About => "app-about",
+            Native::Services => "app-services",
+            Native::Hide => "app-hide",
+            Native::HideOthers => "app-hide-others",
+            Native::ShowAll => "app-show-all",
+            Native::BringAllToFront => "window-bring-all",
+        }
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Item {
+    Entry(Id),
+    Native(Native),
+    Separator,
+}
+
+/// What the system does with a menu besides showing it.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Role {
+    /// The first menu: the application's, titled with its name by the system.
+    App,
+    Normal,
+    /// The system lists the open windows at the end of it.
+    Windows,
+    /// The system adds its search field.
+    Help,
+}
+
+#[derive(Clone, PartialEq, Eq, Debug)]
+pub struct Menu {
+    /// The key of the title in `MenuStrings.text`; `None` for the application menu.
+    pub title: Option<&'static str>,
+    pub role: Role,
+    pub items: Vec<Item>,
+}
+
+/// The menus from left to right.
+pub fn menus() -> Vec<Menu> {
+    use Item::{Entry as E, Native as N, Separator as S};
+    let menu = |title, role, items| Menu { title, role, items };
+    vec![
+        menu(
+            None,
+            Role::App,
+            vec![
+                N(Native::About),
+                S,
+                E(Id::Settings),
+                S,
+                N(Native::Services),
+                S,
+                N(Native::Hide),
+                N(Native::HideOthers),
+                N(Native::ShowAll),
+                S,
+                E(Id::Quit),
+            ],
+        ),
+        menu(
+            Some("file"),
+            Role::Normal,
+            vec![
+                E(Id::NewWindow),
+                E(Id::NewTab),
+                S,
+                E(Id::OpenFile),
+                E(Id::OpenFolder),
+                S,
+                E(Id::CloseTab),
+                E(Id::CloseWindow),
+                S,
+                E(Id::Reveal),
+            ],
+        ),
+        menu(
+            Some("edit"),
+            Role::Normal,
+            vec![
+                E(Id::Undo),
+                E(Id::Redo),
+                S,
+                E(Id::Cut),
+                E(Id::Copy),
+                E(Id::Paste),
+                E(Id::SelectAll),
+            ],
+        ),
+        menu(
+            Some("view"),
+            Role::Normal,
+            vec![
+                E(Id::Fullscreen),
+                S,
+                E(Id::ZoomIn),
+                E(Id::ZoomOut),
+                E(Id::ZoomReset),
+                S,
+                E(Id::Sidebar),
+                E(Id::Theme),
+            ],
+        ),
+        menu(
+            Some("playback"),
+            Role::Normal,
+            vec![
+                E(Id::PlayPause),
+                S,
+                E(Id::PrevVideo),
+                E(Id::NextVideo),
+                S,
+                E(Id::Back10),
+                E(Id::Forward10),
+                E(Id::Back5),
+                E(Id::Forward5),
+                S,
+                E(Id::Slower),
+                E(Id::Faster),
+                E(Id::NormalSpeed),
+                S,
+                E(Id::Mute),
+                E(Id::Subtitles),
+            ],
+        ),
+        menu(
+            Some("window"),
+            Role::Windows,
+            vec![
+                E(Id::Minimize),
+                E(Id::ZoomWindow),
+                S,
+                E(Id::NextTab),
+                E(Id::PrevTab),
+                S,
+                E(Id::MainWindow),
+                S,
+                N(Native::BringAllToFront),
+            ],
+        ),
+        menu(Some("help"), Role::Help, vec![E(Id::Shortcuts)]),
+    ]
+}
+
+/// What the items' text and enabled state depend on.
+#[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
+pub struct State {
+    /// How many windows are open.
+    pub windows: usize,
+    /// What is in front of the window used last.
+    pub ctx: Ctx,
+    /// A file is open (a video or a photo) that could be shown in the Finder.
+    pub has_path: bool,
+    pub fullscreen: bool,
+    /// No video plays (or none is open).
+    pub paused: bool,
+}
+
+/// Whether the item can be chosen now. With no window open only what brings one back (or
+/// quits) can: those items open a window and then do their work.
+pub fn enabled(id: Id, st: &State) -> bool {
+    let window = st.windows > 0;
+    match command(id) {
+        Command::Quit
+        | Command::NewWindow
+        | Command::MainWindow
+        | Command::OpenSettings
+        | Command::OpenShortcuts
+        | Command::OpenFolder
+        | Command::Act(Action::OpenFile | Action::NewTab) => true,
+        Command::Act(action) => window && action.applies(&st.ctx),
+        Command::Reveal => window && st.has_path,
+        Command::Minimize | Command::ZoomWindow | Command::Edit(_) => window,
+    }
+}
+
+/// A key shown on an item: the modifiers and one character.
+#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+pub struct Accel {
+    pub cmd: bool,
+    pub ctrl: bool,
+    pub alt: bool,
+    pub shift: bool,
+    /// Lower case.
+    pub key: char,
+}
+
+/// Where an item's key comes from, which decides how a press of it is run.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Source {
+    /// A chord of the keymap: a press is handed to the window as that key, so it takes the way
+    /// the key always takes (a text field first, the shortcut sheet's capture, the palette).
+    Keymap(KeyChord),
+    /// The menu's own key (Quit, Minimize, Full Screen): the command runs directly.
+    Fixed,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub struct Shown {
+    pub accel: Accel,
+    pub source: Source,
+}
+
+/// Text fields take these themselves, and a menu item holding the key would take it from them.
+fn text_editing(key: char, shift: bool) -> bool {
+    matches!(
+        (key, shift),
+        ('a' | 'c' | 'v' | 'x' | 'y', false) | ('z', _) | ('v', true)
+    )
+}
+
+/// The key a menu item can show for `chord`: only a chord with the Command key and a character.
+/// A plain key (`K`, `J`, `Space`, the arrows) is left to the window, or the menu would take it
+/// from the search box and the rename field. The keys of the system's own items and the text
+/// fields' editing keys are left out too.
+pub fn menu_key(chord: KeyChord) -> Option<Accel> {
+    let Key::Char(key) = chord.key else {
+        return None;
+    };
+    if !chord.mods.cmd {
+        return None;
+    }
+    if reserved(chord, true).is_some() || text_editing(key, chord.mods.shift) {
+        return None;
+    }
+    Some(Accel {
+        cmd: true,
+        ctrl: false,
+        alt: chord.mods.alt,
+        shift: chord.mods.shift,
+        key,
+    })
+}
+
+fn fixed(id: Id) -> Option<Accel> {
+    let accel = |ctrl, key| Accel {
+        cmd: true,
+        ctrl,
+        alt: false,
+        shift: false,
+        key,
+    };
+    match id {
+        Id::Quit => Some(accel(false, 'q')),
+        Id::Minimize => Some(accel(false, 'm')),
+        Id::Fullscreen => Some(accel(true, 'f')),
+        _ => None,
+    }
+}
+
+/// The key each item shows now, following the user's keymap: the first chord of its action that
+/// a menu may hold, and none when the action is off or has only plain keys. No two items show
+/// the same key (the first in menu order keeps it).
+pub fn accelerators(map: &Keymap) -> Vec<(Id, Shown)> {
+    let mut taken: HashSet<Accel> = HashSet::new();
+    let mut out = Vec::new();
+    for menu in menus() {
+        for item in menu.items {
+            let Item::Entry(id) = item else { continue };
+            let shown = fixed(id)
+                .map(|accel| Shown {
+                    accel,
+                    source: Source::Fixed,
+                })
+                .or_else(|| {
+                    let action = shown_action(id)?;
+                    map.chords(action).iter().find_map(|chord| {
+                        Some(Shown {
+                            accel: menu_key(*chord)?,
+                            source: Source::Keymap(*chord),
+                        })
+                    })
+                });
+            if let Some(shown) = shown
+                && taken.insert(shown.accel)
+            {
+                out.push((id, shown));
+            }
+        }
+    }
+    out
+}
+
+/// Every key the model asks `MenuStrings.text` for.
+pub fn label_keys() -> Vec<&'static str> {
+    let mut keys = Vec::new();
+    for menu in menus() {
+        keys.extend(menu.title);
+        for item in menu.items {
+            match item {
+                Item::Entry(id) => keys.extend(id.label_keys()),
+                Item::Native(n) => keys.push(n.label_key()),
+                Item::Separator => {}
+            }
+        }
+    }
+    keys
+}
+
+/// The text a press of the chord's key sends to the window: the character, in capitals when
+/// Shift is part of the chord. `None` for a key that is not a character.
+pub fn chord_text(chord: &KeyChord) -> Option<String> {
+    let Key::Char(c) = chord.key else {
+        return None;
+    };
+    Some(if chord.mods.shift {
+        c.to_uppercase().collect()
+    } else {
+        c.to_string()
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::keymap::Mods;
+    use std::collections::HashMap;
+
+    fn mac() -> Keymap {
+        Keymap::new(true)
+    }
+
+    fn chord(mods: Mods, key: Key) -> KeyChord {
+        KeyChord::new(mods, key)
+    }
+
+    const CMD: Mods = Mods {
+        cmd: true,
+        alt: false,
+        shift: false,
+    };
+
+    fn shown(map: &Keymap) -> HashMap<Id, Shown> {
+        accelerators(map).into_iter().collect()
+    }
+
+    fn items() -> Vec<Id> {
+        menus()
+            .into_iter()
+            .flat_map(|m| m.items)
+            .filter_map(|i| match i {
+                Item::Entry(id) => Some(id),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn every_id_is_in_the_menus_once() {
+        let mut in_menus = items();
+        in_menus.sort_by_key(|id| id.as_str());
+        let mut all = Id::ALL.to_vec();
+        all.sort_by_key(|id| id.as_str());
+        assert_eq!(in_menus, all);
+    }
+
+    #[test]
+    fn ids_are_unique_and_found_again() {
+        let names: HashSet<_> = Id::ALL.iter().map(|id| id.as_str()).collect();
+        assert_eq!(names.len(), Id::ALL.len());
+        for id in Id::ALL {
+            assert_eq!(Id::from_str(id.as_str()), Some(id));
+        }
+        assert_eq!(Id::from_str("nope"), None);
+    }
+
+    #[test]
+    fn the_menus_read_in_the_usual_order() {
+        let titles: Vec<_> = menus().iter().map(|m| m.title).collect();
+        assert_eq!(
+            titles,
+            [
+                None,
+                Some("file"),
+                Some("edit"),
+                Some("view"),
+                Some("playback"),
+                Some("window"),
+                Some("help")
+            ]
+        );
+        let roles: Vec<_> = menus().iter().map(|m| m.role).collect();
+        assert_eq!(roles[0], Role::App);
+        assert_eq!(roles[5], Role::Windows);
+        assert_eq!(roles[6], Role::Help);
+        // No menu starts or ends with a line, and no two lines meet.
+        for menu in menus() {
+            assert_ne!(menu.items.first(), Some(&Item::Separator));
+            assert_ne!(menu.items.last(), Some(&Item::Separator));
+            assert!(
+                menu.items
+                    .windows(2)
+                    .all(|w| w != [Item::Separator, Item::Separator])
+            );
+        }
+    }
+
+    #[test]
+    fn items_run_the_actions_their_keys_run() {
+        assert_eq!(command(Id::PlayPause), Command::Act(Action::PlayPause));
+        assert_eq!(command(Id::CloseTab), Command::Act(Action::CloseTab));
+        assert_eq!(command(Id::CloseWindow), Command::Act(Action::CloseWindow));
+        assert_eq!(command(Id::Fullscreen), Command::Act(Action::Fullscreen));
+        assert_eq!(command(Id::Back10), Command::Act(Action::SeekBack10));
+        assert_eq!(command(Id::Slower), Command::Act(Action::SpeedDown));
+        // Settings and the shortcut sheet open (their keys toggle).
+        assert_eq!(command(Id::Settings), Command::OpenSettings);
+        assert_eq!(command(Id::Shortcuts), Command::OpenShortcuts);
+        assert_eq!(command(Id::Quit), Command::Quit);
+        assert_eq!(command(Id::Paste), Command::Edit(EditOp::Paste));
+    }
+
+    #[test]
+    fn no_item_runs_what_another_runs() {
+        let mut seen = HashSet::new();
+        for id in Id::ALL {
+            let cmd = format!("{:?}", command(id));
+            assert!(seen.insert(cmd.clone()), "{id:?} repeats {cmd}");
+        }
+    }
+
+    #[test]
+    fn the_default_keys_are_shown_where_a_menu_may_hold_them() {
+        let map = mac();
+        let shown = shown(&map);
+        let key = |id: Id| {
+            let s = shown
+                .get(&id)
+                .unwrap_or_else(|| panic!("{id:?} shows no key"));
+            let a = s.accel;
+            (a.cmd, a.ctrl, a.alt, a.shift, a.key)
+        };
+        assert_eq!(key(Id::NewWindow), (true, false, false, false, 'n'));
+        assert_eq!(key(Id::NewTab), (true, false, false, false, 't'));
+        assert_eq!(key(Id::OpenFile), (true, false, false, false, 'o'));
+        assert_eq!(key(Id::CloseTab), (true, false, false, false, 'w'));
+        assert_eq!(key(Id::CloseWindow), (true, false, false, true, 'w'));
+        assert_eq!(key(Id::Settings), (true, false, false, false, ','));
+        assert_eq!(key(Id::Sidebar), (true, false, false, false, 'b'));
+        assert_eq!(key(Id::ZoomReset), (true, false, false, false, '0'));
+        // The menu's own keys.
+        assert_eq!(key(Id::Quit), (true, false, false, false, 'q'));
+        assert_eq!(key(Id::Minimize), (true, false, false, false, 'm'));
+        assert_eq!(key(Id::Fullscreen), (true, true, false, false, 'f'));
+        assert_eq!(shown[&Id::Quit].source, Source::Fixed);
+        assert!(matches!(shown[&Id::CloseTab].source, Source::Keymap(_)));
+    }
+
+    #[test]
+    fn plain_keys_stay_with_the_window() {
+        // Play is K and Space, the seeks are J, L and the arrows: a menu holding them would take
+        // them from the text fields.
+        let shown = shown(&mac());
+        for id in [
+            Id::PlayPause,
+            Id::PrevVideo,
+            Id::NextVideo,
+            Id::Back10,
+            Id::Forward10,
+            Id::Back5,
+            Id::Forward5,
+            Id::Slower,
+            Id::Faster,
+            Id::Mute,
+            Id::Subtitles,
+            Id::Shortcuts,
+        ] {
+            assert!(!shown.contains_key(&id), "{id:?} would take a plain key");
+        }
+    }
+
+    #[test]
+    fn no_item_shows_a_key_without_the_command_key() {
+        for map in [mac(), Keymap::new(false)] {
+            for (id, s) in accelerators(&map) {
+                assert!(s.accel.cmd, "{id:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_editing_keys_are_left_to_the_text_fields() {
+        // Copy the frame is Cmd+C by default, and Edit > Copy has no key either.
+        let shown = shown(&mac());
+        assert!(!shown.contains_key(&Id::Copy));
+        for key in ['a', 'c', 'v', 'x', 'y', 'z'] {
+            assert_eq!(menu_key(chord(CMD, Key::Char(key))), None, "{key}");
+        }
+        assert_eq!(
+            menu_key(chord(Mods { shift: true, ..CMD }, Key::Char('z'))),
+            None
+        );
+        // Cmd+Shift+C (copy the path) is no editing key.
+        assert!(menu_key(chord(Mods { shift: true, ..CMD }, Key::Char('c'))).is_some());
+    }
+
+    #[test]
+    fn the_systems_own_keys_and_keys_that_are_not_characters_are_left_out() {
+        for key in ['q', 'h', 'm'] {
+            assert_eq!(menu_key(chord(CMD, Key::Char(key))), None, "{key}");
+        }
+        for key in [Key::Space, Key::Left, Key::Tab, Key::Enter, Key::Home] {
+            assert_eq!(menu_key(chord(CMD, key)), None, "{key:?}");
+        }
+        assert_eq!(menu_key(chord(Mods::NONE, Key::Char('k'))), None);
+    }
+
+    #[test]
+    fn a_changed_keymap_changes_the_keys_shown() {
+        let mut map = mac();
+        // Another key for new windows; the old one is no longer shown.
+        map.set_chords(Action::NewWindow, vec![chord(CMD, Key::Char('e'))]);
+        let shown = shown(&map);
+        assert_eq!(shown[&Id::NewWindow].accel.key, 'e');
+        // An action that is off shows nothing.
+        map.set_chords(Action::NewTab, vec![]);
+        assert!(!self::shown(&map).contains_key(&Id::NewTab));
+        // The first chord a menu can hold is the one shown, a plain key before it is skipped.
+        map.set_chords(
+            Action::OpenFile,
+            vec![
+                chord(Mods::NONE, Key::Char('o')),
+                chord(CMD, Key::Char('p')),
+            ],
+        );
+        assert_eq!(self::shown(&map)[&Id::OpenFile].accel.key, 'p');
+    }
+
+    #[test]
+    fn two_items_never_show_the_same_key() {
+        let mut map = mac();
+        // The user gave both actions one key: the earlier item in the menus keeps it.
+        let both = chord(CMD, Key::Char('e'));
+        map.set_chords(Action::NewWindow, vec![both]);
+        map.set_chords(Action::NewTab, vec![both]);
+        let all = accelerators(&map);
+        let keys: HashSet<_> = all.iter().map(|(_, s)| s.accel).collect();
+        assert_eq!(keys.len(), all.len());
+        let owner = all
+            .iter()
+            .find(|(_, s)| s.accel.key == 'e')
+            .map(|(id, _)| *id);
+        assert_eq!(owner, Some(Id::NewWindow));
+    }
+
+    #[test]
+    fn the_main_window_has_no_key_while_zoom_reset_has_it() {
+        // Cmd+0 resets the zoom (D-102); the Main Window item does not take it over.
+        let shown = shown(&mac());
+        assert!(shown.contains_key(&Id::ZoomReset));
+        assert!(!shown.contains_key(&Id::MainWindow));
+    }
+
+    #[test]
+    fn a_pressed_key_is_sent_as_text() {
+        let shift = Mods { shift: true, ..CMD };
+        assert_eq!(
+            chord_text(&chord(CMD, Key::Char('w'))).as_deref(),
+            Some("w")
+        );
+        assert_eq!(
+            chord_text(&chord(shift, Key::Char('t'))).as_deref(),
+            Some("T")
+        );
+        assert_eq!(
+            chord_text(&chord(CMD, Key::Char(','))).as_deref(),
+            Some(",")
+        );
+        assert_eq!(chord_text(&chord(CMD, Key::Left)), None);
+    }
+
+    fn state(windows: usize, ctx: Ctx) -> State {
+        State {
+            windows,
+            ctx,
+            ..State::default()
+        }
+    }
+
+    const BROWSE: Ctx = Ctx {
+        has_media: false,
+        photo: false,
+        showing_home: true,
+        folder_up: false,
+    };
+    const VIDEO: Ctx = Ctx {
+        has_media: true,
+        photo: false,
+        showing_home: false,
+        folder_up: false,
+    };
+    const PHOTO: Ctx = Ctx {
+        has_media: false,
+        photo: true,
+        showing_home: false,
+        folder_up: false,
+    };
+
+    fn on(st: &State) -> Vec<Id> {
+        Id::ALL.into_iter().filter(|id| enabled(*id, st)).collect()
+    }
+
+    #[test]
+    fn with_no_window_only_what_brings_one_back_works() {
+        let st = state(0, Ctx::default());
+        assert_eq!(
+            on(&st),
+            [
+                Id::Settings,
+                Id::Quit,
+                Id::NewWindow,
+                Id::NewTab,
+                Id::OpenFile,
+                Id::OpenFolder,
+                Id::MainWindow,
+                Id::Shortcuts,
+            ]
+        );
+    }
+
+    #[test]
+    fn playback_waits_for_a_video() {
+        let playback = [
+            Id::PlayPause,
+            Id::PrevVideo,
+            Id::NextVideo,
+            Id::Back10,
+            Id::Forward10,
+            Id::Back5,
+            Id::Forward5,
+            Id::Slower,
+            Id::Faster,
+            Id::NormalSpeed,
+            Id::Mute,
+            Id::Subtitles,
+        ];
+        for (ctx, want) in [(BROWSE, false), (PHOTO, false), (VIDEO, true)] {
+            let st = state(1, ctx);
+            for id in playback {
+                assert_eq!(enabled(id, &st), want, "{id:?} with {ctx:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn full_screen_belongs_to_the_viewers_and_the_rest_to_every_window() {
+        for (ctx, want) in [(BROWSE, false), (PHOTO, true), (VIDEO, true)] {
+            assert_eq!(enabled(Id::Fullscreen, &state(1, ctx)), want, "{ctx:?}");
+            for id in [
+                Id::NewTab,
+                Id::CloseTab,
+                Id::CloseWindow,
+                Id::ZoomIn,
+                Id::ZoomOut,
+                Id::ZoomReset,
+                Id::Sidebar,
+                Id::Theme,
+                Id::Minimize,
+                Id::ZoomWindow,
+                Id::NextTab,
+                Id::PrevTab,
+                Id::Undo,
+                Id::Paste,
+                Id::SelectAll,
+            ] {
+                assert!(enabled(id, &state(1, ctx)), "{id:?} with {ctx:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn the_finder_needs_a_file() {
+        let mut st = state(1, VIDEO);
+        assert!(!enabled(Id::Reveal, &st));
+        st.has_path = true;
+        assert!(enabled(Id::Reveal, &st));
+        st.windows = 0;
+        assert!(!enabled(Id::Reveal, &st));
+    }
+
+    #[test]
+    fn the_text_follows_the_state() {
+        let mut st = state(1, VIDEO);
+        st.paused = true;
+        assert_eq!(Id::PlayPause.label_key(&st), "playback-play");
+        st.paused = false;
+        assert_eq!(Id::PlayPause.label_key(&st), "playback-pause");
+        assert_eq!(Id::Fullscreen.label_key(&st), "view-enter-fullscreen");
+        st.fullscreen = true;
+        assert_eq!(Id::Fullscreen.label_key(&st), "view-exit-fullscreen");
+        assert_eq!(Id::Quit.label_key(&st), "app-quit");
+    }
+
+    #[test]
+    fn edit_keys_are_the_text_fields_own() {
+        assert_eq!(EditOp::Paste.key(), ('v', false));
+        assert_eq!(EditOp::Redo.key(), ('z', true));
+        assert_eq!(EditOp::SelectAll.key(), ('a', false));
+    }
+
+    /// The translated texts: every key the model asks for has a branch in `menustrings.slint`,
+    /// and every text of that file is in the Japanese catalogue under the context `MenuBar`.
+    #[test]
+    fn the_texts_are_in_the_catalogue() {
+        let slint = include_str!("../../ui/menustrings.slint");
+        let po = include_str!("../../../../locales/ja/LC_MESSAGES/vuna-app.po");
+        let mut asked: Vec<&str> = label_keys();
+        asked.sort_unstable();
+        asked.dedup();
+        for key in &asked {
+            assert!(
+                slint.contains(&format!("key == \"{key}\"")),
+                "menustrings.slint has no text for {key}"
+            );
+        }
+        // The other way round: no branch the model never asks for.
+        let branches = slint.matches("if (key == \"").count();
+        assert_eq!(
+            branches,
+            asked.len(),
+            "a branch of menustrings.slint is unused"
+        );
+        let mut texts = 0;
+        for line in slint.lines() {
+            let Some(rest) = line.split("@tr(\"MenuBar\" => \"").nth(1) else {
+                continue;
+            };
+            let text = &rest[..rest.find('"').expect("closing quote")];
+            texts += 1;
+            assert!(
+                po.contains(&format!("msgctxt \"MenuBar\"\nmsgid \"{text}\"\nmsgstr \"")),
+                "{text} is not translated"
+            );
+        }
+        assert_eq!(texts, branches);
+    }
+}

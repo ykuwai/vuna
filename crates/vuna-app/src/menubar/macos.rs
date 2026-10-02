@@ -1,0 +1,329 @@
+//! The macOS side of the menu bar: `muda` items made from the model, kept up to date, and the
+//! Dock's "reopen" and "quit" requests.
+//!
+//! Slint's own menu support is not used. Its `MenuBar` belongs to a window and goes with the last
+//! one, and the backend would install a default application menu over ours each time a window
+//! is activated (`menubar::prepare` turns that off). `muda`'s event handler is global and
+//! first-set-wins; Slint installs its own only for a `MenuBar` or a native context menu, which
+//! vuna has none of, so a native Slint menu added later would have to share this handler.
+//!
+//! Only compile-checked on other systems, never run on a Mac yet: see
+//! `docs/research/macos-appstore-notes.md` for what has to be looked at on a real one.
+
+use super::model::{self, Accel, Id, Item, Native, Role, Source, State};
+use crate::{keymap, windows};
+use muda::about_metadata::AboutMetadata;
+use muda::accelerator::{Key, KeyAccelerator, Modifiers};
+use muda::{Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
+use objc2::rc::Retained;
+use objc2::{ClassType, DeclaredClass, declare_class, msg_send, msg_send_id, mutability, sel};
+use objc2_app_kit::{NSApplication, NSEventType};
+use objc2_foundation::{MainThreadMarker, NSAppleEventManager, NSObject, NSObjectProtocol};
+use std::cell::RefCell;
+use std::collections::HashMap;
+use std::time::Duration;
+
+/// How often the enabled state and the texts are looked at (they are cheap to read, and a menu
+/// has no "about to open" hook to refresh from).
+const REFRESH: Duration = Duration::from_millis(400);
+
+/// AppleEvent codes (four characters as a number): the core event class, "reopen application"
+/// and "quit application".
+const CORE_EVENT_CLASS: u32 = u32::from_be_bytes(*b"aevt");
+const REOPEN_APPLICATION: u32 = u32::from_be_bytes(*b"rapp");
+const QUIT_APPLICATION: u32 = u32::from_be_bytes(*b"quit");
+
+struct Bar {
+    /// Kept so the system's menu stays alive for the life of the app.
+    _menu: Menu,
+    items: Vec<(Id, MenuItem)>,
+    /// How a press of each item's shown key is run (see `Source`).
+    sources: HashMap<Id, Source>,
+    labels: HashMap<&'static str, String>,
+    /// The text key each item shows now.
+    keys: HashMap<Id, &'static str>,
+    last: Option<State>,
+    _refresh: slint::Timer,
+}
+
+thread_local! {
+    static BAR: RefCell<Option<Bar>> = const { RefCell::new(None) };
+    /// The object the system calls for the AppleEvents; it does not retain it.
+    static EVENTS: RefCell<Option<Retained<AppEvents>>> = const { RefCell::new(None) };
+}
+
+pub fn install() {
+    if BAR.with(|b| b.borrow().is_some()) {
+        return;
+    }
+    let Some(entry) = windows::last_active() else {
+        tracing::warn!("menu bar: no window to take its texts from");
+        return;
+    };
+    let labels: HashMap<&'static str, String> = model::label_keys()
+        .into_iter()
+        .map(|key| (key, super::text(&entry.ui, key)))
+        .collect();
+    let st = State {
+        windows: windows::count(),
+        paused: true,
+        ..State::default()
+    };
+
+    let menu = Menu::new();
+    let mut items = Vec::new();
+    let mut keys = HashMap::new();
+    let mut roles = Vec::new();
+    for spec in model::menus() {
+        let title = spec
+            .title
+            .and_then(|key| labels.get(key).cloned())
+            .unwrap_or_else(|| "vuna".to_owned());
+        let submenu = Submenu::new(title, true);
+        for item in spec.items {
+            let appended = match item {
+                Item::Separator => submenu.append(&PredefinedMenuItem::separator()),
+                Item::Native(n) => submenu.append(&native(n, &labels)),
+                Item::Entry(id) => {
+                    let key = id.label_key(&st);
+                    let text = labels.get(key).map_or(key, String::as_str);
+                    let menu_item =
+                        MenuItem::with_id(id.as_str(), text, model::enabled(id, &st), None);
+                    let appended = submenu.append(&menu_item);
+                    keys.insert(id, key);
+                    items.push((id, menu_item));
+                    appended
+                }
+            };
+            if let Err(e) = appended {
+                tracing::warn!("menu bar: an item was not added: {e}");
+            }
+        }
+        if let Err(e) = menu.append(&submenu) {
+            tracing::warn!("menu bar: a menu was not added: {e}");
+        }
+        roles.push((spec.role, submenu));
+    }
+    menu.init_for_nsapp();
+    // After the menu is the app's: the system lists the windows in one, and adds its search
+    // field to the other.
+    for (role, submenu) in &roles {
+        match role {
+            Role::Windows => submenu.set_as_windows_menu_for_nsapp(),
+            Role::Help => submenu.set_as_help_menu_for_nsapp(),
+            Role::App | Role::Normal => {}
+        }
+    }
+
+    MenuEvent::set_event_handler(Some(|event: MenuEvent| {
+        let Some(id) = Id::from_str(event.id.as_ref()) else {
+            return;
+        };
+        // Whether the key of a menu item started this, found out now: it is the event being
+        // handled (a click is a mouse event). A key goes on to the window as that key.
+        let keyed = key_down_now();
+        let pressed = keyed
+            .then(|| {
+                BAR.with(|b| {
+                    let b = b.try_borrow().ok()?;
+                    match b.as_ref()?.sources.get(&id)? {
+                        Source::Keymap(chord) => Some(*chord),
+                        Source::Fixed => None,
+                    }
+                })
+            })
+            .flatten();
+        let _ = slint::invoke_from_event_loop(move || super::run(id, pressed));
+    }));
+
+    let timer = slint::Timer::default();
+    timer.start(slint::TimerMode::Repeated, REFRESH, refresh);
+    let mut bar = Bar {
+        _menu: menu,
+        items,
+        sources: HashMap::new(),
+        labels,
+        keys,
+        last: None,
+        _refresh: timer,
+    };
+    apply_keys(&mut bar);
+    BAR.with(|b| *b.borrow_mut() = Some(bar));
+    refresh();
+
+    // The system installs its own handlers for these when the app has finished launching, so
+    // ours go in a little after.
+    slint::Timer::single_shot(Duration::from_millis(300), register_app_events);
+    tracing::info!("menu bar installed");
+}
+
+/// The keymap changed: the keys of the items follow.
+pub fn keys_changed() {
+    BAR.with(|b| {
+        if let Ok(mut b) = b.try_borrow_mut()
+            && let Some(bar) = b.as_mut()
+        {
+            apply_keys(bar);
+        }
+    });
+}
+
+fn apply_keys(bar: &mut Bar) {
+    let shown: HashMap<Id, model::Shown> = keymap::with(model::accelerators).into_iter().collect();
+    bar.sources.clear();
+    for (id, item) in &bar.items {
+        let accel = shown.get(id);
+        if let Err(e) = item.set_key_accelerator(accel.map(|s| key_accelerator(&s.accel))) {
+            tracing::warn!("menu bar: no key for {}: {e}", id.as_str());
+        }
+        if let Some(s) = accel {
+            bar.sources.insert(*id, s.source);
+        }
+    }
+}
+
+fn key_accelerator(accel: &Accel) -> KeyAccelerator {
+    let mut mods = Modifiers::empty();
+    for (on, flag) in [
+        (accel.cmd, Modifiers::SUPER),
+        (accel.ctrl, Modifiers::CONTROL),
+        (accel.alt, Modifiers::ALT),
+        (accel.shift, Modifiers::SHIFT),
+    ] {
+        if on {
+            mods |= flag;
+        }
+    }
+    KeyAccelerator::new(Some(mods), Key::Character(accel.key.to_string()))
+}
+
+fn native(n: Native, labels: &HashMap<&'static str, String>) -> PredefinedMenuItem {
+    let text = labels.get(n.label_key()).map(String::as_str);
+    match n {
+        Native::About => PredefinedMenuItem::about(
+            text,
+            Some(AboutMetadata {
+                name: Some("vuna".to_owned()),
+                version: Some(env!("CARGO_PKG_VERSION").to_owned()),
+                ..AboutMetadata::default()
+            }),
+        ),
+        Native::Services => PredefinedMenuItem::services(text),
+        Native::Hide => PredefinedMenuItem::hide(text),
+        Native::HideOthers => PredefinedMenuItem::hide_others(text),
+        Native::ShowAll => PredefinedMenuItem::show_all(text),
+        Native::BringAllToFront => PredefinedMenuItem::bring_all_to_front(text),
+    }
+}
+
+/// Brings the enabled state and the texts up to date, when something that decides them changed.
+fn refresh() {
+    let Some(st) = super::snapshot() else {
+        return;
+    };
+    BAR.with(|b| {
+        let Ok(mut b) = b.try_borrow_mut() else {
+            return;
+        };
+        let Some(bar) = b.as_mut() else {
+            return;
+        };
+        if bar.last == Some(st) {
+            return;
+        }
+        for (id, item) in &bar.items {
+            let enabled = model::enabled(*id, &st);
+            if item.is_enabled() != enabled {
+                item.set_enabled(enabled);
+            }
+            let key = id.label_key(&st);
+            if bar.keys.get(id) != Some(&key) {
+                if let Some(text) = bar.labels.get(key) {
+                    item.set_text(text);
+                }
+                bar.keys.insert(*id, key);
+            }
+        }
+        bar.last = Some(st);
+    });
+}
+
+/// Whether a key press is the event being handled (a menu item chosen by its key, or from the
+/// menu with the keyboard) rather than a click.
+fn key_down_now() -> bool {
+    let Some(mtm) = MainThreadMarker::new() else {
+        return false;
+    };
+    NSApplication::sharedApplication(mtm)
+        .currentEvent()
+        // SAFETY: `type` only reads the event.
+        .is_some_and(|event| unsafe { event.r#type() } == NSEventType::KeyDown)
+}
+
+declare_class!(
+    /// What the system calls for the AppleEvents vuna answers: a click on the Dock icon, and a
+    /// quit from the Dock's menu or at log out.
+    struct AppEvents;
+
+    unsafe impl ClassType for AppEvents {
+        type Super = NSObject;
+        type Mutability = mutability::MainThreadOnly;
+        const NAME: &'static str = "VunaAppEvents";
+    }
+
+    impl DeclaredClass for AppEvents {
+        type Ivars = ();
+    }
+
+    unsafe impl NSObjectProtocol for AppEvents {}
+
+    unsafe impl AppEvents {
+        #[method(handleReopen:withReplyEvent:)]
+        fn handle_reopen(&self, _event: &NSObject, _reply: &NSObject) {
+            let _ = slint::invoke_from_event_loop(windows::reopen);
+        }
+
+        #[method(handleQuit:withReplyEvent:)]
+        fn handle_quit(&self, _event: &NSObject, _reply: &NSObject) {
+            // The usual way out, so the windows close properly first: the system's own would
+            // end the process at once.
+            let _ = slint::invoke_from_event_loop(windows::quit);
+        }
+    }
+);
+
+impl AppEvents {
+    fn new(mtm: MainThreadMarker) -> Retained<Self> {
+        let this = mtm.alloc::<Self>().set_ivars(());
+        // SAFETY: `init` of the NSObject superclass.
+        unsafe { msg_send_id![super(this), init] }
+    }
+}
+
+fn register_app_events() {
+    let Some(mtm) = MainThreadMarker::new() else {
+        return;
+    };
+    let handler = AppEvents::new(mtm);
+    // SAFETY: `setEventHandler:andSelector:forEventClass:andEventID:` takes the object, a
+    // selector that object answers (with the event and the reply event as arguments) and two
+    // four-character codes. The manager does not retain the object, so it is kept in `EVENTS`.
+    unsafe {
+        let manager = NSAppleEventManager::sharedAppleEventManager();
+        let _: () = msg_send![
+            &*manager,
+            setEventHandler: &*handler,
+            andSelector: sel!(handleReopen:withReplyEvent:),
+            forEventClass: CORE_EVENT_CLASS,
+            andEventID: REOPEN_APPLICATION
+        ];
+        let _: () = msg_send![
+            &*manager,
+            setEventHandler: &*handler,
+            andSelector: sel!(handleQuit:withReplyEvent:),
+            forEventClass: CORE_EVENT_CLASS,
+            andEventID: QUIT_APPLICATION
+        ];
+    }
+    EVENTS.with(|e| *e.borrow_mut() = Some(handler));
+}
