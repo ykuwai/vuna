@@ -18,6 +18,7 @@ pub mod load;
 pub mod opening;
 pub mod panel;
 mod schedule;
+pub mod slideshow;
 pub mod session;
 
 pub use board::{Job, Lane};
