@@ -6,6 +6,7 @@
 //! Everything in the submodules that decides something is a pure function with a test; the
 //! threads only carry them out.
 
+pub mod glide;
 pub mod grid;
 pub mod justified;
 pub mod scan;

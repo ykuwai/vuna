@@ -26,6 +26,10 @@ export struct PhotoSlot {
     h: length,
     below: length,
     video: bool,
+    // A card that has left the page, fading out (its card is in the ghosts, not the page's list).
+    ghost: bool,
+    alpha: float,
+    scale: float,
 }
 
 export struct FolderSection {

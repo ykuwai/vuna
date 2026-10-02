@@ -9,7 +9,8 @@
 
 use crate::app::App;
 use crate::home::VideoEntry;
-use crate::photo::justified::{Item, Layout, Slot};
+use crate::photo::glide::{Entry, Frame, Presenter};
+use crate::photo::justified::Item;
 use crate::photo::thumbs::{Delivery, Lru};
 use crate::photo::{EntryKind, badge_label, extension_label};
 use crate::{AppWindow, PhotoSlot, RecentItem};
@@ -17,6 +18,7 @@ use slint::Model;
 use std::collections::HashMap;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
 
 /// How many thumbnails a window holds as pictures. Each is at most 480 by 480 by 4 bytes (about
 /// a megabyte, usually 480 by 320), so this is a bound of a few hundred MB at the very most
@@ -51,6 +53,8 @@ pub struct PhotoView {
     pub range: Option<Range<usize>>,
     /// Where the cards of the folder page stand.
     pub section: Section,
+    /// Moves the tiles frame by frame while they glide, and only then.
+    pub timer: slint::Timer,
 }
 
 impl Default for PhotoView {
@@ -60,158 +64,118 @@ impl Default for PhotoView {
             rows: HashMap::new(),
             range: None,
             section: Section::default(),
+            timer: slint::Timer::default(),
         }
     }
 }
 
-/// Rows of cards built above and below the ones in view.
-const BUFFER_ROWS: usize = 2;
+/// The justified rows of the folder page being shown (see `photo/glide.rs`): its cards keyed by
+/// their files, laid out for the width the grid has, and moved from one layout to the next when
+/// the list changes. Pure bookkeeping; the window is told through [`Frame`].
+pub type Section = Presenter<PathBuf>;
 
-/// The justified rows of the folder page being shown: the cards to lay out, the layout for the
-/// width the grid has, and which rows the window currently holds as tiles (see
-/// `ui/justifiedgrid.slint`). Pure bookkeeping; the window is told through [`Update`].
-pub struct Section {
-    items: Vec<Item>,
-    layout: Layout,
-    /// How many times as high as usual the rows are (the user's thumbnail size).
-    scale: f32,
-    /// What the grid last said about itself: its width, how far the window's top edge is below
-    /// its top edge, and the window's height.
-    width: f32,
-    above: f32,
-    height: f32,
-    /// The rows the window holds as tiles now.
-    held: Range<usize>,
-    /// The cards or the width changed: the window is told again whatever the rows are.
-    dirty: bool,
-}
-
-impl Default for Section {
-    fn default() -> Self {
-        Section {
-            items: Vec::new(),
-            layout: Layout::default(),
-            scale: 1.0,
-            width: 0.0,
-            above: 0.0,
-            height: 0.0,
-            held: 0..0,
-            dirty: false,
-        }
-    }
-}
-
-/// What the window is to be given: the tiles to draw, how tall the whole section is, and which
-/// cards are in view (indices into the page's list, for the thumbnails).
-pub struct Update {
-    pub slots: Vec<Slot>,
-    pub height: f32,
-    pub visible: Range<usize>,
-}
-
-impl Section {
-    /// The page's cards are other cards.
-    pub fn set_items(&mut self, items: Vec<Item>) {
-        if self.items != items {
-            self.items = items;
-            self.layout = Layout::default();
-            self.dirty = true;
-        }
-    }
-
-    /// The rows are `scale` times as high as usual (the user picked another size).
-    pub fn set_scale(&mut self, scale: f32) {
-        if (self.scale - scale).abs() > f32::EPSILON {
-            self.scale = scale;
-            self.layout = Layout::default();
-            self.dirty = true;
-        }
-    }
-
-    /// How tall the whole section is at the size it is laid out for now.
-    pub fn total_height(&self) -> f32 {
-        self.layout.height
-    }
-
-    /// The grid is `width` wide and the window's top edge is `above` below its top edge.
-    pub fn set_view(&mut self, width: f32, above: f32, height: f32) {
-        self.width = width;
-        self.above = above;
-        self.height = height;
-    }
-
-    /// What the window must be given now, if anything changed since it was last given.
-    pub fn update(&mut self) -> Option<Update> {
-        if self.items.is_empty() {
-            let had = self.dirty || !self.held.is_empty() || self.layout.height > 0.0;
-            self.layout = Layout::default();
-            self.held = 0..0;
-            self.dirty = false;
-            return had.then(|| Update {
-                slots: Vec::new(),
-                height: 0.0,
-                visible: 0..0,
-            });
-        }
-        if self.width < 1.0 {
-            return None;
-        }
-        if self.layout.width != self.width || self.layout.rows.is_empty() {
-            self.layout = Layout::scaled(&self.items, self.width, self.scale);
-            self.dirty = true;
-        }
-        let (top, bottom) = (self.above, self.above + self.height.max(0.0));
-        let rows = self.layout.rows_near(top, bottom, BUFFER_ROWS);
-        if !self.dirty && rows == self.held {
-            return None;
-        }
-        self.dirty = false;
-        self.held = rows.clone();
-        Some(Update {
-            slots: self.layout.slots(&self.items, rows),
-            height: self.layout.height,
-            visible: self.layout.items_in(top, bottom),
-        })
-    }
-}
+/// How often the tiles are moved while they glide.
+const FRAME: Duration = Duration::from_millis(16);
 
 /// The cards of a folder page's list as the layout sees them: the picture's shape, and what hangs
 /// under it. `shown` is how many of the list's first cards are in the grid (the ones marked
-/// not interested are folded away after them).
-pub fn layout_items(entries: &[VideoEntry], shown: usize, names: bool) -> Vec<Item> {
+/// not interested are folded away after them). A card is ready once its picture's shape is known
+/// (a photo's size, a video's thumbnail), so a new card does not move the others twice.
+pub fn layout_items(entries: &[VideoEntry], shown: usize, names: bool) -> Vec<Entry<PathBuf>> {
     entries
         .iter()
         .take(shown)
-        .map(|e| match e.kind {
-            EntryKind::Photo => Item::photo(e.photo.width, e.photo.height, names),
-            EntryKind::Video => Item::video(e.aspect),
+        .enumerate()
+        .map(|(model, e)| {
+            let (item, ready) = match e.kind {
+                EntryKind::Photo => (
+                    Item::photo(e.photo.width, e.photo.height, names),
+                    e.photo.width > 0 && e.photo.height > 0,
+                ),
+                EntryKind::Video => (Item::video(e.aspect), e.aspect.is_some()),
+            };
+            Entry {
+                key: e.path.clone(),
+                item,
+                model,
+                ready,
+            }
         })
         .collect()
 }
 
-/// Gives the window the tiles it should hold now, if that changed, and tells the thumbnail
-/// requests which cards are in view.
-pub(crate) fn push_layout(app: &App) {
-    let update = app.view.photos.borrow_mut().section.update();
-    let Some(update) = update else { return };
-    apply_slots(&app.ui(), &update.slots, update.height);
-    app.photo_visible(update.visible.start, update.visible.end);
+/// The page's cards are these. The tiles of the cards that went away stay on screen, fading,
+/// from copies taken here, so this must run before the page's model changes.
+pub(crate) fn set_items(app: &App, ui: &AppWindow, entries: Vec<Entry<PathBuf>>) {
+    let departed = app
+        .view
+        .photos
+        .borrow_mut()
+        .section
+        .set_entries(entries, Instant::now());
+    if departed.is_empty() {
+        return;
+    }
+    let model = ui.get_page_videos();
+    let cards: Vec<RecentItem> = departed
+        .iter()
+        .map(|&row| model.row_data(row).unwrap_or_default())
+        .collect();
+    ui.set_photo_ghosts(slint::ModelRc::new(slint::VecModel::from(cards)));
 }
 
-/// The window's model of tiles made to be `slots`, changing as few rows as it can so the tiles
-/// that stay keep their instances.
-pub fn apply_slots(ui: &AppWindow, slots: &[Slot], height: f32) {
+/// Gives the window the tiles it should hold now, if that changed, and tells the thumbnail
+/// requests which cards are in view. Runs the frame timer while tiles are moving.
+pub(crate) fn push_layout(app: &App) {
+    let (frame, ticking) = {
+        let mut view = app.view.photos.borrow_mut();
+        let frame = view.section.update(Instant::now());
+        (frame, view.section.wants_ticks())
+    };
+    if let Some(frame) = frame {
+        apply_frame(&app.ui(), &frame);
+        app.photo_visible(frame.visible.start, frame.visible.end);
+    }
+    let view = app.view.photos.borrow();
+    match (ticking, view.timer.running()) {
+        (true, false) => {
+            let weak = app.ui.clone();
+            view.timer
+                .start(slint::TimerMode::Repeated, FRAME, move || {
+                    if let Some(ui) = weak.upgrade() {
+                        ui.invoke_photo_anim();
+                    }
+                });
+        }
+        (false, true) => view.timer.stop(),
+        _ => {}
+    }
+}
+
+/// The window's model of tiles made to be `frame`'s lanes, changing as few rows as it can so the
+/// tiles that stay keep their instances.
+pub fn apply_frame(ui: &AppWindow, frame: &Frame<PathBuf>) {
     use slint::Model;
-    let want: Vec<PhotoSlot> = slots
+    let want: Vec<PhotoSlot> = frame
+        .lanes
         .iter()
-        .map(|s| PhotoSlot {
-            idx: s.index as i32,
-            x: s.x,
-            y: s.y,
-            w: s.w,
-            h: s.h,
-            below: s.below,
-            video: s.video,
+        .map(|lane| match lane {
+            Some(t) => PhotoSlot {
+                idx: t.model as i32,
+                x: t.rect.x,
+                y: t.rect.y,
+                w: t.rect.w,
+                h: t.rect.h,
+                below: t.rect.below,
+                video: t.video,
+                ghost: t.gone,
+                alpha: t.alpha,
+                scale: t.scale,
+            },
+            None => PhotoSlot {
+                idx: -1,
+                ..PhotoSlot::default()
+            },
         })
         .collect();
     let model = ui.get_photo_slots();
@@ -233,8 +197,13 @@ pub fn apply_slots(ui: &AppWindow, slots: &[Slot], height: f32) {
         }
         None => ui.set_photo_slots(slint::ModelRc::new(slint::VecModel::from(want))),
     }
-    if ui.get_photo_section_height() != height {
-        ui.set_photo_section_height(height);
+    if ui.get_photo_section_height() != frame.height {
+        ui.set_photo_section_height(frame.height);
+    }
+    // The first card in view stays where it was: the page is scrolled by as much as what came
+    // in above it.
+    if frame.shift != 0.0 {
+        ui.set_home_scroll(ui.get_home_scroll() - frame.shift);
     }
 }
 
@@ -500,17 +469,18 @@ mod tests {
     #[test]
     fn a_new_size_lays_the_rows_out_again_and_keeps_the_cards() {
         let mut section = Section::default();
-        section.set_items(photo_items(60));
+        section.set_entries(photo_items(60), Instant::now());
         section.set_view(1000.0, 0.0, 600.0);
-        let usual = section.update().unwrap();
-        assert!(section.update().is_none());
+        let usual = section.update(Instant::now()).unwrap();
+        assert!(section.update(Instant::now()).is_none());
         section.set_scale(2.0);
-        let big = section.update().expect("the rows changed");
+        let big = section.update(Instant::now()).expect("the rows changed");
         assert!(big.height > usual.height);
-        assert!(big.slots[0].h > usual.slots[0].h);
+        let tall = |f: &Frame<PathBuf>| f.lanes.iter().flatten().next().unwrap().rect.h;
+        assert!(tall(&big) > tall(&usual));
         // The same size again changes nothing.
         section.set_scale(2.0);
-        assert!(section.update().is_none());
+        assert!(section.update(Instant::now()).is_none());
     }
 
     #[test]
@@ -599,82 +569,93 @@ mod tests {
         assert!(view.range.is_none());
     }
 
-    fn photo_items(n: usize) -> Vec<Item> {
-        (0..n).map(|_| Item::photo(300, 200, false)).collect()
+    fn photo_items(n: usize) -> Vec<Entry<PathBuf>> {
+        (0..n)
+            .map(|i| Entry {
+                key: PathBuf::from(format!("/p/{i:04}.jpg")),
+                item: Item::photo(300, 200, false),
+                model: i,
+                ready: true,
+            })
+            .collect()
     }
 
     #[test]
     fn the_section_gives_nothing_until_it_knows_its_width() {
         let mut s = Section::default();
-        s.set_items(photo_items(50));
-        assert!(s.update().is_none());
+        s.set_entries(photo_items(50), Instant::now());
+        assert!(s.update(Instant::now()).is_none());
         s.set_view(1000.0, 0.0, 600.0);
-        let first = s.update().expect("a width makes the first tiles");
-        assert!(!first.slots.is_empty() && first.height > 600.0);
+        let first = s
+            .update(Instant::now())
+            .expect("a width makes the first tiles");
+        assert!(!first.lanes.is_empty() && first.height > 600.0);
         // Nothing changed: nothing to give again.
-        assert!(s.update().is_none());
+        assert!(s.update(Instant::now()).is_none());
     }
 
     #[test]
     fn scrolling_within_the_held_rows_changes_nothing_and_past_them_moves_the_tiles() {
         let mut s = Section::default();
-        s.set_items(photo_items(400));
+        s.set_entries(photo_items(400), Instant::now());
         s.set_view(1000.0, 0.0, 600.0);
-        let first = s.update().unwrap();
+        let first = s.update(Instant::now()).unwrap();
         // A few pixels down: the same rows are held.
         s.set_view(1000.0, 8.0, 600.0);
-        assert!(s.update().is_none());
+        assert!(s.update(Instant::now()).is_none());
         // Far down: other tiles, and the cards in view are further on.
         s.set_view(1000.0, 4000.0, 600.0);
-        let later = s.update().unwrap();
+        let later = s.update(Instant::now()).unwrap();
         assert!(later.visible.start > first.visible.start);
-        assert!(later.slots.iter().all(|t| t.y > 2000.0));
+        assert!(later.lanes.iter().flatten().all(|t| t.rect.y > 2000.0));
         assert_eq!(later.height, first.height);
     }
 
     #[test]
     fn another_width_or_other_cards_are_laid_out_again() {
         let mut s = Section::default();
-        s.set_items(photo_items(100));
+        s.set_entries(photo_items(100), Instant::now());
         s.set_view(1000.0, 0.0, 600.0);
-        let wide = s.update().unwrap();
+        let wide = s.update(Instant::now()).unwrap();
         s.set_view(500.0, 0.0, 600.0);
-        let narrow = s.update().unwrap();
+        let narrow = s.update(Instant::now()).unwrap();
         assert!(narrow.height > wide.height);
         // The same cards again are no news; other cards are.
-        s.set_items(photo_items(100));
-        assert!(s.update().is_none());
-        s.set_items(photo_items(60));
-        assert!(s.update().is_some());
+        s.set_entries(photo_items(100), Instant::now());
+        assert!(s.update(Instant::now()).is_none());
+        s.set_entries(photo_items(60), Instant::now());
+        assert!(s.update(Instant::now()).is_some());
     }
 
     #[test]
     fn a_page_with_no_cards_empties_the_window_once() {
         let mut s = Section::default();
-        s.set_items(photo_items(40));
+        s.set_entries(photo_items(40), Instant::now());
         s.set_view(1000.0, 0.0, 600.0);
-        assert!(s.update().is_some());
-        s.set_items(Vec::new());
-        let empty = s.update().expect("the window still holds the old tiles");
-        assert!(empty.slots.is_empty() && empty.height == 0.0 && empty.visible.is_empty());
-        assert!(s.update().is_none());
+        assert!(s.update(Instant::now()).is_some());
+        s.set_entries(Vec::new(), Instant::now());
+        let empty = s
+            .update(Instant::now())
+            .expect("the window still holds the old tiles");
+        assert!(empty.lanes.is_empty() && empty.height == 0.0 && empty.visible.is_empty());
+        assert!(s.update(Instant::now()).is_none());
     }
 
     #[test]
     fn a_window_below_the_end_of_the_cards_holds_none() {
         // The page was scrolled far down and then got shorter: nothing to draw, no panic.
         let mut s = Section::default();
-        s.set_items(photo_items(10));
+        s.set_entries(photo_items(10), Instant::now());
         s.set_view(1000.0, 90_000.0, 600.0);
-        let update = s.update().unwrap();
-        assert!(update.slots.is_empty() && update.visible.is_empty());
+        let update = s.update(Instant::now()).unwrap();
+        assert!(update.lanes.is_empty() && update.visible.is_empty());
     }
 
     #[test]
     fn video_cards_use_their_thumbnail_shape_and_photos_their_size() {
         let mut video = entry("v.mp4", EntryKind::Video);
         assert_eq!(
-            layout_items(&[video.clone()], 1, false)[0].aspect,
+            layout_items(&[video.clone()], 1, false)[0].item.aspect,
             16.0 / 9.0
         );
         video.aspect = Some(9.0 / 16.0);
@@ -684,9 +665,24 @@ mod tests {
         let items = layout_items(&[video, photo.clone(), photo], 2, true);
         // Only the first two cards are in the grid (the rest are folded away).
         assert_eq!(items.len(), 2);
-        assert!((items[0].aspect - 0.5625).abs() < 1e-6 && items[0].video);
-        assert!((items[1].aspect - 0.75).abs() < 1e-6 && !items[1].video);
-        assert!(items[1].below > 0.0, "names on: room for the name");
+        assert!((items[0].item.aspect - 0.5625).abs() < 1e-6 && items[0].item.video);
+        assert!((items[1].item.aspect - 0.75).abs() < 1e-6 && !items[1].item.video);
+        assert!(items[1].item.below > 0.0, "names on: room for the name");
+    }
+
+    #[test]
+    fn a_card_is_ready_once_its_shape_is_known() {
+        let mut video = entry("v.mp4", EntryKind::Video);
+        let mut photo = entry("p.jpg", EntryKind::Photo);
+        let cards = layout_items(&[video.clone(), photo.clone()], 2, false);
+        assert!(!cards[0].ready && !cards[1].ready);
+        assert_eq!(cards[1].key, PathBuf::from("/p/p.jpg"));
+        assert_eq!((cards[0].model, cards[1].model), (0, 1));
+        video.aspect = Some(1.5);
+        photo.photo.width = 40;
+        photo.photo.height = 30;
+        let cards = layout_items(&[video, photo], 2, false);
+        assert!(cards[0].ready && cards[1].ready);
     }
 
     /// A page scrolled far down that then gets much shorter (a chip shows fewer cards, the

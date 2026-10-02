@@ -163,9 +163,13 @@ pub(super) fn sync_history(app: &App) {
     } else {
         Vec::new()
     };
-    photos.section.set_items(items);
+    if page_changed {
+        photos.section.reset();
+    }
     drop(photos);
     drop(images);
+    // Before the page's models change: the cards that went away fade out from copies.
+    photo_grid::set_items(app, &ui, items);
     let photo_hint = if on_folder { home.photo_hint as i32 } else { 0 };
     let identity = page_identity(app, &home);
     let suggested = home

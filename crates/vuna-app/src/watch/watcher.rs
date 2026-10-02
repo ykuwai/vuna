@@ -68,7 +68,7 @@ impl Default for Settings {
                 .ok()
                 .and_then(|v| v.parse().ok())
                 .unwrap_or(MAX_WATCHES),
-            quiet: Duration::from_millis(500),
+            quiet: Duration::from_millis(300),
             max_wait: Duration::from_secs(2),
         }
     }

@@ -263,7 +263,7 @@ impl App {
             crate::view::photo_grid::layout_items(&home.page_videos, shown, self.photo_names())
         });
         self.sync_thumb_scale();
-        self.view.photos.borrow_mut().section.set_items(items);
+        crate::view::photo_grid::set_items(self, &self.ui(), items);
         crate::view::photo_grid::push_layout(self);
     }
 
