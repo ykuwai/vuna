@@ -89,6 +89,21 @@ pub struct ImageEntry {
     pub sort_key: i64,
 }
 
+/// The facts of a scanned photo that a folder listing shows or lays out by (see
+/// [`Library::image_facts_in_folder`]).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ImageFacts {
+    /// The file's name (the folder is the one asked for).
+    pub name: String,
+    pub size: u64,
+    pub mtime_ns: i64,
+    /// The size once the orientation is applied.
+    pub width: u32,
+    pub height: u32,
+    pub taken_unix: Option<i64>,
+    pub animated: bool,
+}
+
 /// The order of [`Library::images_in_folder`] and [`Library::search_images`] by date taken
 /// (a photo without one counts by its modification time); ties go by path.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -132,6 +147,23 @@ fn entry_from_row(row: &Row<'_>) -> rusqlite::Result<ImageEntry> {
             has_gps: row.get::<_, i64>(16)? != 0,
             content_identifier: row.get(17)?,
         },
+    })
+}
+
+fn facts_from_row(row: &Row<'_>) -> rusqlite::Result<ImageFacts> {
+    let path = row.get::<_, String>(0)?;
+    let name = Path::new(&path)
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    Ok(ImageFacts {
+        name,
+        size: u64::try_from(row.get::<_, i64>(1)?).unwrap_or(0),
+        mtime_ns: row.get(2)?,
+        width: row.get::<_, i64>(3).map(clamp_u32)?,
+        height: row.get::<_, i64>(4).map(clamp_u32)?,
+        taken_unix: row.get(5)?,
+        animated: row.get::<_, i64>(6)? != 0,
     })
 }
 
@@ -249,6 +281,45 @@ impl Library {
             ))
             .db()?;
         query_rows(&mut stmt, [dir_to_db(dir)], entry_from_row)
+    }
+
+    /// What a folder listing needs of the scanned photos directly in `dir`, without the strings
+    /// of [`Library::images_in_folder`] and in no particular order (the listing sorts for
+    /// itself): for a folder of a hundred thousand photos that is a fraction of the memory and
+    /// no sort in the database.
+    pub fn image_facts_in_folder(&self, dir: &Path) -> Result<Vec<ImageFacts>> {
+        let conn = self.lock();
+        let mut stmt = conn
+            .prepare_cached(
+                "SELECT path, size, mtime_ns, width, height, taken_unix, animated
+                 FROM image_scan WHERE folder = ?1",
+            )
+            .db()?;
+        query_rows(&mut stmt, [dir_to_db(dir)], facts_from_row)
+    }
+
+    /// [`Library::image_facts_in_folder`] for just these files (as the library spells their
+    /// paths), asked in one statement per few hundred: the head of a huge folder needs the rows
+    /// of its few hundred files and not those of a hundred thousand.
+    pub fn image_facts_of(&self, files: &[PathBuf]) -> Result<Vec<ImageFacts>> {
+        let conn = self.lock();
+        let mut out = Vec::with_capacity(files.len());
+        for chunk in files.chunks(400) {
+            let marks = vec!["?"; chunk.len()].join(",");
+            let mut stmt = conn
+                .prepare_cached(&format!(
+                    "SELECT path, size, mtime_ns, width, height, taken_unix, animated
+                     FROM image_scan WHERE path IN ({marks})"
+                ))
+                .db()?;
+            let params: Vec<String> = chunk.iter().map(|p| path_to_db(p)).collect();
+            out.extend(query_rows(
+                &mut stmt,
+                rusqlite::params_from_iter(params.iter()),
+                facts_from_row,
+            )?);
+        }
+        Ok(out)
     }
 
     /// How many scanned photos lie directly in `dir`: a count from the index, for a folder tile.
