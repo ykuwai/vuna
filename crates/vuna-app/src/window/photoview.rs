@@ -27,5 +27,10 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
         a.close_overlay();
     });
     on!(app, st.on_open_in_tab, |a| a.overlay_to_tab());
+    on!(app, st.on_toggle_panel, |a| a.photo_toggle_panel());
+    on!(app, st.on_panel_moved, |a, first, end| a
+        .photo_panel_moved(first, end));
+    on!(app, st.on_panel_pick, |a, index| a
+        .photo_panel_pick(index.max(0) as usize));
     on!(app, st.on_resized, |a, w, h| a.photo_resized(w, h));
 }

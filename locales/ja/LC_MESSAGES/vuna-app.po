@@ -2482,14 +2482,6 @@ msgid "Next photo"
 msgstr "次の写真"
 
 msgctxt "PhotoView"
-msgid "Fit"
-msgstr "全体"
-
-msgctxt "PhotoView"
-msgid "Fill"
-msgstr "いっぱい"
-
-msgctxt "PhotoView"
 msgid "Show the whole photo"
 msgstr "写真全体を表示"
 
@@ -2520,6 +2512,22 @@ msgstr "全画面を終了"
 msgctxt "PhotoView"
 msgid "Full screen"
 msgstr "全画面"
+
+msgctxt "PhotoView"
+msgid "Close the list of photos in the folder"
+msgstr "フォルダの写真の一覧を閉じる"
+
+msgctxt "PhotoView"
+msgid "Show the photos in the same folder"
+msgstr "同じフォルダの写真を一覧で表示"
+
+msgctxt "PhotoPanel"
+msgid "Show in the folder"
+msgstr "フォルダで表示"
+
+msgctxt "PhotoPanel"
+msgid "Close the list"
+msgstr "一覧を閉じる"
 
 msgctxt "PhotoState"
 msgid "Copied the photo as an image"
