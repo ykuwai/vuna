@@ -4,6 +4,7 @@
 use crate::codes::named_enum;
 
 mod actions;
+mod photo;
 mod target;
 
 pub(super) use actions::remember_path;
@@ -15,6 +16,7 @@ named_enum! {
     MenuKind {
         Video = "video",
         Item = "item",
+        Photo = "photo",
         DupeCopy = "dupe-copy",
         HomeFolder = "home-folder",
         Panel = "panel",
@@ -51,6 +53,18 @@ named_enum! {
         RevealCopy = "reveal-copy",
         Play = "play",
         PlayNewTab = "play-new-tab",
+        OpenPhoto = "open-photo",
+        CopyImage = "copy-image",
+        CopyName = "copy-name",
+        PhotoInfo = "photo-info",
+        InfoFormat = "info-format",
+        InfoSize = "info-size",
+        InfoDimensions = "info-dimensions",
+        InfoTaken = "info-taken",
+        InfoCamera = "info-camera",
+        Trash = "trash",
+        AskTrash = "ask-trash",
+        TrashConfirm = "trash-confirm",
         RemoveHistory = "remove-history",
         Rename = "rename",
         Jump = "jump",

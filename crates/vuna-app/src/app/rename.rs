@@ -126,6 +126,7 @@ impl App {
         }
         // A photo keeps its picture: the one in memory and the one on disk are re-keyed, so the
         // card shows no placeholder while the thumbnail would be made again.
+        self.rename_in_viewers(old, new);
         self.view.photos.borrow_mut().renamed(old, new);
         crate::photo::thumbs::rename_cached(old, new);
         crate::dupes::get().renamed(old, new);

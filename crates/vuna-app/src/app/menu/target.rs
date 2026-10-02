@@ -1,5 +1,6 @@
 //! What was right-clicked and which rows the menu shows for it.
 
+use super::photo::Surface;
 use super::{MenuAction, MenuKind};
 use crate::ContextItem;
 use crate::app::App;
@@ -28,8 +29,16 @@ pub enum Target {
         section: Section,
         path: PathBuf,
     },
-    /// A photo card of a listing.
-    HomePhoto(PathBuf),
+    /// A photo card of a listing: `section` as in [`App::home_entry`].
+    HomePhoto {
+        section: Section,
+        path: PathBuf,
+    },
+    /// The photo in the viewer (a photo tab or the overlay), as it was when right-clicked.
+    Photo {
+        path: PathBuf,
+        overlay: bool,
+    },
     /// A folder section on Home.
     HomeFolder(PathBuf),
     /// Side panel rows: a file in the same folder, a chapter, a queued video.
@@ -105,7 +114,7 @@ pub(super) fn field(action: MenuAction, text: &str) -> ContextItem {
 }
 
 /// An item with a right-aligned time or shortcut.
-fn hinted(action: MenuAction, hint: impl Into<slint::SharedString>) -> ContextItem {
+pub(super) fn hinted(action: MenuAction, hint: impl Into<slint::SharedString>) -> ContextItem {
     ContextItem {
         hint: hint.into(),
         ..item(action)
@@ -113,7 +122,7 @@ fn hinted(action: MenuAction, hint: impl Into<slint::SharedString>) -> ContextIt
 }
 
 /// An item with a divider above it.
-fn after_line(action: MenuAction) -> ContextItem {
+pub(super) fn after_line(action: MenuAction) -> ContextItem {
     ContextItem {
         separator: true,
         ..item(action)
@@ -197,13 +206,16 @@ impl App {
                 Section::Queue => Target::Queued(self.queue.get(index)?.clone()),
                 section => match self.home_video(section, index) {
                     Some(path) => Target::HomeVideo { section, path },
-                    None => Target::HomePhoto(
-                        self.home_entry(section, index)
+                    None => Target::HomePhoto {
+                        section,
+                        path: self
+                            .home_entry(section, index)
                             .filter(|e| e.kind == crate::photo::EntryKind::Photo)?
                             .path,
-                    ),
+                    },
                 },
             },
+            MenuKind::Photo => self.viewer_target()?,
             MenuKind::DupeCopy => Target::DupeCopy(self.dupe_copy_path(first, index)?),
             MenuKind::HomeFolder => Target::HomeFolder(
                 self.with_home(|h| h.folders.get(first).map(|f| f.path.clone()))?,
@@ -275,7 +287,8 @@ impl App {
         match target {
             Target::Video { path, .. } => path.clone(),
             Target::HomeVideo { path, .. }
-            | Target::HomePhoto(path)
+            | Target::HomePhoto { path, .. }
+            | Target::Photo { path, .. }
             | Target::HomeFolder(path)
             | Target::PanelFile(path)
             | Target::Queued(path)
@@ -403,11 +416,12 @@ impl App {
         match target {
             Target::Video { time, .. } => self.playing_video_items(*time, path),
             Target::HomeVideo { section, .. } => self.home_video_items(*section, path),
-            // The photo menu proper is another piece of work; these are its items for now.
-            Target::HomePhoto(_) => vec![
-                item(MenuAction::PlayNewTab),
-                after_line(MenuAction::RenameFile),
-            ],
+            Target::HomePhoto { .. } => self.photo_menu_items(Surface::Tile),
+            Target::Photo { overlay, .. } => self.photo_menu_items(if *overlay {
+                Surface::Overlay
+            } else {
+                Surface::Tab
+            }),
             Target::PanelFile(_) => {
                 let Some(path) = path else { return Vec::new() };
                 let mut items = if self.current_path().as_deref() == Some(path.as_path()) {

@@ -1,0 +1,380 @@
+//! The menu of a photo, on a tile of a listing and on the viewer (D-119, D-121), and what its
+//! rows do that the video menus have no counterpart for: the copy as an image, the facts of
+//! the file and the move to the trash.
+
+use super::target::{after_line, hinted, item};
+use super::{MenuAction, Target};
+use crate::ContextItem;
+use crate::app::App;
+use crate::dupes::format_size;
+use crate::sync::MutexExt;
+use slint::ComponentHandle;
+use std::path::Path;
+
+/// Where a photo's menu was opened.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Surface {
+    /// A tile of a listing.
+    Tile,
+    /// The viewer of a photo tab.
+    Tab,
+    /// The viewer floating over a page.
+    Overlay,
+}
+
+/// The rows of a photo's menu. The item that would open the photo is left out where it is
+/// already open.
+pub(super) fn photo_items(surface: Surface, copy_hint: &str) -> Vec<ContextItem> {
+    let mut items = match surface {
+        Surface::Tile => vec![item(MenuAction::OpenPhoto), item(MenuAction::PlayNewTab)],
+        Surface::Overlay => vec![item(MenuAction::PlayNewTab)],
+        Surface::Tab => Vec::new(),
+    };
+    let mut rows = vec![
+        item(MenuAction::RenameFile),
+        hinted(MenuAction::CopyImage, copy_hint),
+        item(MenuAction::CopyName),
+        item(MenuAction::CopyPath),
+        item(MenuAction::Reveal),
+    ];
+    // The first group of a menu has no divider above it.
+    rows[0].separator = !items.is_empty();
+    items.extend(rows);
+    items.push(after_line(MenuAction::PhotoInfo));
+    items.push(item(MenuAction::Trash));
+    items
+}
+
+/// The facts the info rows show, as plain text. GPS is never among them: where a photo was
+/// taken is personal data, and the menu is no place for it (D-119).
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub(super) struct Facts {
+    pub format: Option<String>,
+    pub size: Option<String>,
+    pub dimensions: Option<String>,
+    pub taken: Option<String>,
+    pub camera: Option<String>,
+}
+
+impl Facts {
+    /// The rows with something to say, in the order they are shown.
+    pub(super) fn rows(&self) -> Vec<(MenuAction, &str)> {
+        [
+            (MenuAction::InfoFormat, &self.format),
+            (MenuAction::InfoSize, &self.size),
+            (MenuAction::InfoDimensions, &self.dimensions),
+            (MenuAction::InfoTaken, &self.taken),
+            (MenuAction::InfoCamera, &self.camera),
+        ]
+        .into_iter()
+        .filter_map(|(action, text)| Some((action, text.as_deref()?)))
+        .collect()
+    }
+}
+
+/// The name of a format, as people write it.
+fn format_name(format: vuna_image::Format) -> &'static str {
+    use vuna_image::Format as F;
+    match format {
+        F::Jpeg => "JPEG",
+        F::Png => "PNG",
+        F::Apng => "APNG",
+        F::Gif => "GIF",
+        F::WebP => "WebP",
+        F::Bmp => "BMP",
+        F::Tiff => "TIFF",
+        F::Heic => "HEIC",
+        F::Avif => "AVIF",
+        F::Jxl => "JPEG XL",
+        F::Raw(_) => "RAW",
+        F::Svg => "SVG",
+    }
+}
+
+/// "Make Model", without saying the make twice when the model already starts with it.
+fn camera_name(make: Option<&str>, model: Option<&str>) -> Option<String> {
+    let make = make.map(str::trim).filter(|s| !s.is_empty());
+    let model = model.map(str::trim).filter(|s| !s.is_empty());
+    match (make, model) {
+        (Some(make), Some(model)) if model.to_lowercase().starts_with(&make.to_lowercase()) => {
+            Some(model.to_owned())
+        }
+        (Some(make), Some(model)) => Some(format!("{make} {model}")),
+        (None, Some(one)) | (Some(one), None) => Some(one.to_owned()),
+        (None, None) => None,
+    }
+}
+
+/// What the file says about the picture, upright. Size, pixel count, date taken and camera
+/// only: no position, whatever the file holds.
+pub(super) fn facts_of(info: &vuna_image::ImageInfo) -> Facts {
+    let dimensions = (info.width > 0 && info.height > 0).then(|| {
+        let (w, h) = info.orientation.display_size(info.width, info.height);
+        format!("{w} × {h}")
+    });
+    Facts {
+        format: Some(format_name(info.format).to_owned()),
+        size: Some(format_size(info.file_size)),
+        dimensions,
+        taken: info.taken.map(|t| {
+            format!(
+                "{:04}-{:02}-{:02} {:02}:{:02}",
+                t.year, t.month, t.day, t.hour, t.minute
+            )
+        }),
+        camera: camera_name(info.make.as_deref(), info.model.as_deref()),
+    }
+}
+
+/// The facts of a file whose header could not be read: its size, and the format its name says.
+fn plain_facts(path: &Path) -> Facts {
+    Facts {
+        format: path.extension().map(|e| e.to_string_lossy().to_uppercase()),
+        size: std::fs::metadata(path).ok().map(|m| format_size(m.len())),
+        ..Facts::default()
+    }
+}
+
+impl App {
+    /// The photo a menu click is on for `Target::Photo`: what the viewer shows now.
+    pub(super) fn viewer_target(&self) -> Option<Target> {
+        let path = self.photo_path()?;
+        Some(Target::Photo {
+            path,
+            overlay: self.overlay_open(),
+        })
+    }
+
+    /// The rows of the menu opened on a photo.
+    pub(super) fn photo_menu_items(&self, surface: Surface) -> Vec<ContextItem> {
+        // The key is only for the viewer: a listing has no such shortcut.
+        let hint = if surface == Surface::Tile {
+            String::new()
+        } else {
+            crate::keymap::key_label_compact(crate::keymap::Action::PhotoCopy)
+        };
+        photo_items(surface, &hint)
+    }
+
+    /// The second step of "Info": the facts of the file, read now (a few small reads, only for
+    /// a row the user chose).
+    pub(super) fn info_items(&self, path: &Path) -> Vec<ContextItem> {
+        let facts = {
+            let _reading = crate::volumes::read_guard(path);
+            match vuna_image::read_info(path) {
+                Ok(info) => facts_of(&info),
+                Err(e) => {
+                    tracing::debug!("info {}: {e}", path.display());
+                    plain_facts(path)
+                }
+            }
+        };
+        let name = ContextItem {
+            kind: 3,
+            text: crate::folder::file_name(path).into(),
+            ..Default::default()
+        };
+        let mut items = vec![name];
+        items.extend(facts.rows().into_iter().map(|(action, text)| ContextItem {
+            kind: 4,
+            hint: text.into(),
+            ..item(action)
+        }));
+        items
+    }
+
+    /// The second step of "Move to the trash": the question, with "Cancel" first so that a
+    /// double click on the row that asked cannot answer it.
+    pub(super) fn trash_question(&self) -> Vec<ContextItem> {
+        vec![
+            super::target::heading(MenuAction::AskTrash),
+            item(MenuAction::Cancel),
+            after_line(MenuAction::TrashConfirm),
+        ]
+    }
+
+    /// Sends the photo to the OS trash, from where it can be put back, and tidies up after it.
+    pub(super) fn trash_photo(&mut self, path: &Path) {
+        use vuna_library::Trasher;
+        let result = if path.exists() {
+            crate::dupes::TrashCan.send_to_trash(path)
+        } else {
+            Err("the file is gone".to_owned())
+        };
+        let (done, failed) = {
+            let ui = self.ui();
+            let strings = ui.global::<crate::Strings>();
+            (
+                strings.get_photo_trashed(),
+                strings.get_photo_trash_failed(),
+            )
+        };
+        match result {
+            Ok(()) => {
+                self.photo_gone(path);
+                self.note(done);
+            }
+            Err(e) => {
+                tracing::warn!("trash {}: {e}", path.display());
+                self.note_error(failed);
+            }
+        }
+    }
+
+    /// The file is not where it was: the viewers step past it, the lists and the caches forget
+    /// it.
+    fn photo_gone(&mut self, path: &Path) {
+        self.forget_photo_in_viewers(path);
+        crate::dupes::get().remove(&[path.to_path_buf()]);
+        *self.folder.locked() = None;
+        self.refresh_history();
+        self.sync();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn actions(items: &[ContextItem]) -> Vec<String> {
+        items.iter().map(|i| i.action.to_string()).collect()
+    }
+
+    #[test]
+    fn a_tile_offers_to_open_and_the_overlay_only_a_tab() {
+        let tile = actions(&photo_items(Surface::Tile, "Ctrl+C"));
+        assert_eq!(&tile[..2], ["open-photo", "play-new-tab"]);
+        let overlay = actions(&photo_items(Surface::Overlay, "Ctrl+C"));
+        assert_eq!(overlay[0], "play-new-tab");
+        assert!(!overlay.contains(&"open-photo".to_owned()));
+        let tab = actions(&photo_items(Surface::Tab, "Ctrl+C"));
+        assert_eq!(tab[0], "rename-file");
+        assert!(!tab.contains(&"play-new-tab".to_owned()));
+    }
+
+    #[test]
+    fn every_surface_can_copy_rename_reveal_inform_and_trash() {
+        for surface in [Surface::Tile, Surface::Tab, Surface::Overlay] {
+            let a = actions(&photo_items(surface, ""));
+            for want in [
+                "rename-file",
+                "copy-image",
+                "copy-name",
+                "copy-path",
+                "reveal",
+                "photo-info",
+                "trash",
+            ] {
+                assert!(a.contains(&want.to_owned()), "{surface:?} lacks {want}");
+            }
+            // Nothing that deletes for good, and nothing for videos.
+            assert!(!a.iter().any(|x| x.contains("delete") || x == "play"));
+        }
+    }
+
+    #[test]
+    fn the_trash_comes_last_and_the_first_row_has_no_divider() {
+        for surface in [Surface::Tile, Surface::Tab, Surface::Overlay] {
+            let items = photo_items(surface, "");
+            assert!(!items[0].separator);
+            assert_eq!(items.last().unwrap().action, "trash");
+        }
+    }
+
+    #[test]
+    fn the_copy_row_shows_the_key() {
+        let items = photo_items(Surface::Tab, "Ctrl+C");
+        let copy = items.iter().find(|i| i.action == "copy-image").unwrap();
+        assert_eq!(copy.hint, "Ctrl+C");
+    }
+
+    fn info() -> vuna_image::ImageInfo {
+        let mut info = vuna_image::ImageInfo {
+            format: vuna_image::Format::Jpeg,
+            width: 4000,
+            height: 3000,
+            orientation: vuna_image::Orientation::Rotate90,
+            taken: None,
+            make: None,
+            model: None,
+            lens: None,
+            exposure_seconds: None,
+            f_number: None,
+            iso: None,
+            focal_length_mm: None,
+            gps: None,
+            has_icc: false,
+            animated: false,
+            frame_count: None,
+            file_size: 2_400_000,
+        };
+        info.taken = Some(vuna_image::Taken {
+            year: 2024,
+            month: 5,
+            day: 3,
+            hour: 14,
+            minute: 22,
+            second: 9,
+            offset_minutes: None,
+        });
+        info.make = Some("Canon".into());
+        info.model = Some("Canon EOS R6".into());
+        info.gps = Some(vuna_image::Gps {
+            latitude: 35.123456,
+            longitude: 139.654321,
+            altitude: Some(12.0),
+        });
+        info
+    }
+
+    #[test]
+    fn facts_are_upright_and_never_say_where() {
+        let facts = facts_of(&info());
+        assert_eq!(facts.format.as_deref(), Some("JPEG"));
+        assert_eq!(facts.size.as_deref(), Some("2.4 MB"));
+        // Rotate90 trades the stored width and height.
+        assert_eq!(facts.dimensions.as_deref(), Some("3000 × 4000"));
+        assert_eq!(facts.taken.as_deref(), Some("2024-05-03 14:22"));
+        assert_eq!(facts.camera.as_deref(), Some("Canon EOS R6"));
+        let all: String = facts
+            .rows()
+            .iter()
+            .map(|(_, t)| *t)
+            .collect::<Vec<_>>()
+            .join("|");
+        assert!(!all.contains("35.1") && !all.contains("139.6"));
+        assert!(
+            facts
+                .rows()
+                .iter()
+                .all(|(a, _)| !a.as_str().contains("gps") && !a.as_str().contains("position"))
+        );
+    }
+
+    #[test]
+    fn a_header_without_a_size_leaves_the_row_out() {
+        let mut raw = info();
+        raw.width = 0;
+        raw.taken = None;
+        raw.make = None;
+        raw.model = None;
+        let facts = facts_of(&raw);
+        let rows = facts.rows();
+        let names: Vec<_> = rows.iter().map(|(a, _)| a.as_str()).collect();
+        assert_eq!(names, ["info-format", "info-size"]);
+    }
+
+    #[test]
+    fn the_make_is_not_said_twice() {
+        assert_eq!(
+            camera_name(Some("Canon"), Some("Canon EOS")).unwrap(),
+            "Canon EOS"
+        );
+        assert_eq!(
+            camera_name(Some("SONY"), Some("ILCE-7M4")).unwrap(),
+            "SONY ILCE-7M4"
+        );
+        assert_eq!(camera_name(None, Some("Pixel 8")).unwrap(), "Pixel 8");
+        assert_eq!(camera_name(Some(" "), None), None);
+    }
+}

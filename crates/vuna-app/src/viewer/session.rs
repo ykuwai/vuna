@@ -213,6 +213,11 @@ impl Session {
         });
         self.fading = leaving.or_else(|| self.fading.take().map(|f| Fading { since: None, ..f }));
         self.index = to;
+        self.start_over(now);
+    }
+
+    /// What a photo that was just put in front starts with: its own view, no old picture state.
+    fn start_over(&mut self, now: Instant) {
         self.view = View::default();
         self.glide = false;
         self.flash_until = None;
@@ -227,6 +232,51 @@ impl Session {
         self.since = now;
         self.changed = now;
         self.restamp();
+    }
+
+    /// The file at `old` has a new name: the list, and the stamps it keeps, follow it.
+    pub fn renamed(&mut self, old: &Path, new: &Path) {
+        if !self.list.iter().any(|p| p == old) {
+            return;
+        }
+        for p in Arc::make_mut(&mut self.list)
+            .iter_mut()
+            .filter(|p| *p == old)
+        {
+            *p = new.to_path_buf();
+        }
+        if let Some(stamp) = self.stamps.remove(old) {
+            self.stamps.insert(new.to_path_buf(), stamp);
+        }
+    }
+
+    /// The file at `path` is gone (the trash took it). When it was the one on screen, the next
+    /// photo takes its place, or the last one steps back. Returns whether the list is empty now.
+    pub fn forget(&mut self, path: &Path, now: Instant) -> bool {
+        let Some(at) = self.list.iter().position(|p| p == path) else {
+            return self.list.is_empty();
+        };
+        Arc::make_mut(&mut self.list).remove(at);
+        if self.list.is_empty() {
+            return true;
+        }
+        if at < self.index {
+            self.index -= 1;
+            self.restamp();
+        } else if at == self.index {
+            self.direction = if self.index >= self.list.len() {
+                Direction::Backward
+            } else {
+                Direction::Forward
+            };
+            self.index = self.index.min(self.list.len() - 1);
+            self.shown = None;
+            self.fading = None;
+            self.start_over(now);
+        } else {
+            self.restamp();
+        }
+        false
     }
 
     /// Goes `delta` places on (or back), stopping at the ends. Returns whether it moved.
@@ -1094,5 +1144,42 @@ mod tests {
         assert!(s.layout(&done).fade.is_none());
         s.end_fade(done.now);
         assert!(s.fading.is_none());
+    }
+
+    #[test]
+    fn a_renamed_photo_keeps_its_place() {
+        let mut s = session(4, 2);
+        let new = PathBuf::from("/p/new.jpg");
+        s.renamed(Path::new("/p/002.jpg"), &new);
+        assert_eq!(s.path(), Some(new.as_path()));
+        assert_eq!((s.index, s.len()), (2, 4));
+        s.renamed(Path::new("/p/none.jpg"), Path::new("/p/x.jpg"));
+        assert_eq!(s.len(), 4);
+    }
+
+    #[test]
+    fn a_trashed_photo_gives_way_to_the_next_or_the_last() {
+        let now = Instant::now();
+        let mut s = session(3, 1);
+        assert!(!s.forget(Path::new("/p/001.jpg"), now));
+        assert_eq!(s.path(), Some(Path::new("/p/002.jpg")));
+        assert!(!s.forget(Path::new("/p/002.jpg"), now));
+        assert_eq!(s.path(), Some(Path::new("/p/000.jpg")));
+        assert_eq!(s.len(), 1);
+        assert!(s.forget(Path::new("/p/000.jpg"), now));
+    }
+
+    #[test]
+    fn a_trashed_photo_elsewhere_leaves_the_one_on_screen() {
+        let now = Instant::now();
+        let mut s = session(4, 2);
+        assert!(!s.forget(Path::new("/p/000.jpg"), now));
+        assert_eq!(s.path(), Some(Path::new("/p/002.jpg")));
+        assert_eq!(s.index, 1);
+        assert!(!s.forget(Path::new("/p/003.jpg"), now));
+        assert_eq!(s.path(), Some(Path::new("/p/002.jpg")));
+        // A file the list does not hold changes nothing.
+        assert!(!s.forget(Path::new("/p/zzz.jpg"), now));
+        assert_eq!(s.len(), 2);
     }
 }
