@@ -18,6 +18,11 @@
 //!   paths; favorites, playlists, the not-interested marks and non-empty searches use any known
 //!   path. A media in neither the history nor a playlist nor the favorites, and not marked not
 //!   interested, keeps no path.
+//! - Media have a kind (`media.kind`, [`StoredKind`]): video or photo. The plain queries
+//!   (`history`, `search`, `favorites`, `playlists`, `playlist_items`, `recent_folders`) list
+//!   videos only; each has a `*_kinds` twin that takes a [`StoredKinds`]. Photos are listed by
+//!   folder from the `image_scan` table (see [`ImageMeta`]) and are identified by a provisional
+//!   id until a worker fingerprints them (see [`Library::record_view_image`]).
 //! - Bookmarks have a kind: `user` (added or renamed by the user) or `scene` (found by scene
 //!   detection and replaced wholesale by [`Library::replace_scene_bookmarks`]).
 
@@ -40,6 +45,8 @@ pub use filter::{
 };
 pub use fingerprint::fingerprint;
 pub use folders::FolderEntry;
+pub use images::{ImageEntry, ImageMeta, ImageOrder, PendingFingerprint};
+pub use kinds::{StoredKind, StoredKinds};
 pub use playlists::Playlist;
 
 #[derive(Debug, thiserror::Error)]
@@ -80,6 +87,8 @@ pub struct KnownMedia {
     pub last_opened: i64,
     /// Chosen thumbnail moment, if the user picked one.
     pub thumbnail_time: Option<f64>,
+    /// Video or photo. Only the `*_kinds` queries can return a photo.
+    pub kind: StoredKind,
 }
 
 /// How long a writer waits for another connection's lock before giving up.
@@ -95,17 +104,47 @@ const DB_FILE: &str = "library.sqlite3";
 /// `ORDER BY` onto it.
 macro_rules! known_media_select {
     () => {
-        "SELECT m.id, m.title, m.duration, p.path, p.last_seen, m.thumb_time
-         FROM media m
-         JOIN media_path p ON p.rowid = (
-             SELECT rowid FROM media_path WHERE media = m.id ORDER BY seq DESC LIMIT 1)"
+        known_media_select!(kinds: "1")
     };
     (watched) => {
-        "SELECT m.id, m.title, m.duration, p.path, p.last_seen, m.thumb_time
-         FROM media m
-         JOIN media_path p ON p.rowid = (
-             SELECT rowid FROM media_path WHERE media = m.id AND watched = 1
-             ORDER BY seq DESC LIMIT 1)"
+        known_media_select!(watched, kinds: "1")
+    };
+    // `$kinds` is a SQL condition on `m.kind` (see `by_kinds!`).
+    (kinds: $kinds:literal) => {
+        concat!(
+            "SELECT m.id, m.title, m.duration, p.path, p.last_seen, m.thumb_time, m.kind
+             FROM media m
+             JOIN media_path p ON p.rowid = (
+                 SELECT rowid FROM media_path WHERE media = m.id ORDER BY seq DESC LIMIT 1)
+                 AND ",
+            $kinds
+        )
+    };
+    (watched, kinds: $kinds:literal) => {
+        concat!(
+            "SELECT m.id, m.title, m.duration, p.path, p.last_seen, m.thumb_time, m.kind
+             FROM media m
+             JOIN media_path p ON p.rowid = (
+                 SELECT rowid FROM media_path WHERE media = m.id AND watched = 1
+                 ORDER BY seq DESC LIMIT 1)
+                 AND ",
+            $kinds
+        )
+    };
+}
+
+/// Picks the `&'static str` of a query for a set of kinds. `$sql` names a local `macro_rules!`
+/// that takes the SQL condition literal and builds the query with
+/// `known_media_select!(.., kinds: $cond)`, so a prepared statement exists per distinct set and
+/// no SQL is built at run time.
+macro_rules! by_kinds {
+    ($kinds:expr, $sql:ident) => {
+        match $kinds.mask() {
+            0 => $sql!("0"),
+            1 => $sql!("m.kind = 0"),
+            2 => $sql!("m.kind = 1"),
+            _ => $sql!("1"),
+        }
     };
 }
 
@@ -115,6 +154,8 @@ mod filter;
 mod fingerprint;
 mod folders;
 mod history;
+mod images;
+mod kinds;
 mod marks;
 mod paths;
 mod playlists;
@@ -221,19 +262,25 @@ fn known_media(stmt: &mut Statement<'_>, params: impl Params) -> Result<Vec<Know
             row.get::<_, String>(3)?,
             row.get::<_, i64>(4)?,
             row.get::<_, Option<f64>>(5)?,
+            row.get::<_, i64>(6)?,
         ))
     })?;
     rows.into_iter()
-        .map(|(id, title, duration, path, last_opened, thumbnail_time)| {
-            Ok(KnownMedia {
-                media: parse_id(id)?,
-                path: PathBuf::from(path),
-                title,
-                duration,
-                last_opened,
-                thumbnail_time,
-            })
-        })
+        .map(
+            |(id, title, duration, path, last_opened, thumbnail_time, kind)| {
+                Ok(KnownMedia {
+                    media: parse_id(id)?,
+                    path: PathBuf::from(path),
+                    title,
+                    duration,
+                    last_opened,
+                    thumbnail_time,
+                    kind: StoredKind::from_id(kind).ok_or_else(|| {
+                        Error::Db(format!("unknown media kind {kind} in database"))
+                    })?,
+                })
+            },
+        )
         .collect()
 }
 

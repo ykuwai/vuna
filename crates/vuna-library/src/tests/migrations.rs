@@ -579,3 +579,95 @@ fn v11_database_gains_the_file_scan_table() {
     assert_eq!(pragma::<i64>(&lib, "user_version"), schema::LATEST);
     assert_eq!(count(&lib), 1);
 }
+
+#[test]
+fn v13_database_gains_photo_kinds_and_the_image_scan_table() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(DB_FILE);
+    let (a, b) = (id(1), id(2));
+    {
+        let conn = db_at(&path, 13);
+        for (m, p, t, seq) in [(&a, "/v/a.mp4", "A", 1), (&b, "/v/b.mkv", "B", 2)] {
+            conn.execute(
+                "INSERT INTO media (id, title, duration, first_seen) VALUES (?1, ?2, 60.0, 1)",
+                rusqlite::params![m.as_str(), t],
+            )
+            .unwrap();
+            conn.execute(
+                "INSERT INTO media_path (media, path, last_seen, seq, watched)
+                 VALUES (?1, ?2, 2, ?3, 1)",
+                rusqlite::params![m.as_str(), p, seq],
+            )
+            .unwrap();
+        }
+        conn.execute(
+            "INSERT INTO favorite (media, created_at) VALUES (?1, 3)",
+            [a.as_str()],
+        )
+        .unwrap();
+        conn.execute(
+            "INSERT INTO playback (media, position, duration, updated_at, play_count)
+             VALUES (?1, 5.0, 60.0, 4, 2)",
+            [b.as_str()],
+        )
+        .unwrap();
+    }
+
+    let lib = Library::open(&path).unwrap();
+    assert_eq!(pragma::<i64>(&lib, "user_version"), schema::LATEST);
+    // Every old row is a video and none is provisional.
+    let flags: Vec<(i64, i64)> = {
+        let conn = lib.lock();
+        let mut stmt = conn
+            .prepare("SELECT kind, provisional FROM media ORDER BY id")
+            .unwrap();
+        stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))
+            .unwrap()
+            .collect::<rusqlite::Result<_>>()
+            .unwrap()
+    };
+    assert_eq!(flags, [(0, 0), (0, 0)]);
+    // The old queries answer as before.
+    let hits = lib.history(10, 0).unwrap();
+    assert_eq!(media_ids(&hits), [b.clone(), a.clone()]);
+    assert!(hits.iter().all(|h| h.kind == StoredKind::Video));
+    assert!(lib.is_favorite(&a).unwrap());
+    assert_eq!(lib.playback(&b).unwrap().unwrap().play_count, 2);
+    assert!(
+        lib.history_kinds(StoredKinds::IMAGE, 10, 0)
+            .unwrap()
+            .is_empty()
+    );
+    assert_eq!(lib.history_kinds(StoredKinds::ALL, 10, 0).unwrap().len(), 2);
+
+    // The new table starts empty, takes rows and has the folder index.
+    let count = |lib: &Library| -> i64 {
+        lib.lock()
+            .query_row("SELECT COUNT(*) FROM image_scan", [], |r| r.get(0))
+            .unwrap()
+    };
+    assert_eq!(count(&lib), 0);
+    let plan: String = lib
+        .lock()
+        .query_row(
+            "EXPLAIN QUERY PLAN SELECT path FROM image_scan WHERE folder = '/p'
+             ORDER BY sort_key DESC, path",
+            [],
+            |r| r.get(3),
+        )
+        .unwrap();
+    assert!(plan.contains("image_scan_folder_sort"), "{plan}");
+    lib.upsert_image_scan(&ImageEntry {
+        path: PathBuf::from("/p/a.jpg"),
+        size: 1,
+        mtime_ns: 2,
+        meta: ImageMeta::default(),
+        sort_key: 0,
+    })
+    .unwrap();
+    assert_eq!(count(&lib), 1);
+    drop(lib);
+    let lib = Library::open(&path).unwrap();
+    assert_eq!(count(&lib), 1);
+    assert_eq!(lib.history(10, 0).unwrap().len(), 2);
+}

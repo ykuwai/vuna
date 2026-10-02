@@ -4,8 +4,8 @@ pub use std::path::{Path, PathBuf};
 pub use std::sync::Arc;
 pub use vuna_core::{BookmarkKind, MediaId};
 pub use vuna_library::{
-    AddedWithin, Candidate, Error, Facts, FolderEntry, KnownMedia, Library, SearchFilter,
-    SearchSort, WatchStates, select,
+    AddedWithin, Candidate, Error, Facts, FolderEntry, ImageEntry, ImageMeta, ImageOrder,
+    KnownMedia, Library, SearchFilter, SearchSort, StoredKind, StoredKinds, WatchStates, select,
 };
 
 pub fn id(n: u128) -> MediaId {

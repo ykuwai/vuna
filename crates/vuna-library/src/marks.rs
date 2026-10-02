@@ -2,8 +2,8 @@
 
 use crate::paths::forget_unused_paths;
 use crate::{
-    DbExt, KnownMedia, Library, Result, ensure_media, known_media, now, parse_id, query_rows,
-    sql_int,
+    DbExt, KnownMedia, Library, Result, StoredKinds, ensure_media, known_media, now, parse_id,
+    query_rows, sql_int,
 };
 use rusqlite::{Connection, params};
 use std::path::PathBuf;
@@ -85,17 +85,32 @@ impl Library {
     /// [`Library::remember_path`]); favorites without a known path are skipped. Removing a
     /// favorite from the watch history keeps it here.
     pub fn favorites(&self, limit: usize, offset: usize) -> Result<Vec<KnownMedia>> {
+        self.favorites_kinds(StoredKinds::VIDEO, limit, offset)
+    }
+
+    /// [`Library::favorites`] over media of the given kinds only (`favorites` is
+    /// `StoredKinds::VIDEO`). A photo is favorited like a video, through its media id (a
+    /// provisional one works, see [`Library::record_view_image`]).
+    pub fn favorites_kinds(
+        &self,
+        kinds: StoredKinds,
+        limit: usize,
+        offset: usize,
+    ) -> Result<Vec<KnownMedia>> {
         let (limit, offset) = (sql_int(limit), sql_int(offset));
-        let conn = self.lock();
-        let mut stmt = conn
-            .prepare_cached(concat!(
-                known_media_select!(),
-                "
+        macro_rules! sql {
+            ($kinds:literal) => {
+                concat!(
+                    known_media_select!(kinds: $kinds),
+                    "
                  JOIN favorite f ON f.media = m.id
                  ORDER BY f.created_at DESC, f.rowid DESC, m.id
                  LIMIT ?1 OFFSET ?2"
-            ))
-            .db()?;
+                )
+            };
+        }
+        let conn = self.lock();
+        let mut stmt = conn.prepare_cached(by_kinds!(kinds, sql)).db()?;
         known_media(&mut stmt, params![limit, offset])
     }
 }

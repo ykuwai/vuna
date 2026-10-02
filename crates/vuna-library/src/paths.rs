@@ -41,6 +41,12 @@ impl Library {
                 params![old, new],
             )
             .db()?;
+            // The scan of a photo follows its file (it is valid while size and time match).
+            tx.execute(
+                "UPDATE OR REPLACE image_scan SET path = ?2, folder = ?3 WHERE path = ?1",
+                params![old, new, parent_dir(&new).unwrap_or_default()],
+            )
+            .db()?;
             // A renamed file keeps its place in its folder's custom order (D-060). A move to
             // another folder just leaves the old folder's order.
             match (parent_dir(&old), parent_dir(&new)) {

@@ -199,7 +199,52 @@ pub(crate) const V13: &str = "
 ALTER TABLE media ADD COLUMN scenes_algo INTEGER NOT NULL DEFAULT 0;
 ";
 
-pub(crate) const MIGRATIONS: &[&str] = &[V1, V2, V3, V4, V5, V6, V7, V8, V9, V10, V11, V12, V13];
+/// Photos (D-109). `media.kind` is 0 for a video (every existing row) and 1 for a photo (see
+/// `StoredKind`). `media.provisional` is 1 for a photo that was viewed but not fingerprinted yet:
+/// its id is derived from path, size and modification time and is replaced by the real `v1`
+/// fingerprint once a worker has read the file (`Library::resolve_fingerprint`).
+///
+/// `image_scan` is what a scan of a photo learned, keyed by the stored path like `media_path`
+/// (lossy UTF-8, no normalisation) and valid only while `size` and `mtime_ns` match the file.
+/// `folder` is the normalised parent folder, `sort_key` is `taken_unix`, or the modification time
+/// in seconds when the photo has no date, so a folder lists by one indexed column. `width` and
+/// `height` are after the orientation is applied. `taken_unix` is UTC seconds (a date without an
+/// offset counts as UTC). `exif_json` holds the facts only the info panel shows. GPS coordinates
+/// are never stored, only `has_gps`: the panel reads them from the file.
+pub(crate) const V14: &str = "
+ALTER TABLE media ADD COLUMN kind INTEGER NOT NULL DEFAULT 0;
+ALTER TABLE media ADD COLUMN provisional INTEGER NOT NULL DEFAULT 0;
+CREATE INDEX media_provisional ON media(id) WHERE provisional = 1;
+
+CREATE TABLE image_scan (
+    path               TEXT PRIMARY KEY NOT NULL,
+    folder             TEXT NOT NULL,
+    size               INTEGER NOT NULL,
+    mtime_ns           INTEGER NOT NULL,
+    format             TEXT,
+    width              INTEGER NOT NULL,
+    height             INTEGER NOT NULL,
+    orientation        INTEGER NOT NULL DEFAULT 1,
+    taken_unix         INTEGER,
+    taken_offset_min   INTEGER,
+    sort_key           INTEGER NOT NULL,
+    make               TEXT,
+    model              TEXT,
+    lens               TEXT,
+    exif_json          TEXT,
+    animated           INTEGER NOT NULL DEFAULT 0,
+    frame_count        INTEGER,
+    has_gps            INTEGER NOT NULL DEFAULT 0,
+    content_identifier TEXT,
+    scanned_at         INTEGER NOT NULL
+);
+CREATE INDEX image_scan_folder_sort ON image_scan(folder, sort_key);
+CREATE INDEX image_scan_content_identifier ON image_scan(content_identifier)
+    WHERE content_identifier IS NOT NULL;
+";
+
+pub(crate) const MIGRATIONS: &[&str] =
+    &[V1, V2, V3, V4, V5, V6, V7, V8, V9, V10, V11, V12, V13, V14];
 
 /// The schema version this build writes.
 pub(crate) const LATEST: i64 = MIGRATIONS.len() as i64;

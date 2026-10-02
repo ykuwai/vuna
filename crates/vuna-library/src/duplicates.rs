@@ -239,7 +239,7 @@ pub(crate) fn sort_groups(groups: &mut [Group]) {
     });
 }
 
-fn mtime_ns(meta: &std::fs::Metadata) -> i64 {
+pub(crate) fn mtime_ns(meta: &std::fs::Metadata) -> i64 {
     meta.modified()
         .ok()
         .map(|t| match t.duration_since(UNIX_EPOCH) {

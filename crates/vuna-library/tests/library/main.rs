@@ -11,6 +11,7 @@ mod filters;
 mod folders;
 mod history;
 mod history_edits;
+mod images;
 mod not_interested;
 mod paths;
 mod playback;

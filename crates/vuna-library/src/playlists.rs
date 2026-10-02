@@ -2,8 +2,8 @@
 
 use crate::paths::forget_unused_paths;
 use crate::{
-    DbExt, Error, KnownMedia, Library, Result, ensure_media, found, known_media, now, parse_id,
-    query_rows,
+    DbExt, Error, KnownMedia, Library, Result, StoredKinds, ensure_media, found, known_media, now,
+    parse_id, query_rows,
 };
 use rusqlite::{Connection, params};
 use vuna_core::MediaId;
@@ -23,23 +23,36 @@ pub struct Playlist {
 
 impl Library {
     /// All playlists in the user's order (see [`Library::move_playlist`]); a new playlist
-    /// starts at the top.
+    /// starts at the top. `count` and `cover` take the videos only (a playlist of photos, an
+    /// album, is listed with count 0); [`Library::playlists_kinds`] counts other kinds too.
     pub fn playlists(&self) -> Result<Vec<Playlist>> {
-        let conn = self.lock();
-        let mut stmt = conn
-            .prepare_cached(
-                "SELECT pl.id, pl.name, pl.updated_at,
-                     (SELECT COUNT(*) FROM playlist_item i
-                      WHERE i.playlist = pl.id
+        self.playlists_kinds(StoredKinds::VIDEO)
+    }
+
+    /// [`Library::playlists`] with `count` and `cover` over the items of the given kinds.
+    pub fn playlists_kinds(&self, kinds: StoredKinds) -> Result<Vec<Playlist>> {
+        macro_rules! sql {
+            ($kinds:literal) => {
+                concat!(
+                    "SELECT pl.id, pl.name, pl.updated_at,
+                     (SELECT COUNT(*) FROM playlist_item i JOIN media m ON m.id = i.media
+                      WHERE i.playlist = pl.id AND ",
+                    $kinds,
+                    "
                         AND EXISTS (SELECT 1 FROM media_path p WHERE p.media = i.media)),
-                     (SELECT i.media FROM playlist_item i
-                      WHERE i.playlist = pl.id
+                     (SELECT i.media FROM playlist_item i JOIN media m ON m.id = i.media
+                      WHERE i.playlist = pl.id AND ",
+                    $kinds,
+                    "
                         AND EXISTS (SELECT 1 FROM media_path p WHERE p.media = i.media)
                       ORDER BY i.position, i.id LIMIT 1)
                  FROM playlist pl
-                 ORDER BY pl.sort, pl.id DESC",
-            )
-            .db()?;
+                 ORDER BY pl.sort, pl.id DESC"
+                )
+            };
+        }
+        let conn = self.lock();
+        let mut stmt = conn.prepare_cached(by_kinds!(kinds, sql)).db()?;
         let rows = query_rows(&mut stmt, [], |row| {
             Ok((
                 row.get::<_, i64>(0)?,
@@ -216,19 +229,29 @@ impl Library {
     /// The playlist's media in order, skipping media without a known path. `KnownMedia.path` is
     /// the most recently seen path, opened or remembered (see [`Library::remember_path`]), so a
     /// video added without being played is listed, and so is one removed from the watch
-    /// history. [`Error::NotFound`] if no playlist has this id.
+    /// history. Videos only: a photo in the playlist (an album item) is skipped, see
+    /// [`Library::playlist_items_kinds`]. [`Error::NotFound`] if no playlist has this id.
     pub fn playlist_items(&self, id: i64) -> Result<Vec<KnownMedia>> {
-        let conn = self.lock();
-        playlist_exists(&conn, id)?;
-        let mut stmt = conn
-            .prepare_cached(concat!(
-                known_media_select!(),
-                "
+        self.playlist_items_kinds(id, StoredKinds::VIDEO)
+    }
+
+    /// [`Library::playlist_items`] over items of the given kinds, in the playlist's order (a
+    /// mixed playlist keeps one order for all kinds; `KnownMedia.kind` tells them apart).
+    pub fn playlist_items_kinds(&self, id: i64, kinds: StoredKinds) -> Result<Vec<KnownMedia>> {
+        macro_rules! sql {
+            ($kinds:literal) => {
+                concat!(
+                    known_media_select!(kinds: $kinds),
+                    "
                  JOIN playlist_item i ON i.media = m.id
                  WHERE i.playlist = ?1
                  ORDER BY i.position, i.id"
-            ))
-            .db()?;
+                )
+            };
+        }
+        let conn = self.lock();
+        playlist_exists(&conn, id)?;
+        let mut stmt = conn.prepare_cached(by_kinds!(kinds, sql)).db()?;
         known_media(&mut stmt, [id])
     }
 

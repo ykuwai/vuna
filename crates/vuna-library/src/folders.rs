@@ -1,7 +1,7 @@
 //! Folders: recent, hidden and saved ones, each folder's speed and the order of its videos.
 
 use crate::paths::{dir_name, dir_to_db, path_to_db};
-use crate::{DbExt, Library, Result, now, query_rows, sql_int};
+use crate::{DbExt, Library, Result, StoredKinds, now, query_rows, sql_int};
 use rusqlite::{OptionalExtension, Params, Statement, params};
 use std::path::{Path, PathBuf};
 
@@ -56,20 +56,37 @@ impl Library {
     /// paths group the same way on every OS. A folder has no trailing separator unless it is a
     /// root (`/`, `C:\`). Equal times go to the folder something was opened in most recently.
     pub fn recent_folders(&self, limit: usize) -> Result<Vec<FolderEntry>> {
+        self.recent_folders_kinds(StoredKinds::VIDEO, limit)
+    }
+
+    /// [`Library::recent_folders`] counting only watched paths of media of the given kinds
+    /// (`recent_folders` is `StoredKinds::VIDEO`, so viewing a photo does not make its folder
+    /// a recent video folder).
+    pub fn recent_folders_kinds(
+        &self,
+        kinds: StoredKinds,
+        limit: usize,
+    ) -> Result<Vec<FolderEntry>> {
         let limit = sql_int(limit);
-        let conn = self.lock();
-        let mut stmt = conn
-            .prepare_cached(
-                "SELECT dir, MAX(last_seen) AS used, MAX(seq) AS recency
-                 FROM (SELECT vuna_parent_dir(path) AS dir, last_seen, seq FROM media_path
-                       WHERE watched = 1)
+        macro_rules! sql {
+            ($kinds:literal) => {
+                concat!(
+                    "SELECT dir, MAX(last_seen) AS used, MAX(seq) AS recency
+                 FROM (SELECT vuna_parent_dir(p.path) AS dir, p.last_seen, p.seq
+                       FROM media_path p JOIN media m ON m.id = p.media
+                       WHERE p.watched = 1 AND ",
+                    $kinds,
+                    ")
                  WHERE dir IS NOT NULL
                  GROUP BY dir
                  HAVING dir NOT IN (SELECT path FROM hidden_folder)
                  ORDER BY used DESC, recency DESC, dir
-                 LIMIT ?1",
-            )
-            .db()?;
+                 LIMIT ?1"
+                )
+            };
+        }
+        let conn = self.lock();
+        let mut stmt = conn.prepare_cached(by_kinds!(kinds, sql)).db()?;
         folder_entries(&mut stmt, [limit])
     }
 

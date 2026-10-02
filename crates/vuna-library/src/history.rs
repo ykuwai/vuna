@@ -3,7 +3,8 @@
 use crate::paths::forget_unused_paths;
 use crate::paths::path_to_db;
 use crate::{
-    DbExt, KnownMedia, Library, Result, ensure_media, finite, known_media, now, query_rows, sql_int,
+    DbExt, KnownMedia, Library, Result, StoredKind, StoredKinds, ensure_media, finite, known_media,
+    now, query_rows, sql_int,
 };
 use rusqlite::{OptionalExtension, params};
 use std::path::{Path, PathBuf};
@@ -22,15 +23,46 @@ impl Library {
         title: &str,
         duration: Option<f64>,
     ) -> Result<()> {
+        self.record_open_as(media, path, title, duration, None)
+    }
+
+    /// [`Library::record_open`] for a media of a given kind: a new row gets `kind`, and an
+    /// existing one is changed to it (a row made by a favorite or a playlist before the path was
+    /// known starts as a video). Photos are normally recorded with
+    /// [`Library::record_view_image`] instead, which does not read the file; this one is for a
+    /// photo whose real fingerprint is already known.
+    pub fn record_open_kind(
+        &self,
+        kind: StoredKind,
+        media: &MediaId,
+        path: &Path,
+        title: &str,
+        duration: Option<f64>,
+    ) -> Result<()> {
+        self.record_open_as(media, path, title, duration, Some(kind))
+    }
+
+    /// `kind` of `None` leaves an existing row's kind alone and makes a new row a video.
+    fn record_open_as(
+        &self,
+        media: &MediaId,
+        path: &Path,
+        title: &str,
+        duration: Option<f64>,
+        kind: Option<StoredKind>,
+    ) -> Result<()> {
         let duration = duration.filter(|d| d.is_finite());
         let now = now();
+        let kind = kind.map(StoredKind::id);
         self.write(|tx| {
             tx.execute(
-                "INSERT INTO media (id, title, duration, first_seen) VALUES (?1, ?2, ?3, ?4)
+                "INSERT INTO media (id, title, duration, first_seen, kind)
+                 VALUES (?1, ?2, ?3, ?4, COALESCE(?5, 0))
                  ON CONFLICT (id) DO UPDATE SET
                      title = CASE WHEN excluded.title <> '' THEN excluded.title ELSE media.title END,
-                     duration = COALESCE(excluded.duration, media.duration)",
-                params![media.as_str(), title, duration, now],
+                     duration = COALESCE(excluded.duration, media.duration),
+                     kind = COALESCE(?5, media.kind)",
+                params![media.as_str(), title, duration, now, kind],
             )
             .db()?;
             tx.execute(
@@ -56,9 +88,30 @@ impl Library {
     /// remembered are forgotten again once the media is in neither a playlist nor the
     /// favorites and not marked not interested.
     pub fn remember_path(&self, media: &MediaId, path: &Path) -> Result<()> {
+        self.remember_path_as(media, path, None)
+    }
+
+    /// [`Library::remember_path`] that also sets the media's kind.
+    pub fn remember_path_kind(&self, kind: StoredKind, media: &MediaId, path: &Path) -> Result<()> {
+        self.remember_path_as(media, path, Some(kind))
+    }
+
+    fn remember_path_as(
+        &self,
+        media: &MediaId,
+        path: &Path,
+        kind: Option<StoredKind>,
+    ) -> Result<()> {
         let now = now();
         self.write(|tx| {
             ensure_media(tx, media, now)?;
+            if let Some(kind) = kind {
+                tx.execute(
+                    "UPDATE media SET kind = ?2 WHERE id = ?1",
+                    params![media.as_str(), kind.id()],
+                )
+                .db()?;
+            }
             tx.execute(
                 "INSERT INTO media_path (media, path, last_seen, seq, watched)
                  VALUES (?1, ?2, ?3, (SELECT COALESCE(MAX(seq), 0) + 1 FROM media_path), 0)
@@ -134,27 +187,41 @@ impl Library {
     /// path. An empty or blank query returns the watch history instead, like
     /// [`Library::history`].
     pub fn search(&self, query: &str, limit: usize) -> Result<Vec<KnownMedia>> {
+        self.search_kinds(query, StoredKinds::VIDEO, limit)
+    }
+
+    /// [`Library::search`] over media of the given kinds only (`search` is
+    /// `StoredKinds::VIDEO`). The empty query is [`Library::history_kinds`].
+    pub fn search_kinds(
+        &self,
+        query: &str,
+        kinds: StoredKinds,
+        limit: usize,
+    ) -> Result<Vec<KnownMedia>> {
         let needle = query.trim().to_lowercase();
         if needle.is_empty() {
-            return self.history(limit, 0);
+            return self.history_kinds(kinds, limit, 0);
         }
         let limit = sql_int(limit);
-        let conn = self.lock();
-        let mut stmt = conn
-            .prepare_cached(concat!(
-                known_media_select!(),
-                "
-                 WHERE vuna_contains(m.title, ?1)
+        macro_rules! sql {
+            ($kinds:literal) => {
+                concat!(
+                    known_media_select!(kinds: $kinds),
+                    "
+                 WHERE (vuna_contains(m.title, ?1)
                     OR EXISTS (SELECT 1 FROM media_path q
                                WHERE q.media = m.id
                                  AND vuna_contains(vuna_file_name(q.path), ?1))
                     OR EXISTS (SELECT 1 FROM bookmark b
                                WHERE b.media = m.id
-                                 AND (vuna_contains(b.title, ?1) OR vuna_contains(b.note, ?1)))
+                                 AND (vuna_contains(b.title, ?1) OR vuna_contains(b.note, ?1))))
                  ORDER BY p.seq DESC, m.id
                  LIMIT ?2"
-            ))
-            .db()?;
+                )
+            };
+        }
+        let conn = self.lock();
+        let mut stmt = conn.prepare_cached(by_kinds!(kinds, sql)).db()?;
         known_media(&mut stmt, params![needle, limit])
     }
 
@@ -240,16 +307,30 @@ impl Library {
     /// only remembered ([`Library::remember_path`]) are not in it; `KnownMedia.path` is the
     /// most recently opened path.
     pub fn history(&self, limit: usize, offset: usize) -> Result<Vec<KnownMedia>> {
+        self.history_kinds(StoredKinds::VIDEO, limit, offset)
+    }
+
+    /// [`Library::history`] over media of the given kinds only (`history` is
+    /// `StoredKinds::VIDEO`). A photo enters the history with [`Library::record_view_image`].
+    pub fn history_kinds(
+        &self,
+        kinds: StoredKinds,
+        limit: usize,
+        offset: usize,
+    ) -> Result<Vec<KnownMedia>> {
         let (limit, offset) = (sql_int(limit), sql_int(offset));
-        let conn = self.lock();
-        let mut stmt = conn
-            .prepare_cached(concat!(
-                known_media_select!(watched),
-                "
+        macro_rules! sql {
+            ($kinds:literal) => {
+                concat!(
+                    known_media_select!(watched, kinds: $kinds),
+                    "
                  ORDER BY p.seq DESC, m.id
                  LIMIT ?1 OFFSET ?2"
-            ))
-            .db()?;
+                )
+            };
+        }
+        let conn = self.lock();
+        let mut stmt = conn.prepare_cached(by_kinds!(kinds, sql)).db()?;
         known_media(&mut stmt, params![limit, offset])
     }
 
