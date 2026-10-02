@@ -78,6 +78,8 @@ export component AppWindow inherits Window {
     in property <float> volume: 100;
     in property <bool> muted;
     in property <bool> has-subtitles;
+    in property <bool> has-prev;
+    in property <bool> has-next;
     in property <bool> subtitles-on;
     in property <bool> fullscreen;
     in property <bool> is-maximized;
@@ -329,6 +331,8 @@ export component AppWindow inherits Window {
     callback sync-tick <=> side-panel.rows-moved;
     callback open-queue-ready;
     callback toggle-pause <=> control-bar.toggle-pause;
+    callback prev-video <=> control-bar.prev-video;
+    callback next-video <=> control-bar.next-video;
     // Settings (appearance, AI assistants)
     in-out property <bool> prefs-open;
     in property <[AccentChoice]> accent-choices;
@@ -652,6 +656,8 @@ export component AppWindow inherits Window {
         y: parent.height - self.height;
         controls-visible: root.controls-visible;
         paused: root.paused;
+        has-prev: root.has-prev;
+        has-next: root.has-next;
         progress: root.progress;
         time-text: root.time-text;
         chapter-title: root.chapter-title;

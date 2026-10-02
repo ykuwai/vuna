@@ -20,6 +20,14 @@ msgid "Pause"
 msgstr "一時停止"
 
 msgctxt "ControlBar"
+msgid "Previous video"
+msgstr "前の動画"
+
+msgctxt "ControlBar"
+msgid "Next video"
+msgstr "次の動画"
+
+msgctxt "ControlBar"
 msgid "Subtitles off"
 msgstr "字幕をオフにする"
 
