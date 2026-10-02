@@ -7,6 +7,7 @@ use crate::browse::TabRef;
 use crate::home::Page;
 use crate::tabdrag;
 use crate::windows::{self, Moved, MovedVideo, Placement, Start, WindowId};
+use slint::ComponentHandle;
 use vuna_core::{PlayerCommand, TabId};
 
 impl App {
@@ -85,6 +86,11 @@ impl App {
     /// tab closes here (it doesn't count as a closed tab for Ctrl+Shift+T).
     pub fn take_video_tab(&mut self, id: TabId) -> Option<MovedVideo> {
         let index = self.open_tab_by_id(id)?;
+        // Its export belongs to this window's editor: the tab stays until the export is over.
+        if self.video_edit_exporting(id) {
+            self.note(self.ui().global::<crate::Strings>().get_export_busy_move());
+            return None;
+        }
         let tab = &self.tabs[index];
         let path = tab.path.clone()?;
         let st = &tab.state;
@@ -219,6 +225,8 @@ impl App {
     /// The window is closing: every tab's position is saved, and every player and the hover
     /// preview stop, so the sound ends at once.
     pub fn close_window(&mut self) {
+        // A running export stops now: the process may end right after this.
+        self.video_edit_stop();
         crate::watch::forget_window(self.window);
         self.save_position(true);
         self.stop_preview();

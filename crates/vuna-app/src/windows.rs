@@ -7,6 +7,7 @@
 //! dropped from inside its own callback.
 
 use crate::app::App;
+use crate::edit_host::Closing;
 use crate::home::Page;
 use crate::mcp_host::{Request, StatusBoard};
 use crate::prefs::Prefs;
@@ -592,8 +593,12 @@ pub fn decide_reopen(open_windows: usize) -> Reopen {
 
 /// Closes window `id`: its videos stop (their positions saved), its GL resources go while its
 /// context is current, and its players shut down on threads of their own. The last window
-/// quits the app.
+/// quits the app. A window exporting a video asks first (closing stops the export).
 pub fn close(id: WindowId) {
+    close_window(id, true);
+}
+
+fn close_window(id: WindowId, ask: bool) {
     let Some(entry) = entry(id) else {
         return;
     };
@@ -601,6 +606,15 @@ pub fn close(id: WindowId) {
     let Some(action) = decide_close(&open, id, LAST_WINDOW) else {
         return;
     };
+    if ask
+        && entry
+            .app
+            .try_borrow_mut()
+            .is_ok_and(|mut app| app.video_edit_hold_close(Closing::Window))
+    {
+        raise(&entry.ui);
+        return;
+    }
     // The registry's handle and ours: nobody else may hold it while it is torn down (can't
     // happen outside a callback, which is why closing is deferred). Else it stays open.
     if Rc::strong_count(&entry) > 2 {
@@ -661,13 +675,30 @@ pub fn close(id: WindowId) {
 
 /// Quits the app from its menu (Cmd+Q): every window closes the usual way, so positions are
 /// saved and players stop, then the event loop ends. Not from inside a window's callback.
+/// A window exporting a video asks first, and quitting waits for the answer.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub fn quit() {
+    let asking = entries().into_iter().find(|e| {
+        e.app
+            .try_borrow_mut()
+            .is_ok_and(|mut app| app.video_edit_hold_close(Closing::Quit))
+    });
+    if let Some(e) = asking {
+        raise(&e.ui);
+        return;
+    }
+    quit_now();
+}
+
+/// Quits without asking: every export stops as its window closes. Not from inside a window's
+/// callback.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub fn quit_now() {
     // The ids first: a window is closed only when nothing else holds it (see `close`), and the
     // snapshot of the registry would.
     let ids: Vec<WindowId> = entries().iter().map(|e| e.id).collect();
     for id in ids {
-        close(id);
+        close_window(id, false);
     }
     let _ = slint::quit_event_loop();
 }

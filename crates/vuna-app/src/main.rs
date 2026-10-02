@@ -216,6 +216,15 @@ fn main() -> Result<(), slint::PlatformError> {
         });
     }
 
+    // Unfinished files of video exports cut short by a crash or a kill, from the list the
+    // exports keep (no folder is searched), a little after start-up.
+    slint::Timer::single_shot(std::time::Duration::from_secs(5), || {
+        let saved = windows::last_active()
+            .and_then(|e| e.app.try_borrow().ok().map(|app| app.saved_dirs()))
+            .unwrap_or_default();
+        edit_host::clean_export_leftovers(saved);
+    });
+
     // Files from later launches open in the window used last, which comes to the front.
     {
         let handoff = shared.handoff.clone();

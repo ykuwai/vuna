@@ -7,6 +7,7 @@ import { Theme, Ease } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
 import { Tip, KeyHints } from "tip.slint";
 import { ClickArea, PillButton, PillKind, RoundIconButton } from "buttons.slint";
+import { ModalSheet } from "modal.slint";
 
 // A part of the timeline, in seconds of the source.
 export struct EditSegment {
@@ -29,6 +30,16 @@ export struct EditMark {
     from: float,
     at: float,
     extra: bool,
+}
+
+// Something the check after exporting found. `kind`: 0 the length differs (a is the length, b
+// the planned one), 1 the sound starts a seconds late, 2 a seconds early, 3 time stamps out of
+// order, 4 a break around a, 5 no picture, 6 sound missing, 7 subtitles missing, 8 the file
+// could not be read back, 9 another track missing.
+export struct ExportProblem {
+    kind: int,
+    a: string,
+    b: string,
 }
 
 export global VideoEditState {
@@ -78,6 +89,15 @@ export global VideoEditState {
     in property <int> job-error;
     in property <int> max-parts: 40;
     in property <float> progress;
+    // What the check after exporting found (job 3).
+    in property <[ExportProblem]> problems;
+
+    // Closing a tab or a window while an export runs asks first.
+    in property <bool> stop-confirm-open;
+    // 0 keep exporting (the default), 1 stop and close.
+    in property <int> stop-confirm-focus;
+    callback stop-confirm-yes();
+    callback stop-confirm-no();
 
     callback close();
     callback split();
@@ -211,6 +231,36 @@ component ExportSheet inherits Rectangle {
     }
     function estimate(i: int) -> string {
         return @tr("{0}, {1}", root.size-text(VideoEditState.est-mb[i]), root.time-text(VideoEditState.est-secs[i]));
+    }
+    function problem-text(p: ExportProblem) -> string {
+        if p.kind == 0 {
+            return @tr("It is {0} long instead of the planned {1}.", p.a, p.b);
+        }
+        if p.kind == 1 {
+            return @tr("The sound starts {0} s after the picture.", p.a);
+        }
+        if p.kind == 2 {
+            return @tr("The sound starts {0} s before the picture.", p.a);
+        }
+        if p.kind == 3 {
+            return @tr("Some time stamps are out of order, so seeking may not be smooth.");
+        }
+        if p.kind == 4 {
+            return @tr("It may skip around {0}.", p.a);
+        }
+        if p.kind == 5 {
+            return @tr("The picture is missing.");
+        }
+        if p.kind == 6 {
+            return @tr("Some of the sound is missing.");
+        }
+        if p.kind == 7 {
+            return @tr("The subtitles are missing.");
+        }
+        if p.kind == 8 {
+            return @tr("The new file could not be read back to check it.");
+        }
+        return @tr("A track of the original is missing.");
     }
 
     // Swallows clicks so they do not reach the video.
@@ -346,6 +396,14 @@ component ExportSheet inherits Rectangle {
                 width: root.width - 32px;
                 wrap: word-wrap;
             }
+            // Empty unless the check found something (job 3).
+            for p in VideoEditState.problems: Text {
+                text: root.problem-text(p);
+                color: Theme.text-muted;
+                font-size: Theme.font-small;
+                width: root.width - 32px;
+                wrap: word-wrap;
+            }
             if VideoEditState.job == 3 && VideoEditState.detail != "": Text {
                 text: VideoEditState.detail;
                 color: Theme.text-faint;
@@ -406,6 +464,74 @@ component ExportSheet inherits Rectangle {
                 clicked => {
                     VideoEditState.export();
                     root.focus-keys();
+                }
+            }
+        }
+    }
+}
+
+// Closing the tab or the window of a running export, or quitting, asks first. The focus starts
+// on Keep exporting, and the stopping button ignores presses for a moment after the question
+// opens, so a held key or a double click cannot stop an export.
+export component ExportStopConfirm inherits ModalSheet {
+    property <bool> armed;
+    Timer {
+        interval: Theme.arm-delay;
+        running: true;
+        triggered => {
+            self.running = false;
+            root.armed = true;
+        }
+    }
+    open: true;
+    card-width: 440px;
+    card-margin: 48px;
+    content-height: col.preferred-height;
+    radius: Theme.radius-popup;
+    lift: 8px;
+    clip-content: false;
+    close => {
+        VideoEditState.stop-confirm-no();
+    }
+
+    col := VerticalLayout {
+        padding: 24px;
+        padding-bottom: 20px;
+        spacing: Theme.gap-xl;
+        Text {
+            text: @tr("An export is running");
+            color: Theme.text;
+            font-size: Theme.font-title;
+            font-weight: 700;
+            wrap: word-wrap;
+        }
+        Text {
+            text: @tr("Closing stops the export.");
+            color: Theme.text-muted;
+            font-size: Theme.font-label;
+            wrap: word-wrap;
+        }
+        HorizontalLayout {
+            alignment: end;
+            padding-top: 6px;
+            spacing: Theme.gap-l;
+            PillButton {
+                font-weight: 500;
+                dim-disabled: true;
+                text: @tr("Keep exporting");
+                focused: VideoEditState.stop-confirm-focus == 0;
+                clicked => {
+                    VideoEditState.stop-confirm-no();
+                }
+            }
+            PillButton {
+                font-weight: 500;
+                dim-disabled: true;
+                text: @tr("Stop and close");
+                focused: VideoEditState.stop-confirm-focus == 1;
+                enabled: root.armed;
+                clicked => {
+                    VideoEditState.stop-confirm-yes();
                 }
             }
         }

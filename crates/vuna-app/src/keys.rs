@@ -51,6 +51,10 @@ fn handle_key(app: &mut App, text: &str, ctrl: bool, shift: bool, alt: bool, met
     if app.shortcut_capturing() {
         return app.capture_key(text, ctrl, shift, alt, meta);
     }
+    // "Stop the export and close?" has the keyboard while it is open.
+    if app.video_edit_confirm_key(text) {
+        return true;
+    }
     let ui = app.ui();
     let palette_open = ui.global::<PaletteState>().get_open();
     let ctx = context(app, text, ctrl, shift, alt, meta);

@@ -16,12 +16,14 @@ thiserror.workspace = true
 tracing.workspace = true
 
 [target.'cfg(unix)'.dependencies]
-# Free space of the destination folder (statvfs).
+# Free space of the destination folder (statvfs), killing ffmpeg's process group, whether the
+# process that left a temporary file still runs.
 libc = "0.2"
 
 [target.'cfg(windows)'.dependencies]
-# Free space of the destination folder (GetDiskFreeSpaceExW).
-windows-sys = { version = "0.60", features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
+# Free space of the destination folder (GetDiskFreeSpaceExW), the job object that takes ffmpeg
+# down with vuna, whether the process that left a temporary file still runs.
+windows-sys = { version = "0.60", features = ["Win32_Foundation", "Win32_Security", "Win32_Storage_FileSystem", "Win32_System_JobObjects", "Win32_System_Threading"] }
 
 [dev-dependencies]
 tempfile.workspace = true
