@@ -317,6 +317,35 @@ pub fn next_after(
     order[at + 1..].iter().find(|p| !skip(p)).cloned()
 }
 
+/// Shift+N / Shift+P: the file `step` places (negative: back) from `current` in `order`, passing
+/// over the ones `skip` turns down. `None` at either end (no wrap) and when `current` is not in
+/// the list. A step of 0 stays where it is.
+pub fn step_in(
+    order: &[PathBuf],
+    current: &Path,
+    step: isize,
+    skip: impl Fn(&Path) -> bool,
+) -> Option<PathBuf> {
+    let at = order.iter().position(|p| p == current)?;
+    if step == 0 {
+        return Some(order[at].clone());
+    }
+    let mut left = step.unsigned_abs();
+    let mut i = at as isize;
+    let dir = step.signum();
+    loop {
+        i += dir;
+        let candidate = usize::try_from(i).ok().and_then(|i| order.get(i))?;
+        if skip(candidate) {
+            continue;
+        }
+        left -= 1;
+        if left == 0 {
+            return Some(candidate.clone());
+        }
+    }
+}
+
 /// The next video of a folder: missing files are skipped, and so are the ones marked not
 /// interested (D-034, like Shift+N).
 pub fn next_in_folder(
@@ -458,6 +487,29 @@ mod tests {
         assert_eq!(
             next_in_playlist(&order, Path::new("/v/a"), |_| true),
             Some(PathBuf::from("/v/b"))
+        );
+    }
+
+    #[test]
+    fn stepping_skips_missing_files_and_stops_at_the_ends() {
+        let order = paths(&["a", "b", "c", "d"]);
+        let exists = |p: &Path| p != Path::new("/v/b") && p != Path::new("/v/d");
+        let skip = |p: &Path| !exists(p);
+        assert_eq!(
+            step_in(&order, Path::new("/v/a"), 1, skip),
+            Some(PathBuf::from("/v/c"))
+        );
+        assert_eq!(
+            step_in(&order, Path::new("/v/c"), -1, skip),
+            Some(PathBuf::from("/v/a"))
+        );
+        // Only missing files lie ahead: the end, not a wrap.
+        assert_eq!(step_in(&order, Path::new("/v/c"), 1, skip), None);
+        assert_eq!(step_in(&order, Path::new("/v/a"), -1, skip), None);
+        assert_eq!(step_in(&order, Path::new("/v/zz"), 1, skip), None);
+        assert_eq!(
+            step_in(&order, Path::new("/v/a"), 0, skip),
+            Some(PathBuf::from("/v/a"))
         );
     }
 

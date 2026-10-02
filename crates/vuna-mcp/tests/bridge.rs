@@ -43,6 +43,7 @@ impl Host for MockHost {
                 window: 1,
                 active: true,
                 photo: None,
+                list: None,
                 state: PlayerState {
                     media: Some(MediaInfo {
                         path: PathBuf::from("/videos/trip.mkv"),

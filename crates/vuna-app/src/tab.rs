@@ -102,16 +102,54 @@ impl Drop for Tab {
     }
 }
 
-/// A playlist being played through in a tab: its videos in the playlist's own order, without
-/// the files that were missing when it started.
+/// Where the list a tab goes through came from.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum ListSource {
+    /// A saved playlist (its id); the side panel can reorder it.
+    Playlist(i64),
+    /// The results page of a search, as they stood when a video was opened from it.
+    Search,
+}
+
+/// A list being played through in a tab: a playlist's videos in its own order (without the
+/// files that were missing when it started), or the videos of a search results page in the
+/// order shown, as a snapshot. `name` is the playlist's name or the query text.
 #[derive(Clone, Debug)]
 pub struct PlaylistContext {
-    pub id: i64,
+    pub source: ListSource,
     pub name: String,
     pub paths: Vec<PathBuf>,
 }
 
+impl PlaylistContext {
+    /// The results of the search for `query`, as a list to go through.
+    pub fn of_search(query: &str, paths: Vec<PathBuf>) -> Self {
+        PlaylistContext {
+            source: ListSource::Search,
+            name: query.to_owned(),
+            paths,
+        }
+    }
+}
+
 impl Tab {
+    /// The playlist or search the tab goes through, for the MCP status. Only while the video
+    /// shown is in it (otherwise the tab follows its folder).
+    pub fn list_status(&self) -> Option<vuna_core::ListStatus> {
+        let ctx = self.context.as_ref()?;
+        let current = self.path.as_deref()?;
+        let index = ctx.paths.iter().position(|p| p == current)?;
+        Some(vuna_core::ListStatus {
+            kind: match ctx.source {
+                ListSource::Playlist(_) => vuna_core::ListKind::Playlist,
+                ListSource::Search => vuna_core::ListKind::Search,
+            },
+            name: ctx.name.clone(),
+            index,
+            count: ctx.paths.len(),
+        })
+    }
+
     /// `dirty` is shared by all tabs: the first state change schedules one UI refresh.
     pub fn new(
         id: TabId,

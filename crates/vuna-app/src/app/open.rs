@@ -18,14 +18,17 @@ pub struct OpenReady {
 }
 
 impl App {
-    /// Shift+N / Shift+P: the next or previous video in the same folder.
+    /// Shift+N / Shift+P: the next or previous video in the same folder, or in the playlist or
+    /// search results the tab was started from.
     pub fn open_sibling(&mut self, step: isize) -> bool {
         let (files, index) = self.siblings();
         let Some(index) = index else { return false };
-        let target = index as isize + step;
-        match usize::try_from(target).ok().and_then(|i| files.get(i)) {
+        // Files that went away since the list was made are passed over.
+        let next = crate::folder::step_in(&files, &files[index], step, |p| {
+            !p.is_file() || super::devices::is_gone_path(p)
+        });
+        match next {
             Some(path) => {
-                let path = path.clone();
                 self.open_keeping_context(&path);
                 true
             }

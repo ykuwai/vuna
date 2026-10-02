@@ -419,6 +419,7 @@ mod tests {
                 window: 0,
                 active: video_in_front,
                 photo: None,
+                list: None,
                 state: PlayerState::default(),
             }],
             browse_tabs: vec![BrowseTabStatus {

@@ -6,8 +6,9 @@ use super::{cached_image, current_marker, set_model, sig};
 use crate::app::App;
 use crate::codes::PanelList;
 use crate::sync::MutexExt;
-use crate::tab::Marker;
+use crate::tab::{ListSource, Marker};
 use crate::{AppWindow, MenuItem, PanelItem, RecentItem, Strings};
+use slint::ComponentHandle;
 use std::hash::Hash;
 use std::path::PathBuf;
 use vuna_core::command::SPEED_STEPS;
@@ -126,6 +127,10 @@ pub(super) fn sync_side_panel(app: &App, ui: &AppWindow) {
     // The panel's title: the playlist the video was started from, else its folder.
     let in_playlist = app.panel_in_playlist();
     let folder_name = match &app.tab().context {
+        Some(ctx) if in_playlist && ctx.source == ListSource::Search => ui
+            .global::<Strings>()
+            .invoke_search_results_of(ctx.name.clone().into())
+            .to_string(),
         Some(ctx) if in_playlist => ctx.name.clone(),
         _ => app
             .current_path()

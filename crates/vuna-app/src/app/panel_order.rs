@@ -9,6 +9,7 @@ use crate::codes::PanelList;
 use crate::folder;
 use crate::home::{FolderSort, Page};
 use crate::sync::MutexExt;
+use crate::tab::ListSource;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 
@@ -137,7 +138,11 @@ impl App {
             let moved = ctx.paths[from].clone();
             let target = ctx.paths[to].clone();
             folder::move_item(&mut ctx.paths, from, to);
-            (ctx.id, moved, target)
+            // A search's list is this tab's own copy: it is only reordered here, like the queue.
+            let ListSource::Playlist(id) = ctx.source else {
+                return;
+            };
+            (id, moved, target)
         };
         // The playlist counts files that are missing right now too: find the place by the
         // video it lands on, not by the row number.
