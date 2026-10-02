@@ -81,6 +81,9 @@ pub struct Prefs {
     pub tab_column_collapsed: bool,
     /// Settings → "What full screen shows for keyboard actions" (D-097). Missing: Normal.
     pub key_feedback: crate::feedback::KeyFeedback,
+    /// The folder pages that list everything below them too ("include subfolders", D-132), by
+    /// folder path. A folder is in it only while the choice is on: off is the default.
+    pub flat_folders: std::collections::BTreeSet<String>,
     /// The category Settings was on last (the id the sheet uses: "appearance", "playback", ...).
     /// Empty or an id this build does not know: the first one.
     pub settings_category: String,
@@ -153,6 +156,21 @@ impl Prefs {
     pub fn pick_folder_sort(&mut self, dir: &Path, sort: FolderSort) {
         set_sort(&mut self.sorts_before_shuffle, dir, FolderSort::default());
         set_sort(&mut self.folder_sorts, dir, sort);
+    }
+
+    /// Whether the folder page of `dir` lists the folders below it too.
+    pub fn include_subfolders(&self, dir: &Path) -> bool {
+        self.flat_folders.contains(dir.to_string_lossy().as_ref())
+    }
+
+    /// Remembers the choice for `dir` (off is stored as no entry at all).
+    pub fn set_include_subfolders(&mut self, dir: &Path, on: bool) {
+        let key = dir.to_string_lossy().into_owned();
+        if on {
+            self.flat_folders.insert(key);
+        } else {
+            self.flat_folders.remove(&key);
+        }
     }
 
     /// How the side panel lists the videos of `dir` when the user has not ordered them by hand.
@@ -328,5 +346,22 @@ mod tests {
         let json = serde_json::to_string(&prefs).unwrap();
         assert!(json.contains(r#""/p":"taken""#), "{json}");
         assert_eq!(parse(&json).folder_sort(Path::new("/p")), FolderSort::Taken);
+    }
+
+    #[test]
+    fn including_subfolders_is_off_until_chosen_and_remembered_per_folder() {
+        let mut prefs = parse(r#"{"theme":"dark"}"#);
+        assert!(!prefs.include_subfolders(Path::new("/p")));
+        prefs.set_include_subfolders(Path::new("/p"), true);
+        prefs.set_include_subfolders(Path::new("/q"), true);
+        assert!(prefs.include_subfolders(Path::new("/p")));
+        let saved = parse(&serde_json::to_string(&prefs).unwrap());
+        assert!(saved.include_subfolders(Path::new("/p")));
+        assert!(saved.include_subfolders(Path::new("/q")));
+        assert!(!saved.include_subfolders(Path::new("/p/sub")));
+        // Off is no entry at all, so the file does not collect folders.
+        prefs.set_include_subfolders(Path::new("/p"), false);
+        assert!(!prefs.include_subfolders(Path::new("/p")));
+        assert_eq!(prefs.flat_folders.len(), 1);
     }
 }

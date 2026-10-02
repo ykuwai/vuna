@@ -38,6 +38,12 @@ export component StartScreen inherits Rectangle {
     // Photos (D-111, D-112): see FolderPage.
     in property <bool> photo-names;
     callback toggle-photo-names;
+    // The folder page that lists the folders below too (D-132): see FolderPage.
+    in property <bool> include-subfolders;
+    in property <int> flat-state;
+    in property <int> flat-count;
+    in property <int> flat-limit;
+    callback toggle-include-subfolders;
     in property <int> folder-kinds: 3;
     in property <int> photo-hint;
     in property <[PhotoSlot]> photo-slots;
@@ -452,6 +458,13 @@ export component StartScreen inherits Rectangle {
                     photo-names: root.photo-names;
                     toggle-photo-names => {
                         root.toggle-photo-names();
+                    }
+                    include-subfolders: root.include-subfolders;
+                    flat-state: root.flat-state;
+                    flat-count: root.flat-count;
+                    flat-limit: root.flat-limit;
+                    toggle-include-subfolders => {
+                        root.toggle-include-subfolders();
                     }
                     folder-kinds: root.folder-kinds;
                     photo-hint: root.photo-hint;

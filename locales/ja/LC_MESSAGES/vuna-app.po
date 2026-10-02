@@ -2691,3 +2691,15 @@ msgstr "ライブラリとフォルダ"
 msgctxt "Preferences"
 msgid "AI assistants"
 msgstr "AI 連携"
+
+msgctxt "FolderToolbar"
+msgid "Include subfolders"
+msgstr "サブフォルダも含める"
+
+msgctxt "FolderPage"
+msgid "Reading the subfolders, {} files so far"
+msgstr "サブフォルダを読み込み中（{} 件）"
+
+msgctxt "FolderPage"
+msgid "Showing the first {} files only, there are more below"
+msgstr "先頭の {} 件だけを表示しています。これより下にもファイルがあります"

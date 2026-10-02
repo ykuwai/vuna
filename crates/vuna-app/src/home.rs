@@ -273,6 +273,19 @@ pub struct SubfolderEntry {
     pub counted: bool,
 }
 
+/// What a folder page that includes its subfolders says about the reading of the tree (D-132).
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct FlatState {
+    /// The walk is still going: more files may come.
+    pub reading: bool,
+    /// Files found so far, whatever kinds the chip shows.
+    pub found: usize,
+    /// A limit stopped the walk with something left unread.
+    pub capped: bool,
+    /// The most files the walk lists (what a capped listing was cut to).
+    pub limit: usize,
+}
+
 /// How many of a playlist's videos its Library tile shows (cover plus two sheets behind it).
 pub const PLAYLIST_PREVIEW: usize = 3;
 
@@ -315,6 +328,9 @@ pub struct HomeData {
     /// A folder page: the kinds the folder holds directly, by name (none for other pages). The
     /// chips offer a kind only if it is here.
     pub present: MediaKinds,
+    /// A folder page that lists the folders below it too: how far the reading is. `None` for
+    /// every other page.
+    pub flat: Option<FlatState>,
     /// Bumped on every change, so the UI only rebuilds its lists when something changed.
     pub version: u64,
 }
@@ -330,6 +346,20 @@ impl HomeData {
         tidy: bool,
         kinds: MediaKinds,
     ) -> Self {
+        Self::load_with(lib, page, sort, tidy, kinds, false)
+    }
+
+    /// [`HomeData::load`]. With `flat` a folder page comes without its files and subfolder
+    /// tiles: the files of the whole tree follow while it is read (`App::refresh_history`).
+    pub fn load_with(
+        lib: &Library,
+        page: &Page,
+        sort: FolderSort,
+        tidy: bool,
+        kinds: MediaKinds,
+        flat: bool,
+    ) -> Self {
+        let flat = flat && matches!(page, Page::Folder(_));
         // Which volumes are removable must be known before any folder is listed (D-084).
         crate::volumes::wait_ready(crate::volumes::READY_WAIT);
         let hidden = NotInterested::load(lib);
@@ -465,6 +495,7 @@ impl HomeData {
                 }
                 videos
             }
+            Page::Folder(_) if flat => Vec::new(),
             Page::Folder(dir) if kinds.has_images() => {
                 let listed = folder_entries(lib, dir, sort, &hidden, kinds);
                 (photo_todo, photo_dir) = (listed.todo, listed.real);
@@ -494,6 +525,8 @@ impl HomeData {
             }
         };
         let page_folders = match page {
+            // The flat listing has no folder tiles: the folders are in the files' captions.
+            Page::Folder(_) if flat => Vec::new(),
             Page::Folder(dir) => {
                 // Judged here, before the page is delivered, so its tiles do not jump around:
                 // a folder that holds a video of its own needs no search, and a search is
@@ -567,11 +600,21 @@ impl HomeData {
             photo_dir,
             photo_hint,
             present,
+            flat: flat.then(|| FlatState {
+                reading: true,
+                limit: match page {
+                    Page::Folder(dir) => crate::folder::flat::item_limit(dir),
+                    _ => 0,
+                },
+                ..FlatState::default()
+            }),
             version: 0,
         };
         crate::dupes::annotate(data.all_entries_mut());
         // A folder page lists the copies inside it once (D-069).
-        if let Page::Folder(_) = page {
+        if let Page::Folder(_) = page
+            && !flat
+        {
             data.page_videos = crate::dupes::collapse(std::mem::take(&mut data.page_videos));
         }
         data

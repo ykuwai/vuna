@@ -193,12 +193,18 @@ pub fn meta_of(info: &vuna_image::ImageInfo) -> ImageMeta {
 
 /// The record for one file. A file that cannot be read as a picture still gets one (size 0 by
 /// 0), so it is not read again on every visit; it is read again when it changes.
+#[cfg(test)]
 pub fn scan_file(file: &PhotoFile, real_dir: &Path) -> ImageEntry {
+    scan_file_as(file, real_dir.join(file_name(&file.path)))
+}
+
+/// [`scan_file`] with the path the record is filed under.
+fn scan_file_as(file: &PhotoFile, filed: PathBuf) -> ImageEntry {
     let meta = vuna_image::read_info(&file.path)
         .map(|info| meta_of(&info))
         .unwrap_or_default();
     ImageEntry {
-        path: real_dir.join(file_name(&file.path)),
+        path: filed,
         size: file.size,
         mtime_ns: file.mtime_ns,
         meta,
@@ -210,6 +216,7 @@ pub fn scan_file(file: &PhotoFile, real_dir: &Path) -> ImageEntry {
 /// transactions of [`BATCH`]. `keep_going` is asked before each file and `allowed` says whether
 /// a file may be read at all (a removable volume is not read on its own, D-084). Returns how
 /// many rows were written. Blocking: a worker thread.
+#[cfg(test)]
 pub fn scan_files(
     lib: &Library,
     real_dir: &Path,
@@ -217,6 +224,24 @@ pub fn scan_files(
     keep_going: impl Fn() -> bool,
     allowed: impl Fn(&Path) -> bool,
 ) -> usize {
+    scan_files_in(lib, real_dir, None, files, keep_going, allowed)
+}
+
+/// [`scan_files`] for files that may lie anywhere below `tree` (a folder page that includes its
+/// subfolders): each record is filed under `real_dir` and the way the file lies below `tree`.
+/// Without a `tree` all the files are directly in the folder `real_dir` stands for.
+pub fn scan_files_in(
+    lib: &Library,
+    real_dir: &Path,
+    tree: Option<&Path>,
+    files: &[PhotoFile],
+    keep_going: impl Fn() -> bool,
+    allowed: impl Fn(&Path) -> bool,
+) -> usize {
+    let filed = |file: &PhotoFile| match tree.and_then(|t| file.path.strip_prefix(t).ok()) {
+        Some(below) => real_dir.join(below),
+        None => real_dir.join(file_name(&file.path)),
+    };
     let mut written = 0;
     let mut batch: Vec<ImageEntry> = Vec::with_capacity(BATCH);
     let flush = |batch: &mut Vec<ImageEntry>, written: &mut usize| {
@@ -238,7 +263,7 @@ pub fn scan_files(
         }
         // An eject waits for this read to end.
         let _reading = crate::volumes::read_guard(&file.path);
-        batch.push(scan_file(file, real_dir));
+        batch.push(scan_file_as(file, filed(file)));
         if batch.len() >= BATCH {
             flush(&mut batch, &mut written);
         }
@@ -253,6 +278,9 @@ pub struct Job {
     /// The folder as the library spells it (canonical), where the rows are filed.
     pub dir: PathBuf,
     pub files: Vec<PhotoFile>,
+    /// The files lie anywhere below this folder (as the page spells it) and not only directly
+    /// in `dir`: a folder page that includes its subfolders.
+    pub tree: Option<PathBuf>,
     /// Whether a file may be read (see `volumes::allowed_on_page`).
     pub allowed: Box<dyn Fn(&Path) -> bool + Send>,
     /// Whether the folder is still the one the window shows. Checked between files.
@@ -264,8 +292,9 @@ pub struct Job {
 struct Scanner {
     queue: Mutex<VecDeque<Job>>,
     wake: Condvar,
-    /// The folders queued or being scanned: asking again for one of them does nothing.
-    active: Mutex<HashSet<PathBuf>>,
+    /// The folders queued or being scanned, and whether the job is for the tree below it: asking
+    /// again for one of them does nothing.
+    active: Mutex<HashSet<(PathBuf, bool)>>,
 }
 
 static SCANNER: OnceLock<Arc<Scanner>> = OnceLock::new();
@@ -284,7 +313,11 @@ pub fn submit(job: Job) -> bool {
         crate::spawn::named("vuna-photo-scan", move || worker.run());
         scanner
     });
-    if !scanner.active.locked().insert(job.dir.clone()) {
+    if !scanner
+        .active
+        .locked()
+        .insert((job.dir.clone(), job.tree.is_some()))
+    {
         return false;
     }
     scanner.queue.locked().push_back(job);
@@ -314,11 +347,13 @@ impl Scanner {
                 lib,
                 dir,
                 files,
+                tree,
                 allowed,
                 current,
                 done,
             } = job;
-            let written = scan_files(&lib, &dir, &files, &current, &allowed);
+            let wide = tree.is_some();
+            let written = scan_files_in(&lib, &dir, tree.as_deref(), &files, &current, &allowed);
             tracing::debug!(
                 written,
                 files = files.len(),
@@ -326,7 +361,7 @@ impl Scanner {
                 "photo scan of {} finished",
                 dir.display()
             );
-            self.active.locked().remove(&dir);
+            self.active.locked().remove(&(dir, wide));
             done(written);
         }
     }

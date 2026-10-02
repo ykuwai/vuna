@@ -12,6 +12,7 @@ import { Icon, Icons } from "icons.slint";
 import { PhotoSlot, RecentItem } from "types.slint";
 import { RecentCard } from "videocards.slint";
 import { Ease, Theme } from "theme.slint";
+import { Tip } from "tip.slint";
 
 // A photo: only the picture, as tight as the layout puts it. Its name comes up over the bottom
 // of the picture while the pointer is on it, or stays under it when names are shown.
@@ -22,7 +23,7 @@ component PhotoTile inherits Rectangle {
     in property <length> picture-height;
     callback clicked;
     callback menu(length, length);
-    property <bool> hovered: ta.has-hover;
+    out property <bool> hovered: ta.has-hover;
 
     Rectangle {
         // At the top: a Rectangle with a height of its own would be centred in the tile.
@@ -69,6 +70,17 @@ component PhotoTile inherits Rectangle {
                 font-weight: 500;
                 overflow: elide;
             }
+            // Where it is below the page's folder, when the page lists the subfolders too.
+            if root.item.detail != "": Text {
+                x: 10px;
+                y: parent.height - 38px;
+                width: parent.width - 20px;
+                text: root.item.detail;
+                color: Theme.over-fg;
+                opacity: 0.75;
+                font-size: Theme.font-caption;
+                overflow: elide;
+            }
         }
         // A format worth saying (an animation, a phone's HEIC).
         if root.item.badge != "": Badge {
@@ -78,15 +90,30 @@ component PhotoTile inherits Rectangle {
             text: root.item.badge;
         }
     }
-    if root.names: Text {
+    // The name under the picture, and at its right where the file is below the page's folder
+    // (only a listing that includes the subfolders has that).
+    if root.names: HorizontalLayout {
         y: root.picture-height + Theme.gap-m;
         width: parent.width;
         height: 16px;
-        vertical-alignment: top;
-        text: root.item.title;
-        color: Theme.text-muted;
-        font-size: Theme.font-small;
-        overflow: elide;
+        spacing: Theme.gap-m;
+        Text {
+            horizontal-stretch: 1;
+            vertical-alignment: top;
+            text: root.item.title;
+            color: Theme.text-muted;
+            font-size: Theme.font-small;
+            overflow: elide;
+        }
+        if root.item.detail != "": Text {
+            max-width: root.width * 0.55;
+            vertical-alignment: top;
+            horizontal-alignment: right;
+            text: root.item.detail;
+            color: Theme.glyph-faint;
+            font-size: Theme.font-caption;
+            overflow: elide;
+        }
     }
     ta := NavTouch {
         intent: true;
@@ -99,6 +126,12 @@ component PhotoTile inherits Rectangle {
         menu(x, y) => {
             root.menu(x, y);
         }
+    }
+    Tip {
+        hover: ta.has-hover;
+        pressed: ta.pressed;
+        text: root.item.rel;
+        side: 1;
     }
 }
 
@@ -143,21 +176,32 @@ export component JustifiedGrid inherits Rectangle {
         y: slot.y;
         width: slot.w;
         height: slot.h + slot.below;
-        if slot.video: RecentCard {
+        if slot.video: Rectangle {
             width: parent.width;
             height: parent.height;
-            item: root.items[slot.idx];
-            thumb-aspect: slot.w / slot.h;
-            removable: false;
-            opacity: self.item.dimmed && !self.hovered ? 0.45 : 1;
-            clicked => {
-                root.open(slot.idx);
+            card := RecentCard {
+                width: parent.width;
+                height: parent.height;
+                item: root.items[slot.idx];
+                thumb-aspect: slot.w / slot.h;
+                removable: false;
+                opacity: self.item.dimmed && !self.hovered ? 0.45 : 1;
+                clicked => {
+                    root.open(slot.idx);
+                }
+                menu(x, y) => {
+                    root.menu(slot.idx, x, y);
+                }
+                section: root.section;
+                index: slot.idx;
             }
-            menu(x, y) => {
-                root.menu(slot.idx, x, y);
+            // Where the file is below the page's folder, in a listing that includes the
+            // subfolders (empty otherwise: no tip).
+            Tip {
+                hover: card.hovered;
+                text: root.items[slot.idx].rel;
+                side: 1;
             }
-            section: root.section;
-            index: slot.idx;
         }
         if !slot.video: PhotoTile {
             width: parent.width;
