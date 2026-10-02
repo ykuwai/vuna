@@ -11,6 +11,8 @@ mod codes;
 mod dialog;
 mod dragout;
 mod dupes;
+mod edit_entry;
+mod edit_host;
 mod feedback;
 mod folder;
 mod home;

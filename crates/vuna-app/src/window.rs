@@ -52,6 +52,7 @@ pub fn build(
     with_home: bool,
 ) -> Result<Entry, slint::PlatformError> {
     let ui = AppWindow::new()?;
+    crate::edit_host::sync_features(&ui);
 
     // Player → UI: state changes of any tab are coalesced into one refresh (`sync-tick`).
     let dirty = Arc::new(AtomicBool::new(false));
