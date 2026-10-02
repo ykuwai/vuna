@@ -23,6 +23,7 @@ mod open;
 mod pages;
 mod palette;
 mod panel_order;
+mod photo_panel;
 mod photo_view;
 mod photos;
 mod playlists;
@@ -174,6 +175,8 @@ pub struct App {
     photo_timer: slint::Timer,
     /// The viewer floating over the page in front, if one is open (see `Overlay`).
     photo_overlay: Option<photo_view::Overlay>,
+    /// The list of the folder's photos beside the viewer (see `app/photo_panel.rs`).
+    photo_panel: photo_panel::PanelState,
     /// What the viewer's threads call when a picture is ready: asks this window for a refresh.
     photo_wake: viewer::Wake,
     /// The folder whose photos are being scanned for the page, so a scan that the page has left
@@ -348,6 +351,10 @@ impl App {
             photo_presented: Default::default(),
             photo_timer: slint::Timer::default(),
             photo_overlay: None,
+            photo_panel: {
+                let weak = ui.as_weak();
+                photo_panel::PanelState::new(move || notify::tick(&weak))
+            },
             photo_wake: {
                 let weak = ui.as_weak();
                 Arc::new(move || notify::tick(&weak))

@@ -34,7 +34,7 @@ import { DupeState, DupeGroupItem, DupeCopyItem } from "duplicates.slint";
 import { ControlBar } from "controlbar.slint";
 import { DropOverlay } from "dropoverlay.slint";
 import { Toasts } from "toasts.slint";
-import { PhotoView, PhotoState } from "photoview.slint";
+import { PhotoViewer, PhotoState, PhotoRow } from "photoview.slint";
 import { ScrollKeys } from "scrollkeys.slint";
 // Inter for Latin letters and digits (times, sizes, names); characters it lacks (Japanese)
 // come from the system's fonts as before. SIL Open Font License, see assets/fonts.
@@ -43,7 +43,7 @@ import "../../../assets/fonts/Inter-Medium.ttf";
 import "../../../assets/fonts/Inter-SemiBold.ttf";
 import "../../../assets/fonts/Inter-Bold.ttf";
 
-export { DupeState, DupeGroupItem, DupeCopyItem, ClickIntent, TabCard, Theme, WindowResize, Segment, Icons, PanelItem, MenuItem, ContextItem, RecentItem, TabItem, TabDrag, AccentChoice, FolderSection, SidebarDevice, SidebarFolder, SidebarPlaylist, PreviewState, VideoDrag, CardEdit, FolderTile, Crumb, PhotoSlot, PlaylistTile, PaletteState, PaletteRow, ScrollKeys, TipState, KeyHints, ShortcutState, ShortcutRow, SuggestItem, FilterState, FolderOpt, Strings, PhotoState }
+export { DupeState, DupeGroupItem, DupeCopyItem, ClickIntent, TabCard, Theme, WindowResize, Segment, Icons, PanelItem, MenuItem, ContextItem, RecentItem, TabItem, TabDrag, AccentChoice, FolderSection, SidebarDevice, SidebarFolder, SidebarPlaylist, PreviewState, VideoDrag, CardEdit, FolderTile, Crumb, PhotoSlot, PlaylistTile, PaletteState, PaletteRow, ScrollKeys, TipState, KeyHints, ShortcutState, ShortcutRow, SuggestItem, FilterState, FolderOpt, Strings, PhotoState, PhotoRow }
 export { Features } from "features.slint";
 
 export component AppWindow inherits Window {
@@ -527,7 +527,7 @@ export component AppWindow inherits Window {
     }
 
     // ---- the photo viewer: over the video's place, under the controls of the window ----
-    photo-view := PhotoView {
+    photo-view := PhotoViewer {
         visible: root.photo-mode;
         x: root.left-shown;
         y: root.top-inset;
@@ -1144,7 +1144,7 @@ export component AppWindow inherits Window {
     changed overlay-focus => {
         keys.focus();
     }
-    overlay-view := PhotoView {
+    overlay-view := PhotoViewer {
         visible: PhotoState.overlay;
         x: 0;
         y: root.top-inset;

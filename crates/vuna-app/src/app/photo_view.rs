@@ -85,7 +85,7 @@ pub(super) struct Overlay {
     id: u32,
     /// The browse tab and page it floats over; it goes away when either is no longer in front.
     host: (TabId, Page),
-    session: Session,
+    pub(super) session: Session,
 }
 
 impl Drop for Overlay {
@@ -452,7 +452,7 @@ impl App {
     }
 
     /// The photo on screen changed: the tab is named after it and the viewer asks for it.
-    fn photo_moved(&mut self, moved: bool) {
+    pub(super) fn photo_moved(&mut self, moved: bool) {
         if !moved {
             return;
         }
@@ -523,6 +523,10 @@ impl App {
 
     /// The arrow keys move a zoomed picture by a fifth of the viewer.
     pub fn photo_pan_key(&mut self, x: f32, y: f32) {
+        // With the list open, Up and Down walk it unless the picture is zoomed.
+        if y != 0.0 && self.photo_panel_arrow(y > 0.0) {
+            return;
+        }
         self.with_photo(|s, env| {
             let (w, h) = (env.viewport.w, env.viewport.h);
             s.pan_by(env, -x * w * PAN_KEY, -y * h * PAN_KEY);
@@ -660,7 +664,7 @@ impl App {
     // ---- the window follows the session ----
 
     /// Runs `f` on the session of the tab in front, with what it needs to know about the window.
-    fn with_photo<R>(&mut self, f: impl FnOnce(&mut Session, &Env) -> R) -> Option<R> {
+    pub(super) fn with_photo<R>(&mut self, f: impl FnOnce(&mut Session, &Env) -> R) -> Option<R> {
         if self.showing_home && self.photo_overlay.is_none() {
             return None;
         }
@@ -761,6 +765,7 @@ impl App {
             }
             wake
         };
+        self.sync_photo_panel();
         match wake {
             Some(after) => {
                 let weak = self.ui.clone();

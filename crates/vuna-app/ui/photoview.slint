@@ -12,6 +12,9 @@ import { Icon, Icons } from "icons.slint";
 import { IconButton } from "controls.slint";
 import { RoundIconButton, PillButton, PillKind } from "buttons.slint";
 import { Tip, KeyHints } from "tip.slint";
+import { PhotoPanel, PhotoRow } from "photopanel.slint";
+
+export { PhotoRow }
 
 export global PhotoState {
     // A photo tab is in front. Set together with `has-media`, so no frame has a video's
@@ -79,6 +82,19 @@ export global PhotoState {
     out property <string> copied: @tr("Copied the photo as an image");
     out property <string> copy-failed: @tr("The photo could not be copied");
 
+    // The list of the folder's photos at the right of the picture (the folder button opens it).
+    in-out property <bool> panel-open;
+    in property <string> panel-folder;
+    in property <int> panel-count;
+    in property <int> panel-current;
+    // Goes up when the list should scroll to the photo on screen.
+    in property <int> panel-reveal;
+    // The rows in sight and a few around them (see `ui/photopanel.slint`).
+    in property <[PhotoRow]> panel-rows;
+    callback panel-pick(int);
+    callback panel-moved(int, int);
+    callback toggle-panel;
+
     callback wheel(float, length, length, bool);
     callback drag(length, length);
     callback double-clicked(length, length);
@@ -95,47 +111,8 @@ export global PhotoState {
     callback open-in-tab;
 }
 
-// One of the three views of the picture on the bar: a text on the plate, lit when it is the one
-// in use.
-component ViewButton inherits Rectangle {
-    in property <string> text;
-    in property <string> label;
-    in property <string> key;
-    in property <bool> lit;
-    in property <length> button-width: 56px;
-    callback clicked <=> ta.clicked;
-    width: root.button-width;
-    height: 40px;
-    Rectangle {
-        x: 2px;
-        y: 4px;
-        width: parent.width - 4px;
-        height: parent.height - 8px;
-        border-radius: self.height / 2;
-        background: ta.pressed || root.lit ? Theme.over-pressed : ta.has-hover ? Theme.over-hover : Theme.over-clear;
-        animate background { duration: Theme.quick; easing: Ease.standard; }
-        Text {
-            text: root.text;
-            color: Theme.over-fg;
-            font-size: Theme.font-label;
-            font-weight: 500;
-            horizontal-alignment: center;
-            vertical-alignment: center;
-        }
-    }
-    ta := TouchArea {
-        mouse-cursor: MouseCursor.pointer;
-    }
-    Tip {
-        hover: ta.has-hover;
-        pressed: ta.pressed;
-        text: root.label;
-        key: root.key;
-        side: 1;
-    }
-}
-
-export component PhotoView inherits Rectangle {
+// The viewer proper: the picture, its messages and its controls, in the room the list leaves.
+component PhotoView inherits Rectangle {
     in property <bool> chrome: true;
     in property <bool> cursor-hidden;
     in property <bool> fullscreen;
@@ -489,7 +466,7 @@ export component PhotoView inherits Rectangle {
                 }
             }
             // Where it is in the folder: "12 / 340".
-            Rectangle {
+            if root.width >= 340px: Rectangle {
                 horizontal-stretch: 0;
                 preferred-width: place.preferred-width + 32px;
                 border-radius: self.height / 2;
@@ -507,7 +484,8 @@ export component PhotoView inherits Rectangle {
                 horizontal-stretch: 1;
             }
             // The three views: the whole picture, one pixel to one pixel, filling the window.
-            if root.width >= 560px: Rectangle {
+            // The one in use is lit; a zoom in between lights none and says its percentage.
+            if root.width >= 500px: Rectangle {
                 horizontal-stretch: 0;
                 preferred-width: views.preferred-width + 8px;
                 border-radius: self.height / 2;
@@ -515,34 +493,43 @@ export component PhotoView inherits Rectangle {
                 views := HorizontalLayout {
                     padding-left: 4px;
                     padding-right: 4px;
-                    ViewButton {
-                        text: @tr("Fit");
+                    if PhotoState.mode == 3 && root.width >= 640px: Text {
+                        width: 52px;
+                        text: PhotoState.zoom-text;
+                        color: Theme.over-time;
+                        font-size: Theme.font-label;
+                        font-weight: 500;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                    IconButton {
+                        icon: Icons.view-fit;
+                        icon-size: 26px;
                         label: @tr("Show the whole photo");
                         key: KeyHints.photo-fit;
-                        lit: PhotoState.mode == 0;
-                        button-width: 60px;
+                        active: PhotoState.mode == 0;
                         clicked => {
                             PhotoState.set-mode(0);
                             root.focus-keys();
                         }
                     }
-                    ViewButton {
-                        text: PhotoState.mode == 3 ? PhotoState.zoom-text : "100%";
+                    IconButton {
+                        icon: Icons.view-actual;
+                        icon-size: 26px;
                         label: @tr("Actual size");
                         key: KeyHints.photo-actual;
-                        lit: PhotoState.mode == 2 || PhotoState.mode == 3;
-                        button-width: 64px;
+                        active: PhotoState.mode == 2;
                         clicked => {
                             PhotoState.set-mode(2);
                             root.focus-keys();
                         }
                     }
-                    ViewButton {
-                        text: @tr("Fill");
+                    IconButton {
+                        icon: Icons.view-fill;
+                        icon-size: 26px;
                         label: @tr("Fill the window");
                         key: KeyHints.photo-fill;
-                        lit: PhotoState.mode == 1;
-                        button-width: 60px;
+                        active: PhotoState.mode == 1;
                         clicked => {
                             PhotoState.set-mode(1);
                             root.focus-keys();
@@ -570,7 +557,7 @@ export component PhotoView inherits Rectangle {
                             root.focus-keys();
                         }
                     }
-                    if root.width >= 480px: IconButton {
+                    if root.width >= 580px: IconButton {
                         button-width: 48px;
                         icon: Icons.copy;
                         label: @tr("Copy the photo");
@@ -580,12 +567,14 @@ export component PhotoView inherits Rectangle {
                             root.focus-keys();
                         }
                     }
-                    if root.width >= 520px: IconButton {
+                    // The photos of the folder, in a list beside the picture (like the video's).
+                    if root.width >= 420px || PhotoState.panel-open: IconButton {
                         button-width: 48px;
-                        icon: Icons.open-folder;
-                        label: @tr("Show in the folder");
+                        icon: Icons.folder;
+                        active: PhotoState.panel-open;
+                        label: PhotoState.panel-open ? @tr("Close the list of photos in the folder") : @tr("Show the photos in the same folder");
                         clicked => {
-                            PhotoState.reveal();
+                            PhotoState.toggle-panel();
                             root.focus-keys();
                         }
                     }
@@ -601,6 +590,63 @@ export component PhotoView inherits Rectangle {
                     }
                 }
             }
+        }
+    }
+}
+
+// The viewer: the picture with its controls, and the list of the folder's photos at its right
+// when that is open. The picture is laid out for the room the list leaves.
+export component PhotoViewer inherits Rectangle {
+    in property <bool> chrome: true;
+    in property <bool> cursor-hidden;
+    in property <bool> fullscreen;
+    // This is the overlay's viewer (see `PhotoView`).
+    in property <bool> overlay-mode;
+    // The viewer that is on screen reports its size and the rows of its list.
+    in property <bool> live: true;
+    out property <bool> hovered: stage.hovered;
+    callback focus-keys <=> stage.focus-keys;
+
+    property <length> panel-width: PhotoState.panel-open ? min(320px, max(220px, root.width * 0.34)) : 0px;
+
+    stage := PhotoView {
+        x: 0;
+        y: 0;
+        width: root.width - root.panel-width;
+        height: root.height;
+        chrome: root.chrome;
+        cursor-hidden: root.cursor-hidden;
+        fullscreen: root.fullscreen;
+        overlay-mode: root.overlay-mode;
+        live: root.live;
+    }
+    PhotoPanel {
+        visible: PhotoState.panel-open;
+        x: root.width - self.width;
+        y: 0;
+        width: root.panel-width;
+        height: root.height;
+        open: PhotoState.panel-open;
+        live: root.live;
+        folder-name: PhotoState.panel-folder;
+        count: PhotoState.panel-count;
+        current: PhotoState.panel-current;
+        reveal: PhotoState.panel-reveal;
+        rows: PhotoState.panel-rows;
+        pick(index) => {
+            PhotoState.panel-pick(index);
+            root.focus-keys();
+        }
+        show-in-folder => {
+            PhotoState.reveal();
+            root.focus-keys();
+        }
+        close => {
+            PhotoState.toggle-panel();
+            root.focus-keys();
+        }
+        moved(first, end) => {
+            PhotoState.panel-moved(first, end);
         }
     }
 }
