@@ -7,6 +7,7 @@ mod actions;
 mod target;
 
 pub(super) use actions::remember_path;
+pub(super) use target::file_stem;
 pub use target::{Input, Target};
 
 named_enum! {

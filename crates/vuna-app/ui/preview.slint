@@ -78,13 +78,24 @@ export global VideoDrag {
     }
 }
 
-// A Home card whose title is being renamed in place (right-click, Rename): "section:index" as
-// for PreviewState.key, "" for none, and the name to start from.
+// A card or row whose title is being renamed in place (right-click, Rename; see
+// renamefield.slint). `path` is the file being renamed, "" for none, and `section` the list of
+// cards it was started from (the `section` of a card), so a file shown twice on a page is
+// edited where it was clicked. `text` is the name to start from, then what is typed; `error`
+// says why the last Enter was refused. Rust starts and ends the edit.
 export global CardEdit {
-    in-out property <string> key;
+    in-out property <string> path;
+    in-out property <int> section;
     in-out property <string> text;
-    callback commit(int, int, string);          // section, index, the new name
-    callback cancel();
+    in-out property <string> error;
+    callback commit(string, string);   // the file, the new name
+    callback cancel();                 // Esc
+    callback abandon();                // the keyboard went to something else
+
+    // Whether the card or row for `file` in the list `list` is the one being renamed.
+    public pure function is-for(file: string, list: int) -> bool {
+        return CardEdit.path != "" && CardEdit.path == file && CardEdit.section == list;
+    }
 }
 
 // Over a small list row's thumbnail while it plays its highlights (D-036, D-054). The first

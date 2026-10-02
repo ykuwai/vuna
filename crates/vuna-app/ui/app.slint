@@ -261,7 +261,7 @@ export component AppWindow inherits Window {
     // After a window state change the system may have moved the focus away and back: the keys
     // go to the player again, unless a text field or a menu is in use.
     public function refocus-keys() {
-        if !titlebar.search-active && !PaletteState.open && CardEdit.key == "" && root.panel-edit-index < 0 && !FilterState.open && !FilterState.sort-open && !FilterState.folder-sort-open && !root.menu-open && !root.settings-open {
+        if !titlebar.search-active && !PaletteState.open && CardEdit.path == "" && root.panel-edit-index < 0 && !FilterState.open && !FilterState.sort-open && !FilterState.folder-sort-open && !root.menu-open && !root.settings-open {
             keys.focus();
         }
     }

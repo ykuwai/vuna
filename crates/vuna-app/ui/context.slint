@@ -25,6 +25,8 @@ struct MenuColors {
     accent: color,
     field: color,
     selection: color,
+    // An error line above a field (a name that was refused).
+    danger: color,
 }
 
 component MenuRow inherits Rectangle {
@@ -128,6 +130,7 @@ export component ContextMenu inherits Rectangle {
         accent: Theme.accent,
         field: Theme.over-field,
         selection: Theme.accent.transparentize(55%),
+        danger: #ff9a8a,
     } : {
         text: Theme.text,
         muted: Theme.text-muted,
@@ -135,6 +138,7 @@ export component ContextMenu inherits Rectangle {
         accent: Theme.accent-ink,
         field: Theme.field-sunken,
         selection: Theme.selection,
+        danger: Theme.danger-text,
     };
     callback activate(string, int);
     callback submit(string);
@@ -310,7 +314,7 @@ export component ContextMenu inherits Rectangle {
                 padding-bottom: 6px;
                 Text {
                     text: item.text != "" ? item.text : root.label(item.action);
-                    color: root.colors.muted;
+                    color: item.checked ? root.colors.danger : root.colors.muted;
                     font-size: Theme.font-small;
                     wrap: word-wrap;
                     // A wrapped line isn't counted in the menu's height: room for two lines.

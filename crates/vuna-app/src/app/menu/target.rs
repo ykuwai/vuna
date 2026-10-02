@@ -17,15 +17,15 @@ use vuna_volumes::VolumeId;
 /// never land on a different item.
 #[derive(Clone, Debug)]
 pub enum Target {
-    /// The playing video, at the moment that was right-clicked.
+    /// The playing video, at the moment that was right-clicked. Its file is kept: playback may
+    /// have moved on to another video by the time an action is chosen.
     Video {
         time: f64,
+        path: Option<PathBuf>,
     },
     /// A card or row on Home: `section` as in [`App::home_video`].
     HomeVideo {
         section: Section,
-        /// Its card, for renaming in place (see CardEdit).
-        index: usize,
         path: PathBuf,
     },
     /// A photo card of a listing.
@@ -151,7 +151,7 @@ pub(super) fn move_target(action: MenuAction, at: usize) -> usize {
 }
 
 /// The name of a file without its extension, for the rename field.
-pub(super) fn file_stem(path: &Path) -> String {
+pub(in crate::app) fn file_stem(path: &Path) -> String {
     path.file_stem()
         .map(|s| s.to_string_lossy().into_owned())
         .unwrap_or_default()
@@ -168,6 +168,8 @@ impl App {
         if items.is_empty() {
             return;
         }
+        // A right click elsewhere gives up a rename in place.
+        self.end_inline_rename();
         self.menu_input = match target {
             Target::CreatePlaylist => Some(Input::NewPlaylist(None)),
             _ => None,
@@ -188,16 +190,13 @@ impl App {
         Some(match kind {
             MenuKind::Video => Target::Video {
                 time: self.state().position,
+                path: self.current_path(),
             },
             MenuKind::Item => match Section::from_i32(a)? {
                 // The Library page's queue strip: the same actions as the queue panel.
                 Section::Queue => Target::Queued(self.queue.get(index)?.clone()),
                 section => match self.home_video(section, index) {
-                    Some(path) => Target::HomeVideo {
-                        section,
-                        index,
-                        path,
-                    },
+                    Some(path) => Target::HomeVideo { section, path },
                     None => Target::HomePhoto(
                         self.home_entry(section, index)
                             .filter(|e| e.kind == crate::photo::EntryKind::Photo)?
@@ -274,7 +273,7 @@ impl App {
     /// The file or folder a target refers to, if any.
     pub(super) fn target_path(&self, target: &Target) -> Option<PathBuf> {
         match target {
-            Target::Video { .. } => self.current_path(),
+            Target::Video { path, .. } => path.clone(),
             Target::HomeVideo { path, .. }
             | Target::HomePhoto(path)
             | Target::HomeFolder(path)
@@ -402,10 +401,13 @@ impl App {
     pub(super) fn menu_items(&self, target: &Target) -> Vec<ContextItem> {
         let path = self.target_path(target);
         match target {
-            Target::Video { time } => self.playing_video_items(*time, path),
+            Target::Video { time, .. } => self.playing_video_items(*time, path),
             Target::HomeVideo { section, .. } => self.home_video_items(*section, path),
-            // The photo menu proper is another piece of work; this is its one item for now.
-            Target::HomePhoto(_) => vec![item(MenuAction::PlayNewTab)],
+            // The photo menu proper is another piece of work; these are its items for now.
+            Target::HomePhoto(_) => vec![
+                item(MenuAction::PlayNewTab),
+                after_line(MenuAction::RenameFile),
+            ],
             Target::PanelFile(_) => {
                 let Some(path) = path else { return Vec::new() };
                 let mut items = if self.current_path().as_deref() == Some(path.as_path()) {
@@ -429,7 +431,8 @@ impl App {
                     item(MenuAction::Unqueue),
                     after_line(self.favorite_action(&path)),
                     item(MenuAction::Playlists),
-                    after_line(MenuAction::CopyPath),
+                    after_line(MenuAction::RenameFile),
+                    item(MenuAction::CopyPath),
                     item(MenuAction::Reveal),
                     self.not_interested_item(&path),
                 ]
@@ -440,7 +443,8 @@ impl App {
                 }
                 vec![
                     item(MenuAction::Play),
-                    after_line(MenuAction::CopyPath),
+                    after_line(MenuAction::RenameFile),
+                    item(MenuAction::CopyPath),
                     item(MenuAction::Reveal),
                 ]
             }
@@ -659,7 +663,8 @@ impl App {
             items.push(item(MenuAction::MoveToWindow));
         }
         if self.tabs.get(i).is_some_and(|t| t.path.is_some()) {
-            items.push(after_line(MenuAction::CopyPath));
+            items.push(after_line(MenuAction::RenameFile));
+            items.push(item(MenuAction::CopyPath));
             items.push(item(MenuAction::Reveal));
         }
         items

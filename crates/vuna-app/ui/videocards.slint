@@ -3,6 +3,7 @@
 
 import { Badge, BadgeSize, NavTouch, RoundIconButton } from "buttons.slint";
 import { CardEdit, PreviewGate, PreviewState, VideoDrag } from "preview.slint";
+import { RenameField } from "renamefield.slint";
 import { CardLayout, Ease, Theme, WindowResize } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
 import { RecentItem } from "types.slint";
@@ -34,7 +35,7 @@ export component RecentCard inherits Rectangle {
     // Carried out of the grid towards a playlist (see VideoDrag), when not reordering.
     property <bool> carrying;
     // Its title is being renamed in place (see CardEdit).
-    property <bool> renaming: CardEdit.key == "\{root.section}:\{root.index}";
+    property <bool> renaming: CardEdit.is-for(root.item.path, root.section);
     property <bool> previewing: PreviewState.ready && PreviewState.key == "\{root.section}:\{root.index}";
     // Every touch area of the card: moving between them keeps the preview going. Also read by
     // CardGrid, which fades a card marked "not interested" until it is pointed at.
@@ -49,7 +50,7 @@ export component RecentCard inherits Rectangle {
     property <float> bar-at: clamp((bar-ta.mouse-x - root.bar-inset) / max(1px, thumb.width - 2 * root.bar-inset), 0, 1);
     gate := PreviewGate {
         hovered: root.hovered;
-        blocked: root.leaving || card-ta.pressed;
+        blocked: root.leaving || card-ta.pressed || root.renaming;
         delay: Theme.preview-delay;
         ask => {
             // A photo has nothing to play (D-112).
@@ -77,7 +78,7 @@ export component RecentCard inherits Rectangle {
     // The whole card (thumbnail and text) opens the video. Ctrl (⌘) held at the press, or a middle
     // click, opens it in a background tab (D-058).
     card-ta := NavTouch {
-        enabled: root.interactive;
+        enabled: root.interactive && !root.renaming;
         intent: true;
         swallow: root.dragging || root.carrying || root.dropped;
         mouse-cursor: root.dragging ? MouseCursor.grabbing : MouseCursor.pointer;
@@ -371,50 +372,12 @@ export component RecentCard inherits Rectangle {
         wrap: no-wrap;
         overflow: elide;
     }
-    if root.renaming: Rectangle {
-        height: 32px;
-        border-radius: Theme.radius-small;
-        border-width: 1.5px;
-        border-color: Theme.accent-ink;
-        background: Theme.field;
-        name-input := TextInput {
-            x: 8px;
-            width: parent.width - 16px;
-            text: CardEdit.text;
-            color: Theme.text;
-            font-size: Theme.font-body;
-            font-weight: 500;
-            single-line: true;
-            vertical-alignment: center;
-            selection-background-color: Theme.accent-ink.transparentize(60%);
-            init => {
-                self.focus();
-                self.select-all();
-            }
-            accepted => {
-                CardEdit.key = "";
-                CardEdit.commit(root.section, root.index, self.text);
-            }
-            key-pressed(e) => {
-                if e.text == Key.Escape {
-                    CardEdit.key = "";
-                    CardEdit.cancel();
-                    return accept;
-                }
-                reject
-            }
-            // Clicking elsewhere keeps what was typed, like a file manager.
-            changed has-focus => {
-                if !self.has-focus && root.renaming {
-                    CardEdit.key = "";
-                    CardEdit.commit(root.section, root.index, self.text);
-                }
-            }
-        }
+    if root.renaming: RenameField {
+        path: root.item.path;
     }
     Text {
-        text: root.item.detail;
-        color: Theme.text-muted;
+        text: root.renaming && CardEdit.error != "" ? CardEdit.error : root.item.detail;
+        color: root.renaming && CardEdit.error != "" ? Theme.danger-text : Theme.text-muted;
         font-size: Theme.font-small;
         overflow: elide;
     }
@@ -436,9 +399,11 @@ export component RelatedRow inherits Rectangle {
     property <string> key: "\{root.section}:\{root.index}";
     property <bool> previewing: PreviewState.ready && PreviewState.key == root.key;
     property <bool> hovered: ta.has-hover;
+    // Its title is being renamed in place (see CardEdit).
+    property <bool> renaming: CardEdit.is-for(root.item.path, root.section);
     gate := PreviewGate {
         hovered: root.hovered;
-        blocked: ta.pressed || VideoDrag.active;
+        blocked: ta.pressed || VideoDrag.active || root.renaming;
         delay: Theme.highlight-delay;
         ask => {
             PreviewState.start-highlights(root.section, root.index, thumb.width, thumb.height);
@@ -472,7 +437,7 @@ export component RelatedRow inherits Rectangle {
         VerticalLayout {
             alignment: center;
             spacing: Theme.gap-xs;
-            Text {
+            if !root.renaming: Text {
                 text: root.item.title;
                 color: Theme.text;
                 font-size: Theme.font-body;
@@ -483,15 +448,19 @@ export component RelatedRow inherits Rectangle {
                 wrap: no-wrap;
                 overflow: elide;
             }
+            if root.renaming: RenameField {
+                path: root.item.path;
+            }
             Text {
-                text: root.item.detail;
-                color: Theme.text-muted;
+                text: root.renaming && CardEdit.error != "" ? CardEdit.error : root.item.detail;
+                color: root.renaming && CardEdit.error != "" ? Theme.danger-text : Theme.text-muted;
                 font-size: Theme.font-small;
                 overflow: elide;
             }
         }
     }
     ta := NavTouch {
+        enabled: !root.renaming;
         intent: true;
         // The release may come before or after the click: a carried row never plays.
         swallow: root.carrying || root.dropped;
@@ -699,9 +668,11 @@ export component SearchRow inherits Rectangle {
 
     property <bool> previewing: PreviewState.ready && PreviewState.key == "-2:\{root.index}";
     property <bool> hovered: ta.has-hover;
+    // Its title is being renamed in place (see CardEdit); a result is a card of the page's grid.
+    property <bool> renaming: CardEdit.is-for(root.item.path, -2);
     PreviewGate {
         hovered: root.hovered;
-        blocked: ta.pressed;
+        blocked: ta.pressed || root.renaming;
         delay: Theme.preview-delay;
         ask => {
             PreviewState.start(-2, root.index, thumb.width, thumb.height);
@@ -720,6 +691,7 @@ export component SearchRow inherits Rectangle {
     animate opacity { duration: Theme.hover; }
 
     ta := NavTouch {
+        enabled: !root.renaming;
         intent: true;
         activated => {
             root.clicked();
@@ -760,7 +732,11 @@ export component SearchRow inherits Rectangle {
             alignment: start;
             padding-top: 4px;
             spacing: Theme.gap-m;
-            Text {
+            if root.renaming: RenameField {
+                path: root.item.path;
+                font-size: Theme.font-title;
+            }
+            if !root.renaming: Text {
                 text: root.item.title;
                 color: Theme.text;
                 font-size: Theme.font-title;
@@ -780,8 +756,8 @@ export component SearchRow inherits Rectangle {
                     colorize: Theme.text-muted;
                 }
                 Text {
-                    text: root.item.detail;
-                    color: Theme.text-muted;
+                    text: root.renaming && CardEdit.error != "" ? CardEdit.error : root.item.detail;
+                    color: root.renaming && CardEdit.error != "" ? Theme.danger-text : Theme.text-muted;
                     font-size: Theme.font-small;
                     vertical-alignment: center;
                     overflow: elide;

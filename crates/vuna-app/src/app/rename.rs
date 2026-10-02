@@ -1,37 +1,47 @@
-//! Renaming a video file from the UI.
+//! Renaming a video or photo file from the UI.
 
 use super::*;
 
 impl App {
+    /// The words for why a rename failed, in the user's language.
+    pub fn rename_error_text(&self, error: &RenameError) -> String {
+        let ui = self.ui();
+        let strings = ui.global::<crate::Strings>();
+        match error {
+            RenameError::Invalid => strings.get_name_invalid().to_string(),
+            RenameError::Reserved => strings.get_name_reserved().to_string(),
+            RenameError::TooLong => strings.get_name_too_long().to_string(),
+            RenameError::Exists => strings.get_name_exists().to_string(),
+            RenameError::Missing => strings.get_rename_missing().to_string(),
+            RenameError::Denied => strings.get_rename_denied().to_string(),
+            RenameError::Io(e) => e.clone(),
+        }
+    }
+
     /// [`App::rename_file`], telling the user in the center of the window when it can't be done.
     /// True when the file was renamed.
     pub fn rename_file_or_explain(&mut self, old: &Path, new_name: &str) -> bool {
         match self.rename_file(old, new_name) {
             Ok(_) => true,
             Err(e) => {
-                let ui = self.ui();
-                let strings = ui.global::<crate::Strings>();
-                let message = match e {
-                    RenameError::Invalid => strings.get_name_invalid().to_string(),
-                    RenameError::Exists => strings.get_name_exists().to_string(),
-                    RenameError::Io(e) => e,
-                };
+                let message = self.rename_error_text(&e);
                 self.note_error(message);
                 false
             }
         }
     }
 
-    /// Renames a video file from inside vuna. Tabs showing it keep playing; the library, the
-    /// folder list and Home follow the new name. On Windows an open file can't be renamed, so
-    /// those tabs briefly close the file and reopen it at the same position.
+    /// Renames a video or photo file from inside vuna. Tabs showing it keep playing; the
+    /// library, the folder list and Home follow the new name. On Windows an open file can't be
+    /// renamed, so those tabs briefly close the file and reopen it at the same position.
+    /// A file that already has the new name is never replaced.
     pub fn rename_file(&mut self, old: &Path, new_name: &str) -> Result<PathBuf, RenameError> {
         let new_name = renamed_file_name(old, new_name, cfg!(windows))?;
         let new = old.with_file_name(&new_name);
         if new == old {
             return Ok(new);
         }
-        if new.exists() {
+        if name_taken(old, &new) {
             return Err(RenameError::Exists);
         }
         let holders: Vec<usize> = (0..self.tabs.len())
@@ -64,7 +74,7 @@ impl App {
                     self.tabs[i].apply(PlayerCommand::Pause);
                 }
             }
-            return Err(RenameError::Io(e.to_string()));
+            return Err(RenameError::from_io(&e));
         }
         for &i in &holders {
             let tab = &mut self.tabs[i];
@@ -87,57 +97,164 @@ impl App {
         {
             tracing::warn!("rename_path: {e}");
         }
-        // A playlist being played through keeps the file under its new name.
-        for tab in &mut self.tabs {
-            if let Some(ctx) = &mut tab.context {
-                for p in ctx.paths.iter_mut().filter(|p| *p == old) {
-                    *p = new.clone();
-                }
-            }
-        }
+        self.follow_rename(old, &new);
         // Re-list the folder and refresh Home.
         *self.folder.locked() = None;
         self.refresh_history();
         self.sync();
         Ok(new)
     }
+
+    /// Everything of the window's own that is keyed by the old path moves to the new one.
+    fn follow_rename(&mut self, old: &Path, new: &Path) {
+        // A playlist being played through keeps the file under its new name.
+        for tab in &mut self.tabs {
+            if let Some(ctx) = &mut tab.context {
+                for p in ctx.paths.iter_mut().filter(|p| *p == old) {
+                    *p = new.to_path_buf();
+                }
+            }
+        }
+        for p in self.queue.iter_mut().filter(|p| *p == old) {
+            *p = new.to_path_buf();
+        }
+        for (p, _) in self.closed_tabs.iter_mut().filter(|(p, _)| *p == old) {
+            *p = new.to_path_buf();
+        }
+        if let Some(at) = self.preview_left_at.remove(old) {
+            self.preview_left_at.insert(new.to_path_buf(), at);
+        }
+        // A photo keeps its picture: the one in memory and the one on disk are re-keyed, so the
+        // card shows no placeholder while the thumbnail would be made again.
+        self.view.photos.borrow_mut().renamed(old, new);
+        crate::photo::thumbs::rename_cached(old, new);
+        crate::dupes::get().renamed(old, new);
+    }
 }
+
+/// The longest file name the file systems of the three systems take: 255 bytes on Linux and
+/// macOS, 255 UTF-16 units on Windows.
+const NAME_LIMIT: usize = 255;
+
+/// Names Windows keeps for devices, with or without an extension ("CON.txt" is as bad as "CON").
+const WINDOWS_RESERVED: &[&str] = &[
+    "CON", "PRN", "AUX", "NUL", "COM1", "COM2", "COM3", "COM4", "COM5", "COM6", "COM7", "COM8",
+    "COM9", "LPT1", "LPT2", "LPT3", "LPT4", "LPT5", "LPT6", "LPT7", "LPT8", "LPT9",
+];
 
 /// The file name for renaming `old` to what the user typed. The row shows the name without its
 /// extension, so the original extension is kept unless the typed name already ends in a video
-/// or subtitle extension ("Ep.1 Pilot" keeps ".mp4"; "Ep.1.mkv" is taken as typed).
+/// or subtitle extension ("Ep.1 Pilot" keeps ".mp4"; "Ep.1.mkv" is taken as typed). `windows`
+/// applies the stricter rules of Windows (the caller passes `cfg!(windows)`).
 pub fn renamed_file_name(old: &Path, typed: &str, windows: bool) -> Result<String, RenameError> {
     let typed = typed.trim();
-    if typed.is_empty() || typed == "." || typed == ".." || typed.contains(['/', '\\']) {
+    if typed.is_empty() || typed.contains(['/', '\\', '\0']) || typed.chars().all(|c| c == '.') {
         return Err(RenameError::Invalid);
     }
     if windows && typed.contains([':', '*', '?', '"', '<', '>', '|']) {
         return Err(RenameError::Invalid);
     }
-    let Some(ext) = old.extension().and_then(|e| e.to_str()) else {
-        return Ok(typed.to_owned());
+    if windows && typed.chars().any(char::is_control) {
+        return Err(RenameError::Invalid);
+    }
+    let name = match old.extension().and_then(|e| e.to_str()) {
+        None => typed.to_owned(),
+        Some(ext) => {
+            let has_media_extension = Path::new(typed)
+                .extension()
+                .and_then(|e| e.to_str())
+                .is_some_and(|e| {
+                    crate::folder::kinds::is_media_extension(e)
+                        || SUBTITLE_EXTENSIONS
+                            .iter()
+                            .any(|v| v.eq_ignore_ascii_case(e))
+                });
+            if has_media_extension {
+                typed.to_owned()
+            } else {
+                format!("{typed}.{ext}")
+            }
+        }
     };
-    let has_media_extension = Path::new(typed)
-        .extension()
-        .and_then(|e| e.to_str())
-        .is_some_and(|e| {
-            crate::folder::kinds::is_media_extension(e)
-                || SUBTITLE_EXTENSIONS
-                    .iter()
-                    .any(|v| v.eq_ignore_ascii_case(e))
-        });
-    Ok(if has_media_extension {
-        typed.to_owned()
+    if windows {
+        // Windows drops a trailing dot or space silently, which would name another file.
+        if name.ends_with(['.', ' ']) {
+            return Err(RenameError::Invalid);
+        }
+        let stem = name.split('.').next().unwrap_or_default().trim_end();
+        if WINDOWS_RESERVED
+            .iter()
+            .any(|r| r.eq_ignore_ascii_case(stem))
+        {
+            return Err(RenameError::Reserved);
+        }
+    }
+    let length = if windows {
+        name.encode_utf16().count()
     } else {
-        format!("{typed}.{ext}")
-    })
+        name.len()
+    };
+    if length > NAME_LIMIT {
+        return Err(RenameError::TooLong);
+    }
+    Ok(name)
+}
+
+/// Whether `a` and `b` are one file under two spellings (a rename that only changes the case
+/// of a name on a case-insensitive file system).
+fn is_same_file(a: &Path, b: &Path) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        match (std::fs::symlink_metadata(a), std::fs::symlink_metadata(b)) {
+            (Ok(x), Ok(y)) => x.dev() == y.dev() && x.ino() == y.ino(),
+            _ => false,
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        match (std::fs::canonicalize(a), std::fs::canonicalize(b)) {
+            (Ok(x), Ok(y)) => x == y,
+            _ => false,
+        }
+    }
+}
+
+/// Whether the name `new` is taken in its folder by something that is not `old` itself. A file
+/// is never overwritten; a dangling symbolic link counts as taken. Only a change of letter case
+/// that leads back to the same file passes (a case-insensitive file system).
+fn name_taken(old: &Path, new: &Path) -> bool {
+    if std::fs::symlink_metadata(new).is_err() {
+        return false;
+    }
+    let lower = |p: &Path| p.file_name().map(|n| n.to_string_lossy().to_lowercase());
+    !(lower(old) == lower(new) && is_same_file(old, new))
 }
 
 #[derive(Debug)]
 pub enum RenameError {
+    /// Empty, a path, or a character the system doesn't take in a file name.
     Invalid,
+    /// A name Windows keeps for devices.
+    Reserved,
+    TooLong,
     Exists,
+    /// The file is not there any more.
+    Missing,
+    /// The folder or the file may not be changed.
+    Denied,
     Io(String),
+}
+
+impl RenameError {
+    fn from_io(e: &std::io::Error) -> Self {
+        match e.kind() {
+            std::io::ErrorKind::PermissionDenied => RenameError::Denied,
+            std::io::ErrorKind::NotFound => RenameError::Missing,
+            std::io::ErrorKind::AlreadyExists => RenameError::Exists,
+            _ => RenameError::Io(e.to_string()),
+        }
+    }
 }
 
 #[cfg(test)]
@@ -146,6 +263,10 @@ mod tests {
 
     fn name(old: &str, typed: &str) -> Result<String, RenameError> {
         renamed_file_name(Path::new(old), typed, false)
+    }
+
+    fn win(old: &str, typed: &str) -> Result<String, RenameError> {
+        renamed_file_name(Path::new(old), typed, true)
     }
 
     #[test]
@@ -160,11 +281,12 @@ mod tests {
             "Intro.ja.srt"
         );
         assert_eq!(name("/v/noext", "New name").unwrap(), "New name");
+        assert_eq!(name("/p/a.jpg", "旅行 1日目").unwrap(), "旅行 1日目.jpg");
     }
 
     #[test]
     fn rename_rejects_paths_and_empty_names() {
-        for bad in ["", "   ", ".", "..", "a/b", "a\\b"] {
+        for bad in ["", "   ", ".", "..", "...", "a/b", "a\\b", "a\0b"] {
             assert!(
                 matches!(name("/v/a.mp4", bad), Err(RenameError::Invalid)),
                 "{bad:?}"
@@ -175,5 +297,112 @@ mod tests {
             Err(RenameError::Invalid)
         ));
         assert!(renamed_file_name(Path::new("/v/a.mp4"), "a:b", false).is_ok());
+    }
+
+    #[test]
+    fn windows_refuses_what_it_cannot_store() {
+        for bad in ["a*b", "a?b", "a\"b", "a<b", "a>b", "a|b", "tab\there"] {
+            assert!(
+                matches!(win("C:/v/a.mp4", bad), Err(RenameError::Invalid)),
+                "{bad:?}"
+            );
+        }
+        // The same names are fine elsewhere.
+        assert!(name("/v/a.mp4", "a*b").is_ok());
+        assert!(name("/v/a.mp4", "a?b").is_ok());
+    }
+
+    #[test]
+    fn windows_device_names_are_reserved_with_any_extension() {
+        for bad in ["CON", "con", "Nul", "aux.txt", "COM1", "lpt9", "PRN.mp4"] {
+            assert!(
+                matches!(win("C:/v/a.mp4", bad), Err(RenameError::Reserved)),
+                "{bad:?}"
+            );
+        }
+        // Only the whole first part counts.
+        for ok in ["CONSOLE", "COM10", "my con", "LPT0", "A.CON"] {
+            assert!(win("C:/v/a.mp4", ok).is_ok(), "{ok:?}");
+        }
+        assert!(name("/v/a.mp4", "CON").is_ok());
+    }
+
+    #[test]
+    fn windows_does_not_take_a_trailing_dot_or_space() {
+        // A file without an extension has nothing appended after the typed name.
+        assert!(matches!(win("C:/v/a", "name."), Err(RenameError::Invalid)));
+        assert!(win("C:/v/a.mp4", "name.").is_ok());
+        assert!(name("/v/a", "name.").is_ok());
+    }
+
+    #[test]
+    fn a_name_has_a_length_limit_in_the_unit_of_the_system() {
+        // 251 letters and ".mp4" make 255 bytes.
+        assert!(name("/v/a.mp4", &"a".repeat(251)).is_ok());
+        assert!(matches!(
+            name("/v/a.mp4", &"a".repeat(252)),
+            Err(RenameError::TooLong)
+        ));
+        // 90 characters of 3 bytes: 274 bytes with the extension, 94 units on Windows.
+        let japanese = "あ".repeat(90);
+        assert!(matches!(
+            name("/v/a.mp4", &japanese),
+            Err(RenameError::TooLong)
+        ));
+        assert!(win("C:/v/a.mp4", &japanese).is_ok());
+    }
+
+    #[test]
+    fn a_taken_name_is_never_overwritten() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let (a, b) = (dir.join("a.mp4"), dir.join("b.mp4"));
+        std::fs::write(&a, "a").unwrap();
+        std::fs::write(&b, "b").unwrap();
+        assert!(name_taken(&a, &b));
+        assert!(!name_taken(&a, &dir.join("c.mp4")));
+        // A dangling link holds its name too.
+        #[cfg(unix)]
+        {
+            let link = dir.join("link.mp4");
+            std::os::unix::fs::symlink(dir.join("nowhere.mp4"), &link).unwrap();
+            assert!(name_taken(&a, &link));
+        }
+    }
+
+    #[test]
+    fn only_a_case_change_of_the_same_file_may_pass() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let (a, upper) = (dir.join("a.mp4"), dir.join("A.MP4"));
+        std::fs::write(&a, "a").unwrap();
+        // Where the file system folds case, "A.MP4" is the file itself and may be renamed to;
+        // where it does not, the name is simply free.
+        assert!(!name_taken(&a, &upper));
+        // Two files whose names differ only in case are two files (a case-sensitive system).
+        if std::fs::write(&upper, "u").is_ok() && std::fs::read_to_string(&a).unwrap() == "a" {
+            assert!(name_taken(&a, &upper));
+        }
+    }
+
+    #[test]
+    fn io_errors_are_told_apart() {
+        use std::io::{Error, ErrorKind};
+        assert!(matches!(
+            RenameError::from_io(&Error::from(ErrorKind::PermissionDenied)),
+            RenameError::Denied
+        ));
+        assert!(matches!(
+            RenameError::from_io(&Error::from(ErrorKind::NotFound)),
+            RenameError::Missing
+        ));
+        assert!(matches!(
+            RenameError::from_io(&Error::from(ErrorKind::AlreadyExists)),
+            RenameError::Exists
+        ));
+        assert!(matches!(
+            RenameError::from_io(&Error::other("boom")),
+            RenameError::Io(_)
+        ));
     }
 }

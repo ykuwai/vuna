@@ -11,6 +11,7 @@ export struct RecentItem {
     dimmed: bool,     // marked "not interested" (D-034): faded until pointed at
     copies: int,      // 2 or more: the same file is in that many places (D-069)
     kind: int,        // 0 a video, 1 a photo (D-112)
+    path: string,     // the file, which tells a card being renamed in place from the others
     badge: string,    // a photo's format where it is worth saying: "GIF", "HEIC"
     ext: string,      // a photo's extension, shown on the tile while it has no picture
 }

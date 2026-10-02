@@ -281,6 +281,32 @@ impl Dupes {
         i.groups = Arc::new(groups);
     }
 
+    /// A file was renamed: the copies that were it follow, so the page does not offer a path
+    /// that is gone.
+    pub fn renamed(&self, old: &Path, new: &Path) {
+        let mut i = self.inner.locked();
+        let holds = |g: &GroupView| {
+            g.group
+                .copies
+                .iter()
+                .any(|c| c.path == old || c.aliases.iter().any(|a| a == old))
+        };
+        if !i.groups.iter().any(holds) {
+            return;
+        }
+        let mut groups: Vec<GroupView> = i.groups.iter().cloned().collect();
+        for c in groups.iter_mut().flat_map(|g| g.group.copies.iter_mut()) {
+            if c.path == old {
+                c.path = new.to_path_buf();
+            }
+            for a in c.aliases.iter_mut().filter(|a| *a == old) {
+                *a = new.to_path_buf();
+            }
+        }
+        i.index = Arc::new(Index::build(&groups));
+        i.groups = Arc::new(groups);
+    }
+
     fn run(&'static self, lib: &Library, notify: &Notify) {
         lower_priority();
         loop {

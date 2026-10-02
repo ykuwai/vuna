@@ -26,6 +26,7 @@ mod photos;
 mod playlists;
 mod queue;
 mod rename;
+mod rename_edit;
 mod search;
 mod shortcuts;
 mod sibling_thumbs;
@@ -193,6 +194,8 @@ pub struct App {
     menu_target: Option<menu::Target>,
     /// What text typed into the menu is for (new playlist, rename).
     menu_input: Option<menu::Input>,
+    /// The title of a card or row being renamed in place (see `app/rename_edit.rs`).
+    inline_rename: std::cell::RefCell<Option<rename_edit::InlineRename>>,
     /// Hover previews on Home cards (created on first hover).
     pub(crate) preview: Option<crate::preview::Preview>,
     /// Where each card's preview was left, so hovering it again carries on from there (the
@@ -348,6 +351,7 @@ impl App {
             palette: Default::default(),
             menu_target: None,
             menu_input: None,
+            inline_rename: Default::default(),
             preview: None,
             preview_left_at: Default::default(),
             showing_home: with_home,

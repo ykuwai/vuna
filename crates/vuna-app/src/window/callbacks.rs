@@ -277,23 +277,29 @@ pub(super) fn home_pages(ui: &AppWindow, app: &Rc<RefCell<App>>) {
             a.open_card(section, i as usize);
         }
     );
-    let a = app.clone();
     let edit = ui.global::<CardEdit>();
-    edit.on_commit(move |section, index, name| {
-        let mut app = a.borrow_mut();
-        let ui = app.ui();
-        if let Some(path) =
-            Section::from_i32(section).and_then(|section| app.home_video(section, index as usize))
-            && app.rename_file_or_explain(&path, &name)
-        {
-            app.refresh_history();
-        }
-        ui.invoke_focus_keys();
+    let a = app.clone();
+    edit.on_commit(move |path, name| {
+        a.borrow_mut()
+            .commit_inline_rename(std::path::Path::new(path.as_str()), &name);
     });
+    // Esc hands the keyboard back to the player; the keyboard having gone elsewhere does not
+    // take it back from there. The window may be inside a call of ours when the field lets go
+    // of the focus, so it never waits for the app.
+    let a = app.clone();
     let weak = ui.as_weak();
     edit.on_cancel(move || {
+        if let Ok(app) = a.try_borrow() {
+            app.cancel_inline_rename();
+        }
         if let Some(ui) = weak.upgrade() {
             ui.invoke_focus_keys();
+        }
+    });
+    let a = app.clone();
+    edit.on_abandon(move || {
+        if let Ok(app) = a.try_borrow() {
+            app.cancel_inline_rename();
         }
     });
     on!(app, ui.on_drop_settled, |a| a.settle_sidebar_drop());

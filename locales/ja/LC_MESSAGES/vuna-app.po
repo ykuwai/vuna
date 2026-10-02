@@ -172,6 +172,22 @@ msgid "A file with that name already exists"
 msgstr "同じ名前のファイルがすでにあります"
 
 msgctxt "Strings"
+msgid "That name is reserved by the system"
+msgstr "その名前はシステムが予約しています"
+
+msgctxt "Strings"
+msgid "That name is too long"
+msgstr "名前が長すぎます"
+
+msgctxt "Strings"
+msgid "The file is no longer there"
+msgstr "ファイルが見つかりません"
+
+msgctxt "Strings"
+msgid "You don't have permission to rename this file"
+msgstr "このファイルの名前を変更する権限がありません"
+
+msgctxt "Strings"
 msgid "Copied"
 msgstr "コピーしました"
 
