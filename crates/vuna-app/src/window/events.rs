@@ -165,7 +165,8 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>, id: WindowId, pacer: 
         {
             app.refresh_history();
         }
-        // Ctrl (⌘) + wheel zooms, like a browser. Slint would scroll the page instead.
+        // Ctrl (⌘) + wheel zooms, like a browser (the thumbnails, on a folder page that shows
+        // photos). Slint would scroll the page instead.
         match event {
             E::ModifiersChanged(m) => {
                 zoom_modifier.set(m.state().control_key() || m.state().super_key())
@@ -176,9 +177,9 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>, id: WindowId, pacer: 
                     winit::event::MouseScrollDelta::PixelDelta(p) => p.y,
                 };
                 if y != 0.0
-                    && let Ok(app) = app.try_borrow()
+                    && let Ok(mut app) = app.try_borrow_mut()
                 {
-                    app.zoom_step(if y > 0.0 { 1 } else { -1 });
+                    app.zoom_or_thumbs(if y > 0.0 { 1 } else { -1 });
                 }
                 return EventResult::PreventDefault;
             }

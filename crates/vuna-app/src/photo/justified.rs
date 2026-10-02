@@ -68,6 +68,28 @@ pub fn target_height(width: f32) -> f32 {
     (width * 0.18).clamp(150.0, 240.0)
 }
 
+/// The sizes of the rows the user can pick, as multiples of `target_height`. The step in the
+/// preference counts from the usual size (0), so a missing preference is the usual size.
+pub const SCALES: [f32; 9] = [0.6, 0.75, 0.9, 1.0, 1.25, 1.5, 1.8, 2.1, 2.5];
+/// The index in `SCALES` of the usual size.
+pub const USUAL_LEVEL: i32 = 3;
+
+/// The level (an index into `SCALES`) of a preference step, kept within the sizes there are.
+pub fn level_of(step: i32) -> i32 {
+    step.saturating_add(USUAL_LEVEL)
+        .clamp(0, SCALES.len() as i32 - 1)
+}
+
+/// The multiple of the usual row height for a preference step.
+pub fn scale_of(step: i32) -> f32 {
+    SCALES[level_of(step) as usize]
+}
+
+/// The step of the level `level` of `SCALES` (the other way round of `level_of`).
+pub fn step_of_level(level: i32) -> i32 {
+    level.clamp(0, SCALES.len() as i32 - 1) - USUAL_LEVEL
+}
+
 /// One row of cards.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Row {
@@ -110,8 +132,14 @@ pub struct Layout {
 }
 
 impl Layout {
-    /// Lays `items` out in rows that fill `width`.
+    /// Lays `items` out in rows that fill `width`, at the usual height.
+    #[cfg(test)]
     pub fn new(items: &[Item], width: f32) -> Layout {
+        Layout::scaled(items, width, 1.0)
+    }
+
+    /// `new` with rows `scale` times as high as usual.
+    pub fn scaled(items: &[Item], width: f32, scale: f32) -> Layout {
         let mut layout = Layout {
             width,
             ..Layout::default()
@@ -119,7 +147,7 @@ impl Layout {
         if items.is_empty() || width < 1.0 {
             return layout;
         }
-        let target = target_height(width);
+        let target = target_height(width) * scale;
         let mut y = 0.0;
         let mut at = 0;
         while at < items.len() {
@@ -271,6 +299,51 @@ mod tests {
                 let edge = right_edge(&layout, &items, n);
                 assert!((edge - 1000.0).abs() < 0.05, "row {n}: {edge}");
             }
+        }
+    }
+
+    #[test]
+    fn the_steps_are_the_sizes_and_the_usual_one_is_step_zero() {
+        assert_eq!(scale_of(0), 1.0);
+        assert_eq!(scale_of(-3), 0.6);
+        assert_eq!(scale_of(5), 2.5);
+        // A step from a damaged file stays within the sizes there are.
+        assert_eq!(scale_of(i32::MIN), 0.6);
+        assert_eq!(scale_of(i32::MAX), 2.5);
+        for level in 0..SCALES.len() as i32 {
+            assert_eq!(level_of(step_of_level(level)), level);
+        }
+        assert!(SCALES.windows(2).all(|w| w[0] < w[1]));
+    }
+
+    #[test]
+    fn larger_rows_are_taller_and_hold_fewer_cards_and_every_card_still_fits_its_row() {
+        let items = photos(&[1.5, 0.75, 1.78, 1.0].repeat(30));
+        let usual = Layout::new(&items, 1000.0);
+        let mut last_height = usual.height;
+        for scale in [1.25, 1.8, 2.5] {
+            let big = Layout::scaled(&items, 1000.0, scale);
+            // Fewer cards to a row, so more and taller rows.
+            assert!(big.rows.len() >= usual.rows.len(), "{scale}");
+            assert!(big.height > last_height, "{scale}");
+            last_height = big.height;
+            assert!(big.rows[0].h > usual.rows[0].h);
+            for n in 0..big.rows.len() {
+                let edge = right_edge(&big, &items, n);
+                assert!(edge <= 1000.01, "row {n} runs to {edge} at {scale}");
+            }
+        }
+        // Smaller ones are the other way.
+        let small = Layout::scaled(&items, 1000.0, 0.6);
+        assert!(small.rows.len() < usual.rows.len() && small.height < usual.height);
+        assert_eq!(Layout::scaled(&items, 1000.0, 1.0), usual);
+    }
+
+    #[test]
+    fn a_lone_portrait_card_at_the_largest_size_does_not_overflow_a_narrow_width() {
+        let layout = Layout::scaled(&photos(&[0.5, 0.5, 0.5]), 400.0, 2.5);
+        for n in 0..layout.rows.len() {
+            assert!(right_edge(&layout, &photos(&[0.5, 0.5, 0.5]), n) <= 400.01);
         }
     }
 

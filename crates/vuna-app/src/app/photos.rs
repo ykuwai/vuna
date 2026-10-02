@@ -5,6 +5,7 @@
 use super::App;
 use crate::folder::MediaKinds;
 use crate::home::Page;
+use crate::photo::justified;
 use crate::windows;
 
 /// The sidebar tree lists every folder that holds a video or a photo, whatever the chip says.
@@ -33,13 +34,113 @@ impl App {
         windows::each_ui(|ui| ui.set_photo_in_tab(in_tab));
     }
 
+    /// How many times as high as usual the rows of a folder page are (the user's thumbnail
+    /// size, one for every folder).
+    pub fn thumb_scale(&self) -> f32 {
+        justified::scale_of(self.prefs.borrow().thumb_step)
+    }
+
+    /// The thumbnails to ask for are as large as the rows need.
+    fn thumb_edge(&self) -> u32 {
+        crate::photo::thumbs::edge_for(self.thumb_scale())
+    }
+
+    /// The thumbnail size as a level of `justified::SCALES`, for the window's control.
+    pub fn thumb_level(&self) -> i32 {
+        justified::level_of(self.prefs.borrow().thumb_step)
+    }
+
+    /// Whether Ctrl+Plus, Ctrl+Minus and Ctrl+0 change the thumbnails instead of the whole
+    /// window's size: on a folder page that shows photos.
+    pub fn thumb_keys_apply(&self) -> bool {
+        self.showing_home
+            && matches!(self.page, Page::Folder(_))
+            && self.active_media_kinds().has_images()
+    }
+
+    /// The zoom keys and Ctrl with the wheel: the thumbnails where they apply, else the whole
+    /// window.
+    pub fn zoom_or_thumbs(&mut self, dir: i32) {
+        if self.thumb_keys_apply() {
+            self.step_thumbs(dir);
+        } else {
+            self.zoom_step(dir);
+        }
+    }
+
+    /// One step larger (`dir` > 0) or smaller thumbnails.
+    pub fn step_thumbs(&mut self, dir: i32) {
+        self.set_thumb_level(self.thumb_level() + dir.signum());
+    }
+
+    /// The usual thumbnail size again.
+    pub fn reset_thumbs(&mut self) {
+        self.set_thumb_level(justified::USUAL_LEVEL);
+    }
+
+    /// A level of `justified::SCALES` for the thumbnails of every folder page, in every window.
+    pub fn set_thumb_level(&mut self, level: i32) {
+        let step = justified::step_of_level(level);
+        if self.prefs.borrow().thumb_step == step {
+            return;
+        }
+        crate::prefs::update(&self.prefs, |p| p.thumb_step = step);
+        windows::each_ui(|ui| ui.set_thumb_level(justified::level_of(step)));
+        self.thumb_size_changed(true);
+        windows::each_other_app(|app| app.thumb_size_changed(false));
+    }
+
+    /// The rows are laid out again at the new size, the page keeps about the same place in it,
+    /// and thumbnails that are too small for the new rows are asked for again, larger.
+    fn thumb_size_changed(&mut self, keep_place: bool) {
+        let height = |app: &App| app.view.photos.borrow().section.total_height();
+        let before = height(self);
+        self.sync_thumb_scale();
+        crate::view::photo_grid::push_layout(self);
+        let after = height(self);
+        self.request_photo_thumbs();
+        // Only the window the user is in: the others are not looked at now.
+        if keep_place && before > 0.0 && after > 0.0 && self.showing_home {
+            let scroll = self.ui().get_home_scroll();
+            self.view.pending_scroll.set(Some(scroll * after / before));
+            self.sync();
+        }
+    }
+
+    /// Takes the thumbnail size from the settings into the grid and the pictures it holds.
+    fn sync_thumb_scale(&self) {
+        let scale = self.thumb_scale();
+        let mut view = self.view.photos.borrow_mut();
+        view.section.set_scale(scale);
+        let changes = view.set_edge(self.thumb_edge());
+        drop(view);
+        crate::view::photo_grid::apply(&self.ui(), changes);
+    }
+
     /// The media kinds the page being shown is about. A folder page follows the one remembered
     /// chip, whatever its tab or history entry once held; any other page asks its browse tab
     /// (the Library page in the photos scope).
     pub fn active_media_kinds(&self) -> MediaKinds {
-        match self.page {
+        self.with_home(|home| self.media_kinds_with(home))
+    }
+
+    /// `active_media_kinds` for a caller that already holds the page's data. A folder page
+    /// shows the kinds its folder holds when that is one kind (the chip only decides in a mixed
+    /// folder), once the folder was read.
+    pub fn media_kinds_with(&self, home: &crate::home::HomeData) -> MediaKinds {
+        match &self.page {
+            Page::Folder(_) if home.page == self.page => self.media_filter().shown_in(home.present),
             Page::Folder(_) => self.media_filter(),
             _ => self.requested_kinds(),
+        }
+    }
+
+    /// The kinds the folder page holds directly, which decides which chips are offered (none
+    /// until it was read).
+    pub fn folder_present(&self, home: &crate::home::HomeData) -> MediaKinds {
+        match &self.page {
+            Page::Folder(_) if home.page == self.page => home.present,
+            _ => MediaKinds::NONE,
         }
     }
 
@@ -131,11 +232,13 @@ impl App {
         let opted = self.saved_dirs();
         let allowed =
             |p: &std::path::Path| crate::volumes::allowed_on_page(p, &opted, page_dir.as_deref());
-        let held = |p: &std::path::Path| self.view.photos.borrow_mut().holds(p);
+        let edge = self.thumb_edge();
+        let held = |p: &std::path::Path| self.view.photos.borrow_mut().holds(p, edge);
         let gate = crate::photo::Gate {
             allowed: &allowed,
             removable: &crate::volumes::is_removable_path,
             held: &held,
+            edge,
         };
         self.with_home(|home| crate::photo::plan_requests(&home.page_videos, visible, &gate))
     }
@@ -143,6 +246,7 @@ impl App {
     /// The folder page's grid is `width` wide and the window's top edge is `above` below its top
     /// edge: the tiles for what is near the window are given to it.
     pub fn place_grid(&self, width: f32, above: f32, height: f32) {
+        self.sync_thumb_scale();
         self.view
             .photos
             .borrow_mut()
@@ -158,6 +262,7 @@ impl App {
             let shown = home.page_videos.len() - hidden;
             crate::view::photo_grid::layout_items(&home.page_videos, shown, self.photo_names())
         });
+        self.sync_thumb_scale();
         self.view.photos.borrow_mut().section.set_items(items);
         crate::view::photo_grid::push_layout(self);
     }

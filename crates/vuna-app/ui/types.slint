@@ -59,6 +59,7 @@ export struct FolderTile {
     detail: string,      // "3 folders" when it holds both
     thumb: image,        // its first video
     has-thumb: bool,
+    photo: bool,         // the cover is a photo: shown whole, never cropped
 }
 
 // One step of a folder page's breadcrumb. `index` -1 is the "…" standing for hidden steps.

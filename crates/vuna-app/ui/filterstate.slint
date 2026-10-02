@@ -39,6 +39,7 @@ export global FilterState {
     // ---- the popovers ----
     in-out property <bool> open;                // the filter panel
     in-out property <bool> sort-open;           // the sort menu
+    in-out property <bool> folder-sort-open;    // the folder page's order menu
     // The button that opened it, in window coordinates.
     in-out property <length> anchor-x;
     in-out property <length> anchor-y;
@@ -69,9 +70,10 @@ export global FilterState {
     }
 
     public function close-all() {
-        if root.open || root.sort-open {
+        if root.open || root.sort-open || root.folder-sort-open {
             root.open = false;
             root.sort-open = false;
+            root.folder-sort-open = false;
             root.folder-query = "";
             root.closed();
         }

@@ -29,11 +29,17 @@ impl App {
         };
         let sort = self.folder_sort();
         let tree = self.tree_children.clone();
-        let (tidy, kinds) = (self.tidy_folders(), self.active_media_kinds());
+        // The chip's choice; the load decides what the folder really shows (`MediaKinds::shown_in`).
+        let kinds = match &page {
+            crate::home::Page::Folder(_) => self.media_filter(),
+            _ => self.active_media_kinds(),
+        };
+        let tidy = self.tidy_folders();
         let scan_dir = self.photo_scan_dir.clone();
-        // Only a folder page that shows photos has a scan to keep going.
+        // Only a folder page has a scan to keep going (and only one that shows photos lists
+        // any photo the library does not know).
         *scan_dir.locked() = match &page {
-            crate::home::Page::Folder(dir) if kinds.has_images() => Some(dir.clone()),
+            crate::home::Page::Folder(dir) => Some(dir.clone()),
             _ => None,
         };
         // Only the newest refresh may write: an older one finishing late would bring back what
@@ -42,7 +48,7 @@ impl App {
         let current = self.home_gen.clone();
         let latest = move || current.load(Ordering::Acquire) == generation;
         crate::spawn::named("vuna-home-load", move || {
-            let mut data = load_page(&lib, &page, sort, tidy, kinds);
+            let mut data = crate::home::HomeData::load(&lib, &page, sort, tidy, kinds);
             // Whether saved folders have subfolders decides their chevron in the sidebar. Only
             // listed, not searched: a folder nobody opened is not crawled.
             let opted: Vec<PathBuf> = data.saved.iter().map(|(p, _)| p.clone()).collect();
@@ -114,7 +120,7 @@ impl App {
             });
             if pruned > 0 {
                 tracing::info!("forgot {pruned} paths recorded for the wrong media");
-                let mut again = load_page(&lib, &page, sort, tidy, kinds);
+                let mut again = crate::home::HomeData::load(&lib, &page, sort, tidy, kinds);
                 let mut home = slot.locked();
                 if !latest() {
                     return;
@@ -140,6 +146,7 @@ impl App {
                     path: entry.path.clone(),
                     size: entry.photo.size,
                     mtime: entry.photo.mtime(),
+                    edge: crate::photo::thumbs::LONG_EDGE,
                     show: false,
                 };
                 let png = {
@@ -622,25 +629,6 @@ impl App {
         self.remember_folder(dir);
         self.show_page(crate::home::Page::Folder(dir.to_path_buf()));
     }
-}
-
-/// `HomeData::load`, and for a folder page that shows only videos, the number of photos in the
-/// folder for the hint (one directory read by name; the media tree's
-/// bounded search is not involved).
-fn load_page(
-    lib: &Library,
-    page: &crate::home::Page,
-    sort: crate::home::FolderSort,
-    tidy: bool,
-    kinds: crate::folder::MediaKinds,
-) -> crate::home::HomeData {
-    let mut data = crate::home::HomeData::load(lib, page, sort, tidy, kinds);
-    if let crate::home::Page::Folder(dir) = page
-        && !kinds.has_images()
-    {
-        data.photo_hint = crate::photo::scan::count_photos(dir);
-    }
-    data
 }
 
 /// Hands the photos of `dir` that the library has no record of to the scan thread.

@@ -21,6 +21,19 @@ use vuna_image::{CancelToken, DecodeOptions, Fit, ThumbSpec};
 /// The long side of a thumbnail. The cache's name carries it, so a thumbnail of another size
 /// (the earlier 16:9 cuts live in `photo-thumbs`) is never taken for one of these.
 pub const LONG_EDGE: u32 = 480;
+/// The long side for the larger sizes of the folder page's rows (see [`edge_for`]).
+pub const LONG_EDGE_LARGE: u32 = 960;
+
+/// The long side of the thumbnails to ask for when the rows are `scale` times their usual
+/// height: the usual one up to a quarter larger (a 3:2 photo in a 300 px row is 450 px wide), the
+/// large one beyond, where 480 would be stretched.
+pub fn edge_for(scale: f32) -> u32 {
+    if scale <= 1.25 {
+        LONG_EDGE
+    } else {
+        LONG_EDGE_LARGE
+    }
+}
 pub const QUALITY: u8 = 85;
 
 /// Threads that make thumbnails for one window.
@@ -36,9 +49,14 @@ const GROUND: [u8; 3] = [214, 214, 214];
 
 /// The thumbnail's cut (see `vuna_image::ThumbSpec`).
 pub fn spec() -> ThumbSpec {
+    spec_at(LONG_EDGE)
+}
+
+/// `spec` for a thumbnail of long side `edge`.
+pub fn spec_at(edge: u32) -> ThumbSpec {
     ThumbSpec {
-        width: LONG_EDGE,
-        height_max: LONG_EDGE,
+        width: edge,
+        height_max: edge,
         quality: QUALITY,
         fit: Fit::Contain,
         background: GROUND,
@@ -52,8 +70,14 @@ pub fn cache_dir() -> Option<PathBuf> {
 }
 
 /// The name of the thumbnail of a photo as it was listed.
+#[cfg(test)]
 pub fn cache_name(path: &Path, size: u64, mtime: SystemTime) -> String {
-    vuna_image::thumb_key(path, size, mtime, LONG_EDGE)
+    cache_name_at(path, size, mtime, LONG_EDGE)
+}
+
+/// `cache_name` for a thumbnail of long side `edge`.
+pub fn cache_name_at(path: &Path, size: u64, mtime: SystemTime, edge: u32) -> String {
+    vuna_image::thumb_key(path, size, mtime, edge)
 }
 
 /// One photo to make a thumbnail for.
@@ -63,6 +87,8 @@ pub struct Request {
     /// The file as the folder listing saw it (the cache name depends on both).
     pub size: u64,
     pub mtime: SystemTime,
+    /// The long side asked for (`LONG_EDGE` or `LONG_EDGE_LARGE`).
+    pub edge: u32,
     /// The picture is wanted on screen (it is sent back); otherwise it is only made into the
     /// disk cache, for later.
     pub show: bool,
@@ -79,6 +105,9 @@ pub struct Pixels {
 pub struct Delivery {
     pub path: PathBuf,
     pub image: slint::SharedPixelBuffer<slint::Rgba8Pixel>,
+    /// The long side that was asked for (what the window needs to know to ask again for a
+    /// larger one).
+    pub edge: u32,
     /// The camera's small embedded picture, to be replaced by the real thumbnail.
     pub placeholder: bool,
 }
@@ -132,7 +161,7 @@ pub fn render(
     dir: &Path,
     cancel: Option<&CancelToken>,
 ) -> Result<Option<Pixels>, Failure> {
-    let file = dir.join(cache_name(&req.path, req.size, req.mtime));
+    let file = dir.join(cache_name_at(&req.path, req.size, req.mtime, req.edge));
     if file.is_file() {
         if !req.show {
             return Ok(None);
@@ -143,7 +172,7 @@ pub fn render(
     }
     let spec = ThumbSpec {
         cancel: cancel.cloned(),
-        ..spec()
+        ..spec_at(req.edge)
     };
     let thumb = vuna_image::thumbnail(&req.path, &spec).map_err(|e| match e {
         vuna_image::Error::Cancelled => Failure::Cancelled,
@@ -164,7 +193,8 @@ pub fn render(
 /// photo's thumbnail (which is made, and cached, on the way), so the tile shows it like the
 /// picture of a video. `None` if the photo cannot be read as a picture. Blocking.
 pub fn cover_png(req: &Request) -> Option<PathBuf> {
-    let name = cache_name(req.path.as_path(), req.size, req.mtime).replace(".jpg", ".png");
+    let name =
+        cache_name_at(req.path.as_path(), req.size, req.mtime, req.edge).replace(".jpg", ".png");
     let file = crate::png_cache::dir("photo-covers")?.join(name);
     if file.is_file() {
         return Some(file);
@@ -183,7 +213,7 @@ pub fn cover_png(req: &Request) -> Option<PathBuf> {
 pub fn placeholder(req: &Request, dir: &Path) -> Option<Pixels> {
     if !req.show
         || dir
-            .join(cache_name(&req.path, req.size, req.mtime))
+            .join(cache_name_at(&req.path, req.size, req.mtime, req.edge))
             .is_file()
     {
         return None;
@@ -424,6 +454,7 @@ fn deliver(shared: &Shared, req: &Request, p: Pixels, placeholder: bool) {
     shared.inbox.push(Delivery {
         path: req.path.clone(),
         image,
+        edge: if placeholder { 0 } else { req.edge },
         placeholder,
     });
     if !shared.inbox.dirty.swap(true, Ordering::AcqRel) {
@@ -505,6 +536,26 @@ impl<V> Lru<V> {
         out
     }
 
+    /// Changes the bound. Returns the paths pushed out to stay within it, least recently used
+    /// first.
+    pub fn set_cap(&mut self, cap: usize) -> Vec<PathBuf> {
+        self.cap = cap.max(1);
+        let mut out = Vec::new();
+        while self.items.len() > self.cap {
+            let Some(oldest) = self
+                .items
+                .iter()
+                .min_by_key(|(_, (_, used))| *used)
+                .map(|(p, _)| p.clone())
+            else {
+                break;
+            };
+            self.items.remove(&oldest);
+            out.push(oldest);
+        }
+        out
+    }
+
     #[cfg(test)]
     pub fn remove(&mut self, path: &Path) -> Option<V> {
         self.items.remove(path).map(|e| e.0)
@@ -524,8 +575,39 @@ mod tests {
             path: PathBuf::from(format!("/p/{name}")),
             size: 10,
             mtime: SystemTime::UNIX_EPOCH,
+            edge: LONG_EDGE,
             show,
         }
+    }
+
+    #[test]
+    fn rows_up_to_a_quarter_larger_use_the_usual_thumbnails_and_larger_ones_the_large() {
+        assert_eq!(edge_for(0.6), LONG_EDGE);
+        assert_eq!(edge_for(1.0), LONG_EDGE);
+        assert_eq!(edge_for(1.25), LONG_EDGE);
+        assert_eq!(edge_for(1.5), LONG_EDGE_LARGE);
+        assert_eq!(edge_for(2.5), LONG_EDGE_LARGE);
+        // Each size has its own file in the cache.
+        let t = SystemTime::UNIX_EPOCH;
+        let p = Path::new("/p/a.jpg");
+        assert_ne!(
+            cache_name_at(p, 1, t, LONG_EDGE),
+            cache_name_at(p, 1, t, LONG_EDGE_LARGE)
+        );
+        assert_eq!(cache_name_at(p, 1, t, LONG_EDGE), cache_name(p, 1, t));
+    }
+
+    #[test]
+    fn a_smaller_bound_lets_the_least_recently_used_go() {
+        let mut lru = Lru::new(4);
+        for name in ["a", "b", "c", "d"] {
+            lru.insert(PathBuf::from(name), ());
+        }
+        lru.touch(Path::new("a"));
+        let gone = lru.set_cap(2);
+        assert_eq!(gone, [PathBuf::from("b"), PathBuf::from("c")]);
+        assert!(lru.contains(Path::new("a")) && lru.contains(Path::new("d")));
+        assert!(lru.set_cap(9).is_empty());
     }
 
     #[test]
@@ -622,6 +704,7 @@ mod tests {
             path: path.to_path_buf(),
             size: meta.len(),
             mtime: meta.modified().unwrap(),
+            edge: LONG_EDGE,
             show,
         }
     }

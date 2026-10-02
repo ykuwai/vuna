@@ -142,6 +142,18 @@ impl MediaKinds {
             .find(|k| k.0 == bits)
     }
 
+    /// What a folder page shows, given the chip choice `self` and the kinds the folder holds
+    /// directly (`present`). A folder that holds only one kind shows that kind whatever the
+    /// chip says, so a stored choice never empties it; a mixed folder (and one with nothing of
+    /// either kind) follows the chip.
+    pub fn shown_in(self, present: MediaKinds) -> MediaKinds {
+        if present == MediaKinds::VIDEO || present == MediaKinds::IMAGE {
+            present
+        } else {
+            self
+        }
+    }
+
     /// The extensions of these kinds, for a file dialog's filter.
     pub fn extensions(self) -> Vec<&'static str> {
         MediaKind::real()
@@ -190,6 +202,18 @@ mod tests {
 
     fn kind(name: &str) -> Option<MediaKind> {
         MediaKind::of(Path::new(name))
+    }
+
+    #[test]
+    fn a_single_kind_folder_ignores_the_chip() {
+        let (v, i, all) = (MediaKinds::VIDEO, MediaKinds::IMAGE, MediaKinds::ALL_VISUAL);
+        for chip in [v, i, all] {
+            assert_eq!(chip.shown_in(v), v);
+            assert_eq!(chip.shown_in(i), i);
+            // Mixed or empty: the chip decides.
+            assert_eq!(chip.shown_in(all), chip);
+            assert_eq!(chip.shown_in(MediaKinds::NONE), chip);
+        }
     }
 
     #[test]

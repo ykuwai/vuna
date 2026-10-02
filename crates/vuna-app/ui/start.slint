@@ -12,6 +12,8 @@ import { GhostButton, LinkButton, OpenButton } from "pageparts.slint";
 import { FolderPage } from "folderpage.slint";
 import { HomePage } from "homepage.slint";
 import { LibraryPage } from "librarypage.slint";
+import { FolderSortOverlay } from "listtoolbar.slint";
+import { FilterState } from "filterstate.slint";
 import { PhotoFoldersPage } from "photopages.slint";
 import { ListPage } from "listpage.slint";
 import { SearchPage } from "searchpage.slint";
@@ -25,7 +27,13 @@ export component StartScreen inherits Rectangle {
     in property <bool> search-active;
     // Folder page: the videos' order (home::FolderSort::ALL), and a chip picked.
     in property <int> folder-sort;
+    in property <int> folder-base-sort;
     callback sort-folder(int);
+    callback toggle-folder-shuffle;
+    // The size of the folder page's thumbnails (a level, 0 the smallest).
+    in property <int> thumb-level: 3;
+    callback set-thumb-level(int);
+    in property <int> folder-present;
     // Photos (D-111, D-112): see FolderPage.
     in property <bool> photo-names;
     callback toggle-photo-names;
@@ -171,6 +179,9 @@ export component StartScreen inherits Rectangle {
     }
 
     background: Theme.bg;
+    changed page => {
+        FilterState.folder-sort-open = false;
+    }
 
     HorizontalLayout {
         // ---- content ----
@@ -400,8 +411,14 @@ export component StartScreen inherits Rectangle {
                     page-hidden: root.page-hidden;
                     page-hidden-open <=> root.page-hidden-open;
                     folder-sort: root.folder-sort;
-                    sort-folder(i) => {
-                        root.sort-folder(i);
+                    folder-base-sort: root.folder-base-sort;
+                    toggle-shuffle => {
+                        root.toggle-folder-shuffle();
+                    }
+                    folder-present: root.folder-present;
+                    thumb-level: root.thumb-level;
+                    set-thumb-level(l) => {
+                        root.set-thumb-level(l);
                     }
                     photo-names: root.photo-names;
                     toggle-photo-names => {
@@ -503,5 +520,15 @@ export component StartScreen inherits Rectangle {
     if root.page == 6 && (FilterState.open || FilterState.sort-open): FilterOverlay {
         width: root.width;
         height: root.height;
+    }
+    // The folder page's order menu: only the orders that mean something for what is listed.
+    if root.page == 2 && FilterState.folder-sort-open: FolderSortOverlay {
+        width: root.width;
+        height: root.height;
+        current: root.folder-base-sort;
+        options: root.folder-kinds == 1 ? [0, 1, 4, 2, 3] : root.folder-kinds == 2 ? [0, 1, 4, 2, 6] : [0, 1, 4, 2, 3, 6];
+        picked(i) => {
+            root.sort-folder(i);
+        }
     }
 }

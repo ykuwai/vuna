@@ -2608,3 +2608,27 @@ msgstr "閉じる"
 msgctxt "PhotoView"
 msgid "Open in a new tab"
 msgstr "新しいタブで開く"
+
+msgctxt "FolderToolbar"
+msgid "Change the order"
+msgstr "並べ替え"
+
+msgctxt "FolderToolbar"
+msgid "Show the folder in a random order"
+msgstr "順番をランダムにする"
+
+msgctxt "FolderToolbar"
+msgid "Smaller thumbnails"
+msgstr "サムネイルを小さくする"
+
+msgctxt "FolderToolbar"
+msgid "Larger thumbnails"
+msgstr "サムネイルを大きくする"
+
+msgctxt "FolderToolbar"
+msgid "Thumbnail size"
+msgstr "サムネイルの大きさ"
+
+msgctxt "FolderToolbar"
+msgid "Show file names"
+msgstr "ファイル名を表示"

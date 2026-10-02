@@ -141,13 +141,13 @@ impl FolderSort {
     ];
 
     /// The sort a page of `kinds` really uses. Date taken means the newest first for videos,
-    /// so where there are no photos it is that order (and its chip, which is not shown there,
-    /// is not lit).
+    /// so where there are no photos it is that order, and a page of photos has no lengths to
+    /// order by, so there it is the newest first too (their options are not offered there).
     pub fn within(self, kinds: crate::folder::MediaKinds) -> FolderSort {
-        if self == FolderSort::Taken && !kinds.has_images() {
-            FolderSort::Newest
-        } else {
-            self
+        match self {
+            FolderSort::Taken if !kinds.has_images() => FolderSort::Newest,
+            FolderSort::Length if !kinds.has_videos() => FolderSort::Newest,
+            other => other,
         }
     }
 }
@@ -312,6 +312,9 @@ pub struct HomeData {
     /// A folder page that does not show photos: how many there are in the folder (for the hint
     /// that says so). 0 when photos are not handled or there are none.
     pub photo_hint: usize,
+    /// A folder page: the kinds the folder holds directly, by name (none for other pages). The
+    /// chips offer a kind only if it is here.
+    pub present: MediaKinds,
     /// Bumped on every change, so the UI only rebuilds its lists when something changed.
     pub version: u64,
 }
@@ -333,6 +336,35 @@ impl HomeData {
         // Home leaves out what the user marked not interested; the Library page's history
         // strip is a record, so it keeps them, dimmed.
         let history_strip = *page == Page::Library;
+        // A folder page offers, and shows, only the kinds the folder holds (a stored chip choice
+        // never empties a folder of one kind). Its subfolder tiles follow the chip only where
+        // the folder holds both.
+        let (present, kinds, tile_kinds, photo_hint) = match page {
+            Page::Folder(dir) => {
+                let (videos, photos) = crate::photo::scan::census(dir);
+                let present = [
+                    (videos > 0, MediaKinds::VIDEO),
+                    (photos > 0, MediaKinds::IMAGE),
+                ]
+                .into_iter()
+                .filter(|(on, _)| *on)
+                .fold(MediaKinds::NONE, |all, (_, k)| all.union(k));
+                let shown = kinds.shown_in(present);
+                let tiles = if present == MediaKinds::ALL_VISUAL || present.is_empty() {
+                    kinds
+                } else {
+                    MediaKinds::ALL_VISUAL
+                };
+                (
+                    present,
+                    shown,
+                    tiles,
+                    if shown.has_images() { 0 } else { photos },
+                )
+            }
+            _ => (MediaKinds::NONE, kinds, kinds, 0),
+        };
+        let sort = sort.within(kinds);
         let recent = known_entries(
             lib,
             lib.history(RECENT_CARDS * 3 + hidden.media.len(), 0)
@@ -468,7 +500,7 @@ impl HomeData {
                 // bounded, and the whole page has a time budget too (see `media_tree`).
                 let deadline = Instant::now() + PAGE_SCAN_TIME;
                 let removable = crate::volumes::is_removable_path(dir);
-                media_tree::page_entries(dir, tidy, kinds, deadline)
+                media_tree::page_entries(dir, tidy, tile_kinds, deadline)
                     .into_iter()
                     .enumerate()
                     .map(|(n, chain)| {
@@ -493,7 +525,7 @@ impl HomeData {
                             .map(|(p, _)| p)
                             .or(videos.first());
                         // A folder that holds only pictures is covered by its first one.
-                        let (photos, first_photo) = if kinds.has_images() {
+                        let (photos, first_photo) = if tile_kinds.has_images() {
                             crate::photo::scan::photo_summary(&chain.deepest)
                         } else {
                             (0, None)
@@ -533,7 +565,8 @@ impl HomeData {
             search,
             photo_todo,
             photo_dir,
-            photo_hint: 0,
+            photo_hint,
+            present,
             version: 0,
         };
         crate::dupes::annotate(data.all_entries_mut());
@@ -1527,6 +1560,64 @@ mod tests {
     }
 
     #[test]
+    fn a_folder_of_one_kind_shows_that_kind_whatever_the_chip_says() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = canonical(tmp.path());
+        let lib = Library::open(&root.join("library.sqlite3")).unwrap();
+        // Only photos, with the chip on videos: the photos are listed, and the scan has work.
+        let dir = photo_folder(&root, 5, 0);
+        for chip in [MediaKinds::VIDEO, MediaKinds::IMAGE, MediaKinds::ALL_VISUAL] {
+            let data = load_folder(&lib, &dir, FolderSort::Name, chip);
+            assert_eq!(data.present, MediaKinds::IMAGE, "{chip:?}");
+            assert_eq!(names(&data).len(), 5, "{chip:?}");
+            assert!(data.page_videos.iter().all(|e| e.kind == EntryKind::Photo));
+            assert_eq!(data.photo_hint, 0);
+            assert_eq!(data.photo_todo.len(), 5);
+        }
+        // A stored length order has nothing to go by in a folder of photos.
+        let by_length = load_folder(&lib, &dir, FolderSort::Length, MediaKinds::ALL_VISUAL);
+        assert_eq!(names(&by_length).len(), 5);
+        // Only videos, with the chip on photos: the videos are listed.
+        let tmp2 = tempfile::tempdir().unwrap();
+        let root2 = canonical(tmp2.path());
+        let lib2 = Library::open(&root2.join("library.sqlite3")).unwrap();
+        let dir2 = photo_folder(&root2, 0, 3);
+        for chip in [MediaKinds::VIDEO, MediaKinds::IMAGE, MediaKinds::ALL_VISUAL] {
+            let data = load_folder(&lib2, &dir2, FolderSort::Name, chip);
+            assert_eq!(data.present, MediaKinds::VIDEO, "{chip:?}");
+            assert_eq!(names(&data), ["v1.mp4", "v2.mp4", "v3.mp4"], "{chip:?}");
+        }
+        // A folder with both follows the chip, and one with neither is as empty as the chip.
+        let tmp3 = tempfile::tempdir().unwrap();
+        let root3 = canonical(tmp3.path());
+        let lib3 = Library::open(&root3.join("library.sqlite3")).unwrap();
+        let both = photo_folder(&root3, 2, 2);
+        let photos = load_folder(&lib3, &both, FolderSort::Name, MediaKinds::IMAGE);
+        assert_eq!(photos.present, MediaKinds::ALL_VISUAL);
+        assert_eq!(names(&photos), ["p01.jpg", "p02.jpg"]);
+        let empty = root3.join("empty");
+        std::fs::create_dir_all(&empty).unwrap();
+        let none = load_folder(&lib3, &empty, FolderSort::Name, MediaKinds::VIDEO);
+        assert!(none.present.is_empty() && none.page_videos.is_empty());
+    }
+
+    #[test]
+    fn a_folder_of_one_kind_lists_the_subfolders_of_every_kind() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = canonical(tmp.path());
+        let lib = Library::open(&root.join("library.sqlite3")).unwrap();
+        // The folder holds a video of its own and a subfolder that holds only photos.
+        std::fs::write(root.join("own.mp4"), b"x").unwrap();
+        let pics = photo_folder(&root, 3, 0);
+        let page = Page::Folder(root.clone());
+        let data = HomeData::load(&lib, &page, FolderSort::Name, true, MediaKinds::IMAGE);
+        assert_eq!(data.present, MediaKinds::VIDEO);
+        assert_eq!(names(&data), ["own.mp4"]);
+        assert_eq!(data.page_folders.len(), 1);
+        assert_eq!(data.page_folders[0].path, pics);
+    }
+
+    #[test]
     fn a_videos_only_page_the_side_panel_and_the_search_list_no_photo() {
         let tmp = tempfile::tempdir().unwrap();
         let root = canonical(tmp.path());
@@ -1534,7 +1625,9 @@ mod tests {
         let lib = Library::open(&root.join("library.sqlite3")).unwrap();
         let data = load_folder(&lib, &dir, FolderSort::Name, MediaKinds::VIDEO);
         assert_eq!(names(&data), ["v1.mp4", "v2.mp4"]);
-        assert!(data.photo_todo.is_empty() && data.photo_hint == 0);
+        // The hint knows how many photos it leaves out.
+        assert!(data.photo_todo.is_empty() && data.photo_hint == 4);
+        assert_eq!(data.present, MediaKinds::ALL_VISUAL);
         // The side panel's list and the search index know no photo.
         assert!(
             crate::folder::videos_in(&dir)

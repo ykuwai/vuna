@@ -214,6 +214,13 @@ export component AppWindow inherits Window {
     in-out property <string> search-text;
     in-out property <int> search-selected;
     in property <int> folder-sort;
+    in property <int> folder-base-sort;
+    // The kinds the folder holds (1 videos, 2 photos, 3 both), and the size of the folder page's
+    // thumbnails (a level, 0 the smallest).
+    in property <int> folder-present;
+    in-out property <int> thumb-level: 3;
+    callback set-thumb-level(int);
+    callback toggle-folder-shuffle;
     // Photos (D-111, D-112): the kinds the folder page shows (1 videos, 2 photos, 3 both), how
     // many photos a videos-only folder has, whether the cards come from the grid that builds
     // only what is in view, and the Library page in the photos scope.
@@ -254,7 +261,7 @@ export component AppWindow inherits Window {
     // After a window state change the system may have moved the focus away and back: the keys
     // go to the player again, unless a text field or a menu is in use.
     public function refocus-keys() {
-        if !titlebar.search-active && !PaletteState.open && CardEdit.key == "" && root.panel-edit-index < 0 && !FilterState.open && !FilterState.sort-open && !root.menu-open && !root.settings-open {
+        if !titlebar.search-active && !PaletteState.open && CardEdit.key == "" && root.panel-edit-index < 0 && !FilterState.open && !FilterState.sort-open && !FilterState.folder-sort-open && !root.menu-open && !root.settings-open {
             keys.focus();
         }
     }
@@ -269,6 +276,7 @@ export component AppWindow inherits Window {
             // A video came up over the results page: its filter popovers are not open any more.
             FilterState.open = false;
             FilterState.sort-open = false;
+            FilterState.folder-sort-open = false;
         }
     }
     in property <bool> page-folder-saved;
@@ -548,6 +556,15 @@ export component AppWindow inherits Window {
         folder-sort: root.folder-sort;
         sort-folder(i) => {
             root.sort-folder(i);
+        }
+        folder-base-sort: root.folder-base-sort;
+        folder-present: root.folder-present;
+        thumb-level: root.thumb-level;
+        set-thumb-level(l) => {
+            root.set-thumb-level(l);
+        }
+        toggle-folder-shuffle => {
+            root.toggle-folder-shuffle();
         }
         photo-names: root.photo-names;
         toggle-photo-names => {

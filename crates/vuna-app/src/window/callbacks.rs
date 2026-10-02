@@ -394,6 +394,9 @@ pub(super) fn home_pages(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     on!(app, ui.on_sort_folder, |a, i| if let Some(i) = idx(i) {
         a.set_folder_sort(i);
     });
+    on!(app, ui.on_toggle_folder_shuffle, |a| a
+        .toggle_folder_shuffle());
+    on!(app, ui.on_set_thumb_level, |a, l| a.set_thumb_level(l));
     on!(app, ui.on_home_nav, |a, p| a.show_nav(p));
     // The duplicates page (D-069).
     {
