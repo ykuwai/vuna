@@ -286,8 +286,10 @@ impl App {
             if view.range.as_ref() == Some(&range) {
                 return;
             }
+            view.focus.set(&range);
             view.range = Some(range);
         }
+        crate::view::photo_grid::sync_video_pictures(self);
         self.request_photo_thumbs();
     }
 

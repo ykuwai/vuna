@@ -3,11 +3,6 @@
 use super::*;
 use crate::folder::media_tree;
 
-/// How many pictures one refresh makes for files on removable volumes.
-const DEVICE_THUMBS: usize = 60;
-
-/// How often the page is told about lengths found one after another.
-const LENGTH_TICK: Duration = Duration::from_millis(250);
 /// How long one round of listing the sidebar tree may search for media (D-081).
 const TREE_SCAN_TIME: Duration = Duration::from_secs(5);
 
@@ -29,6 +24,10 @@ impl App {
         };
         let sort = self.folder_sort();
         let tree = self.tree_children.clone();
+        let (focus, rows) = {
+            let photos = self.view.photos.borrow();
+            (photos.focus.clone(), photos.rows())
+        };
         // The chip's choice; the load decides what the folder really shows (`MediaKinds::shown_in`).
         let kinds = match &page {
             crate::home::Page::Folder(_) => self.media_filter(),
@@ -53,7 +52,38 @@ impl App {
         let current = self.home_gen.clone();
         let latest = move || current.load(Ordering::Acquire) == generation;
         crate::spawn::named("vuna-home-load", move || {
-            let mut data = crate::home::HomeData::load_with(&lib, &page, sort, tidy, kinds, flat);
+            let loading = Instant::now();
+            // The head of a huge folder first, so the top of the page is not waited for the rest.
+            let mut data = if !flat && matches!(page, crate::home::Page::Folder(_)) {
+                let head = crate::home::HomeData::load_head(&lib, &page, sort, tidy, kinds);
+                if head.partial.is_some() {
+                    tracing::debug!(
+                        entries = head.page_videos.len(),
+                        ms = loading.elapsed().as_millis() as u64,
+                        "page head loaded"
+                    );
+                    {
+                        let mut home = slot.locked();
+                        if !latest() {
+                            return;
+                        }
+                        let mut head = head;
+                        head.version = home.version + 1;
+                        *home = head;
+                    }
+                    notify::tick(&ui);
+                    crate::home::HomeData::load_with(&lib, &page, sort, tidy, kinds, false)
+                } else {
+                    head
+                }
+            } else {
+                crate::home::HomeData::load_with(&lib, &page, sort, tidy, kinds, flat)
+            };
+            tracing::debug!(
+                entries = data.page_videos.len(),
+                ms = loading.elapsed().as_millis() as u64,
+                "page data loaded"
+            );
             // Whether saved folders have subfolders decides their chevron in the sidebar. Only
             // listed, not searched: a folder nobody opened is not crawled.
             let opted: Vec<PathBuf> = data.saved.iter().map(|(p, _)| p.clone()).collect();
@@ -64,22 +94,10 @@ impl App {
                 }
             }
             // Photos get their pictures from the photo thumbnails, and are never fingerprinted.
-            let mut pending: Vec<crate::home::VideoEntry> = data
-                .all_entries_mut()
-                .filter(|e| e.thumbnail.is_none() && e.kind == crate::photo::EntryKind::Video)
-                .map(|e| e.clone())
-                .collect();
-            // Videos whose picture is made already but whose length is not known (never
-            // opened): the length badge needs a look into the file.
-            let mut unmeasured: Vec<PathBuf> = data
-                .all_entries_mut()
-                .filter(|e| {
-                    e.thumbnail.is_some()
-                        && e.duration.is_none()
-                        && e.kind == crate::photo::EntryKind::Video
-                })
-                .map(|e| e.path.clone())
-                .collect();
+            // Videos without a picture, and videos with a picture whose length is not known
+            // (never opened): the length badge needs a look into the file. Each knows its row
+            // in the page's list, so the work can go in the order of the view.
+            let (mut pictures, mut lengths) = crate::folder::background::jobs(&data, false);
             // A folder tile covered by a photo gets its picture from the photo thumbnails.
             let covers: Vec<(usize, crate::home::VideoEntry)> = data
                 .page_folders
@@ -120,23 +138,7 @@ impl App {
                 };
                 scan = found;
                 let home = slot.locked();
-                pending = home
-                    .page_videos
-                    .iter()
-                    .filter(|e| e.thumbnail.is_none() && e.kind == crate::photo::EntryKind::Video)
-                    .take(super::flat::VIDEO_PICTURES)
-                    .cloned()
-                    .collect();
-                unmeasured = home
-                    .page_videos
-                    .iter()
-                    .filter(|e| {
-                        e.thumbnail.is_some()
-                            && e.duration.is_none()
-                            && e.kind == crate::photo::EntryKind::Video
-                    })
-                    .map(|e| e.path.clone())
-                    .collect();
+                (pictures, lengths) = crate::folder::background::jobs(&home, true);
             }
             // The photos the library has no record of yet are read in the background: the page
             // is up already, and a removable volume is read only for the page the user opened.
@@ -149,7 +151,13 @@ impl App {
                     scan,
                     (&opted, page_dir.clone()),
                     (scan_dir.clone(), scan_flat.clone(), flat),
-                    ui.clone(),
+                    ScanLive {
+                        ui: ui.clone(),
+                        slot: slot.clone(),
+                        focus: focus.clone(),
+                        rows: rows.clone(),
+                        sort,
+                    },
                 );
             }
             // Once per run, after Home is up (it stats every recorded path, slow on a network
@@ -172,115 +180,23 @@ impl App {
                 drop(home);
                 notify::tick(&ui);
             }
-            // Thumbnails appear one by one as they are made (cached for next time).
-            let mut on_device = 0usize;
-            for (at, entry) in covers {
-                if !crate::volumes::allowed_on_page(&entry.path, &opted, page_dir.as_deref()) {
-                    continue;
-                }
-                if crate::volumes::is_removable_path(&entry.path) {
-                    on_device += 1;
-                    if on_device > DEVICE_THUMBS {
-                        continue;
-                    }
-                }
-                let request = crate::photo::thumbs::Request {
-                    path: entry.path.clone(),
-                    size: entry.photo.size,
-                    mtime: entry.photo.mtime(),
-                    edge: crate::photo::thumbs::LONG_EDGE,
-                    show: false,
-                };
-                let png = {
-                    let _reading = crate::volumes::read_guard(&entry.path);
-                    crate::photo::thumbs::cover_png(&request)
-                };
-                let Some(png) = png else { continue };
-                {
-                    let mut home = slot.locked();
-                    if !latest() {
-                        return;
-                    }
-                    if let Some(cover) =
-                        home.page_folders.get_mut(at).and_then(|f| f.cover.as_mut())
-                        && cover.path == entry.path
-                    {
-                        cover.thumbnail = Some(png);
-                    }
-                    home.version += 1;
-                }
-                notify::tick(&ui);
-            }
-            let mut shown_at = Instant::now();
-            let last = pending.len().saturating_sub(1);
-            for (n, mut entry) in pending.into_iter().enumerate() {
-                let at_end = n == last;
-                // Not a file on a removable volume the user did not ask for, nor one being
-                // ejected: its fingerprint and thumbnail would read it.
-                if !crate::volumes::allowed_on_page(&entry.path, &opted, page_dir.as_deref()) {
-                    continue;
-                }
-                // A device's page gets about 60 pictures, so a slow medium is not read on and
-                // on (D-082).
-                if crate::volumes::is_removable_path(&entry.path) {
-                    on_device += 1;
-                    if on_device > DEVICE_THUMBS {
-                        continue;
-                    }
-                }
-                crate::home::complete_entry(&lib, &mut entry);
-                {
-                    let mut home = slot.locked();
-                    if !latest() {
-                        return; // another refresh took over
-                    }
-                    for e in home.all_entries_mut().filter(|e| e.path == entry.path) {
-                        *e = entry.clone();
-                    }
-                    home.version += 1;
-                }
-                // Every change rebuilds the cards of the whole list: a tree of thousands is
-                // told a few times a second, and at the end.
-                if !flat || at_end || shown_at.elapsed() >= LENGTH_TICK {
-                    shown_at = Instant::now();
-                    notify::tick(&ui);
-                }
-            }
-            // The lengths come last: the pictures are what a page is waited for.
-            let mut shown = Instant::now();
-            let total = unmeasured.len();
-            for (at, path) in unmeasured.into_iter().enumerate() {
-                if !crate::volumes::allowed_on_page(&path, &opted, page_dir.as_deref()) {
-                    continue;
-                }
-                if crate::volumes::is_removable_path(&path) {
-                    on_device += 1;
-                    if on_device > DEVICE_THUMBS {
-                        continue;
-                    }
-                }
-                let mut entry = crate::home::VideoEntry::bare(&path);
-                if !crate::home::ensure_length(&lib, &mut entry) {
-                    continue;
-                }
-                {
-                    let mut home = slot.locked();
-                    if !latest() {
-                        return;
-                    }
-                    for e in home.all_entries_mut().filter(|e| e.path == path) {
-                        e.duration = entry.duration;
-                    }
-                    home.version += 1;
-                }
-                // Hundreds of files make hundreds of changes: the page is told a few times a
-                // second, and at the end.
-                if at + 1 == total || shown.elapsed() >= LENGTH_TICK {
-                    shown = Instant::now();
-                    notify::tick(&ui);
-                }
-            }
-            notify::tick(&ui);
+            // Thumbnails appear one by one as they are made (cached for next time), in the order
+            // of what the window shows, at the lowest priority.
+            let allowed =
+                |p: &Path| crate::volumes::allowed_on_page(p, &opted, page_dir.as_deref());
+            let tick = || notify::tick(&ui);
+            crate::folder::background::run(crate::folder::background::Work {
+                lib: &lib,
+                slot: &slot,
+                latest: &latest,
+                tick: &tick,
+                allowed: &allowed,
+                focus: &focus,
+                flat,
+                covers,
+                pictures,
+                lengths,
+            });
         });
     }
 
@@ -681,6 +597,19 @@ impl App {
     }
 }
 
+/// What a photo scan needs of the window to go in the order of what it shows and to tell the
+/// page what it found as it goes.
+struct ScanLive {
+    ui: slint::Weak<crate::AppWindow>,
+    slot: std::sync::Arc<std::sync::Mutex<crate::home::HomeData>>,
+    focus: std::sync::Arc<crate::folder::background::Focus>,
+    rows: crate::view::photo_grid::Rows,
+    sort: crate::home::FolderSort,
+}
+
+/// How often the page is given what a scan found so far, at least; it grows with the list.
+const SCAN_TELL: Duration = Duration::from_millis(600);
+
 /// Hands the photos of `dir` that the library has no record of to the scan thread.
 fn submit_photo_scan(
     lib: &std::sync::Arc<Library>,
@@ -692,7 +621,7 @@ fn submit_photo_scan(
         std::sync::Arc<std::sync::atomic::AtomicBool>,
         bool,
     ),
-    ui: slint::Weak<crate::AppWindow>,
+    live: ScanLive,
 ) {
     // `flat`: the files lie anywhere below the folder, and the scan goes on only while the page
     // still lists the folder that way (and a scan of the folder alone, only while it does not).
@@ -700,6 +629,66 @@ fn submit_photo_scan(
     let (files, real) = scan;
     let (opted, page_dir) = (gate.0.to_vec(), gate.1);
     let (dir_now, dir_done) = (dir.to_path_buf(), dir.to_path_buf());
+    let ScanLive {
+        ui,
+        slot,
+        focus,
+        rows,
+        sort,
+    } = live;
+    // The photos the window shows are read first, and each batch is given to the page as it is
+    // written, so their sizes are known without the page being read again. Only a page in the
+    // order of the date taken has to be read again at the end: the order is made of what the
+    // scan finds.
+    let rank = {
+        let rows = rows.clone();
+        let focus = focus.clone();
+        move |path: &Path| -> usize {
+            let row = rows
+                .locked()
+                .get(&crate::view::photo_grid::key_of(path))
+                .copied();
+            row.map_or(usize::MAX / 2, |row| {
+                crate::folder::background::distance(row, focus.get().as_ref())
+            })
+        }
+    };
+    let waiting: std::sync::Arc<std::sync::Mutex<Vec<crate::photo::scan::Scanned>>> =
+        Default::default();
+    // Gives the page what a scan found: the sizes of the photos, and their places laid out again.
+    let tell: std::sync::Arc<dyn Fn(Vec<crate::photo::scan::Scanned>) + Send + Sync> = {
+        let (ui, slot, rows) = (ui.clone(), slot.clone(), rows.clone());
+        std::sync::Arc::new(move |scanned: Vec<crate::photo::scan::Scanned>| {
+            let changed = {
+                let mut home = slot.locked();
+                let rows = rows.locked();
+                let changed = home.apply_scanned(&scanned, |p| {
+                    rows.get(&crate::view::photo_grid::key_of(p)).copied()
+                });
+                if !changed.is_empty() {
+                    home.bump_rows_relayout(changed.clone());
+                }
+                changed
+            };
+            if !changed.is_empty() {
+                notify::tick(&ui);
+            }
+        })
+    };
+    let progress = {
+        let (slot, waiting, tell) = (slot.clone(), waiting.clone(), tell.clone());
+        let mut told = Instant::now();
+        move |found: Vec<crate::photo::scan::Scanned>| {
+            waiting.locked().extend(found);
+            let cards = slot.locked().page_videos.len();
+            let gap = SCAN_TELL.max(crate::folder::background::tick_gap(cards) / 2);
+            if told.elapsed() >= gap {
+                told = Instant::now();
+                tell(std::mem::take(&mut *waiting.locked()));
+            }
+        }
+    };
+    let reread = sort == crate::home::FolderSort::Taken;
     let job = crate::photo::scan::Job {
         lib: lib.clone(),
         dir: real,
@@ -710,8 +699,12 @@ fn submit_photo_scan(
             current_dir.locked().as_deref() == Some(dir_now.as_path())
                 && page_flat.load(std::sync::atomic::Ordering::Acquire) == flat
         }),
+        rank: Some(Box::new(rank)),
+        progress: Some(Box::new(progress)),
         done: Box::new(move |written| {
-            if written == 0 {
+            // What was found since the page was last told.
+            tell(std::mem::take(&mut *waiting.locked()));
+            if written == 0 || !reread {
                 return;
             }
             let dir = dir_done.to_string_lossy().into_owned();

@@ -9,7 +9,7 @@
 //! the library lock while reading a file.
 
 use super::PhotoFacts;
-use crate::folder::{MediaKind, MediaKinds, file_name, natural_cmp};
+use crate::folder::{MediaKind, MediaKinds, file_name, name_cmp, natural_cmp};
 use crate::sync::MutexExt;
 use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
@@ -60,11 +60,60 @@ pub fn read_folder(dir: &Path, want: MediaKinds) -> FolderFiles {
             _ => {}
         }
     }
-    out.videos
-        .sort_by(|a, b| natural_cmp(&file_name(a), &file_name(b)));
-    out.photos
-        .sort_by(|a, b| natural_cmp(&file_name(&a.path), &file_name(&b.path)));
+    out.videos.sort_by(|a, b| name_cmp(a, b));
+    out.photos.sort_by(|a, b| name_cmp(&a.path, &b.path));
     out
+}
+
+/// The first `limit` files of `dir` in name order, of the kinds `want`, when the folder has at
+/// least `from` of them (and `None` when it has fewer: read it whole, with [`read_folder`]). Only
+/// the names of the others are read, none of them is stat-ed, and only those `limit` are sorted
+/// (a selection, not a sort of all). Also gives how many files the folder has of those kinds. So
+/// the top of a folder of a hundred thousand is on the page in a fraction of the time that the
+/// whole of it takes.
+pub fn read_folder_head(
+    dir: &Path,
+    want: MediaKinds,
+    limit: usize,
+    from: usize,
+) -> Option<(FolderFiles, usize)> {
+    let entries = std::fs::read_dir(dir).ok()?;
+    let mut named: Vec<(PathBuf, MediaKind)> = Vec::new();
+    for entry in entries.filter_map(|e| e.ok()) {
+        if !entry.file_type().is_ok_and(|t| t.is_file()) {
+            continue;
+        }
+        let path = entry.path();
+        match MediaKind::of(&path) {
+            Some(MediaKind::Video) if want.has_videos() => named.push((path, MediaKind::Video)),
+            Some(MediaKind::Image) if want.has_images() => named.push((path, MediaKind::Image)),
+            _ => {}
+        }
+    }
+    let total = named.len();
+    if total < from.max(limit + 1) {
+        return None;
+    }
+    named.select_nth_unstable_by(limit - 1, |a, b| name_cmp(&a.0, &b.0));
+    named.truncate(limit);
+    named.sort_by(|a, b| name_cmp(&a.0, &b.0));
+    let mut out = FolderFiles::default();
+    for (path, kind) in named {
+        match kind {
+            MediaKind::Image => {
+                let Ok(meta) = std::fs::metadata(&path) else {
+                    continue;
+                };
+                out.photos.push(PhotoFile {
+                    path,
+                    size: meta.len(),
+                    mtime_ns: vuna_library::mtime_ns(&meta),
+                });
+            }
+            _ => out.videos.push(path),
+        }
+    }
+    Some((out, total))
 }
 
 /// How many photos lie directly in `dir`, by name alone: for the hint a folder page gives about
@@ -139,8 +188,53 @@ pub fn photo_summary(dir: &Path) -> (usize, Option<PhotoFile>) {
 /// (indices into `files`). `rows` are the folder's rows from the library, keyed by file name
 /// here, so the folder may be spelled differently from the library's (its canonical form).
 pub fn join_rows(files: &[PhotoFile], rows: Vec<ImageEntry>) -> (Vec<PhotoFacts>, Vec<usize>) {
-    let by_name: HashMap<String, ImageEntry> =
-        rows.into_iter().map(|r| (file_name(&r.path), r)).collect();
+    join_facts(files, rows.into_iter().map(ImageFacts::from).collect())
+}
+
+/// What a folder listing needs of a library row: not the strings (camera, lens and so on) that
+/// the info panel reads, which for a folder of a hundred thousand are most of its memory.
+pub struct ImageFacts {
+    pub name: String,
+    pub size: u64,
+    pub mtime_ns: i64,
+    pub width: u32,
+    pub height: u32,
+    pub taken: Option<i64>,
+    pub animated: bool,
+}
+
+impl From<ImageEntry> for ImageFacts {
+    fn from(r: ImageEntry) -> Self {
+        ImageFacts {
+            name: file_name(&r.path),
+            size: r.size,
+            mtime_ns: r.mtime_ns,
+            width: r.meta.width,
+            height: r.meta.height,
+            taken: r.meta.taken_unix,
+            animated: r.meta.animated,
+        }
+    }
+}
+
+impl From<vuna_library::ImageFacts> for ImageFacts {
+    fn from(r: vuna_library::ImageFacts) -> Self {
+        ImageFacts {
+            name: r.name,
+            size: r.size,
+            mtime_ns: r.mtime_ns,
+            width: r.width,
+            height: r.height,
+            taken: r.taken_unix,
+            animated: r.animated,
+        }
+    }
+}
+
+/// [`join_rows`] for rows already reduced to what it needs.
+pub fn join_facts(files: &[PhotoFile], rows: Vec<ImageFacts>) -> (Vec<PhotoFacts>, Vec<usize>) {
+    let by_name: HashMap<String, ImageFacts> =
+        rows.into_iter().map(|r| (r.name.clone(), r)).collect();
     let mut todo = Vec::new();
     let facts = files
         .iter()
@@ -149,10 +243,10 @@ pub fn join_rows(files: &[PhotoFile], rows: Vec<ImageEntry>) -> (Vec<PhotoFacts>
             let listed = PhotoFacts::listed(f.size, f.mtime_ns);
             match by_name.get(&file_name(&f.path)) {
                 Some(row) if row.size == f.size && row.mtime_ns == f.mtime_ns => PhotoFacts {
-                    width: row.meta.width,
-                    height: row.meta.height,
-                    taken: row.meta.taken_unix,
-                    animated: row.meta.animated,
+                    width: row.width,
+                    height: row.height,
+                    taken: row.taken,
+                    animated: row.animated,
                     scanned: true,
                     ..listed
                 },
@@ -230,6 +324,7 @@ pub fn scan_files(
 /// [`scan_files`] for files that may lie anywhere below `tree` (a folder page that includes its
 /// subfolders): each record is filed under `real_dir` and the way the file lies below `tree`.
 /// Without a `tree` all the files are directly in the folder `real_dir` stands for.
+#[cfg(test)]
 pub fn scan_files_in(
     lib: &Library,
     real_dir: &Path,
@@ -238,39 +333,128 @@ pub fn scan_files_in(
     keep_going: impl Fn() -> bool,
     allowed: impl Fn(&Path) -> bool,
 ) -> usize {
+    scan_files_with(
+        lib,
+        real_dir,
+        tree,
+        files,
+        keep_going,
+        allowed,
+        &mut Hooks::default(),
+    )
+}
+
+/// What a scan tells the page as it goes, and how it takes its turns.
+#[derive(Default)]
+pub struct Hooks<'a> {
+    /// How urgent a file is (smaller first): the scan takes the next [`BATCH`] files that hold
+    /// the most urgent one, so what the window shows is read first. Without it the files go in
+    /// the order given.
+    pub rank: Option<&'a dyn Fn(&Path) -> usize>,
+    /// Gets what each batch of files turned out to be, once it is written.
+    pub progress: Option<&'a mut dyn FnMut(Vec<Scanned>)>,
+}
+
+/// What the scan found in a file, as the page sees it.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Scanned {
+    /// The file as the listing spells it.
+    pub path: PathBuf,
+    pub facts: PhotoFacts,
+}
+
+/// [`scan_files_in`] with `hooks`.
+pub fn scan_files_with(
+    lib: &Library,
+    real_dir: &Path,
+    tree: Option<&Path>,
+    files: &[PhotoFile],
+    keep_going: impl Fn() -> bool,
+    allowed: impl Fn(&Path) -> bool,
+    hooks: &mut Hooks<'_>,
+) -> usize {
     let filed = |file: &PhotoFile| match tree.and_then(|t| file.path.strip_prefix(t).ok()) {
         Some(below) => real_dir.join(below),
         None => real_dir.join(file_name(&file.path)),
     };
     let mut written = 0;
     let mut batch: Vec<ImageEntry> = Vec::with_capacity(BATCH);
-    let flush = |batch: &mut Vec<ImageEntry>, written: &mut usize| {
-        if batch.is_empty() {
-            return;
+    let mut seen: Vec<Scanned> = Vec::with_capacity(BATCH);
+    let chunks: Vec<&[PhotoFile]> = files.chunks(BATCH).collect();
+    let mut taken = vec![false; chunks.len()];
+    let mut stopped = false;
+    for turn in 0..chunks.len() {
+        // The next batch: the most urgent one, or simply the next.
+        let at = match hooks.rank {
+            None => turn,
+            Some(rank) => (0..chunks.len())
+                .filter(|i| !taken[*i])
+                .min_by_key(|&i| {
+                    let (first, last) = (chunks[i].first(), chunks[i].last());
+                    let urgency = |f: Option<&PhotoFile>| f.map_or(usize::MAX, |f| rank(&f.path));
+                    (urgency(first).min(urgency(last)), i)
+                })
+                .unwrap_or(turn),
+        };
+        taken[at] = true;
+        for file in chunks[at] {
+            if !keep_going() {
+                stopped = true;
+                break;
+            }
+            // A video playing has the machine to itself (the duplicate scan waits the same way).
+            while crate::dupes::get().is_paused() {
+                std::thread::sleep(std::time::Duration::from_millis(500));
+                if !keep_going() {
+                    stopped = true;
+                    break;
+                }
+            }
+            if stopped {
+                break;
+            }
+            if !allowed(&file.path) {
+                continue;
+            }
+            // An eject waits for this read to end.
+            let _reading = crate::volumes::read_guard(&file.path);
+            let entry = scan_file_as(file, filed(file));
+            if hooks.progress.is_some() {
+                seen.push(Scanned {
+                    path: file.path.clone(),
+                    facts: PhotoFacts {
+                        width: entry.meta.width,
+                        height: entry.meta.height,
+                        taken: entry.meta.taken_unix,
+                        animated: entry.meta.animated,
+                        scanned: true,
+                        ..PhotoFacts::listed(file.size, file.mtime_ns)
+                    },
+                });
+            }
+            batch.push(entry);
         }
-        match lib.upsert_image_scans(batch) {
-            Ok(()) => *written += batch.len(),
-            Err(e) => tracing::warn!("upsert_image_scans: {e}"),
+        if !batch.is_empty() {
+            match lib.upsert_image_scans(&batch) {
+                Ok(()) => written += batch.len(),
+                Err(e) => tracing::warn!("upsert_image_scans: {e}"),
+            }
+            batch.clear();
         }
-        batch.clear();
-    };
-    for file in files {
-        if !keep_going() {
+        if let Some(progress) = hooks.progress.as_mut()
+            && !seen.is_empty()
+        {
+            progress(std::mem::take(&mut seen));
+        }
+        if stopped {
             break;
         }
-        if !allowed(&file.path) {
-            continue;
-        }
-        // An eject waits for this read to end.
-        let _reading = crate::volumes::read_guard(&file.path);
-        batch.push(scan_file_as(file, filed(file)));
-        if batch.len() >= BATCH {
-            flush(&mut batch, &mut written);
-        }
     }
-    flush(&mut batch, &mut written);
     written
 }
+
+/// How urgent a file is, smaller first.
+pub type Rank = Box<dyn Fn(&Path) -> usize + Send>;
 
 /// One folder's worth of scanning.
 pub struct Job {
@@ -285,6 +469,10 @@ pub struct Job {
     pub allowed: Box<dyn Fn(&Path) -> bool + Send>,
     /// Whether the folder is still the one the window shows. Checked between files.
     pub current: Box<dyn Fn() -> bool + Send>,
+    /// How urgent a file is, smaller first (see [`Hooks::rank`]); `None` scans in order.
+    pub rank: Option<Rank>,
+    /// Gets what each batch turned out to be (see [`Hooks::progress`]).
+    pub progress: Option<Box<dyn FnMut(Vec<Scanned>) + Send>>,
     /// Runs when the scan ends, with the number of rows written.
     pub done: Box<dyn FnOnce(usize) + Send>,
 }
@@ -350,10 +538,26 @@ impl Scanner {
                 tree,
                 allowed,
                 current,
+                rank,
+                mut progress,
                 done,
             } = job;
             let wide = tree.is_some();
-            let written = scan_files_in(&lib, &dir, tree.as_deref(), &files, &current, &allowed);
+            let mut hooks = Hooks {
+                rank: rank.as_deref().map(|r| r as &dyn Fn(&Path) -> usize),
+                progress: progress
+                    .as_mut()
+                    .map(|p| p.as_mut() as &mut dyn FnMut(Vec<Scanned>)),
+            };
+            let written = scan_files_with(
+                &lib,
+                &dir,
+                tree.as_deref(),
+                &files,
+                &current,
+                &allowed,
+                &mut hooks,
+            );
             tracing::debug!(
                 written,
                 files = files.len(),
@@ -423,6 +627,54 @@ mod tests {
                 .photos
                 .is_empty()
         );
+    }
+
+    #[test]
+    fn the_head_of_a_big_folder_is_its_first_files_in_name_order_and_only_they_are_stat_ed() {
+        let tmp = tempfile::tempdir().unwrap();
+        let d = tmp.path();
+        for i in (1..=60).rev() {
+            touch(d, &format!("IMG_{i}.jpg"), b"xy");
+        }
+        for i in 1..=5 {
+            touch(d, &format!("clip{i}.mp4"), b"x");
+        }
+        touch(d, "notes.txt", b"x");
+        let names = |files: &FolderFiles| {
+            let mut all: Vec<String> = files.videos.iter().map(|p| file_name(p)).collect();
+            all.extend(files.photos.iter().map(|p| file_name(&p.path)));
+            all.sort_by(|a, b| natural_cmp(a, b));
+            all
+        };
+        let (head, total) = read_folder_head(d, MediaKinds::ALL_VISUAL, 8, 50).unwrap();
+        assert_eq!(total, 65);
+        // The same eight that the whole listing would put first.
+        let whole = read_folder(d, MediaKinds::ALL_VISUAL);
+        let mut first: Vec<String> = names(&whole);
+        first.truncate(8);
+        assert_eq!(names(&head), first);
+        assert!(head.photos.iter().all(|p| p.size == 2 && p.mtime_ns > 0));
+        // A folder with fewer than `from` files is read whole instead, and so is one that is
+        // not larger than the head.
+        assert!(read_folder_head(d, MediaKinds::ALL_VISUAL, 8, 66).is_none());
+        assert!(read_folder_head(d, MediaKinds::ALL_VISUAL, 65, 1).is_none());
+        // Only the kinds wanted are named, and counted.
+        let (only, n) = read_folder_head(d, MediaKinds::IMAGE, 5, 10).unwrap();
+        assert_eq!((only.photos.len(), only.videos.len(), n), (5, 0, 60));
+        assert_eq!(
+            only.photos
+                .iter()
+                .map(|p| file_name(&p.path))
+                .collect::<Vec<_>>(),
+            [
+                "IMG_1.jpg",
+                "IMG_2.jpg",
+                "IMG_3.jpg",
+                "IMG_4.jpg",
+                "IMG_5.jpg"
+            ]
+        );
+        assert!(read_folder_head(&d.join("missing"), MediaKinds::ALL_VISUAL, 8, 1).is_none());
     }
 
     #[test]
@@ -613,6 +865,75 @@ mod tests {
             .unwrap();
         assert_eq!(rows.len(), 5);
         assert!(!rows.iter().any(|r| r.path.ends_with("p3.jpg")));
+    }
+
+    #[test]
+    fn the_photos_the_window_shows_are_scanned_first_and_each_batch_is_told() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = dunce::canonicalize(tmp.path()).unwrap();
+        let lib = Library::open(&dir.join("library.sqlite3")).unwrap();
+        let total = BATCH * 2 + 50;
+        let files: Vec<PhotoFile> = (0..total)
+            .map(|i| {
+                let p = dir.join(format!("p{i:04}.jpg"));
+                std::fs::write(&p, jpeg(32, 24)).unwrap();
+                PhotoFile {
+                    path: p,
+                    size: 1,
+                    mtime_ns: 1,
+                }
+            })
+            .collect();
+        // The window shows the last photos: they are the most urgent.
+        let rank = |p: &Path| 10_000 - file_name(p)[1..5].parse::<usize>().unwrap();
+        let mut told: Vec<Vec<Scanned>> = Vec::new();
+        let mut progress = |batch: Vec<Scanned>| told.push(batch);
+        let wrote = scan_files_with(
+            &lib,
+            &dir,
+            None,
+            &files,
+            || true,
+            |_| true,
+            &mut Hooks {
+                rank: Some(&rank),
+                progress: Some(&mut progress),
+            },
+        );
+        assert_eq!(wrote, total);
+        // Three batches; the one with the last files came first, the one with the first last.
+        assert_eq!(told.len(), 3);
+        assert_eq!(told[0].len(), 50);
+        assert_eq!(told[0][0].path, files[BATCH * 2].path);
+        assert_eq!(told[2][0].path, files[0].path);
+        // What was told is what was found: a real size, and the file's own listing facts.
+        let first = &told[0][0].facts;
+        assert_eq!((first.width, first.height), (32, 24));
+        assert!(first.scanned && first.size == 1 && first.mtime_ns == 1);
+        // Everything is in the library once, whatever the order.
+        let rows = lib
+            .images_in_folder(&dir, vuna_library::ImageOrder::NewestFirst)
+            .unwrap();
+        assert_eq!(rows.len(), total);
+        // Without a rank the files go in the order given.
+        let mut order = Vec::new();
+        let mut progress = |batch: Vec<Scanned>| order.push(batch[0].path.clone());
+        scan_files_with(
+            &lib,
+            &dir,
+            None,
+            &files,
+            || true,
+            |_| true,
+            &mut Hooks {
+                rank: None,
+                progress: Some(&mut progress),
+            },
+        );
+        assert_eq!(
+            order,
+            [&files[0], &files[BATCH], &files[BATCH * 2]].map(|f| f.path.clone())
+        );
     }
 
     #[test]

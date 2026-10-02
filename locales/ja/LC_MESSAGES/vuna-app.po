@@ -2398,6 +2398,10 @@ msgid "This folder has {} photos"
 msgstr "このフォルダには写真が {} 枚あります"
 
 msgctxt "FolderPage"
+msgid "Showing the first {} files, reading the rest"
+msgstr "先頭の {} 件を表示しています。残りを読んでいます"
+
+msgctxt "FolderPage"
 msgid "Hiding {} folders of videos only"
 msgstr "動画だけのフォルダ {} 件を隠しています"
 

@@ -276,6 +276,12 @@ pub struct SubfolderEntry {
     pub counted: bool,
 }
 
+/// How many files the first page of a huge folder holds (see [`HomeData::load_head`]): more than
+/// a screen takes at the smallest thumbnails.
+pub const HEAD_ITEMS: usize = 400;
+/// A folder with at least this many photos and videos is shown by its head first.
+pub const HEAD_FROM: usize = 2500;
+
 /// What a folder page that includes its subfolders says about the reading of the tree (D-132).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct FlatState {
@@ -341,8 +347,39 @@ pub struct HomeData {
     /// A folder page that lists the folders below it too: how far the reading is. `None` for
     /// every other page.
     pub flat: Option<FlatState>,
+    /// A folder page that holds only the head of a huge folder, the rest still being read: how
+    /// many files the folder has in all. `None` for a page that is complete.
+    pub partial: Option<usize>,
     /// Bumped on every change, so the UI only rebuilds its lists when something changed.
     pub version: u64,
+    /// The cards of the page's list that changed in place since the window last rebuilt it, when
+    /// nothing else did (see [`Patch`]).
+    pub patch: Patch,
+}
+
+/// A change of a few cards of a large folder page that moves nothing (a picture or a length
+/// came in): the window may update just those rows instead of building every card again. It
+/// holds while `expected` is the page's version, that is while no other change came after the
+/// last of these; and it applies to a window that shows version `base`.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Patch {
+    pub base: u64,
+    pub expected: u64,
+    pub rows: Vec<usize>,
+    /// Some of the cards are laid out differently now (a photo's size became known): the rows
+    /// of the page are laid out again, which is far cheaper than building every card again.
+    pub relayout: bool,
+}
+
+/// Where [`HomeData::replace_entry`] and [`HomeData::set_length`] changed something.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub struct Replaced {
+    /// The row of the page's list that changed.
+    pub row: Option<usize>,
+    /// The card of that row would be laid out differently now.
+    pub layout_changed: bool,
+    /// A list other than the page's holds the file too (Home's cards, a tile's cover).
+    pub elsewhere: bool,
 }
 
 impl HomeData {
@@ -369,6 +406,41 @@ impl HomeData {
         kinds: MediaKinds,
         flat: bool,
     ) -> Self {
+        Self::load_inner(lib, page, sort, tidy, kinds, flat, false)
+    }
+
+    /// [`HomeData::load_with`] for a folder page in name order: a folder with [`HEAD_FROM`] photos
+    /// and videos or more comes with only its first [`HEAD_ITEMS`] (`partial` says so), read
+    /// from the names alone, so the top of the page is up in a fraction of the time that the
+    /// whole listing takes (the files are not stat-ed, the library is asked for a few hundred
+    /// rows, nothing is sorted but the head). Any other page comes whole, as `load_with` gives it.
+    pub fn load_head(
+        lib: &Library,
+        page: &Page,
+        sort: FolderSort,
+        tidy: bool,
+        kinds: MediaKinds,
+    ) -> Self {
+        Self::load_inner(
+            lib,
+            page,
+            sort,
+            tidy,
+            kinds,
+            false,
+            sort == FolderSort::Name,
+        )
+    }
+
+    fn load_inner(
+        lib: &Library,
+        page: &Page,
+        sort: FolderSort,
+        tidy: bool,
+        kinds: MediaKinds,
+        flat: bool,
+        head: bool,
+    ) -> Self {
         let flat = flat && matches!(page, Page::Folder(_));
         // Which volumes are removable must be known before any folder is listed (D-084).
         crate::volumes::wait_ready(crate::volumes::READY_WAIT);
@@ -389,8 +461,7 @@ impl HomeData {
                 let (below, complete) = if direct == MediaKinds::ALL_VISUAL {
                     (direct, true)
                 } else {
-                    let c = media_tree::shared().census_below(dir, page_deadline);
-                    (c.kinds, c.complete)
+                    media_tree::shared().kinds_below(dir, page_deadline)
                 };
                 let present = direct.union(below);
                 let shown = kinds.effective(present, complete);
@@ -410,10 +481,18 @@ impl HomeData {
             _ => (MediaKinds::NONE, false, kinds, kinds, 0),
         };
         let sort = sort.within(kinds);
+        // Home's cards and its folder sections are not on a folder page: reading them would list
+        // every saved folder again for nothing, which is minutes for a folder of a hundred
+        // thousand files.
+        let on_folder = matches!(page, Page::Folder(_));
         let recent = known_entries(
             lib,
-            lib.history(RECENT_CARDS * 3 + hidden.media.len(), 0)
-                .unwrap_or_default(),
+            if on_folder {
+                Vec::new()
+            } else {
+                lib.history(RECENT_CARDS * 3 + hidden.media.len(), 0)
+                    .unwrap_or_default()
+            },
         )
         .into_iter()
         .map(|mut e| {
@@ -461,7 +540,7 @@ impl HomeData {
         // Folders on a removable volume are listed only when the user saved them: a folder
         // watched from once must not spin up a stick on Home.
         let opted: Vec<PathBuf> = saved.iter().map(|(p, _)| p.clone()).collect();
-        for path in candidates {
+        for path in candidates.filter(|_| !on_folder) {
             if folders.len() >= HOME_FOLDERS {
                 break;
             }
@@ -506,6 +585,7 @@ impl HomeData {
         };
         let mut search = crate::search::SearchSummary::default();
         let (mut photo_todo, mut photo_dir) = (Vec::new(), PathBuf::new());
+        let mut partial = None;
         let page_videos = match page {
             Page::Home => Vec::new(),
             Page::History => {
@@ -518,8 +598,9 @@ impl HomeData {
             }
             Page::Folder(_) if flat => Vec::new(),
             Page::Folder(dir) if kinds.has_images() => {
-                let listed = folder_entries(lib, dir, sort, &hidden, kinds);
+                let listed = folder_entries(lib, dir, sort, &hidden, kinds, head);
                 (photo_todo, photo_dir) = (listed.todo, listed.real);
+                partial = listed.partial;
                 listed.entries
             }
             Page::Folder(dir) => folder_videos(lib, dir, sort, &hidden),
@@ -623,6 +704,7 @@ impl HomeData {
             photo_todo,
             photo_dir,
             photo_hint,
+            partial,
             hidden_tiles,
             hidden_tiles_kind: MediaKinds::ALL_VISUAL.without(tile_kinds),
             present,
@@ -636,6 +718,7 @@ impl HomeData {
                 ..FlatState::default()
             }),
             version: 0,
+            patch: Patch::default(),
         };
         crate::dupes::annotate(data.all_entries_mut());
         // A folder page lists the copies inside it once (D-069).
@@ -645,6 +728,136 @@ impl HomeData {
             data.page_videos = crate::dupes::collapse(std::mem::take(&mut data.page_videos));
         }
         data
+    }
+
+    /// Gives every list that holds `entry`'s file what `entry` knows. `row` is where the page's
+    /// list most likely has it (the search for it is then one comparison, not a walk of a list
+    /// of a hundred thousand).
+    pub fn replace_entry(&mut self, entry: &VideoEntry, row: Option<usize>) -> Replaced {
+        let mut done = Replaced::default();
+        let at = self.page_row_of(&entry.path, row);
+        if let Some(i) = at {
+            let old = &self.page_videos[i];
+            done.layout_changed = !crate::folder::background::same_layout(old.aspect, entry.aspect);
+            done.row = Some(i);
+            self.page_videos[i] = entry.clone();
+        }
+        done.elsewhere = self.replace_outside_page(&entry.path, |e| *e = entry.clone());
+        done
+    }
+
+    /// Gives every list that holds the file at `path` its length.
+    pub fn set_length(
+        &mut self,
+        path: &Path,
+        duration: Option<f64>,
+        row: Option<usize>,
+    ) -> Replaced {
+        let mut done = Replaced::default();
+        if let Some(i) = self.page_row_of(path, row) {
+            self.page_videos[i].duration = duration;
+            done.row = Some(i);
+        }
+        done.elsewhere = self.replace_outside_page(path, |e| e.duration = duration);
+        done
+    }
+
+    /// Where `path` is in the page's list: at `row` if it is there, else by looking.
+    fn page_row_of(&self, path: &Path, row: Option<usize>) -> Option<usize> {
+        match row {
+            Some(i) if self.page_videos.get(i).is_some_and(|e| e.path == path) => Some(i),
+            _ => self.page_videos.iter().position(|e| e.path == path),
+        }
+    }
+
+    /// Applies `change` to the entries of the lists other than the page's that hold `path`.
+    /// Whether there were any.
+    fn replace_outside_page(
+        &mut self,
+        path: &Path,
+        mut change: impl FnMut(&mut VideoEntry),
+    ) -> bool {
+        let mut any = false;
+        let lists = self
+            .page_folders
+            .iter_mut()
+            .filter_map(|f| f.cover.as_mut())
+            .chain(self.playlist_covers.iter_mut().flatten())
+            .chain(self.recent.iter_mut())
+            .chain(self.next_up.iter_mut())
+            .chain(self.folders.iter_mut().flat_map(|f| f.videos.iter_mut()));
+        for e in lists.filter(|e| e.path == path) {
+            change(e);
+            any = true;
+        }
+        any
+    }
+
+    /// The cards at `rows` of the page's list changed in place: the version goes up, and the
+    /// window may patch those rows alone (see [`Patch`]).
+    pub fn bump_rows(&mut self, rows: Vec<usize>) {
+        self.bump_patch(rows, false);
+    }
+
+    /// [`HomeData::bump_rows`] for cards that are laid out differently now.
+    pub fn bump_rows_relayout(&mut self, rows: Vec<usize>) {
+        self.bump_patch(rows, true);
+    }
+
+    fn bump_patch(&mut self, rows: Vec<usize>, relayout: bool) {
+        if self.patch.expected == self.version && !self.patch.rows.is_empty() {
+            self.patch.rows.extend(rows);
+            self.patch.relayout |= relayout;
+        } else {
+            self.patch = Patch {
+                base: self.version,
+                expected: self.version,
+                rows,
+                relayout,
+            };
+        }
+        self.version += 1;
+        self.patch.expected = self.version;
+    }
+
+    /// Gives the photos of the page's list what a scan found in their files. `row_of` says where
+    /// a photo is in the list. A result counts only for the file it was read from: the size and
+    /// time must still be those of the listing. Returns the rows that changed.
+    pub fn apply_scanned(
+        &mut self,
+        scanned: &[crate::photo::scan::Scanned],
+        row_of: impl Fn(&Path) -> Option<usize>,
+    ) -> Vec<usize> {
+        let mut rows = Vec::new();
+        for s in scanned {
+            let Some(row) = row_of(&s.path) else {
+                continue;
+            };
+            let Some(e) = self.page_videos.get_mut(row) else {
+                continue;
+            };
+            if e.kind != EntryKind::Photo
+                || e.path != s.path
+                || e.photo.size != s.facts.size
+                || e.photo.mtime_ns != s.facts.mtime_ns
+                || e.photo == s.facts
+            {
+                continue;
+            }
+            e.photo = s.facts;
+            rows.push(row);
+        }
+        rows
+    }
+
+    /// The rows to patch for a window that shows `applied`, if what changed since is exactly
+    /// the cards of those rows.
+    pub fn patch_since(&self, applied: u64) -> Option<&[usize]> {
+        (self.patch.base == applied
+            && self.patch.expected == self.version
+            && self.version != applied
+            && !self.patch.rows.is_empty())
+        .then_some(self.patch.rows.as_slice())
     }
 
     /// Every entry of every list. The page's own entries come first, so its thumbnails are
@@ -936,6 +1149,8 @@ struct FolderEntries {
     todo: Vec<PhotoFile>,
     /// The folder as the library spells it.
     real: PathBuf,
+    /// Only the head of a folder of this many files is listed (`head` was asked for).
+    partial: Option<usize>,
 }
 
 fn folder_entries(
@@ -944,15 +1159,39 @@ fn folder_entries(
     sort: FolderSort,
     hidden: &NotInterested,
     kinds: MediaKinds,
+    head: bool,
 ) -> FolderEntries {
     // One read of the folder for both kinds; the library answers for the whole folder in one
     // query (a folder of thousands is still one).
-    let files = crate::photo::scan::read_folder(dir, kinds);
     let real = canonical(dir);
-    let rows = lib
-        .images_in_folder(&real, vuna_library::ImageOrder::NewestFirst)
-        .unwrap_or_default();
-    let (facts, todo_at) = crate::photo::scan::join_rows(&files.photos, rows);
+    let head = head
+        .then(|| crate::photo::scan::read_folder_head(dir, kinds, HEAD_ITEMS, HEAD_FROM))
+        .flatten();
+    let (files, partial) = match head {
+        Some((files, total)) => (files, Some(total)),
+        None => (crate::photo::scan::read_folder(dir, kinds), None),
+    };
+    let rows: Vec<crate::photo::scan::ImageFacts> = if partial.is_some() {
+        let named: Vec<PathBuf> = files
+            .photos
+            .iter()
+            .map(|f| real.join(file_name(&f.path)))
+            .collect();
+        lib.image_facts_of(&named)
+    } else {
+        lib.image_facts_in_folder(&real)
+    }
+    .unwrap_or_default()
+    .into_iter()
+    .map(crate::photo::scan::ImageFacts::from)
+    .collect();
+    let (facts, todo_at) = crate::photo::scan::join_facts(&files.photos, rows);
+    // The rest is scanned when the whole folder is listed.
+    let todo_at = if partial.is_some() {
+        Vec::new()
+    } else {
+        todo_at
+    };
     let marked = hidden.in_folder(dir, &files.videos);
     let mut entries: Vec<VideoEntry> = files
         .videos
@@ -975,7 +1214,7 @@ fn folder_entries(
             }),
     );
     // Both kinds in one natural name order, which is where each other sort starts from.
-    entries.sort_by(|a, b| crate::folder::natural_cmp(&file_name(&a.path), &file_name(&b.path)));
+    entries.sort_by(|a, b| crate::folder::name_cmp(&a.path, &b.path));
     if sort == FolderSort::Length {
         let lengths = crate::folder::KnownLengths::load(lib, dir);
         for e in entries.iter_mut().filter(|e| e.kind == EntryKind::Video) {
@@ -1000,6 +1239,7 @@ fn folder_entries(
         entries,
         todo,
         real,
+        partial,
     }
 }
 
@@ -1760,6 +2000,141 @@ mod tests {
             let off = HomeData::load(&lib, &page, FolderSort::Name, false, MediaKinds::IMAGE);
             assert_eq!(tile_names(&off), ["input", "output"]);
         }
+    }
+
+    #[test]
+    fn a_page_says_how_many_tiles_the_kind_chip_hides() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = canonical(tmp.path());
+        let lib = Library::open(&root.join("library.sqlite3")).unwrap();
+        let top = input_and_output(&root, false);
+        let page = Page::Folder(top);
+        let hidden = |chip, tidy| {
+            let d = HomeData::load(&lib, &page, FolderSort::Name, tidy, chip);
+            (d.hidden_tiles, d.hidden_tiles_kind)
+        };
+        assert_eq!(hidden(MediaKinds::IMAGE, true), (1, MediaKinds::VIDEO));
+        assert_eq!(hidden(MediaKinds::VIDEO, true), (1, MediaKinds::IMAGE));
+        assert_eq!(hidden(MediaKinds::ALL_VISUAL, true).0, 0);
+        // Without the tidy setting every folder is a tile, so the chip hides none.
+        assert_eq!(hidden(MediaKinds::IMAGE, false).0, 0);
+    }
+
+    #[test]
+    fn a_huge_folder_comes_as_its_head_first_and_then_whole_in_the_same_order() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = canonical(tmp.path());
+        let lib = Library::open(&root.join("library.sqlite3")).unwrap();
+        let dir = root.join("big");
+        std::fs::create_dir_all(&dir).unwrap();
+        let total = HEAD_FROM + 100;
+        for i in 0..total {
+            let name = if i % 10 == 0 {
+                format!("clip_{i:05}.mp4")
+            } else {
+                format!("img_{i:05}.jpg")
+            };
+            std::fs::write(dir.join(name), b"x").unwrap();
+        }
+        let page = Page::Folder(dir.clone());
+        let chip = MediaKinds::ALL_VISUAL;
+        let head = HomeData::load_head(&lib, &page, FolderSort::Name, true, chip);
+        assert_eq!(head.partial, Some(total));
+        assert_eq!(head.page_videos.len(), HEAD_ITEMS);
+        assert!(
+            head.photo_todo.is_empty(),
+            "the rest is scanned with the whole listing"
+        );
+        let whole = HomeData::load_with(&lib, &page, FolderSort::Name, true, chip, false);
+        assert_eq!(whole.partial, None);
+        assert_eq!(whole.page_videos.len(), total);
+        assert_eq!(whole.photo_todo.len(), total - total.div_ceil(10));
+        // The head is exactly the first of the whole.
+        assert_eq!(names(&head), names(&whole)[..HEAD_ITEMS].to_vec());
+        assert!(
+            head.page_videos
+                .iter()
+                .all(|e| e.kind == EntryKind::Video || e.photo.size == 1)
+        );
+        // A page in another order, or a small folder, comes whole at once.
+        let by_date = HomeData::load_head(&lib, &page, FolderSort::Taken, true, chip);
+        assert_eq!(by_date.partial, None);
+        assert_eq!(by_date.page_videos.len(), total);
+        let small = root.join("small");
+        std::fs::create_dir_all(&small).unwrap();
+        std::fs::write(small.join("a.jpg"), b"x").unwrap();
+        let small = HomeData::load_head(&lib, &Page::Folder(small), FolderSort::Name, true, chip);
+        assert_eq!((small.partial, small.page_videos.len()), (None, 1));
+    }
+
+    #[test]
+    fn scanned_photos_are_given_their_facts_only_when_the_file_is_still_the_same() {
+        let mut data = HomeData::default();
+        let listed = |name: &str, size, mtime| VideoEntry {
+            kind: EntryKind::Photo,
+            photo: PhotoFacts::listed(size, mtime),
+            ..VideoEntry::bare(Path::new(&format!("/p/{name}")))
+        };
+        data.page_videos = vec![
+            listed("a.jpg", 10, 1),
+            listed("b.jpg", 20, 2),
+            listed("c.jpg", 30, 3),
+        ];
+        let found = |name: &str, size, mtime| crate::photo::scan::Scanned {
+            path: PathBuf::from(format!("/p/{name}")),
+            facts: PhotoFacts {
+                width: 640,
+                height: 480,
+                scanned: true,
+                ..PhotoFacts::listed(size, mtime)
+            },
+        };
+        let at = |path: &Path| data_rows(path);
+        fn data_rows(path: &Path) -> Option<usize> {
+            ["a.jpg", "b.jpg", "c.jpg"]
+                .iter()
+                .position(|n| path.ends_with(n))
+        }
+        let rows = data.apply_scanned(
+            &[
+                found("a.jpg", 10, 1),
+                // The file changed after the listing: not this one's facts.
+                found("b.jpg", 21, 2),
+                found("c.jpg", 30, 3),
+                // Not in the list at all.
+                found("z.jpg", 1, 1),
+            ],
+            at,
+        );
+        assert_eq!(rows, vec![0, 2]);
+        assert_eq!(data.page_videos[0].photo.width, 640);
+        assert!(data.page_videos[0].photo.scanned);
+        assert_eq!(data.page_videos[1].photo.width, 0);
+        // The same result again changes nothing.
+        assert!(data.apply_scanned(&[found("a.jpg", 10, 1)], at).is_empty());
+    }
+
+    #[test]
+    fn a_patch_holds_only_while_nothing_else_changed() {
+        let mut data = HomeData {
+            version: 5,
+            ..HomeData::default()
+        };
+        assert_eq!(data.patch_since(5), None);
+        data.bump_rows(vec![3]);
+        data.bump_rows_relayout(vec![4]);
+        assert_eq!(data.version, 7);
+        assert_eq!(data.patch_since(5), Some(&[3, 4][..]));
+        assert!(data.patch.relayout);
+        // A window that is further on or behind gets a full rebuild.
+        assert_eq!(data.patch_since(6), None);
+        assert_eq!(data.patch_since(4), None);
+        // Another change in between voids it.
+        data.version += 1;
+        assert_eq!(data.patch_since(5), None);
+        data.bump_rows(vec![9]);
+        assert_eq!(data.patch_since(8), Some(&[9][..]));
+        assert!(!data.patch.relayout);
     }
 
     #[test]

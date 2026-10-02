@@ -176,6 +176,13 @@ export component FolderPage inherits VerticalLayout {
             font-size: Theme.font-label;
             overflow: elide;
         }
+        // The head of a huge folder is up; the rest is being read.
+        if root.flat-state == 4: Text {
+            text: @tr("Showing the first {} files, reading the rest", root.flat-count);
+            color: Theme.text-muted;
+            font-size: Theme.font-label;
+            overflow: elide;
+        }
         if root.flat-state == 3: Text {
             text: @tr("Showing the first {} files only, there are more below", root.flat-limit);
             color: Theme.text-muted;
