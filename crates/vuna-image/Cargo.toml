@@ -1,0 +1,37 @@
+[package]
+name = "vuna-image"
+description = "vuna's pure Rust photo toolkit: format detection, EXIF, decoding, orientation, ICC to sRGB, thumbnails, animation frames"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[features]
+default = ["heic"]
+# HEIC and HEIF stills through `heif-oxide` (pure Rust, MIT or Apache-2.0).
+heic = ["dep:heif-oxide"]
+# RAW embedded previews through `rawler`. LGPL-2.1: linking it into a GPL-3.0-or-later program
+# is allowed, but it pulls about 107 crates, so it is off by default.
+raw-preview = ["dep:rawler"]
+
+[dependencies]
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp", "tiff"] }
+moxcms = "0.8"
+fast_image_resize = "6"
+nom-exif = "3.8"
+# Cache keys only need a fast, stable, pure Rust hash. (blake3, which vuna-library uses,
+# compiles C for NEON on aarch64 and assembly on x86_64.)
+xxhash-rust = { version = "0.8", default-features = false, features = ["xxh3"] }
+heif-oxide = { version = "0.1", optional = true }
+rawler = { version = "0.8", optional = true }
+
+[dev-dependencies]
+tempfile.workspace = true
+# Writers for the animation tests (disposal methods, frame delays); both are already in the lock
+# through `image`.
+gif = "0.14"
+png = "0.18"
+
+[lints]
+workspace = true
