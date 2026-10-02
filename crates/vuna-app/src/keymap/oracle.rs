@@ -282,6 +282,8 @@ enum Why {
     ShiftOnSymbol,
     /// The keys that scroll a page (D-127) are new: the old cascade did nothing with them.
     Scrolling,
+    /// Selecting every card of a page is new: the old cascade did nothing with Ctrl+A.
+    Selecting,
 }
 
 /// Whether the difference between the old and the new answer is one of the deliberate ones,
@@ -310,6 +312,9 @@ fn allowed(
         )
     {
         return Some(Why::Scrolling);
+    }
+    if old == Class::Unhandled && matches!(new, Class::Act(Action::SelectAll)) {
+        return Some(Why::Selecting);
     }
     if meta && !mac {
         // The Super key is no modifier of ours: the key does nothing (or the gates answer).

@@ -20,6 +20,7 @@ import { SearchPage } from "searchpage.slint";
 import { RoundIconButton } from "buttons.slint";
 import { Scrollbar } from "scrollbar.slint";
 import { ScrollKeys } from "scrollkeys.slint";
+import { Selection, SelectionBar } from "selection.slint";
 
 export component StartScreen inherits Rectangle {
     in-out property <int> page;               // 0 Home, 1 History, 2 Folder, 3 Favorites, 4 Playlist, 5 Library, 6 Search, 7 Duplicates
@@ -236,6 +237,8 @@ export component StartScreen inherits Rectangle {
             page-col := VerticalLayout {
                 padding: 28px;
                 padding-top: 22px;
+                // Room under the last row for the bar of picked cards.
+                padding-bottom: selection-bar.up ? 96px : 28px;
                 spacing: Theme.gap-xl;
 
                 HorizontalLayout {
@@ -552,6 +555,20 @@ export component StartScreen inherits Rectangle {
         inset: 6px;
         content-height: flick.content-height;
         content-y <=> flick.content-y;
+    }
+
+    // Cards picked with Ctrl or Shift and a click: how many, and what to do with them.
+    selection-bar := SelectionBar {
+        property <bool> up: Selection.enabled && Selection.count > 0;
+        shown: self.up;
+        room: root.width - 32px;
+        width: min(self.room, self.natural);
+        x: (root.width - self.width) / 2;
+        y: self.up ? root.height - self.height - 16px : root.height + 12px;
+        opacity: self.up ? 1 : 0;
+        animate y { duration: Theme.hover; easing: Ease.decelerate; }
+        animate opacity { duration: Theme.quick; }
+        visible: self.opacity > 0;
     }
 
     // The duplicates page's confirmation, over the whole page.

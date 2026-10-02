@@ -3067,3 +3067,115 @@ msgstr "ヘルプ"
 msgctxt "MenuBar"
 msgid "Keyboard Shortcuts"
 msgstr "キーボードショートカット"
+
+msgctxt "SelectionBar"
+msgid "Works while a video is playing"
+msgstr "動画を再生しているときに使えます"
+
+msgctxt "SelectionBar"
+msgid "Photos can't go into a playlist"
+msgstr "写真はプレイリストに入れられません"
+
+msgctxt "SelectionBar"
+msgid "Photos can't go into the queue"
+msgstr "写真はキューに入れられません"
+
+msgctxt "SelectionBar"
+msgid "Photos can't be favorites"
+msgstr "写真はお気に入りにできません"
+
+msgctxt "SelectionBar"
+msgid "{} videos and {} photos selected"
+msgstr "動画 {} 本と写真 {} 枚を選択中"
+
+msgctxt "SelectionBar"
+msgid "{} selected"
+msgstr "{} 件を選択中"
+
+msgctxt "SelectionBar"
+msgid "Clear selection"
+msgstr "選択を解除"
+
+msgctxt "SelectionBar"
+msgid "Add to playlist"
+msgstr "プレイリストに追加"
+
+msgctxt "SelectionBar"
+msgid "Play next"
+msgstr "次に再生"
+
+msgctxt "SelectionBar"
+msgid "Add to queue"
+msgstr "キューに追加"
+
+msgctxt "SelectionBar"
+msgid "Add to favorites"
+msgstr "お気に入りに追加"
+
+msgctxt "SelectionBar"
+msgid "Move to the trash"
+msgstr "ごみ箱に移す"
+
+msgctxt "Strings"
+msgid "Copied the paths"
+msgstr "パスをコピーしました"
+
+msgctxt "Strings"
+msgid "{} videos and {} photos selected"
+msgstr "動画 {} 本と写真 {} 枚を選択中"
+
+msgctxt "Strings"
+msgid "{} selected"
+msgstr "{} 件を選択中"
+
+msgctxt "Strings"
+msgid "Move {} videos and {} photos to the trash?"
+msgstr "動画 {} 本と写真 {} 枚をごみ箱に移しますか"
+
+msgctxt "Strings"
+msgid "Move these {} files to the trash?"
+msgstr "{} 件をごみ箱に移しますか"
+
+msgctxt "Strings"
+msgid "{} videos play next"
+msgstr "{} 本を次に再生します"
+
+msgctxt "Strings"
+msgid "Added {} videos to the queue"
+msgstr "{} 本をキューに追加しました"
+
+msgctxt "Strings"
+msgid "{} ({} photos left out)"
+msgstr "{}（写真 {} 枚は入れていません）"
+
+msgctxt "Strings"
+msgid "Added {} videos to “{}” ({} were already in it, {} photos left out)"
+msgstr "{} 本を「{}」に追加しました（{} 本は追加済み、写真 {} 枚は入れていません）"
+
+msgctxt "Strings"
+msgid "Added {} videos to “{}” ({} were already in it)"
+msgstr "{} 本を「{}」に追加しました（{} 本は追加済み）"
+
+msgctxt "Strings"
+msgid "Added {} videos to “{}”"
+msgstr "{} 本を「{}」に追加しました"
+
+msgctxt "Strings"
+msgid "Added {} videos to favorites"
+msgstr "{} 本をお気に入りに追加しました"
+
+msgctxt "Strings"
+msgid "Nothing was moved to the trash. Files open in a tab and files on a removable drive stay where they are."
+msgstr "ごみ箱に移したファイルはありません。タブで開いているファイルと、取り外せるドライブのファイルはそのままです。"
+
+msgctxt "Strings"
+msgid "Moved {} files to the trash. {} could not be moved and stay where they are."
+msgstr "{} 件をごみ箱に移しました。{} 件は移せなかったので、そのままです。"
+
+msgctxt "Strings"
+msgid "Moved {} files to the trash"
+msgstr "{} 件をごみ箱に移しました"
+
+msgctxt "ShortcutState"
+msgid "Select every video and photo of the page"
+msgstr "ページの動画と写真をすべて選択"

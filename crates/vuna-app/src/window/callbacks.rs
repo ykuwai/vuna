@@ -24,6 +24,7 @@ const SEARCH_DEBOUNCE: Duration = Duration::from_millis(80);
 
 /// UI callbacks.
 pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
+    app::selection::wire(ui, app);
     let a = app.clone();
     ui.on_key(move |text, ctrl, shift, alt, meta| {
         keys::handle(&mut a.borrow_mut(), &text, ctrl, shift, alt, meta)

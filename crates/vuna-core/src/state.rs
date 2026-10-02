@@ -182,6 +182,13 @@ pub struct BrowseTabStatus {
     /// A photo floating over this page (an overlay, not a tab): what it shows, as for a photo tab.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub overlay_photo: Option<PhotoStatus>,
+    /// How many cards are picked on the page (several selected at once); never which ones.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub selected: usize,
+}
+
+fn is_zero(n: &usize) -> bool {
+    *n == 0
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -264,9 +271,11 @@ mod tests {
             kind: BrowseKind::Folder,
             location: "/p".into(),
             overlay_photo: None,
+            selected: 0,
         };
         let plain = serde_json::to_value(&tab).unwrap();
         assert!(plain.get("overlay_photo").is_none());
+        assert!(plain.get("selected").is_none());
         tab.overlay_photo = Some(PhotoStatus {
             path: "/p/a.jpg".into(),
             index: 2,
@@ -278,5 +287,8 @@ mod tests {
         // An older status without the field still reads.
         let old: BrowseTabStatus = serde_json::from_value(plain).unwrap();
         assert!(old.overlay_photo.is_none());
+        assert_eq!(old.selected, 0);
+        tab.selected = 12;
+        assert_eq!(serde_json::to_value(&tab).unwrap()["selected"], 12);
     }
 }

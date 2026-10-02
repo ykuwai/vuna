@@ -71,6 +71,8 @@ pub enum Target {
     Device(VolumeId),
     /// The device button of the icon rail: the volumes it listed.
     RailDevices(Vec<VolumeId>),
+    /// Several picked cards of the page, in the order shown, as they were when the menu opened.
+    Selection(Vec<(PathBuf, crate::selection::Kind)>),
 }
 
 /// What the text typed into the menu is for.
@@ -81,6 +83,8 @@ pub enum Input {
     RenamePlaylist(i64),
     /// A new name for this video file (the extension is kept unless another one is typed).
     RenameFile(PathBuf),
+    /// A new playlist for the picked cards (their videos go in).
+    NewPlaylistFor(Vec<(PathBuf, crate::selection::Kind)>),
 }
 
 pub(super) fn item(action: MenuAction) -> ContextItem {
@@ -170,7 +174,12 @@ impl App {
     /// Called when an element asks for its menu (`kind` and `a`/`b` as sent by the UI). `x`, `y`
     /// are window coordinates of the click.
     pub fn open_menu(&mut self, kind: MenuKind, a: i32, b: i32, x: f32, y: f32) {
-        let Some(target) = self.menu_target_of(kind, a, b) else {
+        // A card among several picked ones: the menu is for all of them.
+        let picked = match kind {
+            MenuKind::Item => self.selection_menu_target(a, b),
+            _ => None,
+        };
+        let Some(target) = picked.or_else(|| self.menu_target_of(kind, a, b)) else {
             return;
         };
         let items = self.menu_items(&target);
@@ -307,6 +316,7 @@ impl App {
             | Target::RailFolders(_)
             | Target::RailPlaylists(_)
             | Target::RailDevices(_)
+            | Target::Selection(_)
             | Target::CreatePlaylist => None,
         }
     }
@@ -417,6 +427,7 @@ impl App {
             Target::Video { time, .. } => self.playing_video_items(*time, path),
             Target::HomeVideo { section, .. } => self.home_video_items(*section, path),
             Target::HomePhoto { .. } => self.photo_menu_items(Surface::Tile),
+            Target::Selection(picked) => self.selection_menu_items(picked),
             Target::Photo { overlay, .. } => self.photo_menu_items(if *overlay {
                 Surface::Overlay
             } else {
@@ -750,7 +761,7 @@ impl App {
     }
 
     /// Replaces the open menu's items (a second step: pick a playlist, type a name, confirm).
-    pub(super) fn reopen_menu(&mut self, target: Target, items: Vec<ContextItem>) {
+    pub(in crate::app) fn reopen_menu(&mut self, target: Target, items: Vec<ContextItem>) {
         let ui = self.ui();
         ui.set_menu_items(ModelRc::new(VecModel::from(items)));
         ui.set_menu_peek(false);

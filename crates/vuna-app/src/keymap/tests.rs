@@ -117,6 +117,7 @@ fn documented(mac: bool) -> Vec<Case> {
         case(&key(SlintKey::PageDown), CMD, PAGE, Action::TabNext),
         case(&key(SlintKey::PageUp), CMD, PAGE, Action::TabPrev),
         case("A", CMD_SHIFT, PAGE, Action::TabSwitcher),
+        case("a", CMD, PAGE, Action::SelectAll),
         case("k", CMD, PAGE, Action::CommandPalette),
         case(&key(SlintKey::PageUp), NONE, PAGE, Action::ScrollPageUp),
         case(" ", SHIFT, PAGE, Action::ScrollPageUp),

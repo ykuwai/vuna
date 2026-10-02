@@ -429,6 +429,7 @@ mod tests {
                 kind: vuna_core::BrowseKind::Home,
                 location: String::new(),
                 overlay_photo: None,
+                selected: 0,
             }],
             windows: Vec::new(),
         }

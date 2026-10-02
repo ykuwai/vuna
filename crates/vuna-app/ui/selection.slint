@@ -1,0 +1,295 @@
+// Picking several cards of a listing at once (src/selection.rs, src/app/selection.rs): the state
+// the cards read, the round check over a card's picture, the ring of a picked card and the bar
+// that says how many are picked and what can be done with them.
+//
+// Rust keeps what is picked, by file. A card asks whether its file is picked (`on`), so nothing
+// per card is made or kept when everything is picked: only the cards drawn ask, and they ask
+// again when `rev` goes up.
+
+import { ClickArea } from "buttons.slint";
+import { Ease, Theme } from "theme.slint";
+import { Icon, Icons } from "icons.slint";
+import { Tip } from "tip.slint";
+
+export global Selection {
+    // The page in front lets its cards be picked (a folder, History, Favorites, a playlist,
+    // search results); the other pages never enter picking.
+    in-out property <bool> enabled;
+    // How many are picked, and of which kind; 0 is no picking at all.
+    in-out property <int> count;
+    in-out property <int> videos;
+    in-out property <int> photos;
+    // Goes up whenever what is picked changes.
+    in-out property <int> rev;
+    // Why a button of the bar cannot be used now (0 it can, 1 only photos are picked,
+    // 2 nothing is playing): see `selection::Blocked`.
+    in-out property <int> playlist-block;
+    in-out property <int> queue-block;
+    in-out property <int> favorite-block;
+    // Goes up when the Delete key asks for the trash: the bar opens the question at its button.
+    in-out property <int> trash-serial;
+    // Whether the file is picked; `rev` is passed so the answer is asked for again.
+    pure callback has(string, int) -> bool;
+    // A card of the list `list` (its section) at `index` was clicked to pick: 0 takes it or
+    // leaves it, 1 picks the span from the last card clicked.
+    callback pick(int, int, int);
+    // A button of the bar, with the place of the button for the menu it may open.
+    callback act(string, length, length);
+
+    // The page's grid (section -2) is the list that can be picked.
+    public pure function can(list: int) -> bool {
+        return Selection.enabled && list == -2;
+    }
+    public pure function picking(list: int) -> bool {
+        return Selection.can(list) && Selection.count > 0;
+    }
+    public pure function on(file: string, list: int) -> bool {
+        return Selection.picking(list) && Selection.has(file, Selection.rev);
+    }
+}
+
+// The round check in the top left corner of a picture: shown while the pointer is on the card,
+// or on every card while picking. A click takes the card or leaves it (with Shift, the span).
+export component PickCheck inherits Rectangle {
+    in property <bool> on;
+    in property <bool> shown;
+    in property <int> list;
+    in property <int> index;
+    out property <bool> hovered: ta.has-hover;
+    width: 24px;
+    height: 24px;
+    opacity: root.shown || root.on ? 1 : 0;
+    animate opacity { duration: Theme.quick; easing: Ease.decelerate; }
+    Rectangle {
+        border-radius: self.height / 2;
+        background: root.on ? Theme.accent-fill : ta.has-hover ? Theme.over-button-hover : Theme.over-button;
+        border-width: root.on ? 0px : 2px;
+        border-color: Theme.over-fg.transparentize(ta.has-hover ? 0% : 15%);
+        animate background { duration: Theme.quick; }
+        if root.on: Icon {
+            source: Icons.check;
+            size: 18px;
+            colorize: Theme.on-accent;
+        }
+    }
+    ta := ClickArea {
+        enabled: root.shown || root.on;
+        x: -6px;
+        y: -6px;
+        width: parent.width + 12px;
+        height: parent.height + 12px;
+        pointer-event(e) => {
+            if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                root.span = e.modifiers.shift;
+            }
+        }
+        clicked => {
+            Selection.pick(root.list, root.index, root.span ? 1 : 0);
+        }
+    }
+    property <bool> span;
+}
+
+// The ring around a picked card's picture. The caller gives it the picture's size and corners.
+export component PickRing inherits Rectangle {
+    in property <bool> on;
+    border-width: 3px;
+    border-color: Theme.accent-ink;
+    opacity: root.on ? 1 : 0;
+    animate opacity { duration: Theme.quick; }
+    visible: self.opacity > 0;
+}
+
+// A button of the bar: an icon and a short label (only the icon where the bar is narrow). A
+// button that does not apply to what is picked stays, faded, and says why when pointed at.
+component BarButton inherits Rectangle {
+    in property <image> icon;
+    in property <string> text;
+    in property <string> why-not;
+    in property <bool> compact;
+    in property <bool> enabled: true;
+    callback clicked;
+    height: 36px;
+    width: row.preferred-width + (root.compact ? 18px : 28px);
+    border-radius: self.height / 2;
+    background: root.enabled && ta.has-hover ? Theme.hover-fill : transparent;
+    animate background { duration: Theme.quick; }
+    property <color> ink: root.enabled ? Theme.text : Theme.text-muted.transparentize(55%);
+    row := HorizontalLayout {
+        alignment: center;
+        spacing: Theme.gap-m;
+        Icon {
+            source: root.icon;
+            size: 20px;
+            y: (parent.height - 20px) / 2;
+            colorize: root.ink;
+        }
+        if !root.compact: Text {
+            text: root.text;
+            color: root.ink;
+            font-size: Theme.font-label;
+            font-weight: 500;
+            vertical-alignment: center;
+        }
+    }
+    // Always hovered, so a faded button can still say why it does nothing.
+    ta := ClickArea {
+        mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
+        accessible-role: button;
+        accessible-label: root.text;
+        clicked => {
+            if root.enabled {
+                root.clicked();
+            }
+        }
+    }
+    Tip {
+        hover: ta.has-hover;
+        pressed: ta.pressed;
+        text: !root.enabled ? root.why-not : root.compact ? root.text : "";
+        side: 1;
+    }
+}
+
+// The slim bar at the foot of the page while cards are picked.
+export component SelectionBar inherits Rectangle {
+    in property <bool> shown;
+    // The width the page has for it: the buttons drop their labels, then the queue's buttons
+    // go, when it is narrow. The bar is as wide as what it holds.
+    in property <length> room;
+    out property <length> natural: bar-row.preferred-width;
+    property <bool> compact: root.room < 820px;
+    property <bool> tiny: root.room < 520px;
+    height: 52px;
+    border-radius: Theme.radius-sheet;
+    background: Theme.menu;
+    border-width: 1px;
+    border-color: Theme.menu-border;
+    drop-shadow-blur: 18px;
+    drop-shadow-offset-y: 4px;
+    drop-shadow-color: Theme.shadow-soft;
+
+    pure function why(block: int, what: int) -> string {
+        if block == 2 {
+            return @tr("Works while a video is playing");
+        }
+        if what == 0 {
+            return @tr("Photos can't go into a playlist");
+        }
+        if what == 1 {
+            return @tr("Photos can't go into the queue");
+        }
+        return @tr("Photos can't be favorites");
+    }
+    property <string> summary: Selection.videos > 0 && Selection.photos > 0
+        ? @tr("{} videos and {} photos selected", Selection.videos, Selection.photos)
+        : @tr("{} selected", Selection.count);
+
+    // The Delete key: the question opens at the trash button.
+    property <int> trash-serial: Selection.trash-serial;
+    changed trash-serial => {
+        if root.shown {
+            Selection.act("trash", trash-btn.absolute-position.x, trash-btn.absolute-position.y);
+        }
+    }
+
+    bar-row := HorizontalLayout {
+        padding-left: Theme.gap-m;
+        padding-right: Theme.gap-m;
+        spacing: Theme.gap-xs;
+        alignment: stretch;
+        clear := Rectangle {
+            width: 36px;
+            height: 36px;
+            y: (parent.height - self.height) / 2;
+            border-radius: self.height / 2;
+            background: clear-ta.has-hover ? Theme.hover-fill : transparent;
+            Icon {
+                source: Icons.close;
+                size: 20px;
+                colorize: clear-ta.has-hover ? Theme.text : Theme.text-muted;
+            }
+            clear-ta := ClickArea {
+                accessible-role: button;
+                accessible-label: @tr("Clear selection");
+                clicked => {
+                    Selection.act("clear", 0, 0);
+                }
+            }
+            Tip {
+                hover: clear-ta.has-hover;
+                pressed: clear-ta.pressed;
+                text: @tr("Clear selection");
+                key: "Esc";
+                side: 1;
+            }
+        }
+        Text {
+            horizontal-stretch: 1;
+            min-width: 60px;
+            text: root.summary;
+            color: Theme.text;
+            font-size: Theme.font-label;
+            font-weight: 600;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+        // A little air before the buttons.
+        Rectangle {
+            width: Theme.gap-xl;
+        }
+        BarButton {
+            y: (parent.height - self.height) / 2;
+            icon: Icons.playlist-add;
+            text: @tr("Add to playlist");
+            compact: root.compact;
+            enabled: Selection.playlist-block == 0;
+            why-not: root.why(Selection.playlist-block, 0);
+            clicked => {
+                Selection.act("playlist", self.absolute-position.x, self.absolute-position.y);
+            }
+        }
+        if !root.tiny: BarButton {
+            y: (parent.height - self.height) / 2;
+            icon: Icons.queue;
+            text: @tr("Play next");
+            compact: root.compact;
+            enabled: Selection.queue-block == 0;
+            why-not: root.why(Selection.queue-block, 1);
+            clicked => {
+                Selection.act("play-next", self.absolute-position.x, self.absolute-position.y);
+            }
+        }
+        if !root.tiny: BarButton {
+            y: (parent.height - self.height) / 2;
+            icon: Icons.add-queue;
+            text: @tr("Add to queue");
+            compact: root.compact;
+            enabled: Selection.queue-block == 0;
+            why-not: root.why(Selection.queue-block, 1);
+            clicked => {
+                Selection.act("queue", self.absolute-position.x, self.absolute-position.y);
+            }
+        }
+        BarButton {
+            y: (parent.height - self.height) / 2;
+            icon: Icons.star-outline;
+            text: @tr("Add to favorites");
+            compact: root.compact;
+            enabled: Selection.favorite-block == 0;
+            why-not: root.why(Selection.favorite-block, 2);
+            clicked => {
+                Selection.act("favorite", self.absolute-position.x, self.absolute-position.y);
+            }
+        }
+        trash-btn := BarButton {
+            y: (parent.height - self.height) / 2;
+            icon: Icons.delete;
+            text: @tr("Move to the trash");
+            compact: root.compact;
+            clicked => {
+                Selection.act("trash", self.absolute-position.x, self.absolute-position.y);
+            }
+        }
+    }
+}

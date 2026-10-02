@@ -94,6 +94,36 @@ fn playlist_items_in_order_and_unique() {
 }
 
 #[test]
+fn adding_many_counts_only_the_new_ones_and_keeps_their_order() {
+    let (_dir, lib) = open_temp();
+    let (a, b, c, d) = (id(1), id(2), id(3), id(4));
+    open_all(&lib, &[&a, &b, &c, &d]);
+    let list = lib.create_playlist("P").unwrap();
+    lib.add_to_playlist(list, &b).unwrap();
+    // b is in already, and c is given twice: two new ones.
+    let added = lib
+        .add_many_to_playlist(list, &[a.clone(), b.clone(), c.clone(), c.clone()])
+        .unwrap();
+    assert_eq!(added, 2);
+    assert_eq!(
+        media_of(&lib.playlist_items(list).unwrap()),
+        vec![b.clone(), a.clone(), c.clone()]
+    );
+    assert_eq!(
+        lib.add_many_to_playlist(list, std::slice::from_ref(&a))
+            .unwrap(),
+        0
+    );
+    assert_eq!(lib.add_many_to_playlist(list, &[]).unwrap(), 0);
+    // No such playlist: an error, and nothing is added anywhere.
+    assert!(matches!(
+        lib.add_many_to_playlist(list + 100, std::slice::from_ref(&d)),
+        Err(Error::NotFound)
+    ));
+    assert_eq!(lib.playlists_containing(&d).unwrap(), Vec::<i64>::new());
+}
+
+#[test]
 fn move_in_playlist_reorders() {
     let (_dir, lib) = open_temp();
     let (a, b, c, d) = (id(1), id(2), id(3), id(4));

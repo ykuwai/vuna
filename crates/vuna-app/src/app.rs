@@ -32,6 +32,7 @@ mod rename;
 mod rename_edit;
 pub(crate) mod scroll;
 mod search;
+pub(crate) mod selection;
 mod shortcuts;
 mod sibling_thumbs;
 mod sleep;
@@ -215,6 +216,8 @@ pub struct App {
     menu_input: Option<menu::Input>,
     /// The title of a card or row being renamed in place (see `app/rename_edit.rs`).
     inline_rename: std::cell::RefCell<Option<rename_edit::InlineRename>>,
+    /// The cards picked on the page in front (see `app/selection.rs`).
+    selection: selection::State,
     /// Hover previews on Home cards (created on first hover).
     pub(crate) preview: Option<crate::preview::Preview>,
     /// Where each card's preview was left, so hovering it again carries on from there (the
@@ -380,6 +383,7 @@ impl App {
             menu_target: None,
             menu_input: None,
             inline_rename: Default::default(),
+            selection: Default::default(),
             preview: None,
             preview_left_at: Default::default(),
             showing_home: with_home,
@@ -489,6 +493,7 @@ impl App {
         self.open_search_result_when_ready();
         self.report_open_tabs();
         self.finish_dupe_cleanups();
+        self.sync_selection();
         let lists = (self.view.home_applied.get(), self.view.panel_sig.get());
         view::sync(self);
         self.sync_dupes();
@@ -678,6 +683,7 @@ impl App {
                     kind,
                     location,
                     overlay_photo: if active { self.overlay_status() } else { None },
+                    selected: if active { self.selection_count() } else { 0 },
                 })
                 .collect(),
             windows: Vec::new(),
