@@ -1223,6 +1223,14 @@ msgctxt "TitleBar"
 msgid "New tab"
 msgstr "新しいタブ"
 
+msgctxt "TitleBar"
+msgid "Back"
+msgstr "戻る"
+
+msgctxt "TitleBar"
+msgid "Forward"
+msgstr "進む"
+
 msgctxt "Strings"
 msgid "Home"
 msgstr "ホーム"

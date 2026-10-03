@@ -93,9 +93,41 @@ impl App {
         ui.invoke_focus_search();
     }
 
-    /// The box got focus: index the sidebar folders now, so the first keystroke finds it ready.
+    /// The box got focus: index the sidebar folders now, so the first keystroke finds it ready,
+    /// and bring the list of recent searches up to date (another window may have added to it).
     pub fn warm_search(&self) {
         crate::search::warm(self.saved_dirs());
+        self.publish_search_history();
+    }
+
+    /// Hands the window the recent searches that the empty box offers.
+    pub(super) fn publish_search_history(&self) {
+        let rows: Vec<slint::SharedString> = self
+            .prefs
+            .borrow()
+            .search_history
+            .iter()
+            .map(|q| q.as_str().into())
+            .collect();
+        self.ui()
+            .set_search_history(ModelRc::new(VecModel::from(rows)));
+    }
+
+    /// `text` was searched for: it goes first in the recent searches.
+    pub(super) fn remember_search(&self, text: &str) {
+        let mut changed = false;
+        crate::prefs::update(&self.prefs, |p| {
+            changed = crate::search_history::remember(&mut p.search_history, text);
+        });
+        if changed {
+            self.publish_search_history();
+        }
+    }
+
+    /// The recent searches are forgotten (with the watch history).
+    pub(super) fn forget_searches(&self) {
+        crate::prefs::update(&self.prefs, |p| p.search_history.clear());
+        self.publish_search_history();
     }
 
     /// The text in the box changed (after the debounce). On the results page they follow the
@@ -195,12 +227,15 @@ impl App {
         }
         self.stop_preview();
         self.preview_left_at.clear();
+        let typed = self.ui().get_search_text();
+        self.remember_search(&typed);
         self.leave_search();
         self.open_in_new_tab(&path);
     }
 
     /// The magnifier, or the last suggestion: the results page for `text`.
     pub fn search_show(&mut self, text: &str) {
+        self.remember_search(text);
         self.search_typed(text);
         // Nothing to suggest on the page itself.
         self.search.suggest_gen.fetch_add(1, Ordering::AcqRel);
@@ -242,6 +277,7 @@ impl App {
     /// page for the text. On the page the chosen row opens (the first when none was chosen);
     /// if the results for the text aren't in yet, it opens as soon as they are.
     pub fn search_submit(&mut self, text: &str, row: i32) {
+        self.remember_search(text);
         if !self.on_search_page() {
             self.search_show(text);
             return;
@@ -332,6 +368,9 @@ impl App {
             ),
             _ => return,
         };
+        if let Page::Search(query, _) = &self.page {
+            self.remember_search(query);
+        }
         let opened = crate::folder::canonical(path);
         if self.tabs.get(index).and_then(|t| t.path.as_deref()) != Some(opened.as_path()) {
             return;

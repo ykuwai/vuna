@@ -34,6 +34,7 @@ mod rail_peek;
 mod refocus;
 mod resize;
 mod search;
+mod search_history;
 mod selection;
 mod shuffle;
 mod sidebar_width;

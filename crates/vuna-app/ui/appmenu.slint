@@ -181,3 +181,50 @@ export component AppMenu inherits Rectangle {
         }
     }
 }
+
+// The list under Back or Forward (a long press or a right click): the pages on that side, the
+// nearest first. Rust hands the rows; a click on one jumps there.
+export component HistoryMenu inherits Rectangle {
+    in property <[AppMenuRow]> rows;
+    callback pick(int);
+    callback dismiss;
+    property <int> lit: -1;
+    width: list.width;
+    height: list.height;
+    property <bool> shown;
+    opacity: self.shown ? 1 : 0;
+    animate opacity { duration: Theme.quick; easing: Ease.decelerate; }
+    init => {
+        self.shown = true;
+        keys.focus();
+    }
+    keys := FocusScope {
+        key-pressed(e) => {
+            if e.text == Key.UpArrow {
+                root.lit = root.lit <= 0 ? root.rows.length - 1 : root.lit - 1;
+            } else if e.text == Key.DownArrow {
+                root.lit = root.lit + 1 >= root.rows.length ? 0 : root.lit + 1;
+            } else if e.text == Key.Return && root.lit >= 0 {
+                root.pick(root.lit);
+            } else if e.text == Key.Escape || e.text == Key.Tab {
+                root.dismiss();
+            } else {
+                return reject;
+            }
+            return accept;
+        }
+        list := MenuList {
+            list-width: 280px;
+            for row[i] in root.rows: MenuRow {
+                data: row;
+                lit: i == root.lit;
+                hover => {
+                    root.lit = i;
+                }
+                clicked => {
+                    root.pick(i);
+                }
+            }
+        }
+    }
+}

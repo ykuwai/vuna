@@ -566,6 +566,7 @@ impl App {
         if let Err(e) = lib.clear_history() {
             tracing::warn!("clear_history: {e}");
         }
+        self.forget_searches();
         self.refresh_history();
     }
 

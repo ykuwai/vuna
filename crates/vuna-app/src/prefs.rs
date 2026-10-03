@@ -103,6 +103,8 @@ pub struct Prefs {
     /// without costing the other settings.
     #[serde(deserialize_with = "tolerant_panel")]
     pub photo_panel: crate::viewer::panel::PanelPrefs,
+    /// The last searches, newest first (see `search_history`), offered while the box is empty.
+    pub search_history: Vec<String>,
 }
 
 fn tolerant_panel<'de, D: serde::Deserializer<'de>>(
@@ -229,10 +231,12 @@ impl Prefs {
 
     /// Missing or unreadable settings fall back to the defaults.
     pub fn load() -> Self {
-        path()
+        let mut prefs: Prefs = path()
             .and_then(|p| std::fs::read_to_string(p).ok())
             .and_then(|s| serde_json::from_str(&s).ok())
-            .unwrap_or_default()
+            .unwrap_or_default();
+        crate::search_history::tidy(&mut prefs.search_history);
+        prefs
     }
 
     pub fn save(&self) {

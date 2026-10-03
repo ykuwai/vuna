@@ -164,3 +164,62 @@ export component SuggestPopup inherits Rectangle {
         }
     }
 }
+
+// The last searches, under the empty search box: one quiet row each, the newest first.
+export component RecentSearches inherits Rectangle {
+    in property <[string]> items;
+    in property <int> selected;
+    callback hover(int);
+    callback pick(int);
+
+    height: col.preferred-height;
+    border-radius: Theme.radius-popup;
+    background: Theme.menu;
+    border-width: 1px;
+    border-color: Theme.menu-border;
+    drop-shadow-blur: Theme.shadow-blur-menu;
+    drop-shadow-color: Theme.shadow;
+    TouchArea { }
+    col := VerticalLayout {
+        padding: 6px;
+        spacing: 2px;
+        for item[i] in root.items: Rectangle {
+            height: 36px;
+            border-radius: Theme.radius-control;
+            background: i == root.selected ? Theme.hover-fill : transparent;
+            animate background { duration: Theme.quick; }
+            HorizontalLayout {
+                padding-left: 10px;
+                padding-right: Theme.pad-control;
+                spacing: Theme.gap-l;
+                Icon {
+                    y: (parent.height - self.height) / 2;
+                    source: Icons.history;
+                    size: 18px;
+                    colorize: Theme.icon-muted;
+                }
+                Text {
+                    horizontal-stretch: 1;
+                    text: item;
+                    color: Theme.text;
+                    font-size: Theme.font-label;
+                    vertical-alignment: center;
+                    wrap: no-wrap;
+                    overflow: elide;
+                }
+            }
+            NavTouch {
+                intent: true;
+                moved => {
+                    root.hover(i);
+                }
+                activated => {
+                    root.pick(i);
+                }
+                open-new => {
+                    root.pick(i);
+                }
+            }
+        }
+    }
+}
