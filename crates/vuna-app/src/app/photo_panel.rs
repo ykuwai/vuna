@@ -245,10 +245,11 @@ impl App {
     /// A click on a row of the list: that photo.
     pub fn photo_panel_pick(&mut self, index: usize) {
         let now = Instant::now();
+        let fade = self.switch_fade();
         let moved = self
             .with_photo(|s, _| {
                 let was = s.index;
-                s.go(index, now);
+                s.go_by_hand(index, now, fade);
                 s.index != was
             })
             .unwrap_or(false);

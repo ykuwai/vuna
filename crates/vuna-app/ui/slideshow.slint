@@ -18,6 +18,8 @@ export global SlideshowState {
     in property <bool> looping: true;
     in property <bool> shuffle;
     in property <bool> fullscreen;
+    // How a photo changed by hand dissolves into the next: 0 off, 1 short, 2 standard.
+    in property <int> switch-fade: 1;
     // The menu of intervals over the bar.
     in-out property <bool> menu-open;
     // A dissolve from one photo to the next, drawn by Rust frame by frame: how opaque the new
@@ -38,6 +40,7 @@ export global SlideshowState {
     callback set-looping(bool);
     callback set-shuffle(bool);
     callback set-fullscreen(bool);
+    callback set-switch-fade(int);
     // A frame of the dissolve is due.
     callback frame-tick;
 }
