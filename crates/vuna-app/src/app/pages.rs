@@ -699,7 +699,7 @@ fn submit_photo_scan(
             }
         }
     };
-    let reread = sort == crate::home::FolderSort::Taken;
+    let reread = sort.key() == crate::home::SortKey::Taken;
     let job = crate::photo::scan::Job {
         lib: lib.clone(),
         dir: real,

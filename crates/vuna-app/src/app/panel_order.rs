@@ -191,46 +191,43 @@ impl App {
         }
     }
 
-    /// An order picked in the folder page's sort menu (remembered for that folder). It replaces
-    /// Shuffle if that was on.
+    /// A row of the folder page's order menu was clicked (remembered for that folder). The row
+    /// of the order in effect turns it round (A to Z becomes Z to A); any other row starts its
+    /// criterion. It replaces Shuffle if that was on, and then gives the order that was picked
+    /// (the row of the order Shuffle covered, if it is that one, is not turned).
     pub fn set_folder_sort(&mut self, index: usize) {
-        let (Page::Folder(dir), Some(&sort)) = (self.page.clone(), FolderSort::ALL.get(index))
+        let (Page::Folder(dir), Some(&picked)) = (self.page.clone(), FolderSort::ALL.get(index))
         else {
             return;
         };
-        if sort == FolderSort::Shuffle {
-            return self.toggle_folder_shuffle();
+        if picked == FolderSort::Shuffle {
+            return self.shuffle_folder();
         }
         let shuffled = self.prefs.borrow().folder_sort(&dir) == FolderSort::Shuffle;
-        if !shuffled && self.prefs.borrow().folder_sort(&dir) == sort {
-            return;
-        }
+        let shown = self.with_home(|home| self.folder_base_sort_with(home));
+        let sort = FolderSort::after_menu(shown, shuffled, picked);
         self.leave_shuffle(&dir, shuffled, sort);
         self.reread_folder_page();
     }
 
-    /// The Shuffle toggle of the folder page: on, the folder is in a random order that holds
-    /// for the session (D-094); off, the order it replaced is back.
-    pub fn toggle_folder_shuffle(&mut self) {
+    /// The Shuffle button of the folder page. Every press puts the folder in a new random order,
+    /// another than the one before, and Shuffle stays on; a named order picked in the sort menu
+    /// is the way back (D-094). The order holds for the session.
+    pub fn shuffle_folder(&mut self) {
         let Page::Folder(dir) = self.page.clone() else {
             return;
         };
-        if self.prefs.borrow().folder_sort(&dir) == FolderSort::Shuffle {
-            let base = self.prefs.borrow().folder_base_sort(&dir);
-            self.leave_shuffle(&dir, true, base);
-        } else {
-            crate::shuffle::reshuffle(&dir);
-            crate::prefs::update(&self.prefs, |p| {
-                p.shuffle_on(&dir);
-                // Shuffle is meant for playing: the side panel, Shift+N and autoplay follow it
-                // too, in place of any order the user dragged the rows into (D-094).
-                p.set_panel_sort(&dir, FolderSort::Shuffle);
-            });
-            if let Some(lib) = &self.library
-                && let Err(e) = lib.set_folder_order(&dir, &[])
-            {
-                tracing::warn!("set_folder_order: {e}");
-            }
+        crate::shuffle::reshuffle(&dir);
+        crate::prefs::update(&self.prefs, |p| {
+            p.shuffle_on(&dir);
+            // Shuffle is meant for playing: the side panel, Shift+N and autoplay follow it
+            // too, in place of any order the user dragged the rows into (D-094).
+            p.set_panel_sort(&dir, FolderSort::Shuffle);
+        });
+        if let Some(lib) = &self.library
+            && let Err(e) = lib.set_folder_order(&dir, &[])
+        {
+            tracing::warn!("set_folder_order: {e}");
         }
         self.reread_folder_page();
     }
