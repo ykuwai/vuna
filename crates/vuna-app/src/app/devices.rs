@@ -15,14 +15,6 @@
 //! each window sees each change exactly once, whichever window happened to take the events and
 //! whichever windows were busy at that moment (a window that was skipped catches up in its next
 //! sync). Notes are shown once per change, in the first window that has something to tell.
-//!
-//! # Language of the notes
-//!
-//! Rust has no locale lookup of its own: Slint picks the bundled translation from the
-//! environment when the first window is made. [`DeviceNote::text`] takes `japanese`, and the
-//! caller decides it by asking what Slint chose: [`ui_is_japanese`] reads a `Strings` property
-//! whose English text is known and sees whether it came back translated. With `.po` entries for
-//! these texts, `DeviceNote::text` could be replaced by `Strings` calls.
 
 use super::App;
 use crate::sync::MutexExt;
@@ -45,8 +37,7 @@ const RELEASE_POLL: Duration = Duration::from_millis(100);
 // ---------------------------------------------------------------------------------------------
 // Texts
 
-/// What the user is told about a device. Japanese and English are both here, not in the
-/// translation files.
+/// What the user is told about a device. The wording is in `Strings` (and the .po).
 #[derive(Debug, Clone, PartialEq)]
 pub enum DeviceNote {
     /// A volume that was pulled out is back (name).
@@ -69,35 +60,21 @@ pub enum DeviceNote {
 }
 
 impl DeviceNote {
-    /// The text in Japanese or English. No colons or dashes inside the sentences.
-    pub fn text(&self, japanese: bool) -> String {
+    /// The text in the language the UI chose. No colons or dashes inside the sentences.
+    pub fn text(&self, strings: &Strings<'_>) -> String {
         use DeviceNote::*;
-        match (self, japanese) {
-            (Connected(n), true) => format!("{n} をつなぎました"),
-            (Connected(n), false) => format!("{n} connected"),
-            (Disconnected(n, p), true) if p.is_empty() => format!("{n} が外れました"),
-            (Disconnected(n, p), true) => {
-                format!("{n} が外れました。つなぎ直すと {p} から続けられます")
-            }
-            (Disconnected(n, p), false) if p.is_empty() => format!("{n} was disconnected"),
-            (Disconnected(n, p), false) => {
-                format!("{n} was disconnected. Reconnect it to continue from {p}")
-            }
-            (Ejected(n), true) => format!("{n} を取り出しました。安全に抜けます。"),
-            (Ejected(n), false) => format!("{n} was ejected. It is safe to remove."),
-            (EjectBusy(n), true) => format!("{n} は使用中のため取り出せません。"),
-            (EjectBusy(n), false) => format!("{n} is in use and cannot be ejected."),
-            (EjectFailed(n), true) => format!("{n} を取り出せませんでした。"),
-            (EjectFailed(n), false) => format!("Could not eject {n}."),
-            (NotConnected(n), true) => format!("{n} はつながっていません"),
-            (NotConnected(n), false) => format!("{n} is not connected"),
-            (FileMissing(n), true) => format!("{n} が見つかりません"),
-            (FileMissing(n), false) => format!("{n} was not found"),
-            (TrashRefused, true) => "取り外せるドライブ上のファイルはゴミ箱へ送りません".to_owned(),
-            (TrashRefused, false) => {
-                "Files on a removable drive are not moved to the trash".to_owned()
-            }
-        }
+        let text = match self {
+            Connected(n) => strings.invoke_device_connected(n.into()),
+            Disconnected(n, p) if p.is_empty() => strings.invoke_device_disconnected(n.into()),
+            Disconnected(n, p) => strings.invoke_device_disconnected_at(n.into(), p.into()),
+            Ejected(n) => strings.invoke_device_ejected(n.into()),
+            EjectBusy(n) => strings.invoke_device_eject_busy(n.into()),
+            EjectFailed(n) => strings.invoke_device_eject_failed(n.into()),
+            NotConnected(n) => strings.invoke_device_not_connected(n.into()),
+            FileMissing(n) => strings.invoke_device_file_missing(n.into()),
+            TrashRefused => strings.get_device_trash_refused(),
+        };
+        text.to_string()
     }
 }
 
@@ -110,7 +87,7 @@ pub fn ui_is_japanese(ui: &AppWindow) -> bool {
 /// Shows `note` at the top of the window, like `App::note`.
 pub fn flash_note(ui: &AppWindow, note: &DeviceNote) {
     ui.set_bezel_icon(slint::Image::default());
-    ui.set_bezel_text(note.text(ui_is_japanese(ui)).into());
+    ui.set_bezel_text(note.text(&ui.global::<Strings>()).into());
     ui.set_bezel_seq(ui.get_bezel_seq().wrapping_add(1));
 }
 
@@ -1089,35 +1066,35 @@ mod tests {
 
     #[test]
     fn the_notes_have_both_languages_and_no_colons_or_dashes() {
-        let notes = [
-            DeviceNote::Connected("CAM".into()),
-            DeviceNote::Disconnected("CAM".into(), "12:34".into()),
-            DeviceNote::Disconnected("CAM".into(), String::new()),
-            DeviceNote::Ejected("CAM".into()),
-            DeviceNote::EjectBusy("CAM".into()),
-            DeviceNote::EjectFailed("CAM".into()),
-            DeviceNote::NotConnected("CAM".into()),
-            DeviceNote::FileMissing("a.mp4".into()),
-            DeviceNote::TrashRefused,
-        ];
-        for n in notes {
-            let ja = n.text(true);
-            let en = n.text(false);
-            assert!(!ja.is_empty() && !en.is_empty());
-            assert_ne!(ja, en);
-            // The position's own clock aside, the sentences carry neither.
-            let strip = |s: String| s.replace("12:34", "");
-            for s in [strip(ja), strip(en)] {
+        // Every wording is a `Strings` entry with a Japanese line in the .po.
+        let po = include_str!("../../../../locales/ja/LC_MESSAGES/vuna-app.po");
+        let ui = include_str!("../../ui/strings.slint");
+        let from = ui.find("device-connected").expect("device texts");
+        let to = ui.find("videos-unit").expect("videos-unit");
+        let mut ids = 0;
+        for line in ui[from..to].lines().filter(|l| l.contains("@tr(\"")) {
+            let id = line
+                .split("@tr(\"")
+                .nth(1)
+                .unwrap()
+                .split('"')
+                .next()
+                .unwrap();
+            let entry = format!("msgctxt \"Strings\"\nmsgid \"{id}\"\nmsgstr \"");
+            let at = po
+                .find(&entry)
+                .unwrap_or_else(|| panic!("no .po entry for {id}"));
+            let ja = po[at + entry.len()..]
+                .lines()
+                .next()
+                .unwrap()
+                .trim_end_matches('"');
+            assert!(!ja.is_empty() && ja != id, "{id}");
+            for s in [id, ja] {
                 assert!(!s.contains([':', '：', '—', '–', '―']), "{s}");
             }
+            ids += 1;
         }
-        assert_eq!(
-            DeviceNote::Disconnected("CAM".into(), "12:34".into()).text(true),
-            "CAM が外れました。つなぎ直すと 12:34 から続けられます"
-        );
-        assert_eq!(
-            DeviceNote::Ejected("CAM".into()).text(true),
-            "CAM を取り出しました。安全に抜けます。"
-        );
+        assert_eq!(ids, 9);
     }
 }

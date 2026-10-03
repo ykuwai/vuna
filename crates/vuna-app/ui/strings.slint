@@ -43,6 +43,32 @@ export global Strings {
     public pure function audio-delay(seconds: string) -> string {
         return @tr("Audio delay {} s", seconds);
     }
+    // Notes about removable drives (shown by the Rust side as the device events arrive).
+    public pure function device-connected(name: string) -> string {
+        return @tr("{} connected", name);
+    }
+    public pure function device-disconnected(name: string) -> string {
+        return @tr("{} was disconnected", name);
+    }
+    public pure function device-disconnected-at(name: string, at: string) -> string {
+        return @tr("{} was disconnected. Reconnect it to continue from {}", name, at);
+    }
+    public pure function device-ejected(name: string) -> string {
+        return @tr("{} was ejected. It is safe to remove.", name);
+    }
+    public pure function device-eject-busy(name: string) -> string {
+        return @tr("{} is in use and cannot be ejected.", name);
+    }
+    public pure function device-eject-failed(name: string) -> string {
+        return @tr("Could not eject {}.", name);
+    }
+    public pure function device-not-connected(name: string) -> string {
+        return @tr("{} is not connected", name);
+    }
+    public pure function device-file-missing(name: string) -> string {
+        return @tr("{} was not found", name);
+    }
+    out property <string> device-trash-refused: @tr("Files on a removable drive are not moved to the trash");
     out property <string> videos-unit: @tr("videos");
     out property <string> photos-unit: @tr("photos");
     // The names of the kinds in a folder tile that holds both.
