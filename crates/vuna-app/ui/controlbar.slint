@@ -154,8 +154,8 @@ export component ControlBar inherits Rectangle {
             border-radius: self.height / 2;
             background: Theme.over-plate;
             volume := VolumeControl {
-                // The slider's 72px would not fit beside the right group below this.
-                can-open: root.room >= (root.skips ? 620px : 560px);
+                // The slider's 80px would not fit beside the right group below this.
+                can-open: root.room >= (root.skips ? 628px : 568px);
                 volume: root.volume;
                 muted: root.muted;
                 toggle-mute => {
@@ -253,7 +253,7 @@ export component ControlBar inherits Rectangle {
                 }
                 if root.room >= 480px: IconButton {
                     button-width: 48px;
-                    icon: Icons.folder;
+                    icon: Icons.playlist;
                     label: root.panel-open && root.panel-tab == 0 ? @tr("Close videos in the same folder") : @tr("Show videos in the same folder");
                     active: root.panel-open && root.panel-tab == 0;
                     clicked => {

@@ -20,6 +20,7 @@ mod menu;
 mod moves;
 pub(crate) mod notify;
 mod open;
+mod overlay_video;
 mod pages;
 mod palette;
 mod panel_order;
@@ -50,6 +51,7 @@ pub use drop::DropEvent;
 pub use memory::limit_malloc_arenas;
 pub(crate) use menu::MenuKind;
 use open::OpenReady;
+pub use overlay_video::video_key;
 pub use photos::TREE_KINDS;
 
 use crate::codes::Section;
@@ -119,6 +121,9 @@ pub struct App {
     pub(crate) input: crate::feedback::Input,
     /// The user's most recent input, which the control bar follows while a video is paused.
     pub(crate) last_input: crate::feedback::Input,
+    /// The window's count of key releases when the last forward press at a video's end was
+    /// taken; a press with the same count came from a key that is still down (see `endhold`).
+    end_press_mark: i32,
     /// The shortcut sheet's pending edit: a key being waited for, or one that was refused or
     /// is taken by another action (D-102).
     pub(crate) key_edit: shortcuts::KeyEdit,
@@ -190,6 +195,10 @@ pub struct App {
     window_activated: std::cell::Cell<Option<Instant>>,
     /// The viewer floating over the page in front, if one is open (see `Overlay`).
     photo_overlay: Option<photo_view::Overlay>,
+    /// The player of the videos the overlay goes through (see `app/overlay_video.rs`), and the
+    /// video on screen before it exists, with since when.
+    overlay_video: Option<overlay_video::OverlayVideo>,
+    overlay_seen: Option<(PathBuf, Instant)>,
     /// The list of the folder's photos beside the viewer (see `app/photo_panel.rs`).
     photo_panel: photo_panel::PanelState,
     /// The info panel beside the viewer (see `app/photo_info.rs`).
@@ -338,6 +347,7 @@ impl App {
             last_key: Instant::now() - CONTROLS_TIMEOUT,
             input: Default::default(),
             last_input: Default::default(),
+            end_press_mark: 0,
             key_edit: Default::default(),
             fullscreen_key_at: None,
             pointer_inside: false,
@@ -382,6 +392,8 @@ impl App {
             slides: Default::default(),
             window_activated: Default::default(),
             photo_overlay: None,
+            overlay_video: None,
+            overlay_seen: None,
             photo_panel: {
                 let weak = ui.as_weak();
                 photo_panel::PanelState::new(move || notify::tick(&weak))

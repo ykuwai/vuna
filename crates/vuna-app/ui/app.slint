@@ -51,6 +51,7 @@ import "../../../assets/fonts/Inter-Bold.ttf";
 export { AppMenuRow, DupeState, DupeGroupItem, DupeCopyItem, ClickIntent, ListFocus, TabCard, Theme, WindowResize, Segment, Icons, PanelItem, MenuItem, ContextItem, RecentItem, TabItem, TabDrag, AccentChoice, FolderSection, SidebarDevice, SidebarFolder, SidebarPlaylist, PreviewState, VideoDrag, CardEdit, FolderTile, Crumb, PhotoSlot, PlaylistTile, PaletteState, PaletteRow, ScrollKeys, TipState, KeyHints, ShortcutState, ShortcutRow, SuggestItem, FilterState, FolderOpt, Strings, MenuStrings, PhotoState, PhotoRow }
 import { Features } from "features.slint";
 export { Features } from "features.slint";
+export { OverlayVideo } from "overlayvideo.slint";
 export { FileManager } from "filemanager.slint";
 export { HistoryUndo, Selection, TileFocus } from "selection.slint";
 export { PhotoInfoState, InfoRow } from "photoinfo.slint";
@@ -124,6 +125,10 @@ export component AppWindow inherits Window {
     in property <bool> cursor-hidden;
     // The key being handled is an auto-repeat (set before `key` runs; read by seek keys).
     in-out property <bool> key-repeat;
+    // Goes up each time the key last pressed is let go. A seek key that is held down never moves
+    // past the end of a video, whether or not the platform flags its repeats (see endhold.rs).
+    in-out property <int> key-up-count;
+    property <string> last-key-text;
     in property <bool> drop-hover;          // files are being dragged over the window
     in property <int> drop-mode;            // 0 play, 1 add folders to the sidebar, 2 open a saved folder, 3 add to the playlist on screen
     in property <string> drop-playlist;     // its name, for mode 3
@@ -139,7 +144,7 @@ export component AppWindow inherits Window {
     in property <string> bezel-text;
     in property <int> bezel-seq;            // incremented for each new flash
     in property <string> end-hint;          // stays while a video is held at its end
-    in-out property <int> end-stop;         // 0 Standard, 1 Slow, 2 Short, 3 Off (D-131)
+    in-out property <int> end-stop;         // 0 Off, 1 Short, 2 Standard, 3 Slow (D-131)
     callback set-end-stop(int);
     // The skip cue (J / L, arrows) on each side; an empty label means it is off (see skipcue.slint)
     in property <string> skip-left-label;
@@ -576,6 +581,9 @@ export component AppWindow inherits Window {
     keys := FocusScope {
         // The photo editor's 比較 lasts while its key is held.
         key-released(e) => {
+            if e.text == root.last-key-text {
+                root.key-up-count += 1;
+            }
             if PhotoEditState.compare && e.text == "\\" {
                 PhotoEditState.compare = false;
                 return accept;
@@ -585,6 +593,9 @@ export component AppWindow inherits Window {
         key-pressed(e) => {
             TipState.hide();
             root.key-repeat = e.repeat;
+            if !e.repeat {
+                root.last-key-text = e.text;
+            }
             if root.key(e.text, e.modifiers.control, e.modifiers.shift, e.modifiers.alt, e.modifiers.meta) {
                 return accept;
             }

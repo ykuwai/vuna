@@ -296,13 +296,15 @@ component ChipChoice inherits Rectangle {
     in property <string> label;
     in property <bool> selected;
     callback picked;
+    // As wide as its name, with room on both sides.
+    width: label-text.preferred-width + 32px;
     height: 36px;
-    min-width: 96px;
     border-radius: self.height / 2;
     border-width: root.selected ? 2px : 1px;
     border-color: root.selected ? Theme.accent-ink : ta.has-hover ? Theme.outline-strong : Theme.outline;
     animate border-color { duration: Theme.quick; }
-    Text {
+    label-text := Text {
+        width: parent.width;
         text: root.label;
         color: root.selected ? Theme.text : Theme.text-muted;
         font-size: Theme.font-label;
@@ -490,7 +492,7 @@ export component Preferences inherits ModalSheet {
     callback set-tabs-left(bool);
     in property <int> key-feedback;           // 0 Normal, 1 Quiet, 2 None (D-097)
     callback set-key-feedback(int);
-    in property <int> end-stop;               // 0 Standard, 1 Slow, 2 Short, 3 Off (D-131)
+    in property <int> end-stop;               // 0 Off, 1 Short, 2 Standard, 3 Slow, by how long it holds (D-131)
     callback set-end-stop(int);
     in property <int> zoom-percent: 100;
     callback zoom-step(int);
@@ -863,28 +865,28 @@ export component Preferences inherits ModalSheet {
                                 spacing: Theme.gap-m;
                                 alignment: start;
                                 ChipChoice {
-                                    label: @tr("Standard (2 s)");
+                                    label: @tr("Do not stop");
                                     selected: root.end-stop == 0;
                                     picked => {
                                         root.set-end-stop(0);
                                     }
                                 }
                                 ChipChoice {
-                                    label: @tr("Slow (4 s)");
+                                    label: @tr("Short (1 s)");
                                     selected: root.end-stop == 1;
                                     picked => {
                                         root.set-end-stop(1);
                                     }
                                 }
                                 ChipChoice {
-                                    label: @tr("Short (1 s)");
+                                    label: @tr("Standard (2 s)");
                                     selected: root.end-stop == 2;
                                     picked => {
                                         root.set-end-stop(2);
                                     }
                                 }
                                 ChipChoice {
-                                    label: @tr("Do not stop");
+                                    label: @tr("Slow (4 s)");
                                     selected: root.end-stop == 3;
                                     picked => {
                                         root.set-end-stop(3);
@@ -992,7 +994,6 @@ export component Preferences inherits ModalSheet {
                                     spacing: Theme.gap-s;
                                     alignment: start;
                                     for secs in SlideshowState.choices: ChipChoice {
-                                        min-width: 52px;
                                         label: @tr("{} s", secs);
                                         selected: SlideshowState.secs == secs;
                                         picked => {
