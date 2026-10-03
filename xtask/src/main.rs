@@ -3,6 +3,7 @@
 //! Tasks are written in Rust instead of shell scripts so they behave the same
 //! on Windows, macOS and Linux.
 
+mod demo_media;
 mod desktop;
 mod dist;
 mod doctor;
@@ -44,6 +45,9 @@ Tasks:
                            Clips for the video cutter (long GOP, intra, TS, MKV with subtitles,
                            HEVC HDR, variable frame rate) into testdata/edit/; --long adds a
                            10 minute 1080p clip (needs ffmpeg)
+  demo-media [options]     Render the landscape photos and videos for the README screenshots
+                           into testdata/demo-media/ (needs Python 3 with numpy, scipy and
+                           Pillow, and ffmpeg). See scripts/demo-media/README.md
   scenes <file>...         Run the chapter (scene) detector on videos and print its trace
                            (VUNA_SCENE_TRACE). Reads the files only, writes nothing
   fetch-libmpv [--force]   Windows: download libmpv into vendor/libmpv/
@@ -79,6 +83,9 @@ fn run() -> Result<()> {
     }
     if task == "testdata-edit" {
         return edit::run(args.collect());
+    }
+    if task == "demo-media" {
+        return demo_media::run(args.collect());
     }
     let opts = Options::parse(args)?;
 
