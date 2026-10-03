@@ -12,7 +12,6 @@
 
 use super::model::{self, Accel, Id, Item, Native, Role, Source, State};
 use crate::{keymap, windows};
-use muda::about_metadata::AboutMetadata;
 use muda::accelerator::{Key, KeyAccelerator, Modifiers};
 use muda::{Menu, MenuEvent, MenuItem, PredefinedMenuItem, Submenu};
 use objc2::rc::Retained;
@@ -200,14 +199,6 @@ fn key_accelerator(accel: &Accel) -> KeyAccelerator {
 fn native(n: Native, labels: &HashMap<&'static str, String>) -> PredefinedMenuItem {
     let text = labels.get(n.label_key()).map(String::as_str);
     match n {
-        Native::About => PredefinedMenuItem::about(
-            text,
-            Some(AboutMetadata {
-                name: Some("vuna".to_owned()),
-                version: Some(env!("CARGO_PKG_VERSION").to_owned()),
-                ..AboutMetadata::default()
-            }),
-        ),
         Native::Services => PredefinedMenuItem::services(text),
         Native::Hide => PredefinedMenuItem::hide(text),
         Native::HideOthers => PredefinedMenuItem::hide_others(text),

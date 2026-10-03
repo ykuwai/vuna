@@ -15,3 +15,5 @@ The video editor's icons are drawn by hand in the same style and licence: `cut.s
 The photo editor's icons are drawn by hand in the same style and licence: `crop.svg` (two corners), `rotate-left.svg` and `rotate-right.svg` (an arc with an arrow), `flip.svg` and `flip-vertical.svg` (a triangle and its mirror image across a dashed line), `compare.svg` (a frame half filled), `auto-fix.svg` (a wand and sparks), `swap-aspect.svg` (a tall and a wide frame), `reset.svg` (a circle back to its start).
 
 `playhead.svg` (the chapter row's "move to where the video is now": a marker on a line) is drawn by hand in the same style and licence.
+
+`tabs-top.svg` and `tabs-left.svg` (the tab bar menu's "tabs on top" and "tabs on the left") are drawn by hand in the same style and licence: the window frame of `slideshow.svg` with a filled band along its top or left edge.
