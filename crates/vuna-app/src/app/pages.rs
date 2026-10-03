@@ -198,6 +198,7 @@ impl App {
                 if !latest() {
                     return;
                 }
+                carry_home_lists(&mut again, &home);
                 again.version = home.version + 1;
                 *home = again;
                 drop(home);
@@ -752,5 +753,33 @@ fn carry_home_lists(new: &mut crate::home::HomeData, old: &crate::home::HomeData
     if matches!(new.page, crate::home::Page::Folder(_)) {
         new.recent = old.recent.clone();
         new.folders = old.folders.clone();
+    }
+}
+
+#[cfg(test)]
+mod carry_tests {
+    use super::carry_home_lists;
+    use crate::home::{HomeData, Page};
+
+    #[test]
+    fn folder_page_keeps_the_home_lists_it_does_not_read() {
+        let mut old = HomeData::default();
+        old.recent.push(Default::default());
+        old.folders.push(crate::home::FolderSection {
+            path: "/v".into(),
+            name: "v".into(),
+            videos: Vec::new(),
+            total: 0,
+        });
+        let mut folder = HomeData {
+            page: Page::Folder("/a".into()),
+            ..Default::default()
+        };
+        carry_home_lists(&mut folder, &old);
+        assert_eq!(folder.recent.len(), 1);
+        assert_eq!(folder.folders.len(), 1);
+        let mut home = HomeData::default();
+        carry_home_lists(&mut home, &old);
+        assert!(home.recent.is_empty());
     }
 }

@@ -77,11 +77,9 @@ export component VideoFailureCard inherits Rectangle {
                 }
             }
             if root.can-close: PillButton {
-                kind: PillKind.outline;
+                kind: PillKind.over;
                 text: @tr("Close tab");
                 pill-height: 40px;
-                strong-outline: true;
-                muted: false;
                 clicked => {
                     root.close-tab();
                 }

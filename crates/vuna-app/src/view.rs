@@ -158,12 +158,18 @@ fn sync_transport(
     }
 
     ui.set_paused((st.paused && !app.tab().scrubbing_while_playing()) || st.eof);
+    // A file that would not open shows no time: the numbers are the previous file's.
+    let (position, duration) = if app.tab().failure.is_some() {
+        (0.0, 0.0)
+    } else {
+        (st.position, duration)
+    };
     ui.set_progress(if duration > 0.0 {
-        (st.position / duration).clamp(0.0, 1.0) as f32
+        (position / duration).clamp(0.0, 1.0) as f32
     } else {
         0.0
     });
-    ui.set_time_text(format!("{} / {}", Clock(st.position), Clock(duration)).into());
+    ui.set_time_text(format!("{} / {}", Clock(position), Clock(duration)).into());
     ui.set_chapter_title(chapter.unwrap_or_default().into());
     ui.set_volume(st.volume as f32);
     ui.set_muted(st.muted);

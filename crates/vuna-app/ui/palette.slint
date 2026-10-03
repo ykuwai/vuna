@@ -49,6 +49,9 @@ export global PaletteState {
     // Whether this key press (text, ctrl, shift, alt, meta) is the palette's own key in the
     // keymap, which closes it again. Rust answers, so a changed key works from the field too.
     callback own-key(string, bool, bool, bool, bool) -> bool;
+    // Opens the palette, or closes it when it is open (the search box asks for it, which keeps
+    // the key from reaching the shortcuts behind the field).
+    callback toggle();
 
     // Section labels (Rust picks them).
     out property <string> section-commands: @tr("Commands");

@@ -4838,3 +4838,39 @@ msgstr "動画の再生には mpv（libmpv）、再エンコードなしの切�
 msgctxt "AboutSheet"
 msgid "Close"
 msgstr "閉じる"
+
+msgctxt "Strings"
+msgid "{} connected"
+msgstr "{} をつなぎました"
+
+msgctxt "Strings"
+msgid "{} was disconnected"
+msgstr "{} が外れました"
+
+msgctxt "Strings"
+msgid "{} was disconnected. Reconnect it to continue from {}"
+msgstr "{} が外れました。つなぎ直すと {} から続けられます"
+
+msgctxt "Strings"
+msgid "{} was ejected. It is safe to remove."
+msgstr "{} を取り出しました。安全に抜けます。"
+
+msgctxt "Strings"
+msgid "{} is in use and cannot be ejected."
+msgstr "{} は使用中のため取り出せません。"
+
+msgctxt "Strings"
+msgid "Could not eject {}."
+msgstr "{} を取り出せませんでした。"
+
+msgctxt "Strings"
+msgid "{} is not connected"
+msgstr "{} はつながっていません"
+
+msgctxt "Strings"
+msgid "{} was not found"
+msgstr "{} が見つかりません"
+
+msgctxt "Strings"
+msgid "Files on a removable drive are not moved to the trash"
+msgstr "取り外せるドライブ上のファイルはゴミ箱へ送りません"

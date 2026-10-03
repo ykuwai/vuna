@@ -10,7 +10,7 @@ impl App {
             return;
         };
         for tab in &mut self.tabs {
-            if tab.details_recorded || !tab.state_is_current() {
+            if tab.details_recorded || !tab.state_is_current() || tab.load_failed() {
                 continue;
             }
             let (Some(id), Some(media)) = (&tab.media, &tab.state.media) else {
@@ -39,7 +39,7 @@ impl App {
             let Some(id) = tab.media.clone() else {
                 continue;
             };
-            if !tab.state_is_current() {
+            if !tab.state_is_current() || tab.load_failed() {
                 continue;
             }
             let st = &tab.state;
