@@ -9,7 +9,6 @@
 use crate::folder::name_cmp;
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
-use std::collections::HashSet;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
@@ -17,8 +16,7 @@ use std::path::{Path, PathBuf};
 pub const OVERSCAN: usize = 6;
 
 /// What the panel orders the photos by. Mirrors the criteria of the folder page (name, date,
-/// size, date taken) and is the one place to swap for the listing's shared criterion type, once
-/// there is one (`from_folder_sort` and `to_folder_sort` are the bridge).
+/// size, date taken).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum SortBy {
@@ -50,39 +48,6 @@ impl SortBy {
         usize::try_from(code - 1)
             .ok()
             .and_then(|i| SortBy::ALL.get(i).copied())
-    }
-
-    /// The criterion and direction a page's named sort stands for, if the panel has one.
-    #[allow(dead_code)] // The bridge to the listing's sort model, for when the two are merged.
-    pub fn from_folder_sort(sort: crate::home::FolderSort) -> Option<(SortBy, bool)> {
-        use crate::home::FolderSort as F;
-        match sort {
-            F::Name => Some((SortBy::Name, false)),
-            F::Newest => Some((SortBy::Date, true)),
-            F::Oldest => Some((SortBy::Date, false)),
-            F::Size => Some((SortBy::Size, true)),
-            F::Taken => Some((SortBy::Taken, true)),
-            F::NameDesc => Some((SortBy::Name, true)),
-            F::SizeAsc => Some((SortBy::Size, false)),
-            F::TakenOldest => Some((SortBy::Taken, false)),
-            F::Length | F::LengthAsc | F::Shuffle => None,
-        }
-    }
-
-    /// The page's named sort that is this criterion and direction, if there is one.
-    #[allow(dead_code)] // See `from_folder_sort`.
-    pub fn to_folder_sort(self, descending: bool) -> Option<crate::home::FolderSort> {
-        use crate::home::FolderSort as F;
-        match (self, descending) {
-            (SortBy::Name, false) => Some(F::Name),
-            (SortBy::Name, true) => Some(F::NameDesc),
-            (SortBy::Size, false) => Some(F::SizeAsc),
-            (SortBy::Taken, false) => Some(F::TakenOldest),
-            (SortBy::Date, true) => Some(F::Newest),
-            (SortBy::Date, false) => Some(F::Oldest),
-            (SortBy::Size, true) => Some(F::Size),
-            (SortBy::Taken, true) => Some(F::Taken),
-        }
     }
 }
 
@@ -221,20 +186,6 @@ pub fn sort_photos(
         by_key.then_with(|| name_cmp(a, b)).then_with(|| a.cmp(b))
     });
     rows.into_iter().map(|(p, _)| p.clone()).collect()
-}
-
-/// The page's order again: the photos of `page` that are still in `now`, then the ones of `now`
-/// that `page` never had (in the order they are in now).
-pub fn restore_page(page: &[PathBuf], now: &[PathBuf]) -> Vec<PathBuf> {
-    let have: HashSet<&PathBuf> = now.iter().collect();
-    let mut seen: HashSet<&PathBuf> = HashSet::new();
-    let mut out: Vec<PathBuf> = page
-        .iter()
-        .filter(|p| have.contains(p) && seen.insert(p))
-        .cloned()
-        .collect();
-    out.extend(now.iter().filter(|p| !seen.contains(p)).cloned());
-    out
 }
 
 /// How the rows or tiles are laid out in the panel.
@@ -470,34 +421,7 @@ mod tests {
     }
 
     #[test]
-    fn the_page_order_comes_back_around_what_changed() {
-        let page = paths(&["c", "a", "b", "gone"]);
-        let now = paths(&["a", "b", "c", "new"]);
-        assert_eq!(names(&restore_page(&page, &now)), ["c", "a", "b", "new"]);
-        assert_eq!(restore_page(&[], &now), now);
-    }
-
-    #[test]
-    fn criteria_map_to_the_pages_named_sorts_and_back() {
-        use crate::home::FolderSort as F;
-        for sort in [
-            F::Name,
-            F::NameDesc,
-            F::Newest,
-            F::Oldest,
-            F::Size,
-            F::SizeAsc,
-            F::Taken,
-            F::TakenOldest,
-        ] {
-            let (by, desc) = SortBy::from_folder_sort(sort).unwrap();
-            assert_eq!(by.to_folder_sort(desc), Some(sort));
-        }
-        assert_eq!(SortBy::from_folder_sort(F::Length), None);
-        assert_eq!(SortBy::from_folder_sort(F::LengthAsc), None);
-        assert_eq!(SortBy::from_folder_sort(F::Shuffle), None);
-        // The page has no date taken ascending by another name, and no photo length.
-        assert_eq!(SortBy::Date.to_folder_sort(true), Some(F::Newest));
+    fn criteria_round_trip_through_their_codes() {
         for by in SortBy::ALL {
             assert_eq!(SortBy::from_code(SortBy::code(Some(by))), Some(by));
         }

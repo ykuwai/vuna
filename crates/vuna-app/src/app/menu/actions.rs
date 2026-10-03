@@ -161,15 +161,18 @@ impl App {
             }
             (MenuAction::PlayNext | MenuAction::Queue, _) => {
                 if let Some(p) = path {
-                    self.queue.retain(|q| *q != p);
+                    let next = action == MenuAction::PlayNext;
+                    super::super::selection::queue_videos(
+                        &mut self.queue,
+                        std::slice::from_ref(&p),
+                        next,
+                    );
                     self.ensure_thumb(&p);
-                    if action == MenuAction::PlayNext {
-                        self.queue.push_front(p);
-                        self.note(strings.get_playing_next());
+                    self.note(if next {
+                        strings.get_playing_next()
                     } else {
-                        self.queue.push_back(p);
-                        self.note(strings.get_queued());
-                    }
+                        strings.get_queued()
+                    });
                     self.sync();
                 }
             }

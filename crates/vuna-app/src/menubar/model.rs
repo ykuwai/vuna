@@ -9,165 +9,87 @@
 use crate::keymap::{Action, Ctx, Key, KeyChord, Keymap, reserved};
 use std::collections::HashSet;
 
-/// One chosable item of the menu bar.
-#[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
-pub enum Id {
-    Settings,
-    Quit,
-    NewWindow,
-    NewTab,
-    OpenFile,
-    OpenFolder,
-    CloseTab,
-    CloseWindow,
-    Reveal,
-    Undo,
-    Redo,
-    Cut,
-    Copy,
-    Paste,
-    SelectAll,
-    Fullscreen,
-    ZoomIn,
-    ZoomOut,
-    ZoomReset,
-    Sidebar,
-    Theme,
-    PlayPause,
-    PrevVideo,
-    NextVideo,
-    Back10,
-    Forward10,
-    Back5,
-    Forward5,
-    Slower,
-    Faster,
-    NormalSpeed,
-    Mute,
-    Subtitles,
-    Minimize,
-    ZoomWindow,
-    MainWindow,
-    NextTab,
-    PrevTab,
-    Shortcuts,
-    About,
-    CopyPath,
-    VideoUndo,
-    VideoRedo,
-    TabsTop,
-    TabsLeft,
-    ThumbLarger,
-    ThumbSmaller,
-    ThumbUsual,
+/// Declares every item of the menu bar once: its name, the id muda carries and the logs show,
+/// and the command choosing it runs.
+macro_rules! menu_items {
+    ($($name:ident, $id:literal, $command:expr;)*) => {
+        /// One chosable item of the menu bar.
+        #[derive(Clone, Copy, PartialEq, Eq, Hash, Debug)]
+        pub enum Id {
+            $($name),*
+        }
+
+        impl Id {
+            pub const ALL: [Id; [$(Id::$name),*].len()] = [$(Id::$name),*];
+
+            /// The id muda carries and the logs show.
+            pub fn as_str(self) -> &'static str {
+                match self {
+                    $(Id::$name => $id),*
+                }
+            }
+        }
+
+        pub fn command(id: Id) -> Command {
+            match id {
+                $(Id::$name => $command),*
+            }
+        }
+    };
+}
+
+menu_items! {
+    Settings, "app-settings", Command::OpenSettings;
+    Quit, "app-quit", Command::Quit;
+    NewWindow, "file-new-window", Command::NewWindow;
+    NewTab, "file-new-tab", Command::Act(Action::NewTab);
+    OpenFile, "file-open-file", Command::Act(Action::OpenFile);
+    OpenFolder, "file-open-folder", Command::OpenFolder;
+    CloseTab, "file-close-tab", Command::Act(Action::CloseTab);
+    CloseWindow, "file-close-window", Command::Act(Action::CloseWindow);
+    Reveal, "file-reveal", Command::Reveal;
+    Undo, "edit-undo", Command::Edit(EditOp::Undo);
+    Redo, "edit-redo", Command::Edit(EditOp::Redo);
+    Cut, "edit-cut", Command::Edit(EditOp::Cut);
+    Copy, "edit-copy", Command::Edit(EditOp::Copy);
+    Paste, "edit-paste", Command::Edit(EditOp::Paste);
+    SelectAll, "edit-select-all", Command::Edit(EditOp::SelectAll);
+    Fullscreen, "view-fullscreen", Command::Act(Action::Fullscreen);
+    ZoomIn, "view-zoom-in", Command::Act(Action::ZoomIn);
+    ZoomOut, "view-zoom-out", Command::Act(Action::ZoomOut);
+    ZoomReset, "view-zoom-reset", Command::Act(Action::ZoomReset);
+    Sidebar, "view-sidebar", Command::Act(Action::SidebarToggle);
+    Theme, "view-theme", Command::Act(Action::ThemeToggle);
+    PlayPause, "playback-play-pause", Command::Act(Action::PlayPause);
+    PrevVideo, "playback-prev", Command::Act(Action::PrevVideo);
+    NextVideo, "playback-next", Command::Act(Action::NextVideo);
+    Back10, "playback-back-10", Command::Act(Action::SeekBack10);
+    Forward10, "playback-forward-10", Command::Act(Action::SeekForward10);
+    Back5, "playback-back-5", Command::Act(Action::SeekBack5);
+    Forward5, "playback-forward-5", Command::Act(Action::SeekForward5);
+    Slower, "playback-slower", Command::Act(Action::SpeedDown);
+    Faster, "playback-faster", Command::Act(Action::SpeedUp);
+    NormalSpeed, "playback-normal-speed", Command::Act(Action::SpeedNormal);
+    Mute, "playback-mute", Command::Act(Action::Mute);
+    Subtitles, "playback-subtitles", Command::Act(Action::SubtitlesToggle);
+    Minimize, "window-minimize", Command::Minimize;
+    ZoomWindow, "window-zoom", Command::ZoomWindow;
+    MainWindow, "window-main", Command::MainWindow;
+    NextTab, "window-next-tab", Command::Act(Action::TabNext);
+    PrevTab, "window-prev-tab", Command::Act(Action::TabPrev);
+    Shortcuts, "help-shortcuts", Command::OpenShortcuts;
+    About, "app-about", Command::OpenAbout;
+    CopyPath, "edit-copy-path", Command::Act(Action::CopyPath);
+    VideoUndo, "edit-video-undo", Command::Act(Action::EditUndo);
+    VideoRedo, "edit-video-redo", Command::Act(Action::EditRedo);
+    TabsTop, "view-tabs-top", Command::TabsLeft(false);
+    TabsLeft, "view-tabs-left", Command::TabsLeft(true);
+    ThumbLarger, "view-thumbs-larger", Command::Thumbs(1);
+    ThumbSmaller, "view-thumbs-smaller", Command::Thumbs(-1);
+    ThumbUsual, "view-thumbs-usual", Command::Thumbs(0);
 }
 
 impl Id {
-    pub const ALL: [Id; 48] = [
-        Id::Settings,
-        Id::Quit,
-        Id::NewWindow,
-        Id::NewTab,
-        Id::OpenFile,
-        Id::OpenFolder,
-        Id::CloseTab,
-        Id::CloseWindow,
-        Id::Reveal,
-        Id::Undo,
-        Id::Redo,
-        Id::Cut,
-        Id::Copy,
-        Id::Paste,
-        Id::SelectAll,
-        Id::Fullscreen,
-        Id::ZoomIn,
-        Id::ZoomOut,
-        Id::ZoomReset,
-        Id::Sidebar,
-        Id::Theme,
-        Id::PlayPause,
-        Id::PrevVideo,
-        Id::NextVideo,
-        Id::Back10,
-        Id::Forward10,
-        Id::Back5,
-        Id::Forward5,
-        Id::Slower,
-        Id::Faster,
-        Id::NormalSpeed,
-        Id::Mute,
-        Id::Subtitles,
-        Id::Minimize,
-        Id::ZoomWindow,
-        Id::MainWindow,
-        Id::NextTab,
-        Id::PrevTab,
-        Id::Shortcuts,
-        Id::About,
-        Id::CopyPath,
-        Id::VideoUndo,
-        Id::VideoRedo,
-        Id::TabsTop,
-        Id::TabsLeft,
-        Id::ThumbLarger,
-        Id::ThumbSmaller,
-        Id::ThumbUsual,
-    ];
-
-    /// The id muda carries and the logs show.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Id::Settings => "app-settings",
-            Id::Quit => "app-quit",
-            Id::NewWindow => "file-new-window",
-            Id::NewTab => "file-new-tab",
-            Id::OpenFile => "file-open-file",
-            Id::OpenFolder => "file-open-folder",
-            Id::CloseTab => "file-close-tab",
-            Id::CloseWindow => "file-close-window",
-            Id::Reveal => "file-reveal",
-            Id::Undo => "edit-undo",
-            Id::Redo => "edit-redo",
-            Id::Cut => "edit-cut",
-            Id::Copy => "edit-copy",
-            Id::Paste => "edit-paste",
-            Id::SelectAll => "edit-select-all",
-            Id::Fullscreen => "view-fullscreen",
-            Id::ZoomIn => "view-zoom-in",
-            Id::ZoomOut => "view-zoom-out",
-            Id::ZoomReset => "view-zoom-reset",
-            Id::Sidebar => "view-sidebar",
-            Id::Theme => "view-theme",
-            Id::PlayPause => "playback-play-pause",
-            Id::PrevVideo => "playback-prev",
-            Id::NextVideo => "playback-next",
-            Id::Back10 => "playback-back-10",
-            Id::Forward10 => "playback-forward-10",
-            Id::Back5 => "playback-back-5",
-            Id::Forward5 => "playback-forward-5",
-            Id::Slower => "playback-slower",
-            Id::Faster => "playback-faster",
-            Id::NormalSpeed => "playback-normal-speed",
-            Id::Mute => "playback-mute",
-            Id::Subtitles => "playback-subtitles",
-            Id::Minimize => "window-minimize",
-            Id::ZoomWindow => "window-zoom",
-            Id::MainWindow => "window-main",
-            Id::NextTab => "window-next-tab",
-            Id::PrevTab => "window-prev-tab",
-            Id::Shortcuts => "help-shortcuts",
-            Id::About => "app-about",
-            Id::CopyPath => "edit-copy-path",
-            Id::VideoUndo => "edit-video-undo",
-            Id::VideoRedo => "edit-video-redo",
-            Id::TabsTop => "view-tabs-top",
-            Id::TabsLeft => "view-tabs-left",
-            Id::ThumbLarger => "view-thumbs-larger",
-            Id::ThumbSmaller => "view-thumbs-smaller",
-            Id::ThumbUsual => "view-thumbs-usual",
-        }
-    }
-
     /// Where the item is shown. Text editing belongs to the system's own menu (the popup takes
     /// the keyboard from the text field, so those items would reach nothing there), and the
     /// video editor's undo and redo have no place in a native Edit menu that is the text's.
@@ -296,60 +218,6 @@ pub enum Command {
     /// size (0).
     Thumbs(i32),
     Quit,
-}
-
-pub fn command(id: Id) -> Command {
-    use Action as A;
-    match id {
-        Id::Settings => Command::OpenSettings,
-        Id::Quit => Command::Quit,
-        Id::NewWindow => Command::NewWindow,
-        Id::NewTab => Command::Act(A::NewTab),
-        Id::OpenFile => Command::Act(A::OpenFile),
-        Id::OpenFolder => Command::OpenFolder,
-        Id::CloseTab => Command::Act(A::CloseTab),
-        Id::CloseWindow => Command::Act(A::CloseWindow),
-        Id::Reveal => Command::Reveal,
-        Id::Undo => Command::Edit(EditOp::Undo),
-        Id::Redo => Command::Edit(EditOp::Redo),
-        Id::Cut => Command::Edit(EditOp::Cut),
-        Id::Copy => Command::Edit(EditOp::Copy),
-        Id::Paste => Command::Edit(EditOp::Paste),
-        Id::SelectAll => Command::Edit(EditOp::SelectAll),
-        Id::Fullscreen => Command::Act(A::Fullscreen),
-        Id::ZoomIn => Command::Act(A::ZoomIn),
-        Id::ZoomOut => Command::Act(A::ZoomOut),
-        Id::ZoomReset => Command::Act(A::ZoomReset),
-        Id::Sidebar => Command::Act(A::SidebarToggle),
-        Id::Theme => Command::Act(A::ThemeToggle),
-        Id::PlayPause => Command::Act(A::PlayPause),
-        Id::PrevVideo => Command::Act(A::PrevVideo),
-        Id::NextVideo => Command::Act(A::NextVideo),
-        Id::Back10 => Command::Act(A::SeekBack10),
-        Id::Forward10 => Command::Act(A::SeekForward10),
-        Id::Back5 => Command::Act(A::SeekBack5),
-        Id::Forward5 => Command::Act(A::SeekForward5),
-        Id::Slower => Command::Act(A::SpeedDown),
-        Id::Faster => Command::Act(A::SpeedUp),
-        Id::NormalSpeed => Command::Act(A::SpeedNormal),
-        Id::Mute => Command::Act(A::Mute),
-        Id::Subtitles => Command::Act(A::SubtitlesToggle),
-        Id::Minimize => Command::Minimize,
-        Id::ZoomWindow => Command::ZoomWindow,
-        Id::MainWindow => Command::MainWindow,
-        Id::NextTab => Command::Act(A::TabNext),
-        Id::PrevTab => Command::Act(A::TabPrev),
-        Id::Shortcuts => Command::OpenShortcuts,
-        Id::About => Command::OpenAbout,
-        Id::CopyPath => Command::Act(A::CopyPath),
-        Id::VideoUndo => Command::Act(A::EditUndo),
-        Id::VideoRedo => Command::Act(A::EditRedo),
-        Id::TabsTop => Command::TabsLeft(false),
-        Id::TabsLeft => Command::TabsLeft(true),
-        Id::ThumbLarger => Command::Thumbs(1),
-        Id::ThumbSmaller => Command::Thumbs(-1),
-        Id::ThumbUsual => Command::Thumbs(0),
-    }
 }
 
 /// The keymap action whose key the item shows (and answers to), if it has one.
