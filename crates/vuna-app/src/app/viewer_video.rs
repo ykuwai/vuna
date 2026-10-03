@@ -1,11 +1,10 @@
 //! Videos in the photo viewer's sequence: the overlay goes through the page's photos and videos
 //! in the page's order, and a video on screen is its poster (the page's picture of it, large,
-//! with a play button). This file finds the poster, shown until the overlay's player has a
+//! where the video will be). This file finds the poster, shown until the overlay's player has a
 //! picture (see `overlay_video.rs`).
 
 use super::*;
 use crate::viewer::session::Session;
-use vuna_core::Clock;
 
 impl App {
     /// The viewer in front shows a video as its poster: zoom, copy, edit, info and the slideshow
@@ -44,10 +43,6 @@ impl App {
             self.ensure_thumb(&path);
             return;
         };
-        let duration = entry
-            .duration
-            .map(|d| Clock(d).to_string())
-            .unwrap_or_default();
-        self.with_photo(|s, _| s.set_poster(&path, image, duration));
+        self.with_photo(|s, _| s.set_poster(&path, image));
     }
 }

@@ -6,9 +6,8 @@
 
 import { Theme, Ease } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
-import { IconButton } from "controls.slint";
 import { ClickArea } from "buttons.slint";
-import { Tip, KeyHints } from "tip.slint";
+import { Tip } from "tip.slint";
 
 export global SlideshowState {
     // 0 stopped, 1 running (moving on by itself or dissolving).
@@ -18,8 +17,8 @@ export global SlideshowState {
     in property <bool> looping: true;
     in property <bool> shuffle;
     in property <bool> fullscreen;
-    // How a photo changed by hand dissolves into the next: 0 off, 1 short, 2 standard.
-    in property <int> switch-fade: 1;
+    // How a photo changed by hand dissolves into the next: 0 off, then 0.1 to 0.4 s in steps of 0.1.
+    in property <int> switch-fade: 2;
     // The menu of intervals over the bar.
     in-out property <bool> menu-open;
     // A dissolve from one photo to the next, drawn by Rust frame by frame: how opaque the new
@@ -121,33 +120,19 @@ component IntervalRow inherits Rectangle {
     }
 }
 
-// The plate in the viewer's bar: one button that starts the show and stops it (starting again
-// goes on from the photo on screen), and the interval, which opens the menu of intervals.
-export component SlideshowPlate inherits Rectangle {
-    callback focus-keys;
-    property <bool> on: SlideshowState.phase != 0;
-
+// The plate in the viewer's bar that holds the interval, which opens the menu of intervals. The
+// button that starts and stops the show is the bar's middle one (see `ui/photoview.slint`).
+export component IntervalPlate inherits Rectangle {
     horizontal-stretch: 0;
-    preferred-width: row.preferred-width + 8px;
+    preferred-width: button.preferred-width + 8px;
     border-radius: self.height / 2;
     background: Theme.over-plate;
+    callback focus-keys;
 
-    row := HorizontalLayout {
+    HorizontalLayout {
         padding-left: 4px;
         padding-right: 4px;
-        IconButton {
-            button-width: 48px;
-            icon: root.on ? Icons.stop : Icons.slideshow;
-            icon-size: 26px;
-            label: root.on ? @tr("Stop the slideshow") : @tr("Start the slideshow");
-            key: KeyHints.photo-slideshow;
-            clicked => {
-                SlideshowState.menu-open = false;
-                SlideshowState.toggle();
-                root.focus-keys();
-            }
-        }
-        IntervalButton {
+        button := IntervalButton {
             open: SlideshowState.menu-open;
             clicked => {
                 SlideshowState.menu-open = !SlideshowState.menu-open;

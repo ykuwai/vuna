@@ -544,17 +544,18 @@ impl App {
         self.photo_moved(moved);
     }
 
-    /// A click on the left (-1) or the right (1) edge of the picture: the previous or the next
-    /// photo at once. The second click of a double click does not move again (see
-    /// `swipe::EdgeClicks`), and neither does the click that only brought the window forward.
-    pub fn photo_edge_click(&mut self, edge: i32) {
+    /// A click on the left (-1) or the right (1) edge of the viewer: the previous or the next
+    /// photo at once. The second click of a double click on the picture does not move again (the
+    /// double click zooms, see `swipe::EdgeClicks`), and neither does the click that only brought
+    /// the window forward. Beside the picture a double click is two clicks.
+    pub fn photo_edge_click(&mut self, edge: i32, on_picture: bool) {
         let since = self.window_activated.get().map(|t| t.elapsed());
         if opening::is_activating_click(since) {
             return;
         }
         let now = Instant::now();
         let go = self
-            .with_photo(|s, _| s.edge_clicks.click(edge, now))
+            .with_photo(|s, _| s.edge_clicks.click(edge, on_picture, now))
             .unwrap_or(false);
         if go {
             self.photo_step(edge as isize);
@@ -1168,12 +1169,6 @@ fn present(ui: &AppWindow, s: &Session, env: &Env, pictures: bool) {
     }
     st.set_busy(s.spinner(env.now));
     st.set_video(s.on_video());
-    st.set_video_duration(
-        s.poster
-            .as_ref()
-            .map_or(String::new(), |p| p.duration.clone())
-            .into(),
-    );
     let failed = s.failure.is_some() && s.shown.is_none();
     st.set_failed(failed);
     if let Some(f) = s.failure.as_ref().filter(|_| failed) {

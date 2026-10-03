@@ -66,22 +66,27 @@ pub fn decide(dx: f32, velocity: f32, width: f32, can_prev: bool, can_next: bool
     }
 }
 
-/// The clicks on the edges of the picture. A click on the right edge goes to the next photo and
+/// The clicks on the edges of the viewer. A click on the right edge goes to the next photo and
 /// one on the left edge to the previous one at once (no wait, so a run of clicks pages through
-/// quickly); the second click of a double click on the same edge does not go on a second time, the
-/// double click then zooms.
+/// quickly); the second click of a double click on the picture itself, on the same edge, does not
+/// go on a second time, the double click then zooms. A double click on the black beside the
+/// picture does not zoom, so both its clicks go on.
 #[derive(Debug, Default)]
 pub struct EdgeClicks {
     last: Option<(i32, Instant)>,
 }
 
 impl EdgeClicks {
-    /// A click on edge `edge` (-1 the left one, 1 the right one) at `now`. Returns whether it
-    /// moves to the other photo.
-    pub fn click(&mut self, edge: i32, now: Instant) -> bool {
+    /// A click on edge `edge` (-1 the left one, 1 the right one) at `now`, `on_picture` when it
+    /// landed on the picture itself. Returns whether it moves to the other photo.
+    pub fn click(&mut self, edge: i32, on_picture: bool, now: Instant) -> bool {
         if edge == 0 {
             self.last = None;
             return false;
+        }
+        if !on_picture {
+            self.last = None;
+            return true;
         }
         let second = self
             .last
@@ -162,31 +167,43 @@ mod tests {
     fn an_edge_click_goes_on_at_once() {
         let t0 = Instant::now();
         let mut c = EdgeClicks::default();
-        assert!(c.click(1, t0));
+        assert!(c.click(1, true, t0));
         // A click far enough after the first one is a new click.
-        assert!(c.click(1, t0 + DOUBLE_CLICK + Duration::from_millis(1)));
-        assert!(c.click(-1, t0 + Duration::from_secs(5)));
+        assert!(c.click(1, true, t0 + DOUBLE_CLICK + Duration::from_millis(1)));
+        assert!(c.click(-1, true, t0 + Duration::from_secs(5)));
     }
 
     #[test]
     fn the_second_click_of_a_double_click_does_not_go_on_again() {
         let t0 = Instant::now();
         let mut c = EdgeClicks::default();
-        assert!(c.click(1, t0));
-        assert!(!c.click(1, t0 + Duration::from_millis(200)));
+        assert!(c.click(1, true, t0));
+        assert!(!c.click(1, true, t0 + Duration::from_millis(200)));
         // The pair is used up: the click after it counts again.
-        assert!(c.click(1, t0 + Duration::from_millis(350)));
+        assert!(c.click(1, true, t0 + Duration::from_millis(350)));
     }
 
     #[test]
     fn a_click_on_the_other_edge_or_in_the_middle_is_not_a_second_click() {
         let t0 = Instant::now();
         let mut c = EdgeClicks::default();
-        assert!(c.click(1, t0));
-        assert!(c.click(-1, t0 + Duration::from_millis(100)));
-        assert!(!c.click(0, t0 + Duration::from_millis(150)));
-        assert!(c.click(-1, t0 + Duration::from_millis(200)));
+        assert!(c.click(1, true, t0));
+        assert!(c.click(-1, true, t0 + Duration::from_millis(100)));
+        assert!(!c.click(0, true, t0 + Duration::from_millis(150)));
+        assert!(c.click(-1, true, t0 + Duration::from_millis(200)));
         c.reset();
-        assert!(c.click(-1, t0 + Duration::from_millis(250)));
+        assert!(c.click(-1, true, t0 + Duration::from_millis(250)));
+    }
+
+    #[test]
+    fn a_double_click_beside_the_picture_goes_on_twice() {
+        let t0 = Instant::now();
+        let mut c = EdgeClicks::default();
+        assert!(c.click(1, false, t0));
+        assert!(c.click(1, false, t0 + Duration::from_millis(150)));
+        assert!(c.click(1, false, t0 + Duration::from_millis(300)));
+        // A click on the picture after one beside it starts a pair of its own.
+        assert!(c.click(1, true, t0 + Duration::from_millis(400)));
+        assert!(!c.click(1, true, t0 + Duration::from_millis(500)));
     }
 }

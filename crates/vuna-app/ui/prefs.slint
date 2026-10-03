@@ -998,30 +998,16 @@ export component Preferences inherits ModalSheet {
                                 HorizontalLayout {
                                     spacing: Theme.gap-m;
                                     alignment: start;
-                                    ChipChoice {
-                                        label: @tr("No fade");
-                                        selected: SlideshowState.switch-fade == 0;
+                                    for label[i] in [@tr("No fade"), @tr("0.1 s"), @tr("0.2 s"), @tr("0.3 s"), @tr("0.4 s")]: ChipChoice {
+                                        label: label;
+                                        selected: SlideshowState.switch-fade == i;
                                         picked => {
-                                            SlideshowState.set-switch-fade(0);
-                                        }
-                                    }
-                                    ChipChoice {
-                                        label: @tr("Short (80 ms)");
-                                        selected: SlideshowState.switch-fade == 1;
-                                        picked => {
-                                            SlideshowState.set-switch-fade(1);
-                                        }
-                                    }
-                                    ChipChoice {
-                                        label: @tr("Standard (0.4 s)");
-                                        selected: SlideshowState.switch-fade == 2;
-                                        picked => {
-                                            SlideshowState.set-switch-fade(2);
+                                            SlideshowState.set-switch-fade(i);
                                         }
                                     }
                                 }
                                 Note {
-                                    text: @tr("How a photo gives way to the next when you use the arrow keys, click the edge of the photo or click a photo in the list. Standard is as long as the slideshow's fade. Swiping always slides the photo.");
+                                    text: @tr("How a photo gives way to the next when you use the arrow keys, click the edge of the photo or click a photo in the list. 0.4 s is as long as the slideshow's fade. Swiping always slides the photo.");
                                 }
                             }
                             // The slideshow (its button is in the viewer's bar).
