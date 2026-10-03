@@ -8,7 +8,7 @@ use crate::codes::{PanelList, Section};
 use crate::home::Page;
 use crate::sync::MutexExt;
 use crate::windows;
-use slint::{ModelRc, VecModel};
+use slint::{ComponentHandle, ModelRc, VecModel};
 use std::path::{Path, PathBuf};
 use vuna_core::{Clock, MediaId, TabId};
 use vuna_volumes::VolumeId;
@@ -24,6 +24,9 @@ pub enum Target {
         time: f64,
         path: Option<PathBuf>,
     },
+    /// A part of the video editor's strip. The part and the playhead were set by the click, so
+    /// the actions work on what the editor already has chosen.
+    EditStrip,
     /// A card or row on Home: `section` as in [`App::home_video`].
     HomeVideo {
         section: Section,
@@ -210,6 +213,8 @@ impl App {
                 time: self.state().position,
                 path: self.current_path(),
             },
+            MenuKind::EditStrip if self.video_editing() => Target::EditStrip,
+            MenuKind::EditStrip => return None,
             MenuKind::Item => match Section::from_i32(a)? {
                 // The Library page's queue strip: the same actions as the queue panel.
                 Section::Queue => Target::Queued(self.queue.get(index)?.clone()),
@@ -309,6 +314,7 @@ impl App {
                 .find(|v| v.id == *id)
                 .map(|v| v.mount_path.clone()),
             Target::Chapter { .. }
+            | Target::EditStrip
             | Target::Playlist(_)
             | Target::BrowseTab(_)
             | Target::TabBar
@@ -425,6 +431,7 @@ impl App {
         let path = self.target_path(target);
         match target {
             Target::Video { time, .. } => self.playing_video_items(*time, path),
+            Target::EditStrip => self.edit_strip_items(),
             Target::HomeVideo { section, .. } => self.home_video_items(*section, path),
             Target::HomePhoto { .. } => {
                 let mut items = self.photo_menu_items(Surface::Tile, path.as_deref());
@@ -639,6 +646,51 @@ impl App {
                     crate::keymap::key_label_compact(crate::keymap::Action::EditToggle),
                 ),
             );
+        }
+        items
+    }
+
+    /// The video editor's strip: what the parts and the playhead allow. The rows read the state
+    /// the editor handed to the window, so nothing is looked up twice.
+    fn edit_strip_items(&self) -> Vec<ContextItem> {
+        use crate::keymap::{Action, key_label_compact as key};
+        let ui = self.ui();
+        let st = ui.global::<crate::VideoEditState>();
+        if !st.get_ready() {
+            return Vec::new();
+        }
+        let mut items = vec![
+            hinted(MenuAction::EditSplit, key(Action::EditSplit)),
+            if st.get_selected_kept() {
+                hinted(MenuAction::EditSkip, key(Action::EditRemove))
+            } else {
+                hinted(MenuAction::EditUse, key(Action::EditRemove))
+            },
+            hinted(MenuAction::EditKeepOnly, key(Action::EditKeepOnly)),
+            ContextItem {
+                separator: true,
+                ..hinted(MenuAction::EditStart, key(Action::EditStartHere))
+            },
+            hinted(MenuAction::EditEnd, key(Action::EditEndHere)),
+            after_line(MenuAction::EditSelectAll),
+        ];
+        if st.get_modified() {
+            items.push(hinted(MenuAction::EditInvert, key(Action::EditInvert)));
+            items.push(hinted(MenuAction::EditPreview, key(Action::EditPreview)));
+        }
+        let mut divider = true;
+        if st.get_can_undo() {
+            items.push(ContextItem {
+                separator: divider,
+                ..hinted(MenuAction::EditUndo, key(Action::EditUndo))
+            });
+            divider = false;
+        }
+        if st.get_can_redo() {
+            items.push(ContextItem {
+                separator: divider,
+                ..hinted(MenuAction::EditRedo, key(Action::EditRedo))
+            });
         }
         items
     }

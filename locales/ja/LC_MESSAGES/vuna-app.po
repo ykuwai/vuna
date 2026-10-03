@@ -1979,7 +1979,6 @@ msgctxt "Strings"
 msgid "Full screen keys now show nothing"
 msgstr "全画面のキー操作の表示を、なしにしました"
 
-
 msgctxt "ShortcutState"
 msgid "Playback"
 msgstr "再生"
@@ -2379,7 +2378,6 @@ msgstr "キーボードショートカット"
 msgctxt "PaletteState"
 msgid "Edit keyboard shortcuts"
 msgstr "ショートカットを編集"
-
 
 msgctxt "Preferences"
 msgid "Show file names under photos and videos"
@@ -3686,34 +3684,6 @@ msgid "Play the result, skipping the removed parts"
 msgstr "削除した部分を飛ばして仕上がりを再生"
 
 msgctxt "EditPanel"
-msgid "Split here"
-msgstr "ここで分割"
-
-msgctxt "EditPanel"
-msgid "Remove this part"
-msgstr "この区間を除く"
-
-msgctxt "EditPanel"
-msgid "Restore this part"
-msgstr "この区間を残す"
-
-msgctxt "EditPanel"
-msgid "Keep only this part"
-msgstr "この区間だけ残す"
-
-msgctxt "EditPanel"
-msgid "Swap the kept and the removed parts"
-msgstr "選択を反転"
-
-msgctxt "EditPanel"
-msgid "Set where the range to keep starts"
-msgstr "残す範囲の始まりをここにする"
-
-msgctxt "EditPanel"
-msgid "Set where the range to keep ends"
-msgstr "残す範囲の終わりをここにして残す"
-
-msgctxt "EditPanel"
 msgid "Previous keyframe"
 msgstr "前のキーフレームへ"
 
@@ -3734,22 +3704,6 @@ msgid "Stop playing the result"
 msgstr "仕上がりの再生をやめる"
 
 msgctxt "EditPanel"
-msgid "Play the result, skipping the removed parts"
-msgstr "削除した部分を飛ばして再生"
-
-msgctxt "EditPanel"
-msgid "Keeping {0} parts, {1} in all (the original is {2})"
-msgstr "{0} 区間を残して合計 {1}（元は {2}）"
-
-msgctxt "EditPanel"
-msgid "The range starts at {0}. Go to where it ends and press {1}."
-msgstr "範囲は {0} から始まります。終わりの位置で {1} を押すと残します。"
-
-msgctxt "EditPanel"
-msgid "Set a range with {0} and {1} to keep it. Shift or Ctrl click chooses several parts."
-msgstr "{0} と {1} で範囲を決めると、その範囲を残します。Shift か Ctrl を押しながらクリックすると、区間を複数選べます。"
-
-msgctxt "EditPanel"
 msgid "Zoom out"
 msgstr "縮小"
 
@@ -3758,12 +3712,52 @@ msgid "Zoom in"
 msgstr "拡大"
 
 msgctxt "EditPanel"
-msgid "Export"
-msgstr "書き出し"
-
-msgctxt "EditPanel"
 msgid "Close the editor"
 msgstr "編集を閉じる"
+
+msgctxt "EditPanel"
+msgid "Split at the playhead, so each side can be used or not on its own"
+msgstr "再生位置で分割します。分けた区間ごとに使う、使わないを選べます"
+
+msgctxt "EditPanel"
+msgid "Use only this part and skip all the others"
+msgstr "この区間だけを使い、ほかは使わない"
+
+msgctxt "EditPanel"
+msgid "Swap the used and the unused parts"
+msgstr "使う区間と使わない区間を入れ替える"
+
+msgctxt "EditPanel"
+msgid "The part to use starts at the playhead"
+msgstr "再生位置から使う区間を始める"
+
+msgctxt "EditPanel"
+msgid "The part to use ends at the playhead"
+msgstr "再生位置までを使う区間にする"
+
+msgctxt "EditPanel"
+msgid "Play the result, skipping the unused parts"
+msgstr "使わない区間を飛ばして再生"
+
+msgctxt "EditPanel"
+msgid "Using {0} parts, {1} in all (the original is {2})"
+msgstr "{0} 区間を使って合計 {1}（元は {2}）"
+
+msgctxt "EditPanel"
+msgid "Write a copy…"
+msgstr "コピーを書き出す…"
+
+msgctxt "EditPanel"
+msgid "Opens the details first. A new file is written next to the original, which is never overwritten."
+msgstr "まず内容を確かめます。元の動画と同じフォルダに新しいファイルを書き出し、元の動画は上書きしません。"
+
+msgctxt "EditPanel"
+msgid "The part to use starts at {0}. Go to where it ends and press {1}."
+msgstr "使う区間は {0} から始まります。終わりの位置で {1} を押してください。"
+
+msgctxt "EditPanel"
+msgid "Press {0} and {1} to mark the part to use. Shift or Ctrl click chooses several parts."
+msgstr "{0} と {1} で使う区間を決めます。Shift か Ctrl を押しながらクリックすると、複数の区間を選べます。"
 
 msgctxt "BandMessage"
 msgid "Reading the video. Nothing is decoded; this reads the file once."
@@ -3798,10 +3792,6 @@ msgid "Look again"
 msgstr "もう一度探す"
 
 msgctxt "ExportSheet"
-msgid "Keeping {0} parts, {1} in all"
-msgstr "{0} 区間を残して、合計 {1}"
-
-msgctxt "ExportSheet"
 msgid "Cut at {0}"
 msgstr "切る位置 {0}"
 
@@ -3834,56 +3824,8 @@ msgid "{0}, {1}"
 msgstr "{0}、{1}"
 
 msgctxt "ExportSheet"
-msgid "Exporting"
-msgstr "書き出しています"
-
-msgctxt "ExportSheet"
-msgid "Exported"
-msgstr "書き出しました"
-
-msgctxt "ExportSheet"
-msgid "Export"
-msgstr "書き出し"
-
-msgctxt "ExportSheet"
-msgid "Fast (cut at keyframes)"
-msgstr "高速（キーフレームで切る）"
-
-msgctxt "ExportSheet"
-msgid "The video is copied as it is, so the picture and the sound do not change. The cuts move a little, to the nearest keyframes."
-msgstr "映像と音声をそのまま写すので、画質も音も変わりません。切れ目は近くのキーフレームへ少しずれます。"
-
-msgctxt "ExportSheet"
-msgid "Nearly exact (re-encode only at the cuts)"
-msgstr "なるべく正確（境目だけ再エンコード）"
-
-msgctxt "ExportSheet"
-msgid "Only the moments around each cut are made again, so the cuts land almost where you put them."
-msgstr "切れ目のまわりだけを作り直すので、ほぼ指定したとおりに切れます。"
-
-msgctxt "ExportSheet"
-msgid "Not for this video. It works with H.264 videos."
-msgstr "この動画では使えません。H.264 の動画で使えます。"
-
-msgctxt "ExportSheet"
-msgid "Exact (re-encode everything)"
-msgstr "完全に正確（全部再エンコード）"
-
-msgctxt "ExportSheet"
 msgid "The whole video is made again. It takes longer, and the picture changes slightly."
 msgstr "動画全体を作り直します。時間がかかり、画質がわずかに変わります。"
-
-msgctxt "ExportSheet"
-msgid "This needs an ffmpeg that can encode H.264."
-msgstr "H.264 を書き出せる ffmpeg が要ります。"
-
-msgctxt "ExportSheet"
-msgid "{0} of the removed parts are shorter than the distance between keyframes and stay in at this setting."
-msgstr "削除した部分のうち {0} か所は、キーフレームの間隔より短いため、この設定では残ります。"
-
-msgctxt "ExportSheet"
-msgid "Saved as {0} next to the original. The original stays as it is."
-msgstr "元の動画と同じフォルダに {0} として保存します。元の動画はそのままです。"
 
 msgctxt "ExportSheet"
 msgid "There is not enough free space in the folder."
@@ -3942,10 +3884,6 @@ msgid "Stop"
 msgstr "中止"
 
 msgctxt "ExportSheet"
-msgid "Start exporting"
-msgstr "書き出す"
-
-msgctxt "ExportSheet"
 msgid "It is {0} long instead of the planned {1}."
 msgstr "長さが予定の {1} ではなく {0} になっています。"
 
@@ -3984,6 +3922,54 @@ msgstr "確認のために新しいファイルを読み直せませんでした
 msgctxt "ExportSheet"
 msgid "A track of the original is missing."
 msgstr "元の動画にあったトラックの一部が入っていません。"
+
+msgctxt "ExportSheet"
+msgid "Writing the copy"
+msgstr "コピーを書き出しています"
+
+msgctxt "ExportSheet"
+msgid "Copy written"
+msgstr "コピーを書き出しました"
+
+msgctxt "ExportSheet"
+msgid "Write a copy"
+msgstr "コピーを書き出す"
+
+msgctxt "ExportSheet"
+msgid "Using {0} parts, {1} in all"
+msgstr "{0} 区間を使って、合計 {1}"
+
+msgctxt "ExportSheet"
+msgid "The picture is copied as it is. Only the moments around cuts that miss a keyframe are made again."
+msgstr "映像と音声はそのまま写し、キーフレームに合わない切れ目のまわりだけを作り直します。"
+
+msgctxt "ExportSheet"
+msgid "The picture is copied as it is. The cuts move a little, to the nearest keyframes."
+msgstr "映像と音声をそのまま写します。切れ目は近くのキーフレームへ少しずれます。"
+
+msgctxt "ExportSheet"
+msgid "{0} of the unused parts are shorter than the distance between keyframes and stay in."
+msgstr "使わない区間のうち {0} か所は、キーフレームの間隔より短いため、残ります。"
+
+msgctxt "ExportSheet"
+msgid "A copy is written as {0} next to the original. The original is never changed or overwritten."
+msgstr "元の動画と同じフォルダに {0} として書き出します。元の動画は変更も上書きもしません。"
+
+msgctxt "ExportSheet"
+msgid "More options"
+msgstr "詳細な設定"
+
+msgctxt "ExportSheet"
+msgid "Make the whole video again"
+msgstr "動画全体を作り直す"
+
+msgctxt "ExportSheet"
+msgid "Cuts land exactly where you put them, even in a video that cannot be copied. It takes longer, and the picture changes slightly."
+msgstr "コピーできない動画でも、指定した位置ぴったりで切れます。時間がかかり、画質がわずかに変わります。"
+
+msgctxt "ExportSheet"
+msgid "Write the copy"
+msgstr "書き出す"
 
 msgctxt "ExportStopConfirm"
 msgid "An export is running"
@@ -4401,6 +4387,50 @@ msgctxt "ContextMenu"
 msgid "Resize and save…"
 msgstr "サイズを変更して保存…"
 
+msgctxt "ContextMenu"
+msgid "Split here"
+msgstr "ここで分割"
+
+msgctxt "ContextMenu"
+msgid "Use this part"
+msgstr "この区間を使う"
+
+msgctxt "ContextMenu"
+msgid "Do not use this part"
+msgstr "この区間を使わない"
+
+msgctxt "ContextMenu"
+msgid "Use only this part"
+msgstr "この区間だけを使う"
+
+msgctxt "ContextMenu"
+msgid "The part to use starts here"
+msgstr "ここから使う区間を始める"
+
+msgctxt "ContextMenu"
+msgid "The part to use ends here"
+msgstr "ここまでを使う区間にする"
+
+msgctxt "ContextMenu"
+msgid "Choose all parts"
+msgstr "すべての区間を選ぶ"
+
+msgctxt "ContextMenu"
+msgid "Swap used and unused parts"
+msgstr "使う区間と使わない区間を入れ替える"
+
+msgctxt "ContextMenu"
+msgid "Undo"
+msgstr "元に戻す"
+
+msgctxt "ContextMenu"
+msgid "Redo"
+msgstr "やり直す"
+
+msgctxt "ContextMenu"
+msgid "Play the result"
+msgstr "仕上がりを再生"
+
 msgctxt "ShortcutState"
 msgid "Edit the photo"
 msgstr "写真を編集"
@@ -4511,3 +4541,19 @@ msgstr "お気に入りに追加"
 msgctxt "PhotoView"
 msgid "Remove from favorites"
 msgstr "お気に入りから外す"
+
+msgctxt "EditStrip"
+msgid "Use"
+msgstr "使う"
+
+msgctxt "EditStrip"
+msgid "Do not use"
+msgstr "使わない"
+
+msgctxt "PartToggle"
+msgid "Use"
+msgstr "使う"
+
+msgctxt "PartToggle"
+msgid "Do not use"
+msgstr "使わない"

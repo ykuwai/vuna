@@ -341,6 +341,24 @@ impl App {
             }
             (MenuAction::CopyFrame, Target::Video { .. }) => self.copy_frame(),
             (MenuAction::EditVideo, Target::Video { .. }) => self.video_edit_toggle(),
+            (act, Target::EditStrip) => {
+                use crate::edit_host::EditKey;
+                let key = match act {
+                    MenuAction::EditSplit => EditKey::Split,
+                    MenuAction::EditUse => EditKey::Use,
+                    MenuAction::EditSkip => EditKey::Skip,
+                    MenuAction::EditKeepOnly => EditKey::KeepOnly,
+                    MenuAction::EditStart => EditKey::StartHere,
+                    MenuAction::EditEnd => EditKey::EndHere,
+                    MenuAction::EditSelectAll => EditKey::SelectAll,
+                    MenuAction::EditInvert => EditKey::Invert,
+                    MenuAction::EditUndo => EditKey::Undo,
+                    MenuAction::EditRedo => EditKey::Redo,
+                    MenuAction::EditPreview => EditKey::Preview,
+                    _ => return,
+                };
+                self.video_edit_key(key);
+            }
             (MenuAction::CopyTime, Target::Video { time, .. }) => {
                 let name = self
                     .current_path()

@@ -41,6 +41,8 @@ pub struct Prefs {
     pub sidebar_width: Option<f32>,
     /// Width of the side panel (chapters, same folder, queue) if the user dragged it (else 360).
     pub panel_width: Option<f32>,
+    /// Height of the video editor's band if the user dragged its top edge (else 150).
+    pub edit_band_height: Option<f32>,
     /// Folder pages sorted other than by name, by folder path.
     #[serde(deserialize_with = "tolerant_sorts")]
     pub folder_sorts: Sorts,

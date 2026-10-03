@@ -92,6 +92,10 @@ pub enum EditKey {
     Split,
     Remove,
     KeepOnly,
+    /// Use or skip the chosen parts (set, not toggled), and choose every part.
+    Use,
+    Skip,
+    SelectAll,
     Invert,
     StartHere,
     EndHere,

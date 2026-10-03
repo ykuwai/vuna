@@ -141,6 +141,14 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>, shared: &Rc<Shared>) 
     ui.on_panel_resized(move |w| {
         prefs::update(&p, |p| p.panel_width = Some(w));
     });
+    // The video editor's band keeps the height it was given, in every window.
+    if let Some(h) = prefs.borrow().edit_band_height {
+        ui.set_edit_band(h.clamp(150.0, 600.0));
+    }
+    let p = prefs.clone();
+    ui.on_edit_band_resized(move |h| {
+        prefs::update(&p, |p| p.edit_band_height = Some(h));
+    });
     let p = prefs.clone();
     let mcp_enabled = shared.mcp_enabled.clone();
     ui.on_toggle_mcp(move || {
