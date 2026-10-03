@@ -5,6 +5,7 @@ import { Badge, BadgeSize, NavTouch, RoundIconButton } from "buttons.slint";
 import { CardEdit, PreviewGate, PreviewState, VideoDrag } from "preview.slint";
 import { RenameField } from "renamefield.slint";
 import { CardLayout, Ease, Theme, WindowResize } from "theme.slint";
+import { FavoriteMark } from "favoritemark.slint";
 import { Icon, Icons } from "icons.slint";
 import { RecentItem } from "types.slint";
 import { PickCheck, PickRing, Selection } from "selection.slint";
@@ -209,6 +210,14 @@ export component RecentCard inherits Rectangle {
             icon: Icons.image;
             x: 8px;
             y: parent.height - self.height - 10px;
+        }
+        // A favorite: a quiet star in the top right corner (the history's remove button takes
+        // the place while it shows).
+        if root.item.favorite && !(root.removable && root.hovered): FavoriteMark {
+            x: parent.width - self.width - 8px;
+            y: 8px;
+            opacity: root.previewing ? 0 : 1;
+            animate opacity { duration: Theme.hover; }
         }
         // The title over the foot of the picture, leaving room for the length at the right. A
         // title being changed has its field here instead.

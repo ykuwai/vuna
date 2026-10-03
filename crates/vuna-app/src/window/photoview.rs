@@ -19,6 +19,8 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     on!(app, st.on_set_mode, |a, mode| a.photo_set_mode(mode));
     on!(app, st.on_copy, |a| a.photo_copy());
     on!(app, st.on_reveal, |a| a.photo_reveal());
+    on!(app, st.on_toggle_favorite, |a| a
+        .toggle_photo_favorite_current());
     on!(app, st.on_open_external, |a| a.photo_open_external());
     on!(app, st.on_fullscreen, |a| a.toggle_fullscreen());
     on!(app, st.on_close_overlay, |a| {

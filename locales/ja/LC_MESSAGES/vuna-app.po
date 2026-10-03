@@ -568,8 +568,8 @@ msgid "Play all"
 msgstr "すべて再生"
 
 msgctxt "ListPage"
-msgid "No favorites yet. Right-click a video to add it."
-msgstr "お気に入りはまだありません。動画を右クリックして追加できます。"
+msgid "No favorites yet. Right-click a video or a photo to add it."
+msgstr "お気に入りはまだありません。動画や写真を右クリックして追加できます。"
 
 msgctxt "ListPage"
 msgid "This playlist is empty. Right-click a video to add it."
@@ -2702,6 +2702,10 @@ msgid "Start or stop the slideshow"
 msgstr "スライドショーの開始と停止"
 
 msgctxt "ShortcutState"
+msgid "Add the photo to or remove it from the favorites"
+msgstr "写真をお気に入りに追加、またはお気に入りから外す"
+
+msgctxt "ShortcutState"
 msgid "Copy the photo as an image"
 msgstr "写真を画像としてコピー"
 
@@ -3198,10 +3202,6 @@ msgid "Photos can't go into the queue"
 msgstr "写真はキューに入れられません"
 
 msgctxt "SelectionBar"
-msgid "Photos can't be favorites"
-msgstr "写真はお気に入りにできません"
-
-msgctxt "SelectionBar"
 msgid "{} videos and {} photos selected"
 msgstr "動画 {} 本と写真 {} 枚を選択中"
 
@@ -3278,8 +3278,8 @@ msgid "Added {} videos to “{}”"
 msgstr "{} 本を「{}」に追加しました"
 
 msgctxt "Strings"
-msgid "Added {} videos to favorites"
-msgstr "{} 本をお気に入りに追加しました"
+msgid "Added {} items to favorites"
+msgstr "{} 件をお気に入りに追加しました"
 
 msgctxt "Strings"
 msgid "Removed {} from the history"
@@ -4456,3 +4456,11 @@ msgstr "元のサイズに戻す"
 msgctxt "LogoButton"
 msgid "Menu"
 msgstr "メニュー"
+
+msgctxt "PhotoView"
+msgid "Add to favorites"
+msgstr "お気に入りに追加"
+
+msgctxt "PhotoView"
+msgid "Remove from favorites"
+msgstr "お気に入りから外す"

@@ -53,6 +53,9 @@ impl App {
             self.tabs[i].reset_thumbnails();
             self.tabs[i].scenes = None;
         }
+        // The library records canonical paths: the file as the listing spells it (a symlinked
+        // folder, a relative path) may not be the one it knows.
+        let old_real = crate::folder::canonical(old);
         let reopen = cfg!(windows);
         let mut resume = Vec::new();
         if reopen {
@@ -92,10 +95,16 @@ impl App {
                 self.tabs[i].apply(PlayerCommand::Pause);
             }
         }
-        if let Some(lib) = &self.library
-            && let Err(e) = lib.rename_path(old, &new)
-        {
-            tracing::warn!("rename_path: {e}");
+        if let Some(lib) = &self.library {
+            let new_real = crate::folder::canonical(&new);
+            for (from, to) in [
+                (old, new.as_path()),
+                (old_real.as_path(), new_real.as_path()),
+            ] {
+                if let Err(e) = lib.rename_path(from, to) {
+                    tracing::warn!("rename_path: {e}");
+                }
+            }
         }
         self.follow_rename(old, &new);
         // Re-list the folder and refresh Home.

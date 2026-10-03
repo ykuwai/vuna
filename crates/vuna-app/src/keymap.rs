@@ -167,6 +167,7 @@ pub fn publish_hints(ui: &crate::AppWindow) {
         hints.set_photo_copy(label(Action::PhotoCopy).into());
         hints.set_photo_info(label(Action::PhotoInfo).into());
         hints.set_photo_slideshow(label(Action::PhotoSlideshow).into());
+        hints.set_photo_favorite(label(Action::PhotoFavorite).into());
         hints.set_photo_edit(label(Action::PhotoEdit).into());
         hints.set_edit(label(Action::EditToggle).into());
         hints.set_edit_split(label(Action::EditSplit).into());

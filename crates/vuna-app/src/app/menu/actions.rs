@@ -110,6 +110,14 @@ impl App {
                 }
                 None => {}
             },
+            // A photo is starred by its path and a fingerprint read on a worker.
+            (MenuAction::Favorite | MenuAction::Unfavorite, _)
+                if path.as_deref().is_some_and(is_photo_path) =>
+            {
+                if let Some(p) = path {
+                    self.set_photos_favorite(vec![p], action == MenuAction::Favorite);
+                }
+            }
             (MenuAction::Favorite | MenuAction::Unfavorite, _) => {
                 let on = action == MenuAction::Favorite;
                 if let (Some(p), Some(lib)) = (path, self.library.clone())
@@ -553,7 +561,7 @@ impl App {
 
     /// Says what a favorite change did (`result` is whether the video is a favorite now) and
     /// refreshes the lists that show favorites. `what` names the change in the log.
-    fn finish_favorite(&self, what: &str, result: vuna_library::Result<bool>) {
+    pub(in crate::app) fn finish_favorite(&self, what: &str, result: vuna_library::Result<bool>) {
         match result {
             Ok(on) => {
                 let ui = self.ui();
@@ -571,6 +579,11 @@ impl App {
 
     /// `s`: star or unstar the visible video.
     pub fn toggle_favorite_current(&mut self) {
+        // A photo on screen (the viewer over a page) is starred like the video would be.
+        if self.photo_path().is_some() {
+            self.toggle_photo_favorite_current();
+            return;
+        }
         let (Some(lib), Some(media)) = (self.library.clone(), self.tab().media.clone()) else {
             return;
         };
@@ -611,6 +624,16 @@ pub(in crate::app) fn remember_path(
 ) -> vuna_library::Result<()> {
     let path = crate::folder::canonical(path);
     lib.remember_path(media, &path)
+}
+
+/// [`remember_path`] for a photo, so the library lists it as a photo (and not in the history).
+pub(in crate::app) fn remember_photo_path(
+    lib: &vuna_library::Library,
+    media: &MediaId,
+    path: &std::path::Path,
+) -> vuna_library::Result<()> {
+    let path = crate::folder::canonical(path);
+    lib.remember_path_kind(vuna_library::StoredKind::Image, media, &path)
 }
 
 /// The path is a picture, not a video.

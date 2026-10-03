@@ -1,8 +1,12 @@
 // The pages that are one grid of videos: History, Favorites and a playlist (a playlist's videos
-// can be dragged into a new order).
+// can be dragged into a new order). The Favorites page also lists photos (D-157): with kind
+// chips when it holds both, and in the folder page's justified rows once photos are among them.
 
 import { CardGrid } from "videocards.slint";
-import { RecentItem } from "types.slint";
+import { RecentItem, PhotoSlot } from "types.slint";
+import { Chip } from "buttons.slint";
+import { JustifiedGrid } from "justifiedgrid.slint";
+import { KindNames } from "sorts.slint";
 import { Theme } from "theme.slint";
 
 export component ListPage inherits VerticalLayout {
@@ -11,13 +15,37 @@ export component ListPage inherits VerticalLayout {
     in property <[RecentItem]> page-videos;
     in property <int> folder-count;
     in property <bool> page-loading;
+    // Favorites: the kinds shown (1 videos, 2 photos, 3 both) and the kinds the favorites hold
+    // (the same numbers). With only one kind there are no chips.
+    in property <int> kinds: 3;
+    in property <int> present;
+    // The cards are laid out in justified rows by Rust (see JustifiedGrid and FolderPage).
+    in property <bool> justified;
+    in property <[PhotoSlot]> photo-slots;
+    in property <[RecentItem]> photo-ghosts;
+    in property <length> photo-section-height;
+    in property <length> view-top;
+    in property <length> view-height;
+    callback set-kinds(int);
+    callback grid-viewport(length, length, length);
     callback reorder-video(int, int);
     callback open-page-video(int);
     callback remove-recent(int);
     callback item-menu(int, int, length, length);
     spacing: Theme.gap-xl;
 
-    CardGrid {
+    if root.page == 3 && root.present == 3: HorizontalLayout {
+        alignment: start;
+        spacing: Theme.gap-l;
+        for kinds in [3, 1, 2]: Chip {
+            text: KindNames.label(kinds);
+            selected: root.kinds == kinds;
+            clicked => {
+                root.set-kinds(kinds);
+            }
+        }
+    }
+    if !root.justified: CardGrid {
         items: root.page-videos;
         removable: root.page == 1;
         reorderable: root.page == 4;
@@ -37,9 +65,27 @@ export component ListPage inherits VerticalLayout {
         }
         section: -2;
     }
+    if root.justified && root.page-videos.length > 0: JustifiedGrid {
+        items: root.page-videos;
+        slots: root.photo-slots;
+        ghosts: root.photo-ghosts;
+        total-height: root.photo-section-height;
+        view-top: root.view-top;
+        view-height: root.view-height;
+        open(i) => {
+            root.open-page-video(i);
+        }
+        menu(i, x, y) => {
+            root.item-menu(-2, i, x, y);
+        }
+        viewport(w, above, h) => {
+            root.grid-viewport(w, above, h);
+        }
+        section: -2;
+    }
     if !root.page-loading && root.page-videos.length == 0 && root.folder-count == 0: Text {
         text: root.page == 1 ? @tr("Nothing watched yet")
-            : root.page == 3 ? @tr("No favorites yet. Right-click a video to add it.")
+            : root.page == 3 ? @tr("No favorites yet. Right-click a video or a photo to add it.")
             : @tr("This playlist is empty. Right-click a video to add it.");
         wrap: word-wrap;
         color: Theme.text-muted;

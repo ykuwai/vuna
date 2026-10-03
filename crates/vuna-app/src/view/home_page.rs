@@ -198,8 +198,16 @@ pub(super) fn sync_history(app: &App) {
     // The justified rows of the folder page: the cards to lay out (the ones folded away as "not
     // interested" are not in them), and where the photos' pictures go.
     let on_folder = loaded && matches!(app.page, Page::Folder(_));
+    let justified = justified_page(app, &home, loaded);
     let shown = home.page_videos.len() - cards.page_hidden as usize;
-    let items = if on_folder {
+    // The Library page's strip of favorites gets its photos' pictures like the grid does.
+    let strip = loaded
+        && matches!(app.page, Page::Library)
+        && home.page_videos.iter().any(|e| e.kind == EntryKind::Photo);
+    if strip {
+        photos.set_rows(home.page_videos.iter());
+    }
+    let items = if justified {
         photos.set_rows(home.page_videos.iter());
         photo_grid::layout_items(&home.page_videos, shown, app.names_under(present))
     } else {
@@ -237,7 +245,7 @@ pub(super) fn sync_history(app: &App) {
         .collect();
     let search_summary = home.search.clone();
     let favorites_total = home.favorites_total as i32;
-    let pictures_wanted = on_folder && kinds.has_images();
+    let pictures_wanted = (justified && kinds.has_images()) || strip;
     let cards_built = home.page_videos.len();
     drop(home);
     // The results page's conditions (D-059).
@@ -272,6 +280,9 @@ pub(super) fn sync_history(app: &App) {
     if ui.get_photo_hint() != photo_hint {
         ui.set_photo_hint(photo_hint);
     }
+    if ui.get_page_justified() != justified {
+        ui.set_page_justified(justified);
+    }
     let partial = home_partial.filter(|_| flat_info.is_none());
     let (flat_state, flat_count, flat_limit) = match flat_info {
         None => match partial {
@@ -305,6 +316,17 @@ pub(super) fn sync_history(app: &App) {
     } else {
         app.drop_photo_pictures();
     }
+}
+
+/// The page's cards are laid out in justified rows: a folder page, and the Favorites page once
+/// it lists photos (D-157). Any other list is a grid of video cards.
+fn justified_page(app: &App, home: &HomeData, loaded: bool) -> bool {
+    loaded
+        && match app.page {
+            Page::Folder(_) => true,
+            Page::Favorites => home.page_videos.iter().any(|e| e.kind == EntryKind::Photo),
+            _ => false,
+        }
 }
 
 /// The card of `e`, with `detail` as its second line.
@@ -359,7 +381,7 @@ fn patch_cards(app: &App, home: &HomeData, strings: &Strings<'_>, rows: &[usize]
             return false;
         };
         let picture = photos.video_window.contains(&row);
-        let item = page_video_card(
+        let mut item = page_video_card(
             &app.page,
             strings,
             flat,
@@ -368,6 +390,7 @@ fn patch_cards(app: &App, home: &HomeData, strings: &Strings<'_>, rows: &[usize]
             &mut photos,
             picture,
         );
+        item.favorite = home.favorites.has(&e.path);
         if vec.row_data(row).as_ref() != Some(&item) {
             vec.set_row_data(row, item);
         }
@@ -472,7 +495,7 @@ fn build_cards(
     // A listing that includes the subfolders says where each file is.
     let flat = loaded && matches!(app.page, Page::Folder(_)) && home.flat.is_some();
     // On a folder page only the cards near the window hold their pictures.
-    let window = (loaded && matches!(app.page, Page::Folder(_)))
+    let window = justified_page(app, home, loaded)
         .then(|| photo_grid::video_window(photos.range.as_ref(), home.page_videos.len()));
     let page_videos: Vec<RecentItem> = home
         .page_videos
@@ -481,7 +504,9 @@ fn build_cards(
         .filter(|_| loaded)
         .map(|(row, e)| {
             let picture = window.as_ref().is_none_or(|w| w.contains(&row));
-            page_video_card(&app.page, strings, flat, e, images, photos, picture)
+            let mut item = page_video_card(&app.page, strings, flat, e, images, photos, picture);
+            item.favorite = home.favorites.has(&e.path);
+            item
         })
         .collect();
     if let Some(window) = window {

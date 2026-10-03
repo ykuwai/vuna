@@ -15,6 +15,7 @@ mod dragout;
 mod dupes;
 mod edit_entry;
 mod edit_host;
+mod favorites;
 mod feedback;
 mod file_manager;
 mod folder;

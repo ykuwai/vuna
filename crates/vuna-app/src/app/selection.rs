@@ -47,9 +47,9 @@ enum Done {
         already: usize,
         photos: usize,
     },
+    /// How many files were starred (videos and photos alike).
     Favorites {
         count: usize,
-        photos: usize,
     },
     Trashed {
         sent: Vec<PathBuf>,
@@ -334,19 +334,12 @@ impl App {
             Some(model::Blocked::PhotosOnly) => 1,
             Some(model::Blocked::NothingPlaying) => 2,
         };
-        let (playlist, queue, favorite) = (
-            code(offer.playlist),
-            code(offer.queue),
-            code(offer.favorite),
-        );
+        let (playlist, queue) = (code(offer.playlist), code(offer.queue));
         if g.get_playlist_block() != playlist {
             g.set_playlist_block(playlist);
         }
         if g.get_queue_block() != queue {
             g.set_queue_block(queue);
-        }
-        if g.get_favorite_block() != favorite {
-            g.set_favorite_block(favorite);
         }
     }
 
@@ -606,7 +599,7 @@ impl App {
                 self.note(strings.invoke_picked_queued(videos.len() as i32, next, photos as i32));
                 self.sync();
             }
-            MenuAction::Favorite => self.favorite_videos(videos, photos),
+            MenuAction::Favorite => self.favorite_picked(picked.clone()),
             // Every picked file goes in; the ones without a history entry are left alone.
             MenuAction::RemoveHistory => {
                 self.remove_history_in_background(picked.iter().map(|(p, _)| p.clone()).collect());
@@ -727,19 +720,45 @@ impl App {
         });
     }
 
-    fn favorite_videos(&self, videos: Vec<PathBuf>, photos: usize) {
-        if videos.is_empty() {
+    /// Stars the picked files, videos and photos alike, on a worker: each one's fingerprint (a
+    /// few MB at most) is read there, and its path remembered so the favorites list can show it
+    /// (a photo as a photo, without a history entry).
+    pub(super) fn favorite_picked(&self, picked: Vec<(PathBuf, Kind)>) {
+        let Some(lib) = self.library.clone() else {
+            return;
+        };
+        if picked.is_empty() {
             return;
         }
-        self.with_media_in_background(videos, move |lib, media| {
+        let paths: Vec<PathBuf> = picked.iter().map(|(p, _)| p.clone()).collect();
+        let known = self.known_media_of(&paths);
+        let done = self.selection.done.clone();
+        let ui = self.ui.clone();
+        crate::spawn::named("vuna-picked", move || {
             let mut count = 0;
-            for id in &media {
-                match lib.set_favorite(id, true) {
+            for (path, kind) in &picked {
+                let _reading = crate::volumes::read_guard(path);
+                let id = match known.get(path) {
+                    Some(id) => id.clone(),
+                    None => match vuna_library::fingerprint(path) {
+                        Ok(id) => id,
+                        Err(e) => {
+                            tracing::warn!("fingerprint {}: {e}", path.display());
+                            continue;
+                        }
+                    },
+                };
+                let remembered = match kind {
+                    Kind::Video => super::menu::remember_path(&lib, &id, path),
+                    Kind::Photo => super::menu::remember_photo_path(&lib, &id, path),
+                };
+                match remembered.and_then(|()| lib.set_favorite(&id, true)) {
                     Ok(()) => count += 1,
                     Err(e) => tracing::warn!("set_favorite: {e}"),
                 }
             }
-            Some(Done::Favorites { count, photos })
+            done.locked().push(Done::Favorites { count });
+            super::notify::tick(&ui);
         });
     }
 
@@ -795,8 +814,13 @@ impl App {
                         photos as i32,
                     ));
                 }
-                Done::Favorites { count, photos } => {
-                    self.note(strings.invoke_picked_favorited(count as i32, photos as i32));
+                Done::Favorites { count } => {
+                    self.photo_favorite.mark_stale();
+                    self.note(match count {
+                        0 => continue,
+                        1 => strings.get_favorited(),
+                        n => strings.invoke_picked_favorited(n as i32),
+                    });
                 }
                 Done::Trashed { sent, kept } => {
                     for p in &sent {
@@ -946,9 +970,8 @@ fn selection_rows(caption: &str, offer: &model::Offer) -> Vec<ContextItem> {
         items.push(item_row(MenuAction::PlayNext));
         items.push(item_row(MenuAction::Queue));
     }
-    if offer.favorite.is_none() {
-        items.push(item_row(MenuAction::Favorite));
-    }
+    // Photos can be starred as videos can.
+    items.push(item_row(MenuAction::Favorite));
     items.push(after_line_row(MenuAction::CopyPath));
     items.push(item_row(MenuAction::Reveal));
     // The history and the trash are the two ways to be rid of a card: one group.
@@ -1074,9 +1097,11 @@ mod tests {
     #[test]
     fn photos_alone_get_no_video_rows_and_nothing_playing_no_queue() {
         let photos = actions(&selection_rows("", &model::offer(0, 4, true, 0)));
-        for video_only in ["playlists", "play-next", "queue", "favorite"] {
+        for video_only in ["playlists", "play-next", "queue"] {
             assert!(!photos.contains(&video_only.to_owned()));
         }
+        // Photos are favorites like videos, with or without videos among the picked.
+        assert!(photos.contains(&"favorite".to_owned()));
         assert!(photos.contains(&"trash".to_owned()));
         let idle = actions(&selection_rows("", &model::offer(3, 0, false, 0)));
         assert!(idle.contains(&"playlists".to_owned()));

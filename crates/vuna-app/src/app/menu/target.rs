@@ -427,7 +427,7 @@ impl App {
             Target::Video { time, .. } => self.playing_video_items(*time, path),
             Target::HomeVideo { section, .. } => self.home_video_items(*section, path),
             Target::HomePhoto { .. } => {
-                let mut items = self.photo_menu_items(Surface::Tile);
+                let mut items = self.photo_menu_items(Surface::Tile, path.as_deref());
                 // A photo has a history entry only if it was viewed and recorded as such.
                 let recorded = path.as_deref().is_some_and(|p| self.has_history_entry(p));
                 let trash = items
@@ -439,11 +439,14 @@ impl App {
                 items
             }
             Target::Selection(picked) => self.selection_menu_items(picked),
-            Target::Photo { overlay, .. } => self.photo_menu_items(if *overlay {
-                Surface::Overlay
-            } else {
-                Surface::Tab
-            }),
+            Target::Photo { overlay, .. } => self.photo_menu_items(
+                if *overlay {
+                    Surface::Overlay
+                } else {
+                    Surface::Tab
+                },
+                path.as_deref(),
+            ),
             Target::PanelFile(_) => {
                 let Some(path) = path else { return Vec::new() };
                 let mut items = if self.current_path().as_deref() == Some(path.as_path()) {

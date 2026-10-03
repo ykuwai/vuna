@@ -291,6 +291,7 @@ fn perform(app: &mut App, action: Action) {
         // Animations always play; the action stays for a key the user gives it.
         A::PhotoPlay => app.photo_toggle_play(),
         A::PhotoSlideshow => app.slideshow_toggle(),
+        A::PhotoFavorite => app.toggle_photo_favorite_current(),
         A::PhotoCopy => app.photo_copy(),
         A::PhotoOpenExternal => app.photo_open_external(),
         A::PhotoReveal => app.photo_reveal(),

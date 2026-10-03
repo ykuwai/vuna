@@ -229,7 +229,8 @@ pub fn in_view<'a, T>(lists: &[(&'a [T], usize)]) -> Vec<&'a T> {
 /// Why a button of the bar cannot be used for what is picked.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Blocked {
-    /// Only photos are picked: playlists, the queue and the favorites hold videos (D-112).
+    /// Only photos are picked: playlists and the queue hold videos (D-112). The favorites take
+    /// both kinds (D-157).
     PhotosOnly,
     /// Nothing is playing, so there is no queue to add to.
     NothingPlaying,
@@ -240,7 +241,6 @@ pub enum Blocked {
 pub struct Offer {
     pub playlist: Option<Blocked>,
     pub queue: Option<Blocked>,
-    pub favorite: Option<Blocked>,
     /// The trash takes videos and photos alike; files that cannot go are refused when asked.
     pub trash: Option<Blocked>,
     /// "Remove from history" is offered only when something picked is in the history (it is
@@ -255,7 +255,6 @@ pub fn offer(videos: usize, photos: usize, playing: bool, in_history: usize) -> 
     Offer {
         playlist: video_only,
         queue: video_only.or((!playing).then_some(Blocked::NothingPlaying)),
-        favorite: video_only,
         trash: None,
         history: in_history > 0,
     }
@@ -306,7 +305,7 @@ pub fn trash_plan(
 }
 
 /// The videos of what is picked, in order, and how many photos were left out (playlists, the
-/// queue and the favorites hold videos).
+/// queue hold videos).
 pub fn videos_of(picked: &[(PathBuf, Kind)]) -> (Vec<PathBuf>, usize) {
     let videos: Vec<PathBuf> = picked
         .iter()
@@ -533,12 +532,10 @@ mod tests {
         let both = offer(3, 2, true, 0);
         assert_eq!(both.playlist, None);
         assert_eq!(both.queue, None);
-        assert_eq!(both.favorite, None);
         assert_eq!(both.trash, None);
         let photos = offer(0, 4, true, 0);
         assert_eq!(photos.playlist, Some(Blocked::PhotosOnly));
         assert_eq!(photos.queue, Some(Blocked::PhotosOnly));
-        assert_eq!(photos.favorite, Some(Blocked::PhotosOnly));
         assert_eq!(photos.trash, None);
         let idle = offer(2, 0, false, 0);
         assert_eq!(idle.queue, Some(Blocked::NothingPlaying));

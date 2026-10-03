@@ -1,0 +1,430 @@
+//! Favorites of both kinds for the pages that list them (D-157): the Favorites page, the Library
+//! page's strip, and the star drawn on the cards of every listing.
+//!
+//! A favorite is kept by content (the library's fingerprint), but a listing never fingerprints
+//! to learn whether a card is one: [`FavoritePaths`] answers by the paths the library knows the
+//! favorites at. A photo's card has no fingerprint at all (D-109).
+
+use crate::folder::{MediaKinds, canonical};
+use crate::home::{VideoEntry, file_entry, known_entries};
+use crate::photo::scan::PhotoFile;
+use crate::photo::{EntryKind, PhotoFacts};
+use std::collections::{HashMap, HashSet};
+use std::path::{Path, PathBuf};
+use std::sync::Mutex;
+use vuna_core::MediaId;
+use vuna_library::{ImageEntry, KnownMedia, Library, StoredKind, StoredKinds};
+
+/// How many unscanned favorite photos one page load reads the header of (the rest are read on
+/// the next visit): a favorite was almost always listed in its folder, where it was scanned.
+const SCAN_BUDGET: usize = 60;
+
+/// Every path the library knows a favorite at, read once per load.
+#[derive(Debug, Default)]
+pub struct FavoritePaths {
+    paths: HashSet<PathBuf>,
+    /// The canonical spelling of folders met so far (the library records canonical paths), so a
+    /// listing of thousands of cards canonicalizes each folder once.
+    dirs: Mutex<HashMap<PathBuf, PathBuf>>,
+}
+
+impl FavoritePaths {
+    pub fn load(lib: &Library) -> Self {
+        FavoritePaths {
+            paths: lib
+                .favorite_paths()
+                .unwrap_or_default()
+                .into_iter()
+                .collect(),
+            dirs: Mutex::default(),
+        }
+    }
+
+    /// `path` is a known path of a favorite. Nothing is read from the file.
+    pub fn has(&self, path: &Path) -> bool {
+        if self.paths.is_empty() {
+            return false;
+        }
+        if self.paths.contains(path) {
+            return true;
+        }
+        let (Some(dir), Some(name)) = (path.parent(), path.file_name()) else {
+            return false;
+        };
+        let real = {
+            let mut dirs = self.dirs.lock().unwrap_or_else(|e| e.into_inner());
+            dirs.entry(dir.to_path_buf())
+                .or_insert_with(|| canonical(dir))
+                .clone()
+        };
+        self.paths.contains(&real.join(name))
+    }
+}
+
+/// The favorites a page lists.
+#[derive(Default)]
+pub struct Listed {
+    /// The ones of the kinds shown, newest favorite first. Files that are gone are left out.
+    pub entries: Vec<VideoEntry>,
+    /// The kinds the favorites hold at all (what the chips offer), by the files that exist.
+    pub present: MediaKinds,
+    /// How many there are of the kinds shown.
+    pub total: usize,
+}
+
+/// Videos and photos together, the newest favorite first, as the kinds chip `chip` asks (a
+/// page whose favorites are all of one kind shows that kind whatever the chip says). `allowed`
+/// says whether a file may be read at all (a removable drive is not read on its own, D-084).
+pub fn list(
+    lib: &Library,
+    chip: MediaKinds,
+    limit: usize,
+    allowed: &dyn Fn(&Path) -> bool,
+) -> Listed {
+    let known: Vec<KnownMedia> = lib
+        .favorites_kinds(StoredKinds::ALL, limit, 0)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|k| k.path.is_file())
+        .collect();
+    let present = MediaKinds::from_counts(
+        known.iter().filter(|k| k.kind == StoredKind::Video).count(),
+        known.iter().filter(|k| k.kind == StoredKind::Image).count(),
+    );
+    let shown = chip.effective(present, true);
+    let mut budget = SCAN_BUDGET;
+    let entries: Vec<VideoEntry> = known
+        .into_iter()
+        .filter_map(|k| match k.kind {
+            StoredKind::Video if shown.has_videos() => known_entries(lib, vec![k]).pop(),
+            StoredKind::Image if shown.has_images() => photo_entry(lib, &k, allowed, &mut budget),
+            _ => None,
+        })
+        .collect();
+    Listed {
+        total: entries.len(),
+        entries,
+        present,
+    }
+}
+
+/// The card of a favorite photo: what the library's scan of it says, read now (once) when it
+/// was never scanned.
+fn photo_entry(
+    lib: &Library,
+    k: &KnownMedia,
+    allowed: &dyn Fn(&Path) -> bool,
+    budget: &mut usize,
+) -> Option<VideoEntry> {
+    let stat = std::fs::metadata(&k.path).ok().filter(|m| m.is_file())?;
+    let (size, mtime_ns) = (stat.len(), vuna_library::mtime_ns(&stat));
+    let mut scanned = lib.image_scan(&k.path, size, mtime_ns).ok().flatten();
+    if scanned.is_none() && *budget > 0 && allowed(&k.path) {
+        *budget -= 1;
+        let meta = vuna_image::read_info(&k.path)
+            .map(|info| crate::photo::scan::meta_of(&info))
+            .unwrap_or_default();
+        let entry = ImageEntry {
+            path: k.path.clone(),
+            size,
+            mtime_ns,
+            meta: meta.clone(),
+            sort_key: 0,
+        };
+        if let Err(e) = lib.upsert_image_scan(&entry) {
+            tracing::warn!("upsert_image_scan: {e}");
+        }
+        scanned = Some(meta);
+    }
+    let facts = match scanned {
+        Some(meta) => PhotoFacts {
+            width: meta.width,
+            height: meta.height,
+            taken: meta.taken_unix,
+            animated: meta.animated,
+            scanned: true,
+            ..PhotoFacts::listed(size, mtime_ns)
+        },
+        None => PhotoFacts::listed(size, mtime_ns),
+    };
+    Some(VideoEntry {
+        kind: EntryKind::Photo,
+        photo: facts,
+        ..file_entry(&k.path)
+    })
+}
+
+/// The most files of one size that are fingerprinted to look for one moved favorite.
+const RELINK_PER_FAVORITE: usize = 8;
+
+/// Which of `files` may be the favorite photo of each of `lost` (an id and the size its
+/// fingerprint carries): the files of exactly that size. A size is cheap to compare, so only
+/// these few are ever read.
+pub fn relink_candidates(lost: &[(MediaId, u64)], files: &[PhotoFile]) -> Vec<(PathBuf, MediaId)> {
+    let mut found = Vec::new();
+    for (id, size) in lost {
+        found.extend(
+            files
+                .iter()
+                .filter(|f| f.size == *size)
+                .take(RELINK_PER_FAVORITE)
+                .map(|f| (f.path.clone(), id.clone())),
+        );
+    }
+    found
+}
+
+/// A favorite photo that was moved or renamed outside vuna has no file at the paths the library
+/// knows. When a listing shows photos of the size of such a favorite, those are fingerprinted (a
+/// few MB each at most, and only then), and the one that is the same content is remembered
+/// at its new place, so the favorite follows the file. Browsing fingerprints nothing else.
+/// Returns how many favorites were found again. Blocking: a worker.
+pub fn relink_in_folder(lib: &Library, photos: &[PhotoFile]) -> usize {
+    if photos.is_empty() {
+        return 0;
+    }
+    let lost: Vec<(MediaId, u64)> = lib
+        .favorite_images()
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|(_, paths)| paths.iter().all(|p| !p.exists()))
+        .map(|(id, _)| {
+            let size = id.size();
+            (id, size)
+        })
+        .collect();
+    if lost.is_empty() {
+        return 0;
+    }
+    let mut found: HashSet<MediaId> = HashSet::new();
+    for (path, id) in relink_candidates(&lost, photos) {
+        if found.contains(&id) {
+            continue;
+        }
+        let _reading = crate::volumes::read_guard(&path);
+        if vuna_library::fingerprint(&path).is_ok_and(|real| real == id) {
+            let path = canonical(&path);
+            match lib.remember_path_kind(StoredKind::Image, &id, &path) {
+                Ok(()) => {
+                    found.insert(id);
+                }
+                Err(e) => tracing::warn!("remember_path_kind: {e}"),
+            }
+        }
+    }
+    found.len()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::folder::file_name;
+
+    fn id(n: u128) -> vuna_core::MediaId {
+        vuna_core::MediaId::v1(1000 + n as u64, n)
+    }
+
+    fn library() -> (tempfile::TempDir, Library) {
+        let dir = tempfile::tempdir().unwrap();
+        let lib = Library::open(&dir.path().join("library.sqlite3")).unwrap();
+        (dir, lib)
+    }
+
+    fn touch(dir: &Path, name: &str) -> PathBuf {
+        let path = dir.join(name);
+        std::fs::write(&path, b"x").unwrap();
+        canonical(&path)
+    }
+
+    fn star_photo(lib: &Library, n: u128, path: &Path) {
+        lib.remember_path_kind(StoredKind::Image, &id(n), path)
+            .unwrap();
+        lib.set_favorite(&id(n), true).unwrap();
+    }
+
+    fn star_video(lib: &Library, n: u128, path: &Path) {
+        lib.record_open(&id(n), path, "", None).unwrap();
+        lib.set_favorite(&id(n), true).unwrap();
+    }
+
+    fn names(entries: &[VideoEntry]) -> Vec<String> {
+        entries.iter().map(|e| file_name(&e.path)).collect()
+    }
+
+    #[test]
+    fn the_listing_mixes_both_kinds_newest_first_and_follows_the_chip() {
+        let (dir, lib) = library();
+        let (v1, p1, v2, p2) = (
+            touch(dir.path(), "v1.mp4"),
+            touch(dir.path(), "p1.jpg"),
+            touch(dir.path(), "v2.mp4"),
+            touch(dir.path(), "p2.png"),
+        );
+        star_video(&lib, 1, &v1);
+        star_photo(&lib, 2, &p1);
+        star_video(&lib, 3, &v2);
+        star_photo(&lib, 4, &p2);
+        let all = list(&lib, MediaKinds::ALL_VISUAL, 100, &|_| false);
+        assert_eq!(
+            names(&all.entries),
+            ["p2.png", "v2.mp4", "p1.jpg", "v1.mp4"]
+        );
+        assert_eq!(all.present, MediaKinds::ALL_VISUAL);
+        assert_eq!(all.total, 4);
+        let kinds: Vec<EntryKind> = all.entries.iter().map(|e| e.kind).collect();
+        assert_eq!(
+            kinds,
+            [
+                EntryKind::Photo,
+                EntryKind::Video,
+                EntryKind::Photo,
+                EntryKind::Video
+            ]
+        );
+        let photos = list(&lib, MediaKinds::IMAGE, 100, &|_| false);
+        assert_eq!(names(&photos.entries), ["p2.png", "p1.jpg"]);
+        // The chip changes what is shown, not what the chips offer.
+        assert_eq!(photos.present, MediaKinds::ALL_VISUAL);
+        let videos = list(&lib, MediaKinds::VIDEO, 100, &|_| false);
+        assert_eq!(names(&videos.entries), ["v2.mp4", "v1.mp4"]);
+    }
+
+    #[test]
+    fn one_kind_only_shows_that_kind_and_offers_no_chips() {
+        let (dir, lib) = library();
+        let p = touch(dir.path(), "p.jpg");
+        star_photo(&lib, 1, &p);
+        // A stored choice of videos does not empty a page whose favorites are all photos.
+        let listed = list(&lib, MediaKinds::VIDEO, 100, &|_| false);
+        assert_eq!(names(&listed.entries), ["p.jpg"]);
+        assert_eq!(listed.present, MediaKinds::IMAGE);
+        assert!(
+            list(&lib, MediaKinds::ALL_VISUAL, 100, &|_| false).present != MediaKinds::ALL_VISUAL
+        );
+    }
+
+    #[test]
+    fn a_favorite_that_is_gone_is_left_out_and_unstarring_changes_nothing_on_disk() {
+        let (dir, lib) = library();
+        let (a, b) = (touch(dir.path(), "a.jpg"), touch(dir.path(), "b.jpg"));
+        star_photo(&lib, 1, &a);
+        star_photo(&lib, 2, &b);
+        std::fs::remove_file(&b).unwrap();
+        let listed = list(&lib, MediaKinds::ALL_VISUAL, 100, &|_| false);
+        assert_eq!(names(&listed.entries), ["a.jpg"]);
+        lib.set_favorite(&id(1), false).unwrap();
+        assert!(a.is_file());
+        assert!(
+            list(&lib, MediaKinds::ALL_VISUAL, 100, &|_| false)
+                .entries
+                .is_empty()
+        );
+    }
+
+    #[test]
+    fn a_photo_the_library_never_scanned_is_read_once_where_that_is_allowed() {
+        let (dir, lib) = library();
+        let path = dir.path().join("pic.jpg");
+        let img = image::RgbImage::from_pixel(40, 30, image::Rgb([200, 10, 10]));
+        img.save(&path).unwrap();
+        let path = canonical(&path);
+        star_photo(&lib, 1, &path);
+        // Not allowed: listed with an unknown shape, and nothing written.
+        let blind = list(&lib, MediaKinds::ALL_VISUAL, 100, &|_| false);
+        assert_eq!(blind.entries[0].photo.width, 0);
+        assert!(!blind.entries[0].photo.scanned);
+        let seen = list(&lib, MediaKinds::ALL_VISUAL, 100, &|_| true);
+        assert_eq!(
+            (seen.entries[0].photo.width, seen.entries[0].photo.height),
+            (40, 30)
+        );
+        // Now the library holds the record: no read is needed.
+        let again = list(&lib, MediaKinds::ALL_VISUAL, 100, &|_| false);
+        assert_eq!(
+            (again.entries[0].photo.width, again.entries[0].photo.height),
+            (40, 30)
+        );
+        assert!(again.entries[0].photo.scanned);
+    }
+
+    #[test]
+    fn the_paths_say_which_cards_are_stars_without_reading_a_file() {
+        let (dir, lib) = library();
+        let (a, b) = (touch(dir.path(), "a.jpg"), touch(dir.path(), "b.mp4"));
+        let c = touch(dir.path(), "c.jpg");
+        star_photo(&lib, 1, &a);
+        star_video(&lib, 2, &b);
+        let stars = FavoritePaths::load(&lib);
+        assert!(stars.has(&a) && stars.has(&b) && !stars.has(&c));
+        assert!(!FavoritePaths::default().has(&a));
+        // A folder spelled another way (a symlink) still finds the star.
+        #[cfg(unix)]
+        {
+            let link = dir.path().join("link");
+            std::os::unix::fs::symlink(dir.path(), &link).unwrap();
+            assert!(stars.has(&link.join("a.jpg")));
+            assert!(!stars.has(&link.join("c.jpg")));
+        }
+    }
+
+    fn file(path: &Path) -> PhotoFile {
+        let stat = std::fs::metadata(path).unwrap();
+        PhotoFile {
+            path: path.to_path_buf(),
+            size: stat.len(),
+            mtime_ns: vuna_library::mtime_ns(&stat),
+        }
+    }
+
+    #[test]
+    fn a_favorite_moved_outside_vuna_is_found_again_by_size_and_content() {
+        let (dir, lib) = library();
+        let root = canonical(dir.path());
+        std::fs::create_dir_all(root.join("new")).unwrap();
+        let content = |n: u8, len: usize| vec![n; len];
+        let old = root.join("trip.jpg");
+        std::fs::write(&old, content(7, 5000)).unwrap();
+        let id = vuna_library::fingerprint(&old).unwrap();
+        lib.remember_path_kind(StoredKind::Image, &id, &old)
+            .unwrap();
+        lib.set_favorite(&id, true).unwrap();
+        // Another file in the new folder has the same size but other content, one is smaller.
+        let same_size = root.join("new/other.jpg");
+        std::fs::write(&same_size, content(9, 5000)).unwrap();
+        let small = root.join("new/small.jpg");
+        std::fs::write(&small, content(7, 10)).unwrap();
+        // A star whose file is where it was needs no looking for.
+        assert_eq!(relink_in_folder(&lib, &[file(&same_size), file(&small)]), 0);
+        // The file is moved with a new name, from outside.
+        let moved = root.join("new/renamed.jpg");
+        std::fs::rename(&old, &moved).unwrap();
+        let listed = [file(&same_size), file(&small), file(&moved)];
+        assert_eq!(relink_in_folder(&lib, &listed), 1);
+        let shown = list(&lib, MediaKinds::ALL_VISUAL, 10, &|_| false);
+        assert_eq!(names(&shown.entries), ["renamed.jpg"]);
+        // Found: asking again does nothing.
+        assert_eq!(relink_in_folder(&lib, &listed), 0);
+        assert!(FavoritePaths::load(&lib).has(&moved));
+        assert!(!FavoritePaths::load(&lib).has(&same_size));
+    }
+
+    #[test]
+    fn only_files_of_the_size_of_a_lost_favorite_are_candidates() {
+        let lost = vec![(id(1), 100u64)];
+        let at = |name: &str, size: u64| PhotoFile {
+            path: PathBuf::from(name),
+            size,
+            mtime_ns: 0,
+        };
+        let files = [at("/a/x.jpg", 99), at("/a/y.jpg", 100), at("/a/z.jpg", 100)];
+        let picked = relink_candidates(&lost, &files);
+        assert_eq!(
+            picked.iter().map(|(p, _)| p.clone()).collect::<Vec<_>>(),
+            [PathBuf::from("/a/y.jpg"), PathBuf::from("/a/z.jpg")]
+        );
+        assert!(relink_candidates(&[], &files).is_empty());
+        // However many match, one favorite reads a bounded number of files.
+        let many: Vec<PhotoFile> = (0..50).map(|n| at(&format!("/m/{n}.jpg"), 100)).collect();
+        assert_eq!(relink_candidates(&lost, &many).len(), RELINK_PER_FAVORITE);
+    }
+}

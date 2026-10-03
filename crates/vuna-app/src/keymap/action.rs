@@ -98,6 +98,7 @@ named_enum! {
         PhotoPanRight = "photo-pan-right",
         PhotoPlay = "photo-play",
         PhotoSlideshow = "photo-slideshow",
+        PhotoFavorite = "photo-favorite",
         PhotoCopy = "photo-copy",
         PhotoOpenExternal = "photo-open-external",
         PhotoReveal = "photo-reveal",
@@ -295,6 +296,7 @@ impl Action {
             | A::PhotoPanRight
             | A::PhotoPlay
             | A::PhotoSlideshow
+            | A::PhotoFavorite
             | A::PhotoCopy
             | A::PhotoOpenExternal
             | A::PhotoReveal
@@ -381,6 +383,7 @@ impl Action {
             | A::PhotoPanRight
             | A::PhotoPlay
             | A::PhotoSlideshow
+            | A::PhotoFavorite
             | A::PhotoCopy
             | A::PhotoOpenExternal
             | A::PhotoReveal
@@ -561,6 +564,7 @@ impl Action {
             A::PhotoPanRight => &["Shift+Right"],
             A::PhotoPlay => &[],
             A::PhotoSlideshow => &["K"],
+            A::PhotoFavorite => &["S"],
             A::PhotoCopy => &["C"],
             A::PhotoOpenExternal => &["Shift+O"],
             A::PhotoReveal => &["Shift+E"],
