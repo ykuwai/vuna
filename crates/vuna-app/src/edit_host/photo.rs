@@ -193,10 +193,13 @@ impl Drop for Editor {
 
 /// The chip of a lock (see `CropPanel.chip-label`), and whether it reads tall.
 fn chip_of(lock: AspectLock, custom: bool) -> (i32, Option<bool>) {
+    if custom {
+        // The custom chip stays picked while its numbers are typed.
+        return (7, None);
+    }
     match lock {
         AspectLock::Free => (0, None),
         AspectLock::Original => (1, None),
-        _ if custom => (7, None),
         AspectLock::Ratio(w, h) if w == h => (2, None),
         AspectLock::Ratio(w, h) => {
             let wide = (w.max(h), w.min(h));
@@ -1168,6 +1171,8 @@ mod tests {
         assert_eq!(chip_of(AspectLock::Ratio(7, 3), false), (7, None));
         // A custom ratio that happens to be a preset stays on the custom chip.
         assert_eq!(chip_of(AspectLock::Ratio(4, 3), true), (7, None));
+        // Picked before any numbers are typed, over a free frame.
+        assert_eq!(chip_of(AspectLock::Free, true), (7, None));
     }
 
     #[test]

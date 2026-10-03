@@ -403,6 +403,7 @@ component CropPanel inherits VerticalLayout {
             text <=> root.custom-w;
             accepted => {
                 PhotoEditState.custom-aspect(root.custom-w, root.custom-h);
+                root.focus-keys();
             }
         }
         Text {
@@ -414,6 +415,7 @@ component CropPanel inherits VerticalLayout {
             text <=> root.custom-h;
             accepted => {
                 PhotoEditState.custom-aspect(root.custom-w, root.custom-h);
+                root.focus-keys();
             }
         }
         PillButton {
