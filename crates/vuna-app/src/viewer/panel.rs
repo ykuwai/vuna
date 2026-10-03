@@ -9,7 +9,6 @@
 use crate::folder::name_cmp;
 use serde::{Deserialize, Serialize};
 use std::cmp::Ordering;
-use std::collections::HashSet;
 use std::ops::Range;
 use std::path::{Path, PathBuf};
 
@@ -187,20 +186,6 @@ pub fn sort_photos(
         by_key.then_with(|| name_cmp(a, b)).then_with(|| a.cmp(b))
     });
     rows.into_iter().map(|(p, _)| p.clone()).collect()
-}
-
-/// The page's order again: the photos of `page` that are still in `now`, then the ones of `now`
-/// that `page` never had (in the order they are in now).
-pub fn restore_page(page: &[PathBuf], now: &[PathBuf]) -> Vec<PathBuf> {
-    let have: HashSet<&PathBuf> = now.iter().collect();
-    let mut seen: HashSet<&PathBuf> = HashSet::new();
-    let mut out: Vec<PathBuf> = page
-        .iter()
-        .filter(|p| have.contains(p) && seen.insert(p))
-        .cloned()
-        .collect();
-    out.extend(now.iter().filter(|p| !seen.contains(p)).cloned());
-    out
 }
 
 /// How the rows or tiles are laid out in the panel.
@@ -433,14 +418,6 @@ mod tests {
         // last in either direction.
         let big_first = sort_photos(&p, SortBy::Size, true, key);
         assert_eq!(names(&big_first), ["a", "c", "e", "b", "d"]);
-    }
-
-    #[test]
-    fn the_page_order_comes_back_around_what_changed() {
-        let page = paths(&["c", "a", "b", "gone"]);
-        let now = paths(&["a", "b", "c", "new"]);
-        assert_eq!(names(&restore_page(&page, &now)), ["c", "a", "b", "new"]);
-        assert_eq!(restore_page(&[], &now), now);
     }
 
     #[test]
