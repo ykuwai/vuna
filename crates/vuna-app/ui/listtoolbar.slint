@@ -175,7 +175,9 @@ export component FolderToolbar inherits Rectangle {
     property <bool> both: root.present == 3;
     property <bool> sortable: root.count > 1;
     property <bool> sizable: root.count > 0;
-    property <bool> names-shown: root.kinds >= 2 && root.count > 0;
+    // The toggle is for a folder that holds photos, on whichever chip: a toggle that came and went
+    // with the chip would move the other groups of the row about.
+    property <bool> names-shown: root.present >= 2;
 
     // Four groups: the kinds (a), the order and shuffle (b), the size of the thumbnails (c) and
     // the file names (d). They go side by side as far as the width lets them, a and b from the
@@ -236,7 +238,9 @@ export component FolderToolbar inherits Rectangle {
         if root.sortable: Chip {
             focusable: true;
             icon: Icons.sort;
-            text: root.compact ? "" : SortNames.label(root.base-sort);
+            // While Shuffle is on there is no order to name, or to point an arrow for.
+            text: root.compact ? "" : root.sort == 5 ? @tr("Sort") : SortNames.order-label(root.base-sort);
+            trailing-icon: root.sort == 5 ? @image-url("") : SortNames.ascending(root.base-sort) ? Icons.move-up : Icons.move-down;
             selected: FilterState.folder-sort-open;
             tip: @tr("Change the order");
             clicked => {
@@ -327,7 +331,7 @@ component SortMenu inherits Rectangle {
     in property <int> current;
     callback picked(int);
     property <int> cur-row;
-    width: 200px;
+    width: 220px;
     height: root.options.length * 36px + 12px;
     border-radius: Theme.radius-popup;
     background: Theme.surface;
@@ -351,7 +355,7 @@ component SortMenu inherits Rectangle {
                 root.cur-row = max(0, root.cur-row - 1);
                 return accept;
             } else if e.text == Key.Return || e.text == " " {
-                root.picked(root.options[root.cur-row]);
+                root.picked(SortNames.row-order(root.options[root.cur-row], root.current));
                 FilterState.close-all();
                 return accept;
             }
@@ -365,7 +369,7 @@ component SortMenu inherits Rectangle {
                 border-radius: Theme.radius-control;
                 background: i == root.cur-row ? Theme.hover-fill : ta.has-hover ? Theme.hover-soft : transparent;
                 init => {
-                    if option == root.current {
+                    if option == SortNames.key-of(root.current) {
                         root.cur-row = i;
                     }
                 }
@@ -378,22 +382,30 @@ component SortMenu inherits Rectangle {
                         size: 18px;
                         y: (parent.height - 18px) / 2;
                         colorize: Theme.accent-ink;
-                        opacity: option == root.current ? 1 : 0;
+                        opacity: option == SortNames.key-of(root.current) ? 1 : 0;
                     }
                     Text {
                         horizontal-stretch: 1;
-                        text: SortNames.label(option);
+                        text: SortNames.order-label(SortNames.row-order(option, root.current));
                         color: Theme.text;
                         font-size: Theme.font-label;
+                        font-weight: option == SortNames.key-of(root.current) ? 600 : 400;
                         vertical-alignment: center;
+                    }
+                    Icon {
+                        source: SortNames.ascending(SortNames.row-order(option, root.current)) ? Icons.move-up : Icons.move-down;
+                        size: 16px;
+                        y: (parent.height - 16px) / 2;
+                        colorize: Theme.accent-ink;
+                        opacity: option == SortNames.key-of(root.current) ? 1 : 0;
                     }
                 }
                 ta := TouchArea {
                     mouse-cursor: MouseCursor.pointer;
                     accessible-role: button;
-                    accessible-label: SortNames.label(option);
+                    accessible-label: SortNames.order-label(SortNames.row-order(option, root.current));
                     clicked => {
-                        root.picked(option);
+                        root.picked(SortNames.row-order(option, root.current));
                         FilterState.close-all();
                     }
                 }

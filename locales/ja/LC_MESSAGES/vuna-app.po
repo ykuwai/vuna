@@ -1611,6 +1611,30 @@ msgctxt "SortNames"
 msgid "Shuffle"
 msgstr "シャッフル"
 
+msgctxt "SortNames"
+msgid "Name A to Z"
+msgstr "名前 A→Z"
+
+msgctxt "SortNames"
+msgid "Name Z to A"
+msgstr "名前 Z→A"
+
+msgctxt "SortNames"
+msgid "Smallest"
+msgstr "小さい順"
+
+msgctxt "SortNames"
+msgid "Shortest"
+msgstr "短い順"
+
+msgctxt "SortNames"
+msgid "Date taken, newest first"
+msgstr "撮影日時 新しい順"
+
+msgctxt "SortNames"
+msgid "Date taken, oldest first"
+msgstr "撮影日時 古い順"
+
 msgctxt "SidePanel"
 msgid "Back to the original order"
 msgstr "元の並びに戻す"
@@ -2358,12 +2382,12 @@ msgstr "ショートカットを編集"
 
 
 msgctxt "Preferences"
-msgid "Show file names under photos"
-msgstr "写真の下にファイル名を表示"
+msgid "Show file names under photos and videos"
+msgstr "写真と動画の下にファイル名を表示"
 
 msgctxt "Preferences"
-msgid "Off, a photo shows its name only while you point at it."
-msgstr "オフのときは、ポインターを重ねた写真にだけ名前が出ます。"
+msgid "Off, a photo or a video shows its name only while you point at it. A folder of videos alone always shows them."
+msgstr "オフのときは、ポインターを重ねた写真や動画にだけ名前が出ます。動画だけのフォルダでは、いつも出ます。"
 
 msgctxt "PaletteState"
 msgid "Show photo names"
@@ -2688,6 +2712,10 @@ msgstr "閉じる"
 msgctxt "PhotoView"
 msgid "Open in a new tab"
 msgstr "新しいタブで開く"
+
+msgctxt "FolderToolbar"
+msgid "Sort"
+msgstr "並べ替え"
 
 msgctxt "FolderToolbar"
 msgid "Change the order"

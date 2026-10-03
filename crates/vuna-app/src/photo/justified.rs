@@ -1,8 +1,8 @@
 //! The justified rows of a folder page: every card keeps the aspect ratio of its picture (a
 //! portrait video or photo is narrow, a panorama wide), a row holds as many cards as fill the
 //! width at about one height, and the pictures of a row are all that high. The last row is not
-//! stretched. Videos and photos flow in the same rows; a video's title and details go under its
-//! picture, a photo's name only if names are shown. Only the rows near the window are handed to
+//! stretched. Videos and photos flow in the same rows; a video's title and details, and a photo's name, go under the
+//! picture only if names are shown (otherwise over it, while pointed at). Only the rows near the window are handed to
 //! the UI (see `ui/justifiedgrid.slint`), so a folder of thousands builds a few dozen tiles.
 //!
 //! Everything here is a pure function of the cards' shapes and the width.
@@ -34,11 +34,17 @@ pub struct Item {
 }
 
 impl Item {
-    /// A video, 16:9 until its thumbnail says otherwise.
+    /// A video, 16:9 until its thumbnail says otherwise, with its title and details under it.
     pub fn video(aspect: Option<f32>) -> Item {
+        Item::video_with(aspect, true)
+    }
+
+    /// A video with room under its picture for the title and details only if `named`; without,
+    /// its title comes up over the picture while it is pointed at.
+    pub fn video_with(aspect: Option<f32>, named: bool) -> Item {
         Item {
             aspect: aspect.map_or(VIDEO_ASPECT, |a| a.clamp(ASPECT_MIN, ASPECT_MAX)),
-            below: VIDEO_TEXT,
+            below: if named { VIDEO_TEXT } else { 0.0 },
             video: true,
         }
     }

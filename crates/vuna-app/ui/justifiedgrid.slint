@@ -14,6 +14,7 @@ import { RecentCard } from "videocards.slint";
 import { PickCheck, PickRing, Selection } from "selection.slint";
 import { Ease, Theme } from "theme.slint";
 import { Tip } from "tip.slint";
+import { ListFocus } from "intent.slint";
 
 // A photo: only the picture, as tight as the layout puts it. Its name comes up over the bottom
 // of the picture while the pointer is on it, or stays under it when names are shown.
@@ -172,8 +173,6 @@ export component JustifiedGrid inherits Rectangle {
     // The cards that have just left the page, which `PhotoSlot.ghost` tiles show while they fade.
     in property <[RecentItem]> ghosts;
     in property <length> total-height;
-    // File names under the photos.
-    in property <bool> names;
     // Which grid this is, for the card menu and hover previews (see CardGrid).
     in property <int> section;
     // The window onto the page: where its top edge is (in window coordinates) and how tall it is.
@@ -186,6 +185,38 @@ export component JustifiedGrid inherits Rectangle {
     callback viewport(length, length, length);
 
     height: root.total-height;
+
+    // The ring on the card that was playing last (ListFocus) goes after a few seconds, or when
+    // the pointer comes onto a card or clicks one, but not at once: the pointer may already be
+    // resting where a card has just been put.
+    property <bool> ring: ListFocus.on;
+    property <bool> armed;
+    changed ring => {
+        root.armed = false;
+        arm.running = root.ring;
+        fade.running = root.ring;
+    }
+    arm := Timer {
+        interval: 700ms;
+        running: false;
+        triggered => {
+            root.armed = true;
+            self.running = false;
+        }
+    }
+    fade := Timer {
+        interval: 4s;
+        running: false;
+        triggered => {
+            ListFocus.on = false;
+            self.running = false;
+        }
+    }
+    function touched() {
+        if root.armed && ListFocus.on {
+            ListFocus.on = false;
+        }
+    }
 
     // Quantised, so a scroll of a few pixels does not ask again.
     property <length> above: root.view-top - self.absolute-position.y;
@@ -201,6 +232,10 @@ export component JustifiedGrid inherits Rectangle {
     }
     init => {
         root.viewport(self.width, root.above-step, root.view-height);
+        if ListFocus.on {
+            arm.running = true;
+            fade.running = true;
+        }
     }
 
     // A tile is a lane of Rust's: while its card is near the window it stays this tile, and Rust
@@ -221,11 +256,14 @@ export component JustifiedGrid inherits Rectangle {
                 height: parent.height;
                 item: slot.ghost ? root.ghosts[slot.idx] : root.items[slot.idx];
                 thumb-aspect: slot.w / slot.h;
+                // The layout gave the card room under its picture for the title, or did not.
+                show-text: slot.below > 0;
                 removable: false;
                 interactive: !slot.ghost;
                 opacity: self.item.dimmed && !self.hovered ? 0.45 : 1;
                 clicked => {
                     if !slot.ghost {
+                        ListFocus.on = false;
                         root.open(slot.idx);
                     }
                 }
@@ -236,6 +274,12 @@ export component JustifiedGrid inherits Rectangle {
                 }
                 section: root.section;
                 index: slot.idx;
+            }
+            property <bool> pointed: card.hovered && !slot.ghost;
+            changed pointed => {
+                if self.pointed {
+                    root.touched();
+                }
             }
             // Where the file is below the page's folder, in a listing that includes the
             // subfolders (empty otherwise: no tip).
@@ -249,13 +293,14 @@ export component JustifiedGrid inherits Rectangle {
             width: parent.width;
             height: parent.height;
             item: slot.ghost ? root.ghosts[slot.idx] : root.items[slot.idx];
-            names: root.names;
+            names: slot.below > 0;
             picture-height: slot.h;
             list: root.section;
             index: slot.idx;
             live: !slot.ghost;
             clicked => {
                 if !slot.ghost {
+                    ListFocus.on = false;
                     root.open(slot.idx);
                 }
             }
@@ -264,6 +309,24 @@ export component JustifiedGrid inherits Rectangle {
                     root.menu(slot.idx, x, y);
                 }
             }
+            property <bool> pointed: self.hovered && !slot.ghost;
+            changed pointed => {
+                if self.pointed {
+                    root.touched();
+                }
+            }
+        }
+        // A quiet ring around the picture of the card that was playing last.
+        if slot.idx >= 0 && !slot.ghost && slot.idx == ListFocus.index: Rectangle {
+            x: -3px;
+            y: -3px;
+            width: parent.width + 6px;
+            height: slot.h + 6px;
+            border-radius: (slot.video ? Theme.radius-card : Theme.radius-small) + 3px;
+            border-width: 2px;
+            border-color: Theme.accent-ink;
+            opacity: ListFocus.on ? 1 : 0;
+            animate opacity { duration: 600ms; easing: Ease.decelerate; }
         }
     }
 }

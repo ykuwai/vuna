@@ -168,7 +168,7 @@ pub(super) fn sync_history(app: &App) {
             let items = photo_grid::layout_items(
                 &home.page_videos,
                 home.page_videos.len() - hidden,
-                app.photo_names(),
+                app.names_under(present),
             );
             // The layout asks for the page's data again (which cards are in view): not while it
             // is held here.
@@ -195,7 +195,7 @@ pub(super) fn sync_history(app: &App) {
     let shown = home.page_videos.len() - cards.page_hidden as usize;
     let items = if on_folder {
         photos.set_rows(home.page_videos.iter());
-        photo_grid::layout_items(&home.page_videos, shown, app.photo_names())
+        photo_grid::layout_items(&home.page_videos, shown, app.names_under(present))
     } else {
         Vec::new()
     };

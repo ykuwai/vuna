@@ -163,6 +163,9 @@ impl App {
         if self.showing_home {
             self.save_browse_scroll();
         } else {
+            // The card of the video that was playing gets marked on the page it came from.
+            let playing = self.tabs.get(self.active).and_then(|t| t.path.clone());
+            crate::view::return_focus::remember(self, playing);
             self.save_position(true);
         }
         self.show_browse(index);
@@ -570,6 +573,7 @@ impl App {
         let back = (was_active && !self.showing_home)
             .then(|| self.previous_tab_id(crate::browse::TabRef::Video(index)))
             .flatten();
+        let closed_path = self.tabs[index].path.clone();
         self.active = index;
         self.save_position(true);
         if let Some(path) = self.tabs[index].path.clone() {
@@ -599,7 +603,10 @@ impl App {
             };
             if was_active && !self.showing_home {
                 match back.and_then(|id| self.tab_ref_by_id(id)) {
-                    Some(crate::browse::TabRef::Browse(i)) => self.show_browse(i),
+                    Some(crate::browse::TabRef::Browse(i)) => {
+                        crate::view::return_focus::remember(self, closed_path);
+                        self.show_browse(i);
+                    }
                     Some(crate::browse::TabRef::Video(i)) => {
                         self.active = i;
                         self.after_tab_switch();
@@ -614,6 +621,7 @@ impl App {
             // them.
             self.tab_mut().reset_media();
             self.apply(PlayerCommand::Stop);
+            crate::view::return_focus::remember(self, closed_path);
             self.go_home();
         }
     }
