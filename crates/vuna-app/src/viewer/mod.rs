@@ -21,6 +21,7 @@ pub mod panel;
 mod schedule;
 pub mod session;
 pub mod slideshow;
+pub mod swipe;
 
 pub use board::{Job, Lane};
 pub use clock::Clock;

@@ -1,4 +1,4 @@
-//! Where the picture sits in the viewer: fit, fill, 100%, and the zoom and pan in between.
+//! Where the picture sits in the viewer: fit, fill, and the zoom and pan in between.
 //!
 //! Everything is a pure function of the picture's size, the viewer's size and the window's scale
 //! factor, so the whole of it is tested without a window. Sizes of the picture are in its own
@@ -68,18 +68,16 @@ pub enum Mode {
     Fit,
     /// The viewer is filled, the picture is cut off along one side.
     Fill,
-    /// One picture pixel on one physical pixel.
-    Actual,
     /// The user zoomed: `View::zoom` and `View::center` say where.
     Custom,
 }
 
 impl Mode {
+    /// The number the window knows the mode by (2 was the 100% mode, which is gone).
     pub fn code(self) -> i32 {
         match self {
             Mode::Fit => 0,
             Mode::Fill => 1,
-            Mode::Actual => 2,
             Mode::Custom => 3,
         }
     }
@@ -178,7 +176,6 @@ impl View {
         match self.mode {
             Mode::Fit => f.fit_zoom(),
             Mode::Fill => f.fill_zoom(),
-            Mode::Actual => f.actual_zoom(),
             Mode::Custom => self.zoom.clamp(f.min_zoom(), f.max_zoom()),
         }
     }
@@ -313,24 +310,15 @@ impl View {
         p.w > f.viewport.w + 0.5 || p.h > f.viewport.h + 0.5
     }
 
-    /// 100%, or the whole picture again (a double click). From the whole picture the point
-    /// under `anchor` stays where it is. A picture that is already shown at 100% or larger when
-    /// fitted is enlarged to 2.5 times what fit shows instead.
-    pub fn toggle_actual(&mut self, f: &Frame, anchor: (f32, f32)) {
-        if !f.usable() {
-            return;
-        }
-        if self.mode != Mode::Fit {
-            *self = View::default();
-            return;
-        }
-        let fit = f.fit_zoom();
-        let target = if f.actual_zoom() > fit * 1.01 {
-            f.actual_zoom()
+    /// A double click: the window filled, or the whole picture again (from fill or from any zoom
+    /// the wheel made).
+    pub fn toggle_fill(&mut self) {
+        let mode = if self.mode == Mode::Fit {
+            Mode::Fill
         } else {
-            fit * 2.5
+            Mode::Fit
         };
-        self.zoom_at(f, target / fit, anchor);
+        self.set_mode(mode);
     }
 
     /// Sets a named mode.
@@ -499,10 +487,12 @@ mod tests {
     }
 
     #[test]
-    fn actual_size_is_one_pixel_per_physical_pixel() {
+    fn a_zoom_to_100_percent_is_one_pixel_per_physical_pixel() {
         let f = frame((4000, 3000), (1000.0, 800.0), 2.0);
         let mut v = View::default();
-        v.set_mode(Mode::Actual);
+        let seen = v.placement(&f);
+        let anchor = (seen.x + seen.w / 2.0, seen.y + seen.h / 2.0);
+        v.zoom_at(&f, f.actual_zoom() / f.fit_zoom(), anchor);
         let p = v.placement(&f);
         assert!(approx(p.w, 2000.0) && approx(p.h, 1500.0));
         assert_eq!(v.percent(&f), 100);
@@ -612,32 +602,18 @@ mod tests {
     }
 
     #[test]
-    fn a_double_click_toggles_between_fit_and_100_percent_at_the_pointer() {
-        let f = frame((4000, 3000), (1000.0, 750.0), 1.0);
+    fn a_double_click_toggles_between_fit_and_fill() {
         let mut v = View::default();
-        let anchor = (800.0, 100.0);
-        let before = v.placement(&f);
-        let z0 = v.effective_zoom(&f);
-        let point = ((anchor.0 - before.x) / z0, (anchor.1 - before.y) / z0);
-        v.toggle_actual(&f, anchor);
-        assert_eq!(v.percent(&f), 100);
-        let after = v.placement(&f);
-        let z1 = v.effective_zoom(&f);
-        let at = ((anchor.0 - after.x) / z1, (anchor.1 - after.y) / z1);
-        // The clamp may move it near an edge, but the point stays close to under the pointer.
-        assert!((at.0 - point.0).abs() < 2.0 && (at.1 - point.1).abs() < 2.0);
-        v.toggle_actual(&f, anchor);
+        v.toggle_fill();
+        assert_eq!(v.mode, Mode::Fill);
+        v.toggle_fill();
         assert_eq!(v, View::default());
-    }
-
-    #[test]
-    fn a_double_click_on_a_small_picture_still_zooms_in() {
-        // Smaller than the viewer: fit shows it at twice its size, 100% would be smaller.
-        let f = frame((300, 200), (1000.0, 800.0), 1.0);
-        let mut v = View::default();
-        v.toggle_actual(&f, (500.0, 400.0));
+        // From a zoom the wheel made, it goes back to the whole picture.
+        let f = frame((4000, 3000), (1000.0, 750.0), 1.0);
+        v.zoom_at(&f, 3.0, (500.0, 375.0));
         assert_eq!(v.mode, Mode::Custom);
-        assert!(v.effective_zoom(&f) > f.fit_zoom());
+        v.toggle_fill();
+        assert_eq!(v, View::default());
     }
 
     #[test]
@@ -660,7 +636,7 @@ mod tests {
         assert_eq!(v.placement(&f), Rect::default());
         v.zoom_at(&f, 2.0, (0.0, 0.0));
         v.pan_by(&f, 1.0, 1.0);
-        v.toggle_actual(&f, (0.0, 0.0));
+        v.toggle_fill();
         assert_eq!(v.visible(&f), Rect::default());
         let nan = frame((10, 10), (100.0, 100.0), 1.0);
         let mut v = View::default();
@@ -718,7 +694,7 @@ mod tests {
         let fit = View::default();
         assert_eq!(detail_piece(&fit, &f, tex), None, "fit is sharp");
         let mut v = View::default();
-        v.set_mode(Mode::Actual);
+        v.zoom_at(&f, f.actual_zoom() / f.fit_zoom(), (960.0, 540.0));
         let piece = detail_piece(&v, &f, tex).expect("100% needs detail");
         // It covers what is visible, within the picture, and is not larger than the limit.
         let seen = v.visible(&f);
@@ -728,7 +704,11 @@ mod tests {
         // A picture the texture holds completely never needs it.
         let small = frame((3000, 2000), (1920.0, 1080.0), 1.0);
         let mut v = View::default();
-        v.set_mode(Mode::Actual);
+        v.zoom_at(
+            &small,
+            small.actual_zoom() / small.fit_zoom(),
+            (960.0, 540.0),
+        );
         assert_eq!(detail_piece(&v, &small, (3000, 2000)), None);
     }
 

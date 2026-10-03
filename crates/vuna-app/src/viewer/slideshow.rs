@@ -20,9 +20,6 @@ pub const DEFAULT_SECS: u32 = 4;
 pub const CROSSFADE: Duration = Duration::from_millis(400);
 /// An animated photo plays through once before the next one, but never longer than this.
 pub const ANIMATION_CAP: Duration = Duration::from_secs(30);
-/// A paused slideshow that is resumed waits at least this long before it moves on, so the photo
-/// on screen does not change the moment the key is pressed.
-pub const RESUME_MIN: Duration = Duration::from_secs(1);
 
 /// The interval on offer nearest to `secs`; 0 (never chosen) is the default.
 pub fn snap_secs(secs: u32) -> u32 {
@@ -80,7 +77,6 @@ pub enum Readiness {
 pub enum Phase {
     Stopped,
     Running,
-    Paused,
     /// The next photo is dissolving in.
     Transitioning,
 }
@@ -94,9 +90,6 @@ enum State {
     /// The time is up but the next photo is still being decoded; the decoder's wake comes next.
     Waiting {
         on: usize,
-    },
-    Paused {
-        left: Duration,
     },
     Transitioning {
         since: Instant,
@@ -165,17 +158,12 @@ impl Slideshow {
         match self.state {
             State::Stopped => Phase::Stopped,
             State::Running { .. } | State::Waiting { .. } => Phase::Running,
-            State::Paused { .. } => Phase::Paused,
             State::Transitioning { .. } => Phase::Transitioning,
         }
     }
 
-    /// Running or paused.
-    pub fn is_on(&self) -> bool {
-        self.state != State::Stopped
-    }
-
-    /// Moving on by itself (the screen must stay awake).
+    /// Moving on by itself (the screen must stay awake). A slideshow that is not stopped is
+    /// always this: there is no pause, stopping and starting again goes on from the photo shown.
     pub fn is_running(&self) -> bool {
         matches!(
             self.state,
@@ -206,38 +194,17 @@ impl Slideshow {
         self.bag.clear();
     }
 
-    /// Pauses, or goes on where it was paused (after [`RESUME_MIN`] at least).
-    pub fn toggle_pause(&mut self, now: Instant) {
-        self.state = match self.state {
-            State::Stopped => State::Stopped,
-            State::Running { due } => State::Paused {
-                left: due.saturating_duration_since(now),
-            },
-            State::Waiting { .. } => State::Paused {
-                left: Duration::ZERO,
-            },
-            State::Transitioning { since, dwell } => State::Paused {
-                left: (since + dwell).saturating_duration_since(now),
-            },
-            State::Paused { left } => State::Running {
-                due: now + left.max(RESUME_MIN),
-            },
-        };
-    }
-
     /// The user went to photo `to` themselves: the slideshow goes on from there, a whole interval
-    /// later (a paused one stays paused, with a whole interval to go).
+    /// later.
     pub fn manual(&mut self, to: usize, now: Instant) {
         self.current = to;
         self.bag.retain(|&i| i != to);
         let interval = self.settings.interval;
-        self.state = match self.state {
-            State::Stopped => State::Stopped,
-            State::Paused { .. } => State::Paused { left: interval },
-            _ => State::Running {
+        if self.state != State::Stopped {
+            self.state = State::Running {
                 due: now + interval,
-            },
-        };
+            };
+        }
     }
 
     /// The list changed under it (a photo went to the trash): `current` of `len` is on screen.
@@ -252,10 +219,8 @@ impl Slideshow {
     /// A new interval, counted from now.
     pub fn set_interval(&mut self, interval: Duration, now: Instant) {
         self.settings.interval = interval;
-        match &mut self.state {
-            State::Running { due } => *due = now + interval,
-            State::Paused { left } => *left = (*left).min(interval),
-            _ => {}
+        if let State::Running { due } = &mut self.state {
+            *due = now + interval;
         }
     }
 
@@ -264,7 +229,7 @@ impl Slideshow {
         match self.state {
             State::Running { due } => Some(due),
             State::Transitioning { since, .. } => Some(since + CROSSFADE),
-            State::Stopped | State::Waiting { .. } | State::Paused { .. } => None,
+            State::Stopped | State::Waiting { .. } => None,
         }
     }
 
@@ -274,7 +239,7 @@ impl Slideshow {
         if let State::Waiting { on } = self.state {
             return Some(on);
         }
-        if !self.is_on() {
+        if !self.is_running() {
             return None;
         }
         let skip =
@@ -297,7 +262,7 @@ impl Slideshow {
         is_video: &dyn Fn(usize) -> bool,
     ) -> Step {
         match self.state {
-            State::Stopped | State::Paused { .. } => Step::Idle,
+            State::Stopped => Step::Idle,
             State::Transitioning { since, dwell } => {
                 if now < since + CROSSFADE {
                     return Step::Idle;
@@ -688,7 +653,7 @@ mod tests {
         assert_eq!(once.upcoming(&no_video), None);
         assert_eq!(once.poll(due, &ready, &no_video), Step::Ended);
         assert_eq!(once.phase(), Phase::Stopped);
-        assert!(!once.is_on());
+        assert!(!once.is_running());
     }
 
     #[test]
@@ -773,38 +738,38 @@ mod tests {
     }
 
     #[test]
-    fn pausing_keeps_the_rest_of_the_time() {
-        let t0 = Instant::now();
-        let mut s = Slideshow::new(settings(false, true), 1);
-        s.start(0, 5, None, t0);
-        s.toggle_pause(t0 + secs(1));
-        assert_eq!(s.phase(), Phase::Paused);
-        assert!(s.is_on() && !s.is_running());
-        assert_eq!(s.next_due(), None);
-        assert_eq!(s.poll(t0 + secs(100), &ready, &no_video), Step::Idle);
-        s.toggle_pause(t0 + secs(100));
-        assert_eq!(s.next_due(), Some(t0 + secs(103)));
-        // A pause with little left still gives the photo a moment after resuming.
-        s.toggle_pause(t0 + ms(102_900));
-        s.toggle_pause(t0 + secs(200));
-        assert_eq!(s.next_due(), Some(t0 + secs(200) + RESUME_MIN));
-        // Going by hand while paused stays paused, with a whole interval to go.
-        s.toggle_pause(t0 + secs(200));
-        s.manual(3, t0 + secs(201));
-        assert_eq!(s.phase(), Phase::Paused);
-        s.toggle_pause(t0 + secs(300));
-        assert_eq!(s.next_due(), Some(t0 + secs(304)));
-    }
-
-    #[test]
-    fn pausing_during_a_dissolve_keeps_the_new_photo_its_time() {
+    fn stopping_and_starting_again_goes_on_from_the_photo_shown() {
         let t0 = Instant::now();
         let mut s = Slideshow::new(settings(false, true), 1);
         s.start(0, 5, None, t0);
         assert_eq!(s.poll(t0 + secs(4), &ready, &no_video), Step::Advance(1));
-        s.toggle_pause(t0 + ms(4100));
-        s.toggle_pause(t0 + secs(50));
-        assert_eq!(s.next_due(), Some(t0 + secs(50) + ms(3900)));
+        s.stop();
+        assert!(!s.is_running());
+        assert_eq!(s.next_due(), None);
+        assert_eq!(s.poll(t0 + secs(100), &ready, &no_video), Step::Idle);
+        // Start again with photo 1 on screen: it gets a whole interval, nothing is carried over.
+        s.start(1, 5, None, t0 + secs(100));
+        assert_eq!(s.current(), 1);
+        assert_eq!(s.phase(), Phase::Running);
+        assert_eq!(s.next_due(), Some(t0 + secs(104)));
+        assert_eq!(s.poll(t0 + secs(104), &ready, &no_video), Step::Advance(2));
+    }
+
+    #[test]
+    fn a_show_that_is_on_is_always_moving_on() {
+        let t0 = Instant::now();
+        let mut s = Slideshow::new(settings(false, true), 1);
+        s.start(0, 5, None, t0);
+        assert!(s.is_running());
+        // A move by hand keeps it running, a whole interval to go.
+        s.manual(3, t0 + secs(2));
+        assert_eq!(s.phase(), Phase::Running);
+        assert_eq!(s.next_due(), Some(t0 + secs(6)));
+        // Also while it dissolves.
+        assert_eq!(s.poll(t0 + secs(6), &ready, &no_video), Step::Advance(4));
+        s.manual(0, t0 + ms(6100));
+        assert!(s.is_running());
+        assert_eq!(s.next_due(), Some(t0 + ms(10100)));
     }
 
     #[test]
@@ -835,10 +800,8 @@ mod tests {
         s.set_interval(secs(10), t0 + secs(2));
         assert_eq!(s.next_due(), Some(t0 + secs(12)));
         assert_eq!(s.settings().interval, secs(10));
-        s.toggle_pause(t0 + secs(3));
         s.set_interval(secs(2), t0 + secs(3));
-        s.toggle_pause(t0 + secs(5));
-        assert_eq!(s.next_due(), Some(t0 + secs(7)));
+        assert_eq!(s.next_due(), Some(t0 + secs(5)));
     }
 
     #[test]
@@ -865,8 +828,8 @@ mod tests {
         assert_eq!(s.next_due(), None);
         assert_eq!(s.upcoming(&no_video), None);
         assert_eq!(s.poll(t0 + secs(60), &ready, &no_video), Step::Idle);
-        // Pausing a stopped show does nothing.
-        s.toggle_pause(t0);
+        // A hand move on a stopped show does not start it.
+        s.manual(2, t0);
         assert_eq!(s.phase(), Phase::Stopped);
     }
 }

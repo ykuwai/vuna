@@ -17,6 +17,7 @@ use crate::viewer::geometry::{Mode, STEP, Size};
 use crate::viewer::load::FailKind;
 use crate::viewer::opening::{self, Lifecycle, Place};
 use crate::viewer::session::{Env, Session};
+use crate::viewer::swipe::{self, Swipe};
 use crate::viewer::{self, position_text};
 
 /// How a wheel notch maps to zoom steps: the pointer's scroll in logical pixels per step. A mouse
@@ -365,23 +366,6 @@ impl App {
         true
     }
 
-    /// A click that came up on the viewer's backdrop. Slint says where the press and the
-    /// release were; the rest of the rule is [`opening::backdrop_click_closes`].
-    pub fn overlay_backdrop_click(
-        &mut self,
-        pressed_on: bool,
-        released_on: bool,
-        dragged: bool,
-        zoomed: bool,
-    ) {
-        let since = self.window_activated.get().map(|t| t.elapsed());
-        if self.overlay_open()
-            && opening::backdrop_click_closes(pressed_on, released_on, dragged, zoomed, since)
-        {
-            self.close_overlay();
-        }
-    }
-
     /// The overlay's button: the photo moves to a tab of its own, in front, and the page it floated
     /// over is left as it was.
     pub fn overlay_to_tab(&mut self) {
@@ -522,6 +506,46 @@ impl App {
         self.photo_moved(moved);
     }
 
+    /// A click on the left (-1) or the right (1) edge of the picture: the previous or the next
+    /// photo at once. The second click of a double click does not move again (see
+    /// `swipe::EdgeClicks`), and neither does the click that only brought the window forward.
+    pub fn photo_edge_click(&mut self, edge: i32) {
+        let since = self.window_activated.get().map(|t| t.elapsed());
+        if opening::is_activating_click(since) {
+            return;
+        }
+        let now = Instant::now();
+        let go = self
+            .with_photo(|s, _| s.edge_clicks.click(edge, now))
+            .unwrap_or(false);
+        if go {
+            self.photo_step(edge as isize);
+        }
+    }
+
+    /// A swipe was let go: the picture was carried `dx` (negative to the left) at `velocity`
+    /// pixels per second in a viewer `width` wide. When it goes on, the photo is switched here
+    /// and now, without the soft fade (the window slides the new picture in from where the
+    /// neighbour was); the answer is 1 for the next photo, -1 for the previous one and 0 when the
+    /// picture goes back.
+    pub fn photo_swipe_end(&mut self, dx: f32, velocity: f32, width: f32) -> i32 {
+        let now = Instant::now();
+        let Some(swipe) = self.with_photo(|s, _| {
+            let swipe = swipe::decide(dx, velocity, width, s.index > 0, s.index + 1 < s.len());
+            match swipe {
+                Swipe::Next => s.go_slid(s.index + 1, now),
+                Swipe::Prev => s.go_slid(s.index - 1, now),
+                Swipe::Back => {}
+            }
+            s.edge_clicks.reset();
+            swipe
+        }) else {
+            return 0;
+        };
+        self.photo_moved(swipe != Swipe::Back);
+        swipe.code()
+    }
+
     /// Home and End: the first or the last photo.
     pub fn photo_edge(&mut self, last: bool) {
         self.photo_step(if last { isize::MAX } else { isize::MIN });
@@ -647,23 +671,22 @@ impl App {
         self.photo_view_changed();
     }
 
-    /// A double click: 100% where the pointer is, or the whole picture again.
-    pub fn photo_double_click(&mut self, at: (f32, f32)) {
+    /// A double click: the window filled, or the whole picture again.
+    pub fn photo_double_click(&mut self) {
         let now = Instant::now();
-        self.with_photo(|s, env| {
-            s.toggle_actual(env, at);
+        self.with_photo(|s, _| {
+            s.toggle_fill(now);
             s.glide = true;
             s.flash_until = Some(now + FLASH);
         });
         self.photo_view_changed();
     }
 
-    /// The bar's three views and their keys.
+    /// The bar's two views and their keys.
     pub fn photo_set_mode(&mut self, mode: i32) {
         let now = Instant::now();
         let mode = match mode {
             1 => Mode::Fill,
-            2 => Mode::Actual,
             _ => Mode::Fit,
         };
         self.with_photo(|s, _| {
@@ -1019,6 +1042,39 @@ fn present(ui: &AppWindow, s: &Session, env: &Env, pictures: bool) {
                 st.set_detail(slint::Image::default());
             }
         }
+        // The photos beside this one, for a swipe to bring in.
+        match &s.neighbors[0] {
+            Some(n) => {
+                st.set_prev_image(n.image.clone());
+                st.set_has_prev_image(true);
+            }
+            None => {
+                st.set_has_prev_image(false);
+                st.set_prev_image(slint::Image::default());
+            }
+        }
+        match &s.neighbors[1] {
+            Some(n) => {
+                st.set_next_image(n.image.clone());
+                st.set_has_next_image(true);
+            }
+            None => {
+                st.set_has_next_image(false);
+                st.set_next_image(slint::Image::default());
+            }
+        }
+    }
+    if let Some(r) = layout.neighbors[0] {
+        st.set_prev_x(r.x);
+        st.set_prev_y(r.y);
+        st.set_prev_w(r.w);
+        st.set_prev_h(r.h);
+    }
+    if let Some(r) = layout.neighbors[1] {
+        st.set_next_x(r.x);
+        st.set_next_y(r.y);
+        st.set_next_w(r.w);
+        st.set_next_h(r.h);
     }
     let (x, y) = (layout.main.x, layout.main.y);
     st.set_x(x);
@@ -1066,7 +1122,6 @@ fn present(ui: &AppWindow, s: &Session, env: &Env, pictures: bool) {
     st.set_can_next(s.index + 1 < s.len());
     st.set_can_pan(layout.can_pan);
     st.set_animated(s.is_animated());
-    st.set_paused(s.paused);
     let flashing = s.flash_until.is_some_and(|t| t > env.now);
     if flashing {
         st.set_flash_text(format!("{}%", layout.percent).into());

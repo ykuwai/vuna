@@ -12,13 +12,11 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     on!(app, st.on_wheel, |a, dy, x, y, _ctrl| a
         .photo_wheel(dy, (x, y)));
     on!(app, st.on_drag, |a, dx, dy| a.photo_drag(dx, dy));
-    on!(app, st.on_double_clicked, |a, x, y| a
-        .photo_double_click((x, y)));
+    on!(app, st.on_double_clicked, |a| a.photo_double_click());
     on!(app, st.on_pinch, |a, ratio, x, y| a
         .photo_pinch(ratio, (x, y)));
     on!(app, st.on_step, |a, delta| a.photo_step(delta as isize));
     on!(app, st.on_set_mode, |a, mode| a.photo_set_mode(mode));
-    on!(app, st.on_toggle_play, |a| a.photo_toggle_play());
     on!(app, st.on_copy, |a| a.photo_copy());
     on!(app, st.on_reveal, |a| a.photo_reveal());
     on!(app, st.on_open_external, |a| a.photo_open_external());
@@ -26,12 +24,9 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     on!(app, st.on_close_overlay, |a| {
         a.close_overlay();
     });
-    on!(
-        app,
-        st.on_backdrop_clicked,
-        |a, pressed, released, dragged, zoomed| a
-            .overlay_backdrop_click(pressed, released, dragged, zoomed)
-    );
+    on!(app, st.on_edge_click, |a, edge| a.photo_edge_click(edge));
+    on!(app, st.on_swipe_end, |a, dx, velocity, width| a
+        .photo_swipe_end(dx, velocity, width));
     on!(app, st.on_open_in_tab, |a| a.overlay_to_tab());
     on!(app, st.on_toggle_panel, |a| a.photo_toggle_panel());
     on!(app, st.on_panel_moved, |a, first, end| a
@@ -51,7 +46,6 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     let ss = ui.global::<SlideshowState>();
     app.borrow().slideshow_publish();
     on!(app, ss.on_toggle, |a| a.slideshow_toggle());
-    on!(app, ss.on_pause, |a| a.slideshow_pause_toggle());
     on!(app, ss.on_pick_secs, |a, secs| a
         .slideshow_set_secs(secs.max(0) as u32));
     on!(app, ss.on_set_looping, |a, on| a.slideshow_set_looping(on));
