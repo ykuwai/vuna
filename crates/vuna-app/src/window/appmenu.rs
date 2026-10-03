@@ -47,10 +47,26 @@ fn rows(entries: &[Entry]) -> ModelRc<AppMenuRow> {
     ))
 }
 
+/// What the window already has of the walk's rows. A model that is set again rebuilds its rows,
+/// and a row rebuilt under the pointer between the press and the release never sees the click, so
+/// the rows are only handed over when they are not the ones on show: the first level once, the
+/// side list when another submenu is lit. Moving the highlight only sets the two numbers.
+#[derive(Default)]
+struct Shown {
+    top: bool,
+    side_of: Option<usize>,
+}
+
 /// Hands the window what the walk shows now.
-fn show(ui: &AppWindow, walk: &Walk) {
-    ui.set_app_menu_top(rows(&walk.entries));
-    ui.set_app_menu_side(rows(walk.side()));
+fn show(ui: &AppWindow, walk: &Walk, shown: &mut Shown) {
+    if !shown.top {
+        ui.set_app_menu_top(rows(&walk.entries));
+        shown.top = true;
+    }
+    if shown.side_of != walk.top {
+        ui.set_app_menu_side(rows(walk.side()));
+        shown.side_of = walk.top;
+    }
     ui.set_app_menu_top_lit(walk.top.map_or(-1, |t| t as i32));
     ui.set_app_menu_side_lit(walk.sub.map_or(-1, |s| s as i32));
 }
@@ -89,33 +105,36 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     // The menu bar of macOS has all of this; there the logo is only a mark.
     ui.set_logo_menu(!cfg!(target_os = "macos"));
     let walk = Rc::new(RefCell::new(Walk::new(Vec::new())));
+    let shown = Rc::new(RefCell::new(Shown::default()));
 
-    let (weak, w, a) = (ui.as_weak(), walk.clone(), app.clone());
+    let (weak, w, a, sh) = (ui.as_weak(), walk.clone(), app.clone(), shown.clone());
     ui.on_app_menu_opened(move || {
         let Some(ui) = weak.upgrade() else { return };
         let Ok(app) = a.try_borrow() else { return };
         let st = menubar::state_of(&app, &ui, windows::count());
         let entries = keymap::with(|map| popup::build(&st, map, &|key| menubar::text(&ui, key)));
         let fresh = Walk::new(entries);
-        show(&ui, &fresh);
+        let mut now = Shown::default();
+        show(&ui, &fresh, &mut now);
+        *sh.borrow_mut() = now;
         *w.borrow_mut() = fresh;
     });
 
-    let (weak, w) = (ui.as_weak(), walk.clone());
+    let (weak, w, sh) = (ui.as_weak(), walk.clone(), shown.clone());
     ui.on_app_menu_hover(move |level, index| {
         let Some(ui) = weak.upgrade() else { return };
         let mut walk = w.borrow_mut();
         walk.hover(level as usize, index as usize);
-        show(&ui, &walk);
+        show(&ui, &walk, &mut sh.borrow_mut());
     });
 
-    let (weak, w) = (ui.as_weak(), walk.clone());
+    let (weak, w, sh) = (ui.as_weak(), walk.clone(), shown.clone());
     ui.on_app_menu_pick(move |level, index| {
         let Some(ui) = weak.upgrade() else { return };
         let outcome = {
             let mut walk = w.borrow_mut();
             let outcome = walk.click(level as usize, index as usize);
-            show(&ui, &walk);
+            show(&ui, &walk, &mut sh.borrow_mut());
             outcome
         };
         finish(&ui, outcome);
@@ -128,7 +147,7 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
         let outcome = {
             let mut walk = w.borrow_mut();
             let outcome = walk.key(nav);
-            show(&ui, &walk);
+            show(&ui, &walk, &mut shown.borrow_mut());
             outcome
         };
         finish(&ui, outcome);
