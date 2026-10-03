@@ -78,7 +78,8 @@ menu_items! {
     NextTab, "window-next-tab", Command::Act(Action::TabNext);
     PrevTab, "window-prev-tab", Command::Act(Action::TabPrev);
     Shortcuts, "help-shortcuts", Command::OpenShortcuts;
-    About, "app-about", Command::OpenAbout;
+    About, "help-about", Command::OpenAbout;
+    AppAbout, "app-about", Command::OpenAbout;
     CopyPath, "edit-copy-path", Command::Act(Action::CopyPath);
     VideoUndo, "edit-video-undo", Command::Act(Action::EditUndo);
     VideoRedo, "edit-video-redo", Command::Act(Action::EditRedo);
@@ -102,7 +103,9 @@ impl Id {
             | Id::Paste
             | Id::SelectAll
             | Id::MainWindow => Surface::Native,
-            Id::VideoUndo | Id::VideoRedo => Surface::Popup,
+            // About is in the Help menu of the popup; macOS has it in the application menu only.
+            Id::VideoUndo | Id::VideoRedo | Id::About => Surface::Popup,
+            Id::AppAbout => Surface::Native,
             _ => Surface::Both,
         }
     }
@@ -139,6 +142,8 @@ impl Id {
             Id::PlayPause => "playback-pause",
             Id::Fullscreen if st.fullscreen => "view-exit-fullscreen",
             Id::Fullscreen => "view-enter-fullscreen",
+            // Both About items read the same text.
+            Id::About | Id::AppAbout => "app-about",
             other => other.as_str(),
         }
     }
@@ -148,6 +153,7 @@ impl Id {
         match self {
             Id::PlayPause => vec!["playback-play", "playback-pause"],
             Id::Fullscreen => vec!["view-enter-fullscreen", "view-exit-fullscreen"],
+            Id::About | Id::AppAbout => vec!["app-about"],
             other => vec![other.as_str()],
         }
     }
@@ -289,6 +295,8 @@ pub fn menus() -> Vec<Menu> {
             None,
             Role::App,
             vec![
+                E(Id::AppAbout),
+                S,
                 E(Id::Settings),
                 S,
                 N(Native::Services),
@@ -608,6 +616,12 @@ pub fn chord_text(chord: &KeyChord) -> Option<String> {
     })
 }
 
+/// Pairs of ids that run one command on purpose, each shown on its own surface only: the About
+/// sheet is in the Help menu of the popup and in the application menu of the Mac. Nothing else
+/// may repeat a command (`no_item_runs_what_another_runs`).
+#[cfg(test)]
+const ONE_COMMAND_TWO_SURFACES: [(Id, Id); 1] = [(Id::About, Id::AppAbout)];
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -711,11 +725,53 @@ mod tests {
 
     #[test]
     fn no_item_runs_what_another_runs() {
-        let mut seen = HashSet::new();
+        // The one deliberate exception: a command shown on two surfaces by two ids, never both
+        // on one surface. Every other repeat is a mistake.
+        let mut seen: std::collections::HashMap<String, Id> = std::collections::HashMap::new();
         for id in Id::ALL {
             let cmd = format!("{:?}", command(id));
-            assert!(seen.insert(cmd.clone()), "{id:?} repeats {cmd}");
+            if let Some(first) = seen.insert(cmd.clone(), id) {
+                assert!(
+                    ONE_COMMAND_TWO_SURFACES.contains(&(first, id)),
+                    "{id:?} repeats {cmd} of {first:?}"
+                );
+            }
         }
+    }
+
+    #[test]
+    fn the_exception_is_one_command_on_two_separate_surfaces() {
+        for (a, b) in ONE_COMMAND_TWO_SURFACES {
+            assert_eq!(command(a), command(b));
+            assert!(
+                !a.surface().includes(b.surface()) && !b.surface().includes(a.surface()),
+                "{a:?} and {b:?} share a surface"
+            );
+            assert_ne!(a.as_str(), b.as_str());
+        }
+    }
+
+    #[test]
+    fn about_is_in_the_app_menu_on_the_mac_and_in_help_elsewhere() {
+        let ids = |surface, role| -> Vec<Id> {
+            menus_for(surface)
+                .into_iter()
+                .filter(|m| m.role == role)
+                .flat_map(|m| m.items)
+                .filter_map(|i| match i {
+                    Item::Entry(id) => Some(id),
+                    _ => None,
+                })
+                .collect()
+        };
+        let app = ids(Surface::Native, Role::App);
+        assert_eq!(app.first(), Some(&Id::AppAbout));
+        assert!(!ids(Surface::Native, Role::Help).contains(&Id::About));
+        assert!(ids(Surface::Popup, Role::Help).contains(&Id::About));
+        assert!(!ids(Surface::Popup, Role::App).contains(&Id::AppAbout));
+        let st = State::default();
+        assert_eq!(Id::About.label_key(&st), Id::AppAbout.label_key(&st));
+        assert_eq!(Id::AppAbout.as_str(), "app-about");
     }
 
     #[test]
@@ -917,6 +973,7 @@ mod tests {
                 Id::MainWindow,
                 Id::Shortcuts,
                 Id::About,
+                Id::AppAbout,
             ]
         );
     }
