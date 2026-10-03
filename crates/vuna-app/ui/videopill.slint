@@ -1,16 +1,21 @@
-// The pill at the top right of a playing video (D-061): the queue button, on a translucent
-// round plate like the bottom control groups (D-050). It appears with the controls and only
-// while the queue holds videos. The same-folder button moved to the control bar (D-064).
+// The pill at the top right of a playing video (D-061): the queue button and the video editor's
+// button, on a translucent round plate like the bottom control groups (D-050). It appears with
+// the controls. The queue's button shows only while the queue holds videos, the editor's only
+// where editing is available. The same-folder button moved to the control bar (D-064).
 
 import { Theme } from "theme.slint";
 import { Icons } from "icons.slint";
 import { IconButton } from "controls.slint";
+import { KeyHints } from "tip.slint";
 
 export component VideoCornerPill inherits Rectangle {
     in property <int> queue-count;
     in property <bool> queue-active;
+    in property <bool> edit-shown;
+    in property <bool> editing;
     callback toggle-queue;
-    out property <bool> hovered: queue.hovered;
+    callback toggle-edit;
+    out property <bool> hovered: queue.hovered || edit.hovered;
 
     height: 40px;
     width: row.preferred-width;
@@ -30,6 +35,19 @@ export component VideoCornerPill inherits Rectangle {
             label: root.queue-active ? @tr("Close the queue") : @tr("Show the queue");
             clicked => {
                 root.toggle-queue();
+            }
+        }
+        // The scissors: cut the video (the editor's own buttons and keys take over there).
+        edit := IconButton {
+            visible: root.edit-shown;
+            button-width: root.edit-shown ? 48px : 0px;
+            tip-side: 0;
+            icon: Icons.cut;
+            active: root.editing;
+            label: root.editing ? @tr("Close the editor") : @tr("Edit");
+            key: KeyHints.edit;
+            clicked => {
+                root.toggle-edit();
             }
         }
     }

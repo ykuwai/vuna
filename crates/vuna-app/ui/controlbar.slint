@@ -32,7 +32,6 @@ export component ControlBar inherits Rectangle {
     in-out property <bool> settings-open;
     in-out property <int> settings-page;
     // The video editor is open (phase E4).
-    in property <bool> editing;
     // The pointer is over the bar or one of its controls.
     out property <bool> hovered: controls-ta.has-hover || seek.active || volume.hovered;
     out property <bool> scrubbing: seek.scrubbing;
@@ -46,7 +45,6 @@ export component ControlBar inherits Rectangle {
     callback toggle-autoplay;
     callback toggle-subtitles;
     callback toggle-fullscreen;
-    callback toggle-edit;
     callback set-volume <=> volume.set-volume;
     callback scrub <=> seek.scrub;
     callback seek-hover(float);
@@ -300,17 +298,6 @@ export component ControlBar inherits Rectangle {
                         height: 2px;
                         border-radius: self.height / 2;
                         background: Theme.accent;
-                    }
-                }
-                if Features.video-edit && root.room >= 360px: IconButton {
-                    button-width: 48px;
-                    icon: Icons.cut;
-                    label: root.editing ? @tr("Close the editor") : @tr("Edit");
-                    key: KeyHints.edit;
-                    active: root.editing;
-                    clicked => {
-                        root.toggle-edit();
-                        root.focus-keys();
                     }
                 }
                 IconButton {
