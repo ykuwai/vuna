@@ -11,8 +11,9 @@ use std::time::{Duration, Instant};
 use vuna_core::{BrowseKind, MediaId};
 use vuna_library::{Library, SearchFilter};
 
-/// Cards in Home's "recently watched" row.
-pub const RECENT_CARDS: usize = 6;
+/// Cards read for Home's "recently watched": the page shows up to two whole rows of them, so
+/// enough for the widest window.
+pub const RECENT_CARDS: usize = 24;
 /// Recent folders on Home, and videos shown per folder before "more".
 pub const HOME_FOLDERS: usize = 4;
 pub const FOLDER_PREVIEW: usize = 5;
@@ -645,7 +646,7 @@ impl HomeData {
             if on_folder {
                 Vec::new()
             } else {
-                lib.history(RECENT_CARDS * 3 + hidden.media.len(), 0)
+                lib.history(RECENT_CARDS * 2 + hidden.media.len(), 0)
                     .unwrap_or_default()
             },
         )

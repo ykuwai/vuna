@@ -627,7 +627,12 @@ export component CardGrid inherits Rectangle {
     property <length> card-width: CardLayout.card-width(self.width, self.columns);
     property <length> pitch: self.card-width + CardLayout.spacing(self.width, self.columns);
     property <length> card-height: self.card-width * 9 / 16 + 64px;
-    property <int> shown: root.max-rows > 0 ? min(root.end - root.first, root.max-rows * root.columns) : root.end - root.first;
+    // With `whole-rows` a last row that would be part empty is left out, but never below
+    // `min-shown` cards (Home's recently watched: two full rows when there is the history for them).
+    in property <bool> whole-rows;
+    in property <int> min-shown: 0;
+    property <int> room: root.max-rows > 0 ? min(root.end - root.first, root.max-rows * root.columns) : root.end - root.first;
+    property <int> shown: root.whole-rows ? max(floor(root.room / root.columns) * root.columns, min(root.room, root.min-shown)) : root.room;
     // The cards drawn, told to the selection so that a strip's folded-away cards are never picked.
     init => {
         Selection.shown(root.section, root.shown);
