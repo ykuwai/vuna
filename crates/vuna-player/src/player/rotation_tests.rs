@@ -8,18 +8,7 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
 fn clip(name: &str) -> Option<PathBuf> {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../testdata/rotated")
-        .join(name);
-    if path.is_file() {
-        Some(path)
-    } else {
-        eprintln!(
-            "skipping: {} missing (run `cargo xtask testdata`)",
-            path.display()
-        );
-        None
-    }
+    crate::test_data::testdata(&format!("rotated/{name}"))
 }
 
 /// Which box (R, G, B, Y) sits at each corner of an RGBA picture, `.` for the background.

@@ -13,18 +13,7 @@ const AVCHD: &str = "PRIVATE/AVCHD/BDMV/STREAM/00001.MTS";
 const INTERLACED: [&str; 4] = [AVCHD, "hdv.m2t", "dv.dv", "MOD/MOV001.MOD"];
 
 fn clip(name: &str) -> Option<PathBuf> {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../testdata/camcorder")
-        .join(name);
-    if path.is_file() {
-        Some(path)
-    } else {
-        eprintln!(
-            "skipping: {} missing (run `cargo xtask testdata`)",
-            path.display()
-        );
-        None
-    }
+    crate::test_data::testdata(&format!("camcorder/{name}"))
 }
 
 /// A player that draws nowhere. `deinterlace` false is the player as it was before D-080.
