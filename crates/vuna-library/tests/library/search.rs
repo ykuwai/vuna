@@ -48,6 +48,19 @@ fn search_by_bookmark_title() {
 }
 
 #[test]
+fn search_by_favorite_scene_title_and_note() {
+    let (_dir, lib) = open_temp();
+    let (a, b, _c) = sample(&lib);
+    lib.add_favorite_scene(&b, 7.0, Some("The Dragon Appears"))
+        .unwrap();
+    let f = lib.add_favorite_scene(&a, 9.0, None).unwrap();
+    lib.update_favorite_scene(f.id, None, Some("cheering crowd"))
+        .unwrap();
+    assert_eq!(media_of(&lib.search("dragon", 10).unwrap()), vec![b]);
+    assert_eq!(media_of(&lib.search("crowd", 10).unwrap()), vec![a]);
+}
+
+#[test]
 fn search_empty_query_lists_recent_with_limit() {
     let (_dir, lib) = open_temp();
     let (a, b, c) = sample(&lib);

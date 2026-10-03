@@ -12,7 +12,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::Instant;
-use vuna_core::{Bookmark, MediaId, PlayerCommand, PlayerState, TabId};
+use vuna_core::{Bookmark, FavoriteScene, MediaId, PlayerCommand, PlayerState, TabId};
 use vuna_player::{GetProcAddress, Player, Thumbnail, Thumbnailer, VideoRenderer};
 use vuna_volumes::VolumeId;
 
@@ -65,7 +65,10 @@ pub struct Tab {
     pub scenes_made: Option<usize>,
     /// Content fingerprint of the open file (library key).
     pub media: Option<MediaId>,
+    /// The chapters kept in the library (the user's and the ones scene detection found).
     pub bookmarks: Vec<Bookmark>,
+    /// The scenes the user marked as favorites: a list apart from the chapters.
+    pub favorite_scenes: Vec<FavoriteScene>,
     /// The first position save of a viewing counts it as a new play.
     pub session_started: bool,
     pub last_saved: Instant,
@@ -201,6 +204,7 @@ impl Tab {
             scenes_made: None,
             media: None,
             bookmarks: Vec::new(),
+            favorite_scenes: Vec::new(),
             session_started: false,
             last_saved: Instant::now(),
             saved_while_paused: false,
@@ -442,6 +446,7 @@ impl Tab {
         self.opening = None;
         self.media = None;
         self.bookmarks.clear();
+        self.favorite_scenes.clear();
         self.session_started = false;
         self.saved_while_paused = false;
         self.details_recorded = false;
@@ -496,31 +501,11 @@ impl Tab {
         self.bookmarks.sort_by(|a, b| a.time.total_cmp(&b.time));
     }
 
-    /// Chapter starts and bookmarks, sorted by time.
+    /// The chapters (the file's own, and the library's: the user's and the detected ones),
+    /// sorted by time. When there are any, the first one starts at 0:00: a chapter that starts
+    /// within the first second is it, and otherwise an implicit one is put in front.
     pub fn markers(&self) -> Vec<Marker> {
-        let mut m: Vec<Marker> = self
-            .state
-            .chapters
-            .iter()
-            .map(|c| Marker {
-                time: c.time,
-                title: c.title.clone(),
-                bookmark: None,
-                scene: false,
-                mine: false,
-                favorite: false,
-            })
-            .chain(self.bookmarks.iter().map(|b| Marker {
-                time: b.time,
-                title: b.title.clone(),
-                bookmark: Some(b.id),
-                scene: b.kind == vuna_core::BookmarkKind::Scene,
-                mine: b.kind == vuna_core::BookmarkKind::User,
-                favorite: b.favorite,
-            }))
-            .collect();
-        m.sort_by(|a, b| a.time.total_cmp(&b.time));
-        m
+        chapter_markers(&self.state.chapters, &self.bookmarks)
     }
 
     /// Start frames for the chapter list, one per time. `order` holds the indexes into `times`
@@ -598,53 +583,89 @@ fn new_player(ui: &slint::Weak<AppWindow>, dirty: &Arc<AtomicBool>) -> Result<Pl
     Player::new(move || crate::app::notify::tick_if_clean(&dirty, &ui)).map_err(|e| e.to_string())
 }
 
-/// A chapter from the file, or a bookmark (user or scene) when `bookmark` holds its id.
+/// A chapter that starts within this many seconds of the beginning is the first chapter.
+pub const START_WINDOW: f64 = 1.0;
+
+/// The id of the first chapter's row in the side panel while the video has none of its own for it.
+pub const IMPLICIT_START: &str = "start";
+
+/// The chapters (the file's own, and the library's: the user's and the detected ones), sorted
+/// by time. When there are any, the first one starts at 0:00: a chapter that starts within the
+/// first second is it, and otherwise an implicit one is put in front.
+pub fn chapter_markers(file: &[vuna_core::Chapter], library: &[Bookmark]) -> Vec<Marker> {
+    let mut m: Vec<Marker> = file
+        .iter()
+        .map(|c| Marker {
+            time: c.time,
+            title: c.title.clone(),
+            bookmark: None,
+            implicit: false,
+        })
+        .chain(library.iter().map(|b| Marker {
+            time: b.time,
+            title: b.title.clone(),
+            bookmark: Some(b.id),
+            implicit: false,
+        }))
+        .collect();
+    m.sort_by(|a, b| a.time.total_cmp(&b.time));
+    if m.first().is_some_and(|first| first.time >= START_WINDOW) {
+        m.insert(
+            0,
+            Marker {
+                time: 0.0,
+                title: None,
+                bookmark: None,
+                implicit: true,
+            },
+        );
+    }
+    m
+}
+
+/// A chapter: one from the file, one the library keeps (`bookmark` holds its id) or the implicit
+/// one at 0:00 that a video with chapters always starts with.
 #[derive(Debug, Clone)]
 pub struct Marker {
     pub time: f64,
     pub title: Option<String>,
     pub bookmark: Option<i64>,
-    /// Found by scene detection (shown as "Scene N" until renamed).
-    pub scene: bool,
-    /// Added by the user (not found by scene detection): a filled mark.
-    pub mine: bool,
-    /// Starred in the chapter list: a yellow star.
-    pub favorite: bool,
+    /// The first chapter, which only makes the video start at a chapter: it has no row in the
+    /// library until it is named.
+    pub implicit: bool,
 }
 
 impl Marker {
-    /// Display title: its own, else "Bookmark" / "Scene N" (`scene_number` is 1-based).
-    pub fn label(&self, bookmark_word: &str, scene_word: &str, scene_number: usize) -> String {
-        match (&self.title, self.bookmark, self.scene) {
-            (Some(t), _, _) if !t.is_empty() => t.clone(),
-            (_, Some(_), true) => format!("{scene_word} {scene_number}"),
-            (_, Some(_), false) => bookmark_word.to_owned(),
-            _ => String::new(),
+    /// Can be renamed here: the library's chapters, and the first one (named, it gets a row).
+    pub fn editable(&self) -> bool {
+        self.bookmark.is_some() || self.implicit
+    }
+
+    /// Display title: its own, else "Chapter N" (`number` is 1-based).
+    pub fn label(&self, chapter_word: &str, number: usize) -> String {
+        match &self.title {
+            Some(t) if !t.trim().is_empty() => t.clone(),
+            _ => format!("{chapter_word} {number}"),
         }
     }
 }
 
-/// Labels for all markers in order (scene numbering counts scene markers only).
-pub fn marker_labels(markers: &[Marker], bookmark_word: &str, scene_word: &str) -> Vec<String> {
-    let mut scene = 0;
+/// Labels for all markers in order.
+pub fn marker_labels(markers: &[Marker], chapter_word: &str) -> Vec<String> {
     markers
         .iter()
-        .map(|m| {
-            if m.scene {
-                scene += 1;
-            }
-            m.label(bookmark_word, scene_word, scene)
-        })
+        .enumerate()
+        .map(|(i, m)| m.label(chapter_word, i + 1))
         .collect()
 }
 
-/// Scene cuts worth a chapter: every chapter lasts at least a hundredth of the video, kept
-/// between 5 and 30 seconds, so a flurry of cuts (a montage, flashes) doesn't make chapters a
-/// couple of seconds long. Earlier cuts win; a cut too close to the end is dropped too.
-/// `fixed` are marks that stay whatever happens (the user's bookmarks, starred scenes): no cut
-/// is kept that close to one of them either. `duration` 0 (unknown yet) uses the 5-second floor.
+/// Scene cuts worth a chapter. The detector has already merged cuts that are too close (its
+/// minimum chapter is at least 3 seconds and a twentieth of the video); this keeps the cuts it
+/// found away from the chapters the user made, which stay whatever happens: no cut is kept
+/// within a hundredth of the video (3 to 30 seconds) of one of them, or of the end.
+/// `duration` 0 (unknown yet) uses the 3-second floor.
 pub fn chapter_cuts(cuts: &[f64], duration: f64, fixed: &[f64]) -> Vec<f64> {
-    let min_len = (duration / 100.0).clamp(5.0, 30.0);
+    let min_len = (duration / 100.0).clamp(3.0, 30.0);
     let mut sorted: Vec<f64> = cuts.iter().copied().filter(|t| t.is_finite()).collect();
     sorted.sort_by(f64::total_cmp);
     let mut kept = Vec::new();
@@ -665,11 +686,11 @@ pub fn chapter_cuts(cuts: &[f64], duration: f64, fixed: &[f64]) -> Vec<f64> {
     kept
 }
 
-/// Times of the bookmarks a new scene scan keeps: the user's own and starred scenes.
+/// Times of the chapters a new scene scan keeps: the user's own (added, named or moved).
 pub fn kept_marks(bookmarks: &[vuna_core::Bookmark]) -> Vec<f64> {
     bookmarks
         .iter()
-        .filter(|b| b.kind == vuna_core::BookmarkKind::User || b.favorite)
+        .filter(|b| b.kind == vuna_core::BookmarkKind::User)
         .map(|b| b.time)
         .collect()
 }
@@ -734,7 +755,23 @@ pub struct SceneScan {
 
 #[cfg(test)]
 mod chapter_tests {
-    use super::{SceneLabel, SceneOutcome, chapter_cuts, scene_label};
+    use super::{
+        Marker, SceneLabel, SceneOutcome, chapter_cuts, chapter_markers, marker_labels, scene_label,
+    };
+    use vuna_core::{Bookmark, BookmarkKind, MediaId};
+
+    fn bookmark(time: f64) -> Bookmark {
+        Bookmark {
+            id: 1,
+            media: MediaId::v1(1, 1),
+            time,
+            title: None,
+            note: None,
+            created_at: 0,
+            kind: BookmarkKind::Scene,
+            favorite: false,
+        }
+    }
 
     #[test]
     fn a_running_scan_shows_progress_and_never_a_count() {
@@ -788,16 +825,17 @@ mod chapter_tests {
 
     #[test]
     fn short_chapters_are_merged() {
-        // A one-minute video: at least 5 s per chapter.
+        // A one-minute video: at least 3 s per chapter.
         let cuts = [2.0, 6.0, 8.0, 9.5, 15.0, 17.0, 40.0, 57.0];
-        assert_eq!(chapter_cuts(&cuts, 60.0, &[]), [6.0, 15.0, 40.0]);
+        assert_eq!(chapter_cuts(&cuts, 60.0, &[]), [6.0, 9.5, 15.0, 40.0, 57.0]);
     }
 
     #[test]
-    fn kept_marks_count_as_chapter_starts() {
-        // A starred scene at 15 s: no cut within 5 s of it, and the next one counts from it.
-        let cuts = [6.0, 12.0, 18.0, 21.0, 30.0];
-        assert_eq!(chapter_cuts(&cuts, 60.0, &[15.0]), [6.0, 21.0, 30.0]);
+    fn the_users_chapters_count_as_chapter_starts() {
+        // A chapter of the user's at 15 s: no cut within 3 s of it, and the next one counts
+        // from it.
+        let cuts = [6.0, 12.0, 14.0, 17.0, 18.0, 30.0];
+        assert_eq!(chapter_cuts(&cuts, 60.0, &[15.0]), [6.0, 12.0, 18.0, 30.0]);
     }
 
     #[test]
@@ -805,7 +843,43 @@ mod chapter_tests {
         // Two hours: 30 s (the cap), not 72.
         let cuts = [20.0, 45.0, 70.0, 120.0];
         assert_eq!(chapter_cuts(&cuts, 7200.0, &[]), [45.0, 120.0]);
-        // Unknown duration: the 5 s floor, nothing dropped at the end.
-        assert_eq!(chapter_cuts(&[3.0, 6.0, 7.0, 99.0], 0.0, &[]), [6.0, 99.0]);
+        // Unknown duration: the 3 s floor, nothing dropped at the end.
+        assert_eq!(chapter_cuts(&[2.0, 6.0, 7.0, 99.0], 0.0, &[]), [6.0, 99.0]);
+    }
+
+    #[test]
+    fn a_video_with_chapters_always_starts_with_one_at_zero() {
+        let tab = |times: &[f64]| {
+            let marks: Vec<Bookmark> = times.iter().map(|t| bookmark(*t)).collect();
+            chapter_markers(&[], &marks)
+        };
+        // None at all: no list (the panel says the video has none).
+        assert!(tab(&[]).is_empty());
+        // The first one at 30 s: an implicit one in front.
+        let m = tab(&[30.0, 90.0]);
+        assert_eq!(m.len(), 3);
+        assert!(m[0].implicit && m[0].time == 0.0 && m[0].bookmark.is_none());
+        assert!(!m[1].implicit);
+        // One within the first second is the first chapter, with no second one in front.
+        let m = tab(&[0.4, 60.0]);
+        assert_eq!(m.len(), 2);
+        assert!(!m[0].implicit);
+        // One at 0 exactly too.
+        assert_eq!(tab(&[0.0, 60.0]).len(), 2);
+    }
+
+    #[test]
+    fn unnamed_chapters_are_numbered() {
+        let m = |title: Option<&str>| Marker {
+            time: 0.0,
+            title: title.map(str::to_owned),
+            bookmark: None,
+            implicit: false,
+        };
+        let markers = [m(None), m(Some("Opening")), m(Some("  ")), m(None)];
+        assert_eq!(
+            marker_labels(&markers, "Chapter"),
+            ["Chapter 1", "Opening", "Chapter 3", "Chapter 4"]
+        );
     }
 }

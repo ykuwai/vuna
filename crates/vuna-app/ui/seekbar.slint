@@ -1,18 +1,19 @@
 // The seek bar: chapter segments with gaps, hover preview with a thumbnail, live scrubbing.
-// Proportions follow YouTube's player (docs/ja/design.md §4).
+// Proportions follow YouTube's player (docs/ja/design.md §4). Chapters are the segments and
+// only they split the bar; favorite scenes are stars above it and never split it.
 
 import { Theme, Ease } from "theme.slint";
+import { Icon, Icons } from "icons.slint";
 
 export struct Segment {
     start: float,   // 0..1
     end: float,     // 0..1
-    bookmark: bool, // the segment starts at a bookmark (user or scene)
-    mine: bool,     // ...one the user added: drawn in the accent color
-    favorite: bool, // ...a starred one: drawn in the star yellow
 }
 
 export component SeekBar inherits Rectangle {
     in property <[Segment]> segments: [{ start: 0, end: 1 }];
+    // Where the favorite scenes are, 0..1.
+    in property <[float]> favorite-marks;
     in property <float> progress;      // playback position 0..1
     in property <image> thumbnail;
     in property <bool> thumbnail-ready;
@@ -68,19 +69,13 @@ export component SeekBar inherits Rectangle {
         }
     }
 
-    // Bookmark marks: a dot above the segment start. The user's own are larger and in the
-    // accent color; plain detected scenes stay faint.
-    for seg[i] in root.segments: Rectangle {
-        visible: seg.bookmark;
-        property <length> d: seg.favorite || seg.mine ? 7px : 5px;
-        x: seg.start * root.width - self.d / 2;
-        y: root.height / 2 - 5px - self.d;
-        width: self.d;
-        height: self.d;
-        border-radius: self.d / 2;
-        background: seg.favorite ? Theme.star : seg.mine ? Theme.accent : Theme.over-dot;
-        drop-shadow-blur: 2px;
-        drop-shadow-color: Theme.over-shadow;
+    // Favorite scenes: a small star above the bar at their moment.
+    for at in root.favorite-marks: Icon {
+        source: Icons.star;
+        size: 14px;
+        colorize: Theme.star;
+        x: at * root.width - 7px;
+        y: -10px;
     }
 
     // Scrubber

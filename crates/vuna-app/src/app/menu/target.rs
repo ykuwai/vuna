@@ -41,11 +41,17 @@ pub enum Target {
     },
     /// A folder section on Home.
     HomeFolder(PathBuf),
-    /// Side panel rows: a file in the same folder, a chapter, a queued video.
+    /// Side panel rows: a file in the same folder, a chapter, a favorite scene, a queued video.
     PanelFile(PathBuf),
     Chapter {
         time: f64,
         bookmark: Option<i64>,
+        /// The first chapter of a video, which has no row of its own until it is named.
+        implicit: bool,
+    },
+    FavoriteScene {
+        time: f64,
+        id: i64,
     },
     Queued(PathBuf),
     Tab(TabId),
@@ -237,6 +243,14 @@ impl App {
                     Target::Chapter {
                         time: m.time,
                         bookmark: m.bookmark,
+                        implicit: m.implicit,
+                    }
+                }
+                Some(PanelList::FavoriteScenes) => {
+                    let f = self.tab().favorite_scenes.get(index)?;
+                    Target::FavoriteScene {
+                        time: f.time,
+                        id: f.id,
                     }
                 }
                 Some(PanelList::Queue) | None => Target::Queued(self.queue.get(index)?.clone()),
@@ -309,6 +323,7 @@ impl App {
                 .find(|v| v.id == *id)
                 .map(|v| v.mount_path.clone()),
             Target::Chapter { .. }
+            | Target::FavoriteScene { .. }
             | Target::Playlist(_)
             | Target::BrowseTab(_)
             | Target::TabBar
@@ -492,7 +507,16 @@ impl App {
                     item(MenuAction::Reveal),
                 ]
             }
-            Target::Chapter { time, bookmark } => self.chapter_items(*time, *bookmark),
+            Target::Chapter {
+                time,
+                bookmark,
+                implicit,
+            } => self.chapter_items(*time, *bookmark, *implicit),
+            Target::FavoriteScene { time, .. } => vec![
+                hinted(MenuAction::Jump, Clock(*time).to_string()),
+                item(MenuAction::Rename),
+                after_line(MenuAction::RemoveFavoriteScene),
+            ],
             Target::Tab(id) => self.tab_items(*id),
             Target::BrowseTab(_) => self.browse_tab_items(),
             Target::TabBar => self.tab_bar_items(),
@@ -616,6 +640,7 @@ impl App {
         let mut items = vec![
             item(MenuAction::Thumbnail),
             hinted(MenuAction::Chapter, at.clone()),
+            hinted(MenuAction::FavoriteScene, at.clone()),
             hinted(MenuAction::CopyTime, at),
             hinted(
                 MenuAction::CopyFrame,
@@ -677,19 +702,20 @@ impl App {
         })
     }
 
-    fn chapter_items(&self, time: f64, bookmark: Option<i64>) -> Vec<ContextItem> {
+    /// A chapter row. The first chapter (at 0:00) can be renamed but not moved or deleted, and
+    /// chapters from the file itself can't be changed at all.
+    fn chapter_items(&self, time: f64, bookmark: Option<i64>, implicit: bool) -> Vec<ContextItem> {
         let mut items = vec![hinted(MenuAction::Jump, Clock(time).to_string())];
-        // Chapters from the file itself can't be changed.
-        let mark = bookmark.and_then(|id| self.tab().bookmarks.iter().find(|b| b.id == id));
-        if let Some(b) = mark {
-            items.push(item(if b.favorite {
-                MenuAction::UnstarChapter
-            } else {
-                MenuAction::StarChapter
-            }));
-        }
-        if bookmark.is_some() {
+        let editable = bookmark.is_some() || implicit;
+        let first = time < crate::tab::START_WINDOW;
+        if editable {
             items.push(item(MenuAction::Rename));
+        }
+        if bookmark.is_some() && !first {
+            items.push(item(MenuAction::MoveChapter));
+        }
+        items.push(item(MenuAction::FavoriteScene));
+        if bookmark.is_some() && !first {
             items.push(after_line(MenuAction::RemoveChapter));
         }
         items

@@ -167,8 +167,12 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
                 return;
             }
             app.rename_file_or_explain(&path, &name);
-        } else if let Ok(bookmark) = id.parse::<i64>() {
-            app.rename_bookmark(bookmark, &name);
+        } else if PanelList::from_i32(mode) == Some(PanelList::FavoriteScenes) {
+            if let Ok(scene) = id.parse::<i64>() {
+                app.rename_favorite_scene(scene, &name);
+            }
+        } else {
+            app.rename_chapter(&id, &name);
         }
     });
     let a = app.clone();
@@ -178,6 +182,11 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
             Some(PanelList::Chapters) => {
                 if let Ok(bookmark) = id.parse::<i64>() {
                     app.remove_bookmark(bookmark);
+                }
+            }
+            Some(PanelList::FavoriteScenes) => {
+                if let Ok(scene) = id.parse::<i64>() {
+                    app.remove_favorite_scene(scene);
                 }
             }
             Some(PanelList::Queue) => {
@@ -190,11 +199,23 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     });
     on!(
         app,
-        ui.on_panel_star,
+        ui.on_panel_move,
         |a, id| if let Ok(id) = id.parse::<i64>() {
-            a.toggle_bookmark_favorite(id);
+            a.move_chapter_here(id);
         }
     );
+    let a = app.clone();
+    ui.on_panel_add(move |list| {
+        let mut app = a.borrow_mut();
+        if PanelList::from_i32(list) == Some(PanelList::FavoriteScenes) {
+            let time = app.tab().state.position;
+            if let Some(row) = app.add_favorite_scene_at(time) {
+                app.edit_panel_row(PanelList::FavoriteScenes, row);
+            }
+        } else {
+            app.add_chapter_here();
+        }
+    });
     on!(app, ui.on_detect_scenes, |a| a.detect_scenes());
     on!(app, ui.on_new_tab, |a| a.new_browse_tab());
     let a = app.clone();
@@ -213,6 +234,11 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
                 }
             }
             Some(PanelList::Queue) => app.play_queued_or_background(index),
+            Some(PanelList::FavoriteScenes) => {
+                if let Some(f) = app.tab().favorite_scenes.get(index) {
+                    app.apply(PlayerCommand::Seek(SeekTarget::Absolute(f.time)));
+                }
+            }
             Some(PanelList::Chapters) | None => {
                 if let Some(m) = app.tab().markers().get(index) {
                     app.apply(PlayerCommand::Seek(SeekTarget::Absolute(m.time)));

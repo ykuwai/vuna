@@ -9,6 +9,7 @@ pub struct OpenReady {
     media: Option<MediaId>,
     start: Option<f64>,
     bookmarks: Vec<Bookmark>,
+    favorite_scenes: Vec<vuna_core::FavoriteScene>,
     /// Scene detection ran with the current rules (it is offered once per video).
     scenes_done: bool,
     /// It ran with older rules (D-093): the chapters are made again when the tab is in front.
@@ -209,6 +210,7 @@ impl App {
             tab.opening = None;
             tab.media = r.media;
             tab.bookmarks = r.bookmarks;
+            tab.favorite_scenes = r.favorite_scenes;
             tab.scenes_done = r.scenes_done;
             if r.scenes_outdated {
                 rescan.push(tab.id);
@@ -258,6 +260,7 @@ fn prepare_open(tab: TabId, path: PathBuf, library: Option<&Library>) -> OpenRea
         media: None,
         start: None,
         bookmarks: Vec::new(),
+        favorite_scenes: Vec::new(),
         scenes_done: false,
         scenes_outdated: false,
         speed: None,
@@ -288,6 +291,7 @@ fn prepare_open(tab: TabId, path: PathBuf, library: Option<&Library>) -> OpenRea
         .flatten()
         .and_then(|rec| vuna_core::resume_position(&rec));
     ready.bookmarks = lib.bookmarks(&id).unwrap_or_default();
+    ready.favorite_scenes = lib.favorite_scenes(&id).unwrap_or_default();
     ready.scenes_outdated = lib.scenes_outdated(&id).unwrap_or(false);
     ready.scenes_done = !ready.scenes_outdated && lib.scenes_scanned(&id).unwrap_or(false);
     ready.media = Some(id);

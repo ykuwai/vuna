@@ -177,6 +177,7 @@ export component ContextMenu inherits Rectangle {
         if action == "new-playlist" { return @tr("New playlist"); }
         if action == "thumbnail" { return @tr("Use this moment as the thumbnail"); }
         if action == "chapter" { return @tr("Add a chapter here"); }
+        if action == "favorite-scene" { return @tr("Add a favorite scene here"); }
         if action == "copy-time" { return @tr("Copy the time"); }
         if action == "copy-frame" { return @tr("Copy this scene as an image"); }
         if action == "edit-video" { return @tr("Edit this video"); }
@@ -201,8 +202,8 @@ export component ContextMenu inherits Rectangle {
         if action == "interested" { return @tr("Undo not interested"); }
         if action == "jump" { return @tr("Jump here"); }
         if action == "remove-chapter" { return @tr("Delete chapter"); }
-        if action == "star-chapter" { return @tr("Mark as a favorite chapter"); }
-        if action == "unstar-chapter" { return @tr("Unmark this favorite chapter"); }
+        if action == "move-chapter" { return @tr("Move this chapter to where the video is now"); }
+        if action == "remove-favorite-scene" { return @tr("Remove this favorite scene"); }
         if action == "open-folder" || action == "open-photo" { return @tr("Open"); }
         if action == "save-folder" { return @tr("Add to sidebar"); }
         if action == "unsave-folder" { return @tr("Remove from sidebar"); }
@@ -252,8 +253,8 @@ export component ContextMenu inherits Rectangle {
         if action == "tab-column-collapse" || action == "tab-column-expand" { return Icons.menu; }
         if action == "thumbnail" { return Icons.image; }
         if action == "chapter" { return Icons.bookmark; }
-        if action == "star-chapter" { return Icons.star-outline; }
-        if action == "unstar-chapter" { return Icons.star; }
+        if action == "favorite-scene" { return Icons.star-outline; }
+        if action == "move-chapter" { return Icons.playhead; }
         if action == "copy-time" || action == "copy-path" || action == "copy-frame" || action == "copy-image" || action == "copy-name" { return Icons.copy; }
         if action == "open-photo" { return Icons.image; }
         if action == "edit-video" { return Icons.cut; }
@@ -271,7 +272,7 @@ export component ContextMenu inherits Rectangle {
         if action == "rename" || action == "rename-playlist" || action == "rename-file" { return Icons.edit; }
         if action == "open-playlist" { return Icons.playlist; }
         if action == "play-all" { return Icons.play; }
-        if action == "delete-playlist" || action == "delete-playlist-confirm" || action == "remove-chapter" { return Icons.delete; }
+        if action == "delete-playlist" || action == "delete-playlist-confirm" || action == "remove-chapter" || action == "remove-favorite-scene" { return Icons.delete; }
         if action == "cancel" || action == "remove-from-playlist" { return Icons.close; }
         if action == "reopen-tab" { return Icons.history; }
         if action == "move-up" { return Icons.move-up; }

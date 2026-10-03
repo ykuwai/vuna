@@ -23,8 +23,10 @@
 //!   videos only; each has a `*_kinds` twin that takes a [`StoredKinds`]. Photos are listed by
 //!   folder from the `image_scan` table (see [`ImageMeta`]) and are identified by a provisional
 //!   id until a worker fingerprints them (see [`Library::record_view_image`]).
-//! - Bookmarks have a kind: `user` (added or renamed by the user) or `scene` (found by scene
-//!   detection and replaced wholesale by [`Library::replace_scene_bookmarks`]).
+//! - Chapters are the `bookmark` rows (a historical name). They have a kind: `user` (added,
+//!   moved or named by the user) or `scene` (found by scene detection and replaced wholesale by
+//!   [`Library::replace_scene_bookmarks`]). Favorite scenes are a separate list
+//!   ([`Library::favorite_scenes`]) that scene detection never touches.
 
 use paths::parent_dir;
 use rusqlite::functions::FunctionFlags;
@@ -151,6 +153,7 @@ macro_rules! by_kinds {
 
 mod bookmarks;
 mod duplicates;
+mod favorite_scenes;
 mod filter;
 mod fingerprint;
 mod folders;

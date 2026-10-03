@@ -257,7 +257,7 @@ fn perform(app: &mut App, action: Action) {
         A::Mute => app.toggle_mute_with_bezel(),
         A::Fullscreen => app.toggle_fullscreen(),
         A::SubtitlesToggle => app.toggle_subtitles_with_bezel(),
-        A::BookmarkAdd => app.bookmark_with_bezel(),
+        A::BookmarkAdd => app.favorite_scene_with_bezel(),
         A::FavoriteToggle => app.toggle_favorite_current(),
         A::NextVideo => {
             app.open_sibling(1);

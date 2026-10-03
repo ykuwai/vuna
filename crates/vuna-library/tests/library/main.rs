@@ -7,6 +7,7 @@ mod bookmarks;
 mod concurrency;
 mod favorite_list;
 mod favorite_photos;
+mod favorite_scenes;
 mod favorites;
 mod filters;
 mod folders;

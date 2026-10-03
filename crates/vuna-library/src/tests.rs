@@ -26,7 +26,7 @@ fn connection_settings() {
     assert_eq!(pragma::<i64>(&lib, "foreign_keys"), 1);
     assert_eq!(pragma::<i64>(&lib, "busy_timeout"), 5000);
     assert_eq!(pragma::<i64>(&lib, "user_version"), schema::LATEST);
-    assert_eq!(schema::LATEST, 15);
+    assert_eq!(schema::LATEST, 16);
 }
 
 #[test]
@@ -365,34 +365,34 @@ fn recent_folders_scale() {
 }
 
 #[test]
-fn favorite_scenes_survive_detection() {
+fn scene_detection_replaces_scene_chapters_and_leaves_favorite_scenes() {
     let (_dir, lib) = open_temp();
     let media = id(1);
     let scenes = lib
         .replace_scene_bookmarks(&media, &[5.0, 10.0, 20.0])
         .unwrap();
-    lib.set_bookmark_favorite(scenes[1].id, true).unwrap();
-    // A new scan with a cut right next to the starred one keeps the star and drops the cut.
+    let star = lib.add_favorite_scene(&media, 10.0, Some("best")).unwrap();
+    // Moving a scene chapter makes it the user's, so a new scan keeps it.
+    lib.move_bookmark(scenes[2].id, 21.0).unwrap();
     let fresh = lib
         .replace_scene_bookmarks(&media, &[6.0, 10.1, 30.0])
         .unwrap();
     assert_eq!(
         fresh.iter().map(|b| b.time).collect::<Vec<_>>(),
-        [6.0, 30.0]
+        [6.0, 10.1, 30.0]
     );
     let all = lib.bookmarks(&media).unwrap();
     assert_eq!(
-        all.iter().map(|b| b.time).collect::<Vec<_>>(),
-        [6.0, 10.0, 30.0]
+        all.iter().map(|b| (b.time, b.kind)).collect::<Vec<_>>(),
+        [
+            (6.0, BookmarkKind::Scene),
+            (10.1, BookmarkKind::Scene),
+            (21.0, BookmarkKind::User),
+            (30.0, BookmarkKind::Scene),
+        ]
     );
-    assert!(all[1].favorite && all[1].kind == BookmarkKind::Scene);
-    assert!(!all[0].favorite);
-    lib.set_bookmark_favorite(scenes[1].id, false).unwrap();
-    assert!(!lib.bookmarks(&media).unwrap()[1].favorite);
-    assert!(matches!(
-        lib.set_bookmark_favorite(9999, true),
-        Err(crate::Error::NotFound)
-    ));
+    assert!(all.iter().all(|b| !b.favorite));
+    assert_eq!(lib.favorite_scenes(&media).unwrap(), [star]);
 }
 
 #[test]

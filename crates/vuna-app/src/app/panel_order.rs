@@ -92,7 +92,7 @@ impl App {
             }
             PanelList::Folder if self.panel_in_playlist() => self.reorder_playlist(from, to),
             PanelList::Folder => self.reorder_folder(from, to),
-            PanelList::Chapters => return,
+            PanelList::Chapters | PanelList::FavoriteScenes => return,
         }
         self.view.reveal_quiet.set(true);
         self.sync();

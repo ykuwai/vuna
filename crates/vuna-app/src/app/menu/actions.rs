@@ -298,16 +298,39 @@ impl App {
             (
                 MenuAction::Rename,
                 Target::Chapter {
+                    bookmark, implicit, ..
+                },
+            ) => {
+                let row = self.tab().markers().iter().position(|m| {
+                    (bookmark.is_some() && m.bookmark == *bookmark) || (*implicit && m.implicit)
+                });
+                if let Some(row) = row {
+                    self.edit_panel_row(PanelList::Chapters, row);
+                }
+            }
+            (MenuAction::Rename, Target::FavoriteScene { id, .. }) => {
+                let row = self.tab().favorite_scenes.iter().position(|f| f.id == *id);
+                if let Some(row) = row {
+                    self.edit_panel_row(PanelList::FavoriteScenes, row);
+                }
+            }
+            (MenuAction::Jump, Target::FavoriteScene { time, .. }) => {
+                self.apply(PlayerCommand::Seek(SeekTarget::Absolute(*time)));
+            }
+            (MenuAction::RemoveFavoriteScene, Target::FavoriteScene { id, .. }) => {
+                self.remove_favorite_scene(*id);
+            }
+            (
+                MenuAction::MoveChapter,
+                Target::Chapter {
                     bookmark: Some(id), ..
                 },
             ) => {
-                let row = self
-                    .tab()
-                    .markers()
-                    .iter()
-                    .position(|m| m.bookmark == Some(*id));
-                if let Some(row) = row {
-                    self.edit_panel_row(PanelList::Chapters, row);
+                self.move_chapter_here(*id);
+            }
+            (MenuAction::FavoriteScene, Target::Chapter { time, .. }) => {
+                if let Some(row) = self.add_favorite_scene_at(*time) {
+                    self.edit_panel_row(PanelList::FavoriteScenes, row);
                 }
             }
             (MenuAction::Jump, Target::Chapter { time, .. }) => {
@@ -321,14 +344,6 @@ impl App {
             ) => {
                 self.remove_bookmark(*id);
             }
-            (
-                MenuAction::StarChapter | MenuAction::UnstarChapter,
-                Target::Chapter {
-                    bookmark: Some(id), ..
-                },
-            ) => {
-                self.toggle_bookmark_favorite(*id);
-            }
             (MenuAction::Thumbnail, Target::Video { time, .. }) => {
                 if self.set_thumbnail_at(*time) {
                     self.note(strings.get_thumbnail_set());
@@ -337,6 +352,11 @@ impl App {
             (MenuAction::Chapter, Target::Video { time, .. }) => {
                 if let Some(row) = self.add_chapter_at(*time) {
                     self.edit_panel_row(PanelList::Chapters, row);
+                }
+            }
+            (MenuAction::FavoriteScene, Target::Video { time, .. }) => {
+                if let Some(row) = self.add_favorite_scene_at(*time) {
+                    self.edit_panel_row(PanelList::FavoriteScenes, row);
                 }
             }
             (MenuAction::CopyFrame, Target::Video { .. }) => self.copy_frame(),
