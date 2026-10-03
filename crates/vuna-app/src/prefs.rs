@@ -98,7 +98,7 @@ pub struct Prefs {
     /// Starting a slideshow puts the window in full screen.
     pub slideshow_fullscreen: bool,
     /// Settings, Photos: how a photo changed by hand dissolves into the next. Missing, or a name
-    /// this build does not know: short.
+    /// this build does not know: 0.2 s.
     pub switch_fade: crate::viewer::slideshow::SwitchFade,
     /// Settings, "Stop at the end of a video" (D-131): how long a video held at its end waits
     /// before a forward key goes on, or off. A name this build does not know is the default.
@@ -290,20 +290,28 @@ mod tests {
     }
 
     #[test]
-    fn the_fade_between_photos_is_short_unless_chosen_and_an_unknown_name_costs_nothing_else() {
+    fn the_fade_between_photos_is_two_tenths_unless_chosen_and_old_names_migrate() {
         use crate::viewer::slideshow::SwitchFade;
-        assert_eq!(Prefs::default().switch_fade.resolved(), SwitchFade::Short);
-        assert_eq!(parse(r#"{"theme":"dark"}"#).switch_fade, SwitchFade::Short);
+        assert_eq!(Prefs::default().switch_fade.resolved(), SwitchFade::Ms200);
+        assert_eq!(parse(r#"{"theme":"dark"}"#).switch_fade, SwitchFade::Ms200);
         assert_eq!(
             parse(r#"{"switch_fade":"off"}"#).switch_fade,
             SwitchFade::Off
         );
         assert_eq!(
+            parse(r#"{"switch_fade":"short"}"#).switch_fade,
+            SwitchFade::Ms100
+        );
+        assert_eq!(
             parse(r#"{"switch_fade":"standard"}"#).switch_fade,
-            SwitchFade::Standard
+            SwitchFade::Ms400
+        );
+        assert_eq!(
+            parse(r#"{"switch_fade":"ms300"}"#).switch_fade,
+            SwitchFade::Ms300
         );
         let odd = parse(r#"{"switch_fade":"warp","theme":"light"}"#);
-        assert_eq!(odd.switch_fade.resolved(), SwitchFade::Short);
+        assert_eq!(odd.switch_fade.resolved(), SwitchFade::Ms200);
         assert_eq!(odd.theme, vuna_core::Theme::Light);
     }
 

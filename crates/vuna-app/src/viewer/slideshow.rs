@@ -18,12 +18,10 @@ pub const INTERVALS: [u32; 7] = [2, 3, 4, 5, 8, 10, 15];
 pub const DEFAULT_SECS: u32 = 4;
 /// How long one photo dissolves into the next.
 pub const CROSSFADE: Duration = Duration::from_millis(400);
-/// How long a photo changed by hand dissolves into the next in the short setting.
-pub const SHORT_SWITCH: Duration = Duration::from_millis(80);
 /// An animated photo plays through once before the next one, but never longer than this.
 pub const ANIMATION_CAP: Duration = Duration::from_secs(30);
 
-/// Settings, Photos, "Changing photos by hand": how the photo on screen dissolves into the next
+/// Settings, Photos, "Fade between photos": how the photo on screen dissolves into the next
 /// when a key, a click on an edge or a click in the list moves to it. A swipe slides instead, and
 /// the slideshow has its own dissolve ([`CROSSFADE`]).
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -31,11 +29,17 @@ pub const ANIMATION_CAP: Duration = Duration::from_secs(30);
 pub enum SwitchFade {
     /// The next photo replaces the old one at once.
     Off,
-    /// [`SHORT_SWITCH`].
+    /// 0.1 s. Older builds wrote this as "short".
+    #[serde(alias = "short")]
+    Ms100,
+    /// 0.2 s.
     #[default]
-    Short,
-    /// As long as the slideshow's dissolve.
-    Standard,
+    Ms200,
+    /// 0.3 s.
+    Ms300,
+    /// 0.4 s, as long as the slideshow's dissolve. Older builds wrote this as "standard".
+    #[serde(alias = "standard")]
+    Ms400,
     /// A name this build does not know (a newer vuna wrote it) reads as the default.
     #[serde(other, rename = "unknown")]
     Unknown,
@@ -43,7 +47,13 @@ pub enum SwitchFade {
 
 impl SwitchFade {
     /// The choices in the order Settings lists them.
-    pub const ALL: [SwitchFade; 3] = [SwitchFade::Off, SwitchFade::Short, SwitchFade::Standard];
+    pub const ALL: [SwitchFade; 5] = [
+        SwitchFade::Off,
+        SwitchFade::Ms100,
+        SwitchFade::Ms200,
+        SwitchFade::Ms300,
+        SwitchFade::Ms400,
+    ];
 
     /// What the setting means; an unknown name is the default.
     pub fn resolved(self) -> Self {
@@ -55,11 +65,14 @@ impl SwitchFade {
 
     /// How long the dissolve lasts, or `None` for no dissolve.
     pub fn length(self) -> Option<Duration> {
-        match self.resolved() {
-            SwitchFade::Off => None,
-            SwitchFade::Standard => Some(CROSSFADE),
-            _ => Some(SHORT_SWITCH),
-        }
+        let ms = match self.resolved() {
+            SwitchFade::Off => return None,
+            SwitchFade::Ms100 => 100,
+            SwitchFade::Ms300 => 300,
+            SwitchFade::Ms400 => 400,
+            _ => 200,
+        };
+        Some(Duration::from_millis(ms))
     }
 
     /// The number Settings keeps the choice by, see [`SwitchFade::ALL`].
@@ -452,19 +465,21 @@ enum Found {
 #[cfg(test)]
 mod tests {
     #[test]
-    fn the_fade_between_photos_changed_by_hand_is_short_by_default() {
+    fn the_fade_between_photos_changed_by_hand_is_two_tenths_by_default() {
         use super::*;
-        assert_eq!(SwitchFade::default().length(), Some(SHORT_SWITCH));
-        assert_eq!(SwitchFade::Standard.length(), Some(CROSSFADE));
+        let ms = |n| Some(Duration::from_millis(n));
+        assert_eq!(SwitchFade::default().length(), ms(200));
+        assert_eq!(SwitchFade::Ms100.length(), ms(100));
+        assert_eq!(SwitchFade::Ms300.length(), ms(300));
+        assert_eq!(SwitchFade::Ms400.length(), Some(CROSSFADE));
         assert_eq!(SwitchFade::Off.length(), None);
-        assert_eq!(SwitchFade::Unknown.length(), Some(SHORT_SWITCH));
+        assert_eq!(SwitchFade::Unknown.length(), ms(200));
         for (i, c) in SwitchFade::ALL.iter().enumerate() {
             assert_eq!(c.to_index(), i as i32);
             assert_eq!(SwitchFade::from_index(i as i32), *c);
         }
-        assert_eq!(SwitchFade::from_index(-1), SwitchFade::Short);
-        assert_eq!(SwitchFade::from_index(9), SwitchFade::Short);
-        assert!(SHORT_SWITCH < CROSSFADE);
+        assert_eq!(SwitchFade::from_index(-1), SwitchFade::Ms200);
+        assert_eq!(SwitchFade::from_index(9), SwitchFade::Ms200);
     }
 
     use super::*;

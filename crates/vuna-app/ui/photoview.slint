@@ -15,10 +15,9 @@ import { RoundIconButton, PillButton, PillKind } from "buttons.slint";
 import { Tip, KeyHints } from "tip.slint";
 import { PhotoPanel, PhotoRow } from "photopanel.slint";
 import { PhotoInfoPanel, PhotoInfoState } from "photoinfo.slint";
-import { SlideshowState, SlideshowPlate, IntervalMenu } from "slideshow.slint";
+import { SlideshowState, IntervalPlate, IntervalMenu } from "slideshow.slint";
 import { PhotoEditor, PhotoEditState } from "photoedit.slint";
 import { Features } from "features.slint";
-import { VideoPoster } from "videoposter.slint";
 import { OverlayVideo } from "overlayvideo.slint";
 import { SeekBar } from "seekbar.slint";
 import { VolumeControl } from "controls.slint";
@@ -164,9 +163,10 @@ export global PhotoState {
     callback fullscreen;
     callback resized(length, length);
     callback close-overlay;
-    // A click on the left (-1) or right (1) edge of the picture while it is not zoomed: the
-    // previous or the next photo. Rust turns the second click of a double click away.
-    callback edge-click(int);
+    // A click on the left (-1) or right (1) edge of the viewer while it is not zoomed: the
+    // previous or the next photo. The second click of a double click on the picture itself is
+    // turned away by Rust (it zooms); beside the picture it is a click like the first.
+    callback edge-click(int, bool);
     // A swipe was let go: how far the picture was carried (negative to the left), how fast it was
     // going (pixels per second) and the viewer's width. Rust moves to the other photo when it
     // goes on and answers 1 (next), -1 (previous) or 0 (back to where it was).
@@ -176,7 +176,6 @@ export global PhotoState {
     // mpv has a picture), and none of the photo's tools (zoom, copy, edit, info, slideshow)
     // apply.
     in property <bool> video;
-    in property <string> video-duration;
 }
 
 // The viewer proper: the picture, its messages and its controls, in the room the list leaves.
@@ -227,6 +226,10 @@ component PhotoView inherits Rectangle {
     // The left (-1) and right (1) 30% of the picture's room; 0 in the middle.
     pure function zone-of(x: length) -> int {
         return x < root.width * 0.3 ? -1 : x > root.width * 0.7 ? 1 : 0;
+    }
+    // The point is on the picture itself and not on the black around it.
+    pure function on-picture(x: length, y: length) -> bool {
+        return PhotoState.has-image && x >= PhotoState.x && x <= PhotoState.x + PhotoState.w && y >= PhotoState.y && y <= PhotoState.y + PhotoState.h;
     }
     // Where the pointer is in the edge zones, while a click there would go to another photo.
     property <int> hover-zone: ta.has-hover && !ta.pressed && !root.cursor-hidden && PhotoState.mode != 3 && root.swipe-x == 0px ? root.zone-of(ta.mouse-x) : 0;
@@ -395,6 +398,10 @@ component PhotoView inherits Rectangle {
             // What the drag is has been settled (a swipe, or a pan of a zoomed picture).
             property <bool> decided;
             property <bool> swiping;
+            // The last click and the one before it were on the picture: only a double click on
+            // the picture zooms, beside it the two are clicks like any other.
+            property <bool> last-on-picture;
+            property <bool> before-on-picture;
             mouse-cursor: root.cursor-hidden ? MouseCursor.none : PhotoState.can-pan ? (self.pressed ? MouseCursor.grabbing : MouseCursor.grab) : MouseCursor.default;
             pointer-event(e) => {
                 if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
@@ -456,16 +463,20 @@ component PhotoView inherits Rectangle {
                 accept
             }
             double-clicked => {
-                PhotoState.double-clicked();
+                if self.last-on-picture && self.before-on-picture {
+                    PhotoState.double-clicked();
+                }
             }
             clicked => {
                 root.focus-keys();
+                self.before-on-picture = self.last-on-picture;
+                self.last-on-picture = root.on-picture(self.mouse-x, self.mouse-y);
                 // A click on the left or right edge of the picture goes to the other photo (Rust
                 // turns the second click of a double click away).
                 if !self.dragged && PhotoState.mode != 3 && root.swipe-x == 0px {
                     let edge = root.zone-of(self.mouse-x);
                     if edge != 0 {
-                        PhotoState.edge-click(edge);
+                        PhotoState.edge-click(edge, self.last-on-picture);
                     } else if PhotoState.video && OverlayVideo.live {
                         OverlayVideo.toggle-pause();
                     }
@@ -493,7 +504,7 @@ component PhotoView inherits Rectangle {
         }
     }
 
-    // ---- a video: its picture from mpv, and until there is one its poster ----
+    // ---- a video: its picture from mpv ----
     if PhotoState.video && OverlayVideo.live && OverlayVideo.has-frame: Image {
         x: 0;
         y: 0;
@@ -504,16 +515,8 @@ component PhotoView inherits Rectangle {
         source-clip-height: min(OverlayVideo.frame.height, max(1, round(self.height / 1phx)));
         image-fit: fill;
     }
-    if PhotoState.video && !(OverlayVideo.live && OverlayVideo.has-frame): VideoPoster {
-        chrome: root.chrome;
-        px: PhotoState.x;
-        py: PhotoState.y;
-        pw: PhotoState.w;
-        ph: PhotoState.h;
-        has-image: PhotoState.has-image;
-        duration: PhotoState.video-duration;
-        name: PhotoState.file-name;
-    }
+    // Until mpv has a picture, the poster (the photo's own image slot) lies where the video will
+    // be, with nothing on it.
 
     // ---- waiting ----
     if PhotoState.busy: Rectangle {
@@ -776,10 +779,11 @@ component PhotoView inherits Rectangle {
 
     // ---- the bar along the bottom ----
     bar := Rectangle {
-        // A video being played has its seek bar above the plates.
+        // A video being played has its seek bar above the plates. The bar is as tall for a photo,
+        // so the plates stay where they are from one item to the next.
         property <bool> playing: PhotoState.video && OverlayVideo.live;
         y: parent.height - self.height;
-        height: self.playing ? 100px : 72px;
+        height: 100px;
         opacity: root.chrome ? 1 : 0;
         visible: root.chrome || self.opacity > 0;
         animate opacity { duration: root.chrome ? Theme.show : Theme.hide; easing: root.chrome ? Ease.decelerate : Ease.accelerate; }
@@ -817,10 +821,12 @@ component PhotoView inherits Rectangle {
             spacing: Theme.gap-m;
             alignment: stretch;
 
-            // Previous and next, side by side on one plate; a video's play and pause between.
+            // Previous and next with the middle button between, on one plate that is the same for
+            // a photo and a video: the middle button is a photo's slideshow and a video's play and
+            // pause.
             Rectangle {
                 horizontal-stretch: 0;
-                width: PhotoState.video && OverlayVideo.live ? 124px : 80px;
+                width: 124px;
                 border-radius: self.height / 2;
                 background: Theme.over-plate;
                 HorizontalLayout {
@@ -835,13 +841,24 @@ component PhotoView inherits Rectangle {
                             root.focus-keys();
                         }
                     }
-                    if PhotoState.video && OverlayVideo.live: IconButton {
-                        icon: OverlayVideo.paused ? Icons.play : Icons.pause;
+                    if PhotoState.video: IconButton {
+                        icon: OverlayVideo.live && OverlayVideo.paused ? Icons.play : Icons.pause;
                         icon-size: 28px;
-                        label: OverlayVideo.paused ? @tr("Play") : @tr("Pause");
+                        label: OverlayVideo.live && OverlayVideo.paused ? @tr("Play") : @tr("Pause");
                         key: KeyHints.play-pause;
                         clicked => {
                             OverlayVideo.toggle-pause();
+                            root.focus-keys();
+                        }
+                    }
+                    if !PhotoState.video: IconButton {
+                        icon: SlideshowState.phase != 0 ? Icons.stop : Icons.slideshow;
+                        icon-size: 26px;
+                        label: SlideshowState.phase != 0 ? @tr("Stop the slideshow") : @tr("Start the slideshow");
+                        key: KeyHints.photo-slideshow;
+                        clicked => {
+                            SlideshowState.menu-open = false;
+                            SlideshowState.toggle();
                             root.focus-keys();
                         }
                     }
@@ -885,21 +902,6 @@ component PhotoView inherits Rectangle {
                 background: Theme.over-plate;
                 video-time := Text {
                     text: OverlayVideo.time-text;
-                    color: Theme.over-time;
-                    font-size: Theme.font-body;
-                    font-weight: 500;
-                    horizontal-alignment: center;
-                    vertical-alignment: center;
-                }
-            }
-            // Where it is in the folder: "12 / 340".
-            if root.width >= 340px: Rectangle {
-                horizontal-stretch: 0;
-                preferred-width: place.preferred-width + 32px;
-                border-radius: self.height / 2;
-                background: Theme.over-plate;
-                place := Text {
-                    text: PhotoState.position;
                     color: Theme.over-time;
                     font-size: Theme.font-body;
                     font-weight: 500;
@@ -953,8 +955,8 @@ component PhotoView inherits Rectangle {
                     }
                 }
             }
-            // The slideshow: one button to start and stop it, and the time per photo.
-            slides := SlideshowPlate {
+            // The slideshow's time per photo (the button that starts it is the middle one).
+            slides := IntervalPlate {
                 visible: !PhotoState.video;
                 focus-keys => {
                     root.focus-keys();
