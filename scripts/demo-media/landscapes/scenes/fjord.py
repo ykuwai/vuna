@@ -7,7 +7,7 @@ from ..atmosphere import Atmosphere
 from ..compose import Scene, Water
 from ..noise import F32, Noise, fbm, smoothstep
 from ..render import Terrain
-from ..sky import CloudLayer, HeightFog
+from ..sky import CloudLayer
 from ..terrain import cached, eroded_terrain, grid
 from . import materials as M
 
@@ -46,15 +46,24 @@ def build(seed=121, quality=1.0):
         nys = t.sample(t.nys, X, Z)
         steep = smoothstep(0.85, 0.5, nys) * smoothstep(5, 60, base)
         d = fbm(dn, X / F32(220), Z / F32(220), 6, footprint=fp / F32(220)) * F32(8)
-        trees = M.canopy(tn, X, Z, fp, base, top=420, h=15, cell=7.0, low=3, density=0.8,
-                         mask=smoothstep(0.75, 0.85, nys))
+        trees = M.canopy(tn, X, Z, fp, base, top=420, h=12, cell=7.0, low=3, density=0.8,
+                         mask=smoothstep(0.82, 0.92, nys))
         return d + M.rock_detail(dn, X, Z, fp, base, steep, layer=24.0, amount=0.9) + trees
 
     t = Terrain(h, X0, Z0, cell, detail=detail)
     atm = Atmosphere(sun_elev=26, sun_azim=-35, turbidity=1.4, sun_e=24, multi=0.3)
     t.bake_shadow(atm.sun, max_dist=20000, steps=70, soft=0.03)
     t.bake_ao()
-    mat = M.alpine(Noise(seed + 3), treeline=450, snowline=1300, meadow=2)
+    rock_mat = M.alpine(Noise(seed + 3), treeline=450, snowline=1300, meadow=2)
+    gn = Noise(seed + 7)
+
+    def mat(c):
+        col = rock_mat(c)
+        # Summer green wherever the slope lets soil and plants hold on.
+        g = fbm(gn, c.X / F32(250), c.Z / F32(250), 4, footprint=c.fp / F32(250))
+        veg = smoothstep(0.42, 0.62, c.ny + g * 0.12) * smoothstep(1250, 900, c.h + g * 150) * (1 - c.snow)
+        green = M.mix((0.035, 0.06, 0.02), (0.09, 0.12, 0.04), np.clip(0.5 + g, 0, 1))
+        return M.mix(col, green, veg * 0.9)
 
     rn = Noise(seed + 4)
 

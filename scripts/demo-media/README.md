@@ -9,10 +9,11 @@ the repository.
 
 ## What it makes
 
-- 13 photos in `photos/`, at 3840x2160, 4000x3000 and in portrait at 3000x4000. Among them are
+- 14 photos in `photos/`, at 3840x2160, 4000x3000 and in portrait at 3000x4000. Among them are
   a mountain lake at dawn, hazy ridgelines, dunes, a forest in fog, a sea of clouds, an aurora,
-  the Milky Way, sea cliffs, farmland, a volcanic island, an autumn valley, a fjord and a canyon.
-- 8 videos in `videos/`, 25 to 40 seconds long at 30 fps, seven at 1920x1080 and one at
+  the Milky Way, sea cliffs, farmland, a volcanic island, an autumn valley, a fjord, a canyon
+  and a snowy forest.
+- 8 videos in `videos/`, 25 to 38 seconds long at 30 fps, seven at 1920x1080 and one at
   3840x2160. They are H.264 with an AAC ambient sound bed, joined by crossfades and hard cuts,
   with fades to black between chapters and chapter titles in the file.
 - Three contact sheets for a quick look (`sheet-photos.jpg`, `sheet-photos-large.jpg` and
@@ -52,13 +53,15 @@ minutes each and the videos ten to twenty, the 4K one closer to forty.
   ridges fade into blue haze. On top of that come soft shadows, cloud layers, patchy height fog,
   water with reflections, ripples, sun glints and a long-exposure mode, and a night sky with
   stars, the Milky Way and aurora curtains.
-- The forest in fog is drawn as flat layers of trees at known distances, with depth of field
-  and light shafts.
+- The two forests are drawn as flat layers of trees at known distances, with depth of field,
+  light shafts and, in the snow, long tree shadows.
 - A film look finishes every frame. It adds bloom, vignetting, slight chromatic aberration,
   an ACES tone curve, a colour grade and grain.
-- Videos render each scene once as a few depth planes on an oversized canvas and move the
-  planes for every frame, so near things slide more than far ones. Drifting fog sheets are
-  layered in between, and the frames are piped to ffmpeg.
+- Videos render each scene once on an oversized canvas together with the distance of every
+  pixel, then warp it for every frame the way a slowly moving camera would see it, so near
+  ground slides more than far ridges while water and cloud tops stay seamless. Reflections move
+  with what they mirror. The forest scenes move their tree layers instead. Drifting fog sheets
+  go on top, and the frames are piped to ffmpeg.
 
 The code is in `landscapes/`. Each scene in `landscapes/scenes/` is a short file that sets up
 the terrain, materials, light and camera, and `landscapes/video.py` lists the videos shot by

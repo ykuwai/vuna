@@ -16,14 +16,14 @@ RIM = 2100.0
 
 # Rock beds from the top down: (thickness m, hardness 0..1, colour).
 BEDS = [
-    (90, 0.9, (0.55, 0.45, 0.33)),
+    (90, 0.9, (0.60, 0.43, 0.29)),
     (110, 0.4, (0.50, 0.27, 0.15)),
     (160, 0.95, (0.62, 0.36, 0.20)),
     (140, 0.3, (0.48, 0.25, 0.15)),
     (220, 0.9, (0.58, 0.30, 0.17)),
     (120, 0.35, (0.44, 0.30, 0.22)),
     (200, 0.85, (0.40, 0.25, 0.18)),
-    (300, 0.5, (0.30, 0.22, 0.18)),
+    (300, 0.5, (0.36, 0.20, 0.13)),
 ]
 
 
@@ -98,7 +98,7 @@ def build(seed=131, quality=1.0):
         return rough + crag
 
     t = Terrain(h, X0, Z0, cell, detail=detail)
-    atm = Atmosphere(sun_elev=8.0, sun_azim=-80, turbidity=1.5, mie_h=1500, sun_e=24, multi=0.4)
+    atm = Atmosphere(sun_elev=14.0, sun_azim=-35, turbidity=1.5, mie_h=1500, sun_e=24, multi=0.4)
     t.bake_shadow(atm.sun, max_dist=25000, steps=80, soft=0.02)
     t.bake_ao(radii=(40.0, 160.0, 600.0))
     mn = Noise(seed + 2)
@@ -133,7 +133,7 @@ def build(seed=131, quality=1.0):
             CloudLayer(seed + 3, alt=4500, scale=5000, coverage=0.3, softness=0.35, density=0.7,
                        kind="altocumulus", warp=0.4, ambient=1.1, absorb=1.8, offset=(1000, 6000)),
         ],
-        grade=dict(exposure=1.3, contrast=1.1, saturation=1.15, vignette=0.32, bloom=0.04),
+        grade=dict(exposure=1.0, contrast=1.12, saturation=1.2, vignette=0.32, bloom=0.04),
     )
     # On the rim, a little back from the drop, looking across the gorge.
     xs = np.linspace(-8000, 1500, 1901).astype(F32)
@@ -142,6 +142,10 @@ def build(seed=131, quality=1.0):
     i = int(drop[0]) if len(drop) else 1000
     j = i - int(np.argmax(hs[:i][::-1] > RIM - 40))  # last point still on the rim
     cx = float(xs[max(j - 6, 0)])
-    g = float(t.height(np.array([cx], F32), np.array([0.0], F32), np.array([0.01], F32))[0])
-    sc.cam_pos = (cx, g + 2.0, 0.0)
+    # Stand high enough that no rock within 150 m blocks the view.
+    lx, lz = np.meshgrid(np.linspace(-150, 150, 61), np.linspace(-150, 150, 61))
+    lx = (lx.ravel() + cx).astype(F32)
+    lz = lz.ravel().astype(F32)
+    top = float(np.max(t.height(lx, lz, np.full_like(lx, 0.05))))
+    sc.cam_pos = (cx, top + 3.0, 0.0)
     return sc

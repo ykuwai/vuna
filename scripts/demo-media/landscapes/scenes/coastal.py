@@ -11,8 +11,8 @@ from ..sky import CloudLayer
 from ..terrain import cached, grid
 from . import materials as M
 
-VERSION = 7
-CAM_OFF = 330.0  # metres out from the cliff foot, standing on a rock shelf
+VERSION = 8
+CAM_OFF = 330.0  # metres out from the cliff foot, standing in the shallows
 X0, X1, Z0, Z1 = -8000, 8000, -500, 24000
 
 
@@ -33,13 +33,10 @@ def heights(seed, cell):
     cliff = smoothstep(-3, 14, d) ** 0.45
     talus = smoothstep(-60, 0, d) * F32(8)
     seabed = F32(-6) - np.clip(-d, 0, None) * F32(0.05)
-    # Shallow rocky ground around the shelf we stand on.
+    # Shallow rocky ground around where we stand.
     cam_x = float(coast_x(n, np.array([0.0], F32))[0]) + CAM_OFF
     rc = np.hypot(X - cam_x, Z * 0.6)
     seabed = seabed + (F32(3.8) + fbm(n, X / F32(30), Z / F32(30), 4) * F32(1.0)) * smoothstep(260, 90, rc)
-    shelf = F32(1.0) + fbm(n, X / F32(12), Z / F32(12), 4) * F32(0.8)
-    m = smoothstep(16, 7, rc + fbm(n, X / F32(8), Z / F32(8), 3) * F32(6))
-    seabed = np.maximum(seabed, shelf * m - F32(20) * (1 - m))
     h = np.where(d > -5, plateau * cliff + talus * (1 - cliff), seabed + talus)
     # Sea stacks off the headlands.
     stacks = [(120, 420, 38, 26), (260, 900, 55, 45), (420, 1500, 70, 60), (330, 2600, 40, 35),
@@ -69,9 +66,6 @@ def build(seed=81, quality=1.0):
         # Boulders in the shallows in front of us.
         dc = np.hypot(X - F32(cam_x), Z * F32(0.7))
         near = smoothstep(220, 90, dc) * smoothstep(45, 80, dc)
-        # The rock shelf under our feet: rough and fissured.
-        shelf = smoothstep(25, 12, dc)
-        out = out + ridged(dn, X / F32(1.4), Z / F32(1.4), 5, footprint=fp / F32(1.4)) * F32(0.07) * shelf
         if np.any(near > 0):
             d, _, _, rid, _ = bn.cells(X / F32(9), Z / F32(9), jitter=0.8)
             r = F32(0.3) + F32(0.25) * rid

@@ -1,11 +1,13 @@
 """Short videos made from the scenes.
 
-Each shot renders its scene once, as a handful of depth layers on an oversized canvas
-(a multi-plane image). Frames are then composited by moving those planes the way a
-slowly moving camera would see them: near planes slide and grow more than far ones.
-Drifting fog sheets and moving light shafts are layered in between, then every frame
-goes through the same film look as the photos (with lighter grain) and is piped to
-ffmpeg. Shots are joined with crossfades, and chapters are separated by a fade to
+Each shot renders its scene once on an oversized canvas, together with the distance of
+every pixel. Frames are then made by warping that picture the way a slowly moving
+camera would see it: each pixel moves by an amount that depends on its own distance, so
+near ground slides and grows more than far ridges, and continuous surfaces (water, a
+sea of clouds) stay continuous. The flat-layer scenes (forests) move their layers
+instead. Drifting fog sheets and moving light shafts are layered on top, then every
+frame goes through the same film look as the photos (with lighter grain) and is piped
+to ffmpeg. Shots are joined with crossfades, and chapters are separated by a fade to
 black, so vuna's scene and chapter detection have real material to work on.
 """
 
@@ -105,10 +107,14 @@ def _ease(u):
     return u * u * (3 - 2 * u)
 
 
-# -- rendering a shot's planes -------------------------------------------------------
+# -- rendering a shot's canvas --------------------------------------------------------
+SKY_DEPTH = 1e7
+
+
 class Planes:
-    """A scene rendered as planes on an oversized canvas: `over` extra field of view,
-    `res` extra resolution so the planes are always sampled down, never up."""
+    """A scene rendered on an oversized canvas: `over` extra field of view, `res` extra
+    resolution so the canvas is always sampled down, never up. Terrain scenes keep one
+    picture plus a depth map; layered scenes keep their layers."""
 
     def __init__(self, name, W, H, over=1.16, res=1.12, log=print):
         from .scenes import SCENES
@@ -121,6 +127,8 @@ class Planes:
         Ws, Hs = int(round(W * over * res / 2)) * 2, int(round(H * over * res / 2)) * 2
         self.Ws, self.Hs = Ws, Hs
         self.res = res
+        self.rays = None
+        self.depth = None
         if isinstance(scene, Scene):
             f_out = (W / 2) / math.tan(math.radians(scene.hfov) / 2)
             self.f = f_out
@@ -129,20 +137,20 @@ class Planes:
             cy_s = Hs / 2 + (cy_out - H / 2) * res
             scene.hfov = math.degrees(2 * math.atan(Ws / 2 / f_s))
             scene.horizon = cy_s / Hs
-            bounds = self._bounds(scene)
-            layers = render_hdr(scene, Ws, Hs, bounds=bounds, log=log)
-            self.planes = []
-            for img, alpha, z in layers:
-                hit = np.isfinite(z) & (alpha > 0)
-                depth = float(np.median(z[hit])) if hit.any() else 1e9
-                if layers[-1][0] is img:
-                    depth = max(depth, 2e4)
-                self.planes.append([img * alpha[..., None], alpha, depth])
-            # The last plane carries the sky: it is opaque everywhere.
-            self.planes[-1][1] = np.ones_like(self.planes[-1][1])
-            self.planes = self.planes[::-1]  # far to near
-            self.fog_color = self._fog_color()
-            self.scene = scene
+            img, z = render_hdr(scene, Ws, Hs, with_depth=True, log=log)
+            self.img = img
+            self.depth = np.where(np.isfinite(z), z, F32(SKY_DEPTH)).astype(F32)
+            if scene.water is not None:
+                self.depth = self._reflection_depth(scene, self.depth, f_s, cy_s)
+            ground = z[np.isfinite(z)]
+            self.fit_depths = [SKY_DEPTH]
+            if ground.size:
+                self.fit_depths += [float(np.percentile(ground, q)) for q in (50, 10, 2)]
+            band = img[int(Hs * 0.25): int(Hs * 0.5)]
+            self.fog_color = np.median(band.reshape(-1, 3), axis=0).astype(F32)
+            self.fog_near = float(np.percentile(ground, 30)) if ground.size else 1000.0
+            self.cy_s = scene.horizon * Hs
+            self.cy_o = (self.cy_s - Hs / 2) / res + H / 2
         else:
             # A layered scene (forest): it draws itself at the size we ask for.
             self.f = (Ws / 2) / math.tan(math.radians(50.0) / 2) / res
@@ -150,30 +158,27 @@ class Planes:
             self.planes = [[bg, np.ones(bg.shape[:2], F32), 1e9]]
             for prem, a, d in layers:
                 self.planes.append([prem, a, d])
+            self.fit_depths = [p[2] for p in self.planes]
             self.fog_color = np.median(bg.reshape(-1, 3), axis=0).astype(F32) * F32(0.95)
-            self.scene = scene
             self.rays = getattr(scene, "rays", None)
             self.bg = bg
-        self.cx_s, self.cy_s = Ws / 2, Hs / 2
-        if isinstance(scene, Scene):
-            self.cy_s = scene.horizon * Hs
-            self.cy_o = (self.cy_s - Hs / 2) / res + H / 2
-        else:
+            self.cy_s = Hs / 2
             self.cy_o = H / 2
+        self.cx_s = Ws / 2
         self.cx_o = W / 2
 
     @staticmethod
-    def _bounds(scene):
-        z0, z1 = scene.z_near, scene.z_far
-        cuts = [c for c in (60.0, 300.0, 1500.0, 8000.0) if z0 * 1.5 < c < z1 / 1.5]
-        edges = [z0] + cuts + [z1]
-        return list(zip(edges[:-1], edges[1:]))
-
-    def _fog_color(self):
-        sky = self.planes[0][0]
-        Hs = sky.shape[0]
-        band = sky[int(Hs * 0.25): int(Hs * 0.5)]
-        return np.median(band.reshape(-1, 3), axis=0).astype(F32)
+    def _reflection_depth(scene, depth, f, cy):
+        """A reflection should move like the thing it mirrors, not like the water it is
+        seen on. Water pixels take the depth found at the mirrored row (the reflected
+        mountain or sky)."""
+        Hs, Ws = depth.shape
+        rows = np.arange(Hs, dtype=F32)[:, None] + F32(0.5)
+        h = F32(scene.cam_pos[1]) + (F32(cy) - rows) * depth / F32(f)
+        water = (h < F32(scene.water.level) + F32(0.4) + depth * F32(0.002)) & (rows > cy)
+        mirror = np.clip(np.round(2 * cy - rows - 0.5).astype(int), 0, Hs - 1)
+        mirrored = np.where(np.round(2 * cy - rows - 0.5) < 0, F32(SKY_DEPTH), depth[mirror[:, 0]])
+        return np.where(water, mirrored, depth).astype(F32)
 
 
 def _warp(arr, a, b, c, W, H):
@@ -222,8 +227,9 @@ class FogSheet:
 
 
 def _xform(planes, depth, u, mv, lam, W, H):
-    """Affine map (a, b, c) from output pixels to a plane's canvas at time u. `lam` is
-    (scale of the camera's travel, scale of its turn)."""
+    """Map (a, b, c) from output pixels to the canvas at time u, for things at `depth`
+    (a number or an array): canvas = a * out + (b, c). `lam` is (scale of the camera's
+    travel, scale of its turn)."""
     lt, lr = lam
     d = mv.get("dolly", 0.0) * lt * u
     tx = mv.get("pan", 0.0) * lt * u
@@ -231,7 +237,7 @@ def _xform(planes, depth, u, mv, lam, W, H):
     z0, z1 = mv.get("zoom", (1.0, 1.0))
     zoom = z0 + (z1 - z0) * u
     yaw_px = planes.f * math.tan(math.radians(mv.get("yaw", 0.0)) * lr * u)
-    dz = max(depth - d, depth * 0.3)
+    dz = np.maximum(depth - d, depth * 0.3)
     s = depth / dz * zoom
     a = planes.res / s
     b = planes.cx_s - a * planes.cx_o + (planes.f * tx / dz + yaw_px) * planes.res
@@ -246,7 +252,7 @@ def _fit(planes, mv, W, H):
 
     def fits(lam):
         for u in (0.0, 0.25, 0.5, 0.75, 1.0):
-            for _, _, depth in planes.planes:
+            for depth in planes.fit_depths:
                 a, b, c = _xform(planes, depth, u, mv, lam, W, H)
                 if b < 1 or c < 1 or b + a * W > Ws - 1 or c + a * H > Hs - 1:
                     return False
@@ -261,19 +267,49 @@ def _fit(planes, mv, W, H):
     return (lt, lr)
 
 
+def _depth_frames(planes, mv, lam, n, W, H, sheets, fog_k):
+    """Frames of a terrain scene: every output pixel looks up where it was on the
+    canvas, given its own distance. The distance is found by a few rounds of fixed-point
+    iteration (start at the sky, look up the depth there, recompute, repeat)."""
+    yy, xx = np.mgrid[0:H, 0:W].astype(F32)
+    depth = planes.depth
+    chans = [np.ascontiguousarray(planes.img[:, :, c]) for c in range(3)]
+    for i in range(n):
+        u = _ease(i / max(n - 1, 1))
+        a, b, c = _xform(planes, SKY_DEPTH, u, mv, lam, W, H)
+        cx = xx * F32(a) + F32(b)
+        cy = yy * F32(a) + F32(c)
+        for _ in range(3):
+            z = ndimage.map_coordinates(depth, [cy, cx], order=0, mode="nearest")
+            a, b, c = _xform(planes, z, u, mv, lam, W, H)
+            cx = xx * a + b
+            cy = yy * a + c
+        frame = np.stack([ndimage.map_coordinates(ch, [cy, cx], order=1, mode="nearest") for ch in chans], -1)
+        if sheets:
+            fa = sheets[0].at(i / FPS, 18.0 * W / 1920, W, H) * 0.6 + sheets[1].at(i / FPS, 31.0 * W / 1920, W, H, 400) * 0.4
+            # The sheets drift in the middle distance: nothing close is behind them.
+            behind = np.clip((z - F32(planes.fog_near * 0.5)) / F32(planes.fog_near), 0, 1)
+            fa = (fa * behind * F32(0.55 * fog_k))[..., None]
+            frame = frame * (1 - fa) + planes.fog_color * fa
+        yield frame
+
+
 def shot_frames(planes, shot, W, H, seed, log=print):
     """Yields linear HDR frames for one shot."""
     mv = dict(shot.get("move", {}))
     n = int(round(shot["secs"] * FPS))
     fog_k = mv.get("fog", 0.0)
     sheets = [FogSheet(seed + 11, W, H), FogSheet(seed + 12, W, H)] if fog_k > 0 else []
-    near = min(p[2] for p in planes.planes)
+    near = min(planes.fit_depths)
     mv["dolly"] = min(mv.get("dolly", 0.0), near * 0.35)
     lam = _fit(planes, mv, W, H)
     if min(lam) < 0.999:
         log(f"  move of {shot['scene']} scaled by {lam[0]:.3f} (travel) and {lam[1]:.2f} (turn)")
+    if planes.depth is not None:
+        yield from _depth_frames(planes, mv, lam, n, W, H, sheets, fog_k)
+        return
     ims = _PlaneImages(planes)
-    rays = getattr(planes, "rays", None)
+    rays = planes.rays
     for i in range(n):
         u = _ease(i / max(n - 1, 1))
         frame = None
@@ -290,7 +326,7 @@ def shot_frames(planes, shot, W, H, seed, log=print):
                 frame = frame * (1 - al[..., None]) + rgb
                 if occ is not None:
                     occ = occ + (1 - occ) * al
-            # Fog sheets drift between the far planes and the near ones.
+            # Fog sheets drift between the far layers and the near ones.
             if sheets and k == max(0, len(ims.items) - 3):
                 fa = sheets[0].at(i / FPS, 18.0 * W / 1920, W, H) * 0.6 + sheets[1].at(i / FPS, 31.0 * W / 1920, W, H, 400) * 0.4
                 fa = (fa * F32(0.55 * fog_k))[..., None]
@@ -393,7 +429,7 @@ def render(name, out_dir, scale=1.0, force=False, log=print):
         "-i", tmp_wav, "-i", tmp_meta,
         "-map", "0:v", "-map", "1:a", "-map_metadata", "2", "-map_chapters", "2",
         "-vf", "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p",
-        "-c:v", "libx264", "-preset", "slow", "-crf", "18", "-threads", "4",
+        "-c:v", "libx264", "-preset", "medium", "-crf", "18", "-threads", "2" if W > 2000 else "1",
         "-x264-params", "keyint=60:min-keyint=30",
         "-colorspace", "bt709", "-color_primaries", "bt709", "-color_trc", "bt709", "-color_range", "tv",
         "-c:a", "aac", "-b:a", "160k",

@@ -118,7 +118,6 @@ def build(seed=11, quality=1.0):
                       noise_amount=0.9, stretch=(2.5, 1.0), max_dist=4000, g=0.4, ambient=1.2,
                       samples=12),
         ],
-        exposure=2.6,
         grade=dict(exposure=2.6, contrast=1.06, saturation=1.08, vignette=0.3, bloom=0.04),
     )
     return sc

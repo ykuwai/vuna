@@ -17,7 +17,7 @@ def build(seed=141, quality=1.0):
     cam_h = 1.6
     depths = [700, 480, 340, 240, 170, 120, 85, 60, 42, 30, 21]
     gn = Noise(seed)
-    density = 0.0026
+    density = 0.0032
     sun = (0.66, 0.36)  # where the sun sits in the frame (fractions)
     sun_elev = math.radians(4.0)
     sun_az = math.atan((sun[0] - 0.5) * 2 * math.tan(math.radians(hfov) / 2))
@@ -65,22 +65,23 @@ def build(seed=141, quality=1.0):
             for x, th, bare, sd in trees(depth, idx):
                 rng = np.random.default_rng(sd + 7)
                 L = th / math.tan(sun_elev)
-                crown = th * rng.uniform(0.1, 0.14)
+                crown = th * rng.uniform(0.05, 0.08)
                 left, right = [], []
-                for t in np.linspace(0.0, 1.0, 14):
+                # Points along the shadow, spaced evenly on screen rather than on the
+                # ground, so the near end is smooth too. It runs out of frame near us.
+                reach = L * math.cos(sun_az)
+                for dd in np.geomspace(depth, max(depth - reach, 2.0), 24):
+                    t = (depth - dd) / reach
                     # Trunk first, then the crown: widest at its base, a point at the top.
                     w = 0.3 if t < bare else 0.3 + crown * (1 - t) / max(1 - bare, 1e-3)
-                    w *= rng.uniform(0.8, 1.15)
-                    dd = depth - L * t * math.cos(sun_az)
-                    if dd < 6.0:
-                        break
+                    w *= rng.uniform(0.9, 1.1)
                     xx = x - (depth - dd) * math.tan(sun_az)
                     g = float(ground(np.array([xx], F32), dd)[0])
                     sx, sy = cx + f * xx / dd, cy - f * g / dd
                     left.append((sx - f * w / dd, sy))
                     right.append((sx + f * w / dd, sy))
                 if len(left) > 1:
-                    d.polygon(left + right[::-1], fill=125)
+                    d.polygon(left + right[::-1], fill=150)
         return draw
 
     def haze_for(depth):
@@ -95,10 +96,27 @@ def build(seed=141, quality=1.0):
     tree = np.array([0.008, 0.016, 0.014], F32)
     snow_shade = np.array([0.40, 0.48, 0.68], F32)  # snow lit by the blue sky
     snow_sun = np.array([1.30, 1.00, 0.72], F32)  # snow catching the low sun
-    shadow_col = np.array([0.16, 0.22, 0.42], F32)
+    shadow_col = np.array([0.20, 0.27, 0.50], F32)
 
-    def snow_for(depth):
-        """Snow on whatever faces up: the top edge of every branch, and the ground."""
+    def shadow_mask(i, W, H):
+        """Shadows of every row from i outwards, drawn on the snow. Only the part that
+        lands on row i's stretch of ground will show, the rest is covered."""
+        from PIL import Image, ImageDraw
+
+        ss = 2
+        im = Image.new("L", (W * ss, H * ss), 0)
+        d = ImageDraw.Draw(im)
+        for j in range(i + 1):
+            make_shadows(depths[j], j)(d, W * ss, H * ss, ss)
+        im = im.resize((W, H), Image.BOX)
+        m = np.asarray(im, dtype=F32) / F32(255)
+        # Soft edges, and broken up a little by the snow's surface.
+        m = ndimage.gaussian_filter(m, max(1.0, H / 500))
+        return m
+
+    def snow_for(i, depth):
+        """Snow on whatever faces up: the top edge of every branch, and the ground, with
+        the long shadows of the trees across it."""
         hz = haze_for(depth)
 
         def shade(alpha, W, H):
@@ -111,12 +129,13 @@ def build(seed=141, quality=1.0):
             xs = (np.arange(W, dtype=F32) + 0.5 - W / 2) / F32(f) * F32(depth)
             gy = cy - f * ground(xs, depth) / depth
             yy = np.arange(H, dtype=F32)[:, None]
-            gmask = np.clip((yy - gy[None, :]) / 3.0, 0, 1)
-            snow = np.clip(cap * 3.0 + gmask * 0.95, 0, 1) * alpha
+            gmask = np.clip((yy - gy[None, :] + 2.0) / 2.0, 0, 1)
+            snow = np.clip(cap * 3.0 + gmask, 0, 1) * alpha
             xx = (np.arange(W, dtype=F32) / F32(W))[None, :]
-            warm = np.clip(1.0 - np.abs(xx - sun[0]) * 1.6, 0, 1) ** 2
-            warm = warm * (1 - 0.5 * gmask)
-            col = snow_shade[None, None, :] + (snow_sun - snow_shade)[None, None, :] * (warm[..., None] * 0.7)
+            warm = np.clip(1.0 - np.abs(xx - sun[0]) * 1.4, 0, 1) ** 1.5
+            col = snow_shade[None, None, :] + (snow_sun - snow_shade)[None, None, :] * (warm[..., None] * 0.8)
+            shd = shadow_mask(i, W, H) * gmask
+            col = col + (shadow_col - col) * shd[..., None]
             haze = hz(W, H)[..., None]
             base = tree[None, None, :] * (1 - haze)
             return (col * (1 - haze) - base) * snow[..., None]
@@ -130,22 +149,19 @@ def build(seed=141, quality=1.0):
         return g
 
     def fog_color(W, H):
-        g = vertical_gradient(H, W, [(0.0, (0.55, 0.62, 0.78)), (0.6, (0.98, 0.86, 0.76)), (1.0, (0.82, 0.84, 0.9))])
-        return g + glow(H, W, sun[0], sun[1], 0.3, (0.9, 0.6, 0.3), 1.5)
+        g = vertical_gradient(H, W, [(0.0, (0.55, 0.62, 0.78)), (0.6, (0.86, 0.84, 0.86)), (1.0, (0.78, 0.82, 0.92))])
+        return g + glow(H, W, sun[0], sun[1], 0.18, (0.8, 0.55, 0.3), 1.6)
 
     layers = []
     for i, dep in enumerate(depths):
-        # The shadows lie on the snow in front of this row of trees.
-        layers.append(Layer(dep * 0.9, make_shadows(dep, i), shadow_col, fog=haze_for(dep * 0.6)))
-        layers.append(Layer(dep, make_draw(dep, i), tree, fog=haze_for(dep), shade=snow_for(dep)))
-    layers.sort(key=lambda ly: -ly.depth)
+        layers.append(Layer(dep, make_draw(dep, i), tree, fog=haze_for(dep), shade=snow_for(i, dep)))
     return LayeredScene(
         "winter",
         background,
         layers,
         fog_color=fog_color,
         fog_density=density,
-        dof=dict(focus=150.0, k=0.03),
-        rays=dict(x=sun[0], y=sun[1], strength=0.35, decay=0.98, length=0.95, color=(1.0, 0.82, 0.6)),
+        dof=dict(focus=150.0, k=0.015),
+        rays=dict(x=sun[0], y=sun[1], strength=0.2, decay=0.98, length=0.95, color=(1.0, 0.82, 0.6)),
         grade=dict(exposure=0.85, contrast=1.1, saturation=1.08, vignette=0.32, bloom=0.06),
     )

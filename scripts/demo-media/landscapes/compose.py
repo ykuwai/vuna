@@ -50,11 +50,9 @@ class Scene:
     sun_scale: float = 1.0  # multiplies direct sunlight on the ground
     ambient: float = 1.0  # multiplies sky light on the ground
     ambient_tint: tuple = (1.0, 1.0, 1.0)
-    exposure: float = 1.0
     grade: dict = field(default_factory=dict)
     hfn_override: object = None  # used for mirrored renders
     sky_override: object = None  # fn(scene, cam, ap, px, py, dirs) -> rgb, replaces the sky
-    aspect_safe: bool = True
     cliff_detail: float = 0.7  # relief added on near-vertical faces (see _cliff_normals)
     _e_sky: object = None
 
@@ -85,10 +83,9 @@ def _height_fn(scene):
     return h
 
 
-def render_hdr(scene, W, H, bounds=None, log=print):
-    """Renders linear radiance. With `bounds` (list of (z0, z1) ranges along the camera
-    axis), returns one RGBA layer per range, the last one with the sky, for parallax
-    video. Otherwise returns a single RGB image."""
+def render_hdr(scene, W, H, with_depth=False, log=print):
+    """Renders linear radiance (H, W, 3). With `with_depth`, also returns the distance
+    along the camera axis of every pixel (inf for the sky), for parallax video."""
     cam = Camera(W, H, scene.hfov, scene.horizon, scene.cam_pos, scene.yaw)
     if scene.terrain is not None:
         g = _height_fn(scene)(np.array([cam.pos[0]], F32), np.array([cam.pos[2]], F32), np.array([0.1], F32))[0]
@@ -98,18 +95,12 @@ def render_hdr(scene, W, H, bounds=None, log=print):
     refl = None
     if scene.water is not None and scene.terrain is not None:
         refl = _reflection(scene, cam, log)
-    if bounds is None:
-        z = march(cam, _height_fn(scene), scene.z_near, scene.z_far, scene.steps) if scene.terrain else np.full((H, W), np.inf, F32)
-        img, _ = shade(scene, cam, ap, z, refl, sky=True)
-        return img
-    layers = []
-    for i, (z0, z1) in enumerate(bounds):
-        last = i == len(bounds) - 1
-        n = max(400, int(scene.steps * math.log(z1 / z0) / math.log(scene.z_far / scene.z_near)))
-        z = march(cam, _height_fn(scene), z0, z1, n)
-        img, alpha = shade(scene, cam, ap, z, refl, sky=last)
-        layers.append((img, alpha, z))
-    return layers
+    if scene.terrain is not None:
+        z = march(cam, _height_fn(scene), scene.z_near, scene.z_far, scene.steps)
+    else:
+        z = np.full((H, W), np.inf, F32)
+    img, _ = shade(scene, cam, ap, z, refl, sky=True)
+    return (img, z) if with_depth else img
 
 
 def _reflection(scene, cam, log):
@@ -220,8 +211,8 @@ def _fog_pass(scene, cam, img, alpha, dist, tile=96):
         tb[m] = T
         sb[m] = S
     # A light blur hides the per-pixel jitter of the integration.
-    Tl = ndimage.gaussian_filter(Tl, 0.8)
-    Sl = ndimage.gaussian_filter(Sl, (0.8, 0.8, 0))
+    Tl = ndimage.gaussian_filter(Tl, 1.5)
+    Sl = ndimage.gaussian_filter(Sl, (1.5, 1.5, 0))
     ldl = np.log(np.maximum(dl, 1e-3)).astype(F32)
     for r0 in range(0, H, tile * k):
         r1 = min(H, r0 + tile * k)

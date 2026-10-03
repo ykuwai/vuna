@@ -132,7 +132,7 @@ class MilkyWay:
         v = lat * F32(3.0)
         clump = np.clip(0.6 + 0.8 * fbm(self.n, u * 2.0, v * 2.0, 6), 0, 2)
         # Star clouds: a fine, grainy texture of countless faint stars.
-        grain = np.clip(0.8 + 0.45 * fbm(self.n, u * 45.0 + 3, v * 45.0, 3), 0.2, 1.6)
+        grain = np.clip(0.9 + 0.25 * fbm(self.n, u * 45.0 + 3, v * 45.0, 3), 0.4, 1.4)
         clump = clump * grain
         lane = ridged(self.n, u * 1.4 + 5.0, v * 4.0 + 2.0, 6) / F32(1.8)
         lane_mask = np.exp(-((lat - F32(0.02) * np.sin(lon * 2)) ** 2) / F32(0.006))

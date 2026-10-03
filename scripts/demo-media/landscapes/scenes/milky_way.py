@@ -55,7 +55,6 @@ def build(seed=71, quality=1.0):
         snow = smoothstep(2500, 2700, c.h + n1 * 150) * smoothstep(0.55, 0.75, c.ny)
         return M.mix(rock, (0.7, 0.72, 0.78), snow)
 
-    g = np.array([0.0, 0.0, 0.0])
     core = np.array([-0.12, 0.16, 1.0])
     core /= np.linalg.norm(core)
     up = np.array([0.25, 1.0, 0.3])
@@ -85,5 +84,5 @@ def build(seed=71, quality=1.0):
                    grain=0.022, white_balance=(0.95, 1.0, 1.08)),
     )
     # A dim, cold sky light on the ground (the atmosphere gives none with the sun this low).
-    sc._e_sky = np.array([0.0012, 0.0014, 0.0022], F32)
+    sc._e_sky = np.array([0.0030, 0.0034, 0.0052], F32)
     return sc

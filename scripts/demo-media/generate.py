@@ -37,7 +37,6 @@ def _be_nice():
 
 def _photo_job(name, out_dir, scale, force):
     _be_nice()
-    import numpy as np
     from PIL import Image
 
     from landscapes import terrain
