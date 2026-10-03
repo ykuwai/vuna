@@ -13,6 +13,22 @@ use crate::tab::ListSource;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 
+/// The index of `sort` in `FolderSort::ALL`, which is what the sort control shows.
+fn sort_index(sort: FolderSort) -> i32 {
+    FolderSort::ALL.iter().position(|a| *a == sort).unwrap_or(0) as i32
+}
+
+/// The sort a row of the panel's sort menu puts a list in, given the one in effect (if it is a
+/// named one). A row of the order in effect turns it round, another starts its criterion the way
+/// it is first read; Shuffle is itself.
+fn sort_after_pick(current: Option<FolderSort>, picked: FolderSort) -> FolderSort {
+    match (picked, current) {
+        (FolderSort::Shuffle, _) => picked,
+        (_, Some(current)) => FolderSort::after_click(current, picked),
+        (_, None) => FolderSort::from_parts(picked.key(), picked.key().first_direction()),
+    }
+}
+
 impl App {
     /// The folder of the video shown, when the panel lists a folder (not a playlist).
     fn panel_folder(&self) -> Option<PathBuf> {
@@ -36,9 +52,7 @@ impl App {
     pub fn panel_sort_index(&self) -> i32 {
         if self.panel_in_playlist() {
             let sort = self.tab().context.as_ref().and_then(|c| c.sort);
-            return sort.map_or(-1, |s| {
-                FolderSort::ALL.iter().position(|a| *a == s).unwrap_or(0) as i32
-            });
+            return sort.map_or(-1, sort_index);
         }
         if self.folder_custom.load(Ordering::Acquire) {
             return -1;
@@ -47,7 +61,7 @@ impl App {
             .panel_folder()
             .map(|dir| self.prefs.borrow().panel_sort(&dir))
             .unwrap_or_default();
-        FolderSort::ALL.iter().position(|s| *s == sort).unwrap_or(0) as i32
+        sort_index(sort)
     }
 
     /// The sort control: a named sort (index in `FolderSort::ALL`) replaces the order the user
@@ -71,11 +85,7 @@ impl App {
             } else {
                 Some(self.prefs.borrow().panel_sort(&dir))
             };
-            let sort = match (picked, current) {
-                (FolderSort::Shuffle, _) => picked,
-                (_, Some(current)) => FolderSort::after_click(current, picked),
-                (_, None) => FolderSort::from_parts(picked.key(), picked.key().first_direction()),
-            };
+            let sort = sort_after_pick(current, picked);
             crate::prefs::update(&self.prefs, |p| p.set_panel_sort(&dir, sort));
             // Picking Shuffle, again too, makes a new random order, and the folder page shows
             // the same choice (D-094).
@@ -84,11 +94,7 @@ impl App {
                 crate::prefs::update(&self.prefs, |p| p.shuffle_on(&dir));
             }
         }
-        if let Some(lib) = &self.library
-            && let Err(e) = lib.set_folder_order(&dir, &[])
-        {
-            tracing::warn!("set_folder_order: {e}");
-        }
+        self.clear_folder_order(&dir);
         // The list is made again on a worker (the disk, and the library for the sort). The old
         // list stays on the panel until the new one is in, so the panel never flashes empty.
         let sort = self.prefs.borrow().panel_sort(&dir);
@@ -105,11 +111,7 @@ impl App {
         let current = self.tab().context.as_ref().and_then(|c| c.sort);
         let sort = match FolderSort::ALL.get(index.max(0) as usize) {
             _ if index < 0 => None,
-            Some(&picked) if picked == FolderSort::Shuffle => Some(picked),
-            Some(&picked) => Some(match current.filter(|c| *c != FolderSort::Shuffle) {
-                Some(current) => FolderSort::after_click(current, picked),
-                None => FolderSort::from_parts(picked.key(), picked.key().first_direction()),
-            }),
+            Some(&picked) => Some(sort_after_pick(current, picked)),
             None => return,
         };
         let lib = self.library.clone();
@@ -160,6 +162,15 @@ impl App {
         self.view.reveal_quiet.set(true);
         self.sync();
         self.view.reveal_quiet.set(false);
+    }
+
+    /// Drops the order the user dragged the folder's rows into.
+    fn clear_folder_order(&self, dir: &Path) {
+        if let Some(lib) = &self.library
+            && let Err(e) = lib.set_folder_order(dir, &[])
+        {
+            tracing::warn!("set_folder_order: {e}");
+        }
     }
 
     /// Drags in the folder list: the order shown becomes the folder's own order, kept in the
@@ -287,11 +298,7 @@ impl App {
             // too, in place of any order the user dragged the rows into (D-094).
             p.set_panel_sort(&dir, FolderSort::Shuffle);
         });
-        if let Some(lib) = &self.library
-            && let Err(e) = lib.set_folder_order(&dir, &[])
-        {
-            tracing::warn!("set_folder_order: {e}");
-        }
+        self.clear_folder_order(&dir);
         self.reread_folder_page();
     }
 

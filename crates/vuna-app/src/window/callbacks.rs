@@ -660,35 +660,44 @@ pub(super) fn open_queue(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     });
 }
 
-/// Gives the folder page's grid the cards for what it last said about itself, now or, if the app
-/// is busy, a moment later.
+/// What the duplicates page's list last said about itself: where it is scrolled and its metrics.
 type DupeView = Rc<RefCell<Option<(f32, f32, crate::DupeMetrics)>>>;
 
-/// [`place_grid`] for the duplicates page's list.
-fn place_dupes(app: &Rc<RefCell<App>>, latest: &DupeView) {
-    let Some((above, height, metrics)) = latest.borrow().clone() else {
-        return;
-    };
+/// Runs `run` on the app now or, if the app is busy (from a change handler of a list, which may
+/// run in the middle of one of its own calls), a moment later.
+fn when_free(app: &Rc<RefCell<App>>, run: Rc<dyn Fn(&App)>) {
     match app.try_borrow() {
-        Ok(app) => app.dupe_viewport(above, height, metrics),
+        Ok(app) => run(&app),
         Err(_) => {
-            let (app, latest) = (app.clone(), latest.clone());
-            slint::Timer::single_shot(std::time::Duration::from_millis(1), move || {
-                place_dupes(&app, &latest);
-            });
+            let app = app.clone();
+            slint::Timer::single_shot(Duration::from_millis(1), move || when_free(&app, run));
         }
     }
 }
 
+/// Gives the duplicates page's list what it last said about itself, now or, if the app is busy,
+/// a moment later.
+fn place_dupes(app: &Rc<RefCell<App>>, latest: &DupeView) {
+    let latest = latest.clone();
+    when_free(
+        app,
+        Rc::new(move |app| {
+            if let Some((above, height, metrics)) = latest.borrow().clone() {
+                app.dupe_viewport(above, height, metrics);
+            }
+        }),
+    );
+}
+
+/// Gives the folder page's grid the cards for what it last said about itself, now or, if the app
+/// is busy, a moment later.
 fn place_grid(app: &Rc<RefCell<App>>, latest: &Rc<std::cell::Cell<(f32, f32, f32)>>) {
-    let (width, above, height) = latest.get();
-    match app.try_borrow() {
-        Ok(app) => app.place_grid(width, above, height),
-        Err(_) => {
-            let (app, latest) = (app.clone(), latest.clone());
-            slint::Timer::single_shot(std::time::Duration::from_millis(1), move || {
-                place_grid(&app, &latest);
-            });
-        }
-    }
+    let latest = latest.clone();
+    when_free(
+        app,
+        Rc::new(move |app| {
+            let (width, above, height) = latest.get();
+            app.place_grid(width, above, height);
+        }),
+    );
 }

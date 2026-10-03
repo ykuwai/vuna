@@ -11,7 +11,21 @@ use crate::codes::Section;
 use crate::home::Page;
 use crate::sync::MutexExt;
 use slint::ComponentHandle;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
+use vuna_core::MediaId;
+use vuna_library::Library;
+
+/// Whether the video is in playlist `id`.
+fn in_playlist(lib: &Library, media: &MediaId, id: i64) -> bool {
+    lib.playlists_containing(media)
+        .unwrap_or_default()
+        .contains(&id)
+}
+
+/// Adds the video to playlist `id`, after recording where it lives.
+fn add_known(lib: &Library, media: &MediaId, path: &Path, id: i64) -> vuna_library::Result<()> {
+    remember_path(lib, media, path).and_then(|()| lib.add_to_playlist(id, media))
+}
 
 impl App {
     /// "New playlist" on the Library page: an empty playlist at the top.
@@ -147,14 +161,11 @@ impl App {
         let (Some(lib), Some(media)) = (self.library.clone(), self.media_of(path)) else {
             return;
         };
-        let inside = lib
-            .playlists_containing(&media)
-            .unwrap_or_default()
-            .contains(&id);
+        let inside = in_playlist(&lib, &media, id);
         let result = if inside {
             lib.remove_from_playlist(id, &media)
         } else {
-            remember_path(&lib, &media, path).and_then(|()| lib.add_to_playlist(id, &media))
+            add_known(&lib, &media, path, id)
         };
         match result {
             Ok(()) => {
@@ -177,17 +188,14 @@ impl App {
         let (Some(lib), Some(media)) = (self.library.clone(), self.media_of(path)) else {
             return;
         };
-        let inside = lib
-            .playlists_containing(&media)
-            .unwrap_or_default()
-            .contains(&id);
+        let inside = in_playlist(&lib, &media, id);
         let ui = self.ui();
         let strings = ui.global::<Strings>();
         if inside {
             self.note(strings.invoke_already_in(name.into()));
             return;
         }
-        match remember_path(&lib, &media, path).and_then(|()| lib.add_to_playlist(id, &media)) {
+        match add_known(&lib, &media, path, id) {
             Ok(()) => {
                 self.note(strings.invoke_added_to(name.into()));
                 self.refresh_history();
