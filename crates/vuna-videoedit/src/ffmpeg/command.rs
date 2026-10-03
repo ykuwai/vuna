@@ -8,7 +8,7 @@ use std::ffi::OsString;
 use std::path::Path;
 
 /// Options every run starts with: quiet, no stdin, machine readable progress on stdout.
-pub fn base_args() -> Vec<OsString> {
+pub(super) fn base_args() -> Vec<OsString> {
     [
         "-hide_banner",
         "-nostdin",
@@ -208,7 +208,7 @@ pub fn fast_args(
 
 /// What the exact mode encodes video with.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum VideoEncoder {
+pub(super) enum VideoEncoder {
     X264,
     X265,
     Vp9,
@@ -220,7 +220,7 @@ fn is_10bit(info: &StreamInfo) -> bool {
 
 /// The container of an exact export: the source's, except that WebM needs both VP9 and Opus
 /// encoders and is MKV otherwise.
-pub fn exact_container(source: &Path, index: &MediaIndex, caps: &Caps) -> Container {
+pub(super) fn exact_container(source: &Path, index: &MediaIndex, caps: &Caps) -> Container {
     let c = naming::container_for(source, &index.format_name);
     if c.muxer == "webm" && !(caps.libvpx_vp9 && caps.libopus) {
         return naming::container_for(&source.with_extension("mkv"), "matroska");
@@ -229,7 +229,7 @@ pub fn exact_container(source: &Path, index: &MediaIndex, caps: &Caps) -> Contai
 }
 
 /// The video encoder for an exact export, or why there is none.
-pub fn exact_video_encoder(
+pub(super) fn exact_video_encoder(
     info: &StreamInfo,
     container: &Container,
     caps: &Caps,
@@ -343,7 +343,7 @@ fn exact_graph(plan: &ExportPlan, index: &MediaIndex, video: usize) -> String {
 
 /// The full argument list of an exact export: one run that decodes, trims, joins and encodes.
 /// Subtitles of the plan are copied with their bitstream filters.
-pub fn exact_args(
+pub(super) fn exact_args(
     plan: &ExportPlan,
     index: &MediaIndex,
     caps: &Caps,

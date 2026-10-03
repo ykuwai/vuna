@@ -30,7 +30,7 @@ pub(crate) enum Channels {
 }
 
 impl Channels {
-    pub fn bytes(self) -> usize {
+    pub(crate) fn bytes(self) -> usize {
         match self {
             Channels::Rgb => 3,
             Channels::Rgba { .. } => 4,
