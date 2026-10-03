@@ -475,14 +475,16 @@ const REFINE_SCORE: f32 = 0.10;
 /// ... or one is this much darker than the other (a fade to or from black).
 const REFINE_DARKER: f32 = 0.55;
 /// Stretches longer than this (seconds) are looked at only at their end.
-const REFINE_MAX_STRETCH: f64 = 30.0;
+pub(super) const REFINE_MAX_STRETCH: f64 = 30.0;
 /// The decoding of the closer looks is at most this share of the video (but at least the
 /// floor, seconds): the keyframe scan stays much cheaper than decoding everything.
 const REFINE_SHARE: f64 = 0.25;
-const REFINE_FLOOR: f64 = 90.0;
+const REFINE_FLOOR: f64 = 240.0;
+/// ... but never more than this, however long the video.
+const REFINE_CAP: f64 = 900.0;
 /// A stretch is looked at up to this long after its end keyframe, for the frame that confirms
 /// a cut there.
-const REFINE_TAIL: f64 = 0.5;
+pub(super) const REFINE_TAIL: f64 = 0.5;
 
 /// A stretch between keyframes to decode frame by frame.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -506,7 +508,15 @@ pub(super) fn refine_windows(keys: &[Key], duration: f64) -> Vec<Window> {
             let darker = high > 0.08 && low < high * REFINE_DARKER;
             let faded = a.black || b.black || darker;
             (b.score >= REFINE_SCORE || faded).then(|| {
-                let weight = if faded { 1.0 + b.score } else { b.score };
+                // A black or nearly black keyframe is most likely a fade, a mere change of
+                // brightness between scenes least.
+                let weight = if a.black || b.black || low < 0.15 {
+                    2.0 + b.score
+                } else if faded {
+                    1.0 + b.score
+                } else {
+                    b.score
+                };
                 let window = Window {
                     start: a.time.max(b.time - REFINE_MAX_STRETCH),
                     end: b.time,
@@ -516,7 +526,7 @@ pub(super) fn refine_windows(keys: &[Key], duration: f64) -> Vec<Window> {
             })
         })
         .collect();
-    let budget = (duration * REFINE_SHARE).max(REFINE_FLOOR);
+    let budget = (duration * REFINE_SHARE).clamp(REFINE_FLOOR, REFINE_CAP);
     wanted.sort_by(|a, b| b.1.total_cmp(&a.1));
     let mut spent = 0.0;
     wanted.retain(|(w, _)| {
@@ -730,15 +740,19 @@ mod tests {
 
     #[test]
     fn looking_closer_has_a_budget() {
-        // Fifty changed stretches of 10 s in a 20 minute video: a quarter of it at most (300 s),
-        // the most changed first.
+        // Fifty changed stretches of 20 s in a 40 minute video: a quarter of it would be 600 s;
+        // the most changed come first.
         let keys: Vec<Key> = (0..=50)
             .map(|i| key(f64::from(i) * 20.0, 0.4, 0.2 + 0.005 * (i % 10) as f32))
             .collect();
-        let windows = refine_windows(&keys, 1200.0);
+        let windows = refine_windows(&keys, 2400.0);
         let total: f64 = windows.iter().map(|w| w.end - w.start - REFINE_TAIL).sum();
-        assert!(total <= 300.0 + 1e-9, "{total}");
-        assert!(total >= 280.0, "{total}");
+        assert!(total <= 600.0 + 1e-9, "{total}");
+        assert!(total >= 580.0, "{total}");
+        // However long the video, a stretch budget is capped.
+        let long = refine_windows(&keys, 20_000.0);
+        let total: f64 = long.iter().map(|w| w.end - w.start - REFINE_TAIL).sum();
+        assert!(total <= REFINE_CAP + 1e-9, "{total}");
     }
 
     #[test]

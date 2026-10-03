@@ -55,8 +55,8 @@ mod engine;
 use crate::Error;
 use crate::sw_core::{Exit, SW_ALIGN, SwCore};
 use analysis::{
-    BlackRun, BlackTracker, DenseCuts, FoundCut, Frame, GopProbe, Key, KeyframeCuts, Mode, Sample,
-    Window,
+    BlackRun, BlackTracker, DenseCuts, FoundCut, Frame, GopProbe, Key, KeyframeCuts, Mode,
+    REFINE_MAX_STRETCH, REFINE_TAIL, Sample, Window,
 };
 use engine::Engine;
 
@@ -244,6 +244,8 @@ struct Output<'a> {
     blacks: Vec<BlackRun>,
     /// Keyframe mode: what the keyframes looked like, for finding what to look at closer.
     keys: Vec<Key>,
+    /// The stretches between keyframes that were decoded frame by frame.
+    looked_at: Vec<(f64, f64)>,
     /// Duration of the file, once known.
     duration: Option<f64>,
     cuts: usize,
@@ -264,6 +266,7 @@ impl<'a> Output<'a> {
             samples: Vec::new(),
             blacks: Vec::new(),
             keys: Vec::new(),
+            looked_at: Vec::new(),
             duration: None,
             cuts: 0,
             trace: false,
@@ -278,6 +281,7 @@ impl<'a> Output<'a> {
         self.samples.clear();
         self.blacks.clear();
         self.keys.clear();
+        self.looked_at.clear();
     }
 
     /// Keeps the picture of a frame for judging the cuts; always at a cut.
@@ -328,6 +332,19 @@ impl<'a> Output<'a> {
         self.cut(found.time, found.score);
     }
 
+    /// A chosen candidate found to be exactly at `found`: it moves there, with its own score.
+    fn move_candidate(&mut self, from: f64, found: FoundCut) {
+        let Some(at) = self.candidates.iter().position(|c| c.0 == from) else {
+            return;
+        };
+        // Not onto the previous candidate.
+        if at > 0 && found.time - self.candidates[at - 1].0 < MIN_CUT_SPACING {
+            return;
+        }
+        self.candidates[at].0 = found.time;
+        self.insert_sample(found.time, found.sig);
+    }
+
     /// Adds a picture in its place in time (unless there is one at that very time).
     fn insert_sample(&mut self, time: f64, sig: analysis::Signature) {
         let at = self.samples.partition_point(|s| s.time < time);
@@ -340,46 +357,71 @@ impl<'a> Output<'a> {
     /// it found cuts; the black stretches are added in any case.
     fn apply_refined(&mut self, window: Window, found: Vec<FoundCut>, runs: Vec<BlackRun>) {
         let (start, end) = (window.start, window.end);
-        // A window without a hard cut leaves what the keyframes said, unless they may have taken
-        // the fade for a cut.
+        self.looked_at.push((start, end));
+        // Each keyframe candidate in the window is replaced by the strongest cut found frame by
+        // frame before it (the frames decoded skip some frames, so a cut can show up a few frames
+        // late: a keyframe the encoder put just before it is the exact moment). One with none
+        // stays (a dissolve), unless the keyframes may have taken a fade for it. A cut found that
+        // no keyframe was at is a candidate only if it is as strong as a cut the keyframes find.
         if !found.is_empty() || window.faded {
-            // The frames decoded skip some frames, so a cut can show up a few frames late; a
-            // keyframe the encoder put just before it is the exact moment.
-            let keyframe_before = |time: f64| {
-                self.candidates
-                    .iter()
-                    .rev()
-                    .map(|c| c.0)
-                    .find(|&t| t <= time + 0.05 && t > time - SNAP_TO_KEYFRAME)
-            };
-            let snapped: Vec<(f64, FoundCut)> = found
-                .into_iter()
-                .map(|f| (keyframe_before(f.time).unwrap_or(f.time), f))
-                .collect();
-            let mut all: Vec<(f64, f32)> = self
+            let mut pool = found;
+            let mut result: Vec<(f64, f32)> = Vec::new();
+            let mut previous = start;
+            let inside: Vec<(f64, f32)> = self
                 .candidates
                 .iter()
                 .copied()
-                .filter(|&(t, _)| t <= start || t > end)
+                .filter(|&(t, _)| t > start && t <= end)
                 .collect();
-            for (time, f) in snapped {
-                self.insert_sample(time, f.sig);
-                all.push((time, f.score));
+            self.candidates.retain(|&(t, _)| t <= start || t > end);
+            for (time, score) in inside {
+                let best = pool
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, f)| f.time > previous && f.time <= time + 0.05)
+                    .max_by(|a, b| a.1.score.total_cmp(&b.1.score))
+                    .map(|(i, _)| i);
+                match best {
+                    Some(i) => {
+                        let f = pool.remove(i);
+                        let at = if time - f.time < SNAP_TO_KEYFRAME {
+                            time
+                        } else {
+                            f.time
+                        };
+                        self.insert_sample(at, f.sig);
+                        result.push((at, f.score));
+                    }
+                    None if !window.faded => result.push((time, score)),
+                    None => {}
+                }
+                previous = time;
             }
-            all.sort_by(|a, b| a.0.total_cmp(&b.0));
-            self.candidates.clear();
-            for (time, score) in all {
+            for f in pool {
+                if f.score >= KEYFRAME_THRESHOLD {
+                    self.insert_sample(f.time, f.sig);
+                    result.push((f.time, f.score));
+                }
+            }
+            result.append(&mut self.candidates);
+            result.sort_by(|a, b| a.0.total_cmp(&b.0));
+            for (time, score) in result {
                 self.cut(time, score);
             }
         }
         self.blacks.extend(runs);
     }
 
-    fn finish(&mut self) {
-        let duration = self
-            .duration
+    /// The duration to judge by: the file's, else where the last picture was.
+    fn length(&self) -> f64 {
+        self.duration
             .or_else(|| self.samples.last().map(|s| s.time))
-            .unwrap_or(0.0);
+            .unwrap_or(0.0)
+    }
+
+    /// Which candidates are chapter starts, with the reasoning.
+    fn select(&self) -> (chapters::Selection, Plan, chapters::Policy) {
+        let duration = self.length();
         let policy = chapters::Policy::for_duration(duration);
         let fades = fade_boundaries(&self.blacks, duration, policy.min_len);
         let judged = pictures_outside_fades(&self.samples, &fades);
@@ -387,6 +429,12 @@ impl<'a> Output<'a> {
         let plan = plan_cuts(&times, &fades);
         let selection =
             chapters::select_traced(&judged, &plan.cuts, &plan.forced, duration, policy);
+        (selection, plan, policy)
+    }
+
+    fn finish(&mut self) {
+        let duration = self.length();
+        let (selection, plan, policy) = self.select();
         debug!(
             "scene detection: {} candidate cuts, {} fade boundaries, {} chapter starts ({policy:?})",
             self.candidates.len(),
@@ -609,14 +657,64 @@ fn refine(
         windows.iter().map(|w| w.end - w.start).sum::<f64>()
     );
     for window in windows {
-        match decode_stretch(shared, path, window.start, window.end) {
-            Ok((found, runs)) => out.apply_refined(window, found, runs),
+        look_closer(shared, path, window, out)?;
+    }
+    polish(shared, path, out)
+}
+
+/// Decodes one stretch and lets `out` take what it found. A stretch that cannot be read is left
+/// as the keyframes saw it.
+fn look_closer(
+    shared: &Arc<Shared>,
+    path: &str,
+    window: Window,
+    out: &mut Output,
+) -> Result<(), Exit> {
+    match decode_stretch(shared, path, window.start, window.end) {
+        Ok((found, runs)) => out.apply_refined(window, found, runs),
+        Err(Exit::Shutdown) => return Err(Exit::Shutdown),
+        Err(Exit::Failed(e)) => {
+            debug!(
+                "scene detection: stretch {:.1}..{:.1} s not read: {e}",
+                window.start, window.end
+            );
+        }
+    }
+    Ok(())
+}
+
+/// The chapter starts that were chosen but are only where a keyframe is (the stretches decoded
+/// first had a budget): their stretches are decoded too, so that the chapter starts on the frame
+/// of the cut and not at the next keyframe, which can be several seconds later. Only the time of
+/// the chosen start moves; what else is a candidate stays, so the choice itself is not changed.
+fn polish(shared: &Arc<Shared>, path: &str, out: &mut Output) -> Result<(), Exit> {
+    let (selection, plan, _) = out.select();
+    for &cut in &selection.cuts {
+        let decoded = out.looked_at.iter().any(|&(s, e)| cut > s && cut <= e);
+        if decoded || plan.forced.contains(&cut) {
+            continue;
+        }
+        let Some(i) = out.keys.iter().position(|k| k.time == cut) else {
+            continue;
+        };
+        let Some(before) = i.checked_sub(1).map(|j| out.keys[j].time) else {
+            continue;
+        };
+        let (start, end) = (before.max(cut - REFINE_MAX_STRETCH), cut + REFINE_TAIL);
+        match decode_stretch(shared, path, start, end) {
+            Ok((found, _)) => {
+                // The strongest cut before the keyframe (at it or up to a stretch earlier).
+                let best = found
+                    .into_iter()
+                    .filter(|f| f.time > start && f.time <= cut + 0.05)
+                    .max_by(|a, b| a.score.total_cmp(&b.score));
+                if let Some(best) = best {
+                    out.move_candidate(cut, best);
+                }
+            }
             Err(Exit::Shutdown) => return Err(Exit::Shutdown),
             Err(Exit::Failed(e)) => {
-                debug!(
-                    "scene detection: stretch {:.1}..{:.1} s not read: {e}",
-                    window.start, window.end
-                );
+                debug!("scene detection: stretch {start:.1}..{end:.1} s not read: {e}");
             }
         }
     }
