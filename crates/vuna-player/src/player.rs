@@ -327,8 +327,9 @@ impl Player {
                     return Ok(());
                 }
                 self.shared.end_holds.fetch_add(1, Ordering::SeqCst);
-                let result = self.command_async(&["seek", &format!("{t:.3}"), "absolute+exact"]);
+                // Paused first, so nothing can play the last moments out before the pause lands.
                 let _ = self.set_flag_async("pause", true);
+                let result = self.command_async(&["seek", &format!("{t:.3}"), "absolute+exact"]);
                 (self.shared.on_change)();
                 result
             }
@@ -348,6 +349,18 @@ impl Player {
     pub fn end_hold_times(&self) -> Option<(Duration, Duration)> {
         let hold = self.shared.end_hold.lock().unwrap();
         hold.as_ref().map(|h| (h.began.elapsed(), h.last.elapsed()))
+    }
+
+    /// A held video that mpv ran off the end of anyway (a container length that is longer than
+    /// the last frame, say) goes back to a moment it can show and stays paused there, keeping
+    /// the hold: the app must not take the end for a natural one and move on.
+    pub fn recover_end_hold(&self) {
+        let duration = self.shared.state().duration();
+        if duration > 0.0 && duration.is_finite() && self.end_hold_times().is_some() {
+            let t = (duration - seek_end::RECOVER_MARGIN).max(0.0);
+            let _ = self.set_flag_async("pause", true);
+            let _ = self.command_async(&["seek", &format!("{t:.3}"), "absolute+exact"]);
+        }
     }
 
     /// A forward press arrived while the video waits at its end: the quiet time starts over.
@@ -1038,5 +1051,22 @@ mod tests {
         player.apply(PlayerCommand::Play);
         assert!(player.end_hold_times().is_none());
         assert!(wait_for(&player, |st| st.eof), "no eof after playing on");
+    }
+
+    /// A held video that mpv ran off the end of is put back a little before it, still paused and
+    /// still held, so nothing takes it for a natural end.
+    #[test]
+    fn a_hold_that_ran_off_the_end_is_put_back_and_kept() {
+        let Some(player) = end_clip_player() else {
+            return;
+        };
+        player.apply(PlayerCommand::Seek(SeekTarget::Relative(100.0)));
+        assert!(wait_for(&player, |st| st.paused && st.position > 19.8));
+        player.recover_end_hold();
+        assert!(wait_for(&player, |st| (19.3..19.7).contains(&st.position)));
+        let st = player.state();
+        assert!(st.paused && !st.eof);
+        assert!(player.end_hold_times().is_some());
+        assert_eq!(player.end_holds(), 1);
     }
 }

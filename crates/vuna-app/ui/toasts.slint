@@ -5,6 +5,46 @@ import { Ease, Theme } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
 import { VideoDrag } from "preview.slint";
 
+// A thin ring that fills counter-clockwise from the top over `total`, once, and stays full. It
+// draws nothing while the clock is not running (full, or `total` is zero).
+component EndRing inherits Rectangle {
+    in property <duration> total;
+    in property <duration> started;
+    property <length> size: 20px;
+        // Set once the sweep is over, so the clock is no longer read and the window can rest.
+    in-out property <bool> done;
+    property <float> progress: (root.done || root.total <= 0ms) ? 1.0 : clamp((animation-tick() - root.started) / root.total, 0.0, 1.0);
+    changed progress => {
+        if self.progress >= 1.0 {
+            self.done = true;
+        }
+    }
+    property <angle> theta: 360deg * root.progress;
+    width: self.size;
+    height: self.size;
+    // The faint track.
+    Rectangle {
+        width: parent.width;
+        height: parent.height;
+        border-radius: self.width / 2;
+        border-width: 1.75px;
+        border-color: Theme.over-fg.transparentize(75%);
+    }
+    // A full turn is two half arcs, because one arc cannot start and end on the same point.
+    Path {
+        width: parent.width;
+        height: parent.height;
+        viewbox-width: root.size / 1px;
+        viewbox-height: root.size / 1px;
+        stroke: Theme.accent;
+        stroke-width: 1.75px;
+        stroke-line-cap: round;
+        commands: root.progress >= 0.999
+            ? "M 10 0.9 A 9.1 9.1 0 1 0 10 19.1 A 9.1 9.1 0 1 0 10 0.9"
+            : "M 10 0.9 A 9.1 9.1 0 " + (root.progress > 0.5 ? 1 : 0) + " 0 " + (10 - 9.1 * sin(root.theta)) + " " + (10 - 9.1 * cos(root.theta));
+    }
+}
+
 export component Toasts inherits Rectangle {
     // Where the video sits, so the notes stay centered on it.
     in property <length> left-shown;
@@ -17,6 +57,12 @@ export component Toasts inherits Rectangle {
     in property <int> bezel-seq;
     // Stays while a video is held at its end; empty hides it.
     in property <string> end-hint;
+    // The ring beside the hint: it sweeps once over `end-ring-ms` (0 = no ring). The hold had
+    // already run `end-ring-offset-ms` when the ring was told; `end-ring-seq` goes up for each
+    // new hold, which restarts the sweep.
+    in property <int> end-ring-ms;
+    in property <int> end-ring-offset-ms;
+    in property <int> end-ring-seq;
     // Goes up whenever an AI assistant changed something.
     in property <int> ai-seq;
 
@@ -109,28 +155,61 @@ export component Toasts inherits Rectangle {
     end-hint-label := Rectangle {
         // Keeps the last words while it fades out.
         in-out property <string> shown;
+        // The ring and its room only exist while a hold is timed; the room is kept while the
+        // pill fades so it does not jump.
+        in-out property <bool> ringed;
+        // Where the sweep started, on the animation clock.
+        in-out property <duration> ring-start;
+        in-out property <bool> ring-done;
+        property <length> ring-room: self.ringed ? 32px : 0px;
         init => {
             self.shown = root.end-hint;
         }
         y: root.top-inset + 48px;
         x: root.left-shown + (root.width - root.left-shown - root.panel-shown - self.width) / 2;
-        width: end-hint-text.preferred-width + 28px;
+        width: end-hint-text.preferred-width + 28px + self.ring-room;
         height: 36px;
         border-radius: self.height / 2;
         background: Theme.over-scrim;
         opacity: root.end-hint != "" ? 1 : 0;
         visible: self.opacity > 0;
         animate opacity { duration: root.end-hint != "" ? 120ms : 400ms; easing: Ease.decelerate; }
+        end-ring := EndRing {
+            x: 11px;
+            y: (parent.height - self.height) / 2;
+            visible: end-hint-label.ringed;
+            total: root.end-ring-ms * 1ms;
+            started: end-hint-label.ring-start;
+            done <=> end-hint-label.ring-done;
+        }
         end-hint-text := Text {
+            x: 14px + end-hint-label.ring-room;
+            y: (parent.height - self.height) / 2;
             text: end-hint-label.shown;
             color: Theme.over-fg;
             font-size: Theme.font-lead;
             font-weight: 500;
         }
     }
+    changed end-ring-seq => {
+        end-hint-label.ring-start = animation-tick() - root.end-ring-offset-ms * 1ms;
+        end-hint-label.ring-done = false;
+    }
+    changed end-ring-ms => {
+        if root.end-ring-ms > 0 {
+            end-hint-label.ringed = true;
+            end-hint-label.ring-start = animation-tick() - root.end-ring-offset-ms * 1ms;
+            end-hint-label.ring-done = false;
+        } else if root.end-hint != "" {
+            end-hint-label.ringed = false;
+        }
+    }
     changed end-hint => {
         if root.end-hint != "" {
             end-hint-label.shown = root.end-hint;
+            if root.end-ring-ms == 0 {
+                end-hint-label.ringed = false;
+            }
         }
     }
     bezel-timer := Timer {

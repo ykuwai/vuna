@@ -12,6 +12,9 @@ use vuna_core::seek_end::{self, EndStop, Hint, Press};
 
 /// A hold that has drifted this far from the end (a frame step back, say) is no longer one.
 const HOLD_DRIFT: f64 = 1.5;
+/// The position mpv reports is a snapshot that can still be the one from before the hold's own
+/// seek; it only counts as drift once the hold is this old.
+const DRIFT_AFTER: Duration = Duration::from_secs(2);
 
 impl App {
     /// A forward seek (arrow, L, End, next chapter, the skip buttons) is about to run. While the
@@ -31,17 +34,19 @@ impl App {
             return false;
         };
         let Some((since_hold, since_press)) = player.end_hold_times() else {
+            tracing::debug!(target: "endhold", position, duration, held, "forward press, no hold yet");
             // The press that is about to take the video to its end: the key is down now, and
             // must go up before another press may go on.
             self.end_press_mark = ups;
             return false;
         };
-        if duration > 0.0 && position < duration - HOLD_DRIFT {
+        if since_hold >= DRIFT_AFTER && duration > 0.0 && position < duration - HOLD_DRIFT {
             player.clear_end_hold();
             return false;
         }
         // Whatever this press does, the key has to go up before the next one counts.
         self.end_press_mark = ups;
+        tracing::debug!(target: "endhold", ?since_hold, ?since_press, held, position, duration, "forward press at the end");
         match seek_end::forward_press(waits, since_hold, since_press, held) {
             Press::Hold => {
                 player.touch_end_hold();
@@ -76,6 +81,25 @@ impl App {
         crate::windows::each_other_app(|app| app.sync_end_hint());
     }
 
+    /// Tells the window to sweep the ring for the hold in front, once per hold. The offset goes
+    /// first and the counter last, since the window starts the sweep when the counter moves.
+    fn sync_end_ring(&mut self, ring: Option<seek_end::Ring>) {
+        let ui = self.ui();
+        let Some(ring) = ring else {
+            self.end_ring_key = None;
+            ui.set_end_ring_ms(0);
+            return;
+        };
+        let key = self.tab().player().map(|p| (self.tab().id, p.end_holds()));
+        ui.set_end_ring_offset_ms(ring.offset_ms);
+        ui.set_end_ring_ms(ring.total_ms);
+        if key != self.end_ring_key {
+            self.end_ring_key = key;
+            self.end_ring_seq = self.end_ring_seq.wrapping_add(1);
+            ui.set_end_ring_seq(self.end_ring_seq);
+        }
+    }
+
     /// The queue first, then the next video of the folder or playlist, like Shift+N.
     fn advance_from_end(&mut self) {
         if !self.queue.is_empty() {
@@ -97,13 +121,16 @@ impl App {
         }
         let mut text = slint::SharedString::default();
         let mut again = None;
+        let mut ring = None;
         if let (Some(waits), false) = (waits, self.showing_home)
             && let Some((since_hold, since_press)) =
                 self.tab().player().and_then(|p| p.end_hold_times())
         {
             let ui = self.ui();
             let strings = ui.global::<Strings>();
-            text = if !self.queue.is_empty() || self.sibling_ends().1 {
+            let has_next = !self.queue.is_empty() || self.sibling_ends().1;
+            ring = seek_end::ring(Some(waits), since_hold, has_next);
+            text = if has_next {
                 match seek_end::hint(waits, since_hold, since_press) {
                     Hint::Wait => {
                         let left = waits.hold.saturating_sub(since_hold);
@@ -116,6 +143,7 @@ impl App {
                 strings.get_end_hint_last()
             };
         }
+        self.sync_end_ring(ring);
         let ui = self.ui();
         if ui.get_end_hint() != text {
             ui.set_end_hint(text);
