@@ -548,11 +548,7 @@ impl App {
                     item(MenuAction::OpenFolder),
                     item(MenuAction::OpenFolderNewTab),
                 ];
-                if self.is_saved_folder(&dir) {
-                    items.push(item(MenuAction::UnsaveFolder));
-                } else {
-                    items.push(item(MenuAction::SaveFolder));
-                }
+                items.push(item(self.save_toggle(&dir)));
                 items.push(after_line(MenuAction::CopyPath));
                 items.push(item(MenuAction::Reveal));
                 items
@@ -563,11 +559,7 @@ impl App {
                     item(MenuAction::OpenDevice),
                     item(MenuAction::OpenFolderNewTab),
                 ];
-                if self.is_saved_folder(&dir) {
-                    items.push(item(MenuAction::UnsaveFolder));
-                } else {
-                    items.push(item(MenuAction::SaveFolder));
-                }
+                items.push(item(self.save_toggle(&dir)));
                 items.push(after_line(MenuAction::Reveal));
                 items.push(item(MenuAction::CopyPath));
                 items.push(after_line(MenuAction::Eject));
@@ -632,6 +624,15 @@ impl App {
                 items.push(divided(MenuAction::AddFolderMore, dirs.is_empty()));
                 items
             }
+        }
+    }
+
+    /// The row that saves the folder to the sidebar, or takes it out when it is there.
+    fn save_toggle(&self, dir: &Path) -> MenuAction {
+        if self.is_saved_folder(dir) {
+            MenuAction::UnsaveFolder
+        } else {
+            MenuAction::SaveFolder
         }
     }
 

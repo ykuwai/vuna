@@ -3,6 +3,7 @@
 // with the edit, and for the photos picked on a page. Rust (`edit_host/export.rs`) works out the
 // sizes and the estimate and does the saving; this file draws the choices.
 
+import { SmallHeading } from "pageparts.slint";
 import { Theme } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
 import { Chip, PillButton, PillKind } from "buttons.slint";
@@ -56,12 +57,6 @@ export global PhotoExportState {
     callback save();
     callback reveal();
     callback poll();
-}
-
-component SheetHeading inherits Text {
-    color: Theme.text-muted;
-    font-size: Theme.font-small;
-    font-weight: 600;
 }
 
 // A box and its words.
@@ -171,7 +166,7 @@ export component PhotoExportSheet inherits ModalSheet {
             // ---- the size ----
             VerticalLayout {
                 spacing: Theme.gap-s;
-                SheetHeading {
+                SmallHeading {
                     text: @tr("Size");
                 }
                 HorizontalLayout {
@@ -264,7 +259,7 @@ export component PhotoExportSheet inherits ModalSheet {
             // ---- the file ----
             VerticalLayout {
                 spacing: Theme.gap-s;
-                SheetHeading {
+                SmallHeading {
                     text: @tr("File type");
                 }
                 HorizontalLayout {
@@ -383,7 +378,7 @@ export component PhotoExportSheet inherits ModalSheet {
             // ---- what the file carries ----
             VerticalLayout {
                 spacing: 0px;
-                SheetHeading {
+                SmallHeading {
                     text: @tr("Information in the file");
                 }
                 CheckRow {

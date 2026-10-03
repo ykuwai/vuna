@@ -4,6 +4,7 @@
 // the top of the window, as the tips are, so no panel clips it.
 
 import { Theme } from "theme.slint";
+import { PopupSurface } from "menuparts.slint";
 import { Icon, Icons, KindIcon } from "icons.slint";
 
 export global TabCard {
@@ -87,7 +88,7 @@ export component TabCardLayer inherits Rectangle {
         }
     }
 
-    card := Rectangle {
+    card := PopupSurface {
         property <length> w: 248px;
         property <bool> video: TabCard.kind == 0;
         property <length> pic-h: self.w * (1 / max(0.5, TabCard.aspect));
@@ -96,11 +97,7 @@ export component TabCardLayer inherits Rectangle {
         x: TabCard.beside ? max(6px, min(TabCard.ax + TabCard.aw + 6px, root.width - self.w - 6px)) : max(6px, min(TabCard.ax + TabCard.aw / 2 - self.w / 2, root.width - self.w - 6px));
         y: TabCard.beside ? max(6px, min(TabCard.ay - 8px, root.height - self.height - 6px)) : min(TabCard.ay + TabCard.ah + 6px, root.height - self.height - 6px);
         border-radius: Theme.radius-card;
-        background: Theme.menu;
-        border-width: 1px;
-        border-color: Theme.menu-border;
         drop-shadow-blur: 18px;
-        drop-shadow-color: Theme.shadow;
         opacity: TabCard.shown && TabCard.ready && !root.blocked ? 1 : 0;
         animate opacity { duration: Theme.quick; }
         visible: self.opacity > 0;

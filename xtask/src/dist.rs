@@ -10,9 +10,18 @@ use anyhow::{Context, Result, bail};
 use crate::libmpv;
 use crate::util::{self, repo_root};
 
+/// Where cargo puts the build: `CARGO_TARGET_DIR` when set (a relative one is relative to the
+/// repo root, where the build runs), else `target/` in the repo.
+fn target_dir(root: &Path, env: Option<std::ffi::OsString>) -> PathBuf {
+    match env {
+        Some(dir) if !dir.is_empty() => root.join(dir),
+        _ => root.join("target"),
+    }
+}
+
 /// The files that make a runnable vuna, as (source, name inside dist/).
 fn payload(root: &Path, windows: bool) -> Vec<(PathBuf, &'static str)> {
-    let release = root.join("target").join("release");
+    let release = target_dir(root, std::env::var_os("CARGO_TARGET_DIR")).join("release");
     if windows {
         vec![
             (release.join("vuna.exe"), "vuna.exe"),
@@ -162,6 +171,15 @@ mod tests {
         assert!(prepare(&dist).is_err());
         assert!(dist.is_file());
         let _ = fs::remove_dir_all(&base);
+    }
+
+    #[test]
+    fn target_dir_follows_the_environment() {
+        let root = Path::new("/r");
+        assert_eq!(target_dir(root, None), Path::new("/r/target"));
+        assert_eq!(target_dir(root, Some("".into())), Path::new("/r/target"));
+        assert_eq!(target_dir(root, Some("out".into())), Path::new("/r/out"));
+        assert_eq!(target_dir(root, Some("/abs".into())), Path::new("/abs"));
     }
 
     #[test]

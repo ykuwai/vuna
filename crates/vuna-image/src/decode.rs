@@ -163,14 +163,14 @@ pub(crate) struct Raster {
 }
 
 impl Raster {
-    pub fn rgb(data: Vec<u8>) -> Self {
+    pub(crate) fn rgb(data: Vec<u8>) -> Self {
         Self {
             data,
             channels: Channels::Rgb,
         }
     }
 
-    pub fn rgba(data: Vec<u8>) -> Self {
+    pub(crate) fn rgba(data: Vec<u8>) -> Self {
         Self {
             data,
             channels: Channels::Rgba { transparent: true },

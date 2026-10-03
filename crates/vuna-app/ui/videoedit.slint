@@ -4,6 +4,7 @@
 // in the plan; the file itself is never changed.
 
 import { Theme, Ease } from "theme.slint";
+import { PopupSurface } from "menuparts.slint";
 import { Icon, Icons } from "icons.slint";
 import { Tip, KeyHints } from "tip.slint";
 import { ClickArea, PillButton, PillKind, RoundIconButton } from "buttons.slint";
@@ -303,7 +304,7 @@ component PartLabel inherits Rectangle {
     background: root.used ? Theme.accent : #000000b8;
     label := Text {
         text: root.text;
-        color: root.used ? Theme.on-accent : #ffffff;
+        color: root.used ? Theme.on-accent : Theme.over-fg;
         font-size: Theme.font-caption;
         font-weight: 600;
         vertical-alignment: center;
@@ -312,17 +313,11 @@ component PartLabel inherits Rectangle {
 }
 
 // The sheet over the band's right end: how exact the cuts are, then progress and the result.
-component ExportSheet inherits Rectangle {
+component ExportSheet inherits PopupSurface {
     callback focus-keys;
     width: 384px;
     height: body.preferred-height;
-    border-radius: Theme.radius-popup;
-    background: Theme.menu;
-    border-width: 1px;
-    border-color: Theme.menu-border;
-    drop-shadow-blur: Theme.shadow-blur-menu;
     drop-shadow-offset-y: 6px;
-    drop-shadow-color: Theme.shadow;
 
     function size-text(mb: float) -> string {
         if mb < 1 {
@@ -832,7 +827,7 @@ component EditStrip inherits Rectangle {
             width: 24px;
             height: 96px;
             source: Icons.hatch;
-            colorize: #ffffff2e;
+            colorize: Theme.over-pressed;
         }
         if parent.width >= 100px: PartLabel {
             x: 6px;

@@ -2484,10 +2484,6 @@ msgid "Hide photo names"
 msgstr "写真のファイル名を隠す"
 
 msgctxt "FolderPage"
-msgid "Names"
-msgstr "名前"
-
-msgctxt "FolderPage"
 msgid "Show everything"
 msgstr "すべて表示"
 
@@ -2958,10 +2954,6 @@ msgstr "再生"
 msgctxt "Preferences"
 msgid "Photos"
 msgstr "写真"
-
-msgctxt "Preferences"
-msgid "Library and folders"
-msgstr "ライブラリとフォルダ"
 
 msgctxt "Preferences"
 msgid "AI assistants"
@@ -3755,10 +3747,6 @@ msgctxt "IntervalButton"
 msgid "Time per photo"
 msgstr "1 枚の表示時間"
 
-msgctxt "IntervalRow"
-msgid "{} seconds"
-msgstr "{} 秒"
-
 msgctxt "PhotoView"
 msgid "Start the slideshow"
 msgstr "スライドショーを開始"
@@ -4335,14 +4323,6 @@ msgctxt "AdjustPanel"
 msgid "Reset the adjustments"
 msgstr "調整を戻す"
 
-msgctxt "EditEntryButton"
-msgid "Edit"
-msgstr "編集"
-
-msgctxt "EditEntryButton"
-msgid "Edit this photo"
-msgstr "この写真を編集"
-
 msgctxt "PhotoEditor"
 msgid "This photo cannot be opened for editing."
 msgstr "この写真は編集用に開けません。"
@@ -4686,6 +4666,7 @@ msgstr "再生"
 msgctxt "PhotoView"
 msgid "Pause"
 msgstr "一時停止"
+
 msgctxt "Preferences"
 msgid "Stop at the end of a video"
 msgstr "動画の終わりで止まる"

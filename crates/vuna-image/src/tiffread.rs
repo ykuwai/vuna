@@ -22,7 +22,7 @@ const MAX_ENTRIES: usize = 1024;
 
 impl<'a> Tiff<'a> {
     /// A classic TIFF header (`II*\0` or `MM\0*`). BigTIFF is not handled.
-    pub fn parse(data: &'a [u8]) -> Option<Self> {
+    pub(crate) fn parse(data: &'a [u8]) -> Option<Self> {
         let le = match data.get(..4)? {
             [b'I', b'I', 42, 0] => true,
             [b'M', b'M', 0, 42] => false,
@@ -32,11 +32,11 @@ impl<'a> Tiff<'a> {
     }
 
     /// A reader over data that has no TIFF header of its own (a MakerNote).
-    pub fn headerless(data: &'a [u8], le: bool) -> Self {
+    pub(crate) fn headerless(data: &'a [u8], le: bool) -> Self {
         Self { data, le }
     }
 
-    pub fn u16(&self, pos: usize) -> Option<u16> {
+    pub(crate) fn u16(&self, pos: usize) -> Option<u16> {
         let b: [u8; 2] = self.data.get(pos..pos.checked_add(2)?)?.try_into().ok()?;
         Some(if self.le {
             u16::from_le_bytes(b)
@@ -45,7 +45,7 @@ impl<'a> Tiff<'a> {
         })
     }
 
-    pub fn u32(&self, pos: usize) -> Option<u32> {
+    pub(crate) fn u32(&self, pos: usize) -> Option<u32> {
         let b: [u8; 4] = self.data.get(pos..pos.checked_add(4)?)?.try_into().ok()?;
         Some(if self.le {
             u32::from_le_bytes(b)
@@ -54,11 +54,11 @@ impl<'a> Tiff<'a> {
         })
     }
 
-    pub fn ifd0(&self) -> Option<usize> {
+    pub(crate) fn ifd0(&self) -> Option<usize> {
         usize::try_from(self.u32(4)?).ok()
     }
 
-    pub fn entries(&self, ifd: usize) -> Vec<Entry> {
+    pub(crate) fn entries(&self, ifd: usize) -> Vec<Entry> {
         let Some(count) = self.u16(ifd) else {
             return Vec::new();
         };
@@ -81,13 +81,13 @@ impl<'a> Tiff<'a> {
     }
 
     /// The offset of the IFD that follows `ifd`, if any.
-    pub fn next_ifd(&self, ifd: usize) -> Option<usize> {
+    pub(crate) fn next_ifd(&self, ifd: usize) -> Option<usize> {
         let count = usize::from(self.u16(ifd)?).min(MAX_ENTRIES);
         let off = usize::try_from(self.u32(ifd + 2 + count * 12)?).ok()?;
         (off != 0).then_some(off)
     }
 
-    pub fn find(&self, ifd: usize, tag: u16) -> Option<Entry> {
+    pub(crate) fn find(&self, ifd: usize, tag: u16) -> Option<Entry> {
         self.entries(ifd).into_iter().find(|e| e.tag == tag)
     }
 
@@ -102,7 +102,7 @@ impl<'a> Tiff<'a> {
     }
 
     /// The bytes of the entry's value, inline or at its offset.
-    pub fn bytes(&self, e: &Entry) -> Option<&'a [u8]> {
+    pub(crate) fn bytes(&self, e: &Entry) -> Option<&'a [u8]> {
         let len = Self::type_size(e.typ)?.checked_mul(usize::try_from(e.count).ok()?)?;
         if len <= 4 {
             self.data.get(e.value_pos..e.value_pos + len)
@@ -113,7 +113,7 @@ impl<'a> Tiff<'a> {
     }
 
     /// The first value of a SHORT or LONG entry.
-    pub fn first_uint(&self, e: &Entry) -> Option<u32> {
+    pub(crate) fn first_uint(&self, e: &Entry) -> Option<u32> {
         match e.typ {
             3 => self.u16(e.value_pos).map(u32::from),
             4 => self.u32(e.value_pos),
@@ -121,7 +121,7 @@ impl<'a> Tiff<'a> {
         }
     }
 
-    pub fn ascii(&self, e: &Entry) -> Option<String> {
+    pub(crate) fn ascii(&self, e: &Entry) -> Option<String> {
         if e.typ != 2 {
             return None;
         }

@@ -40,6 +40,15 @@ dbg_macro = "warn"
 i-slint-backend-winit = { path = "third_party/i-slint-backend-winit" }
 
 [profile.release]
-lto = "thin"
+lto = "fat"
 codegen-units = 1
+strip = true
+
+# The Slint generated code (about a third of .text) and the app glue are not hot paths: the
+# renderer, text shaping and the image codecs are dependencies and keep opt-level 3. Optimising
+# only vuna-app for size takes the binary from 58.6 to 55.9 MiB (opt-level "s" gives 48.1 MiB but
+# the app crate also holds the big-folder layout and sorting, so it keeps level 2 for speed). A package override does not
+# inherit `strip`, so it is repeated here (the binary is vuna-app's).
+[profile.release.package.vuna-app]
+opt-level = 2
 strip = true

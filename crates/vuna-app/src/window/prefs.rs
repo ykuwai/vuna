@@ -72,11 +72,9 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>, shared: &Rc<Shared>) 
         prefs::update(&p, |p| p.frame_subtitles_off = !on);
         windows::each_ui(|ui| ui.global::<crate::FrameOptions>().set_subtitles(on));
     });
-    let a = app.clone();
-    ui.on_toggle_autoplay(move || {
-        let mut app = a.borrow_mut();
-        let on = !app.autoplay_on();
-        app.set_autoplay(on);
+    on!(app, ui.on_toggle_autoplay, |a| {
+        let on = !a.autoplay_on();
+        a.set_autoplay(on);
     });
     if !prefs.borrow().settings_category.is_empty() {
         ui.set_prefs_category(prefs.borrow().settings_category.as_str().into());
@@ -98,21 +96,17 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>, shared: &Rc<Shared>) 
     on!(app, ui.on_set_tabs_left, |a, left| a.set_tabs_left(left));
     on!(app, ui.on_toggle_tab_col, |a| a.toggle_tab_column());
     ui.set_tidy_folders(!prefs.borrow().tidy_folders_off);
-    let a = app.clone();
-    ui.on_toggle_tidy_folders(move || {
-        let mut app = a.borrow_mut();
-        let on = !app.tidy_folders();
-        app.set_tidy_folders(on);
+    on!(app, ui.on_toggle_tidy_folders, |a| {
+        let on = !a.tidy_folders();
+        a.set_tidy_folders(on);
     });
     ui.set_photo_in_tab(prefs.borrow().photo_in_tab);
     on!(app, ui.on_set_photo_in_tab, |a, in_tab| a
         .set_photo_in_tab(in_tab));
     ui.set_photo_names(prefs.borrow().photo_names);
-    let a = app.clone();
-    ui.on_toggle_photo_names(move || {
-        let mut app = a.borrow_mut();
-        let on = !app.photo_names();
-        app.set_photo_names(on);
+    on!(app, ui.on_toggle_photo_names, |a| {
+        let on = !a.photo_names();
+        a.set_photo_names(on);
     });
     let a = app.clone();
     ui.on_panel_reorder(move |list, from, to| {

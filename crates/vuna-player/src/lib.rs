@@ -9,6 +9,8 @@ mod probe;
 mod render;
 mod scene;
 mod sw_core;
+#[cfg(test)]
+mod test_data;
 mod thumbnail;
 
 pub use frame::Frame;

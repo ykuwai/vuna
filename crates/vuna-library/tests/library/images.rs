@@ -30,6 +30,23 @@ fn names(entries: &[ImageEntry]) -> Vec<String> {
         .collect()
 }
 
+/// What a worker does: fingerprints up to `limit` pending photos and resolves them. Returns how
+/// many were resolved.
+fn fill_pending_fingerprints(lib: &Library, limit: usize) -> usize {
+    let mut done = 0;
+    for pending in lib.pending_fingerprints(limit).unwrap() {
+        let Ok(real) = vuna_library::fingerprint(&pending.path) else {
+            continue;
+        };
+        match lib.resolve_fingerprint(&pending.media, &real) {
+            Ok(()) => done += 1,
+            Err(vuna_library::Error::NotFound) => {}
+            Err(e) => panic!("{e}"),
+        }
+    }
+    done
+}
+
 /// A real file, so `record_view_image` can stat it.
 fn photo(dir: &Path, name: &str, len: usize) -> PathBuf {
     let path = dir.join(name);
@@ -97,14 +114,6 @@ fn scan_round_trip_and_validity() {
             .unwrap()
             .len(),
         1
-    );
-
-    lib.forget_image_scan(Path::new("/p/a.jpg")).unwrap();
-    lib.forget_image_scan(Path::new("/p/a.jpg")).unwrap();
-    assert!(
-        lib.images_in_folder(Path::new("/p"), ImageOrder::NewestFirst)
-            .unwrap()
-            .is_empty()
     );
 }
 
@@ -212,54 +221,6 @@ fn folder_listing_orders_by_date_with_missing_dates_by_mtime() {
             (PathBuf::from("/q"), 1)
         ]
     );
-}
-
-#[test]
-fn search_images_by_file_name() {
-    let (_dir, lib) = open_temp();
-    lib.upsert_image_scans(&[
-        entry("/Holiday/IMG_0001.JPG", 1, 1, Some(10)),
-        entry("/Holiday/beach.png", 1, 1, Some(20)),
-        entry("/img_folder/other.png", 1, 1, Some(30)),
-    ])
-    .unwrap();
-    let hits = lib
-        .search_images(" img_ ", ImageOrder::NewestFirst, 10)
-        .unwrap();
-    // The folder name does not match, only file names do.
-    assert_eq!(names(&hits), ["IMG_0001.JPG"]);
-    assert_eq!(
-        names(
-            &lib.search_images("PNG", ImageOrder::NewestFirst, 10)
-                .unwrap()
-        ),
-        ["other.png", "beach.png"]
-    );
-    assert!(
-        lib.search_images("  ", ImageOrder::NewestFirst, 10)
-            .unwrap()
-            .is_empty()
-    );
-    assert_eq!(
-        lib.search_images("png", ImageOrder::OldestFirst, 1)
-            .unwrap()
-            .len(),
-        1
-    );
-}
-
-#[test]
-fn live_photo_identifier_lookup() {
-    let (_dir, lib) = open_temp();
-    let mut a = entry("/p/a.heic", 1, 1, None);
-    a.meta.content_identifier = Some("ID-1".into());
-    lib.upsert_image_scans(&[a, entry("/p/b.jpg", 1, 1, None)])
-        .unwrap();
-    assert_eq!(
-        names(&lib.images_with_content_identifier("ID-1").unwrap()),
-        ["a.heic"]
-    );
-    assert!(lib.images_with_content_identifier("").unwrap().is_empty());
 }
 
 #[test]
@@ -482,7 +443,7 @@ fn resolving_a_fingerprint_moves_everything_onto_the_real_id() {
     assert_eq!(pending.len(), 1);
     assert_eq!((&pending[0].media, &pending[0].path), (&prov, &p));
 
-    assert_eq!(lib.fill_pending_fingerprints(10).unwrap(), 1);
+    assert_eq!(fill_pending_fingerprints(&lib, 10), 1);
     let real = vuna_library::fingerprint(&p).unwrap();
     assert!(!lib.is_provisional(&real).unwrap());
     assert!(!lib.is_provisional(&prov).unwrap());
@@ -687,19 +648,10 @@ fn scale_20000_photos_list_a_folder_quickly() {
         5_000
     );
     let count = t.elapsed();
-    let t = Instant::now();
-    let hits = lib
-        .search_images("img_0001", ImageOrder::NewestFirst, 100)
-        .unwrap();
-    let search = t.elapsed();
-    assert_eq!(hits.len(), 4 * 10);
-    eprintln!(
-        "20000 photos: write {write:?}, list 5000 {best:?}, count {count:?}, search {search:?}"
-    );
+    eprintln!("20000 photos: write {write:?}, list 5000 {best:?}, count {count:?}");
     // Generous bounds (a loaded machine, a debug build); the measured values are far lower.
     assert!(best.as_millis() < 100, "listing took {best:?}");
     assert!(count.as_millis() < 100, "count took {count:?}");
-    assert!(search.as_millis() < 1000, "search took {search:?}");
     assert!(write.as_secs() < 20, "write took {write:?}");
 }
 
@@ -745,7 +697,7 @@ fn concurrent_scans_views_and_listings() {
         let lib = Arc::clone(&lib);
         std::thread::spawn(move || {
             for _ in 0..10 {
-                lib.fill_pending_fingerprints(5).unwrap();
+                fill_pending_fingerprints(&lib, 5);
             }
         })
     };
