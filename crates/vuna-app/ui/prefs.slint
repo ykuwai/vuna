@@ -946,8 +946,8 @@ export component Preferences inherits ModalSheet {
                         if root.shown == "photos": VerticalLayout {
                             spacing: Theme.gap-xl;
                             ToggleRow {
-                                heading: @tr("Show file names under photos");
-                                note: @tr("Off, a photo shows its name only while you point at it.");
+                                heading: @tr("Show file names under photos and videos");
+                                note: @tr("Off, a photo or a video shows its name only while you point at it. A folder of videos alone always shows them.");
                                 on: root.photo-names;
                                 toggled => {
                                     root.toggle-photo-names();

@@ -259,6 +259,7 @@ pub fn order(sort: FolderSort, keys: &[Keys]) -> Vec<usize> {
     let mut at: Vec<usize> = (0..keys.len()).collect();
     match sort {
         FolderSort::Name | FolderSort::Shuffle => {}
+        FolderSort::NameDesc => at.reverse(),
         FolderSort::Newest => at.sort_by_key(|&i| std::cmp::Reverse(keys[i].mtime_ns)),
         FolderSort::Oldest => at.sort_by_key(|&i| keys[i].mtime_ns),
         // What has no date taken goes by its modification time, like the folder page's own.
@@ -269,7 +270,19 @@ pub fn order(sort: FolderSort, keys: &[Keys]) -> Vec<usize> {
                     .unwrap_or_else(|| keys[i].mtime_ns.div_euclid(1_000_000_000)),
             )
         }),
+        FolderSort::TakenOldest => at.sort_by_key(|&i| {
+            keys[i]
+                .taken
+                .unwrap_or_else(|| keys[i].mtime_ns.div_euclid(1_000_000_000))
+        }),
         FolderSort::Size => at.sort_by_key(|&i| std::cmp::Reverse(keys[i].size)),
+        FolderSort::SizeAsc => at.sort_by_key(|&i| keys[i].size),
+        FolderSort::LengthAsc => at.sort_by(|&a, &b| match (keys[a].duration, keys[b].duration) {
+            (Some(x), Some(y)) => x.total_cmp(&y),
+            (Some(_), None) => Ordering::Less,
+            (None, Some(_)) => Ordering::Greater,
+            (None, None) => Ordering::Equal,
+        }),
         FolderSort::Length => at.sort_by(|&a, &b| match (keys[a].duration, keys[b].duration) {
             (Some(x), Some(y)) => y.total_cmp(&x),
             (Some(_), None) => Ordering::Less,
@@ -594,6 +607,12 @@ mod tests {
         assert_eq!(order(FolderSort::Taken, &keys), [3, 2, 0, 1]);
         // Longest first, unknown lengths last in the listing's order.
         assert_eq!(order(FolderSort::Length, &keys), [2, 1, 0, 3]);
+        // The other directions of the same criteria.
+        assert_eq!(order(FolderSort::NameDesc, &keys), [3, 2, 1, 0]);
+        assert_eq!(order(FolderSort::SizeAsc, &keys), [1, 3, 0, 2]);
+        assert_eq!(order(FolderSort::TakenOldest, &keys), [1, 0, 2, 3]);
+        // Shortest first, unknown lengths still last.
+        assert_eq!(order(FolderSort::LengthAsc, &keys), [1, 2, 0, 3]);
     }
 
     #[test]

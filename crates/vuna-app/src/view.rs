@@ -8,6 +8,7 @@ pub(crate) mod devices;
 mod home_page;
 mod panel;
 pub(crate) mod photo_grid;
+pub(crate) mod return_focus;
 pub(crate) mod tabs;
 mod tracks;
 
@@ -71,6 +72,11 @@ pub struct Cache {
     pub thumb_images: RefCell<ImageCache>,
     /// A scroll position to give the page once its data is in (see `home_page::apply_pending_scroll`).
     pub pending_scroll: Cell<Option<f32>>,
+    /// The video that was playing when its tab gave way to a folder page: the card to mark when
+    /// the page is back, and when the layout is settled enough to look for it (see
+    /// `return_focus`).
+    pub return_focus: RefCell<Option<PathBuf>>,
+    pub return_focus_at: Cell<Option<std::time::Instant>>,
     /// The pictures of the photo cards and where they go (see `photo_grid`).
     pub photos: RefCell<photo_grid::PhotoView>,
 }
@@ -102,6 +108,7 @@ pub fn sync(app: &App) {
     home_page::sync_history(app);
     photo_grid::sync_photos(app);
     home_page::apply_pending_scroll(app);
+    return_focus::apply(app);
     home_page::sync_tree(app);
     devices::sync_devices(app);
     devices::sync_page_device(app);

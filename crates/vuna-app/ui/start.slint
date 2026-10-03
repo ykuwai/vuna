@@ -186,9 +186,15 @@ export component StartScreen inherits Rectangle {
         root.restore();
         root.restoring = true;
     }
+    // The place asked for, before the content is known to be tall enough: not held back by what
+    // has been laid out so far, which would show the top of the page for a moment. The timer
+    // below puts it inside the page for good.
+    function restore-early() {
+        flick.content-y = min(0px, root.restore-y);
+    }
     init => {
         if root.restore-serial > 0 {
-            root.restore();
+            root.restore-early();
             root.restoring = true;
         }
     }
@@ -231,11 +237,22 @@ export component StartScreen inherits Rectangle {
             interactive: false;
             content-height: page-col.preferred-height;
             animate content-y { duration: root.gliding ? 180ms : 0ms; easing: Ease.standard; }
+            // While a page that was put back is waiting for its content, the place asked for is
+            // taken again as soon as the content is tall enough, not a moment later: the page
+            // never shows its top first and then jumps.
             changed viewport-height => {
-                root.keep-in-range();
+                if root.restoring {
+                    root.restore-early();
+                } else {
+                    root.keep-in-range();
+                }
             }
             changed height => {
-                root.keep-in-range();
+                if root.restoring {
+                    root.restore-early();
+                } else {
+                    root.keep-in-range();
+                }
             }
             page-col := VerticalLayout {
                 padding: 28px;
@@ -264,10 +281,15 @@ export component StartScreen inherits Rectangle {
                         overflow: elide;
                     }
                     // History: a quiet "clear all", confirmed in place.
-                    if root.page == 1 && root.page-videos.length > 0 && !root.confirm-clear: LinkButton {
-                        text: @tr("Clear all history");
-                        clicked => {
-                            root.confirm-clear = true;
+                    // In a layout of its own so it sits level with the heading, not at the top of the
+                    // row, where its height (shorter than the row's) would leave it.
+                    if root.page == 1 && root.page-videos.length > 0 && !root.confirm-clear: VerticalLayout {
+                        alignment: center;
+                        LinkButton {
+                            text: @tr("Clear all history");
+                            clicked => {
+                                root.confirm-clear = true;
+                            }
                         }
                     }
                     if root.page == 1 && root.confirm-clear: HorizontalLayout {
@@ -594,8 +616,9 @@ export component StartScreen inherits Rectangle {
     if root.page == 2 && FilterState.folder-sort-open: FolderSortOverlay {
         width: root.width;
         height: root.height;
-        current: root.folder-base-sort;
-        options: root.folder-kinds == 1 ? [0, 1, 4, 2, 3] : root.folder-kinds == 2 ? [0, 1, 4, 2, 6] : [0, 1, 4, 2, 3, 6];
+        // No row is marked while Shuffle is on.
+        current: root.folder-sort == 5 ? -1 : root.folder-base-sort;
+        options: root.folder-kinds == 1 ? [0, 1, 2, 3] : root.folder-kinds == 2 ? [0, 1, 2, 6] : [0, 1, 2, 3, 6];
         picked(i) => {
             root.sort-folder(i);
         }

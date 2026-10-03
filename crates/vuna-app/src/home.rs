@@ -126,11 +126,54 @@ pub enum FolderSort {
     /// modification time without one; videos go by the modification time. The chip exists only
     /// where photos are shown.
     Taken,
+    /// The four below are the other directions of Name, Size, Length and Taken. Each
+    /// criterion is one entry of the order menu with a direction; the saved value stays one
+    /// name, so the seven names above keep their meaning (an old value is read as it was).
+    /// Natural order reversed, "ep10" before "ep2".
+    NameDesc,
+    /// Smallest first.
+    SizeAsc,
+    /// Shortest first; videos whose length vuna doesn't know yet still go last.
+    LengthAsc,
+    /// Date taken, oldest first.
+    TakenOldest,
+}
+
+/// What an order sorts by, apart from which way.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum SortKey {
+    Name,
+    /// The modification time.
+    Date,
+    Size,
+    Length,
+    /// The date taken.
+    Taken,
+    Shuffle,
+}
+
+/// Which way an order runs. Ascending is the way the words read, A to Z, smallest, shortest,
+/// oldest.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum SortDir {
+    Ascending,
+    Descending,
+}
+
+impl SortKey {
+    /// The way a criterion runs when it is first picked: names A to Z, everything else the
+    /// biggest, longest or newest first.
+    pub fn first_direction(self) -> SortDir {
+        match self {
+            SortKey::Name | SortKey::Shuffle => SortDir::Ascending,
+            _ => SortDir::Descending,
+        }
+    }
 }
 
 impl FolderSort {
     /// In the order of the chips on the folder page.
-    pub const ALL: [FolderSort; 7] = [
+    pub const ALL: [FolderSort; 11] = [
         FolderSort::Name,
         FolderSort::Newest,
         FolderSort::Size,
@@ -138,15 +181,98 @@ impl FolderSort {
         FolderSort::Oldest,
         FolderSort::Shuffle,
         FolderSort::Taken,
+        FolderSort::NameDesc,
+        FolderSort::SizeAsc,
+        FolderSort::LengthAsc,
+        FolderSort::TakenOldest,
     ];
 
-    /// The sort a page of `kinds` really uses. Date taken means the newest first for videos,
-    /// so where there are no photos it is that order, and a page of photos has no lengths to
-    /// order by, so there it is the newest first too (their options are not offered there).
+    /// The criterion and the direction this order is made of. Shuffle has no direction that
+    /// means anything; it counts as ascending.
+    pub fn parts(self) -> (SortKey, SortDir) {
+        use SortDir::{Ascending as Up, Descending as Down};
+        match self {
+            FolderSort::Name => (SortKey::Name, Up),
+            FolderSort::NameDesc => (SortKey::Name, Down),
+            FolderSort::Newest => (SortKey::Date, Down),
+            FolderSort::Oldest => (SortKey::Date, Up),
+            FolderSort::Size => (SortKey::Size, Down),
+            FolderSort::SizeAsc => (SortKey::Size, Up),
+            FolderSort::Length => (SortKey::Length, Down),
+            FolderSort::LengthAsc => (SortKey::Length, Up),
+            FolderSort::Taken => (SortKey::Taken, Down),
+            FolderSort::TakenOldest => (SortKey::Taken, Up),
+            FolderSort::Shuffle => (SortKey::Shuffle, Up),
+        }
+    }
+
+    /// The order of `key` running `dir`.
+    pub fn from_parts(key: SortKey, dir: SortDir) -> FolderSort {
+        use SortDir::{Ascending as Up, Descending as Down};
+        match (key, dir) {
+            (SortKey::Name, Up) => FolderSort::Name,
+            (SortKey::Name, Down) => FolderSort::NameDesc,
+            (SortKey::Date, Down) => FolderSort::Newest,
+            (SortKey::Date, Up) => FolderSort::Oldest,
+            (SortKey::Size, Down) => FolderSort::Size,
+            (SortKey::Size, Up) => FolderSort::SizeAsc,
+            (SortKey::Length, Down) => FolderSort::Length,
+            (SortKey::Length, Up) => FolderSort::LengthAsc,
+            (SortKey::Taken, Down) => FolderSort::Taken,
+            (SortKey::Taken, Up) => FolderSort::TakenOldest,
+            (SortKey::Shuffle, _) => FolderSort::Shuffle,
+        }
+    }
+
+    pub fn key(self) -> SortKey {
+        self.parts().0
+    }
+
+    /// The same criterion the other way round (Shuffle stays).
+    pub fn flipped(self) -> FolderSort {
+        let (key, dir) = self.parts();
+        let dir = match dir {
+            SortDir::Ascending => SortDir::Descending,
+            SortDir::Descending => SortDir::Ascending,
+        };
+        FolderSort::from_parts(key, dir)
+    }
+
+    /// The order a click on the menu row of `picked`'s criterion asks for, when `current` is the
+    /// order in effect: the row of the criterion in effect turns it round, any other row starts
+    /// its criterion the way it is first read (A to Z, newest, largest, longest).
+    pub fn after_click(current: FolderSort, picked: FolderSort) -> FolderSort {
+        let key = picked.key();
+        if key != current.key() {
+            FolderSort::from_parts(key, key.first_direction())
+        } else if picked == current {
+            current.flipped()
+        } else {
+            picked
+        }
+    }
+
+    /// [`after_click`](Self::after_click) for a page where Shuffle may be on: the menu then marks
+    /// no row, and a row of the criterion Shuffle replaced brings that order back as it was
+    /// (it is not turned round, as a click on the row in effect would).
+    pub fn after_menu(base: FolderSort, shuffled: bool, picked: FolderSort) -> FolderSort {
+        if shuffled && picked.key() == base.key() {
+            base
+        } else {
+            FolderSort::after_click(base, picked)
+        }
+    }
+
+    /// The sort a page of `kinds` really uses. Date taken means the modification date for
+    /// videos, so where there are no photos it is that order (same direction), and a page of
+    /// photos has no lengths to order by, so there it is the date (a length that runs short
+    /// first is oldest first; the options are not offered there).
     pub fn within(self, kinds: crate::folder::MediaKinds) -> FolderSort {
         match self {
             FolderSort::Taken if !kinds.has_images() => FolderSort::Newest,
+            FolderSort::TakenOldest if !kinds.has_images() => FolderSort::Oldest,
             FolderSort::Length if !kinds.has_videos() => FolderSort::Newest,
+            FolderSort::LengthAsc if !kinds.has_videos() => FolderSort::Oldest,
             other => other,
         }
     }
@@ -1109,7 +1235,7 @@ fn folder_videos(
             ..file_entry(p)
         })
         .collect();
-    if sort == FolderSort::Length {
+    if sort.key() == SortKey::Length {
         let lengths = crate::folder::KnownLengths::load(lib, dir);
         for e in &mut entries {
             e.duration = lengths.get(&e.path);
@@ -1267,7 +1393,7 @@ fn folder_entries(
     );
     // Both kinds in one natural name order, which is where each other sort starts from.
     entries.sort_by(|a, b| crate::folder::name_cmp(&a.path, &b.path));
-    if sort == FolderSort::Length {
+    if sort.key() == SortKey::Length {
         let lengths = crate::folder::KnownLengths::load(lib, dir);
         for e in entries.iter_mut().filter(|e| e.kind == EntryKind::Video) {
             e.duration = lengths.get(&e.path);
@@ -1661,8 +1787,94 @@ mod tests {
     }
 
     #[test]
+    fn every_order_is_a_criterion_and_a_direction_and_back() {
+        for sort in FolderSort::ALL {
+            let (key, dir) = sort.parts();
+            assert_eq!(FolderSort::from_parts(key, dir), sort, "{sort:?}");
+        }
+        // Each criterion has both directions, but for Shuffle.
+        for sort in FolderSort::ALL {
+            if sort != FolderSort::Shuffle {
+                assert_ne!(sort.flipped(), sort);
+                assert_eq!(sort.flipped().flipped(), sort);
+                assert_eq!(sort.flipped().key(), sort.key());
+            }
+        }
+        assert_eq!(FolderSort::Shuffle.flipped(), FolderSort::Shuffle);
+    }
+
+    #[test]
+    fn the_old_names_map_to_the_same_orders_as_before() {
+        use SortDir::{Ascending as Up, Descending as Down};
+        let read =
+            |name: &str| -> FolderSort { serde_json::from_str(&format!("\"{name}\"")).unwrap() };
+        assert_eq!(read("name").parts(), (SortKey::Name, Up));
+        assert_eq!(read("newest").parts(), (SortKey::Date, Down));
+        assert_eq!(read("oldest").parts(), (SortKey::Date, Up));
+        assert_eq!(read("size").parts(), (SortKey::Size, Down));
+        assert_eq!(read("length").parts(), (SortKey::Length, Down));
+        assert_eq!(read("taken").parts(), (SortKey::Taken, Down));
+        // The new ones are saved by their own names and read back.
+        for sort in [
+            FolderSort::NameDesc,
+            FolderSort::SizeAsc,
+            FolderSort::LengthAsc,
+            FolderSort::TakenOldest,
+        ] {
+            let json = serde_json::to_string(&sort).unwrap();
+            assert_eq!(serde_json::from_str::<FolderSort>(&json).unwrap(), sort);
+        }
+    }
+
+    #[test]
+    fn a_click_turns_the_order_in_effect_round_and_starts_any_other_the_usual_way() {
+        use FolderSort::*;
+        assert_eq!(FolderSort::after_click(Name, Name), NameDesc);
+        assert_eq!(FolderSort::after_click(NameDesc, NameDesc), Name);
+        assert_eq!(FolderSort::after_click(Newest, Newest), Oldest);
+        assert_eq!(FolderSort::after_click(Oldest, Oldest), Newest);
+        assert_eq!(FolderSort::after_click(Newest, Size), Size);
+        assert_eq!(FolderSort::after_click(SizeAsc, SizeAsc), Size);
+        // Whatever direction a row names, another criterion starts the usual way.
+        assert_eq!(FolderSort::after_click(Newest, SizeAsc), Size);
+        assert_eq!(FolderSort::after_click(Size, NameDesc), Name);
+        assert_eq!(SortKey::Name.first_direction(), SortDir::Ascending);
+        for key in [
+            SortKey::Date,
+            SortKey::Size,
+            SortKey::Length,
+            SortKey::Taken,
+        ] {
+            assert_eq!(key.first_direction(), SortDir::Descending);
+        }
+    }
+
+    #[test]
+    fn leaving_shuffle_by_the_menu_brings_the_picked_criterion_back() {
+        use FolderSort::*;
+        // Shuffle replaced "name Z to A": that row gives it back, not A to Z.
+        assert_eq!(FolderSort::after_menu(NameDesc, true, NameDesc), NameDesc);
+        assert_eq!(FolderSort::after_menu(NameDesc, true, Name), NameDesc);
+        // Another criterion starts the usual way.
+        assert_eq!(FolderSort::after_menu(NameDesc, true, Newest), Newest);
+        assert_eq!(FolderSort::after_menu(Name, true, Size), Size);
+        // Without Shuffle it is the plain click.
+        assert_eq!(FolderSort::after_menu(Newest, false, Newest), Oldest);
+    }
+
+    #[test]
+    fn a_page_without_photos_or_videos_keeps_the_direction_of_the_order_it_replaces() {
+        use crate::folder::MediaKinds;
+        use FolderSort::*;
+        assert_eq!(TakenOldest.within(MediaKinds::VIDEO), Oldest);
+        assert_eq!(LengthAsc.within(MediaKinds::IMAGE), Oldest);
+        assert_eq!(LengthAsc.within(MediaKinds::VIDEO), LengthAsc);
+        assert_eq!(NameDesc.within(MediaKinds::IMAGE), NameDesc);
+    }
+
+    #[test]
     fn the_sorts_keep_their_numbers_and_are_saved_by_name() {
-        assert_eq!(FolderSort::ALL.len(), 7);
+        assert_eq!(FolderSort::ALL.len(), 11);
         assert_eq!(FolderSort::ALL[0], FolderSort::Name);
         assert_eq!(FolderSort::ALL[4], FolderSort::Oldest);
         assert_eq!(FolderSort::ALL[5], FolderSort::Shuffle);

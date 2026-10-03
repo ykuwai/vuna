@@ -5,3 +5,12 @@
 export global ClickIntent {
     in-out property <bool> background;
 }
+
+// The card of the folder page that was playing last, marked with a quiet ring once the page is
+// shown again after its video tab. `index` is the card's row in the page's list; the ring
+// is there while `on`, and fades out when `on` goes off (a few seconds, a pointer on a card, a
+// click). Rust sets both.
+export global ListFocus {
+    in-out property <int> index: -1;
+    in-out property <bool> on;
+}

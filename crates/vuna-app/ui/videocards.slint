@@ -29,6 +29,10 @@ export component RecentCard inherits Rectangle {
     in property <bool> interactive: true;
     // The shape of the picture (width over height): the thumbnail of a portrait video is narrow.
     in property <float> thumb-aspect: 16 / 9;
+    // The title and details under the picture. Without them the card is only the picture, and
+    // its title comes up over the foot of it while the pointer is on it (the folder page when
+    // file names are not shown).
+    in property <bool> show-text: true;
     callback drag(length, length);
     callback drop;
     property <bool> dragging;
@@ -206,6 +210,45 @@ export component RecentCard inherits Rectangle {
             x: 8px;
             y: parent.height - self.height - 10px;
         }
+        // The title over the foot of the picture, leaving room for the length at the right. A
+        // title being changed has its field here instead.
+        if !root.show-text && !root.renaming: Rectangle {
+            y: parent.height - self.height;
+            height: 48px;
+            background: @linear-gradient(180deg, transparent 0%, Theme.over-shade 100%);
+            opacity: root.hovered && !root.previewing ? 1 : 0;
+            animate opacity { duration: Theme.hover; easing: Ease.decelerate; }
+            Text {
+                x: 10px;
+                y: parent.height - self.height - 10px;
+                width: parent.width - 20px - (root.item.duration == "" ? 0px : 64px);
+                text: root.item.title;
+                color: Theme.over-fg;
+                font-size: Theme.font-small;
+                font-weight: 500;
+                overflow: elide;
+            }
+        }
+        if !root.show-text && root.renaming: Rectangle {
+            y: parent.height - self.height;
+            height: 72px;
+            background: @linear-gradient(180deg, transparent 0%, Theme.over-shade 100%);
+            Text {
+                x: 10px;
+                y: parent.height - 32px - 12px - self.height - 2px;
+                width: parent.width - 20px;
+                text: CardEdit.error;
+                color: Theme.over-fg;
+                font-size: Theme.font-caption;
+                overflow: elide;
+            }
+            RenameField {
+                x: 8px;
+                y: parent.height - self.height - 8px;
+                width: parent.width - 16px;
+                path: root.item.path;
+            }
+        }
         PickRing {
             border-radius: Theme.radius-card;
             on: root.picked;
@@ -382,7 +425,7 @@ export component RecentCard inherits Rectangle {
         }
     }
     // The title, or a field in its place while it's renamed (right-click, Rename).
-    if !root.renaming: Text {
+    if root.show-text && !root.renaming: Text {
         text: root.item.title;
         color: Theme.text;
         font-size: Theme.font-body;
@@ -393,10 +436,10 @@ export component RecentCard inherits Rectangle {
         wrap: no-wrap;
         overflow: elide;
     }
-    if root.renaming: RenameField {
+    if root.show-text && root.renaming: RenameField {
         path: root.item.path;
     }
-    Text {
+    if root.show-text: Text {
         text: root.renaming && CardEdit.error != "" ? CardEdit.error : root.item.detail;
         color: root.renaming && CardEdit.error != "" ? Theme.danger-text : Theme.text-muted;
         font-size: Theme.font-small;

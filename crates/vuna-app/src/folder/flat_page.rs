@@ -154,7 +154,7 @@ impl<'a> FlatPage<'a> {
         let at: Vec<usize> = (0..self.rows.len())
             .filter(|&i| shown.overlaps(kind_bit(self.rows[i].entry.kind)))
             .collect();
-        if sort == FolderSort::Length {
+        if sort.key() == crate::home::SortKey::Length {
             self.fill_lengths();
         }
         let keys: Vec<Keys> = at.iter().map(|&i| self.rows[i].keys).collect();

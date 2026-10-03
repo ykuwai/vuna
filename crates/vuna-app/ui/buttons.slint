@@ -99,6 +99,8 @@ export component Chip inherits Rectangle {
     in property <length> font-size: Theme.font-body;
     in property <image> icon;
     in property <bool> icon-after;
+    // A second icon, last in the row (the way an order runs).
+    in property <image> trailing-icon;
     in property <string> detail;
     in property <int> badge;
     in property <string> tip;
@@ -140,6 +142,12 @@ export component Chip inherits Rectangle {
             source: root.icon;
             size: 18px;
             y: (parent.height - 18px) / 2;
+            colorize: root.ink;
+        }
+        if root.trailing-icon.width > 0: Icon {
+            source: root.trailing-icon;
+            size: 16px;
+            y: (parent.height - 16px) / 2;
             colorize: root.ink;
         }
         if root.badge > 0: Rectangle {

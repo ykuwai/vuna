@@ -214,6 +214,7 @@ pub fn sort_items<T>(
     let meta = |i: &T| std::fs::metadata(path(i)).ok();
     match sort {
         FolderSort::Name => {}
+        FolderSort::NameDesc => items.reverse(),
         FolderSort::Shuffle => {
             let paths: Vec<PathBuf> = items.iter().map(|i| path(i).to_path_buf()).collect();
             let rank: std::collections::HashMap<&Path, usize> =
@@ -235,12 +236,23 @@ pub fn sort_items<T>(
                 taken(i).or_else(|| meta(i).and_then(|m| m.modified().ok()).map(unix_secs)),
             )
         }),
+        FolderSort::TakenOldest => items.sort_by_cached_key(|i| {
+            taken(i).or_else(|| meta(i).and_then(|m| m.modified().ok()).map(unix_secs))
+        }),
         FolderSort::Size => {
             items.sort_by_cached_key(|i| std::cmp::Reverse(meta(i).map(|m| m.len())))
         }
+        FolderSort::SizeAsc => items.sort_by_cached_key(|i| meta(i).map(|m| m.len())),
         // Longest first, unknown lengths last (the sort is stable).
         FolderSort::Length => items.sort_by(|a, b| match (length(a), length(b)) {
             (Some(x), Some(y)) => y.total_cmp(&x),
+            (Some(_), None) => Ordering::Less,
+            (None, Some(_)) => Ordering::Greater,
+            (None, None) => Ordering::Equal,
+        }),
+        // Shortest first, unknown lengths still last.
+        FolderSort::LengthAsc => items.sort_by(|a, b| match (length(a), length(b)) {
+            (Some(x), Some(y)) => x.total_cmp(&y),
             (Some(_), None) => Ordering::Less,
             (None, Some(_)) => Ordering::Greater,
             (None, None) => Ordering::Equal,
@@ -251,9 +263,10 @@ pub fn sort_items<T>(
 /// Puts `files` (all in `dir`, in natural name order) in the order `sort` names. Ties keep the
 /// name order. Without a library, lengths are unknown and that sort leaves the order alone.
 pub fn sort_paths(lib: Option<&Library>, dir: &Path, files: &mut [PathBuf], sort: FolderSort) {
-    let lengths = match (sort, lib) {
-        (FolderSort::Length, None) => return,
-        (FolderSort::Length, Some(lib)) => Some(KnownLengths::load(lib, dir)),
+    let by_length = sort.key() == crate::home::SortKey::Length;
+    let lengths = match (by_length, lib) {
+        (true, None) => return,
+        (true, Some(lib)) => Some(KnownLengths::load(lib, dir)),
         _ => None,
     };
     sort_items(
@@ -599,6 +612,8 @@ mod tests {
         let mut v = files;
         sort_paths(None, &dir, &mut v, FolderSort::Name);
         assert_eq!(names(&v), ["a.mp4", "b.mp4", "c.mp4"]);
+        sort_paths(None, &dir, &mut v, FolderSort::NameDesc);
+        assert_eq!(names(&v), ["c.mp4", "b.mp4", "a.mp4"]);
     }
 
     #[test]

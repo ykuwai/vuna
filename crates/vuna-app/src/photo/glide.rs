@@ -26,6 +26,11 @@ use std::time::{Duration, Instant};
 
 /// How long tiles glide.
 pub const DURATION: Duration = Duration::from_millis(240);
+/// How long the old arrangement fades out and the new one fades in when the cards were put in
+/// another order (see [`reorders`]).
+pub const FADE_DURATION: Duration = Duration::from_millis(220);
+/// How far above its place the new arrangement starts, and drifts down from while it fades in.
+pub const FADE_DRIFT: f32 = 6.0;
 /// How long a new card waits for its shape before it takes its place with a guessed one.
 pub const HOLD: Duration = Duration::from_millis(1200);
 /// More new cards than this at once are a different list (a chip, a folder), shown without
@@ -92,6 +97,26 @@ pub fn ease(t: f32) -> f32 {
     }
 }
 
+/// How far the page must scroll down (negative: up) for a card standing from `top` to `bottom`
+/// to be wholly in a window that starts `view_top` below the section's top and is `view_height`
+/// tall, with `margin` to spare. 0 when it is in view already; never more than it takes (a
+/// card taller than the window shows its top).
+pub fn reveal(top: f32, bottom: f32, view_top: f32, view_height: f32, margin: f32) -> f32 {
+    let margin = margin.min(((view_height - (bottom - top)) / 2.0).max(0.0));
+    if top - margin < view_top {
+        top - margin - view_top
+    } else if bottom + margin > view_top + view_height {
+        (bottom + margin - (view_top + view_height)).min(top - margin - view_top)
+    } else {
+        0.0
+    }
+}
+
+/// The curve of the fade: quick at first, soft at the end.
+pub fn ease_out(t: f32) -> f32 {
+    1.0 - (1.0 - t.clamp(0.0, 1.0)).powi(3)
+}
+
 /// What changed between two lists of keys.
 #[derive(Debug, Default, PartialEq)]
 pub struct Diff {
@@ -103,6 +128,33 @@ pub struct Diff {
     pub gone: Vec<usize>,
     /// The kept keys are in the same order as before (a pure insertion or removal, no reorder).
     pub in_order: bool,
+}
+
+impl Diff {
+    /// How many of the kept cards are not in the order the others are in: the fewest that would
+    /// have to be taken out and put back for the kept cards to be in their old order (the kept
+    /// ones less the longest run that kept its order). A card that was added or removed moves
+    /// nobody, so a download or a delete counts 0.
+    pub fn moved(&self) -> usize {
+        // Longest increasing run of old positions, read in the new order.
+        let mut tails: Vec<usize> = Vec::new();
+        for &(old, _) in &self.kept {
+            let at = tails.partition_point(|&t| t < old);
+            match tails.get_mut(at) {
+                Some(t) => *t = old,
+                None => tails.push(old),
+            }
+        }
+        self.kept.len() - tails.len()
+    }
+}
+
+/// The cards were put in another order, or so many of them changed places that gliding each to
+/// its seat would look like a seat change in a classroom (a sort, shuffle): the page is faded
+/// from one arrangement to the next instead. More than a fifth of the kept cards out of their
+/// old order. A card added or removed, or one renamed to another place, is not that: it glides.
+pub fn reorders(d: &Diff) -> bool {
+    !d.in_order && d.moved() * 5 > d.kept.len()
 }
 
 /// Compares two lists of keys.
@@ -171,6 +223,9 @@ struct Ghost<K> {
 
 struct Transition<K> {
     start: Instant,
+    /// A cross-fade of the whole arrangement ([`reorders`]): nothing moves, the new tiles drift
+    /// down into place while they come in, and the old ones go out where they were.
+    fade: bool,
     /// Cards that move: from, to.
     moves: HashMap<K, (Rect, Rect)>,
     /// Cards that appear, with how far in they already were.
@@ -181,8 +236,15 @@ struct Transition<K> {
 
 impl<K> Transition<K> {
     fn progress(&self, now: Instant) -> f32 {
-        let t = now.saturating_duration_since(self.start).as_secs_f32() / DURATION.as_secs_f32();
+        let length = if self.fade { FADE_DURATION } else { DURATION };
+        let t = now.saturating_duration_since(self.start).as_secs_f32() / length.as_secs_f32();
         t.clamp(0.0, 1.0)
+    }
+
+    /// How far along the transition is by its own curve.
+    fn eased(&self, now: Instant) -> f32 {
+        let t = self.progress(now);
+        if self.fade { ease_out(t) } else { ease(t) }
     }
 }
 
@@ -212,6 +274,8 @@ pub struct Presenter<K> {
     lanes: Vec<Option<K>>,
     lane_of: HashMap<K, usize>,
     shift: f32,
+    /// Until then a change of the cards is put in place without moving anything.
+    calm_until: Option<Instant>,
 }
 
 impl<K: Hash + Eq + Clone> Default for Presenter<K> {
@@ -233,6 +297,7 @@ impl<K: Hash + Eq + Clone> Default for Presenter<K> {
             lanes: Vec::new(),
             lane_of: HashMap::new(),
             shift: 0.0,
+            calm_until: None,
         }
     }
 }
@@ -275,6 +340,14 @@ impl<K: Hash + Eq + Clone> Presenter<K> {
         self.transition.is_some() || !self.first_seen.is_empty()
     }
 
+    /// Where the card of `key` stands once the layout has settled, and how far the window's top
+    /// edge and its height are (what [`reveal`] needs), if the card is on the page.
+    pub fn place_of(&self, key: &K) -> Option<(Rect, f32, f32)> {
+        let i = *self.at.get(key)?;
+        let slot = self.layout.slot(&self.items, i)?;
+        Some((Rect::of(&slot), self.above, self.height))
+    }
+
     /// The page is another page: nothing carries over, and the next cards appear at once.
     pub fn reset(&mut self) {
         *self = Presenter {
@@ -282,8 +355,15 @@ impl<K: Hash + Eq + Clone> Presenter<K> {
             width: self.width,
             above: self.above,
             height: self.height,
+            calm_until: self.calm_until,
             ..Presenter::default()
         };
+    }
+
+    /// Until `until`, whatever changes in the list is put in place at once, with no gliding or
+    /// fading (a page that is shown again, whose list is read again behind it).
+    pub fn hold_still(&mut self, until: Instant) {
+        self.calm_until = Some(until);
     }
 
     /// Positions are not carried over a change of the layout itself.
@@ -317,6 +397,7 @@ impl<K: Hash + Eq + Clone> Presenter<K> {
         // A change of the same list (cards came, went or changed shape) glides. Something that
         // shares less than half with what is shown is another list (a chip, a folder): at once.
         let animate = self.width >= 1.0
+            && self.calm_until.is_none_or(|until| now >= until)
             && !self.entries.is_empty()
             && !self.layout.rows.is_empty()
             && kept * 2 >= self.entries.len();
@@ -374,7 +455,7 @@ impl<K: Hash + Eq + Clone> Presenter<K> {
         if let Some(t) = &self.transition
             && let Some((from, to)) = t.moves.get(&self.entries[i].key)
         {
-            return from.lerp(*to, ease(t.progress(now)));
+            return from.lerp(*to, t.eased(now));
         }
         self.layout
             .slot(&self.items, i)
@@ -388,7 +469,7 @@ impl<K: Hash + Eq + Clone> Presenter<K> {
             Some(t) => t
                 .born
                 .get(key)
-                .map_or(1.0, |from| from + (1.0 - from) * ease(t.progress(now))),
+                .map_or(1.0, |from| from + (1.0 - from) * t.eased(now)),
             None => 1.0,
         }
     }
@@ -410,6 +491,7 @@ impl<K: Hash + Eq + Clone> Presenter<K> {
             .enumerate()
             .map(|(i, e)| (e.key.clone(), i))
             .collect();
+        let fade = reorders(&d);
 
         // The first card in view stays where it is on the screen.
         let mut shift = 0.0;
@@ -464,7 +546,17 @@ impl<K: Hash + Eq + Clone> Presenter<K> {
         };
         for &o in &old_near {
             match new_at.get(&self.entries[o].key) {
-                Some(&n) => consider(o, n, &mut moves),
+                Some(&n) if !fade => consider(o, n, &mut moves),
+                // A fade keeps a copy of every old tile near the window, which goes out where it
+                // stood while the new arrangement comes in.
+                Some(_) => {
+                    ghosts.push(Ghost {
+                        key: self.entries[o].key.clone(),
+                        rect: self.rect_now(o, now),
+                        video: self.entries[o].item.video,
+                    });
+                    departed.push(self.entries[o].model);
+                }
                 None => {
                     ghosts.push(Ghost {
                         key: self.entries[o].key.clone(),
@@ -478,6 +570,9 @@ impl<K: Hash + Eq + Clone> Presenter<K> {
         for &n in &new_near {
             let key = &next[n].key;
             match old_at.get(key) {
+                _ if fade => {
+                    born.insert(key.clone(), 0.0);
+                }
                 Some(&o) if !moves.contains_key(key) => consider(o, n, &mut moves),
                 Some(_) => {}
                 None => {
@@ -486,7 +581,7 @@ impl<K: Hash + Eq + Clone> Presenter<K> {
             }
         }
         // A card still on its way in keeps how far in it was.
-        if let Some(prev) = &self.transition {
+        if let Some(prev) = self.transition.as_ref().filter(|_| !fade) {
             for key in prev.born.keys().filter(|k| new_at.contains_key(*k)) {
                 let in_now = self.presence(key, now);
                 if in_now < 1.0 {
@@ -503,6 +598,7 @@ impl<K: Hash + Eq + Clone> Presenter<K> {
         self.transition =
             (!moves.is_empty() || !born.is_empty() || !ghosts.is_empty()).then_some(Transition {
                 start: now,
+                fade,
                 moves,
                 born,
                 ghosts,
@@ -551,10 +647,7 @@ impl<K: Hash + Eq + Clone> Presenter<K> {
         let mut tiles: Vec<Tile<K>> = Vec::new();
         let mut near: HashSet<K> = HashSet::new();
         let slots = self.layout.slots(&self.items, rows);
-        let e = self
-            .transition
-            .as_ref()
-            .map_or(1.0, |t| ease(t.progress(now)));
+        let e = self.transition.as_ref().map_or(1.0, |t| t.eased(now));
         for s in &slots {
             let entry = &self.entries[s.index];
             near.insert(entry.key.clone());
@@ -589,7 +682,11 @@ impl<K: Hash + Eq + Clone> Presenter<K> {
                     rect: ghost.rect,
                     video: ghost.video,
                     alpha: 1.0 - e,
-                    scale: 1.0 - (1.0 - ENTER_SCALE) * e,
+                    scale: if t.fade {
+                        1.0
+                    } else {
+                        1.0 - (1.0 - ENTER_SCALE) * e
+                    },
                 });
             }
         }
@@ -610,14 +707,24 @@ impl<K: Hash + Eq + Clone> Presenter<K> {
 
     fn tile(&self, entry: &Entry<K>, rect: Rect, video: bool, now: Instant) -> Tile<K> {
         let presence = self.presence(&entry.key, now);
+        let fade = self.transition.as_ref().is_some_and(|t| t.fade);
         Tile {
             key: entry.key.clone(),
             model: entry.model,
             gone: false,
-            rect,
+            // A fade comes in at its own size, drifting down from a little above.
+            rect: if fade {
+                rect.shifted(-FADE_DRIFT * (1.0 - presence))
+            } else {
+                rect
+            },
             video,
             alpha: presence,
-            scale: ENTER_SCALE + (1.0 - ENTER_SCALE) * presence,
+            scale: if fade {
+                1.0
+            } else {
+                ENTER_SCALE + (1.0 - ENTER_SCALE) * presence
+            },
         }
     }
 
@@ -1023,5 +1130,185 @@ mod tests {
     fn a_window_below_the_end_of_the_cards_holds_none() {
         let (_, _, f) = presenter(list(0..10), 90_000.0);
         assert!(f.lanes.is_empty() && f.visible.is_empty());
+    }
+
+    /// `list(0..n)` in another order: `order` gives the keys, the model rows counted again.
+    fn arranged(order: impl IntoIterator<Item = u32>) -> Vec<Entry<u32>> {
+        order
+            .into_iter()
+            .enumerate()
+            .map(|(m, k)| Entry {
+                model: m,
+                ..entry(k, 1.5)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn the_moved_share_counts_what_left_the_order_and_not_what_was_added_or_removed() {
+        // Pure insertions and removals move nobody.
+        assert_eq!(diff(&[1, 2, 3, 4], &[9, 1, 2, 8, 3, 4]).moved(), 0);
+        assert_eq!(diff(&[1, 2, 3, 4], &[1, 3]).moved(), 0);
+        // One card to the front: one moved, the others kept their order.
+        assert_eq!(diff(&[1, 2, 3, 4, 5], &[3, 1, 2, 4, 5]).moved(), 1);
+        // Reversed: all but one.
+        assert_eq!(diff(&[1, 2, 3, 4], &[4, 3, 2, 1]).moved(), 3);
+        assert_eq!(diff::<u32>(&[], &[]).moved(), 0);
+    }
+
+    #[test]
+    fn only_a_reorder_or_a_wide_shuffle_is_faded() {
+        let old: Vec<u32> = (0..100).collect();
+        // A download, a delete and a change of the same cards in place glide.
+        let mut added = old.clone();
+        added.insert(0, 500);
+        assert!(!reorders(&diff(&old, &added)));
+        assert!(!reorders(&diff(&old, &old[3..])));
+        assert!(!reorders(&diff(&old, &old)));
+        // A rename that put one card elsewhere glides too.
+        let mut one = old.clone();
+        let card = one.remove(10);
+        one.insert(60, card);
+        assert!(!reorders(&diff(&old, &one)));
+        // Name, newest, shuffle: the same cards in another order fade.
+        let mut reversed = old.clone();
+        reversed.reverse();
+        assert!(reorders(&diff(&old, &reversed)));
+        let shuffled: Vec<u32> = (0..100).map(|i| (i * 37) % 100).collect();
+        assert!(reorders(&diff(&old, &shuffled)));
+        // Even with a card arriving at the same time.
+        let mut both = reversed.clone();
+        both.insert(5, 500);
+        assert!(reorders(&diff(&old, &both)));
+        // Just over a fifth out of order fades, just under does not.
+        let mut some = old.clone();
+        for i in 0..21 {
+            some.swap(i * 4, i * 4 + 1);
+        }
+        let d = diff(&old, &some);
+        assert_eq!(d.moved(), 21);
+        assert!(reorders(&d));
+        let mut few = old.clone();
+        for i in 0..19 {
+            few.swap(i * 4, i * 4 + 1);
+        }
+        assert!(!reorders(&diff(&old, &few)));
+    }
+
+    #[test]
+    fn a_reorder_fades_the_old_arrangement_out_and_the_new_one_in_without_moving_a_tile() {
+        let (mut p, t0, first) = presenter(list(0..30), 0.0);
+        let before: Vec<u32> = first.lanes.iter().flatten().map(|t| t.key).collect();
+        assert!(!before.is_empty());
+        let departed = p.set_entries(arranged((0..30).rev()), after(t0, 10));
+        assert!(
+            !departed.is_empty(),
+            "the old tiles are kept for fading out"
+        );
+        let start = p.update(after(t0, 10)).unwrap();
+        assert!(p.wants_ticks());
+        let new_tiles: Vec<_> = start.lanes.iter().flatten().filter(|t| !t.gone).collect();
+        let old_tiles: Vec<_> = start.lanes.iter().flatten().filter(|t| t.gone).collect();
+        assert!(!new_tiles.is_empty() && !old_tiles.is_empty());
+        // At the start the new ones are invisible and a little above, the old ones fully there.
+        assert!(new_tiles.iter().all(|t| t.alpha < 0.01 && t.scale == 1.0));
+        assert!(old_tiles.iter().all(|t| t.alpha > 0.99 && t.scale == 1.0));
+        // The old ones stand where the cards were.
+        let mut compared = 0;
+        for g in &old_tiles {
+            if let Some(was) = tile_of(&first, g.key) {
+                assert_eq!(g.rect, was.rect);
+                compared += 1;
+            }
+        }
+        assert!(compared > 0);
+        // The new ones end up exactly in the settled layout, drifting down on the way.
+        let settled = {
+            let (mut q, q0, _) = presenter(arranged((0..30).rev()), 0.0);
+            q.update(after(q0, 1000));
+            let mut fresh = Presenter::default();
+            fresh.set_view(W, 0.0, 600.0);
+            fresh.set_entries(arranged((0..30).rev()), q0);
+            fresh.update(q0).unwrap()
+        };
+        let first_new = new_tiles
+            .iter()
+            .find(|t| tile_of(&settled, t.key).is_some())
+            .expect("a new tile in the settled window");
+        let key = first_new.key;
+        let end_rect = tile_of(&settled, key).unwrap().rect;
+        assert!(first_new.rect.y < end_rect.y - 5.0);
+        assert_eq!(first_new.rect.x, end_rect.x);
+        let mid = p.update(after(t0, 10 + 60)).unwrap();
+        let drift = |f: &Frame<u32>| {
+            let t = tile_of(f, key).unwrap();
+            (t.alpha, end_rect.y - t.rect.y)
+        };
+        let (a, d) = drift(&mid);
+        assert!(a > 0.2 && a < 1.0 && d > 0.0 && d < FADE_DRIFT, "{a} {d}");
+        // Ease-out: more than half way in at half the time.
+        let half = p.update(after(t0, 10 + 110)).unwrap();
+        assert!(drift(&half).0 > 0.8);
+        // Done: the settled layout, nothing left of the old one, and no more ticks.
+        let end = p.update(after(t0, 10 + 300)).unwrap();
+        assert!(
+            end.lanes
+                .iter()
+                .flatten()
+                .all(|t| !t.gone && t.alpha == 1.0)
+        );
+        assert_eq!(tile_of(&end, key).unwrap().rect, end_rect);
+        assert!(!p.wants_ticks());
+        assert!(p.update(after(t0, 10 + 400)).is_none());
+    }
+
+    #[test]
+    fn a_fade_takes_a_fifth_of_a_second() {
+        let (mut p, t0, _) = presenter(list(0..30), 0.0);
+        p.set_entries(arranged((0..30).rev()), t0);
+        p.update(t0).unwrap();
+        assert!(FADE_DURATION >= Duration::from_millis(180));
+        assert!(FADE_DURATION <= Duration::from_millis(240));
+        assert!(p.update(after(t0, 200)).is_some());
+        assert!(p.wants_ticks());
+        p.update(after(t0, 230)).unwrap();
+        assert!(!p.wants_ticks());
+        assert_eq!(ease_out(0.0), 0.0);
+        assert_eq!(ease_out(1.0), 1.0);
+    }
+
+    #[test]
+    fn a_card_out_of_view_is_scrolled_to_by_as_little_as_it_takes() {
+        // In view: nothing.
+        assert_eq!(reveal(300.0, 400.0, 200.0, 600.0, 16.0), 0.0);
+        // Below the window: down until its foot and the margin show.
+        assert_eq!(reveal(900.0, 1000.0, 200.0, 600.0, 16.0), 216.0);
+        // Above it: up until its top and the margin show.
+        assert_eq!(reveal(100.0, 200.0, 400.0, 600.0, 16.0), -316.0);
+        // Half in view counts as out.
+        assert_eq!(reveal(750.0, 850.0, 200.0, 600.0, 0.0), 50.0);
+        // Taller than the window: its top, not its foot.
+        assert_eq!(reveal(1000.0, 1900.0, 0.0, 600.0, 0.0), 1000.0);
+        // Not further than it takes on a short window: the margin gives way.
+        assert_eq!(reveal(300.0, 400.0, 0.0, 110.0, 50.0), 295.0);
+    }
+
+    #[test]
+    fn a_calm_presenter_puts_changes_in_place_without_moving_anything() {
+        let (mut p, t0, _) = presenter(list(0..30), 0.0);
+        p.hold_still(after(t0, 1500));
+        p.set_entries(with(30, 0, vec![entry(100, 1.5)]), after(t0, 10));
+        let f = p.update(after(t0, 10)).unwrap();
+        assert!(!p.wants_ticks());
+        assert!(f.lanes.iter().flatten().all(|t| t.alpha == 1.0 && !t.gone));
+        // And a reorder is no fade then.
+        p.set_entries(arranged((0..30).rev()), after(t0, 20));
+        let f = p.update(after(t0, 20)).unwrap();
+        assert!(!p.wants_ticks());
+        assert!(f.lanes.iter().flatten().all(|t| t.alpha == 1.0 && !t.gone));
+        // Later on it glides again.
+        p.set_entries(with(30, 0, vec![entry(101, 1.5)]), after(t0, 2000));
+        p.update(after(t0, 2000)).unwrap();
+        assert!(p.wants_ticks());
     }
 }
