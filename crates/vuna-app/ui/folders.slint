@@ -122,47 +122,61 @@ export component FolderGrid inherits Rectangle {
 }
 
 // "Courses > Section 2 > Week 3": the folders above can be clicked; the last one is the page.
-export component Breadcrumb inherits HorizontalLayout {
+// Every step takes the width of its text and no more, so the pointer's area and the hover
+// background end where the words end; the row stands at the left of whatever room it has.
+export component Breadcrumb inherits Rectangle {
     in property <[Crumb]> crumbs;
     callback open(int);
-    spacing: 2px;
-    for crumb[i] in root.crumbs: HorizontalLayout {
+    // Takes the room it is given; the row inside only asks for what it needs at the least.
+    min-width: 0px;
+    preferred-height: 38px;
+    HorizontalLayout {
+        width: root.width;
+        height: root.height;
         spacing: 2px;
-        // When the row runs out of room the long names of the folders above give way first,
-        // down to a few letters each; then the short ones and the page's own name.
-        horizontal-stretch: i < root.crumbs.length - 1 && label.preferred-width > 96px ? 1 : 0;
-        if i > 0: Icon {
-            source: Icons.chevron-right;
-            size: 22px;
-            y: (parent.height - 22px) / 2;
-            colorize: Theme.text-muted;
-        }
-        Rectangle {
-            property <bool> last: i == root.crumbs.length - 1;
-            property <bool> link: !self.last && crumb.index >= 0;
-            // A lone crumb is a plain page title, aligned with the content below.
-            property <length> pad: root.crumbs.length > 1 ? 8px : 0px;
-            min-width: min(label.preferred-width, self.last ? 40px : 28px) + 2 * self.pad;
-            preferred-width: label.preferred-width + 2 * self.pad;
-            height: 38px;
-            border-radius: Theme.radius-card;
-            background: self.link && crumb-ta.has-hover ? Theme.hover-fill : transparent;
-            animate background { duration: Theme.quick; }
-            label := Text {
-                x: parent.pad;
-                width: parent.width - 2 * parent.pad;
-                text: crumb.name;
-                color: parent.last || crumb-ta.has-hover ? Theme.text : Theme.text-muted;
-                font-size: Theme.font-heading;
-                font-weight: parent.last ? 700 : 500;
-                vertical-alignment: center;
-                overflow: elide;
+        alignment: start;
+        for crumb[i] in root.crumbs: HorizontalLayout {
+            spacing: 2px;
+            // Shrinking is shared by weight: the folders above, as far as their names are long,
+            // give way first; the page's own name is the last to.
+            horizontal-stretch: i < root.crumbs.length - 1 && label.preferred-width > 96px ? 1 : 0;
+            if i > 0: Icon {
+                source: Icons.chevron-right;
+                size: 18px;
+                y: (parent.height - 18px) / 2;
+                colorize: Theme.text-muted;
             }
-            crumb-ta := TouchArea {
-                enabled: parent.link;
-                mouse-cursor: parent.link ? MouseCursor.pointer : MouseCursor.default;
-                clicked => {
-                    root.open(crumb.index);
+            Rectangle {
+                property <bool> last: i == root.crumbs.length - 1;
+                property <bool> link: !self.last && crumb.index >= 0;
+                // A lone crumb is a plain page title, aligned with the content below.
+                property <length> pad: root.crumbs.length > 1 ? 8px : 0px;
+                property <length> text-w: label.preferred-width + 2 * self.pad;
+                // When the row runs out of room the folders above give way first, down to a few
+                // letters each; the page's own name keeps its words as far as 112px.
+                min-width: min(self.text-w, self.last ? 112px : 24px);
+                preferred-width: self.text-w;
+                max-width: self.text-w;
+                height: 38px;
+                border-radius: Theme.radius-card;
+                background: self.link && crumb-ta.has-hover ? Theme.hover-fill : transparent;
+                animate background { duration: Theme.quick; }
+                label := Text {
+                    x: parent.pad;
+                    width: parent.width - 2 * parent.pad;
+                    text: crumb.name;
+                    color: parent.last || crumb-ta.has-hover ? Theme.text : Theme.text-muted;
+                    font-size: Theme.font-heading;
+                    font-weight: parent.last ? 700 : 500;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+                crumb-ta := TouchArea {
+                    enabled: parent.link;
+                    mouse-cursor: parent.link ? MouseCursor.pointer : MouseCursor.default;
+                    clicked => {
+                        root.open(crumb.index);
+                    }
                 }
             }
         }

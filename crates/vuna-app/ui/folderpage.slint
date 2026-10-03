@@ -61,6 +61,7 @@ export component FolderPage inherits VerticalLayout {
     // stands (0 not flat, 1 reading, 2 done, 3 done and cut at `flat-limit`), with the number of
     // files found so far.
     in property <bool> include-subfolders;
+    in property <bool> can-include-subfolders;
     in property <int> flat-state;
     in property <int> flat-count;
     in property <int> flat-limit;
@@ -153,6 +154,7 @@ export component FolderPage inherits VerticalLayout {
             thumb-level: root.thumb-level;
             photo-names: root.photo-names;
             include-subfolders: root.include-subfolders;
+            can-include-subfolders: root.can-include-subfolders;
             toggle-include-subfolders => {
                 root.toggle-include-subfolders();
             }

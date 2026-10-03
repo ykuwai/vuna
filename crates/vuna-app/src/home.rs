@@ -293,6 +293,17 @@ pub struct FlatState {
     pub capped: bool,
     /// The most files the walk lists (what a capped listing was cut to).
     pub limit: usize,
+    /// Whether the tree has folders below the root: `Some(true)` as soon as a file below was
+    /// found, `Some(false)` when the walk ended having read only the root, `None` while unknown.
+    pub subfolders: Option<bool>,
+}
+
+/// Whether the folder page's "include subfolders" toggle is shown. `subfolders` is what the page
+/// knows of the folders below (`None` while unknown); `flat` is the page listing the whole tree.
+/// An unknown answer hides the toggle, except in the flat listing, where it stays so the user can
+/// turn it off. A flat page whose tree has no subfolders hides it, the saved choice kept.
+pub fn include_toggle_visible(subfolders: Option<bool>, flat: bool) -> bool {
+    subfolders.unwrap_or(flat)
 }
 
 /// How many of a playlist's videos its Library tile shows (cover plus two sheets behind it).
@@ -385,6 +396,16 @@ pub struct Replaced {
 }
 
 impl HomeData {
+    /// Whether the folder page has folders below it, from what it already holds (tiles, or the
+    /// flat walk); `None` while that is unknown or for other pages.
+    pub fn subfolders(&self) -> Option<bool> {
+        match (&self.page, &self.flat) {
+            (Page::Folder(_), Some(f)) => f.subfolders,
+            (Page::Folder(_), None) => Some(!self.page_folders.is_empty() || self.hidden_tiles > 0),
+            _ => None,
+        }
+    }
+
     /// Blocking (database + directory listings): call on a worker thread. `sort` orders a
     /// folder page's videos. With `tidy` a folder page leaves out the subfolders without media
     /// of `kinds` and shows single-child chains as one tile (D-081).

@@ -244,6 +244,7 @@ export component AppWindow inherits Window {
     in property <int> folder-kinds: 3;
     // The folder page that lists the folders below too (D-132).
     in property <bool> include-subfolders;
+    in property <bool> can-include-subfolders;
     in property <int> flat-state;
     in property <int> flat-count;
     in property <int> flat-limit;
@@ -644,6 +645,7 @@ export component AppWindow inherits Window {
             root.toggle-photo-names();
         }
         include-subfolders: root.include-subfolders;
+        can-include-subfolders: root.can-include-subfolders;
         flat-state: root.flat-state;
         flat-count: root.flat-count;
         flat-limit: root.flat-limit;

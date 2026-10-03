@@ -49,7 +49,8 @@ pub(super) fn stream(
     let limits = Limits::for_root(s.dir);
     let mut last = Instant::now() - PUBLISH_MAX;
     let gone = std::cell::Cell::new(false);
-    let publish = |page: &mut FlatPage<'_>, reading: bool, capped: bool| -> bool {
+    let deep = std::cell::Cell::new(false);
+    let publish = |page: &mut FlatPage<'_>, reading: bool, capped: bool, dirs: usize| -> bool {
         let snap = page.snapshot(s.chip, s.sort);
         let mut home = s.slot.locked();
         if !latest() {
@@ -62,6 +63,11 @@ pub(super) fn stream(
             found: page.len(),
             capped,
             limit: limits.max_items,
+            subfolders: if deep.get() {
+                Some(true)
+            } else {
+                (!reading).then_some(dirs > 1)
+            },
         });
         home.version += 1;
         drop(home);
@@ -74,10 +80,11 @@ pub(super) fn stream(
         &limits,
         || latest() && !gone.get(),
         |found| {
+            deep.set(deep.get() || !found.rel.is_empty());
             page.add_dir(found);
             if last.elapsed() >= publish_interval(page.len()) {
                 last = Instant::now();
-                if !publish(&mut page, true, false) {
+                if !publish(&mut page, true, false, 0) {
                     gone.set(true);
                 }
             }
@@ -92,7 +99,7 @@ pub(super) fn stream(
         );
         return None;
     }
-    if !publish(&mut page, false, outcome.capped) {
+    if !publish(&mut page, false, outcome.capped, outcome.dirs) {
         return None;
     }
     tracing::debug!(
