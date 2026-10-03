@@ -45,8 +45,7 @@ mod tabs;
 pub(crate) mod tilefocus;
 mod viewer_video;
 
-#[allow(unused_imports)] // For the sidebar and the folder page (UI lane).
-pub use devices::{DeviceNote, GoneVolume, is_ejecting, ui_is_japanese};
+pub use devices::ui_is_japanese;
 pub use drop::DropEvent;
 pub use memory::limit_malloc_arenas;
 pub(crate) use menu::MenuKind;
