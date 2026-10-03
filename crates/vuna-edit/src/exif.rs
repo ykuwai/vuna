@@ -199,9 +199,154 @@ fn patch(bytes: &mut [u8], width: u32, height: u32) -> Option<()> {
     Some(())
 }
 
+/// The size in bytes of one value of a TIFF field type, 0 for a type this does not know.
+fn type_size(ty: u16) -> usize {
+    match ty {
+        1 | 2 | 6 | 7 => 1,
+        3 | 8 => 2,
+        4 | 9 | 11 | 13 => 4,
+        5 | 10 | 12 => 8,
+        _ => 0,
+    }
+}
+
+/// Takes out where the picture was taken: the GPS IFD's entry leaves IFD0 (the entries after it
+/// move up a place), and the GPS IFD and every value it points at are overwritten with zeros, so
+/// no coordinate is left anywhere in the block. A block without GPS is left as it is. Returns
+/// `false` when the block is not well formed; callers then drop the EXIF rather than write it.
+pub fn strip_gps(tiff: &mut [u8]) -> bool {
+    strip(tiff).is_some()
+}
+
+fn strip(bytes: &mut [u8]) -> Option<()> {
+    let big = match bytes.get(..2)? {
+        b"MM" => true,
+        b"II" => false,
+        _ => return None,
+    };
+    let mut t = Tiff { bytes, big };
+    if t.u16_at(2)? != 42 {
+        return None;
+    }
+    let ifd0 = t.u32_at(4)? as usize;
+    let (entries, next) = t.entries(ifd0)?;
+    let Some(at) = entries
+        .iter()
+        .copied()
+        .find(|&e| t.u16_at(e) == Some(0x8825))
+    else {
+        return Some(());
+    };
+    let gps = t.u32_at(at + 8)? as usize;
+    if let Some((gps_entries, gps_next)) = t.entries(gps) {
+        for e in gps_entries {
+            let size = type_size(t.u16_at(e + 2)?).saturating_mul(t.u32_at(e + 4)? as usize);
+            if size > 4 {
+                let off = t.u32_at(e + 8)? as usize;
+                let end = off.saturating_add(size).min(t.bytes.len());
+                if off < end {
+                    t.bytes[off..end].fill(0);
+                }
+            }
+        }
+        t.bytes[gps..gps_next + 4].fill(0);
+    }
+    // Out of IFD0: the later entries and the link move up, the freed 12 bytes become zeros.
+    let end = next + 4;
+    t.bytes.copy_within(at + 12..end, at);
+    t.bytes[end - 12..end].fill(0);
+    let count = t.u16_at(ifd0)?;
+    t.put_u16(ifd0, count - 1)
+}
+
 #[cfg(test)]
 pub(crate) mod tests {
     use super::*;
+
+    /// A block like [`sample_tiff`] with a GPS IFD (35° 41' 22.5" N, 139° 41' 30.25" E) linked
+    /// from IFD0 before the Exif IFD's entry.
+    pub fn sample_tiff_with_gps(big: bool) -> Vec<u8> {
+        let p16 = |v: u16| {
+            if big {
+                v.to_be_bytes().to_vec()
+            } else {
+                v.to_le_bytes().to_vec()
+            }
+        };
+        let p32 = |v: u32| {
+            if big {
+                v.to_be_bytes().to_vec()
+            } else {
+                v.to_le_bytes().to_vec()
+            }
+        };
+        let entry = |tag: u16, ty: u16, count: u32, value: Vec<u8>| {
+            let mut e = p16(tag);
+            e.extend(p16(ty));
+            e.extend(p32(count));
+            let mut v = value;
+            v.resize(4, 0);
+            e.extend(v);
+            e
+        };
+        let mut t = Vec::new();
+        t.extend(if big { b"MM" } else { b"II" });
+        t.extend(p16(42));
+        t.extend(p32(8));
+        // IFD0 at 8: four entries -> 2 + 48 + 4 = 54 bytes, ends at 62.
+        t.extend(p16(4));
+        t.extend(entry(0x010F, 2, 4, b"Cam\0".to_vec()));
+        t.extend(entry(0x0112, 3, 1, p16(1)));
+        t.extend(entry(0x8825, 4, 1, p32(62)));
+        t.extend(entry(0x8769, 4, 1, p32(164)));
+        t.extend(p32(0));
+        assert_eq!(t.len(), 62);
+        // GPS IFD at 62: four entries -> 2 + 48 + 4 = 54 bytes, ends at 116; the two rationals
+        // of three values each follow at 116 and 140.
+        t.extend(p16(4));
+        t.extend(entry(1, 2, 2, b"N\0".to_vec()));
+        t.extend(entry(2, 5, 3, p32(116)));
+        t.extend(entry(3, 2, 2, b"E\0".to_vec()));
+        t.extend(entry(4, 5, 3, p32(140)));
+        t.extend(p32(0));
+        assert_eq!(t.len(), 116);
+        for (n, d) in [(35, 1), (41, 1), (225, 10), (139, 1), (41, 1), (3025, 100)] {
+            t.extend(p32(n));
+            t.extend(p32(d));
+        }
+        assert_eq!(t.len(), 164);
+        // Exif IFD at 164: one entry.
+        t.extend(p16(1));
+        t.extend(entry(0xA002, 4, 1, p32(200)));
+        t.extend(p32(0));
+        t
+    }
+
+    #[test]
+    fn gps_goes_and_leaves_no_coordinate_behind() {
+        for big in [false, true] {
+            let mut tiff = sample_tiff_with_gps(big);
+            let seconds = if big {
+                3025u32.to_be_bytes()
+            } else {
+                3025u32.to_le_bytes()
+            };
+            assert!(tiff.windows(4).any(|w| w == seconds));
+            assert!(strip_gps(&mut tiff));
+            assert!(find(&mut tiff, 0x8825).is_none(), "the GPS entry is gone");
+            assert!(!tiff.windows(4).any(|w| w == seconds), "no coordinate left");
+            assert!(!tiff.windows(2).any(|w| w == b"N\0"));
+            // The other entries are still read, in order, and the Exif IFD still patches.
+            assert!(find(&mut tiff, 0x010F).is_some() && find(&mut tiff, 0x8769).is_some());
+            assert!(patch_for_edited_pixels(&mut tiff, 10, 20));
+            // A block without GPS stays as it is.
+            let mut plain = sample_tiff(big, 6);
+            let before = plain.clone();
+            assert!(strip_gps(&mut plain));
+            assert_eq!(plain, before);
+        }
+        assert!(!strip_gps(&mut b"junk".to_vec()));
+    }
 
     /// A little or big endian TIFF block with Orientation (6), Make, an Exif IFD with the pixel
     /// dimensions (200 x 100) and a second IFD (a "thumbnail") linked from IFD0.

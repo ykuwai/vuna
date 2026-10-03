@@ -3856,3 +3856,423 @@ msgstr "中止して閉じる"
 msgctxt "ShortcutState"
 msgid "Remove or restore the chosen part in the video editor"
 msgstr "動画の編集で、選んだ部分を削除、または復元"
+
+msgctxt "PhotoEditState"
+msgid "Saved a copy of the photo"
+msgstr "写真のコピーを保存しました"
+
+msgctxt "PhotoEditState"
+msgid "Replaced the photo. The original is in the trash."
+msgstr "写真を置き換えました。元の写真はごみ箱にあります。"
+
+msgctxt "EditSlider"
+msgid "{0}°"
+msgstr "{0}°"
+
+msgctxt "CropPanel"
+msgid "Free"
+msgstr "自由"
+
+msgctxt "CropPanel"
+msgid "Original"
+msgstr "元の比率"
+
+msgctxt "CropPanel"
+msgid "Custom"
+msgstr "指定"
+
+msgctxt "CropPanel"
+msgid "Aspect ratio"
+msgstr "縦横比"
+
+msgctxt "CropPanel"
+msgid "Make the ratios wide"
+msgstr "横長の比率にする"
+
+msgctxt "CropPanel"
+msgid "Make the ratios tall"
+msgstr "縦長の比率にする"
+
+msgctxt "CropPanel"
+msgid "Apply"
+msgstr "適用"
+
+msgctxt "CropPanel"
+msgid "Straighten"
+msgstr "傾き"
+
+msgctxt "CropPanel"
+msgid "Rotate and flip"
+msgstr "回転と反転"
+
+msgctxt "CropPanel"
+msgid "Rotate left"
+msgstr "左に回転"
+
+msgctxt "CropPanel"
+msgid "Rotate right"
+msgstr "右に回転"
+
+msgctxt "CropPanel"
+msgid "Flip left to right"
+msgstr "左右に反転"
+
+msgctxt "CropPanel"
+msgid "Flip upside down"
+msgstr "上下に反転"
+
+msgctxt "CropPanel"
+msgid "{0} × {1} pixels"
+msgstr "{0} × {1} ピクセル"
+
+msgctxt "CropPanel"
+msgid "Reset the crop"
+msgstr "切り抜きを戻す"
+
+msgctxt "AdjustPanel"
+msgid "Brightness"
+msgstr "明るさ"
+
+msgctxt "AdjustPanel"
+msgid "Contrast"
+msgstr "コントラスト"
+
+msgctxt "AdjustPanel"
+msgid "Highlights"
+msgstr "ハイライト"
+
+msgctxt "AdjustPanel"
+msgid "Shadows"
+msgstr "シャドウ"
+
+msgctxt "AdjustPanel"
+msgid "Saturation"
+msgstr "彩度"
+
+msgctxt "AdjustPanel"
+msgid "Vibrance"
+msgstr "自然な彩度"
+
+msgctxt "AdjustPanel"
+msgid "Warmth"
+msgstr "色温度"
+
+msgctxt "AdjustPanel"
+msgid "Tint"
+msgstr "色合い"
+
+msgctxt "AdjustPanel"
+msgid "Sharpness"
+msgstr "シャープネス"
+
+msgctxt "AdjustPanel"
+msgid "Auto"
+msgstr "自動補正"
+
+msgctxt "AdjustPanel"
+msgid "Stretch the tones gently to the full range"
+msgstr "暗い部分から明るい部分までの幅を控えめに広げます"
+
+msgctxt "AdjustPanel"
+msgid "Reset the adjustments"
+msgstr "調整を戻す"
+
+msgctxt "EditEntryButton"
+msgid "Edit"
+msgstr "編集"
+
+msgctxt "EditEntryButton"
+msgid "Edit this photo"
+msgstr "この写真を編集"
+
+msgctxt "PhotoEditor"
+msgid "This photo cannot be opened for editing."
+msgstr "この写真は編集用に開けません。"
+
+msgctxt "PhotoEditor"
+msgid "Original"
+msgstr "元の写真"
+
+msgctxt "PhotoEditor"
+msgid "Cancel"
+msgstr "キャンセル"
+
+msgctxt "PhotoEditor"
+msgid "Undo"
+msgstr "元に戻す"
+
+msgctxt "PhotoEditor"
+msgid "Redo"
+msgstr "やり直す"
+
+msgctxt "PhotoEditor"
+msgid "Hold to see the original"
+msgstr "押している間は元の写真を表示"
+
+msgctxt "PhotoEditor"
+msgid "Reset all edits"
+msgstr "すべての編集を戻す"
+
+msgctxt "PhotoEditor"
+msgid "Saving"
+msgstr "保存しています"
+
+msgctxt "PhotoEditor"
+msgid "Save a copy"
+msgstr "コピーを保存"
+
+msgctxt "PhotoEditor"
+msgid "More ways to save"
+msgstr "ほかの保存のしかた"
+
+msgctxt "PhotoEditor"
+msgid "The copy could not be saved. The folder cannot be written to."
+msgstr "コピーを保存できませんでした。フォルダに書き込めません。"
+
+msgctxt "PhotoEditor"
+msgid "The copy could not be saved. There is not enough free space."
+msgstr "コピーを保存できませんでした。空き容量が足りません。"
+
+msgctxt "PhotoEditor"
+msgid "The original was not replaced. It could not be moved to the trash, so nothing was changed."
+msgstr "元の写真は置き換えていません。ごみ箱に移せなかったため、何も変えていません。"
+
+msgctxt "PhotoEditor"
+msgid "The original is in the trash, and the edited photo was saved as {0}."
+msgstr "元の写真はごみ箱にあり、編集した写真は {0} として保存しました。"
+
+msgctxt "PhotoEditor"
+msgid "The photo could not be saved. The original is unchanged."
+msgstr "保存できませんでした。元の写真はそのままです。"
+
+msgctxt "PhotoEditor"
+msgid "Close"
+msgstr "閉じる"
+
+msgctxt "PhotoEditor"
+msgid "Crop"
+msgstr "切り抜き"
+
+msgctxt "PhotoEditor"
+msgid "Adjust"
+msgstr "調整"
+
+msgctxt "PhotoEditor"
+msgid "Saved as {0} next to the original, as a JPEG because this format cannot be written. The original stays as it is."
+msgstr "元の写真と同じフォルダに {0} として保存します。この形式では書き出せないため JPEG になります。元の写真はそのままです。"
+
+msgctxt "PhotoEditor"
+msgid "Saved as {0} next to the original. The original stays as it is."
+msgstr "元の写真と同じフォルダに {0} として保存します。元の写真はそのままです。"
+
+msgctxt "PhotoEditor"
+msgid "Replace the original…"
+msgstr "元の写真を置き換える…"
+
+msgctxt "PhotoEditor"
+msgid "The original goes to the trash, from where it can be put back."
+msgstr "元の写真はごみ箱に移り、そこから戻せます。"
+
+msgctxt "PhotoEditor"
+msgid "Not for this photo. Its file type would change, or its drive has no trash."
+msgstr "この写真ではできません。ファイルの種類が変わるか、ドライブにごみ箱がありません。"
+
+msgctxt "PhotoEditor"
+msgid "Save with a size and format…"
+msgstr "サイズと形式を選んで保存…"
+
+msgctxt "PhotoEditor"
+msgid "A copy at another size, quality or file type."
+msgstr "大きさ、画質、ファイルの種類を変えたコピーを作ります。"
+
+msgctxt "PhotoEditor"
+msgid "Discard the edits?"
+msgstr "編集を破棄しますか"
+
+msgctxt "PhotoEditor"
+msgid "The changes to this photo have not been saved."
+msgstr "この写真への変更はまだ保存していません。"
+
+msgctxt "PhotoEditor"
+msgid "Keep editing"
+msgstr "編集を続ける"
+
+msgctxt "PhotoEditor"
+msgid "Discard"
+msgstr "破棄する"
+
+msgctxt "PhotoEditor"
+msgid "Replace the original?"
+msgstr "元の写真を置き換えますか"
+
+msgctxt "PhotoEditor"
+msgid "The original photo is moved to the trash, where it can be put back from. The edited photo takes its name."
+msgstr "元の写真はごみ箱に移ります。ごみ箱から戻せます。編集した写真が元の名前を引き継ぎます。"
+
+msgctxt "PhotoEditor"
+msgid "Replace"
+msgstr "置き換える"
+
+msgctxt "PhotoExportSheet"
+msgid "about {0} KB"
+msgstr "約 {0} KB"
+
+msgctxt "PhotoExportSheet"
+msgid "about {0} MB"
+msgstr "約 {0} MB"
+
+msgctxt "PhotoExportSheet"
+msgid "Resize and save"
+msgstr "サイズを変更して保存"
+
+msgctxt "PhotoExportSheet"
+msgid "{0} photos. Each is saved as a new file next to it."
+msgstr "{0} 枚の写真を、それぞれ同じフォルダに新しいファイルとして保存します。"
+
+msgctxt "PhotoExportSheet"
+msgid "{0}, {1} × {2} pixels"
+msgstr "{0}、{1} × {2} ピクセル"
+
+msgctxt "PhotoExportSheet"
+msgid "Size"
+msgstr "サイズ"
+
+msgctxt "PhotoExportSheet"
+msgid "As it is"
+msgstr "元のサイズ"
+
+msgctxt "PhotoExportSheet"
+msgid "{0}%"
+msgstr "{0}%"
+
+msgctxt "PhotoExportSheet"
+msgid "Exact size"
+msgstr "数値で指定"
+
+msgctxt "PhotoExportSheet"
+msgid "Long edge"
+msgstr "長い辺のピクセル数"
+
+msgctxt "PhotoExportSheet"
+msgid "Keep the shape"
+msgstr "縦横比を保つ"
+
+msgctxt "PhotoExportSheet"
+msgid "{0} × {1} pixels, {2}. Larger than the photo, so it will look softer."
+msgstr "{0} × {1} ピクセル、{2}。元より大きいため、ぼやけて見えます。"
+
+msgctxt "PhotoExportSheet"
+msgid "{0} × {1} pixels, {2}"
+msgstr "{0} × {1} ピクセル、{2}"
+
+msgctxt "PhotoExportSheet"
+msgid "File type"
+msgstr "ファイルの種類"
+
+msgctxt "PhotoExportSheet"
+msgid "Quality"
+msgstr "画質"
+
+msgctxt "PhotoExportSheet"
+msgid "HEIC can be read but not written, so the copy is in one of these types."
+msgstr "HEIC は読み込めますが書き出せないため、このどれかの種類で保存します。"
+
+msgctxt "PhotoExportSheet"
+msgid "Saved without loss. The file is larger than a JPEG."
+msgstr "劣化なしで保存します。JPEG より大きなファイルになります。"
+
+msgctxt "PhotoExportSheet"
+msgid "Information in the file"
+msgstr "ファイルに含める情報"
+
+msgctxt "PhotoExportSheet"
+msgid "Remove the location"
+msgstr "位置情報を削除"
+
+msgctxt "PhotoExportSheet"
+msgid "Remove all information (date, camera and the rest)"
+msgstr "すべての情報を削除（日時、カメラなど）"
+
+msgctxt "PhotoExportSheet"
+msgid "Colors are saved in sRGB."
+msgstr "色は sRGB で保存します。"
+
+msgctxt "PhotoExportSheet"
+msgid "Colors are saved in sRGB. PNG and WebP copies carry no camera information."
+msgstr "色は sRGB で保存します。PNG と WebP にはカメラの情報を含めません。"
+
+msgctxt "PhotoExportSheet"
+msgid "It could not be saved. The folder cannot be written to."
+msgstr "保存できませんでした。フォルダに書き込めません。"
+
+msgctxt "PhotoExportSheet"
+msgid "It could not be saved. There is not enough free space."
+msgstr "保存できませんでした。空き容量が足りません。"
+
+msgctxt "PhotoExportSheet"
+msgid "It could not be saved. The original is unchanged."
+msgstr "保存できませんでした。元の写真はそのままです。"
+
+msgctxt "PhotoExportSheet"
+msgid "Saving {0} of {1}"
+msgstr "{1} 枚のうち {0} 枚目を保存しています"
+
+msgctxt "PhotoExportSheet"
+msgid "Saving"
+msgstr "保存しています"
+
+msgctxt "PhotoExportSheet"
+msgid "Saved {0} photos next to their originals."
+msgstr "{0} 枚の写真を、それぞれ同じフォルダに保存しました。"
+
+msgctxt "PhotoExportSheet"
+msgid "Saved as {0} next to the original."
+msgstr "元の写真と同じフォルダに {0} として保存しました。"
+
+msgctxt "PhotoExportSheet"
+msgid "Show in folder"
+msgstr "フォルダで表示"
+
+msgctxt "PhotoExportSheet"
+msgid "Close"
+msgstr "閉じる"
+
+msgctxt "PhotoExportSheet"
+msgid "Cancel"
+msgstr "キャンセル"
+
+msgctxt "PhotoExportSheet"
+msgid "Save a copy"
+msgstr "コピーを保存"
+
+msgctxt "ContextMenu"
+msgid "Edit"
+msgstr "編集"
+
+msgctxt "ContextMenu"
+msgid "Resize and save…"
+msgstr "サイズを変更して保存…"
+
+msgctxt "ShortcutState"
+msgid "Edit the photo"
+msgstr "写真を編集"
+
+msgctxt "SelectionBar"
+msgid "Resize"
+msgstr "サイズを変更"
+
+msgctxt "PhotoExportSheet"
+msgid "As each photo is"
+msgstr "元の形式のまま"
+
+msgctxt "PhotoExportSheet"
+msgid "Colors are saved in sRGB. The quality and the information apply to the JPEG copies; PNG and WebP copies carry no camera information."
+msgstr "色は sRGB で保存します。画質と情報の設定は JPEG で保存する写真に効きます。PNG と WebP にはカメラの情報を含めません。"
+
+msgctxt "PhotoEditState"
+msgid "Another photo is still being edited. Save or cancel that edit first."
+msgstr "別の写真を編集しています。先にその編集を保存するか、キャンセルしてください。"
+
+msgctxt "PhotoEditor"
+msgid "Colors are saved in sRGB."
+msgstr "色は sRGB で保存します。"

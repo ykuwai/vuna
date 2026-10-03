@@ -359,6 +359,18 @@ impl App {
             "play-next" => self.selection_menu_action(MenuAction::PlayNext, 0, &target),
             "queue" => self.selection_menu_action(MenuAction::Queue, 0, &target),
             "favorite" => self.selection_menu_action(MenuAction::Favorite, 0, &target),
+            // The picked photos, each saved smaller as a copy (the videos are left out).
+            "resize" => {
+                let Target::Selection(picked) = target else {
+                    return;
+                };
+                let photos = picked
+                    .into_iter()
+                    .filter(|(_, k)| *k == Kind::Photo)
+                    .map(|(p, _)| p)
+                    .collect();
+                self.photo_export_paths(photos);
+            }
             _ => {}
         }
     }

@@ -169,6 +169,7 @@ pub fn publish_hints(ui: &crate::AppWindow) {
         hints.set_photo_play(label(Action::PhotoPlay).into());
         hints.set_photo_info(label(Action::PhotoInfo).into());
         hints.set_photo_slideshow(label(Action::PhotoSlideshow).into());
+        hints.set_photo_edit(label(Action::PhotoEdit).into());
         hints.set_edit(label(Action::EditToggle).into());
         hints.set_edit_split(label(Action::EditSplit).into());
         // Delete is the editor's fixed key for this; a key the user gave it comes first.

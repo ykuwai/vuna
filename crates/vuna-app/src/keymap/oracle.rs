@@ -284,7 +284,8 @@ enum Why {
     Scrolling,
     /// Selecting every card of a page is new: the old cascade did nothing with Ctrl+A.
     Selecting,
-    /// E opens the video editor (phase E4): new, the old cascade did nothing with it.
+    /// E opens the video editor (phase E4) or the photo editor: new, the old cascade did nothing
+    /// with it.
     Editor,
 }
 
@@ -318,7 +319,8 @@ fn allowed(
     if old == Class::Unhandled && matches!(new, Class::Act(Action::SelectAll)) {
         return Some(Why::Selecting);
     }
-    if old == Class::Unhandled && new == Class::Act(Action::EditToggle) {
+    if old == Class::Unhandled && matches!(new, Class::Act(Action::EditToggle | Action::PhotoEdit))
+    {
         return Some(Why::Editor);
     }
     if meta && !mac {

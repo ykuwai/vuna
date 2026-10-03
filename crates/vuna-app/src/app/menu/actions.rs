@@ -214,6 +214,12 @@ impl App {
             (MenuAction::OpenPhoto, Target::HomePhoto { section, path: p }) => {
                 self.open_photo_tile(*section, p);
             }
+            (MenuAction::EditPhoto, Target::Photo { .. }) => self.photo_edit_open(),
+            (MenuAction::ResizePhoto, _) => {
+                if let Some(p) = path {
+                    self.photo_export_paths(vec![p]);
+                }
+            }
             (MenuAction::CopyImage, _) => {
                 if let Some(p) = path {
                     self.copy_photo_at(p);

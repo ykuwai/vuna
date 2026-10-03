@@ -1,7 +1,10 @@
 use serde::{Deserialize, Serialize};
 
-/// An integer rectangle in the pixels of the picture at the point of the stack where the crop
-/// sits (after the operations before it).
+use crate::adjust::Adjustments;
+use crate::geometry::Recipe;
+
+/// An integer rectangle in pixels. For a crop: in the canvas, the picture after its quarter turns
+/// and flips (see [`crate::geometry`]).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Rect {
     pub x: u32,
@@ -48,13 +51,12 @@ pub enum AspectLock {
 }
 
 /// One step of an edit, as plain data. A stack of these is the whole edit; nothing here touches
-/// pixels (see [`crate::apply_ops`]).
-///
-/// Non exhaustive: the adjustments (brightness, contrast, saturation, temperature) join as new
-/// variants in phase E3.
+/// pixels. The steps fold into one [`Recipe`] (geometry in a fixed order, then the adjustments),
+/// so a turn after a crop turns the crop with the picture, and a straighten sets the angle.
 #[derive(Clone, Copy, Debug, PartialEq, Serialize, Deserialize)]
 #[non_exhaustive]
 pub enum EditOp {
+    /// Sets the crop: a rectangle of the canvas, fitted inside the straightened picture.
     Crop {
         rect: Rect,
         aspect_lock: AspectLock,
@@ -63,8 +65,9 @@ pub enum EditOp {
     Rotate {
         quarter_turns: i8,
     },
-    /// Rotates by an arbitrary angle, clockwise when positive, then crops to the largest
-    /// rectangle with the picture's own aspect ratio that has no empty corners.
+    /// Sets the straightening angle (clockwise when positive, at most 45 degrees either way).
+    /// Without a crop the largest rectangle with no empty corners is kept; a crop is shrunk to
+    /// fit.
     Straighten {
         degrees: f32,
     },
@@ -72,6 +75,12 @@ pub enum EditOp {
         horizontal: bool,
         vertical: bool,
     },
+    /// Sets every adjustment at once (a slider let go, 自動補正).
+    Adjust(Adjustments),
+    /// Back to the picture as it was, keeping the adjustments (the crop tool's reset).
+    ResetGeometry,
+    /// Back to the picture as it was (リセット; undo brings the edit back).
+    Reset,
 }
 
 impl EditOp {
@@ -85,27 +94,16 @@ impl EditOp {
                 horizontal,
                 vertical,
             } => !horizontal && !vertical,
-            EditOp::Crop { .. } => false,
-        }
-    }
-
-    /// The size of the picture after this step, without touching pixels.
-    pub fn output_size(&self, (w, h): (u32, u32)) -> (u32, u32) {
-        match *self {
-            EditOp::Crop { rect, .. } => {
-                let r = rect.clamped(w, h);
-                (r.width, r.height)
+            EditOp::Crop { .. } | EditOp::Adjust(_) | EditOp::ResetGeometry | EditOp::Reset => {
+                false
             }
-            EditOp::Rotate { quarter_turns } if quarter_turns.rem_euclid(2) == 1 => (h, w),
-            EditOp::Straighten { degrees } => crate::transform::inner_size(w, h, degrees),
-            _ => (w, h),
         }
     }
 }
 
-/// The size of the picture after all of `ops`.
+/// The size of the picture after all of `ops`, for a source of `size` pixels.
 pub fn output_size(ops: &[EditOp], size: (u32, u32)) -> (u32, u32) {
-    ops.iter().fold(size, |s, op| op.output_size(s))
+    Recipe::from_ops(ops, size).output_size(size)
 }
 
 #[cfg(test)]
@@ -146,10 +144,20 @@ mod tests {
         let ops = [
             EditOp::Rotate { quarter_turns: 1 },
             EditOp::Crop {
+                rect: Rect::new(0, 0, 30, 10),
+                aspect_lock: AspectLock::Free,
+            },
+        ];
+        assert_eq!(output_size(&ops, (100, 40)), (30, 10));
+        // A crop wider than the canvas is cut to it.
+        let ops = [
+            EditOp::Rotate { quarter_turns: 1 },
+            EditOp::Crop {
                 rect: Rect::new(0, 0, 50, 10),
                 aspect_lock: AspectLock::Free,
             },
         ];
         assert_eq!(output_size(&ops, (100, 40)), (40, 10));
+        assert_eq!(output_size(&[EditOp::Reset], (100, 40)), (100, 40));
     }
 }

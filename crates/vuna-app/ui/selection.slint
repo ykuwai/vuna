@@ -10,6 +10,7 @@ import { ClickArea } from "buttons.slint";
 import { Ease, Theme } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
 import { Tip } from "tip.slint";
+import { Features } from "features.slint";
 
 export global Selection {
     // The page in front lets its cards be picked (a folder, History, Favorites, a playlist,
@@ -308,6 +309,17 @@ export component SelectionBar inherits Rectangle {
             why-not: root.why(Selection.favorite-block, 2);
             clicked => {
                 Selection.act("favorite", self.absolute-position.x, self.absolute-position.y);
+            }
+        }
+        // The picked photos saved smaller (the photo editor's sheet), when there are photos.
+        if !root.tiny && Selection.photos > 0 && Features.photo-export: BarButton {
+            y: (parent.height - self.height) / 2;
+            icon: Icons.view-fit;
+            text: @tr("Resize");
+            // An icon with its name in the tip: the bar's labels already fill a wide window.
+            compact: true;
+            clicked => {
+                Selection.act("resize", self.absolute-position.x, self.absolute-position.y);
             }
         }
         trash-btn := BarButton {

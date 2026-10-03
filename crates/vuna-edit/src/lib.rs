@@ -5,15 +5,21 @@
 //!
 //! | Need | Item |
 //! |---|---|
-//! | An edit as data | [`EditOp`], [`Rect`], [`AspectLock`] |
+//! | An edit as data | [`EditOp`], [`Rect`], [`AspectLock`], [`Adjustments`] |
+//! | The edit folded into one state | [`Recipe`] (see [`geometry`]) |
 //! | History with undo and redo | [`EditStack`], [`EditSession`] |
-//! | Pixels for the screen | [`render`] |
-//! | Pixels for a file | [`export`], [`save_copy`], [`save_copy_to`] |
-//! | The pure functions | [`transform`] |
-//! | Safe file writing | [`write_new_file_atomic`], [`write_edited_copy`] |
+//! | The crop frame's arithmetic | [`geometry::drag_frame`], [`geometry::preset_frame`] |
+//! | Pixels for the screen | [`render_preview`] on a working copy |
+//! | Pixels for a file | [`render`], [`export`], [`save_copy`], [`replace_original`] |
+//! | Another size | [`resize`] |
+//! | Safe file writing | [`write_new_file_atomic`], [`write_copy`], [`publish_new_file`] |
 //!
-//! Not here yet. Brightness, contrast, saturation and temperature (E3). Replacing the original
-//! through the OS trash (E2, [`replace_original`] is a stub). Video editing (E4).
+//! The pipeline. A picture is decoded upright (its EXIF orientation applied) and in sRGB. The
+//! geometry (quarter turns, flips, straightening, crop) samples it once through one affine map,
+//! then the adjustments run on the result ([`adjust`] documents every formula). The screen shows
+//! the same steps run on a working copy at screen size; saving runs them on the full picture.
+//!
+//! Not here. Video editing (`vuna-videoedit`). PNG and WebP copies carry no EXIF.
 //!
 //! # Lossless JPEG (a later task)
 //!
@@ -25,26 +31,34 @@
 //! with no pixel work, at the price of apps that ignore EXIF. None of that is implemented, and
 //! whether a pure Rust, licence compatible DCT-domain library exists is still to be found out.
 
+pub mod adjust;
 mod atomic;
 mod error;
 pub mod exif;
+pub mod geometry;
 mod ops;
 mod pixels;
 mod render;
+pub mod resize;
 mod save;
 mod stack;
 pub mod transform;
 
+pub use adjust::{Adjustments, Levels, Slider};
 pub use atomic::{
-    create_temp_file, edited_file_name, publish_new_file, write_edited_copy, write_new_file_atomic,
+    EDITED, RESIZED, copy_file_name, create_temp_file, edited_file_name, publish_copy,
+    publish_new_file, write_copy, write_edited_copy, write_new_file_atomic,
 };
 pub use error::{Error, Result};
+pub use geometry::{Handle, Orient, Recipe, RectF};
 pub use ops::{AspectLock, EditOp, Rect, output_size};
 pub use pixels::RgbaImage;
-pub use render::{export, render};
+pub use render::{
+    PreviewArea, PreviewPlan, export, preview_band, preview_plan, render, render_preview,
+};
 pub use save::{
-    MetadataPolicy, OutputFormat, SaveOptions, encode, read_source_exif, replace_original,
-    save_copy, save_copy_to,
+    DEFAULT_QUALITY, MetadataPolicy, OutputFormat, SaveOptions, can_replace, encode, encode_for,
+    read_source_exif, replace_original, save_copy, save_copy_named, save_copy_to,
 };
 pub use stack::{EditSession, EditStack};
 pub use transform::apply_ops;
@@ -61,5 +75,6 @@ mod send_tests {
         assert_send::<super::EditSession>();
         assert_send::<super::SaveOptions>();
         assert_send::<super::Error>();
+        assert_send::<super::Recipe>();
     }
 }

@@ -1,29 +1,34 @@
 //! The pure pixel functions behind the edit operations. Each takes an image and gives a new one;
 //! none keeps state.
 
+use crate::geometry::{Recipe, RectF, render_region};
 use crate::ops::{EditOp, Rect};
 use crate::pixels::RgbaImage;
 use vuna_image::{Orientation, apply_orientation};
 
-/// Applies every step in order.
-pub fn apply_ops(mut image: RgbaImage, ops: &[EditOp]) -> RgbaImage {
-    for op in ops {
-        image = apply_op(image, op);
-    }
-    image
+/// The edited picture at full resolution: `ops` folded into a [`Recipe`], its geometry rendered,
+/// then its adjustments applied.
+pub fn apply_ops(image: RgbaImage, ops: &[EditOp]) -> RgbaImage {
+    let recipe = Recipe::from_ops(ops, image.size());
+    let mut out = render_full(&image, &recipe);
+    recipe.adjust.apply(&mut out);
+    out
 }
 
-/// Applies one step.
-pub fn apply_op(image: RgbaImage, op: &EditOp) -> RgbaImage {
-    match *op {
-        EditOp::Crop { rect, .. } => crop(&image, rect),
-        EditOp::Rotate { quarter_turns } => rotate_quarter_turns(image, quarter_turns),
-        EditOp::Straighten { degrees } => straighten(&image, degrees),
-        EditOp::Flip {
-            horizontal,
-            vertical,
-        } => flip(image, horizontal, vertical),
+/// The geometry of `recipe` on `image` (upright, full resolution), without the adjustments. The
+/// picture itself when the geometry changes nothing.
+pub fn render_full(image: &RgbaImage, recipe: &Recipe) -> RgbaImage {
+    if recipe.geometry_is_identity() {
+        return image.clone();
     }
+    let r = recipe.crop_rect(image.size());
+    render_region(
+        image,
+        image.size(),
+        recipe,
+        RectF::from_rect(r),
+        (r.width, r.height),
+    )
 }
 
 fn reoriented(image: RgbaImage, orientation: Orientation) -> RgbaImage {

@@ -97,24 +97,37 @@ fn sync_dir(dir: &Path) {
     let _ = dir;
 }
 
-/// The name of the `n`th edited copy of a picture called `stem`: `IMG_1234-edited.jpg`, then
-/// `IMG_1234-edited-2.jpg`, `-edited-3`. A stem that already ends in `-edited` or `-edited-N`
-/// (the picture is itself a copy) is not extended again.
-pub fn edited_file_name(stem: &str, extension: &str, n: u32) -> String {
-    let base = strip_edited_suffix(stem);
-    let tail = if n <= 1 {
-        "-edited".to_string()
+/// The word an edited copy's name gets.
+pub const EDITED: &str = "edited";
+/// The word a resized copy's name gets.
+pub const RESIZED: &str = "resized";
+
+/// The name of the `n`th copy of a picture called `stem`, marked with `word`: `IMG_1234
+/// edited.jpg`, then `IMG_1234 edited (2).jpg`, `(3)`, the pattern of the video editor's cuts. A
+/// stem that already ends in ` word` or ` word (k)` (the picture is itself such a copy) is not
+/// extended again.
+pub fn copy_file_name(stem: &str, word: &str, extension: &str, n: u32) -> String {
+    let base = strip_suffix(stem, word);
+    if n <= 1 {
+        format!("{base} {word}.{extension}")
     } else {
-        format!("-edited-{n}")
-    };
-    format!("{base}{tail}.{extension}")
+        format!("{base} {word} ({n}).{extension}")
+    }
 }
 
-fn strip_edited_suffix(stem: &str) -> &str {
-    if let Some(s) = stem.strip_suffix("-edited") {
+/// [`copy_file_name`] for an edited copy.
+pub fn edited_file_name(stem: &str, extension: &str, n: u32) -> String {
+    copy_file_name(stem, EDITED, extension, n)
+}
+
+fn strip_suffix<'a>(stem: &'a str, word: &str) -> &'a str {
+    let plain = format!(" {word}");
+    if let Some(s) = stem.strip_suffix(plain.as_str()) {
         return s;
     }
-    if let Some((s, n)) = stem.rsplit_once("-edited-")
+    let open = format!(" {word} (");
+    if let Some(rest) = stem.strip_suffix(')')
+        && let Some((s, n)) = rest.rsplit_once(open.as_str())
         && !n.is_empty()
         && n.bytes().all(|c| c.is_ascii_digit())
     {
@@ -123,17 +136,18 @@ fn strip_edited_suffix(stem: &str) -> &str {
     stem
 }
 
-/// Writes `bytes` into `dir` under the first free edited name for `stem` (see
-/// [`edited_file_name`]) and returns the path. Existing files, including ones that appear while
+/// Writes `bytes` into `dir` under the first free copy name for `stem` and `word` (see
+/// [`copy_file_name`]) and returns the path. Existing files, including ones that appear while
 /// this runs, are never touched.
-pub fn write_edited_copy(
+pub fn write_copy(
     dir: &Path,
     stem: &str,
+    word: &str,
     extension: &str,
     bytes: &[u8],
 ) -> io::Result<PathBuf> {
     for n in 1..=9999 {
-        let dest = dir.join(edited_file_name(stem, extension, n));
+        let dest = dir.join(copy_file_name(stem, word, extension, n));
         match write_new_file_atomic(&dest, bytes) {
             Ok(()) => return Ok(dest),
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
@@ -142,7 +156,40 @@ pub fn write_edited_copy(
     }
     Err(io::Error::new(
         io::ErrorKind::AlreadyExists,
-        "no free edited name",
+        "no free copy name",
+    ))
+}
+
+/// [`write_copy`] for an edited copy.
+pub fn write_edited_copy(
+    dir: &Path,
+    stem: &str,
+    extension: &str,
+    bytes: &[u8],
+) -> io::Result<PathBuf> {
+    write_copy(dir, stem, EDITED, extension, bytes)
+}
+
+/// Gives the finished temporary file `tmp` the first free copy name for `stem` and `word` in
+/// `dir`. On an error other than a taken name `tmp` is left for the caller.
+pub fn publish_copy(
+    tmp: &Path,
+    dir: &Path,
+    stem: &str,
+    word: &str,
+    extension: &str,
+) -> io::Result<PathBuf> {
+    for n in 1..=9999 {
+        let dest = dir.join(copy_file_name(stem, word, extension, n));
+        match publish_new_file(tmp, &dest) {
+            Ok(()) => return Ok(dest),
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        }
+    }
+    Err(io::Error::new(
+        io::ErrorKind::AlreadyExists,
+        "no free copy name",
     ))
 }
 
@@ -246,29 +293,51 @@ mod tests {
     fn edited_names() {
         assert_eq!(
             edited_file_name("IMG_1234", "jpg", 1),
-            "IMG_1234-edited.jpg"
+            "IMG_1234 edited.jpg"
         );
         assert_eq!(
             edited_file_name("IMG_1234", "jpg", 2),
-            "IMG_1234-edited-2.jpg"
+            "IMG_1234 edited (2).jpg"
         );
         assert_eq!(
-            edited_file_name("IMG_1234-edited", "jpg", 1),
-            "IMG_1234-edited.jpg"
+            edited_file_name("IMG_1234 edited", "jpg", 1),
+            "IMG_1234 edited.jpg"
         );
         assert_eq!(
-            edited_file_name("IMG_1234-edited-3", "png", 1),
-            "IMG_1234-edited.png"
+            edited_file_name("IMG_1234 edited (3)", "png", 1),
+            "IMG_1234 edited.png"
         );
         assert_eq!(
-            edited_file_name("a-edited-x", "jpg", 1),
-            "a-edited-x-edited.jpg"
+            edited_file_name("a edited x", "jpg", 1),
+            "a edited x edited.jpg"
         );
         assert_eq!(
-            edited_file_name("a-edited-", "jpg", 1),
-            "a-edited--edited.jpg"
+            edited_file_name("a edited ()", "jpg", 1),
+            "a edited () edited.jpg"
         );
-        assert_eq!(edited_file_name("写真", "webp", 1), "写真-edited.webp");
+        assert_eq!(edited_file_name("写真", "webp", 1), "写真 edited.webp");
+        assert_eq!(
+            copy_file_name("trip", RESIZED, "jpg", 3),
+            "trip resized (3).jpg"
+        );
+        // A resized copy of an edited copy keeps both words.
+        assert_eq!(
+            copy_file_name("trip edited", RESIZED, "jpg", 1),
+            "trip edited resized.jpg"
+        );
+    }
+
+    #[test]
+    fn a_finished_file_takes_the_first_free_copy_name() {
+        let dir = tempfile::tempdir().unwrap();
+        fs::write(dir.path().join("p resized.png"), b"old").unwrap();
+        let (tmp, mut f) = create_temp_file(dir.path(), "p.png").unwrap();
+        f.write_all(b"new").unwrap();
+        drop(f);
+        let dest = publish_copy(&tmp, dir.path(), "p", RESIZED, "png").unwrap();
+        assert_eq!(dest.file_name().unwrap(), "p resized (2).png");
+        assert_eq!(fs::read(dir.path().join("p resized.png")).unwrap(), b"old");
+        assert!(!tmp.exists());
     }
 
     #[test]
@@ -277,10 +346,10 @@ mod tests {
         fs::write(dir.path().join("IMG_1.jpg"), b"orig").unwrap();
         let a = write_edited_copy(dir.path(), "IMG_1", "jpg", b"1").unwrap();
         let b = write_edited_copy(dir.path(), "IMG_1", "jpg", b"2").unwrap();
-        let c = write_edited_copy(dir.path(), "IMG_1-edited", "jpg", b"3").unwrap();
-        assert_eq!(a.file_name().unwrap(), "IMG_1-edited.jpg");
-        assert_eq!(b.file_name().unwrap(), "IMG_1-edited-2.jpg");
-        assert_eq!(c.file_name().unwrap(), "IMG_1-edited-3.jpg");
+        let c = write_edited_copy(dir.path(), "IMG_1 edited", "jpg", b"3").unwrap();
+        assert_eq!(a.file_name().unwrap(), "IMG_1 edited.jpg");
+        assert_eq!(b.file_name().unwrap(), "IMG_1 edited (2).jpg");
+        assert_eq!(c.file_name().unwrap(), "IMG_1 edited (3).jpg");
         assert_eq!(fs::read(dir.path().join("IMG_1.jpg")).unwrap(), b"orig");
         assert_eq!(fs::read(&a).unwrap(), b"1");
         assert_eq!(names(dir.path()).len(), 4);

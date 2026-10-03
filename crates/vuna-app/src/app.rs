@@ -262,6 +262,8 @@ pub struct App {
     volume_generation: u64,
     /// The video editor of this window (phase E4, `edit_host`).
     pub(crate) video_edit: crate::edit_host::VideoEditSlot,
+    /// The photo editor and the sheet that saves at another size (phases E1 to E3).
+    pub(crate) photo_edit: crate::edit_host::PhotoEditSlot,
 }
 
 /// The user's home folder.
@@ -405,6 +407,7 @@ impl App {
             device_cursor: devices::log_len(),
             volume_generation: crate::volumes::generation(),
             video_edit: Default::default(),
+            photo_edit: Default::default(),
         })
     }
 
@@ -504,6 +507,7 @@ impl App {
         self.rest_tabs();
         self.photo_sync();
         self.video_edit_sync();
+        self.photo_edit_sync();
         self.publish_status();
         self.open_search_result_when_ready();
         self.report_open_tabs();

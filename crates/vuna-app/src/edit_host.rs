@@ -22,6 +22,69 @@ mod video;
 #[cfg(feature = "edit")]
 pub use video::wire as wire_video_edit;
 
+/// The photo editor (phases E1 to E3): its state per window, the preview thread, saving.
+#[cfg(feature = "edit")]
+mod photo;
+
+/// The sheet that saves a photo at another size or in another format.
+#[cfg(feature = "edit")]
+mod export;
+
+#[cfg(feature = "edit")]
+pub fn wire_photo_edit(ui: &AppWindow, app: &std::rc::Rc<std::cell::RefCell<crate::app::App>>) {
+    photo::wire(ui, app);
+    export::wire(ui, app);
+}
+
+/// The photo editor and the export sheet of one window. Empty in a build without the `edit`
+/// feature.
+#[derive(Default)]
+pub struct PhotoEditSlot {
+    #[cfg(feature = "edit")]
+    inner: photo::Slot,
+    #[cfg(feature = "edit")]
+    export: export::Slot,
+}
+
+/// Without the editor the window has no callbacks to connect.
+#[cfg(not(feature = "edit"))]
+pub fn wire_photo_edit(_ui: &AppWindow, _app: &std::rc::Rc<std::cell::RefCell<crate::app::App>>) {}
+
+/// Without the editor its entry points do nothing.
+#[cfg(not(feature = "edit"))]
+impl crate::app::App {
+    pub fn photo_editing(&self) -> bool {
+        // The slot is empty in this build.
+        let PhotoEditSlot {} = self.photo_edit;
+        false
+    }
+    pub fn photo_edit_open(&mut self) {}
+    pub fn photo_edit_escape(&mut self) -> bool {
+        false
+    }
+    pub fn photo_edit_enter(&mut self) {}
+    pub fn photo_edit_history(&mut self, _redo: bool) {}
+    pub fn photo_edit_compare(&mut self) {}
+    pub fn photo_edit_sync(&mut self) {}
+    pub fn photo_export_paths(&mut self, _paths: Vec<std::path::PathBuf>) {}
+    pub fn photo_export_showing(&self) -> bool {
+        false
+    }
+    pub fn photo_export_escape(&mut self) -> bool {
+        false
+    }
+}
+
+/// Whether the photo editor can be opened: its crop tools and saving a copy are allowed.
+pub fn photo_edit_available() -> bool {
+    edit_available(Feature::ImageCrop) && edit_available(Feature::ImageSaveCopy)
+}
+
+/// Whether a photo can be saved at another size or in another format.
+pub fn photo_export_available() -> bool {
+    edit_available(Feature::ImageExport)
+}
+
 /// What the editor's keys and buttons ask for (the same in a build without the editor, where they
 /// do nothing).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -146,6 +209,11 @@ pub fn sync_features(ui: &AppWindow) {
     let features = ui.global::<crate::Features>();
     features.set_edit_available(any_edit_available());
     features.set_video_edit(video_edit_available());
+    features.set_photo_edit(photo_edit_available());
+    features.set_photo_adjust(photo_edit_available() && edit_available(Feature::ImageAdjust));
+    features
+        .set_photo_replace(photo_edit_available() && edit_available(Feature::ImageReplaceOriginal));
+    features.set_photo_export(photo_export_available());
 }
 
 /// Whether the video editor can be opened: cutting and exporting are both allowed.
@@ -214,6 +282,14 @@ mod tests {
             ui.global::<crate::Features>().get_video_edit(),
             video_edit_available()
         );
+        // The photo editor's entries follow theirs.
+        let f = ui.global::<crate::Features>();
+        assert_eq!(f.get_photo_edit(), photo_edit_available());
+        assert_eq!(f.get_photo_export(), photo_export_available());
+        assert_eq!(
+            f.get_photo_adjust(),
+            photo_edit_available() && edit_available(Feature::ImageAdjust)
+        );
     }
 
     #[test]
@@ -227,6 +303,20 @@ mod tests {
         assert!(video_edit_available());
         set_entitlements(Entitlements::locked());
         assert!(!video_edit_available());
+        set_entitlements(before);
+    }
+
+    #[test]
+    #[cfg(feature = "edit")]
+    fn the_photo_editor_needs_cropping_and_saving_a_copy() {
+        let _turn = LOCK
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        let before = entitlements();
+        set_entitlements(Entitlements::unlocked());
+        assert!(photo_edit_available() && photo_export_available());
+        set_entitlements(Entitlements::locked());
+        assert!(!photo_edit_available() && !photo_export_available());
         set_entitlements(before);
     }
 

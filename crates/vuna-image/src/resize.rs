@@ -71,6 +71,30 @@ pub(crate) fn resize(
     Ok(dst.into_vec())
 }
 
+/// Resizes tightly packed RGBA8 pixels of `width` x `height` to `dst_w` x `dst_h` with Lanczos3,
+/// premultiplying alpha when some pixel is not opaque: what a "resize and save" uses.
+pub fn resize_rgba(
+    rgba: &[u8],
+    width: u32,
+    height: u32,
+    dst_w: u32,
+    dst_h: u32,
+) -> Result<Vec<u8>> {
+    if dst_w == 0 || dst_h == 0 {
+        return Err(Error::Malformed("empty target size".into()));
+    }
+    let transparent = !is_opaque(rgba);
+    resize(
+        rgba,
+        width,
+        height,
+        dst_w,
+        dst_h,
+        Channels::Rgba { transparent },
+        false,
+    )
+}
+
 /// Whether every pixel of tightly packed RGBA8 data is fully opaque.
 pub(crate) fn is_opaque(rgba: &[u8]) -> bool {
     rgba.as_chunks::<4>().0.iter().all(|p| p[3] == 255)

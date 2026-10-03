@@ -36,6 +36,8 @@ import { ControlBar } from "controlbar.slint";
 import { DropOverlay } from "dropoverlay.slint";
 import { Toasts } from "toasts.slint";
 import { PhotoViewer, PhotoState, PhotoRow } from "photoview.slint";
+import { PhotoEditState } from "photoedit.slint";
+import { PhotoExportSheet, PhotoExportState } from "photoexport.slint";
 import { ScrollKeys } from "scrollkeys.slint";
 import { EditPanel, ExportStopConfirm, VideoEditState, EditSegment, EditThumb, EditMark } from "videoedit.slint";
 // Inter for Latin letters and digits (times, sizes, names); characters it lacks (Japanese)
@@ -51,6 +53,8 @@ export { Selection } from "selection.slint";
 export { PhotoInfoState, InfoRow } from "photoinfo.slint";
 export { SlideshowState } from "slideshow.slint";
 export { VideoEditState, EditSegment, EditThumb, EditMark, ExportProblem } from "videoedit.slint";
+export { PhotoEditState } from "photoedit.slint";
+export { PhotoExportState } from "photoexport.slint";
 
 export component AppWindow inherits Window {
     title: root.media-title == "" ? "vuna" : root.media-title + " — vuna";
@@ -533,6 +537,14 @@ export component AppWindow inherits Window {
     }
 
     keys := FocusScope {
+        // The photo editor's 比較 lasts while its key is held.
+        key-released(e) => {
+            if PhotoEditState.compare && e.text == "\\" {
+                PhotoEditState.compare = false;
+                return accept;
+            }
+            reject
+        }
         key-pressed(e) => {
             TipState.hide();
             root.key-repeat = e.repeat;
@@ -1257,6 +1269,13 @@ export component AppWindow inherits Window {
         }
         cancel => {
             root.menu-open = false;
+            keys.focus();
+        }
+    }
+
+    // ---- a photo saved at another size (サイズを変更して保存) ----
+    PhotoExportSheet {
+        focus-keys => {
             keys.focus();
         }
     }

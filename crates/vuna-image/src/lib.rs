@@ -8,11 +8,13 @@
 //! |---|---|
 //! | What is this file? | [`detect`], [`detect_path`] |
 //! | Size, orientation, date, camera, GPS | [`read_info`] |
+//! | The EXIF block of a HEIC, to carry into a copy | [`heif_exif_tiff`] |
 //! | The same, with the ICC profile's name, for one photo | [`read_details`] |
 //! | The picture as RGBA | [`decode`], [`decode_bytes`] |
 //! | A GIF, WebP or APNG animation | [`decode_animation`] |
 //! | A small picture for a grid | [`thumbnail`], [`thumbnail_jpeg`], [`encode_jpeg`], [`thumb_key`] |
 //! | The same picture saved another way | [`perceptual_hash`] |
+//! | A picture at another size (Lanczos3) | [`resize_rgba`] |
 //! | RAW preview (feature `raw-preview`) | [`embedded_preview`] |
 //! | Pair a HEIC with its movie | [`content_identifier`] |
 //!
@@ -46,10 +48,12 @@ pub use decode::{DEFAULT_MAX_PIXELS, DecodeOptions, DecodedImage, decode, decode
 pub use error::{CancelToken, Error, Result};
 pub use format::{Format, PREFIX_LEN, RawKind, detect, detect_path};
 pub use info::{BitDepth, ColorProfile, Gps, ImageInfo, Taken, read_details, read_info};
+pub use isobmff::heif_exif_tiff;
 pub use livephoto::content_identifier;
 pub use orient::{Orientation, apply_orientation};
 pub use phash::{PERCEPTUAL_ALGO, PerceptualHash, distance, perceptual_hash, perceptual_hash_rgba};
 pub use raw::embedded_preview;
+pub use resize::resize_rgba;
 pub use thumb::{
     EncodedThumbnail, Fit, ThumbSpec, Thumbnail, embedded_placeholder, encode_jpeg, thumb_key,
     thumb_key_for_file, thumbnail, thumbnail_jpeg,
