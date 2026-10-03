@@ -96,7 +96,7 @@ pub(crate) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
 impl App {
     /// How many of the page's cards are in view, in its order: the ones folded away as "not
     /// interested" only while their fold is open.
-    fn pick_visible(&self, home: &HomeData) -> usize {
+    pub(super) fn pick_visible(&self, home: &HomeData) -> usize {
         let ui = self.ui();
         let hidden = usize::try_from(ui.get_page_hidden()).unwrap_or(0);
         if ui.get_page_hidden_open() {
@@ -130,8 +130,53 @@ impl App {
             }
         }
         self.publish_selection();
+        self.tiles_pointed_at(at);
         // The listing has the keyboard now (Esc, Ctrl+A, Delete), not the search box.
         self.ui().invoke_focus_keys();
+    }
+
+    /// Shift+arrow: the span from the card the keyboard focus left to the one it reached.
+    pub(super) fn pick_span_from(&mut self, from: usize, to: usize) {
+        if !self.can_pick() {
+            return;
+        }
+        {
+            let home = self.home.locked();
+            if !shown_in(&home, &self.page) {
+                return;
+            }
+            let visible = self.pick_visible(&home);
+            self.selection
+                .picked
+                .borrow_mut()
+                .extend_from(&home.page_videos, visible, from, to);
+        }
+        self.publish_selection();
+    }
+
+    /// Delete on a focused card with nothing picked: picks it alone, so the question of the
+    /// trash and the bar are about it. False when the page's cards cannot be picked.
+    pub(super) fn pick_only_at(&mut self, at: usize) -> bool {
+        if !self.can_pick() {
+            return false;
+        }
+        {
+            let home = self.home.locked();
+            if !shown_in(&home, &self.page) || at >= home.page_videos.len() {
+                return false;
+            }
+            self.selection
+                .picked
+                .borrow_mut()
+                .only(&home.page_videos, at);
+        }
+        self.publish_selection();
+        true
+    }
+
+    /// Whether anything is picked on the page.
+    pub(super) fn has_picked(&self) -> bool {
+        !self.selection.picked.borrow().is_empty()
     }
 
     /// Ctrl+A on a page whose cards can be picked: all of them.
@@ -238,6 +283,7 @@ impl App {
         let mut changed = false;
         if self.selection.place.borrow().as_ref() != Some(&place) {
             *self.selection.place.borrow_mut() = Some(place);
+            self.tiles_page_changed();
             if !self.selection.picked.borrow().is_empty() {
                 self.selection.picked.borrow_mut().clear();
                 changed = true;
@@ -266,6 +312,7 @@ impl App {
             // Something may have started or stopped playing (the queue's buttons).
             self.publish_offer(&g, g.get_videos() as usize, g.get_photos() as usize);
         }
+        self.tiles_sync();
     }
 
     /// The picked files in the order the page shows them.

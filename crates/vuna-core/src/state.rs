@@ -240,9 +240,17 @@ pub struct PhotoStatus {
     pub count: usize,
     /// The zoom in percent, 100 being one pixel of the photo on one pixel of the screen.
     pub zoom: u32,
+    /// The item on screen is a video, shown as its poster (the overlay goes through the page's
+    /// videos too). Left out of the status for a photo.
+    #[serde(default, skip_serializing_if = "is_false")]
+    pub video: bool,
     /// The slideshow, when one is on in this viewer.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub slideshow: Option<SlideshowStatus>,
+}
+
+fn is_false(b: &bool) -> bool {
+    !*b
 }
 
 /// A photo viewer's slideshow, read only: whether it moves on by itself, how often, and where it
@@ -298,6 +306,7 @@ mod tests {
             index: 2,
             count: 9,
             zoom: 100,
+            video: false,
             slideshow: None,
         });
         let json = serde_json::to_value(&tab).unwrap();

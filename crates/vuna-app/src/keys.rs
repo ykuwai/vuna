@@ -10,6 +10,7 @@ use crate::app::scroll::ScrollKind;
 use crate::edit_host::EditKey;
 use crate::feedback::{Feedback, Input};
 use crate::keymap::{self, Action, Class, Ctx, Scope};
+use crate::tilenav::Dir;
 use crate::viewer::opening::Escape;
 use crate::{FilterState, PaletteState};
 use slint::ComponentHandle;
@@ -101,7 +102,16 @@ fn handle_key(app: &mut App, text: &str, ctrl: bool, shift: bool, alt: bool, met
             }
             // Delete (and the Finder's Cmd+Backspace) asks to move the picked cards to the
             // trash. Plain Delete is no shortcut of the keymap: it belongs to text fields.
-            if is_trash_key(text, ctrl, shift, alt, meta) && app.ask_trash_selection() {
+            if is_trash_key(text, ctrl, shift, alt, meta)
+                && (app.ask_trash_selection() || app.tile_trash())
+            {
+                return true;
+            }
+            // Enter opens the card the arrow keys reached.
+            if class == Class::Unhandled
+                && is_enter(text, ctrl, shift, alt, meta)
+                && (app.viewer_play_video() || app.tile_enter())
+            {
                 return true;
             }
             match class {
@@ -172,11 +182,23 @@ fn is_trash_key(text: &str, ctrl: bool, shift: bool, alt: bool, meta: bool) -> b
         || (cfg!(target_os = "macos") && text == BACKSPACE && (ctrl || meta))
 }
 
+/// Enter, with no modifier.
+fn is_enter(text: &str, ctrl: bool, shift: bool, alt: bool, meta: bool) -> bool {
+    keymap::KeyChord::from_event(text, ctrl, shift, alt, meta, false)
+        .is_some_and(|c| c.key == keymap::Key::Enter && !c.mods.any())
+}
+
 /// Delete or Backspace without modifiers.
 fn is_delete(text: &str, shift: bool) -> bool {
     keymap::KeyChord::from_event(text, false, shift, false, false, false).is_some_and(|c| {
         matches!(c.key, keymap::Key::Delete | keymap::Key::Backspace) && !c.mods.any()
     })
+}
+
+/// A key that scrolls the page: the card the focus is on follows into the window.
+fn scroll_page(app: &mut App, kind: ScrollKind) {
+    app.scroll_key(kind);
+    app.scroll_follows_focus(kind);
 }
 
 /// Runs `action` as a menu item chosen with the pointer does: no key was pressed, so none of the
@@ -290,20 +312,69 @@ fn perform(app: &mut App, action: Action) {
         A::PhotoPanLeft => app.photo_pan_key(-1.0, 0.0),
         A::PhotoPanRight => app.photo_pan_key(1.0, 0.0),
         // While a slideshow is on, K pauses it; otherwise it plays or pauses an animation.
-        A::PhotoPlay => app.photo_play_key(),
+        A::PhotoPlay => {
+            if !app.viewer_play_video() {
+                app.photo_play_key()
+            }
+        }
         A::PhotoSlideshow => app.slideshow_toggle(),
         A::PhotoCopy => app.photo_copy(),
         A::PhotoOpenExternal => app.photo_open_external(),
         A::PhotoReveal => app.photo_reveal(),
-        A::PhotoInfo => app.photo_toggle_info(),
+        A::PhotoInfo => {
+            if !app.viewer_on_video() {
+                app.photo_toggle_info()
+            }
+        }
         A::PhotoEdit => app.photo_edit_open(),
-        A::ScrollPageUp => app.scroll_key(ScrollKind::PageUp),
-        A::ScrollPageDown => app.scroll_key(ScrollKind::PageDown),
-        A::ScrollTop => app.scroll_key(ScrollKind::Top),
-        A::ScrollBottom => app.scroll_key(ScrollKind::Bottom),
+        A::ScrollPageUp => scroll_page(app, ScrollKind::PageUp),
+        A::ScrollPageDown => scroll_page(app, ScrollKind::PageDown),
+        A::ScrollTop => scroll_page(app, ScrollKind::Top),
+        A::ScrollBottom => scroll_page(app, ScrollKind::Bottom),
         A::ScrollLineUp => app.scroll_key(ScrollKind::LineUp),
         A::ScrollLineDown => app.scroll_key(ScrollKind::LineDown),
         A::SelectAll => app.select_all(),
+        // The arrows walk over the cards of a listing; where the page has none they do what
+        // they did before (Up and Down scroll a little, Left and Right nothing).
+        A::TileLeft => {
+            app.tile_key(Dir::Left, false);
+        }
+        A::TileRight => {
+            app.tile_key(Dir::Right, false);
+        }
+        A::TileUp => {
+            if !app.tile_key(Dir::Up, false) {
+                app.scroll_key(ScrollKind::LineUp);
+            }
+        }
+        A::TileDown => {
+            if !app.tile_key(Dir::Down, false) {
+                app.scroll_key(ScrollKind::LineDown);
+            }
+        }
+        A::TileExtendLeft => {
+            app.tile_key(Dir::Left, true);
+        }
+        A::TileExtendRight => {
+            app.tile_key(Dir::Right, true);
+        }
+        A::TileExtendUp => {
+            app.tile_key(Dir::Up, true);
+        }
+        A::TileExtendDown => {
+            app.tile_key(Dir::Down, true);
+        }
+        // Space picks the focused card; with no focus it scrolls a page, as it always did.
+        A::TileToggle => {
+            if !app.tile_toggle(false) {
+                app.scroll_key(ScrollKind::PageDown);
+            }
+        }
+        A::TileRange => {
+            if !app.tile_toggle(true) {
+                app.scroll_key(ScrollKind::PageUp);
+            }
+        }
         A::EditToggle => app.video_edit_toggle(),
         A::EditSplit => app.video_edit_key(EditKey::Split),
         A::EditRemove => app.video_edit_key(EditKey::Remove),
@@ -444,6 +515,8 @@ fn escape(app: &mut App) -> bool {
         ui.global::<FilterState>().invoke_close_all();
     } else if app.clear_selection() {
         // Picked cards are let go before the page's own Esc (the search) does anything.
+    } else if app.clear_tile_focus() {
+        // Then the keyboard focus on the cards.
     } else if app.on_search_page() {
         app.search_cancel();
     } else if ui.window().is_fullscreen() {

@@ -1,0 +1,80 @@
+// A video met in the photo viewer's sequence (the overlay goes through the page's photos and
+// videos): its picture, which Rust puts where a photo would go (`root.px` and the rest), gets
+// a round play button in the middle, its length in the corner and its name under it. The
+// button, like Enter and K, opens the video in a tab of its own. Nothing here is a photo's tool.
+
+import { Theme, Ease } from "theme.slint";
+import { Icon, Icons } from "icons.slint";
+import { Badge, BadgeSize } from "buttons.slint";
+
+export component VideoPoster inherits Rectangle {
+    in property <bool> chrome: true;
+    // Where the picture is, whether there is one, its length and the file's name.
+    in property <length> px;
+    in property <length> py;
+    in property <length> pw;
+    in property <length> ph;
+    in property <bool> has-image;
+    in property <string> duration;
+    in property <string> name;
+    callback play;
+
+
+    // No picture yet: a plain 16:9 place where it will be.
+    if !root.has-image: Rectangle {
+        x: root.px;
+        y: root.py;
+        width: root.pw;
+        height: root.ph;
+        border-radius: Theme.radius-card;
+        background: Theme.surface-raised.transparentize(40%);
+    }
+
+    // The length, in the picture's bottom right corner.
+    if root.duration != "": Badge {
+        size: BadgeSize.large;
+        x: root.px + root.pw - self.width - 12px;
+        y: root.py + root.ph - self.height - 12px;
+        text: root.duration;
+    }
+
+    // The name, under the picture.
+    Text {
+        x: root.px;
+        y: root.py + root.ph + 14px;
+        width: root.pw;
+        text: root.name;
+        color: Theme.over-text;
+        font-size: Theme.font-body;
+        font-weight: 500;
+        horizontal-alignment: center;
+        overflow: elide;
+    }
+
+    // The play button.
+    button := Rectangle {
+        width: 76px;
+        height: 76px;
+        x: root.px + (root.pw - self.width) / 2;
+        y: root.py + (root.ph - self.height) / 2;
+        border-radius: self.width / 2;
+        background: ta.has-hover ? Theme.over-bezel.brighter(20%) : Theme.over-bezel;
+        border-width: 2px;
+        border-color: Theme.over-fg.transparentize(35%);
+        transform-scale: ta.has-hover ? 1.06 : 1;
+        animate background, transform-scale { duration: Theme.quick; easing: Ease.standard; }
+        accessible-role: AccessibleRole.button;
+        accessible-label: @tr("Play the video");
+        Icon {
+            source: Icons.play;
+            size: 40px;
+            colorize: Theme.over-fg;
+        }
+        ta := TouchArea {
+            mouse-cursor: MouseCursor.pointer;
+            clicked => {
+                root.play();
+            }
+        }
+    }
+}

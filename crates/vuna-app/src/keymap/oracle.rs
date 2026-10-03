@@ -282,6 +282,9 @@ enum Why {
     ShiftOnSymbol,
     /// The keys that scroll a page (D-127) are new: the old cascade did nothing with them.
     Scrolling,
+    /// The arrow keys and Space walk over the cards of a listing and pick them: new, the old
+    /// cascade did nothing with them on a page.
+    TileFocus,
     /// Selecting every card of a page is new: the old cascade did nothing with Ctrl+A.
     Selecting,
     /// E opens the video editor (phase E4) or the photo editor: new, the old cascade did nothing
@@ -315,6 +318,25 @@ fn allowed(
         )
     {
         return Some(Why::Scrolling);
+    }
+    if old == Class::Unhandled
+        && matches!(
+            new,
+            Class::Act(
+                Action::TileLeft
+                    | Action::TileRight
+                    | Action::TileUp
+                    | Action::TileDown
+                    | Action::TileExtendLeft
+                    | Action::TileExtendRight
+                    | Action::TileExtendUp
+                    | Action::TileExtendDown
+                    | Action::TileToggle
+                    | Action::TileRange
+            )
+        )
+    {
+        return Some(Why::TileFocus);
     }
     if old == Class::Unhandled && matches!(new, Class::Act(Action::SelectAll)) {
         return Some(Why::Selecting);

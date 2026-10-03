@@ -210,6 +210,12 @@ export component StartScreen inherits Rectangle {
             flick.content-y = max(flick.height - flick.content-height, flick.content-y - (top + h - flick.height + 8px));
         }
     }
+    // The keyboard focus of a listing (TileFocus) brought into view, gliding as a page key does.
+    function reveal-glide(y: length, h: length) {
+        root.gliding = !WindowResize.active;
+        root.reveal(y, h);
+        root.gliding = false;
+    }
     changed page-title => {
         if self.page == 6 {
             flick.content-y = 0;
@@ -502,6 +508,9 @@ export component StartScreen inherits Rectangle {
                     item-menu(s, i, x, y) => {
                         root.item-menu(s, i, x, y);
                     }
+                    reveal(y, h) => {
+                        root.reveal-glide(y, h);
+                    }
                 }
                 if root.page == 1 || root.page == 3 || root.page == 4: ListPage {
                     page: root.page;
@@ -519,6 +528,9 @@ export component StartScreen inherits Rectangle {
                     }
                     item-menu(s, i, x, y) => {
                         root.item-menu(s, i, x, y);
+                    }
+                    reveal(y, h) => {
+                        root.reveal-glide(y, h);
                     }
                 }
                 if root.page == 6: SearchPage {

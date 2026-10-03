@@ -17,6 +17,7 @@ import { PhotoInfoPanel, PhotoInfoState } from "photoinfo.slint";
 import { SlideshowState, SlideshowPlate, IntervalMenu } from "slideshow.slint";
 import { PhotoEditor, PhotoEditState, EditEntryButton } from "photoedit.slint";
 import { Features } from "features.slint";
+import { VideoPoster } from "videoposter.slint";
 
 export { PhotoRow }
 
@@ -122,6 +123,11 @@ export global PhotoState {
     // the pointer was dragged, and whether the picture is zoomed. Rust decides.
     callback backdrop-clicked(bool, bool, bool, bool);
     callback open-in-tab;
+    // The item on screen is a video of the page: its poster is shown with a play button, and
+    // none of the photo's tools (zoom, copy, edit, info, slideshow) apply.
+    in property <bool> video;
+    in property <string> video-duration;
+    callback play-video;
 }
 
 // The viewer proper: the picture, its messages and its controls, in the room the list leaves.
@@ -296,6 +302,22 @@ component PhotoView inherits Rectangle {
         }
     }
 
+    // ---- a video's poster: its play button, length and name ----
+    if PhotoState.video: VideoPoster {
+        chrome: root.chrome;
+        px: PhotoState.x;
+        py: PhotoState.y;
+        pw: PhotoState.w;
+        ph: PhotoState.h;
+        has-image: PhotoState.has-image;
+        duration: PhotoState.video-duration;
+        name: PhotoState.file-name;
+        play => {
+            PhotoState.play-video();
+            root.focus-keys();
+        }
+    }
+
     // ---- waiting ----
     if PhotoState.busy: Rectangle {
         x: (parent.width - self.width) / 2;
@@ -459,7 +481,7 @@ component PhotoView inherits Rectangle {
         }
     }
     tab-button := RoundIconButton {
-        visible: root.overlay-mode && (root.chrome || self.opacity > 0);
+        visible: root.overlay-mode && !PhotoState.video && (root.chrome || self.opacity > 0);
         x: max(parent.width - self.width - 16px, close-button.x + close-button.width + 8px);
         y: 16px;
         size: 44px;
@@ -548,7 +570,7 @@ component PhotoView inherits Rectangle {
             }
             // The three views: the whole picture, one pixel to one pixel, filling the window.
             // The one in use is lit; a zoom in between lights none and says its percentage.
-            if root.width >= 500px: Rectangle {
+            if root.width >= 500px && !PhotoState.video: Rectangle {
                 horizontal-stretch: 0;
                 preferred-width: views.preferred-width + 8px;
                 border-radius: self.height / 2;
@@ -603,7 +625,7 @@ component PhotoView inherits Rectangle {
             // The editor (photo-design.md 8.2): always in sight, with its name.
             Rectangle {
                 horizontal-stretch: 0;
-                property <bool> shown: Features.photo-edit && !PhotoState.animated && !PhotoState.failed && PhotoState.has-image && root.width >= 460px;
+                property <bool> shown: Features.photo-edit && !PhotoState.animated && !PhotoState.failed && PhotoState.has-image && !PhotoState.video && root.width >= 460px;
                 width: self.shown ? edit-button.width : 0px;
                 visible: self.shown;
                 edit-button := EditEntryButton {
@@ -617,6 +639,7 @@ component PhotoView inherits Rectangle {
             }
             // The slideshow: start, pause, stop, and the time per photo.
             slides := SlideshowPlate {
+                visible: !PhotoState.video;
                 focus-keys => {
                     root.focus-keys();
                 }
@@ -641,7 +664,7 @@ component PhotoView inherits Rectangle {
                             root.focus-keys();
                         }
                     }
-                    if root.width >= 580px: IconButton {
+                    if root.width >= 580px && !PhotoState.video: IconButton {
                         button-width: 48px;
                         icon: Icons.copy;
                         label: @tr("Copy the photo");
@@ -652,7 +675,7 @@ component PhotoView inherits Rectangle {
                         }
                     }
                     // What the file says, beside the picture in the list's place.
-                    if root.width >= 420px || PhotoInfoState.open: IconButton {
+                    if (root.width >= 420px || PhotoInfoState.open) && !PhotoState.video: IconButton {
                         button-width: 48px;
                         icon: Icons.info;
                         active: PhotoInfoState.open;

@@ -235,7 +235,10 @@ impl App {
             let mut requests = Vec::new();
             for row in panel::fetch_order(&visible, &built) {
                 let path = &list[row];
-                if panel.images.get(path).is_some_and(|h| !h.placeholder) {
+                // A video is a plain tile: nothing is decoded for it.
+                if crate::viewer::is_video(path)
+                    || panel.images.get(path).is_some_and(|h| !h.placeholder)
+                {
                     continue;
                 }
                 if !crate::volumes::allowed_on_page(path, &opted, page_dir.as_deref()) {
@@ -276,6 +279,7 @@ impl App {
                         title: file_name(path).into(),
                         has_thumb: image.is_some(),
                         thumb: image.unwrap_or_default(),
+                        video: crate::viewer::is_video(path),
                     }
                 })
                 .collect();
