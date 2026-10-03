@@ -1,85 +1,130 @@
-//! A seek that reaches the end stops just before it and waits (D-121, the logic is in
+//! A seek that reaches the end stops just before it and waits (D-130, the logic is in
 //! `vuna_core::seek_end`, the hold itself in the player). Here the keys deal with the wait: a
-//! forward press within the guard only shows the hint, one after it goes on to the next video,
-//! and the hint shows whenever a video was newly held.
+//! forward press before the waits are over only starts them again, one after them goes on to the
+//! next video, and the hint stays up for as long as the video is held (D-131).
 
 use super::App;
 use crate::Strings;
 use crate::feedback::Input;
 use slint::ComponentHandle;
-use vuna_core::seek_end::{self, Press};
+use std::time::Duration;
+use vuna_core::seek_end::{self, EndStop, Hint, Press};
 
 /// A hold that has drifted this far from the end (a frame step back, say) is no longer one.
 const HOLD_DRIFT: f64 = 1.5;
 
 impl App {
-    /// A forward seek (arrow, L, End, next chapter) is about to run. While the video waits at
-    /// its end this takes the press instead: true when it did.
+    /// A forward seek (arrow, L, End, next chapter, the skip buttons) is about to run. While the
+    /// video waits at its end this takes the press instead: true when it did.
     pub fn forward_key_at_end(&mut self) -> bool {
         let repeat = self.input == Input::Keyboard && self.ui().get_key_repeat();
         let st = self.state();
         let (position, duration) = (st.position, st.duration());
+        let Some(waits) = self.end_stop().waits() else {
+            return false;
+        };
         let Some(player) = self.tab().player().cloned() else {
             return false;
         };
-        let Some(quiet) = player.end_hold_quiet() else {
+        let Some((since_hold, since_press)) = player.end_hold_times() else {
             return false;
         };
         if duration > 0.0 && position < duration - HOLD_DRIFT {
             player.clear_end_hold();
             return false;
         }
-        match seek_end::forward_press(quiet, repeat) {
+        match seek_end::forward_press(waits, since_hold, since_press, repeat) {
             Press::Hold => {
                 player.touch_end_hold();
-                if !repeat {
-                    self.show_end_hint();
-                }
+                self.sync_end_hint();
+            }
+            Press::Next if self.queue.is_empty() && !self.sibling_ends().1 => {
+                // Nothing to go on to: the video stays held with its hint.
+                player.touch_end_hold();
+                self.sync_end_hint();
             }
             Press::Next => {
                 player.clear_end_hold();
                 self.advance_from_end();
+                self.sync_end_hint();
             }
         }
         true
     }
 
-    /// The queue first, then the next video of the folder or playlist, like Shift+N. At the
-    /// last video there is nothing to go on to, as when a video ends by itself.
+    pub fn end_stop(&self) -> EndStop {
+        self.prefs.borrow().end_stop.resolved()
+    }
+
+    /// Settings, "Stop at the end of a video": every window and every tab follows at once.
+    pub fn set_end_stop(&mut self, choice: EndStop) {
+        if self.end_stop() == choice {
+            return;
+        }
+        crate::prefs::update(&self.prefs, |p| p.end_stop = choice);
+        crate::windows::each_ui(|ui| ui.set_end_stop(choice.to_index()));
+        self.sync_end_hint();
+        crate::windows::each_other_app(|app| app.sync_end_hint());
+    }
+
+    /// The queue first, then the next video of the folder or playlist, like Shift+N.
     fn advance_from_end(&mut self) {
         if !self.queue.is_empty() {
             self.play_queued(0);
-        } else if !self.open_sibling(1) {
-            self.show_end_hint();
+        } else {
+            self.open_sibling(1);
         }
     }
 
-    fn show_end_hint(&self) {
-        let more = !self.queue.is_empty() || self.sibling_ends().1;
-        let ui = self.ui();
-        let strings = ui.global::<Strings>();
-        self.note(if more {
-            strings.get_end_hint()
-        } else {
-            strings.get_end_hint_last()
-        });
-    }
-
-    /// In `sync`: tells the user, once, that a seek stopped the video at its end.
-    pub(super) fn show_new_end_holds(&mut self) {
-        let shown = (self.active, !self.showing_home);
-        let mut hint = false;
-        for (i, tab) in self.tabs.iter_mut().enumerate() {
-            let Some(count) = tab.player().map(|p| p.end_holds()) else {
-                continue;
-            };
-            if count != tab.end_holds_seen {
-                tab.end_holds_seen = count;
-                hint |= shown == (i, true);
+    /// In `sync` and after a press: the hint under the video while it is held at its end, which
+    /// stays until the hold is over. Also keeps every tab's player in line with the setting.
+    pub(super) fn sync_end_hint(&mut self) {
+        let choice = self.end_stop();
+        let waits = choice.waits();
+        for tab in &self.tabs {
+            if let Some(p) = tab.player() {
+                p.set_stop_at_end(choice.holds());
             }
         }
-        if hint {
-            self.show_end_hint();
+        let mut text = slint::SharedString::default();
+        let mut again = None;
+        if let (Some(waits), false) = (waits, self.showing_home)
+            && let Some((since_hold, since_press)) =
+                self.tab().player().and_then(|p| p.end_hold_times())
+        {
+            let ui = self.ui();
+            let strings = ui.global::<Strings>();
+            text = if !self.queue.is_empty() || self.sibling_ends().1 {
+                match seek_end::hint(waits, since_hold, since_press) {
+                    Hint::Wait => {
+                        let left = waits.hold.saturating_sub(since_hold);
+                        again = Some(left.max(waits.gap.saturating_sub(since_press)));
+                        strings.get_end_hint()
+                    }
+                    Hint::Ready => strings.get_end_hint_ready(),
+                }
+            } else {
+                strings.get_end_hint_last()
+            };
+        }
+        let ui = self.ui();
+        if ui.get_end_hint() != text {
+            ui.set_end_hint(text);
+        }
+        match again {
+            Some(left) => {
+                let weak = self.ui.clone();
+                self.end_hint_timer.start(
+                    slint::TimerMode::SingleShot,
+                    left + Duration::from_millis(20),
+                    move || {
+                        if let Some(ui) = weak.upgrade() {
+                            ui.invoke_sync_tick();
+                        }
+                    },
+                );
+            }
+            None => self.end_hint_timer.stop(),
         }
     }
 }

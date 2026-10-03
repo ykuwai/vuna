@@ -109,6 +109,8 @@ pub struct App {
     /// Skips pressed in a row: seconds jumped so far (signed) and when, so the skip cue counts up
     /// "10 seconds", "20 seconds"... like YouTube.
     jump_streak: (f64, Instant),
+    /// Wakes the sync when the waits of a held video are over, so its hint can change.
+    end_hint_timer: slint::Timer,
     pub(crate) last_key: Instant,
     /// Where the action running now came from (D-097): `Keyboard` only while `keys::handle` runs.
     pub(crate) input: crate::feedback::Input,
@@ -325,6 +327,7 @@ impl App {
             dirty,
             last_activity: Instant::now(),
             jump_streak: (0.0, Instant::now()),
+            end_hint_timer: slint::Timer::default(),
             last_key: Instant::now() - CONTROLS_TIMEOUT,
             input: Default::default(),
             last_input: Default::default(),
@@ -497,7 +500,7 @@ impl App {
             }
         }
         self.play_queue_at_end();
-        self.show_new_end_holds();
+        self.sync_end_hint();
         self.sync_preview();
         self.finish_opens();
         self.record_details();

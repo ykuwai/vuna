@@ -95,6 +95,9 @@ pub struct Prefs {
     pub slideshow_shuffle: bool,
     /// Starting a slideshow puts the window in full screen.
     pub slideshow_fullscreen: bool,
+    /// Settings, "Stop at the end of a video" (D-131): how long a video held at its end waits
+    /// before a forward key goes on, or off. A name this build does not know is the default.
+    pub end_stop: vuna_core::seek_end::EndStop,
 }
 
 /// The sort remembered for `dir` in `map` (by name unless another one was picked).
@@ -243,6 +246,17 @@ mod tests {
 
     fn parse(json: &str) -> Prefs {
         serde_json::from_str(json).unwrap()
+    }
+
+    #[test]
+    fn the_end_stop_choice_is_kept_and_an_unknown_one_is_the_default() {
+        use vuna_core::seek_end::EndStop;
+        assert_eq!(Prefs::default().end_stop.resolved(), EndStop::Standard);
+        assert_eq!(parse(r#"{"end_stop":"off"}"#).end_stop, EndStop::Off);
+        assert_eq!(parse(r#"{"end_stop":"slow"}"#).end_stop, EndStop::Slow);
+        let odd = parse(r#"{"end_stop":"tomorrow","theme":"dark"}"#);
+        assert_eq!(odd.end_stop.resolved(), EndStop::Standard);
+        assert_eq!(odd.theme, vuna_core::Theme::Dark);
     }
 
     #[test]
