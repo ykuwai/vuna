@@ -87,7 +87,7 @@ impl App {
         self.tab().photo.as_deref()
     }
 
-    /// A slideshow is on in the viewer in front, running or paused.
+    /// A slideshow is on in the viewer in front.
     pub fn slideshow_on(&self) -> bool {
         self.slides
             .run
@@ -95,7 +95,8 @@ impl App {
             .is_some_and(|r| Some(r.owner) == self.viewer_owner())
     }
 
-    /// The slideshow moves on by itself (the cursor hides, the screen stays on).
+    /// The slideshow moves on by itself (the cursor hides, the screen stays on). Same as being on:
+    /// there is no pause.
     pub fn slideshow_running(&self) -> bool {
         self.slides
             .run
@@ -117,7 +118,7 @@ impl App {
         })
     }
 
-    /// The button, S and the palette: starts the slideshow, or stops the one that is on.
+    /// The button, K and the palette: starts the slideshow, or stops the one that is on.
     pub fn slideshow_toggle(&mut self) {
         if self.slideshow_on() {
             self.slideshow_stop();
@@ -176,7 +177,8 @@ impl App {
         self.sync();
     }
 
-    /// Esc, the stop button, S again: the slideshow stops where it is.
+    /// Esc, the stop button, K again: the slideshow stops where it is. Starting again goes on from
+    /// the photo on screen.
     pub fn slideshow_stop(&mut self) {
         if let Some(run) = self.slides.run.take() {
             tracing::info!("slideshow stopped");
@@ -184,40 +186,6 @@ impl App {
             let ui = self.ui();
             self.flash(ui.global::<Icons>().get_stop(), "");
             self.sync();
-        }
-    }
-
-    /// K, or the plate's button while the show is on: pauses it, or goes on.
-    pub fn slideshow_pause_toggle(&mut self) {
-        if !self.slideshow_on() {
-            return;
-        }
-        let now = Instant::now();
-        let Some(run) = self.slides.run.as_mut() else {
-            return;
-        };
-        run.show.toggle_pause(now);
-        let paused = run.show.phase() == Phase::Paused;
-        tracing::info!("slideshow {}", if paused { "paused" } else { "resumed" });
-        let ui = self.ui();
-        let icons = ui.global::<Icons>();
-        self.flash(
-            if paused {
-                icons.get_pause()
-            } else {
-                icons.get_play()
-            },
-            "",
-        );
-        self.sync();
-    }
-
-    /// K: the slideshow's pause while one is on, else an animation's play and pause.
-    pub fn photo_play_key(&mut self) {
-        if self.slideshow_on() {
-            self.slideshow_pause_toggle();
-        } else {
-            self.photo_toggle_play();
         }
     }
 
@@ -392,7 +360,6 @@ impl App {
         let code = match phase {
             Phase::Stopped => 0,
             Phase::Running | Phase::Transitioning => 1,
-            Phase::Paused => 2,
         };
         let ui = self.ui();
         let st = ui.global::<SlideshowState>();

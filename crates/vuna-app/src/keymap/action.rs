@@ -91,7 +91,6 @@ named_enum! {
         PhotoZoomIn = "photo-zoom-in",
         PhotoZoomOut = "photo-zoom-out",
         PhotoFit = "photo-fit",
-        PhotoActual = "photo-actual",
         PhotoFill = "photo-fill",
         PhotoPanUp = "photo-pan-up",
         PhotoPanDown = "photo-pan-down",
@@ -289,7 +288,6 @@ impl Action {
             | A::PhotoZoomIn
             | A::PhotoZoomOut
             | A::PhotoFit
-            | A::PhotoActual
             | A::PhotoFill
             | A::PhotoPanUp
             | A::PhotoPanDown
@@ -376,7 +374,6 @@ impl Action {
             | A::PhotoZoomIn
             | A::PhotoZoomOut
             | A::PhotoFit
-            | A::PhotoActual
             | A::PhotoFill
             | A::PhotoPanUp
             | A::PhotoPanDown
@@ -557,14 +554,13 @@ impl Action {
             A::PhotoZoomIn => &["Plus", "Equal"],
             A::PhotoZoomOut => &["Minus"],
             A::PhotoFit => &["0"],
-            A::PhotoActual => &["1"],
             A::PhotoFill => &["2"],
             A::PhotoPanUp => &["Up"],
             A::PhotoPanDown => &["Down"],
             A::PhotoPanLeft => &["Shift+Left"],
             A::PhotoPanRight => &["Shift+Right"],
-            A::PhotoPlay => &["K"],
-            A::PhotoSlideshow => &["S"],
+            A::PhotoPlay => &[],
+            A::PhotoSlideshow => &["K"],
             A::PhotoCopy => &["C"],
             A::PhotoOpenExternal => &["Shift+O"],
             A::PhotoReveal => &["Shift+E"],

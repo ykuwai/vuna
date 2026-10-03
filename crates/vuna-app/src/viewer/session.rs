@@ -61,6 +61,26 @@ pub struct Fading {
     pub cross: bool,
 }
 
+/// What a photo next to the one on screen shows while a swipe brings it in: its picture if it is
+/// decoded, else the camera's thumbnail, else nothing.
+pub struct Neighbor {
+    pub image: Image,
+    /// The whole picture's size in its own pixels.
+    pub source: (u32, u32),
+    /// Which picture this is, so that it is only made again when a better one is there.
+    made_of: (PathBuf, NeighborQuality),
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum NeighborQuality {
+    /// The camera's thumbnail.
+    Thumbnail,
+    /// A texture made for another window size.
+    OtherSize,
+    /// The texture for this window.
+    Exact,
+}
+
 /// A sharper piece of the zoomed picture, drawn over the main one.
 pub struct Detail {
     pub image: Image,
@@ -80,6 +100,9 @@ pub struct Session {
     pub index: usize,
     pub direction: Direction,
     pub view: View,
+    /// The mode the user chose (whole picture or fill the window): every photo of this viewer
+    /// starts in it. A zoom made with the wheel or a pinch is not kept.
+    pub chosen: Mode,
     pub shown: Option<Shown>,
     pub fading: Option<Fading>,
     pub detail: Option<Detail>,
@@ -90,6 +113,10 @@ pub struct Session {
     /// How much of the picture's height the placeholder shows, drawn as a band across the middle
     /// of where the picture will be (1.0: all of it).
     pub placeholder_shown: f32,
+    /// The photos before and after this one, as a swipe shows them (the previous one first).
+    pub neighbors: [Option<Neighbor>; 2],
+    /// Clicks on the left and right edges of the picture.
+    pub edge_clicks: super::swipe::EdgeClicks,
     /// The picture's size, known before it is decoded.
     pub hint: Option<(u32, u32)>,
     /// The file as it is now, for the keys of the jobs.
@@ -145,6 +172,9 @@ pub struct Layout {
     /// A slideshow's dissolve: how opaque the new picture is (the old one is drawn under it, at
     /// full strength where the new one covers it).
     pub cross: Option<f32>,
+    /// Where the previous and the next photo are drawn when they are put beside this one (as
+    /// this one would be laid out in the same mode, ignoring where the swipe has carried it).
+    pub neighbors: [Option<Rect>; 2],
 }
 
 impl Session {
@@ -155,6 +185,7 @@ impl Session {
             index,
             direction: Direction::Forward,
             view: View::default(),
+            chosen: Mode::Fit,
             shown: None,
             fading: None,
             detail: None,
@@ -162,6 +193,8 @@ impl Session {
             play: None,
             placeholder: None,
             placeholder_shown: 1.0,
+            neighbors: [None, None],
+            edge_clicks: Default::default(),
             hint: None,
             stamp: None,
             stamps: HashMap::new(),
@@ -211,6 +244,16 @@ impl Session {
 
     /// Goes to photo `to`, which the caller made sure is in the list.
     pub fn go(&mut self, to: usize, now: Instant) {
+        self.move_to(to, true, now);
+    }
+
+    /// Goes to photo `to` after a swipe, which already slid the old picture away: nothing of it
+    /// stays to fade out.
+    pub fn go_slid(&mut self, to: usize, now: Instant) {
+        self.move_to(to, false, now);
+    }
+
+    fn move_to(&mut self, to: usize, fade: bool, now: Instant) {
         if to == self.index || to >= self.list.len() {
             return;
         }
@@ -222,7 +265,7 @@ impl Session {
         // The picture now leaving stays on screen until the next one has something to show. A
         // move made before that (keys pressed in quick succession) keeps the last picture that
         // was really seen, whole, instead of going black in between.
-        let leaving = self.shown.take().map(|s| Fading {
+        let leaving = self.shown.take().filter(|_| fade).map(|s| Fading {
             image: s.image,
             source: s.source,
             view: self.view,
@@ -231,7 +274,7 @@ impl Session {
             cross: false,
         });
         self.fading = leaving.or_else(|| {
-            self.fading.take().map(|f| Fading {
+            self.fading.take().filter(|_| fade).map(|f| Fading {
                 since: None,
                 len: FADE,
                 cross: false,
@@ -316,6 +359,7 @@ impl Session {
     /// What a photo that was just put in front starts with: its own view, no old picture state.
     fn start_over(&mut self, now: Instant) {
         self.view = View::default();
+        self.view.set_mode(self.chosen);
         self.glide = false;
         self.flash_until = None;
         self.detail = None;
@@ -464,15 +508,17 @@ impl Session {
         }
     }
 
-    pub fn toggle_actual(&mut self, env: &Env, anchor: (f32, f32)) {
-        if let Some(f) = self.frame(env) {
-            self.view.toggle_actual(&f, anchor);
-            self.touch(env.now);
-        }
+    /// A double click: fit and fill take turns, and the one reached is the one kept.
+    pub fn toggle_fill(&mut self, now: Instant) {
+        self.view.toggle_fill();
+        self.chosen = self.view.mode;
+        self.touch(now);
     }
 
+    /// The bar's buttons and keys. Only fit and fill are modes to choose.
     pub fn set_mode(&mut self, mode: Mode, now: Instant) {
         self.view.set_mode(mode);
+        self.chosen = mode;
         self.touch(now);
     }
 
@@ -519,7 +565,89 @@ impl Session {
         self.take_detail(env, &path, stamp);
         let detail_piece = self.detail_wanted(env);
         self.plan_and_want(env, detail_piece);
+        self.refresh_neighbors(env);
         self.next_wake(env)
+    }
+
+    /// What photo `delta` places away shows beside this one, as far as it is there: the picture
+    /// made for this window, one made for another size, or the camera's thumbnail.
+    fn neighbor_found(
+        &self,
+        env: &Env,
+        delta: isize,
+    ) -> Option<((PathBuf, NeighborQuality), Arc<Output>)> {
+        let to = step(self.index, self.list.len(), delta)?;
+        let path = self.list.get(to)?;
+        let stamp = self.stamps.get(path).copied().flatten()?;
+        let (w, h) = Self::tex_box(env);
+        let key = Key {
+            path: path.clone(),
+            stamp,
+            task: Task::View { w, h },
+        };
+        let drawable = |out: &Output| matches!(out, Output::Still(_) | Output::Anim(_));
+        if let Some(out) = env.engine.get(&key).filter(|o| drawable(o)) {
+            return Some(((path.clone(), NeighborQuality::Exact), out));
+        }
+        if let Some((_, out)) = env
+            .engine
+            .any_view(path, stamp)
+            .filter(|(_, o)| drawable(o))
+        {
+            return Some(((path.clone(), NeighborQuality::OtherSize), out));
+        }
+        let hint = Key {
+            task: Task::Hint,
+            ..key
+        };
+        env.engine
+            .get(&hint)
+            .filter(|o| matches!(&**o, Output::Hint { pic: Some(_), .. }))
+            .map(|out| ((path.clone(), NeighborQuality::Thumbnail), out))
+    }
+
+    /// Takes the neighbours' pictures from what the engine holds (it decodes them ahead), so that a
+    /// swipe has something to bring in. Only changes them when a better picture came.
+    fn refresh_neighbors(&mut self, env: &Env) {
+        let mut changed = false;
+        for (slot, delta) in [(0, -1isize), (1, 1)] {
+            let found = self.neighbor_found(env, delta);
+            let same = match (&self.neighbors[slot], &found) {
+                (None, None) => true,
+                (Some(n), Some((made_of, _))) => n.made_of == *made_of,
+                _ => false,
+            };
+            if same {
+                continue;
+            }
+            changed = true;
+            self.neighbors[slot] = found.and_then(|(made_of, out)| {
+                let (image, source) = match &*out {
+                    Output::Still(pic) => (Image::from_rgba8(pic.buf.clone()), pic.source),
+                    Output::Anim(anim) => {
+                        (Image::from_rgba8(anim.frames.first()?.clone()), anim.source)
+                    }
+                    Output::Hint {
+                        source,
+                        pic: Some(pic),
+                    } => (
+                        Image::from_rgba8(pic.buf.clone()),
+                        Some(*source)
+                            .filter(|s| s.0 > 0 && s.1 > 0)
+                            .unwrap_or_else(|| pic.size()),
+                    ),
+                    _ => return None,
+                };
+                Some(Neighbor {
+                    image,
+                    source,
+                    made_of,
+                })
+            });
+        }
+        if changed {
+            self.bump();
+        }
     }
 
     /// The file's volume is out: nothing is asked for, and the viewer says so.
@@ -837,6 +965,18 @@ impl Session {
                 .map(|(_, old)| 1.0 - old),
             ..Layout::default()
         };
+        for (slot, n) in self.neighbors.iter().enumerate() {
+            out.neighbors[slot] = n.as_ref().map(|n| {
+                let beside = Frame {
+                    image: Size::of(n.source.0, n.source.1),
+                    viewport: env.viewport,
+                    scale: env.scale,
+                };
+                let mut view = View::default();
+                view.set_mode(self.chosen);
+                view.placement(&beside)
+            });
+        }
         let Some((w, h)) = self.display_size() else {
             return out;
         };
@@ -928,6 +1068,7 @@ impl Session {
         self.detail = None;
         self.placeholder = None;
         self.play = None;
+        self.neighbors = [None, None];
         self.bump();
     }
 }
@@ -946,8 +1087,8 @@ fn detail_key(path: &Path, stamp: Stamp, piece: &Rect) -> Key {
 }
 
 /// The jobs a window wants: the picture's size and the camera's thumbnail, the picture fitted to
-/// `tex_box`, a piece of it at full resolution when `detail` says so, then the neighbours' pictures
-/// in the order of `preload_order`. A file that is not there (no stamp) is left out.
+/// `tex_box`, a piece of it at full resolution when `detail` says so, then the neighbours' thumbnails
+/// and pictures in the order of `preload_order`. A file that is not there (no stamp) is left out.
 pub fn plan(
     list: &[PathBuf],
     index: usize,
@@ -987,6 +1128,15 @@ pub fn plan(
                 out.push((detail_key(path, stamp, piece), Lane::Main));
             }
         } else {
+            // The neighbour's thumbnail comes quickly, to stand in for it in a swipe.
+            out.push((
+                Key {
+                    path: path.clone(),
+                    stamp,
+                    task: Task::Hint,
+                },
+                Lane::Quick,
+            ));
             out.push((view_key(path, stamp), Lane::Main));
         }
     }
@@ -1032,20 +1182,26 @@ mod tests {
             [
                 "005.jpg hint",
                 "005.jpg view",
+                "006.jpg hint",
                 "006.jpg view",
+                "004.jpg hint",
                 "004.jpg view"
             ]
         );
-        // The camera thumbnail is quick, the pictures are not.
-        assert_eq!(p[0].1, Lane::Quick);
-        assert!(p[1..].iter().all(|(_, lane)| *lane == Lane::Main));
+        // The camera thumbnails are quick, the pictures are not.
+        for (key, lane) in &p {
+            let quick = matches!(key.task, Task::Hint);
+            assert_eq!(*lane == Lane::Quick, quick, "{key:?}");
+        }
         let back = plan(&l, 5, Direction::Backward, &stamp, (1000, 800), None);
         assert_eq!(
             names(&back),
             [
                 "005.jpg hint",
                 "005.jpg view",
+                "004.jpg hint",
                 "004.jpg view",
+                "006.jpg hint",
                 "006.jpg view"
             ]
         );
@@ -1062,6 +1218,7 @@ mod tests {
                 "000.jpg hint",
                 "000.jpg view",
                 "000.jpg detail",
+                "001.jpg hint",
                 "001.jpg view"
             ]
         );
@@ -1138,12 +1295,82 @@ mod tests {
     fn a_move_forgets_the_zoom_and_the_old_picture_leaves() {
         let now = Instant::now();
         let mut s = session(4, 1);
-        s.view.set_mode(Mode::Actual);
+        s.view.zoom_at(
+            &Frame {
+                image: Size::of(4000, 3000),
+                viewport: Size::new(1000.0, 750.0),
+                scale: 1.0,
+            },
+            3.0,
+            (500.0, 375.0),
+        );
         s.paused = true;
         s.go(2, now);
         assert_eq!(s.view, View::default());
         assert!(!s.paused);
         assert!(s.shown.is_none() && s.detail.is_none() && s.failure.is_none());
+    }
+
+    fn on_screen(s: &mut Session) {
+        s.shown = Some(Shown {
+            key: Key {
+                path: s.path().expect("a photo").to_path_buf(),
+                stamp: Stamp {
+                    size: 1,
+                    mtime_ns: 1,
+                },
+                task: Task::View { w: 10, h: 10 },
+            },
+            image: Image::default(),
+            tex: (10, 10),
+            source: (4000, 3000),
+        });
+    }
+
+    #[test]
+    fn the_chosen_mode_stays_from_photo_to_photo_and_a_wheel_zoom_does_not() {
+        let now = Instant::now();
+        let frame = Frame {
+            image: Size::of(4000, 3000),
+            viewport: Size::new(1000.0, 750.0),
+            scale: 1.0,
+        };
+        let mut s = session(5, 0);
+        s.set_mode(Mode::Fill, now);
+        assert!(s.go_by(1, now));
+        assert_eq!(s.view.mode, Mode::Fill);
+        // A wheel zoom is for this photo only: the next one is in the chosen mode again.
+        s.view.zoom_at(&frame, 3.0, (500.0, 375.0));
+        assert_eq!(s.view.mode, Mode::Custom);
+        assert!(s.go_by(1, now));
+        assert_eq!(s.view.mode, Mode::Fill);
+        assert!(s.go_by(-1, now));
+        assert_eq!(s.view.mode, Mode::Fill);
+        // The whole picture is chosen like fill is, and a double click takes turns.
+        s.set_mode(Mode::Fit, now);
+        assert!(s.go_by(1, now));
+        assert_eq!(s.view, View::default());
+        s.toggle_fill(now);
+        assert!(s.go_by(1, now));
+        assert_eq!(s.view.mode, Mode::Fill);
+        s.toggle_fill(now);
+        assert!(s.go_by(-1, now));
+        assert_eq!(s.view.mode, Mode::Fit);
+    }
+
+    #[test]
+    fn a_move_after_a_swipe_leaves_nothing_to_fade_but_a_key_does() {
+        let now = Instant::now();
+        let mut s = session(4, 1);
+        on_screen(&mut s);
+        s.go_slid(2, now);
+        assert!(s.fading.is_none() && s.shown.is_none());
+        assert_eq!(s.index, 2);
+        assert_eq!(s.direction, Direction::Forward);
+        on_screen(&mut s);
+        s.go(1, now);
+        assert!(s.fading.is_some(), "a key's move keeps the soft fade");
+        assert_eq!(s.direction, Direction::Backward);
     }
 
     #[test]
@@ -1392,7 +1619,7 @@ mod tests {
         assert_eq!(s.readiness(4, &env), Readiness::Pending);
         s.plan_and_want(&env, None);
         let names: Vec<String> = s.last_plan.iter().map(|k| file_name_of(&k.path)).collect();
-        assert_eq!(names, ["0.jpg", "0.jpg", "4.jpg", "1.jpg"]);
+        assert_eq!(names, ["0.jpg", "0.jpg", "4.jpg", "1.jpg", "1.jpg"]);
         // The photo on screen is not "ahead", and a gone file cannot be shown.
         s.set_ahead(Some(0));
         assert_eq!(s.ahead, None);

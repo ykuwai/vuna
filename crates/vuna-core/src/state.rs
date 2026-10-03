@@ -249,7 +249,8 @@ pub struct PhotoStatus {
 /// is in the list (the order may be shuffled; `index` is the place in the viewer's list).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub struct SlideshowStatus {
-    /// Moving on by itself (false while paused).
+    /// Moving on by itself. A slideshow that is on always is (it has no pause); kept so that
+    /// readers of the status do not break.
     pub running: bool,
     pub interval_secs: u32,
     pub index: usize,

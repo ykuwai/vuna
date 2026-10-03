@@ -162,11 +162,9 @@ pub fn publish_hints(ui: &crate::AppWindow) {
         hints.set_photo_prev(label(Action::PhotoPrev).into());
         hints.set_photo_next(label(Action::PhotoNext).into());
         hints.set_photo_fit(label(Action::PhotoFit).into());
-        hints.set_photo_actual(label(Action::PhotoActual).into());
         hints.set_photo_fill(label(Action::PhotoFill).into());
         hints.set_photo_reveal(label(Action::PhotoReveal).into());
         hints.set_photo_copy(label(Action::PhotoCopy).into());
-        hints.set_photo_play(label(Action::PhotoPlay).into());
         hints.set_photo_info(label(Action::PhotoInfo).into());
         hints.set_photo_slideshow(label(Action::PhotoSlideshow).into());
         hints.set_photo_edit(label(Action::PhotoEdit).into());

@@ -2542,24 +2542,16 @@ msgid "Show the whole photo"
 msgstr "写真全体を表示"
 
 msgctxt "PhotoView"
-msgid "Actual size"
-msgstr "実際の大きさ"
-
-msgctxt "PhotoView"
 msgid "Fill the window"
 msgstr "ウィンドウいっぱいに表示"
 
 msgctxt "PhotoView"
-msgid "Play the animation"
-msgstr "アニメーションを再生"
-
-msgctxt "PhotoView"
-msgid "Pause the animation"
-msgstr "アニメーションを一時停止"
-
-msgctxt "PhotoView"
 msgid "Copy the photo"
 msgstr "写真をコピー"
+
+msgctxt "PhotoView"
+msgid "Edit this photo"
+msgstr "この写真を編集"
 
 msgctxt "PhotoView"
 msgid "Exit full screen"
@@ -2626,10 +2618,6 @@ msgid "Show the whole photo"
 msgstr "写真全体を表示"
 
 msgctxt "ShortcutState"
-msgid "Actual size (100%)"
-msgstr "実際の大きさ（100%）"
-
-msgctxt "ShortcutState"
 msgid "Fill the window with the photo"
 msgstr "写真でウィンドウを埋める"
 
@@ -2650,8 +2638,8 @@ msgid "Move the zoomed photo right"
 msgstr "拡大した写真を右へ動かす"
 
 msgctxt "ShortcutState"
-msgid "Pause the slideshow, or play and pause an animated photo"
-msgstr "スライドショーの一時停止、または動く写真の再生と一時停止"
+msgid "Play and pause an animated photo"
+msgstr "動く写真の再生と一時停止"
 
 msgctxt "ShortcutState"
 msgid "Start or stop the slideshow"
@@ -3474,14 +3462,6 @@ msgid "Start the slideshow"
 msgstr "スライドショーを開始"
 
 msgctxt "SlideshowPlate"
-msgid "Resume the slideshow"
-msgstr "スライドショーを再開"
-
-msgctxt "SlideshowPlate"
-msgid "Pause the slideshow"
-msgstr "スライドショーを一時停止"
-
-msgctxt "SlideshowPlate"
 msgid "Stop the slideshow"
 msgstr "スライドショーを停止"
 
@@ -3506,8 +3486,8 @@ msgid "{} s"
 msgstr "{} 秒"
 
 msgctxt "Preferences"
-msgid "{} starts and stops the slideshow and {} pauses it. Videos in the folder are skipped, and an animated photo plays through once before the next one."
-msgstr "{} キーで開始と停止、{} キーで一時停止します。フォルダ内の動画は飛ばし、動く写真は一巡してから次へ進みます。"
+msgid "{} starts and stops the slideshow. Videos in the folder are skipped, and an animated photo plays through once before the next one."
+msgstr "{} キーで開始と停止をします。フォルダ内の動画は飛ばし、動く写真は一巡してから次へ進みます。"
 
 msgctxt "Preferences"
 msgid "Start over after the last photo"

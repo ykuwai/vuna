@@ -161,7 +161,6 @@ fn documented(mac: bool) -> Vec<Case> {
         case("=", NONE, PHOTO, Action::PhotoZoomIn),
         case("-", NONE, PHOTO, Action::PhotoZoomOut),
         case("0", NONE, PHOTO, Action::PhotoFit),
-        case("1", NONE, PHOTO, Action::PhotoActual),
         case("2", NONE, PHOTO, Action::PhotoFill),
         case(&key(SlintKey::UpArrow), NONE, PHOTO, Action::PhotoPanUp),
         case(&key(SlintKey::DownArrow), NONE, PHOTO, Action::PhotoPanDown),
@@ -177,8 +176,7 @@ fn documented(mac: bool) -> Vec<Case> {
             PHOTO,
             Action::PhotoPanRight,
         ),
-        case("k", NONE, PHOTO, Action::PhotoPlay),
-        case("s", NONE, PHOTO, Action::PhotoSlideshow),
+        case("k", NONE, PHOTO, Action::PhotoSlideshow),
         case("c", NONE, PHOTO, Action::PhotoCopy),
         case("O", SHIFT, PHOTO, Action::PhotoOpenExternal),
         case("E", SHIFT, PHOTO, Action::PhotoReveal),
@@ -312,7 +310,7 @@ fn a_photo_tab_has_its_own_keys_and_none_of_the_videos() {
         );
     }
     assert_eq!(
-        press(&map, "s", NONE, &PHOTO, false),
+        press(&map, "k", NONE, &PHOTO, false),
         Class::Act(Action::PhotoSlideshow)
     );
     assert_eq!(

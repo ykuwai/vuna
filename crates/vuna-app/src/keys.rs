@@ -283,14 +283,13 @@ fn perform(app: &mut App, action: Action) {
         A::PhotoZoomIn => app.photo_zoom_key(1),
         A::PhotoZoomOut => app.photo_zoom_key(-1),
         A::PhotoFit => app.photo_set_mode(0),
-        A::PhotoActual => app.photo_set_mode(2),
         A::PhotoFill => app.photo_set_mode(1),
         A::PhotoPanUp => app.photo_pan_key(0.0, -1.0),
         A::PhotoPanDown => app.photo_pan_key(0.0, 1.0),
         A::PhotoPanLeft => app.photo_pan_key(-1.0, 0.0),
         A::PhotoPanRight => app.photo_pan_key(1.0, 0.0),
-        // While a slideshow is on, K pauses it; otherwise it plays or pauses an animation.
-        A::PhotoPlay => app.photo_play_key(),
+        // Animations always play; the action stays for a key the user gives it.
+        A::PhotoPlay => app.photo_toggle_play(),
         A::PhotoSlideshow => app.slideshow_toggle(),
         A::PhotoCopy => app.photo_copy(),
         A::PhotoOpenExternal => app.photo_open_external(),
