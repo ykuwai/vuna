@@ -17,7 +17,11 @@ impl App {
     /// A forward seek (arrow, L, End, next chapter, the skip buttons) is about to run. While the
     /// video waits at its end this takes the press instead: true when it did.
     pub fn forward_key_at_end(&mut self) -> bool {
-        let repeat = self.input == Input::Keyboard && self.ui().get_key_repeat();
+        let keyboard = self.input == Input::Keyboard;
+        let ui = self.ui();
+        let ups = ui.get_key_up_count();
+        let held =
+            seek_end::key_still_down(keyboard, ui.get_key_repeat(), ups, self.end_press_mark);
         let st = self.state();
         let (position, duration) = (st.position, st.duration());
         let Some(waits) = self.end_stop().waits() else {
@@ -27,13 +31,18 @@ impl App {
             return false;
         };
         let Some((since_hold, since_press)) = player.end_hold_times() else {
+            // The press that is about to take the video to its end: the key is down now, and
+            // must go up before another press may go on.
+            self.end_press_mark = ups;
             return false;
         };
         if duration > 0.0 && position < duration - HOLD_DRIFT {
             player.clear_end_hold();
             return false;
         }
-        match seek_end::forward_press(waits, since_hold, since_press, repeat) {
+        // Whatever this press does, the key has to go up before the next one counts.
+        self.end_press_mark = ups;
+        match seek_end::forward_press(waits, since_hold, since_press, held) {
             Press::Hold => {
                 player.touch_end_hold();
                 self.sync_end_hint();

@@ -58,6 +58,8 @@ pub(super) fn wire(
     let pacer = pacer.clone();
     let surface: Rc<RefCell<Option<surface::VideoSurface>>> = Rc::default();
     let ambient: Rc<RefCell<ambient::Ambient>> = Rc::default();
+    // The overlay's own video, drawn into a texture of its own (see `app/overlay_video.rs`).
+    let overlay_surface: Rc<RefCell<Option<surface::VideoSurface>>> = Rc::default();
     ui.window()
         .set_rendering_notifier(move |state, api| {
             match state {
@@ -93,6 +95,7 @@ pub(super) fn wire(
                     slint::GraphicsAPI::NativeOpenGL { get_proc_address },
                 ) => {
                     resize::frame_begin();
+                    let overlay_size = app.photo_viewport_size();
                     if let Some(ui) = weak.upgrade() {
                         let size = ui.window().size();
                         let scale = ui.window().scale_factor();
@@ -150,6 +153,30 @@ pub(super) fn wire(
                             app.tab_mut()
                                 .render(*get_proc_address, &weak, width, height);
                         }
+                        // A video playing in the photo overlay.
+                        if fbo_mode && let Some(tab) = app.overlay_video_tab_mut() {
+                            let (vw, vh) = overlay_size;
+                            let (w, h) = (
+                                ((vw * scale).round() as u32).max(1),
+                                ((vh * scale).round() as u32).max(1),
+                            );
+                            let mut slot = overlay_surface.borrow_mut();
+                            let s = slot.get_or_insert_with(|| {
+                                surface::VideoSurface::new(*get_proc_address)
+                            });
+                            if s.ensure_room(w, h)
+                                && let Some(image) = s.image()
+                            {
+                                let weak = weak.clone();
+                                slint::Timer::single_shot(Duration::ZERO, move || {
+                                    if let Some(ui) = weak.upgrade() {
+                                        ui.global::<crate::OverlayVideo>().set_frame(image);
+                                    }
+                                });
+                            }
+                            tab.render_into(*get_proc_address, &weak, s.fbo_id(), w, h, false);
+                            s.restore_window_target(size.width, size.height);
+                        }
                         // Hover preview on a Home card.
                         if let Some(p) = app.preview.as_mut() {
                             let redraw = weak.clone();
@@ -184,6 +211,10 @@ pub(super) fn wire(
                     tracing::info!("window {id}: GL teardown");
                     for tab in app.tabs_mut() {
                         tab.drop_renderer();
+                    }
+                    app.overlay_video_drop_renderer();
+                    if let Some(mut s) = overlay_surface.borrow_mut().take() {
+                        s.release();
                     }
                     if let Some(p) = app.preview.as_mut() {
                         p.release_gl();

@@ -1,0 +1,23 @@
+// A video met in the photo overlay's sequence plays in the overlay itself. What its player says
+// and the picture mpv draws come from Rust (`app/overlay_video.rs`); the controls are the photo
+// bar's, with a seek bar above it.
+
+export global OverlayVideo {
+    // The video on screen is being played here (its picture is drawn once mpv has one).
+    in property <bool> live;
+    // mpv has a picture of it: the poster is put away.
+    in property <bool> has-frame;
+    in property <image> frame;
+    in property <bool> paused;
+    // 0..1
+    in property <float> progress;
+    in property <string> time-text;
+    in property <float> volume: 100;
+    in property <bool> muted;
+    callback toggle-pause;
+    callback toggle-mute;
+    callback set-volume(float);
+    callback scrub(float);
+    callback commit-seek(float);
+    pure callback describe-position(float) -> string;
+}

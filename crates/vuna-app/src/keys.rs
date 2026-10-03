@@ -69,6 +69,15 @@ fn handle_key(app: &mut App, text: &str, ctrl: bool, shift: bool, alt: bool, met
     }
     let ui = app.ui();
     let palette_open = ui.global::<PaletteState>().get_open();
+    // A video playing in the overlay takes the keys of a video tab that apply to it.
+    if !palette_open
+        && app.overlay_video_live()
+        && let Some(key) = modal_chord(text, ctrl, shift, alt, meta)
+            .and_then(|(_, actions)| crate::app::video_key(&actions))
+        && app.overlay_video_run(key)
+    {
+        return true;
+    }
     let ctx = context(app, text, ctrl, shift, alt, meta);
     let class =
         keymap::with(|map| keymap::classify(map, text, ctrl, shift, alt, meta, &ctx, palette_open));

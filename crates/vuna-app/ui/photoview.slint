@@ -19,6 +19,9 @@ import { SlideshowState, SlideshowPlate, IntervalMenu } from "slideshow.slint";
 import { PhotoEditor, PhotoEditState } from "photoedit.slint";
 import { Features } from "features.slint";
 import { VideoPoster } from "videoposter.slint";
+import { OverlayVideo } from "overlayvideo.slint";
+import { SeekBar } from "seekbar.slint";
+import { VolumeControl } from "controls.slint";
 import { FileManager } from "filemanager.slint";
 
 export { PhotoRow }
@@ -169,11 +172,11 @@ export global PhotoState {
     // goes on and answers 1 (next), -1 (previous) or 0 (back to where it was).
     callback swipe-end(length, float, length) -> int;
     callback open-in-tab;
-    // The item on screen is a video of the page: its poster is shown with a play button, and
-    // none of the photo's tools (zoom, copy, edit, info, slideshow) apply.
+    // The item on screen is a video of the page: it plays in the overlay (its poster shows until
+    // mpv has a picture), and none of the photo's tools (zoom, copy, edit, info, slideshow)
+    // apply.
     in property <bool> video;
     in property <string> video-duration;
-    callback play-video;
 }
 
 // The viewer proper: the picture, its messages and its controls, in the room the list leaves.
@@ -463,6 +466,8 @@ component PhotoView inherits Rectangle {
                     let edge = root.zone-of(self.mouse-x);
                     if edge != 0 {
                         PhotoState.edge-click(edge);
+                    } else if PhotoState.video && OverlayVideo.live {
+                        OverlayVideo.toggle-pause();
                     }
                 }
             }
@@ -488,8 +493,18 @@ component PhotoView inherits Rectangle {
         }
     }
 
-    // ---- a video's poster: its play button, length and name ----
-    if PhotoState.video: VideoPoster {
+    // ---- a video: its picture from mpv, and until there is one its poster ----
+    if PhotoState.video && OverlayVideo.live && OverlayVideo.has-frame: Image {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: parent.height;
+        source: OverlayVideo.frame;
+        source-clip-width: min(OverlayVideo.frame.width, max(1, round(self.width / 1phx)));
+        source-clip-height: min(OverlayVideo.frame.height, max(1, round(self.height / 1phx)));
+        image-fit: fill;
+    }
+    if PhotoState.video && !(OverlayVideo.live && OverlayVideo.has-frame): VideoPoster {
         chrome: root.chrome;
         px: PhotoState.x;
         py: PhotoState.y;
@@ -498,10 +513,6 @@ component PhotoView inherits Rectangle {
         has-image: PhotoState.has-image;
         duration: PhotoState.video-duration;
         name: PhotoState.file-name;
-        play => {
-            PhotoState.play-video();
-            root.focus-keys();
-        }
     }
 
     // ---- waiting ----
@@ -664,7 +675,7 @@ component PhotoView inherits Rectangle {
         }
     }
     tab-button := RoundIconButton {
-        visible: root.overlay-mode && !PhotoState.video && (root.chrome || self.opacity > 0);
+        visible: root.overlay-mode && (root.chrome || self.opacity > 0);
         x: max(parent.width - self.width - 16px, close-button.x + close-button.width + 8px);
         y: 16px;
         size: 44px;
@@ -764,9 +775,11 @@ component PhotoView inherits Rectangle {
     }
 
     // ---- the bar along the bottom ----
-    Rectangle {
+    bar := Rectangle {
+        // A video being played has its seek bar above the plates.
+        property <bool> playing: PhotoState.video && OverlayVideo.live;
         y: parent.height - self.height;
-        height: 72px;
+        height: self.playing ? 100px : 72px;
         opacity: root.chrome ? 1 : 0;
         visible: root.chrome || self.opacity > 0;
         animate opacity { duration: root.chrome ? Theme.show : Theme.hide; easing: root.chrome ? Ease.decelerate : Ease.accelerate; }
@@ -774,6 +787,24 @@ component PhotoView inherits Rectangle {
         // Tracks that the pointer is over the bar, and keeps clicks off the picture beneath.
         bar-ta := TouchArea {
             clicked => {
+                root.focus-keys();
+            }
+        }
+
+        if bar.playing: SeekBar {
+            x: 12px;
+            width: parent.width - 24px;
+            y: parent.height - 69px;
+            segments: [{ start: 0, end: 1 }];
+            progress: OverlayVideo.progress;
+            describe(p) => {
+                OverlayVideo.describe-position(p)
+            }
+            scrub(p) => {
+                OverlayVideo.scrub(p);
+            }
+            commit(p) => {
+                OverlayVideo.commit-seek(p);
                 root.focus-keys();
             }
         }
@@ -786,10 +817,10 @@ component PhotoView inherits Rectangle {
             spacing: Theme.gap-m;
             alignment: stretch;
 
-            // Previous and next, side by side on one plate.
+            // Previous and next, side by side on one plate; a video's play and pause between.
             Rectangle {
                 horizontal-stretch: 0;
-                width: 80px;
+                width: PhotoState.video && OverlayVideo.live ? 124px : 80px;
                 border-radius: self.height / 2;
                 background: Theme.over-plate;
                 HorizontalLayout {
@@ -804,6 +835,16 @@ component PhotoView inherits Rectangle {
                             root.focus-keys();
                         }
                     }
+                    if PhotoState.video && OverlayVideo.live: IconButton {
+                        icon: OverlayVideo.paused ? Icons.play : Icons.pause;
+                        icon-size: 28px;
+                        label: OverlayVideo.paused ? @tr("Play") : @tr("Pause");
+                        key: KeyHints.play-pause;
+                        clicked => {
+                            OverlayVideo.toggle-pause();
+                            root.focus-keys();
+                        }
+                    }
                     IconButton {
                         icon: Icons.chevron-right;
                         icon-size: 28px;
@@ -815,6 +856,40 @@ component PhotoView inherits Rectangle {
                             root.focus-keys();
                         }
                     }
+                }
+            }
+            // A video's volume, and where it is in its length.
+            if PhotoState.video && OverlayVideo.live && root.width >= 560px: Rectangle {
+                horizontal-stretch: 0;
+                min-width: vol.min-width;
+                preferred-width: vol.preferred-width;
+                border-radius: self.height / 2;
+                background: Theme.over-plate;
+                vol := VolumeControl {
+                    can-open: root.width >= 760px;
+                    volume: OverlayVideo.volume;
+                    muted: OverlayVideo.muted;
+                    toggle-mute => {
+                        OverlayVideo.toggle-mute();
+                        root.focus-keys();
+                    }
+                    set-volume(v) => {
+                        OverlayVideo.set-volume(v);
+                    }
+                }
+            }
+            if PhotoState.video && OverlayVideo.live && root.width >= 420px: Rectangle {
+                horizontal-stretch: 0;
+                preferred-width: video-time.preferred-width + 32px;
+                border-radius: self.height / 2;
+                background: Theme.over-plate;
+                video-time := Text {
+                    text: OverlayVideo.time-text;
+                    color: Theme.over-time;
+                    font-size: Theme.font-body;
+                    font-weight: 500;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
                 }
             }
             // Where it is in the folder: "12 / 340".

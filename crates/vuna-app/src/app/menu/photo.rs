@@ -151,6 +151,18 @@ impl App {
         surface: Surface,
         path: Option<&Path>,
     ) -> Vec<ContextItem> {
+        // A video playing in the overlay: opening it in a tab and the facts about the file; the
+        // photo's own rows do not apply.
+        if surface == Surface::Overlay && self.viewer_on_video() {
+            let mut rows = vec![
+                item(MenuAction::PlayNewTab),
+                after_line(MenuAction::CopyName),
+                item(MenuAction::CopyPath),
+                item(MenuAction::Reveal),
+            ];
+            rows[0].separator = false;
+            return rows;
+        }
         // The key is only for the viewer: a listing has no such shortcut.
         let hint = if surface == Surface::Tile {
             String::new()

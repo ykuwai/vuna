@@ -2,7 +2,7 @@
 //! the buttons of its arrows and bar. Each one forwards to a method of `App` (`app/photo_view.rs`).
 
 use crate::app::App;
-use crate::{AppWindow, FileManager, PhotoInfoState, PhotoState, SlideshowState};
+use crate::{AppWindow, FileManager, OverlayVideo, PhotoInfoState, PhotoState, SlideshowState};
 use slint::ComponentHandle;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -30,9 +30,6 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     on!(app, st.on_swipe_end, |a, dx, velocity, width| a
         .photo_swipe_end(dx, velocity, width));
     on!(app, st.on_open_in_tab, |a| a.overlay_to_tab());
-    on!(app, st.on_play_video, |a| {
-        a.viewer_play_video();
-    });
     on!(app, st.on_toggle_panel, |a| a.photo_toggle_panel());
     on!(app, st.on_panel_moved, |a, first, end| a
         .photo_panel_moved(first, end));
@@ -58,6 +55,20 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     app.borrow().photo_panel_publish_width();
     ui.global::<FileManager>()
         .set_os(crate::file_manager::os_code());
+
+    // The video playing in the overlay.
+    let ov = ui.global::<OverlayVideo>();
+    on_ref!(app, ov.on_toggle_pause, |a| a.overlay_video_toggle());
+    on_ref!(app, ov.on_toggle_mute, |a| a.overlay_video_mute());
+    on_ref!(app, ov.on_set_volume, |a, v| a
+        .overlay_video_set_volume(f64::from(v)));
+    on_ref!(app, ov.on_scrub, |a, p| a.overlay_video_scrub(p));
+    on_ref!(app, ov.on_commit_seek, |a, p| a.overlay_video_commit(p));
+    let weak = app.clone();
+    ov.on_describe_position(move |p| match weak.try_borrow() {
+        Ok(a) => a.overlay_video_describe(p),
+        Err(_) => slint::SharedString::new(),
+    });
 
     // The info panel (I5).
     let info = ui.global::<PhotoInfoState>();

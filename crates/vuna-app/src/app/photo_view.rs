@@ -333,6 +333,11 @@ impl App {
         if !overlay.life.close(now) {
             return false;
         }
+        // The sound stops with the click, not after the fade.
+        self.overlay_video_stop();
+        let Some(overlay) = self.photo_overlay.as_mut() else {
+            return false;
+        };
         let after = overlay.life.release_in(now).unwrap_or_default();
         self.overlay_changed();
         self.release_overlay_in(after);
@@ -390,6 +395,9 @@ impl App {
     /// The overlay's button: the photo moves to a tab of its own, in front, and the page it floated
     /// over is left as it was.
     pub fn overlay_to_tab(&mut self) {
+        if self.viewer_play_video() {
+            return;
+        }
         let Some(o) = self.live_overlay() else { return };
         let shown = o.session.path().map(|p| {
             let photos: Vec<PathBuf> = o
@@ -713,6 +721,8 @@ impl App {
     /// A double click: the window filled, or the whole picture again.
     pub fn photo_double_click(&mut self) {
         if self.viewer_on_video() {
+            // The two clicks paused and resumed the video; the double click is full screen.
+            self.toggle_fullscreen();
             return;
         }
         let now = Instant::now();
@@ -935,6 +945,7 @@ impl App {
         self.close_stale_overlay();
         self.slideshow_step();
         self.fill_poster();
+        self.overlay_video_sync();
         let front = (!self.showing_home).then_some(self.active);
         let overlay = self.photo_overlay.is_some();
         if !overlay && self.tabs.iter().all(|t| !t.is_photo()) {
