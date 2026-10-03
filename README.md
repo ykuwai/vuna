@@ -14,7 +14,7 @@
 <p align="center">vuna plays your local videos with YouTube's keyboard shortcuts and layout, shows your photos in the same library, and lets an AI assistant such as Claude Code drive it over MCP.</p>
 
 <p align="center">
-  <img src="docs/images/player-chapters-dark.png" alt="A video playing in vuna with the seek bar preview, chapter markers and the chapter panel" width="800">
+  <img src="docs/images/player-chapters-dark.png" alt="A video playing in vuna with the seek bar preview, favorite scene stars, chapter markers and the chapter panel" width="800">
 </p>
 
 ## 💡 Why vuna
@@ -44,8 +44,13 @@ It plays almost any format at full quality, with the video drawn in the same win
 - Every shortcut can be changed. Light and dark themes, accent colours, UI zoom, and an English or Japanese interface.
 
 <p align="center">
-  <img src="docs/images/home-dark.png" alt="The Home page with recently watched videos and the folder list in the sidebar" width="49%">
-  <img src="docs/images/folder-light.png" alt="A folder page in the light theme" width="49%">
+  <img src="docs/images/home-dark.png" alt="The Home page with recently watched videos, playlists and folders in the sidebar" width="49%">
+  <img src="docs/images/folder-light.png" alt="A folder of landscape photos in the light theme" width="49%">
+</p>
+
+<p align="center">
+  <img src="docs/images/photo-viewer-dark.png" alt="A landscape photo open in the floating photo viewer" width="49%">
+  <img src="docs/images/favorites-dark.png" alt="The Favorites page with videos and photos, and a star with a count on videos that have favorite scenes" width="49%">
 </p>
 
 ## ⌨️ Keyboard shortcuts
@@ -73,7 +78,7 @@ Everything YouTube's player has uses the same key and does the same thing. On ma
 In the photo viewer, `Space` or `N` goes to the next photo, `Shift` + `Space` or `P` to the previous one, and `Esc` closes the viewer. Press `Shift` + `?` in the app for the complete list, and change any key in Settings.
 
 <p align="center">
-  <img src="docs/images/settings-dark.png" alt="The settings dialog" width="49%">
+  <img src="docs/images/editor-dark.png" alt="The video editor under the player, with a filmstrip for choosing the parts to use" width="49%">
   <img src="docs/images/duplicates-dark.png" alt="The Duplicates page listing copies with a suggested copy to keep" width="49%">
 </p>
 
