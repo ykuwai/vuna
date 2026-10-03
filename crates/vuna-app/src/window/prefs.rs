@@ -35,6 +35,7 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>, shared: &Rc<Shared>) 
     apply_accent(ui, prefs.borrow().accent);
     ui.set_show_intro(!prefs.borrow().intro_dismissed);
     ui.set_narrow_caption(cfg!(target_os = "linux"));
+    ui.set_app_version(env!("CARGO_PKG_VERSION").into());
     crate::keymap::publish_hints(ui);
     let p = prefs.clone();
     ui.on_dismiss_intro(move || {
