@@ -152,26 +152,90 @@ impl EditList {
         }
     }
 
-    /// "Start here": splits at `t` and removes every segment before it, as one undo step.
-    pub fn trim_start(&mut self, t: f64) -> bool {
+    /// Marks every listed segment kept or removed, as one undo step. `false` when nothing
+    /// changed.
+    pub fn set_kept_many(&mut self, indices: &[usize], kept: bool) -> bool {
         self.one_step(|e| {
-            let Some(i) = e.boundary_at(t) else {
-                return false;
-            };
-            e.segments[..i].iter_mut().for_each(|s| s.kept = false);
+            for &i in indices {
+                if let Some(s) = e.segments.get_mut(i) {
+                    s.kept = kept;
+                }
+            }
             true
         })
     }
 
-    /// "End here": splits at `t` and removes every segment after it, as one undo step.
-    pub fn trim_end(&mut self, t: f64) -> bool {
+    /// The Delete key on several segments: when all of them are removed they come back,
+    /// otherwise they are all removed. As one undo step.
+    pub fn toggle_many(&mut self, indices: &[usize]) -> bool {
+        let all_removed = !indices.is_empty()
+            && indices
+                .iter()
+                .filter_map(|&i| self.segments.get(i))
+                .all(|s| !s.kept);
+        self.set_kept_many(indices, all_removed)
+    }
+
+    /// Keeps the listed segments and removes every other one, as one undo step.
+    pub fn keep_only(&mut self, indices: &[usize]) -> bool {
+        if !indices.iter().any(|&i| i < self.segments.len()) {
+            return false;
+        }
         self.one_step(|e| {
-            let Some(i) = e.boundary_at(t) else {
-                return false;
-            };
-            e.segments[i..].iter_mut().for_each(|s| s.kept = false);
+            for (i, s) in e.segments.iter_mut().enumerate() {
+                s.kept = indices.contains(&i);
+            }
             true
         })
+    }
+
+    /// Swaps kept and removed for every segment, as one undo step.
+    pub fn invert(&mut self) -> bool {
+        self.one_step(|e| {
+            e.segments.iter_mut().for_each(|s| s.kept = !s.kept);
+            true
+        })
+    }
+
+    /// Keeps the range `[from, to)` (the segments are split at its ends). With `add` the other
+    /// kept parts stay kept; without it everything outside the range is removed. As one undo
+    /// step. Returns the segments that now make up the range, or `None` when nothing changed
+    /// (a range shorter than [`MIN_SEGMENT`], or one that was kept already).
+    pub fn keep_range(&mut self, from: f64, to: f64, add: bool) -> Option<std::ops::Range<usize>> {
+        let (from, to) = (from.max(0.0), to.min(self.duration));
+        if to - from < MIN_SEGMENT {
+            return None;
+        }
+        let mut found = None;
+        let changed = self.one_step(|e| {
+            let before = e.kept_ranges();
+            let first = if from <= MIN_SEGMENT {
+                Some(0)
+            } else {
+                e.boundary_at(from)
+            };
+            let end = if to >= e.duration - MIN_SEGMENT {
+                Some(e.segments.len())
+            } else {
+                e.boundary_at(to)
+            };
+            let (Some(first), Some(end)) = (first, end) else {
+                return false;
+            };
+            if first >= end {
+                return false;
+            }
+            if !add {
+                e.segments.iter_mut().for_each(|s| s.kept = false);
+            }
+            e.segments[first..end]
+                .iter_mut()
+                .for_each(|s| s.kept = true);
+            found = Some(first..end);
+            // Splitting inside a part that was kept already is no change.
+            e.kept_ranges() != before
+        });
+        changed.then_some(found).flatten()
     }
 
     /// Removes the boundary between segment `i` and `i + 1`; the merged segment takes the state
@@ -249,6 +313,21 @@ impl EditList {
             match out.last_mut() {
                 Some(last) if last.1 >= s.start => last.1 = s.end,
                 _ => out.push((s.start, s.end)),
+            }
+        }
+        out
+    }
+
+    /// Where the output is cut, in source seconds: the edges of the kept parts other than the
+    /// start and the end of the file.
+    pub fn cut_points(&self) -> Vec<f64> {
+        let mut out = Vec::new();
+        for (a, b) in self.kept_ranges() {
+            if a > MIN_SEGMENT {
+                out.push(a);
+            }
+            if b < self.duration - MIN_SEGMENT {
+                out.push(b);
             }
         }
         out
@@ -393,27 +472,90 @@ mod tests {
     }
 
     #[test]
-    fn trims_are_one_step() {
+    fn ranges_add_up_instead_of_clearing() {
         let mut e = EditList::new(100.0);
-        assert!(e.trim_start(10.0));
-        assert_eq!(kept_flags(&e), vec![false, true]);
-        assert!(e.trim_end(90.0));
+        // On an untouched list the first range is all that is kept.
+        assert_eq!(e.keep_range(10.0, 20.0, e.is_modified()), Some(1..2));
         assert_eq!(kept_flags(&e), vec![false, true, false]);
-        assert_eq!(e.kept_ranges(), vec![(10.0, 90.0)]);
-        // Trimming at an existing boundary changes nothing more.
-        assert!(!e.trim_start(10.002));
-        assert!(!e.trim_start(0.0));
-        assert!(!e.trim_end(100.0));
+        assert_eq!(e.kept_ranges(), vec![(10.0, 20.0)]);
+        // The second one is added, and the first stays.
+        assert_eq!(e.keep_range(60.0, 80.0, e.is_modified()), Some(3..4));
+        assert_eq!(e.kept_ranges(), vec![(10.0, 20.0), (60.0, 80.0)]);
+        assert_eq!(e.cut_points(), vec![10.0, 20.0, 60.0, 80.0]);
+        // A range over the end of the file, and one that touches a kept part.
+        assert!(e.keep_range(90.0, 120.0, true).is_some());
+        assert!(e.keep_range(20.0, 30.0, true).is_some());
+        assert_eq!(
+            e.kept_ranges(),
+            vec![(10.0, 30.0), (60.0, 80.0), (90.0, 100.0)]
+        );
+        assert_eq!(e.cut_points(), vec![10.0, 30.0, 60.0, 80.0, 90.0]);
+        // Nothing to add, or too short: no change and no undo step.
+        let steps = e.undo.len();
+        assert_eq!(e.keep_range(12.0, 25.0, true), None);
+        assert_eq!(e.keep_range(50.0, 50.001, true), None);
+        assert_eq!(e.undo.len(), steps);
+        assert_eq!(e.kept_ranges().len(), 3);
+        // Without `add` everything else goes.
+        assert!(e.keep_range(40.0, 50.0, false).is_some());
+        assert_eq!(e.kept_ranges(), vec![(40.0, 50.0)]);
+        // Each was one undo step.
         assert!(e.undo());
-        assert_eq!(kept_flags(&e), vec![false, true]);
-        assert!(e.undo());
+        assert_eq!(e.kept_ranges().len(), 3);
+        while e.undo() {}
         assert_eq!(e.segments().len(), 1);
-        assert!(!e.can_undo());
-        // trim_start near an existing boundary reuses it.
-        e.split(50.0);
-        assert!(e.trim_start(50.001));
-        assert_eq!(kept_flags(&e), vec![false, true]);
-        assert_eq!(e.segments().len(), 2);
+        assert!(e.segments()[0].kept);
+    }
+
+    #[test]
+    fn a_range_from_the_start_or_to_the_end() {
+        let mut e = EditList::new(100.0);
+        assert_eq!(e.keep_range(0.0, 30.0, false), Some(0..1));
+        assert_eq!(e.kept_ranges(), vec![(0.0, 30.0)]);
+        assert_eq!(e.cut_points(), vec![30.0]);
+        let mut e = EditList::new(100.0);
+        assert_eq!(e.keep_range(70.0, 100.0, false), Some(1..2));
+        assert_eq!(e.cut_points(), vec![70.0]);
+        // Ends within a few milliseconds of an existing boundary reuse it.
+        e.split(10.0);
+        assert!(e.keep_range(10.002, 20.0, true).is_some());
+        assert_eq!(e.segments().iter().filter(|s| s.start == 10.0).count(), 1);
+    }
+
+    #[test]
+    fn several_segments_at_once() {
+        let mut e = EditList::new(100.0);
+        for t in [20.0, 40.0, 60.0, 80.0] {
+            e.split(t);
+        }
+        assert_eq!(e.segments().len(), 5);
+        // Keep two of five.
+        assert!(e.keep_only(&[1, 3]));
+        assert_eq!(kept_flags(&e), vec![false, true, false, true, false]);
+        assert_eq!(e.kept_ranges(), vec![(20.0, 40.0), (60.0, 80.0)]);
+        assert!(!e.keep_only(&[9]));
+        // Swap kept and removed.
+        assert!(e.invert());
+        assert_eq!(kept_flags(&e), vec![true, false, true, false, true]);
+        assert!(e.invert());
+        // Remove both, then restore both with the same call.
+        assert!(e.toggle_many(&[1, 3]));
+        assert_eq!(kept_flags(&e), vec![false; 5]);
+        assert!(e.toggle_many(&[1, 3]));
+        assert_eq!(kept_flags(&e), vec![false, true, false, true, false]);
+        // Mixed: they all go.
+        assert!(e.toggle_many(&[0, 1]));
+        assert_eq!(kept_flags(&e), vec![false, false, false, true, false]);
+        assert!(!e.toggle_many(&[]));
+        assert!(e.set_kept_many(&[0, 4], true));
+        assert!(!e.set_kept_many(&[0, 4], true));
+        // Every one of these was a single undo step.
+        let mut n = 0;
+        while e.undo() {
+            n += 1;
+        }
+        assert_eq!(n, 11);
+        assert!(!e.is_modified());
     }
 
     #[test]
