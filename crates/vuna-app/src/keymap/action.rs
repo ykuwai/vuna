@@ -114,6 +114,8 @@ named_enum! {
         EditToggle = "edit-toggle",
         EditSplit = "edit-split",
         EditRemove = "edit-remove",
+        EditKeepOnly = "edit-keep-only",
+        EditInvert = "edit-invert",
         EditStartHere = "edit-start-here",
         EditEndHere = "edit-end-here",
         EditKeyframePrev = "edit-keyframe-prev",
@@ -270,6 +272,8 @@ impl Action {
             | A::EditToggle => Scope::Video,
             A::EditSplit
             | A::EditRemove
+            | A::EditKeepOnly
+            | A::EditInvert
             | A::EditStartHere
             | A::EditEndHere
             | A::EditKeyframePrev
@@ -388,6 +392,8 @@ impl Action {
             A::EditToggle
             | A::EditSplit
             | A::EditRemove
+            | A::EditKeepOnly
+            | A::EditInvert
             | A::EditStartHere
             | A::EditEndHere
             | A::EditKeyframePrev
@@ -583,7 +589,9 @@ impl Action {
             A::EditPreview => &["P"],
             // Delete and Backspace are kept for text fields (`reserved`): the editor takes them
             // as fixed keys in `keys.rs`, and this action has none of its own by default.
-            A::SpeedNormal | A::ShortcutsEdit | A::EditRemove => &[],
+            A::SpeedNormal | A::ShortcutsEdit | A::EditRemove | A::EditKeepOnly | A::EditInvert => {
+                &[]
+            }
             digit => {
                 return match (digit.family(), digit.digit()) {
                     (Some(Family::SeekPercent), Some(n)) => vec![n.to_string()],

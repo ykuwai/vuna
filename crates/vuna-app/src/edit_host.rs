@@ -91,6 +91,8 @@ pub fn photo_export_available() -> bool {
 pub enum EditKey {
     Split,
     Remove,
+    KeepOnly,
+    Invert,
     StartHere,
     EndHere,
     KeyframePrev,

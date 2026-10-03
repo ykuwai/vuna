@@ -179,6 +179,8 @@ pub fn publish_hints(ui: &crate::AppWindow) {
         } else {
             remove.into()
         });
+        hints.set_edit_keep_only(label(Action::EditKeepOnly).into());
+        hints.set_edit_invert(label(Action::EditInvert).into());
         hints.set_edit_start(label(Action::EditStartHere).into());
         hints.set_edit_end(label(Action::EditEndHere).into());
         hints.set_edit_key_prev(label(Action::EditKeyframePrev).into());

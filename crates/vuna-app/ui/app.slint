@@ -48,6 +48,7 @@ import "../../../assets/fonts/Inter-SemiBold.ttf";
 import "../../../assets/fonts/Inter-Bold.ttf";
 
 export { DupeState, DupeGroupItem, DupeCopyItem, ClickIntent, TabCard, Theme, WindowResize, Segment, Icons, PanelItem, MenuItem, ContextItem, RecentItem, TabItem, TabDrag, AccentChoice, FolderSection, SidebarDevice, SidebarFolder, SidebarPlaylist, PreviewState, VideoDrag, CardEdit, FolderTile, Crumb, PhotoSlot, PlaylistTile, PaletteState, PaletteRow, ScrollKeys, TipState, KeyHints, ShortcutState, ShortcutRow, SuggestItem, FilterState, FolderOpt, Strings, MenuStrings, PhotoState, PhotoRow }
+import { Features } from "features.slint";
 export { Features } from "features.slint";
 export { Selection } from "selection.slint";
 export { PhotoInfoState, InfoRow } from "photoinfo.slint";
@@ -392,7 +393,7 @@ export component AppWindow inherits Window {
     // it is one row of 40px, whatever is in front.
     out property <length> top-inset: root.fullscreen ? 0px : titlebar.height;
     // The video editor's band under the video (phase E4): the picture gets shorter by this.
-    out property <length> edit-inset: VideoEditState.open && root.has-media && !root.photo-mode ? 132px : 0px;
+    out property <length> edit-inset: VideoEditState.open && root.has-media && !root.photo-mode ? 150px : 0px;
 
     // ---- to Rust ----
     out property <bool> pointer-over-controls: control-bar.hovered || root.settings-open || corner-pill.hovered || (root.photo-mode && photo-view.hovered) || (PhotoState.overlay && overlay-view.hovered);
@@ -786,7 +787,7 @@ export component AppWindow inherits Window {
             font-size: Theme.font-title;
             font-weight: 500;
             overflow: elide;
-            width: parent.width - 48px - 140px;
+            width: parent.width - root.panel-shown - 48px - 140px;
         }
     }
 
@@ -817,15 +818,11 @@ export component AppWindow inherits Window {
         panel-tab <=> root.panel-tab;
         settings-open <=> root.settings-open;
         settings-page <=> root.settings-page;
-        editing: VideoEditState.open;
         focus-keys => {
             keys.focus();
         }
         toggle-autoplay => {
             root.toggle-autoplay();
-        }
-        toggle-edit => {
-            root.toggle-edit();
         }
     }
 
@@ -918,13 +915,19 @@ export component AppWindow inherits Window {
 
     // ---- top-right pill over a video: the queue (D-061, D-064) ----
     corner-pill := VideoCornerPill {
-        visible: root.has-media && !root.photo-mode && root.panel-queue.length > 0 && (root.controls-visible || self.opacity > 0);
+        visible: root.has-media && !root.photo-mode && (root.panel-queue.length > 0 || Features.video-edit) && (root.controls-visible || self.opacity > 0);
         x: root.width - root.panel-shown - self.width - 12px;
         y: root.top-inset + 12px;
         opacity: root.controls-visible ? 1 : 0;
         animate opacity { duration: root.controls-visible ? Theme.show : Theme.hide; easing: root.controls-visible ? Ease.decelerate : Ease.accelerate; }
         queue-count: root.panel-queue.length;
         queue-active: root.panel-open && root.panel-tab == 2;
+        edit-shown: Features.video-edit;
+        editing: VideoEditState.open;
+        toggle-edit => {
+            root.toggle-edit();
+            keys.focus();
+        }
         toggle-queue => {
             if root.panel-open && root.panel-tab == 2 {
                 root.panel-open = false;

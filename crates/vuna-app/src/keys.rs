@@ -307,6 +307,8 @@ fn perform(app: &mut App, action: Action) {
         A::EditToggle => app.video_edit_toggle(),
         A::EditSplit => app.video_edit_key(EditKey::Split),
         A::EditRemove => app.video_edit_key(EditKey::Remove),
+        A::EditKeepOnly => app.video_edit_key(EditKey::KeepOnly),
+        A::EditInvert => app.video_edit_key(EditKey::Invert),
         A::EditStartHere => app.video_edit_key(EditKey::StartHere),
         A::EditEndHere => app.video_edit_key(EditKey::EndHere),
         A::EditKeyframePrev => app.video_edit_key(EditKey::KeyframePrev),
