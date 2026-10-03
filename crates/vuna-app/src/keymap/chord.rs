@@ -330,11 +330,8 @@ impl KeyChord {
     /// The key's own part of the label: `W`, `←`, `Space`.
     pub fn key_label(&self) -> String {
         match self.key {
-            // Letters read as capitals once a modifier is part of the chord (`Ctrl + W`), and as
-            // typed without (`k`), the way the tips always showed them.
-            Key::Char(c) if c.is_alphabetic() && self.mods.any() => {
-                c.to_uppercase().collect::<String>()
-            }
+            // Letters always read as capitals, the way keycaps and other apps print them.
+            Key::Char(c) if c.is_alphabetic() => c.to_uppercase().collect::<String>(),
             Key::Char(c) => c.to_string(),
             Key::Left => "←".into(),
             Key::Right => "→".into(),
@@ -652,7 +649,7 @@ mod tests {
         assert_eq!(chord("Mod+Shift+L").label_compact(true), "⇧⌘L");
         assert_eq!(chord("Alt+Left").label(false), "Alt + ←");
         assert_eq!(chord("Alt+Left").label(true), "⌥←");
-        assert_eq!(chord("K").label(false), "k");
+        assert_eq!(chord("K").label(false), "K");
         assert_eq!(chord("Mod+W").label(false), "Ctrl + W");
         assert_eq!(chord("Shift+N").label(false), "Shift + N");
         assert_eq!(chord("Space").label(false), "Space");
