@@ -42,6 +42,7 @@ pub use duplicates::{
     ScanContext, Similarity, Throttle, Trasher, execute_cleanup, mtime_ns, plan_cleanup, same_file,
 };
 
+pub use favorite_scenes::SceneMedia;
 pub use filter::{
     AddedWithin, Candidate, Facts, SearchFilter, SearchSort, WatchState, WatchStates, select,
 };

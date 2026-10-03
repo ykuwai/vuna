@@ -5,7 +5,7 @@ import { Badge, BadgeSize, NavTouch, RoundIconButton } from "buttons.slint";
 import { CardEdit, PreviewGate, PreviewState, VideoDrag } from "preview.slint";
 import { RenameField } from "renamefield.slint";
 import { CardLayout, Ease, Theme, WindowResize } from "theme.slint";
-import { FavoriteMark } from "favoritemark.slint";
+import { FavoriteMark, SceneMark } from "favoritemark.slint";
 import { Icon, Icons } from "icons.slint";
 import { RecentItem } from "types.slint";
 import { FocusRing, PickCheck, PickRing, Selection, TileFocus } from "selection.slint";
@@ -223,6 +223,14 @@ export component RecentCard inherits Rectangle {
         // the place while it shows).
         if root.item.favorite && !(root.removable && root.hovered): FavoriteMark {
             x: parent.width - self.width - 8px;
+            y: 8px;
+            opacity: root.previewing ? 0 : 1;
+            animate opacity { duration: Theme.hover; }
+        }
+        // A video with favorite scenes: the star and how many, left of the favorite's star.
+        if root.item.scenes > 0 && !(root.removable && root.hovered): SceneMark {
+            count: root.item.scenes;
+            x: parent.width - self.width - 8px - (root.item.favorite ? 26px : 0px);
             y: 8px;
             opacity: root.previewing ? 0 : 1;
             animate opacity { duration: Theme.hover; }

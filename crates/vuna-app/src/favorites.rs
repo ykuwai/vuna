@@ -13,7 +13,7 @@ use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use vuna_core::MediaId;
-use vuna_library::{ImageEntry, KnownMedia, Library, StoredKind, StoredKinds};
+use vuna_library::{ImageEntry, KnownMedia, Library, SceneMedia, StoredKind, StoredKinds};
 
 /// How many unscanned favorite photos one page load reads the header of (the rest are read on
 /// the next visit): a favorite was almost always listed in its folder, where it was scanned.
@@ -81,23 +81,43 @@ pub fn list(
     limit: usize,
     allowed: &dyn Fn(&Path) -> bool,
 ) -> Listed {
-    let known: Vec<KnownMedia> = lib
+    let whole: Vec<KnownMedia> = lib
         .favorites_kinds(StoredKinds::ALL, limit, 0)
         .unwrap_or_default()
         .into_iter()
         .filter(|k| k.path.is_file())
         .collect();
+    let times = lib.favorite_times().unwrap_or_default();
+    let scenes: Vec<SceneMedia> = lib
+        .favorite_scene_media(limit)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|s| s.known.path.is_file())
+        .collect();
+    let cards = merge_cards(whole, &times, scenes);
     let present = MediaKinds::from_counts(
-        known.iter().filter(|k| k.kind == StoredKind::Video).count(),
-        known.iter().filter(|k| k.kind == StoredKind::Image).count(),
+        cards
+            .iter()
+            .filter(|c| c.known.kind == StoredKind::Video)
+            .count(),
+        cards
+            .iter()
+            .filter(|c| c.known.kind == StoredKind::Image)
+            .count(),
     );
     let shown = chip.effective(present, true);
     let mut budget = SCAN_BUDGET;
-    let entries: Vec<VideoEntry> = known
+    let entries: Vec<VideoEntry> = cards
         .into_iter()
-        .filter_map(|k| match k.kind {
-            StoredKind::Video if shown.has_videos() => known_entries(lib, vec![k]).pop(),
-            StoredKind::Image if shown.has_images() => photo_entry(lib, &k, allowed, &mut budget),
+        .filter_map(|c| match c.known.kind {
+            StoredKind::Video if shown.has_videos() => {
+                let mut entry = known_entries(lib, vec![c.known]).pop()?;
+                entry.scenes = c.scenes;
+                Some(entry)
+            }
+            StoredKind::Image if shown.has_images() => {
+                photo_entry(lib, &c.known, allowed, &mut budget)
+            }
             _ => None,
         })
         .collect();
@@ -106,6 +126,57 @@ pub fn list(
         entries,
         present,
     }
+}
+
+/// One favorite card: a whole favorite, a video with favorite scenes, or both in one.
+struct Card {
+    known: KnownMedia,
+    /// Favorite scene times, sorted; empty for a plain favorite.
+    scenes: Vec<f64>,
+}
+
+/// The whole favorites (already newest first, with the time each was marked in `times`) and
+/// the videos with favorite scenes as one list, newest mark first. A video that is both gets one
+/// card, at the newer of its two marks.
+fn merge_cards(
+    whole: Vec<KnownMedia>,
+    times: &HashMap<MediaId, i64>,
+    scenes: Vec<SceneMedia>,
+) -> Vec<Card> {
+    let mut keyed: Vec<(i64, Card)> = whole
+        .into_iter()
+        .map(|known| {
+            let at = times.get(&known.media).copied().unwrap_or(0);
+            (
+                at,
+                Card {
+                    known,
+                    scenes: Vec::new(),
+                },
+            )
+        })
+        .collect();
+    for s in scenes {
+        match keyed
+            .iter_mut()
+            .find(|(_, c)| c.known.media == s.known.media)
+        {
+            Some((at, card)) => {
+                *at = (*at).max(s.newest);
+                card.scenes = s.times;
+            }
+            None => keyed.push((
+                s.newest,
+                Card {
+                    known: s.known,
+                    scenes: s.times,
+                },
+            )),
+        }
+    }
+    // Stable: equal marks keep the order the library gave.
+    keyed.sort_by_key(|(at, _)| std::cmp::Reverse(*at));
+    keyed.into_iter().map(|(_, c)| c).collect()
 }
 
 /// The card of a favorite photo: what the library's scan of it says, read now (once) when it
@@ -406,6 +477,81 @@ mod tests {
         assert_eq!(relink_in_folder(&lib, &listed), 0);
         assert!(FavoritePaths::load(&lib).has(&moved));
         assert!(!FavoritePaths::load(&lib).has(&same_size));
+    }
+
+    fn star_scene(lib: &Library, n: u128, path: &Path, at: f64) {
+        lib.record_open(&id(n), path, "", None).unwrap();
+        lib.add_favorite_scene(&id(n), at, None).unwrap();
+    }
+
+    #[test]
+    fn a_video_with_favorite_scenes_is_one_card_with_its_times() {
+        let (dir, lib) = library();
+        let (a, b, c) = (
+            touch(dir.path(), "a.mp4"),
+            touch(dir.path(), "b.mp4"),
+            touch(dir.path(), "c.mp4"),
+        );
+        star_scene(&lib, 1, &a, 30.0);
+        star_scene(&lib, 1, &a, 10.0);
+        star_scene(&lib, 2, &b, 5.0);
+        // c is a favorite as a whole and has a scene: still one card.
+        star_video(&lib, 3, &c);
+        lib.add_favorite_scene(&id(3), 7.0, None).unwrap();
+        let listed = list(&lib, MediaKinds::ALL_VISUAL, 100, &|_| false);
+        assert_eq!(listed.entries.len(), 3);
+        let scenes = |name: &str| {
+            listed
+                .entries
+                .iter()
+                .find(|e| file_name(&e.path) == name)
+                .map(|e| e.scenes.clone())
+                .unwrap()
+        };
+        assert_eq!(scenes("a.mp4"), [10.0, 30.0]);
+        assert_eq!(scenes("b.mp4"), [5.0]);
+        assert_eq!(scenes("c.mp4"), [7.0]);
+        assert_eq!(listed.present, MediaKinds::VIDEO);
+        // The photos chip hides them all; with only videos present it still shows them.
+        assert_eq!(
+            list(&lib, MediaKinds::IMAGE, 100, &|_| false).entries.len(),
+            3
+        );
+    }
+
+    #[test]
+    fn scene_cards_and_whole_favorites_share_one_newest_first_order() {
+        let mk = |n: u128, name: &str| KnownMedia {
+            media: id(n),
+            path: PathBuf::from(name),
+            title: String::new(),
+            duration: None,
+            last_opened: 0,
+            thumbnail_time: None,
+            kind: StoredKind::Video,
+        };
+        let whole = vec![mk(1, "w1"), mk(2, "w2")];
+        let times: HashMap<MediaId, i64> = [(id(1), 100), (id(2), 50)].into();
+        let scenes = vec![
+            SceneMedia {
+                known: mk(3, "s3"),
+                times: vec![1.0],
+                newest: 70,
+            },
+            SceneMedia {
+                known: mk(2, "w2"),
+                times: vec![9.0],
+                newest: 120,
+            },
+        ];
+        let order: Vec<(String, usize)> = merge_cards(whole, &times, scenes)
+            .into_iter()
+            .map(|c| (c.known.path.to_string_lossy().into_owned(), c.scenes.len()))
+            .collect();
+        assert_eq!(
+            order,
+            [("w2".into(), 1), ("w1".into(), 0), ("s3".into(), 1)]
+        );
     }
 
     #[test]

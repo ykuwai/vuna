@@ -578,6 +578,8 @@ export component AppWindow inherits Window {
     callback scrub <=> control-bar.scrub;
     callback commit-seek <=> control-bar.commit-seek;
     pure callback describe-position <=> control-bar.describe-position;
+    pure callback describe-favorite <=> control-bar.describe-favorite;
+    callback jump-favorite <=> control-bar.jump-favorite;
 
     // The video, when rendered offscreen (the default; VUNA_DIRECT=1 turns it off): an ordinary
     // image in the layout, drawn 1:1 (mpv already scaled it to exactly this size). The texture

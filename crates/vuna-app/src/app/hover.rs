@@ -13,7 +13,7 @@ use super::App;
 use crate::PreviewState;
 use crate::codes::{CardKey, PanelList, Section};
 use crate::home::Page;
-use crate::preview::Preview;
+use crate::preview::{Play, Preview};
 use slint::{ComponentHandle, Image};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -65,6 +65,11 @@ impl App {
         // Highlights start at the first one when the length is known (else once the file has
         // opened). A card's preview carries on where it was left on this page; else where you
         // left off watching, like YouTube; else the start.
+        let scenes = if highlights {
+            Vec::new()
+        } else {
+            entry.scenes.clone()
+        };
         let start = if highlights {
             entry
                 .duration
@@ -95,7 +100,13 @@ impl App {
                 ),
                 // No subtitles over a row's small thumbnail (it has no button to hide them).
                 state.get_captions() && !highlights,
-                highlights,
+                if highlights {
+                    Play::Highlights
+                } else if scenes.is_empty() {
+                    Play::Card
+                } else {
+                    Play::Scenes(&scenes)
+                },
             );
         }
         state.set_ready(false);
@@ -125,8 +136,8 @@ impl App {
     }
 
     /// A click on the card's seek bar: the preview jumps there (the video doesn't open).
-    pub fn seek_preview(&self, fraction: f32) {
-        if let Some(p) = &self.preview {
+    pub fn seek_preview(&mut self, fraction: f32) {
+        if let Some(p) = self.preview.as_mut() {
             p.seek(fraction);
         }
     }
@@ -194,6 +205,7 @@ impl App {
         let Some(p) = self.preview.as_mut().filter(|p| p.key.is_some()) else {
             return;
         };
+        p.tick_scenes();
         let highlight = p.tick_highlights();
         let ready = p.check_ready();
         let progress = p.progress();
@@ -276,12 +288,24 @@ impl App {
         let key = CardKey { section, index };
         // A next episode plays from its start (D-044), whatever the preview reached.
         let from_start = section == Section::NextUp;
-        let at = self
-            .preview
-            .as_ref()
-            .filter(|p| p.key == Some(key) && p.shown && !p.is_highlights())
-            .and_then(|p| p.position())
-            .filter(|_| !from_start);
+        // A video with favorite scenes opens at the scene the card is showing, or the first.
+        let scene = self
+            .home_entry(section, index)
+            .and_then(|e| e.scenes.first().copied())
+            .map(|first| {
+                self.preview
+                    .as_ref()
+                    .filter(|p| p.key == Some(key))
+                    .and_then(|p| p.scene_spot())
+                    .unwrap_or(first)
+            });
+        let at = scene.or_else(|| {
+            self.preview
+                .as_ref()
+                .filter(|p| p.key == Some(key) && p.shown && !p.is_highlights())
+                .and_then(|p| p.position())
+                .filter(|_| !from_start)
+        });
         if self.background_click() {
             // A middle click or Ctrl+click: a tab in the background, the page stays as it is.
             // The preview's spot carries over as the tab's start, as for a plain click.

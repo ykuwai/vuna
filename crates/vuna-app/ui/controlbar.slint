@@ -52,6 +52,8 @@ export component ControlBar inherits Rectangle {
     callback seek-hover(float);
     callback commit-seek(float);
     pure callback describe-position(float) -> string;
+    pure callback describe-favorite(int) -> string;
+    callback jump-favorite(int);
 
     // Previous and next show from this width up; the 88px they add to the left group is taken off
     // the width the other thresholds below read, so they drop out exactly as they did before.
@@ -89,6 +91,13 @@ export component ControlBar inherits Rectangle {
         }
         press(p) => {
             root.scrub-press(p);
+        }
+        describe-favorite(i) => {
+            root.describe-favorite(i)
+        }
+        jump-favorite(i) => {
+            root.jump-favorite(i);
+            root.focus-keys();
         }
         commit(p) => {
             root.commit-seek(p);

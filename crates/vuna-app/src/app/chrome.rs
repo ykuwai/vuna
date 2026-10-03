@@ -214,6 +214,27 @@ impl App {
         }
     }
 
+    /// "0:34 · Name" of a favorite scene of the seek bar.
+    pub fn describe_favorite(&self, index: usize) -> SharedString {
+        let Some(f) = self.tab().favorite_scenes.get(index) else {
+            return SharedString::new();
+        };
+        let clock = Clock(f.time).to_string();
+        match f.title.as_deref().filter(|t| !t.is_empty()) {
+            Some(title) => format!("{clock} · {title}").into(),
+            None => clock.into(),
+        }
+    }
+
+    /// A star on the seek bar was clicked: seek to that scene and play.
+    pub fn jump_favorite(&mut self, index: usize) {
+        let Some(time) = self.tab().favorite_scenes.get(index).map(|f| f.time) else {
+            return;
+        };
+        self.apply(PlayerCommand::Seek(SeekTarget::Absolute(time)));
+        self.apply(PlayerCommand::Play);
+    }
+
     /// "0:34 · Middle part"
     pub fn describe(&self, fraction: f32) -> SharedString {
         let t = fraction as f64 * self.duration();
