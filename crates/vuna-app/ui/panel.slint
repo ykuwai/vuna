@@ -120,10 +120,17 @@ export component SidePanel inherits Rectangle {
     // from (its own order, no sort control), `sort` -1 for the order the user dragged the
     // rows into or else the index of a named sort (home::FolderSort::ALL).
     in property <bool> playlist;
+    // Where the list comes from: 0 the video's folder, 1 a playlist, 2 the results of a search,
+    // 3 a page that lists its subfolders too.
+    in property <int> source;
     in property <int> sort;
     callback reorder(int, int, int);       // list (0 folder or playlist, 2 queue), from, to
     callback sort-pick(int);               // -1 back to the original order, else a named sort
     property <bool> sort-open;
+    // Every popup of the panel goes away (the window lost focus, or the page behind changed).
+    public function dismiss() {
+        root.sort-open = false;
+    }
     in property <string> scene-status;     // "" idle, otherwise progress text
     in property <bool> scenes-done;        // scene detection already ran on this video (once only)
     in property <int> scenes-made;         // chapters the last scan of this session added (0 unknown)
@@ -239,7 +246,7 @@ export component SidePanel inherits Rectangle {
             spacing: Theme.gap-m;
             padding-left: 4px;
             if !root.marks: Icon {
-                source: root.tab == 0 ? (root.playlist ? Icons.playlist : Icons.folder) : Icons.queue;
+                source: root.tab != 0 ? Icons.queue : root.source == 1 ? Icons.playlist : root.source == 2 ? Icons.search : Icons.folder;
                 size: 18px;
                 y: (parent.height - 18px) / 2;
                 colorize: Theme.text-muted;
@@ -264,57 +271,42 @@ export component SidePanel inherits Rectangle {
                     }
                 }
             }
-            if !root.marks: Text {
+            // The list is what plays after this video, whether it came from a folder, a search
+            // or a playlist, so it is named for that and says where it comes from underneath.
+            if !root.marks: VerticalLayout {
                 horizontal-stretch: 1;
-                text: root.tab == 0 ? root.folder-name : @tr("Queue");
-                color: Theme.text;
-                font-size: Theme.font-body;
-                font-weight: 600;
-                vertical-alignment: center;
-                overflow: elide;
+                alignment: center;
+                Text {
+                    text: root.tab == 0 ? @tr("Up next") : @tr("Queue");
+                    color: Theme.text;
+                    font-size: Theme.font-body;
+                    font-weight: 600;
+                    overflow: elide;
+                }
+                if root.tab == 0 && root.folder-name != "": Text {
+                    text: root.folder-name;
+                    color: Theme.text-muted;
+                    font-size: Theme.font-small;
+                    overflow: elide;
+                }
             }
-            // How the folder's videos are ordered (also what autoplay follows).
-            if root.tab == 0 && !root.playlist && root.files.length > 1: Rectangle {
-                width: sort-row.preferred-width + 20px;
-                height: 32px;
-                border-radius: self.height / 2;
-                background: root.sort-open ? Theme.hover-strong : sort-ta.has-hover ? Theme.hover-fill : transparent;
-                animate background { duration: Theme.quick; }
-                sort-row := HorizontalLayout {
-                    x: 12px;
-                    width: parent.width - 20px;
-                    spacing: 2px;
-                    if root.sort == 5: Icon {
-                        source: Icons.shuffle;
-                        size: 16px;
-                        y: (parent.height - 16px) / 2;
-                        colorize: Theme.text-muted;
-                    }
-                    Text {
-                        text: SortNames.label(root.sort);
-                        color: Theme.text-muted;
-                        font-size: Theme.font-small;
-                        font-weight: 500;
-                        vertical-alignment: center;
-                    }
-                    Icon {
-                        source: Icons.expand-more;
-                        size: 18px;
-                        y: (parent.height - 18px) / 2;
-                        colorize: Theme.text-muted;
-                    }
+            // How the list is ordered (also what autoplay follows) and a random order. They stay
+            // here, above the rows that scroll.
+            if root.tab == 0 && root.files.length > 1: RoundIconButton {
+                icon: Icons.sort;
+                tip: @tr("Change the order of the videos");
+                tint: root.sort-open ? Theme.accent-ink : Theme.text-muted;
+                clicked => {
+                    root.sort-open = !root.sort-open;
                 }
-                sort-ta := TouchArea {
-                    mouse-cursor: MouseCursor.pointer;
-                    clicked => {
-                        root.sort-open = !root.sort-open;
-                    }
-                }
-                Tip {
-                    hover: sort-ta.has-hover && !root.sort-open;
-                    pressed: sort-ta.pressed;
-                    text: @tr("Change the order of the videos");
-                    side: 0;
+            }
+            if root.tab == 0 && root.files.length > 1: RoundIconButton {
+                icon: Icons.shuffle;
+                tip: @tr("Put the videos in a random order");
+                tint: root.sort == 5 ? Theme.accent-ink : Theme.text-muted;
+                clicked => {
+                    root.sort-open = false;
+                    root.sort-pick(5);
                 }
             }
             RoundIconButton {
@@ -416,7 +408,7 @@ export component SidePanel inherits Rectangle {
                     opacity: i == root.drag-from ? 0 : 1;
                     item: item;
                     index: i;
-                    reorderable: !root.marks;
+                    reorderable: !root.marks && !(root.source != 0 && root.sort >= 0);
                     section: root.tab == 0 ? -10 : root.tab == 2 ? -12 : -11;
                     request-edit: i == root.edit-index;
                     clicked => {
@@ -516,7 +508,7 @@ export component SidePanel inherits Rectangle {
         content-y <=> flick.content-y;
     }
 
-    // The sort menu under the header's chip. A click anywhere else closes it.
+    // The sort menu under the header's button. A click anywhere else closes it.
     if root.sort-open: TouchArea {
         clicked => {
             root.sort-open = false;
@@ -524,8 +516,8 @@ export component SidePanel inherits Rectangle {
     }
     if root.sort-open: Rectangle {
         x: root.width - 12px - self.width;
-        y: 48px;
-        width: 188px;
+        y: 52px;
+        width: 220px;
         height: sort-list.preferred-height + 12px;
         border-radius: Theme.radius-card;
         background: Theme.menu;
@@ -537,32 +529,32 @@ export component SidePanel inherits Rectangle {
         sort-list := VerticalLayout {
             padding: 6px;
             spacing: 0px;
-            if root.sort == -1: SortRow {
-                text: SortNames.label(-1);
-                selected: true;
+            // The order the list has when no sort is on: a playlist's own, the results as they
+            // were listed, or the order the user dragged a folder's rows into.
+            if root.source != 0 || root.sort == -1: SortRow {
+                text: root.source == 1 ? @tr("Playlist order")
+                    : root.source == 2 ? @tr("Order of the results")
+                    : root.source == 3 ? @tr("Order of the page")
+                    : SortNames.label(-1);
+                selected: root.sort == -1;
                 clicked => {
                     root.sort-open = false;
+                    if root.sort != -1 {
+                        root.sort-pick(-1);
+                    }
                 }
             }
-            // Oldest (4) comes before Largest and Longest in the menu.
-            for i in [0, 1, 4, 2, 3]: SortRow {
-                text: SortNames.label(i);
-                selected: root.sort == i;
+            // The criteria of the folder page, each with the direction it runs.
+            for key in [0, 1, 2, 3]: SortRow {
+                text: SortNames.order-label(SortNames.row-order(key, root.sort));
+                selected: SortNames.key-of(root.sort) == key;
+                icon: SortNames.key-of(root.sort) == key ? (SortNames.ascending(root.sort) ? Icons.move-up : Icons.move-down) : @image-url("");
                 clicked => {
                     root.sort-open = false;
-                    root.sort-pick(i);
+                    root.sort-pick(SortNames.row-order(key, root.sort));
                 }
             }
-            SortRow {
-                text: SortNames.label(5);
-                icon: Icons.shuffle;
-                selected: root.sort == 5;
-                clicked => {
-                    root.sort-open = false;
-                    root.sort-pick(5);
-                }
-            }
-            if root.sort == -1: Rectangle {
+            if root.source == 0 && root.sort == -1: Rectangle {
                 height: 9px;
                 Rectangle {
                     y: 4px;
@@ -570,7 +562,7 @@ export component SidePanel inherits Rectangle {
                     background: Theme.divider;
                 }
             }
-            if root.sort == -1: SortRow {
+            if root.source == 0 && root.sort == -1: SortRow {
                 text: @tr("Back to the original order");
                 clicked => {
                     root.sort-open = false;

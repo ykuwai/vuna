@@ -95,41 +95,24 @@ pub struct Play {
     pub frames: Vec<slint::SharedPixelBuffer<slint::Rgba8Pixel>>,
 }
 
-/// What a video shows in the viewer's sequence: the page's picture of it, large, with its length.
+/// What a video shows in the viewer's sequence: the page's picture of it, large.
 pub struct Poster {
     pub image: Image,
     /// The picture's size in pixels.
     pub size: (u32, u32),
-    /// "12:34", empty when the length is not known.
-    pub duration: String,
 }
 
-/// How far a poster is magnified past its own pixels when it is fitted (the page's thumbnail is
-/// small: a screenful of it would only be blur).
-pub const POSTER_UPSCALE_MAX: f32 = 3.0;
-/// Room the poster leaves at the sides (the arrows) and above and below (the buttons, the bar).
-const POSTER_SIDE: f32 = 88.0;
-const POSTER_TOP: f32 = 76.0;
-const POSTER_BOTTOM: f32 = 116.0;
 /// How long the page's thumbnail of a video is waited for before it is looked up again.
 const POSTER_RETRY: Duration = Duration::from_millis(400);
 
-/// Where a poster of `size` pixels goes in a viewer of `viewport` logical pixels on a screen of
-/// `scale`: as large as fits between the arrows and the bars, within [`POSTER_UPSCALE_MAX`].
-pub fn poster_rect(viewport: Size, scale: f32, size: (u32, u32)) -> Rect {
+/// Where a poster of `size` pixels goes in a viewer of `viewport` logical pixels: exactly where
+/// the video's own picture will be (the whole viewer, the shape kept), so that nothing moves when
+/// mpv takes over from the poster.
+pub fn poster_rect(viewport: Size, size: (u32, u32)) -> Rect {
     let (w, h) = (size.0.max(1) as f32, size.1.max(1) as f32);
-    let room_w = (viewport.w - 2.0 * POSTER_SIDE).max(32.0);
-    let room_h = (viewport.h - POSTER_TOP - POSTER_BOTTOM).max(32.0);
-    let zoom = (room_w / w)
-        .min(room_h / h)
-        .min(POSTER_UPSCALE_MAX / scale.max(0.1));
+    let zoom = (viewport.w / w).min(viewport.h / h);
     let (pw, ph) = (w * zoom, h * zoom);
-    Rect::new(
-        (viewport.w - pw) / 2.0,
-        POSTER_TOP + (room_h - ph) / 2.0,
-        pw,
-        ph,
-    )
+    Rect::new((viewport.w - pw) / 2.0, (viewport.h - ph) / 2.0, pw, ph)
 }
 
 pub struct Session {
@@ -175,6 +158,9 @@ pub struct Session {
     ahead: Option<usize>,
     /// When the picture was asked for.
     pub since: Instant,
+    /// How long the item before this one had been on screen when this one was put in front.
+    /// Long when nothing came before (the viewer was just opened).
+    pub rested: Duration,
     /// The last zoom, pan or resize.
     pub changed: Instant,
     /// The picture this tab last told the engine about has been let go.
@@ -251,6 +237,7 @@ impl Session {
             last_plan: Vec::new(),
             ahead: None,
             since: now,
+            rested: Duration::from_secs(60),
             changed: now,
             idle: false,
             paused: false,
@@ -298,7 +285,7 @@ impl Session {
     }
 
     /// The page's picture of the video on screen. Ignored for a path that is not on screen.
-    pub fn set_poster(&mut self, path: &Path, image: Image, duration: String) {
+    pub fn set_poster(&mut self, path: &Path, image: Image) {
         if self.path() != Some(path) {
             return;
         }
@@ -306,7 +293,6 @@ impl Session {
         self.poster = Some(Poster {
             image,
             size: (size.width.max(1), size.height.max(1)),
-            duration,
         });
         self.bump();
     }
@@ -502,6 +488,7 @@ impl Session {
         self.poster_asked = None;
         self.placeholder_shown = 1.0;
         self.hint = None;
+        self.rested = now.saturating_duration_since(self.since);
         self.since = now;
         self.changed = now;
         self.restamp();
@@ -1144,9 +1131,9 @@ impl Session {
             });
         }
         if self.on_video() {
-            // The poster fills what the bars leave, or nothing until the page's picture is there.
+            // The poster is where the video's picture will be.
             let size = self.poster.as_ref().map_or((640, 360), |p| p.size);
-            out.main = poster_rect(env.viewport, env.scale, size);
+            out.main = poster_rect(env.viewport, size);
             return out;
         }
         let Some((w, h)) = self.display_size() else {
@@ -1584,8 +1571,9 @@ mod tests {
     fn a_move_by_hand_dissolves_as_the_setting_says() {
         let now = Instant::now();
         for (fade, len) in [
-            (SwitchFade::Short, Some(Duration::from_millis(80))),
-            (SwitchFade::Standard, Some(slideshow::CROSSFADE)),
+            (SwitchFade::Ms100, Some(Duration::from_millis(100))),
+            (SwitchFade::Ms200, Some(Duration::from_millis(200))),
+            (SwitchFade::Ms400, Some(slideshow::CROSSFADE)),
             (SwitchFade::Off, None),
         ] {
             let mut s = session(4, 1);
@@ -1731,15 +1719,12 @@ mod tests {
         assert!(s.wants_poster(now + Duration::from_millis(500)));
         assert!(s.poster_wake(now).is_some());
         // A picture of another file is ignored.
-        s.set_poster(Path::new("/p/002.jpg"), thumb(), "1:00".into());
+        s.set_poster(Path::new("/p/002.jpg"), thumb());
         assert!(s.poster.is_none());
         let rev = s.rev;
-        s.set_poster(Path::new("/p/001.mp4"), thumb(), "1:00".into());
+        s.set_poster(Path::new("/p/001.mp4"), thumb());
         let poster = s.poster.as_ref().expect("the poster");
-        assert_eq!(
-            (poster.size, poster.duration.as_str()),
-            ((480, 270), "1:00")
-        );
+        assert_eq!(poster.size, (480, 270));
         assert!(s.rev > rev, "the window is told");
         assert!(!s.wants_poster(now + Duration::from_secs(9)));
         assert!(s.poster_wake(now).is_none());
@@ -1751,29 +1736,18 @@ mod tests {
     }
 
     #[test]
-    fn a_poster_fills_what_the_bars_leave_and_is_not_blown_up_past_the_cap() {
+    fn a_poster_is_laid_where_the_videos_own_picture_will_be() {
         let vp = Size::new(1200.0, 800.0);
-        let r = poster_rect(vp, 1.0, (480, 270));
+        let r = poster_rect(vp, (480, 270));
+        assert!((r.w - 1200.0).abs() < 0.01, "as wide as the viewer");
         assert!(
-            r.w <= 1200.0 - 2.0 * POSTER_SIDE + 0.5,
-            "clear of the arrows"
+            (r.w / r.h - 480.0 / 270.0).abs() < 0.01,
+            "the shape is kept"
         );
-        assert!(r.y >= POSTER_TOP - 0.5 && r.y + r.h <= 800.0 - POSTER_BOTTOM + 0.5);
-        // Centred across, and the shape is kept.
-        assert!((r.x - (1200.0 - r.w) / 2.0).abs() < 0.5);
-        assert!((r.w / r.h - 480.0 / 270.0).abs() < 0.01);
-        // A tiny thumbnail is capped: not stretched over the whole window.
-        let tiny = poster_rect(vp, 1.0, (100, 56));
-        assert!(tiny.w <= 100.0 * POSTER_UPSCALE_MAX + 0.5);
-        // A high resolution screen counts physical pixels.
-        let hidpi = poster_rect(vp, 2.0, (100, 56));
-        assert!(hidpi.w <= 100.0 * POSTER_UPSCALE_MAX / 2.0 + 0.5);
-        // A portrait video is fitted by its height.
-        let tall = poster_rect(vp, 1.0, (270, 480));
-        assert!(tall.h <= 800.0 - POSTER_TOP - POSTER_BOTTOM + 0.5 && tall.w < tall.h);
-        // A viewer too small for the bars still gets a poster, not a panic.
-        let small = poster_rect(Size::new(100.0, 100.0), 1.0, (480, 270));
-        assert!(small.w > 0.0 && small.h > 0.0);
+        assert!((r.y - (800.0 - r.h) / 2.0).abs() < 0.01, "centred");
+        let tall = poster_rect(vp, (270, 480));
+        assert!((tall.h - 800.0).abs() < 0.01);
+        assert!((tall.x - (1200.0 - tall.w) / 2.0).abs() < 0.01);
     }
 
     #[test]
@@ -1783,13 +1757,10 @@ mod tests {
         let mut s = Session::new(mixed(), 1, now);
         let e = env(&wake, now);
         // No picture yet: a 16:9 place for the play button.
-        assert_eq!(
-            s.layout(&e).main,
-            poster_rect(e.viewport, e.scale, (640, 360))
-        );
-        s.set_poster(Path::new("/p/001.mp4"), thumb(), String::new());
+        assert_eq!(s.layout(&e).main, poster_rect(e.viewport, (640, 360)));
+        s.set_poster(Path::new("/p/001.mp4"), thumb());
         let main = s.layout(&e).main;
-        assert_eq!(main, poster_rect(e.viewport, e.scale, (480, 270)));
+        assert_eq!(main, poster_rect(e.viewport, (480, 270)));
         assert_eq!(s.layout(&e).mode, 0);
         assert!(!s.layout(&e).can_pan);
     }
@@ -1798,7 +1769,7 @@ mod tests {
     fn letting_go_of_a_poster_asks_for_it_again_when_the_tab_comes_back() {
         let now = Instant::now();
         let mut s = Session::new(mixed(), 1, now);
-        s.set_poster(Path::new("/p/001.mp4"), thumb(), "0:03".into());
+        s.set_poster(Path::new("/p/001.mp4"), thumb());
         s.let_go(super::super::engine(), 9);
         assert!(s.poster.is_none());
         s.idle = false;

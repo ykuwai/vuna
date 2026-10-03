@@ -66,6 +66,8 @@ impl App {
             source: crate::tab::ListSource::Playlist(id),
             name: name.unwrap_or_default(),
             paths,
+            original: Vec::new(),
+            sort: None,
         });
     }
 

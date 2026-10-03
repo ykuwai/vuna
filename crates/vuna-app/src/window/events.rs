@@ -153,6 +153,11 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>, id: WindowId, pacer: 
         if let E::Focused(focused) = event {
             refocus::focus_changed(id, *focused);
         }
+        // Menus and dropdowns do not outlast the window's focus: they would be waiting, open, when
+        // the user comes back.
+        if let E::Focused(false) = event {
+            weak.upgrade().inspect(|ui| ui.invoke_dismiss_popups());
+        }
         if let E::Focused(true) = event
             && let Ok(app) = app.try_borrow()
         {

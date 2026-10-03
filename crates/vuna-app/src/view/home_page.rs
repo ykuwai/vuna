@@ -79,6 +79,25 @@ pub(super) fn sync_history(app: &App) {
         Page::Search(..) => format!("{}:search", app.active_browse),
         other => format!("{}:{:?}", app.active_browse, other),
     };
+    // A menu or dropdown belongs to the place it was opened in: another tab, page or folder
+    // closes it. Search results keep one identity while the text changes, as above.
+    let place = format!(
+        "{:?}:{}:{}",
+        app.tab().id,
+        app.showing_home,
+        if matches!(app.page, Page::Search(..)) {
+            "search".to_owned()
+        } else {
+            format!("{:?}", app.page)
+        }
+    );
+    if *app.view.popup_key.borrow() != place {
+        let first = app.view.popup_key.borrow().is_empty();
+        *app.view.popup_key.borrow_mut() = place;
+        if !first {
+            ui.invoke_dismiss_popups();
+        }
+    }
     if *app.view.page_fade_key.borrow() != fade_key {
         *app.view.page_fade_key.borrow_mut() = fade_key;
         ui.set_home_fade_serial(ui.get_home_fade_serial() + 1);
@@ -381,7 +400,13 @@ fn patch_cards(app: &App, home: &HomeData, strings: &Strings<'_>, rows: &[usize]
         let Some(e) = home.page_videos.get(row) else {
             return false;
         };
-        let picture = photos.video_window.contains(&row);
+        // A patch never takes a picture away: that is for the window moving past the card
+        // (`photo_grid::sync_video_pictures`), and the window is unknown for a moment after a
+        // page that holds no photos let go of its pictures.
+        let picture = photos.video_window.contains(&row)
+            || vec
+                .row_data(row)
+                .is_some_and(|c| c.kind == 0 && c.has_thumb);
         let mut item = page_video_card(
             &app.page,
             strings,

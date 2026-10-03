@@ -4,17 +4,25 @@
 //! history, and no key or callback of the tabs reaches it. The video the window shows under a
 //! page (a tab playing in the background) is left as it is.
 //!
-//! A video starts playing once it has been on screen for a moment, so holding an arrow key
-//! through a run of videos does not start one player after another. It stops when the sequence
-//! moves on, when the overlay closes, and when it is opened in a tab.
+//! A video starts playing as soon as it is on screen, with no poster to press. Only when the
+//! sequence is moving fast (the item before it stayed for less than [`QUICK`], as when an arrow
+//! key is held) does it wait [`SETTLE`] for the run to end, so a held key does not start one
+//! player after another. It stops when the sequence moves on, when the overlay closes, and when
+//! it is opened in a tab.
 
 use super::*;
 use crate::OverlayVideo as VideoState;
 use crate::keymap::{Action, Family, Scope};
 use vuna_core::{PlayerCommand, SeekTarget};
 
-/// How long a video must stay on screen before it starts to play.
-pub(super) const SETTLE: Duration = Duration::from_millis(250);
+/// How long a video must stay on screen before it starts to play while the sequence is moving
+/// fast.
+pub(super) const SETTLE: Duration = Duration::from_millis(120);
+/// The item before a video must have stayed at least this long for the video to start at once.
+pub(super) const QUICK: Duration = Duration::from_millis(300);
+/// How long the poster is kept for the first frame of a video before the player's picture is
+/// shown anyway (a video whose position never moves).
+const FIRST_FRAME_WAIT: Duration = Duration::from_millis(1500);
 /// Opening in a tab carries the position over unless it is this close to either end.
 const KEEP_SECS: f64 = 3.0;
 
@@ -25,6 +33,11 @@ pub(super) struct OverlayVideo {
     playing: Option<PathBuf>,
     /// The video on screen and since when.
     seen: Option<(PathBuf, Instant)>,
+    /// When the file was handed to mpv.
+    started: Option<Instant>,
+    /// The position mpv's state had when it first described this file: until it differs, the
+    /// state may still be the previous video's and no frame of this one has been shown.
+    first_position: Option<f64>,
 }
 
 /// What the player has to do about the video on screen.
@@ -35,12 +48,14 @@ pub(super) enum Step {
     Stop,
 }
 
-/// `shown` is the video on screen, if the item is one; `playing` what the player has. A video
-/// starts after [`SETTLE`]; the second value is when to look again.
+/// `shown` is the video on screen, if the item is one; `playing` what the player has; `rested`
+/// how long the item before had stayed. A video starts at once after a rest and after [`SETTLE`]
+/// in a fast run; the second value is when to look again.
 pub(super) fn plan(
     shown: Option<&Path>,
     seen: &mut Option<(PathBuf, Instant)>,
     playing: Option<&Path>,
+    rested: Duration,
     now: Instant,
 ) -> (Step, Option<Duration>) {
     let Some(path) = shown else {
@@ -64,11 +79,16 @@ pub(super) fn plan(
         return (Step::Stop, Some(Duration::ZERO));
     }
     let since = seen.as_ref().map_or(now, |(_, t)| *t);
+    let settle = if rested >= QUICK {
+        Duration::ZERO
+    } else {
+        SETTLE
+    };
     let waited = now.saturating_duration_since(since);
-    if waited >= SETTLE {
+    if waited >= settle {
         (Step::Play(path.to_path_buf()), None)
     } else {
-        (Step::Nothing, Some(SETTLE - waited))
+        (Step::Nothing, Some(settle - waited))
     }
 }
 
@@ -157,6 +177,7 @@ impl App {
     /// window what it is doing.
     pub(super) fn overlay_video_sync(&mut self) {
         let shown = self.overlay_video_path();
+        let rested = self.live_overlay().map_or(QUICK, |o| o.session.rested);
         if self.photo_overlay.is_none() {
             // The overlay is gone: the player goes to the graveyard, where its renderer is freed
             // with GL current.
@@ -175,8 +196,14 @@ impl App {
         }
         let now = Instant::now();
         let (step, again) = match self.overlay_video.as_mut() {
-            Some(ov) => plan(shown.as_deref(), &mut ov.seen, ov.playing.as_deref(), now),
-            None => plan(shown.as_deref(), &mut self.overlay_seen, None, now),
+            Some(ov) => plan(
+                shown.as_deref(),
+                &mut ov.seen,
+                ov.playing.as_deref(),
+                rested,
+                now,
+            ),
+            None => plan(shown.as_deref(), &mut self.overlay_seen, None, rested, now),
         };
         match step {
             Step::Nothing => {}
@@ -205,6 +232,8 @@ impl App {
                         tab,
                         playing: None,
                         seen,
+                        started: None,
+                        first_position: None,
                     });
                 }
                 Err(e) => {
@@ -232,6 +261,8 @@ impl App {
             p.set_stop_at_end(stop);
         }
         ov.playing = Some(path);
+        ov.started = Some(Instant::now());
+        ov.first_position = None;
         self.poke();
     }
 
@@ -258,12 +289,12 @@ impl App {
             .then_some(st.position)
     }
 
-    fn publish_overlay_video(&self, shown: Option<&Path>) {
+    fn publish_overlay_video(&mut self, shown: Option<&Path>) {
         let Some(ui) = self.ui.upgrade() else { return };
         let st = ui.global::<VideoState>();
         let Some(ov) = self
             .overlay_video
-            .as_ref()
+            .as_mut()
             .filter(|ov| shown.is_some() && ov.playing.as_deref() == shown)
         else {
             if st.get_live() {
@@ -272,10 +303,20 @@ impl App {
             }
             return;
         };
+        let current = ov.tab.state_is_current() && ov.tab.state.duration() > 0.0;
+        if current && ov.first_position.is_none() {
+            ov.first_position = Some(ov.tab.state.position);
+        }
         let s = &ov.tab.state;
         let d = s.duration();
         st.set_live(true);
-        st.set_has_frame(ov.tab.state_is_current() && d > 0.0);
+        // The poster stays until mpv has shown a frame of its own (the position moves on with the
+        // first one), else the texture still holds the last video's picture or nothing.
+        // Mpv's state describes the previous file for a moment, so a position only counts once it
+        // has changed since the state first spoke of this file.
+        let moved = s.position > 0.0 && ov.first_position.is_some_and(|p| p != s.position);
+        let shown = moved || ov.started.is_none_or(|t| t.elapsed() > FIRST_FRAME_WAIT);
+        st.set_has_frame(current && shown);
         st.set_paused((s.paused && !ov.tab.scrubbing_while_playing()) || s.eof);
         st.set_progress(if d > 0.0 {
             (s.position / d).clamp(0.0, 1.0) as f32
@@ -404,18 +445,32 @@ mod tests {
         Duration::from_millis(n)
     }
 
+    const LONG: Duration = Duration::from_secs(5);
+
     #[test]
-    fn a_video_starts_after_it_has_stayed_and_not_before() {
+    fn a_video_reached_after_a_rest_starts_at_once() {
         let t0 = Instant::now();
         let mut seen = None;
         let p = Path::new("/a/1.mp4");
         assert_eq!(
-            plan(Some(p), &mut seen, None, t0),
+            plan(Some(p), &mut seen, None, LONG, t0),
+            (Step::Play(p.to_path_buf()), None)
+        );
+    }
+
+    #[test]
+    fn in_a_fast_run_a_video_starts_after_it_has_stayed_and_not_before() {
+        let t0 = Instant::now();
+        let mut seen = None;
+        let p = Path::new("/a/1.mp4");
+        let fast = ms(40);
+        assert_eq!(
+            plan(Some(p), &mut seen, None, fast, t0),
             (Step::Nothing, Some(SETTLE))
         );
-        let (step, again) = plan(Some(p), &mut seen, None, t0 + ms(100));
-        assert_eq!((step, again), (Step::Nothing, Some(SETTLE - ms(100))));
-        let (step, _) = plan(Some(p), &mut seen, None, t0 + SETTLE);
+        let (step, again) = plan(Some(p), &mut seen, None, fast, t0 + ms(50));
+        assert_eq!((step, again), (Step::Nothing, Some(SETTLE - ms(50))));
+        let (step, _) = plan(Some(p), &mut seen, None, fast, t0 + SETTLE);
         assert_eq!(step, Step::Play(p.to_path_buf()));
     }
 
@@ -425,7 +480,7 @@ mod tests {
         let mut seen = None;
         for i in 0..20u64 {
             let p = PathBuf::from(format!("/a/{i}.mp4"));
-            let (step, _) = plan(Some(&p), &mut seen, None, t0 + ms(i * 80));
+            let (step, _) = plan(Some(&p), &mut seen, None, ms(80), t0 + ms(i * 80));
             assert_eq!(step, Step::Nothing, "video {i}");
         }
     }
@@ -436,25 +491,31 @@ mod tests {
         let (a, b) = (Path::new("/a/1.mp4"), Path::new("/a/2.mp4"));
         let mut seen = Some((a.to_path_buf(), t0));
         assert_eq!(
-            plan(Some(a), &mut seen, Some(a), t0 + ms(900)).0,
+            plan(Some(a), &mut seen, Some(a), LONG, t0 + ms(900)).0,
             Step::Nothing
         );
         assert_eq!(
-            plan(Some(b), &mut seen, Some(a), t0 + ms(1000)).0,
+            plan(Some(b), &mut seen, Some(a), ms(100), t0 + ms(1000)).0,
             Step::Stop
         );
         // Once stopped, the next one waits its moment from when it came.
         assert_eq!(
-            plan(Some(b), &mut seen, None, t0 + ms(1100)).0,
+            plan(Some(b), &mut seen, None, ms(100), t0 + ms(1050)).0,
             Step::Nothing
         );
         assert_eq!(
-            plan(Some(b), &mut seen, None, t0 + ms(1000) + SETTLE).0,
+            plan(Some(b), &mut seen, None, ms(100), t0 + ms(1000) + SETTLE).0,
             Step::Play(b.to_path_buf())
         );
-        assert_eq!(plan(None, &mut seen, Some(b), t0 + ms(3000)).0, Step::Stop);
+        assert_eq!(
+            plan(None, &mut seen, Some(b), LONG, t0 + ms(3000)).0,
+            Step::Stop
+        );
         assert!(seen.is_none());
-        assert_eq!(plan(None, &mut seen, None, t0 + ms(3100)).0, Step::Nothing);
+        assert_eq!(
+            plan(None, &mut seen, None, LONG, t0 + ms(3100)).0,
+            Step::Nothing
+        );
     }
 
     #[test]

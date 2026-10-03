@@ -26,7 +26,8 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     on!(app, st.on_close_overlay, |a| {
         a.close_overlay();
     });
-    on!(app, st.on_edge_click, |a, edge| a.photo_edge_click(edge));
+    on!(app, st.on_edge_click, |a, edge, on| a
+        .photo_edge_click(edge, on));
     on!(app, st.on_swipe_end, |a, dx, velocity, width| a
         .photo_swipe_end(dx, velocity, width));
     on!(app, st.on_open_in_tab, |a| a.overlay_to_tab());
