@@ -13,26 +13,14 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
+mod common;
+use common::testdata;
+
 use vuna_player::{SceneDetector, SceneEvent};
 
 const WAIT: Duration = Duration::from_secs(60);
 /// A detected cut matches a true one if it is this close (seconds).
 const TOLERANCE: f64 = 0.5;
-
-fn testdata(name: &str) -> Option<PathBuf> {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../testdata")
-        .join(name);
-    if path.exists() {
-        Some(path)
-    } else {
-        eprintln!(
-            "skipping: {} missing (run `cargo xtask testdata`)",
-            path.display()
-        );
-        None
-    }
-}
 
 struct Scan {
     cuts: Vec<f64>,

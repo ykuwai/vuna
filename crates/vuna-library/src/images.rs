@@ -104,7 +104,7 @@ pub struct ImageFacts {
     pub animated: bool,
 }
 
-/// The order of [`Library::images_in_folder`] and [`Library::search_images`] by date taken
+/// The order of [`Library::images_in_folder`] by date taken
 /// (a photo without one counts by its modification time); ties go by path.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ImageOrder {
@@ -348,54 +348,6 @@ impl Library {
         })
     }
 
-    /// Scanned photos whose file name contains `query`, case-insensitively (Unicode lowercase,
-    /// like [`Library::search`]), by date taken. A blank query matches nothing. At most `limit`.
-    pub fn search_images(
-        &self,
-        query: &str,
-        order: ImageOrder,
-        limit: usize,
-    ) -> Result<Vec<ImageEntry>> {
-        let needle = query.trim().to_lowercase();
-        if needle.is_empty() {
-            return Ok(Vec::new());
-        }
-        let conn = self.lock();
-        let mut stmt = conn
-            .prepare_cached(&format!(
-                "SELECT {ENTRY_COLUMNS} FROM image_scan
-                 WHERE vuna_contains(vuna_file_name(path), ?1)
-                 ORDER BY {} LIMIT ?2",
-                order_sql(order)
-            ))
-            .db()?;
-        query_rows(&mut stmt, params![needle, sql_int(limit)], entry_from_row)
-    }
-
-    /// The scanned photos with this Live Photo identifier (the photo of a pair and, if it was
-    /// scanned, nothing else: the movie is found by the app). Empty for a blank identifier.
-    pub fn images_with_content_identifier(&self, identifier: &str) -> Result<Vec<ImageEntry>> {
-        if identifier.is_empty() {
-            return Ok(Vec::new());
-        }
-        let conn = self.lock();
-        let mut stmt = conn
-            .prepare_cached(&format!(
-                "SELECT {ENTRY_COLUMNS} FROM image_scan WHERE content_identifier = ?1
-                 ORDER BY path"
-            ))
-            .db()?;
-        query_rows(&mut stmt, [identifier], entry_from_row)
-    }
-
-    /// Forgets the scan of `path` (the file was trashed or is gone). Not an error if unknown.
-    pub fn forget_image_scan(&self, path: &Path) -> Result<()> {
-        self.lock()
-            .execute("DELETE FROM image_scan WHERE path = ?1", [path_to_db(path)])
-            .db()?;
-        Ok(())
-    }
-
     /// Drops the scans of files that no longer exist, and the provisional photo ids nothing
     /// refers to any more (no path, no favorite, no playlist, no not-interested mark). A file that cannot be inspected
     /// for another reason (a drive that is not mounted) is kept. Files are checked without
@@ -614,25 +566,6 @@ impl Library {
             move_attachments(tx, old, new)?;
             Ok(())
         })
-    }
-
-    /// Fingerprints up to `limit` pending photos and resolves them, returning how many were
-    /// resolved. Reads up to 3 MiB per photo outside the database lock: call it from a worker
-    /// thread, never from the UI. A photo that cannot be read (gone, or on an unmounted drive)
-    /// stays pending.
-    pub fn fill_pending_fingerprints(&self, limit: usize) -> Result<usize> {
-        let mut done = 0;
-        for pending in self.pending_fingerprints(limit)? {
-            let Ok(real) = crate::fingerprint(&pending.path) else {
-                continue;
-            };
-            match self.resolve_fingerprint(&pending.media, &real) {
-                Ok(()) => done += 1,
-                Err(Error::NotFound) => {}
-                Err(e) => return Err(e),
-            }
-        }
-        Ok(done)
     }
 }
 

@@ -5,7 +5,7 @@
 
 use super::*;
 use crate::Library;
-use crate::test_support::{bytes, open_temp, write};
+use crate::test_support::{FakeTrash, bytes, open_temp, write};
 use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -606,17 +606,6 @@ fn many_photos_group_correctly_through_the_index() {
 // ---------------------------------------------------------------------------------------------
 // Cleanup of a group of similar photos.
 
-struct Bin {
-    dir: PathBuf,
-}
-
-impl Trasher for Bin {
-    fn send_to_trash(&self, path: &Path) -> std::result::Result<(), String> {
-        std::fs::create_dir_all(&self.dir).map_err(|e| e.to_string())?;
-        std::fs::rename(path, self.dir.join(path.file_name().unwrap())).map_err(|e| e.to_string())
-    }
-}
-
 fn similar_group(lib: &Library, r: &Path) -> (Group, Vec<PathBuf>) {
     let a = bits_of(31);
     let files = vec![
@@ -641,7 +630,7 @@ fn a_similar_group_is_cleaned_up_against_what_was_shown_not_a_shared_hash() {
     let keep = r.join("keep.jpg");
     let victims = vec![r.join("small.jpg"), r.join("tiny.png")];
     let plan = plan_cleanup(&g, &keep, &victims, &|_| false).unwrap();
-    let bin = Bin { dir: r.join("bin") };
+    let bin = FakeTrash::new(r.join("bin"), false);
     let out = execute_cleanup(&lib, &g, &plan, &bin, &|_| false, &AtomicBool::new(false));
     assert_eq!(out.trashed.len(), 2, "{out:?}");
     assert!(out.refused.is_empty() && out.failed.is_empty());
@@ -673,7 +662,7 @@ fn a_similar_group_refuses_a_victim_or_a_keeper_that_changed_after_the_scan() {
     assert_eq!(std::fs::metadata(&small).unwrap().len(), size);
 
     let plan = plan_cleanup(&g, &keep, std::slice::from_ref(&small), &|_| false).unwrap();
-    let bin = Bin { dir: r.join("bin") };
+    let bin = FakeTrash::new(r.join("bin"), false);
     let out = execute_cleanup(&lib, &g, &plan, &bin, &|_| false, &AtomicBool::new(false));
     assert!(out.trashed.is_empty());
     assert_eq!(
@@ -713,7 +702,7 @@ fn trashing_a_different_picture_does_not_move_the_kept_files_history() {
     lib.record_open(&media_small, &small, "small", None)
         .unwrap();
     let plan = plan_cleanup(&g, &keep, std::slice::from_ref(&small), &|_| false).unwrap();
-    let bin = Bin { dir: r.join("bin") };
+    let bin = FakeTrash::new(r.join("bin"), false);
     let out = execute_cleanup(&lib, &g, &plan, &bin, &|_| false, &AtomicBool::new(false));
     assert_eq!(out.trashed.len(), 1);
     // The small picture is another file than the kept one: its record stays with it.

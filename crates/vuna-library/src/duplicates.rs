@@ -49,9 +49,9 @@ mod ident {
     use std::path::Path;
 
     /// Device and inode: two paths with the same value are one file.
-    pub type FileId = (u64, u64);
+    pub(super) type FileId = (u64, u64);
 
-    pub fn file_id(_path: &Path, meta: &Metadata) -> Option<FileId> {
+    pub(super) fn file_id(_path: &Path, meta: &Metadata) -> Option<FileId> {
         use std::os::unix::fs::MetadataExt;
         Some((meta.dev(), meta.ino()))
     }
@@ -63,9 +63,9 @@ mod ident {
     use std::path::Path;
 
     /// Volume and file index (Windows), through the `same-file` crate.
-    pub type FileId = same_file::Handle;
+    pub(super) type FileId = same_file::Handle;
 
-    pub fn file_id(path: &Path, _meta: &Metadata) -> Option<FileId> {
+    pub(super) fn file_id(path: &Path, _meta: &Metadata) -> Option<FileId> {
         same_file::Handle::from_path(path).ok()
     }
 }

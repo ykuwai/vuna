@@ -11,6 +11,9 @@ use std::path::{Path, PathBuf};
 use std::sync::mpsc;
 use std::time::Duration;
 
+mod common;
+use common::testdata;
+
 use vuna_player::{SceneDetector, SceneEvent, Thumbnailer};
 
 const WAIT: Duration = Duration::from_secs(20);
@@ -25,18 +28,7 @@ const CLIPS: [(&str, u32, u32, &str); 4] = [
 ];
 
 fn clip(name: &str) -> Option<PathBuf> {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../testdata/rotated")
-        .join(name);
-    if path.is_file() {
-        Some(path)
-    } else {
-        eprintln!(
-            "skipping: {} missing (run `cargo xtask testdata`)",
-            path.display()
-        );
-        None
-    }
+    testdata(&format!("rotated/{name}"))
 }
 
 /// Which box sits at each corner of an RGBA picture.

@@ -9,13 +9,7 @@ use std::time::{Duration, Instant};
 const FPS: f64 = 30.0;
 
 fn clip(name: &str) -> Option<PathBuf> {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../testdata/step")
-        .join(name);
-    path.is_file().then_some(path).or_else(|| {
-        eprintln!("skipping: {name} missing in testdata/step");
-        None
-    })
+    crate::test_data::testdata(&format!("step/{name}"))
 }
 
 fn paused_at(path: &Path, start: f64) -> Player {
