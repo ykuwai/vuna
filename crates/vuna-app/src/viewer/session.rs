@@ -4,6 +4,7 @@
 
 use super::geometry::{Direction, Frame, Mode, Rect, Size, View, detail_piece, texture_box};
 use super::load::{FailKind, Failure, Key, Output, Stamp, Task};
+use super::panel::PanelOrder;
 use super::slideshow::{self, Readiness};
 use super::{Clock, Engine, Lane, TEXTURE_EDGE, TEXTURE_PIXELS, Wake, preload_order, step};
 use slint::Image;
@@ -78,6 +79,10 @@ pub struct Session {
     /// The photos of the folder in the order of the page they were opened from.
     pub list: Arc<Vec<PathBuf>>,
     pub index: usize,
+    /// The order the folder list put `list` in, and the page's own order that it replaced (kept
+    /// to give it back).
+    pub panel_order: PanelOrder,
+    page_list: Option<Arc<Vec<PathBuf>>>,
     pub direction: Direction,
     pub view: View,
     pub shown: Option<Shown>,
@@ -153,6 +158,8 @@ impl Session {
         let mut s = Session {
             list,
             index,
+            panel_order: PanelOrder::Page,
+            page_list: None,
             direction: Direction::Forward,
             view: View::default(),
             shown: None,
@@ -207,6 +214,30 @@ impl Session {
         self.stamp = self
             .path()
             .and_then(|p| self.stamps.get(p).copied().flatten());
+    }
+
+    /// The folder list changed the order of the photos: `list` holds the same photos, in the
+    /// order `order`, and the photo on screen stays the one on screen (it is not asked for
+    /// again).
+    pub fn reorder(&mut self, list: Vec<PathBuf>, order: PanelOrder) {
+        let current = self.path().map(Path::to_path_buf);
+        if self.page_list.is_none() {
+            self.page_list = Some(self.list.clone());
+        }
+        self.list = Arc::new(list);
+        self.index = current
+            .and_then(|c| self.list.iter().position(|p| *p == c))
+            .unwrap_or_else(|| self.index.min(self.list.len().saturating_sub(1)));
+        self.panel_order = order;
+        self.ahead = None;
+        self.last_plan.clear();
+        self.restamp();
+    }
+
+    /// The order the page gave the photos, with the changes since (renames, photos gone), once
+    /// the folder list has reordered them.
+    pub fn page_order(&self) -> Option<&[PathBuf]> {
+        self.page_list.as_ref().map(|l| l.as_slice())
     }
 
     /// Goes to photo `to`, which the caller made sure is in the list.
@@ -345,6 +376,11 @@ impl Session {
         if let Some(stamp) = self.stamps.remove(old) {
             self.stamps.insert(new.to_path_buf(), stamp);
         }
+        if let Some(page) = self.page_list.as_mut() {
+            for p in Arc::make_mut(page).iter_mut().filter(|p| *p == old) {
+                *p = new.to_path_buf();
+            }
+        }
     }
 
     /// The file at `path` is gone (the trash took it). When it was the one on screen, the next
@@ -354,6 +390,9 @@ impl Session {
             return self.list.is_empty();
         };
         Arc::make_mut(&mut self.list).remove(at);
+        if let Some(page) = self.page_list.as_mut() {
+            Arc::make_mut(page).retain(|p| p != path);
+        }
         if self.list.is_empty() {
             return true;
         }
@@ -1117,6 +1156,31 @@ mod tests {
     fn session(n: usize, at: usize) -> Session {
         // The files are not there: stamps are None, which is fine for moving about.
         Session::new(Arc::new(list(n)), at, Instant::now())
+    }
+
+    #[test]
+    fn a_new_order_keeps_the_photo_on_screen_and_the_page_order_for_later() {
+        use crate::viewer::panel::{PanelOrder, SortBy};
+        let now = Instant::now();
+        let mut s = session(5, 1);
+        let shown = s.path().unwrap().to_path_buf();
+        let mut backwards = list(5);
+        backwards.reverse();
+        s.reorder(backwards.clone(), PanelOrder::Sorted(SortBy::Name, true));
+        assert_eq!(s.path(), Some(shown.as_path()));
+        assert_eq!(s.index, 3);
+        assert_eq!(*s.list, backwards);
+        assert_eq!(s.panel_order, PanelOrder::Sorted(SortBy::Name, true));
+        // Next and previous follow the new order.
+        assert!(s.go_by(1, now));
+        assert_eq!(s.path(), Some(Path::new("/p/000.jpg")));
+        // The page's order is what the viewer was opened with, and follows a rename.
+        assert_eq!(s.page_order().unwrap(), list(5).as_slice());
+        s.renamed(Path::new("/p/002.jpg"), Path::new("/p/two.jpg"));
+        assert_eq!(s.page_order().unwrap()[2], PathBuf::from("/p/two.jpg"));
+        // A second reorder does not take the reordered list for the page's.
+        s.reorder(list(5), PanelOrder::Page);
+        assert_eq!(s.page_order().unwrap()[0], PathBuf::from("/p/000.jpg"));
     }
 
     #[test]

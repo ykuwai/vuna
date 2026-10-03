@@ -17,6 +17,7 @@ import { PhotoInfoPanel, PhotoInfoState } from "photoinfo.slint";
 import { SlideshowState, SlideshowPlate, IntervalMenu } from "slideshow.slint";
 import { PhotoEditor, PhotoEditState, EditEntryButton } from "photoedit.slint";
 import { Features } from "features.slint";
+import { FileManager } from "filemanager.slint";
 
 export { PhotoRow }
 
@@ -104,6 +105,30 @@ export global PhotoState {
     callback panel-pick(int);
     callback panel-moved(int, int);
     callback toggle-panel;
+    // The list's header and layout (see `app/photo_panel.rs`, which owns the numbers). The order
+    // is `panel-sort-by` (0 as on the page, else a criterion) and `panel-descending`; shuffle
+    // replaces it while it is on. Tiles have no names; `panel-tile-level` is the tile size.
+    in property <int> panel-sort-by;
+    in property <bool> panel-descending;
+    in property <bool> panel-shuffle;
+    in property <bool> panel-tiles;
+    in property <int> panel-tile-level;
+    in property <int> panel-tile-levels: 7;
+    // Photos to a row and the size of a row: written by Rust for the width the list has.
+    in property <int> panel-cols: 1;
+    in property <length> panel-cell: 60px;
+    in property <length> panel-pitch: 64px;
+    // The width the user dragged the panel to (0 until then).
+    in-out property <length> panel-size;
+    callback panel-set-sort(int);
+    callback panel-flip-direction;
+    callback panel-toggle-shuffle;
+    callback panel-set-tiles(bool);
+    callback panel-set-tile-level(int);
+    callback panel-sized(length);
+    callback panel-resized(length);
+    // Where to scroll to bring the photo on screen into view, or -1 when it is in sight.
+    callback panel-reveal-target(length, length) -> length;
 
     callback wheel(float, length, length, bool);
     callback drag(length, length);
@@ -370,7 +395,7 @@ component PhotoView inherits Rectangle {
                 }
                 PillButton {
                     kind: PillKind.outline;
-                    text: @tr("Show in the folder");
+                    text: FileManager.reveal();
                     pill-height: 40px;
                     strong-outline: true;
                     muted: false;
@@ -721,7 +746,12 @@ export component PhotoViewer inherits Rectangle {
     }
     opacity: root.appear;
 
-    property <length> panel-width: PhotoState.panel-open || PhotoInfoState.open ? min(320px, max(220px, root.width * 0.34)) : 0px;
+    // The panel is 220 to 320 px by default, and the user can drag it up to 480 px; the picture
+    // keeps at least 400 px (the numbers are `viewer::panel::panel_width`).
+    property <length> panel-most: max(220px, min(480px, root.width - 400px));
+    property <length> panel-width: PhotoState.panel-open || PhotoInfoState.open
+        ? (PhotoState.panel-size > 0 ? clamp(PhotoState.panel-size, 220px, root.panel-most) : min(320px, max(220px, min(root.panel-most, root.width * 0.34))))
+        : 0px;
     // Fading out: the controls are gone at once and what is left is a picture over the scrim
     // with nothing in it to take a click, so the page under it can already be used (opening
     // another photo during the fade works).
@@ -778,6 +808,53 @@ export component PhotoViewer inherits Rectangle {
         current: PhotoState.panel-current;
         reveal: PhotoState.panel-reveal;
         rows: PhotoState.panel-rows;
+        reveal-label: FileManager.reveal();
+        sort-by: PhotoState.panel-sort-by;
+        descending: PhotoState.panel-descending;
+        shuffle: PhotoState.panel-shuffle;
+        tiles: PhotoState.panel-tiles;
+        tile-level: PhotoState.panel-tile-level;
+        tile-levels: PhotoState.panel-tile-levels;
+        cols: PhotoState.panel-cols;
+        cell: PhotoState.panel-cell;
+        pitch: PhotoState.panel-pitch;
+        set-sort(by) => {
+            PhotoState.panel-set-sort(by);
+            root.focus-keys();
+        }
+        flip-direction => {
+            PhotoState.panel-flip-direction();
+            root.focus-keys();
+        }
+        toggle-shuffle => {
+            PhotoState.panel-toggle-shuffle();
+            root.focus-keys();
+        }
+        set-tiles(on) => {
+            PhotoState.panel-set-tiles(on);
+            root.focus-keys();
+        }
+        set-tile-level(level) => {
+            PhotoState.panel-set-tile-level(level);
+            root.focus-keys();
+        }
+        sized(width) => {
+            PhotoState.panel-sized(width);
+        }
+        resize(x) => {
+            // The pointer's place across the window, made the panel's width in this viewer.
+            PhotoState.panel-size = clamp(root.absolute-position.x + root.width - x, 220px, root.panel-most);
+        }
+        resized => {
+            PhotoState.panel-resized(PhotoState.panel-size);
+        }
+        reset-width => {
+            PhotoState.panel-size = 0px;
+            PhotoState.panel-resized(0px);
+        }
+        reveal-target(scrolled, view) => {
+            return PhotoState.panel-reveal-target(scrolled, view);
+        }
         pick(index) => {
             PhotoState.panel-pick(index);
             root.focus-keys();

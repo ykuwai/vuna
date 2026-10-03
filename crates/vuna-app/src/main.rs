@@ -16,6 +16,7 @@ mod dupes;
 mod edit_entry;
 mod edit_host;
 mod feedback;
+mod file_manager;
 mod folder;
 mod home;
 mod instance;

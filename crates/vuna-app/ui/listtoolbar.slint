@@ -11,7 +11,7 @@ import { KeyHints } from "tip.slint";
 import { Ease, Theme } from "theme.slint";
 
 // A check box with its label, for a setting of the page that is on or off.
-component CheckToggle inherits Rectangle {
+export component CheckToggle inherits Rectangle {
     in property <string> text;
     in property <bool> checked;
     callback toggled <=> ta.clicked;
@@ -62,7 +62,7 @@ component CheckToggle inherits Rectangle {
 
 // The size of the thumbnails as a short track with a mark for every level; a click or a drag
 // picks the level nearest the pointer, the arrow keys move it by one.
-component SizeSlider inherits Rectangle {
+export component SizeSlider inherits Rectangle {
     in property <int> level;
     in property <int> levels: 9;
     in property <string> label;

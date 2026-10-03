@@ -2,7 +2,7 @@
 //! the buttons of its arrows and bar. Each one forwards to a method of `App` (`app/photo_view.rs`).
 
 use crate::app::App;
-use crate::{AppWindow, PhotoInfoState, PhotoState, SlideshowState};
+use crate::{AppWindow, FileManager, PhotoInfoState, PhotoState, SlideshowState};
 use slint::ComponentHandle;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -39,6 +39,25 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     on!(app, st.on_panel_pick, |a, index| a
         .photo_panel_pick(index.max(0) as usize));
     on!(app, st.on_resized, |a, w, h| a.photo_resized(w, h));
+    // The list's header, its layout and its width.
+    on!(app, st.on_panel_set_sort, |a, by| a
+        .photo_panel_set_sort(by));
+    on!(app, st.on_panel_flip_direction, |a| a.photo_panel_flip());
+    on!(app, st.on_panel_toggle_shuffle, |a| a
+        .photo_panel_toggle_shuffle());
+    on!(app, st.on_panel_set_tiles, |a, tiles| a
+        .photo_panel_set_tiles(tiles));
+    on!(app, st.on_panel_set_tile_level, |a, level| a
+        .photo_panel_set_tile_level(level));
+    on!(app, st.on_panel_sized, |a, width| a
+        .photo_panel_sized(width));
+    on!(app, st.on_panel_resized, |a, width| a
+        .photo_panel_resized(width));
+    on!(app, st.on_panel_reveal_target, |a, scrolled, view| a
+        .photo_panel_reveal_target(scrolled, view));
+    app.borrow().photo_panel_publish_width();
+    ui.global::<FileManager>()
+        .set_os(crate::file_manager::os_code());
 
     // The info panel (I5).
     let info = ui.global::<PhotoInfoState>();

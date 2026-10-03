@@ -351,10 +351,6 @@ msgctxt "ContextMenu"
 msgid "Copy path"
 msgstr "パスをコピー"
 
-msgctxt "ContextMenu"
-msgid "Show in file manager"
-msgstr "ファイルマネージャーで表示"
-
 msgctxt "Strings"
 msgid "Path copied"
 msgstr "パスをコピーしました"
@@ -2498,10 +2494,6 @@ msgid "Open with the default app"
 msgstr "既定のアプリで開く"
 
 msgctxt "PhotoView"
-msgid "Show in the folder"
-msgstr "フォルダで表示"
-
-msgctxt "PhotoView"
 msgid "Previous photo"
 msgstr "前の写真"
 
@@ -2550,12 +2542,76 @@ msgid "Show the photos in the same folder"
 msgstr "同じフォルダの写真を一覧で表示"
 
 msgctxt "PhotoPanel"
-msgid "Show in the folder"
-msgstr "フォルダで表示"
-
-msgctxt "PhotoPanel"
 msgid "Close the list"
 msgstr "一覧を閉じる"
+
+msgctxt "PhotoPanel"
+msgid "Name"
+msgstr "名前"
+
+msgctxt "PhotoPanel"
+msgid "Date"
+msgstr "更新日"
+
+msgctxt "PhotoPanel"
+msgid "Size"
+msgstr "サイズ"
+
+msgctxt "PhotoPanel"
+msgid "Date taken"
+msgstr "撮影日"
+
+msgctxt "PhotoPanel"
+msgid "As on the page"
+msgstr "ページと同じ順"
+
+msgctxt "PhotoPanel"
+msgid "Shuffle"
+msgstr "シャッフル"
+
+msgctxt "PhotoPanel"
+msgid "Descending"
+msgstr "降順"
+
+msgctxt "PhotoPanel"
+msgid "Ascending"
+msgstr "昇順"
+
+msgctxt "PhotoPanel"
+msgid "Reverse the order"
+msgstr "並びを逆にする"
+
+msgctxt "PhotoPanel"
+msgid "Order of the photos"
+msgstr "写真の並び順"
+
+msgctxt "PhotoPanel"
+msgid "Shuffle the photos"
+msgstr "写真をシャッフル"
+
+msgctxt "PhotoPanel"
+msgid "Show file names"
+msgstr "ファイル名を表示"
+
+msgctxt "PhotoPanel"
+msgid "Size of the tiles"
+msgstr "タイルの大きさ"
+
+msgctxt "PhotoPanel"
+msgid "Drag to resize, double-click to reset"
+msgstr "ドラッグで幅を変更、ダブルクリックで元の幅に戻す"
+
+msgctxt "FileManager"
+msgid "Show in Explorer"
+msgstr "エクスプローラーで表示"
+
+msgctxt "FileManager"
+msgid "Show in Finder"
+msgstr "Finderで表示"
+
+msgctxt "FileManager"
+msgid "Show in file manager"
+msgstr "ファイルマネージャーで表示"
 
 msgctxt "PhotoState"
 msgid "Copied the photo as an image"
@@ -3384,10 +3440,6 @@ msgstr "情報を閉じる"
 msgctxt "PhotoInfoPanel"
 msgid "Copy the path"
 msgstr "パスをコピー"
-
-msgctxt "PhotoInfoPanel"
-msgid "Show in the folder"
-msgstr "フォルダで表示"
 
 msgctxt "PhotoInfoPanel"
 msgid "Location"

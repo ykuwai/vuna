@@ -5,6 +5,7 @@
 import { Theme, Ease } from "theme.slint";
 import { ClickArea } from "buttons.slint";
 import { Icon, Icons } from "icons.slint";
+import { FileManager } from "filemanager.slint";
 
 export struct ContextItem {
     action: string,
@@ -180,7 +181,7 @@ export component ContextMenu inherits Rectangle {
         if action == "copy-frame" { return @tr("Copy this scene as an image"); }
         if action == "edit-video" { return @tr("Edit this video"); }
         if action == "copy-path" { return @tr("Copy path"); }
-        if action == "reveal" { return @tr("Show in file manager"); }
+        if action == "reveal" { return FileManager.reveal(); }
         if action == "locations" { return @tr("Show locations…"); }
         if action == "locations-heading" { return @tr("This video is in these places"); }
         if action == "rename" || action == "rename-playlist" || action == "rename-file" { return @tr("Rename"); }
