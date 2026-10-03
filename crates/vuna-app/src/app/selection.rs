@@ -717,15 +717,8 @@ impl App {
         crate::spawn::named("vuna-picked", move || {
             let mut media = Vec::with_capacity(videos.len());
             for p in &videos {
-                let id = match known.get(p) {
-                    Some(id) => id.clone(),
-                    None => match vuna_library::fingerprint(p) {
-                        Ok(id) => id,
-                        Err(e) => {
-                            tracing::warn!("fingerprint {}: {e}", p.display());
-                            continue;
-                        }
-                    },
+                let Some(id) = media_or_fingerprint(&known, p) else {
+                    continue;
                 };
                 if let Err(e) = super::menu::remember_path(&lib, &id, p) {
                     tracing::warn!("remember_path: {e}");
@@ -785,15 +778,8 @@ impl App {
             let mut count = 0;
             for (path, kind) in &picked {
                 let _reading = crate::volumes::read_guard(path);
-                let id = match known.get(path) {
-                    Some(id) => id.clone(),
-                    None => match vuna_library::fingerprint(path) {
-                        Ok(id) => id,
-                        Err(e) => {
-                            tracing::warn!("fingerprint {}: {e}", path.display());
-                            continue;
-                        }
-                    },
+                let Some(id) = media_or_fingerprint(&known, path) else {
+                    continue;
                 };
                 let remembered = match kind {
                     Kind::Video => super::menu::remember_path(&lib, &id, path),
@@ -993,9 +979,24 @@ impl App {
     }
 }
 
+/// The fingerprint the page already knew for `path`, or else one read from the file (a few MB at
+/// most). A file that cannot be read is logged and left out.
+fn media_or_fingerprint(known: &HashMap<PathBuf, MediaId>, path: &Path) -> Option<MediaId> {
+    if let Some(id) = known.get(path) {
+        return Some(id.clone());
+    }
+    match vuna_library::fingerprint(path) {
+        Ok(id) => Some(id),
+        Err(e) => {
+            tracing::warn!("fingerprint {}: {e}", path.display());
+            None
+        }
+    }
+}
+
 /// `videos` into the queue: after what is queued, or (`next`) before it, in their order. One
 /// already queued moves to its new place.
-fn queue_videos(queue: &mut std::collections::VecDeque<PathBuf>, videos: &[PathBuf], next: bool) {
+pub(super) fn queue_videos(queue: &mut std::collections::VecDeque<PathBuf>, videos: &[PathBuf], next: bool) {
     queue.retain(|q| !videos.contains(q));
     if next {
         for p in videos.iter().rev() {
