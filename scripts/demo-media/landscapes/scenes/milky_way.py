@@ -80,9 +80,9 @@ def build(seed=71, quality=1.0):
         sun_disc=0.0,
         ambient=1.0,
         ambient_tint=(1, 1, 1),
-        grade=dict(exposure=90.0, contrast=1.08, saturation=1.05, vignette=0.38, bloom=0.04,
+        grade=dict(exposure=140.0, contrast=1.08, saturation=1.05, vignette=0.38, bloom=0.04,
                    grain=0.022, white_balance=(0.95, 1.0, 1.08)),
     )
     # A dim, cold sky light on the ground (the atmosphere gives none with the sun this low).
-    sc._e_sky = np.array([0.0030, 0.0034, 0.0052], F32)
+    sc._e_sky = np.array([0.0040, 0.0045, 0.0068], F32)
     return sc
