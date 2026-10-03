@@ -21,6 +21,7 @@ import { AppSidebar, SidebarPlaylist } from "sidebar.slint";
 import { VideoCornerPill } from "videopill.slint";
 import { SkipCue } from "skipcue.slint";
 import { PlaylistTile } from "library.slint";
+import { AboutSheet } from "about.slint";
 import { ShortcutsOverlay, ShortcutState, ShortcutRow, ActionName, FixedKey } from "shortcuts.slint";
 import { CommandPalette, PaletteState, PaletteRow } from "palette.slint";
 import { PreviewState, VideoDrag, CardEdit } from "preview.slint";
@@ -214,6 +215,8 @@ export component AppWindow inherits Window {
     in property <[string]> suggested-folders;
     in-out property <bool> show-intro;
     in-out property <bool> shortcuts-open;
+    in-out property <bool> about-open;
+    in property <string> app-version;
     /// Linux uses narrower caption cells with smaller glyphs; Windows and macOS the wide ones.
     in property <bool> narrow-caption;
     callback palette-closed;
@@ -1485,6 +1488,16 @@ export component AppWindow inherits Window {
         }
     }
 
+    // ---- About ----
+    AboutSheet {
+        open: root.about-open;
+        version: root.app-version;
+        close => {
+            root.about-open = false;
+            keys.focus();
+        }
+    }
+
     // ---- settings window ----
     prefs := Preferences {
         open: root.prefs-open;
@@ -1655,7 +1668,7 @@ export component AppWindow inherits Window {
     TabCardLayer {
         width: root.width;
         height: root.height;
-        blocked: root.menu-open || PaletteState.open || VideoDrag.active || WindowResize.active || root.prefs-open || root.shortcuts-open || root.suggest-open || root.recents-open;
+        blocked: root.menu-open || PaletteState.open || VideoDrag.active || WindowResize.active || root.prefs-open || root.shortcuts-open || root.about-open || root.suggest-open || root.recents-open;
     }
 }
 
