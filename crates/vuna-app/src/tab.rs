@@ -125,6 +125,10 @@ pub struct PlaylistContext {
     pub source: ListSource,
     pub name: String,
     pub paths: Vec<PathBuf>,
+    /// The order `paths` had before the side panel sorted them (empty while none is in effect).
+    pub original: Vec<PathBuf>,
+    /// The order the side panel put `paths` in, if any.
+    pub sort: Option<crate::home::FolderSort>,
 }
 
 impl PlaylistContext {
@@ -134,6 +138,41 @@ impl PlaylistContext {
             source,
             name: name.to_owned(),
             paths,
+            original: Vec::new(),
+            sort: None,
+        }
+    }
+
+    /// Puts the list in `sort`'s order (`None` brings back the order it was made in). `order`
+    /// returns the new order of the paths it is given, from the order they are in now.
+    pub fn arrange(
+        &mut self,
+        sort: Option<crate::home::FolderSort>,
+        order: impl FnOnce(Vec<PathBuf>, crate::home::FolderSort) -> Vec<PathBuf>,
+    ) {
+        if self.sort.is_none() {
+            self.original = self.paths.clone();
+        }
+        let base = self.original.clone();
+        self.paths = match sort {
+            Some(sort) => order(base, sort),
+            None => std::mem::take(&mut self.original),
+        };
+        self.sort = sort;
+        if sort.is_none() {
+            self.original.clear();
+        }
+    }
+
+    /// The file `old` was renamed to `new`.
+    pub fn renamed(&mut self, old: &std::path::Path, new: &std::path::Path) {
+        for p in self
+            .paths
+            .iter_mut()
+            .chain(self.original.iter_mut())
+            .filter(|p| *p == old)
+        {
+            *p = new.to_path_buf();
         }
     }
 }
@@ -881,5 +920,35 @@ mod chapter_tests {
             marker_labels(&markers, "Chapter"),
             ["Chapter 1", "Opening", "Chapter 3", "Chapter 4"]
         );
+    }
+
+    #[test]
+    fn a_sorted_list_comes_back_in_the_order_it_was_made_in() {
+        use super::{ListSource, PlaylistContext};
+        use crate::home::FolderSort;
+        use std::path::{Path, PathBuf};
+        let paths = |names: &[&str]| -> Vec<PathBuf> { names.iter().map(PathBuf::from).collect() };
+        let mut ctx = PlaylistContext::of_snapshot(
+            ListSource::Search,
+            "q",
+            paths(&["/x/c.mp4", "/x/a.mp4", "/x/b.mp4"]),
+        );
+        let by_name = |mut p: Vec<PathBuf>, _sort: FolderSort| {
+            p.sort();
+            p
+        };
+        ctx.arrange(Some(FolderSort::Name), by_name);
+        assert_eq!(ctx.paths, paths(&["/x/a.mp4", "/x/b.mp4", "/x/c.mp4"]));
+        // Another sort starts from the original order, not from the sorted one.
+        ctx.arrange(Some(FolderSort::NameDesc), |p, _sort| {
+            assert_eq!(p, paths(&["/x/c.mp4", "/x/a.mp4", "/x/b.mp4"]));
+            p
+        });
+        assert_eq!(ctx.sort, Some(FolderSort::NameDesc));
+        // A rename while sorted reaches both orders.
+        ctx.renamed(Path::new("/x/a.mp4"), Path::new("/x/z.mp4"));
+        ctx.arrange(None, by_name);
+        assert_eq!(ctx.paths, paths(&["/x/c.mp4", "/x/z.mp4", "/x/b.mp4"]));
+        assert!(ctx.sort.is_none() && ctx.original.is_empty());
     }
 }

@@ -63,6 +63,12 @@ impl App {
                     && held.partial.is_none()
                     && held.page_videos.len() > crate::home::HEAD_ITEMS
             };
+            // What the page on screen already knows of its videos, when this is the same page read
+            // again: their pictures must not go missing until the background work finds them.
+            let finished = {
+                let held = slot.locked();
+                (held.page == page).then(|| held.finished_videos())
+            };
             let mut data = if !flat && !holds_all && matches!(page, crate::home::Page::Folder(_)) {
                 let head = crate::home::HomeData::load_head(&lib, &page, sort, tidy, kinds);
                 if head.partial.is_some() {
@@ -71,12 +77,15 @@ impl App {
                         ms = loading.elapsed().as_millis() as u64,
                         "page head loaded"
                     );
+                    let mut head = head;
+                    if let Some(finished) = &finished {
+                        head.carry_finished(finished);
+                    }
                     {
                         let mut home = slot.locked();
                         if !latest() {
                             return;
                         }
-                        let mut head = head;
                         carry_home_lists(&mut head, &home);
                         head.version = home.version + 1;
                         *home = head;
@@ -89,6 +98,9 @@ impl App {
             } else {
                 crate::home::HomeData::load_with(&lib, &page, sort, tidy, kinds, flat)
             };
+            if let Some(finished) = &finished {
+                data.carry_finished(finished);
+            }
             tracing::debug!(
                 entries = data.page_videos.len(),
                 ms = loading.elapsed().as_millis() as u64,

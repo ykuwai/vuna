@@ -138,6 +138,17 @@ pub(super) fn sync_side_panel(app: &App, ui: &AppWindow) {
             .unwrap_or_default(),
     };
     ui.set_folder_name(folder_name.into());
+    let source = match &app.tab().context {
+        Some(ctx) if in_playlist => match ctx.source {
+            ListSource::Playlist(_) => 1,
+            ListSource::Search => 2,
+            ListSource::Subfolders => 3,
+        },
+        _ => 0,
+    };
+    if ui.get_panel_source() != source {
+        ui.set_panel_source(source);
+    }
     if ui.get_panel_playlist() != in_playlist {
         ui.set_panel_playlist(in_playlist);
     }

@@ -279,6 +279,34 @@ pub fn sort_paths(lib: Option<&Library>, dir: &Path, files: &mut [PathBuf], sort
     );
 }
 
+/// Puts `paths`, which may lie in any folders, in the order `sort` names: the way a playlist or
+/// a list of results is sorted in the side panel. Ties go by name, as on a folder page. `key`
+/// stands for the list where a random order is kept.
+pub fn sort_listed(
+    lib: Option<&Library>,
+    key: &Path,
+    mut paths: Vec<PathBuf>,
+    sort: FolderSort,
+) -> Vec<PathBuf> {
+    paths.sort_by(|a, b| name_cmp(a, b));
+    let lengths = match (sort.key() == crate::home::SortKey::Length, lib) {
+        (true, Some(lib)) => paths
+            .first()
+            .and_then(|p| p.parent())
+            .map(|dir| KnownLengths::load(lib, dir)),
+        _ => None,
+    };
+    sort_items(
+        &mut paths,
+        key,
+        |p| p.as_path(),
+        |p| lengths.as_ref().and_then(|l| l.get(p)),
+        |_| None,
+        sort,
+    );
+    paths
+}
+
 /// The user's own order laid over `sorted`: the files in `saved` first, in that order, then the
 /// files that are not in it (new ones) in their `sorted` order. Saved paths that are no longer
 /// in the folder drop out.
@@ -714,5 +742,50 @@ mod tests {
         assert_eq!(list(&root.join("MOD")), ["MOV001.MOD"]);
         assert_eq!(list(&root.join("PRIVATE/AVCHD/BDMV/STREAM")), ["00001.MTS"]);
         assert_eq!(subfolders(&root).len(), 2);
+    }
+
+    #[test]
+    fn a_list_from_several_folders_is_sorted_by_name_time_and_size() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = tmp.path();
+        let make = |rel: &str, bytes: usize, secs: u64| {
+            let p = root.join(rel);
+            std::fs::create_dir_all(p.parent().unwrap()).unwrap();
+            std::fs::write(&p, vec![0u8; bytes]).unwrap();
+            let t = std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs);
+            std::fs::File::options()
+                .write(true)
+                .open(&p)
+                .unwrap()
+                .set_modified(t)
+                .unwrap();
+            p
+        };
+        let a = make("one/ep10.mp4", 10, 300);
+        let b = make("two/ep2.mp4", 30, 100);
+        let c = make("one/ep3.mp4", 20, 200);
+        let list = vec![a.clone(), b.clone(), c.clone()];
+        let sorted = |sort| sort_listed(None, Path::new("key"), list.clone(), sort);
+        assert_eq!(sorted(FolderSort::Name), [b.clone(), c.clone(), a.clone()]);
+        assert_eq!(
+            sorted(FolderSort::NameDesc),
+            [a.clone(), c.clone(), b.clone()]
+        );
+        assert_eq!(
+            sorted(FolderSort::Newest),
+            [a.clone(), c.clone(), b.clone()]
+        );
+        assert_eq!(
+            sorted(FolderSort::Oldest),
+            [b.clone(), c.clone(), a.clone()]
+        );
+        assert_eq!(sorted(FolderSort::Size), [b.clone(), c.clone(), a.clone()]);
+        assert_eq!(sorted(FolderSort::SizeAsc), [a, c, b]);
+        // A random order keeps every video once.
+        let mut shuffled = sorted(FolderSort::Shuffle);
+        shuffled.sort();
+        let mut all = list.clone();
+        all.sort();
+        assert_eq!(shuffled, all);
     }
 }
