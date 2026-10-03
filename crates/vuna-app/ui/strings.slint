@@ -123,6 +123,13 @@ export global Strings {
     public pure function picked-favorited(count: int, photos: int) -> string {
         return photos > 0 ? @tr("{} ({} photos left out)", @tr("Added {} videos to favorites", count), photos) : @tr("Added {} videos to favorites", count);
     }
+    // The note after "Remove from history" (see HistoryUndo), and after its undo.
+    public pure function history-removed(count: int) -> string {
+        return @tr("Removed {} from the history", count);
+    }
+    public pure function history-restored(count: int) -> string {
+        return @tr("Put {} back in the history", count);
+    }
     public pure function picked-trashed(sent: int, kept: int) -> string {
         if sent == 0 {
             return @tr("Nothing was moved to the trash. Files open in a tab and files on a removable drive stay where they are.");
