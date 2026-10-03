@@ -218,6 +218,15 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>, id: WindowId, pacer: 
             app.last_input = crate::feedback::Input::Pointer;
             app.pointer_woke_up(None);
         }
+        // A press of the pointer: the search box lets go of the keyboard when it is outside it.
+        if let E::MouseInput {
+            state: winit::event::ElementState::Pressed,
+            ..
+        } = event
+            && let Some(at) = app.pointer.get()
+        {
+            app.ui().invoke_pointer_pressed(at.x, at.y);
+        }
         match event {
             E::CursorMoved { position, .. } => {
                 app.pointer_inside = true;

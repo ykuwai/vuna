@@ -16,6 +16,7 @@ import { ResizeBorders } from "resize.slint";
 import { TabDrag, TabItem, TabSlot } from "tabslot.slint";
 import { SuggestPopup, SuggestItem } from "suggest.slint";
 import { ContextMenu, ContextItem } from "context.slint";
+import { AppMenu, AppMenuRow } from "appmenu.slint";
 import { AppSidebar, SidebarPlaylist } from "sidebar.slint";
 import { VideoCornerPill } from "videopill.slint";
 import { SkipCue } from "skipcue.slint";
@@ -47,7 +48,7 @@ import "../../../assets/fonts/Inter-Medium.ttf";
 import "../../../assets/fonts/Inter-SemiBold.ttf";
 import "../../../assets/fonts/Inter-Bold.ttf";
 
-export { DupeState, DupeGroupItem, DupeCopyItem, ClickIntent, TabCard, Theme, WindowResize, Segment, Icons, PanelItem, MenuItem, ContextItem, RecentItem, TabItem, TabDrag, AccentChoice, FolderSection, SidebarDevice, SidebarFolder, SidebarPlaylist, PreviewState, VideoDrag, CardEdit, FolderTile, Crumb, PhotoSlot, PlaylistTile, PaletteState, PaletteRow, ScrollKeys, TipState, KeyHints, ShortcutState, ShortcutRow, SuggestItem, FilterState, FolderOpt, Strings, MenuStrings, PhotoState, PhotoRow }
+export { AppMenuRow, DupeState, DupeGroupItem, DupeCopyItem, ClickIntent, TabCard, Theme, WindowResize, Segment, Icons, PanelItem, MenuItem, ContextItem, RecentItem, TabItem, TabDrag, AccentChoice, FolderSection, SidebarDevice, SidebarFolder, SidebarPlaylist, PreviewState, VideoDrag, CardEdit, FolderTile, Crumb, PhotoSlot, PlaylistTile, PaletteState, PaletteRow, ScrollKeys, TipState, KeyHints, ShortcutState, ShortcutRow, SuggestItem, FilterState, FolderOpt, Strings, MenuStrings, PhotoState, PhotoRow }
 export { Features } from "features.slint";
 export { Selection } from "selection.slint";
 export { PhotoInfoState, InfoRow } from "photoinfo.slint";
@@ -272,6 +273,20 @@ export component AppWindow inherits Window {
     in-out property <int> suggest-selected: -1;
     in-out property <bool> suggest-dismissed;
     out property <bool> suggest-open: titlebar.search-active && root.suggest-ready && !root.suggest-dismissed && root.search-text != "" && !(root.home-page == 6 && !root.has-media);
+    // The application menu under the logo (Windows, Linux; the Mac has its menu bar): Rust builds
+    // the rows (menubar/popup.rs) and moves the highlight, this draws them.
+    in property <bool> logo-menu;
+    in-out property <bool> app-menu-open;
+    in property <[AppMenuRow]> app-menu-top;
+    in property <[AppMenuRow]> app-menu-side;
+    in property <int> app-menu-top-lit: -1;
+    in property <int> app-menu-side-lit: -1;
+    callback app-menu-opened;
+    callback app-menu-hover(int, int);
+    callback app-menu-pick(int, int);
+    callback app-menu-nav(int);
+    // The height of the suggestions popup (it follows its rows), for telling a click inside it.
+    property <length> suggest-h;
     callback search-show(string);           // the magnifier or the last suggestion: the results page
     callback suggest-pick(int);             // play this suggested video
     callback search-edited(string);
@@ -292,6 +307,20 @@ export component AppWindow inherits Window {
     }
     public function focus-search() {
         titlebar.focus-search();
+    }
+    // A press of the pointer at (x, y) of the window, before the window handles it: outside the
+    // search box and its suggestions the box lets go of the keyboard (the page, the sidebar, the
+    // tabs and the empty bar all count). The click itself goes on as usual.
+    public function pointer-pressed(px: length, py: length) {
+        if titlebar.search-active {
+            let in-box = px >= titlebar.box-x && px <= titlebar.box-x + titlebar.box-width && py >= titlebar.box-top && py <= titlebar.box-bottom;
+            let sw = min(max(titlebar.box-width, 280px), root.width - 16px);
+            let sx = max(8px, min(titlebar.box-x, root.width - sw - 8px));
+            let in-list = root.suggest-open && px >= sx && px <= sx + sw && py >= titlebar.box-bottom && py <= titlebar.box-bottom + 6px + root.suggest-h;
+            if !in-box && !in-list {
+                keys.focus();
+            }
+        }
     }
     // Whenever a video comes up (a search result, a card, a tab), keys go to the player again.
     changed has-media => {
@@ -1125,6 +1154,16 @@ export component AppWindow inherits Window {
         active-row: root.tab-active-row;
         compact: root.has-media;
         vertical: root.tabs-left;
+        logo-menu: root.logo-menu;
+        menu-open: root.app-menu-open;
+        logo-clicked => {
+            if root.app-menu-open {
+                root.app-menu-open = false;
+            } else {
+                root.app-menu-opened();
+                root.app-menu-open = true;
+            }
+        }
         bar-menu(x, y) => {
             root.menu-request("tabbar", 0, 0, x, y);
         }
@@ -1233,6 +1272,43 @@ export component AppWindow inherits Window {
             root.menu-request("photo", 0, 0, x, y);
         }
         focus-keys => {
+            keys.focus();
+        }
+    }
+
+    // ---- the application menu (the logo's) ----
+    // A click anywhere outside it closes it, and does nothing else.
+    if root.app-menu-open: TouchArea {
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down {
+                root.app-menu-open = false;
+            }
+        }
+    }
+    if root.app-menu-open: AppMenu {
+        x: max(4px, titlebar.logo-x);
+        y: titlebar.logo-bottom + 4px;
+        limit-h: root.height;
+        top-rows: root.app-menu-top;
+        side-rows: root.app-menu-side;
+        top-lit: root.app-menu-top-lit;
+        side-lit: root.app-menu-side-lit;
+        hover(level, i) => {
+            root.app-menu-hover(level, i);
+        }
+        pick(level, i) => {
+            root.app-menu-pick(level, i);
+        }
+        nav(k) => {
+            root.app-menu-nav(k);
+        }
+        dismiss => {
+            root.app-menu-open = false;
+        }
+    }
+    // The keys go back to the player or the page when the menu goes.
+    changed app-menu-open => {
+        if !self.app-menu-open {
             keys.focus();
         }
     }
@@ -1398,6 +1474,12 @@ export component AppWindow inherits Window {
             selected: root.suggest-selected;
             query: root.search-text;
             no-match: root.suggest-empty;
+            init => {
+                root.suggest-h = self.height;
+            }
+            changed height => {
+                root.suggest-h = self.height;
+            }
             hover(i) => {
                 root.suggest-selected = i;
             }
