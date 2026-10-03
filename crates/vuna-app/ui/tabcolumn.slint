@@ -349,7 +349,8 @@ export component TabColumn inherits Rectangle {
     HeaderButton {
         x: root.collapsed ? (root.width - self.width) / 2 : 8px;
         y: 6px;
-        icon: Icons.menu;
+        // A chevron toward the edge it folds to, not the sidebar's three lines.
+        icon: root.collapsed ? Icons.chevron-right : Icons.chevron-left;
         tip: root.collapsed ? @tr("Show the tab names") : @tr("Hide the tab names");
         clicked => {
             root.toggle-collapsed();

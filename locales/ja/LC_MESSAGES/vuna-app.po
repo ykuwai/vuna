@@ -4408,3 +4408,51 @@ msgstr "止まらない"
 msgctxt "Preferences"
 msgid "When the right arrow or L reaches the end of a video, vuna stops on the last frame so it does not jump to the next video at once. Choose how long it waits before the next press goes on. A video that plays to its end still moves on by itself when autoplay is on."
 msgstr "右矢印や L で動画の終わりに着いたとき、すぐ次の動画へ進まないよう、最後のフレームで止めます。次へ進むまでの待ち時間を選べます。最後まで再生された動画は、自動再生がオンなら今までどおり次へ進みます。"
+
+msgctxt "MenuBar"
+msgid "Copy Path"
+msgstr "パスをコピー"
+
+msgctxt "MenuBar"
+msgid "Undo Edit"
+msgstr "編集を元に戻す"
+
+msgctxt "MenuBar"
+msgid "Redo Edit"
+msgstr "編集をやり直す"
+
+msgctxt "MenuBar"
+msgid "Tabs on Top"
+msgstr "タブを上に表示"
+
+msgctxt "MenuBar"
+msgid "Tabs on the Left"
+msgstr "タブを左に表示"
+
+msgctxt "MenuBar"
+msgid "Larger Thumbnails"
+msgstr "サムネイルを大きく"
+
+msgctxt "MenuBar"
+msgid "Smaller Thumbnails"
+msgstr "サムネイルを小さく"
+
+msgctxt "MenuBar"
+msgid "Usual Thumbnail Size"
+msgstr "サムネイルを標準の大きさに"
+
+msgctxt "MenuBar"
+msgid "Show in File Manager"
+msgstr "ファイルマネージャーで表示"
+
+msgctxt "MenuBar"
+msgid "Maximize"
+msgstr "最大化"
+
+msgctxt "MenuBar"
+msgid "Restore"
+msgstr "元のサイズに戻す"
+
+msgctxt "LogoButton"
+msgid "Menu"
+msgstr "メニュー"
