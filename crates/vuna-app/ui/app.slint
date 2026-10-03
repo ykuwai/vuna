@@ -145,6 +145,9 @@ export component AppWindow inherits Window {
     in property <string> bezel-text;
     in property <int> bezel-seq;            // incremented for each new flash
     in property <string> end-hint;          // stays while a video is held at its end
+    in property <int> end-ring-ms;          // the ring beside it sweeps over this long, 0 for none
+    in property <int> end-ring-offset-ms;   // how far into the hold the ring was told
+    in property <int> end-ring-seq;         // goes up for each new hold
     in-out property <int> end-stop;         // 0 Off, 1 Short, 2 Standard, 3 Slow (D-131)
     callback set-end-stop(int);
     // The skip cue (J / L, arrows) on each side; an empty label means it is off (see skipcue.slint)
@@ -1543,6 +1546,9 @@ export component AppWindow inherits Window {
         bezel-text: root.bezel-text;
         bezel-seq: root.bezel-seq;
         end-hint: root.end-hint;
+        end-ring-ms: root.end-ring-ms;
+        end-ring-offset-ms: root.end-ring-offset-ms;
+        end-ring-seq: root.end-ring-seq;
         ai-seq: root.ai-seq;
     }
 

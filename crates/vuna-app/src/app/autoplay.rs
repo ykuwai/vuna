@@ -43,6 +43,16 @@ impl App {
             if i == self.active && self.showing_home && !self.queue.is_empty() {
                 continue;
             }
+            // A video held at its end by a seek never ends by itself (D-160): if mpv ran off
+            // the end anyway it is put back, and neither the queue nor autoplay moves on.
+            if let Some(p) = self.tabs[i].player()
+                && p.end_hold_times().is_some()
+            {
+                if self.tabs[i].state.eof {
+                    p.recover_end_hold();
+                }
+                continue;
+            }
             if !self.tabs[i].take_ended() {
                 continue;
             }

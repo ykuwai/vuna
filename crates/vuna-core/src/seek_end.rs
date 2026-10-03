@@ -11,6 +11,9 @@ use std::time::Duration;
 /// How far before the end a seek that would reach it stops, in seconds.
 pub const END_MARGIN: f64 = 0.1;
 
+/// Where a held video that ran off its end anyway goes back to, seconds before the end.
+pub const RECOVER_MARGIN: f64 = 0.5;
+
 /// Settings, "Stop at the end of a video": how long a held video waits before a forward key may
 /// go on to the next one.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
@@ -182,6 +185,25 @@ pub fn hint(waits: Waits, since_hold: Duration, since_press: Duration) -> Hint {
         Press::Next => Hint::Ready,
         Press::Hold => Hint::Wait,
     }
+}
+
+/// The ring beside the hold hint: it sweeps once over the hold time, so the viewer sees how long
+/// to wait. `offset_ms` is how far into the hold it already is when the ring is told.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Ring {
+    pub total_ms: i32,
+    pub offset_ms: i32,
+}
+
+/// The ring for a held video: none with the setting off (`waits` is `None`) or when there is no
+/// next video to wait for. It runs for exactly `waits.hold`, and stays full after that.
+pub fn ring(waits: Option<Waits>, since_hold: Duration, has_next: bool) -> Option<Ring> {
+    let waits = waits.filter(|_| has_next)?;
+    let ms = |d: Duration| i32::try_from(d.as_millis()).unwrap_or(i32::MAX);
+    Some(Ring {
+        total_ms: ms(waits.hold),
+        offset_ms: ms(since_hold).min(ms(waits.hold)),
+    })
 }
 
 #[cfg(test)]
@@ -491,5 +513,51 @@ mod tests {
             land(Relative(10.0), 5.0, 60.0, &[], false),
             Landing::Seek(15.0)
         );
+    }
+
+    /// The rule, video after video: the first press holds, presses and repeats during the hold
+    /// are ignored (and keep the wait going), and only a fresh press after the waits goes on.
+    /// Each video starts the same way, so the same schedule gives the same result every time.
+    #[test]
+    fn the_rule_repeats_identically_for_every_following_video() {
+        // (time since the hold began in ms, key released before this press)
+        let mashing: Vec<(u64, bool)> = (0..70).map(|i| (i * 100, true)).collect();
+        let holding: Vec<(u64, bool)> = (0..70).map(|i| (i * 33, i == 0)).collect();
+        let tap_after_the_wait: Vec<(u64, bool)> = vec![(0, true), (600, true), (4000, true)];
+        for _video in 0..5 {
+            let run = |events: &[(u64, bool)]| {
+                let mut last = 0;
+                for &(t, fresh) in events {
+                    if forward_press(STD, ms(t), ms(t - last), !fresh) == Press::Next {
+                        return Some(t);
+                    }
+                    last = t;
+                }
+                None
+            };
+            assert_eq!(run(&mashing), None);
+            assert_eq!(run(&holding), None);
+            assert_eq!(run(&tap_after_the_wait), Some(4000));
+        }
+    }
+
+    #[test]
+    fn the_ring_runs_for_the_hold_time_and_not_without_a_wait() {
+        assert_eq!(
+            ring(Some(STD), ms(300), true),
+            Some(Ring {
+                total_ms: 2000,
+                offset_ms: 300
+            })
+        );
+        // Past the hold it stays full.
+        assert_eq!(ring(Some(STD), ms(9000), true).unwrap().offset_ms, 2000);
+        let slow = EndStop::Slow.waits();
+        assert_eq!(ring(slow, ms(0), true).unwrap().total_ms, 4000);
+        let short = EndStop::Short.waits();
+        assert_eq!(ring(short, ms(0), true).unwrap().total_ms, 1000);
+        // "No stop" and the last video have no ring.
+        assert_eq!(ring(EndStop::Off.waits(), ms(0), true), None);
+        assert_eq!(ring(Some(STD), ms(0), false), None);
     }
 }
