@@ -47,6 +47,7 @@ export component ControlBar inherits Rectangle {
     callback toggle-subtitles;
     callback toggle-fullscreen;
     callback set-volume <=> volume.set-volume;
+    callback scrub-press(float);
     callback scrub <=> seek.scrub;
     callback seek-hover(float);
     callback commit-seek(float);
@@ -85,6 +86,9 @@ export component ControlBar inherits Rectangle {
         }
         hover(p) => {
             root.seek-hover(p);
+        }
+        press(p) => {
+            root.scrub-press(p);
         }
         commit(p) => {
             root.commit-seek(p);

@@ -280,12 +280,8 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     });
     on!(app, ui.on_seek_hover, |a, p| a.seek_hover(p));
     on!(app, ui.on_scrub, |a, p| a.scrub(p));
-    let a = app.clone();
-    ui.on_commit_seek(move |p| {
-        let app = a.borrow();
-        let t = p as f64 * app.duration();
-        app.apply(PlayerCommand::Seek(SeekTarget::Absolute(t)));
-    });
+    on!(app, ui.on_scrub_press, |a, p| a.scrub_press(p));
+    on!(app, ui.on_commit_seek, |a, p| a.scrub_release(p));
     let a = app.clone();
     ui.on_describe_position(move |p| match a.try_borrow() {
         Ok(app) => app.describe(p),

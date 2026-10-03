@@ -571,6 +571,7 @@ export component AppWindow inherits Window {
     callback clear-history;
     callback settings-pick(int, int);
     callback seek-hover <=> control-bar.seek-hover;
+    callback scrub-press <=> control-bar.scrub-press;
     callback scrub <=> control-bar.scrub;
     callback commit-seek <=> control-bar.commit-seek;
     pure callback describe-position <=> control-bar.describe-position;

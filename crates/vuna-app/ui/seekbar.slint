@@ -22,7 +22,8 @@ export component SeekBar inherits Rectangle {
     // "0:34 · Middle part" for a position 0..1
     pure callback describe(float) -> string;
     callback hover(float);   // pointer moved over the bar (request a thumbnail)
-    callback scrub(float);   // dragging
+    callback press(float);   // pointer down: the video is held paused here
+    callback scrub(float);   // dragged past the click slop (fast seeks)
     callback commit(float);  // released
 
     out property <bool> active: ta.has-hover || ta.pressed;
@@ -30,6 +31,10 @@ export component SeekBar inherits Rectangle {
 
     property <length> gap: 4px;
     property <float> at: clamp(ta.mouse-x / max(1px, root.width), 0, 1);
+    // A click moves the pointer a little; only a drag past this starts scrubbing.
+    property <length> slop: 4px;
+    property <length> press-x;
+    property <bool> dragged;
     property <float> shown: ta.pressed ? root.at : root.progress;
     property <length> base: root.active ? 6px : 4px;
     animate base { duration: Theme.hover; easing: Ease.seek; }
@@ -100,14 +105,31 @@ export component SeekBar inherits Rectangle {
             }
         }
         moved => {
-            root.scrub(root.at);
+            if !root.dragged && abs(self.mouse-x - root.press-x) > root.slop {
+                root.dragged = true;
+            }
+            if root.dragged {
+                root.scrub(root.at);
+            }
         }
         pointer-event(e) => {
             if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
-                root.scrub(root.at);
-            } else if e.button == PointerEventButton.left && e.kind == PointerEventKind.up {
+                root.press-x = self.mouse-x;
+                root.dragged = false;
+                root.press(root.at);
+            } else if e.button == PointerEventButton.left && (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) {
                 root.commit(root.at);
             }
+        }
+    }
+
+    // While dragged, the pointer position is resent now and then, so a pointer held still
+    // after a burst of moves still lands the last throttled seek.
+    Timer {
+        interval: 50ms;
+        running: ta.pressed && root.dragged;
+        triggered => {
+            root.scrub(root.at);
         }
     }
 

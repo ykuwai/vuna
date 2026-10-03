@@ -33,6 +33,7 @@ mod preview;
 mod rail_peek;
 mod refocus;
 mod resize;
+mod scrub;
 mod search;
 mod search_history;
 mod selection;

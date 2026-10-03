@@ -143,7 +143,7 @@ fn sync_transport(
     ui.global::<crate::PhotoState>()
         .set_active(app.photo_mode());
 
-    ui.set_paused(st.paused || st.eof);
+    ui.set_paused((st.paused && !app.tab().scrubbing_while_playing()) || st.eof);
     ui.set_progress(if duration > 0.0 {
         (st.position / duration).clamp(0.0, 1.0) as f32
     } else {

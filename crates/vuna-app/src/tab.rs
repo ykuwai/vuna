@@ -285,6 +285,29 @@ impl Tab {
         }
     }
 
+    /// See `Player::scrub_begin`.
+    pub fn scrub_begin(&self, seconds: f64) {
+        if let Some(p) = &self.player
+            && self.waking.is_none()
+        {
+            p.scrub_begin(seconds);
+        }
+    }
+
+    /// See `Player::scrub_end`.
+    pub fn scrub_end(&self, exact: Option<f64>) {
+        if let Some(p) = &self.player {
+            p.scrub_end(exact);
+        }
+    }
+
+    /// See `Player::scrubbing_while_playing`.
+    pub fn scrubbing_while_playing(&self) -> bool {
+        self.player
+            .as_ref()
+            .is_some_and(|p| p.scrubbing_while_playing())
+    }
+
     pub fn duration(&self) -> f64 {
         self.state.duration()
     }
