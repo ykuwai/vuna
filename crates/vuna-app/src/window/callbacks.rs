@@ -280,11 +280,13 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     });
     on!(app, ui.on_seek_hover, |a, p| a.seek_hover(p));
     on!(app, ui.on_scrub, |a, p| a.scrub(p));
+    on!(app, ui.on_scrub_press, |a, p| a.scrub_press(p));
+    on!(app, ui.on_commit_seek, |a, p| a.scrub_release(p));
+    on!(app, ui.on_jump_favorite, |a, i| a.jump_favorite(i as usize));
     let a = app.clone();
-    ui.on_commit_seek(move |p| {
-        let app = a.borrow();
-        let t = p as f64 * app.duration();
-        app.apply(PlayerCommand::Seek(SeekTarget::Absolute(t)));
+    ui.on_describe_favorite(move |i| match a.try_borrow() {
+        Ok(app) => app.describe_favorite(i as usize),
+        Err(_) => SharedString::new(),
     });
     let a = app.clone();
     ui.on_describe_position(move |p| match a.try_borrow() {
@@ -355,7 +357,7 @@ pub(super) fn home_pages(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     });
     on!(app, preview.on_end, |a| a.stop_preview());
     on!(app, preview.on_hover, |a, f| a.hover_preview_bar(f));
-    on_ref!(app, preview.on_seek, |a, f| a.seek_preview(f));
+    on!(app, preview.on_seek, |a, f| a.seek_preview(f));
     on!(app, preview.on_toggle_mute, |a| a.toggle_preview_mute());
     on!(app, ui.on_open_page_video, |a, i| a
         .open_card(Section::PageGrid, i as usize));

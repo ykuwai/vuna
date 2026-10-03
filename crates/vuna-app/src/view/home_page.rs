@@ -375,6 +375,7 @@ fn card_with(images: &mut ImageCache, e: &VideoEntry, detail: String, picture: b
             .into(),
         dimmed: e.not_interested,
         copies: e.copies as i32,
+        scenes: e.scenes.len() as i32,
         path: e.path.to_string_lossy().as_ref().into(),
         ..RecentItem::default()
     }

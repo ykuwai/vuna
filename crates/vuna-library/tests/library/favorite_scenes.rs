@@ -90,3 +90,30 @@ fn moving_a_chapter_keeps_it_across_scene_scans() {
     assert!(lib.move_bookmark(scenes[0].id, f64::NAN).is_err());
     assert!(matches!(lib.move_bookmark(9999, 1.0), Err(Error::NotFound)));
 }
+
+#[test]
+fn videos_with_favorite_scenes_are_listed_once_each_newest_first() {
+    let (_dir, lib) = open_temp();
+    let (a, b, c) = (id(1), id(2), id(3));
+    lib.record_open(&a, std::path::Path::new("/v/a.mp4"), "a", None)
+        .unwrap();
+    lib.record_open(&b, std::path::Path::new("/v/b.mp4"), "b", None)
+        .unwrap();
+    lib.add_favorite_scene(&a, 30.0, None).unwrap();
+    lib.add_favorite_scene(&a, 10.0, None).unwrap();
+    lib.add_favorite_scene(&b, 5.0, None).unwrap();
+    // No path is known for c: it cannot be shown.
+    lib.add_favorite_scene(&c, 1.0, None).unwrap();
+    let listed = lib.favorite_scene_media(10).unwrap();
+    let mut seen: Vec<_> = listed
+        .iter()
+        .map(|s| (s.known.media.clone(), s.times.clone()))
+        .collect();
+    seen.sort_by_key(|(m, _)| m.as_str().to_owned());
+    let mut want = vec![(a.clone(), vec![10.0, 30.0]), (b, vec![5.0])];
+    want.sort_by_key(|(m, _)| m.as_str().to_owned());
+    assert_eq!(seen, want);
+    assert_eq!(lib.favorite_scene_media(1).unwrap().len(), 1);
+    lib.set_favorite(&a, true).unwrap();
+    assert!(lib.favorite_times().unwrap().contains_key(&a));
+}

@@ -28,6 +28,26 @@ const HIGHLIGHT_WAIT: Duration = Duration::from_secs(3);
 /// After a jump arrived, the new picture is drawn within this time, or the dissolve starts anyway.
 const HIGHLIGHT_SETTLE: Duration = Duration::from_millis(500);
 
+/// What a preview plays: a card's video on from its start, a row's highlights, or the favorite
+/// scenes (seconds) of a card in turn.
+#[derive(Clone, Copy)]
+pub enum Play<'a> {
+    Card,
+    Highlights,
+    Scenes(&'a [f64]),
+}
+
+/// How long a card plays one favorite scene before it jumps to the next (or back to the same
+/// one, when the video has a single scene).
+const SCENE_LENGTH: Duration = Duration::from_millis(3000);
+
+/// A card of a video with favorite scenes plays them in turn, each for [`SCENE_LENGTH`].
+struct SceneLoop {
+    spots: Vec<f64>,
+    at: usize,
+    until: Option<Instant>,
+}
+
 /// A jump to a spot that hasn't reported its new position yet.
 #[derive(Clone, Copy)]
 struct Jump {
@@ -108,6 +128,8 @@ pub struct Preview {
     pub thumb_wanted: Arc<AtomicU64>,
     /// Set when a small list row plays its highlights instead of a card playing on.
     highlights: Option<Highlights>,
+    /// The favorite scenes the card plays in turn; gone once the bar is used.
+    scene_loop: Option<SceneLoop>,
     /// The last picture of the spot that just ended, for the dissolve into the next.
     snapshot: Option<VideoSurface>,
     /// Copy the picture into `snapshot` before drawing the next one.
@@ -137,6 +159,7 @@ impl Preview {
             thumb_generation: Arc::default(),
             thumb_wanted: Arc::default(),
             highlights: None,
+            scene_loop: None,
             snapshot: None,
             capture: false,
             renders: 0,
@@ -174,8 +197,19 @@ impl Preview {
         start: f64,
         (width, height): (u32, u32),
         captions: bool,
-        highlights: bool,
+        play: Play<'_>,
     ) {
+        let highlights = matches!(play, Play::Highlights);
+        let scenes = match play {
+            Play::Scenes(s) => s,
+            _ => &[],
+        };
+        self.scene_loop = (!scenes.is_empty()).then(|| SceneLoop {
+            spots: scenes.to_vec(),
+            at: 0,
+            until: None,
+        });
+        let start = self.scene_loop.as_ref().map_or(start, |l| l.spots[0]);
         self.highlights = highlights.then(|| Highlights {
             at: 0,
             jump: (start > 0.0).then(|| Jump {
@@ -220,6 +254,35 @@ impl Preview {
         self.path = None;
         self.shown = false;
         self.highlights = None;
+        self.scene_loop = None;
+    }
+
+    /// The favorite scene a card is playing (where a click opens the video), if it plays them.
+    pub fn scene_spot(&self) -> Option<f64> {
+        self.scene_loop.as_ref().map(|l| l.spots[l.at])
+    }
+
+    /// Moves a card's scene loop along (call on every sync): once the scene has played for its
+    /// time, jumps to the next one.
+    pub fn tick_scenes(&mut self) {
+        if !self.shown {
+            return;
+        }
+        let Some(l) = self.scene_loop.as_mut() else {
+            return;
+        };
+        let now = Instant::now();
+        match l.until {
+            None => l.until = Some(now + SCENE_LENGTH),
+            Some(until) if now >= until => {
+                l.at = (l.at + 1) % l.spots.len();
+                l.until = Some(now + SCENE_LENGTH);
+                let target = l.spots[l.at];
+                self.player
+                    .apply(PlayerCommand::Seek(SeekTarget::Absolute(target)));
+            }
+            Some(_) => {}
+        }
     }
 
     /// Lets go of the files it holds: stops the preview and drops the mini window's thumbnailer
@@ -334,10 +397,11 @@ impl Preview {
     }
 
     /// Jumps to `fraction` (0..1) of the file: a click on the card's seek bar.
-    pub fn seek(&self, fraction: f32) {
+    pub fn seek(&mut self, fraction: f32) {
         if self.key.is_none() {
             return;
         }
+        self.scene_loop = None;
         let duration = self.player.state().duration();
         if duration > 0.0 {
             self.player.apply(PlayerCommand::Seek(SeekTarget::Absolute(

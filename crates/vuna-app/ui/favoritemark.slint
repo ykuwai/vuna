@@ -18,3 +18,30 @@ export component FavoriteMark inherits Rectangle {
         y: (parent.height - self.height) / 2;
     }
 }
+
+// The mark of a video that has favorite scenes: the star with how many there are, in the same
+// scrim. The card previews from those scenes. The caller places it.
+export component SceneMark inherits Rectangle {
+    in property <int> count;
+    height: 20px;
+    width: row.preferred-width + 12px;
+    border-radius: Theme.radius-tiny;
+    background: Theme.over-badge;
+    row := HorizontalLayout {
+        alignment: center;
+        spacing: 3px;
+        Icon {
+            source: Icons.star;
+            size: 12px;
+            y: (parent.height - self.height) / 2;
+            colorize: Theme.star;
+        }
+        Text {
+            text: root.count;
+            color: Theme.over-fg;
+            font-size: Theme.font-caption;
+            font-weight: 600;
+            vertical-alignment: center;
+        }
+    }
+}

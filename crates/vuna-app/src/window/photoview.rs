@@ -63,8 +63,10 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     on_ref!(app, ov.on_toggle_mute, |a| a.overlay_video_mute());
     on_ref!(app, ov.on_set_volume, |a, v| a
         .overlay_video_set_volume(f64::from(v)));
-    on_ref!(app, ov.on_scrub, |a, p| a.overlay_video_scrub(p));
-    on_ref!(app, ov.on_commit_seek, |a, p| a.overlay_video_commit(p));
+    on!(app, ov.on_scrub_press, |a, p| a
+        .overlay_video_scrub_press(p));
+    on!(app, ov.on_scrub, |a, p| a.overlay_video_scrub(p));
+    on!(app, ov.on_commit_seek, |a, p| a.overlay_video_commit(p));
     let weak = app.clone();
     ov.on_describe_position(move |p| match weak.try_borrow() {
         Ok(a) => a.overlay_video_describe(p),

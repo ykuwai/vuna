@@ -144,7 +144,8 @@ pub struct App {
     /// Clicks are ignored until then, right after a double click: the window switching to
     /// full screen can deliver one more release event.
     pub(crate) ignore_clicks_until: Instant,
-    last_scrub: Instant,
+    /// The press on the seek bar that is on (the main bar or the photo overlay's).
+    pub(crate) scrub: crate::scrub::Gesture,
     subtitles_lifted: bool,
     /// Videos in the current video's folder (listed on a worker thread).
     folder: Arc<Mutex<Option<FolderListing>>>,
@@ -361,7 +362,7 @@ impl App {
             pointer: Default::default(),
             last_click: None,
             ignore_clicks_until: Instant::now(),
-            last_scrub: Instant::now(),
+            scrub: crate::scrub::Gesture::default(),
             subtitles_lifted: false,
             folder: Arc::default(),
             library: shared.library.clone(),

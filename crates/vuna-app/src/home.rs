@@ -306,6 +306,8 @@ pub struct VideoEntry {
     pub kind: EntryKind,
     /// What is known of a photo; empty for a video.
     pub photo: PhotoFacts,
+    /// Where the video's favorite scenes are (seconds, sorted); only the favorites lists fill it.
+    pub scenes: Vec<f64>,
 }
 
 /// What a finished video card knows that a fresh listing of its folder does not (see

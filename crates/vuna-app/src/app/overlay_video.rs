@@ -317,7 +317,7 @@ impl App {
         let moved = s.position > 0.0 && ov.first_position.is_some_and(|p| p != s.position);
         let shown = moved || ov.started.is_none_or(|t| t.elapsed() > FIRST_FRAME_WAIT);
         st.set_has_frame(current && shown);
-        st.set_paused(s.paused || s.eof);
+        st.set_paused((s.paused && !ov.tab.scrubbing_while_playing()) || s.eof);
         st.set_progress(if d > 0.0 {
             (s.position / d).clamp(0.0, 1.0) as f32
         } else {
@@ -369,18 +369,31 @@ impl App {
         self.overlay_video_apply(PlayerCommand::SetVolume(v));
     }
 
-    pub fn overlay_video_scrub(&self, fraction: f32) {
+    pub fn overlay_video_scrub_press(&mut self, fraction: f32) {
         if self.overlay_video_live()
             && let Some(ov) = &self.overlay_video
         {
-            ov.tab.scrub(f64::from(fraction) * ov.tab.duration());
+            self.scrub.press();
+            ov.tab.scrub_begin(f64::from(fraction) * ov.tab.duration());
         }
     }
 
-    pub fn overlay_video_commit(&self, fraction: f32) {
-        if let Some(ov) = &self.overlay_video {
-            let t = f64::from(fraction) * ov.tab.duration();
-            self.overlay_video_apply(PlayerCommand::Seek(SeekTarget::Absolute(t)));
+    pub fn overlay_video_scrub(&mut self, fraction: f32) {
+        if self.overlay_video_live()
+            && let Some(ov) = &self.overlay_video
+            && let Some(f) = self.scrub.drag(fraction, Instant::now())
+        {
+            ov.tab.scrub(f64::from(f) * ov.tab.duration());
+        }
+    }
+
+    pub fn overlay_video_commit(&mut self, fraction: f32) {
+        if let Some(exact) = self.scrub.release(fraction)
+            && let Some(ov) = &self.overlay_video
+        {
+            ov.tab
+                .scrub_end(exact.map(|f| f64::from(f) * ov.tab.duration()));
+            super::notify::tick(&self.ui);
         }
     }
 

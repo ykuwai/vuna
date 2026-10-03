@@ -80,6 +80,8 @@ struct Shared {
     stop_at_end: AtomicBool,
     /// Counts the times a video was held at its end, so a poller notices a new one.
     end_holds: AtomicU64,
+    /// A seek bar press is on: whether the video plays on when it is let go.
+    scrub_resume: Mutex<Option<bool>>,
     on_change: Box<dyn Fn() + Send + Sync>,
 }
 
@@ -91,6 +93,12 @@ struct EndHold {
     began: Instant,
     /// The hold began, or a forward press last arrived.
     last: Instant,
+}
+
+/// Whether a seek bar press lets the video play on when let go: it was playing, or it waited
+/// at its end after playing (`held`).
+fn scrub_resume_decision(paused: bool, eof: bool, held: Option<bool>) -> bool {
+    held.unwrap_or(!paused && !eof)
 }
 
 impl Player {
@@ -144,6 +152,7 @@ impl Player {
             end_hold: Mutex::new(None),
             stop_at_end: AtomicBool::new(true),
             end_holds: AtomicU64::new(0),
+            scrub_resume: Mutex::new(None),
             on_change: Box::new(on_change),
         });
 
@@ -283,6 +292,48 @@ impl Player {
         let _ = self.command_async(&["seek", &format!("{seconds:.3}"), "absolute+keyframes"]);
     }
 
+    /// The pointer went down on the seek bar. Like YouTube the video is held paused where the
+    /// pointer is (one exact seek) until [`Player::scrub_end`], and plays on then if it was
+    /// playing before. A video waiting at its end counts as playing if it was before the hold.
+    pub fn scrub_begin(&self, seconds: f64) {
+        let held = self.shared.end_hold.lock().unwrap().take();
+        let resume = {
+            let st = self.shared.state();
+            scrub_resume_decision(st.paused, st.eof, held.map(|h| h.was_playing))
+        };
+        *self.shared.scrub_resume.lock().unwrap() = Some(resume);
+        let _ = self.set_flag_async("pause", true);
+        if let Err(e) = self.seek(SeekTarget::Absolute(seconds)) {
+            tracing::warn!("mpv command failed: {e}");
+        }
+    }
+
+    /// The pointer was let go. `exact` is where, when it moved since the press (the press
+    /// already seeked there once). Plays on if the video was playing at the press, unless the
+    /// seek ran into the end, which holds it (the hold remembers to play on when sought back).
+    /// Without a press before it, it does nothing.
+    pub fn scrub_end(&self, exact: Option<f64>) {
+        let Some(resume) = *self.shared.scrub_resume.lock().unwrap() else {
+            return;
+        };
+        // Still marked as a gesture while seeking, so a hold made here remembers `resume`.
+        if let Some(t) = exact
+            && let Err(e) = self.seek(SeekTarget::Absolute(t))
+        {
+            tracing::warn!("mpv command failed: {e}");
+        }
+        self.shared.scrub_resume.lock().unwrap().take();
+        if resume && self.shared.end_hold.lock().unwrap().is_none() {
+            let _ = self.set_flag_async("pause", false);
+        }
+        (self.shared.on_change)();
+    }
+
+    /// The video is held paused by a seek bar press that will play it on when let go.
+    pub fn scrubbing_while_playing(&self) -> bool {
+        *self.shared.scrub_resume.lock().unwrap() == Some(true)
+    }
+
     /// A seek by the user, a key or an assistant. One that would reach the end stops just before
     /// it and pauses there (mpv would end the file, and autoplay would move on); a seek that
     /// lands inside leaves the hold and plays on if the video was playing before it.
@@ -298,7 +349,8 @@ impl Player {
             Landing::Seek(t) => {
                 let held = self.shared.end_hold.lock().unwrap().take();
                 let result = self.command_async(&["seek", &format!("{t:.3}"), "absolute+exact"]);
-                if held.is_some_and(|h| h.was_playing) {
+                let dragging = self.shared.scrub_resume.lock().unwrap().is_some();
+                if !dragging && held.is_some_and(|h| h.was_playing) {
                     let _ = self.set_flag_async("pause", false);
                 }
                 result
@@ -314,8 +366,9 @@ impl Player {
                         None => {
                             let st = self.shared.state();
                             let now = Instant::now();
+                            let dragging = *self.shared.scrub_resume.lock().unwrap();
                             *hold = Some(EndHold {
-                                was_playing: !st.paused && !st.eof,
+                                was_playing: dragging.unwrap_or(!st.paused && !st.eof),
                                 began: now,
                                 last: now,
                             });
@@ -1037,6 +1090,66 @@ mod tests {
         assert!(wait_for(&player, |st| st.position < 16.0));
         std::thread::sleep(std::time::Duration::from_millis(300));
         assert!(player.state().paused);
+    }
+
+    /// A press holds the video paused at the spot and a plain click plays it on from there
+    /// without a second seek; a drag ends with one exact seek.
+    #[test]
+    fn a_seek_bar_press_holds_paused_and_the_release_plays_on() {
+        let Some(player) = end_clip_player() else {
+            return;
+        };
+        player.scrub_begin(10.0);
+        assert!(player.scrubbing_while_playing());
+        assert!(wait_for(&player, |st| st.paused && st.position > 9.9));
+        player.scrub(12.0);
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        assert!(player.state().paused, "playing during the drag");
+        player.scrub_end(Some(12.5));
+        assert!(!player.scrubbing_while_playing());
+        assert!(wait_for(&player, |st| !st.paused && st.position > 12.4));
+    }
+
+    #[test]
+    fn a_seek_bar_press_on_a_paused_video_leaves_it_paused() {
+        let Some(player) = end_clip_player() else {
+            return;
+        };
+        player.apply(PlayerCommand::Pause);
+        assert!(wait_for(&player, |st| st.paused));
+        player.scrub_begin(5.0);
+        assert!(!player.scrubbing_while_playing());
+        player.scrub_end(None);
+        std::thread::sleep(std::time::Duration::from_millis(300));
+        let st = player.state();
+        assert!(
+            st.paused && st.position > 4.9 && st.position < 5.5,
+            "at {}",
+            st.position
+        );
+    }
+
+    /// Letting go at the very end holds the video there; seeking back plays on.
+    #[test]
+    fn a_seek_bar_release_at_the_end_holds_and_remembers_to_play_on() {
+        let Some(player) = end_clip_player() else {
+            return;
+        };
+        player.scrub_begin(5.0);
+        player.scrub_end(Some(20.0));
+        assert!(wait_for(&player, |st| st.paused && st.position > 19.8));
+        assert!(player.end_hold_times().is_some());
+        player.apply(PlayerCommand::Seek(SeekTarget::Relative(-10.0)));
+        assert!(wait_for(&player, |st| !st.paused && st.position < 15.0));
+    }
+
+    #[test]
+    fn the_press_decision_follows_the_state_before_it() {
+        assert!(scrub_resume_decision(false, false, None));
+        assert!(!scrub_resume_decision(true, false, None));
+        assert!(!scrub_resume_decision(false, true, None));
+        assert!(scrub_resume_decision(true, false, Some(true)));
+        assert!(!scrub_resume_decision(true, false, Some(false)));
     }
 
     /// Playing to the end by itself still reaches eof, and a hold is gone once playing resumes.

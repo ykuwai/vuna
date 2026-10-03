@@ -190,13 +190,49 @@ impl App {
             .request_thumbnail(fraction as f64 * duration, &ui);
     }
 
+    /// The pointer went down on the seek bar: the video is held paused there until it is let
+    /// go (D-165).
+    pub fn scrub_press(&mut self, fraction: f32) {
+        self.seek_hover(fraction);
+        self.scrub.press();
+        let t = f64::from(fraction) * self.duration();
+        self.tab().scrub_begin(t);
+    }
+
+    /// The pointer moved while down. Only fast seeks, at most one in 30 ms.
     pub fn scrub(&mut self, fraction: f32) {
         self.seek_hover(fraction);
-        // mpv coalesces seeks, but there is no point in sending more than ~30 per second.
-        if self.last_scrub.elapsed() >= Duration::from_millis(30) {
-            self.last_scrub = Instant::now();
-            self.tab().scrub(fraction as f64 * self.duration());
+        if let Some(f) = self.scrub.drag(fraction, Instant::now()) {
+            self.tab().scrub(f64::from(f) * self.duration());
         }
+    }
+
+    pub fn scrub_release(&mut self, fraction: f32) {
+        if let Some(exact) = self.scrub.release(fraction) {
+            let t = exact.map(|f| f64::from(f) * self.duration());
+            self.tab().scrub_end(t);
+        }
+    }
+
+    /// "0:34 · Name" of a favorite scene of the seek bar.
+    pub fn describe_favorite(&self, index: usize) -> SharedString {
+        let Some(f) = self.tab().favorite_scenes.get(index) else {
+            return SharedString::new();
+        };
+        let clock = Clock(f.time).to_string();
+        match f.title.as_deref().filter(|t| !t.is_empty()) {
+            Some(title) => format!("{clock} · {title}").into(),
+            None => clock.into(),
+        }
+    }
+
+    /// A star on the seek bar was clicked: seek to that scene and play.
+    pub fn jump_favorite(&mut self, index: usize) {
+        let Some(time) = self.tab().favorite_scenes.get(index).map(|f| f.time) else {
+            return;
+        };
+        self.apply(PlayerCommand::Seek(SeekTarget::Absolute(time)));
+        self.apply(PlayerCommand::Play);
     }
 
     /// "0:34 · Middle part"

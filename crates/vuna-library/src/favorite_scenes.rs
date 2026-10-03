@@ -2,9 +2,23 @@
 //! `bookmark` rows, see `bookmarks.rs`): they never split the seek bar and scene detection never
 //! touches them.
 
-use crate::{DbExt, Library, Result, ensure_media, finite, found, now, query_rows};
+use crate::{
+    DbExt, KnownMedia, Library, Result, ensure_media, finite, found, known_media, now, parse_id,
+    query_rows,
+};
 use rusqlite::params;
+use std::collections::HashMap;
 use vuna_core::{FavoriteScene, MediaId};
+
+/// A video that has favorite scenes, with where they are.
+#[derive(Debug, Clone, PartialEq)]
+pub struct SceneMedia {
+    pub known: KnownMedia,
+    /// Seconds, sorted.
+    pub times: Vec<f64>,
+    /// When the newest of its scenes was marked.
+    pub newest: i64,
+}
 
 /// A favorite scene this close (seconds) to the time of a new one is the same moment.
 const SAME_MOMENT: f64 = 1.0;
@@ -29,6 +43,65 @@ impl Library {
                 created_at: row.get(4)?,
             })
         })
+    }
+
+    /// The videos that have favorite scenes, the one marked most recently first, each with its
+    /// scenes' times. A video with no known path is left out.
+    pub fn favorite_scene_media(&self, limit: usize) -> Result<Vec<SceneMedia>> {
+        let order: Vec<(String, i64)> = {
+            let conn = self.lock();
+            let mut stmt = conn
+                .prepare_cached(
+                    "SELECT media, MAX(created_at) AS newest FROM favorite_scene
+                     WHERE media IN (SELECT p.media FROM media_path p
+                                     JOIN media m ON m.id = p.media WHERE m.kind = 0)
+                     GROUP BY media ORDER BY newest DESC, MAX(id) DESC LIMIT ?1",
+                )
+                .db()?;
+            query_rows(&mut stmt, [crate::sql_int(limit)], |row| {
+                Ok((row.get(0)?, row.get(1)?))
+            })?
+        };
+        let mut out = Vec::new();
+        for (id, newest) in order {
+            let media = parse_id(id)?;
+            let known = {
+                let conn = self.lock();
+                let mut stmt = conn
+                    .prepare_cached(concat!(
+                        known_media_select!(kinds: "m.kind = 0"),
+                        " WHERE m.id = ?1"
+                    ))
+                    .db()?;
+                known_media(&mut stmt, [media.as_str()])?.into_iter().next()
+            };
+            let Some(known) = known else { continue };
+            let times = self
+                .favorite_scenes(&media)?
+                .iter()
+                .map(|s| s.time)
+                .collect();
+            out.push(SceneMedia {
+                known,
+                times,
+                newest,
+            });
+        }
+        Ok(out)
+    }
+
+    /// When each favorite was marked.
+    pub fn favorite_times(&self) -> Result<HashMap<MediaId, i64>> {
+        let conn = self.lock();
+        let mut stmt = conn
+            .prepare_cached("SELECT media, created_at FROM favorite")
+            .db()?;
+        query_rows(&mut stmt, [], |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, i64>(1)?))
+        })?
+        .into_iter()
+        .map(|(id, at)| Ok((parse_id(id)?, at)))
+        .collect()
     }
 
     /// Marks a moment as a favorite scene and returns it as stored. If one is already within a
