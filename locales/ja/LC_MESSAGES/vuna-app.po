@@ -3501,11 +3501,11 @@ msgctxt "Preferences"
 msgid "Stopping the slideshow leaves full screen again."
 msgstr "スライドショーを止めると、全画面も終わります。"
 
-msgctxt "ControlBar"
+msgctxt "VideoCornerPill"
 msgid "Edit"
 msgstr "編集"
 
-msgctxt "ControlBar"
+msgctxt "VideoCornerPill"
 msgid "Close the editor"
 msgstr "編集を閉じる"
 
@@ -3526,16 +3526,24 @@ msgid "Split at the playhead"
 msgstr "再生位置で分割"
 
 msgctxt "ShortcutState"
-msgid "Remove or restore the chosen part"
-msgstr "選んだ部分を削除、または復元"
+msgid "Remove or restore the chosen parts"
+msgstr "選んだ区間を除く、または残す"
 
 msgctxt "ShortcutState"
-msgid "Start the video here"
-msgstr "開始位置をここにする"
+msgid "Keep only the chosen parts"
+msgstr "選んだ区間だけを残す"
 
 msgctxt "ShortcutState"
-msgid "End the video here"
-msgstr "終了位置をここにする"
+msgid "Swap the kept and the removed parts"
+msgstr "選択を反転"
+
+msgctxt "ShortcutState"
+msgid "Mark where a range to keep starts"
+msgstr "残す範囲の始まりをここにする"
+
+msgctxt "ShortcutState"
+msgid "Keep the range up to here"
+msgstr "ここまでの範囲を残す"
 
 msgctxt "ShortcutState"
 msgid "Go to the previous keyframe"
@@ -3563,19 +3571,27 @@ msgstr "ここで分割"
 
 msgctxt "EditPanel"
 msgid "Remove this part"
-msgstr "この部分を削除"
+msgstr "この区間を除く"
 
 msgctxt "EditPanel"
 msgid "Restore this part"
-msgstr "この部分を復元"
+msgstr "この区間を残す"
 
 msgctxt "EditPanel"
-msgid "Start here"
-msgstr "開始位置をここに"
+msgid "Keep only this part"
+msgstr "この区間だけ残す"
 
 msgctxt "EditPanel"
-msgid "End here"
-msgstr "終了位置をここに"
+msgid "Swap the kept and the removed parts"
+msgstr "選択を反転"
+
+msgctxt "EditPanel"
+msgid "Set where the range to keep starts"
+msgstr "残す範囲の始まりをここにする"
+
+msgctxt "EditPanel"
+msgid "Set where the range to keep ends"
+msgstr "残す範囲の終わりをここにして残す"
 
 msgctxt "EditPanel"
 msgid "Previous keyframe"
@@ -3602,12 +3618,16 @@ msgid "Play the result, skipping the removed parts"
 msgstr "削除した部分を飛ばして再生"
 
 msgctxt "EditPanel"
-msgid "{0} of {1} kept"
-msgstr "{1} のうち {0} を残します"
+msgid "Keeping {0} parts, {1} in all (the original is {2})"
+msgstr "{0} 区間を残して合計 {1}（元は {2}）"
 
 msgctxt "EditPanel"
-msgid "Split at the playhead, then choose a part and remove it. The file itself is not changed."
-msgstr "再生位置で分割し、部分を選んで削除します。元のファイルは変わりません。"
+msgid "The range starts at {0}. Go to where it ends and press {1}."
+msgstr "範囲は {0} から始まります。終わりの位置で {1} を押すと残します。"
+
+msgctxt "EditPanel"
+msgid "Set a range with {0} and {1} to keep it. Shift or Ctrl click chooses several parts."
+msgstr "{0} と {1} で範囲を決めると、その範囲を残します。Shift か Ctrl を押しながらクリックすると、区間を複数選べます。"
 
 msgctxt "EditPanel"
 msgid "Zoom out"
@@ -3656,6 +3676,14 @@ msgstr "参照"
 msgctxt "BandMessage"
 msgid "Look again"
 msgstr "もう一度探す"
+
+msgctxt "ExportSheet"
+msgid "Keeping {0} parts, {1} in all"
+msgstr "{0} 区間を残して、合計 {1}"
+
+msgctxt "ExportSheet"
+msgid "Cut at {0}"
+msgstr "切る位置 {0}"
 
 msgctxt "ExportSheet"
 msgid "under 1 MB"
