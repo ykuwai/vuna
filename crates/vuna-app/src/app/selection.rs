@@ -488,10 +488,7 @@ impl App {
 
     /// The rows of the menu for several picked files.
     pub(super) fn selection_menu_items(&self, picked: &[(PathBuf, Kind)]) -> Vec<ContextItem> {
-        let (videos, photos) = picked.iter().fold((0, 0), |(v, p), (_, k)| match k {
-            Kind::Video => (v + 1, p),
-            Kind::Photo => (v, p + 1),
-        });
+        let (videos, photos) = kind_counts(picked);
         let paths: Vec<PathBuf> = picked.iter().map(|(p, _)| p.clone()).collect();
         let in_history = self
             .library
@@ -583,14 +580,11 @@ impl App {
         let Target::Selection(picked) = target else {
             return Vec::new();
         };
-        let (videos, photos) = picked.iter().fold((0, 0), |(v, p), (_, k)| match k {
-            Kind::Video => (v + 1, p),
-            Kind::Photo => (v, p + 1),
-        });
+        let (videos, photos) = kind_counts(picked);
         let ui = self.ui();
         let question = ui
             .global::<Strings>()
-            .invoke_picked_trash_question(videos, photos);
+            .invoke_picked_trash_question(videos as i32, photos as i32);
         trash_rows(question.as_str())
     }
 
@@ -717,15 +711,8 @@ impl App {
         crate::spawn::named("vuna-picked", move || {
             let mut media = Vec::with_capacity(videos.len());
             for p in &videos {
-                let id = match known.get(p) {
-                    Some(id) => id.clone(),
-                    None => match vuna_library::fingerprint(p) {
-                        Ok(id) => id,
-                        Err(e) => {
-                            tracing::warn!("fingerprint {}: {e}", p.display());
-                            continue;
-                        }
-                    },
+                let Some(id) = media_or_fingerprint(&known, p) else {
+                    continue;
                 };
                 if let Err(e) = super::menu::remember_path(&lib, &id, p) {
                     tracing::warn!("remember_path: {e}");
@@ -785,15 +772,8 @@ impl App {
             let mut count = 0;
             for (path, kind) in &picked {
                 let _reading = crate::volumes::read_guard(path);
-                let id = match known.get(path) {
-                    Some(id) => id.clone(),
-                    None => match vuna_library::fingerprint(path) {
-                        Ok(id) => id,
-                        Err(e) => {
-                            tracing::warn!("fingerprint {}: {e}", path.display());
-                            continue;
-                        }
-                    },
+                let Some(id) = media_or_fingerprint(&known, path) else {
+                    continue;
                 };
                 let remembered = match kind {
                     Kind::Video => super::menu::remember_path(&lib, &id, path),
@@ -993,9 +973,36 @@ impl App {
     }
 }
 
+/// How many videos and photos are picked.
+fn kind_counts(picked: &[(PathBuf, Kind)]) -> (usize, usize) {
+    picked.iter().fold((0, 0), |(v, p), (_, k)| match k {
+        Kind::Video => (v + 1, p),
+        Kind::Photo => (v, p + 1),
+    })
+}
+
+/// The fingerprint the page already knew for `path`, or else one read from the file (a few MB at
+/// most). A file that cannot be read is logged and left out.
+fn media_or_fingerprint(known: &HashMap<PathBuf, MediaId>, path: &Path) -> Option<MediaId> {
+    if let Some(id) = known.get(path) {
+        return Some(id.clone());
+    }
+    match vuna_library::fingerprint(path) {
+        Ok(id) => Some(id),
+        Err(e) => {
+            tracing::warn!("fingerprint {}: {e}", path.display());
+            None
+        }
+    }
+}
+
 /// `videos` into the queue: after what is queued, or (`next`) before it, in their order. One
 /// already queued moves to its new place.
-fn queue_videos(queue: &mut std::collections::VecDeque<PathBuf>, videos: &[PathBuf], next: bool) {
+pub(super) fn queue_videos(
+    queue: &mut std::collections::VecDeque<PathBuf>,
+    videos: &[PathBuf],
+    next: bool,
+) {
     queue.retain(|q| !videos.contains(q));
     if next {
         for p in videos.iter().rev() {

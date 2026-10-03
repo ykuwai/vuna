@@ -8,24 +8,12 @@ use std::path::PathBuf;
 use std::sync::mpsc::{self, Receiver};
 use std::time::{Duration, Instant};
 
+mod common;
+use common::testdata;
+
 use vuna_player::{Thumbnail, Thumbnailer};
 
 const WAIT: Duration = Duration::from_secs(10);
-
-fn testdata(name: &str) -> Option<PathBuf> {
-    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-        .join("../../testdata")
-        .join(name);
-    if path.is_file() {
-        Some(path)
-    } else {
-        eprintln!(
-            "skipping: {} missing (run `cargo xtask testdata`)",
-            path.display()
-        );
-        None
-    }
-}
 
 fn open(name: &str, width: u32) -> Option<(Thumbnailer, Receiver<Thumbnail>)> {
     let path = testdata(name)?;

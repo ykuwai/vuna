@@ -6,10 +6,10 @@
 //! the ledger, and the next start removes them (see [`crate::leftovers`]).
 
 use crate::backend::{Backend, CancelFlag, ExportError, ExportRequest, ExportResult};
-use crate::leftovers::TempLedger;
+use crate::leftovers::{TempLedger, lock};
 use std::io;
 use std::sync::mpsc::{self, RecvTimeoutError};
-use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -129,10 +129,6 @@ impl Drop for ExportJob {
             );
         }
     }
-}
-
-fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
-    m.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 #[cfg(test)]

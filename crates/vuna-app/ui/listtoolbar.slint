@@ -9,6 +9,7 @@ import { FilterState } from "filterstate.slint";
 import { KindNames, SortNames } from "sorts.slint";
 import { KeyHints } from "tip.slint";
 import { Ease, Theme } from "theme.slint";
+import { ListKeys, PopupSurface, SortOptionRow } from "menuparts.slint";
 
 // A check box with its label, for a setting of the page that is on or off.
 export component CheckToggle inherits Rectangle {
@@ -328,88 +329,42 @@ export component FolderToolbar inherits Rectangle {
 
 // The order menu under the sort button: one FocusScope, so the arrow keys move, Enter picks and
 // Esc closes. Only the orders that mean something for what is listed are in `options`.
-component SortMenu inherits Rectangle {
+component SortMenu inherits PopupSurface {
     in property <[int]> options;
     in property <int> current;
     callback picked(int);
     property <int> cur-row;
     width: 220px;
     height: root.options.length * 36px + 12px;
-    border-radius: Theme.radius-popup;
     background: Theme.surface;
-    border-width: 1px;
-    border-color: Theme.menu-border;
-    drop-shadow-blur: Theme.shadow-blur-menu;
-    drop-shadow-color: Theme.shadow;
 
-    menu-fs := FocusScope {
-        init => {
-            self.focus();
+    keys := ListKeys {
+        count: root.options.length;
+        cur <=> root.cur-row;
+        pick(i) => {
+            root.picked(SortNames.row-order(root.options[i], root.current));
+            FilterState.close-all();
         }
-        key-pressed(e) => {
-            if e.text == Key.Escape {
-                FilterState.close-all();
-                return accept;
-            } else if e.text == Key.DownArrow {
-                root.cur-row = min(root.options.length - 1, root.cur-row + 1);
-                return accept;
-            } else if e.text == Key.UpArrow {
-                root.cur-row = max(0, root.cur-row - 1);
-                return accept;
-            } else if e.text == Key.Return || e.text == " " {
-                root.picked(SortNames.row-order(root.options[root.cur-row], root.current));
-                FilterState.close-all();
-                return accept;
-            }
-            reject
+        dismiss => {
+            FilterState.close-all();
         }
         TouchArea { }
         VerticalLayout {
             padding: 6px;
-            for option[i] in root.options: Rectangle {
-                height: 36px;
-                border-radius: Theme.radius-control;
-                background: i == root.cur-row ? Theme.hover-fill : ta.has-hover ? Theme.hover-soft : transparent;
+            for option[i] in root.options: SortOptionRow {
+                property <int> order: SortNames.row-order(option, root.current);
+                text: SortNames.order-label(self.order);
+                selected: option == SortNames.key-of(root.current);
+                highlighted: i == root.cur-row;
+                arrow: SortNames.ascending(self.order) ? Icons.move-up : Icons.move-down;
                 init => {
-                    if option == SortNames.key-of(root.current) {
+                    if self.selected {
                         root.cur-row = i;
                     }
                 }
-                HorizontalLayout {
-                    padding-left: 10px;
-                    padding-right: 14px;
-                    spacing: Theme.gap-l;
-                    Icon {
-                        source: Icons.check;
-                        size: 18px;
-                        y: (parent.height - 18px) / 2;
-                        colorize: Theme.accent-ink;
-                        opacity: option == SortNames.key-of(root.current) ? 1 : 0;
-                    }
-                    Text {
-                        horizontal-stretch: 1;
-                        text: SortNames.order-label(SortNames.row-order(option, root.current));
-                        color: Theme.text;
-                        font-size: Theme.font-label;
-                        font-weight: option == SortNames.key-of(root.current) ? 600 : 400;
-                        vertical-alignment: center;
-                    }
-                    Icon {
-                        source: SortNames.ascending(SortNames.row-order(option, root.current)) ? Icons.move-up : Icons.move-down;
-                        size: 16px;
-                        y: (parent.height - 16px) / 2;
-                        colorize: Theme.accent-ink;
-                        opacity: option == SortNames.key-of(root.current) ? 1 : 0;
-                    }
-                }
-                ta := TouchArea {
-                    mouse-cursor: MouseCursor.pointer;
-                    accessible-role: button;
-                    accessible-label: SortNames.order-label(SortNames.row-order(option, root.current));
-                    clicked => {
-                        root.picked(SortNames.row-order(option, root.current));
-                        FilterState.close-all();
-                    }
+                clicked => {
+                    root.picked(self.order);
+                    FilterState.close-all();
                 }
             }
         }

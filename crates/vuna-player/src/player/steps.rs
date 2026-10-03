@@ -43,7 +43,7 @@ pub(super) struct StepQueue {
 impl StepQueue {
     /// A press of `.` (`forward`) or `,`. Returns what to send now, if anything; if not, the
     /// press is waiting (see [`StepQueue::next_deadline`]).
-    pub fn press(&mut self, forward: bool, now: Instant) -> Option<Step> {
+    pub(super) fn press(&mut self, forward: bool, now: Instant) -> Option<Step> {
         if self.running.is_some() {
             self.net += if forward { 1 } else { -1 };
             return None;
@@ -69,7 +69,7 @@ impl StepQueue {
 
     /// mpv restarted playback: a running backward step is over. Returns the next thing to send
     /// for the presses that came in meanwhile.
-    pub fn restarted(&mut self, now: Instant) -> Option<Step> {
+    pub(super) fn restarted(&mut self, now: Instant) -> Option<Step> {
         match self.running {
             Some(Running {
                 settling: false, ..
@@ -79,14 +79,14 @@ impl StepQueue {
     }
 
     /// Call when [`StepQueue::next_deadline`] has passed.
-    pub fn tick(&mut self, now: Instant) -> Option<Step> {
+    pub(super) fn tick(&mut self, now: Instant) -> Option<Step> {
         let due = self.next_deadline()?;
         if now >= due { self.next(now) } else { None }
     }
 
     /// When a waiting press must be looked at even if mpv says nothing: the end of the settling
     /// time, or the point a backward step is given up.
-    pub fn next_deadline(&self) -> Option<Instant> {
+    pub(super) fn next_deadline(&self) -> Option<Instant> {
         self.running
             .map(|r| r.since + if r.settling { FORWARD_SETTLE } else { STALL })
     }
@@ -111,12 +111,12 @@ impl StepQueue {
     }
 
     /// Puts back `count` backward presses that could not be sent combined.
-    pub fn defer_back(&mut self, count: u32) {
+    pub(super) fn defer_back(&mut self, count: u32) {
         self.net -= i32::try_from(count).unwrap_or(i32::MAX);
     }
 
     /// A new file replaces everything.
-    pub fn reset(&mut self) {
+    pub(super) fn reset(&mut self) {
         *self = Self::default();
     }
 }

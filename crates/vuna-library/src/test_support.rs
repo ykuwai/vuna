@@ -1,7 +1,9 @@
 //! Helpers the unit tests share. Temp directories only; never the real data directory.
 
+use crate::Trasher;
 use crate::{DB_FILE, KnownMedia, Library, schema};
 use rusqlite::Connection;
+use std::cell::RefCell;
 use std::path::{Path, PathBuf};
 use vuna_core::MediaId;
 
@@ -43,4 +45,32 @@ pub(crate) fn write(path: &Path, data: &[u8]) -> PathBuf {
     std::fs::create_dir_all(path.parent().unwrap()).unwrap();
     std::fs::write(path, data).unwrap();
     path.to_path_buf()
+}
+
+/// Moves a file into a directory instead of deleting it, like a trash can.
+pub(crate) struct FakeTrash {
+    pub(crate) dir: PathBuf,
+    pub(crate) calls: RefCell<Vec<PathBuf>>,
+    pub(crate) fail: bool,
+}
+
+impl FakeTrash {
+    pub(crate) fn new(dir: PathBuf, fail: bool) -> Self {
+        Self {
+            dir,
+            calls: RefCell::new(Vec::new()),
+            fail,
+        }
+    }
+}
+
+impl Trasher for FakeTrash {
+    fn send_to_trash(&self, path: &Path) -> std::result::Result<(), String> {
+        self.calls.borrow_mut().push(path.to_path_buf());
+        if self.fail {
+            return Err("no trash here".into());
+        }
+        std::fs::create_dir_all(&self.dir).map_err(|e| e.to_string())?;
+        std::fs::rename(path, self.dir.join(path.file_name().unwrap())).map_err(|e| e.to_string())
+    }
 }

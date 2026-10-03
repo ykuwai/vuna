@@ -3,7 +3,7 @@
 
 use super::*;
 use crate::paths::path_to_db;
-use crate::test_support::{bytes, open_temp, write};
+use crate::test_support::{FakeTrash, bytes, open_temp, write};
 use crate::{Library, fingerprint};
 use std::cell::RefCell;
 use std::fs::File;
@@ -370,30 +370,8 @@ fn group_of(t: &Tree, lib: &Library, roots: Vec<PathBuf>) -> Group {
     found.groups.remove(0)
 }
 
-/// Moves a file into a directory instead of deleting it, like a trash can.
-struct FakeTrash {
-    dir: PathBuf,
-    calls: RefCell<Vec<PathBuf>>,
-    fail: bool,
-}
-
-impl Trasher for FakeTrash {
-    fn send_to_trash(&self, path: &Path) -> std::result::Result<(), String> {
-        self.calls.borrow_mut().push(path.to_path_buf());
-        if self.fail {
-            return Err("no trash here".into());
-        }
-        std::fs::create_dir_all(&self.dir).map_err(|e| e.to_string())?;
-        std::fs::rename(path, self.dir.join(path.file_name().unwrap())).map_err(|e| e.to_string())
-    }
-}
-
 fn fake_trash(t: &Tree, fail: bool) -> FakeTrash {
-    FakeTrash {
-        dir: t.root.join("trash-can"),
-        calls: RefCell::new(Vec::new()),
-        fail,
-    }
+    FakeTrash::new(t.root.join("trash-can"), fail)
 }
 
 #[test]

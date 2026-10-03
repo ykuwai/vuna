@@ -4,6 +4,7 @@
 // pointer.
 
 import { Theme } from "theme.slint";
+import { PopupSurface } from "menuparts.slint";
 import { Icon, Icons } from "icons.slint";
 import { NavTouch } from "buttons.slint";
 import { VideoThumb } from "thumb.slint";
@@ -18,7 +19,7 @@ export struct SuggestItem {
     dimmed: bool,
 }
 
-export component SuggestPopup inherits Rectangle {
+export component SuggestPopup inherits PopupSurface {
     in property <[SuggestItem]> items;
     in property <int> selected;
     in property <string> query;
@@ -28,12 +29,6 @@ export component SuggestPopup inherits Rectangle {
     callback pick(int);
 
     height: col.preferred-height;
-    border-radius: Theme.radius-popup;
-    background: Theme.menu;
-    border-width: 1px;
-    border-color: Theme.menu-border;
-    drop-shadow-blur: Theme.shadow-blur-menu;
-    drop-shadow-color: Theme.shadow;
 
     // Takes clicks on the popup's own background, so they don't reach what is behind.
     TouchArea { }
@@ -166,19 +161,13 @@ export component SuggestPopup inherits Rectangle {
 }
 
 // The last searches, under the empty search box: one quiet row each, the newest first.
-export component RecentSearches inherits Rectangle {
+export component RecentSearches inherits PopupSurface {
     in property <[string]> items;
     in property <int> selected;
     callback hover(int);
     callback pick(int);
 
     height: col.preferred-height;
-    border-radius: Theme.radius-popup;
-    background: Theme.menu;
-    border-width: 1px;
-    border-color: Theme.menu-border;
-    drop-shadow-blur: Theme.shadow-blur-menu;
-    drop-shadow-color: Theme.shadow;
     TouchArea { }
     col := VerticalLayout {
         padding: 6px;

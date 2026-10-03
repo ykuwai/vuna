@@ -394,7 +394,8 @@ impl App {
         }
         let new = match want {
             PanelOrder::Page => match page {
-                Some(page) => panel::restore_page(&page, &list),
+                // What the page had first, then what it never had.
+                Some(page) => crate::folder::apply_custom(list.to_vec(), &page),
                 None => list.to_vec(),
             },
             PanelOrder::Sorted(by, descending) => self.sorted_photos(&list, by, descending),

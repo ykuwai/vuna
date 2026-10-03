@@ -37,15 +37,54 @@ pub enum Play<'a> {
     Scenes(&'a [f64]),
 }
 
-/// How long a card plays one favorite scene before it jumps to the next (or back to the same
-/// one, when the video has a single scene).
-const SCENE_LENGTH: Duration = Duration::from_millis(3000);
+/// How long a card shows one favorite scene before it jumps to the next, when there are several.
+const SCENE_LENGTH: Duration = Duration::from_millis(5000);
 
-/// A card of a video with favorite scenes plays them in turn, each for [`SCENE_LENGTH`].
+/// A card of a video with favorite scenes. A single scene plays on from its spot. Several are
+/// shown in turn, each for [`SCENE_LENGTH`]; after the last, the card returns to the first and
+/// plays on from there without cycling again.
 struct SceneLoop {
     spots: Vec<f64>,
     at: usize,
     until: Option<Instant>,
+    /// The tour is over: the card plays on from the first scene.
+    done: bool,
+}
+
+impl SceneLoop {
+    fn new(spots: &[f64]) -> Self {
+        SceneLoop {
+            spots: spots.to_vec(),
+            at: 0,
+            until: None,
+            done: spots.len() < 2,
+        }
+    }
+
+    /// The scene to jump to at `now`, if its time is up. The first call starts the clock.
+    fn advance(&mut self, now: Instant) -> Option<f64> {
+        if self.done {
+            return None;
+        }
+        match self.until {
+            None => {
+                self.until = Some(now + SCENE_LENGTH);
+                None
+            }
+            Some(until) if now >= until => {
+                self.at += 1;
+                if self.at >= self.spots.len() {
+                    self.at = 0;
+                    self.done = true;
+                    self.until = None;
+                } else {
+                    self.until = Some(now + SCENE_LENGTH);
+                }
+                Some(self.spots[self.at])
+            }
+            Some(_) => None,
+        }
+    }
 }
 
 /// A jump to a spot that hasn't reported its new position yet.
@@ -204,11 +243,7 @@ impl Preview {
             Play::Scenes(s) => s,
             _ => &[],
         };
-        self.scene_loop = (!scenes.is_empty()).then(|| SceneLoop {
-            spots: scenes.to_vec(),
-            at: 0,
-            until: None,
-        });
+        self.scene_loop = (!scenes.is_empty()).then(|| SceneLoop::new(scenes));
         let start = self.scene_loop.as_ref().map_or(start, |l| l.spots[0]);
         self.highlights = highlights.then(|| Highlights {
             at: 0,
@@ -262,26 +297,19 @@ impl Preview {
         self.scene_loop.as_ref().map(|l| l.spots[l.at])
     }
 
-    /// Moves a card's scene loop along (call on every sync): once the scene has played for its
-    /// time, jumps to the next one.
+    /// Moves a card's scene tour along (call on every sync): once a scene has been shown for
+    /// its time, jumps to the next one, and back to the first after the last.
     pub fn tick_scenes(&mut self) {
         if !self.shown {
             return;
         }
-        let Some(l) = self.scene_loop.as_mut() else {
-            return;
-        };
-        let now = Instant::now();
-        match l.until {
-            None => l.until = Some(now + SCENE_LENGTH),
-            Some(until) if now >= until => {
-                l.at = (l.at + 1) % l.spots.len();
-                l.until = Some(now + SCENE_LENGTH);
-                let target = l.spots[l.at];
-                self.player
-                    .apply(PlayerCommand::Seek(SeekTarget::Absolute(target)));
-            }
-            Some(_) => {}
+        if let Some(target) = self
+            .scene_loop
+            .as_mut()
+            .and_then(|l| l.advance(Instant::now()))
+        {
+            self.player
+                .apply(PlayerCommand::Seek(SeekTarget::Absolute(target)));
         }
     }
 
@@ -531,5 +559,36 @@ impl Preview {
         {
             s.release();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn single_scene_plays_on() {
+        let mut l = SceneLoop::new(&[12.0]);
+        let t = Instant::now();
+        assert_eq!(l.advance(t), None);
+        assert_eq!(l.advance(t + SCENE_LENGTH * 10), None);
+        assert_eq!(l.at, 0);
+    }
+
+    #[test]
+    fn several_scenes_tour_once_then_stay_on_first() {
+        let mut l = SceneLoop::new(&[1.0, 2.0, 3.0]);
+        let t = Instant::now();
+        assert_eq!(l.advance(t), None);
+        assert_eq!(l.advance(t + SCENE_LENGTH / 2), None);
+        let t1 = t + SCENE_LENGTH;
+        assert_eq!(l.advance(t1), Some(2.0));
+        let t2 = t1 + SCENE_LENGTH;
+        assert_eq!(l.advance(t2), Some(3.0));
+        let t3 = t2 + SCENE_LENGTH;
+        assert_eq!(l.advance(t3), Some(1.0));
+        assert_eq!(l.at, 0);
+        assert_eq!(l.advance(t3 + SCENE_LENGTH * 5), None);
+        assert_eq!(l.at, 0);
     }
 }

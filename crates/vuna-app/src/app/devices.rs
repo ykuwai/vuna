@@ -2,9 +2,8 @@
 //! `crate::volumes`; this file is what an `App` does with it.
 //!
 //! The entry points on `App` ([`App::open_device`], [`App::eject_device`],
-//! [`App::handle_volume_events`], [`App::volume_gone_for_path`]) are the agreed interface
-//! between the sidebar UI (which calls them) and the behaviour (which implements them). Their
-//! signatures must not change.
+//! [`App::handle_volume_events`], [`App::volume_gone_for_path`]) are what the sidebar and the
+//! folder page call.
 //!
 //! # What is shared between windows
 //!
@@ -22,8 +21,8 @@
 //! Rust has no locale lookup of its own: Slint picks the bundled translation from the
 //! environment when the first window is made. [`DeviceNote::text`] takes `japanese`, and the
 //! caller decides it by asking what Slint chose: [`ui_is_japanese`] reads a `Strings` property
-//! whose English text is known and sees whether it came back translated. Once the UI lane has
-//! `.po` entries for these texts, `DeviceNote::text` can be replaced by `Strings` calls.
+//! whose English text is known and sees whether it came back translated. With `.po` entries for
+//! these texts, `DeviceNote::text` could be replaced by `Strings` calls.
 
 use super::App;
 use crate::sync::MutexExt;
@@ -46,8 +45,8 @@ const RELEASE_POLL: Duration = Duration::from_millis(100);
 // ---------------------------------------------------------------------------------------------
 // Texts
 
-/// What the user is told about a device. Japanese and English are both here until the UI lane
-/// moves them to the translation files.
+/// What the user is told about a device. Japanese and English are both here, not in the
+/// translation files.
 #[derive(Debug, Clone, PartialEq)]
 pub enum DeviceNote {
     /// A volume that was pulled out is back (name).
@@ -372,7 +371,6 @@ fn registry() -> &'static Mutex<Registry> {
 }
 
 /// Whether the volume with this id is being ejected now (the sidebar shows a spinner).
-#[allow(dead_code)] // The sidebar calls it (UI lane).
 pub fn is_ejecting(id: &str) -> bool {
     registry()
         .locked()
@@ -444,7 +442,6 @@ fn ended_by_the_pull(eof: bool, position: f64, duration: f64) -> bool {
 impl App {
     /// Opens the volume with `id` as a folder page in the front browse tab (a click on its row).
     /// Nothing is read beyond what opening a folder page does.
-    #[allow(dead_code)] // The sidebar calls it (UI lane).
     pub fn open_device(&mut self, id: &str) {
         let list = volumes::list();
         let Some(volume) = list.iter().find(|v| v.id.as_str() == id) else {
@@ -461,7 +458,6 @@ impl App {
     /// Ejects the volume with `id`: lets go of every file the app holds on it, asks the OS, and
     /// tells the user how it went. Nothing blocks: the OS is asked from another thread once
     /// the files are let go (or after 5 seconds), and the answer comes back to the UI thread.
-    #[allow(dead_code)] // The sidebar calls it (UI lane).
     pub fn eject_device(&mut self, id: &str) {
         let list = volumes::list();
         let Some(info) = list.iter().find(|v| v.id.as_str() == id).cloned() else {
@@ -525,7 +521,6 @@ impl App {
 
     /// The volume a path was on when it went away, while it has not come back. For the folder
     /// page, which says "not connected" instead of an empty folder.
-    #[allow(dead_code)] // The folder page calls it (UI lane).
     pub fn volume_gone_for_path(&self, path: &Path) -> Option<GoneVolume> {
         gone_volume(path)
     }

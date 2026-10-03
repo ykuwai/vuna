@@ -145,35 +145,32 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>, id: WindowId, pacer: 
         {
             return EventResult::PreventDefault;
         }
-        // The window used last gets later launches' files and MCP commands without a tab
-        // (D-062). Coming from another window of the app, its Home catches up with what
-        // was changed there meanwhile (favorites, playlists, history).
-        // Looking at the volumes again is cheap, and covers a plug or unplug whose notice the OS
-        // did not send (D-084).
         if let E::Focused(focused) = event {
             refocus::focus_changed(id, *focused);
-        }
-        // Menus and dropdowns do not outlast the window's focus: they would be waiting, open, when
-        // the user comes back.
-        if let E::Focused(false) = event {
-            weak.upgrade().inspect(|ui| ui.invoke_dismiss_popups());
-        }
-        if let E::Focused(true) = event
-            && let Ok(app) = app.try_borrow()
-        {
-            app.note_window_activated();
-        }
-        if let E::Focused(true) = event {
-            crate::volumes::rescan();
-            if let Ok(app) = app.try_borrow() {
-                app.live_recheck_on_focus();
+            if *focused {
+                // The window used last gets later launches' files and MCP commands without a
+                // tab (D-062). Coming from another window of the app, its Home catches up with
+                // what was changed there meanwhile (favorites, playlists, history). Looking at
+                // the volumes again is cheap, and covers a plug or unplug whose notice the OS
+                // did not send (D-084).
+                let app = app.try_borrow().ok();
+                if let Some(app) = &app {
+                    app.note_window_activated();
+                }
+                crate::volumes::rescan();
+                if let Some(app) = &app {
+                    app.live_recheck_on_focus();
+                }
+                // Asked even when the app is busy: it also records this window as the last used.
+                let from_other = windows::activated(id);
+                if from_other && let Some(app) = &app {
+                    app.refresh_history();
+                }
+            } else {
+                // Menus and dropdowns do not outlast the window's focus: they would be waiting,
+                // open, when the user comes back.
+                weak.upgrade().inspect(|ui| ui.invoke_dismiss_popups());
             }
-        }
-        if let E::Focused(true) = event
-            && windows::activated(id)
-            && let Ok(app) = app.try_borrow()
-        {
-            app.refresh_history();
         }
         // Ctrl (⌘) + wheel zooms, like a browser (the thumbnails, on a folder page that shows
         // photos). Slint would scroll the page instead.
