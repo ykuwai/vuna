@@ -32,7 +32,6 @@ export global Selection {
     // 2 nothing is playing): see `selection::Blocked`.
     in-out property <int> playlist-block;
     in-out property <int> queue-block;
-    in-out property <int> favorite-block;
     // Goes up when the Delete key asks for the trash: the bar opens the question at its button.
     in-out property <int> trash-serial;
     // Whether the file is picked; `rev` is passed so the answer is asked for again.
@@ -360,10 +359,7 @@ export component SelectionBar inherits Rectangle {
         if what == 0 {
             return @tr("Photos can't go into a playlist");
         }
-        if what == 1 {
-            return @tr("Photos can't go into the queue");
-        }
-        return @tr("Photos can't be favorites");
+        return @tr("Photos can't go into the queue");
     }
     property <string> summary: Selection.videos > 0 && Selection.photos > 0
         ? @tr("{} videos and {} photos selected", Selection.videos, Selection.photos)
@@ -460,8 +456,6 @@ export component SelectionBar inherits Rectangle {
             icon: Icons.star-outline;
             text: @tr("Add to favorites");
             compact: root.compact;
-            enabled: Selection.favorite-block == 0;
-            why-not: root.why(Selection.favorite-block, 2);
             clicked => {
                 Selection.act("favorite", self.absolute-position.x, self.absolute-position.y);
             }

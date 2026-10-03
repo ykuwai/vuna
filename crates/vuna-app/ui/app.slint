@@ -259,6 +259,8 @@ export component AppWindow inherits Window {
     // The cards that have just left the page and are fading out (`PhotoSlot.ghost`).
     in property <[RecentItem]> photo-ghosts;
     in property <bool> library-photos;
+    // The page's cards are in justified rows (a folder, or favorites with photos).
+    in property <bool> page-justified;
     callback set-folder-kinds(int);
     // The folder page's grid is this wide and this much of it is in view: Rust answers with the
     // cards to draw (`photo-slots`).
@@ -690,6 +692,7 @@ export component AppWindow inherits Window {
         photo-ghosts: root.photo-ghosts;
         photo-section-height: root.photo-section-height;
         library-photos: root.library-photos;
+        page-justified: root.page-justified;
         set-kinds(k) => {
             root.set-folder-kinds(k);
         }

@@ -31,6 +31,8 @@ export component IconButton inherits Rectangle {
     in property <bool> active;
     in property <length> icon-size: 24px;
     in property <int> count;
+    // The icon's color (a lit star is yellow).
+    in property <color> tint: Theme.over-fg;
     // Which side of the button its tip opens on (see Tip.side).
     in property <int> tip-side: 1;
     // A button that cannot act now stays in place, dimmed, and swallows the click so it never
@@ -58,7 +60,7 @@ export component IconButton inherits Rectangle {
             source: root.icon;
             size: root.icon-size;
             y: (parent.height - root.icon-size) / 2;
-            colorize: Theme.over-fg;
+            colorize: root.tint;
         }
         if root.count > 0: Text {
             text: root.count;

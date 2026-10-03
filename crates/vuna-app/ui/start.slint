@@ -57,6 +57,7 @@ export component StartScreen inherits Rectangle {
     callback grid-viewport(length, length, length);
     // The Library page opened from the sidebar's photos entry.
     in property <bool> library-photos;
+    in property <bool> page-justified;
     in property <string> page-title;          // folder name on the Folder page
     in property <[RecentItem]> recent;
     in property <[RecentItem]> next-up;       // Home: the next episode of each series being watched
@@ -541,6 +542,20 @@ export component StartScreen inherits Rectangle {
                     page-videos: root.page-videos;
                     folder-count: root.page-folders.length;
                     page-loading: root.page-loading;
+                    kinds: root.folder-kinds;
+                    present: root.folder-present;
+                    justified: root.page-justified;
+                    photo-slots: root.photo-slots;
+                    photo-ghosts: root.photo-ghosts;
+                    photo-section-height: root.photo-section-height;
+                    view-top: flick.absolute-position.y;
+                    view-height: flick.height;
+                    set-kinds(k) => {
+                        root.set-kinds(k);
+                    }
+                    grid-viewport(w, above, h) => {
+                        root.grid-viewport(w, above, h);
+                    }
                     reorder-video(from, to) => {
                         root.reorder-video(from, to);
                     }

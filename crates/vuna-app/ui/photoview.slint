@@ -153,6 +153,9 @@ export global PhotoState {
     callback step(int);
     callback set-mode(int);
     callback copy;
+    // The photo on screen is a favorite (a filled star), and the star's click.
+    in property <bool> favorite;
+    callback toggle-favorite;
     callback reveal;
     callback open-external;
     callback fullscreen;
@@ -682,9 +685,10 @@ component PhotoView inherits Rectangle {
     tools := Rectangle {
         property <length> room: root.width - (root.overlay-mode ? 136px : 32px);
         property <bool> show-edit: Features.photo-edit && !PhotoState.video && !PhotoState.animated && !PhotoState.failed && PhotoState.has-image && self.room >= 48px;
-        property <bool> show-info: !PhotoState.video && (self.room >= (self.show-edit ? 88px : 48px) || PhotoInfoState.open);
-        property <bool> show-copy: !PhotoState.video && self.room >= 40px * ((self.show-edit ? 1 : 0) + (self.show-info ? 1 : 0) + 1) + 8px;
-        property <int> count: (self.show-edit ? 1 : 0) + (self.show-info ? 1 : 0) + (self.show-copy ? 1 : 0);
+        property <bool> show-star: !PhotoState.video && self.room >= (self.show-edit ? 88px : 48px);
+        property <bool> show-info: !PhotoState.video && (self.room >= 40px * ((self.show-edit ? 1 : 0) + (self.show-star ? 1 : 0) + 1) + 8px || PhotoInfoState.open);
+        property <bool> show-copy: !PhotoState.video && self.room >= 40px * ((self.show-edit ? 1 : 0) + (self.show-star ? 1 : 0) + (self.show-info ? 1 : 0) + 1) + 8px;
+        property <int> count: (self.show-edit ? 1 : 0) + (self.show-star ? 1 : 0) + (self.show-info ? 1 : 0) + (self.show-copy ? 1 : 0);
         out property <bool> hovered: tools-ta.has-hover;
         visible: self.count > 0 && (root.chrome || self.opacity > 0);
         x: root.overlay-mode ? tab-button.x - 8px - self.width : root.width - 16px - self.width;
@@ -728,6 +732,19 @@ component PhotoView inherits Rectangle {
                 tip-side: 0;
                 clicked => {
                     PhotoInfoState.toggle();
+                    root.focus-keys();
+                }
+            }
+            // The favorite star: filled and yellow while the photo is one.
+            if tools.show-star: IconButton {
+                icon: PhotoState.favorite ? Icons.star : Icons.star-outline;
+                icon-size: 22px;
+                tint: PhotoState.favorite ? Theme.star : Theme.over-fg;
+                label: PhotoState.favorite ? @tr("Remove from favorites") : @tr("Add to favorites");
+                key: KeyHints.photo-favorite;
+                tip-side: 0;
+                clicked => {
+                    PhotoState.toggle-favorite();
                     root.focus-keys();
                 }
             }

@@ -23,6 +23,7 @@ mod open;
 mod pages;
 mod palette;
 mod panel_order;
+mod photo_favorite;
 mod photo_info;
 mod photo_panel;
 mod photo_view;
@@ -193,6 +194,8 @@ pub struct App {
     photo_panel: photo_panel::PanelState,
     /// The info panel beside the viewer (see `app/photo_info.rs`).
     photo_info: photo_info::InfoState,
+    /// Whether the photo on screen is a favorite (see `app/photo_favorite.rs`).
+    photo_favorite: photo_favorite::State,
     /// What the viewer's threads call when a picture is ready: asks this window for a refresh.
     photo_wake: viewer::Wake,
     /// The folder whose photos are being scanned for the page, so a scan that the page has left
@@ -387,6 +390,7 @@ impl App {
                 let weak = ui.as_weak();
                 photo_info::InfoState::new(move || notify::tick(&weak))
             },
+            photo_favorite: photo_favorite::State::default(),
             photo_wake: {
                 let weak = ui.as_weak();
                 Arc::new(move || notify::tick(&weak))

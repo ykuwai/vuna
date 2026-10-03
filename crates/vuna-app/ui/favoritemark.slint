@@ -1,0 +1,20 @@
+// The small yellow star over the corner of a card whose file is a favorite (D-157): a dark
+// scrim like the length badge's, so it reads over any picture in both themes. The caller places
+// it (x, y) and shows it only for a favorite.
+
+import { Icon, Icons } from "icons.slint";
+import { Theme } from "theme.slint";
+
+export component FavoriteMark inherits Rectangle {
+    width: 20px;
+    height: 20px;
+    border-radius: Theme.radius-tiny;
+    background: Theme.over-badge;
+    Icon {
+        source: Icons.star;
+        size: 12px;
+        colorize: Theme.star;
+        x: (parent.width - self.width) / 2;
+        y: (parent.height - self.height) / 2;
+    }
+}

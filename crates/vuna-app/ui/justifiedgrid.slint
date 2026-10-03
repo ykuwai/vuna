@@ -12,6 +12,7 @@ import { Icon, Icons } from "icons.slint";
 import { PhotoSlot, RecentItem } from "types.slint";
 import { RecentCard } from "videocards.slint";
 import { FocusRing, PickCheck, PickRing, Selection, TileFocus } from "selection.slint";
+import { FavoriteMark } from "favoritemark.slint";
 import { Ease, Theme } from "theme.slint";
 import { Tip } from "tip.slint";
 import { ListFocus } from "intent.slint";
@@ -108,6 +109,11 @@ component PhotoTile inherits Rectangle {
             x: check.opacity > 0 ? 38px : 6px;
             y: 6px;
             text: root.item.badge;
+        }
+        // A favorite: a quiet star in the top right corner.
+        if root.item.favorite: FavoriteMark {
+            x: parent.width - self.width - 6px;
+            y: 6px;
         }
         PickRing {
             border-radius: Theme.radius-small;

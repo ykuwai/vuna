@@ -318,6 +318,7 @@ fn perform(app: &mut App, action: Action) {
             }
         }
         A::PhotoSlideshow => app.slideshow_toggle(),
+        A::PhotoFavorite => app.toggle_photo_favorite_current(),
         A::PhotoCopy => app.photo_copy(),
         A::PhotoOpenExternal => app.photo_open_external(),
         A::PhotoReveal => app.photo_reveal(),

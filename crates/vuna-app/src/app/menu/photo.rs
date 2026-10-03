@@ -29,6 +29,8 @@ pub(super) enum Surface {
 pub(super) struct Editing {
     pub edit: Option<String>,
     pub resize: bool,
+    /// The favorite row to offer (add or remove, as the photo stands), with the key it has.
+    pub star: Option<(MenuAction, String)>,
 }
 
 /// The rows of a photo's menu. The item that would open the photo is left out where it is
@@ -55,13 +57,19 @@ pub(super) fn photo_items(
         first.separator = !items.is_empty();
     }
     items.extend(tools);
-    let mut rows = vec![
-        item(MenuAction::RenameFile),
+    let mut rows = Vec::new();
+    if let Some((action, key)) = &editing.star {
+        rows.push(hinted(*action, key));
+        rows.push(after_line(MenuAction::RenameFile));
+    } else {
+        rows.push(item(MenuAction::RenameFile));
+    }
+    rows.extend([
         hinted(MenuAction::CopyImage, copy_hint),
         item(MenuAction::CopyName),
         item(MenuAction::CopyPath),
         item(MenuAction::Reveal),
-    ];
+    ]);
     // The first group of a menu has no divider above it.
     rows[0].separator = !items.is_empty();
     items.extend(rows);
@@ -138,7 +146,11 @@ impl App {
     }
 
     /// The rows of the menu opened on a photo.
-    pub(super) fn photo_menu_items(&self, surface: Surface) -> Vec<ContextItem> {
+    pub(super) fn photo_menu_items(
+        &self,
+        surface: Surface,
+        path: Option<&Path>,
+    ) -> Vec<ContextItem> {
         // The key is only for the viewer: a listing has no such shortcut.
         let hint = if surface == Surface::Tile {
             String::new()
@@ -151,6 +163,15 @@ impl App {
                 && self.editable_photo().is_some())
             .then(|| crate::keymap::key_label_compact(crate::keymap::Action::PhotoEdit)),
             resize: crate::edit_host::photo_export_available(),
+            star: path.map(|path| {
+                // The key is the viewer's; a listing has none.
+                let key = if surface == Surface::Tile {
+                    String::new()
+                } else {
+                    crate::keymap::key_label_compact(crate::keymap::Action::PhotoFavorite)
+                };
+                (self.photo_favorite_action(path), key)
+            }),
         };
         photo_items(surface, &hint, &editing)
     }
@@ -307,6 +328,7 @@ mod tests {
         let editing = Editing {
             edit: Some("E".into()),
             resize: true,
+            star: None,
         };
         let tab = photo_items(Surface::Tab, "", &editing);
         assert_eq!(actions(&tab)[..2], ["edit-photo", "resize-photo"]);
@@ -325,6 +347,27 @@ mod tests {
         // Switched off: neither row.
         let off = actions(&photo_items(Surface::Tab, "", &Editing::default()));
         assert!(!off.iter().any(|a| a == "edit-photo" || a == "resize-photo"));
+    }
+
+    #[test]
+    fn the_favorite_row_starts_the_file_group_and_says_which_way_it_goes() {
+        let star = |action| Editing {
+            star: Some((action, "S".into())),
+            ..Editing::default()
+        };
+        let tab = photo_items(Surface::Tab, "", &star(MenuAction::Favorite));
+        assert_eq!(actions(&tab)[..2], ["favorite", "rename-file"]);
+        assert_eq!(tab[0].hint, "S");
+        assert!(!tab[0].separator && tab[1].separator);
+        let tile = photo_items(Surface::Tile, "", &star(MenuAction::Unfavorite));
+        assert_eq!(
+            actions(&tile)[..4],
+            ["open-photo", "play-new-tab", "unfavorite", "rename-file"]
+        );
+        assert!(tile[2].separator);
+        // Without a star (no library) the menu is what it was.
+        let none = actions(&photo_items(Surface::Tab, "", &Editing::default()));
+        assert!(!none.contains(&"favorite".to_owned()));
     }
 
     #[test]

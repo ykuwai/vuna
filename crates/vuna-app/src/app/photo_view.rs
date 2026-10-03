@@ -1000,6 +1000,7 @@ impl App {
         };
         self.sync_photo_panel();
         self.sync_photo_info();
+        self.sync_photo_favorite();
         // A slideshow's dissolve is drawn frame by frame without the rest of the window's sync.
         let dissolving = self.front_session().is_some_and(Session::cross_fading);
         match wake {

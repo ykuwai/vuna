@@ -193,6 +193,8 @@ fn documented(mac: bool) -> Vec<Case> {
             Action::PhotoPanRight,
         ),
         case("k", NONE, PHOTO, Action::PhotoSlideshow),
+        // S is the favorite on a photo as on a video, as an action of its own for each scope.
+        case("s", NONE, PHOTO, Action::PhotoFavorite),
         case("c", NONE, PHOTO, Action::PhotoCopy),
         case("O", SHIFT, PHOTO, Action::PhotoOpenExternal),
         case("E", SHIFT, PHOTO, Action::PhotoReveal),
@@ -316,8 +318,7 @@ fn a_photo_tab_has_its_own_keys_and_none_of_the_videos() {
         press(&map, " ", NONE, &PHOTO, false),
         Class::Act(Action::PhotoNext)
     );
-    // Nothing of the player runs on a photo: no mute, no seek digits, no speed, no bookmark. S is
-    // the slideshow there, not the favourite.
+    // Nothing of the player runs on a photo: no mute, no seek digits, no speed, no bookmark.
     for text in ["m", "<", ">", "b", "a", ",", "."] {
         assert_eq!(
             press(&map, text, NONE, &PHOTO, false),

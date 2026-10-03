@@ -133,6 +133,10 @@ impl App {
                 .media_filter()
                 .effective(home.present, home.present_complete),
             Page::Folder(_) => self.media_filter(),
+            // What the favorites hold decides what the chip really shows (D-157).
+            Page::Favorites if home.page == self.page => {
+                self.requested_kinds().effective(home.favorite_kinds, true)
+            }
             _ => self.requested_kinds(),
         }
     }
@@ -142,6 +146,8 @@ impl App {
     pub fn folder_present(&self, home: &crate::home::HomeData) -> MediaKinds {
         match &self.page {
             Page::Folder(_) if home.page == self.page => home.present,
+            // The favorites page offers its chips by the same number.
+            Page::Favorites if home.page == self.page => home.favorite_kinds,
             _ => MediaKinds::NONE,
         }
     }
@@ -158,6 +164,7 @@ impl App {
     pub(super) fn kinds_for_new_page(&self, page: &Page) -> MediaKinds {
         match page {
             Page::Folder(_) => self.media_filter(),
+            Page::Favorites => MediaKinds::ALL_VISUAL,
             _ => MediaKinds::VIDEO,
         }
     }
@@ -210,6 +217,17 @@ impl App {
             return;
         };
         if self.active_media_kinds() == kinds {
+            return;
+        }
+        // The favorites page keeps its own choice, on its tab (D-157).
+        if self.page == Page::Favorites {
+            if let Some(tab) = self.browse.get_mut(self.active_browse) {
+                tab.set_kinds(kinds);
+            }
+            self.view.pending_scroll.set(Some(0.0));
+            self.stop_preview();
+            self.refresh_history();
+            self.sync();
             return;
         }
         crate::prefs::update(&self.prefs, |p| p.media_filter = kinds.bits());
@@ -306,11 +324,17 @@ impl App {
     /// keeps the pictures in view from being the first to be let go. Called when the grid
     /// reports a new window and when the page's cards were rebuilt.
     pub(crate) fn request_photo_thumbs(&self) {
+        // The Library page's favorites strip is a row of cards, not the grid: all of it is in view.
+        let strip = self.strip_photos();
         // Only a page that shows photos has any (a long list of videos is made of the same grid).
-        if !self.active_media_kinds().has_images() {
+        if !self.active_media_kinds().has_images() && strip.is_none() {
             return;
         }
-        let Some(range) = self.view.photos.borrow().range.clone() else {
+        let range = match strip {
+            Some(cards) => Some(0..cards),
+            None => self.view.photos.borrow().range.clone(),
+        };
+        let Some(range) = range else {
             return;
         };
         let plan = self.photo_requests(range);
@@ -319,6 +343,20 @@ impl App {
             .borrow_mut()
             .touch(plan.keep.iter().map(|p| p.as_path()));
         self.photo_thumbs.submit(plan.requests);
+    }
+
+    /// The Library page's favorites strip holds photos (D-157): how many cards it has.
+    pub(crate) fn strip_photos(&self) -> Option<usize> {
+        if self.page != Page::Library {
+            return None;
+        }
+        self.with_home(|h| {
+            (h.page == Page::Library
+                && h.page_videos
+                    .iter()
+                    .any(|e| e.kind == crate::photo::EntryKind::Photo))
+            .then_some(h.page_videos.len())
+        })
     }
 
     /// The page is not a photo page any more (another folder, or the photos were switched

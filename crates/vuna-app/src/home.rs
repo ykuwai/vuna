@@ -96,10 +96,11 @@ impl Page {
     /// The kinds of media the page that sidebar entry `nav` opens starts with: the photos
     /// entry (9) shows photos, every other one the videos (D-111).
     pub fn kinds_of_nav(nav: i32) -> MediaKinds {
-        if nav == 9 {
-            MediaKinds::IMAGE
-        } else {
-            MediaKinds::VIDEO
+        match nav {
+            9 => MediaKinds::IMAGE,
+            // The favorites hold both kinds (D-157).
+            3 => MediaKinds::ALL_VISUAL,
+            _ => MediaKinds::VIDEO,
         }
     }
 }
@@ -453,6 +454,10 @@ pub struct HomeData {
     pub playlist_covers: Vec<Vec<VideoEntry>>,
     /// Library page: how many favorites there are (`page_videos` holds only the newest).
     pub favorites_total: usize,
+    /// Every path a favorite is known at: the stars of the cards (D-157).
+    pub favorites: std::sync::Arc<crate::favorites::FavoritePaths>,
+    /// The Favorites page: the kinds the favorites hold, which decides the chips it offers.
+    pub favorite_kinds: MediaKinds,
     /// OS folders offered for the sidebar (Downloads, Desktop, Videos) that aren't saved yet:
     /// names only, nothing in them is read until the user picks one. Shown on an empty Home
     /// and in the sidebar's "add a folder" menu.
@@ -736,6 +741,7 @@ impl HomeData {
         let mut search = crate::search::SearchSummary::default();
         let (mut photo_todo, mut photo_dir) = (Vec::new(), PathBuf::new());
         let mut partial = None;
+        let mut favorite_kinds = MediaKinds::NONE;
         let page_videos = match page {
             Page::Home => Vec::new(),
             Page::History => {
@@ -754,18 +760,22 @@ impl HomeData {
                 listed.entries
             }
             Page::Folder(dir) => folder_videos(lib, dir, sort, &hidden),
-            Page::Favorites => known_entries(lib, lib.favorites(LIST_PAGE, 0).unwrap_or_default()),
+            Page::Favorites => {
+                let listed = crate::favorites::list(lib, kinds_asked, LIST_PAGE, &|p| {
+                    crate::volumes::auto_scan_allowed(p, &opted)
+                });
+                favorite_kinds = listed.present;
+                listed.entries
+            }
             Page::Playlist(id) => known_entries(lib, lib.playlist_items(*id).unwrap_or_default()),
             Page::Duplicates => Vec::new(),
             Page::Library => {
-                let favorites: Vec<_> = lib
-                    .favorites(LIST_PAGE, 0)
-                    .unwrap_or_default()
-                    .into_iter()
-                    .filter(|k| k.path.is_file())
-                    .collect();
-                favorites_total = favorites.len();
-                known_entries(lib, favorites.into_iter().take(LIBRARY_STRIP).collect())
+                // The strip lists videos and photos together (the photos scope shows folders).
+                let listed = crate::favorites::list(lib, MediaKinds::ALL_VISUAL, LIST_PAGE, &|p| {
+                    crate::volumes::auto_scan_allowed(p, &opted)
+                });
+                favorites_total = listed.total;
+                listed.entries.into_iter().take(LIBRARY_STRIP).collect()
             }
             Page::Search(query, filter) => {
                 let roots: Vec<PathBuf> = saved.iter().map(|(p, _)| p.clone()).collect();
@@ -847,6 +857,8 @@ impl HomeData {
             playlists,
             playlist_covers,
             favorites_total,
+            favorites: std::sync::Arc::new(crate::favorites::FavoritePaths::load(lib)),
+            favorite_kinds,
             suggested,
             page_videos,
             page_folders,
@@ -1349,6 +1361,8 @@ fn folder_entries(
         Some((files, total)) => (files, Some(total)),
         None => (crate::photo::scan::read_folder(dir, kinds), None),
     };
+    // A starred photo that was moved outside vuna is found again by its size and content.
+    crate::favorites::relink_in_folder(lib, &files.photos);
     let rows: Vec<crate::photo::scan::ImageFacts> = if partial.is_some() {
         let named: Vec<PathBuf> = files
             .photos
@@ -2536,5 +2550,82 @@ mod tests {
                 .iter()
                 .all(|e| e.media.is_none() && e.thumbnail.is_none())
         );
+    }
+
+    fn star(lib: &Library, n: u128, path: &Path, photo: bool) {
+        let id = MediaId::v1(5000 + n as u64, n);
+        if photo {
+            lib.remember_path_kind(vuna_library::StoredKind::Image, &id, path)
+                .unwrap();
+        } else {
+            lib.record_open(&id, path, "", None).unwrap();
+        }
+        lib.set_favorite(&id, true).unwrap();
+    }
+
+    #[test]
+    fn the_favorites_page_lists_photos_with_videos_and_offers_chips_only_for_both() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = canonical(tmp.path());
+        let lib = Library::open(&root.join("library.sqlite3")).unwrap();
+        let names = ["a.mp4", "b.jpg", "c.mp4", "d.png"];
+        for name in names {
+            std::fs::write(root.join(name), b"x").unwrap();
+        }
+        for (n, name) in names.iter().enumerate() {
+            star(&lib, n as u128, &root.join(name), !name.ends_with(".mp4"));
+        }
+        let load = |chip| HomeData::load(&lib, &Page::Favorites, FolderSort::Name, true, chip);
+        let all = load(MediaKinds::ALL_VISUAL);
+        let listed: Vec<String> = all.page_videos.iter().map(|e| file_name(&e.path)).collect();
+        assert_eq!(listed, ["d.png", "c.mp4", "b.jpg", "a.mp4"]);
+        assert_eq!(all.favorite_kinds, MediaKinds::ALL_VISUAL);
+        assert_eq!(
+            all.page_videos.iter().map(|e| e.kind).collect::<Vec<_>>(),
+            [
+                EntryKind::Photo,
+                EntryKind::Video,
+                EntryKind::Photo,
+                EntryKind::Video
+            ]
+        );
+        // A chip narrows the list; the chips themselves still see both kinds.
+        let photos = load(MediaKinds::IMAGE);
+        assert_eq!(photos.page_videos.len(), 2);
+        assert_eq!(photos.favorite_kinds, MediaKinds::ALL_VISUAL);
+        let videos = load(MediaKinds::VIDEO);
+        assert!(
+            videos
+                .page_videos
+                .iter()
+                .all(|e| e.kind == EntryKind::Video)
+        );
+        // The stars of the cards come from the paths.
+        assert!(all.favorites.has(&root.join("b.jpg")));
+        // The Library page's strip mixes them too, and counts both.
+        let library = HomeData::load(
+            &lib,
+            &Page::Library,
+            FolderSort::Name,
+            true,
+            MediaKinds::VIDEO,
+        );
+        assert_eq!(library.favorites_total, 4);
+        assert_eq!(library.page_videos.len(), 4);
+        // With only photos starred the page offers no chips.
+        for name in ["a.mp4", "c.mp4"] {
+            let id = lib.favorites_at(&root.join(name)).unwrap();
+            lib.set_favorite(&id[0], false).unwrap();
+        }
+        let only = load(MediaKinds::VIDEO);
+        assert_eq!(only.favorite_kinds, MediaKinds::IMAGE);
+        assert_eq!(only.page_videos.len(), 2);
+    }
+
+    #[test]
+    fn the_favorites_entry_opens_with_both_kinds() {
+        assert_eq!(Page::kinds_of_nav(3), MediaKinds::ALL_VISUAL);
+        assert_eq!(Page::kinds_of_nav(9), MediaKinds::IMAGE);
+        assert_eq!(Page::kinds_of_nav(1), MediaKinds::VIDEO);
     }
 }
