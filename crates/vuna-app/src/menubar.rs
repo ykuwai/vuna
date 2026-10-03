@@ -107,6 +107,7 @@ pub fn run(id: Id, pressed: Option<KeyChord>) {
             }
             Command::OpenSettings
             | Command::OpenShortcuts
+            | Command::OpenAbout
             | Command::OpenFolder
             | Command::Act(crate::keymap::Action::OpenFile) => {}
             _ => return,
@@ -138,6 +139,7 @@ fn run_direct(entry: &Entry, command: Command) {
                 ui.set_shortcuts_open(true);
             }
         }),
+        Command::OpenAbout => ui.set_about_open(true),
         Command::OpenFolder => with_app(entry, |app| app.add_folder_dialog()),
         Command::NewWindow => with_app(entry, |app| app.new_window()),
         Command::MainWindow => windows::raise(ui),

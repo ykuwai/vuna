@@ -24,6 +24,8 @@ pub enum Accent {
     Moss,
     Rose,
     Gold,
+    /// The video-site red.
+    Scarlet,
 }
 
 /// An sRGB color as `0xRRGGBB`.
@@ -31,13 +33,14 @@ pub type Rgb = u32;
 
 impl Accent {
     /// In the order Settings lists them: the default first.
-    pub const ALL: [Accent; 6] = [
+    pub const ALL: [Accent; 7] = [
         Accent::Moss,
         Accent::Iris,
         Accent::Tide,
         Accent::Ember,
         Accent::Rose,
         Accent::Gold,
+        Accent::Scarlet,
     ];
 
     /// Tone for dark theme surfaces and for everything drawn over video.
@@ -49,6 +52,7 @@ impl Accent {
             Accent::Moss => 0x6fd68e,
             Accent::Rose => 0xff6f98,
             Accent::Gold => 0xf0c24b,
+            Accent::Scarlet => 0xff2d2d,
         }
     }
 
@@ -62,6 +66,7 @@ impl Accent {
             Accent::Moss => 0x1c8446,
             Accent::Rose => 0xc62a5a,
             Accent::Gold => 0x9a6a00,
+            Accent::Scarlet => 0xe60000,
         }
     }
 }

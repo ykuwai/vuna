@@ -572,7 +572,7 @@ fn a_turned_off_key_does_nothing_and_an_added_key_works() {
 #[test]
 fn labels_follow_the_keymap() {
     let mut map = Keymap::new(false);
-    assert_eq!(map.label(Action::PlayPause), "k");
+    assert_eq!(map.label(Action::PlayPause), "K");
     assert_eq!(map.label(Action::CloseTab), "Ctrl + W");
     assert_eq!(map.label_compact(Action::CopyFrame), "Ctrl+C");
     map.set_chords(Action::Mute, vec![]);

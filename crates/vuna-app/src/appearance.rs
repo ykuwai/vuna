@@ -56,6 +56,7 @@ pub fn accent_name(a: vuna_core::Accent) -> &'static str {
         Accent::Moss => "Moss",
         Accent::Rose => "Rose",
         Accent::Gold => "Gold",
+        Accent::Scarlet => "Scarlet",
     }
 }
 

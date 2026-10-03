@@ -1,0 +1,105 @@
+// The About sheet (Help, About vuna): the name, the version, what the app is, its licence and the
+// credit for the software it is built on. The same sheet on every platform; the version is
+// handed in by Rust (it is Cargo's).
+
+import { Theme } from "theme.slint";
+import { Icons } from "icons.slint";
+import { RoundIconButton } from "buttons.slint";
+import { ModalSheet } from "modal.slint";
+import { TipState } from "tip.slint";
+
+export component AboutSheet inherits ModalSheet {
+    in property <string> version;
+    changed open => {
+        if self.open {
+            keys.focus();
+        } else {
+            TipState.hide();
+        }
+    }
+
+    card-width: 460px;
+    card-margin: 64px;
+    content-height: col.preferred-height;
+
+    keys := FocusScope {
+        focus-on-tab-navigation: false;
+        key-pressed(e) => {
+            if e.text == Key.Escape || e.text == Key.Return {
+                root.close();
+                return accept;
+            }
+            reject
+        }
+        col := VerticalLayout {
+            padding: 28px;
+            padding-top: 32px;
+            spacing: Theme.gap-m;
+            Image {
+                source: Icons.logo;
+                height: 72px;
+                image-fit: contain;
+            }
+            Text {
+                text: "vuna";
+                color: Theme.text;
+                font-size: Theme.font-heading;
+                font-weight: 700;
+                horizontal-alignment: center;
+            }
+            Text {
+                text: @tr("Version {}", root.version);
+                color: Theme.text-muted;
+                font-size: Theme.font-label;
+                horizontal-alignment: center;
+            }
+            Text {
+                text: @tr("A local player for the videos and photos on your computer, with a keyboard layout you already know.");
+                color: Theme.text-soft;
+                font-size: Theme.font-body;
+                wrap: word-wrap;
+                horizontal-alignment: center;
+            }
+            Rectangle {
+                height: Theme.gap-s;
+            }
+            Text {
+                text: @tr("License");
+                color: Theme.text;
+                font-size: Theme.font-lead;
+                font-weight: 700;
+            }
+            Text {
+                text: @tr("vuna is free software, licensed under the GNU General Public License, version 3 or later (GPL-3.0-or-later).");
+                color: Theme.text-soft;
+                font-size: Theme.font-label;
+                wrap: word-wrap;
+            }
+            Rectangle {
+                height: Theme.gap-xs;
+            }
+            Text {
+                text: @tr("Built with");
+                color: Theme.text;
+                font-size: Theme.font-lead;
+                font-weight: 700;
+            }
+            Text {
+                text: @tr("Videos are played by mpv (libmpv), and FFmpeg cuts them without re-encoding. The window is drawn with Slint, the icons come from Material Symbols (Apache License 2.0) and the lettering uses Inter (SIL Open Font License 1.1). Each belongs to its authors and is used under its own license.");
+                color: Theme.text-soft;
+                font-size: Theme.font-label;
+                wrap: word-wrap;
+            }
+        }
+        RoundIconButton {
+            x: parent.width - self.width - 12px;
+            y: 12px;
+            icon: Icons.close;
+            tip: @tr("Close");
+            key: "Esc";
+            clicked => {
+                root.close();
+            }
+        }
+    }
+}
