@@ -305,16 +305,16 @@ fn perform(app: &mut App, action: Action) {
         A::PhotoZoomIn => app.photo_zoom_key(1),
         A::PhotoZoomOut => app.photo_zoom_key(-1),
         A::PhotoFit => app.photo_set_mode(0),
-        A::PhotoActual => app.photo_set_mode(2),
         A::PhotoFill => app.photo_set_mode(1),
         A::PhotoPanUp => app.photo_pan_key(0.0, -1.0),
         A::PhotoPanDown => app.photo_pan_key(0.0, 1.0),
         A::PhotoPanLeft => app.photo_pan_key(-1.0, 0.0),
         A::PhotoPanRight => app.photo_pan_key(1.0, 0.0),
-        // While a slideshow is on, K pauses it; otherwise it plays or pauses an animation.
+        // Animations always play; the action stays for a key the user gives it. On a video's
+        // poster it plays the video.
         A::PhotoPlay => {
             if !app.viewer_play_video() {
-                app.photo_play_key()
+                app.photo_toggle_play()
             }
         }
         A::PhotoSlideshow => app.slideshow_toggle(),
@@ -378,6 +378,8 @@ fn perform(app: &mut App, action: Action) {
         A::EditToggle => app.video_edit_toggle(),
         A::EditSplit => app.video_edit_key(EditKey::Split),
         A::EditRemove => app.video_edit_key(EditKey::Remove),
+        A::EditKeepOnly => app.video_edit_key(EditKey::KeepOnly),
+        A::EditInvert => app.video_edit_key(EditKey::Invert),
         A::EditStartHere => app.video_edit_key(EditKey::StartHere),
         A::EditEndHere => app.video_edit_key(EditKey::EndHere),
         A::EditKeyframePrev => app.video_edit_key(EditKey::KeyframePrev),

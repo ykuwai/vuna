@@ -408,8 +408,7 @@ pub(super) fn home_pages(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     on!(app, ui.on_sort_folder, |a, i| if let Some(i) = idx(i) {
         a.set_folder_sort(i);
     });
-    on!(app, ui.on_toggle_folder_shuffle, |a| a
-        .toggle_folder_shuffle());
+    on!(app, ui.on_toggle_folder_shuffle, |a| a.shuffle_folder());
     on!(app, ui.on_toggle_include_subfolders, |a| {
         let on = !a.on_flat_page();
         a.set_include_subfolders(on);

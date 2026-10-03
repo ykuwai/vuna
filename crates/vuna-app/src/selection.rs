@@ -13,7 +13,7 @@
 //! shown, with how much of it is in view (`visible`: the cards folded away as "not interested"
 //! take part only while their fold is open).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 /// What a picked card is: the bar counts the two apart and offers what fits them.
@@ -27,6 +27,15 @@ pub enum Kind {
 pub trait Listed {
     fn path(&self) -> &Path;
     fn kind(&self) -> Kind;
+}
+
+impl<T: Listed + ?Sized> Listed for &T {
+    fn path(&self) -> &Path {
+        (**self).path()
+    }
+    fn kind(&self) -> Kind {
+        (**self).kind()
+    }
 }
 
 impl Listed for crate::home::VideoEntry {
@@ -65,6 +74,11 @@ impl Selection {
     /// How many videos and how many photos are picked.
     pub fn counts(&self) -> (usize, usize) {
         (self.videos, self.picked.len() - self.videos)
+    }
+
+    /// The picked files, in no particular order.
+    pub fn paths(&self) -> Vec<PathBuf> {
+        self.picked.keys().cloned().collect()
     }
 
     pub fn contains(&self, path: &Path) -> bool {
@@ -207,15 +221,27 @@ impl Selection {
         true
     }
 
-    /// The picked files in the order the list shows them.
+    /// The picked files in the order the list shows them. A file that is in the list twice
+    /// (Home shows a video in its folder and among the recent ones) comes once.
     pub fn ordered<T: Listed>(&self, list: &[T]) -> Vec<(PathBuf, Kind)> {
+        let mut seen: HashSet<&Path> = HashSet::with_capacity(self.picked.len());
         list.iter()
             .filter_map(|e| {
                 let k = self.picked.get(e.path())?;
-                Some((e.path().to_path_buf(), *k))
+                seen.insert(e.path()).then(|| (e.path().to_path_buf(), *k))
             })
             .collect()
     }
+}
+
+/// The cards in view of several lists laid one after the other (Home's rows): of each list only
+/// the first `visible` cards, the ones drawn. The cards folded away by a strip's row limit are
+/// not in view, so "select all" and a span never pick what cannot be seen.
+pub fn in_view<'a, T>(lists: &[(&'a [T], usize)]) -> Vec<&'a T> {
+    lists
+        .iter()
+        .flat_map(|(list, visible)| list[..(*visible).min(list.len())].iter())
+        .collect()
 }
 
 /// Why a button of the bar cannot be used for what is picked.
@@ -235,17 +261,32 @@ pub struct Offer {
     pub favorite: Option<Blocked>,
     /// The trash takes videos and photos alike; files that cannot go are refused when asked.
     pub trash: Option<Blocked>,
+    /// "Remove from history" is offered only when something picked is in the history (it is
+    /// never a faded button: a card that was never watched has nothing to remove).
+    pub history: bool,
 }
 
-/// The bar's buttons for `videos` videos and `photos` photos picked, with a player open or not.
-pub fn offer(videos: usize, photos: usize, playing: bool) -> Offer {
+/// The bar's buttons for `videos` videos and `photos` photos picked, `in_history` of them in the
+/// watch history, with a player open or not.
+pub fn offer(videos: usize, photos: usize, playing: bool, in_history: usize) -> Offer {
     let video_only = (videos == 0 && photos > 0).then_some(Blocked::PhotosOnly);
     Offer {
         playlist: video_only,
         queue: video_only.or((!playing).then_some(Blocked::NothingPlaying)),
         favorite: video_only,
         trash: None,
+        history: in_history > 0,
     }
+}
+
+/// The picked files that have a history entry, in the order picked. Cards that are not history
+/// items (the next episodes, files never watched, photos nobody viewed) never appear.
+pub fn in_history(picked: &[(PathBuf, Kind)], history: &HashSet<PathBuf>) -> Vec<PathBuf> {
+    picked
+        .iter()
+        .filter(|(p, _)| history.contains(p))
+        .map(|(p, _)| p.clone())
+        .collect()
 }
 
 /// What a move to the trash would do with the picked files, decided when it is confirmed.
@@ -542,21 +583,90 @@ mod tests {
 
     #[test]
     fn the_bar_offers_what_fits_the_kinds_picked() {
-        let both = offer(3, 2, true);
+        let both = offer(3, 2, true, 0);
         assert_eq!(both.playlist, None);
         assert_eq!(both.queue, None);
         assert_eq!(both.favorite, None);
         assert_eq!(both.trash, None);
-        let photos = offer(0, 4, true);
+        let photos = offer(0, 4, true, 0);
         assert_eq!(photos.playlist, Some(Blocked::PhotosOnly));
         assert_eq!(photos.queue, Some(Blocked::PhotosOnly));
         assert_eq!(photos.favorite, Some(Blocked::PhotosOnly));
         assert_eq!(photos.trash, None);
-        let idle = offer(2, 0, false);
+        let idle = offer(2, 0, false, 0);
         assert_eq!(idle.queue, Some(Blocked::NothingPlaying));
         assert_eq!(idle.playlist, None);
         // Photos only and nothing playing: the kind is the reason that matters.
-        assert_eq!(offer(0, 1, false).queue, Some(Blocked::PhotosOnly));
+        assert_eq!(offer(0, 1, false, 0).queue, Some(Blocked::PhotosOnly));
+    }
+
+    #[test]
+    fn the_history_button_needs_one_picked_card_in_the_history() {
+        assert!(!offer(3, 0, true, 0).history);
+        assert!(offer(3, 0, true, 1).history);
+        // Photos that were viewed can be in it as well; the other buttons do not change.
+        let photos = offer(0, 2, true, 2);
+        assert!(photos.history);
+        assert_eq!(photos.playlist, Some(Blocked::PhotosOnly));
+        assert_eq!(photos.trash, None);
+    }
+
+    #[test]
+    fn a_mixed_pick_removes_only_what_has_a_history_entry() {
+        // Two watched videos, one never watched, one next episode, one photo nobody viewed.
+        let picked = vec![
+            (PathBuf::from("/s/ep1.mkv"), Kind::Video),
+            (PathBuf::from("/s/ep2.mkv"), Kind::Video),
+            (PathBuf::from("/s/ep3.mkv"), Kind::Video),
+            (PathBuf::from("/s/next.mkv"), Kind::Video),
+            (PathBuf::from("/p/a.jpg"), Kind::Photo),
+        ];
+        let history: HashSet<PathBuf> = ["/s/ep1.mkv", "/s/ep2.mkv", "/elsewhere.mkv"]
+            .iter()
+            .map(PathBuf::from)
+            .collect();
+        let gone = in_history(&picked, &history);
+        assert_eq!(
+            gone,
+            [PathBuf::from("/s/ep1.mkv"), PathBuf::from("/s/ep2.mkv")]
+        );
+        // The other buttons still see all five.
+        let (videos, photos) = videos_of(&picked);
+        assert_eq!((videos.len(), photos), (4, 1));
+        assert!(offer(videos.len(), photos, true, gone.len()).history);
+        // Nothing watched among them: no button.
+        assert!(in_history(&picked, &HashSet::new()).is_empty());
+        assert!(!offer(4, 1, true, 0).history);
+    }
+
+    #[test]
+    fn the_cards_of_several_rows_in_view_leave_out_what_the_strip_folds_away() {
+        let recent = list("vvvvvv");
+        let next = list("vvvv");
+        let folder = list("vv");
+        // The recent row shows 4 of 6 and the next episodes 2 of 4; the folder row all of it.
+        let seen = in_view(&[(&recent[..], 4), (&next[..], 2), (&folder[..], usize::MAX)]);
+        assert_eq!(seen.len(), 8);
+        let mut s = Selection::default();
+        s.all(&seen, seen.len());
+        assert_eq!(s.len(), 4, "the lists share paths here, as Home's rows do");
+        // A file in two rows is picked once and listed once.
+        let shown_twice: Vec<&Card> = recent.iter().take(2).chain(recent.iter().take(3)).collect();
+        let mut t = Selection::default();
+        t.all(&shown_twice, shown_twice.len());
+        assert_eq!(t.len(), 3);
+        assert_eq!(t.ordered(&shown_twice).len(), 3);
+        // A span runs inside the row that was clicked.
+        let mut u = Selection::default();
+        u.toggle(&next, 0);
+        u.extend(&next, 2, 1);
+        assert_eq!(names(&u, &next), [0, 1]);
+        u.extend(&next, 2, 3);
+        assert_eq!(
+            names(&u, &next),
+            [0, 1],
+            "a card the strip folds away cannot be reached"
+        );
     }
 
     #[test]

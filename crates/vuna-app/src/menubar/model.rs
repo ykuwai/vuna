@@ -51,10 +51,18 @@ pub enum Id {
     NextTab,
     PrevTab,
     Shortcuts,
+    CopyPath,
+    VideoUndo,
+    VideoRedo,
+    TabsTop,
+    TabsLeft,
+    ThumbLarger,
+    ThumbSmaller,
+    ThumbUsual,
 }
 
 impl Id {
-    pub const ALL: [Id; 39] = [
+    pub const ALL: [Id; 47] = [
         Id::Settings,
         Id::Quit,
         Id::NewWindow,
@@ -94,6 +102,14 @@ impl Id {
         Id::NextTab,
         Id::PrevTab,
         Id::Shortcuts,
+        Id::CopyPath,
+        Id::VideoUndo,
+        Id::VideoRedo,
+        Id::TabsTop,
+        Id::TabsLeft,
+        Id::ThumbLarger,
+        Id::ThumbSmaller,
+        Id::ThumbUsual,
     ];
 
     /// The id muda carries and the logs show.
@@ -138,11 +154,56 @@ impl Id {
             Id::NextTab => "window-next-tab",
             Id::PrevTab => "window-prev-tab",
             Id::Shortcuts => "help-shortcuts",
+            Id::CopyPath => "edit-copy-path",
+            Id::VideoUndo => "edit-video-undo",
+            Id::VideoRedo => "edit-video-redo",
+            Id::TabsTop => "view-tabs-top",
+            Id::TabsLeft => "view-tabs-left",
+            Id::ThumbLarger => "view-thumbs-larger",
+            Id::ThumbSmaller => "view-thumbs-smaller",
+            Id::ThumbUsual => "view-thumbs-usual",
+        }
+    }
+
+    /// Where the item is shown. Text editing belongs to the system's own menu (the popup takes
+    /// the keyboard from the text field, so those items would reach nothing there), and the
+    /// video editor's undo and redo have no place in a native Edit menu that is the text's.
+    pub fn surface(self) -> Surface {
+        match self {
+            Id::Undo
+            | Id::Redo
+            | Id::Cut
+            | Id::Copy
+            | Id::Paste
+            | Id::SelectAll
+            | Id::MainWindow => Surface::Native,
+            Id::VideoUndo | Id::VideoRedo => Surface::Popup,
+            _ => Surface::Both,
         }
     }
 
     pub fn from_str(s: &str) -> Option<Id> {
         Id::ALL.into_iter().find(|id| id.as_str() == s)
+    }
+
+    /// The text key in the popup, where the words are not the Mac's (no Finder, no Zoom) and
+    /// the checked items of a pair are named for what they do.
+    pub fn popup_label_key(self, st: &State) -> &'static str {
+        match self {
+            Id::Reveal => "file-reveal-other",
+            Id::ZoomWindow if st.maximized => "window-restore",
+            Id::ZoomWindow => "window-maximize",
+            other => other.label_key(st),
+        }
+    }
+
+    /// Every key the popup can ask for beyond `label_key`'s.
+    fn popup_label_keys(self) -> Vec<&'static str> {
+        match self {
+            Id::Reveal => vec!["file-reveal-other"],
+            Id::ZoomWindow => vec!["window-restore", "window-maximize"],
+            _ => Vec::new(),
+        }
     }
 
     /// The key of the item's text in `MenuStrings.text`, which can follow the state (Play or
@@ -164,6 +225,20 @@ impl Id {
             Id::Fullscreen => vec!["view-enter-fullscreen", "view-exit-fullscreen"],
             other => vec![other.as_str()],
         }
+    }
+}
+
+/// Which menu an item is in: the macOS menu bar, the popup of the logo (Windows, Linux), or both.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum Surface {
+    Native,
+    Popup,
+    Both,
+}
+
+impl Surface {
+    pub fn includes(self, wanted: Surface) -> bool {
+        self == Surface::Both || self == wanted
     }
 }
 
@@ -210,6 +285,11 @@ pub enum Command {
     /// The window's own maximize and restore.
     ZoomWindow,
     Edit(EditOp),
+    /// The tabs in the column at the left (`true`) or in the strip on top.
+    TabsLeft(bool),
+    /// The thumbnails of the folder pages one step larger (+1) or smaller (-1), or the usual
+    /// size (0).
+    Thumbs(i32),
     Quit,
 }
 
@@ -255,6 +335,14 @@ pub fn command(id: Id) -> Command {
         Id::NextTab => Command::Act(A::TabNext),
         Id::PrevTab => Command::Act(A::TabPrev),
         Id::Shortcuts => Command::OpenShortcuts,
+        Id::CopyPath => Command::Act(A::CopyPath),
+        Id::VideoUndo => Command::Act(A::EditUndo),
+        Id::VideoRedo => Command::Act(A::EditRedo),
+        Id::TabsTop => Command::TabsLeft(false),
+        Id::TabsLeft => Command::TabsLeft(true),
+        Id::ThumbLarger => Command::Thumbs(1),
+        Id::ThumbSmaller => Command::Thumbs(-1),
+        Id::ThumbUsual => Command::Thumbs(0),
     }
 }
 
@@ -365,10 +453,15 @@ pub fn menus() -> Vec<Menu> {
                 E(Id::Undo),
                 E(Id::Redo),
                 S,
+                E(Id::VideoUndo),
+                E(Id::VideoRedo),
+                S,
                 E(Id::Cut),
                 E(Id::Copy),
                 E(Id::Paste),
                 E(Id::SelectAll),
+                S,
+                E(Id::CopyPath),
             ],
         ),
         menu(
@@ -383,6 +476,13 @@ pub fn menus() -> Vec<Menu> {
                 S,
                 E(Id::Sidebar),
                 E(Id::Theme),
+                S,
+                E(Id::TabsTop),
+                E(Id::TabsLeft),
+                S,
+                E(Id::ThumbLarger),
+                E(Id::ThumbSmaller),
+                E(Id::ThumbUsual),
             ],
         ),
         menu(
@@ -426,6 +526,34 @@ pub fn menus() -> Vec<Menu> {
     ]
 }
 
+/// The menus as one surface shows them: items of the other surface and the system's own
+/// (`Native`) ones left out for the popup, and the lines tidied so none leads, ends or doubles.
+/// A menu left with nothing is dropped.
+pub fn menus_for(surface: Surface) -> Vec<Menu> {
+    menus()
+        .into_iter()
+        .filter_map(|mut menu| {
+            menu.items.retain(|item| match item {
+                Item::Entry(id) => id.surface().includes(surface),
+                Item::Native(_) => surface == Surface::Native,
+                Item::Separator => true,
+            });
+            let mut tidy: Vec<Item> = Vec::new();
+            for item in menu.items {
+                if item == Item::Separator && tidy.last().is_none_or(|l| *l == Item::Separator) {
+                    continue;
+                }
+                tidy.push(item);
+            }
+            while tidy.last() == Some(&Item::Separator) {
+                tidy.pop();
+            }
+            menu.items = tidy;
+            (!menu.items.is_empty()).then_some(menu)
+        })
+        .collect()
+}
+
 /// What the items' text and enabled state depend on.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub struct State {
@@ -438,6 +566,12 @@ pub struct State {
     pub fullscreen: bool,
     /// No video plays (or none is open).
     pub paused: bool,
+    /// The window is maximized (the popup says Restore instead of Maximize).
+    pub maximized: bool,
+    /// The tabs are in the column at the left.
+    pub tabs_left: bool,
+    /// A folder page that shows photos is in front: the thumbnail size applies.
+    pub thumbs: bool,
 }
 
 /// Whether the item can be chosen now. With no window open only what brings one back (or
@@ -455,6 +589,8 @@ pub fn enabled(id: Id, st: &State) -> bool {
         Command::Act(action) => window && action.applies(&st.ctx),
         Command::Reveal => window && st.has_path,
         Command::Minimize | Command::ZoomWindow | Command::Edit(_) => window,
+        Command::TabsLeft(_) => window,
+        Command::Thumbs(_) => window && st.thumbs,
     }
 }
 
@@ -572,7 +708,10 @@ pub fn label_keys() -> Vec<&'static str> {
         keys.extend(menu.title);
         for item in menu.items {
             match item {
-                Item::Entry(id) => keys.extend(id.label_keys()),
+                Item::Entry(id) => {
+                    keys.extend(id.label_keys());
+                    keys.extend(id.popup_label_keys());
+                }
                 Item::Native(n) => keys.push(n.label_key()),
                 Item::Separator => {}
             }

@@ -10,7 +10,50 @@ export global SortNames {
             : index == 3 ? @tr("Longest")
             : index == 5 ? @tr("Shuffle")
             : index == 6 ? @tr("Date taken")
+            : index == 7 ? @tr("Name Z to A")
+            : index == 8 ? @tr("Smallest")
+            : index == 9 ? @tr("Shortest")
+            : index == 10 ? @tr("Date taken, oldest first")
             : @tr("Oldest");
+    }
+
+    // The order menu of a folder page lists criteria, not orders. A criterion is named by
+    // the index of its order when it is first picked (0 name, 1 date, 2 size, 3 length, 6 date
+    // taken); the other direction of it has the indices 7, 4, 8, 9 and 10.
+    public pure function key-of(index: int) -> int {
+        return index == 7 ? 0
+            : index == 4 ? 1
+            : index == 8 ? 2
+            : index == 9 ? 3
+            : index == 10 ? 6
+            : index;
+    }
+
+    // The order of criterion `key` to show and send: the one in effect if it is of that
+    // criterion (so a click turns it round), else the one it starts with.
+    public pure function row-order(key: int, current: int) -> int {
+        return key-of(current) == key ? current : key;
+    }
+
+    // Runs A to Z, smallest to largest, oldest to newest.
+    public pure function ascending(index: int) -> bool {
+        return index == 0 || index == 4 || index == 8 || index == 9 || index == 10;
+    }
+
+    // The words of an order in the folder page's toolbar and menu. They always say which way it
+    // runs; the arrow beside them says it again.
+    public pure function order-label(index: int) -> string {
+        return index == 0 ? @tr("Name A to Z")
+            : index == 7 ? @tr("Name Z to A")
+            : index == 1 ? @tr("Newest")
+            : index == 4 ? @tr("Oldest")
+            : index == 2 ? @tr("Largest")
+            : index == 8 ? @tr("Smallest")
+            : index == 3 ? @tr("Longest")
+            : index == 9 ? @tr("Shortest")
+            : index == 6 ? @tr("Date taken, newest first")
+            : index == 10 ? @tr("Date taken, oldest first")
+            : @tr("Shuffle");
     }
 }
 

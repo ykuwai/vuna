@@ -266,12 +266,21 @@ impl App {
         crate::view::photo_grid::push_layout(self);
     }
 
-    /// The names under the photos were switched: the rows are laid out again.
+    /// Whether the cards of a folder page whose folder holds `present` carry their names under
+    /// the picture. One rule for videos and photos: the setting says so, or else the
+    /// folder has no photos to be alike (a folder of videos has always shown them). When not,
+    /// each card shows its name over its picture while it is pointed at.
+    pub fn names_under(&self, present: MediaKinds) -> bool {
+        crate::view::photo_grid::names_under(self.photo_names(), present)
+    }
+
+    /// The names under the cards were switched: the rows are laid out again.
     fn relayout_photos(&self) {
         let items = self.with_home(|home| {
             let hidden = home.page_videos.iter().filter(|e| e.not_interested).count();
             let shown = home.page_videos.len() - hidden;
-            crate::view::photo_grid::layout_items(&home.page_videos, shown, self.photo_names())
+            let names = self.names_under(self.folder_present(home));
+            crate::view::photo_grid::layout_items(&home.page_videos, shown, names)
         });
         self.sync_thumb_scale();
         crate::view::photo_grid::set_items(self, &self.ui(), items);

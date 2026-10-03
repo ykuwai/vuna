@@ -190,6 +190,13 @@ pub fn key_of(path: &Path) -> PhotoKey {
 /// How often the tiles are moved while they glide.
 const FRAME: Duration = Duration::from_millis(16);
 
+/// Whether the cards of a folder page carry their names under the picture, for the setting and
+/// the kinds its folder holds. The setting governs videos and photos alike. A folder
+/// without photos has none to be alike, and a folder of videos has always shown the titles.
+pub fn names_under(setting: bool, present: crate::folder::MediaKinds) -> bool {
+    setting || !present.has_images()
+}
+
 /// The cards of a folder page's list as the layout sees them: the picture's shape, and what hangs
 /// under it. `shown` is how many of the list's first cards are in the grid (the ones marked
 /// not interested are folded away after them). A card is ready once its picture's shape is known
@@ -205,7 +212,7 @@ pub fn layout_items(entries: &[VideoEntry], shown: usize, names: bool) -> Vec<En
                     Item::photo(e.photo.width, e.photo.height, names),
                     e.photo.width > 0 && e.photo.height > 0,
                 ),
-                EntryKind::Video => (Item::video(e.aspect), e.aspect.is_some()),
+                EntryKind::Video => (Item::video_with(e.aspect, names), e.aspect.is_some()),
             };
             Entry {
                 key: key_of(&e.path),
@@ -268,6 +275,8 @@ pub(crate) fn push_layout(app: &App) {
         }
         _ => {}
     }
+    drop(view);
+    super::return_focus::apply(app);
 }
 
 /// The window's model of tiles made to be `frame`'s lanes, changing as few rows as it can so the
@@ -822,6 +831,29 @@ mod tests {
         assert!((items[0].item.aspect - 0.5625).abs() < 1e-6 && items[0].item.video);
         assert!((items[1].item.aspect - 0.75).abs() < 1e-6 && !items[1].item.video);
         assert!(items[1].item.below > 0.0, "names on: room for the name");
+    }
+
+    #[test]
+    fn names_follow_one_rule_for_videos_and_photos() {
+        use crate::folder::MediaKinds;
+        let video = entry("v.mp4", EntryKind::Video);
+        let mut photo = entry("p.jpg", EntryKind::Photo);
+        photo.photo.width = 300;
+        photo.photo.height = 200;
+        let cards = [video, photo];
+        let mixed = MediaKinds::ALL_VISUAL;
+        // Off, in a folder with both: neither kind has anything under its picture.
+        let off = layout_items(&cards, 2, names_under(false, mixed));
+        assert_eq!((off[0].item.below, off[1].item.below), (0.0, 0.0));
+        // On: both have room for the name.
+        let on = layout_items(&cards, 2, names_under(true, mixed));
+        assert!(on[0].item.below > 0.0 && on[1].item.below > 0.0);
+        // A folder of videos alone shows the titles, whatever the setting says.
+        assert!(names_under(false, MediaKinds::VIDEO));
+        assert!(!names_under(false, MediaKinds::IMAGE));
+        assert!(names_under(true, MediaKinds::IMAGE));
+        // Before the folder was read nothing is listed, and nothing is decided by it.
+        assert!(names_under(false, MediaKinds::NONE));
     }
 
     #[test]

@@ -20,7 +20,7 @@ import { SearchPage } from "searchpage.slint";
 import { RoundIconButton } from "buttons.slint";
 import { Scrollbar } from "scrollbar.slint";
 import { ScrollKeys } from "scrollkeys.slint";
-import { Selection, SelectionBar } from "selection.slint";
+import { Selection, SelectionBar, UndoToast } from "selection.slint";
 
 export component StartScreen inherits Rectangle {
     in-out property <int> page;               // 0 Home, 1 History, 2 Folder, 3 Favorites, 4 Playlist, 5 Library, 6 Search, 7 Duplicates
@@ -41,6 +41,7 @@ export component StartScreen inherits Rectangle {
     callback toggle-photo-names;
     // The folder page that lists the folders below too (D-132): see FolderPage.
     in property <bool> include-subfolders;
+    in property <bool> can-include-subfolders;
     in property <int> flat-state;
     in property <int> flat-count;
     in property <int> flat-limit;
@@ -185,9 +186,15 @@ export component StartScreen inherits Rectangle {
         root.restore();
         root.restoring = true;
     }
+    // The place asked for, before the content is known to be tall enough: not held back by what
+    // has been laid out so far, which would show the top of the page for a moment. The timer
+    // below puts it inside the page for good.
+    function restore-early() {
+        flick.content-y = min(0px, root.restore-y);
+    }
     init => {
         if root.restore-serial > 0 {
-            root.restore();
+            root.restore-early();
             root.restoring = true;
         }
     }
@@ -236,11 +243,22 @@ export component StartScreen inherits Rectangle {
             interactive: false;
             content-height: page-col.preferred-height;
             animate content-y { duration: root.gliding ? 180ms : 0ms; easing: Ease.standard; }
+            // While a page that was put back is waiting for its content, the place asked for is
+            // taken again as soon as the content is tall enough, not a moment later: the page
+            // never shows its top first and then jumps.
             changed viewport-height => {
-                root.keep-in-range();
+                if root.restoring {
+                    root.restore-early();
+                } else {
+                    root.keep-in-range();
+                }
             }
             changed height => {
-                root.keep-in-range();
+                if root.restoring {
+                    root.restore-early();
+                } else {
+                    root.keep-in-range();
+                }
             }
             page-col := VerticalLayout {
                 padding: 28px;
@@ -269,10 +287,15 @@ export component StartScreen inherits Rectangle {
                         overflow: elide;
                     }
                     // History: a quiet "clear all", confirmed in place.
-                    if root.page == 1 && root.page-videos.length > 0 && !root.confirm-clear: LinkButton {
-                        text: @tr("Clear all history");
-                        clicked => {
-                            root.confirm-clear = true;
+                    // In a layout of its own so it sits level with the heading, not at the top of the
+                    // row, where its height (shorter than the row's) would leave it.
+                    if root.page == 1 && root.page-videos.length > 0 && !root.confirm-clear: VerticalLayout {
+                        alignment: center;
+                        LinkButton {
+                            text: @tr("Clear all history");
+                            clicked => {
+                                root.confirm-clear = true;
+                            }
                         }
                     }
                     if root.page == 1 && root.confirm-clear: HorizontalLayout {
@@ -472,6 +495,7 @@ export component StartScreen inherits Rectangle {
                         root.toggle-photo-names();
                     }
                     include-subfolders: root.include-subfolders;
+                    can-include-subfolders: root.can-include-subfolders;
                     flat-state: root.flat-state;
                     flat-count: root.flat-count;
                     flat-limit: root.flat-limit;
@@ -589,6 +613,13 @@ export component StartScreen inherits Rectangle {
         visible: self.opacity > 0;
     }
 
+    // How many entries left the history, with "undo" for a few seconds.
+    UndoToast {
+        x: (root.width - self.width) / 2;
+        y: self.open ? root.height - self.height - 16px - (selection-bar.up ? 62px : 0px) : root.height + 12px;
+        animate y { duration: Theme.hover; easing: Ease.decelerate; }
+    }
+
     // The duplicates page's confirmation, over the whole page.
     if root.page == 7 && DupeState.confirm-open: DupeConfirm {
         width: root.width;
@@ -604,8 +635,9 @@ export component StartScreen inherits Rectangle {
     if root.page == 2 && FilterState.folder-sort-open: FolderSortOverlay {
         width: root.width;
         height: root.height;
-        current: root.folder-base-sort;
-        options: root.folder-kinds == 1 ? [0, 1, 4, 2, 3] : root.folder-kinds == 2 ? [0, 1, 4, 2, 6] : [0, 1, 4, 2, 3, 6];
+        // No row is marked while Shuffle is on.
+        current: root.folder-sort == 5 ? -1 : root.folder-base-sort;
+        options: root.folder-kinds == 1 ? [0, 1, 2, 3] : root.folder-kinds == 2 ? [0, 1, 2, 6] : [0, 1, 2, 3, 6];
         picked(i) => {
             root.sort-folder(i);
         }

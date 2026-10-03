@@ -3,10 +3,16 @@
 //! copy the paths, show them in the file manager, move them to the OS trash.
 //!
 //! The pages whose cards can be picked are the folder pages (photos and videos), History,
-//! Favorites, a playlist and the search results: their cards are the page's grid
-//! (`Section::PageGrid`, `home.page_videos`, in the order shown). Picking belongs to the page in
-//! front: it is let go when the page or the tab changes, and a file that leaves the page drops
-//! out by itself.
+//! Favorites, a playlist, the search results, Home and the Library page. A listing's cards are
+//! the page's grid (`Section::PageGrid`, `home.page_videos`, in the order shown); Home's are its
+//! rows (recent, next episodes, one row per folder) and the Library page's are its favorites and
+//! history strips, picked by file so a video in two rows is one pick. Picking belongs to the page
+//! in front: it is let go when the page or the tab changes, and a file that leaves the page
+//! drops out by itself.
+//!
+//! "Remove from history" (the bar, the menu and the x on a card) forgets the history entry and
+//! the resume position of a video, nothing else (see `vuna_library::Library::remove_from_history`),
+//! and offers to put it back for a few seconds (`HistoryUndo`).
 //!
 //! Work that reads files (fingerprints for playlists and favorites, the trash) runs on a worker
 //! thread; the window hears of the result at its next refresh (`sync_selection`).
@@ -14,13 +20,13 @@
 use super::App;
 use super::menu::{MenuAction, Target};
 use crate::codes::{Section, idx};
-use crate::home::{HomeData, Page};
+use crate::home::{HomeData, Page, VideoEntry};
 use crate::selection::{self as model, Kind, Selection as Picked};
 use crate::sync::MutexExt;
-use crate::{AppWindow, ContextItem, Selection, Strings};
+use crate::{AppWindow, ContextItem, HistoryUndo, Selection, Strings};
 use slint::ComponentHandle;
 use std::cell::{Cell, RefCell};
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
@@ -49,6 +55,10 @@ enum Done {
         sent: Vec<PathBuf>,
         kept: usize,
     },
+    /// Taken out of the history; kept for "undo".
+    HistoryRemoved(vuna_library::RemovedHistory),
+    /// Put back by "undo": how many entries.
+    HistoryRestored(usize),
 }
 
 /// The window's picking.
@@ -61,13 +71,26 @@ pub struct State {
     /// The page data's version the picked files were last checked against.
     version: Cell<u64>,
     done: Arc<Mutex<Vec<Done>>>,
+    /// How many cards of each strip the window draws (`CardGrid` reports it): the cards folded
+    /// away by a strip's row limit are not in view, so they are never picked.
+    shown: Rc<RefCell<HashMap<i32, usize>>>,
+    /// The picked files that have a history entry, as of the last change of what is picked.
+    in_history: RefCell<HashSet<PathBuf>>,
+    /// What the last removal from the history took out, while "undo" is on offer.
+    undo: RefCell<Option<vuna_library::RemovedHistory>>,
 }
 
 /// The pages whose cards can be picked.
 pub fn pickable_page(page: &Page) -> bool {
     matches!(
         page,
-        Page::Folder(_) | Page::History | Page::Favorites | Page::Playlist(_) | Page::Search(..)
+        Page::Folder(_)
+            | Page::History
+            | Page::Favorites
+            | Page::Playlist(_)
+            | Page::Search(..)
+            | Page::Home
+            | Page::Library
     )
 }
 
@@ -91,6 +114,19 @@ pub(crate) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     global.on_pick(move |list, index, how| a.borrow_mut().pick_card(list, index, how));
     let a = app.clone();
     global.on_act(move |action, x, y| a.borrow_mut().selection_act(&action, x, y));
+    let shown = app.borrow().selection.shown.clone();
+    global.on_shown(move |list, count| {
+        if let (Ok(mut shown), Ok(count)) = (shown.try_borrow_mut(), usize::try_from(count)) {
+            shown.insert(list, count);
+        }
+    });
+    let undo = ui.global::<HistoryUndo>();
+    let a = app.clone();
+    undo.on_undo(move || a.borrow_mut().undo_history_removal());
+    let a = app.clone();
+    undo.on_expired(move || {
+        *a.borrow().selection.undo.borrow_mut() = None;
+    });
 }
 
 impl App {
@@ -110,9 +146,65 @@ impl App {
         self.showing_home && pickable_page(&self.page)
     }
 
-    /// A card was clicked to pick it (`how` 0) or the span to it (`how` 1).
+    /// The lists of the page whose cards can be picked, in the order they are laid out, each
+    /// with how many of its cards are in view. A listing page has one (its grid), Home has its
+    /// recent row, the next episodes and a row per folder, the Library page its favorites and
+    /// history strips.
+    fn pick_lists<'a>(&self, home: &'a HomeData) -> Vec<(Section, &'a [VideoEntry], usize)> {
+        let strip = |section: Section, cards: &'a [VideoEntry]| {
+            let shown = self
+                .selection
+                .shown
+                .borrow()
+                .get(&section.to_i32())
+                .copied();
+            (
+                section,
+                cards,
+                shown.map_or(cards.len(), |n| n.min(cards.len())),
+            )
+        };
+        match self.page {
+            Page::Home => {
+                let mut lists = vec![
+                    strip(Section::Recent, &home.recent),
+                    strip(Section::NextUp, &home.next_up),
+                ];
+                lists.extend(
+                    home.folders
+                        .iter()
+                        .enumerate()
+                        .map(|(n, f)| (Section::Folder(n), &f.videos[..], f.videos.len())),
+                );
+                lists
+            }
+            Page::Library => vec![
+                strip(Section::PageGrid, &home.page_videos),
+                strip(Section::Recent, &home.recent),
+            ],
+            _ => vec![(
+                Section::PageGrid,
+                &home.page_videos[..],
+                self.pick_visible(home),
+            )],
+        }
+    }
+
+    /// Every card of the page's lists, in the order laid out (a file in two rows comes twice).
+    fn pick_cards<'a>(&self, home: &'a HomeData) -> Vec<&'a VideoEntry> {
+        self.pick_lists(home)
+            .into_iter()
+            .flat_map(|(_, cards, _)| cards.iter())
+            .collect()
+    }
+
+    /// A card was clicked to pick it (`how` 0) or the span to it (`how` 1), in the list `list`
+    /// (its section).
     pub fn pick_card(&mut self, list: i32, index: i32, how: i32) {
-        if Section::from_i32(list) != Some(Section::PageGrid) || !self.can_pick() {
+        let Some(section) = Section::from_i32(list) else {
+            return;
+        };
+        if !self.can_pick() {
             return;
         }
         let Some(at) = idx(index) else { return };
@@ -121,12 +213,15 @@ impl App {
             if !shown_in(&home, &self.page) {
                 return;
             }
-            let visible = self.pick_visible(&home);
+            let lists = self.pick_lists(&home);
+            let Some((_, cards, visible)) = lists.iter().find(|(s, ..)| *s == section) else {
+                return;
+            };
             let mut picked = self.selection.picked.borrow_mut();
             if how == 1 {
-                picked.extend(&home.page_videos, visible, at);
+                picked.extend(cards, *visible, at);
             } else {
-                picked.toggle(&home.page_videos, at);
+                picked.toggle(cards, at);
             }
         }
         self.publish_selection();
@@ -186,14 +281,19 @@ impl App {
         }
         {
             let home = self.home.locked();
-            if !shown_in(&home, &self.page) || home.page_videos.is_empty() {
+            if !shown_in(&home, &self.page) {
                 return;
             }
-            let visible = self.pick_visible(&home);
-            self.selection
-                .picked
-                .borrow_mut()
-                .all(&home.page_videos, visible);
+            let lists: Vec<(&[VideoEntry], usize)> = self
+                .pick_lists(&home)
+                .into_iter()
+                .map(|(_, cards, visible)| (cards, visible))
+                .collect();
+            let seen = model::in_view(&lists);
+            if seen.is_empty() {
+                return;
+            }
+            self.selection.picked.borrow_mut().all(&seen, seen.len());
         }
         self.publish_selection();
     }
@@ -236,18 +336,44 @@ impl App {
             let p = self.selection.picked.borrow();
             (p.len(), p.counts())
         };
+        let in_history = self.picked_history();
         let ui = self.ui();
         let g = ui.global::<Selection>();
         g.set_count(count as i32);
         g.set_videos(videos as i32);
         g.set_photos(photos as i32);
+        g.set_history(in_history as i32);
         self.publish_offer(&g, videos, photos);
         g.set_rev(g.get_rev().wrapping_add(1));
     }
 
+    /// How many of the picked files have a history entry (a read of the library's own rows by
+    /// path: no file is opened).
+    fn picked_history(&self) -> usize {
+        let paths = self.selection.picked.borrow().paths();
+        let found = match (&self.library, paths.is_empty()) {
+            (Some(lib), false) => lib
+                .history_media_at(&paths)
+                .map(|rows| rows.into_iter().map(|(p, _)| p).collect::<HashSet<_>>())
+                .unwrap_or_else(|e| {
+                    tracing::warn!("history_media_at: {e}");
+                    HashSet::new()
+                }),
+            _ => HashSet::new(),
+        };
+        let count = found.len();
+        *self.selection.in_history.borrow_mut() = found;
+        count
+    }
+
     /// What the bar's buttons can do for what is picked.
     fn publish_offer(&self, g: &Selection<'_>, videos: usize, photos: usize) {
-        let offer = model::offer(videos, photos, self.has_player());
+        let offer = model::offer(
+            videos,
+            photos,
+            self.has_player(),
+            usize::try_from(g.get_history()).unwrap_or(0),
+        );
         let code = |b: Option<model::Blocked>| match b {
             None => 0,
             Some(model::Blocked::PhotosOnly) => 1,
@@ -293,11 +419,8 @@ impl App {
             let home = self.home.locked();
             if home.version != self.selection.version.get() && shown_in(&home, &self.page) {
                 self.selection.version.set(home.version);
-                changed |= self
-                    .selection
-                    .picked
-                    .borrow_mut()
-                    .retain_listed(&home.page_videos);
+                let cards = self.pick_cards(&home);
+                changed |= self.selection.picked.borrow_mut().retain_listed(&cards);
             }
         }
         let ui = self.ui();
@@ -305,6 +428,15 @@ impl App {
         let enabled = self.can_pick();
         if g.get_enabled() != enabled {
             g.set_enabled(enabled);
+        }
+        // Which lists of the page can be picked (see `Selection.can`).
+        let mode = match self.page {
+            Page::Home => 1,
+            Page::Library => 2,
+            _ => 0,
+        };
+        if g.get_mode() != mode {
+            g.set_mode(mode);
         }
         if changed {
             self.publish_selection();
@@ -321,17 +453,16 @@ impl App {
         if !shown_in(&home, &self.page) {
             return Vec::new();
         }
-        self.selection.picked.borrow().ordered(&home.page_videos)
+        let cards = self.pick_cards(&home);
+        self.selection.picked.borrow().ordered(&cards)
     }
 
     /// A right click on a card of the page while cards are picked: on a picked card (of
     /// several) the menu is for all of them; on another card, that card alone is picked and its
     /// own menu opens.
     pub(super) fn selection_menu_target(&mut self, list: i32, index: i32) -> Option<Target> {
-        if Section::from_i32(list) != Some(Section::PageGrid)
-            || !self.can_pick()
-            || self.selection.picked.borrow().is_empty()
-        {
+        let section = Section::from_i32(list)?;
+        if !self.can_pick() || self.selection.picked.borrow().is_empty() {
             return None;
         }
         let at = idx(index)?;
@@ -340,7 +471,9 @@ impl App {
             if !shown_in(&home, &self.page) {
                 return None;
             }
-            let path = &home.page_videos.get(at)?.path;
+            let lists = self.pick_lists(&home);
+            let (_, cards, _) = lists.iter().find(|(s, ..)| *s == section)?;
+            let path = &cards.get(at)?.path;
             let picked = self.selection.picked.borrow();
             (picked.contains(path), picked.len() > 1)
         };
@@ -350,10 +483,10 @@ impl App {
         if !on_picked {
             {
                 let home = self.home.locked();
-                self.selection
-                    .picked
-                    .borrow_mut()
-                    .only(&home.page_videos, at);
+                let lists = self.pick_lists(&home);
+                if let Some((_, cards, _)) = lists.iter().find(|(s, ..)| *s == section) {
+                    self.selection.picked.borrow_mut().only(cards, at);
+                }
             }
             self.publish_selection();
         }
@@ -366,7 +499,13 @@ impl App {
             Kind::Video => (v + 1, p),
             Kind::Photo => (v, p + 1),
         });
-        let offer = model::offer(videos, photos, self.has_player());
+        let paths: Vec<PathBuf> = picked.iter().map(|(p, _)| p.clone()).collect();
+        let in_history = self
+            .library
+            .as_ref()
+            .and_then(|lib| lib.history_media_at(&paths).ok())
+            .map_or(0, |rows| rows.len());
+        let offer = model::offer(videos, photos, self.has_player(), in_history);
         selection_rows(
             &self.selection_caption(videos as i32, photos as i32),
             &offer,
@@ -393,6 +532,7 @@ impl App {
         if picked.is_empty() {
             return;
         }
+        let found = model::in_history(&picked, &self.selection.in_history.borrow());
         let target = Target::Selection(picked);
         match action {
             "playlist" => {
@@ -406,6 +546,7 @@ impl App {
             "play-next" => self.selection_menu_action(MenuAction::PlayNext, 0, &target),
             "queue" => self.selection_menu_action(MenuAction::Queue, 0, &target),
             "favorite" => self.selection_menu_action(MenuAction::Favorite, 0, &target),
+            "history" => self.remove_history_in_background(found),
             // The picked photos, each saved smaller as a copy (the videos are left out).
             "resize" => {
                 let Target::Selection(picked) = target else {
@@ -513,6 +654,10 @@ impl App {
                 self.sync();
             }
             MenuAction::Favorite => self.favorite_videos(videos, photos),
+            // Every picked file goes in; the ones without a history entry are left alone.
+            MenuAction::RemoveHistory => {
+                self.remove_history_in_background(picked.iter().map(|(p, _)| p.clone()).collect());
+            }
             MenuAction::CopyPath => {
                 let text = picked
                     .iter()
@@ -555,8 +700,8 @@ impl App {
     fn known_media_of(&self, paths: &[PathBuf]) -> HashMap<PathBuf, MediaId> {
         let wanted: std::collections::HashSet<&Path> = paths.iter().map(PathBuf::as_path).collect();
         self.with_home(|home| {
-            home.page_videos
-                .iter()
+            self.pick_cards(home)
+                .into_iter()
                 .filter(|e| wanted.contains(e.path.as_path()))
                 .filter_map(|e| Some((e.path.clone(), e.media.clone()?)))
                 .collect()
@@ -713,9 +858,75 @@ impl App {
                         self.note(text);
                     }
                 }
+                Done::HistoryRemoved(removed) => {
+                    if !removed.is_empty() {
+                        self.offer_undo(removed);
+                    }
+                }
+                Done::HistoryRestored(count) => {
+                    self.note(strings.invoke_history_restored(count as i32));
+                }
             }
         }
+        // What is picked may have gained or lost its history entry.
+        if !self.selection.picked.borrow().is_empty() {
+            self.publish_selection();
+        }
         self.refresh_history();
+    }
+
+    /// Takes the picked or given files out of the history on a worker (their entry and resume
+    /// position only: the files, favorites, bookmarks and playlists are not touched), and says
+    /// how many went, with "undo".
+    pub(super) fn remove_history_in_background(&self, paths: Vec<PathBuf>) {
+        let Some(lib) = self.library.clone() else {
+            return;
+        };
+        if paths.is_empty() {
+            return;
+        }
+        let done = self.selection.done.clone();
+        let ui = self.ui.clone();
+        crate::spawn::named("vuna-history", move || {
+            match lib.remove_paths_from_history(&paths) {
+                Ok(removed) => {
+                    done.locked().push(Done::HistoryRemoved(removed));
+                    super::notify::tick(&ui);
+                }
+                Err(e) => tracing::warn!("remove_paths_from_history: {e}"),
+            }
+        });
+    }
+
+    /// Keeps what a removal took out and shows the note with "undo" (`HistoryUndo`).
+    pub(super) fn offer_undo(&self, removed: vuna_library::RemovedHistory) {
+        let ui = self.ui();
+        let text = ui
+            .global::<Strings>()
+            .invoke_history_removed(removed.len() as i32);
+        *self.selection.undo.borrow_mut() = Some(removed);
+        let g = ui.global::<HistoryUndo>();
+        g.set_text(text);
+        g.set_serial(g.get_serial().wrapping_add(1));
+    }
+
+    /// "Undo" on the note: puts the entries back, as they were.
+    fn undo_history_removal(&mut self) {
+        let removed = self.selection.undo.borrow_mut().take();
+        let (Some(removed), Some(lib)) = (removed, self.library.clone()) else {
+            return;
+        };
+        let done = self.selection.done.clone();
+        let ui = self.ui.clone();
+        crate::spawn::named("vuna-history", move || {
+            match lib.restore_history(&removed) {
+                Ok(count) => {
+                    done.locked().push(Done::HistoryRestored(count));
+                    super::notify::tick(&ui);
+                }
+                Err(e) => tracing::warn!("restore_history: {e}"),
+            }
+        });
     }
 
     /// A picked card carried onto a sidebar playlist: every picked video goes in.
@@ -787,7 +998,13 @@ fn selection_rows(caption: &str, offer: &model::Offer) -> Vec<ContextItem> {
     }
     items.push(after_line_row(MenuAction::CopyPath));
     items.push(item_row(MenuAction::Reveal));
-    items.push(after_line_row(MenuAction::Trash));
+    // The history and the trash are the two ways to be rid of a card: one group.
+    if offer.history {
+        items.push(after_line_row(MenuAction::RemoveHistory));
+        items.push(item_row(MenuAction::Trash));
+    } else {
+        items.push(after_line_row(MenuAction::Trash));
+    }
     items
 }
 
@@ -870,7 +1087,7 @@ mod tests {
 
     #[test]
     fn the_menu_for_several_has_no_row_for_one_file_only() {
-        let items = selection_rows("3", &model::offer(2, 1, true));
+        let items = selection_rows("3", &model::offer(2, 1, true, 0));
         let a = actions(&items);
         for want in [
             "playlists",
@@ -903,14 +1120,29 @@ mod tests {
 
     #[test]
     fn photos_alone_get_no_video_rows_and_nothing_playing_no_queue() {
-        let photos = actions(&selection_rows("", &model::offer(0, 4, true)));
+        let photos = actions(&selection_rows("", &model::offer(0, 4, true, 0)));
         for video_only in ["playlists", "play-next", "queue", "favorite"] {
             assert!(!photos.contains(&video_only.to_owned()));
         }
         assert!(photos.contains(&"trash".to_owned()));
-        let idle = actions(&selection_rows("", &model::offer(3, 0, false)));
+        let idle = actions(&selection_rows("", &model::offer(3, 0, false, 0)));
         assert!(idle.contains(&"playlists".to_owned()));
         assert!(!idle.contains(&"queue".to_owned()) && !idle.contains(&"play-next".to_owned()));
+    }
+
+    #[test]
+    fn the_history_row_comes_only_with_a_picked_card_in_the_history_and_sits_by_the_trash() {
+        let with = actions(&selection_rows("", &model::offer(2, 1, true, 1)));
+        let at = |a: &[String], name: &str| a.iter().position(|x| x == name).unwrap();
+        assert_eq!(at(&with, "remove-history") + 1, at(&with, "trash"));
+        let without = actions(&selection_rows("", &model::offer(2, 1, true, 0)));
+        assert!(!without.contains(&"remove-history".to_owned()));
+        // Photos alone can have one too (a photo that was viewed), with no video rows.
+        let photos = actions(&selection_rows("", &model::offer(0, 3, true, 3)));
+        assert!(photos.contains(&"remove-history".to_owned()));
+        assert!(!photos.contains(&"queue".to_owned()));
+        // It never deletes a file: the menu has no row that does.
+        assert!(!with.iter().any(|x| x.contains("delete")));
     }
 
     #[test]
@@ -964,6 +1196,25 @@ mod tests {
         // Another list of the page (Home's rows), another file, another page.
         assert!(!g.invoke_on("/v/a.mp4".into(), -1));
         assert!(!g.invoke_on("/v/b.mp4".into(), -2));
+        // Home picks its own rows (the recent row, the next episodes, the folder rows) and
+        // not the grid; the Library page its two strips; the queue strip never.
+        g.set_mode(1);
+        for list in [-1, -4, 0, 3] {
+            assert!(g.invoke_can(list), "{list}");
+        }
+        for list in [-2, -3, -10, -12, -100] {
+            assert!(!g.invoke_can(list), "{list}");
+        }
+        assert!(!g.invoke_on("/v/a.mp4".into(), -2));
+        assert!(g.invoke_on("/v/a.mp4".into(), -4));
+        g.set_mode(2);
+        for list in [-1, -2] {
+            assert!(g.invoke_can(list), "{list}");
+        }
+        for list in [-3, -4, 0] {
+            assert!(!g.invoke_can(list), "{list}");
+        }
+        g.set_mode(0);
         g.set_enabled(false);
         assert!(!g.invoke_on("/v/a.mp4".into(), -2));
         assert!(!g.invoke_can(-2));
@@ -986,6 +1237,8 @@ mod tests {
         assert!(s.invoke_picked_trashed(4, 1).contains('4'));
         assert!(s.invoke_picked_queued(3, true, 0).contains('3'));
         assert!(s.invoke_picked_summary(2, 5).contains('5'));
+        assert!(s.invoke_history_removed(3).contains('3'));
+        assert!(s.invoke_history_restored(3).contains('3'));
     }
 
     #[test]
@@ -998,8 +1251,8 @@ mod tests {
             "a".into(),
             vuna_library::SearchFilter::default()
         )));
-        assert!(!pickable_page(&Page::Home));
-        assert!(!pickable_page(&Page::Library));
+        assert!(pickable_page(&Page::Home));
+        assert!(pickable_page(&Page::Library));
         assert!(!pickable_page(&Page::Duplicates));
     }
 }

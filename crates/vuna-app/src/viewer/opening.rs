@@ -95,23 +95,11 @@ impl Lifecycle {
     }
 }
 
-/// Whether a click that came up on the viewer puts the overlay away. Only a deliberate click
-/// beside the picture does: the press and the release both on the backdrop, no drag between,
-/// the picture not zoomed (the dark area is then an ordinary place to pan from), and not the
-/// click that only brought the window to the front.
-pub fn backdrop_click_closes(
-    pressed_on_backdrop: bool,
-    released_on_backdrop: bool,
-    dragged: bool,
-    zoomed: bool,
-    since_activation: Option<Duration>,
-) -> bool {
+/// Whether a click on the viewer is the one that only brought the window to the front (it came
+/// within this long of the window being activated), which must not also move the photo on.
+pub fn is_activating_click(since_activation: Option<Duration>) -> bool {
     const ACTIVATION_GRACE: Duration = Duration::from_millis(400);
-    pressed_on_backdrop
-        && released_on_backdrop
-        && !dragged
-        && !zoomed
-        && since_activation.is_none_or(|d| d >= ACTIVATION_GRACE)
+    since_activation.is_some_and(|d| d < ACTIVATION_GRACE)
 }
 
 /// Where a click on a photo in a listing opens it.
@@ -409,23 +397,9 @@ mod tests {
     }
 
     #[test]
-    fn only_a_deliberate_click_on_the_backdrop_closes() {
-        let long = Some(Duration::from_secs(3));
-        assert!(backdrop_click_closes(true, true, false, false, long));
-        assert!(backdrop_click_closes(true, true, false, false, None));
-        // Pressed on the picture and released beside it (a drag end), or the reverse.
-        assert!(!backdrop_click_closes(false, true, false, false, long));
-        assert!(!backdrop_click_closes(true, false, false, false, long));
-        assert!(!backdrop_click_closes(true, true, true, false, long));
-        // Zoomed in: the dark area is a place to pan from.
-        assert!(!backdrop_click_closes(true, true, false, true, long));
-        // The click that brought the window to the front.
-        assert!(!backdrop_click_closes(
-            true,
-            true,
-            false,
-            false,
-            Some(Duration::from_millis(50))
-        ));
+    fn the_click_that_brought_the_window_forward_is_told_apart() {
+        assert!(is_activating_click(Some(Duration::from_millis(50))));
+        assert!(!is_activating_click(Some(Duration::from_secs(3))));
+        assert!(!is_activating_click(None));
     }
 }

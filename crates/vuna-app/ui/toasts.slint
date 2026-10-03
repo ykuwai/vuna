@@ -15,6 +15,8 @@ export component Toasts inherits Rectangle {
     in property <image> bezel-icon;
     in property <string> bezel-text;
     in property <int> bezel-seq;
+    // Stays while a video is held at its end; empty hides it.
+    in property <string> end-hint;
     // Goes up whenever an AI assistant changed something.
     in property <int> ai-seq;
 
@@ -101,6 +103,34 @@ export component Toasts inherits Rectangle {
             color: Theme.over-fg;
             font-size: Theme.font-lead;
             font-weight: 500;
+        }
+    }
+    // ---- a video held at its end: the hint stays until the hold is over ----
+    end-hint-label := Rectangle {
+        // Keeps the last words while it fades out.
+        in-out property <string> shown;
+        init => {
+            self.shown = root.end-hint;
+        }
+        y: root.top-inset + 48px;
+        x: root.left-shown + (root.width - root.left-shown - root.panel-shown - self.width) / 2;
+        width: end-hint-text.preferred-width + 28px;
+        height: 36px;
+        border-radius: self.height / 2;
+        background: Theme.over-scrim;
+        opacity: root.end-hint != "" ? 1 : 0;
+        visible: self.opacity > 0;
+        animate opacity { duration: root.end-hint != "" ? 120ms : 400ms; easing: Ease.decelerate; }
+        end-hint-text := Text {
+            text: end-hint-label.shown;
+            color: Theme.over-fg;
+            font-size: Theme.font-lead;
+            font-weight: 500;
+        }
+    }
+    changed end-hint => {
+        if root.end-hint != "" {
+            end-hint-label.shown = root.end-hint;
         }
     }
     bezel-timer := Timer {

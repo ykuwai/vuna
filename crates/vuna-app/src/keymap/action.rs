@@ -91,7 +91,6 @@ named_enum! {
         PhotoZoomIn = "photo-zoom-in",
         PhotoZoomOut = "photo-zoom-out",
         PhotoFit = "photo-fit",
-        PhotoActual = "photo-actual",
         PhotoFill = "photo-fill",
         PhotoPanUp = "photo-pan-up",
         PhotoPanDown = "photo-pan-down",
@@ -124,6 +123,8 @@ named_enum! {
         EditToggle = "edit-toggle",
         EditSplit = "edit-split",
         EditRemove = "edit-remove",
+        EditKeepOnly = "edit-keep-only",
+        EditInvert = "edit-invert",
         EditStartHere = "edit-start-here",
         EditEndHere = "edit-end-here",
         EditKeyframePrev = "edit-keyframe-prev",
@@ -280,6 +281,8 @@ impl Action {
             | A::EditToggle => Scope::Video,
             A::EditSplit
             | A::EditRemove
+            | A::EditKeepOnly
+            | A::EditInvert
             | A::EditStartHere
             | A::EditEndHere
             | A::EditKeyframePrev
@@ -295,7 +298,6 @@ impl Action {
             | A::PhotoZoomIn
             | A::PhotoZoomOut
             | A::PhotoFit
-            | A::PhotoActual
             | A::PhotoFill
             | A::PhotoPanUp
             | A::PhotoPanDown
@@ -402,7 +404,6 @@ impl Action {
             | A::PhotoZoomIn
             | A::PhotoZoomOut
             | A::PhotoFit
-            | A::PhotoActual
             | A::PhotoFill
             | A::PhotoPanUp
             | A::PhotoPanDown
@@ -418,6 +419,8 @@ impl Action {
             A::EditToggle
             | A::EditSplit
             | A::EditRemove
+            | A::EditKeepOnly
+            | A::EditInvert
             | A::EditStartHere
             | A::EditEndHere
             | A::EditKeyframePrev
@@ -581,14 +584,13 @@ impl Action {
             A::PhotoZoomIn => &["Plus", "Equal"],
             A::PhotoZoomOut => &["Minus"],
             A::PhotoFit => &["0"],
-            A::PhotoActual => &["1"],
             A::PhotoFill => &["2"],
             A::PhotoPanUp => &["Up"],
             A::PhotoPanDown => &["Down"],
             A::PhotoPanLeft => &["Shift+Left"],
             A::PhotoPanRight => &["Shift+Right"],
-            A::PhotoPlay => &["K"],
-            A::PhotoSlideshow => &["S"],
+            A::PhotoPlay => &[],
+            A::PhotoSlideshow => &["K"],
             A::PhotoCopy => &["C"],
             A::PhotoOpenExternal => &["Shift+O"],
             A::PhotoReveal => &["Shift+E"],
@@ -626,7 +628,9 @@ impl Action {
             A::EditPreview => &["P"],
             // Delete and Backspace are kept for text fields (`reserved`): the editor takes them
             // as fixed keys in `keys.rs`, and this action has none of its own by default.
-            A::SpeedNormal | A::ShortcutsEdit | A::EditRemove => &[],
+            A::SpeedNormal | A::ShortcutsEdit | A::EditRemove | A::EditKeepOnly | A::EditInvert => {
+                &[]
+            }
             digit => {
                 return match (digit.family(), digit.digit()) {
                     (Some(Family::SeekPercent), Some(n)) => vec![n.to_string()],

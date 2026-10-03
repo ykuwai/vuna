@@ -337,6 +337,100 @@ fn fast_cut_of_the_middle() {
     source_unchanged(&src, &before);
 }
 
+/// What the editor hands over after keeping two separate middle parts: the head, the gap
+/// between them and the tail are all removed. Every mode must give one clean file whose length,
+/// sound and chapters follow the two parts.
+fn two_separate_parts(precision: Precision, tolerance: f64) {
+    let Some(ff) = tools_with(&["libx264", "aac"]) else {
+        return;
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let src = long_gop(&ff, dir.path(), 20);
+    let before = fs::read(&src).unwrap();
+    let out = tempfile::tempdir().unwrap();
+    let case = export(
+        &ff,
+        &src,
+        out.path(),
+        &[(3.0, 8.0), (13.0, 18.0)],
+        precision,
+    );
+    assert_eq!(names(out.path()), ["clip cut.mp4"]);
+    let v = video_of(&case.index);
+    let got = span(&case.index, v);
+    assert!(
+        (got - 10.0).abs() <= tolerance,
+        "{precision:?}: {got} s instead of about 10"
+    );
+    // Each part lands within one GOP (2 s) before where it was put, and ends close to it.
+    for k in &case.plan.kept {
+        let early = k.requested.0 - k.effective.0;
+        let late = k.effective.1 - k.requested.1;
+        match precision {
+            Precision::Fast => {
+                assert!((-0.001..=2.0).contains(&early), "starts {early} s early");
+                assert!(late.abs() <= 0.2, "ends {late} s late");
+            }
+            _ => {
+                assert!(early.abs() <= 2.0 / 30.0, "starts {early} s early");
+                assert!(late.abs() <= 2.0 / 30.0, "ends {late} s late");
+            }
+        }
+    }
+    assert!(
+        (got - case.plan.duration).abs() < 0.05,
+        "the plan said {}",
+        case.plan.duration
+    );
+    // No break in the time stamps, nothing the decoder complains about, sound in step.
+    assert_clean_output(&ff, &case);
+    assert_av_in_step(&case);
+    // The output starts at zero, with no leftover of the removed head.
+    let first = case.index.packets[v].iter().map(|p| p.pts).min().unwrap();
+    let tb = case.index.streams[v].time_base.unwrap();
+    assert!(tb.secs(first).abs() < 0.1, "starts at {}", tb.secs(first));
+    // The chapters were made again for the two parts: the same as the plan, in order, without
+    // a gap or an overlap, and inside the output.
+    assert_eq!(case.index.chapters.len(), case.plan.chapters.len());
+    let titles: Vec<&str> = case
+        .index
+        .chapters
+        .iter()
+        .map(|c| c.title.as_str())
+        .collect();
+    assert_eq!(
+        titles,
+        ["One", "Two", "Three", "Four"],
+        "{:?}",
+        case.index.chapters
+    );
+    for (a, b) in case.index.chapters.iter().zip(&case.plan.chapters) {
+        assert!((a.start - b.start).abs() < 0.005, "{a:?} against {b:?}");
+    }
+    for w in case.index.chapters.windows(2) {
+        assert!((w[0].end - w[1].start).abs() < 0.005, "{w:?}");
+    }
+    assert!(case.index.chapters.last().unwrap().end <= got + 0.1);
+    assert_same_orientation(&ff, &src, &case);
+    source_unchanged(&src, &before);
+}
+
+#[test]
+fn fast_keeps_two_separate_parts() {
+    // Each part starts on a keyframe up to one GOP (2 s) early.
+    two_separate_parts(Precision::Fast, 4.1);
+}
+
+#[test]
+fn exact_keeps_two_separate_parts() {
+    two_separate_parts(Precision::Exact, 2.0 / 30.0 + 0.002);
+}
+
+#[test]
+fn smart_keeps_two_separate_parts() {
+    two_separate_parts(Precision::Smart, 2.0 / 30.0 + 0.002);
+}
+
 #[test]
 fn exact_cut_of_the_middle() {
     let Some(ff) = tools_with(&["libx264", "aac"]) else {

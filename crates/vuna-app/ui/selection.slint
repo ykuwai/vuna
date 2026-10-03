@@ -14,8 +14,14 @@ import { Features } from "features.slint";
 
 export global Selection {
     // The page in front lets its cards be picked (a folder, History, Favorites, a playlist,
-    // search results); the other pages never enter picking.
+    // search results, Home, the Library page); the other pages never enter picking.
     in-out property <bool> enabled;
+    // Which lists of the page can be picked: 0 the page's grid (section -2), 1 Home (the recent
+    // row -1, the next episodes -4 and the folder rows 0 and up), 2 the Library page (its
+    // favorites strip -2 and its history strip -1). The queue strip and the side panel never.
+    in-out property <int> mode;
+    // How many of the picked cards have a history entry: the bar offers to remove them from it.
+    in-out property <int> history;
     // How many are picked, and of which kind; 0 is no picking at all.
     in-out property <int> count;
     in-out property <int> videos;
@@ -36,10 +42,21 @@ export global Selection {
     callback pick(int, int, int);
     // A button of the bar, with the place of the button for the menu it may open.
     callback act(string, length, length);
+    // A strip of cards says how many of its cards it draws (the others are folded away by its
+    // row limit), so that "select all" never picks a card that cannot be seen.
+    callback shown(int, int);
 
-    // The page's grid (section -2) is the list that can be picked.
     public pure function can(list: int) -> bool {
-        return Selection.enabled && list == -2;
+        if !Selection.enabled {
+            return false;
+        }
+        if Selection.mode == 1 {
+            return list == -1 || list == -4 || list >= 0;
+        }
+        if Selection.mode == 2 {
+            return list == -1 || list == -2;
+        }
+        return list == -2;
     }
     public pure function picking(list: int) -> bool {
         return Selection.can(list) && Selection.count > 0;
@@ -148,6 +165,87 @@ export component PickRing inherits Rectangle {
     visible: self.opacity > 0;
 }
 
+// The note that says how many entries left the history and offers to put them back for a few
+// seconds. Rust keeps what was removed and sets the text; the page shows it above the bar.
+export global HistoryUndo {
+    in-out property <string> text;
+    // Goes up for every removal: the note shows again and its time starts over.
+    in-out property <int> serial;
+    callback undo();
+    // The time to undo ran out: what was kept can go.
+    callback expired();
+}
+
+export component UndoToast inherits Rectangle {
+    // Whether the note is up; the page places it (above the bar while that is up).
+    out property <bool> open;
+    property <int> serial: HistoryUndo.serial;
+    changed serial => {
+        root.open = true;
+        timer.running = false;
+        timer.running = true;
+    }
+    timer := Timer {
+        interval: 7s;
+        running: false;
+        triggered => {
+            self.running = false;
+            root.open = false;
+            HistoryUndo.expired();
+        }
+    }
+    height: 44px;
+    width: row.preferred-width + 2 * Theme.gap-xl;
+    border-radius: self.height / 2;
+    background: Theme.menu;
+    border-width: 1px;
+    border-color: Theme.menu-border;
+    drop-shadow-blur: 18px;
+    drop-shadow-offset-y: 4px;
+    drop-shadow-color: Theme.shadow-soft;
+    opacity: root.open ? 1 : 0;
+    animate opacity { duration: Theme.quick; }
+    visible: self.opacity > 0;
+    row := HorizontalLayout {
+        padding-left: Theme.gap-xl;
+        padding-right: Theme.gap-m;
+        spacing: Theme.gap-l;
+        Text {
+            text: HistoryUndo.text;
+            color: Theme.text;
+            font-size: Theme.font-label;
+            font-weight: 500;
+            vertical-alignment: center;
+        }
+        Rectangle {
+            width: undo-text.preferred-width + 24px;
+            height: 32px;
+            y: (parent.height - self.height) / 2;
+            border-radius: self.height / 2;
+            background: undo-ta.has-hover ? Theme.hover-fill : transparent;
+            animate background { duration: Theme.quick; }
+            undo-text := Text {
+                text: @tr("Undo");
+                color: Theme.accent-ink;
+                font-size: Theme.font-label;
+                font-weight: 600;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+            undo-ta := ClickArea {
+                mouse-cursor: MouseCursor.pointer;
+                accessible-role: button;
+                accessible-label: @tr("Undo");
+                clicked => {
+                    root.open = false;
+                    timer.running = false;
+                    HistoryUndo.undo();
+                }
+            }
+        }
+    }
+}
+
 // A button of the bar: an icon and a short label (only the icon where the bar is narrow). A
 // button that does not apply to what is picked stays, faded, and says why when pointed at.
 component BarButton inherits Rectangle {
@@ -234,8 +332,18 @@ export component SelectionBar inherits Rectangle {
         font-weight: 500;
     }
     property <length> queue-full: 2 * (20px + Theme.gap-m + 28px) + next-label.preferred-width + queue-label.preferred-width;
-    property <bool> compact: root.room < root.fixed-part + playlist-btn.full-width + root.queue-full + favorite-btn.full-width + trash-btn.full-width;
-    property <bool> tiny: root.room < root.fixed-part + 5 * trash-btn.icon-width;
+    // The history button comes only while something picked has an entry there.
+    history-label := Text {
+        visible: false;
+        text: @tr("Remove from history");
+        font-size: Theme.font-label;
+        font-weight: 500;
+    }
+    property <bool> has-history: Selection.history > 0;
+    property <length> history-full: root.has-history ? 20px + Theme.gap-m + 28px + history-label.preferred-width + Theme.gap-xs : 0px;
+    property <length> history-icon: root.has-history ? trash-btn.icon-width + Theme.gap-xs : 0px;
+    property <bool> compact: root.room < root.fixed-part + playlist-btn.full-width + root.queue-full + favorite-btn.full-width + root.history-full + trash-btn.full-width;
+    property <bool> tiny: root.room < root.fixed-part + 5 * trash-btn.icon-width + root.history-icon;
     height: 52px;
     border-radius: Theme.radius-sheet;
     background: Theme.menu;
@@ -367,6 +475,17 @@ export component SelectionBar inherits Rectangle {
             compact: true;
             clicked => {
                 Selection.act("resize", self.absolute-position.x, self.absolute-position.y);
+            }
+        }
+        // The picked cards that have a history entry lose it (the resume position goes with it;
+        // the files, favorites and playlists stay).
+        if root.has-history: BarButton {
+            y: (parent.height - self.height) / 2;
+            icon: Icons.history;
+            text: @tr("Remove from history");
+            compact: root.compact;
+            clicked => {
+                Selection.act("history", self.absolute-position.x, self.absolute-position.y);
             }
         }
         trash-btn := BarButton {

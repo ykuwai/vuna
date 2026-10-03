@@ -2,7 +2,7 @@
 // tab strip with the window buttons on top, and below it the toolbar (search, settings). While a
 // video is in front only the strip remains (D-061).
 
-import { Theme, Ease, WindowResize } from "theme.slint";
+import { Theme, Ease } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
 import { Tip, KeyHints } from "tip.slint";
 import { SearchBox } from "searchbox.slint";
@@ -79,6 +79,39 @@ component MoveArea inherits TouchArea {
     }
 }
 
+// The mark in the bar's top left corner. Where the app has a menu of its own (Windows, Linux) it
+// is a button that opens it; on macOS, which has the menu bar, it is only the brand.
+component LogoButton inherits Rectangle {
+    in property <bool> menu;        // a button that opens the application menu
+    in property <bool> open;        // the menu is open
+    callback clicked;
+    out property <bool> hovered: ta.has-hover;
+    width: 32px;
+    height: 28px;
+    border-radius: Theme.radius-control;
+    background: root.menu && (root.open || ta.pressed) ? Theme.pressed : root.menu && ta.has-hover ? Theme.hover-strong : transparent;
+    animate background { duration: Theme.quick; }
+    Image {
+        source: Icons.logo;
+        width: 22px;
+        height: 22px;
+        image-fit: contain;
+    }
+    ta := TouchArea {
+        enabled: root.menu;
+        mouse-cursor: MouseCursor.default;
+        clicked => {
+            root.clicked();
+        }
+    }
+    Tip {
+        hover: ta.has-hover && root.menu && !root.open;
+        pressed: ta.pressed;
+        text: @tr("Menu");
+        side: 2;
+    }
+}
+
 export component TitleBar inherits Rectangle {
     in property <string> title;
     in property <bool> maximized;
@@ -93,6 +126,13 @@ export component TitleBar inherits Rectangle {
     in property <bool> vertical;
     /// Narrow caption cells with smaller glyphs (Linux) instead of the wide Windows-style ones.
     in property <bool> narrow-caption;
+    /// The logo opens the application menu (everywhere but macOS, whose menu bar has it all).
+    in property <bool> logo-menu;
+    in property <bool> menu-open;
+    callback logo-clicked <=> logo.clicked;
+    /// Where the application menu hangs: under the logo.
+    out property <length> logo-x: logo.x;
+    out property <length> logo-bottom: logo.y + logo.height;
     in-out property <string> search-text;
     out property <bool> search-active: search.active;
     // The suggestions popup (D-053): showing, its row count (videos and "see all"), the row
@@ -131,11 +171,15 @@ export component TitleBar inherits Rectangle {
     // Two rows, like a browser (D-057): the tab strip on top with the window buttons, and
     // below it the toolbar with the search box in the middle and the buttons at the right.
     // The active tab has the toolbar's color, so it runs into the toolbar row.
-    out property <length> strip-h: root.vertical ? 40px : 36px;
+    // With the tabs in the column the bar is one row with a strip of grip above it: the search
+    // box and the buttons sit `grip-h` below the window's top edge, so there is room to take the
+    // bar and move the window.
+    out property <length> strip-h: root.vertical ? 48px : 36px;
     out property <length> tool-h: 48px;
+    property <length> grip-h: root.vertical ? 6px : 0px;
     // The toolbar row: below the strip, or, with the tabs in the column, the only row.
-    property <length> tool-y: root.vertical ? 0px : root.strip-h;
-    property <length> bar-h: root.vertical ? root.strip-h : root.tool-h;
+    property <length> tool-y: root.vertical ? root.grip-h : root.strip-h;
+    property <length> bar-h: root.vertical ? root.strip-h - root.grip-h : root.tool-h;
     height: root.vertical ? root.strip-h : root.strip-h + (root.compact ? 0px : root.tool-h);
     background: Theme.strip;
 
@@ -167,31 +211,40 @@ export component TitleBar inherits Rectangle {
         }
     }
 
+    // The logo in the top left corner, after the drag area so a press on it never moves the
+    // window. Tabs on top: left of the first tab, in the strip's 6px-less band. Tabs in the
+    // column: left of the search box, in the bar's row.
+    logo := LogoButton {
+        x: root.vertical ? 10px : 6px;
+        y: root.vertical ? root.tool-y + (root.bar-h - self.height) / 2 : (root.strip-h - self.height) / 2 + 3px;
+        menu: root.logo-menu;
+        open: root.menu-open;
+    }
+
     // Toolbar geometry (D-053, D-057). `right-w` is the buttons at the right end of the toolbar.
-    // The search box is centered on the window and can only be squeezed by those buttons: idle
-    // it is narrow and grows with the window (`idle-w`), focused it widens (`wide-w`). Under
-    // 180px there is no box, only the magnifier button next to the buttons.
+    // The search box is centered on the window and as wide as `box-w` whatever it is doing
+    // (focus does not change it); only those buttons can squeeze it, in a narrow window. Under
+    // 180px there is no box, only the magnifier button next to the buttons, which opens a box
+    // while it is focused.
     // With the tabs in the column the window buttons share the row, so they are at the right too.
     property <length> right-w: tool-row.preferred-width + 12px + (root.vertical ? root.caption-w : 0px);
     property <length> box-avail: root.width - 2 * (root.right-w + 8px);
     property <bool> search-compact: root.box-avail < 180px;
-    property <length> idle-w: min(root.box-avail, clamp(root.width * 0.3, 220px, 340px));
-    // Widened: half the window up to 560px, but never over the buttons at the right.
-    property <length> wide-w: max(root.idle-w, min(clamp(root.width * 0.5, 360px, 560px), root.width - 2 * (root.right-w + 8px)));
-    // While focused, the compact button opens a box in the toolbar's middle.
+    property <length> box-w: min(root.box-avail, 320px);
     property <length> open-w: clamp(root.width - root.right-w - 24px, 160px, 360px);
-    property <length> search-w: !root.search-compact ? (search.active ? root.wide-w : root.idle-w) : search.active ? root.open-w : 34px;
+    property <length> search-w: !root.search-compact ? root.box-w : search.active ? root.open-w : 34px;
     property <length> search-x: !root.search-compact ? (root.width - root.search-w) / 2 : max(8px, root.width - root.right-w - 4px - root.search-w);
     // Where the suggestions popup goes: under the box, as wide as the box (at least 280px).
     out property <length> box-x: search.x;
     out property <length> box-width: search.width;
+    out property <length> box-top: search.y;
     out property <length> box-bottom: search.y + search.height;
     // The window buttons at the right end of the strip.
     out property <length> caption-w: caption-row.preferred-width;
     // Where the tabs are, for finding the strip of this window from outside (tabdrag.rs): the
     // strip runs from the left edge to `strip-right`, the first tab starts `strip-left` in,
     // and every tab is `tab-slot` wide (the same formula as the zone's `slot`).
-    out property <length> strip-left: 6px;
+    out property <length> strip-left: logo.x + logo.width + 4px;
     out property <length> strip-right: root.width - root.caption-w - 4px;
     out property <length> slot-min: 88px;
     out property <length> slot-max: 204px;
@@ -399,8 +452,6 @@ export component TitleBar inherits Rectangle {
         y: root.tool-y + (root.bar-h - self.height) / 2;
         x: root.search-x;
         width: root.search-w;
-        // The bar follows the window's size: no easing while it is resized.
-        animate x, width { duration: WindowResize.active ? 0ms : Theme.hover; easing: Ease.standard; }
         compact: root.search-compact;
         popup-open: root.suggest-open;
         row-count: root.suggest-rows;

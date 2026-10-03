@@ -6,7 +6,8 @@ export global Strings {
     out property <string> no-subtitles: @tr("No subtitles");
     out property <string> audio: @tr("Audio");
     out property <string> muted: @tr("Muted");
-    out property <string> end-hint: @tr("This is the end. Press again for the next video");
+    out property <string> end-hint: @tr("This is the end. Wait a moment, then press again for the next video");
+    out property <string> end-hint-ready: @tr("Press again for the next video");
     out property <string> end-hint-last: @tr("This is the end");
     // A video export that ended after its tab began to show another video.
     out property <string> export-done: @tr("The export is finished");
@@ -122,6 +123,13 @@ export global Strings {
     }
     public pure function picked-favorited(count: int, photos: int) -> string {
         return photos > 0 ? @tr("{} ({} photos left out)", @tr("Added {} videos to favorites", count), photos) : @tr("Added {} videos to favorites", count);
+    }
+    // The note after "Remove from history" (see HistoryUndo), and after its undo.
+    public pure function history-removed(count: int) -> string {
+        return @tr("Removed {} from the history", count);
+    }
+    public pure function history-restored(count: int) -> string {
+        return @tr("Put {} back in the history", count);
     }
     public pure function picked-trashed(sent: int, kept: int) -> string {
         if sent == 0 {

@@ -524,8 +524,12 @@ impl App {
             list.get(index).and_then(|e| e.media.clone())
         });
         if let (Some(media), Some(lib)) = (media, self.library.clone()) {
-            if let Err(e) = lib.remove_from_history(&media) {
-                tracing::warn!("remove_from_history: {e}");
+            // The same removal as `remove_from_history` (the entry and the resume position go;
+            // favorites, bookmarks, playlists and files stay), kept for "undo".
+            match lib.remove_many_from_history(std::slice::from_ref(&media)) {
+                Ok(removed) if !removed.is_empty() => self.offer_undo(removed),
+                Ok(_) => {}
+                Err(e) => tracing::warn!("remove_many_from_history: {e}"),
             }
             {
                 let mut home = self.home.locked();
@@ -699,7 +703,7 @@ fn submit_photo_scan(
             }
         }
     };
-    let reread = sort == crate::home::FolderSort::Taken;
+    let reread = sort.key() == crate::home::SortKey::Taken;
     let job = crate::photo::scan::Job {
         lib: lib.clone(),
         dir: real,

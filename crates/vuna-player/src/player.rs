@@ -76,6 +76,8 @@ struct Shared {
     shutdown: AtomicBool,
     /// A user seek ran into the end and the video waits there (see `seek_end`).
     end_hold: Mutex<Option<EndHold>>,
+    /// Settings, "Stop at the end of a video": off, a seek runs into the end like any other.
+    stop_at_end: AtomicBool,
     /// Counts the times a video was held at its end, so a poller notices a new one.
     end_holds: AtomicU64,
     on_change: Box<dyn Fn() + Send + Sync>,
@@ -85,6 +87,8 @@ struct Shared {
 struct EndHold {
     /// It was playing before the seek: seeking back plays it on.
     was_playing: bool,
+    /// The hold began.
+    began: Instant,
     /// The hold began, or a forward press last arrived.
     last: Instant,
 }
@@ -138,6 +142,7 @@ impl Player {
             steps: Mutex::new(StepQueue::default()),
             shutdown: AtomicBool::new(false),
             end_hold: Mutex::new(None),
+            stop_at_end: AtomicBool::new(true),
             end_holds: AtomicU64::new(0),
             on_change: Box::new(on_change),
         });
@@ -285,7 +290,8 @@ impl Player {
         let landing = {
             let st = self.shared.state();
             let starts: Vec<f64> = st.chapters.iter().map(|c| c.time).collect();
-            seek_end::land(target, st.position, st.duration(), &starts)
+            let stop = self.shared.stop_at_end.load(Ordering::SeqCst);
+            seek_end::land(target, st.position, st.duration(), &starts, stop)
         };
         match landing {
             Landing::Nowhere => Ok(()),
@@ -307,9 +313,11 @@ impl Player {
                         }
                         None => {
                             let st = self.shared.state();
+                            let now = Instant::now();
                             *hold = Some(EndHold {
                                 was_playing: !st.paused && !st.eof,
-                                last: Instant::now(),
+                                began: now,
+                                last: now,
                             });
                             true
                         }
@@ -327,11 +335,19 @@ impl Player {
         }
     }
 
-    /// How long the video has waited at its end since it got there or since the last
-    /// [`Player::touch_end_hold`], if a seek holds it there.
-    pub fn end_hold_quiet(&self) -> Option<Duration> {
+    /// Whether a seek to the end stops there (the default) or runs into it.
+    pub fn set_stop_at_end(&self, stop: bool) {
+        self.shared.stop_at_end.store(stop, Ordering::SeqCst);
+        if !stop {
+            self.clear_end_hold();
+        }
+    }
+
+    /// If a seek holds the video at its end: how long ago the hold began and how long ago the
+    /// last forward press arrived (the hold's own start when none did).
+    pub fn end_hold_times(&self) -> Option<(Duration, Duration)> {
         let hold = self.shared.end_hold.lock().unwrap();
-        hold.as_ref().map(|h| h.last.elapsed())
+        hold.as_ref().map(|h| (h.began.elapsed(), h.last.elapsed()))
     }
 
     /// A forward press arrived while the video waits at its end: the quiet time starts over.
@@ -968,7 +984,7 @@ mod tests {
         assert!(!st.eof, "reached eof at {}", st.position);
         assert!((19.8..20.0).contains(&st.position), "at {}", st.position);
         assert_eq!(player.end_holds(), 1);
-        assert!(player.end_hold_quiet().is_some());
+        assert!(player.end_hold_times().is_some());
         // Mashing on changes nothing and does not count as a new hold.
         player.apply(PlayerCommand::Seek(SeekTarget::Relative(10.0)));
         player.apply(PlayerCommand::Seek(SeekTarget::Percent(100.0)));
@@ -978,7 +994,20 @@ mod tests {
         // Back: it was playing before the hold, so it plays again.
         player.apply(PlayerCommand::Seek(SeekTarget::Relative(-10.0)));
         assert!(wait_for(&player, |st| !st.paused && st.position < 15.0));
-        assert!(player.end_hold_quiet().is_none());
+        assert!(player.end_hold_times().is_none());
+    }
+
+    /// With the stop switched off a seek to the end is an ordinary seek: nothing is held.
+    #[test]
+    fn with_the_stop_off_a_seek_to_the_end_holds_nothing() {
+        let Some(player) = end_clip_player() else {
+            return;
+        };
+        player.set_stop_at_end(false);
+        player.apply(PlayerCommand::Seek(SeekTarget::Relative(100.0)));
+        std::thread::sleep(std::time::Duration::from_millis(600));
+        assert_eq!(player.end_holds(), 0);
+        assert!(player.end_hold_times().is_none());
     }
 
     /// A video paused by the user stays paused through the hold and the seek back.
@@ -1005,9 +1034,9 @@ mod tests {
         };
         player.apply(PlayerCommand::Seek(SeekTarget::Absolute(20.0)));
         assert!(wait_for(&player, |st| st.paused && st.position > 19.8));
-        assert!(player.end_hold_quiet().is_some());
+        assert!(player.end_hold_times().is_some());
         player.apply(PlayerCommand::Play);
-        assert!(player.end_hold_quiet().is_none());
+        assert!(player.end_hold_times().is_none());
         assert!(wait_for(&player, |st| st.eof), "no eof after playing on");
     }
 }

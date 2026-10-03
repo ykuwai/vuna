@@ -5,7 +5,8 @@
 //
 // Rust (`app/photo_view.rs`) does the arithmetic and writes the rectangles into `PhotoState`;
 // nothing here knows what a zoom is. The pointer's wheel, drag and double click go back out as
-// callbacks.
+// callbacks. A swipe at fit zoom is followed here (the picture moves with the finger and the
+// photos beside it come in from the sides); Rust only decides where it ends up when let go.
 
 import { Theme, Ease } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
@@ -15,9 +16,10 @@ import { Tip, KeyHints } from "tip.slint";
 import { PhotoPanel, PhotoRow } from "photopanel.slint";
 import { PhotoInfoPanel, PhotoInfoState } from "photoinfo.slint";
 import { SlideshowState, SlideshowPlate, IntervalMenu } from "slideshow.slint";
-import { PhotoEditor, PhotoEditState, EditEntryButton } from "photoedit.slint";
+import { PhotoEditor, PhotoEditState } from "photoedit.slint";
 import { Features } from "features.slint";
 import { VideoPoster } from "videoposter.slint";
+import { FileManager } from "filemanager.slint";
 
 export { PhotoRow }
 
@@ -50,6 +52,21 @@ export global PhotoState {
     // window is resized.
     in property <bool> glide;
 
+    // The photos before and after this one, which a swipe brings in from the sides: their
+    // picture (a decoded one, or the camera's thumbnail) and where each is drawn beside this one.
+    in property <image> prev-image;
+    in property <bool> has-prev-image;
+    in property <length> prev-x;
+    in property <length> prev-y;
+    in property <length> prev-w;
+    in property <length> prev-h;
+    in property <image> next-image;
+    in property <bool> has-next-image;
+    in property <length> next-x;
+    in property <length> next-y;
+    in property <length> next-w;
+    in property <length> next-h;
+
     // The picture that was on screen before a move, fading out over the new one.
     in property <image> old-image;
     in property <bool> has-old;
@@ -77,14 +94,13 @@ export global PhotoState {
     in property <string> fail-detail;
 
     in property <string> position;
-    // 0 whole picture, 1 fill, 2 100%, 3 zoomed.
+    // 0 whole picture, 1 fill the window, 3 zoomed (2 was 100%, which is gone).
     in property <int> mode;
     in property <string> zoom-text;
     in property <bool> can-prev;
     in property <bool> can-next;
     in property <bool> can-pan;
     in property <bool> animated;
-    in property <bool> paused;
     // A short note about the zoom, over the picture ("240%").
     in property <string> flash-text;
     in property <bool> flash-visible;
@@ -105,23 +121,50 @@ export global PhotoState {
     callback panel-pick(int);
     callback panel-moved(int, int);
     callback toggle-panel;
+    // The list's header and layout (see `app/photo_panel.rs`, which owns the numbers). The order
+    // is `panel-sort-by` (0 as on the page, else a criterion) and `panel-descending`; shuffle
+    // replaces it while it is on. Tiles have no names; `panel-tile-level` is the tile size.
+    in property <int> panel-sort-by;
+    in property <bool> panel-descending;
+    in property <bool> panel-shuffle;
+    in property <bool> panel-tiles;
+    in property <int> panel-tile-level;
+    in property <int> panel-tile-levels: 7;
+    // Photos to a row and the size of a row: written by Rust for the width the list has.
+    in property <int> panel-cols: 1;
+    in property <length> panel-cell: 60px;
+    in property <length> panel-pitch: 64px;
+    // The width the user dragged the panel to (0 until then).
+    in-out property <length> panel-size;
+    callback panel-set-sort(int);
+    callback panel-flip-direction;
+    callback panel-toggle-shuffle;
+    callback panel-set-tiles(bool);
+    callback panel-set-tile-level(int);
+    callback panel-sized(length);
+    callback panel-resized(length);
+    // Where to scroll to bring the photo on screen into view, or -1 when it is in sight.
+    callback panel-reveal-target(length, length) -> length;
 
     callback wheel(float, length, length, bool);
     callback drag(length, length);
-    callback double-clicked(length, length);
+    callback double-clicked;
     callback pinch(float, length, length);
     callback step(int);
     callback set-mode(int);
-    callback toggle-play;
     callback copy;
     callback reveal;
     callback open-external;
     callback fullscreen;
     callback resized(length, length);
     callback close-overlay;
-    // A click came up on the viewer: whether it went down and came up beside the picture, whether
-    // the pointer was dragged, and whether the picture is zoomed. Rust decides.
-    callback backdrop-clicked(bool, bool, bool, bool);
+    // A click on the left (-1) or right (1) edge of the picture while it is not zoomed: the
+    // previous or the next photo. Rust turns the second click of a double click away.
+    callback edge-click(int);
+    // A swipe was let go: how far the picture was carried (negative to the left), how fast it was
+    // going (pixels per second) and the viewer's width. Rust moves to the other photo when it
+    // goes on and answers 1 (next), -1 (previous) or 0 (back to where it was).
+    callback swipe-end(length, float, length) -> int;
     callback open-in-tab;
     // The item on screen is a video of the page: its poster is shown with a play button, and
     // none of the photo's tools (zoom, copy, edit, info, slideshow) apply.
@@ -136,17 +179,87 @@ component PhotoView inherits Rectangle {
     in property <bool> cursor-hidden;
     in property <bool> fullscreen;
     // This is the overlay's viewer: a scrim over the page, with buttons to close it or to make it
-    // a tab, and a click beside the picture closes it.
+    // a tab.
     in property <bool> overlay-mode;
     // The viewer that is on screen reports its size (the tab's and the overlay's differ).
     in property <bool> live: true;
     // The picture's scale about the middle of the viewer (the overlay grows it while fading in).
     in property <float> pic-scale: 1;
     // The pointer is over the arrows or the bar (it keeps them up).
-    out property <bool> hovered: bar-ta.has-hover || prev-arrow.hovered || next-arrow.hovered || close-button.hovered || tab-button.hovered || interval-menu.hovered || edit-button.hovered;
+    out property <bool> hovered: bar-ta.has-hover || close-button.hovered || tab-button.hovered || interval-menu.hovered || tools.hovered;
     callback focus-keys;
     // Right click on the viewer, in window coordinates.
     callback menu(length, length);
+
+    // ---- a swipe: the picture follows the finger, the photos beside it come in ----
+    // How far the pictures are carried now (with resistance at the ends), and the gap between
+    // two photos while they slide.
+    in-out property <length> swipe-x;
+    property <length> slide-gap: 24px;
+    // How long a let-go swipe takes to settle.
+    property <duration> slide-time: 220ms;
+    // A swipe is being followed (the pictures keep up with the finger without delay).
+    property <bool> dragging;
+    // Set the pictures down at once, with no slide (the new photo takes the place the old one's
+    // neighbour slid in from).
+    property <bool> instant;
+    // How far the finger carried it, before the resistance, and how fast (pixels per second).
+    property <length> swipe-raw;
+    property <float> swipe-v;
+    property <float> swipe-t;
+    property <length> swipe-sample-x;
+    // The trackpad's horizontal scroll is a swipe too, ending when it goes quiet.
+    property <bool> scroll-swiping;
+    property <float> scroll-lock-until;
+    // A swipe may start: the picture is not zoomed in or panned, and nothing is sliding.
+    property <bool> can-swipe: !PhotoState.video && !PhotoState.can-pan && PhotoState.mode != 3 && root.swipe-x == 0px;
+    animate swipe-x {
+        duration: root.dragging || root.instant ? 0ms : root.slide-time;
+        easing: Ease.decelerate;
+    }
+
+    // The left (-1) and right (1) 30% of the picture's room; 0 in the middle.
+    pure function zone-of(x: length) -> int {
+        return x < root.width * 0.3 ? -1 : x > root.width * 0.7 ? 1 : 0;
+    }
+    // Where the pointer is in the edge zones, while a click there would go to another photo.
+    property <int> hover-zone: ta.has-hover && !ta.pressed && !root.cursor-hidden && PhotoState.mode != 3 && root.swipe-x == 0px ? root.zone-of(ta.mouse-x) : 0;
+
+    function begin-swipe() {
+        root.dragging = true;
+        root.swipe-raw = 0px;
+        root.swipe-sample-x = 0px;
+        root.swipe-v = 0;
+        root.swipe-t = animation-tick() / 1ms;
+    }
+    // The picture follows the finger, a little less past the first and the last photo.
+    function follow(raw: length) {
+        root.swipe-raw = raw;
+        root.swipe-x = (raw < 0px && !PhotoState.can-next) || (raw > 0px && !PhotoState.can-prev) ? raw * 0.3 : raw;
+        if root.dragging {
+            let t = animation-tick() / 1ms;
+            let dt = t - root.swipe-t;
+            if dt > 0 {
+                let inst = (raw - root.swipe-sample-x) / 1px / dt * 1000;
+                root.swipe-v = dt > 120 ? inst : root.swipe-v * 0.5 + inst * 0.5;
+                root.swipe-sample-x = raw;
+                root.swipe-t = t;
+            }
+        }
+    }
+    function end-swipe() {
+        let quiet = animation-tick() / 1ms - root.swipe-t;
+        root.dragging = false;
+        let d = PhotoState.swipe-end(root.swipe-raw, quiet > 100 ? 0 : root.swipe-v, root.width);
+        if d != 0 {
+            // Rust has gone to the other photo: it is drawn where it was a moment ago as the
+            // neighbour, and slides the rest of the way.
+            root.instant = true;
+            root.swipe-x = root.swipe-x + d * (root.width + root.slide-gap);
+            root.instant = false;
+        }
+        root.swipe-x = 0px;
+    }
 
     background: root.overlay-mode ? Theme.video.transparentize(6%) : Theme.video;
     clip: true;
@@ -182,11 +295,28 @@ component PhotoView inherits Rectangle {
 
     // ---- the pictures ----
     Rectangle {
-        x: 0;
+        x: root.swipe-x;
         y: 0;
         width: parent.width;
         height: parent.height;
         transform-scale: root.pic-scale;
+        // The photos beside this one, only while the pictures are carried away from the middle.
+        if root.swipe-x != 0px && PhotoState.has-prev-image: Image {
+            x: PhotoState.prev-x - parent.width - root.slide-gap;
+            y: PhotoState.prev-y;
+            width: PhotoState.prev-w;
+            height: PhotoState.prev-h;
+            source: PhotoState.prev-image;
+            image-fit: fill;
+        }
+        if root.swipe-x != 0px && PhotoState.has-next-image: Image {
+            x: PhotoState.next-x + parent.width + root.slide-gap;
+            y: PhotoState.next-y;
+            width: PhotoState.next-w;
+            height: PhotoState.next-h;
+            source: PhotoState.next-image;
+            image-fit: fill;
+        }
         if PhotoState.has-old: Image {
             x: PhotoState.old-x;
             y: PhotoState.old-y;
@@ -239,7 +369,7 @@ component PhotoView inherits Rectangle {
         }
     }
 
-    // ---- the pointer: wheel, drag, double click, pinch ----
+    // ---- the pointer: wheel, drag, swipe, double click, pinch ----
     gesture := ScaleRotateGestureHandler {
         property <float> last-scale: 1;
         started => {
@@ -250,20 +380,28 @@ component PhotoView inherits Rectangle {
             self.last-scale = self.scale;
         }
         ta := TouchArea {
+            property <length> down-x;
+            property <length> down-y;
             property <length> last-x;
             property <length> last-y;
+            // The pointer moved more than a click's wobble since it went down.
             property <bool> dragged;
-            property <bool> down-on-backdrop;
+            // What the drag is has been settled (a swipe, or a pan of a zoomed picture).
+            property <bool> decided;
+            property <bool> swiping;
             mouse-cursor: root.cursor-hidden ? MouseCursor.none : PhotoState.can-pan ? (self.pressed ? MouseCursor.grabbing : MouseCursor.grab) : MouseCursor.default;
-            pure function on-backdrop(x: length, y: length) -> bool {
-                return !PhotoState.has-image || x < PhotoState.x || x > PhotoState.x + PhotoState.w || y < PhotoState.y || y > PhotoState.y + PhotoState.h;
-            }
             pointer-event(e) => {
                 if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                    self.down-x = self.mouse-x;
+                    self.down-y = self.mouse-y;
                     self.last-x = self.mouse-x;
                     self.last-y = self.mouse-y;
                     self.dragged = false;
-                    self.down-on-backdrop = on-backdrop(self.mouse-x, self.mouse-y);
+                    self.decided = false;
+                    self.swiping = false;
+                }
+                if e.button == PointerEventButton.left && (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) && self.swiping && root.dragging {
+                    root.end-swipe();
                 }
                 if e.button == PointerEventButton.right && e.kind == PointerEventKind.up {
                     root.menu(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
@@ -271,26 +409,71 @@ component PhotoView inherits Rectangle {
             }
             moved => {
                 if self.pressed {
-                    self.dragged = true;
-                    PhotoState.drag(self.mouse-x - self.last-x, self.mouse-y - self.last-y);
-                    self.last-x = self.mouse-x;
-                    self.last-y = self.mouse-y;
+                    let tx = self.mouse-x - self.down-x;
+                    let ty = self.mouse-y - self.down-y;
+                    if Math.abs(tx) > 4px || Math.abs(ty) > 4px {
+                        self.dragged = true;
+                    }
+                    // The first way the pointer goes settles it: sideways on a picture that is not
+                    // zoomed is a swipe, anything else is left to the pan.
+                    if self.dragged && !self.decided {
+                        self.decided = true;
+                        if root.can-swipe && Math.abs(tx) > Math.abs(ty) && !root.scroll-swiping {
+                            self.swiping = true;
+                            root.begin-swipe();
+                        }
+                    }
+                    if self.swiping {
+                        root.follow(tx);
+                    } else if PhotoState.can-pan {
+                        PhotoState.drag(self.mouse-x - self.last-x, self.mouse-y - self.last-y);
+                        self.last-x = self.mouse-x;
+                        self.last-y = self.mouse-y;
+                    }
                 }
             }
             scroll-event(e) => {
-                PhotoState.wheel(e.delta-y / 1px, self.mouse-x, self.mouse-y, e.modifiers.control);
+                if Math.abs(e.delta-x) > Math.abs(e.delta-y) {
+                    // A trackpad's sideways scroll: a swipe, carried on by the fingers and by the
+                    // momentum after them, and over when it goes quiet.
+                    if !root.scroll-swiping && root.can-swipe && !self.pressed && animation-tick() / 1ms >= root.scroll-lock-until {
+                        root.scroll-swiping = true;
+                        root.begin-swipe();
+                    }
+                    if root.scroll-swiping {
+                        root.follow(root.swipe-raw + e.delta-x);
+                        scroll-end.restart();
+                    }
+                } else {
+                    PhotoState.wheel(e.delta-y / 1px, self.mouse-x, self.mouse-y, e.modifiers.control);
+                }
                 accept
             }
             double-clicked => {
-                PhotoState.double-clicked(self.mouse-x, self.mouse-y);
+                PhotoState.double-clicked();
             }
             clicked => {
                 root.focus-keys();
-                // A click on the scrim, beside the picture, puts the overlay away (Rust decides).
-                if root.overlay-mode {
-                    PhotoState.backdrop-clicked(self.down-on-backdrop, on-backdrop(self.mouse-x, self.mouse-y), self.dragged, PhotoState.can-pan || PhotoState.mode == 3);
+                // A click on the left or right edge of the picture goes to the other photo (Rust
+                // turns the second click of a double click away).
+                if !self.dragged && PhotoState.mode != 3 && root.swipe-x == 0px {
+                    let edge = root.zone-of(self.mouse-x);
+                    if edge != 0 {
+                        PhotoState.edge-click(edge);
+                    }
                 }
             }
+        }
+    }
+    // The trackpad's swipe is let go when no scroll has come for a moment.
+    scroll-end := Timer {
+        interval: 120ms;
+        running: root.scroll-swiping;
+        triggered => {
+            root.scroll-swiping = false;
+            root.end-swipe();
+            // The momentum after the fingers lift must not begin another swipe.
+            root.scroll-lock-until = animation-tick() / 1ms + 500;
         }
     }
 
@@ -392,7 +575,7 @@ component PhotoView inherits Rectangle {
                 }
                 PillButton {
                     kind: PillKind.outline;
-                    text: @tr("Show in the folder");
+                    text: FileManager.reveal();
                     pill-height: 40px;
                     strong-outline: true;
                     muted: false;
@@ -425,45 +608,42 @@ component PhotoView inherits Rectangle {
         }
     }
 
-    // ---- arrows at the edges ----
-    prev-arrow := RoundIconButton {
-        x: 16px;
+    // ---- the edge zones: a soft chevron where a click would go to the other photo ----
+    Rectangle {
+        x: 14px;
         y: (parent.height - self.height) / 2;
-        size: 48px;
-        icon-size: 30px;
-        over: true;
-        icon: Icons.chevron-left;
-        tip: @tr("Previous photo");
-        key: KeyHints.photo-prev;
-        enabled: PhotoState.can-prev && root.chrome;
-        visible: PhotoState.can-prev && (root.chrome || self.opacity > 0);
-        opacity: root.chrome ? 1 : 0;
-        animate opacity { duration: root.chrome ? Theme.show : Theme.hide; easing: root.chrome ? Ease.decelerate : Ease.accelerate; }
-        clicked => {
-            PhotoState.step(-1);
-            root.focus-keys();
+        width: 44px;
+        height: 44px;
+        border-radius: self.height / 2;
+        background: Theme.over-plate;
+        opacity: root.hover-zone == -1 && PhotoState.can-prev ? 1 : 0;
+        visible: self.opacity > 0;
+        animate opacity { duration: Theme.quick; easing: Ease.standard; }
+        Icon {
+            source: Icons.chevron-left;
+            size: 28px;
+            colorize: Theme.over-fg;
         }
     }
-    next-arrow := RoundIconButton {
-        x: parent.width - self.width - 16px;
+    Rectangle {
+        x: parent.width - self.width - 14px;
         y: (parent.height - self.height) / 2;
-        size: 48px;
-        icon-size: 30px;
-        over: true;
-        icon: Icons.chevron-right;
-        tip: @tr("Next photo");
-        key: KeyHints.photo-next;
-        enabled: PhotoState.can-next && root.chrome;
-        visible: PhotoState.can-next && (root.chrome || self.opacity > 0);
-        opacity: root.chrome ? 1 : 0;
-        animate opacity { duration: root.chrome ? Theme.show : Theme.hide; easing: root.chrome ? Ease.decelerate : Ease.accelerate; }
-        clicked => {
-            PhotoState.step(1);
-            root.focus-keys();
+        width: 44px;
+        height: 44px;
+        border-radius: self.height / 2;
+        background: Theme.over-plate;
+        opacity: root.hover-zone == 1 && PhotoState.can-next ? 1 : 0;
+        visible: self.opacity > 0;
+        animate opacity { duration: Theme.quick; easing: Ease.standard; }
+        Icon {
+            source: Icons.chevron-right;
+            size: 28px;
+            colorize: Theme.over-fg;
         }
     }
 
-    // ---- the overlay's buttons: close at the top left, open in a tab at the top right ----
+    // ---- the overlay's buttons: close at the top left, open in a tab at the top right, and the
+    // photo's own tools beside it ----
     close-button := RoundIconButton {
         visible: root.overlay-mode && (root.chrome || self.opacity > 0);
         x: 16px;
@@ -493,6 +673,76 @@ component PhotoView inherits Rectangle {
         animate opacity { duration: root.chrome ? Theme.show : Theme.hide; easing: root.chrome ? Ease.decelerate : Ease.accelerate; }
         clicked => {
             PhotoState.open-in-tab();
+        }
+    }
+
+    // What can be done with this photo, quiet in the top right corner (left of the button that
+    // opens the overlay in a tab). When the room is short, copy goes first, then the info, and
+    // edit stays.
+    tools := Rectangle {
+        property <length> room: root.width - (root.overlay-mode ? 136px : 32px);
+        property <bool> show-edit: Features.photo-edit && !PhotoState.video && !PhotoState.animated && !PhotoState.failed && PhotoState.has-image && self.room >= 48px;
+        property <bool> show-info: !PhotoState.video && (self.room >= (self.show-edit ? 88px : 48px) || PhotoInfoState.open);
+        property <bool> show-copy: !PhotoState.video && self.room >= 40px * ((self.show-edit ? 1 : 0) + (self.show-info ? 1 : 0) + 1) + 8px;
+        property <int> count: (self.show-edit ? 1 : 0) + (self.show-info ? 1 : 0) + (self.show-copy ? 1 : 0);
+        out property <bool> hovered: tools-ta.has-hover;
+        visible: self.count > 0 && (root.chrome || self.opacity > 0);
+        x: root.overlay-mode ? tab-button.x - 8px - self.width : root.width - 16px - self.width;
+        y: 16px;
+        width: self.count * 40px + 8px;
+        height: 44px;
+        border-radius: self.height / 2;
+        background: Theme.over-plate;
+        opacity: root.chrome ? 1 : 0;
+        animate opacity { duration: root.chrome ? Theme.show : Theme.hide; easing: root.chrome ? Ease.decelerate : Ease.accelerate; }
+
+        // Tracks that the pointer is over the group, and keeps clicks off the picture beneath.
+        tools-ta := TouchArea {
+            clicked => {
+                root.focus-keys();
+            }
+        }
+        HorizontalLayout {
+            padding-left: 4px;
+            padding-right: 4px;
+            padding-top: 2px;
+            padding-bottom: 2px;
+            if tools.show-copy: IconButton {
+                icon: Icons.copy;
+                icon-size: 22px;
+                label: @tr("Copy the photo");
+                key: KeyHints.photo-copy;
+                tip-side: 0;
+                clicked => {
+                    PhotoState.copy();
+                    root.focus-keys();
+                }
+            }
+            // What the file says, beside the picture in the list's place.
+            if tools.show-info: IconButton {
+                icon: Icons.info;
+                icon-size: 22px;
+                active: PhotoInfoState.open;
+                label: PhotoInfoState.open ? @tr("Close the info") : @tr("Info");
+                key: KeyHints.photo-info;
+                tip-side: 0;
+                clicked => {
+                    PhotoInfoState.toggle();
+                    root.focus-keys();
+                }
+            }
+            // The editor (photo-design.md 8.2).
+            if tools.show-edit: IconButton {
+                icon: Icons.edit;
+                icon-size: 22px;
+                label: @tr("Edit this photo");
+                key: KeyHints.photo-edit;
+                tip-side: 0;
+                clicked => {
+                    PhotoEditState.open-editor();
+                    root.focus-keys();
+                }
+            }
         }
     }
 
@@ -568,8 +818,8 @@ component PhotoView inherits Rectangle {
             Rectangle {
                 horizontal-stretch: 1;
             }
-            // The three views: the whole picture, one pixel to one pixel, filling the window.
-            // The one in use is lit; a zoom in between lights none and says its percentage.
+            // The two views: the whole picture, and the window filled. The one in use is lit; a zoom
+            // in between lights none and says its percentage.
             if root.width >= 500px && !PhotoState.video: Rectangle {
                 horizontal-stretch: 0;
                 preferred-width: views.preferred-width + 8px;
@@ -599,17 +849,6 @@ component PhotoView inherits Rectangle {
                         }
                     }
                     IconButton {
-                        icon: Icons.view-actual;
-                        icon-size: 26px;
-                        label: @tr("Actual size");
-                        key: KeyHints.photo-actual;
-                        active: PhotoState.mode == 2;
-                        clicked => {
-                            PhotoState.set-mode(2);
-                            root.focus-keys();
-                        }
-                    }
-                    IconButton {
                         icon: Icons.view-fill;
                         icon-size: 26px;
                         label: @tr("Fill the window");
@@ -622,70 +861,22 @@ component PhotoView inherits Rectangle {
                     }
                 }
             }
-            // The editor (photo-design.md 8.2): always in sight, with its name.
-            Rectangle {
-                horizontal-stretch: 0;
-                property <bool> shown: Features.photo-edit && !PhotoState.animated && !PhotoState.failed && PhotoState.has-image && !PhotoState.video && root.width >= 460px;
-                width: self.shown ? edit-button.width : 0px;
-                visible: self.shown;
-                edit-button := EditEntryButton {
-                    x: 0;
-                    key: KeyHints.photo-edit;
-                    clicked => {
-                        PhotoEditState.open-editor();
-                        root.focus-keys();
-                    }
-                }
-            }
-            // The slideshow: start, pause, stop, and the time per photo.
+            // The slideshow: one button to start and stop it, and the time per photo.
             slides := SlideshowPlate {
                 visible: !PhotoState.video;
                 focus-keys => {
                     root.focus-keys();
                 }
             }
-            // The rest: play or pause an animation, copy, show in the folder, full screen.
+            // The rest: the photos of the folder in a list, and full screen.
             Rectangle {
                 horizontal-stretch: 0;
-                preferred-width: tools.preferred-width + 8px;
+                preferred-width: tools-row.preferred-width + 8px;
                 border-radius: self.height / 2;
                 background: Theme.over-plate;
-                tools := HorizontalLayout {
+                tools-row := HorizontalLayout {
                     padding-left: 4px;
                     padding-right: 4px;
-                    if PhotoState.animated: IconButton {
-                        button-width: 48px;
-                        icon: PhotoState.paused ? Icons.play : Icons.pause;
-                        icon-size: 28px;
-                        label: PhotoState.paused ? @tr("Play the animation") : @tr("Pause the animation");
-                        key: KeyHints.photo-play;
-                        clicked => {
-                            PhotoState.toggle-play();
-                            root.focus-keys();
-                        }
-                    }
-                    if root.width >= 580px && !PhotoState.video: IconButton {
-                        button-width: 48px;
-                        icon: Icons.copy;
-                        label: @tr("Copy the photo");
-                        key: KeyHints.photo-copy;
-                        clicked => {
-                            PhotoState.copy();
-                            root.focus-keys();
-                        }
-                    }
-                    // What the file says, beside the picture in the list's place.
-                    if (root.width >= 420px || PhotoInfoState.open) && !PhotoState.video: IconButton {
-                        button-width: 48px;
-                        icon: Icons.info;
-                        active: PhotoInfoState.open;
-                        label: PhotoInfoState.open ? @tr("Close the info") : @tr("Info");
-                        key: KeyHints.photo-info;
-                        clicked => {
-                            PhotoInfoState.toggle();
-                            root.focus-keys();
-                        }
-                    }
                     // The photos of the folder, in a list beside the picture (like the video's).
                     if root.width >= 420px || PhotoState.panel-open: IconButton {
                         button-width: 48px;
@@ -744,7 +935,12 @@ export component PhotoViewer inherits Rectangle {
     }
     opacity: root.appear;
 
-    property <length> panel-width: PhotoState.panel-open || PhotoInfoState.open ? min(320px, max(220px, root.width * 0.34)) : 0px;
+    // The panel is 220 to 320 px by default, and the user can drag it up to 480 px; the picture
+    // keeps at least 400 px (the numbers are `viewer::panel::panel_width`).
+    property <length> panel-most: max(220px, min(480px, root.width - 400px));
+    property <length> panel-width: PhotoState.panel-open || PhotoInfoState.open
+        ? (PhotoState.panel-size > 0 ? clamp(PhotoState.panel-size, 220px, root.panel-most) : min(320px, max(220px, min(root.panel-most, root.width * 0.34))))
+        : 0px;
     // Fading out: the controls are gone at once and what is left is a picture over the scrim
     // with nothing in it to take a click, so the page under it can already be used (opening
     // another photo during the fade works).
@@ -801,6 +997,53 @@ export component PhotoViewer inherits Rectangle {
         current: PhotoState.panel-current;
         reveal: PhotoState.panel-reveal;
         rows: PhotoState.panel-rows;
+        reveal-label: FileManager.reveal();
+        sort-by: PhotoState.panel-sort-by;
+        descending: PhotoState.panel-descending;
+        shuffle: PhotoState.panel-shuffle;
+        tiles: PhotoState.panel-tiles;
+        tile-level: PhotoState.panel-tile-level;
+        tile-levels: PhotoState.panel-tile-levels;
+        cols: PhotoState.panel-cols;
+        cell: PhotoState.panel-cell;
+        pitch: PhotoState.panel-pitch;
+        set-sort(by) => {
+            PhotoState.panel-set-sort(by);
+            root.focus-keys();
+        }
+        flip-direction => {
+            PhotoState.panel-flip-direction();
+            root.focus-keys();
+        }
+        toggle-shuffle => {
+            PhotoState.panel-toggle-shuffle();
+            root.focus-keys();
+        }
+        set-tiles(on) => {
+            PhotoState.panel-set-tiles(on);
+            root.focus-keys();
+        }
+        set-tile-level(level) => {
+            PhotoState.panel-set-tile-level(level);
+            root.focus-keys();
+        }
+        sized(width) => {
+            PhotoState.panel-sized(width);
+        }
+        resize(x) => {
+            // The pointer's place across the window, made the panel's width in this viewer.
+            PhotoState.panel-size = clamp(root.absolute-position.x + root.width - x, 220px, root.panel-most);
+        }
+        resized => {
+            PhotoState.panel-resized(PhotoState.panel-size);
+        }
+        reset-width => {
+            PhotoState.panel-size = 0px;
+            PhotoState.panel-resized(0px);
+        }
+        reveal-target(scrolled, view) => {
+            return PhotoState.panel-reveal-target(scrolled, view);
+        }
         pick(index) => {
             PhotoState.panel-pick(index);
             root.focus-keys();

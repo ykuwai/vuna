@@ -56,6 +56,15 @@ export global VideoEditState {
     in property <[EditThumb]> thumbs;
     in property <[EditMark]> marks;
     in property <bool> has-selection;
+    // How many parts are chosen.
+    in property <int> selected-count;
+    // The in-point set with I, in seconds; below 0 when none is set.
+    in property <float> mark-in: -1;
+    // How many separate parts are kept, and where the output is cut (a short text).
+    in property <int> kept-count;
+    in property <string> cut-points;
+    // The in-point as a time.
+    in property <string> mark-in-text;
     in property <bool> selected-kept: true;
     in property <bool> can-undo;
     in property <bool> can-redo;
@@ -63,6 +72,8 @@ export global VideoEditState {
     in property <bool> modified;
     in property <bool> previewing;
     in property <string> kept-length;
+    // The length the export will really have (cuts at keyframes move it a little).
+    in property <string> result-length;
     in property <string> full-length;
     // 0 reading the file, 1 ready, 2 the file could not be read, 3 no ffmpeg, 4 ffmpeg too old.
     in property <int> state;
@@ -102,6 +113,8 @@ export global VideoEditState {
     callback close();
     callback split();
     callback toggle-selected();
+    callback keep-only();
+    callback invert();
     callback start-here();
     callback end-here();
     callback prev-keyframe();
@@ -113,8 +126,10 @@ export global VideoEditState {
     callback zoom(float, float);
     // Move the view by this fraction of its width.
     callback scroll(float);
-    // Pressed on the strip at this second: choose the part there and go there.
-    callback pick(float);
+    // Pressed on the strip at this second. The second value is 0 for a plain press (choose the
+    // part there and go there), 1 with Ctrl or Command (add it to the choice or take it out),
+    // 2 with Shift (choose everything from the last one chosen).
+    callback pick(float, int);
     // Dragged along the strip.
     callback scrub(float);
     callback strip-resized(length);
@@ -275,6 +290,23 @@ component ExportSheet inherits Rectangle {
             color: Theme.text;
             font-size: Theme.font-lead;
             font-weight: 600;
+        }
+
+        // ---- what is kept ----
+        if VideoEditState.job == 0 || VideoEditState.job >= 4: VerticalLayout {
+            spacing: 2px;
+            Text {
+                text: @tr("Keeping {0} parts, {1} in all", VideoEditState.kept-count, VideoEditState.result-length);
+                color: Theme.text;
+                font-size: Theme.font-body;
+            }
+            if VideoEditState.cut-points != "": Text {
+                text: @tr("Cut at {0}", VideoEditState.cut-points);
+                color: Theme.text-muted;
+                font-size: Theme.font-small;
+                width: root.width - 32px;
+                wrap: word-wrap;
+            }
         }
 
         // ---- choosing ----
@@ -651,6 +683,21 @@ component EditStrip inherits Rectangle {
         opacity: 0.9;
     }
 
+    // Kept parts, once something is removed: an accent tint and a bar along the bottom.
+    for seg in VideoEditState.segments: Rectangle {
+        visible: seg.kept && VideoEditState.modified;
+        x: root.x-of(seg.start);
+        width: max(1px, root.x-of(seg.end) - root.x-of(seg.start));
+        y: 0;
+        height: root.height;
+        background: Theme.accent.transparentize(86%);
+        Rectangle {
+            y: parent.height - self.height;
+            height: 4px;
+            background: Theme.accent;
+        }
+    }
+
     // Removed parts: dimmed and hatched.
     for seg in VideoEditState.segments: Rectangle {
         visible: !seg.kept;
@@ -718,6 +765,30 @@ component EditStrip inherits Rectangle {
         border-color: Theme.accent;
     }
 
+    // The range being set: from the in-point to the playhead.
+    if VideoEditState.mark-in >= 0: Rectangle {
+        x: root.x-of(min(VideoEditState.mark-in, VideoEditState.position));
+        width: max(2px, abs(root.x-of(VideoEditState.position) - root.x-of(VideoEditState.mark-in)));
+        y: 0;
+        height: root.height;
+        background: Theme.accent.transparentize(72%);
+        border-width: 0px;
+    }
+    if VideoEditState.mark-in >= 0: Rectangle {
+        x: root.x-of(VideoEditState.mark-in) - 1px;
+        width: 3px;
+        y: 0;
+        height: root.height;
+        background: Theme.accent;
+        Rectangle {
+            x: 3px;
+            y: 0;
+            width: 9px;
+            height: 12px;
+            background: Theme.accent;
+        }
+    }
+
     // The playhead.
     Rectangle {
         x: root.x-of(VideoEditState.position) - 1px;
@@ -736,16 +807,19 @@ component EditStrip inherits Rectangle {
         }
     }
 
+    // A press with Ctrl, Command or Shift only changes the choice: it does not move the playhead.
+    property <bool> choosing;
     ta := TouchArea {
         mouse-cursor: MouseCursor.pointer;
         pointer-event(e) => {
             if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
-                VideoEditState.pick(root.t-of(self.mouse-x));
+                root.choosing = e.modifiers.control || e.modifiers.meta || e.modifiers.shift;
+                VideoEditState.pick(root.t-of(self.mouse-x), e.modifiers.shift ? 2 : root.choosing ? 1 : 0);
                 root.focus-keys();
             }
         }
         moved => {
-            if self.pressed {
+            if self.pressed && !root.choosing {
                 VideoEditState.scrub(root.t-of(self.mouse-x));
             }
         }
@@ -803,8 +877,33 @@ export component EditPanel inherits Rectangle {
             }
         }
         Tool {
+            icon: Icons.keep-only;
+            tip: @tr("Keep only this part");
+            key: KeyHints.edit-keep-only;
+            enabled: VideoEditState.ready && VideoEditState.has-selection;
+            clicked => {
+                VideoEditState.keep-only();
+                root.focus-keys();
+            }
+        }
+        Tool {
+            icon: Icons.invert;
+            tip: @tr("Swap the kept and the removed parts");
+            key: KeyHints.edit-invert;
+            enabled: VideoEditState.ready && VideoEditState.modified;
+            clicked => {
+                VideoEditState.invert();
+                root.focus-keys();
+            }
+        }
+        Rectangle {
+            width: 10px;
+            ToolDivider { }
+        }
+        Tool {
             icon: Icons.trim-start;
-            tip: @tr("Start here");
+            tint: VideoEditState.mark-in >= 0 ? Theme.accent-ink : Theme.text-soft;
+            tip: @tr("Set where the range to keep starts");
             key: KeyHints.edit-start;
             enabled: VideoEditState.ready;
             clicked => {
@@ -814,7 +913,7 @@ export component EditPanel inherits Rectangle {
         }
         Tool {
             icon: Icons.trim-end;
-            tip: @tr("End here");
+            tip: @tr("Set where the range to keep ends");
             key: KeyHints.edit-end;
             enabled: VideoEditState.ready;
             clicked => {
@@ -826,7 +925,7 @@ export component EditPanel inherits Rectangle {
             width: 10px;
             ToolDivider { }
         }
-        Tool {
+        if root.width >= 700px: Tool {
             icon: Icons.keyframe-prev;
             tip: @tr("Previous keyframe");
             key: KeyHints.edit-key-prev;
@@ -836,7 +935,7 @@ export component EditPanel inherits Rectangle {
                 root.focus-keys();
             }
         }
-        Tool {
+        if root.width >= 700px: Tool {
             icon: Icons.keyframe-next;
             tip: @tr("Next keyframe");
             key: KeyHints.edit-key-next;
@@ -846,7 +945,7 @@ export component EditPanel inherits Rectangle {
                 root.focus-keys();
             }
         }
-        Rectangle {
+        if root.width >= 700px: Rectangle {
             width: 10px;
             ToolDivider { }
         }
@@ -887,13 +986,13 @@ export component EditPanel inherits Rectangle {
         Text {
             horizontal-stretch: 1;
             vertical-alignment: center;
-            text: VideoEditState.modified ? @tr("{0} of {1} kept", VideoEditState.kept-length, VideoEditState.full-length) : VideoEditState.ready ? @tr("Split at the playhead, then choose a part and remove it. The file itself is not changed.") : "";
+            text: VideoEditState.modified ? @tr("Keeping {0} parts, {1} in all (the original is {2})", VideoEditState.kept-count, VideoEditState.kept-length, VideoEditState.full-length) : "";
             color: Theme.text-muted;
             font-size: Theme.font-label;
             overflow: elide;
             horizontal-alignment: center;
         }
-        Tool {
+        if root.width >= 780px: Tool {
             icon: Icons.zoom-out;
             tip: @tr("Zoom out");
             enabled: VideoEditState.view-end - VideoEditState.view-start < VideoEditState.duration - 0.001;
@@ -902,7 +1001,7 @@ export component EditPanel inherits Rectangle {
                 root.focus-keys();
             }
         }
-        Tool {
+        if root.width >= 780px: Tool {
             icon: Icons.zoom-in;
             tip: @tr("Zoom in");
             clicked => {
@@ -944,7 +1043,7 @@ export component EditPanel inherits Rectangle {
         x: 12px;
         y: tools.y + tools.height + 8px;
         width: parent.width - 24px;
-        height: parent.height - self.y - 12px;
+        height: parent.height - self.y - 12px - 20px;
         visible: VideoEditState.state == 1;
         focus-keys => {
             root.focus-keys();
@@ -959,6 +1058,19 @@ export component EditPanel inherits Rectangle {
         height: 3px;
         border-radius: 1.5px;
         background: Theme.scroll-thumb;
+    }
+
+    // What I and O do, and what is pending.
+    if VideoEditState.state == 1: Text {
+        x: strip.x;
+        y: strip.y + strip.height + 10px;
+        width: strip.width;
+        height: 14px;
+        text: VideoEditState.mark-in >= 0 ? @tr("The range starts at {0}. Go to where it ends and press {1}.", VideoEditState.mark-in-text, KeyHints.edit-end)
+            : @tr("Set a range with {0} and {1} to keep it. Shift or Ctrl click chooses several parts.", KeyHints.edit-start, KeyHints.edit-end);
+        color: VideoEditState.mark-in >= 0 ? Theme.accent-ink : Theme.text-faint;
+        font-size: Theme.font-small;
+        overflow: elide;
     }
 
     if VideoEditState.state != 1: BandMessage {

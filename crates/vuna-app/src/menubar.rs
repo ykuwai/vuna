@@ -20,6 +20,7 @@
 #[cfg(target_os = "macos")]
 mod macos;
 pub mod model;
+pub mod popup;
 
 use crate::app::App;
 use crate::keymap::{Ctx, KeyChord};
@@ -64,8 +65,13 @@ pub fn snapshot() -> Option<State> {
         });
     };
     let app = entry.app.try_borrow().ok()?;
+    Some(state_of(&app, &entry.ui, windows))
+}
+
+/// The state of the window `ui` with its `App`, for the popup (which has the `App` in hand).
+pub fn state_of(app: &App, ui: &AppWindow, windows: usize) -> State {
     let photo = app.viewer_front();
-    Some(State {
+    State {
         windows,
         ctx: Ctx {
             has_media: app.has_media() && !photo,
@@ -75,9 +81,12 @@ pub fn snapshot() -> Option<State> {
             editing: app.video_editing(),
         },
         has_path: app.has_media() || photo,
-        fullscreen: entry.ui.window().is_fullscreen(),
+        fullscreen: ui.window().is_fullscreen(),
         paused: !app.has_media() || app.state().paused || app.state().eof,
-    })
+        maximized: ui.window().is_maximized(),
+        tabs_left: app.tabs_left(),
+        thumbs: app.thumb_keys_apply(),
+    }
 }
 
 /// Runs the item `id`, chosen with the pointer, or (`pressed`) by the key of the keymap that it
@@ -141,6 +150,9 @@ fn run_direct(entry: &Entry, command: Command) {
             refocus::state_change_requested(entry.id, ui);
         }
         Command::Edit(op) => edit(ui, op),
+        Command::TabsLeft(left) => with_app(entry, |app| app.set_tabs_left(left)),
+        Command::Thumbs(0) => with_app(entry, |app| app.reset_thumbs()),
+        Command::Thumbs(dir) => with_app(entry, |app| app.step_thumbs(dir)),
         // Done at the top of `run`, where no window is held.
         Command::Quit => {}
     }

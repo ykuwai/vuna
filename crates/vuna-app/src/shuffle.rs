@@ -1,6 +1,7 @@
-//! The random order of a folder (D-094). The order is made once, when the user picks Shuffle,
-//! and kept in memory for the session so the folder page, the side panel, Shift+N / Shift+P
-//! and autoplay all see the same one. It is never saved: a new session shuffles anew.
+//! The random order of a folder (D-094). The order is made once each time the user presses
+//! Shuffle, and kept in memory for the session so the folder page, the side panel, Shift+N /
+//! Shift+P and autoplay all see the same one. It is never saved: a new session shuffles anew.
+//! A press always makes an order other than the one it replaces (see [`Shuffles::forget`]).
 
 use crate::sync::MutexExt;
 use std::collections::{HashMap, HashSet};
@@ -44,6 +45,8 @@ impl Rng {
 #[derive(Default)]
 pub struct Shuffles {
     orders: HashMap<PathBuf, Vec<PathBuf>>,
+    /// The order each folder had before it was forgotten, which the next one must differ from.
+    replaced: HashMap<PathBuf, Vec<PathBuf>>,
 }
 
 impl Shuffles {
@@ -66,6 +69,17 @@ impl Shuffles {
             for i in (1..order.len()).rev() {
                 order.swap(i, rng.below(i + 1));
             }
+            // A new press never gives the order that was there before it: the files that were
+            // in both are not in the same order (with two of those or more, another one exists).
+            if let Some(before) = self.replaced.remove(dir) {
+                let kept: Vec<usize> = (0..order.len())
+                    .filter(|&i| before.contains(&order[i]))
+                    .collect();
+                let was: Vec<&PathBuf> = before.iter().filter(|f| order.contains(f)).collect();
+                if kept.len() >= 2 && was.iter().copied().eq(kept.iter().map(|&i| &order[i])) {
+                    order.swap(kept[0], kept[1]);
+                }
+            }
         } else {
             for f in fresh {
                 let at = rng.below(order.len() + 1);
@@ -77,9 +91,14 @@ impl Shuffles {
         order.iter().filter_map(|f| place.get(f).copied()).collect()
     }
 
-    /// Forgets the order of `dir`: the next listing makes a new one.
+    /// Forgets the order of `dir`: the next listing makes a new one, which is never the same as
+    /// this one.
     pub fn forget(&mut self, dir: &Path) {
-        self.orders.remove(dir);
+        if let Some(order) = self.orders.remove(dir)
+            && !order.is_empty()
+        {
+            self.replaced.insert(dir.to_path_buf(), order);
+        }
     }
 }
 
@@ -93,9 +112,12 @@ pub fn arrange(dir: &Path, files: &[PathBuf]) -> Vec<usize> {
     shuffles.arrange(dir, files, rng)
 }
 
-/// The user picked Shuffle: the next listing of `dir` is a new random order.
+/// The user pressed Shuffle: the next listing of `dir` is a new random order, another than the
+/// one before, also for the listing of `dir` with its subfolders.
 pub fn reshuffle(dir: &Path) {
-    SHUFFLES.locked().0.forget(dir);
+    let mut guard = SHUFFLES.locked();
+    guard.0.forget(dir);
+    guard.0.forget(&crate::folder::flat_page::shuffle_key(dir));
 }
 
 #[cfg(test)]
@@ -252,5 +274,52 @@ mod tests {
                 assert!(rng.below(n) < n);
             }
         }
+    }
+
+    #[test]
+    fn every_press_gives_another_order_even_with_the_same_luck() {
+        for n in 2..=6 {
+            let f = files(n);
+            for seed in 0..200 {
+                let mut s = Shuffles::default();
+                let first = ordered(&mut s, &f, &mut Rng::new(seed));
+                s.forget(Path::new("/d"));
+                // The same generator state as before: it would pick the same permutation.
+                let second = ordered(&mut s, &f, &mut Rng::new(seed));
+                assert_ne!(first, second, "n {n} seed {seed}");
+                assert_eq!(sorted(second.clone()), f);
+                // And a third is not the second either.
+                s.forget(Path::new("/d"));
+                let third = ordered(&mut s, &f, &mut Rng::new(seed));
+                assert_ne!(second, third, "n {n} seed {seed}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_press_is_not_held_back_by_a_listing_of_other_files() {
+        let f = files(8);
+        let mut s = Shuffles::default();
+        let mut rng = Rng::new(21);
+        let first = ordered(&mut s, &f, &mut rng);
+        s.forget(Path::new("/d"));
+        // A file came and another went meanwhile.
+        let mut other = f.clone();
+        other.remove(3);
+        other.push(PathBuf::from("/d/new.mp4"));
+        let got = ordered(&mut s, &other, &mut rng);
+        assert_eq!(got.len(), 8);
+        let kept: Vec<_> = first.iter().filter(|p| got.contains(p)).collect();
+        let now: Vec<_> = got.iter().filter(|p| first.contains(p)).collect();
+        assert_ne!(kept, now);
+    }
+
+    #[test]
+    fn one_file_has_only_one_order() {
+        let f = files(1);
+        let mut s = Shuffles::default();
+        let first = ordered(&mut s, &f, &mut Rng::new(1));
+        s.forget(Path::new("/d"));
+        assert_eq!(ordered(&mut s, &f, &mut Rng::new(1)), first);
     }
 }

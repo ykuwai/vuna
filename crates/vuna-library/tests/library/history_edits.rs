@@ -303,3 +303,160 @@ fn rename_path_merges_into_an_existing_entry() {
     assert_eq!(hit.path, PathBuf::from("/v/new.mkv"));
     assert_eq!(hit.last_opened, last_seen);
 }
+
+fn p(s: &str) -> PathBuf {
+    PathBuf::from(s)
+}
+
+#[test]
+fn removing_many_is_remove_from_history_for_each_and_counts_what_was_in_it() {
+    let (_a, many) = populated();
+    let (_b, looped) = populated();
+    // 1 has two paths (one entry), 2 and 3 are single, 4 has a position but was never opened
+    // (not in the history), 9 is unknown.
+    let removed = many
+        .remove_many_from_history(&[id(1), id(2), id(1), id(4), id(9)])
+        .unwrap();
+    assert_eq!(
+        removed.len(),
+        2,
+        "duplicates and non-history media are not counted"
+    );
+    for m in [id(1), id(2)] {
+        looped.remove_from_history(&m).unwrap();
+    }
+    assert_eq!(history_snapshot(&many), history_snapshot(&looped));
+    // Not in the history, so its position stays.
+    assert_eq!(many.playback(&id(4)).unwrap().unwrap().position, 7.0);
+    // The rest of the history is untouched.
+    assert_eq!(media_of(&many.history(10, 0).unwrap()), vec![id(3), id(6)]);
+
+    // Nothing to remove is an empty removal, not an error.
+    let none = many.remove_many_from_history(&[id(1), id(9)]).unwrap();
+    assert!(none.is_empty());
+    assert!(many.remove_many_from_history(&[]).unwrap().is_empty());
+}
+
+#[test]
+fn removing_by_path_finds_the_media_and_leaves_files_favorites_and_the_rest() {
+    let (_dir, lib) = populated();
+    let queried = [
+        p("/nas/a.mkv"),
+        p("/v/b.mkv"),
+        p("/not/known.mkv"),
+        p("/w/c.mkv"),
+    ];
+    let hits = lib.history_media_at(&queried).unwrap();
+    assert_eq!(
+        hits,
+        vec![
+            (p("/nas/a.mkv"), id(1)),
+            (p("/v/b.mkv"), id(2)),
+            (p("/w/c.mkv"), id(3)),
+        ]
+    );
+    // A path only remembered (a favorite never opened here) is not in the history.
+    lib.remember_path(&id(5), Path::new("/r/e.mkv")).unwrap();
+    assert!(lib.history_media_at(&[p("/r/e.mkv")]).unwrap().is_empty());
+
+    // The copy at /nas takes the whole entry with it: 1 is listed once, at its newest path.
+    let removed = lib
+        .remove_paths_from_history(&[p("/nas/a.mkv"), p("/v/a.mkv"), p("/not/known.mkv")])
+        .unwrap();
+    assert_eq!(removed.len(), 1);
+    assert_eq!(
+        media_of(&lib.history(10, 0).unwrap()),
+        vec![id(3), id(2), id(6)]
+    );
+    assert!(lib.history_media_at(&[p("/v/a.mkv")]).unwrap().is_empty());
+    assert_eq!(lib.playback(&id(1)).unwrap(), None);
+    // Favorites, bookmarks, playlists and the thumbnail choice stay; the files are not touched.
+    assert!(lib.is_favorite(&id(2)).unwrap());
+    assert_eq!(lib.bookmarks(&id(1)).unwrap().len(), 1);
+    assert_eq!(lib.playlists_containing(&id(1)).unwrap().len(), 1);
+    assert_eq!(lib.thumbnail_time(&id(3)).unwrap(), Some(42.0));
+    assert_eq!(
+        lib.paths(&id(1)).unwrap(),
+        vec![p("/nas/a.mkv"), p("/v/a.mkv")]
+    );
+}
+
+#[test]
+fn a_long_list_of_paths_is_asked_in_pieces() {
+    let (_dir, lib) = open_temp();
+    let mut all = Vec::new();
+    for n in 0..1_000u128 {
+        let path = p(&format!("/big/{n:04}.mkv"));
+        // Every third one is in the history; the rest are only remembered.
+        if n % 3 == 0 {
+            lib.record_open(&id(n + 10), &path, "", None).unwrap();
+        } else {
+            lib.remember_path(&id(n + 10), &path).unwrap();
+        }
+        all.push(path);
+    }
+    let hits = lib.history_media_at(&all).unwrap();
+    assert_eq!(hits.len(), 334);
+    let removed = lib.remove_paths_from_history(&all).unwrap();
+    assert_eq!(removed.len(), 334);
+    assert!(lib.history_media_at(&all).unwrap().is_empty());
+}
+
+#[test]
+fn a_photo_has_a_history_row_only_once_it_was_viewed() {
+    let (dir, lib) = open_temp();
+    let shot = dir.path().join("shot.jpg");
+    std::fs::write(&shot, vec![7u8; 300]).unwrap();
+    assert!(
+        lib.history_media_at(std::slice::from_ref(&shot))
+            .unwrap()
+            .is_empty()
+    );
+    assert!(
+        lib.remove_paths_from_history(std::slice::from_ref(&shot))
+            .unwrap()
+            .is_empty()
+    );
+    let photo = lib.record_view_image(&shot).unwrap();
+    assert_eq!(
+        lib.history_media_at(std::slice::from_ref(&shot)).unwrap(),
+        vec![(shot.clone(), photo)]
+    );
+    assert_eq!(lib.remove_paths_from_history(&[shot]).unwrap().len(), 1);
+}
+
+#[test]
+fn restoring_brings_back_the_order_the_position_and_the_paths() {
+    let (_dir, lib) = populated();
+    let before = history_snapshot(&lib);
+    let order = media_of(&lib.history(10, 0).unwrap());
+    let removed = lib
+        .remove_many_from_history(&[id(1), id(3), id(6)])
+        .unwrap();
+    assert_eq!(removed.len(), 3);
+    assert_eq!(media_of(&lib.history(10, 0).unwrap()), vec![id(2)]);
+    assert_ne!(history_snapshot(&lib), before);
+
+    assert_eq!(lib.restore_history(&removed).unwrap(), 3);
+    assert_eq!(media_of(&lib.history(10, 0).unwrap()), order);
+    assert_eq!(history_snapshot(&lib), before);
+    // Twice is harmless.
+    assert_eq!(lib.restore_history(&removed).unwrap(), 3);
+    assert_eq!(history_snapshot(&lib), before);
+}
+
+#[test]
+fn restoring_after_the_video_was_opened_again_keeps_the_newer_data() {
+    let (_dir, lib) = populated();
+    let removed = lib.remove_many_from_history(&[id(1), id(2)]).unwrap();
+    // 1 is watched again and a new position is saved; 2 stays out.
+    lib.record_open(&id(1), Path::new("/v/a.mkv"), "", None)
+        .unwrap();
+    lib.save_position(&id(1), 333.0, None, true).unwrap();
+    lib.restore_history(&removed).unwrap();
+    assert_eq!(lib.playback(&id(1)).unwrap().unwrap().position, 333.0);
+    let order = media_of(&lib.history(10, 0).unwrap());
+    assert_eq!(order[0], id(1), "the newer open stays on top");
+    assert!(order.contains(&id(2)));
+    assert_eq!(lib.playback(&id(2)).unwrap().unwrap().position, 5.0);
+}

@@ -64,8 +64,12 @@ msgid "No subtitles"
 msgstr "字幕がありません"
 
 msgctxt "Strings"
-msgid "This is the end. Press again for the next video"
-msgstr "最後です。もう一度押すと次の動画へ"
+msgid "This is the end. Wait a moment, then press again for the next video"
+msgstr "最後です。少し待ってから、もう一度押すと次の動画へ"
+
+msgctxt "Strings"
+msgid "Press again for the next video"
+msgstr "もう一度押すと次の動画へ"
 
 msgctxt "Strings"
 msgid "This is the end"
@@ -350,10 +354,6 @@ msgstr "vuna が起動していなくても、AI アシスタントの操作で�
 msgctxt "ContextMenu"
 msgid "Copy path"
 msgstr "パスをコピー"
-
-msgctxt "ContextMenu"
-msgid "Show in file manager"
-msgstr "ファイルマネージャーで表示"
 
 msgctxt "Strings"
 msgid "Path copied"
@@ -1611,6 +1611,30 @@ msgctxt "SortNames"
 msgid "Shuffle"
 msgstr "シャッフル"
 
+msgctxt "SortNames"
+msgid "Name A to Z"
+msgstr "名前 A→Z"
+
+msgctxt "SortNames"
+msgid "Name Z to A"
+msgstr "名前 Z→A"
+
+msgctxt "SortNames"
+msgid "Smallest"
+msgstr "小さい順"
+
+msgctxt "SortNames"
+msgid "Shortest"
+msgstr "短い順"
+
+msgctxt "SortNames"
+msgid "Date taken, newest first"
+msgstr "撮影日時 新しい順"
+
+msgctxt "SortNames"
+msgid "Date taken, oldest first"
+msgstr "撮影日時 古い順"
+
 msgctxt "SidePanel"
 msgid "Back to the original order"
 msgstr "元の並びに戻す"
@@ -2358,12 +2382,12 @@ msgstr "ショートカットを編集"
 
 
 msgctxt "Preferences"
-msgid "Show file names under photos"
-msgstr "写真の下にファイル名を表示"
+msgid "Show file names under photos and videos"
+msgstr "写真と動画の下にファイル名を表示"
 
 msgctxt "Preferences"
-msgid "Off, a photo shows its name only while you point at it."
-msgstr "オフのときは、ポインターを重ねた写真にだけ名前が出ます。"
+msgid "Off, a photo or a video shows its name only while you point at it. A folder of videos alone always shows them."
+msgstr "オフのときは、ポインターを重ねた写真や動画にだけ名前が出ます。動画だけのフォルダでは、いつも出ます。"
 
 msgctxt "PaletteState"
 msgid "Show photo names"
@@ -2498,10 +2522,6 @@ msgid "Open with the default app"
 msgstr "既定のアプリで開く"
 
 msgctxt "PhotoView"
-msgid "Show in the folder"
-msgstr "フォルダで表示"
-
-msgctxt "PhotoView"
 msgid "Previous photo"
 msgstr "前の写真"
 
@@ -2514,24 +2534,16 @@ msgid "Show the whole photo"
 msgstr "写真全体を表示"
 
 msgctxt "PhotoView"
-msgid "Actual size"
-msgstr "実際の大きさ"
-
-msgctxt "PhotoView"
 msgid "Fill the window"
 msgstr "ウィンドウいっぱいに表示"
 
 msgctxt "PhotoView"
-msgid "Play the animation"
-msgstr "アニメーションを再生"
-
-msgctxt "PhotoView"
-msgid "Pause the animation"
-msgstr "アニメーションを一時停止"
-
-msgctxt "PhotoView"
 msgid "Copy the photo"
 msgstr "写真をコピー"
+
+msgctxt "PhotoView"
+msgid "Edit this photo"
+msgstr "この写真を編集"
 
 msgctxt "PhotoView"
 msgid "Exit full screen"
@@ -2550,12 +2562,76 @@ msgid "Show the photos in the same folder"
 msgstr "同じフォルダの写真を一覧で表示"
 
 msgctxt "PhotoPanel"
-msgid "Show in the folder"
-msgstr "フォルダで表示"
-
-msgctxt "PhotoPanel"
 msgid "Close the list"
 msgstr "一覧を閉じる"
+
+msgctxt "PhotoPanel"
+msgid "Name"
+msgstr "名前"
+
+msgctxt "PhotoPanel"
+msgid "Date"
+msgstr "更新日"
+
+msgctxt "PhotoPanel"
+msgid "Size"
+msgstr "サイズ"
+
+msgctxt "PhotoPanel"
+msgid "Date taken"
+msgstr "撮影日"
+
+msgctxt "PhotoPanel"
+msgid "As on the page"
+msgstr "ページと同じ順"
+
+msgctxt "PhotoPanel"
+msgid "Shuffle"
+msgstr "シャッフル"
+
+msgctxt "PhotoPanel"
+msgid "Descending"
+msgstr "降順"
+
+msgctxt "PhotoPanel"
+msgid "Ascending"
+msgstr "昇順"
+
+msgctxt "PhotoPanel"
+msgid "Reverse the order"
+msgstr "並びを逆にする"
+
+msgctxt "PhotoPanel"
+msgid "Order of the photos"
+msgstr "写真の並び順"
+
+msgctxt "PhotoPanel"
+msgid "Shuffle the photos"
+msgstr "写真をシャッフル"
+
+msgctxt "PhotoPanel"
+msgid "Show file names"
+msgstr "ファイル名を表示"
+
+msgctxt "PhotoPanel"
+msgid "Size of the tiles"
+msgstr "タイルの大きさ"
+
+msgctxt "PhotoPanel"
+msgid "Drag to resize, double-click to reset"
+msgstr "ドラッグで幅を変更、ダブルクリックで元の幅に戻す"
+
+msgctxt "FileManager"
+msgid "Show in Explorer"
+msgstr "エクスプローラーで表示"
+
+msgctxt "FileManager"
+msgid "Show in Finder"
+msgstr "Finderで表示"
+
+msgctxt "FileManager"
+msgid "Show in file manager"
+msgstr "ファイルマネージャーで表示"
 
 msgctxt "PhotoState"
 msgid "Copied the photo as an image"
@@ -2598,10 +2674,6 @@ msgid "Show the whole photo"
 msgstr "写真全体を表示"
 
 msgctxt "ShortcutState"
-msgid "Actual size (100%)"
-msgstr "実際の大きさ（100%）"
-
-msgctxt "ShortcutState"
 msgid "Fill the window with the photo"
 msgstr "写真でウィンドウを埋める"
 
@@ -2622,8 +2694,8 @@ msgid "Move the zoomed photo right"
 msgstr "拡大した写真を右へ動かす"
 
 msgctxt "ShortcutState"
-msgid "Pause the slideshow, or play and pause an animated photo"
-msgstr "スライドショーの一時停止、または動く写真の再生と一時停止"
+msgid "Play and pause an animated photo"
+msgstr "動く写真の再生と一時停止"
 
 msgctxt "ShortcutState"
 msgid "Start or stop the slideshow"
@@ -2688,6 +2760,10 @@ msgstr "閉じる"
 msgctxt "PhotoView"
 msgid "Open in a new tab"
 msgstr "新しいタブで開く"
+
+msgctxt "FolderToolbar"
+msgid "Sort"
+msgstr "並べ替え"
 
 msgctxt "FolderToolbar"
 msgid "Change the order"
@@ -3106,6 +3182,14 @@ msgid "Works while a video is playing"
 msgstr "動画を再生しているときに使えます"
 
 msgctxt "SelectionBar"
+msgid "Remove from history"
+msgstr "履歴から削除"
+
+msgctxt "UndoToast"
+msgid "Undo"
+msgstr "元に戻す"
+
+msgctxt "SelectionBar"
 msgid "Photos can't go into a playlist"
 msgstr "写真はプレイリストに入れられません"
 
@@ -3196,6 +3280,14 @@ msgstr "{} 本を「{}」に追加しました"
 msgctxt "Strings"
 msgid "Added {} videos to favorites"
 msgstr "{} 本をお気に入りに追加しました"
+
+msgctxt "Strings"
+msgid "Removed {} from the history"
+msgstr "{} 件を履歴から削除しました"
+
+msgctxt "Strings"
+msgid "Put {} back in the history"
+msgstr "{} 件を履歴に戻しました"
 
 msgctxt "Strings"
 msgid "Nothing was moved to the trash. Files open in a tab and files on a removable drive stay where they are."
@@ -3426,10 +3518,6 @@ msgid "Copy the path"
 msgstr "パスをコピー"
 
 msgctxt "PhotoInfoPanel"
-msgid "Show in the folder"
-msgstr "フォルダで表示"
-
-msgctxt "PhotoInfoPanel"
 msgid "Location"
 msgstr "撮影場所"
 
@@ -3482,14 +3570,6 @@ msgid "Start the slideshow"
 msgstr "スライドショーを開始"
 
 msgctxt "SlideshowPlate"
-msgid "Resume the slideshow"
-msgstr "スライドショーを再開"
-
-msgctxt "SlideshowPlate"
-msgid "Pause the slideshow"
-msgstr "スライドショーを一時停止"
-
-msgctxt "SlideshowPlate"
 msgid "Stop the slideshow"
 msgstr "スライドショーを停止"
 
@@ -3514,8 +3594,8 @@ msgid "{} s"
 msgstr "{} 秒"
 
 msgctxt "Preferences"
-msgid "{} starts and stops the slideshow and {} pauses it. Videos in the folder are skipped, and an animated photo plays through once before the next one."
-msgstr "{} キーで開始と停止、{} キーで一時停止します。フォルダ内の動画は飛ばし、動く写真は一巡してから次へ進みます。"
+msgid "{} starts and stops the slideshow. Videos in the folder are skipped, and an animated photo plays through once before the next one."
+msgstr "{} キーで開始と停止をします。フォルダ内の動画は飛ばし、動く写真は一巡してから次へ進みます。"
 
 msgctxt "Preferences"
 msgid "Start over after the last photo"
@@ -3541,11 +3621,11 @@ msgctxt "Preferences"
 msgid "Stopping the slideshow leaves full screen again."
 msgstr "スライドショーを止めると、全画面も終わります。"
 
-msgctxt "ControlBar"
+msgctxt "VideoCornerPill"
 msgid "Edit"
 msgstr "編集"
 
-msgctxt "ControlBar"
+msgctxt "VideoCornerPill"
 msgid "Close the editor"
 msgstr "編集を閉じる"
 
@@ -3566,16 +3646,24 @@ msgid "Split at the playhead"
 msgstr "再生位置で分割"
 
 msgctxt "ShortcutState"
-msgid "Remove or restore the chosen part"
-msgstr "選んだ部分を削除、または復元"
+msgid "Remove or restore the chosen parts"
+msgstr "選んだ区間を除く、または残す"
 
 msgctxt "ShortcutState"
-msgid "Start the video here"
-msgstr "開始位置をここにする"
+msgid "Keep only the chosen parts"
+msgstr "選んだ区間だけを残す"
 
 msgctxt "ShortcutState"
-msgid "End the video here"
-msgstr "終了位置をここにする"
+msgid "Swap the kept and the removed parts"
+msgstr "選択を反転"
+
+msgctxt "ShortcutState"
+msgid "Mark where a range to keep starts"
+msgstr "残す範囲の始まりをここにする"
+
+msgctxt "ShortcutState"
+msgid "Keep the range up to here"
+msgstr "ここまでの範囲を残す"
 
 msgctxt "ShortcutState"
 msgid "Go to the previous keyframe"
@@ -3603,19 +3691,27 @@ msgstr "ここで分割"
 
 msgctxt "EditPanel"
 msgid "Remove this part"
-msgstr "この部分を削除"
+msgstr "この区間を除く"
 
 msgctxt "EditPanel"
 msgid "Restore this part"
-msgstr "この部分を復元"
+msgstr "この区間を残す"
 
 msgctxt "EditPanel"
-msgid "Start here"
-msgstr "開始位置をここに"
+msgid "Keep only this part"
+msgstr "この区間だけ残す"
 
 msgctxt "EditPanel"
-msgid "End here"
-msgstr "終了位置をここに"
+msgid "Swap the kept and the removed parts"
+msgstr "選択を反転"
+
+msgctxt "EditPanel"
+msgid "Set where the range to keep starts"
+msgstr "残す範囲の始まりをここにする"
+
+msgctxt "EditPanel"
+msgid "Set where the range to keep ends"
+msgstr "残す範囲の終わりをここにして残す"
 
 msgctxt "EditPanel"
 msgid "Previous keyframe"
@@ -3642,12 +3738,16 @@ msgid "Play the result, skipping the removed parts"
 msgstr "削除した部分を飛ばして再生"
 
 msgctxt "EditPanel"
-msgid "{0} of {1} kept"
-msgstr "{1} のうち {0} を残します"
+msgid "Keeping {0} parts, {1} in all (the original is {2})"
+msgstr "{0} 区間を残して合計 {1}（元は {2}）"
 
 msgctxt "EditPanel"
-msgid "Split at the playhead, then choose a part and remove it. The file itself is not changed."
-msgstr "再生位置で分割し、部分を選んで削除します。元のファイルは変わりません。"
+msgid "The range starts at {0}. Go to where it ends and press {1}."
+msgstr "範囲は {0} から始まります。終わりの位置で {1} を押すと残します。"
+
+msgctxt "EditPanel"
+msgid "Set a range with {0} and {1} to keep it. Shift or Ctrl click chooses several parts."
+msgstr "{0} と {1} で範囲を決めると、その範囲を残します。Shift か Ctrl を押しながらクリックすると、区間を複数選べます。"
 
 msgctxt "EditPanel"
 msgid "Zoom out"
@@ -3696,6 +3796,14 @@ msgstr "参照"
 msgctxt "BandMessage"
 msgid "Look again"
 msgstr "もう一度探す"
+
+msgctxt "ExportSheet"
+msgid "Keeping {0} parts, {1} in all"
+msgstr "{0} 区間を残して、合計 {1}"
+
+msgctxt "ExportSheet"
+msgid "Cut at {0}"
+msgstr "切る位置 {0}"
 
 msgctxt "ExportSheet"
 msgid "under 1 MB"
@@ -4320,3 +4428,74 @@ msgstr "色は sRGB で保存します。"
 msgctxt "VideoPoster"
 msgid "Play the video"
 msgstr "動画を再生"
+msgctxt "Preferences"
+msgid "Stop at the end of a video"
+msgstr "動画の終わりで止まる"
+
+msgctxt "Preferences"
+msgid "Standard (2 s)"
+msgstr "標準（2 秒）"
+
+msgctxt "Preferences"
+msgid "Slow (4 s)"
+msgstr "ゆっくり（4 秒）"
+
+msgctxt "Preferences"
+msgid "Short (1 s)"
+msgstr "短め（1 秒）"
+
+msgctxt "Preferences"
+msgid "Do not stop"
+msgstr "止まらない"
+
+msgctxt "Preferences"
+msgid "When the right arrow or L reaches the end of a video, vuna stops on the last frame so it does not jump to the next video at once. Choose how long it waits before the next press goes on. A video that plays to its end still moves on by itself when autoplay is on."
+msgstr "右矢印や L で動画の終わりに着いたとき、すぐ次の動画へ進まないよう、最後のフレームで止めます。次へ進むまでの待ち時間を選べます。最後まで再生された動画は、自動再生がオンなら今までどおり次へ進みます。"
+
+msgctxt "MenuBar"
+msgid "Copy Path"
+msgstr "パスをコピー"
+
+msgctxt "MenuBar"
+msgid "Undo Edit"
+msgstr "編集を元に戻す"
+
+msgctxt "MenuBar"
+msgid "Redo Edit"
+msgstr "編集をやり直す"
+
+msgctxt "MenuBar"
+msgid "Tabs on Top"
+msgstr "タブを上に表示"
+
+msgctxt "MenuBar"
+msgid "Tabs on the Left"
+msgstr "タブを左に表示"
+
+msgctxt "MenuBar"
+msgid "Larger Thumbnails"
+msgstr "サムネイルを大きく"
+
+msgctxt "MenuBar"
+msgid "Smaller Thumbnails"
+msgstr "サムネイルを小さく"
+
+msgctxt "MenuBar"
+msgid "Usual Thumbnail Size"
+msgstr "サムネイルを標準の大きさに"
+
+msgctxt "MenuBar"
+msgid "Show in File Manager"
+msgstr "ファイルマネージャーで表示"
+
+msgctxt "MenuBar"
+msgid "Maximize"
+msgstr "最大化"
+
+msgctxt "MenuBar"
+msgid "Restore"
+msgstr "元のサイズに戻す"
+
+msgctxt "LogoButton"
+msgid "Menu"
+msgstr "メニュー"

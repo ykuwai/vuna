@@ -29,6 +29,10 @@ export component RecentCard inherits Rectangle {
     in property <bool> interactive: true;
     // The shape of the picture (width over height): the thumbnail of a portrait video is narrow.
     in property <float> thumb-aspect: 16 / 9;
+    // The title and details under the picture. Without them the card is only the picture, and
+    // its title comes up over the foot of it while the pointer is on it (the folder page when
+    // file names are not shown).
+    in property <bool> show-text: true;
     callback drag(length, length);
     callback drop;
     property <bool> dragging;
@@ -214,6 +218,45 @@ export component RecentCard inherits Rectangle {
             x: 8px;
             y: parent.height - self.height - 10px;
         }
+        // The title over the foot of the picture, leaving room for the length at the right. A
+        // title being changed has its field here instead.
+        if !root.show-text && !root.renaming: Rectangle {
+            y: parent.height - self.height;
+            height: 48px;
+            background: @linear-gradient(180deg, transparent 0%, Theme.over-shade 100%);
+            opacity: root.hovered && !root.previewing ? 1 : 0;
+            animate opacity { duration: Theme.hover; easing: Ease.decelerate; }
+            Text {
+                x: 10px;
+                y: parent.height - self.height - 10px;
+                width: parent.width - 20px - (root.item.duration == "" ? 0px : 64px);
+                text: root.item.title;
+                color: Theme.over-fg;
+                font-size: Theme.font-small;
+                font-weight: 500;
+                overflow: elide;
+            }
+        }
+        if !root.show-text && root.renaming: Rectangle {
+            y: parent.height - self.height;
+            height: 72px;
+            background: @linear-gradient(180deg, transparent 0%, Theme.over-shade 100%);
+            Text {
+                x: 10px;
+                y: parent.height - 32px - 12px - self.height - 2px;
+                width: parent.width - 20px;
+                text: CardEdit.error;
+                color: Theme.over-fg;
+                font-size: Theme.font-caption;
+                overflow: elide;
+            }
+            RenameField {
+                x: 8px;
+                y: parent.height - self.height - 8px;
+                width: parent.width - 16px;
+                path: root.item.path;
+            }
+        }
         PickRing {
             border-radius: Theme.radius-card;
             on: root.picked;
@@ -390,7 +433,7 @@ export component RecentCard inherits Rectangle {
         }
     }
     // The title, or a field in its place while it's renamed (right-click, Rename).
-    if !root.renaming: Text {
+    if root.show-text && !root.renaming: Text {
         text: root.item.title;
         color: Theme.text;
         font-size: Theme.font-body;
@@ -401,10 +444,10 @@ export component RecentCard inherits Rectangle {
         wrap: no-wrap;
         overflow: elide;
     }
-    if root.renaming: RenameField {
+    if root.show-text && root.renaming: RenameField {
         path: root.item.path;
     }
-    Text {
+    if root.show-text: Text {
         text: root.renaming && CardEdit.error != "" ? CardEdit.error : root.item.detail;
         color: root.renaming && CardEdit.error != "" ? Theme.danger-text : Theme.text-muted;
         font-size: Theme.font-small;
@@ -427,9 +470,12 @@ export component RelatedRow inherits Rectangle {
     // bits of the video, muted. Pressing (to open, drag or get the menu) ends them.
     property <string> key: "\{root.section}:\{root.index}";
     property <bool> previewing: PreviewState.ready && PreviewState.key == root.key;
-    property <bool> hovered: ta.has-hover;
+    property <bool> hovered: ta.has-hover || check.hovered;
     // Its title is being renamed in place (see CardEdit).
     property <bool> renaming: CardEdit.is-for(root.item.path, root.section);
+    // Picked with others (see selection.slint): a ring and a check on the picture.
+    property <bool> pickable: Selection.can(root.section);
+    property <bool> picked: root.pickable && Selection.on(root.item.path, root.section);
     gate := PreviewGate {
         hovered: root.hovered;
         blocked: ta.pressed || VideoDrag.active || root.renaming;
@@ -462,6 +508,18 @@ export component RelatedRow inherits Rectangle {
             badge-right: 6px;
             bar-height: 3px;
             progress: root.item.progress;
+            PickRing {
+                border-radius: Theme.radius-control;
+                on: root.picked;
+            }
+            check := PickCheck {
+                x: 6px;
+                y: 6px;
+                list: root.section;
+                index: root.index;
+                on: root.picked;
+                shown: root.pickable && (root.hovered || Selection.picking(root.section));
+            }
         }
         VerticalLayout {
             alignment: center;
@@ -493,6 +551,11 @@ export component RelatedRow inherits Rectangle {
         intent: true;
         // The release may come before or after the click: a carried row never plays.
         swallow: root.carrying || root.dropped;
+        pickable: root.pickable;
+        picking: Selection.picking(root.section);
+        pick(how) => {
+            Selection.pick(root.section, root.index, how);
+        }
         activated => {
             root.clicked();
         }
@@ -556,6 +619,14 @@ export component CardGrid inherits Rectangle {
     property <length> pitch: self.card-width + CardLayout.spacing(self.width, self.columns);
     property <length> card-height: self.card-width * 9 / 16 + 64px;
     property <int> shown: root.max-rows > 0 ? min(root.end - root.first, root.max-rows * root.columns) : root.end - root.first;
+    // The cards drawn, told to the selection so that a strip's folded-away cards are never picked.
+    init => {
+        Selection.shown(root.section, root.shown);
+        root.report();
+    }
+    changed shown => {
+        Selection.shown(root.section, root.shown);
+    }
     height: ceil(root.shown / self.columns) * (self.card-height + 20px);
 
     // The keyboard focus (see TileFocus) on the grid of a page: Rust moves it and does not know
@@ -567,9 +638,6 @@ export component CardGrid inherits Rectangle {
             TileFocus.columns = root.columns;
             TileFocus.row-pitch = root.card-height + 20px;
         }
-    }
-    init => {
-        root.report();
     }
     changed card-height => {
         root.report();

@@ -1,0 +1,14 @@
+// The name of the system's file manager, for every button, menu entry and tooltip that shows a
+// file in its folder. `os` is set from Rust (see `src/file_manager.rs`); a platform is added
+// here and there, nowhere else.
+
+export global FileManager {
+    // 0 Linux and the rest, 1 macOS, 2 Windows.
+    in property <int> os;
+
+    public pure function reveal() -> string {
+        return os == 2 ? @tr("Show in Explorer")
+            : os == 1 ? @tr("Show in Finder")
+            : @tr("Show in file manager");
+    }
+}

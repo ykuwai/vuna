@@ -74,7 +74,7 @@ pub fn install() {
     let mut items = Vec::new();
     let mut keys = HashMap::new();
     let mut roles = Vec::new();
-    for spec in model::menus() {
+    for spec in model::menus_for(model::Surface::Native) {
         let title = spec
             .title
             .and_then(|key| labels.get(key).cloned())

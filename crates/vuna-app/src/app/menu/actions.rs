@@ -257,18 +257,30 @@ impl App {
                 }
             }
             (MenuAction::RemoveHistory, Target::HomeVideo { section, path, .. }) => {
+                // The history's own cards leave the row they are in (the same as the x on
+                // them); anywhere else the card stays, and only its entry goes.
+                let own = *section == Section::Recent
+                    || (*section == Section::PageGrid && self.page == Page::History);
                 // Where the card is now (the list may have changed since the menu opened).
-                let index = self.with_home(|home| {
-                    let list = if *section == Section::PageGrid {
-                        &home.page_videos
-                    } else {
-                        &home.recent
-                    };
-                    list.iter().position(|e| e.path == *path)
-                });
-                if let Some(index) = index {
-                    self.remove_recent(*section, index);
+                let index = own
+                    .then(|| {
+                        self.with_home(|home| {
+                            let list = if *section == Section::PageGrid {
+                                &home.page_videos
+                            } else {
+                                &home.recent
+                            };
+                            list.iter().position(|e| e.path == *path)
+                        })
+                    })
+                    .flatten();
+                match index {
+                    Some(index) => self.remove_recent(*section, index),
+                    None => self.remove_history_in_background(vec![path.clone()]),
                 }
+            }
+            (MenuAction::RemoveHistory, Target::HomePhoto { path, .. }) => {
+                self.remove_history_in_background(vec![path.clone()]);
             }
             (MenuAction::Rename, Target::PanelFile(p)) => {
                 if let Some(row) = self.siblings().0.iter().position(|f| f == p) {

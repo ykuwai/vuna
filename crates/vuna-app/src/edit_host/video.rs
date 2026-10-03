@@ -95,7 +95,11 @@ struct Editor {
     /// Plans for the estimates, made when the edit list or the index changes.
     plans: [Option<Result<ExportPlan, PlanError>>; 3],
     plans_for: u64,
-    selected: Option<usize>,
+    /// The chosen segments (sorted), and the one a Shift click extends from.
+    selected: Vec<usize>,
+    anchor: Option<usize>,
+    /// The in-point set with I, waiting for O.
+    mark_in: Option<f64>,
     view: (f64, f64),
     strip_px: f64,
     /// Width over height of the picture, for the size of the strip's frames: the player's
@@ -122,7 +126,8 @@ struct Pushed {
     version: u64,
     view: (u64, u64),
     strip_px: u64,
-    selected: Option<usize>,
+    selected: Vec<usize>,
+    mark_in: Option<u64>,
     load_state: i32,
     precision: Precision,
     plans_for: u64,
@@ -316,7 +321,9 @@ impl Editor {
             exact_ok: false,
             plans: [None, None, None],
             plans_for: u64::MAX,
-            selected: None,
+            selected: Vec::new(),
+            anchor: None,
+            mark_in: None,
             view: full,
             strip_px: 800.0,
             aspect: 16.0 / 9.0,
@@ -376,11 +383,16 @@ impl Editor {
 
     fn changed(&mut self) {
         self.version += 1;
-        if let Some(i) = self.selected
-            && i >= self.edl.segments().len()
-        {
-            self.selected = None;
+        let n = self.edl.segments().len();
+        self.selected.retain(|&i| i < n);
+        if self.anchor.is_some_and(|i| i >= n) {
+            self.anchor = None;
         }
+    }
+
+    fn select(&mut self, indices: Vec<usize>) {
+        self.anchor = indices.first().copied();
+        self.selected = indices;
     }
 
     fn options(precision: Precision) -> PlanOptions {
@@ -413,10 +425,50 @@ impl Editor {
         self.plans[0].as_ref()?.as_ref().ok()
     }
 
-    /// The segment the tools act on: the chosen one, else the one under the playhead.
-    fn target_segment(&self, position: f64) -> usize {
-        self.selected
-            .unwrap_or_else(|| self.edl.segment_at(position))
+    /// I: the range to keep starts here (it is only remembered until O).
+    fn mark_range_start(&mut self, position: f64) {
+        let at = self.snapped(position);
+        if self.mark_in != Some(at) {
+            self.mark_in = Some(at);
+            self.version += 1;
+        }
+    }
+
+    /// O: keeps the range from the in-point to here (to here from the start of the video when
+    /// no in-point is set; the ends are swapped when O comes first). The first range keeps only
+    /// itself, every later one joins what is kept already. One undo step.
+    fn keep_range_to(&mut self, position: f64) {
+        let end = self.snapped(position);
+        let start = self.mark_in.take().unwrap_or(0.0);
+        let (from, to) = if start <= end {
+            (start, end)
+        } else {
+            (end, start)
+        };
+        let add = self.edl.is_modified();
+        if let Some(range) = self.edl.keep_range(from, to, add) {
+            self.select(range.collect());
+        }
+        self.changed();
+    }
+
+    /// The segments the tools act on: the chosen ones, else the one under the playhead.
+    fn targets(&self, position: f64) -> Vec<usize> {
+        if self.selected.is_empty() {
+            vec![self.edl.segment_at(position)]
+        } else {
+            self.selected.clone()
+        }
+    }
+
+    /// A time put on the strip: in fast mode close to a keyframe it goes onto it, since that
+    /// cut is exact.
+    fn snapped(&self, t: f64) -> f64 {
+        if self.precision != Precision::Fast {
+            return t;
+        }
+        let tolerance = SNAP_PX * (self.view.1 - self.view.0) / self.strip_px.max(1.0);
+        snap(t, &self.keyframes, tolerance.min(self.frame * 3.0))
     }
 
     fn set_view(&mut self, start: f64, span: f64) {
@@ -620,42 +672,38 @@ impl App {
         let mut play: Option<bool> = None;
         match key {
             EditKey::Split => {
-                // In fast mode a split close to a keyframe goes onto it: that cut is exact.
-                let tolerance = SNAP_PX * (e.view.1 - e.view.0) / e.strip_px.max(1.0);
-                let at = if e.precision == Precision::Fast {
-                    snap(position, &e.keyframes, tolerance.min(e.frame * 3.0))
-                } else {
-                    position
-                };
+                let at = e.snapped(position);
                 if let Some(i) = e.edl.split(at) {
                     // The part after the playhead is chosen, ready to be removed.
-                    e.selected = Some(if position >= at {
+                    e.select(vec![if position >= at {
                         i
                     } else {
                         i.saturating_sub(1)
-                    });
+                    }]);
                     e.changed();
                 }
             }
             EditKey::Remove => {
-                let i = e.target_segment(position);
-                if e.edl.toggle(i) {
-                    e.selected = Some(i);
+                let chosen = e.targets(position);
+                if e.edl.toggle_many(&chosen) {
+                    e.select(chosen);
                     e.changed();
                 }
             }
-            EditKey::StartHere => {
-                if e.edl.trim_start(position) {
-                    e.selected = None;
+            EditKey::KeepOnly => {
+                let chosen = e.targets(position);
+                if e.edl.keep_only(&chosen) {
+                    e.select(chosen);
                     e.changed();
                 }
             }
-            EditKey::EndHere => {
-                if e.edl.trim_end(position) {
-                    e.selected = None;
+            EditKey::Invert => {
+                if e.edl.invert() {
                     e.changed();
                 }
             }
+            EditKey::StartHere => e.mark_range_start(position),
+            EditKey::EndHere => e.keep_range_to(position),
             EditKey::KeyframePrev | EditKey::KeyframeNext => {
                 let (before, after) = neighbour_keyframes(position, &e.keyframes);
                 seek = if key == EditKey::KeyframePrev {
@@ -666,13 +714,13 @@ impl App {
             }
             EditKey::Undo => {
                 if e.edl.undo() {
-                    e.selected = None;
+                    e.select(Vec::new());
                     e.changed();
                 }
             }
             EditKey::Redo => {
                 if e.edl.redo() {
-                    e.selected = None;
+                    e.select(Vec::new());
                     e.changed();
                 }
             }
@@ -875,14 +923,37 @@ impl App {
         });
     }
 
-    fn video_edit_pick(&mut self, t: f64) {
+    /// A press on the strip. `mode` 0 chooses the segment there and goes there, 1 (Ctrl or
+    /// Command) adds it to or takes it out of the choice, 2 (Shift) chooses everything from the
+    /// last one chosen to it. The last two leave the playhead where it is.
+    fn video_edit_pick(&mut self, t: f64, mode: i32) {
         let Some(e) = self.front_editor_mut() else {
             return;
         };
         let t = t.clamp(0.0, e.edl.duration());
-        e.selected = Some(e.edl.segment_at(t));
+        let i = e.edl.segment_at(t);
+        match mode {
+            1 => {
+                match e.selected.binary_search(&i) {
+                    Ok(at) => {
+                        e.selected.remove(at);
+                    }
+                    Err(at) => e.selected.insert(at, i),
+                }
+                e.anchor = Some(i);
+            }
+            2 => {
+                let from = e.anchor.unwrap_or(i);
+                e.selected = (from.min(i)..=from.max(i)).collect();
+                e.anchor = Some(from);
+            }
+            _ => e.select(vec![i]),
+        }
         e.previewing = false;
-        self.apply(PlayerCommand::Seek(SeekTarget::Absolute(t)));
+        e.pushed = None;
+        if mode == 0 {
+            self.apply(PlayerCommand::Seek(SeekTarget::Absolute(t)));
+        }
         self.video_edit_sync();
     }
 
@@ -1177,7 +1248,8 @@ fn push_state(e: &mut Editor, ui: &AppWindow, position: f64, force: bool) {
         version: e.version,
         view: (e.view.0.to_bits(), e.view.1.to_bits()),
         strip_px: e.strip_px as u64,
-        selected: e.selected,
+        selected: e.selected.clone(),
+        mark_in: e.mark_in.map(f64::to_bits),
         load_state: e.load_state(),
         precision: e.precision,
         plans_for: e.plans_for,
@@ -1222,7 +1294,7 @@ fn push_state(e: &mut Editor, ui: &AppWindow, position: f64, force: bool) {
             start: s.start as f32,
             end: s.end as f32,
             kept: s.kept,
-            selected: e.selected == Some(i),
+            selected: e.selected.contains(&i),
         })
         .collect();
     st.set_segments(ModelRc::new(VecModel::from(segments)));
@@ -1237,17 +1309,32 @@ fn push_state(e: &mut Editor, ui: &AppWindow, position: f64, force: bool) {
         }
     };
     st.set_keyframes(ModelRc::new(VecModel::from(visible)));
-    let target = e.selected;
-    st.set_has_selection(target.is_some());
+    st.set_has_selection(!e.selected.is_empty());
+    st.set_selected_count(e.selected.len() as i32);
+    // The button says what it will do: remove while any chosen part is kept.
     st.set_selected_kept(
-        target
-            .and_then(|i| e.edl.segments().get(i))
-            .is_none_or(|s| s.kept),
+        e.selected.is_empty()
+            || e.selected
+                .iter()
+                .any(|&i| e.edl.segments().get(i).is_none_or(|s| s.kept)),
     );
+    st.set_mark_in(e.mark_in.map_or(-1.0, |t| t as f32));
+    st.set_mark_in_text(e.mark_in.map(fine_clock).unwrap_or_default().into());
     st.set_can_undo(e.edl.can_undo());
     st.set_can_redo(e.edl.can_redo());
     st.set_modified(e.edl.is_modified());
     st.set_kept_length(Clock(e.edl.kept_duration()).to_string().into());
+    // What the sheet says is what the plan of the chosen precision will really give.
+    let planned = match e.precision {
+        Precision::Fast => e.plans[0].as_ref(),
+        Precision::Smart => e.plans[1].as_ref(),
+        Precision::Exact => e.plans[2].as_ref(),
+    }
+    .and_then(|p| p.as_ref().ok())
+    .map_or(e.edl.kept_duration(), |p| p.duration);
+    st.set_result_length(Clock(planned).to_string().into());
+    st.set_kept_count(e.edl.kept_ranges().len() as i32);
+    st.set_cut_points(cut_points_text(&e.edl.cut_points()).into());
     st.set_full_length(Clock(total).to_string().into());
 
     // The marks of fast mode: where the cuts really land.
@@ -1393,6 +1480,20 @@ fn push_frames(e: &mut Editor, ui: &AppWindow) {
     st.set_thumbs(ModelRc::new(VecModel::from(model)));
 }
 
+/// The places where the output is cut, as the sheet lists them: the first few, then a count.
+fn cut_points_text(points: &[f64]) -> String {
+    const SHOWN: usize = 6;
+    let mut text: Vec<String> = points
+        .iter()
+        .take(SHOWN)
+        .map(|t| Clock(*t).to_string())
+        .collect();
+    if points.len() > SHOWN {
+        text.push(format!("+{}", points.len() - SHOWN));
+    }
+    text.join(", ")
+}
+
 /// The name the export will get: the first free one next to the source.
 fn output_name(e: &Editor) -> String {
     let format = e.index.as_ref().map_or("", |i| i.format_name.as_str());
@@ -1494,6 +1595,8 @@ pub fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     st.on_close(handle(app, App::video_edit_close));
     st.on_split(handle(app, |a| a.video_edit_key(EditKey::Split)));
     st.on_toggle_selected(handle(app, |a| a.video_edit_key(EditKey::Remove)));
+    st.on_keep_only(handle(app, |a| a.video_edit_key(EditKey::KeepOnly)));
+    st.on_invert(handle(app, |a| a.video_edit_key(EditKey::Invert)));
     st.on_start_here(handle(app, |a| a.video_edit_key(EditKey::StartHere)));
     st.on_end_here(handle(app, |a| a.video_edit_key(EditKey::EndHere)));
     st.on_prev_keyframe(handle(app, |a| a.video_edit_key(EditKey::KeyframePrev)));
@@ -1527,7 +1630,7 @@ pub fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     let a = app.clone();
     st.on_scroll(move |fraction| a.borrow_mut().video_edit_scroll(f64::from(fraction)));
     let a = app.clone();
-    st.on_pick(move |t| a.borrow_mut().video_edit_pick(f64::from(t)));
+    st.on_pick(move |t, mode| a.borrow_mut().video_edit_pick(f64::from(t), mode));
     let a = app.clone();
     st.on_scrub(move |t| a.borrow_mut().video_edit_scrub(f64::from(t)));
     let a = app.clone();
@@ -1809,6 +1912,88 @@ mod tests {
                 "no translation for {msgid}"
             );
         }
+    }
+
+    #[test]
+    fn cut_points_are_listed_in_the_sheet() {
+        assert_eq!(cut_points_text(&[]), "");
+        assert_eq!(cut_points_text(&[7.0, 73.0]), "0:07, 1:13");
+        let many: Vec<f64> = (1..=9).map(f64::from).collect();
+        assert_eq!(
+            cut_points_text(&many),
+            "0:01, 0:02, 0:03, 0:04, 0:05, 0:06, +3"
+        );
+    }
+
+    #[test]
+    fn the_tools_act_on_the_chosen_segments_or_the_one_under_the_playhead() {
+        let mut e = editor(1);
+        e.edl.split(20.0);
+        e.edl.split(40.0);
+        assert_eq!(e.targets(30.0), vec![1]);
+        e.select(vec![0, 2]);
+        assert_eq!(e.targets(30.0), vec![0, 2]);
+        assert_eq!(e.anchor, Some(0));
+        // A change that leaves fewer segments drops the choice that no longer exists.
+        e.selected = vec![1, 7];
+        e.anchor = Some(7);
+        e.changed();
+        assert_eq!(e.selected, vec![1]);
+        assert_eq!(e.anchor, None);
+    }
+
+    #[test]
+    fn i_and_o_add_ranges_instead_of_clearing() {
+        let mut e = editor(1);
+        e.precision = Precision::Exact;
+        // Two pairs on an untouched list give two kept ranges.
+        e.mark_range_start(10.0);
+        assert_eq!(e.mark_in, Some(10.0));
+        e.keep_range_to(20.0);
+        assert_eq!(e.mark_in, None);
+        assert_eq!(e.edl.kept_ranges(), vec![(10.0, 20.0)]);
+        e.mark_range_start(40.0);
+        e.keep_range_to(50.0);
+        assert_eq!(e.edl.kept_ranges(), vec![(10.0, 20.0), (40.0, 50.0)]);
+        // The new range is the chosen one.
+        let chosen: Vec<(f64, f64)> = e
+            .selected
+            .iter()
+            .map(|&i| (e.edl.segments()[i].start, e.edl.segments()[i].end))
+            .collect();
+        assert_eq!(chosen, vec![(40.0, 50.0)]);
+        // O before I swaps the ends.
+        e.mark_range_start(58.0);
+        e.keep_range_to(52.0);
+        assert_eq!(e.edl.kept_ranges().len(), 3);
+        assert_eq!(e.edl.kept_ranges()[2], (52.0, 58.0));
+        // One undo step takes the last range away and nothing else.
+        assert!(e.edl.undo());
+        assert_eq!(e.edl.kept_ranges(), vec![(10.0, 20.0), (40.0, 50.0)]);
+    }
+
+    #[test]
+    fn o_alone_keeps_from_the_start() {
+        let mut e = editor(1);
+        e.keep_range_to(25.0);
+        assert_eq!(e.edl.kept_ranges(), vec![(0.0, 25.0)]);
+        // The same spot twice changes nothing.
+        let steps = e.edl.can_undo();
+        e.keep_range_to(25.0);
+        assert_eq!(e.edl.kept_ranges(), vec![(0.0, 25.0)]);
+        assert!(steps);
+    }
+
+    #[test]
+    fn a_time_snaps_to_a_keyframe_only_in_fast_mode() {
+        let mut e = editor(1);
+        e.keyframes = vec![10.0, 20.0];
+        e.strip_px = 600.0;
+        e.view = (0.0, 60.0);
+        assert_eq!(e.snapped(10.05), 10.0);
+        assert_eq!(e.snapped(14.0), 14.0);
+        e.precision = Precision::Exact;
+        assert_eq!(e.snapped(10.05), 10.05);
     }
 
     #[test]

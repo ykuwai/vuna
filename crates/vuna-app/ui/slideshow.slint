@@ -11,7 +11,7 @@ import { ClickArea } from "buttons.slint";
 import { Tip, KeyHints } from "tip.slint";
 
 export global SlideshowState {
-    // 0 stopped, 1 running (moving on by itself or dissolving), 2 paused.
+    // 0 stopped, 1 running (moving on by itself or dissolving).
     in property <int> phase;
     // The settings: seconds per photo, start over after the last one, shuffled, full screen.
     in property <int> secs: 4;
@@ -34,7 +34,6 @@ export global SlideshowState {
     out property <string> nothing: @tr("There are no other photos to show");
 
     callback toggle;
-    callback pause;
     callback pick-secs(int);
     callback set-looping(bool);
     callback set-shuffle(bool);
@@ -119,8 +118,8 @@ component IntervalRow inherits Rectangle {
     }
 }
 
-// The plate in the viewer's bar: start (or pause and go on), stop while it is on, and the
-// interval, which opens the menu of intervals.
+// The plate in the viewer's bar: one button that starts the show and stops it (starting again
+// goes on from the photo on screen), and the interval, which opens the menu of intervals.
 export component SlideshowPlate inherits Rectangle {
     callback focus-keys;
     property <bool> on: SlideshowState.phase != 0;
@@ -135,25 +134,9 @@ export component SlideshowPlate inherits Rectangle {
         padding-right: 4px;
         IconButton {
             button-width: 48px;
-            icon: SlideshowState.phase == 0 ? Icons.slideshow : SlideshowState.phase == 2 ? Icons.play : Icons.pause;
-            icon-size: SlideshowState.phase == 0 ? 26px : 28px;
-            label: SlideshowState.phase == 0 ? @tr("Start the slideshow") : SlideshowState.phase == 2 ? @tr("Resume the slideshow") : @tr("Pause the slideshow");
-            key: SlideshowState.phase == 0 ? KeyHints.photo-slideshow : KeyHints.photo-play;
-            clicked => {
-                SlideshowState.menu-open = false;
-                if root.on {
-                    SlideshowState.pause();
-                } else {
-                    SlideshowState.toggle();
-                }
-                root.focus-keys();
-            }
-        }
-        if root.on: IconButton {
-            button-width: 44px;
-            icon: Icons.stop;
+            icon: root.on ? Icons.stop : Icons.slideshow;
             icon-size: 26px;
-            label: @tr("Stop the slideshow");
+            label: root.on ? @tr("Stop the slideshow") : @tr("Start the slideshow");
             key: KeyHints.photo-slideshow;
             clicked => {
                 SlideshowState.menu-open = false;
