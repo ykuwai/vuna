@@ -98,6 +98,18 @@ pub struct Prefs {
     /// Settings, "Stop at the end of a video" (D-131): how long a video held at its end waits
     /// before a forward key goes on, or off. A name this build does not know is the default.
     pub end_stop: vuna_core::seek_end::EndStop,
+    /// The photo viewer's folder list: its order, shuffle, tiles or names, tile size and width.
+    /// One choice for every folder; a value this build cannot read falls back to the defaults
+    /// without costing the other settings.
+    #[serde(deserialize_with = "tolerant_panel")]
+    pub photo_panel: crate::viewer::panel::PanelPrefs,
+}
+
+fn tolerant_panel<'de, D: serde::Deserializer<'de>>(
+    d: D,
+) -> Result<crate::viewer::panel::PanelPrefs, D::Error> {
+    let raw = serde_json::Value::deserialize(d)?;
+    Ok(serde_json::from_value(raw).unwrap_or_default())
 }
 
 /// The sort remembered for `dir` in `map` (by name unless another one was picked).
@@ -358,6 +370,23 @@ mod tests {
         assert_eq!(prefs.folder_sort(Path::new("/b")), FolderSort::Name);
         assert_eq!(prefs.folder_sort(Path::new("/c")), FolderSort::Size);
         assert_eq!(prefs.panel_sort(Path::new("/a")), FolderSort::Name);
+    }
+
+    #[test]
+    fn the_photo_panel_choices_are_kept_and_an_unreadable_one_costs_nothing_else() {
+        use crate::viewer::panel::SortBy;
+        let prefs = parse(
+            r#"{"theme":"light","photo_panel":{"by":"size","descending":true,"tiles":true}}"#,
+        );
+        assert_eq!(prefs.photo_panel.by, Some(SortBy::Size));
+        assert!(prefs.photo_panel.descending && prefs.photo_panel.tiles);
+        let back = parse(&serde_json::to_string(&prefs).unwrap());
+        assert_eq!(back.photo_panel, prefs.photo_panel);
+        let odd = parse(r#"{"theme":"light","photo_panel":{"by":"warp-speed"}}"#);
+        assert_eq!(odd.theme, vuna_core::Theme::Light);
+        assert_eq!(odd.photo_panel, Default::default());
+        let wrong = parse(r#"{"theme":"light","photo_panel":7}"#);
+        assert_eq!(wrong.theme, vuna_core::Theme::Light);
     }
 
     #[test]

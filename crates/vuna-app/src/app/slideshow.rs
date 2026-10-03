@@ -95,6 +95,18 @@ impl App {
             .is_some_and(|r| Some(r.owner) == self.viewer_owner())
     }
 
+    /// The photos of the viewer in front were put in another order: a slideshow that is on goes
+    /// on from the photo on screen, its round started over.
+    pub(super) fn slideshow_list_reordered(&mut self) {
+        let owner = self.viewer_owner();
+        let Some((len, index)) = self.front_session().map(|s| (s.len(), s.index)) else {
+            return;
+        };
+        if let Some(run) = self.slides.run.as_mut().filter(|r| Some(r.owner) == owner) {
+            run.show.resize(len, index);
+        }
+    }
+
     /// The slideshow moves on by itself (the cursor hides, the screen stays on). Same as being on:
     /// there is no pause.
     pub fn slideshow_running(&self) -> bool {

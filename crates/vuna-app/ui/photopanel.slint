@@ -1,17 +1,23 @@
 // The photo viewer's list of the folder's photos, at the right of the picture (the same place and
 // look as the video's side panel). The photos are in the viewer's own order; the one on screen is
-// marked, a click goes to another, and the list scrolls with the shared scrollbar.
+// marked, a click goes to another, and the list scrolls with the shared scrollbar. A header that
+// does not scroll holds the folder's name, the order, shuffle, whether names are shown, the size
+// of the tiles and the button that shows the folder in the system's file manager.
 //
-// A folder can hold thousands of photos, so only the rows in sight and a few around them are
-// built: Rust (`app/photo_panel.rs`) hands over those rows with their absolute positions, and the
-// list is as tall as all of them would be. The rows are `row-pitch` apart; `viewer/panel.rs`
-// does the arithmetic on which rows to build.
+// With names the photos are rows under each other. Without names they are square tiles in a grid
+// that fills the width, as many to a row as fit.
+//
+// A folder can hold thousands of photos, so only the rows or tiles in sight and a few around them
+// are built: Rust (`app/photo_panel.rs`) hands over those with their places in the list, and the
+// list is as tall as all of them would be. How many fit in a row and how big a row is come from
+// Rust too (`viewer/panel.rs` does the arithmetic), so that it is tested there.
 
 import { Theme, Ease } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
-import { RoundIconButton } from "buttons.slint";
+import { ClickArea, Chip, RoundIconButton } from "buttons.slint";
 import { Scrollbar } from "scrollbar.slint";
-import { KeyHints } from "tip.slint";
+import { KeyHints, Tip } from "tip.slint";
+import { CheckToggle, SizeSlider } from "listtoolbar.slint";
 
 export struct PhotoRow {
     // The place in the folder's list, from 0.
@@ -21,20 +27,36 @@ export struct PhotoRow {
     has-thumb: bool,
 }
 
-component PhotoPanelRow inherits Rectangle {
+// One photo of the list: a row with its name, or a square tile.
+component PhotoPanelCell inherits Rectangle {
     in property <PhotoRow> item;
     in property <bool> current;
+    in property <bool> tiles;
     callback clicked <=> ta.clicked;
 
-    height: 60px;
-    border-radius: Theme.radius-control;
-    background: ta.has-hover ? Theme.hover-fill : root.current ? Theme.hover-soft : transparent;
+    border-radius: root.tiles ? Theme.radius-small : Theme.radius-control;
+    background: root.tiles ? Theme.surface-raised : ta.has-hover ? Theme.hover-fill : root.current ? Theme.hover-soft : transparent;
+    clip: root.tiles;
     animate background { duration: Theme.quick; }
 
-    ta := TouchArea {
-        mouse-cursor: MouseCursor.pointer;
+    if root.tiles: Image {
+        width: parent.width;
+        height: parent.height;
+        source: root.item.thumb;
+        image-fit: cover;
+        opacity: root.item.has-thumb ? 1 : 0;
+        animate opacity { duration: Theme.quick; }
     }
-    if root.current: Rectangle {
+    if root.tiles: Rectangle {
+        background: ta.has-hover && !root.current ? Theme.hover-soft : transparent;
+    }
+    // The mark of the photo on screen in tiles: a ring around it.
+    if root.tiles: Rectangle {
+        border-radius: Theme.radius-small;
+        border-width: root.current ? 2px : 0px;
+        border-color: Theme.accent-ink;
+    }
+    if !root.tiles && root.current: Rectangle {
         x: 0;
         y: (parent.height - self.height) / 2;
         width: 3px;
@@ -42,7 +64,7 @@ component PhotoPanelRow inherits Rectangle {
         border-radius: self.width / 2;
         background: Theme.accent-ink;
     }
-    HorizontalLayout {
+    if !root.tiles: HorizontalLayout {
         padding-left: 14px;
         padding-right: 8px;
         spacing: Theme.gap-l;
@@ -78,6 +100,44 @@ component PhotoPanelRow inherits Rectangle {
             overflow: elide;
         }
     }
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        accessible-role: button;
+        accessible-label: root.item.title;
+    }
+}
+
+// A choice in the order menu: a check mark where it is the current one.
+component OrderRow inherits Rectangle {
+    in property <string> text;
+    in property <bool> selected;
+    callback clicked <=> ta.clicked;
+    height: 34px;
+    border-radius: Theme.radius-small;
+    background: ta.has-hover ? Theme.hover-fill : transparent;
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: Theme.pad-control;
+        spacing: Theme.gap-m;
+        Icon {
+            source: Icons.check;
+            size: 16px;
+            y: (parent.height - 16px) / 2;
+            colorize: Theme.accent-ink;
+            opacity: root.selected ? 1 : 0;
+        }
+        Text {
+            text: root.text;
+            color: Theme.text;
+            font-size: Theme.font-label;
+            font-weight: root.selected ? 600 : 400;
+            vertical-alignment: center;
+        }
+    }
+    ta := ClickArea {
+        accessible-role: button;
+        accessible-label: root.text;
+    }
 }
 
 export component PhotoPanel inherits Rectangle {
@@ -91,16 +151,45 @@ export component PhotoPanel inherits Rectangle {
     // Goes up when the list should scroll to the photo on screen.
     in property <int> reveal;
     in property <[PhotoRow]> rows;
+    // The name of the system's file manager, as the button for showing the folder says it.
+    in property <string> reveal-label;
+    // The order: 0 as on the page, else the criterion (name, date, size, date taken).
+    in property <int> sort-by;
+    in property <bool> descending;
+    in property <bool> shuffle;
+    in property <bool> tiles;
+    in property <int> tile-level;
+    in property <int> tile-levels: 7;
+    // Photos to a row, and the size of one and the pitch of the rows (Rust works them out from
+    // the width the list reports in `sized`).
+    in property <int> cols: 1;
+    in property <length> cell: 60px;
+    in property <length> pitch: 64px;
     callback pick(int);
     callback show-in-folder;
     callback close;
-    // The rows in sight changed: the first, and the one after the last.
+    callback set-sort(int);
+    callback flip-direction;
+    callback toggle-shuffle;
+    callback set-tiles(bool);
+    callback set-tile-level(int);
+    // The width of the list, when it changes.
+    callback sized(length);
+    // The left edge dragged to this x (window coordinates), the drag ended, a double click.
+    callback resize(length);
+    callback resized;
+    callback reset-width;
+    // The rows in sight changed: the first row, and the one after the last (a row holds `cols`
+    // photos).
     callback moved(int, int);
+    // Where to scroll to bring the photo on screen into view, given where the list is scrolled
+    // to and how high it is; negative when it is in sight.
+    callback reveal-target(length, length) -> length;
 
-    // One row and the space under it.
-    property <length> row-pitch: 64px;
-    out property <int> first-row: max(0, Math.floor(-flick.content-y / root.row-pitch));
-    out property <int> end-row: Math.ceil((-flick.content-y + flick.height) / root.row-pitch);
+    property <bool> sort-open;
+    property <bool> resizing;
+    out property <int> first-row: max(0, Math.floor(-flick.content-y / root.pitch));
+    out property <int> end-row: Math.ceil((-flick.content-y + flick.height) / root.pitch);
 
     function report() {
         if root.open && root.live {
@@ -109,17 +198,29 @@ export component PhotoPanel inherits Rectangle {
     }
     changed first-row => { root.report(); }
     changed end-row => { root.report(); }
-    changed open => { root.report(); }
+    changed open => {
+        root.sort-open = false;
+        root.report();
+    }
     changed live => { root.report(); }
+    changed pitch => { root.report(); }
     init => { root.report(); }
+    changed shuffle => { root.sort-open = false; }
 
     // The photo on screen is brought into the middle of the list unless it is in sight whole.
     changed reveal => {
-        let top = root.current * root.row-pitch;
-        let shown = -flick.content-y;
-        if top < shown || top + root.row-pitch > shown + flick.height {
-            flick.content-y = -clamp(top - (flick.height - 60px) / 2, 0px, max(0px, flick.content-height - flick.height));
+        let target = root.reveal-target(-flick.content-y, flick.height);
+        if target >= 0px {
+            flick.content-y = -target;
         }
+    }
+
+    function sort-label(by: int) -> string {
+        return by == 1 ? @tr("Name")
+            : by == 2 ? @tr("Date")
+            : by == 3 ? @tr("Size")
+            : by == 4 ? @tr("Date taken")
+            : @tr("As on the page");
     }
 
     background: Theme.surface;
@@ -128,15 +229,10 @@ export component PhotoPanel inherits Rectangle {
     // Swallow clicks so they don't reach the picture underneath.
     TouchArea { }
 
-    Rectangle {
-        x: 0;
-        width: 1px;
-        background: Theme.divider;
-    }
-
     VerticalLayout {
         padding: 12px;
         spacing: Theme.gap-m;
+        // The header does not scroll.
         HorizontalLayout {
             spacing: Theme.gap-m;
             padding-left: 4px;
@@ -156,14 +252,6 @@ export component PhotoPanel inherits Rectangle {
                 overflow: elide;
             }
             RoundIconButton {
-                icon: Icons.open-folder;
-                tip: @tr("Show in the folder");
-                key: KeyHints.photo-reveal;
-                clicked => {
-                    root.show-in-folder();
-                }
-            }
-            RoundIconButton {
                 icon: Icons.close;
                 tip: @tr("Close the list");
                 clicked => {
@@ -171,15 +259,146 @@ export component PhotoPanel inherits Rectangle {
                 }
             }
         }
+        HorizontalLayout {
+            spacing: Theme.gap-xs;
+            sort-chip := Chip {
+                text: root.shuffle ? @tr("Shuffle") : root.sort-label(root.sort-by);
+                icon: Icons.expand-more;
+                icon-after: true;
+                chip-height: 30px;
+                font-size: Theme.font-label;
+                selected: root.sort-open;
+                tip: @tr("Order of the photos");
+                clicked => {
+                    root.sort-open = !root.sort-open;
+                }
+            }
+            if root.sort-by > 0 && !root.shuffle: Chip {
+                text: root.descending ? @tr("Descending") : @tr("Ascending");
+                icon: root.descending ? Icons.move-down : Icons.move-up;
+                chip-height: 30px;
+                font-size: Theme.font-label;
+                tip: @tr("Reverse the order");
+                clicked => {
+                    root.flip-direction();
+                }
+            }
+            Rectangle {
+                horizontal-stretch: 1;
+            }
+        }
+        HorizontalLayout {
+            spacing: Theme.gap-xs;
+            CheckToggle {
+                text: @tr("Show file names");
+                checked: !root.tiles;
+                toggled => {
+                    root.set-tiles(!root.tiles);
+                }
+            }
+            Rectangle {
+                horizontal-stretch: 1;
+            }
+            RoundIconButton {
+                icon: Icons.shuffle;
+                size: 30px;
+                icon-size: 18px;
+                outlined: root.shuffle;
+                tint: root.shuffle ? Theme.accent-ink : Theme.text-muted;
+                tip: @tr("Shuffle the photos");
+                clicked => {
+                    root.toggle-shuffle();
+                }
+            }
+        }
+        if root.tiles: HorizontalLayout {
+            spacing: Theme.gap-m;
+            padding-left: 4px;
+            padding-right: 4px;
+            height: 28px;
+            Icon {
+                source: Icons.zoom-out;
+                size: 16px;
+                y: (parent.height - 16px) / 2;
+                colorize: Theme.text-muted;
+            }
+            SizeSlider {
+                horizontal-stretch: 1;
+                height: 28px;
+                level: root.tile-level;
+                levels: root.tile-levels;
+                label: @tr("Size of the tiles");
+                picked(level) => {
+                    root.set-tile-level(level);
+                }
+            }
+            Icon {
+                source: Icons.zoom-in;
+                size: 16px;
+                y: (parent.height - 16px) / 2;
+                colorize: Theme.text-muted;
+            }
+        }
+        reveal-row := Rectangle {
+            height: 32px;
+            border-radius: Theme.radius-control;
+            background: reveal-ta.pressed ? Theme.pressed : reveal-ta.has-hover ? Theme.hover-fill : transparent;
+            animate background { duration: Theme.quick; }
+            HorizontalLayout {
+                padding-left: Theme.gap-s;
+                padding-right: Theme.gap-s;
+                spacing: Theme.gap-s;
+                Icon {
+                    source: Icons.open-folder;
+                    size: 18px;
+                    y: (parent.height - 18px) / 2;
+                    colorize: Theme.text-muted;
+                }
+                Text {
+                    horizontal-stretch: 1;
+                    text: root.reveal-label;
+                    color: Theme.text;
+                    font-size: Theme.font-small;
+                    vertical-alignment: center;
+                    overflow: elide;
+                }
+            }
+            reveal-ta := ClickArea {
+                accessible-role: button;
+                accessible-label: root.reveal-label;
+                clicked => {
+                    root.show-in-folder();
+                }
+            }
+            Tip {
+                hover: reveal-ta.has-hover;
+                pressed: reveal-ta.pressed;
+                text: root.reveal-label;
+                key: KeyHints.photo-reveal;
+            }
+        }
+        Rectangle {
+            height: 1px;
+            background: Theme.divider;
+        }
         flick := Flickable {
             // Wheel scrolling only, like the video's list: a drag would delay the clicks.
             interactive: false;
             vertical-stretch: 1;
-            content-height: root.count * root.row-pitch;
-            for item in root.rows: PhotoPanelRow {
-                y: item.index * root.row-pitch;
-                width: flick.width;
+            content-height: Math.max(0px, Math.ceil(root.count / root.cols) * root.pitch - (root.pitch - root.cell));
+            changed width => {
+                root.sized(self.width);
+            }
+            init => {
+                root.sized(self.width);
+            }
+            for item in root.rows: PhotoPanelCell {
+                x: root.tiles ? Math.mod(item.index, root.cols) * root.pitch : 0px;
+                y: Math.floor(item.index / root.cols) * root.pitch;
+                width: root.tiles ? root.cell : flick.width;
+                height: root.cell;
                 item: item;
+                tiles: root.tiles;
                 current: item.index == root.current;
                 clicked => {
                     root.pick(item.index);
@@ -196,5 +415,71 @@ export component PhotoPanel inherits Rectangle {
         inset: 8px;
         content-height: flick.content-height;
         content-y <=> flick.content-y;
+    }
+
+    // The order menu under its chip. A click anywhere else closes it.
+    if root.sort-open: TouchArea {
+        clicked => {
+            root.sort-open = false;
+        }
+    }
+    if root.sort-open: Rectangle {
+        x: sort-chip.absolute-position.x - root.absolute-position.x;
+        y: sort-chip.absolute-position.y - root.absolute-position.y + sort-chip.height + 4px;
+        width: 180px;
+        height: order-list.preferred-height + 12px;
+        border-radius: Theme.radius-card;
+        background: Theme.menu;
+        border-width: 1px;
+        border-color: Theme.menu-border;
+        drop-shadow-blur: 16px;
+        drop-shadow-color: Theme.shadow;
+        drop-shadow-offset-y: 4px;
+        order-list := VerticalLayout {
+            padding: 6px;
+            for by in [0, 1, 2, 3, 4]: OrderRow {
+                text: root.sort-label(by);
+                selected: !root.shuffle && root.sort-by == by;
+                clicked => {
+                    root.sort-open = false;
+                    root.set-sort(by);
+                }
+            }
+        }
+    }
+
+    // Drag the left edge to resize (the picture takes the rest); a double click resets the width.
+    edge := ClickArea {
+        x: 0;
+        width: 8px;
+        mouse-cursor: MouseCursor.col-resize;
+        // A thin line where the edge can be grabbed; at rest the panel's own divider.
+        Rectangle {
+            x: 0;
+            width: edge.pressed || root.resizing || edge.has-hover ? 2px : 1px;
+            background: edge.pressed || root.resizing ? Theme.accent-ink : edge.has-hover ? Theme.accent-edge-soft : Theme.divider;
+            animate background { duration: Theme.quick; }
+        }
+        moved => {
+            if self.pressed {
+                root.resizing = true;
+                root.resize(self.at-x);
+            }
+        }
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.up && root.resizing {
+                root.resizing = false;
+                root.resized();
+            }
+        }
+        double-clicked => {
+            root.reset-width();
+        }
+        Tip {
+            hover: edge.has-hover;
+            pressed: edge.pressed;
+            text: @tr("Drag to resize, double-click to reset");
+            side: 2;
+        }
     }
 }
