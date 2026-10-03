@@ -37,8 +37,10 @@ process with one thread at the lowest priority, and `--jobs` (2 by default, at m
 many run at once. A render needs up to about 3 GB of memory. The slow terrain simulations are
 cached in `testdata/demo-media/.cache/`.
 
-A full run takes about an hour on a recent desktop with `--jobs 3`. The photos take one to five
-minutes each and the videos ten to twenty, the 4K one closer to forty.
+A full run takes about an hour on a recent desktop (photos with `--jobs 3`, videos with
+`--jobs 2`). A photo takes from under half a minute to about five minutes, a 1080p video 7 to
+17 minutes and the 4K video about 40. The x264 encoder of each video uses one thread, two
+for the 4K one.
 
 ## How the pictures are made
 
