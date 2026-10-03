@@ -219,6 +219,7 @@ impl App {
         if let Some(ov) = self.overlay_video.as_mut() {
             ov.tab.set_visible(ov.playing.is_some());
             ov.tab.refresh();
+            ov.tab.update_failure();
         }
         self.publish_overlay_video(shown.as_deref());
     }
@@ -242,10 +243,7 @@ impl App {
                 }
             }
         }
-        let (volume, muted) = {
-            let st = self.state();
-            (st.volume, st.muted)
-        };
+        let audio = crate::audio_memory::current();
         let stop = self.end_stop().holds();
         let Some(ov) = self.overlay_video.as_mut() else {
             return;
@@ -255,8 +253,8 @@ impl App {
             path: path.clone(),
             start: Some(0.0),
         });
-        ov.tab.apply(PlayerCommand::SetVolume(volume));
-        ov.tab.apply(PlayerCommand::SetMute(muted));
+        ov.tab.apply(PlayerCommand::SetVolume(audio.volume));
+        ov.tab.apply(PlayerCommand::SetMute(audio.muted));
         if let Some(p) = ov.tab.player() {
             p.set_stop_at_end(stop);
         }
@@ -301,8 +299,16 @@ impl App {
                 st.set_live(false);
                 st.set_has_frame(false);
             }
+            st.set_fail_kind(0);
             return;
         };
+        match &ov.tab.failure {
+            Some((path, kind)) => {
+                st.set_fail_name(crate::folder::file_name(path).into());
+                st.set_fail_kind(kind.code());
+            }
+            None => st.set_fail_kind(0),
+        }
         let current = ov.tab.state_is_current() && ov.tab.state.duration() > 0.0;
         if current && ov.first_position.is_none() {
             ov.first_position = Some(ov.tab.state.position);
@@ -332,6 +338,8 @@ impl App {
         if self.overlay_video_live()
             && let Some(ov) = &self.overlay_video
         {
+            let muted = ov.tab.state_is_current().then_some(ov.tab.state.muted);
+            self.remember_overlay_audio(muted, &cmd);
             ov.tab.apply(cmd);
             super::notify::tick(&self.ui);
         }
@@ -354,6 +362,15 @@ impl App {
         }
         self.poke();
         true
+    }
+
+    /// "Show in the file manager" on the card of a video that could not be opened.
+    pub fn overlay_video_reveal_failed(&self) {
+        if let Some(ov) = &self.overlay_video
+            && let Some((path, _)) = &ov.tab.failure
+        {
+            self.reveal_file_or_folder(path);
+        }
     }
 
     pub fn overlay_video_toggle(&self) {

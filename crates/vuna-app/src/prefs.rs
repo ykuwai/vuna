@@ -110,6 +110,10 @@ pub struct Prefs {
     pub photo_panel: crate::viewer::panel::PanelPrefs,
     /// The last searches, newest first (see `search_history`), offered while the box is empty.
     pub search_history: Vec<String>,
+    /// The volume (percent) the last video was left at, and whether it was muted: new videos
+    /// start there (see `audio_memory`). Missing: full volume, not muted.
+    pub volume: Option<f64>,
+    pub muted: bool,
 }
 
 fn tolerant_panel<'de, D: serde::Deserializer<'de>>(

@@ -86,6 +86,9 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
             app.poke();
         });
     });
+    let failure = ui.global::<crate::VideoFailure>();
+    on_ref!(app, failure.on_reveal, |a| a.reveal_failed_video());
+    on!(app, failure.on_close_tab, |a| a.close_front_tab());
     on_ref!(app, ui.on_toggle_mute, |a| a
         .apply(PlayerCommand::ToggleMute));
     on_ref!(app, ui.on_toggle_subtitles, |a| a

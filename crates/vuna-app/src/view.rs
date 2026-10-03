@@ -145,6 +145,14 @@ fn sync_transport(
     ui.set_has_next(has_next);
     ui.global::<crate::PhotoState>()
         .set_active(app.photo_mode());
+    let failure = ui.global::<crate::VideoFailure>();
+    match &app.tab().failure {
+        Some((path, kind)) => {
+            failure.set_file_name(crate::folder::file_name(path).into());
+            failure.set_kind(kind.code());
+        }
+        None => failure.set_kind(0),
+    }
 
     ui.set_paused((st.paused && !app.tab().scrubbing_while_playing()) || st.eof);
     ui.set_progress(if duration > 0.0 {

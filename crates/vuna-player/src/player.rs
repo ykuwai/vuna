@@ -82,7 +82,28 @@ struct Shared {
     end_holds: AtomicU64,
     /// A seek bar press is on: whether the video plays on when it is let go.
     scrub_resume: Mutex<Option<bool>>,
+    /// How the last load went, see [`LoadFailure`].
+    load: Mutex<LoadState>,
     on_change: Box<dyn Fn() + Send + Sync>,
+}
+
+/// mpv could not open the file it was given (its `end-file` event carried an error).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LoadFailure {
+    /// The path the load was asked for.
+    pub path: String,
+    /// mpv's error code (`MPV_ERROR_*`): -13 loading failed, -17 unknown format, -16 nothing to
+    /// play.
+    pub code: i32,
+}
+
+#[derive(Default)]
+struct LoadState {
+    /// The path of the load in flight or the last one.
+    requested: Option<String>,
+    /// Between `start-file` and `file-loaded` (or the failure).
+    loading: bool,
+    failure: Option<LoadFailure>,
 }
 
 /// A video stopped just before its end by a seek.
@@ -153,6 +174,7 @@ impl Player {
             stop_at_end: AtomicBool::new(true),
             end_holds: AtomicU64::new(0),
             scrub_resume: Mutex::new(None),
+            load: Mutex::new(LoadState::default()),
             on_change: Box::new(on_change),
         });
 
@@ -189,6 +211,11 @@ impl Player {
 
     pub fn state(&self) -> PlayerState {
         self.shared.state().clone()
+    }
+
+    /// Why the file last handed to the player could not be opened, until the next load starts.
+    pub fn load_failure(&self) -> Option<LoadFailure> {
+        self.shared.load().failure.clone()
     }
 
     pub(crate) fn mpv(&self) -> &Arc<Mpv> {
@@ -508,6 +535,11 @@ impl Player {
 
     fn load(&self, path: &str, how: &OpenOptions) {
         self.shared.end_hold.lock().unwrap().take();
+        {
+            let mut load = self.shared.load();
+            load.requested = Some(path.to_owned());
+            load.failure = None;
+        }
         let _ = self.set_flag_async("pause", how.paused);
         // Start and tracks are passed as per-file options: mpv restores them when that file
         // ends, however it ends. (Setting the global options instead leaks them into the next
@@ -615,6 +647,12 @@ impl Drop for Player {
 }
 
 impl Shared {
+    fn load(&self) -> MutexGuard<'_, LoadState> {
+        self.load
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
     fn state(&self) -> MutexGuard<'_, PlayerState> {
         self.state
             .lock()
@@ -737,6 +775,7 @@ fn event_loop(client: &Mpv, shared: Arc<Shared>, deinterlace: bool) {
                 true
             }
             Ok(Event::StartFile) => {
+                shared.load().loading = true;
                 shared
                     .steps
                     .lock()
@@ -755,6 +794,7 @@ fn event_loop(client: &Mpv, shared: Arc<Shared>, deinterlace: bool) {
                 false
             }
             Ok(Event::FileLoaded) => {
+                shared.load().loading = false;
                 shared.end_hold.lock().unwrap().take();
                 shared.state().eof = false;
                 true
@@ -762,7 +802,19 @@ fn event_loop(client: &Mpv, shared: Arc<Shared>, deinterlace: bool) {
             Ok(_) => false,
             Err(e) => {
                 tracing::debug!("mpv event error: {e}");
-                false
+                // The only error event that comes between a file starting and loading is the
+                // end of a file that could not be opened.
+                let mut load = shared.load();
+                match (e, load.loading) {
+                    (libmpv2::Error::Raw(code), true) => {
+                        load.loading = false;
+                        let path = load.requested.clone().unwrap_or_default();
+                        tracing::debug!("load failed ({code}): {path}");
+                        load.failure = Some(LoadFailure { path, code });
+                        true
+                    }
+                    _ => false,
+                }
             }
         };
         if changed {
@@ -871,6 +923,85 @@ mod tests {
         open(&player, CLIP, None);
         let pos = first_position(&player).expect("the next file plays");
         assert!(pos < 3.0, "the next file started at {pos}");
+    }
+
+    /// A directory of files that cannot be played, made for one test.
+    struct BrokenFiles(std::path::PathBuf);
+
+    impl BrokenFiles {
+        fn new(name: &str) -> Self {
+            let dir = std::env::temp_dir().join(format!("vuna-{name}-{}", std::process::id()));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).expect("temp dir");
+            Self(dir)
+        }
+
+        fn file(&self, name: &str, bytes: &[u8]) -> String {
+            let path = self.0.join(name);
+            std::fs::write(&path, bytes).expect("write");
+            path.to_string_lossy().into_owned()
+        }
+    }
+
+    impl Drop for BrokenFiles {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// Opens `path` and waits for the failure mpv reports; `None` if none came.
+    fn failure_of(player: &Player, path: &str) -> Option<LoadFailure> {
+        open(player, path, None);
+        wait_until(|| player.load_failure().is_some());
+        player.load_failure()
+    }
+
+    #[test]
+    fn files_that_cannot_be_opened_are_reported_with_their_path() {
+        let files = BrokenFiles::new("broken");
+        // The start of an mp4 (an ftyp box), then nothing a demuxer can use.
+        let mut truncated = vec![0, 0, 0, 24];
+        truncated.extend_from_slice(b"ftypisom\0\0\x02\0isomiso2");
+        truncated.extend_from_slice(&[0, 0, 0x10, 0]);
+        truncated.extend_from_slice(b"mdat");
+        truncated.extend(std::iter::repeat_n(0x5a, 4000));
+        let garbage: Vec<u8> = (0..5000u32)
+            .map(|i| (i.wrapping_mul(2_654_435_761) >> 13) as u8)
+            .collect();
+        let missing = files.0.join("missing.mp4").to_string_lossy().into_owned();
+        let cases = [
+            ("zero", files.file("zero.mp4", b"")),
+            ("garbage", files.file("garbage.mp4", &garbage)),
+            ("truncated", files.file("truncated.mp4", &truncated)),
+            ("missing", missing),
+            ("directory", files.0.to_string_lossy().into_owned()),
+        ];
+        let player = headless_player();
+        for (name, path) in cases {
+            let failure =
+                failure_of(&player, &path).unwrap_or_else(|| panic!("{name}: no failure reported"));
+            eprintln!("{name}: code {}", failure.code);
+            assert_eq!(failure.path, path, "{name}");
+            assert!(failure.code < 0, "{name}");
+        }
+    }
+
+    #[test]
+    fn a_failure_is_forgotten_when_the_next_file_is_asked_for() {
+        if !lavfi_plays() {
+            return;
+        }
+        let files = BrokenFiles::new("forget");
+        let zero = files.file("zero.mp4", b"");
+        let player = headless_player();
+        assert!(failure_of(&player, &zero).is_some());
+        open(&player, CLIP, None);
+        assert!(
+            player.load_failure().is_none(),
+            "cleared at once by the new load"
+        );
+        assert!(first_position(&player).is_some(), "the next file plays");
+        assert!(player.load_failure().is_none());
     }
 
     #[test]

@@ -2639,6 +2639,34 @@ msgctxt "FileManager"
 msgid "Show in file manager"
 msgstr "ファイルマネージャーで表示"
 
+msgctxt "VideoFailureCard"
+msgid "This video cannot be found"
+msgstr "この動画が見つかりません"
+
+msgctxt "VideoFailureCard"
+msgid "This video cannot be read"
+msgstr "この動画を読み込めません"
+
+msgctxt "VideoFailureCard"
+msgid "This video cannot be played"
+msgstr "この動画を再生できません"
+
+msgctxt "VideoFailureCard"
+msgid "The file may have been moved or deleted, or its drive may be disconnected."
+msgstr "ファイルが移動か削除されたか、ドライブが外れているようです。"
+
+msgctxt "VideoFailureCard"
+msgid "The file may be locked, or reading it may have failed partway."
+msgstr "ファイルが使用中か、読み出しの途中で失敗したようです。"
+
+msgctxt "VideoFailureCard"
+msgid "The format or codec may not be supported, or the file may be damaged."
+msgstr "形式やコーデックに対応していないか、ファイルが壊れているようです。"
+
+msgctxt "VideoFailureCard"
+msgid "Close tab"
+msgstr "タブを閉じる"
+
 msgctxt "PhotoState"
 msgid "Copied the photo as an image"
 msgstr "写真を画像としてコピーしました"

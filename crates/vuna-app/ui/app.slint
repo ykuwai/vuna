@@ -53,6 +53,8 @@ export { AppMenuRow, DupeState, DupeGroupItem, DupeCopyItem, ClickIntent, ListFo
 import { Features } from "features.slint";
 export { Features } from "features.slint";
 export { OverlayVideo } from "overlayvideo.slint";
+import { VideoFailure, VideoFailureCard } from "videofailure.slint";
+export { VideoFailure } from "videofailure.slint";
 export { FileManager } from "filemanager.slint";
 export { HistoryUndo, Selection, TileFocus } from "selection.slint";
 export { PhotoInfoState, InfoRow } from "photoinfo.slint";
@@ -665,6 +667,23 @@ export component AppWindow inherits Window {
                     root.video-clicked();
                 }
             }
+        }
+    }
+
+    // ---- a video that could not be opened: over the video's place, under the controls ----
+    if root.has-media && !root.photo-mode && VideoFailure.kind != 0: VideoFailureCard {
+        x: root.left-shown;
+        y: root.top-inset;
+        width: root.video-shown-width;
+        height: root.height - root.top-inset - root.edit-inset;
+        kind: VideoFailure.kind;
+        file-name: VideoFailure.file-name;
+        reveal => {
+            VideoFailure.reveal();
+            keys.focus();
+        }
+        close-tab => {
+            VideoFailure.close-tab();
         }
     }
 

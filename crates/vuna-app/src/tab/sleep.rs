@@ -81,6 +81,7 @@ impl Tab {
             && self.opening.is_none()
             && !self.autoplay_pending
             && self.path.is_some()
+            && self.failure.is_none()
             && self.state_is_current()
             && (self.state.paused || self.state.eof)
     }
@@ -217,6 +218,32 @@ impl Tab {
             }
         }
         self.state = fresh;
+    }
+
+    /// Looks at whether mpv could open this tab's file, and what kind of trouble it was when
+    /// not. The file is only looked at once per failure.
+    pub fn update_failure(&mut self) {
+        let failed = match (&self.player, &self.mpv_path) {
+            (Some(p), Some(path)) if self.waking.is_none() => p
+                .load_failure()
+                .filter(|f| std::path::Path::new(&f.path) == path.as_path()),
+            _ => None,
+        };
+        match failed {
+            Some(f) => {
+                let path = PathBuf::from(&f.path);
+                if self.failure.as_ref().map(|(p, _)| p) != Some(&path) {
+                    let kind = crate::failure::classify(f.code, &path);
+                    tracing::info!(
+                        "{} could not be opened ({}): {kind:?}",
+                        path.display(),
+                        f.code
+                    );
+                    self.failure = Some((path, kind));
+                }
+            }
+            None => self.failure = None,
+        }
     }
 }
 
