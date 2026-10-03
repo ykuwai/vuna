@@ -88,8 +88,9 @@ struct Editor {
     index: Option<Arc<MediaIndex>>,
     keyframes: Vec<f64>,
     frame: f64,
-    /// The precision the export sheet shows, and which ones this file and ffmpeg allow.
-    precision: Precision,
+    /// How the export is made is chosen by itself (see [`Editor::effective`]). Only the
+    /// advanced choice to make the whole video again is the user's.
+    reencode_all: bool,
     smart_ok: bool,
     exact_ok: bool,
     /// Plans for the estimates, made when the edit list or the index changes.
@@ -102,6 +103,9 @@ struct Editor {
     mark_in: Option<f64>,
     view: (f64, f64),
     strip_px: f64,
+    /// The strip's height, in steps of 24 px so dragging the band does not remake the frames at
+    /// every pixel.
+    strip_h: f64,
     /// Width over height of the picture, for the size of the strip's frames: the player's
     /// until a frame is made, then the frame's (which is turned as the video is shown).
     aspect: f64,
@@ -126,6 +130,7 @@ struct Pushed {
     version: u64,
     view: (u64, u64),
     strip_px: u64,
+    strip_h: u64,
     selected: Vec<usize>,
     mark_in: Option<u64>,
     load_state: i32,
@@ -316,7 +321,7 @@ impl Editor {
             index: None,
             keyframes: Vec::new(),
             frame: 1.0 / 30.0,
-            precision: Precision::Fast,
+            reencode_all: false,
             smart_ok: false,
             exact_ok: false,
             plans: [None, None, None],
@@ -326,6 +331,7 @@ impl Editor {
             mark_in: None,
             view: full,
             strip_px: 800.0,
+            strip_h: 64.0,
             aspect: 16.0 / 9.0,
             aspect_from_frame: false,
             previewing: false,
@@ -341,6 +347,20 @@ impl Editor {
 
     fn exporting(&self) -> bool {
         matches!(self.job, Job::Running(_))
+    }
+
+    /// How the export is made, without asking anyone. Cuts that land on keyframes are copied as
+    /// they are and only the moments around the other cuts are made again (smart). When that is
+    /// not possible for this video or this ffmpeg the copy is cut at keyframes (fast). Making
+    /// the whole video again is only used when it was asked for in the advanced options.
+    fn effective(&self) -> Precision {
+        if self.reencode_all && self.exact_ok {
+            Precision::Exact
+        } else if self.smart_ok && matches!(self.plans[1], Some(Ok(_))) {
+            Precision::Smart
+        } else {
+            Precision::Fast
+        }
     }
 
     fn load_state(&self) -> i32 {
@@ -461,10 +481,10 @@ impl Editor {
         }
     }
 
-    /// A time put on the strip: in fast mode close to a keyframe it goes onto it, since that
-    /// cut is exact.
+    /// A time put on the strip: when cuts can only land on keyframes it goes onto a close one,
+    /// since that cut is exact.
     fn snapped(&self, t: f64) -> f64 {
-        if self.precision != Precision::Fast {
+        if self.effective() != Precision::Fast {
             return t;
         }
         let tolerance = SNAP_PX * (self.view.1 - self.view.0) / self.strip_px.max(1.0);
@@ -495,7 +515,7 @@ impl Editor {
     fn tiles(&self, aspect: f64) -> Vec<(f64, f64, f64)> {
         let (a, b) = self.view;
         let span = (b - a).max(1e-3);
-        let tile_px = (64.0 * aspect).clamp(48.0, 200.0);
+        let tile_px = (self.strip_h * aspect).clamp(48.0, 192.0);
         let count = (self.strip_px / tile_px).ceil().max(1.0);
         let step = nice_step(span / count);
         let first = (a / step).floor() as i64;
@@ -690,6 +710,18 @@ impl App {
                     e.changed();
                 }
             }
+            EditKey::Use | EditKey::Skip => {
+                let chosen = e.targets(position);
+                if e.edl.set_kept_many(&chosen, key == EditKey::Use) {
+                    e.select(chosen);
+                    e.changed();
+                }
+            }
+            EditKey::SelectAll => {
+                let all = (0..e.edl.segments().len()).collect();
+                e.select(all);
+                e.pushed = None;
+            }
             EditKey::KeepOnly => {
                 let chosen = e.targets(position);
                 if e.edl.keep_only(&chosen) {
@@ -795,7 +827,7 @@ impl App {
         };
         e.pick_up_index();
         let job_changed = finished;
-        if e.index.is_some() && (e.sheet_open || e.precision == Precision::Fast) {
+        if e.index.is_some() {
             e.refresh_plans();
         }
 
@@ -947,11 +979,17 @@ impl App {
                 e.selected = (from.min(i)..=from.max(i)).collect();
                 e.anchor = Some(from);
             }
+            // A right click: the part under the pointer, unless it is already among the chosen.
+            3 => {
+                if !e.selected.contains(&i) {
+                    e.select(vec![i]);
+                }
+            }
             _ => e.select(vec![i]),
         }
         e.previewing = false;
         e.pushed = None;
-        if mode == 0 {
+        if mode == 0 || mode == 3 {
             self.apply(PlayerCommand::Seek(SeekTarget::Absolute(t)));
         }
         self.video_edit_sync();
@@ -986,12 +1024,14 @@ impl App {
         self.video_edit_sync();
     }
 
-    fn video_edit_strip(&mut self, px: f64) {
+    fn video_edit_strip(&mut self, px: f64, height: f64) {
         let Some(e) = self.front_editor_mut() else {
             return;
         };
-        if (e.strip_px - px).abs() >= 1.0 {
+        let height = ((height / 24.0).round() * 24.0).max(48.0);
+        if (e.strip_px - px).abs() >= 1.0 || e.strip_h != height {
             e.strip_px = px.max(1.0);
+            e.strip_h = height;
             self.video_edit_sync();
         }
     }
@@ -1011,20 +1051,14 @@ impl App {
         self.video_edit_sync();
     }
 
-    fn video_edit_precision(&mut self, p: i32) {
+    /// The advanced choice of the export sheet: make the whole video again.
+    fn video_edit_reencode_all(&mut self, on: bool) {
         let Some(e) = self.front_editor_mut() else {
             return;
         };
-        let precision = match p {
-            1 if e.smart_ok => Precision::Smart,
-            2 if e.exact_ok => Precision::Exact,
-            _ => Precision::Fast,
-        };
-        if precision != e.precision && !e.exporting() {
-            e.precision = precision;
-            if !matches!(e.job, Job::Running(_)) {
-                e.job = Job::Idle;
-            }
+        if on != e.reencode_all && !e.exporting() {
+            e.reencode_all = on && e.exact_ok;
+            e.job = Job::Idle;
         }
         self.video_edit_sync();
     }
@@ -1048,7 +1082,7 @@ impl App {
         };
         e.previewing = false;
         let keep = e.edl.kept_ranges();
-        let planned = match plan(&index, &keep, &Editor::options(e.precision)) {
+        let planned = match plan(&index, &keep, &Editor::options(e.effective())) {
             Ok(p) => p,
             Err(err) => {
                 e.job = Job::Failed(ExportError::Plan(err));
@@ -1248,10 +1282,11 @@ fn push_state(e: &mut Editor, ui: &AppWindow, position: f64, force: bool) {
         version: e.version,
         view: (e.view.0.to_bits(), e.view.1.to_bits()),
         strip_px: e.strip_px as u64,
+        strip_h: e.strip_h as u64,
         selected: e.selected.clone(),
         mark_in: e.mark_in.map(f64::to_bits),
         load_state: e.load_state(),
-        precision: e.precision,
+        precision: e.effective(),
         plans_for: e.plans_for,
         sheet_open: e.sheet_open,
         job: match e.job {
@@ -1325,7 +1360,8 @@ fn push_state(e: &mut Editor, ui: &AppWindow, position: f64, force: bool) {
     st.set_modified(e.edl.is_modified());
     st.set_kept_length(Clock(e.edl.kept_duration()).to_string().into());
     // What the sheet says is what the plan of the chosen precision will really give.
-    let planned = match e.precision {
+    let precision = e.effective();
+    let planned = match precision {
         Precision::Fast => e.plans[0].as_ref(),
         Precision::Smart => e.plans[1].as_ref(),
         Precision::Exact => e.plans[2].as_ref(),
@@ -1365,7 +1401,7 @@ fn push_state(e: &mut Editor, ui: &AppWindow, position: f64, force: bool) {
             .filter(|w| matches!(w, PlanWarning::MergedCut { .. }))
             .count();
     }
-    if e.precision != Precision::Fast {
+    if precision != Precision::Fast {
         marks.clear();
     }
     st.set_marks(ModelRc::new(VecModel::from(marks)));
@@ -1373,13 +1409,14 @@ fn push_state(e: &mut Editor, ui: &AppWindow, position: f64, force: bool) {
 
     // The sheet.
     st.set_sheet_open(e.sheet_open);
-    st.set_precision(match e.precision {
+    st.set_precision(match precision {
         Precision::Fast => 0,
         Precision::Smart => 1,
         Precision::Exact => 2,
     });
     st.set_smart_ok(e.smart_ok && matches!(e.plans[1], Some(Ok(_))));
     st.set_exact_ok(e.exact_ok);
+    st.set_reencode_all(e.reencode_all && e.exact_ok);
     let mut mb = [0f32; 3];
     let mut secs = [0f32; 3];
     if let Some(index) = &e.index {
@@ -1596,6 +1633,8 @@ pub fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     st.on_split(handle(app, |a| a.video_edit_key(EditKey::Split)));
     st.on_toggle_selected(handle(app, |a| a.video_edit_key(EditKey::Remove)));
     st.on_keep_only(handle(app, |a| a.video_edit_key(EditKey::KeepOnly)));
+    st.on_use_part(handle(app, |a| a.video_edit_key(EditKey::Use)));
+    st.on_skip_part(handle(app, |a| a.video_edit_key(EditKey::Skip)));
     st.on_invert(handle(app, |a| a.video_edit_key(EditKey::Invert)));
     st.on_start_here(handle(app, |a| a.video_edit_key(EditKey::StartHere)));
     st.on_end_here(handle(app, |a| a.video_edit_key(EditKey::EndHere)));
@@ -1634,9 +1673,9 @@ pub fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     let a = app.clone();
     st.on_scrub(move |t| a.borrow_mut().video_edit_scrub(f64::from(t)));
     let a = app.clone();
-    st.on_strip_resized(move |w| a.borrow_mut().video_edit_strip(f64::from(w)));
+    st.on_strip_resized(move |w, h| a.borrow_mut().video_edit_strip(f64::from(w), f64::from(h)));
     let a = app.clone();
-    st.on_set_precision(move |p| a.borrow_mut().video_edit_precision(p));
+    st.on_set_reencode_all(move |on| a.borrow_mut().video_edit_reencode_all(on));
     let a = app.clone();
     st.on_set_ffmpeg_path(move |text: SharedString| {
         a.borrow_mut().video_edit_set_tool_path(text.as_str())
@@ -1945,7 +1984,8 @@ mod tests {
     #[test]
     fn i_and_o_add_ranges_instead_of_clearing() {
         let mut e = editor(1);
-        e.precision = Precision::Exact;
+        e.exact_ok = true;
+        e.reencode_all = true;
         // Two pairs on an untouched list give two kept ranges.
         e.mark_range_start(10.0);
         assert_eq!(e.mark_in, Some(10.0));
@@ -1992,8 +2032,37 @@ mod tests {
         e.view = (0.0, 60.0);
         assert_eq!(e.snapped(10.05), 10.0);
         assert_eq!(e.snapped(14.0), 14.0);
-        e.precision = Precision::Exact;
+        e.exact_ok = true;
+        e.reencode_all = true;
         assert_eq!(e.snapped(10.05), 10.05);
+    }
+
+    #[test]
+    fn the_export_is_made_the_best_way_without_asking() {
+        let mut e = editor(1);
+        // Nothing is known yet, or smart cutting is not possible: cuts go to keyframes.
+        assert_eq!(e.effective(), Precision::Fast);
+        e.exact_ok = true;
+        assert_eq!(e.effective(), Precision::Fast);
+        // Making the whole video again is only used when asked for, and only if it can be done.
+        e.reencode_all = true;
+        assert_eq!(e.effective(), Precision::Exact);
+        e.exact_ok = false;
+        assert_eq!(e.effective(), Precision::Fast);
+    }
+
+    #[test]
+    fn using_and_skipping_set_the_chosen_parts_instead_of_toggling() {
+        let mut e = editor(1);
+        e.edl.split(20.0);
+        e.edl.split(40.0);
+        assert!(e.edl.set_kept_many(&[1], false));
+        // Setting a part that is already skipped changes nothing, so the editor can offer both
+        // sides of the switch.
+        assert!(e.edl.set_kept_many(&[1], true));
+        assert!(e.edl.segments()[1].kept);
+        assert!(e.edl.set_kept_many(&[0, 2], false));
+        assert_eq!(e.edl.kept_ranges(), vec![(20.0, 40.0)]);
     }
 
     #[test]

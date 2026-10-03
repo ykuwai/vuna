@@ -426,7 +426,12 @@ export component AppWindow inherits Window {
     // it is one row of 40px, whatever is in front.
     out property <length> top-inset: root.fullscreen ? 0px : titlebar.height;
     // The video editor's band under the video (phase E4): the picture gets shorter by this.
-    out property <length> edit-inset: VideoEditState.open && root.has-media && !root.photo-mode ? 150px : 0px;
+    // Its height is dragged by its top edge and remembered (settings.json), 150 px at least and
+    // at most 60% of the window under the title bar, so the picture keeps most of the room.
+    in-out property <length> edit-band: 150px;
+    callback edit-band-resized(length);
+    property <length> edit-band-most: max(150px, min(600px, (root.height - root.top-inset) * 0.6));
+    out property <length> edit-inset: VideoEditState.open && root.has-media && !root.photo-mode ? clamp(root.edit-band, 150px, root.edit-band-most) : 0px;
 
     // ---- to Rust ----
     out property <bool> pointer-over-controls: control-bar.hovered || root.settings-open || corner-pill.hovered || (root.photo-mode && photo-view.hovered) || (PhotoState.overlay && overlay-view.hovered);
@@ -869,6 +874,19 @@ export component AppWindow inherits Window {
         height: root.edit-inset;
         focus-keys => {
             keys.focus();
+        }
+        resize(h) => {
+            root.edit-band = clamp(h, 150px, root.edit-band-most);
+        }
+        resized => {
+            root.edit-band-resized(root.edit-band);
+        }
+        reset-height => {
+            root.edit-band = 150px;
+            root.edit-band-resized(150px);
+        }
+        menu-request(x, y) => {
+            root.menu-request("edit-strip", 0, 0, x, y);
         }
     }
 

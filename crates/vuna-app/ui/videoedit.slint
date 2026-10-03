@@ -24,7 +24,7 @@ export struct EditThumb {
     image: image,
 }
 
-// A cut that lands elsewhere than where it was put (fast mode snaps to keyframes): asked for at
+// A cut that lands elsewhere than where it was put (when cuts can only land on keyframes): asked for at
 // `from`, really at `at`. `extra`: more is kept than asked for, else a little less.
 export struct EditMark {
     from: float,
@@ -83,8 +83,11 @@ export global VideoEditState {
 
     // The export sheet.
     in property <bool> sheet-open;
-    // 0 fast, 1 smart, 2 exact.
+    // How the export is made, chosen by itself: 0 copy with cuts at keyframes, 1 copy with only
+    // the moments around the cuts made again, 2 everything made again (advanced option).
     in property <int> precision;
+    // The advanced option to make the whole video again is on.
+    in property <bool> reencode-all;
     in property <bool> smart-ok;
     in property <bool> exact-ok;
     // Estimates per precision, MB and seconds.
@@ -113,6 +116,9 @@ export global VideoEditState {
     callback close();
     callback split();
     callback toggle-selected();
+    // Sets the chosen parts to used, or to unused (the toggle of the band).
+    callback use-part();
+    callback skip-part();
     callback keep-only();
     callback invert();
     callback start-here();
@@ -132,10 +138,10 @@ export global VideoEditState {
     callback pick(float, int);
     // Dragged along the strip.
     callback scrub(float);
-    callback strip-resized(length);
+    callback strip-resized(length, length);
     callback open-sheet();
     callback close-sheet();
-    callback set-precision(int);
+    callback set-reencode-all(bool);
     callback export();
     callback cancel();
     callback reveal();
@@ -158,27 +164,29 @@ component ToolDivider inherits Rectangle {
     background: Theme.divider;
 }
 
-// One choice of the export sheet: a ring, a name, a plain explanation and the estimate.
-component PrecisionRow inherits Rectangle {
+// The one advanced choice of the export sheet: a check box with a plain explanation.
+component AdvancedRow inherits Rectangle {
     in property <string> title;
     in property <string> explain;
-    in property <string> estimate;
-    in property <bool> chosen;
-    in property <bool> enabled: true;
-    in property <string> unavailable;
-    callback picked;
+    in property <bool> checked;
+    callback toggled;
     height: col.preferred-height + 16px;
     border-radius: Theme.radius-control;
-    background: ta.has-hover && root.enabled ? Theme.hover-soft : transparent;
+    background: ta.has-hover ? Theme.hover-soft : transparent;
     Rectangle {
         x: 10px;
         y: 12px;
         width: 18px;
         height: 18px;
-        border-radius: 9px;
-        border-width: root.chosen ? 5px : 1.5px;
-        border-color: root.chosen ? Theme.accent-ink : Theme.outline-strong;
-        opacity: root.enabled ? 1 : 0.4;
+        border-radius: 4px;
+        border-width: root.checked ? 0px : 1.5px;
+        border-color: Theme.outline-strong;
+        background: root.checked ? Theme.accent-fill : transparent;
+        if root.checked: Icon {
+            source: Icons.check;
+            size: 14px;
+            colorize: Theme.on-accent;
+        }
     }
     col := VerticalLayout {
         x: 40px;
@@ -187,29 +195,119 @@ component PrecisionRow inherits Rectangle {
         spacing: 2px;
         Text {
             text: root.title;
-            color: root.enabled ? Theme.text : Theme.text-muted;
+            color: Theme.text;
             font-size: Theme.font-body;
             font-weight: 500;
         }
         Text {
-            text: root.enabled ? root.explain : root.unavailable;
+            text: root.explain;
             color: Theme.text-muted;
             font-size: Theme.font-small;
             width: root.width - 52px;
             wrap: word-wrap;
         }
-        if root.enabled && root.estimate != "": Text {
-            text: root.estimate;
-            color: Theme.text-faint;
-            font-size: Theme.font-small;
+    }
+    ta := ClickArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => {
+            root.toggled();
+        }
+    }
+}
+
+// One side of the used / unused switch.
+component PartSide inherits Rectangle {
+    in property <string> text;
+    in property <image> icon;
+    in property <bool> on;
+    in property <bool> enabled: true;
+    // The fill when this side is the chosen one.
+    in property <color> fill;
+    in property <color> ink;
+    callback clicked <=> ta.clicked;
+    width: row.preferred-width + 24px;
+    border-radius: self.height / 2;
+    background: root.on ? root.fill : root.enabled && ta.has-hover ? Theme.hover-strong : transparent;
+    row := HorizontalLayout {
+        alignment: center;
+        spacing: 5px;
+        Icon {
+            source: root.icon;
+            size: 16px;
+            y: (parent.height - 16px) / 2;
+            colorize: root.on ? root.ink : Theme.text-muted;
+        }
+        Text {
+            text: root.text;
+            color: root.on ? root.ink : Theme.text-muted;
+            font-size: Theme.font-label;
+            font-weight: root.on ? 600 : 400;
+            vertical-alignment: center;
         }
     }
     ta := ClickArea {
         enabled: root.enabled;
-        mouse-cursor: root.enabled ? MouseCursor.pointer : MouseCursor.default;
-        clicked => {
-            root.picked();
+        accessible-role: button;
+        accessible-label: root.text;
+    }
+}
+
+// Whether the chosen part ends up in the copy. The used side is the accent, as the kept parts of
+// the strip are; the unused side is dark, as the dimmed parts of the strip are.
+component PartToggle inherits Rectangle {
+    in property <bool> enabled: true;
+    in property <bool> used: true;
+    callback use-part;
+    callback skip-part;
+    height: 30px;
+    width: row.preferred-width + 4px;
+    border-radius: self.height / 2;
+    border-width: 1px;
+    border-color: Theme.outline;
+    opacity: root.enabled ? 1 : 0.45;
+    row := HorizontalLayout {
+        padding: 2px;
+        spacing: 2px;
+        PartSide {
+            text: @tr("Use");
+            icon: Icons.check;
+            on: root.used && root.enabled;
+            enabled: root.enabled;
+            fill: Theme.accent-fill;
+            ink: Theme.on-accent;
+            clicked => {
+                root.use-part();
+            }
         }
+        PartSide {
+            text: @tr("Do not use");
+            icon: Icons.close;
+            on: !root.used && root.enabled;
+            enabled: root.enabled;
+            fill: Theme.chip-selected;
+            ink: Theme.chip-selected-text;
+            clicked => {
+                root.skip-part();
+            }
+        }
+    }
+}
+
+// A label on a part of the strip, on a small dark or accent plate so it reads over any picture.
+component PartLabel inherits Rectangle {
+    in property <string> text;
+    in property <bool> used;
+    height: 18px;
+    width: label.preferred-width + 14px;
+    border-radius: 9px;
+    background: root.used ? Theme.accent : #000000b8;
+    label := Text {
+        text: root.text;
+        color: root.used ? Theme.on-accent : #ffffff;
+        font-size: Theme.font-caption;
+        font-weight: 600;
+        vertical-alignment: center;
+        horizontal-alignment: center;
     }
 }
 
@@ -247,6 +345,8 @@ component ExportSheet inherits Rectangle {
     function estimate(i: int) -> string {
         return @tr("{0}, {1}", root.size-text(VideoEditState.est-mb[i]), root.time-text(VideoEditState.est-secs[i]));
     }
+    // The advanced option, folded away until asked for (or while it is on).
+    property <bool> more-open;
     function problem-text(p: ExportProblem) -> string {
         if p.kind == 0 {
             return @tr("It is {0} long instead of the planned {1}.", p.a, p.b);
@@ -286,7 +386,7 @@ component ExportSheet inherits Rectangle {
         spacing: Theme.gap-m;
 
         Text {
-            text: VideoEditState.job == 1 ? @tr("Exporting") : VideoEditState.job == 2 || VideoEditState.job == 3 ? @tr("Exported") : @tr("Export");
+            text: VideoEditState.job == 1 ? @tr("Writing the copy") : VideoEditState.job == 2 || VideoEditState.job == 3 ? @tr("Copy written") : @tr("Write a copy");
             color: Theme.text;
             font-size: Theme.font-lead;
             font-weight: 600;
@@ -296,7 +396,7 @@ component ExportSheet inherits Rectangle {
         if VideoEditState.job == 0 || VideoEditState.job >= 4: VerticalLayout {
             spacing: 2px;
             Text {
-                text: @tr("Keeping {0} parts, {1} in all", VideoEditState.kept-count, VideoEditState.result-length);
+                text: @tr("Using {0} parts, {1} in all", VideoEditState.kept-count, VideoEditState.result-length);
                 color: Theme.text;
                 font-size: Theme.font-body;
             }
@@ -309,54 +409,62 @@ component ExportSheet inherits Rectangle {
             }
         }
 
-        // ---- choosing ----
+        // ---- how it is made: decided by itself, said in one line ----
         if VideoEditState.job == 0 || VideoEditState.job >= 4: VerticalLayout {
-            spacing: Theme.gap-xs;
-            PrecisionRow {
-                title: @tr("Fast (cut at keyframes)");
-                explain: @tr("The video is copied as it is, so the picture and the sound do not change. The cuts move a little, to the nearest keyframes.");
-                estimate: root.estimate(0);
-                chosen: VideoEditState.precision == 0;
-                picked => {
-                    VideoEditState.set-precision(0);
-                }
+            spacing: 2px;
+            Text {
+                text: VideoEditState.precision == 1 ? @tr("The picture is copied as it is. Only the moments around cuts that miss a keyframe are made again.")
+                    : VideoEditState.precision == 2 ? @tr("The whole video is made again. It takes longer, and the picture changes slightly.")
+                    : @tr("The picture is copied as it is. The cuts move a little, to the nearest keyframes.");
+                color: Theme.text-muted;
+                font-size: Theme.font-small;
+                width: root.width - 32px;
+                wrap: word-wrap;
             }
-            PrecisionRow {
-                title: @tr("Nearly exact (re-encode only at the cuts)");
-                explain: @tr("Only the moments around each cut are made again, so the cuts land almost where you put them.");
-                unavailable: @tr("Not for this video. It works with H.264 videos.");
-                estimate: root.estimate(1);
-                enabled: VideoEditState.smart-ok;
-                chosen: VideoEditState.precision == 1;
-                picked => {
-                    VideoEditState.set-precision(1);
-                }
-            }
-            PrecisionRow {
-                title: @tr("Exact (re-encode everything)");
-                explain: @tr("The whole video is made again. It takes longer, and the picture changes slightly.");
-                unavailable: @tr("This needs an ffmpeg that can encode H.264.");
-                estimate: root.estimate(2);
-                enabled: VideoEditState.exact-ok;
-                chosen: VideoEditState.precision == 2;
-                picked => {
-                    VideoEditState.set-precision(2);
-                }
+            Text {
+                text: root.estimate(VideoEditState.precision);
+                color: Theme.text-faint;
+                font-size: Theme.font-small;
             }
         }
         if (VideoEditState.job == 0 || VideoEditState.job >= 4) && VideoEditState.precision == 0 && VideoEditState.merged > 0: Text {
-            text: @tr("{0} of the removed parts are shorter than the distance between keyframes and stay in at this setting.", VideoEditState.merged);
+            text: @tr("{0} of the unused parts are shorter than the distance between keyframes and stay in.", VideoEditState.merged);
             color: Theme.star-ink;
             font-size: Theme.font-small;
             width: root.width - 32px;
             wrap: word-wrap;
         }
         if VideoEditState.job == 0 || VideoEditState.job >= 4: Text {
-            text: @tr("Saved as {0} next to the original. The original stays as it is.", VideoEditState.out-name);
-            color: Theme.text-muted;
+            text: @tr("A copy is written as {0} next to the original. The original is never changed or overwritten.", VideoEditState.out-name);
+            color: Theme.text;
             font-size: Theme.font-small;
             width: root.width - 32px;
             wrap: word-wrap;
+        }
+        // The one real tradeoff, kept out of the way.
+        if (VideoEditState.job == 0 || VideoEditState.job >= 4) && VideoEditState.exact-ok && !root.more-open && !VideoEditState.reencode-all: Rectangle {
+            height: 20px;
+            Text {
+                x: 0;
+                text: @tr("More options");
+                color: more-ta.has-hover ? Theme.text : Theme.text-muted;
+                font-size: Theme.font-small;
+                vertical-alignment: center;
+            }
+            more-ta := ClickArea {
+                mouse-cursor: MouseCursor.pointer;
+                clicked => {
+                    root.more-open = true;
+                }
+            }
+        }
+        if (VideoEditState.job == 0 || VideoEditState.job >= 4) && VideoEditState.exact-ok && (root.more-open || VideoEditState.reencode-all): AdvancedRow {
+            title: @tr("Make the whole video again");
+            explain: @tr("Cuts land exactly where you put them, even in a video that cannot be copied. It takes longer, and the picture changes slightly.");
+            checked: VideoEditState.reencode-all;
+            toggled => {
+                VideoEditState.set-reencode-all(!VideoEditState.reencode-all);
+            }
         }
         // ---- what went wrong last time ----
         if VideoEditState.job == 4: VerticalLayout {
@@ -488,7 +596,7 @@ component ExportSheet inherits Rectangle {
             }
             if VideoEditState.job == 0 || VideoEditState.job >= 4: PillButton {
                 kind: PillKind.filled;
-                text: @tr("Start exporting");
+                text: @tr("Write the copy");
                 pill-height: 32px;
                 pad: 32px;
                 enabled: VideoEditState.modified && VideoEditState.ready;
@@ -656,6 +764,8 @@ component BandMessage inherits Rectangle {
 // The strip: frames, the parts, keyframe ticks, cut marks and the playhead.
 component EditStrip inherits Rectangle {
     callback focus-keys;
+    // The right-click menu, at these window coordinates.
+    callback menu-request(length, length);
     property <float> span: max(0.001, VideoEditState.view-end - VideoEditState.view-start);
     function x-of(t: float) -> length {
         return (t - VideoEditState.view-start) / root.span * root.width;
@@ -667,10 +777,13 @@ component EditStrip inherits Rectangle {
     background: Theme.video;
     clip: true;
     changed width => {
-        VideoEditState.strip-resized(self.width);
+        VideoEditState.strip-resized(self.width, self.height);
+    }
+    changed height => {
+        VideoEditState.strip-resized(self.width, self.height);
     }
     init => {
-        VideoEditState.strip-resized(self.width);
+        VideoEditState.strip-resized(self.width, self.height);
     }
 
     for th in VideoEditState.thumbs: Image {
@@ -696,6 +809,12 @@ component EditStrip inherits Rectangle {
             height: 4px;
             background: Theme.accent;
         }
+        if parent.width >= 80px: PartLabel {
+            x: 6px;
+            y: 12px;
+            text: @tr("Use");
+            used: true;
+        }
     }
 
     // Removed parts: dimmed and hatched.
@@ -714,6 +833,12 @@ component EditStrip inherits Rectangle {
             height: 96px;
             source: Icons.hatch;
             colorize: #ffffff2e;
+        }
+        if parent.width >= 100px: PartLabel {
+            x: 6px;
+            y: 12px;
+            text: @tr("Do not use");
+            used: false;
         }
     }
 
@@ -812,6 +937,11 @@ component EditStrip inherits Rectangle {
     ta := TouchArea {
         mouse-cursor: MouseCursor.pointer;
         pointer-event(e) => {
+            if e.button == PointerEventButton.right && e.kind == PointerEventKind.down {
+                VideoEditState.pick(root.t-of(self.mouse-x), 3);
+                root.focus-keys();
+                root.menu-request(self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            }
             if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
                 root.choosing = e.modifiers.control || e.modifiers.meta || e.modifiers.shift;
                 VideoEditState.pick(root.t-of(self.mouse-x), e.modifiers.shift ? 2 : root.choosing ? 1 : 0);
@@ -837,6 +967,12 @@ component EditStrip inherits Rectangle {
 // The band under the video.
 export component EditPanel inherits Rectangle {
     callback focus-keys;
+    // The band's height is dragged by its top edge: the height wanted, when dragging ends, and a
+    // double click puts it back.
+    callback resize(length);
+    callback resized;
+    callback reset-height;
+    callback menu-request(length, length);
     background: Theme.surface;
 
     // Clicks on the band never reach the video.
@@ -858,7 +994,7 @@ export component EditPanel inherits Rectangle {
 
         Tool {
             icon: Icons.cut;
-            tip: @tr("Split here");
+            tip: @tr("Split at the playhead, so each side can be used or not on its own");
             key: KeyHints.edit-split;
             enabled: VideoEditState.ready;
             clicked => {
@@ -866,19 +1002,24 @@ export component EditPanel inherits Rectangle {
                 root.focus-keys();
             }
         }
-        Tool {
-            icon: VideoEditState.selected-kept ? Icons.delete : Icons.restore-part;
-            tip: VideoEditState.selected-kept ? @tr("Remove this part") : @tr("Restore this part");
-            key: KeyHints.edit-remove;
+        PartToggle {
             enabled: VideoEditState.ready && VideoEditState.has-selection;
-            clicked => {
-                VideoEditState.toggle-selected();
+            used: VideoEditState.selected-kept;
+            use-part => {
+                VideoEditState.use-part();
+                root.focus-keys();
+            }
+            skip-part => {
+                VideoEditState.skip-part();
                 root.focus-keys();
             }
         }
+        Rectangle {
+            width: 4px;
+        }
         Tool {
             icon: Icons.keep-only;
-            tip: @tr("Keep only this part");
+            tip: @tr("Use only this part and skip all the others");
             key: KeyHints.edit-keep-only;
             enabled: VideoEditState.ready && VideoEditState.has-selection;
             clicked => {
@@ -888,7 +1029,7 @@ export component EditPanel inherits Rectangle {
         }
         Tool {
             icon: Icons.invert;
-            tip: @tr("Swap the kept and the removed parts");
+            tip: @tr("Swap the used and the unused parts");
             key: KeyHints.edit-invert;
             enabled: VideoEditState.ready && VideoEditState.modified;
             clicked => {
@@ -903,7 +1044,7 @@ export component EditPanel inherits Rectangle {
         Tool {
             icon: Icons.trim-start;
             tint: VideoEditState.mark-in >= 0 ? Theme.accent-ink : Theme.text-soft;
-            tip: @tr("Set where the range to keep starts");
+            tip: @tr("The part to use starts at the playhead");
             key: KeyHints.edit-start;
             enabled: VideoEditState.ready;
             clicked => {
@@ -913,7 +1054,7 @@ export component EditPanel inherits Rectangle {
         }
         Tool {
             icon: Icons.trim-end;
-            tip: @tr("Set where the range to keep ends");
+            tip: @tr("The part to use ends at the playhead");
             key: KeyHints.edit-end;
             enabled: VideoEditState.ready;
             clicked => {
@@ -975,7 +1116,7 @@ export component EditPanel inherits Rectangle {
         }
         Tool {
             icon: VideoEditState.previewing ? Icons.pause : Icons.play;
-            tip: VideoEditState.previewing ? @tr("Stop playing the result") : @tr("Play the result, skipping the removed parts");
+            tip: VideoEditState.previewing ? @tr("Stop playing the result") : @tr("Play the result, skipping the unused parts");
             key: KeyHints.edit-preview;
             enabled: VideoEditState.ready && VideoEditState.modified;
             clicked => {
@@ -986,7 +1127,7 @@ export component EditPanel inherits Rectangle {
         Text {
             horizontal-stretch: 1;
             vertical-alignment: center;
-            text: VideoEditState.modified ? @tr("Keeping {0} parts, {1} in all (the original is {2})", VideoEditState.kept-count, VideoEditState.kept-length, VideoEditState.full-length) : "";
+            text: VideoEditState.modified ? @tr("Using {0} parts, {1} in all (the original is {2})", VideoEditState.kept-count, VideoEditState.kept-length, VideoEditState.full-length) : "";
             color: Theme.text-muted;
             font-size: Theme.font-label;
             overflow: elide;
@@ -1014,8 +1155,9 @@ export component EditPanel inherits Rectangle {
         }
         PillButton {
             kind: PillKind.filled;
-            text: @tr("Export");
-            icon: Icons.check;
+            text: @tr("Write a copy…");
+            icon: Icons.copy;
+            tip: @tr("Opens the details first. A new file is written next to the original, which is never overwritten.");
             pill-height: 34px;
             pad: 28px;
             enabled: VideoEditState.ready && (VideoEditState.modified || VideoEditState.job != 0);
@@ -1039,6 +1181,42 @@ export component EditPanel inherits Rectangle {
         }
     }
 
+    // The top edge, a handle for the height. A small grip says so without taking room.
+    handle := Rectangle {
+        y: 0;
+        height: 8px;
+        property <length> start-height;
+        property <length> start-y;
+        Rectangle {
+            width: 36px;
+            height: 3px;
+            y: 3px;
+            border-radius: 1.5px;
+            background: grip.has-hover || grip.pressed ? Theme.accent-ink : Theme.text-faint;
+            opacity: grip.has-hover || grip.pressed ? 1 : 0.5;
+        }
+        grip := TouchArea {
+            mouse-cursor: MouseCursor.ns-resize;
+            pointer-event(e) => {
+                if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                    handle.start-height = root.height;
+                    handle.start-y = self.absolute-position.y + self.mouse-y;
+                }
+                if e.button == PointerEventButton.left && e.kind == PointerEventKind.up {
+                    root.resized();
+                }
+            }
+            moved => {
+                if self.pressed {
+                    root.resize(handle.start-height + handle.start-y - (self.absolute-position.y + self.mouse-y));
+                }
+            }
+            double-clicked => {
+                root.reset-height();
+            }
+        }
+    }
+
     strip := EditStrip {
         x: 12px;
         y: tools.y + tools.height + 8px;
@@ -1047,6 +1225,9 @@ export component EditPanel inherits Rectangle {
         visible: VideoEditState.state == 1;
         focus-keys => {
             root.focus-keys();
+        }
+        menu-request(x, y) => {
+            root.menu-request(x, y);
         }
     }
 
@@ -1066,8 +1247,8 @@ export component EditPanel inherits Rectangle {
         y: strip.y + strip.height + 10px;
         width: strip.width;
         height: 14px;
-        text: VideoEditState.mark-in >= 0 ? @tr("The range starts at {0}. Go to where it ends and press {1}.", VideoEditState.mark-in-text, KeyHints.edit-end)
-            : @tr("Set a range with {0} and {1} to keep it. Shift or Ctrl click chooses several parts.", KeyHints.edit-start, KeyHints.edit-end);
+        text: VideoEditState.mark-in >= 0 ? @tr("The part to use starts at {0}. Go to where it ends and press {1}.", VideoEditState.mark-in-text, KeyHints.edit-end)
+            : @tr("Press {0} and {1} to mark the part to use. Shift or Ctrl click chooses several parts.", KeyHints.edit-start, KeyHints.edit-end);
         color: VideoEditState.mark-in >= 0 ? Theme.accent-ink : Theme.text-faint;
         font-size: Theme.font-small;
         overflow: elide;
