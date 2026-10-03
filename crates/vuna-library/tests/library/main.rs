@@ -6,6 +6,7 @@ mod common;
 mod bookmarks;
 mod concurrency;
 mod favorite_list;
+mod favorite_photos;
 mod favorites;
 mod filters;
 mod folders;
