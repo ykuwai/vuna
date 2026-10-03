@@ -1699,12 +1699,14 @@ mod tests {
             });
         }
         let finished = old.finished_videos();
-        let mut next = HomeData::default();
-        next.page_videos = vec![
-            VideoEntry::bare(&fresh),
-            VideoEntry::bare(&grown),
-            VideoEntry::bare(&kept),
-        ];
+        let mut next = HomeData {
+            page_videos: vec![
+                VideoEntry::bare(&fresh),
+                VideoEntry::bare(&grown),
+                VideoEntry::bare(&kept),
+            ],
+            ..HomeData::default()
+        };
         next.carry_finished(&finished);
         let by = |p: &Path| next.page_videos.iter().find(|e| e.path == p).unwrap();
         assert_eq!(by(&kept).thumbnail.as_deref(), Some(thumb.as_path()));
@@ -1716,8 +1718,10 @@ mod tests {
         assert!(by(&fresh).thumbnail.is_none());
         // A picture that is gone from the disk is not carried either.
         std::fs::remove_file(&thumb).unwrap();
-        let mut again = HomeData::default();
-        again.page_videos = vec![VideoEntry::bare(&kept)];
+        let mut again = HomeData {
+            page_videos: vec![VideoEntry::bare(&kept)],
+            ..HomeData::default()
+        };
         again.carry_finished(&finished);
         assert!(again.page_videos[0].thumbnail.is_none());
     }
