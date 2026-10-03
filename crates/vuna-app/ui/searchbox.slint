@@ -4,11 +4,12 @@
 // for a box it is only the magnifier (`compact`) until focused. Keys that belong to the
 // suggestions or the results (↑ ↓ Enter Esc) are taken here before the text field sees them;
 // everything else is typing (IME composition included), and the player's shortcuts never see
-// it because focus is in the field.
+// it because focus is in the field. The one exception is the command palette's own key.
 
 import { Theme } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
 import { Tip, KeyHints } from "tip.slint";
+import { PaletteState } from "palette.slint";
 
 export component SearchBox inherits Rectangle {
     in-out property <string> text;
@@ -87,6 +88,11 @@ export component SearchBox inherits Rectangle {
         width: max(0px, parent.width - 16px - root.reserve);
         visible: !(root.compact && !root.active);
         capture-key-pressed(e) => {
+            // The palette's key works from here too: the field would otherwise swallow it.
+            if PaletteState.own-key(e.text, e.modifiers.control, e.modifiers.shift, e.modifiers.alt, e.modifiers.meta) {
+                PaletteState.toggle();
+                return accept;
+            }
             if e.text == Key.Escape {
                 if root.popup-open {
                     root.dismiss();

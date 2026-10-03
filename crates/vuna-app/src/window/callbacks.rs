@@ -34,6 +34,14 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     palette.on_own_key(|text, ctrl, shift, alt, meta| {
         crate::keymap::is_palette_key(&text, ctrl, shift, alt, meta)
     });
+    on!(app, palette.on_toggle, |a| {
+        let ui = a.ui();
+        if ui.global::<PaletteState>().get_open() {
+            a.palette_close();
+        } else {
+            a.palette_open();
+        }
+    });
     on!(app, palette.on_edited, |a, text| a.palette_filter(&text));
     on!(app, palette.on_step, |a, d| a.palette_step(d));
     on!(app, palette.on_run, |a, row| a.palette_run(row));
@@ -705,4 +713,35 @@ fn place_grid(app: &Rc<RefCell<App>>, latest: &Rc<std::cell::Cell<(f32, f32, f32
             app.place_grid(width, above, height);
         }),
     );
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use slint::platform::{Key, WindowEvent};
+
+    /// The command palette's key reaches the palette from the search box too: the field takes
+    /// the typing, but Ctrl+K is not typing.
+    #[test]
+    fn the_palette_key_works_while_the_search_box_has_the_focus() {
+        i_slint_backend_testing::init_no_event_loop();
+        let ui = AppWindow::new().unwrap();
+        ui.show().unwrap();
+        let toggled = Rc::new(std::cell::Cell::new(0));
+        let palette = ui.global::<crate::PaletteState>();
+        palette.on_own_key(|text, ctrl, _, _, _| text == "k" && ctrl);
+        let seen = toggled.clone();
+        palette.on_toggle(move || seen.set(seen.get() + 1));
+        ui.invoke_focus_search();
+        let window = ui.window();
+        window.dispatch_event(WindowEvent::KeyPressed {
+            text: Key::Control.into(),
+        });
+        window.dispatch_event(WindowEvent::KeyPressed { text: "k".into() });
+        window.dispatch_event(WindowEvent::KeyReleased { text: "k".into() });
+        window.dispatch_event(WindowEvent::KeyReleased {
+            text: Key::Control.into(),
+        });
+        assert_eq!(toggled.get(), 1);
+    }
 }

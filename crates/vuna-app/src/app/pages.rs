@@ -765,7 +765,12 @@ mod carry_tests {
     fn folder_page_keeps_the_home_lists_it_does_not_read() {
         let mut old = HomeData::default();
         old.recent.push(Default::default());
-        old.folders.push(Default::default());
+        old.folders.push(crate::home::FolderSection {
+            path: "/v".into(),
+            name: "v".into(),
+            videos: Vec::new(),
+            total: 0,
+        });
         let mut folder = HomeData {
             page: Page::Folder("/a".into()),
             ..Default::default()
