@@ -28,11 +28,20 @@ use std::time::{Duration, Instant};
 pub const DURATION: Duration = Duration::from_millis(240);
 /// How long each old tile takes to fade out, uncovering the new arrangement under it, when the
 /// cards were put in another order (see [`reorders`]).
-pub const FADE_EACH: Duration = Duration::from_millis(150);
+pub const FADE_EACH: Duration = Duration::from_millis(240);
 /// How long the fade takes to run from the first tile (top left) to the last one in view.
-pub const FADE_SPREAD: Duration = Duration::from_millis(130);
+pub const FADE_SPREAD: Duration = Duration::from_millis(160);
 /// The whole fade: the last tile starts after [`FADE_SPREAD`] and then takes [`FADE_EACH`].
-pub const FADE_DURATION: Duration = Duration::from_millis(280);
+pub const FADE_DURATION: Duration = Duration::from_millis(400);
+/// A fade does not begin until the pictures of the new arrangement are in (it would only fade to
+/// grey squares and then show the pictures at once), but for no longer than this.
+pub const PICTURES_WAIT: Duration = Duration::from_millis(600);
+/// Nor does it wait on pictures that have stopped coming: this long without one more arriving.
+pub const PICTURES_QUIET: Duration = Duration::from_millis(220);
+/// A frame that comes later than this after the one before (the window was busy decoding, say)
+/// counts as this much of a transition's time, so a stall cannot swallow the rest of a fade. Off
+/// until [`Presenter::set_stall`] says how long (a caller that runs its own frame timer).
+pub const STALL: Duration = Duration::from_millis(50);
 /// How long a new card waits for its shape before it takes its place with a guessed one.
 pub const HOLD: Duration = Duration::from_millis(1200);
 /// More new cards than this at once are a different list (a chip, a folder), shown without
@@ -224,6 +233,9 @@ struct Ghost<K> {
     video: bool,
     /// Where in the fade of the whole page this tile starts (0 the first in view, 1 the last).
     delay: f32,
+    /// How much of the tile was left when this transition took it over (1 unless a fade was cut
+    /// by another one, which goes on from what the eye saw).
+    alpha0: f32,
 }
 
 struct Transition<K> {
@@ -232,6 +244,12 @@ struct Transition<K> {
     /// long list takes longer than the fade, and a fade begun before it would be over unseen.
     start: Instant,
     begun: bool,
+    /// When the window was first given the frame of a fade that waits for its pictures, and the
+    /// last time one more of them arrived.
+    armed: Option<Instant>,
+    pictures: (usize, Instant),
+    /// The last frame given, to keep a stall from eating the transition.
+    last: Instant,
     /// A cross-fade of the whole arrangement ([`reorders`]): nothing moves and the new tiles are
     /// all in place at once, under the old ones, which fade out one after another from the top
     /// left (an old tile at full strength over an opaque new one cannot show the page's background
@@ -248,6 +266,9 @@ struct Transition<K> {
 impl<K> Transition<K> {
     /// How far along the whole transition is, 0 to 1.
     fn progress(&self, now: Instant) -> f32 {
+        if !self.begun {
+            return 0.0;
+        }
         let length = if self.fade { FADE_DURATION } else { DURATION };
         let t = now.saturating_duration_since(self.start).as_secs_f32() / length.as_secs_f32();
         t.clamp(0.0, 1.0)
@@ -264,10 +285,13 @@ impl<K> Transition<K> {
     }
 
     /// How much of an old tile is left in a fade: it holds until its turn, then fades softly.
-    fn ghost_alpha(&self, delay: f32, now: Instant) -> f32 {
+    fn ghost_alpha(&self, ghost: &Ghost<K>, now: Instant) -> f32 {
+        if !self.begun {
+            return ghost.alpha0;
+        }
         let elapsed = now.saturating_duration_since(self.start).as_secs_f32();
-        let t = (elapsed - delay * FADE_SPREAD.as_secs_f32()) / FADE_EACH.as_secs_f32();
-        1.0 - ease_soft(t)
+        let t = (elapsed - ghost.delay * FADE_SPREAD.as_secs_f32()) / FADE_EACH.as_secs_f32();
+        ghost.alpha0 * (1.0 - ease_soft(t))
     }
 }
 
@@ -299,6 +323,11 @@ pub struct Presenter<K> {
     shift: f32,
     /// Until then a change of the cards is put in place without moving anything.
     calm_until: Option<Instant>,
+    /// For each tile of the last fade that the one before it handed on, its row in the model of
+    /// departed cards as it was (see [`Presenter::carried`]).
+    carried: Vec<usize>,
+    /// The longest a frame may count for (see [`STALL`]), if it is limited.
+    stall: Option<Duration>,
 }
 
 impl<K: Hash + Eq + Clone> Default for Presenter<K> {
@@ -321,6 +350,8 @@ impl<K: Hash + Eq + Clone> Default for Presenter<K> {
             lane_of: HashMap::new(),
             shift: 0.0,
             calm_until: None,
+            carried: Vec::new(),
+            stall: None,
         }
     }
 }
@@ -331,7 +362,21 @@ impl<K: Hash + Eq + Clone> Presenter<K> {
     /// whose `model` counts in this order). Call it before the page's model is changed.
     pub fn set_entries(&mut self, list: Vec<Entry<K>>, now: Instant) -> Vec<usize> {
         self.incoming = list;
+        self.carried.clear();
         self.settle(now)
+    }
+
+    /// Right after [`Presenter::set_entries`]: when a fade was cut short by another, the tiles
+    /// of the first one go on fading, and the caller keeps copies of those too. For each, the
+    /// row it had in the model of departed cards the caller made before. The new model is the
+    /// rows returned by `set_entries`, then these.
+    pub fn carried(&self) -> &[usize] {
+        &self.carried
+    }
+
+    /// A frame counts for no more than `stall` of the time of a transition (see [`STALL`]).
+    pub fn set_stall(&mut self, stall: Duration) {
+        self.stall = Some(stall);
     }
 
     /// The rows are `scale` times as high as usual (the user picked another size).
@@ -402,6 +447,7 @@ impl<K: Hash + Eq + Clone> Presenter<K> {
             above: self.above,
             height: self.height,
             calm_until: self.calm_until,
+            stall: self.stall,
             ..Presenter::default()
         };
     }
@@ -614,6 +660,7 @@ impl<K: Hash + Eq + Clone> Presenter<K> {
                         rect: self.rect_now(o, now),
                         video: self.entries[o].item.video,
                         delay: 0.0,
+                        alpha0: 1.0,
                     });
                     departed.push(self.entries[o].model);
                 }
@@ -623,6 +670,7 @@ impl<K: Hash + Eq + Clone> Presenter<K> {
                         rect: self.rect_now(o, now).shifted(shift),
                         video: self.entries[o].item.video,
                         delay: 0.0,
+                        alpha0: 1.0,
                     });
                     departed.push(self.entries[o].model);
                 }
@@ -650,6 +698,25 @@ impl<K: Hash + Eq + Clone> Presenter<K> {
         }
         if fade {
             self.stagger(&mut ghosts);
+            // A fade cut short by another one: the tiles of the one before go on fading from
+            // how much of them the eye saw, over the tiles of the arrangement they were hiding,
+            // which now fade out in their turn. Nothing jumps.
+            self.carried.clear();
+            if let Some(prev) = self.transition.as_ref().filter(|t| t.fade) {
+                for (g, old) in prev.ghosts.iter().enumerate() {
+                    let alpha = prev.ghost_alpha(old, now);
+                    if alpha > 0.02 {
+                        self.carried.push(g);
+                        ghosts.push(Ghost {
+                            key: old.key.clone(),
+                            rect: old.rect,
+                            video: old.video,
+                            delay: 0.0,
+                            alpha0: alpha,
+                        });
+                    }
+                }
+            }
         }
         self.above += shift;
         self.shift += shift;
@@ -661,6 +728,9 @@ impl<K: Hash + Eq + Clone> Presenter<K> {
             (!moves.is_empty() || !born.is_empty() || !ghosts.is_empty()).then_some(Transition {
                 start: now,
                 begun: false,
+                armed: None,
+                pictures: (0, now),
+                last: now,
                 fade,
                 moves,
                 born,
@@ -691,12 +761,37 @@ impl<K: Hash + Eq + Clone> Presenter<K> {
     }
 
     /// What the window must be given at `now`, if anything changed since it was last given.
+    #[cfg(test)]
     pub fn update(&mut self, now: Instant) -> Option<Frame<K>> {
+        self.update_when(now, |_| true)
+    }
+
+    /// [`Presenter::update`], where `ready` says whether the picture of a tile that is in view
+    /// is there. A fade of the whole page does not begin until the new arrangement has its
+    /// pictures (or they stop coming, or [`PICTURES_WAIT`] is up): the old tiles stay whole
+    /// meanwhile, so nothing is seen of the wait.
+    pub fn update_when(
+        &mut self,
+        now: Instant,
+        ready: impl Fn(&Tile<K>) -> bool,
+    ) -> Option<Frame<K>> {
         self.settle_waiting(now);
         self.ensure_layout();
-        if let Some(t) = self.transition.as_mut().filter(|t| !t.begun) {
-            t.start = now;
-            t.begun = true;
+        if let Some(t) = self.transition.as_mut() {
+            if !t.begun {
+                t.armed.get_or_insert(now);
+                if !t.fade {
+                    t.start = now;
+                    t.begun = true;
+                    t.last = now;
+                }
+            } else {
+                let gap = now.saturating_duration_since(t.last);
+                if let Some(stall) = self.stall.filter(|&stall| gap > stall) {
+                    t.start += gap - stall;
+                }
+                t.last = now;
+            }
         }
         if self
             .transition
@@ -770,7 +865,7 @@ impl<K: Hash + Eq + Clone> Presenter<K> {
                     rect: ghost.rect,
                     video: ghost.video,
                     alpha: if t.fade {
-                        t.ghost_alpha(ghost.delay, now)
+                        t.ghost_alpha(ghost, now)
                     } else {
                         1.0 - e
                     },
@@ -782,6 +877,7 @@ impl<K: Hash + Eq + Clone> Presenter<K> {
                 });
             }
         }
+        self.begin_when_pictures_are_in(&tiles, now, &ready);
         let visible = self.layout.items_in(top, bottom);
         let visible = match (self.entries.get(visible.start), visible.end.checked_sub(1)) {
             (Some(first), Some(last)) if !visible.is_empty() => {
@@ -795,6 +891,39 @@ impl<K: Hash + Eq + Clone> Presenter<K> {
             visible,
             shift: std::mem::take(&mut self.shift),
         })
+    }
+
+    /// A fade that waits for its pictures begins once the tiles in view have them.
+    fn begin_when_pictures_are_in(
+        &mut self,
+        tiles: &[Tile<K>],
+        now: Instant,
+        ready: &impl Fn(&Tile<K>) -> bool,
+    ) {
+        let (top, bottom) = (self.above, self.above + self.height.max(0.0));
+        let Some(t) = self.transition.as_mut().filter(|t| !t.begun) else {
+            return;
+        };
+        let (mut seen, mut have) = (0usize, 0usize);
+        for tile in tiles
+            .iter()
+            .filter(|t| !t.gone && t.rect.bottom() > top && t.rect.y < bottom)
+        {
+            seen += 1;
+            have += usize::from(ready(tile));
+        }
+        let armed = t.armed.unwrap_or(now);
+        if have != t.pictures.0 {
+            t.pictures = (have, now);
+        }
+        if have == seen
+            || now >= armed + PICTURES_WAIT
+            || now >= t.pictures.1.max(armed) + PICTURES_QUIET
+        {
+            t.start = now;
+            t.begun = true;
+            t.last = now;
+        }
     }
 
     fn tile(&self, entry: &Entry<K>, rect: Rect, video: bool, now: Instant) -> Tile<K> {
@@ -1352,7 +1481,7 @@ mod tests {
         assert!(in_order.first().unwrap().alpha < 0.5);
         assert!(in_order.last().unwrap().alpha > 0.5);
         // Done: nothing left of the old one, and no more ticks.
-        let end = p.update(after(t0, 10 + 300)).unwrap();
+        let end = p.update(after(t0, 10 + 420)).unwrap();
         assert!(
             end.lanes
                 .iter()
@@ -1360,7 +1489,7 @@ mod tests {
                 .all(|t| !t.gone && t.alpha == 1.0)
         );
         assert!(!p.wants_ticks());
-        assert!(p.update(after(t0, 10 + 400)).is_none());
+        assert!(p.update(after(t0, 10 + 520)).is_none());
     }
 
     #[test]
@@ -1414,7 +1543,7 @@ mod tests {
         assert!(old.first().unwrap().alpha < 0.95);
         assert!(old.last().unwrap().alpha > 0.99);
         // And it is over in the usual time.
-        p.update(after(t0, 300)).unwrap();
+        p.update(after(t0, 420)).unwrap();
         assert!(!p.wants_ticks());
     }
 
@@ -1480,15 +1609,15 @@ mod tests {
 
     #[test]
     fn a_fade_is_short_and_every_tile_gets_its_turn_within_it() {
-        assert!(FADE_DURATION <= Duration::from_millis(300));
+        assert!(FADE_DURATION <= Duration::from_millis(450));
         assert_eq!(FADE_DURATION, FADE_SPREAD + FADE_EACH);
         // A long page takes as long as a short one: the tiles in view share the spread.
         for n in [8u32, 30, 400] {
             let (mut p, t0, _) = presenter(list(0..n), 0.0);
             p.set_entries(arranged((0..n).rev()), t0);
             p.update(t0).unwrap();
-            assert!(p.update(after(t0, 270)).is_some());
-            p.update(after(t0, 285)).unwrap();
+            assert!(p.update(after(t0, 390)).is_some());
+            p.update(after(t0, 405)).unwrap();
             assert!(!p.wants_ticks(), "{n} cards");
         }
         assert_eq!(ease_soft(0.0), 0.0);
@@ -1528,6 +1657,151 @@ mod tests {
         // Later on it glides again.
         p.set_entries(with(30, 0, vec![entry(101, 1.5)]), after(t0, 2000));
         p.update(after(t0, 2000)).unwrap();
+        assert!(p.wants_ticks());
+    }
+
+    #[test]
+    fn a_fade_is_long_and_gentle_enough_to_see() {
+        assert_eq!(FADE_DURATION, FADE_SPREAD + FADE_EACH);
+        assert_eq!(FADE_DURATION, Duration::from_millis(400));
+        let (mut p, t0, _) = presenter(list(0..30), 0.0);
+        p.set_entries(arranged((0..30).rev()), t0);
+        p.update(t0).unwrap();
+        // A tenth of the way in, hardly any tile has begun to go.
+        let early = old_tiles(&p.update(after(t0, 40)).unwrap());
+        assert!(early.iter().all(|t| t.alpha > 0.9));
+        // The picture keeps changing from frame to frame all the way through.
+        let mut seen = Vec::new();
+        for ms in (0..=400).step_by(16) {
+            if let Some(f) = p.update(after(t0, ms)) {
+                let sum: f32 = old_tiles(&f).iter().map(|t| t.alpha).sum();
+                seen.push((sum * 1000.0) as i64);
+            }
+        }
+        seen.dedup();
+        assert!(seen.len() >= 20, "{} distinct frames", seen.len());
+    }
+
+    fn old_alphas(f: &Frame<u32>) -> Vec<(u32, f32)> {
+        old_tiles(f).iter().map(|t| (t.key, t.alpha)).collect()
+    }
+
+    #[test]
+    fn a_shuffle_pressed_mid_fade_goes_on_from_what_is_seen_without_a_jump() {
+        let (mut p, t0, _) = presenter(list(0..30), 0.0);
+        p.set_entries(arranged((0..30).rev()), t0);
+        p.update(t0).unwrap();
+        let seen = p.update(after(t0, 170)).unwrap();
+        let before = old_alphas(&seen);
+        assert!(before.iter().any(|&(_, a)| a < 0.9 && a > 0.02));
+        // Pressed again at that moment.
+        let order: Vec<u32> = (0..30).map(|i| (i * 7 + 3) % 30).collect();
+        let departed = p.set_entries(arranged(order), after(t0, 170));
+        assert!(!departed.is_empty());
+        let carried = p.carried().to_vec();
+        assert!(!carried.is_empty(), "the tiles still showing are handed on");
+        let again = p.update(after(t0, 170)).unwrap();
+        let ghosts = old_tiles(&again);
+        // The tiles of the arrangement that was under come first and whole; the handed-on ones
+        // after them (so drawn over them), each as faded as it was.
+        assert_eq!(ghosts.len(), departed.len() + carried.len());
+        assert!(ghosts[..departed.len()].iter().all(|t| t.alpha > 0.99));
+        for (j, t) in ghosts[departed.len()..].iter().enumerate() {
+            let (key, want) = before[carried[j]];
+            assert_eq!(t.key, key);
+            assert!((t.alpha - want).abs() < 1e-4, "{} vs {want}", t.alpha);
+        }
+        // The handed-on tiles only fade further, and in the end nothing of either is left.
+        let mut last: Vec<f32> = ghosts[departed.len()..].iter().map(|t| t.alpha).collect();
+        for ms in (186..=500).step_by(16) {
+            let f = p.update(after(t0, ms)).unwrap();
+            let now: Vec<f32> = old_tiles(&f)[departed.len()..]
+                .iter()
+                .map(|t| t.alpha)
+                .collect();
+            assert!(now.iter().zip(&last).all(|(a, b)| a <= &(b + 1e-4)));
+            last = now;
+        }
+        let done = 170 + FADE_DURATION.as_millis() as u64 + 20;
+        let end = p.update(after(t0, done)).unwrap();
+        assert!(
+            end.lanes
+                .iter()
+                .flatten()
+                .all(|t| !t.gone && t.alpha == 1.0)
+        );
+        assert!(!p.wants_ticks());
+    }
+
+    #[test]
+    fn a_fade_that_is_not_cut_short_hands_nothing_on() {
+        let (mut p, t0, _) = presenter(list(0..30), 0.0);
+        p.set_entries(arranged((0..30).rev()), t0);
+        assert!(p.carried().is_empty());
+        p.update(t0).unwrap();
+        p.update(after(t0, 600)).unwrap();
+        assert!(!p.wants_ticks());
+        p.set_entries(arranged(0..30), after(t0, 700));
+        assert!(p.carried().is_empty());
+    }
+
+    #[test]
+    fn a_fade_waits_for_the_pictures_of_the_new_arrangement_and_not_for_ever() {
+        let none = |_: &Tile<u32>| false;
+        let (mut p, t0, _) = presenter(list(0..30), 0.0);
+        p.set_entries(arranged((0..30).rev()), t0);
+        // Nothing has arrived: the old tiles stay whole and the clock does not run.
+        for ms in [0, 60, 120, 200] {
+            let f = p.update_when(after(t0, ms), none).unwrap();
+            assert!(old_tiles(&f).iter().all(|t| t.alpha == 1.0), "at {ms}");
+        }
+        // They are in: the fade begins now, from the start.
+        let f = p.update_when(after(t0, 210), |_| true).unwrap();
+        assert!(old_tiles(&f).iter().all(|t| t.alpha == 1.0));
+        let f = p.update_when(after(t0, 210 + 150), |_| true).unwrap();
+        assert!(old_tiles(&f).iter().any(|t| t.alpha < 0.9));
+        // Pictures that keep coming are waited for, up to the limit.
+        let (mut q, t0, _) = presenter(list(0..30), 0.0);
+        q.set_entries(arranged((0..30).rev()), t0);
+        let wait = PICTURES_WAIT.as_millis() as u64;
+        for (n, ms) in (0..wait - 20).step_by(100).enumerate() {
+            // One more picture each time (the first tile in view is key 29).
+            let f = q
+                .update_when(after(t0, ms), |t| 29 - t.key as usize <= n)
+                .unwrap();
+            assert!(old_tiles(&f).iter().all(|t| t.alpha == 1.0), "at {ms}");
+        }
+        let f = q.update_when(after(t0, wait + 40), none).unwrap();
+        assert!(old_tiles(&f).iter().all(|t| t.alpha == 1.0));
+        let f = q.update_when(after(t0, wait + 40 + 200), none).unwrap();
+        assert!(
+            old_tiles(&f).iter().any(|t| t.alpha < 1.0),
+            "begun at the limit"
+        );
+        // Pictures that stopped coming are not waited for any longer.
+        let (mut r, t0, _) = presenter(list(0..30), 0.0);
+        r.set_entries(arranged((0..30).rev()), t0);
+        let quiet = PICTURES_QUIET.as_millis() as u64;
+        r.update_when(t0, none).unwrap();
+        r.update_when(after(t0, quiet + 10), none).unwrap();
+        let f = r.update_when(after(t0, quiet + 10 + 200), none).unwrap();
+        assert!(old_tiles(&f).iter().any(|t| t.alpha < 1.0));
+    }
+
+    #[test]
+    fn a_stalled_frame_does_not_swallow_the_fade() {
+        let (mut p, t0, _) = presenter(list(0..30), 0.0);
+        p.set_stall(STALL);
+        p.set_entries(arranged((0..30).rev()), t0);
+        p.update(t0).unwrap();
+        p.update(after(t0, 16)).unwrap();
+        // The window was busy for most of the fade.
+        let f = p.update(after(t0, 16 + 300)).unwrap();
+        let least = old_tiles(&f).iter().map(|t| t.alpha).fold(1.0f32, f32::min);
+        assert!(
+            least > 0.5,
+            "only a stall's worth of the fade went by: {least}"
+        );
         assert!(p.wants_ticks());
     }
 }

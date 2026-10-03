@@ -160,7 +160,11 @@ impl Default for PhotoView {
             images: Lru::new(keep_for(crate::photo::thumbs::LONG_EDGE)),
             rows: Rows::default(),
             range: None,
-            section: Section::default(),
+            section: {
+                let mut section = Section::default();
+                section.set_stall(crate::photo::glide::STALL);
+                section
+            },
             focus: Default::default(),
             video_window: 0..0,
             timer: slint::Timer::default(),
@@ -227,20 +231,26 @@ pub fn layout_items(entries: &[VideoEntry], shown: usize, names: bool) -> Vec<En
 /// The page's cards are these. The tiles of the cards that went away stay on screen, fading,
 /// from copies taken here, so this must run before the page's model changes.
 pub(crate) fn set_items(app: &App, ui: &AppWindow, entries: Vec<Entry<PhotoKey>>) {
-    let departed = app
-        .view
-        .photos
-        .borrow_mut()
-        .section
-        .set_entries(entries, Instant::now());
+    let (departed, carried) = {
+        let mut photos = app.view.photos.borrow_mut();
+        let departed = photos.section.set_entries(entries, Instant::now());
+        (departed, photos.section.carried().to_vec())
+    };
     if departed.is_empty() {
         return;
     }
     let model = ui.get_page_videos();
-    let cards: Vec<RecentItem> = departed
+    // The tiles of a fade that another one cut short keep fading, from their own copies.
+    let before = ui.get_photo_ghosts();
+    let mut cards: Vec<RecentItem> = departed
         .iter()
         .map(|&row| model.row_data(row).unwrap_or_default())
         .collect();
+    cards.extend(
+        carried
+            .iter()
+            .map(|&row| before.row_data(row).unwrap_or_default()),
+    );
     ui.set_photo_ghosts(slint::ModelRc::new(slint::VecModel::from(cards)));
 }
 
@@ -249,7 +259,11 @@ pub(crate) fn set_items(app: &App, ui: &AppWindow, entries: Vec<Entry<PhotoKey>>
 pub(crate) fn push_layout(app: &App) {
     let (frame, ticking) = {
         let mut view = app.view.photos.borrow_mut();
-        let frame = view.section.update(Instant::now());
+        // A tile's picture is in once its card in the page's model holds it.
+        let model = app.ui().get_page_videos();
+        let frame = view.section.update_when(Instant::now(), |t| {
+            model.row_data(t.model).is_some_and(|r| r.has_thumb)
+        });
         (frame, view.section.wants_ticks())
     };
     if let Some(frame) = frame {
