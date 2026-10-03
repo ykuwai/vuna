@@ -11,6 +11,7 @@ use anyhow::{Context, Result, bail};
 
 use crate::util::{self, TargetOs};
 
+mod fades;
 mod rooms;
 mod rotated;
 mod soft;
@@ -135,6 +136,11 @@ pub fn expected_files() -> Vec<PathBuf> {
         dir.join(SCENES),
         dir.join(SCENES_LONG_GOP),
         dir.join(SCENES_TRUTH),
+        dir.join(fades::FADES),
+        dir.join(fades::FADES_LONG_GOP),
+        dir.join(fades::FADES_TRUTH),
+        dir.join(fades::FADES_LONG),
+        dir.join(fades::FADES_LONG_TRUTH),
         dir.join(rooms::ROOMS),
         dir.join(rooms::ROOMS_TRUTH),
         dir.join(soft::SOFT),
@@ -235,6 +241,7 @@ pub fn run(force: bool) -> Result<()> {
     })?;
 
     generator.rooms_files(&dir)?;
+    generator.fades_files(&dir)?;
     generator.soft_files(&dir)?;
 
     generator.dupes_tree(&dir.join(DUPES_DIR))?;

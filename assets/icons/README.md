@@ -13,3 +13,5 @@
 The video editor's icons are drawn by hand in the same style and licence: `cut.svg` (scissors), `trim-start.svg` and `trim-end.svg` (a bracket with an arrow), `keyframe-prev.svg` and `keyframe-next.svg` (a chevron and a diamond), `restore-part.svg` (a bin with an up arrow), `hatch.svg` (the stripes over a removed part), `keep-only.svg` (a filled block between two outlined ones) and `invert.svg` (the same with filled and outlined swapped). `redo.svg` is `undo.svg` mirrored with a transform.
 
 The photo editor's icons are drawn by hand in the same style and licence: `crop.svg` (two corners), `rotate-left.svg` and `rotate-right.svg` (an arc with an arrow), `flip.svg` and `flip-vertical.svg` (a triangle and its mirror image across a dashed line), `compare.svg` (a frame half filled), `auto-fix.svg` (a wand and sparks), `swap-aspect.svg` (a tall and a wide frame), `reset.svg` (a circle back to its start).
+
+`playhead.svg` (the chapter row's "move to where the video is now": a marker on a line) is drawn by hand in the same style and licence.

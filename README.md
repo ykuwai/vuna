@@ -28,7 +28,7 @@ It plays almost any format at full quality, with the video drawn in the same win
 ### Watch videos like on YouTube
 
 - The same keys and layout as YouTube, with a seek bar that previews the frame under the pointer.
-- Chapters from the file, from your bookmarks or from detected scene changes, plus subtitles, audio tracks, speed and frame stepping.
+- Chapters from the file, ones you add, rename, move and delete, or ones found from scene changes and fades to black, always starting at 0:00. Favorite scenes are marked apart from the chapters, with a star on the seek bar. Plus subtitles, audio tracks, speed and frame stepping.
 - Playback resumes where you stopped, and autoplay follows the folder, playlist or search results you came from.
 
 ### Browse videos and photos together
@@ -39,7 +39,7 @@ It plays almost any format at full quality, with the video drawn in the same win
 
 ### Stay organized, make it yours
 
-- Bookmarks, favorites and resume positions follow a fingerprint of the file, so they survive a move or a rename. The duplicates page finds identical videos and photos, and near-identical photos, and suggests which to keep.
+- Chapters you edit, favorite scenes, favorites and resume positions follow a fingerprint of the file, so they survive a move or a rename. The duplicates page finds identical videos and photos, and near-identical photos, and suggests which to keep.
 - vuna never deletes anything for good. Removing a file sends it to the system trash after you confirm.
 - Every shortcut can be changed. Light and dark themes, accent colours, UI zoom, and an English or Japanese interface.
 

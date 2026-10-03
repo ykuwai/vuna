@@ -151,14 +151,29 @@ impl App {
         );
     }
 
-    /// `b`: a bookmark at the current time, with the bezel.
-    pub fn bookmark_with_bezel(&mut self) {
-        if let Some(t) = self.add_bookmark() {
+    /// `b`: marks the current moment as a favorite scene (or takes the mark off when there is
+    /// one there already), with the bezel.
+    pub fn favorite_scene_with_bezel(&mut self) {
+        if let Some((t, marked)) = self.toggle_favorite_scene_here() {
             let ui = self.ui();
-            self.flash(
-                ui.global::<Icons>().get_bookmark(),
-                format!("{} {}", ui.global::<Strings>().get_bookmark(), Clock(t)),
-            );
+            let (icon, text) = if marked {
+                (
+                    ui.global::<Icons>().get_star(),
+                    format!(
+                        "{} {}",
+                        ui.global::<Strings>().get_favorite_scene(),
+                        Clock(t)
+                    ),
+                )
+            } else {
+                (
+                    ui.global::<Icons>().get_star_outline(),
+                    ui.global::<Strings>()
+                        .get_favorite_scene_removed()
+                        .to_string(),
+                )
+            };
+            self.flash(icon, text);
         }
     }
 

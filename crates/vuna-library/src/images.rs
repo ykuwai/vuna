@@ -686,6 +686,11 @@ fn move_attachments(conn: &Connection, old: &str, new: &str) -> Result<()> {
         [old, new],
     )
     .db()?;
+    conn.execute(
+        "UPDATE favorite_scene SET media = ?2 WHERE media = ?1",
+        [old, new],
+    )
+    .db()?;
     // The provisional row's paths, favorite and playlist items go with it.
     conn.execute("DELETE FROM media WHERE id = ?1", [old])
         .db()?;

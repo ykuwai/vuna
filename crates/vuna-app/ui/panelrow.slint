@@ -1,4 +1,4 @@
-// One row of the side panel: a file, a chapter, a bookmark or a queued video, with its
+// One row of the side panel: a file, a chapter, a favorite scene or a queued video, with its
 // rename field and its little buttons.
 
 import { RoundIconButton, NavTouch } from "buttons.slint";
@@ -9,20 +9,18 @@ import { Tip } from "tip.slint";
 import { VideoThumb } from "thumb.slint";
 
 export struct PanelItem {
-    // What the row is, independent of its position: a file's path, a bookmark's id. Edits are
+    // What the row is, independent of its position: a file's path, a chapter's id. Edits are
     // sent with it, so a list that changes meanwhile can't make them hit another row.
     id: string,
     title: string,
     detail: string,   // e.g. "12:34" for chapters
     current: bool,
-    bookmark: bool,   // a user or scene bookmark rather than a chapter from the file
-    scene: bool,      // found by scene detection: its mark can be clicked to star it
-    mine: bool,       // added by the user: a filled mark
-    favorite: bool,   // starred: a yellow star
+    favorite: bool,   // a favorite scene (not a chapter): a yellow star on its frame
     editable: bool,   // can be renamed here
     removable: bool,  // can be deleted here
+    movable: bool,    // a chapter whose start can be set to where the video is now
     has-thumb: bool,  // "up next" style row with a thumbnail
-    frame: bool,      // chapter row: a slot for the start frame (`thumb`, empty until made)
+    frame: bool,      // chapter or favorite scene row: a slot for the start frame (`thumb`, empty until made)
     thumb: image,
     progress: float,  // watched fraction, drawn under the thumbnail
 }
@@ -34,7 +32,7 @@ export component PanelRow inherits Rectangle {
     callback rename(string);
     callback cancel-rename;   // Escape: the caller hands the keyboard back to the player
     callback remove;
-    callback star;
+    callback move-here;
     callback menu(length, length);
     // Reordering (D-060): a row with a grip is dragged by it. The list moves the rows; this
     // reports the pointer's offset since the grip was pressed. `lifted` is the copy that
@@ -59,10 +57,10 @@ export component PanelRow inherits Rectangle {
             self.start-edit();
         }
     }
-    property <bool> hovered: !root.lifted && (ta.has-hover || root.on-grip || edit-btn.hovered || remove-btn.hovered);
-    property <bool> has-buttons: root.item.editable || root.item.removable;
-    property <length> buttons-width: (root.item.editable ? 26px : 0px) + (root.item.removable ? 26px : 0px)
-        + (root.item.editable && root.item.removable ? 2px : 0px);
+    property <bool> hovered: !root.lifted && (ta.has-hover || root.on-grip || edit-btn.hovered || move-btn.hovered || remove-btn.hovered);
+    property <bool> has-buttons: root.item.editable || root.item.movable || root.item.removable;
+    property <int> button-count: (root.item.editable ? 1 : 0) + (root.item.movable ? 1 : 0) + (root.item.removable ? 1 : 0);
+    property <length> buttons-width: root.button-count * 26px + max(0, root.button-count - 1) * 2px;
     // Rows with a thumbnail (same folder, queue) play highlights after the pointer rests a
     // moment (D-036). `section` names the list for PreviewState. Pressing anything on the row,
     // or renaming it, ends them.
@@ -149,7 +147,7 @@ export component PanelRow inherits Rectangle {
         // handed the keyboard to the player); the field takes the focus back, so what is typed
         // goes into the name. File rows keep the pencil only: their click opens the video.
         double-clicked => {
-            if root.item.bookmark && root.item.editable && !root.editing {
+            if root.item.frame && root.item.editable && !root.editing {
                 root.start-edit();
             }
         }
@@ -201,35 +199,21 @@ export component PanelRow inherits Rectangle {
                 opacity: root.item.thumb.width > 0 ? 1 : 0;
                 animate opacity { duration: Theme.quick; }
             }
-            if root.item.bookmark: Rectangle {
+            // A favorite scene wears a star on its corner, a chapter its number.
+            if root.item.favorite: Rectangle {
                 x: 3px;
                 y: 3px;
                 width: 22px;
                 height: 22px;
                 border-radius: self.height / 2;
-                background: star-ta-f.has-hover ? Theme.over-button-hover : Theme.over-button;
+                background: Theme.over-button;
                 Icon {
-                    source: root.item.favorite || star-ta-f.has-hover ? Icons.star
-                        : root.item.mine ? Icons.bookmark : Icons.bookmark-outline;
+                    source: Icons.star;
                     size: 14px;
-                    colorize: root.item.favorite ? Theme.star-ink
-                        : star-ta-f.has-hover ? Theme.star-hint
-                        : root.item.mine ? Theme.accent : Theme.over-text-soft;
-                }
-                star-ta-f := TouchArea {
-                    enabled: !root.editing;
-                    mouse-cursor: self.enabled ? MouseCursor.pointer : MouseCursor.default;
-                    clicked => {
-                        root.star();
-                    }
-                }
-                Tip {
-                    hover: star-ta-f.has-hover;
-                    pressed: star-ta-f.pressed;
-                    text: root.item.favorite ? @tr("Remove the star") : @tr("Star this chapter");
+                    colorize: Theme.star-ink;
                 }
             }
-            if !root.item.bookmark: Text {
+            if !root.item.favorite: Text {
                 x: 5px;
                 y: 3px;
                 text: root.item.current ? "▶" : root.index + 1;
@@ -253,37 +237,7 @@ export component PanelRow inherits Rectangle {
         }
         if !root.item.has-thumb && !root.item.frame: Rectangle {
             width: 22px;
-            // The mark: an outline bookmark for a detected scene, a filled one for a bookmark the
-            // user added, a yellow star once starred. Hovering the mark previews the star;
-            // clicking stars or unstars (a starred scene is kept when scenes are detected again).
-            if root.item.bookmark: Rectangle {
-                width: 26px;
-                height: 26px;
-                x: -2px;
-                border-radius: self.height / 2;
-                background: star-ta.has-hover ? Theme.well-hover : transparent;
-                Icon {
-                    source: root.item.favorite || star-ta.has-hover ? Icons.star
-                        : root.item.mine ? Icons.bookmark : Icons.bookmark-outline;
-                    size: 16px;
-                    colorize: root.item.favorite ? Theme.star-ink
-                        : star-ta.has-hover ? Theme.star-hint
-                        : root.item.mine ? Theme.accent-ink : Theme.mark;
-                }
-                star-ta := TouchArea {
-                    enabled: !root.editing;
-                    mouse-cursor: self.enabled ? MouseCursor.pointer : MouseCursor.default;
-                    clicked => {
-                        root.star();
-                    }
-                }
-                Tip {
-                    hover: star-ta.has-hover;
-                    pressed: star-ta.pressed;
-                    text: root.item.favorite ? @tr("Remove the star") : @tr("Star this chapter");
-                }
-            }
-            if !root.item.bookmark: Text {
+            Text {
                 text: root.item.current ? "▶" : root.index + 1;
                 color: root.item.current ? Theme.accent-ink : Theme.text-muted;
                 font-size: root.item.current ? 10px : 12px;
@@ -371,15 +325,29 @@ export component PanelRow inherits Rectangle {
                         root.start-edit();
                     }
                 }
+                move-btn := RoundIconButton {
+                    size: 26px;
+                    icon-size: 16px;
+                    visible: root.item.movable;
+                    x: parent.width - root.buttons-width + (root.item.editable ? 28px : 0px);
+                    y: (parent.height - 26px) / 2;
+                    icon: Icons.playhead;
+                    tip: @tr("Move this chapter to where the video is now");
+                    clicked => {
+                        root.move-here();
+                    }
+                }
                 remove-btn := RoundIconButton {
                     size: 26px;
                     icon-size: 16px;
                     visible: root.item.removable;
                     x: parent.width - 26px;
                     y: (parent.height - 26px) / 2;
-                    // A chapter goes to the trash; a queued video is only taken off the queue.
-                    icon: root.item.bookmark ? Icons.delete : Icons.close;
-                    tip: root.item.bookmark ? @tr("Delete this chapter") : @tr("Remove from queue");
+                    // A chapter or favorite scene is deleted (the video is not touched); a
+                    // queued video is only taken off the queue.
+                    icon: root.item.frame ? Icons.delete : Icons.close;
+                    tip: root.item.favorite ? @tr("Remove this favorite scene")
+                        : root.item.frame ? @tr("Delete this chapter") : @tr("Remove from queue");
                     clicked => {
                         root.remove();
                     }

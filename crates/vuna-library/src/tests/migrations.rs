@@ -671,3 +671,79 @@ fn v13_database_gains_photo_kinds_and_the_image_scan_table() {
     assert_eq!(count(&lib), 1);
     assert_eq!(lib.history(10, 0).unwrap().len(), 2);
 }
+
+#[test]
+fn v15_database_moves_starred_chapters_to_favorite_scenes() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join(DB_FILE);
+    let (a, b) = (id(1), id(2));
+    {
+        let conn = db_at(&path, 15);
+        for m in [&a, &b] {
+            conn.execute(
+                "INSERT INTO media (id, title, duration, first_seen) VALUES (?1, 'x', 60.0, 1)",
+                [m.as_str()],
+            )
+            .unwrap();
+        }
+        // (media, time, title, note, kind, starred): chapters as the v15 build left them.
+        for (m, time, title, note, kind, favorite) in [
+            (&a, 5.0, None, None, "scene", 0),
+            (&a, 10.0, None, None, "scene", 1),
+            (&a, 20.0, Some("mine"), Some("a note"), "user", 1),
+            (&a, 30.0, Some("plain"), None, "user", 0),
+            (&b, 7.0, None, None, "scene", 1),
+        ] {
+            conn.execute(
+                "INSERT INTO bookmark (media, time, title, note, created_at, kind, favorite)
+                 VALUES (?1, ?2, ?3, ?4, 9, ?5, ?6)",
+                params![m.as_str(), time, title, note, kind, favorite],
+            )
+            .unwrap();
+        }
+    }
+
+    let lib = Library::open(&path).unwrap();
+    assert_eq!(pragma::<i64>(&lib, "user_version"), schema::LATEST);
+    // Every chapter is still there, none is starred any more, and the starred scene is the
+    // user's now (a new scan must not remove what was starred).
+    let chapters: Vec<(f64, BookmarkKind, bool)> = lib
+        .bookmarks(&a)
+        .unwrap()
+        .into_iter()
+        .map(|c| (c.time, c.kind, c.favorite))
+        .collect();
+    assert_eq!(
+        chapters,
+        [
+            (5.0, BookmarkKind::Scene, false),
+            (10.0, BookmarkKind::User, false),
+            (20.0, BookmarkKind::User, false),
+            (30.0, BookmarkKind::User, false),
+        ]
+    );
+    // Each starred chapter became a favorite scene of the same media, time, title and note.
+    let favorites: Vec<_> = lib
+        .favorite_scenes(&a)
+        .unwrap()
+        .into_iter()
+        .map(|f| (f.time, f.title, f.note, f.created_at))
+        .collect();
+    assert_eq!(
+        favorites,
+        [
+            (10.0, None, None, 9),
+            (20.0, Some("mine".to_owned()), Some("a note".to_owned()), 9),
+        ]
+    );
+    assert_eq!(lib.favorite_scenes(&b).unwrap().len(), 1);
+    // A new scene scan replaces the plain scene chapter only.
+    lib.replace_scene_bookmarks(&a, &[40.0]).unwrap();
+    let times: Vec<f64> = lib.bookmarks(&a).unwrap().iter().map(|c| c.time).collect();
+    assert_eq!(times, [10.0, 20.0, 30.0, 40.0]);
+    assert_eq!(lib.favorite_scenes(&a).unwrap().len(), 2);
+    // Opening it again changes nothing.
+    drop(lib);
+    let lib = Library::open(&path).unwrap();
+    assert_eq!(lib.favorite_scenes(&a).unwrap().len(), 2);
+}

@@ -160,22 +160,38 @@ pub(super) fn sync_chapters(
     markers: &[Marker],
     labels: Vec<String>,
 ) {
-    // Start frames: made in the background, rows on screen first, only while the list is open.
-    let times: Vec<f64> = markers.iter().map(|m| m.time).collect();
+    // Start frames of the chapters, then of the favorite scenes: made in the background, the rows
+    // on screen first, only while one of the two lists is open.
+    let favorites = &app.tab().favorite_scenes;
+    let times: Vec<f64> = markers
+        .iter()
+        .map(|m| m.time)
+        .chain(favorites.iter().map(|f| f.time))
+        .collect();
+    let list = PanelList::from_i32(ui.get_panel_tab());
     let listed = ui.get_panel_open()
-        && PanelList::from_i32(ui.get_panel_tab()) == Some(PanelList::Chapters)
+        && matches!(list, Some(PanelList::Chapters | PanelList::FavoriteScenes))
         && !app.showing_home;
     let order = listed.then(|| {
-        let first = (ui.get_panel_first_row().max(0) as usize).min(times.len());
-        let last = (ui.get_panel_last_row().max(0) as usize).min(times.len().saturating_sub(1));
-        // The rows in sight, then the rest downwards, then what lies above.
+        // The rows of the open list are `offset..offset + len` of `times`.
+        let (offset, len) = if list == Some(PanelList::FavoriteScenes) {
+            (markers.len(), favorites.len())
+        } else {
+            (0, markers.len())
+        };
+        let first = (ui.get_panel_first_row().max(0) as usize).min(len);
+        let last = (ui.get_panel_last_row().max(0) as usize).min(len.saturating_sub(1));
+        // The rows in sight, then the rest downwards, then what lies above, then the other list.
         (first..=last.max(first))
-            .chain(last + 1..times.len())
+            .chain(last + 1..len)
             .chain(0..first)
-            .filter(|i| *i < times.len())
+            .filter(|i| *i < len)
+            .map(|i| i + offset)
+            .chain((0..offset).chain(offset + len..times.len()))
             .collect::<Vec<usize>>()
     });
-    let frames = app.tab().chapter_frames(&times, order.as_deref());
+    let mut frames = app.tab().chapter_frames(&times, order.as_deref());
+    let favorite_frames = frames.split_off(markers.len().min(frames.len()));
     let playing_at = current_marker(markers, st.position);
     let chapters: Vec<PanelItem> = markers
         .iter()
@@ -183,16 +199,19 @@ pub(super) fn sync_chapters(
         .zip(frames)
         .enumerate()
         .map(|(i, ((m, label), frame))| PanelItem {
-            id: m.bookmark.map(|b| b.to_string()).unwrap_or_default().into(),
+            // The first chapter has no row of its own until it is named.
+            id: match m.bookmark {
+                Some(b) => b.to_string(),
+                None if m.implicit => crate::tab::IMPLICIT_START.to_owned(),
+                None => String::new(),
+            }
+            .into(),
             title: label.into(),
             detail: Clock(m.time).to_string().into(),
             current: Some(i) == playing_at,
-            bookmark: m.bookmark.is_some(),
-            scene: m.scene,
-            mine: m.mine,
-            favorite: m.favorite,
-            editable: m.bookmark.is_some(),
-            removable: m.bookmark.is_some(),
+            editable: m.editable(),
+            removable: m.bookmark.is_some() && i > 0,
+            movable: m.bookmark.is_some() && i > 0,
             frame: true,
             thumb: frame.unwrap_or_default(),
             ..PanelItem::default()
@@ -203,6 +222,37 @@ pub(super) fn sync_chapters(
         AppWindow::get_panel_chapters,
         AppWindow::set_panel_chapters,
         chapters,
+    );
+    // The scene the video is at (within a couple of seconds after it) is the one playing.
+    let playing_favorite = favorites
+        .iter()
+        .rposition(|f| f.time <= st.position + 1e-3 && st.position - f.time < 2.0);
+    let favorite_word = strings.get_favorite_scene();
+    let scenes: Vec<PanelItem> = favorites
+        .iter()
+        .zip(favorite_frames)
+        .enumerate()
+        .map(|(i, (f, frame))| PanelItem {
+            id: f.id.to_string().into(),
+            title: match f.title.as_deref().map(str::trim) {
+                Some(t) if !t.is_empty() => t.into(),
+                _ => format!("{favorite_word} {}", i + 1).into(),
+            },
+            detail: Clock(f.time).to_string().into(),
+            current: Some(i) == playing_favorite,
+            favorite: true,
+            editable: true,
+            removable: true,
+            frame: true,
+            thumb: frame.unwrap_or_default(),
+            ..PanelItem::default()
+        })
+        .collect();
+    set_model(
+        ui,
+        AppWindow::get_panel_favorites,
+        AppWindow::set_panel_favorites,
+        scenes,
     );
 
     // Scene scan progress in the chapter panel

@@ -15,7 +15,9 @@ pub enum BookmarkKind {
     Scene,
 }
 
-/// A user bookmark: a moment in a video, shown on the seek bar like a chapter.
+/// A chapter the library stores: one the user added, moved or named, or one found by scene
+/// detection. (Named "bookmark" for historical reasons; a *favorite scene* is a
+/// [`FavoriteScene`], a different thing.)
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Bookmark {
     /// Database id.
@@ -29,10 +31,25 @@ pub struct Bookmark {
     pub created_at: i64,
     #[serde(default)]
     pub kind: BookmarkKind,
-    /// Starred by the user in the chapter list. A favorite scene bookmark is kept when scene
-    /// detection runs again.
+    /// Always false. Chapters used to be starred in the chapter list; stars became the separate
+    /// list of [`FavoriteScene`]s and the old ones were moved there.
     #[serde(default)]
     pub favorite: bool,
+}
+
+/// A scene the user likes: a moment in a video that is marked on the seek bar and listed apart
+/// from the chapters. It never splits the seek bar and chapter jumps skip it.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct FavoriteScene {
+    /// Database id.
+    pub id: i64,
+    pub media: MediaId,
+    /// Seconds from the start.
+    pub time: f64,
+    pub title: Option<String>,
+    pub note: Option<String>,
+    /// Unix time in seconds.
+    pub created_at: i64,
 }
 
 /// Where the user left off.

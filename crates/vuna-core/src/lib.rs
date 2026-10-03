@@ -14,7 +14,7 @@ pub mod state;
 pub use appearance::{Accent, Theme};
 pub use command::{PlayerCommand, TrackSelection};
 pub use media::MediaId;
-pub use records::{Bookmark, BookmarkKind, PlaybackRecord, resume_position};
+pub use records::{Bookmark, BookmarkKind, FavoriteScene, PlaybackRecord, resume_position};
 pub use seek::{Clock, SeekTarget};
 pub use state::{
     AppStatus, BrowseKind, BrowseTabStatus, Chapter, ListKind, ListStatus, MediaInfo, PhotoStatus,

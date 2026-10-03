@@ -215,7 +215,10 @@ impl Library {
                                  AND vuna_contains(vuna_file_name(q.path), ?1))
                     OR EXISTS (SELECT 1 FROM bookmark b
                                WHERE b.media = m.id
-                                 AND (vuna_contains(b.title, ?1) OR vuna_contains(b.note, ?1))))
+                                 AND (vuna_contains(b.title, ?1) OR vuna_contains(b.note, ?1)))
+                    OR EXISTS (SELECT 1 FROM favorite_scene f
+                               WHERE f.media = m.id
+                                 AND (vuna_contains(f.title, ?1) OR vuna_contains(f.note, ?1))))
                  ORDER BY p.seq DESC, m.id
                  LIMIT ?2"
                 )

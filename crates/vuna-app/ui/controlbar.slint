@@ -18,6 +18,7 @@ export component ControlBar inherits Rectangle {
     in property <string> time-text;
     in property <string> chapter-title;
     in property <[Segment]> segments;
+    in property <[float]> favorite-marks;
     in property <float> volume: 100;
     in property <bool> muted;
     in property <bool> has-subtitles;
@@ -74,6 +75,7 @@ export component ControlBar inherits Rectangle {
         // Bar sits just above the plates, inset 12px like YouTube's.
         y: parent.height - 69px;
         segments: root.segments;
+        favorite-marks: root.favorite-marks;
         progress: root.progress;
         thumbnail: root.thumbnail;
         thumbnail-ready: root.thumbnail-ready;

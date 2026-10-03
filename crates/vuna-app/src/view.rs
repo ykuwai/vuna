@@ -89,9 +89,9 @@ pub fn sync(app: &App) {
     app.drop_stale_inline_rename();
     tabs::sync_tabs(app);
 
-    // Chapters and bookmarks: the time text, the chapter list and the seek bar all read them.
+    // Chapters: the time text, the chapter list and the seek bar all read them.
     let markers = app.tab().markers();
-    let labels = crate::tab::marker_labels(&markers, &strings.get_bookmark(), &strings.get_scene());
+    let labels = crate::tab::marker_labels(&markers, &strings.get_chapter());
     let subs_on = st.selected(TrackKind::Subtitle).is_some() && st.subtitle_visible;
 
     sync_transport(
@@ -118,6 +118,12 @@ pub fn sync(app: &App) {
         AppWindow::get_segments,
         AppWindow::set_segments,
         segments(st.duration(), &markers),
+    );
+    set_model(
+        &ui,
+        AppWindow::get_favorite_marks,
+        AppWindow::set_favorite_marks,
+        favorite_marks(st.duration(), &app.tab().favorite_scenes),
     );
 }
 
@@ -193,23 +199,13 @@ fn current_marker(markers: &[Marker], t: f64) -> Option<usize> {
     markers.iter().rposition(|m| m.time <= t + 1e-3)
 }
 
-/// Title of the chapter or bookmark containing `t` seconds.
+/// Title of the chapter containing `t` seconds.
 fn marker_title(markers: &[Marker], labels: &[String], t: f64) -> Option<String> {
     let i = current_marker(markers, t)?;
     Some(labels[i].clone()).filter(|l| !l.is_empty())
 }
 
-/// Where a chapter or bookmark starts on the seek bar.
-#[derive(Default)]
-struct SegmentStart {
-    /// 0..1 of the video's length.
-    at: f64,
-    bookmark: bool,
-    mine: bool,
-    favorite: bool,
-}
-
-/// One segment per chapter or bookmark; a single full-length segment when there are none.
+/// One segment per chapter; a single full-length segment when there are fewer than two.
 fn segments(duration: f64, markers: &[Marker]) -> Vec<Segment> {
     let full = || {
         vec![Segment {
@@ -220,28 +216,15 @@ fn segments(duration: f64, markers: &[Marker]) -> Vec<Segment> {
     if duration <= 0.0 {
         return full();
     }
-    let mut starts: Vec<SegmentStart> = markers
+    // Chapters at one spot make one start; the first one is at 0:00 (see `chapter_markers`).
+    let mut starts: Vec<f64> = markers
         .iter()
-        .map(|m| SegmentStart {
-            at: (m.time / duration).clamp(0.0, 1.0),
-            bookmark: m.bookmark.is_some(),
-            mine: m.mine,
-            favorite: m.favorite,
-        })
-        .filter(|s| s.at < 1.0)
+        .map(|m| (m.time / duration).clamp(0.0, 1.0))
+        .filter(|at| *at < 1.0)
         .collect();
-    // Of markers at the same spot, keep the first but let a mark of the user's own win.
-    starts.dedup_by(|a, b| {
-        let same = (a.at - b.at).abs() < 1e-4;
-        if same {
-            b.bookmark |= a.bookmark;
-            b.mine |= a.mine;
-            b.favorite |= a.favorite;
-        }
-        same
-    });
-    if starts.first().is_none_or(|s| s.at > 0.0) {
-        starts.insert(0, SegmentStart::default());
+    starts.dedup_by(|a, b| (*a - *b).abs() < 1e-4);
+    if starts.first().is_none_or(|at| *at > 0.0) {
+        starts.insert(0, 0.0);
     }
     if starts.len() < 2 {
         return full();
@@ -249,22 +232,30 @@ fn segments(duration: f64, markers: &[Marker]) -> Vec<Segment> {
     starts
         .iter()
         .enumerate()
-        .map(|(i, s)| Segment {
-            start: s.at as f32,
-            end: starts.get(i + 1).map(|n| n.at).unwrap_or(1.0) as f32,
-            bookmark: s.bookmark,
-            mine: s.mine,
-            favorite: s.favorite,
+        .map(|(i, &at)| Segment {
+            start: at as f32,
+            end: starts.get(i + 1).copied().unwrap_or(1.0) as f32,
         })
         .collect()
 }
 
-/// Title of the chapter or bookmark containing `t` seconds.
+/// Where the favorite scenes are on the seek bar (0..1 of the video's length).
+fn favorite_marks(duration: f64, favorites: &[vuna_core::FavoriteScene]) -> Vec<f32> {
+    if duration <= 0.0 {
+        return Vec::new();
+    }
+    favorites
+        .iter()
+        .map(|f| (f.time / duration).clamp(0.0, 1.0) as f32)
+        .collect()
+}
+
+/// Title of the chapter containing `t` seconds.
 pub fn marker_at(app: &App, t: f64) -> Option<String> {
     let ui = app.ui();
     let strings = ui.global::<Strings>();
     let markers = app.tab().markers();
-    let labels = crate::tab::marker_labels(&markers, &strings.get_bookmark(), &strings.get_scene());
+    let labels = crate::tab::marker_labels(&markers, &strings.get_chapter());
     marker_title(&markers, &labels, t)
 }
 
@@ -321,37 +312,59 @@ pub(crate) fn update_rows<T: Clone + PartialEq + 'static>(model: &VecModel<T>, r
 mod tests {
     use super::*;
 
-    fn marker(time: f64, bookmark: Option<i64>, mine: bool) -> Marker {
+    fn marker(time: f64, bookmark: Option<i64>, implicit: bool) -> Marker {
         Marker {
             time,
             title: None,
             bookmark,
-            scene: false,
-            mine,
-            favorite: false,
+            implicit,
         }
     }
 
     #[test]
-    fn segments_start_at_zero_and_merge_markers_at_one_spot() {
-        // No markers, or none inside the video: one full segment.
+    fn segments_start_at_zero_and_merge_chapters_at_one_spot() {
+        // No chapters, or none inside the video: one full segment.
         assert_eq!(segments(100.0, &[]).len(), 1);
         assert_eq!(segments(0.0, &[marker(10.0, None, false)]).len(), 1);
-        // A chapter at 50 s and, at the same spot, the user's own bookmark: two segments, the
-        // second one taking the bookmark's marks.
+        // The first chapter is at 0:00 (the implicit one is in the list): the first segment has
+        // a chapter of its own, and two chapters at one spot are one segment.
         let segs = segments(
             100.0,
-            &[marker(50.0, None, false), marker(50.0, Some(7), true)],
+            &[
+                marker(0.0, None, true),
+                marker(50.0, None, false),
+                marker(50.0, Some(7), false),
+            ],
         );
         assert_eq!(segs.len(), 2);
         assert_eq!((segs[0].start, segs[0].end), (0.0, 0.5));
         assert_eq!((segs[1].start, segs[1].end), (0.5, 1.0));
-        assert!(segs[1].bookmark && segs[1].mine && !segs[0].bookmark);
+        // A list that lacks the one at 0:00 still draws from the very start.
+        let segs = segments(
+            100.0,
+            &[marker(30.0, None, false), marker(60.0, None, false)],
+        );
+        assert_eq!(segs.len(), 3);
+        assert_eq!(segs[0].start, 0.0);
+    }
+
+    #[test]
+    fn favorite_scenes_are_marks_not_segments() {
+        let f = |time| vuna_core::FavoriteScene {
+            id: 1,
+            media: vuna_core::MediaId::v1(1, 1),
+            time,
+            title: None,
+            note: None,
+            created_at: 0,
+        };
+        assert_eq!(favorite_marks(100.0, &[f(25.0), f(150.0)]), [0.25, 1.0]);
+        assert!(favorite_marks(0.0, &[f(25.0)]).is_empty());
     }
 
     #[test]
     fn the_marker_in_effect_is_the_last_one_started() {
-        let markers = [marker(0.0, None, false), marker(30.0, None, false)];
+        let markers = [marker(0.0, None, true), marker(30.0, None, false)];
         assert_eq!(current_marker(&markers, 10.0), Some(0));
         assert_eq!(current_marker(&markers, 30.0), Some(1));
         let labels = vec!["a".to_string(), String::new()];

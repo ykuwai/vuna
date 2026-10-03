@@ -144,8 +144,8 @@ msgid "file"
 msgstr "外部ファイル"
 
 msgctxt "Strings"
-msgid "Bookmark"
-msgstr "ブックマーク"
+msgid "Chapter"
+msgstr "チャプター"
 
 msgctxt "Strings"
 msgid "Continue from"
@@ -182,10 +182,6 @@ msgstr "検出に失敗しました。クリックで再試行"
 msgctxt "SidePanel"
 msgid "No scene changes were found"
 msgstr "シーンの切り替わりは見つかりませんでした"
-
-msgctxt "Strings"
-msgid "Scene"
-msgstr "シーン"
 
 msgctxt "Strings"
 msgid "That name can't be used"
@@ -432,14 +428,6 @@ msgid "Delete chapter"
 msgstr "チャプターを削除"
 
 msgctxt "ContextMenu"
-msgid "Mark as a favorite chapter"
-msgstr "お気に入りのチャプターにする"
-
-msgctxt "ContextMenu"
-msgid "Unmark this favorite chapter"
-msgstr "お気に入りから外す"
-
-msgctxt "ContextMenu"
 msgid "Open"
 msgstr "開く"
 
@@ -680,12 +668,12 @@ msgid "A video without chapters gets them in seconds, from where the scenes chan
 msgstr "チャプターのない動画でも、シーンの切り替わりを見つけて数秒でチャプターを作ります。"
 
 msgctxt "Tour"
-msgid "Bookmarks and favorites"
-msgstr "ブックマークとお気に入り"
+msgid "Favorite scenes"
+msgstr "お気に入りシーン"
 
 msgctxt "Tour"
-msgid "B marks the moment. Star the chapters you like and they stay when scenes are found again."
-msgstr "B でその場面をブックマークできます。気に入ったチャプターに星を付けると、シーンを再検出しても残ります。"
+msgid "B puts a star on the seek bar where you are. Chapters are separate, and you can rename, move and delete them."
+msgstr "B を押すと、今いる位置のシークバーに星が付きます。チャプターとは別のもので、チャプターは名前の変更、移動、削除ができます。"
 
 msgctxt "Tour"
 msgid "Control from an AI assistant"
@@ -728,12 +716,12 @@ msgid "Create chapters from scene changes"
 msgstr "シーンの切り替わりからチャプターを作成"
 
 msgctxt "Stage"
-msgid "Scene {}"
-msgstr "シーン {}"
+msgid "Chapter {}"
+msgstr "チャプター {}"
 
 msgctxt "Stage"
-msgid "Bookmark"
-msgstr "ブックマーク"
+msgid "Favorite scene"
+msgstr "お気に入りシーン"
 
 msgctxt "Stage"
 msgid "Turn on subtitles and go back two minutes"
@@ -1012,8 +1000,8 @@ msgid "Next audio track"
 msgstr "次の音声トラック"
 
 msgctxt "PaletteState"
-msgid "Bookmark this moment"
-msgstr "この場面をブックマーク"
+msgid "Add or remove a favorite scene here"
+msgstr "ここをお気に入りシーンに追加、または外す"
 
 msgctxt "PaletteState"
 msgid "Add to or remove from favorites"
@@ -1150,14 +1138,6 @@ msgstr "このチャプターを削除"
 msgctxt "PanelRow"
 msgid "Remove from queue"
 msgstr "キューから削除"
-
-msgctxt "PanelRow"
-msgid "Remove the star"
-msgstr "星を外す"
-
-msgctxt "PanelRow"
-msgid "Star this chapter"
-msgstr "チャプターに星を付ける"
 
 msgctxt "AppSidebar"
 msgid "Open the sidebar"
@@ -2252,8 +2232,8 @@ msgid "Switch light and dark"
 msgstr "ライトとダークの切り替え"
 
 msgctxt "ShortcutState"
-msgid "Bookmark this moment"
-msgstr "この場面にブックマーク"
+msgid "Add or remove a favorite scene here"
+msgstr "今の場面をお気に入りシーンに追加、または外す"
 
 msgctxt "ShortcutState"
 msgid "Add to / remove from favorites"
@@ -4565,3 +4545,51 @@ msgstr "使う"
 msgctxt "PartToggle"
 msgid "Do not use"
 msgstr "使わない"
+
+msgctxt "Strings"
+msgid "Favorite scene"
+msgstr "お気に入りシーン"
+
+msgctxt "Strings"
+msgid "Favorite scene removed"
+msgstr "お気に入りシーンから外しました"
+
+msgctxt "SidePanel"
+msgid "Favorite scenes"
+msgstr "お気に入りシーン"
+
+msgctxt "SidePanel"
+msgid "Add a chapter where the video is now"
+msgstr "今の位置にチャプターを追加"
+
+msgctxt "SidePanel"
+msgid "Add this scene to the favorite scenes"
+msgstr "今の場面をお気に入りシーンに追加"
+
+msgctxt "SidePanel"
+msgid "No favorite scenes yet. Press B to add the scene you are watching."
+msgstr "お気に入りシーンはまだありません。B キーで今の場面を追加できます。"
+
+msgctxt "PanelRow"
+msgid "Move this chapter to where the video is now"
+msgstr "このチャプターを今の位置に移動"
+
+msgctxt "PanelRow"
+msgid "Remove this favorite scene"
+msgstr "このお気に入りシーンを外す"
+
+msgctxt "ContextMenu"
+msgid "Add a favorite scene here"
+msgstr "ここをお気に入りシーンに追加"
+
+msgctxt "ContextMenu"
+msgid "Move this chapter to where the video is now"
+msgstr "このチャプターを今の位置に移動"
+
+msgctxt "ContextMenu"
+msgid "Remove this favorite scene"
+msgstr "このお気に入りシーンを外す"
+
+msgctxt "PaletteState"
+msgid "Add a chapter where the video is now"
+msgstr "今の位置にチャプターを追加"

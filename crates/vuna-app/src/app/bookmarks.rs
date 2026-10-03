@@ -1,6 +1,7 @@
-//! Chapters and bookmarks of the video in front, scene detection, and saving where the video was left.
+//! Chapters and favorite scenes of the video in front, scene detection, and saving where the video was left.
 
 use super::*;
+use crate::tab::IMPLICIT_START;
 
 impl App {
     /// Once the title and duration are known, store them with the file.
@@ -174,11 +175,30 @@ impl App {
         }
     }
 
-    /// Right-click "Add a chapter here": adds a bookmark at `time` and returns its row in the
-    /// chapter panel, so the caller can open the panel with that row being renamed.
+    /// Adds a chapter at `time` (the user's own, so a new scene scan keeps it) and returns its
+    /// row in the chapter list, so the caller can open the panel with that row being renamed.
+    /// Within a second of the start the chapter is the first one, which every video with
+    /// chapters has, and within a second of another chapter that one is meant: no near copy is
+    /// made, and the row of the chapter that is there is returned.
     pub fn add_chapter_at(&mut self, time: f64) -> Option<usize> {
         let lib = self.library.clone()?;
         let id = self.tab().media.clone()?;
+        let markers = self.tab().markers();
+        let near = |a: f64, b: f64| (a - b).abs() < crate::tab::START_WINDOW;
+        if time < crate::tab::START_WINDOW && markers.is_empty() {
+            // No chapters yet: the first one is at 0:00 and the one asked for is a second one
+            // only when it is further on.
+            let first = lib.add_bookmark(&id, 0.0, None).ok()?;
+            self.reload_bookmarks();
+            return self
+                .tab()
+                .markers()
+                .iter()
+                .position(|m| m.bookmark == Some(first.id));
+        }
+        if let Some(row) = markers.iter().position(|m| near(m.time, time)) {
+            return Some(row);
+        }
         let bookmark = lib.add_bookmark(&id, time, None).ok()?;
         self.reload_bookmarks();
         self.tab()
@@ -187,26 +207,63 @@ impl App {
             .position(|m| m.bookmark == Some(bookmark.id))
     }
 
-    /// `b`: bookmark the current moment. Returns the bookmark time.
-    pub fn add_bookmark(&mut self) -> Option<f64> {
-        let lib = self.library.clone()?;
-        let tab = self.tab_mut();
-        let id = tab.media.clone()?;
-        let time = tab.state.position;
-        match lib.add_bookmark(&id, time, None) {
-            Ok(b) => {
-                tab.insert_bookmark(b);
-                self.sync();
-                Some(time)
-            }
-            Err(e) => {
-                tracing::warn!("add_bookmark: {e}");
-                None
-            }
+    /// The panel's "add a chapter" button and the command palette: a chapter where the video is.
+    /// The panel opens on the chapters with the new one ready to be named.
+    pub fn add_chapter_here(&mut self) {
+        let time = self.tab().state.position;
+        if let Some(row) = self.add_chapter_at(time) {
+            self.edit_panel_row(crate::codes::PanelList::Chapters, row);
         }
     }
 
-    /// Ctrl+←/→: previous/next chapter or bookmark.
+    /// Marks `time` as a favorite scene (or finds the one that is there already) and returns its
+    /// row in the favorite scene list.
+    pub fn add_favorite_scene_at(&mut self, time: f64) -> Option<usize> {
+        let lib = self.library.clone()?;
+        let id = self.tab().media.clone()?;
+        let scene = match lib.add_favorite_scene(&id, time, None) {
+            Ok(scene) => scene,
+            Err(e) => {
+                tracing::warn!("add_favorite_scene: {e}");
+                return None;
+            }
+        };
+        self.reload_bookmarks();
+        self.tab()
+            .favorite_scenes
+            .iter()
+            .position(|f| f.id == scene.id)
+    }
+
+    /// `b`: marks the current moment as a favorite scene, or takes the mark off when there is
+    /// one there already. Returns the time and whether it was marked.
+    pub fn toggle_favorite_scene_here(&mut self) -> Option<(f64, bool)> {
+        let lib = self.library.clone()?;
+        let time = self.tab().state.position;
+        let existing = self
+            .tab()
+            .favorite_scenes
+            .iter()
+            .find(|f| (f.time - time).abs() < FAVORITE_SAME_MOMENT)
+            .map(|f| f.id);
+        let marked = match existing {
+            Some(id) => {
+                if let Err(e) = lib.delete_favorite_scene(id) {
+                    tracing::warn!("delete_favorite_scene: {e}");
+                    return None;
+                }
+                false
+            }
+            None => {
+                self.add_favorite_scene_at(time)?;
+                true
+            }
+        };
+        self.reload_bookmarks();
+        Some((time, marked))
+    }
+
+    /// Ctrl+←/→: previous/next chapter. Favorite scenes are not chapters: they are skipped.
     pub fn jump_marker(&self, step: i32) {
         let starts: Vec<f64> = self.tab().markers().iter().map(|m| m.time).collect();
         let st = self.state();
@@ -214,16 +271,43 @@ impl App {
         self.apply(PlayerCommand::Seek(SeekTarget::Absolute(t)));
     }
 
-    /// Renames bookmark `id` of the visible video (an empty title goes back to the default).
-    /// Chapters from the file can't be renamed, only bookmarks.
-    pub fn rename_bookmark(&mut self, id: i64, title: &str) {
+    /// Renames a chapter of the visible video (an empty title goes back to the default). `id` is
+    /// the library's id of the chapter, or `"start"` for the first chapter that the video has
+    /// without a row of its own: naming it makes one at 0:00. Chapters from the file can't be
+    /// renamed.
+    pub fn rename_chapter(&mut self, id: &str, title: &str) {
         let Some(lib) = self.library.clone() else {
             return;
         };
         let title = title.trim();
         let title = (!title.is_empty()).then_some(title);
-        if let Err(e) = lib.update_bookmark(id, title, None) {
-            tracing::warn!("update_bookmark: {e}");
+        if id == IMPLICIT_START {
+            let (Some(media), Some(title)) = (self.tab().media.clone(), title) else {
+                return;
+            };
+            if let Err(e) = lib.add_bookmark(&media, 0.0, Some(title)) {
+                tracing::warn!("add_bookmark: {e}");
+                return;
+            }
+        } else if let Ok(id) = id.parse::<i64>() {
+            if let Err(e) = lib.update_bookmark(id, title, None) {
+                tracing::warn!("update_bookmark: {e}");
+                return;
+            }
+        } else {
+            return;
+        }
+        self.reload_bookmarks();
+    }
+
+    pub fn rename_favorite_scene(&mut self, id: i64, title: &str) {
+        let Some(lib) = self.library.clone() else {
+            return;
+        };
+        let title = title.trim();
+        let title = (!title.is_empty()).then_some(title);
+        if let Err(e) = lib.update_favorite_scene(id, title, None) {
+            tracing::warn!("update_favorite_scene: {e}");
             return;
         }
         self.reload_bookmarks();
@@ -238,26 +322,37 @@ impl App {
         self.reload_bookmarks();
     }
 
-    /// The mark in the chapter list: stars a bookmark (a yellow star; a starred scene survives
-    /// another scene scan) or unstars it.
-    pub fn toggle_bookmark_favorite(&mut self, id: i64) {
-        let Some(favorite) = self
-            .tab()
-            .bookmarks
-            .iter()
-            .find(|b| b.id == id)
-            .map(|b| b.favorite)
-        else {
-            return;
-        };
+    pub fn remove_favorite_scene(&mut self, id: i64) {
         if let Some(lib) = self.library.clone()
-            && let Err(e) = lib.set_bookmark_favorite(id, !favorite)
+            && let Err(e) = lib.delete_favorite_scene(id)
         {
-            tracing::warn!("set_bookmark_favorite: {e}");
+            tracing::warn!("delete_favorite_scene: {e}");
         }
         self.reload_bookmarks();
     }
 
+    /// The chapter's start becomes where the video is now (a moved chapter is the user's, so a
+    /// new scene scan keeps it). Not onto the start of the video or another chapter's start,
+    /// and the first chapter does not move.
+    pub fn move_chapter_here(&mut self, id: i64) {
+        let Some(lib) = self.library.clone() else {
+            return;
+        };
+        let time = self.tab().state.position;
+        let near = |m: &crate::tab::Marker| {
+            m.bookmark != Some(id) && (m.time - time).abs() < crate::tab::START_WINDOW
+        };
+        if time < crate::tab::START_WINDOW || self.tab().markers().iter().any(near) {
+            return;
+        }
+        if let Err(e) = lib.move_bookmark(id, time) {
+            tracing::warn!("move_bookmark: {e}");
+            return;
+        }
+        self.reload_bookmarks();
+    }
+
+    /// Loads the chapters and the favorite scenes of the visible video again.
     pub fn reload_bookmarks(&mut self) {
         let Some(lib) = self.library.clone() else {
             return;
@@ -265,7 +360,11 @@ impl App {
         let tab = self.tab_mut();
         if let Some(id) = tab.media.clone() {
             tab.bookmarks = lib.bookmarks(&id).unwrap_or_default();
+            tab.favorite_scenes = lib.favorite_scenes(&id).unwrap_or_default();
         }
         self.sync();
     }
 }
+
+/// A favorite scene this close (seconds) to the playing position is the one `b` takes off.
+const FAVORITE_SAME_MOMENT: f64 = 1.0;

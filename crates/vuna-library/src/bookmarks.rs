@@ -1,4 +1,4 @@
-//! Bookmarks: the user's, and the scene cuts scene detection finds.
+//! Chapters (stored as bookmarks): the user's, and the scene cuts scene detection finds.
 
 use crate::{DbExt, Library, Result, ensure_media, finite, found, now, query_rows};
 use rusqlite::{Connection, OptionalExtension, params};
@@ -39,14 +39,15 @@ impl Library {
         self.add_bookmark_kind(media, time, title, BookmarkKind::User)
     }
 
-    /// Stars or unstars a bookmark (the mark in the chapter list). [`Error::NotFound`] if no
-    /// bookmark has this id.
-    pub fn set_bookmark_favorite(&self, id: i64, favorite: bool) -> Result<()> {
+    /// Moves a chapter to `time` (seconds). A scene chapter becomes a user one: the user placed
+    /// it, so a new scene scan does not remove it. [`Error::NotFound`] if no bookmark has this id.
+    pub fn move_bookmark(&self, id: i64, time: f64) -> Result<()> {
+        finite("time", time)?;
         let changed = self
             .lock()
             .execute(
-                "UPDATE bookmark SET favorite = ?2 WHERE id = ?1",
-                params![id, favorite],
+                "UPDATE bookmark SET time = ?2, kind = 'user' WHERE id = ?1",
+                params![id, time],
             )
             .db()?;
         found(changed)
@@ -101,43 +102,24 @@ impl Library {
     }
 
     /// Replaces the `Scene` bookmarks of `media` with cuts at `times` (seconds, any order).
-    /// User bookmarks and favorite scene bookmarks are untouched (a scene bookmark the user
-    /// names becomes a user bookmark, so renamed chapters survive too). Returns the new scene
-    /// bookmarks sorted by time.
+    /// User bookmarks are untouched (a scene bookmark the user names or moves becomes a user
+    /// bookmark, so edited chapters survive too). Returns the new scene bookmarks sorted by time.
     ///
     /// Times that are not finite or negative are skipped; a time less than 0.25 s after the
-    /// previous kept one, or that close to a favorite scene, is dropped. The new bookmarks have
-    /// no title. All in one transaction: readers see either the old or the new set.
+    /// previous kept one is dropped. The new bookmarks have no title. All in one transaction:
+    /// readers see either the old or the new set.
     pub fn replace_scene_bookmarks(&self, media: &MediaId, times: &[f64]) -> Result<Vec<Bookmark>> {
         let times = scene_times(times);
         let now = now();
         self.write(|tx| {
             ensure_media(tx, media, now)?;
             tx.execute(
-                "DELETE FROM bookmark WHERE media = ?1 AND kind = ?2 AND favorite = 0",
+                "DELETE FROM bookmark WHERE media = ?1 AND kind = ?2",
                 params![media.as_str(), kind_to_db(BookmarkKind::Scene)],
             )
             .db()?;
-            // What is left of the scene bookmarks is the favorites.
-            let favorites: Vec<f64> = {
-                let mut stmt = tx
-                    .prepare(
-                        "SELECT time FROM bookmark WHERE media = ?1 AND kind = ?2 AND favorite = 1",
-                    )
-                    .db()?;
-                query_rows(
-                    &mut stmt,
-                    params![media.as_str(), kind_to_db(BookmarkKind::Scene)],
-                    |row| row.get(0),
-                )?
-            };
             times
                 .into_iter()
-                .filter(|t| {
-                    favorites
-                        .iter()
-                        .all(|f| (t - f).abs() >= SCENE_MERGE_WINDOW)
-                })
                 .map(|time| insert_bookmark(tx, media, time, None, BookmarkKind::Scene, now))
                 .collect()
         })
@@ -187,9 +169,10 @@ impl Library {
 }
 
 /// The version of the scene detection's chapter rules that [`Library::set_scenes_scanned`]
-/// records: 1 keeps only the distinct changes of scene (D-093). Raise it when the rules change
-/// so much that earlier scans should be redone.
-const SCENES_ALGORITHM: i64 = 2;
+/// records: 1 keeps only the distinct changes of scene (D-093), 3 also breaks chapters at fades
+/// to black and places hard cuts by their frame. Raise it when the rules change so much that
+/// earlier scans should be redone.
+const SCENES_ALGORITHM: i64 = 3;
 
 /// Scene cuts closer than this (seconds) to the previous kept cut are dropped.
 const SCENE_MERGE_WINDOW: f64 = 0.25;

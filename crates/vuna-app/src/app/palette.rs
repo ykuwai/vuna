@@ -56,6 +56,7 @@ named_enum! {
         Favorite = "favorite",
         Scenes = "scenes",
         Chapters = "chapters",
+        AddChapter = "add-chapter",
         NextVideo = "next-video",
         PrevVideo = "prev-video",
         CopyPath = "copy-path",
@@ -367,6 +368,7 @@ impl App {
             | C::Bookmark
             | C::Favorite
             | C::Chapters
+            | C::AddChapter
             | C::NextVideo
             | C::PrevVideo => media,
             C::CopyPath | C::CloseTab => any_tab,
@@ -590,10 +592,11 @@ impl App {
             C::Subtitles => self.run_player_shortcut(App::toggle_subtitles_with_bezel),
             C::SubtitleTrack => self.run_player_shortcut(App::cycle_subtitle_with_bezel),
             C::AudioTrack => self.run_player_shortcut(App::cycle_audio_with_bezel),
-            C::Bookmark => self.run_player_shortcut(App::bookmark_with_bezel),
+            C::Bookmark => self.run_player_shortcut(App::favorite_scene_with_bezel),
             C::Favorite => self.run_player_shortcut(App::toggle_favorite_current),
             C::Scenes => self.detect_scenes(),
             C::Chapters => self.show_chapters(),
+            C::AddChapter => self.add_chapter_here(),
             C::NextVideo => self.run_player_shortcut(|app| {
                 app.open_sibling(1);
             }),

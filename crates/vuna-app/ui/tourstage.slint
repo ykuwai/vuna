@@ -129,8 +129,6 @@ export component Stage inherits Rectangle {
         : 0.34 + root.u * 0.03 + (root.step == 3 ? 0.05 : 0);
     property <float> sway: root.paused ? 0.2 : sin(root.clock / 45 * 1deg);
     // Bookmark and star (scene 3).
-    property <float> starred: root.step == 3 ? Motion.span(root.u, 0.42, 0.43) : root.step > 3 ? 1 : 0;
-    property <float> star-pop: root.step == 3 ? Motion.span(root.u, 0.42, 0.56) : 1;
     property <float> marked: root.step == 3 ? Motion.span(root.u, 0.66, 0.8) : root.step > 3 ? 1 : 0;
     property <float> mark-at: 0.46;
 
@@ -324,20 +322,7 @@ export component Stage inherits Rectangle {
                     background: @linear-gradient(90deg, Theme.accent.transparentize(100%) 0%, Theme.accent.mix(Theme.over-fg, 50%) 50%, Theme.accent.transparentize(100%) 100%);
                     opacity: 0.8;
                 }
-                // Chapter dots; the starred one turns yellow with a pop.
-                for c[i] in root.cuts: Rectangle {
-                    property <float> shown: Motion.span(root.sweep, c, c + 0.05);
-                    property <bool> star: i == 2 && root.starred > 0;
-                    property <length> d: (self.star ? 6px : 4px) * (self.star ? Motion.back(root.star-pop) : 1);
-                    x: parent.width * c - self.d / 2;
-                    y: -4px - self.d;
-                    width: self.d;
-                    height: self.d;
-                    border-radius: self.d / 2;
-                    opacity: self.shown;
-                    background: self.star ? Theme.star : Theme.over-dot;
-                }
-                // A bookmark dropped with b (scene 3): falls onto the bar.
+                // A favorite scene marked with b (scene 3): a yellow star falls onto the bar.
                 Rectangle {
                     property <float> fall: Motion.back(root.marked);
                     x: parent.width * root.mark-at - 3.5px;
@@ -346,7 +331,7 @@ export component Stage inherits Rectangle {
                     height: 7px;
                     border-radius: 3.5px;
                     opacity: min(1, root.marked * 4);
-                    background: Theme.accent;
+                    background: Theme.star;
                 }
                 // Knob.
                 Rectangle {
@@ -519,7 +504,6 @@ export component Stage inherits Rectangle {
             }
             for c[i] in root.cuts: Rectangle {
                 property <float> enter: Motion.out(Motion.span(root.sweep, c + 0.02, c + 0.1));
-                property <bool> star: i == 2 && root.starred > 0;
                 x: 8px + (1 - self.enter) * 10px;
                 y: 60px + i * 26px;
                 width: parent.width - 16px;
@@ -527,17 +511,16 @@ export component Stage inherits Rectangle {
                 border-radius: 5px;
                 opacity: self.enter;
                 background: i == 2 && root.step == 3 && root.u > 0.26 && root.u < 0.5 ? Theme.hover-fill : transparent;
-                Image {
+                Text {
                     x: 6px;
-                    width: 11px;
-                    height: 11px;
-                    transform-scale: parent.star ? Motion.back(root.star-pop) : 1;
-                    source: parent.star || (i == 2 && root.step == 3 && root.u > 0.32) ? Icons.star : Icons.bookmark-outline;
-                    colorize: parent.star ? Theme.star-ink : i == 2 && root.step == 3 && root.u > 0.32 ? Theme.star-hint : Theme.mark;
+                    text: i + 1;
+                    color: Theme.text-muted;
+                    font-size: 8px;
+                    vertical-alignment: center;
                 }
                 Text {
                     x: 24px;
-                    text: @tr("Scene {}", i + 1);
+                    text: @tr("Chapter {}", i + 1);
                     color: Theme.text;
                     font-size: 9px;
                     vertical-alignment: center;
@@ -550,7 +533,7 @@ export component Stage inherits Rectangle {
                     vertical-alignment: center;
                 }
             }
-            // The bookmark added with b.
+            // The favorite scene added with b.
             Rectangle {
                 property <float> enter: Motion.out(Motion.span(root.marked, 0.3, 1));
                 x: 8px;
@@ -562,12 +545,12 @@ export component Stage inherits Rectangle {
                     x: 6px;
                     width: 11px;
                     height: 11px;
-                    source: Icons.bookmark;
-                    colorize: Theme.accent-ink;
+                    source: Icons.star;
+                    colorize: Theme.star-ink;
                 }
                 Text {
                     x: 24px;
-                    text: @tr("Bookmark");
+                    text: @tr("Favorite scene");
                     color: Theme.text;
                     font-size: 9px;
                     vertical-alignment: center;

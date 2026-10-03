@@ -258,8 +258,29 @@ CREATE TABLE photo_hash (
 );
 ";
 
+/// Favorite scenes are their own list, apart from the chapters (the `bookmark` table). Until now a
+/// chapter could be starred (`bookmark.favorite`), which mixed the two; each starred chapter gets
+/// a favorite scene at the same time with the same title and note, and stays a chapter that a new
+/// scene scan does not remove (a starred scene row becomes a user row). `bookmark.favorite` is no
+/// longer read or written: it is zero from here on.
+pub(crate) const V16: &str = "
+CREATE TABLE favorite_scene (
+    id         INTEGER PRIMARY KEY,
+    media      TEXT NOT NULL REFERENCES media(id) ON DELETE CASCADE,
+    time       REAL NOT NULL,
+    title      TEXT,
+    note       TEXT,
+    created_at INTEGER NOT NULL
+);
+CREATE INDEX favorite_scene_media_time ON favorite_scene(media, time);
+INSERT INTO favorite_scene (media, time, title, note, created_at)
+    SELECT media, time, title, note, created_at FROM bookmark WHERE favorite = 1 ORDER BY id;
+UPDATE bookmark SET kind = 'user' WHERE favorite = 1 AND kind = 'scene';
+UPDATE bookmark SET favorite = 0 WHERE favorite = 1;
+";
+
 pub(crate) const MIGRATIONS: &[&str] = &[
-    V1, V2, V3, V4, V5, V6, V7, V8, V9, V10, V11, V12, V13, V14, V15,
+    V1, V2, V3, V4, V5, V6, V7, V8, V9, V10, V11, V12, V13, V14, V15, V16,
 ];
 
 /// The schema version this build writes.

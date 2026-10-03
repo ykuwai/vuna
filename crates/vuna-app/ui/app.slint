@@ -94,6 +94,7 @@ export component AppWindow inherits Window {
     in property <string> time-text;        // "0:26 / 1:00"
     in property <string> chapter-title;    // current chapter, may be empty
     in property <[Segment]> segments: [{ start: 0, end: 1 }];
+    in property <[float]> favorite-marks;    // favorite scenes on the seek bar, 0..1
     in property <float> volume: 100;
     in property <bool> muted;
     in property <bool> has-subtitles;
@@ -161,6 +162,7 @@ export component AppWindow inherits Window {
     in property <int> panel-current: -1;
     in property <int> panel-reveal;
     in property <[PanelItem]> panel-chapters;
+    in property <[PanelItem]> panel-favorites;
     // The chapter rows in sight (for making their start frames first).
     out property <int> panel-first-row: side-panel.first-row;
     out property <int> panel-last-row: side-panel.last-row;
@@ -519,7 +521,8 @@ export component AppWindow inherits Window {
     in property <int> panel-edit-index: -1;
     callback panel-rename(int, string, string);   // mode, row id, name
     callback panel-remove <=> side-panel.remove;
-    callback panel-star <=> side-panel.star;
+    callback panel-move <=> side-panel.move-here;   // chapter row id
+    callback panel-add <=> side-panel.add-here;     // list (1 chapters, 3 favorite scenes)
     callback detect-scenes <=> side-panel.detect-scenes;
     in property <string> scene-status;
     in property <bool> scenes-done;   // scene detection already ran on the visible video
@@ -871,6 +874,7 @@ export component AppWindow inherits Window {
         time-text: root.time-text;
         chapter-title: root.chapter-title;
         segments: root.segments;
+        favorite-marks: root.favorite-marks;
         volume: root.volume;
         muted: root.muted;
         has-subtitles: root.has-subtitles;
@@ -960,7 +964,12 @@ export component AppWindow inherits Window {
         current-row: root.panel-current;
         reveal: root.panel-reveal;
         chapters: root.panel-chapters;
+        favorites: root.panel-favorites;
         queue: root.panel-queue;
+        switch(list) => {
+            root.panel-tab = list;
+            keys.focus();
+        }
         pick(tab, index) => {
             root.panel-pick(tab, index);
             keys.focus();

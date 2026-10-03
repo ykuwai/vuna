@@ -112,6 +112,8 @@ pub enum PanelList {
     Folder,
     Chapters,
     Queue,
+    /// The scenes the user marked in the video, beside its chapters.
+    FavoriteScenes,
 }
 
 impl PanelList {
@@ -120,6 +122,7 @@ impl PanelList {
             0 => Some(PanelList::Folder),
             1 => Some(PanelList::Chapters),
             2 => Some(PanelList::Queue),
+            3 => Some(PanelList::FavoriteScenes),
             _ => None,
         }
     }
@@ -129,6 +132,7 @@ impl PanelList {
             PanelList::Folder => 0,
             PanelList::Chapters => 1,
             PanelList::Queue => 2,
+            PanelList::FavoriteScenes => 3,
         }
     }
 }
@@ -315,10 +319,10 @@ mod tests {
 
     #[test]
     fn panel_lists_settings_pages_and_edges_round_trip() {
-        for n in 0..3 {
+        for n in 0..4 {
             assert_eq!(PanelList::from_i32(n).map(PanelList::to_i32), Some(n));
         }
-        assert_eq!(PanelList::from_i32(3), None);
+        assert_eq!(PanelList::from_i32(4), None);
         for n in 0..4 {
             assert_eq!(SettingsPage::from_i32(n).map(SettingsPage::to_i32), Some(n));
         }
