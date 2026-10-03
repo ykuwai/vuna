@@ -10,6 +10,7 @@
 // what was clicked.
 
 import { Theme } from "theme.slint";
+import { ListKeys, PopupSurface, SortOptionRow } from "menuparts.slint";
 import { Icon, Icons } from "icons.slint";
 import { Chip } from "buttons.slint";
 import { Scrollbar } from "scrollbar.slint";
@@ -472,7 +473,7 @@ component FolderRow inherits Rectangle {
     }
 }
 
-component FilterPanel inherits Rectangle {
+component FilterPanel inherits PopupSurface {
     // Height the popover may take (the window's remaining height).
     in property <length> limit-height;
     // Below this width the names of the groups go above their choices.
@@ -483,12 +484,7 @@ component FilterPanel inherits Rectangle {
     property <length> footer-h: 30px;
     property <length> body-h: min(col.preferred-height, root.limit-height - 34px - self.footer-h);
     height: root.body-h + 34px + root.footer-h;
-    border-radius: Theme.radius-popup;
     background: Theme.surface;
-    border-width: 1px;
-    border-color: Theme.menu-border;
-    drop-shadow-blur: Theme.shadow-blur-menu;
-    drop-shadow-color: Theme.shadow;
 
     // Takes clicks on the popover's own background, and the keys while it is open: Esc closes it.
     panel-fs := FocusScope {
@@ -712,72 +708,31 @@ component FilterPanel inherits Rectangle {
 }
 
 // The sort menu: one FocusScope, so ↑ ↓ move, Enter picks and Esc closes.
-component SortMenu inherits Rectangle {
-    property <int> cur: FilterState.sort;
+component SortMenu inherits PopupSurface {
     width: 240px;
     height: FilterState.sort-count * 36px + 12px;
-    border-radius: Theme.radius-popup;
     background: Theme.surface;
-    border-width: 1px;
-    border-color: Theme.menu-border;
-    drop-shadow-blur: Theme.shadow-blur-menu;
-    drop-shadow-color: Theme.shadow;
 
-    menu-fs := FocusScope {
-        init => {
-            self.focus();
+    keys := ListKeys {
+        count: FilterState.sort-count;
+        cur: FilterState.sort;
+        pick(i) => {
+            FilterState.set-sort(i);
+            FilterState.close-all();
         }
-        key-pressed(e) => {
-            if e.text == Key.Escape {
-                FilterState.close-all();
-                return accept;
-            } else if e.text == Key.DownArrow {
-                root.cur = min(FilterState.sort-count - 1, root.cur + 1);
-                return accept;
-            } else if e.text == Key.UpArrow {
-                root.cur = max(0, root.cur - 1);
-                return accept;
-            } else if e.text == Key.Return || e.text == " " {
-                FilterState.set-sort(root.cur);
-                FilterState.close-all();
-                return accept;
-            }
-            reject
+        dismiss => {
+            FilterState.close-all();
         }
         TouchArea { }
         VerticalLayout {
             padding: 6px;
-            for i in FilterState.sort-count: Rectangle {
-                height: 36px;
-                border-radius: Theme.radius-control;
-                background: i == root.cur ? Theme.hover-fill : ta.has-hover ? Theme.hover-soft : transparent;
-                HorizontalLayout {
-                    padding-left: 10px;
-                    padding-right: 14px;
-                    spacing: Theme.gap-l;
-                    Icon {
-                        source: Icons.check;
-                        size: 18px;
-                        y: (parent.height - 18px) / 2;
-                        colorize: Theme.accent-ink;
-                        opacity: i == FilterState.sort ? 1 : 0;
-                    }
-                    Text {
-                        horizontal-stretch: 1;
-                        text: FilterState.sort-label(i);
-                        color: Theme.text;
-                        font-size: Theme.font-label;
-                        vertical-alignment: center;
-                    }
-                }
-                ta := TouchArea {
-                    mouse-cursor: MouseCursor.pointer;
-                    accessible-role: button;
-                    accessible-label: FilterState.sort-label(i);
-                    clicked => {
-                        FilterState.set-sort(i);
-                        FilterState.close-all();
-                    }
+            for i in FilterState.sort-count: SortOptionRow {
+                text: FilterState.sort-label(i);
+                selected: i == FilterState.sort;
+                highlighted: i == keys.cur;
+                clicked => {
+                    FilterState.set-sort(i);
+                    FilterState.close-all();
                 }
             }
         }

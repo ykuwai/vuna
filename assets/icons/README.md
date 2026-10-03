@@ -4,13 +4,13 @@
 `@material-symbols/svg-400@0.47.5`. Licensed under the Apache License 2.0 (compatible with GPL-3.0).
 `*-fill.svg` is the filled variant. Only the icons vuna uses are vendored here.
 
-`fit-screen.svg` and `open-in-full.svg` are Material Symbols Rounded 400 (`fit_screen`, `open_in_full`) from the same package. `actual-size.svg` (the photo viewer's "1:1") is drawn for vuna from the "1" of `1x_mobiledata` and two dots, in the same style and licence.
+`fit-screen.svg` and `open-in-full.svg` are Material Symbols Rounded 400 (`fit_screen`, `open_in_full`) from the same package.
 
 `chevron-left.svg` is `chevron-right.svg` mirrored with a transform; it is not a separate Material Symbols file.
 
 `info.svg` is drawn by hand in the same style (a ring, a stem and a dot), not taken from the package.
 
-The video editor's icons are drawn by hand in the same style and licence: `cut.svg` (scissors), `trim-start.svg` and `trim-end.svg` (a bracket with an arrow), `keyframe-prev.svg` and `keyframe-next.svg` (a chevron and a diamond), `restore-part.svg` (a bin with an up arrow), `hatch.svg` (the stripes over a removed part), `keep-only.svg` (a filled block between two outlined ones) and `invert.svg` (the same with filled and outlined swapped). `redo.svg` is `undo.svg` mirrored with a transform.
+The video editor's icons are drawn by hand in the same style and licence: `cut.svg` (scissors), `trim-start.svg` and `trim-end.svg` (a bracket with an arrow), `keyframe-prev.svg` and `keyframe-next.svg` (a chevron and a diamond), `hatch.svg` (the stripes over a removed part), `keep-only.svg` (a filled block between two outlined ones) and `invert.svg` (the same with filled and outlined swapped). `redo.svg` is `undo.svg` mirrored with a transform.
 
 The photo editor's icons are drawn by hand in the same style and licence: `crop.svg` (two corners), `rotate-left.svg` and `rotate-right.svg` (an arc with an arrow), `flip.svg` and `flip-vertical.svg` (a triangle and its mirror image across a dashed line), `compare.svg` (a frame half filled), `auto-fix.svg` (a wand and sparks), `swap-aspect.svg` (a tall and a wide frame), `reset.svg` (a circle back to its start).
 

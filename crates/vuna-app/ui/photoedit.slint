@@ -6,7 +6,9 @@
 // only draws what `PhotoEditState` says and sends the pointer and the buttons back. The crop
 // frame travels as fractions of the picture shown, so no layout arithmetic is shared.
 
+import { SmallHeading } from "pageparts.slint";
 import { Theme, Ease } from "theme.slint";
+import { PopupSurface } from "menuparts.slint";
 import { Icon, Icons } from "icons.slint";
 import { ClickArea, Chip, PillButton, PillKind, RoundIconButton } from "buttons.slint";
 import { Tip, KeyHints } from "tip.slint";
@@ -315,12 +317,6 @@ component EditSlider inherits Rectangle {
 }
 
 // A small heading of the panel.
-component PanelHeading inherits Text {
-    color: Theme.text-muted;
-    font-size: Theme.font-small;
-    font-weight: 600;
-}
-
 // A field for one side of a custom ratio.
 component RatioField inherits Rectangle {
     in-out property <string> text;
@@ -367,7 +363,7 @@ component CropPanel inherits VerticalLayout {
     padding: 16px;
 
     HorizontalLayout {
-        PanelHeading {
+        SmallHeading {
             horizontal-stretch: 1;
             text: @tr("Aspect ratio");
             vertical-alignment: center;
@@ -456,7 +452,7 @@ component CropPanel inherits VerticalLayout {
         }
     }
 
-    PanelHeading {
+    SmallHeading {
         text: @tr("Rotate and flip");
     }
     HorizontalLayout {
@@ -677,49 +673,6 @@ component Question inherits Rectangle {
                 }
             }
         }
-    }
-}
-
-// The button of the viewer's bar that opens the editor: a pencil and its name, on a plate like the
-// bar's others.
-export component EditEntryButton inherits Rectangle {
-    in property <string> key;
-    callback clicked;
-    out property <bool> hovered: ta.has-hover;
-    width: row.preferred-width + 28px;
-    height: 40px;
-    border-radius: self.height / 2;
-    background: ta.pressed ? Theme.over-pressed : ta.has-hover ? Theme.over-hover : Theme.over-plate;
-    animate background { duration: Theme.quick; }
-    row := HorizontalLayout {
-        alignment: center;
-        spacing: Theme.gap-s;
-        Icon {
-            source: Icons.edit;
-            size: 20px;
-            y: (parent.height - 20px) / 2;
-            colorize: Theme.over-fg;
-        }
-        Text {
-            text: @tr("Edit");
-            color: Theme.over-fg;
-            font-size: Theme.font-body;
-            font-weight: 500;
-            vertical-alignment: center;
-        }
-    }
-    ta := ClickArea {
-        accessible-role: button;
-        accessible-label: @tr("Edit");
-        clicked => {
-            root.clicked();
-        }
-    }
-    Tip {
-        hover: ta.has-hover;
-        pressed: ta.pressed;
-        text: @tr("Edit this photo");
-        key: root.key;
     }
 }
 
@@ -1195,18 +1148,12 @@ export component PhotoEditor inherits Rectangle {
             PhotoEditState.save-menu-open = false;
         }
     }
-    if PhotoEditState.save-menu-open: Rectangle {
+    if PhotoEditState.save-menu-open: PopupSurface {
         x: root.canvas-width - self.width - 12px;
         y: 56px;
         width: 300px;
         height: menu-col.preferred-height;
-        border-radius: Theme.radius-popup;
-        background: Theme.menu;
-        border-width: 1px;
-        border-color: Theme.menu-border;
-        drop-shadow-blur: Theme.shadow-blur-menu;
         drop-shadow-offset-y: 6px;
-        drop-shadow-color: Theme.shadow;
         TouchArea { }
         menu-col := VerticalLayout {
             padding: 6px;

@@ -7,6 +7,7 @@
 // this file only draws them and forwards the keys.
 
 import { Theme, Ease } from "theme.slint";
+import { PopupSurface } from "menuparts.slint";
 import { Icon, Icons } from "icons.slint";
 import { Scrollbar } from "scrollbar.slint";
 
@@ -233,19 +234,15 @@ export component CommandPalette inherits Rectangle {
         root.reveal();
     }
 
-    panel := Rectangle {
+    panel := PopupSurface {
         width: min(640px, root.width - 32px);
         x: (root.width - self.width) / 2;
         y: (root.shown ? 0px : -8px) + (root.height > 560px ? 88px : 44px);
         animate y { duration: Theme.quick; easing: Ease.decelerate; }
         height: 54px + 1px + root.list-height;
-        border-radius: Theme.radius-popup;
         background: Theme.surface;
-        border-width: 1px;
-        border-color: Theme.menu-border;
         drop-shadow-blur: 40px;
         drop-shadow-offset-y: 12px;
-        drop-shadow-color: Theme.shadow;
         clip: true;
         // A click on the panel is not a click outside it.
         TouchArea { }

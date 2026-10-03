@@ -1,0 +1,165 @@
+// The pieces popups and menus are made of: the surface they float on, the rows that list a
+// choice with a tick beside the current one, and the keys that move through such a list.
+
+import { Theme } from "theme.slint";
+import { Icon, Icons } from "icons.slint";
+import { ClickArea } from "buttons.slint";
+
+// A floating surface: rounded, bordered and shadowed, over whatever is behind it. Callers set the
+// size and place, and override what differs (the colour, the radius, a larger shadow).
+export component PopupSurface inherits Rectangle {
+    border-radius: Theme.radius-popup;
+    background: Theme.menu;
+    border-width: 1px;
+    border-color: Theme.menu-border;
+    drop-shadow-blur: Theme.shadow-blur-menu;
+    drop-shadow-color: Theme.shadow;
+}
+
+// A row of a light popup: a tick when it is the current choice, its name, and optionally a
+// small icon after it.
+export component CheckRow inherits Rectangle {
+    in property <string> text;
+    in property <bool> selected;
+    in property <image> icon;
+    callback clicked <=> ta.clicked;
+    height: 34px;
+    border-radius: Theme.radius-small;
+    background: ta.has-hover ? Theme.hover-fill : transparent;
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: Theme.pad-control;
+        spacing: Theme.gap-m;
+        Icon {
+            source: Icons.check;
+            size: 16px;
+            y: (parent.height - 16px) / 2;
+            colorize: Theme.accent-ink;
+            opacity: root.selected ? 1 : 0;
+        }
+        Text {
+            text: root.text;
+            color: Theme.text;
+            font-size: Theme.font-label;
+            font-weight: root.selected ? 600 : 400;
+            vertical-alignment: center;
+        }
+        if root.icon.width > 0: Icon {
+            source: root.icon;
+            size: 16px;
+            y: (parent.height - 16px) / 2;
+            colorize: Theme.text-muted;
+        }
+    }
+    ta := ClickArea {
+        accessible-role: button;
+        accessible-label: root.text;
+    }
+}
+
+// A row of a dark menu over video: a tick when it is the current choice, and its name.
+export component OverCheckRow inherits Rectangle {
+    in property <string> text;
+    in property <bool> selected;
+    callback clicked <=> ta.clicked;
+    height: 36px;
+    border-radius: Theme.radius-control;
+    background: ta.has-hover ? Theme.over-row-hover : transparent;
+    animate background { duration: Theme.quick; }
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: Theme.pad-control;
+        spacing: Theme.gap-l;
+        Rectangle {
+            width: 20px;
+            Icon {
+                visible: root.selected;
+                source: Icons.check;
+                size: 18px;
+                colorize: Theme.accent;
+            }
+        }
+        Text {
+            horizontal-stretch: 1;
+            text: root.text;
+            color: root.selected ? Theme.over-text : Theme.over-text-soft;
+            font-weight: root.selected ? 600 : 400;
+            font-size: Theme.font-label;
+            vertical-alignment: center;
+            overflow: elide;
+        }
+    }
+    ta := ClickArea { }
+}
+
+// A row of the sort menus: a tick, the name and, when `arrow` is set, the way the order runs.
+// `highlighted` is the row the keys stand on.
+export component SortOptionRow inherits Rectangle {
+    in property <string> text;
+    in property <bool> selected;
+    in property <bool> highlighted;
+    in property <image> arrow;
+    callback clicked <=> ta.clicked;
+    height: 36px;
+    border-radius: Theme.radius-control;
+    background: root.highlighted ? Theme.hover-fill : ta.has-hover ? Theme.hover-soft : transparent;
+    HorizontalLayout {
+        padding-left: 10px;
+        padding-right: 14px;
+        spacing: Theme.gap-l;
+        Icon {
+            source: Icons.check;
+            size: 18px;
+            y: (parent.height - 18px) / 2;
+            colorize: Theme.accent-ink;
+            opacity: root.selected ? 1 : 0;
+        }
+        Text {
+            horizontal-stretch: 1;
+            text: root.text;
+            color: Theme.text;
+            font-size: Theme.font-label;
+            font-weight: root.selected ? 600 : 400;
+            vertical-alignment: center;
+        }
+        if root.arrow.width > 0: Icon {
+            source: root.arrow;
+            size: 16px;
+            y: (parent.height - 16px) / 2;
+            colorize: Theme.accent-ink;
+            opacity: root.selected ? 1 : 0;
+        }
+    }
+    ta := ClickArea {
+        accessible-role: button;
+        accessible-label: root.text;
+    }
+}
+
+// Takes the keys of a list popup once it is shown: the arrows move `cur` through `count` rows,
+// Enter or Space picks it, and Escape asks to close.
+export component ListKeys inherits FocusScope {
+    in property <int> count;
+    in-out property <int> cur;
+    callback pick(int);
+    callback dismiss;
+    init => {
+        self.focus();
+    }
+    key-pressed(e) => {
+        if e.text == Key.Escape {
+            root.dismiss();
+            return accept;
+        } else if e.text == Key.DownArrow {
+            root.cur = min(root.count - 1, root.cur + 1);
+            return accept;
+        } else if e.text == Key.UpArrow {
+            root.cur = max(0, root.cur - 1);
+            return accept;
+        } else if e.text == Key.Return || e.text == " " {
+            root.pick(root.cur);
+            return accept;
+        }
+        reject
+    }
+}
