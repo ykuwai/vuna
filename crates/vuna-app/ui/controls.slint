@@ -115,13 +115,16 @@ export component VolumeControl inherits HorizontalLayout {
     }
 
     slider := Rectangle {
-        width: root.open ? 72px : 0px;
+        // The track starts 2px in, so the slider sits close to the speaker; the knob at the ends
+        // reaches 6px past the track, and the pill keeps as much room on the right as the
+        // speaker has on its left (12px past the knob). Clipped only while it opens or closes.
+        width: root.open ? 80px : 0px;
         animate width { duration: Theme.hover; easing: Ease.standard; }
         height: 40px;
-        clip: true;
+        clip: self.width < 79px;
 
         Rectangle {
-            x: 6px;
+            x: 2px;
             width: 60px;
             height: 3px;
             border-radius: self.height / 2;
@@ -143,11 +146,11 @@ export component VolumeControl inherits HorizontalLayout {
         slider-ta := TouchArea {
             mouse-cursor: MouseCursor.pointer;
             moved => {
-                root.set-volume(clamp((self.mouse-x - 6px) / 60px, 0, 1) * 100);
+                root.set-volume(clamp((self.mouse-x - 2px) / 60px, 0, 1) * 100);
             }
             pointer-event(e) => {
                 if e.kind == PointerEventKind.down {
-                    root.set-volume(clamp((self.mouse-x - 6px) / 60px, 0, 1) * 100);
+                    root.set-volume(clamp((self.mouse-x - 2px) / 60px, 0, 1) * 100);
                 }
             }
             scroll-event(e) => {

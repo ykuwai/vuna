@@ -40,12 +40,12 @@ pub struct Waits {
 }
 
 impl EndStop {
-    /// The choices in the order Settings lists them.
+    /// The choices in the order Settings lists them: by how long they hold, the shortest first.
     pub const ALL: [EndStop; 4] = [
+        EndStop::Off,
+        EndStop::Short,
         EndStop::Standard,
         EndStop::Slow,
-        EndStop::Short,
-        EndStop::Off,
     ];
 
     /// What the setting means; an unknown name is the default.
@@ -150,16 +150,26 @@ pub enum Hint {
     Ready,
 }
 
+/// Whether a forward press comes from a key that is still down: it came from the keyboard and
+/// either carries the repeat flag or no key has gone up since the press before (`ups` is the
+/// window's count of releases, `mark` the count when that press was taken). Clicks on the skip
+/// buttons are never held.
+pub fn key_still_down(keyboard: bool, repeat: bool, ups: i32, mark: i32) -> bool {
+    keyboard && (repeat || ups == mark)
+}
+
 /// `since_hold` is the time since the video was stopped at its end, `since_press` the time since
-/// the last forward press (or since the hold began when there was none). A key-repeat event
-/// never moves on, and neither does a press that comes before both waits are over.
+/// the last forward press (or since the hold began when there was none). `held` is true when the
+/// key has not gone up since the press before (a key-repeat event, or a platform that does not
+/// flag repeats): only a press the key was let go for moves on, and only once both waits are
+/// over, so holding the key down never goes on however long the wait is.
 pub fn forward_press(
     waits: Waits,
     since_hold: Duration,
     since_press: Duration,
-    repeat: bool,
+    held: bool,
 ) -> Press {
-    if !repeat && since_hold >= waits.hold && since_press >= waits.gap {
+    if !held && since_hold >= waits.hold && since_press >= waits.gap {
         Press::Next
     } else {
         Press::Hold
@@ -338,8 +348,90 @@ mod tests {
     }
 
     #[test]
-    fn key_repeat_never_moves_on() {
+    fn a_key_held_down_never_moves_on() {
         assert_eq!(forward_press(STD, ms(9000), ms(9000), true), Press::Hold);
+    }
+
+    /// A held key: one press, then repeats every 33 ms after a delay, for ten seconds, with the
+    /// key never going up. Whatever the repeat flag says, nothing goes on.
+    #[test]
+    fn holding_the_key_for_a_long_time_never_goes_on() {
+        let mut last = 0u64;
+        for t in (0..10_000u64).step_by(33) {
+            let held = t > 0;
+            let p = forward_press(STD, ms(t), ms(t - last), held);
+            assert_eq!(p, Press::Hold, "at {t} ms");
+            last = t;
+        }
+    }
+
+    /// The whole gate, as the app runs it: a press, repeats with the key down, a release and a
+    /// new press. Returns the time (ms after the hold began) of the press that went on.
+    fn gate(waits: Waits, events: &[(u64, bool)], flag_repeats: bool) -> Option<u64> {
+        // `(time, is_release)`; the first event is the press that began the hold.
+        let (mut ups, mut mark, mut last) = (0, 0, 0u64);
+        for &(t, release) in events {
+            if release {
+                ups += 1;
+                continue;
+            }
+            let down = key_still_down(true, flag_repeats && t > last && ups == mark, ups, mark);
+            let went = forward_press(waits, ms(t), ms(t - last), down) == Press::Next;
+            mark = ups;
+            if went {
+                return Some(t);
+            }
+            last = t;
+        }
+        None
+    }
+
+    #[test]
+    fn the_gate_holds_through_a_long_key_hold_with_or_without_the_repeat_flag() {
+        let mut ev = vec![(0, false)];
+        ev.extend((1..300).map(|i| (500 + i * 33, false)));
+        assert_eq!(gate(STD, &ev, true), None);
+        assert_eq!(gate(STD, &ev, false), None);
+    }
+
+    #[test]
+    fn the_gate_needs_a_release_and_a_new_press_after_the_waits() {
+        // Let go and pressed again too early.
+        assert_eq!(
+            gate(STD, &[(0, false), (500, true), (900, false)], false),
+            None
+        );
+        // Held past the hold time, then let go and pressed: goes on at the new press.
+        let mut ev = vec![(0, false)];
+        ev.extend((1..150).map(|i| (500 + i * 33, false)));
+        ev.push((5600, true));
+        ev.push((5700, false));
+        // The repeats kept the gap young, so the first new press still holds...
+        assert_eq!(gate(STD, &ev, true), None);
+        // ...and one after a quiet moment goes on.
+        ev.push((5800, true));
+        ev.push((7500, false));
+        assert_eq!(gate(STD, &ev, true), Some(7500));
+        // A tap after the hold time with nothing before it goes on.
+        assert_eq!(
+            gate(STD, &[(0, false), (100, true), (2600, false)], false),
+            Some(2600)
+        );
+    }
+
+    #[test]
+    fn a_click_is_never_held() {
+        assert!(!key_still_down(false, true, 3, 3));
+        assert!(key_still_down(true, false, 3, 3));
+        assert!(!key_still_down(true, false, 4, 3));
+    }
+
+    /// Let go and pressed again once the hold time is over: that goes on.
+    #[test]
+    fn a_new_press_after_the_hold_goes_on() {
+        assert_eq!(forward_press(STD, ms(2600), ms(2600), false), Press::Next);
+        // Let go too early: the press is new but the hold is not over.
+        assert_eq!(forward_press(STD, ms(900), ms(900), false), Press::Hold);
     }
 
     #[test]
