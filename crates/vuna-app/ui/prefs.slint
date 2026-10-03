@@ -490,6 +490,8 @@ export component Preferences inherits ModalSheet {
     callback set-tabs-left(bool);
     in property <int> key-feedback;           // 0 Normal, 1 Quiet, 2 None (D-097)
     callback set-key-feedback(int);
+    in property <int> end-stop;               // 0 Standard, 1 Slow, 2 Short, 3 Off (D-131)
+    callback set-end-stop(int);
     in property <int> zoom-percent: 100;
     callback zoom-step(int);
     callback zoom-reset;
@@ -849,6 +851,48 @@ export component Preferences inherits ModalSheet {
                                 toggled => {
                                     root.toggle-autoplay();
                                 }
+                            }
+
+                            Divider { }
+
+                            Heading {
+                                text: @tr("Stop at the end of a video");
+                                wrap: word-wrap;
+                            }
+                            HorizontalLayout {
+                                spacing: Theme.gap-m;
+                                alignment: start;
+                                ChipChoice {
+                                    label: @tr("Standard (2 s)");
+                                    selected: root.end-stop == 0;
+                                    picked => {
+                                        root.set-end-stop(0);
+                                    }
+                                }
+                                ChipChoice {
+                                    label: @tr("Slow (4 s)");
+                                    selected: root.end-stop == 1;
+                                    picked => {
+                                        root.set-end-stop(1);
+                                    }
+                                }
+                                ChipChoice {
+                                    label: @tr("Short (1 s)");
+                                    selected: root.end-stop == 2;
+                                    picked => {
+                                        root.set-end-stop(2);
+                                    }
+                                }
+                                ChipChoice {
+                                    label: @tr("Do not stop");
+                                    selected: root.end-stop == 3;
+                                    picked => {
+                                        root.set-end-stop(3);
+                                    }
+                                }
+                            }
+                            Note {
+                                text: @tr("When the right arrow or L reaches the end of a video, vuna stops on the last frame so it does not jump to the next video at once. Choose how long it waits before the next press goes on. A video that plays to its end still moves on by itself when autoplay is on.");
                             }
 
                             Divider { }

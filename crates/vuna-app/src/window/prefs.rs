@@ -80,6 +80,10 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>, shared: &Rc<Shared>) 
     on!(app, ui.on_set_key_feedback, |a, level| a.set_key_feedback(
         crate::feedback::KeyFeedback::from_index(level)
     ));
+    ui.set_end_stop(prefs.borrow().end_stop.to_index());
+    on!(app, ui.on_set_end_stop, |a, choice| a.set_end_stop(
+        vuna_core::seek_end::EndStop::from_index(choice)
+    ));
     ui.set_tabs_left(prefs.borrow().tabs_left);
     ui.set_tab_col_collapsed(prefs.borrow().tab_column_collapsed);
     on!(app, ui.on_set_tabs_left, |a, left| a.set_tabs_left(left));

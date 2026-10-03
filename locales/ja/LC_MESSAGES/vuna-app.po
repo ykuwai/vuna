@@ -64,8 +64,12 @@ msgid "No subtitles"
 msgstr "字幕がありません"
 
 msgctxt "Strings"
-msgid "This is the end. Press again for the next video"
-msgstr "最後です。もう一度押すと次の動画へ"
+msgid "This is the end. Wait a moment, then press again for the next video"
+msgstr "最後です。少し待ってから、もう一度押すと次の動画へ"
+
+msgctxt "Strings"
+msgid "Press again for the next video"
+msgstr "もう一度押すと次の動画へ"
 
 msgctxt "Strings"
 msgid "This is the end"
@@ -4276,3 +4280,27 @@ msgstr "別の写真を編集しています。先にその編集を保存する
 msgctxt "PhotoEditor"
 msgid "Colors are saved in sRGB."
 msgstr "色は sRGB で保存します。"
+
+msgctxt "Preferences"
+msgid "Stop at the end of a video"
+msgstr "動画の終わりで止まる"
+
+msgctxt "Preferences"
+msgid "Standard (2 s)"
+msgstr "標準（2 秒）"
+
+msgctxt "Preferences"
+msgid "Slow (4 s)"
+msgstr "ゆっくり（4 秒）"
+
+msgctxt "Preferences"
+msgid "Short (1 s)"
+msgstr "短め（1 秒）"
+
+msgctxt "Preferences"
+msgid "Do not stop"
+msgstr "止まらない"
+
+msgctxt "Preferences"
+msgid "When the right arrow or L reaches the end of a video, vuna stops on the last frame so it does not jump to the next video at once. Choose how long it waits before the next press goes on. A video that plays to its end still moves on by itself when autoplay is on."
+msgstr "右矢印や L で動画の終わりに着いたとき、すぐ次の動画へ進まないよう、最後のフレームで止めます。次へ進むまでの待ち時間を選べます。最後まで再生された動画は、自動再生がオンなら今までどおり次へ進みます。"
