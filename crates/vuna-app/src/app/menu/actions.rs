@@ -162,7 +162,11 @@ impl App {
             (MenuAction::PlayNext | MenuAction::Queue, _) => {
                 if let Some(p) = path {
                     let next = action == MenuAction::PlayNext;
-                    super::super::selection::queue_videos(&mut self.queue, &[p.clone()], next);
+                    super::super::selection::queue_videos(
+                        &mut self.queue,
+                        std::slice::from_ref(&p),
+                        next,
+                    );
                     self.ensure_thumb(&p);
                     self.note(if next {
                         strings.get_playing_next()
