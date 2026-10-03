@@ -189,7 +189,8 @@ export component Chip inherits Rectangle {
     }
 }
 
-export enum PillKind { filled, outline, ghost }
+// `over` is an outlined pill for a surface that is dark in both themes (over the video).
+export enum PillKind { filled, outline, ghost, over }
 
 // A pill with an optional icon: filled with the accent, outlined, or bare (a fill only under the
 // pointer). The size comes from `pill-height`, `pad` (the room added to the content, both sides
@@ -223,15 +224,17 @@ export component PillButton inherits Rectangle {
     callback clicked <=> ta.clicked;
     out property <bool> hovered: ta.has-hover;
     property <color> content: root.kind == PillKind.filled ? Theme.on-accent
+        : root.kind == PillKind.over ? Theme.over-text
         : !root.enabled && !root.dim-disabled ? Theme.text-muted.transparentize(60%)
         : root.muted ? Theme.text-muted : Theme.text;
     width: row.preferred-width + root.pad;
     height: root.pill-height;
     border-radius: self.height / 2;
-    border-width: root.kind == PillKind.outline ? (root.focused ? 2px : 1px) : 0px;
-    border-color: root.focused ? Theme.accent-ink : root.strong-outline ? Theme.outline-strong : Theme.outline;
+    border-width: root.kind == PillKind.outline || root.kind == PillKind.over ? (root.focused ? 2px : 1px) : 0px;
+    border-color: root.focused ? Theme.accent-ink : root.kind == PillKind.over ? Theme.over-track-lit : root.strong-outline ? Theme.outline-strong : Theme.outline;
     background: root.kind == PillKind.filled
         ? (ta.pressed ? Theme.accent-fill-pressed : ta.has-hover ? Theme.accent-fill-hover : Theme.accent-fill)
+        : root.kind == PillKind.over ? (ta.has-hover ? Theme.over-hover : transparent)
         : root.enabled && ta.has-hover ? (root.strong-hover ? Theme.hover-strong : Theme.hover-fill) : transparent;
     opacity: root.enabled || !root.dim-disabled ? 1 : 0.45;
     animate background { duration: root.animated ? Theme.quick : 0ms; }
