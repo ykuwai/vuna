@@ -53,6 +53,10 @@ export { AppMenuRow, DupeState, DupeGroupItem, DupeCopyItem, ClickIntent, ListFo
 import { Features } from "features.slint";
 export { Features } from "features.slint";
 export { OverlayVideo } from "overlayvideo.slint";
+import { VideoFailure, VideoFailureCard } from "videofailure.slint";
+export { VideoFailure } from "videofailure.slint";
+import { SavedFrame, SavedFrameNote } from "framesaved.slint";
+export { SavedFrame, FrameOptions } from "framesaved.slint";
 export { FileManager } from "filemanager.slint";
 export { HistoryUndo, Selection, TileFocus } from "selection.slint";
 export { PhotoInfoState, InfoRow } from "photoinfo.slint";
@@ -96,6 +100,8 @@ export component AppWindow inherits Window {
     in property <string> chapter-title;    // current chapter, may be empty
     in property <[Segment]> segments: [{ start: 0, end: 1 }];
     in property <[float]> favorite-marks;    // favorite scenes on the seek bar, 0..1
+    in property <float> loop-a: -1;          // the A-B repeat on the seek bar, 0..1 (-1 not set)
+    in property <float> loop-b: -1;
     in property <float> volume: 100;
     in property <bool> muted;
     in property <bool> has-subtitles;
@@ -668,6 +674,23 @@ export component AppWindow inherits Window {
         }
     }
 
+    // ---- a video that could not be opened: over the video's place, under the controls ----
+    if root.has-media && !root.photo-mode && VideoFailure.kind != 0: VideoFailureCard {
+        x: root.left-shown;
+        y: root.top-inset;
+        width: root.video-shown-width;
+        height: root.height - root.top-inset - root.edit-inset;
+        kind: VideoFailure.kind;
+        file-name: VideoFailure.file-name;
+        reveal => {
+            VideoFailure.reveal();
+            keys.focus();
+        }
+        close-tab => {
+            VideoFailure.close-tab();
+        }
+    }
+
     // ---- the photo viewer: over the video's place, under the controls of the window ----
     photo-view := PhotoViewer {
         visible: root.photo-mode;
@@ -899,6 +922,8 @@ export component AppWindow inherits Window {
         chapter-title: root.chapter-title;
         segments: root.segments;
         favorite-marks: root.favorite-marks;
+        loop-a: root.loop-a;
+        loop-b: root.loop-b;
         volume: root.volume;
         muted: root.muted;
         has-subtitles: root.has-subtitles;
@@ -1582,6 +1607,14 @@ export component AppWindow inherits Window {
         end-ring-offset-ms: root.end-ring-offset-ms;
         end-ring-seq: root.end-ring-seq;
         ai-seq: root.ai-seq;
+    }
+
+    // ---- the note after a frame was saved: it takes the click on its button ----
+    SavedFrameNote {
+        left-shown: root.left-shown;
+        panel-shown: root.panel-shown;
+        area-width: root.width;
+        area-height: root.height;
     }
 
     // ---- skip cue: chevrons and the total at the edge of the video, no input taken ----

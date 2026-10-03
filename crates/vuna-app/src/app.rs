@@ -1,6 +1,7 @@
 //! Window-level state: the open tabs and everything about the controls that isn't per video.
 
 mod actions;
+mod audio;
 mod autoplay;
 mod bookmarks;
 mod chrome;
@@ -14,6 +15,7 @@ mod flat;
 pub(crate) mod frames;
 mod hover;
 mod keyfeedback;
+mod lineup;
 mod live;
 mod memory;
 mod menu;
@@ -33,6 +35,7 @@ mod playlists;
 mod queue;
 mod rename;
 mod rename_edit;
+mod saveframe;
 pub(crate) mod scroll;
 mod search;
 pub(crate) mod selection;
@@ -115,6 +118,8 @@ pub struct App {
     jump_streak: (f64, Instant),
     /// Wakes the sync when the waits of a held video are over, so its hint can change.
     end_hint_timer: slint::Timer,
+    /// Writes the remembered volume to the settings a moment after the last change.
+    audio_timer: slint::Timer,
     pub(crate) last_key: Instant,
     /// Where the action running now came from (D-097): `Keyboard` only while `keys::handle` runs.
     pub(crate) input: crate::feedback::Input,
@@ -347,6 +352,7 @@ impl App {
             last_activity: Instant::now(),
             jump_streak: (0.0, Instant::now()),
             end_hint_timer: slint::Timer::default(),
+            audio_timer: slint::Timer::default(),
             last_key: Instant::now() - CONTROLS_TIMEOUT,
             input: Default::default(),
             last_input: Default::default(),
@@ -507,7 +513,10 @@ impl App {
             PlayerCommand::SetSpeed(_) | PlayerCommand::StepSpeed { .. } => {
                 self.change_speed(self.active, cmd)
             }
-            cmd => self.tab().apply(cmd),
+            cmd => {
+                self.remember_audio(&cmd);
+                self.tab().apply(cmd)
+            }
         }
     }
 
@@ -521,6 +530,7 @@ impl App {
         for (i, tab) in self.tabs.iter_mut().enumerate() {
             tab.set_visible(Some(i) == front);
             tab.refresh();
+            tab.update_failure();
             if tab.state_is_current() {
                 tab.waiting_at = None;
             }
@@ -782,7 +792,7 @@ impl App {
             return;
         };
         let ui = self.ui.clone();
-        player.grab_frame(move |grabbed| {
+        player.grab_frame_with(self.frame_subtitles(), move |grabbed| {
             let copied = grabbed
                 .map_err(|e| e.to_string())
                 .and_then(|f| crate::clipboard::set_image(f.width, f.height, f.rgba));
@@ -813,8 +823,34 @@ impl App {
         });
     }
 
+    /// "Show in the file manager" for a video that could not be opened: the file selected, or,
+    /// when it is gone, the nearest folder above it that is still there.
+    pub fn reveal_failed_video(&self) {
+        let Some((path, _)) = self.tab().failure.as_ref() else {
+            return;
+        };
+        self.reveal_file_or_folder(path);
+    }
+
+    /// As `reveal_failed_video`, for the overlay's video.
+    pub fn reveal_file_or_folder(&self, path: &Path) {
+        if path.exists() {
+            self.reveal(path);
+            return;
+        }
+        if let Some(dir) = path.ancestors().skip(1).find(|d| d.is_dir()) {
+            let dir = dir.to_path_buf();
+            crate::spawn::named("vuna-reveal", move || {
+                if let Err(e) = opener::open(&dir) {
+                    tracing::warn!("open {}: {e}", dir.display());
+                }
+            });
+        }
+    }
+
     /// Before quitting: save every tab, stop a running export.
     pub fn shutdown(&mut self) {
+        self.flush_audio();
         self.save_position(true);
         self.video_edit_stop();
     }

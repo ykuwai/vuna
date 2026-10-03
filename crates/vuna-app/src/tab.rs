@@ -26,6 +26,8 @@ pub struct Tab {
     /// Last snapshot of `player.state()`, refreshed on the UI thread. While the tab sleeps or
     /// wakes, it keeps showing how the tab was left.
     pub state: PlayerState,
+    /// The A-B repeat and the delays, kept with `state`.
+    pub sync: vuna_core::sync::SyncInfo,
     /// Set while the file is being loaded again after sleeping.
     waking: Option<sleep::Waking>,
     /// Commands given while waking, run once the file is back.
@@ -94,6 +96,9 @@ pub struct Tab {
     /// The tab shows photos instead of a video (D-119): the folder's list, the place in it, the
     /// zoom. Such a tab has no mpv and nothing of a video's state; `path` is the photo on screen.
     pub photo: Option<Box<crate::viewer::Session>>,
+    /// mpv could not open the file it was given, and which kind of trouble it was. The path is
+    /// the file it is about, so a later open of another file leaves it behind.
+    pub failure: Option<(PathBuf, crate::failure::Kind)>,
 }
 
 impl Drop for Tab {
@@ -223,6 +228,7 @@ impl Tab {
             ui,
             dirty,
             state: PlayerState::default(),
+            sync: Default::default(),
             waking: None,
             queued: RefCell::default(),
             added_subtitles: Vec::new(),
@@ -256,6 +262,7 @@ impl Tab {
             autoplay_pending: false,
             source_gone: None,
             photo: None,
+            failure: None,
         }
     }
 
@@ -518,6 +525,7 @@ impl Tab {
         // A new file replaces the one being brought back.
         self.waking = None;
         self.queued.borrow_mut().clear();
+        self.failure = None;
         self.source_gone = None;
     }
 
@@ -642,7 +650,13 @@ impl Tab {
 /// refresh.
 fn new_player(ui: &slint::Weak<AppWindow>, dirty: &Arc<AtomicBool>) -> Result<Player, String> {
     let (ui, dirty) = (ui.clone(), dirty.clone());
-    Player::new(move || crate::app::notify::tick_if_clean(&dirty, &ui)).map_err(|e| e.to_string())
+    let player = Player::new(move || crate::app::notify::tick_if_clean(&dirty, &ui))
+        .map_err(|e| e.to_string())?;
+    // Every new video starts at the volume the person left (a waking tab sets its own after).
+    let audio = crate::audio_memory::current();
+    player.apply(PlayerCommand::SetVolume(audio.volume));
+    player.apply(PlayerCommand::SetMute(audio.muted));
+    Ok(player)
 }
 
 /// A chapter that starts within this many seconds of the beginning is the first chapter.

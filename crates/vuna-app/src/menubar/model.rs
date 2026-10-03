@@ -88,6 +88,16 @@ menu_items! {
     ThumbLarger, "view-thumbs-larger", Command::Thumbs(1);
     ThumbSmaller, "view-thumbs-smaller", Command::Thumbs(-1);
     ThumbUsual, "view-thumbs-usual", Command::Thumbs(0);
+    SaveFrame, "file-save-frame", Command::Act(Action::SaveFrame);
+    AbLoop, "playback-ab-loop", Command::Act(Action::AbLoop);
+    AbLoopClear, "playback-ab-loop-clear", Command::Act(Action::AbLoopClear);
+    ChapterAdd, "playback-chapter-add", Command::Act(Action::ChapterAdd);
+    SubtitleEarlier, "playback-subtitle-earlier", Command::Act(Action::SubtitleDelayEarlier);
+    SubtitleLater, "playback-subtitle-later", Command::Act(Action::SubtitleDelayLater);
+    SubtitleDelayReset, "playback-subtitle-reset", Command::Act(Action::SubtitleDelayReset);
+    AudioEarlier, "playback-audio-earlier", Command::Act(Action::AudioDelayEarlier);
+    AudioLater, "playback-audio-later", Command::Act(Action::AudioDelayLater);
+    AudioDelayReset, "playback-audio-reset", Command::Act(Action::AudioDelayReset);
 }
 
 impl Id {
@@ -321,6 +331,7 @@ pub fn menus() -> Vec<Menu> {
                 E(Id::CloseTab),
                 E(Id::CloseWindow),
                 S,
+                E(Id::SaveFrame),
                 E(Id::Reveal),
             ],
         ),
@@ -381,8 +392,19 @@ pub fn menus() -> Vec<Menu> {
                 E(Id::Faster),
                 E(Id::NormalSpeed),
                 S,
+                E(Id::AbLoop),
+                E(Id::AbLoopClear),
+                E(Id::ChapterAdd),
+                S,
                 E(Id::Mute),
                 E(Id::Subtitles),
+                E(Id::SubtitleEarlier),
+                E(Id::SubtitleLater),
+                E(Id::SubtitleDelayReset),
+                S,
+                E(Id::AudioEarlier),
+                E(Id::AudioLater),
+                E(Id::AudioDelayReset),
             ],
         ),
         menu(

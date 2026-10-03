@@ -22,6 +22,7 @@ import { OverlayVideo } from "overlayvideo.slint";
 import { SeekBar } from "seekbar.slint";
 import { VolumeControl } from "controls.slint";
 import { FileManager } from "filemanager.slint";
+import { VideoFailureCard } from "videofailure.slint";
 
 export { PhotoRow }
 
@@ -514,6 +515,19 @@ component PhotoView inherits Rectangle {
         source-clip-width: min(OverlayVideo.frame.width, max(1, round(self.width / 1phx)));
         source-clip-height: min(OverlayVideo.frame.height, max(1, round(self.height / 1phx)));
         image-fit: fill;
+    }
+    if PhotoState.video && OverlayVideo.fail-kind != 0: VideoFailureCard {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: parent.height;
+        kind: OverlayVideo.fail-kind;
+        file-name: OverlayVideo.fail-name;
+        can-close: false;
+        reveal => {
+            OverlayVideo.reveal-failed();
+            root.focus-keys();
+        }
     }
     // Until mpv has a picture, the poster (the photo's own image slot) lies where the video will
     // be, with nothing on it.

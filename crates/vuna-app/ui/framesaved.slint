@@ -1,0 +1,111 @@
+// The note after "Save frame as image": where the picture went, and a button that shows it in the
+// file manager. It stays a few seconds, and while the pointer is on it. Unlike the other notes
+// it takes input, so it sits low over the video, above the control bar.
+
+import { Theme, Ease } from "theme.slint";
+import { FileManager } from "filemanager.slint";
+
+export global SavedFrame {
+    // Where the picture was written (the last one).
+    in-out property <string> path;
+    // The same, shortened from the front to fit a line (the file's name is what matters).
+    in-out property <string> shown;
+    // Goes up for each new picture, which brings the note up.
+    in-out property <int> seq;
+    callback reveal(string);
+}
+
+// Settings, Playback: whether a scene copied or saved as an image has the subtitles on it.
+export global FrameOptions {
+    in-out property <bool> subtitles: true;
+    callback toggle();
+}
+
+export component SavedFrameNote inherits Rectangle {
+    // Where the video sits, so the note stays centered on it.
+    in property <length> left-shown;
+    in property <length> panel-shown;
+    in property <length> bottom-inset: 132px;
+    // The window's size.
+    in property <length> area-width;
+    in property <length> area-height;
+
+    property <bool> on: false;
+    property <int> shown-seq: SavedFrame.seq;
+    property <length> max-text: max(120px, min(560px, root.area-width - root.left-shown - root.panel-shown - 230px));
+
+    visible: self.opacity > 0;
+    opacity: self.on ? 1 : 0;
+    animate opacity { duration: self.on ? 80ms : 400ms; easing: Ease.decelerate; }
+    x: root.left-shown + (root.area-width - root.left-shown - root.panel-shown - self.width) / 2;
+    y: root.area-height - root.bottom-inset - self.height;
+    width: row.preferred-width;
+    height: 44px;
+    border-radius: self.height / 2;
+    background: Theme.over-scrim;
+
+    changed shown-seq => {
+        root.on = true;
+        timer.running = false;
+        timer.running = true;
+    }
+
+    // A press on the note must not fall through to the video (it would pause it).
+    note-ta := TouchArea {
+        enabled: root.on;
+    }
+
+    row := HorizontalLayout {
+        padding-left: 18px;
+        padding-right: 6px;
+        spacing: 12px;
+        alignment: center;
+        Text {
+            text: @tr("Saved the picture") + "  " + SavedFrame.shown;
+            color: Theme.over-fg;
+            font-size: Theme.font-body;
+            font-weight: 500;
+            vertical-alignment: center;
+            overflow: elide;
+            max-width: root.max-text;
+        }
+        VerticalLayout {
+            alignment: center;
+            Rectangle {
+                width: label.preferred-width + 28px;
+                height: 32px;
+                border-radius: self.height / 2;
+                background: reveal-ta.has-hover ? Theme.over-hover : transparent;
+                border-width: 1px;
+                border-color: Theme.over-hover;
+                label := Text {
+                    text: FileManager.reveal();
+                    color: Theme.over-fg;
+                    font-size: Theme.font-small;
+                    font-weight: 600;
+                    horizontal-alignment: center;
+                    vertical-alignment: center;
+                }
+                reveal-ta := TouchArea {
+                    mouse-cursor: MouseCursor.pointer;
+                    clicked => {
+                        SavedFrame.reveal(SavedFrame.path);
+                    }
+                }
+            }
+        }
+    }
+
+    timer := Timer {
+        interval: 7s;
+        running: false;
+        triggered => {
+            if note-ta.has-hover {
+                // The pointer is on it: it stays, and is looked at again later.
+                return;
+            }
+            root.on = false;
+            self.running = false;
+        }
+    }
+}

@@ -290,6 +290,9 @@ enum Why {
     /// E opens the video editor (phase E4) or the photo editor: new, the old cascade did nothing
     /// with it.
     Editor,
+    /// The A-B repeat, the subtitle and audio delays, adding a chapter and saving a frame are new:
+    /// the old cascade did nothing with their keys.
+    Playback,
 }
 
 /// Whether the difference between the old and the new answer is one of the deliberate ones,
@@ -344,6 +347,23 @@ fn allowed(
     if old == Class::Unhandled && matches!(new, Class::Act(Action::EditToggle | Action::PhotoEdit))
     {
         return Some(Why::Editor);
+    }
+    if old == Class::Unhandled
+        && matches!(
+            new,
+            Class::Act(
+                Action::AbLoop
+                    | Action::AbLoopClear
+                    | Action::SubtitleDelayEarlier
+                    | Action::SubtitleDelayLater
+                    | Action::AudioDelayEarlier
+                    | Action::AudioDelayLater
+                    | Action::ChapterAdd
+                    | Action::SaveFrame
+            )
+        )
+    {
+        return Some(Why::Playback);
     }
     if meta && !mac {
         // The Super key is no modifier of ours: the key does nothing (or the gates answer).

@@ -998,7 +998,8 @@ export component EditPanel inherits Rectangle {
             }
         }
         PartToggle {
-            enabled: VideoEditState.ready && VideoEditState.has-selection;
+            // With no part chosen it acts on the one under the playhead.
+            enabled: VideoEditState.ready;
             used: VideoEditState.selected-kept;
             use-part => {
                 VideoEditState.use-part();

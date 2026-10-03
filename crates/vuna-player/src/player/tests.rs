@@ -398,3 +398,163 @@ fn a_hold_that_ran_off_the_end_is_put_back_and_kept() {
     assert!(player.end_hold_times().is_some());
     assert_eq!(player.end_holds(), 1);
 }
+
+/// A directory of files that cannot be played, made for one test.
+struct BrokenFiles(std::path::PathBuf);
+
+impl BrokenFiles {
+    fn new(name: &str) -> Self {
+        let dir = std::env::temp_dir().join(format!("vuna-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).expect("temp dir");
+        Self(dir)
+    }
+
+    fn file(&self, name: &str, bytes: &[u8]) -> String {
+        let path = self.0.join(name);
+        std::fs::write(&path, bytes).expect("write");
+        path.to_string_lossy().into_owned()
+    }
+}
+
+impl Drop for BrokenFiles {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
+/// Opens `path` and waits for the failure mpv reports; `None` if none came.
+fn failure_of(player: &Player, path: &str) -> Option<LoadFailure> {
+    open(player, path, None);
+    wait_until(|| player.load_failure().is_some());
+    player.load_failure()
+}
+
+#[test]
+fn files_that_cannot_be_opened_are_reported_with_their_path() {
+    let files = BrokenFiles::new("broken");
+    // The start of an mp4 (an ftyp box), then nothing a demuxer can use.
+    let mut truncated = vec![0, 0, 0, 24];
+    truncated.extend_from_slice(b"ftypisom\0\0\x02\0isomiso2");
+    truncated.extend_from_slice(&[0, 0, 0x10, 0]);
+    truncated.extend_from_slice(b"mdat");
+    truncated.extend(std::iter::repeat_n(0x5a, 4000));
+    let garbage: Vec<u8> = (0..5000u32)
+        .map(|i| (i.wrapping_mul(2_654_435_761) >> 13) as u8)
+        .collect();
+    let missing = files.0.join("missing.mp4").to_string_lossy().into_owned();
+    let cases = [
+        ("zero", files.file("zero.mp4", b"")),
+        ("garbage", files.file("garbage.mp4", &garbage)),
+        ("truncated", files.file("truncated.mp4", &truncated)),
+        ("missing", missing),
+        ("directory", files.0.to_string_lossy().into_owned()),
+    ];
+    let player = headless_player();
+    for (name, path) in cases {
+        let failure =
+            failure_of(&player, &path).unwrap_or_else(|| panic!("{name}: no failure reported"));
+        eprintln!("{name}: code {}", failure.code);
+        assert_eq!(failure.path, path, "{name}");
+        assert!(failure.code < 0, "{name}");
+    }
+}
+
+#[test]
+fn the_ab_repeat_loops_between_its_ends_and_the_next_file_starts_plain() {
+    if !lavfi_plays() {
+        return;
+    }
+    let player = headless_player();
+    open(&player, CLIP, None);
+    assert!(first_position(&player).is_some());
+    player.apply(PlayerCommand::SetAbLoop {
+        a: Some(1.0),
+        b: Some(2.5),
+    });
+    // Known at once, and mpv says the same.
+    assert_eq!(player.sync().ab.a, Some(1.0));
+    assert!(wait_until(|| {
+        let ab = player.sync().ab;
+        ab.a == Some(1.0) && ab.b == Some(2.5)
+    }));
+    // Playing on for a while, the position never gets past the end of the loop for long
+    // and goes back to its start at least once.
+    let mut wrapped = false;
+    let mut last = 0.0;
+    let until = Instant::now() + Duration::from_secs(6);
+    while Instant::now() < until {
+        let pos = player.state().position;
+        assert!(pos < 3.2, "ran past the loop to {pos}");
+        wrapped |= pos + 0.5 < last;
+        last = pos;
+        std::thread::sleep(Duration::from_millis(30));
+    }
+    assert!(wrapped, "the position never went back to the start");
+    // Clearing it lets the video run on.
+    player.apply(PlayerCommand::SetAbLoop { a: None, b: None });
+    assert!(wait_for(&player, |st| st.position > 3.5));
+    assert!(player.sync().ab.is_empty());
+    // The next file starts without it.
+    player.apply(PlayerCommand::SetAbLoop {
+        a: Some(1.0),
+        b: Some(2.0),
+    });
+    open(&player, CLIP, None);
+    assert!(wait_until(|| player.sync().ab.is_empty()));
+}
+
+#[test]
+fn the_delays_step_stay_in_range_and_reset_when_the_next_file_opens() {
+    if !lavfi_plays() {
+        return;
+    }
+    let player = headless_player();
+    open(&player, CLIP, None);
+    assert!(first_position(&player).is_some());
+    for _ in 0..3 {
+        player.apply(PlayerCommand::AdjustSubtitleDelay(0.1));
+    }
+    player.apply(PlayerCommand::AdjustAudioDelay(-0.1));
+    assert!(wait_until(|| {
+        let d = player.sync().delays;
+        (d.subtitle - 0.3).abs() < 1e-6 && (d.audio + 0.1).abs() < 1e-6
+    }));
+    // The property mpv reports is the same.
+    assert!(
+        wait_until(|| {
+            let d: f64 = player.mpv().get_property("sub-delay").unwrap_or(0.0);
+            (d - 0.3).abs() < 1e-3
+        }),
+        "mpv has {:?}",
+        player.mpv().get_property::<f64>("sub-delay")
+    );
+    player.apply(PlayerCommand::SetSubtitleDelay(0.0));
+    assert!(wait_until(|| player.sync().delays.subtitle == 0.0));
+    // A limit.
+    player.apply(PlayerCommand::SetAudioDelay(1000.0));
+    assert!(wait_until(|| player.sync().delays.audio == 30.0));
+    player.apply(PlayerCommand::AdjustAudioDelay(0.1));
+    std::thread::sleep(Duration::from_millis(100));
+    assert_eq!(player.sync().delays.audio, 30.0);
+    open(&player, CLIP, None);
+    assert!(wait_until(|| player.sync().delays.audio == 0.0));
+}
+
+#[test]
+fn a_failure_is_forgotten_when_the_next_file_is_asked_for() {
+    if !lavfi_plays() {
+        return;
+    }
+    let files = BrokenFiles::new("forget");
+    let zero = files.file("zero.mp4", b"");
+    let player = headless_player();
+    assert!(failure_of(&player, &zero).is_some());
+    open(&player, CLIP, None);
+    assert!(
+        player.load_failure().is_none(),
+        "cleared at once by the new load"
+    );
+    assert!(first_position(&player).is_some(), "the next file plays");
+    assert!(player.load_failure().is_none());
+}

@@ -14,7 +14,7 @@ mod test_data;
 mod thumbnail;
 
 pub use frame::Frame;
-pub use player::{OpenOptions, Player};
+pub use player::{LoadFailure, OpenOptions, Player};
 pub use probe::{VideoProbe, probe};
 pub use render::{GetProcAddress, VideoRenderer};
 pub use scene::{SceneDetector, SceneEvent};

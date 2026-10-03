@@ -10,6 +10,7 @@ pub mod records;
 pub mod seek;
 pub mod seek_end;
 pub mod state;
+pub mod sync;
 
 pub use appearance::{Accent, Theme};
 pub use command::{PlayerCommand, TrackSelection};

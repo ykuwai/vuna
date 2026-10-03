@@ -1,0 +1,91 @@
+// What a video tab (or the video in a photo overlay) says when mpv could not open its file: the
+// kind of trouble in words, the file's name, and a way out. Worded like the photo viewer's
+// message for a photo that cannot be shown. Rust (`failure.rs`) works out the kind.
+
+import { Theme } from "theme.slint";
+import { Icon, Icons } from "icons.slint";
+import { PillButton, PillKind } from "buttons.slint";
+import { FileManager } from "filemanager.slint";
+
+// The video tab in front.
+export global VideoFailure {
+    // 0 nothing is wrong, 1 the file is missing, 2 it cannot be played, 3 it cannot be read.
+    in property <int> kind;
+    in property <string> file-name;
+    callback reveal();
+    callback close-tab();
+}
+
+export component VideoFailureCard inherits Rectangle {
+    // As `VideoFailure.kind`.
+    in property <int> kind;
+    in property <string> file-name;
+    // The overlay has no tab to close.
+    in property <bool> can-close: true;
+    callback reveal();
+    callback close-tab();
+    background: Theme.video;
+    VerticalLayout {
+        alignment: center;
+        spacing: Theme.gap-l;
+        padding-left: 32px;
+        padding-right: 32px;
+        HorizontalLayout {
+            alignment: center;
+            Icon {
+                source: Icons.movie;
+                size: 56px;
+                colorize: Theme.over-text-muted;
+            }
+        }
+        Text {
+            text: root.kind == 1 ? @tr("This video cannot be found")
+                : root.kind == 3 ? @tr("This video cannot be read")
+                : @tr("This video cannot be played");
+            color: Theme.over-text;
+            font-size: Theme.font-title;
+            font-weight: 600;
+            horizontal-alignment: center;
+            wrap: word-wrap;
+        }
+        Text {
+            text: root.file-name;
+            color: Theme.over-text-soft;
+            font-size: Theme.font-body;
+            horizontal-alignment: center;
+            overflow: elide;
+        }
+        Text {
+            text: root.kind == 1 ? @tr("The file may have been moved or deleted, or its drive may be disconnected.")
+                : root.kind == 3 ? @tr("The file may be locked, or reading it may have failed partway.")
+                : @tr("The format or codec may not be supported, or the file may be damaged.");
+            color: Theme.over-text-muted;
+            font-size: Theme.font-label;
+            horizontal-alignment: center;
+            wrap: word-wrap;
+        }
+        HorizontalLayout {
+            alignment: center;
+            spacing: Theme.gap-m;
+            padding-top: Theme.gap-m;
+            PillButton {
+                kind: PillKind.filled;
+                text: FileManager.reveal();
+                pill-height: 40px;
+                clicked => {
+                    root.reveal();
+                }
+            }
+            if root.can-close: PillButton {
+                kind: PillKind.outline;
+                text: @tr("Close tab");
+                pill-height: 40px;
+                strong-outline: true;
+                muted: false;
+                clicked => {
+                    root.close-tab();
+                }
+            }
+        }
+    }
+}

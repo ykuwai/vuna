@@ -1,7 +1,7 @@
 //! One full-resolution frame of the playing video, taken with mpv's `screenshot-raw` command.
 //!
 //! The picture is the video as decoded (source size, not the window's), with subtitles on it
-//! when they are showing (mpv's default), and without the OSD or any of vuna's own UI. It is
+//! when they are showing and asked for (mpv's default), and without the OSD or any of vuna's own UI. It is
 //! turned the way the video is shown, so a phone video whose rotation is only a flag in the file
 //! comes out upright.
 
@@ -19,11 +19,13 @@ pub struct Frame {
     pub rgba: Vec<u8>,
 }
 
-/// Asks mpv for the frame now on screen. Blocks until mpv has it, so call it off the UI thread.
-pub(crate) fn grab(mpv: &Mpv) -> Result<Frame, Error> {
+/// Asks mpv for the frame now on screen, with the subtitles on it or without. Blocks until mpv
+/// has it, so call it off the UI thread.
+pub(crate) fn grab(mpv: &Mpv, subtitles: bool) -> Result<Frame, Error> {
     // No format argument: mpv before 0.39 does not take one. The result says which it used.
+    let flag = if subtitles { "subtitles" } else { "video" };
     let mut args =
-        crate::ffi::StrNodeList::array(&["screenshot-raw", "subtitles"]).map_err(Error::Other)?;
+        crate::ffi::StrNodeList::array(&["screenshot-raw", flag]).map_err(Error::Other)?;
     // SAFETY: an all-zero mpv_node is the documented empty node (format MPV_FORMAT_NONE).
     let mut result: sys::mpv_node = unsafe { std::mem::zeroed() };
     // SAFETY: valid handle; `args` and everything it points to live until the call returns, and

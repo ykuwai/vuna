@@ -4,6 +4,7 @@
 mod ambient;
 mod app;
 mod appearance;
+mod audio_memory;
 mod awake;
 mod browse;
 mod budget;
@@ -15,10 +16,12 @@ mod dragout;
 mod dupes;
 mod edit_entry;
 mod edit_host;
+mod failure;
 mod favorites;
 mod feedback;
 mod file_manager;
 mod folder;
+mod framefile;
 mod home;
 mod instance;
 mod keymap;
@@ -170,6 +173,7 @@ fn main() -> Result<(), slint::PlatformError> {
         }
     };
     let prefs = prefs::Prefs::load();
+    audio_memory::init(prefs.volume, prefs.muted);
     let shared = Rc::new(windows::Shared::new(prefs, library));
     windows::init(shared.clone());
     // Light or dark and the zoom, before the first window shows.

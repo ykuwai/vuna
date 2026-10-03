@@ -1269,6 +1269,17 @@ fn poll_job(e: &mut Editor) -> bool {
     true
 }
 
+/// Whether the part the Use / Do not use switch acts on is used now: any of the chosen parts, or,
+/// when none is chosen, the part under the playhead (the same parts `Editor::targets` gives).
+fn targets_kept(edl: &EditList, selected: &[usize], position: f64) -> bool {
+    let kept_at = |i: usize| edl.segments().get(i).is_none_or(|s| s.kept);
+    if selected.is_empty() {
+        kept_at(edl.segment_at(position))
+    } else {
+        selected.iter().any(|&i| kept_at(i))
+    }
+}
+
 /// Hands the window the editor's state. The models are rebuilt only when something they show
 /// changed; the playhead and the progress are cheap and always set.
 fn push_state(e: &mut Editor, ui: &AppWindow, position: f64, force: bool) {
@@ -1297,6 +1308,8 @@ fn push_state(e: &mut Editor, ui: &AppWindow, position: f64, force: bool) {
             Job::Cancelled => 4,
         },
     };
+    // The toggle's side follows the playhead while no part is chosen, so it is set on every sync.
+    st.set_selected_kept(targets_kept(&e.edl, &e.selected, position));
     let same = !force && e.pushed.as_ref() == Some(&now);
     // Frames arrive on their own: the strip's are looked at on every sync while the editor
     // shows (cheap, `ChapterThumbs` keeps the images it made).
@@ -1346,13 +1359,6 @@ fn push_state(e: &mut Editor, ui: &AppWindow, position: f64, force: bool) {
     st.set_keyframes(ModelRc::new(VecModel::from(visible)));
     st.set_has_selection(!e.selected.is_empty());
     st.set_selected_count(e.selected.len() as i32);
-    // The button says what it will do: remove while any chosen part is kept.
-    st.set_selected_kept(
-        e.selected.is_empty()
-            || e.selected
-                .iter()
-                .any(|&i| e.edl.segments().get(i).is_none_or(|s| s.kept)),
-    );
     st.set_mark_in(e.mark_in.map_or(-1.0, |t| t as f32));
     st.set_mark_in_text(e.mark_in.map(fine_clock).unwrap_or_default().into());
     st.set_can_undo(e.edl.can_undo());
@@ -1979,6 +1985,42 @@ mod tests {
         e.changed();
         assert_eq!(e.selected, vec![1]);
         assert_eq!(e.anchor, None);
+    }
+
+    #[test]
+    fn the_switch_reads_the_part_under_the_playhead_when_none_is_chosen() {
+        let mut e = editor(1);
+        e.edl.split(20.0);
+        e.edl.split(40.0);
+        assert!(e.edl.set_kept_many(&[1], false));
+        assert!(targets_kept(&e.edl, &[], 10.0));
+        assert!(!targets_kept(&e.edl, &[], 30.0));
+        assert!(targets_kept(&e.edl, &[], 50.0));
+        // The chosen parts win over the playhead.
+        assert!(!targets_kept(&e.edl, &[1], 10.0));
+        assert!(targets_kept(&e.edl, &[0, 1], 30.0));
+        // A choice that no longer exists counts as used.
+        assert!(targets_kept(&e.edl, &[9], 30.0));
+    }
+
+    #[test]
+    fn using_and_skipping_with_nothing_chosen_act_on_the_part_under_the_playhead() {
+        let mut e = editor(1);
+        e.edl.split(20.0);
+        e.edl.split(40.0);
+        assert!(e.selected.is_empty());
+        let chosen = e.targets(30.0);
+        assert!(e.edl.set_kept_many(&chosen, false));
+        assert_eq!(
+            e.edl.segments().iter().map(|s| s.kept).collect::<Vec<_>>(),
+            [true, false, true]
+        );
+        // The switch now reads "do not use" at 30 s and "use" elsewhere.
+        assert!(!targets_kept(&e.edl, &e.selected, 30.0));
+        assert!(targets_kept(&e.edl, &e.selected, 5.0));
+        let chosen = e.targets(30.0);
+        assert!(e.edl.set_kept_many(&chosen, true));
+        assert!(e.edl.segments().iter().all(|s| s.kept));
     }
 
     #[test]

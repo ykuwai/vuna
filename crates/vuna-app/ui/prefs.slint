@@ -9,6 +9,7 @@ import { ShortcutsPane, ShortcutState } from "shortcuts.slint";
 import { PaneScrollbar } from "panescroll.slint";
 import { ScrollKeys } from "scrollkeys.slint";
 import { SlideshowState } from "slideshow.slint";
+import { FrameOptions } from "framesaved.slint";
 
 export struct AccentChoice {
     name: string,
@@ -911,6 +912,17 @@ export component Preferences inherits ModalSheet {
                                 on: root.ambient-mode;
                                 toggled => {
                                     root.toggle-ambient();
+                                }
+                            }
+
+                            Divider { }
+
+                            ToggleRow {
+                                heading: @tr("Subtitles on pictures of a scene");
+                                note: @tr("A scene copied or saved as an image keeps the subtitles that are showing. Turn this off to take the picture alone.");
+                                on: FrameOptions.subtitles;
+                                toggled => {
+                                    FrameOptions.toggle();
                                 }
                             }
 

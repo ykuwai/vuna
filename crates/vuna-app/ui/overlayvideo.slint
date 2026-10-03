@@ -14,6 +14,10 @@ export global OverlayVideo {
     in property <string> time-text;
     in property <float> volume: 100;
     in property <bool> muted;
+    // mpv could not open the video on screen: 0 no, else the kind (see `VideoFailure`).
+    in property <int> fail-kind;
+    in property <string> fail-name;
+    callback reveal-failed;
     callback toggle-pause;
     callback toggle-mute;
     callback set-volume(float);

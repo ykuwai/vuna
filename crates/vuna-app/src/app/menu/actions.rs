@@ -363,6 +363,7 @@ impl App {
                 }
             }
             (MenuAction::CopyFrame, Target::Video { .. }) => self.copy_frame(),
+            (MenuAction::SaveFrame, Target::Video { .. }) => self.save_frame(),
             (MenuAction::EditVideo, Target::Video { .. }) => self.video_edit_toggle(),
             (act, Target::EditStrip) => {
                 use crate::edit_host::EditKey;

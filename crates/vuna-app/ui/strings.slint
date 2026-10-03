@@ -27,6 +27,22 @@ export global Strings {
     out property <string> path-copied: @tr("Path copied");
     out property <string> frame-copied: @tr("Copied this scene");
     out property <string> frame-copy-failed: @tr("Could not copy");
+    out property <string> frame-save-failed: @tr("Could not save the picture");
+    // The A-B repeat and the delays of subtitles and sound (keys, menus, palette).
+    out property <string> loop-cleared: @tr("Loop cleared");
+    out property <string> loop-too-close: @tr("The end has to come a little after the start");
+    public pure function loop-start-set(time: string) -> string {
+        return @tr("Loop start {}", time);
+    }
+    public pure function loop-end-set(from: string, to: string) -> string {
+        return @tr("Repeating {} to {}", from, to);
+    }
+    public pure function subtitle-delay(seconds: string) -> string {
+        return @tr("Subtitle delay {} s", seconds);
+    }
+    public pure function audio-delay(seconds: string) -> string {
+        return @tr("Audio delay {} s", seconds);
+    }
     out property <string> videos-unit: @tr("videos");
     out property <string> photos-unit: @tr("photos");
     // The names of the kinds in a folder tile that holds both.

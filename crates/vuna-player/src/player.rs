@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 use steps::{Step, StepQueue, back_target};
 use vuna_core::command::step_speed;
 use vuna_core::seek_end::{self, Landing};
+use vuna_core::sync::{AbLoop, DELAY_LIMIT, SyncInfo, stepped};
 use vuna_core::{PlayerCommand, PlayerState, SeekTarget, TrackKind, TrackSelection};
 
 /// Properties mirrored into [`PlayerState`]. The index is the observe id.
@@ -35,6 +36,11 @@ const OBSERVED: &[(&str, Format)] = &[
     ("dheight", Format::Int64),
     // Not part of `PlayerState`: see `Player::is_idle`.
     ("idle-active", Format::Flag),
+    // Kept in `Shared::sync`, not in `PlayerState`.
+    ("ab-loop-a", Format::String),
+    ("ab-loop-b", Format::String),
+    ("sub-delay", Format::Double),
+    ("audio-delay", Format::Double),
 ];
 
 /// How to load a file: from where, paused or playing, which tracks. Track choices are per-file
@@ -82,7 +88,30 @@ struct Shared {
     end_holds: AtomicU64,
     /// A seek bar press is on: whether the video plays on when it is let go.
     scrub_resume: Mutex<Option<bool>>,
+    /// How the last load went, see [`LoadFailure`].
+    load: Mutex<LoadState>,
+    /// The A-B repeat and the delays.
+    sync: Mutex<SyncInfo>,
     on_change: Box<dyn Fn() + Send + Sync>,
+}
+
+/// mpv could not open the file it was given (its `end-file` event carried an error).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct LoadFailure {
+    /// The path the load was asked for.
+    pub path: String,
+    /// mpv's error code (`MPV_ERROR_*`): -13 loading failed, -17 unknown format, -16 nothing to
+    /// play.
+    pub code: i32,
+}
+
+#[derive(Default)]
+struct LoadState {
+    /// The path of the load in flight or the last one.
+    requested: Option<String>,
+    /// Between `start-file` and `file-loaded` (or the failure).
+    loading: bool,
+    failure: Option<LoadFailure>,
 }
 
 /// A video stopped just before its end by a seek.
@@ -153,6 +182,8 @@ impl Player {
             stop_at_end: AtomicBool::new(true),
             end_holds: AtomicU64::new(0),
             scrub_resume: Mutex::new(None),
+            load: Mutex::new(LoadState::default()),
+            sync: Mutex::new(SyncInfo::default()),
             on_change: Box::new(on_change),
         });
 
@@ -189,6 +220,16 @@ impl Player {
 
     pub fn state(&self) -> PlayerState {
         self.shared.state().clone()
+    }
+
+    /// The A-B repeat and the delays as mpv has them.
+    pub fn sync(&self) -> SyncInfo {
+        *self.shared.sync()
+    }
+
+    /// Why the file last handed to the player could not be opened, until the next load starts.
+    pub fn load_failure(&self) -> Option<LoadFailure> {
+        self.shared.load().failure.clone()
     }
 
     pub(crate) fn mpv(&self) -> &Arc<Mpv> {
@@ -273,6 +314,11 @@ impl Player {
             }
             PlayerCommand::SetAudio(sel) => self.select(TrackKind::Audio, sel),
             PlayerCommand::CycleAudio => self.command_async(&["cycle", "audio"]),
+            PlayerCommand::SetAbLoop { a, b } => self.set_ab_loop(a, b),
+            PlayerCommand::AdjustSubtitleDelay(d) => self.add_delay("sub-delay", d),
+            PlayerCommand::SetSubtitleDelay(d) => self.set_delay("sub-delay", d),
+            PlayerCommand::AdjustAudioDelay(d) => self.add_delay("audio-delay", d),
+            PlayerCommand::SetAudioDelay(d) => self.set_delay("audio-delay", d),
         };
         if let Err(e) = result {
             tracing::warn!("mpv command failed: {e}");
@@ -446,6 +492,50 @@ impl Player {
         let _ = self.set_async("loop-file", if on { "inf" } else { "no" });
     }
 
+    /// mpv takes `no` for an end that is not set.
+    fn set_ab_loop(&self, a: Option<f64>, b: Option<f64>) -> libmpv2::Result<()> {
+        let point = |t: Option<f64>| t.map_or_else(|| "no".to_owned(), |t| format!("{t:.3}"));
+        // Known at once, so a second press before mpv answers sees it.
+        self.shared.sync().ab = AbLoop { a, b };
+        self.set_async("ab-loop-a", point(a))?;
+        self.set_async("ab-loop-b", point(b))
+    }
+
+    /// Moves a delay (`sub-delay`, `audio-delay`) by `by` seconds, inside the limit. A key held
+    /// down sends presses faster than mpv answers, so the delay is worked out here, from the last
+    /// value known, and set absolutely.
+    fn add_delay(&self, name: &str, by: f64) -> libmpv2::Result<()> {
+        let wanted = {
+            let mut sync = self.shared.sync();
+            let slot = if name == "sub-delay" {
+                &mut sync.delays.subtitle
+            } else {
+                &mut sync.delays.audio
+            };
+            let wanted = stepped(*slot, by);
+            if (wanted - *slot).abs() < 1e-9 {
+                return Ok(());
+            }
+            *slot = wanted;
+            wanted
+        };
+        // Set to the stepped value (on the 0.1 s grid), so many presses never drift.
+        self.set_async(name, format!("{wanted:.3}"))
+    }
+
+    fn set_delay(&self, name: &str, seconds: f64) -> libmpv2::Result<()> {
+        let seconds = seconds.clamp(-DELAY_LIMIT, DELAY_LIMIT);
+        {
+            let mut sync = self.shared.sync();
+            if name == "sub-delay" {
+                sync.delays.subtitle = seconds;
+            } else {
+                sync.delays.audio = seconds;
+            }
+        }
+        self.set_async(name, format!("{seconds:.3}"))
+    }
+
     /// `set <name> <value>` without waiting for mpv.
     fn set_async(&self, name: &str, value: impl std::fmt::Display) -> libmpv2::Result<()> {
         let value = value.to_string();
@@ -456,10 +546,19 @@ impl Player {
     /// background thread and hands it to `done` there. Never blocks the caller, and playback
     /// carries on meanwhile.
     pub fn grab_frame(&self, done: impl FnOnce(Result<crate::Frame, Error>) + Send + 'static) {
+        self.grab_frame_with(true, done);
+    }
+
+    /// As [`Player::grab_frame`], with the subtitles on the picture or left off it.
+    pub fn grab_frame_with(
+        &self,
+        subtitles: bool,
+        done: impl FnOnce(Result<crate::Frame, Error>) + Send + 'static,
+    ) {
         let mpv = self.mpv.clone();
         let spawned = std::thread::Builder::new()
             .name("vuna-frame-grab".into())
-            .spawn(move || done(crate::frame::grab(&mpv)));
+            .spawn(move || done(crate::frame::grab(&mpv, subtitles)));
         if let Err(e) = spawned {
             tracing::warn!("frame grab not started: {e}");
         }
@@ -508,6 +607,16 @@ impl Player {
 
     fn load(&self, path: &str, how: &OpenOptions) {
         self.shared.end_hold.lock().unwrap().take();
+        {
+            let mut load = self.shared.load();
+            load.requested = Some(path.to_owned());
+            load.failure = None;
+        }
+        // Where a video is looped and how it is lined up belong to the video: the next file
+        // starts plain.
+        let _ = self.set_ab_loop(None, None);
+        let _ = self.set_delay("sub-delay", 0.0);
+        let _ = self.set_delay("audio-delay", 0.0);
         let _ = self.set_flag_async("pause", how.paused);
         // Start and tracks are passed as per-file options: mpv restores them when that file
         // ends, however it ends. (Setting the global options instead leaks them into the next
@@ -615,6 +724,18 @@ impl Drop for Player {
 }
 
 impl Shared {
+    fn load(&self) -> MutexGuard<'_, LoadState> {
+        self.load
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn sync(&self) -> MutexGuard<'_, SyncInfo> {
+        self.sync
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
     fn state(&self) -> MutexGuard<'_, PlayerState> {
         self.state
             .lock()
@@ -703,6 +824,17 @@ fn run_steps(mpv: &Mpv, shared: &Shared, f: impl FnOnce(&mut StepQueue, Instant)
     }
 }
 
+/// A change of the A-B repeat or a delay, into what the app reads.
+fn apply_sync_property(sync: &mut SyncInfo, name: &str, change: &PropertyData<'_>) {
+    match (name, change) {
+        ("ab-loop-a", PropertyData::Str(t)) => sync.ab.a = AbLoop::parse_point(t),
+        ("ab-loop-b", PropertyData::Str(t)) => sync.ab.b = AbLoop::parse_point(t),
+        ("sub-delay", PropertyData::Double(d)) => sync.delays.subtitle = *d,
+        ("audio-delay", PropertyData::Double(d)) => sync.delays.audio = *d,
+        _ => {}
+    }
+}
+
 fn event_loop(client: &Mpv, shared: Arc<Shared>, deinterlace: bool) {
     let mut deinterlace = crate::AutoDeinterlace::new(deinterlace);
     while !shared.shutdown.load(Ordering::SeqCst) {
@@ -732,11 +864,20 @@ fn event_loop(client: &Mpv, shared: Arc<Shared>, deinterlace: bool) {
                 shared.idle.store(idle, Ordering::SeqCst);
                 false
             }
+            Ok(Event::PropertyChange {
+                name: name @ ("ab-loop-a" | "ab-loop-b" | "sub-delay" | "audio-delay"),
+                change,
+                ..
+            }) => {
+                apply_sync_property(&mut shared.sync(), name, &change);
+                true
+            }
             Ok(Event::PropertyChange { name, change, .. }) => {
                 apply_property(&mut shared.state(), name, change);
                 true
             }
             Ok(Event::StartFile) => {
+                shared.load().loading = true;
                 shared
                     .steps
                     .lock()
@@ -755,6 +896,7 @@ fn event_loop(client: &Mpv, shared: Arc<Shared>, deinterlace: bool) {
                 false
             }
             Ok(Event::FileLoaded) => {
+                shared.load().loading = false;
                 shared.end_hold.lock().unwrap().take();
                 shared.state().eof = false;
                 true
@@ -762,7 +904,19 @@ fn event_loop(client: &Mpv, shared: Arc<Shared>, deinterlace: bool) {
             Ok(_) => false,
             Err(e) => {
                 tracing::debug!("mpv event error: {e}");
-                false
+                // The only error event that comes between a file starting and loading is the
+                // end of a file that could not be opened.
+                let mut load = shared.load();
+                match (e, load.loading) {
+                    (libmpv2::Error::Raw(code), true) => {
+                        load.loading = false;
+                        let path = load.requested.clone().unwrap_or_default();
+                        tracing::debug!("load failed ({code}): {path}");
+                        load.failure = Some(LoadFailure { path, code });
+                        true
+                    }
+                    _ => false,
+                }
             }
         };
         if changed {

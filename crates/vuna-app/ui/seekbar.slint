@@ -14,6 +14,9 @@ export component SeekBar inherits Rectangle {
     in property <[Segment]> segments: [{ start: 0, end: 1 }];
     // Where the favorite scenes are, 0..1.
     in property <[float]> favorite-marks;
+    // The A-B repeat, 0..1; -1 for an end that is not set.
+    in property <float> loop-a: -1;
+    in property <float> loop-b: -1;
     in property <float> progress;      // playback position 0..1
     in property <image> thumbnail;
     in property <bool> thumbnail-ready;
@@ -77,6 +80,28 @@ export component SeekBar inherits Rectangle {
             width: parent.width * parent.fill;
             background: Theme.accent;
         }
+    }
+
+    // The A-B repeat: the range lies over the track, and each end has a post that is taller than
+    // the bar so it can be told from a chapter gap.
+    if root.loop-a >= 0 && root.loop-b > root.loop-a: Rectangle {
+        x: root.loop-a * root.width;
+        width: (root.loop-b - root.loop-a) * root.width;
+        y: (root.height - self.height) / 2;
+        height: root.base + 2px;
+        border-radius: self.height / 2;
+        background: Theme.over-fg.transparentize(65%);
+    }
+    for end[i] in [root.loop-a, root.loop-b]: Rectangle {
+        visible: end >= 0;
+        x: end * root.width - 1.5px;
+        y: (root.height - self.height) / 2;
+        width: 3px;
+        height: root.base + 10px;
+        border-radius: 1.5px;
+        background: Theme.over-fg;
+        drop-shadow-blur: 3px;
+        drop-shadow-color: Theme.over-shadow-soft;
     }
 
     // Scrubber

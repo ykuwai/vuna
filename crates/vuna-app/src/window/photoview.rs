@@ -61,6 +61,8 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     let ov = ui.global::<OverlayVideo>();
     on_ref!(app, ov.on_toggle_pause, |a| a.overlay_video_toggle());
     on_ref!(app, ov.on_toggle_mute, |a| a.overlay_video_mute());
+    on_ref!(app, ov.on_reveal_failed, |a| a
+        .overlay_video_reveal_failed());
     on_ref!(app, ov.on_set_volume, |a, v| a
         .overlay_video_set_volume(f64::from(v)));
     on!(app, ov.on_scrub_press, |a, p| a

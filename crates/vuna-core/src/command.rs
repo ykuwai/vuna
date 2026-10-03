@@ -48,6 +48,18 @@ pub enum PlayerCommand {
     ScaleSubtitle(f64),
     SetAudio(TrackSelection),
     CycleAudio,
+    /// The A-B repeat: playback loops between the two ends once both are set. `None` clears
+    /// that end.
+    SetAbLoop {
+        a: Option<f64>,
+        b: Option<f64>,
+    },
+    /// Moves the subtitle delay by this many seconds (positive shows subtitles later).
+    AdjustSubtitleDelay(f64),
+    SetSubtitleDelay(f64),
+    /// Moves the audio delay by this many seconds (positive plays the sound later).
+    AdjustAudioDelay(f64),
+    SetAudioDelay(f64),
 }
 
 /// Which track to select.
@@ -131,6 +143,14 @@ mod tests {
             PlayerCommand::ScaleSubtitle(1.1),
             PlayerCommand::SetAudio(TrackSelection::Id(2)),
             PlayerCommand::CycleAudio,
+            PlayerCommand::SetAbLoop {
+                a: Some(1.0),
+                b: None,
+            },
+            PlayerCommand::AdjustSubtitleDelay(0.1),
+            PlayerCommand::SetSubtitleDelay(-0.5),
+            PlayerCommand::AdjustAudioDelay(-0.1),
+            PlayerCommand::SetAudioDelay(0.0),
         ];
         for cmd in all {
             let json = serde_json::to_string(&cmd).expect("serialize");
