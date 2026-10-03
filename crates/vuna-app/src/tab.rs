@@ -551,6 +551,19 @@ impl Tab {
             .is_some_and(|m| self.mpv_path.as_ref() == Some(&m.path))
     }
 
+    /// mpv could not open this tab's file. Asked of the player itself, not of `failure` (which
+    /// the sync only sets later), so nothing is recorded from the properties a failed load
+    /// leaves behind: the previous file's length and its end of file.
+    pub fn load_failed(&self) -> bool {
+        self.failure.is_some()
+            || match (&self.player, &self.mpv_path) {
+                (Some(p), Some(path)) => p
+                    .load_failure()
+                    .is_some_and(|f| std::path::Path::new(&f.path) == path.as_path()),
+                _ => false,
+            }
+    }
+
     /// Short label for the tab strip. mpv's title only once it is about this tab's file: a tab
     /// reused for another video would otherwise show the previous title for a moment.
     pub fn label(&self) -> String {
