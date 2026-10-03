@@ -166,6 +166,8 @@ export component FolderToolbar inherits Rectangle {
     in property <bool> photo-names;
     // Whether the page lists the folders below too (D-132).
     in property <bool> include-subfolders;
+    // Only a folder that has folders below it offers the toggle.
+    in property <bool> can-include-subfolders;
     callback set-kinds(int);
     callback toggle-shuffle;
     callback toggle-names;
@@ -303,7 +305,7 @@ export component FolderToolbar inherits Rectangle {
         width: min(self.preferred-width, root.width);
         height: root.row-h;
         spacing: Theme.gap-s;
-        CheckToggle {
+        if root.can-include-subfolders: CheckToggle {
             text: @tr("Include subfolders");
             checked: root.include-subfolders;
             toggled => {

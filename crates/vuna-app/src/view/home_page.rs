@@ -122,6 +122,12 @@ pub(super) fn sync_history(app: &App) {
     if ui.get_include_subfolders() != include {
         ui.set_include_subfolders(include);
     }
+    let can_include = loaded
+        && matches!(app.page, Page::Folder(_))
+        && crate::home::include_toggle_visible(home.subfolders(), home.flat.is_some());
+    if ui.get_can_include_subfolders() != can_include {
+        ui.set_can_include_subfolders(can_include);
+    }
     let library_photos = matches!(app.page, Page::Library) && kinds.has_images();
     if ui.get_library_photos() != library_photos {
         ui.set_library_photos(library_photos);
