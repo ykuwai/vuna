@@ -10,6 +10,9 @@ use vuna_core::{BrowseKind, TabId};
 /// Most pages a browse tab remembers for going back.
 const HISTORY_LIMIT: usize = 100;
 
+/// Most pages the list under Back or Forward shows.
+const TRAIL_LIMIT: usize = 12;
+
 /// One page in a browse tab's history, with where it was scrolled to.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Entry {
@@ -145,6 +148,32 @@ impl BrowseTab {
             self.at += 1;
             true
         }
+    }
+
+    /// The pages the long press on Back or Forward lists: the ones before (nearest first) or
+    /// after the page showing, as indices for `go_to`, at most `TRAIL_LIMIT`.
+    pub fn trail(&self, forward: bool) -> Vec<usize> {
+        if forward {
+            (self.at + 1..self.history.len())
+                .take(TRAIL_LIMIT)
+                .collect()
+        } else {
+            (0..self.at).rev().take(TRAIL_LIMIT).collect()
+        }
+    }
+
+    /// The page at `index` of the history.
+    pub fn page_at(&self, index: usize) -> Option<&Page> {
+        self.history.get(index).map(|e| &e.page)
+    }
+
+    /// Shows the page at `index` of the history. False when there is none or it is showing.
+    pub fn go_to(&mut self, index: usize) -> bool {
+        let moves = index < self.history.len() && index != self.at;
+        if moves {
+            self.at = index;
+        }
+        moves
     }
 }
 
@@ -614,6 +643,72 @@ mod tests {
         assert!(!t.can_go_back());
         assert!(t.go_forward());
         assert_eq!(t.page(), &Page::Search("cat".into(), long));
+    }
+
+    #[test]
+    fn the_list_under_back_names_the_pages_before_nearest_first() {
+        let mut t = BrowseTab::new(1, Page::Home);
+        t.navigate(Page::Library);
+        t.navigate(Page::History);
+        t.navigate(Page::Favorites);
+        assert_eq!(t.trail(false), [2, 1, 0]);
+        assert!(t.trail(true).is_empty());
+        assert_eq!(t.page_at(2), Some(&Page::History));
+        t.go_back();
+        t.go_back();
+        assert_eq!(t.trail(false), [0]);
+        assert_eq!(t.trail(true), [2, 3]);
+    }
+
+    #[test]
+    fn a_jump_lands_on_the_page_picked_and_keeps_the_rest() {
+        let mut t = BrowseTab::new(1, Page::Home);
+        t.navigate(Page::Library);
+        t.navigate(Page::History);
+        t.navigate(Page::Favorites);
+        t.set_scroll(-10.0);
+        assert!(t.go_to(1));
+        assert_eq!(*t.page(), Page::Library);
+        // Back still goes one step, and Forward reaches the pages jumped over.
+        assert!(t.can_go_forward());
+        assert_eq!(t.trail(true), [2, 3]);
+        assert!(t.go_to(3));
+        assert_eq!(t.scroll(), -10.0);
+        // Nothing to do for the page showing or one that is not there.
+        assert!(!t.go_to(3));
+        assert!(!t.go_to(9));
+        assert_eq!(*t.page(), Page::Favorites);
+    }
+
+    #[test]
+    fn the_list_is_cut_to_the_most_recent_pages() {
+        let mut t = BrowseTab::new(1, Page::Home);
+        for i in 0..30 {
+            t.navigate(Page::Playlist(i));
+        }
+        let back = t.trail(false);
+        assert_eq!(back.len(), TRAIL_LIMIT);
+        assert_eq!(back[0], 29);
+    }
+
+    #[test]
+    fn a_search_left_for_another_page_can_be_gone_back_to_with_its_conditions() {
+        use vuna_library::{SearchFilter, SearchSort};
+        let mut t = BrowseTab::new(1, Page::Home);
+        let wide = SearchFilter {
+            sort: SearchSort::Shortest,
+            ..SearchFilter::default()
+        };
+        t.navigate(Page::Search("cat".into(), SearchFilter::default()));
+        t.navigate(Page::Search("cat dog".into(), wide.clone()));
+        t.set_scroll(-250.0);
+        t.navigate(Page::Library);
+        t.navigate(Page::Folder(PathBuf::from("/v")));
+        // The list shows the folder's way back: Library, the search (one entry), Home.
+        assert_eq!(t.trail(false), [2, 1, 0]);
+        assert!(t.go_to(1));
+        assert_eq!(*t.page(), Page::Search("cat dog".into(), wide));
+        assert_eq!(t.scroll(), -250.0);
     }
 
     #[test]

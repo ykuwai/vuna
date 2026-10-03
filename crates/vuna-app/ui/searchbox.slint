@@ -17,6 +17,8 @@ export component SearchBox inherits Rectangle {
     // picked with ↑ ↓ or the pointer (-1 for none).
     in property <bool> popup-open;
     in property <int> row-count;
+    // The rows are recent searches: every one is picked with Enter, there is no "see all" row.
+    in property <bool> list-only;
     in-out property <int> selected: -1;
     out property <bool> active: input.has-focus;
     callback edited(string);
@@ -105,9 +107,9 @@ export component SearchBox inherits Rectangle {
                 return accept;
             }
             if e.text == Key.Return {
-                if root.popup-open && root.selected >= 0 && root.selected < root.row-count - 1 {
+                if root.popup-open && root.selected >= 0 && root.selected < root.row-count - (root.list-only ? 0 : 1) {
                     root.open-row(root.selected);
-                } else if root.popup-open && root.selected == root.row-count - 1 {
+                } else if root.popup-open && !root.list-only && root.selected == root.row-count - 1 {
                     root.search-now();
                 } else {
                     root.submit();

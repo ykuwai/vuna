@@ -130,6 +130,45 @@ impl App {
         true
     }
 
+    /// The pages the list under Back (or Forward) offers: the history index to jump to and the
+    /// title the page has as a tab, the nearest first.
+    pub fn history_trail(&self, forward: bool) -> Vec<(usize, String)> {
+        if !self.showing_home {
+            return Vec::new();
+        }
+        let Some(tab) = self.browse.get(self.active_browse) else {
+            return Vec::new();
+        };
+        tab.trail(forward)
+            .into_iter()
+            .filter_map(|i| {
+                let page = tab.page_at(i)?;
+                let title = self.browse_title(page, tab.kinds());
+                // A search names what it was for, so it is told from a page of that name.
+                Some(match page {
+                    Page::Search(q, _) if !q.is_empty() => {
+                        let word: String = self.ui().global::<Strings>().get_tab_search().into();
+                        (i, format!("{word} {title}"))
+                    }
+                    _ => (i, title),
+                })
+            })
+            .collect()
+    }
+
+    /// Jumps to the page at `index` of the browse tab's history (a row of that list).
+    pub fn history_jump(&mut self, index: usize) {
+        if !self.showing_home {
+            return;
+        }
+        self.save_browse_scroll();
+        if self.browse[self.active_browse].go_to(index) {
+            self.adopt_front_page();
+            self.refresh_history();
+            self.sync();
+        }
+    }
+
     /// Whether the browse tab in front has a page to go back or forward to.
     pub fn can_step_history(&self, forward: bool) -> bool {
         self.showing_home

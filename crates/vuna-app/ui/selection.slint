@@ -120,19 +120,20 @@ export component PickCheck inherits Rectangle {
     in property <int> list;
     in property <int> index;
     out property <bool> hovered: ta.has-hover;
-    width: 24px;
-    height: 24px;
+    width: 22px;
+    height: 22px;
     opacity: root.shown || root.on ? 1 : 0;
     animate opacity { duration: Theme.quick; easing: Ease.decelerate; }
     Rectangle {
         border-radius: self.height / 2;
-        background: root.on ? Theme.accent-fill : ta.has-hover ? Theme.over-button-hover : Theme.over-button;
-        border-width: root.on ? 0px : 2px;
-        border-color: Theme.over-fg.transparentize(ta.has-hover ? 0% : 15%);
+        // Quiet until it is used: a faint veil and a thin ring, so it never competes with the picture.
+        background: root.on ? Theme.accent-fill : ta.has-hover ? Theme.over-button.transparentize(55%) : Theme.over-button.transparentize(78%);
+        border-width: root.on ? 0px : 1.5px;
+        border-color: Theme.over-fg.transparentize(ta.has-hover ? 10% : 35%);
         animate background { duration: Theme.quick; }
         if root.on: Icon {
             source: Icons.check;
-            size: 18px;
+            size: 16px;
             colorize: Theme.on-accent;
         }
     }

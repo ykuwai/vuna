@@ -31,6 +31,7 @@ macro_rules! on_ref {
 mod appmenu;
 mod callbacks;
 mod events;
+mod navhistory;
 mod photoview;
 mod prefs;
 mod shortcuts;
@@ -81,6 +82,7 @@ pub fn build(
     callbacks::history_and_copy(&ui, &app);
     callbacks::menus(&ui, &app);
     appmenu::wire(&ui, &app);
+    navhistory::wire(&ui, &app);
     crate::rail_peek::wire(&ui, &app);
     app.borrow().refresh_history();
     callbacks::open_queue(&ui, &app);

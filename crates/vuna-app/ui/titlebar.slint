@@ -112,6 +112,65 @@ component LogoButton inherits Rectangle {
     }
 }
 
+// Back or Forward through the pages of the tab, at the left of the toolbar like a browser's.
+// A click steps; a long press or a right click asks for the list of pages on that side.
+component NavButton inherits Rectangle {
+    in property <image> icon;
+    in property <bool> available;
+    in property <string> tip;
+    in property <string> key;
+    callback clicked;
+    callback list;
+    out property <bool> pressed: ta.pressed;
+    width: 32px;
+    height: 32px;
+    border-radius: Theme.radius-control;
+    // Set when the long press fired, so the release that follows does not also step.
+    property <bool> listed;
+    background: root.available && ta.pressed ? Theme.pressed : root.available && ta.has-hover ? Theme.bar-hover : transparent;
+    animate background { duration: Theme.quick; }
+    Icon {
+        source: root.icon;
+        size: 20px;
+        colorize: Theme.text-soft;
+        opacity: root.available ? 1 : 0.3;
+    }
+    hold := Timer {
+        interval: 450ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            root.listed = true;
+            root.list();
+        }
+    }
+    ta := TouchArea {
+        enabled: root.available;
+        pointer-event(e) => {
+            if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                root.listed = false;
+                hold.running = true;
+            } else if e.button == PointerEventButton.left && (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) {
+                hold.running = false;
+            } else if e.button == PointerEventButton.right && e.kind == PointerEventKind.up {
+                root.listed = true;
+                root.list();
+            }
+        }
+        clicked => {
+            if !root.listed {
+                root.clicked();
+            }
+        }
+    }
+    Tip {
+        hover: ta.has-hover && root.available;
+        pressed: ta.pressed;
+        text: root.tip;
+        key: root.key;
+    }
+}
+
 export component TitleBar inherits Rectangle {
     in property <string> title;
     in property <bool> maximized;
@@ -130,6 +189,17 @@ export component TitleBar inherits Rectangle {
     in property <bool> logo-menu;
     in property <bool> menu-open;
     callback logo-clicked <=> logo.clicked;
+    /// Back and Forward of the page history (a browse tab). `can-*` dim the arrow.
+    in property <bool> can-back;
+    in property <bool> can-forward;
+    callback back <=> back-btn.clicked;
+    callback forward <=> forward-btn.clicked;
+    /// A long press or a right click on the arrow: the list of pages on that side.
+    callback back-list <=> back-btn.list;
+    callback forward-list <=> forward-btn.list;
+    out property <length> back-x: back-btn.x;
+    out property <length> forward-x: forward-btn.x;
+    out property <length> nav-bottom: back-btn.y + back-btn.height;
     /// Where the application menu hangs: under the logo.
     out property <length> logo-x: logo.x;
     out property <length> logo-bottom: logo.y + logo.height;
@@ -139,6 +209,7 @@ export component TitleBar inherits Rectangle {
     // picked. Enter on a picked video, the magnifier and Esc are reported to the window.
     in property <bool> suggest-open;
     in property <int> suggest-rows;
+    in property <bool> suggest-list-only;
     in-out property <int> suggest-selected: -1;
     callback suggest-pick <=> search.open-row;
     callback suggest-dismiss <=> search.dismiss;
@@ -221,6 +292,27 @@ export component TitleBar inherits Rectangle {
         open: root.menu-open;
     }
 
+    // Back and Forward: in the toolbar row's left end, or, with the tabs in the column, after the
+    // logo (the one bar has the logo at its left).
+    back-btn := NavButton {
+        visible: !root.compact;
+        x: root.vertical ? logo.x + logo.width + 4px : 10px;
+        y: root.tool-y + (root.bar-h - self.height) / 2;
+        icon: Icons.back;
+        available: root.can-back;
+        tip: @tr("Back");
+        key: KeyHints.history-back;
+    }
+    forward-btn := NavButton {
+        visible: !root.compact;
+        x: back-btn.x + back-btn.width + 2px;
+        y: back-btn.y;
+        icon: Icons.page-forward;
+        available: root.can-forward;
+        tip: @tr("Forward");
+        key: KeyHints.history-forward;
+    }
+
     // Toolbar geometry (D-053, D-057). `right-w` is the buttons at the right end of the toolbar.
     // The search box is centered on the window and as wide as `box-w` whatever it is doing
     // (focus does not change it); only those buttons can squeeze it, in a narrow window. Under
@@ -228,7 +320,8 @@ export component TitleBar inherits Rectangle {
     // while it is focused.
     // With the tabs in the column the window buttons share the row, so they are at the right too.
     property <length> right-w: tool-row.preferred-width + 12px + (root.vertical ? root.caption-w : 0px);
-    property <length> box-avail: root.width - 2 * (root.right-w + 8px);
+    property <length> left-w: root.vertical ? 116px : 76px;
+    property <length> box-avail: root.width - 2 * (max(root.right-w, root.left-w) + 8px);
     property <bool> search-compact: root.box-avail < 180px;
     property <length> box-w: min(root.box-avail, 320px);
     property <length> open-w: clamp(root.width - root.right-w - 24px, 160px, 360px);
@@ -455,6 +548,7 @@ export component TitleBar inherits Rectangle {
         compact: root.search-compact;
         popup-open: root.suggest-open;
         row-count: root.suggest-rows;
+        list-only: root.suggest-list-only;
         selected <=> root.suggest-selected;
         text <=> root.search-text;
     }

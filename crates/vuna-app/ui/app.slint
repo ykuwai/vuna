@@ -14,9 +14,9 @@ import { TitleBar } from "titlebar.slint";
 import { TabColumn } from "tabcolumn.slint";
 import { ResizeBorders } from "resize.slint";
 import { TabDrag, TabItem, TabSlot } from "tabslot.slint";
-import { SuggestPopup, SuggestItem } from "suggest.slint";
+import { RecentSearches, SuggestPopup, SuggestItem } from "suggest.slint";
 import { ContextMenu, ContextItem } from "context.slint";
-import { AppMenu, AppMenuRow } from "appmenu.slint";
+import { AppMenu, AppMenuRow, HistoryMenu } from "appmenu.slint";
 import { AppSidebar, SidebarPlaylist } from "sidebar.slint";
 import { VideoCornerPill } from "videopill.slint";
 import { SkipCue } from "skipcue.slint";
@@ -286,6 +286,10 @@ export component AppWindow inherits Window {
     in-out property <int> suggest-selected: -1;
     in-out property <bool> suggest-dismissed;
     out property <bool> suggest-open: titlebar.search-active && root.suggest-ready && !root.suggest-dismissed && root.search-text != "" && !(root.home-page == 6 && !root.has-media);
+    // The last searches, newest first (Rust keeps them): the empty box that has the focus lists
+    // them under itself, and a pick searches for it again.
+    in property <[string]> search-history;
+    out property <bool> recents-open: titlebar.search-active && root.search-text == "" && root.search-history.length > 0 && !root.suggest-dismissed;
     // The application menu under the logo (Windows, Linux; the Mac has its menu bar): Rust builds
     // the rows (menubar/popup.rs) and moves the highlight, this draws them.
     in property <bool> logo-menu;
@@ -295,6 +299,17 @@ export component AppWindow inherits Window {
     in property <int> app-menu-top-lit: -1;
     in property <int> app-menu-side-lit: -1;
     callback app-menu-opened;
+    // Back and Forward through the pages of the tab in front. A long press or a right click on an
+    // arrow asks (`history-list`, forward or not) for the rows of that side, which Rust fills
+    // at once; `history-pick` jumps to one of them.
+    in property <bool> can-back;
+    in property <bool> can-forward;
+    in property <[AppMenuRow]> history-rows;
+    in-out property <bool> history-open;
+    property <bool> history-forward;
+    callback history-step(bool);
+    callback history-list(bool);
+    callback history-pick(int);
     callback app-menu-hover(int, int);
     callback app-menu-pick(int, int);
     callback app-menu-nav(int);
@@ -329,7 +344,7 @@ export component AppWindow inherits Window {
             let in-box = px >= titlebar.box-x && px <= titlebar.box-x + titlebar.box-width && py >= titlebar.box-top && py <= titlebar.box-bottom;
             let sw = min(max(titlebar.box-width, 280px), root.width - 16px);
             let sx = max(8px, min(titlebar.box-x, root.width - sw - 8px));
-            let in-list = root.suggest-open && px >= sx && px <= sx + sw && py >= titlebar.box-bottom && py <= titlebar.box-bottom + 6px + root.suggest-h;
+            let in-list = (root.suggest-open || root.recents-open) && px >= sx && px <= sx + sw && py >= titlebar.box-bottom && py <= titlebar.box-bottom + 6px + root.suggest-h;
             if !in-box && !in-list {
                 keys.focus();
             }
@@ -1197,6 +1212,24 @@ export component AppWindow inherits Window {
         vertical: root.tabs-left;
         logo-menu: root.logo-menu;
         menu-open: root.app-menu-open;
+        can-back: root.can-back;
+        can-forward: root.can-forward;
+        back => {
+            root.history-step(false);
+        }
+        forward => {
+            root.history-step(true);
+        }
+        back-list => {
+            root.history-forward = false;
+            root.history-list(false);
+            root.history-open = root.history-rows.length > 0;
+        }
+        forward-list => {
+            root.history-forward = true;
+            root.history-list(true);
+            root.history-open = root.history-rows.length > 0;
+        }
         logo-clicked => {
             if root.app-menu-open {
                 root.app-menu-open = false;
@@ -1240,10 +1273,16 @@ export component AppWindow inherits Window {
         }
         visible: !root.fullscreen;
         search-text <=> root.search-text;
-        suggest-open: root.suggest-open;
-        suggest-rows: root.suggestions.length + 1;
+        suggest-open: root.suggest-open || root.recents-open;
+        suggest-rows: root.recents-open ? root.search-history.length : root.suggestions.length + 1;
+        suggest-list-only: root.recents-open;
         suggest-selected <=> root.suggest-selected;
         suggest-pick(i) => {
+            if root.recents-open {
+                root.search-text = root.search-history[i];
+                root.search-show(root.search-history[i]);
+                return;
+            }
             root.suggest-pick(i);
             keys.focus();
         }
@@ -1345,6 +1384,31 @@ export component AppWindow inherits Window {
         }
         dismiss => {
             root.app-menu-open = false;
+        }
+    }
+    // ---- the pages behind Back, or ahead of Forward ----
+    if root.history-open: TouchArea {
+        pointer-event(e) => {
+            if e.kind == PointerEventKind.down {
+                root.history-open = false;
+            }
+        }
+    }
+    if root.history-open: HistoryMenu {
+        x: root.history-forward ? titlebar.forward-x : titlebar.back-x;
+        y: titlebar.nav-bottom + 4px;
+        rows: root.history-rows;
+        pick(i) => {
+            root.history-open = false;
+            root.history-pick(i);
+        }
+        dismiss => {
+            root.history-open = false;
+        }
+    }
+    changed history-open => {
+        if !self.history-open {
+            keys.focus();
         }
     }
     // The keys go back to the player or the page when the menu goes.
@@ -1502,6 +1566,34 @@ export component AppWindow inherits Window {
         over-video: root.has-media;
     }
 
+    // ---- the recent searches, under the empty box ----
+    if root.recents-open: Rectangle {
+        TouchArea {
+            y: titlebar.height;
+            height: root.height - titlebar.height;
+            clicked => {
+                root.suggest-dismissed = true;
+            }
+        }
+        RecentSearches {
+            width: min(max(titlebar.box-width, 280px), root.width - 16px);
+            x: max(8px, min(titlebar.box-x, root.width - self.width - 8px));
+            y: titlebar.box-bottom + 6px;
+            items: root.search-history;
+            selected: root.suggest-selected;
+            init => {
+                root.suggest-h = self.height;
+            }
+            hover(i) => {
+                root.suggest-selected = i;
+            }
+            pick(i) => {
+                root.search-text = root.search-history[i];
+                root.search-show(root.search-history[i]);
+            }
+        }
+    }
+
     // ---- search suggestions (D-053): over everything but the tips ----
     if root.suggest-open: Rectangle {
         // A click anywhere below the bar closes the popup (the click itself does nothing else).
@@ -1553,7 +1645,7 @@ export component AppWindow inherits Window {
     TabCardLayer {
         width: root.width;
         height: root.height;
-        blocked: root.menu-open || PaletteState.open || VideoDrag.active || WindowResize.active || root.prefs-open || root.shortcuts-open || root.suggest-open;
+        blocked: root.menu-open || PaletteState.open || VideoDrag.active || WindowResize.active || root.prefs-open || root.shortcuts-open || root.suggest-open || root.recents-open;
     }
 }
 

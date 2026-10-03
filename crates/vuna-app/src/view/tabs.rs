@@ -17,6 +17,9 @@ const TAB_REMOVE_SLACK: Duration = Duration::from_millis(60);
 pub(super) fn sync_tabs(app: &App) {
     use slint::Model;
     let ui = app.ui();
+    // Back and Forward in the title bar follow the front tab's history.
+    ui.set_can_back(app.can_step_history(false));
+    ui.set_can_forward(app.can_step_history(true));
     let rows: Vec<TabItem> = app
         .strip_entries()
         .into_iter()

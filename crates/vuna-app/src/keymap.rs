@@ -154,6 +154,8 @@ pub fn publish_hints(ui: &crate::AppWindow) {
             .unwrap_or_default();
         hints.set_search_chip(chip.into());
         hints.set_new_tab(label(Action::NewTab).into());
+        hints.set_history_back(label(Action::HistoryBack).into());
+        hints.set_history_forward(label(Action::HistoryForward).into());
         hints.set_close_tab(label(Action::CloseTab).into());
         hints.set_sidebar(label(Action::SidebarToggle).into());
         hints.set_zoom_in(label(Action::ZoomIn).into());
