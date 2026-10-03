@@ -145,6 +145,9 @@ fn sync_transport(
     ui.set_has_next(has_next);
     ui.global::<crate::PhotoState>()
         .set_active(app.photo_mode());
+    let (loop_a, loop_b) = app.tab().sync.ab.fractions(duration);
+    ui.set_loop_a(loop_a.unwrap_or(-1.0));
+    ui.set_loop_b(loop_b.unwrap_or(-1.0));
     let failure = ui.global::<crate::VideoFailure>();
     match &app.tab().failure {
         Some((path, kind)) => {

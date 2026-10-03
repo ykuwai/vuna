@@ -86,6 +86,8 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
             app.poke();
         });
     });
+    let saved = ui.global::<crate::SavedFrame>();
+    on_ref!(app, saved.on_reveal, |a, path| a.reveal_saved_frame(&path));
     let failure = ui.global::<crate::VideoFailure>();
     on_ref!(app, failure.on_reveal, |a| a.reveal_failed_video());
     on!(app, failure.on_close_tab, |a| a.close_front_tab());

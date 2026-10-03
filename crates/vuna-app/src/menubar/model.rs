@@ -60,10 +60,20 @@ pub enum Id {
     ThumbLarger,
     ThumbSmaller,
     ThumbUsual,
+    SaveFrame,
+    AbLoop,
+    AbLoopClear,
+    ChapterAdd,
+    SubtitleEarlier,
+    SubtitleLater,
+    SubtitleDelayReset,
+    AudioEarlier,
+    AudioLater,
+    AudioDelayReset,
 }
 
 impl Id {
-    pub const ALL: [Id; 48] = [
+    pub const ALL: [Id; 58] = [
         Id::Settings,
         Id::Quit,
         Id::NewWindow,
@@ -112,6 +122,16 @@ impl Id {
         Id::ThumbLarger,
         Id::ThumbSmaller,
         Id::ThumbUsual,
+        Id::SaveFrame,
+        Id::AbLoop,
+        Id::AbLoopClear,
+        Id::ChapterAdd,
+        Id::SubtitleEarlier,
+        Id::SubtitleLater,
+        Id::SubtitleDelayReset,
+        Id::AudioEarlier,
+        Id::AudioLater,
+        Id::AudioDelayReset,
     ];
 
     /// The id muda carries and the logs show.
@@ -165,6 +185,16 @@ impl Id {
             Id::ThumbLarger => "view-thumbs-larger",
             Id::ThumbSmaller => "view-thumbs-smaller",
             Id::ThumbUsual => "view-thumbs-usual",
+            Id::SaveFrame => "file-save-frame",
+            Id::AbLoop => "playback-ab-loop",
+            Id::AbLoopClear => "playback-ab-loop-clear",
+            Id::ChapterAdd => "playback-chapter-add",
+            Id::SubtitleEarlier => "playback-subtitle-earlier",
+            Id::SubtitleLater => "playback-subtitle-later",
+            Id::SubtitleDelayReset => "playback-subtitle-reset",
+            Id::AudioEarlier => "playback-audio-earlier",
+            Id::AudioLater => "playback-audio-later",
+            Id::AudioDelayReset => "playback-audio-reset",
         }
     }
 
@@ -349,6 +379,16 @@ pub fn command(id: Id) -> Command {
         Id::ThumbLarger => Command::Thumbs(1),
         Id::ThumbSmaller => Command::Thumbs(-1),
         Id::ThumbUsual => Command::Thumbs(0),
+        Id::SaveFrame => Command::Act(A::SaveFrame),
+        Id::AbLoop => Command::Act(A::AbLoop),
+        Id::AbLoopClear => Command::Act(A::AbLoopClear),
+        Id::ChapterAdd => Command::Act(A::ChapterAdd),
+        Id::SubtitleEarlier => Command::Act(A::SubtitleDelayEarlier),
+        Id::SubtitleLater => Command::Act(A::SubtitleDelayLater),
+        Id::SubtitleDelayReset => Command::Act(A::SubtitleDelayReset),
+        Id::AudioEarlier => Command::Act(A::AudioDelayEarlier),
+        Id::AudioLater => Command::Act(A::AudioDelayLater),
+        Id::AudioDelayReset => Command::Act(A::AudioDelayReset),
     }
 }
 
@@ -445,6 +485,7 @@ pub fn menus() -> Vec<Menu> {
                 E(Id::CloseTab),
                 E(Id::CloseWindow),
                 S,
+                E(Id::SaveFrame),
                 E(Id::Reveal),
             ],
         ),
@@ -505,8 +546,19 @@ pub fn menus() -> Vec<Menu> {
                 E(Id::Faster),
                 E(Id::NormalSpeed),
                 S,
+                E(Id::AbLoop),
+                E(Id::AbLoopClear),
+                E(Id::ChapterAdd),
+                S,
                 E(Id::Mute),
                 E(Id::Subtitles),
+                E(Id::SubtitleEarlier),
+                E(Id::SubtitleLater),
+                E(Id::SubtitleDelayReset),
+                S,
+                E(Id::AudioEarlier),
+                E(Id::AudioLater),
+                E(Id::AudioDelayReset),
             ],
         ),
         menu(

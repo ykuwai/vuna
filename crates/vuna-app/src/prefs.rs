@@ -114,6 +114,9 @@ pub struct Prefs {
     /// start there (see `audio_memory`). Missing: full volume, not muted.
     pub volume: Option<f64>,
     pub muted: bool,
+    /// Settings, Playback: a frame copied or saved as an image has no subtitles on it (they are
+    /// on it by default).
+    pub frame_subtitles_off: bool,
 }
 
 fn tolerant_panel<'de, D: serde::Deserializer<'de>>(

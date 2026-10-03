@@ -64,6 +64,14 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>, shared: &Rc<Shared>) 
     ui.set_mcp_enabled(shared.mcp_enabled.load(Ordering::Acquire));
     ui.set_ambient_mode(!prefs.borrow().ambient_off);
     ui.set_autoplay(!prefs.borrow().autoplay_off);
+    let frames = ui.global::<crate::FrameOptions>();
+    frames.set_subtitles(!prefs.borrow().frame_subtitles_off);
+    let p = prefs.clone();
+    frames.on_toggle(move || {
+        let on = p.borrow().frame_subtitles_off;
+        prefs::update(&p, |p| p.frame_subtitles_off = !on);
+        windows::each_ui(|ui| ui.global::<crate::FrameOptions>().set_subtitles(on));
+    });
     let a = app.clone();
     ui.on_toggle_autoplay(move || {
         let mut app = a.borrow_mut();

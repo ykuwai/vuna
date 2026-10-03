@@ -78,6 +78,7 @@ named_enum! {
         Thumbnail = "thumbnail",
         Chapter = "chapter",
         CopyFrame = "copy-frame",
+        SaveFrame = "save-frame",
         CopyTime = "copy-time",
         EditVideo = "edit-video",
         EditSplit = "edit-split",

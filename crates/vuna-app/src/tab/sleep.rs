@@ -212,12 +212,17 @@ impl Tab {
                 for (path, select) in w.subtitles {
                     player.restore_subtitle(&path, select);
                 }
+                // Loading a file starts plain: the repeat and the delays come back now.
+                for cmd in restore_sync(&self.sync) {
+                    player.apply(cmd);
+                }
             }
             for cmd in self.queued.take() {
                 player.apply(cmd);
             }
         }
         self.state = fresh;
+        self.sync = player.sync();
     }
 
     /// Looks at whether mpv could open this tab's file, and what kind of trouble it was when
@@ -245,6 +250,24 @@ impl Tab {
             None => self.failure = None,
         }
     }
+}
+
+/// The commands that bring back a video's A-B repeat and delays after it was loaded again.
+fn restore_sync(sync: &vuna_core::sync::SyncInfo) -> Vec<PlayerCommand> {
+    let mut cmds = Vec::new();
+    if !sync.ab.is_empty() {
+        cmds.push(PlayerCommand::SetAbLoop {
+            a: sync.ab.a,
+            b: sync.ab.b,
+        });
+    }
+    if sync.delays.subtitle != 0.0 {
+        cmds.push(PlayerCommand::SetSubtitleDelay(sync.delays.subtitle));
+    }
+    if sync.delays.audio != 0.0 {
+        cmds.push(PlayerCommand::SetAudioDelay(sync.delays.audio));
+    }
+    cmds
 }
 
 /// Tracks to ask for when loading a file again.
@@ -328,6 +351,32 @@ mod tests {
         let tabs = [tab(true, false, 4), tab(true, true, 1), tab(true, true, 2)];
         assert!(tabs_to_sleep(&tabs, 3).is_empty());
         assert!(tabs_to_sleep(&[], 3).is_empty());
+    }
+
+    #[test]
+    fn the_repeat_and_the_delays_come_back_after_a_wake_only_when_set() {
+        use vuna_core::sync::{AbLoop, Delays, SyncInfo};
+        assert!(restore_sync(&SyncInfo::default()).is_empty());
+        let sync = SyncInfo {
+            ab: AbLoop {
+                a: Some(1.0),
+                b: Some(2.0),
+            },
+            delays: Delays {
+                subtitle: 0.3,
+                audio: 0.0,
+            },
+        };
+        assert_eq!(
+            restore_sync(&sync),
+            vec![
+                PlayerCommand::SetAbLoop {
+                    a: Some(1.0),
+                    b: Some(2.0)
+                },
+                PlayerCommand::SetSubtitleDelay(0.3),
+            ]
+        );
     }
 
     #[test]

@@ -86,6 +86,14 @@ fn documented(mac: bool) -> Vec<Case> {
         case("?", NONE, PAGE, Action::ShortcutsHelp),
         case("?", SHIFT, VIDEO, Action::ShortcutsHelp),
         case("b", NONE, VIDEO, Action::BookmarkAdd),
+        case("B", SHIFT, VIDEO, Action::ChapterAdd),
+        case("r", NONE, VIDEO, Action::AbLoop),
+        case("R", SHIFT, VIDEO, Action::AbLoopClear),
+        case("z", NONE, VIDEO, Action::SubtitleDelayEarlier),
+        case("Z", SHIFT, VIDEO, Action::SubtitleDelayLater),
+        case("d", NONE, VIDEO, Action::AudioDelayEarlier),
+        case("D", SHIFT, VIDEO, Action::AudioDelayLater),
+        case("s", CMD, VIDEO, Action::SaveFrame),
         case("s", NONE, VIDEO, Action::FavoriteToggle),
         case("a", NONE, VIDEO, Action::AudioTrackNext),
         case("C", SHIFT, VIDEO, Action::SubtitleTrackNext),
@@ -493,6 +501,83 @@ fn keys_work_only_where_they_belong() {
         press(&map, &key(SlintKey::LeftArrow), ALT, &VIDEO, false),
         Class::Unhandled
     );
+}
+
+#[test]
+fn the_playback_keys_of_lane_l_keep_to_the_video_and_leave_the_old_keys_alone() {
+    let map = Keymap::new(false);
+    // B is still the favorite scene, Shift+B adds a chapter, and both work while editing.
+    for ctx in [VIDEO, EDITING] {
+        assert_eq!(
+            press(&map, "b", NONE, &ctx, false),
+            Class::Act(Action::BookmarkAdd)
+        );
+        assert_eq!(
+            press(&map, "B", SHIFT, &ctx, false),
+            Class::Act(Action::ChapterAdd)
+        );
+        assert_eq!(
+            press(&map, "r", NONE, &ctx, false),
+            Class::Act(Action::AbLoop)
+        );
+    }
+    // The editor's own keys did not move.
+    for (text, mods, want) in [
+        ("x", NONE, Action::EditSplit),
+        ("i", NONE, Action::EditStartHere),
+        ("o", NONE, Action::EditEndHere),
+        ("p", NONE, Action::EditPreview),
+        ("z", CMD, Action::EditUndo),
+    ] {
+        assert_eq!(
+            press(&map, text, mods, &EDITING, false),
+            Class::Act(want),
+            "{text}"
+        );
+    }
+    // Nothing of them on a photo or a page, where D, R and Z mean nothing.
+    for text in ["r", "R", "z", "Z", "d", "D", "B"] {
+        let shift = text.chars().all(|c| c.is_ascii_uppercase());
+        let mods = if shift { SHIFT } else { NONE };
+        for ctx in [PHOTO, PAGE] {
+            assert_eq!(
+                press(&map, text, mods, &ctx, false),
+                Class::Unhandled,
+                "{text} in {ctx:?}"
+            );
+        }
+    }
+    // Save frame is Mod+S over a video only; a photo has no frame to save.
+    assert_eq!(
+        press(&map, "s", CMD, &PHOTO, false),
+        Class::Unhandled,
+        "Ctrl+S on a photo"
+    );
+    // Resets have no key until the person gives one.
+    for a in [Action::SubtitleDelayReset, Action::AudioDelayReset] {
+        assert!(map.chords(a).is_empty(), "{a:?}");
+    }
+}
+
+#[test]
+fn no_default_key_is_given_to_two_actions_that_can_meet() {
+    for mac in [false, true] {
+        let map = Keymap::new(mac);
+        let mut seen: Vec<(KeyChord, Action)> = Vec::new();
+        for a in Action::ALL {
+            for chord in a.defaults(mac) {
+                for (other_chord, other) in &seen {
+                    assert!(
+                        *other_chord != chord || !a.scope().overlaps(other.scope()),
+                        "{chord:?} is on {a:?} and {other:?} (mac {mac})"
+                    );
+                }
+                seen.push((chord, *a));
+            }
+        }
+        // And the map agrees: the new keys are on their actions.
+        assert_eq!(map.chords(Action::ChapterAdd).len(), 1);
+    }
 }
 
 #[test]

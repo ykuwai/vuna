@@ -180,6 +180,7 @@ export component ContextMenu inherits Rectangle {
         if action == "favorite-scene" { return @tr("Add a favorite scene here"); }
         if action == "copy-time" { return @tr("Copy the time"); }
         if action == "copy-frame" { return @tr("Copy this scene as an image"); }
+        if action == "save-frame" { return @tr("Save this scene as an image"); }
         if action == "edit-video" { return @tr("Edit this video"); }
         if action == "edit-split" { return @tr("Split here"); }
         if action == "edit-use" { return @tr("Use this part"); }
@@ -265,7 +266,7 @@ export component ContextMenu inherits Rectangle {
         // The same chevrons as the column's own fold button.
         if action == "tab-column-collapse" { return Icons.chevron-left; }
         if action == "tab-column-expand" { return Icons.chevron-right; }
-        if action == "thumbnail" { return Icons.image; }
+        if action == "thumbnail" || action == "save-frame" { return Icons.image; }
         if action == "chapter" { return Icons.bookmark; }
         if action == "favorite-scene" { return Icons.star-outline; }
         if action == "move-chapter" { return Icons.playhead; }

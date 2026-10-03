@@ -16,6 +16,7 @@ use crate::{Icons, PaletteRow, PaletteState};
 use slint::{ComponentHandle, Image, Model, ModelRc, VecModel};
 use std::path::PathBuf;
 use std::time::Instant;
+use vuna_core::sync::DELAY_STEP;
 use vuna_core::{BrowseKind, TabId, Theme as Mode};
 use vuna_volumes::{DeviceKind, VolumeId};
 
@@ -57,6 +58,15 @@ named_enum! {
         Scenes = "scenes",
         Chapters = "chapters",
         AddChapter = "add-chapter",
+        AbLoop = "ab-loop",
+        AbLoopClear = "ab-loop-clear",
+        SubtitleEarlier = "subtitle-earlier",
+        SubtitleLater = "subtitle-later",
+        SubtitleReset = "subtitle-delay-reset",
+        AudioEarlier = "audio-earlier",
+        AudioLater = "audio-later",
+        AudioReset = "audio-delay-reset",
+        SaveFrame = "save-frame",
         NextVideo = "next-video",
         PrevVideo = "prev-video",
         CopyPath = "copy-path",
@@ -109,6 +119,16 @@ impl PaletteCommand {
             Self::AudioTrack => A::AudioTrackNext,
             Self::Bookmark => A::BookmarkAdd,
             Self::Favorite => A::FavoriteToggle,
+            Self::AddChapter => A::ChapterAdd,
+            Self::AbLoop => A::AbLoop,
+            Self::AbLoopClear => A::AbLoopClear,
+            Self::SubtitleEarlier => A::SubtitleDelayEarlier,
+            Self::SubtitleLater => A::SubtitleDelayLater,
+            Self::SubtitleReset => A::SubtitleDelayReset,
+            Self::AudioEarlier => A::AudioDelayEarlier,
+            Self::AudioLater => A::AudioDelayLater,
+            Self::AudioReset => A::AudioDelayReset,
+            Self::SaveFrame => A::SaveFrame,
             Self::NextVideo => A::NextVideo,
             Self::PrevVideo => A::PrevVideo,
             Self::CopyPath => A::CopyPath,
@@ -369,8 +389,17 @@ impl App {
             | C::Favorite
             | C::Chapters
             | C::AddChapter
+            | C::AbLoop
+            | C::SubtitleEarlier
+            | C::SubtitleLater
+            | C::AudioEarlier
+            | C::AudioLater
+            | C::SaveFrame
             | C::NextVideo
             | C::PrevVideo => media,
+            C::AbLoopClear => media && !self.tab().sync.ab.is_empty(),
+            C::SubtitleReset => media && self.tab().sync.delays.subtitle != 0.0,
+            C::AudioReset => media && self.tab().sync.delays.audio != 0.0,
             C::CopyPath | C::CloseTab => any_tab,
             C::Scenes => media && !self.tab().scenes_done,
             C::ReopenTab => !self.closed_tabs.is_empty(),
@@ -597,6 +626,19 @@ impl App {
             C::Scenes => self.detect_scenes(),
             C::Chapters => self.show_chapters(),
             C::AddChapter => self.add_chapter_here(),
+            C::AbLoop => self.run_player_shortcut(App::ab_loop_press),
+            C::AbLoopClear => self.run_player_shortcut(App::ab_loop_clear),
+            C::SubtitleEarlier => {
+                self.run_player_shortcut(|app| app.nudge_subtitle_delay(-DELAY_STEP))
+            }
+            C::SubtitleLater => {
+                self.run_player_shortcut(|app| app.nudge_subtitle_delay(DELAY_STEP))
+            }
+            C::SubtitleReset => self.run_player_shortcut(App::reset_subtitle_delay),
+            C::AudioEarlier => self.run_player_shortcut(|app| app.nudge_audio_delay(-DELAY_STEP)),
+            C::AudioLater => self.run_player_shortcut(|app| app.nudge_audio_delay(DELAY_STEP)),
+            C::AudioReset => self.run_player_shortcut(App::reset_audio_delay),
+            C::SaveFrame => self.run_player_shortcut(|app| app.save_frame()),
             C::NextVideo => self.run_player_shortcut(|app| {
                 app.open_sibling(1);
             }),

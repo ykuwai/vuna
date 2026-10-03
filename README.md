@@ -61,6 +61,10 @@ Everything YouTube's player has uses the same key and does the same thing. On ma
 | `,` / `.` | Step one frame back or forward while paused |
 | `f` | Full screen |
 | `Shift` + `N` / `Shift` + `P` | Next or previous video |
+| `r` / `Shift` + `R` | Repeat between two points: set the start, then the end, then clear (`Shift` + `R` clears at once) |
+| `z` / `Shift` + `Z`, `d` / `Shift` + `D` | Show the subtitles, or play the sound, earlier or later by 0.1 seconds |
+| `Ctrl` + `C` / `Ctrl` + `S` | Copy the frame as an image, or save it to Pictures/vuna |
+| `Shift` + `B` | Add a chapter here (`b` marks a favorite scene) |
 | `Ctrl` + `K` | Command palette |
 | `Ctrl` + `T` / `Ctrl` + `W` | New tab or close the tab |
 | `Ctrl` + `N` | New window |

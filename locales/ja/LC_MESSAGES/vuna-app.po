@@ -1020,6 +1020,42 @@ msgid "Next video in the folder"
 msgstr "フォルダの次の動画"
 
 msgctxt "PaletteState"
+msgid "Repeat between two points (start, end, clear)"
+msgstr "ABリピート（始まり、終わり、解除の順に切り替え）"
+
+msgctxt "PaletteState"
+msgid "Clear the repeat between two points"
+msgstr "ABリピートを解除"
+
+msgctxt "PaletteState"
+msgid "Show subtitles earlier"
+msgstr "字幕を早める"
+
+msgctxt "PaletteState"
+msgid "Show subtitles later"
+msgstr "字幕を遅らせる"
+
+msgctxt "PaletteState"
+msgid "Subtitle timing back to normal"
+msgstr "字幕のずれを戻す"
+
+msgctxt "PaletteState"
+msgid "Play the sound earlier"
+msgstr "音声を早める"
+
+msgctxt "PaletteState"
+msgid "Play the sound later"
+msgstr "音声を遅らせる"
+
+msgctxt "PaletteState"
+msgid "Sound timing back to normal"
+msgstr "音声のずれを戻す"
+
+msgctxt "PaletteState"
+msgid "Save this scene as an image"
+msgstr "今の場面を画像として保存"
+
+msgctxt "PaletteState"
 msgid "Previous video in the folder"
 msgstr "フォルダの前の動画"
 
@@ -1671,6 +1707,10 @@ msgctxt "ContextMenu"
 msgid "Copy this scene as an image"
 msgstr "この場面を画像としてコピー"
 
+msgctxt "ContextMenu"
+msgid "Save this scene as an image"
+msgstr "この場面を画像として保存"
+
 msgctxt "Strings"
 msgid "Copied this scene"
 msgstr "この場面をコピーしました"
@@ -2134,6 +2174,46 @@ msgstr "前のチャプター"
 msgctxt "ShortcutState"
 msgid "Next chapter"
 msgstr "次のチャプター"
+
+msgctxt "ShortcutState"
+msgid "Add a chapter here"
+msgstr "今の位置にチャプターを足す"
+
+msgctxt "ShortcutState"
+msgid "Repeat between two points (start, end, clear)"
+msgstr "ABリピート（始まり、終わり、解除の順に切り替え）"
+
+msgctxt "ShortcutState"
+msgid "Clear the repeat between two points"
+msgstr "ABリピートを解除"
+
+msgctxt "ShortcutState"
+msgid "Show subtitles earlier"
+msgstr "字幕を早める"
+
+msgctxt "ShortcutState"
+msgid "Show subtitles later"
+msgstr "字幕を遅らせる"
+
+msgctxt "ShortcutState"
+msgid "Subtitle timing back to normal"
+msgstr "字幕のずれを戻す"
+
+msgctxt "ShortcutState"
+msgid "Play the sound earlier"
+msgstr "音声を早める"
+
+msgctxt "ShortcutState"
+msgid "Play the sound later"
+msgstr "音声を遅らせる"
+
+msgctxt "ShortcutState"
+msgid "Sound timing back to normal"
+msgstr "音声のずれを戻す"
+
+msgctxt "ShortcutState"
+msgid "Save this scene as an image"
+msgstr "今の場面を画像として保存"
 
 msgctxt "ShortcutState"
 msgid "Jump to 0% – 90%"
@@ -2638,6 +2718,46 @@ msgstr "Finderで表示"
 msgctxt "FileManager"
 msgid "Show in file manager"
 msgstr "ファイルマネージャーで表示"
+
+msgctxt "Strings"
+msgid "Could not save the picture"
+msgstr "画像を保存できませんでした"
+
+msgctxt "Strings"
+msgid "Loop cleared"
+msgstr "くり返しを解除しました"
+
+msgctxt "Strings"
+msgid "The end has to come a little after the start"
+msgstr "終わりは始まりより少し後にしてください"
+
+msgctxt "Strings"
+msgid "Loop start {}"
+msgstr "くり返しの始まり {}"
+
+msgctxt "Strings"
+msgid "Repeating {} to {}"
+msgstr "{} から {} をくり返します"
+
+msgctxt "Strings"
+msgid "Subtitle delay {} s"
+msgstr "字幕のずれ {} 秒"
+
+msgctxt "Strings"
+msgid "Audio delay {} s"
+msgstr "音声のずれ {} 秒"
+
+msgctxt "SavedFrameNote"
+msgid "Saved the picture"
+msgstr "画像を保存しました"
+
+msgctxt "Preferences"
+msgid "Subtitles on pictures of a scene"
+msgstr "場面の画像に字幕を入れる"
+
+msgctxt "Preferences"
+msgid "A scene copied or saved as an image keeps the subtitles that are showing. Turn this off to take the picture alone."
+msgstr "画像としてコピーや保存をした場面に、表示中の字幕が入ります。切ると映像だけの画像になります。"
 
 msgctxt "VideoFailureCard"
 msgid "This video cannot be found"
@@ -3178,6 +3298,46 @@ msgstr "ミュートを切り替える"
 msgctxt "MenuBar"
 msgid "Show or Hide Subtitles"
 msgstr "字幕の表示を切り替える"
+
+msgctxt "MenuBar"
+msgid "Repeat Between Two Points"
+msgstr "ABリピートを切り替える（始まり、終わり、解除）"
+
+msgctxt "MenuBar"
+msgid "Clear the Repeat"
+msgstr "ABリピートを解除"
+
+msgctxt "MenuBar"
+msgid "Add a Chapter Here"
+msgstr "今の位置にチャプターを足す"
+
+msgctxt "MenuBar"
+msgid "Show Subtitles Earlier"
+msgstr "字幕を早める"
+
+msgctxt "MenuBar"
+msgid "Show Subtitles Later"
+msgstr "字幕を遅らせる"
+
+msgctxt "MenuBar"
+msgid "Subtitle Timing Back to Normal"
+msgstr "字幕のずれを戻す"
+
+msgctxt "MenuBar"
+msgid "Play the Sound Earlier"
+msgstr "音声を早める"
+
+msgctxt "MenuBar"
+msgid "Play the Sound Later"
+msgstr "音声を遅らせる"
+
+msgctxt "MenuBar"
+msgid "Sound Timing Back to Normal"
+msgstr "音声のずれを戻す"
+
+msgctxt "MenuBar"
+msgid "Save This Scene as an Image"
+msgstr "今の場面を画像として保存"
 
 msgctxt "MenuBar"
 msgid "Window"

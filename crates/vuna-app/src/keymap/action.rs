@@ -29,6 +29,9 @@ named_enum! {
         SeekEnd = "seek-end",
         ChapterPrev = "chapter-prev",
         ChapterNext = "chapter-next",
+        ChapterAdd = "chapter-add",
+        AbLoop = "ab-loop",
+        AbLoopClear = "ab-loop-clear",
         SeekPercent0 = "seek-percent-0",
         SeekPercent1 = "seek-percent-1",
         SeekPercent2 = "seek-percent-2",
@@ -47,6 +50,12 @@ named_enum! {
         SubtitleBigger = "subtitle-bigger",
         SubtitleSmaller = "subtitle-smaller",
         AudioTrackNext = "audio-track-next",
+        SubtitleDelayEarlier = "subtitle-delay-earlier",
+        SubtitleDelayLater = "subtitle-delay-later",
+        SubtitleDelayReset = "subtitle-delay-reset",
+        AudioDelayEarlier = "audio-delay-earlier",
+        AudioDelayLater = "audio-delay-later",
+        AudioDelayReset = "audio-delay-reset",
         NewTab = "new-tab",
         CloseTab = "close-tab",
         ReopenTab = "reopen-tab",
@@ -78,6 +87,7 @@ named_enum! {
         BookmarkAdd = "bookmark-add",
         FavoriteToggle = "favorite-toggle",
         CopyFrame = "copy-frame",
+        SaveFrame = "save-frame",
         CopyPath = "copy-path",
         SearchFocus = "search-focus",
         CommandPalette = "command-palette",
@@ -269,6 +279,9 @@ impl Action {
             | A::SeekEnd
             | A::ChapterPrev
             | A::ChapterNext
+            | A::ChapterAdd
+            | A::AbLoop
+            | A::AbLoopClear
             | A::VolumeUp
             | A::VolumeDown
             | A::Mute
@@ -277,8 +290,15 @@ impl Action {
             | A::SubtitleBigger
             | A::SubtitleSmaller
             | A::AudioTrackNext
+            | A::SubtitleDelayEarlier
+            | A::SubtitleDelayLater
+            | A::SubtitleDelayReset
+            | A::AudioDelayEarlier
+            | A::AudioDelayLater
+            | A::AudioDelayReset
             | A::BookmarkAdd
             | A::FavoriteToggle
+            | A::SaveFrame
             | A::EditToggle => Scope::Video,
             A::EditSplit
             | A::EditRemove
@@ -347,7 +367,9 @@ impl Action {
             | A::FrameBack
             | A::FrameForward
             | A::NextVideo
-            | A::PrevVideo => Group::Playback,
+            | A::PrevVideo
+            | A::AbLoop
+            | A::AbLoopClear => Group::Playback,
             A::SeekBack10
             | A::SeekForward10
             | A::SeekBack5
@@ -357,13 +379,20 @@ impl Action {
             | A::SeekStart
             | A::SeekEnd
             | A::ChapterPrev
-            | A::ChapterNext => Group::Seek,
+            | A::ChapterNext
+            | A::ChapterAdd => Group::Seek,
             A::VolumeUp | A::VolumeDown | A::Mute => Group::Volume,
             A::SubtitlesToggle
             | A::SubtitleTrackNext
             | A::SubtitleBigger
             | A::SubtitleSmaller
-            | A::AudioTrackNext => Group::Subtitles,
+            | A::AudioTrackNext
+            | A::SubtitleDelayEarlier
+            | A::SubtitleDelayLater
+            | A::SubtitleDelayReset
+            | A::AudioDelayEarlier
+            | A::AudioDelayLater
+            | A::AudioDelayReset => Group::Subtitles,
             A::NewTab
             | A::CloseTab
             | A::ReopenTab
@@ -434,6 +463,7 @@ impl Action {
             A::BookmarkAdd
             | A::FavoriteToggle
             | A::CopyFrame
+            | A::SaveFrame
             | A::CopyPath
             | A::SearchFocus
             | A::CommandPalette
@@ -543,6 +573,9 @@ impl Action {
             A::ChapterPrev => &["Mod+Left"],
             A::ChapterNext if mac => &["Alt+Right"],
             A::ChapterNext => &["Mod+Right"],
+            A::ChapterAdd => &["Shift+B"],
+            A::AbLoop => &["R"],
+            A::AbLoopClear => &["Shift+R"],
             A::VolumeUp => &["Up"],
             A::VolumeDown => &["Down"],
             A::Mute => &["M"],
@@ -551,6 +584,11 @@ impl Action {
             A::SubtitleBigger => &["Plus"],
             A::SubtitleSmaller => &["Minus"],
             A::AudioTrackNext => &["A"],
+            A::SubtitleDelayEarlier => &["Z"],
+            A::SubtitleDelayLater => &["Shift+Z"],
+            A::AudioDelayEarlier => &["D"],
+            A::AudioDelayLater => &["Shift+D"],
+            A::SubtitleDelayReset | A::AudioDelayReset => &[],
             A::NewTab => &["Mod+T"],
             A::CloseTab => &["Mod+W"],
             A::ReopenTab => &["Mod+Shift+T"],
@@ -575,6 +613,7 @@ impl Action {
             A::BookmarkAdd => &["B"],
             A::FavoriteToggle => &["S"],
             A::CopyFrame => &["Mod+C"],
+            A::SaveFrame => &["Mod+S"],
             A::CopyPath => &["Mod+Shift+C"],
             A::SearchFocus => &["Slash", "Mod+F"],
             A::CommandPalette => &["Mod+K"],

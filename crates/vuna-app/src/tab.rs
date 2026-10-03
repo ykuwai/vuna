@@ -26,6 +26,8 @@ pub struct Tab {
     /// Last snapshot of `player.state()`, refreshed on the UI thread. While the tab sleeps or
     /// wakes, it keeps showing how the tab was left.
     pub state: PlayerState,
+    /// The A-B repeat and the delays, kept with `state`.
+    pub sync: vuna_core::sync::SyncInfo,
     /// Set while the file is being loaded again after sleeping.
     waking: Option<sleep::Waking>,
     /// Commands given while waking, run once the file is back.
@@ -226,6 +228,7 @@ impl Tab {
             ui,
             dirty,
             state: PlayerState::default(),
+            sync: Default::default(),
             waking: None,
             queued: RefCell::default(),
             added_subtitles: Vec::new(),

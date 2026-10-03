@@ -16,6 +16,7 @@ use crate::{FilterState, PaletteState};
 use slint::ComponentHandle;
 use std::borrow::Cow;
 use vuna_core::command::VOLUME_STEP;
+use vuna_core::sync::DELAY_STEP;
 use vuna_core::{PlayerCommand, SeekTarget};
 
 /// `text` with a single letter's case following `shift`: with CapsLock on, k still pauses.
@@ -273,6 +274,20 @@ fn perform(app: &mut App, action: Action) {
         }
         A::PrevVideo => {
             app.open_sibling(-1);
+        }
+        A::ChapterAdd => app.add_chapter_here(),
+        A::AbLoop => app.ab_loop_press(),
+        A::AbLoopClear => app.ab_loop_clear(),
+        A::SubtitleDelayEarlier => app.nudge_subtitle_delay(-DELAY_STEP),
+        A::SubtitleDelayLater => app.nudge_subtitle_delay(DELAY_STEP),
+        A::SubtitleDelayReset => app.reset_subtitle_delay(),
+        A::AudioDelayEarlier => app.nudge_audio_delay(-DELAY_STEP),
+        A::AudioDelayLater => app.nudge_audio_delay(DELAY_STEP),
+        A::AudioDelayReset => app.reset_audio_delay(),
+        A::SaveFrame => {
+            if app.has_media() && !app.viewer_front() {
+                app.save_frame();
+            }
         }
         A::SubtitleTrackNext => app.cycle_subtitle_with_bezel(),
         A::SubtitleBigger => app.apply(PlayerCommand::ScaleSubtitle(1.1)),

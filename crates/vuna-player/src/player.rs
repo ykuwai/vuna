@@ -15,6 +15,7 @@ use std::time::{Duration, Instant};
 use steps::{Step, StepQueue, back_target};
 use vuna_core::command::step_speed;
 use vuna_core::seek_end::{self, Landing};
+use vuna_core::sync::{AbLoop, DELAY_LIMIT, SyncInfo, stepped};
 use vuna_core::{PlayerCommand, PlayerState, SeekTarget, TrackKind, TrackSelection};
 
 /// Properties mirrored into [`PlayerState`]. The index is the observe id.
@@ -35,6 +36,11 @@ const OBSERVED: &[(&str, Format)] = &[
     ("dheight", Format::Int64),
     // Not part of `PlayerState`: see `Player::is_idle`.
     ("idle-active", Format::Flag),
+    // Kept in `Shared::sync`, not in `PlayerState`.
+    ("ab-loop-a", Format::String),
+    ("ab-loop-b", Format::String),
+    ("sub-delay", Format::Double),
+    ("audio-delay", Format::Double),
 ];
 
 /// How to load a file: from where, paused or playing, which tracks. Track choices are per-file
@@ -84,6 +90,8 @@ struct Shared {
     scrub_resume: Mutex<Option<bool>>,
     /// How the last load went, see [`LoadFailure`].
     load: Mutex<LoadState>,
+    /// The A-B repeat and the delays.
+    sync: Mutex<SyncInfo>,
     on_change: Box<dyn Fn() + Send + Sync>,
 }
 
@@ -175,6 +183,7 @@ impl Player {
             end_holds: AtomicU64::new(0),
             scrub_resume: Mutex::new(None),
             load: Mutex::new(LoadState::default()),
+            sync: Mutex::new(SyncInfo::default()),
             on_change: Box::new(on_change),
         });
 
@@ -211,6 +220,11 @@ impl Player {
 
     pub fn state(&self) -> PlayerState {
         self.shared.state().clone()
+    }
+
+    /// The A-B repeat and the delays as mpv has them.
+    pub fn sync(&self) -> SyncInfo {
+        *self.shared.sync()
     }
 
     /// Why the file last handed to the player could not be opened, until the next load starts.
@@ -300,6 +314,11 @@ impl Player {
             }
             PlayerCommand::SetAudio(sel) => self.select(TrackKind::Audio, sel),
             PlayerCommand::CycleAudio => self.command_async(&["cycle", "audio"]),
+            PlayerCommand::SetAbLoop { a, b } => self.set_ab_loop(a, b),
+            PlayerCommand::AdjustSubtitleDelay(d) => self.add_delay("sub-delay", d),
+            PlayerCommand::SetSubtitleDelay(d) => self.set_delay("sub-delay", d),
+            PlayerCommand::AdjustAudioDelay(d) => self.add_delay("audio-delay", d),
+            PlayerCommand::SetAudioDelay(d) => self.set_delay("audio-delay", d),
         };
         if let Err(e) = result {
             tracing::warn!("mpv command failed: {e}");
@@ -473,6 +492,50 @@ impl Player {
         let _ = self.set_async("loop-file", if on { "inf" } else { "no" });
     }
 
+    /// mpv takes `no` for an end that is not set.
+    fn set_ab_loop(&self, a: Option<f64>, b: Option<f64>) -> libmpv2::Result<()> {
+        let point = |t: Option<f64>| t.map_or_else(|| "no".to_owned(), |t| format!("{t:.3}"));
+        // Known at once, so a second press before mpv answers sees it.
+        self.shared.sync().ab = AbLoop { a, b };
+        self.set_async("ab-loop-a", point(a))?;
+        self.set_async("ab-loop-b", point(b))
+    }
+
+    /// Moves a delay (`sub-delay`, `audio-delay`) by `by` seconds, inside the limit. A key held
+    /// down sends presses faster than mpv answers, so the delay is worked out here, from the last
+    /// value known, and set absolutely.
+    fn add_delay(&self, name: &str, by: f64) -> libmpv2::Result<()> {
+        let wanted = {
+            let mut sync = self.shared.sync();
+            let slot = if name == "sub-delay" {
+                &mut sync.delays.subtitle
+            } else {
+                &mut sync.delays.audio
+            };
+            let wanted = stepped(*slot, by);
+            if (wanted - *slot).abs() < 1e-9 {
+                return Ok(());
+            }
+            *slot = wanted;
+            wanted
+        };
+        // Set to the stepped value (on the 0.1 s grid), so many presses never drift.
+        self.set_async(name, format!("{wanted:.3}"))
+    }
+
+    fn set_delay(&self, name: &str, seconds: f64) -> libmpv2::Result<()> {
+        let seconds = seconds.clamp(-DELAY_LIMIT, DELAY_LIMIT);
+        {
+            let mut sync = self.shared.sync();
+            if name == "sub-delay" {
+                sync.delays.subtitle = seconds;
+            } else {
+                sync.delays.audio = seconds;
+            }
+        }
+        self.set_async(name, format!("{seconds:.3}"))
+    }
+
     /// `set <name> <value>` without waiting for mpv.
     fn set_async(&self, name: &str, value: impl std::fmt::Display) -> libmpv2::Result<()> {
         let value = value.to_string();
@@ -483,10 +546,19 @@ impl Player {
     /// background thread and hands it to `done` there. Never blocks the caller, and playback
     /// carries on meanwhile.
     pub fn grab_frame(&self, done: impl FnOnce(Result<crate::Frame, Error>) + Send + 'static) {
+        self.grab_frame_with(true, done);
+    }
+
+    /// As [`Player::grab_frame`], with the subtitles on the picture or left off it.
+    pub fn grab_frame_with(
+        &self,
+        subtitles: bool,
+        done: impl FnOnce(Result<crate::Frame, Error>) + Send + 'static,
+    ) {
         let mpv = self.mpv.clone();
         let spawned = std::thread::Builder::new()
             .name("vuna-frame-grab".into())
-            .spawn(move || done(crate::frame::grab(&mpv)));
+            .spawn(move || done(crate::frame::grab(&mpv, subtitles)));
         if let Err(e) = spawned {
             tracing::warn!("frame grab not started: {e}");
         }
@@ -540,6 +612,11 @@ impl Player {
             load.requested = Some(path.to_owned());
             load.failure = None;
         }
+        // Where a video is looped and how it is lined up belong to the video: the next file
+        // starts plain.
+        let _ = self.set_ab_loop(None, None);
+        let _ = self.set_delay("sub-delay", 0.0);
+        let _ = self.set_delay("audio-delay", 0.0);
         let _ = self.set_flag_async("pause", how.paused);
         // Start and tracks are passed as per-file options: mpv restores them when that file
         // ends, however it ends. (Setting the global options instead leaks them into the next
@@ -653,6 +730,12 @@ impl Shared {
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
 
+    fn sync(&self) -> MutexGuard<'_, SyncInfo> {
+        self.sync
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
     fn state(&self) -> MutexGuard<'_, PlayerState> {
         self.state
             .lock()
@@ -741,6 +824,17 @@ fn run_steps(mpv: &Mpv, shared: &Shared, f: impl FnOnce(&mut StepQueue, Instant)
     }
 }
 
+/// A change of the A-B repeat or a delay, into what the app reads.
+fn apply_sync_property(sync: &mut SyncInfo, name: &str, change: &PropertyData<'_>) {
+    match (name, change) {
+        ("ab-loop-a", PropertyData::Str(t)) => sync.ab.a = AbLoop::parse_point(t),
+        ("ab-loop-b", PropertyData::Str(t)) => sync.ab.b = AbLoop::parse_point(t),
+        ("sub-delay", PropertyData::Double(d)) => sync.delays.subtitle = *d,
+        ("audio-delay", PropertyData::Double(d)) => sync.delays.audio = *d,
+        _ => {}
+    }
+}
+
 fn event_loop(client: &Mpv, shared: Arc<Shared>, deinterlace: bool) {
     let mut deinterlace = crate::AutoDeinterlace::new(deinterlace);
     while !shared.shutdown.load(Ordering::SeqCst) {
@@ -769,6 +863,14 @@ fn event_loop(client: &Mpv, shared: Arc<Shared>, deinterlace: bool) {
                 let idle = matches!(change, PropertyData::Flag(true));
                 shared.idle.store(idle, Ordering::SeqCst);
                 false
+            }
+            Ok(Event::PropertyChange {
+                name: name @ ("ab-loop-a" | "ab-loop-b" | "sub-delay" | "audio-delay"),
+                change,
+                ..
+            }) => {
+                apply_sync_property(&mut shared.sync(), name, &change);
+                true
             }
             Ok(Event::PropertyChange { name, change, .. }) => {
                 apply_property(&mut shared.state(), name, change);
@@ -984,6 +1086,87 @@ mod tests {
             assert_eq!(failure.path, path, "{name}");
             assert!(failure.code < 0, "{name}");
         }
+    }
+
+    #[test]
+    fn the_ab_repeat_loops_between_its_ends_and_the_next_file_starts_plain() {
+        if !lavfi_plays() {
+            return;
+        }
+        let player = headless_player();
+        open(&player, CLIP, None);
+        assert!(first_position(&player).is_some());
+        player.apply(PlayerCommand::SetAbLoop {
+            a: Some(1.0),
+            b: Some(2.5),
+        });
+        // Known at once, and mpv says the same.
+        assert_eq!(player.sync().ab.a, Some(1.0));
+        assert!(wait_until(|| {
+            let ab = player.sync().ab;
+            ab.a == Some(1.0) && ab.b == Some(2.5)
+        }));
+        // Playing on for a while, the position never gets past the end of the loop for long
+        // and goes back to its start at least once.
+        let mut wrapped = false;
+        let mut last = 0.0;
+        let until = Instant::now() + Duration::from_secs(6);
+        while Instant::now() < until {
+            let pos = player.state().position;
+            assert!(pos < 3.2, "ran past the loop to {pos}");
+            wrapped |= pos + 0.5 < last;
+            last = pos;
+            std::thread::sleep(Duration::from_millis(30));
+        }
+        assert!(wrapped, "the position never went back to the start");
+        // Clearing it lets the video run on.
+        player.apply(PlayerCommand::SetAbLoop { a: None, b: None });
+        assert!(wait_for(&player, |st| st.position > 3.5));
+        assert!(player.sync().ab.is_empty());
+        // The next file starts without it.
+        player.apply(PlayerCommand::SetAbLoop {
+            a: Some(1.0),
+            b: Some(2.0),
+        });
+        open(&player, CLIP, None);
+        assert!(wait_until(|| player.sync().ab.is_empty()));
+    }
+
+    #[test]
+    fn the_delays_step_stay_in_range_and_reset_when_the_next_file_opens() {
+        if !lavfi_plays() {
+            return;
+        }
+        let player = headless_player();
+        open(&player, CLIP, None);
+        assert!(first_position(&player).is_some());
+        for _ in 0..3 {
+            player.apply(PlayerCommand::AdjustSubtitleDelay(0.1));
+        }
+        player.apply(PlayerCommand::AdjustAudioDelay(-0.1));
+        assert!(wait_until(|| {
+            let d = player.sync().delays;
+            (d.subtitle - 0.3).abs() < 1e-6 && (d.audio + 0.1).abs() < 1e-6
+        }));
+        // The property mpv reports is the same.
+        assert!(
+            wait_until(|| {
+                let d: f64 = player.mpv().get_property("sub-delay").unwrap_or(0.0);
+                (d - 0.3).abs() < 1e-3
+            }),
+            "mpv has {:?}",
+            player.mpv().get_property::<f64>("sub-delay")
+        );
+        player.apply(PlayerCommand::SetSubtitleDelay(0.0));
+        assert!(wait_until(|| player.sync().delays.subtitle == 0.0));
+        // A limit.
+        player.apply(PlayerCommand::SetAudioDelay(1000.0));
+        assert!(wait_until(|| player.sync().delays.audio == 30.0));
+        player.apply(PlayerCommand::AdjustAudioDelay(0.1));
+        std::thread::sleep(Duration::from_millis(100));
+        assert_eq!(player.sync().delays.audio, 30.0);
+        open(&player, CLIP, None);
+        assert!(wait_until(|| player.sync().delays.audio == 0.0));
     }
 
     #[test]

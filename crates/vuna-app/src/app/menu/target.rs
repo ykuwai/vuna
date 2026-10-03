@@ -653,6 +653,10 @@ impl App {
                 MenuAction::CopyFrame,
                 crate::keymap::key_label_compact(crate::keymap::Action::CopyFrame),
             ),
+            hinted(
+                MenuAction::SaveFrame,
+                crate::keymap::key_label_compact(crate::keymap::Action::SaveFrame),
+            ),
             after_line(self.favorite_action(&path)),
             after_line(MenuAction::RenameFile),
             hinted(

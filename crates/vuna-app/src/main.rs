@@ -21,6 +21,7 @@ mod favorites;
 mod feedback;
 mod file_manager;
 mod folder;
+mod framefile;
 mod home;
 mod instance;
 mod keymap;

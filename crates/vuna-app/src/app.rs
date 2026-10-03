@@ -15,6 +15,7 @@ mod flat;
 pub(crate) mod frames;
 mod hover;
 mod keyfeedback;
+mod lineup;
 mod live;
 mod memory;
 mod menu;
@@ -34,6 +35,7 @@ mod playlists;
 mod queue;
 mod rename;
 mod rename_edit;
+mod saveframe;
 pub(crate) mod scroll;
 mod search;
 pub(crate) mod selection;
@@ -791,7 +793,7 @@ impl App {
             return;
         };
         let ui = self.ui.clone();
-        player.grab_frame(move |grabbed| {
+        player.grab_frame_with(self.frame_subtitles(), move |grabbed| {
             let copied = grabbed
                 .map_err(|e| e.to_string())
                 .and_then(|f| crate::clipboard::set_image(f.width, f.height, f.rgba));

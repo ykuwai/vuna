@@ -19,6 +19,8 @@ export component ControlBar inherits Rectangle {
     in property <string> chapter-title;
     in property <[Segment]> segments;
     in property <[float]> favorite-marks;
+    in property <float> loop-a: -1;
+    in property <float> loop-b: -1;
     in property <float> volume: 100;
     in property <bool> muted;
     in property <bool> has-subtitles;
@@ -79,6 +81,8 @@ export component ControlBar inherits Rectangle {
         y: parent.height - 69px;
         segments: root.segments;
         favorite-marks: root.favorite-marks;
+        loop-a: root.loop-a;
+        loop-b: root.loop-b;
         progress: root.progress;
         thumbnail: root.thumbnail;
         thumbnail-ready: root.thumbnail-ready;
