@@ -20,7 +20,7 @@ import { SearchPage } from "searchpage.slint";
 import { RoundIconButton } from "buttons.slint";
 import { Scrollbar } from "scrollbar.slint";
 import { ScrollKeys } from "scrollkeys.slint";
-import { Selection, SelectionBar } from "selection.slint";
+import { Selection, SelectionBar, UndoToast } from "selection.slint";
 
 export component StartScreen inherits Rectangle {
     in-out property <int> page;               // 0 Home, 1 History, 2 Folder, 3 Favorites, 4 Playlist, 5 Library, 6 Search, 7 Duplicates
@@ -599,6 +599,13 @@ export component StartScreen inherits Rectangle {
         animate y { duration: Theme.hover; easing: Ease.decelerate; }
         animate opacity { duration: Theme.quick; }
         visible: self.opacity > 0;
+    }
+
+    // How many entries left the history, with "undo" for a few seconds.
+    UndoToast {
+        x: (root.width - self.width) / 2;
+        y: self.open ? root.height - self.height - 16px - (selection-bar.up ? 62px : 0px) : root.height + 12px;
+        animate y { duration: Theme.hover; easing: Ease.decelerate; }
     }
 
     // The duplicates page's confirmation, over the whole page.

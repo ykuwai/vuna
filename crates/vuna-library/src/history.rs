@@ -4,9 +4,10 @@ use crate::paths::forget_unused_paths;
 use crate::paths::path_to_db;
 use crate::{
     DbExt, KnownMedia, Library, Result, StoredKind, StoredKinds, ensure_media, finite, known_media,
-    now, query_rows, sql_int,
+    now, parse_id, query_rows, sql_int,
 };
-use rusqlite::{OptionalExtension, params};
+use rusqlite::{Connection, OptionalExtension, params};
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use vuna_core::{MediaId, PlaybackRecord};
 
@@ -281,6 +282,84 @@ impl Library {
         })
     }
 
+    /// Which of `paths` are in the watch history, and the media each is watched as (a path
+    /// holds more than one media only if the file was replaced). Nothing is read from disk: a
+    /// path is in the history when a media was opened there since it last left the history.
+    pub fn history_media_at(&self, paths: &[PathBuf]) -> Result<Vec<(PathBuf, MediaId)>> {
+        let conn = self.lock();
+        watched_media_at(&conn, paths)
+    }
+
+    /// [`Library::remove_from_history`] for many media in one transaction. Media that are not
+    /// in the history are left alone (their resume position stays). What went is returned, so
+    /// [`Library::restore_history`] can bring it back.
+    pub fn remove_many_from_history(&self, media: &[MediaId]) -> Result<RemovedHistory> {
+        self.write(|tx| remove_watched(tx, media))
+    }
+
+    /// [`Library::remove_many_from_history`] for the media opened at `paths`, found and removed
+    /// in the same transaction (a card of a listing knows its path, not always its media).
+    /// Every path of such a media leaves the history, as with the x on a card.
+    pub fn remove_paths_from_history(&self, paths: &[PathBuf]) -> Result<RemovedHistory> {
+        self.write(|tx| {
+            let media: Vec<MediaId> = watched_media_at(tx, paths)?
+                .into_iter()
+                .map(|(_, m)| m)
+                .collect();
+            remove_watched(tx, &media)
+        })
+    }
+
+    /// Puts back what a removal took, as it was: the paths with their recency (so the history
+    /// order is the old one) and the resume position. A media opened again since keeps its newer
+    /// recency and its newer position. Returns how many media came back into the history.
+    pub fn restore_history(&self, removed: &RemovedHistory) -> Result<usize> {
+        let now = now();
+        self.write(|tx| {
+            let mut back = 0;
+            for m in &removed.media {
+                ensure_media(tx, &m.media, now)?;
+                let mut watched = false;
+                for p in &m.paths {
+                    tx.execute(
+                        "INSERT INTO media_path (media, path, last_seen, seq, watched)
+                         VALUES (?1, ?2, ?3, ?4, ?5)
+                         ON CONFLICT (media, path) DO UPDATE SET
+                             last_seen = MAX(media_path.last_seen, excluded.last_seen),
+                             seq = MAX(media_path.seq, excluded.seq),
+                             watched = MAX(media_path.watched, excluded.watched)",
+                        params![
+                            m.media.as_str(),
+                            p.path,
+                            p.last_seen,
+                            p.seq,
+                            i64::from(p.watched)
+                        ],
+                    )
+                    .db()?;
+                    watched |= p.watched;
+                }
+                if let Some(rec) = &m.playback {
+                    tx.execute(
+                        "INSERT OR IGNORE INTO playback
+                             (media, position, duration, updated_at, play_count)
+                         VALUES (?1, ?2, ?3, ?4, ?5)",
+                        params![
+                            m.media.as_str(),
+                            rec.position,
+                            rec.duration,
+                            rec.updated_at,
+                            i64::from(rec.play_count)
+                        ],
+                    )
+                    .db()?;
+                }
+                back += usize::from(watched);
+            }
+            Ok(back)
+        })
+    }
+
     /// Clears the whole watch history in one transaction: the same as
     /// [`Library::remove_from_history`] for every media in [`Library::history`]. The resume
     /// positions of media in the history go, and every path except those of media in a
@@ -353,4 +432,127 @@ impl Library {
             Ok((PathBuf::from(row.get::<_, String>(0)?), row.get(1)?))
         })
     }
+}
+
+/// What [`Library::remove_many_from_history`] took out of the history, kept so that
+/// [`Library::restore_history`] can put it back (the app offers "undo" for a few seconds).
+#[derive(Clone, Debug, Default)]
+pub struct RemovedHistory {
+    media: Vec<RemovedMedia>,
+}
+
+#[derive(Clone, Debug)]
+struct RemovedMedia {
+    media: MediaId,
+    paths: Vec<RemovedPath>,
+    playback: Option<PlaybackRecord>,
+}
+
+#[derive(Clone, Debug)]
+struct RemovedPath {
+    path: String,
+    last_seen: i64,
+    seq: i64,
+    watched: bool,
+}
+
+impl RemovedHistory {
+    /// How many history entries (media) were removed.
+    pub fn len(&self) -> usize {
+        self.media.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.media.is_empty()
+    }
+}
+
+/// How many paths go into one `IN (...)` list.
+const PATH_CHUNK: usize = 400;
+
+/// The watched `(path, media)` pairs among `paths`, in the order of `paths`.
+fn watched_media_at(conn: &Connection, paths: &[PathBuf]) -> Result<Vec<(PathBuf, MediaId)>> {
+    let mut found = Vec::new();
+    for chunk in paths.chunks(PATH_CHUNK) {
+        let marks = vec!["?"; chunk.len()].join(",");
+        let mut stmt = conn
+            .prepare(&format!(
+                "SELECT path, media FROM media_path WHERE watched = 1 AND path IN ({marks})"
+            ))
+            .db()?;
+        let keys: Vec<String> = chunk.iter().map(|p| path_to_db(p)).collect();
+        let rows = query_rows(&mut stmt, rusqlite::params_from_iter(&keys), |row| {
+            Ok((row.get::<_, String>(0)?, row.get::<_, String>(1)?))
+        })?;
+        let mut by_path: HashMap<String, Vec<String>> = HashMap::new();
+        for (path, media) in rows {
+            by_path.entry(path).or_default().push(media);
+        }
+        for (p, key) in chunk.iter().zip(&keys) {
+            for media in by_path.remove(key).unwrap_or_default() {
+                found.push((p.clone(), parse_id(media)?));
+            }
+        }
+    }
+    Ok(found)
+}
+
+/// The body of [`Library::remove_many_from_history`], inside a transaction.
+fn remove_watched(conn: &Connection, media: &[MediaId]) -> Result<RemovedHistory> {
+    let mut removed = RemovedHistory::default();
+    let mut seen = HashSet::new();
+    for m in media {
+        if !seen.insert(m.clone()) {
+            continue;
+        }
+        let paths: Vec<RemovedPath> = {
+            let mut stmt = conn
+                .prepare_cached(
+                    "SELECT path, last_seen, seq, watched FROM media_path WHERE media = ?1",
+                )
+                .db()?;
+            query_rows(&mut stmt, [m.as_str()], |row| {
+                Ok(RemovedPath {
+                    path: row.get(0)?,
+                    last_seen: row.get(1)?,
+                    seq: row.get(2)?,
+                    watched: row.get::<_, i64>(3)? != 0,
+                })
+            })?
+        };
+        if !paths.iter().any(|p| p.watched) {
+            continue;
+        }
+        let playback = conn
+            .query_row(
+                "SELECT position, duration, updated_at, play_count FROM playback WHERE media = ?1",
+                [m.as_str()],
+                |row| {
+                    Ok(PlaybackRecord {
+                        media: m.clone(),
+                        position: row.get(0)?,
+                        duration: row.get(1)?,
+                        updated_at: row.get(2)?,
+                        play_count: u32::try_from(row.get::<_, i64>(3)?.max(0)).unwrap_or(u32::MAX),
+                    })
+                },
+            )
+            .optional()
+            .db()?;
+        // The same three statements as `remove_from_history`.
+        conn.execute(
+            "UPDATE media_path SET watched = 0 WHERE media = ?1",
+            [m.as_str()],
+        )
+        .db()?;
+        forget_unused_paths(conn, Some(m))?;
+        conn.execute("DELETE FROM playback WHERE media = ?1", [m.as_str()])
+            .db()?;
+        removed.media.push(RemovedMedia {
+            media: m.clone(),
+            paths,
+            playback,
+        });
+    }
+    Ok(removed)
 }

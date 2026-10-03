@@ -45,6 +45,7 @@ pub use filter::{
 };
 pub use fingerprint::fingerprint;
 pub use folders::FolderEntry;
+pub use history::RemovedHistory;
 pub use images::{ImageEntry, ImageFacts, ImageMeta, ImageOrder, PendingFingerprint};
 pub use kinds::{StoredKind, StoredKinds};
 pub use playlists::Playlist;

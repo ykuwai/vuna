@@ -3126,6 +3126,14 @@ msgid "Works while a video is playing"
 msgstr "動画を再生しているときに使えます"
 
 msgctxt "SelectionBar"
+msgid "Remove from history"
+msgstr "履歴から削除"
+
+msgctxt "UndoToast"
+msgid "Undo"
+msgstr "元に戻す"
+
+msgctxt "SelectionBar"
 msgid "Photos can't go into a playlist"
 msgstr "写真はプレイリストに入れられません"
 
@@ -3216,6 +3224,14 @@ msgstr "{} 本を「{}」に追加しました"
 msgctxt "Strings"
 msgid "Added {} videos to favorites"
 msgstr "{} 本をお気に入りに追加しました"
+
+msgctxt "Strings"
+msgid "Removed {} from the history"
+msgstr "{} 件を履歴から削除しました"
+
+msgctxt "Strings"
+msgid "Put {} back in the history"
+msgstr "{} 件を履歴に戻しました"
 
 msgctxt "Strings"
 msgid "Nothing was moved to the trash. Files open in a tab and files on a removable drive stay where they are."

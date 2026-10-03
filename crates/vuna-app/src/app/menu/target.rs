@@ -426,7 +426,18 @@ impl App {
         match target {
             Target::Video { time, .. } => self.playing_video_items(*time, path),
             Target::HomeVideo { section, .. } => self.home_video_items(*section, path),
-            Target::HomePhoto { .. } => self.photo_menu_items(Surface::Tile),
+            Target::HomePhoto { .. } => {
+                let mut items = self.photo_menu_items(Surface::Tile);
+                // A photo has a history entry only if it was viewed and recorded as such.
+                let recorded = path.as_deref().is_some_and(|p| self.has_history_entry(p));
+                let trash = items
+                    .iter()
+                    .position(|i| i.action == MenuAction::Trash.as_str());
+                if let (true, Some(at)) = (recorded, trash) {
+                    items.insert(at, item(MenuAction::RemoveHistory));
+                }
+                items
+            }
             Target::Selection(picked) => self.selection_menu_items(picked),
             Target::Photo { overlay, .. } => self.photo_menu_items(if *overlay {
                 Surface::Overlay
@@ -646,13 +657,21 @@ impl App {
             items.push(after_line(MenuAction::RemoveFromPlaylist));
         }
         items.push(self.not_interested_item(&path));
-        // Together, the two ways to see less of a video.
-        let history = section == Section::Recent
-            || (section == Section::PageGrid && self.page == Page::History);
-        if history {
+        // Together, the two ways to see less of a video. It is offered wherever the video is
+        // listed, as long as it has a history entry.
+        if self.has_history_entry(&path) {
             items.push(item(MenuAction::RemoveHistory));
         }
         items
+    }
+
+    /// Whether the library has a history entry for the file at `path`: its own rows by path,
+    /// so no file is read just to show a menu.
+    pub(in crate::app) fn has_history_entry(&self, path: &Path) -> bool {
+        self.library.as_ref().is_some_and(|lib| {
+            lib.history_media_at(std::slice::from_ref(&path.to_path_buf()))
+                .is_ok_and(|rows| !rows.is_empty())
+        })
     }
 
     fn chapter_items(&self, time: f64, bookmark: Option<i64>) -> Vec<ContextItem> {

@@ -18,4 +18,5 @@ mod playback;
 mod playlists;
 mod scenes;
 mod search;
+mod seed;
 mod thumbnail;
