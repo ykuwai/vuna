@@ -76,5 +76,8 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     on!(app, ss.on_set_shuffle, |a, on| a.slideshow_set_shuffle(on));
     on!(app, ss.on_set_fullscreen, |a, on| a
         .slideshow_set_fullscreen(on));
+    on!(app, ss.on_set_switch_fade, |a, i| a.set_switch_fade(
+        crate::viewer::slideshow::SwitchFade::from_index(i)
+    ));
     on!(app, ss.on_frame_tick, |a| a.photo_frame());
 }

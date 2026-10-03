@@ -14,7 +14,7 @@ use super::*;
 use crate::awake::Awake;
 use crate::folder::MediaKind;
 use crate::viewer::session::{Layout, Session};
-use crate::viewer::slideshow::{CROSSFADE, Phase, Slideshow, Step, snap_secs};
+use crate::viewer::slideshow::{CROSSFADE, Phase, Slideshow, Step, SwitchFade, snap_secs};
 use crate::{Icons, SlideshowState};
 
 /// How often a show that waits for the next photo to be decoded looks again by itself.
@@ -234,6 +234,17 @@ impl App {
         self.slideshow_publish();
     }
 
+    /// How a photo changed by hand dissolves into the next.
+    pub fn switch_fade(&self) -> SwitchFade {
+        self.prefs.borrow().switch_fade.resolved()
+    }
+
+    /// Settings, Photos: how a photo changed by hand dissolves into the next.
+    pub fn set_switch_fade(&mut self, fade: SwitchFade) {
+        crate::prefs::update(&self.prefs, |p| p.switch_fade = fade);
+        self.slideshow_publish();
+    }
+
     pub fn slideshow_menu_open(&self) -> bool {
         self.ui().global::<SlideshowState>().get_menu_open()
     }
@@ -251,6 +262,7 @@ impl App {
         st.set_looping(!prefs.slideshow_loop_off);
         st.set_shuffle(prefs.slideshow_shuffle);
         st.set_fullscreen(prefs.slideshow_fullscreen);
+        st.set_switch_fade(prefs.switch_fade.to_index());
     }
 
     /// A frame of the dissolve.

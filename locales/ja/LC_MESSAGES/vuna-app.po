@@ -3586,6 +3586,26 @@ msgid "Stop the slideshow"
 msgstr "スライドショーを停止"
 
 msgctxt "Preferences"
+msgid "Fade between photos"
+msgstr "写真を切り替えるときのフェード"
+
+msgctxt "Preferences"
+msgid "No fade"
+msgstr "なし"
+
+msgctxt "Preferences"
+msgid "Short (80 ms)"
+msgstr "短め（80 ミリ秒）"
+
+msgctxt "Preferences"
+msgid "Standard (0.4 s)"
+msgstr "標準（0.4 秒）"
+
+msgctxt "Preferences"
+msgid "How a photo gives way to the next when you use the arrow keys, click the edge of the photo or click a photo in the list. Standard is as long as the slideshow's fade. Swiping always slides the photo."
+msgstr "矢印キー、写真の端のクリック、一覧のクリックで次の写真へ移るときの動きです。標準はスライドショーのフェードと同じ長さです。スワイプでは常に写真が滑ります。"
+
+msgctxt "Preferences"
 msgid "Time per photo in the slideshow"
 msgstr "スライドショーで 1 枚を表示する時間"
 

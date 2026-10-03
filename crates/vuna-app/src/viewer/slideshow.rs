@@ -18,8 +18,63 @@ pub const INTERVALS: [u32; 7] = [2, 3, 4, 5, 8, 10, 15];
 pub const DEFAULT_SECS: u32 = 4;
 /// How long one photo dissolves into the next.
 pub const CROSSFADE: Duration = Duration::from_millis(400);
+/// How long a photo changed by hand dissolves into the next in the short setting.
+pub const SHORT_SWITCH: Duration = Duration::from_millis(80);
 /// An animated photo plays through once before the next one, but never longer than this.
 pub const ANIMATION_CAP: Duration = Duration::from_secs(30);
+
+/// Settings, Photos, "Changing photos by hand": how the photo on screen dissolves into the next
+/// when a key, a click on an edge or a click in the list moves to it. A swipe slides instead, and
+/// the slideshow has its own dissolve ([`CROSSFADE`]).
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum SwitchFade {
+    /// The next photo replaces the old one at once.
+    Off,
+    /// [`SHORT_SWITCH`].
+    #[default]
+    Short,
+    /// As long as the slideshow's dissolve.
+    Standard,
+    /// A name this build does not know (a newer vuna wrote it) reads as the default.
+    #[serde(other, rename = "unknown")]
+    Unknown,
+}
+
+impl SwitchFade {
+    /// The choices in the order Settings lists them.
+    pub const ALL: [SwitchFade; 3] = [SwitchFade::Off, SwitchFade::Short, SwitchFade::Standard];
+
+    /// What the setting means; an unknown name is the default.
+    pub fn resolved(self) -> Self {
+        match self {
+            SwitchFade::Unknown => SwitchFade::default(),
+            other => other,
+        }
+    }
+
+    /// How long the dissolve lasts, or `None` for no dissolve.
+    pub fn length(self) -> Option<Duration> {
+        match self.resolved() {
+            SwitchFade::Off => None,
+            SwitchFade::Standard => Some(CROSSFADE),
+            _ => Some(SHORT_SWITCH),
+        }
+    }
+
+    /// The number Settings keeps the choice by, see [`SwitchFade::ALL`].
+    pub fn to_index(self) -> i32 {
+        let me = self.resolved();
+        Self::ALL.iter().position(|&c| c == me).unwrap_or(0) as i32
+    }
+
+    pub fn from_index(index: i32) -> Self {
+        usize::try_from(index)
+            .ok()
+            .and_then(|i| Self::ALL.get(i).copied())
+            .unwrap_or_default()
+    }
+}
 
 /// The interval on offer nearest to `secs`; 0 (never chosen) is the default.
 pub fn snap_secs(secs: u32) -> u32 {
@@ -396,6 +451,22 @@ enum Found {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn the_fade_between_photos_changed_by_hand_is_short_by_default() {
+        use super::*;
+        assert_eq!(SwitchFade::default().length(), Some(SHORT_SWITCH));
+        assert_eq!(SwitchFade::Standard.length(), Some(CROSSFADE));
+        assert_eq!(SwitchFade::Off.length(), None);
+        assert_eq!(SwitchFade::Unknown.length(), Some(SHORT_SWITCH));
+        for (i, c) in SwitchFade::ALL.iter().enumerate() {
+            assert_eq!(c.to_index(), i as i32);
+            assert_eq!(SwitchFade::from_index(i as i32), *c);
+        }
+        assert_eq!(SwitchFade::from_index(-1), SwitchFade::Short);
+        assert_eq!(SwitchFade::from_index(9), SwitchFade::Short);
+        assert!(SHORT_SWITCH < CROSSFADE);
+    }
+
     use super::*;
     use std::collections::HashSet;
 

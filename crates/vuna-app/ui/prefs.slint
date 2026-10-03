@@ -297,11 +297,18 @@ component ChipChoice inherits Rectangle {
     in property <bool> selected;
     callback picked;
     height: 36px;
-    min-width: 96px;
+    // As wide as its label (measured in the bold weight, so picking a chip moves no other).
+    preferred-width: sizer.preferred-width + 40px;
     border-radius: self.height / 2;
     border-width: root.selected ? 2px : 1px;
     border-color: root.selected ? Theme.accent-ink : ta.has-hover ? Theme.outline-strong : Theme.outline;
     animate border-color { duration: Theme.quick; }
+    sizer := Text {
+        text: root.label;
+        font-size: Theme.font-label;
+        font-weight: 600;
+        opacity: 0;
+    }
     Text {
         text: root.label;
         color: root.selected ? Theme.text : Theme.text-muted;
@@ -981,6 +988,41 @@ export component Preferences inherits ModalSheet {
                                     text: @tr("A click on a photo opens it over the page and Esc takes you back. A middle click always opens a tab.");
                                 }
                             }
+                            VerticalLayout {
+                                spacing: Theme.gap-m;
+                                Heading {
+                                    text: @tr("Fade between photos");
+                                    wrap: word-wrap;
+                                }
+                                HorizontalLayout {
+                                    spacing: Theme.gap-m;
+                                    alignment: start;
+                                    ChipChoice {
+                                        label: @tr("No fade");
+                                        selected: SlideshowState.switch-fade == 0;
+                                        picked => {
+                                            SlideshowState.set-switch-fade(0);
+                                        }
+                                    }
+                                    ChipChoice {
+                                        label: @tr("Short (80 ms)");
+                                        selected: SlideshowState.switch-fade == 1;
+                                        picked => {
+                                            SlideshowState.set-switch-fade(1);
+                                        }
+                                    }
+                                    ChipChoice {
+                                        label: @tr("Standard (0.4 s)");
+                                        selected: SlideshowState.switch-fade == 2;
+                                        picked => {
+                                            SlideshowState.set-switch-fade(2);
+                                        }
+                                    }
+                                }
+                                Note {
+                                    text: @tr("How a photo gives way to the next when you use the arrow keys, click the edge of the photo or click a photo in the list. Standard is as long as the slideshow's fade. Swiping always slides the photo.");
+                                }
+                            }
                             // The slideshow (its button is in the viewer's bar).
                             VerticalLayout {
                                 spacing: Theme.gap-m;
@@ -992,7 +1034,6 @@ export component Preferences inherits ModalSheet {
                                     spacing: Theme.gap-s;
                                     alignment: start;
                                     for secs in SlideshowState.choices: ChipChoice {
-                                        min-width: 52px;
                                         label: @tr("{} s", secs);
                                         selected: SlideshowState.secs == secs;
                                         picked => {

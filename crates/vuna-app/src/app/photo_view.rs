@@ -529,7 +529,10 @@ impl App {
     /// ←, →, Page Up, Page Down and the arrows on the picture: `delta` photos on, or back.
     pub fn photo_step(&mut self, delta: isize) {
         let now = Instant::now();
-        let moved = self.with_photo(|s, _| s.go_by(delta, now)).unwrap_or(false);
+        let fade = self.switch_fade();
+        let moved = self
+            .with_photo(|s, _| s.go_by(delta, now, fade))
+            .unwrap_or(false);
         self.photo_moved(moved);
     }
 

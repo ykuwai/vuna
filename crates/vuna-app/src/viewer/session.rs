@@ -5,7 +5,7 @@
 use super::geometry::{Direction, Frame, Mode, Rect, Size, View, detail_piece, texture_box};
 use super::load::{FailKind, Failure, Key, Output, Stamp, Task};
 use super::panel::PanelOrder;
-use super::slideshow::{self, Readiness};
+use super::slideshow::{self, Readiness, SwitchFade};
 use super::{Clock, Engine, Lane, TEXTURE_EDGE, TEXTURE_PIXELS, Wake, preload_order, step};
 use slint::Image;
 use std::collections::HashMap;
@@ -406,6 +406,15 @@ impl Session {
         self.start_over(now);
     }
 
+    /// A move to photo `to` made by hand (a key, a click on an edge or in the list): the picture
+    /// on screen dissolves into it as the setting says, or is replaced at once.
+    pub fn go_by_hand(&mut self, to: usize, now: Instant, fade: SwitchFade) {
+        match fade.length() {
+            Some(len) => self.go_cross(to, now, len),
+            None => self.move_to(to, false, now),
+        }
+    }
+
     /// The slideshow's move to photo `to`: the picture on screen dissolves into it over `len`.
     pub fn go_cross(&mut self, to: usize, now: Instant, len: Duration) {
         self.go(to, now);
@@ -576,11 +585,12 @@ impl Session {
         self.start_over(now);
     }
 
-    /// Goes `delta` places on (or back), stopping at the ends. Returns whether it moved.
-    pub fn go_by(&mut self, delta: isize, now: Instant) -> bool {
+    /// Goes `delta` places on (or back), stopping at the ends, changing as `fade` says. Returns
+    /// whether it moved.
+    pub fn go_by(&mut self, delta: isize, now: Instant, fade: SwitchFade) -> bool {
         match step(self.index, self.list.len(), delta) {
             Some(to) => {
-                self.go(to, now);
+                self.go_by_hand(to, now, fade);
                 true
             }
             None => false,
@@ -1462,7 +1472,7 @@ mod tests {
         assert_eq!(*s.list, backwards);
         assert_eq!(s.panel_order, PanelOrder::Sorted(SortBy::Name, true));
         // Next and previous follow the new order.
-        assert!(s.go_by(1, now));
+        assert!(s.go_by(1, now, SwitchFade::default()));
         assert_eq!(s.path(), Some(Path::new("/p/000.jpg")));
         // The page's order is what the viewer was opened with, and follows a rename.
         assert_eq!(s.page_order().unwrap(), list(5).as_slice());
@@ -1477,14 +1487,14 @@ mod tests {
     fn going_on_stops_at_the_ends() {
         let now = Instant::now();
         let mut s = session(3, 0);
-        assert!(!s.go_by(-1, now));
-        assert!(s.go_by(1, now));
+        assert!(!s.go_by(-1, now, SwitchFade::default()));
+        assert!(s.go_by(1, now, SwitchFade::default()));
         assert_eq!(s.index, 1);
         assert_eq!(s.direction, Direction::Forward);
-        assert!(s.go_by(100, now));
+        assert!(s.go_by(100, now, SwitchFade::default()));
         assert_eq!(s.index, 2);
-        assert!(!s.go_by(1, now));
-        assert!(s.go_by(-1, now));
+        assert!(!s.go_by(1, now, SwitchFade::default()));
+        assert!(s.go_by(-1, now, SwitchFade::default()));
         assert_eq!(s.direction, Direction::Backward);
     }
 
@@ -1534,24 +1544,24 @@ mod tests {
         };
         let mut s = session(5, 0);
         s.set_mode(Mode::Fill, now);
-        assert!(s.go_by(1, now));
+        assert!(s.go_by(1, now, SwitchFade::default()));
         assert_eq!(s.view.mode, Mode::Fill);
         // A wheel zoom is for this photo only: the next one is in the chosen mode again.
         s.view.zoom_at(&frame, 3.0, (500.0, 375.0));
         assert_eq!(s.view.mode, Mode::Custom);
-        assert!(s.go_by(1, now));
+        assert!(s.go_by(1, now, SwitchFade::default()));
         assert_eq!(s.view.mode, Mode::Fill);
-        assert!(s.go_by(-1, now));
+        assert!(s.go_by(-1, now, SwitchFade::default()));
         assert_eq!(s.view.mode, Mode::Fill);
         // The whole picture is chosen like fill is, and a double click takes turns.
         s.set_mode(Mode::Fit, now);
-        assert!(s.go_by(1, now));
+        assert!(s.go_by(1, now, SwitchFade::default()));
         assert_eq!(s.view, View::default());
         s.toggle_fill(now);
-        assert!(s.go_by(1, now));
+        assert!(s.go_by(1, now, SwitchFade::default()));
         assert_eq!(s.view.mode, Mode::Fill);
         s.toggle_fill(now);
-        assert!(s.go_by(-1, now));
+        assert!(s.go_by(-1, now, SwitchFade::default()));
         assert_eq!(s.view.mode, Mode::Fit);
     }
 
@@ -1568,6 +1578,32 @@ mod tests {
         s.go(1, now);
         assert!(s.fading.is_some(), "a key's move keeps the soft fade");
         assert_eq!(s.direction, Direction::Backward);
+    }
+
+    #[test]
+    fn a_move_by_hand_dissolves_as_the_setting_says() {
+        let now = Instant::now();
+        for (fade, len) in [
+            (SwitchFade::Short, Some(Duration::from_millis(80))),
+            (SwitchFade::Standard, Some(slideshow::CROSSFADE)),
+            (SwitchFade::Off, None),
+        ] {
+            let mut s = session(4, 1);
+            on_screen(&mut s);
+            assert!(s.go_by(1, now, fade));
+            assert_eq!(s.index, 2);
+            match len {
+                Some(len) => {
+                    let f = s.fading.as_ref().expect("the old picture dissolves");
+                    assert!(f.cross && f.len == len, "{fade:?}");
+                }
+                None => assert!(s.fading.is_none() && s.shown.is_none(), "a plain cut"),
+            }
+            on_screen(&mut s);
+            s.go_by_hand(0, now, fade);
+            assert_eq!(s.index, 0);
+            assert_eq!(s.direction, Direction::Backward);
+        }
     }
 
     #[test]
@@ -1607,11 +1643,11 @@ mod tests {
         let now = Instant::now();
         let mut s = Session::new(mixed(), 0, now);
         assert!(!s.on_video());
-        s.go_by(1, now);
+        s.go_by(1, now, SwitchFade::default());
         assert!(s.on_video());
-        s.go_by(1, now);
+        s.go_by(1, now, SwitchFade::default());
         assert!(!s.on_video());
-        s.go_by(1, now);
+        s.go_by(1, now, SwitchFade::default());
         assert!(s.on_video(), "any extension of the video table");
         // The list counts the videos: the place and the count are of the whole sequence.
         assert_eq!((s.index, s.len()), (3, 5));
@@ -1623,13 +1659,13 @@ mod tests {
         let now = Instant::now();
         let mut s = Session::new(mixed(), 0, now);
         let mut seen = vec![s.index];
-        while s.go_by(1, now) {
+        while s.go_by(1, now, SwitchFade::default()) {
             seen.push(s.index);
         }
         assert_eq!(seen, [0, 1, 2, 3, 4]);
-        while s.go_by(-1, now) {}
+        while s.go_by(-1, now, SwitchFade::default()) {}
         assert_eq!(s.index, 0);
-        assert!(s.go_by(isize::MAX, now) && s.index == 4);
+        assert!(s.go_by(isize::MAX, now, SwitchFade::default()) && s.index == 4);
     }
 
     #[test]
