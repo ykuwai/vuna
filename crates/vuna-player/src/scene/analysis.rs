@@ -48,6 +48,10 @@ pub(super) fn read_stamp(image: &[u8], stride: usize) -> Option<f64> {
 #[derive(Clone)]
 pub(super) struct Frame {
     pub(super) time: f64,
+    /// Mean brightness, 0..=1.
+    pub(super) mean: f32,
+    /// The picture is (nearly) black: the middle of a fade to black, a black hold.
+    pub(super) black: bool,
     luma: [u8; THUMB_PIXELS],
     /// `HIST_BINS` bins for R, then G, then B.
     hist: [u16; 3 * HIST_BINS],
@@ -68,12 +72,85 @@ impl Frame {
                 hist[2 * HIST_BINS + usize::from(b >> shift)] += 1;
             }
         }
+        let (mean, black) = darkness(&luma_px);
         Self {
             time,
+            mean,
+            black,
             luma: luma_px,
             hist,
             sig: Signature::from_rgb0(image, stride),
         }
+    }
+}
+
+/// A frame counts as black when its mean luma and its bright end (95th percentile) are both
+/// low. Both, so that a dark scene with a few lit spots (a night street) is not black. Levels
+/// are 0..=255 luma of the shrunken picture.
+const BLACK_MEAN: f32 = 20.0;
+const BLACK_P95: u8 = 40;
+
+/// Mean brightness (0..=1) of a picture and whether it is black.
+fn darkness(luma: &[u8; THUMB_PIXELS]) -> (f32, bool) {
+    let sum: u32 = luma.iter().map(|&v| u32::from(v)).sum();
+    let mean = sum as f32 / THUMB_PIXELS as f32;
+    let mut counts = [0u16; 256];
+    for &v in luma {
+        counts[usize::from(v)] += 1;
+    }
+    let mut seen = 0usize;
+    let mut p95 = 0u8;
+    for (level, &n) in counts.iter().enumerate() {
+        seen += usize::from(n);
+        if seen * 100 >= THUMB_PIXELS * 95 {
+            p95 = level as u8;
+            break;
+        }
+    }
+    (mean / 255.0, mean <= BLACK_MEAN && p95 <= BLACK_P95)
+}
+
+/// The shortest black stretch (first to last black frame, seconds) that is a fade to black or a
+/// hold of black rather than a flash of a frame or two.
+const MIN_BLACK_SPAN: f64 = 0.12;
+/// A black stretch longer than this (seconds) is footage that is merely very dark, not a fade.
+const MAX_BLACK_SPAN: f64 = 15.0;
+
+/// A stretch of black frames.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct BlackRun {
+    /// The first black frame.
+    pub(super) start: f64,
+    /// The first picture after the black: where the next scene (or its fade in) begins.
+    pub(super) end: f64,
+}
+
+/// Finds the black runs in a series of frames in time order.
+#[derive(Default)]
+pub(super) struct BlackTracker {
+    /// First and last black frame of the run in progress.
+    open: Option<(f64, f64)>,
+    runs: Vec<BlackRun>,
+}
+
+impl BlackTracker {
+    pub(super) fn push(&mut self, time: f64, black: bool) {
+        match (black, self.open) {
+            (true, None) => self.open = Some((time, time)),
+            (true, Some((start, _))) => self.open = Some((start, time)),
+            (false, Some((start, last))) => {
+                self.open = None;
+                if (MIN_BLACK_SPAN..=MAX_BLACK_SPAN).contains(&(last - start)) {
+                    self.runs.push(BlackRun { start, end: time });
+                }
+            }
+            (false, None) => {}
+        }
+    }
+
+    /// The finished runs. One still going at the end of the stream has no end: dropped.
+    pub(super) fn finish(self) -> Vec<BlackRun> {
+        self.runs
     }
 }
 
@@ -272,12 +349,17 @@ fn score_parts(a: &Frame, b: &Frame) -> (f32, f32) {
     )
 }
 
-/// How different `frame` looks from `previous`, 0 (identical) ..= 1, or `None` if it is not
-/// later (a timestamp glitch).
-///
-/// The mean of two views: the mean absolute luma difference of the tiny images (a new layout,
-/// even in the same colours) and the histogram distance (new colours; insensitive to movement
-/// within the shot). A pan or zoom moves mostly the first, a cut usually both.
+/// How different two frames look, 0 (identical) ..= 1: the mean of two views, the mean absolute
+/// luma difference of the tiny images (a new layout, even in the same colours) and the histogram
+/// distance (new colours; insensitive to movement within the shot). A pan or zoom moves mostly
+/// the first, a cut usually both.
+fn distance(a: &Frame, b: &Frame) -> f32 {
+    let (mad, hist) = score_parts(a, b);
+    (mad + hist) / 2.0
+}
+
+/// How different `frame` looks from `previous`, or `None` if it is not later (a timestamp
+/// glitch).
 fn score(previous: &Frame, frame: &Frame, kind: &str) -> Option<f32> {
     if frame.time <= previous.time {
         return None;
@@ -291,38 +373,82 @@ fn score(previous: &Frame, frame: &Frame, kind: &str) -> Option<f32> {
     Some((mad + hist) / 2.0)
 }
 
+/// What a cut detector found: where the new picture starts, how different it is, and what it
+/// looks like.
+#[derive(Clone)]
+pub(super) struct FoundCut {
+    pub(super) time: f64,
+    pub(super) score: f32,
+    pub(super) sig: Signature,
+}
+
 /// Keyframe mode: a cut where a keyframe clearly differs from the previous keyframe.
 #[derive(Default)]
 pub(super) struct KeyframeCuts {
     previous: Option<Frame>,
+    /// How different the last keyframe was from the one before it.
+    pub(super) last_score: f32,
 }
 
 impl KeyframeCuts {
     pub(super) fn push(&mut self, frame: &Frame) -> Option<(f64, f32)> {
+        self.last_score = 0.0;
         let previous = self.previous.replace(frame.clone())?;
         let s = score(&previous, frame, "key")?;
+        self.last_score = s;
         (s >= KEYFRAME_THRESHOLD).then_some((frame.time, s))
     }
 }
 
 /// Dense mode: a cut where one frame-to-frame change is large, both absolutely and compared with
-/// the typical change of the recent frames.
+/// the typical change of the recent frames, and that stays: the frame after it must look like it
+/// and not like the picture before (a single odd frame, a flash or a decoding glitch, is not a
+/// cut).
 #[derive(Default)]
 pub(super) struct DenseCuts {
-    previous: Option<Frame>,
+    /// The last picture taken to be of the scene in progress.
+    base: Option<Frame>,
+    /// A frame that differs a lot from `base`, waiting for the frame after it.
+    pending: Option<(Frame, f32)>,
     recent: VecDeque<f32>,
 }
 
 impl DenseCuts {
-    pub(super) fn push(&mut self, frame: &Frame) -> Option<(f64, f32)> {
-        let previous = self.previous.replace(frame.clone())?;
-        let s = score(&previous, frame, "dense")?;
+    /// Takes the next frame; a cut is reported when the frame after it has confirmed it.
+    pub(super) fn push(&mut self, frame: &Frame) -> Option<FoundCut> {
+        let mut found = None;
+        if let Some((candidate, s)) = self.pending.take()
+            && frame.time > candidate.time
+            && self
+                .base
+                .as_ref()
+                .is_some_and(|base| distance(&candidate, frame) < distance(base, frame))
+        {
+            found = Some(FoundCut {
+                time: candidate.time,
+                score: s,
+                sig: candidate.sig.clone(),
+            });
+            self.base = Some(candidate);
+        }
+        let Some(base) = self.base.clone() else {
+            self.base = Some(frame.clone());
+            return found;
+        };
+        let Some(s) = score(&base, frame, "dense") else {
+            return found;
+        };
         let typical = median(&self.recent);
         if self.recent.len() == DENSE_WINDOW {
             self.recent.pop_front();
         }
         self.recent.push_back(s);
-        (s >= DENSE_THRESHOLD && s >= typical * DENSE_RELATIVE).then_some((frame.time, s))
+        if s >= DENSE_THRESHOLD && s >= typical * DENSE_RELATIVE {
+            self.pending = Some((frame.clone(), s));
+        } else {
+            self.base = Some(frame.clone());
+        }
+        found
     }
 }
 
@@ -330,6 +456,88 @@ fn median(values: &VecDeque<f32>) -> f32 {
     let mut sorted: Vec<f32> = values.iter().copied().collect();
     sorted.sort_by(f32::total_cmp);
     sorted.get(sorted.len() / 2).copied().unwrap_or(0.0)
+}
+
+/// What keyframe mode knows of a keyframe, to pick the stretches worth a closer look.
+#[derive(Debug, Clone, Copy)]
+pub(super) struct Key {
+    pub(super) time: f64,
+    pub(super) mean: f32,
+    pub(super) black: bool,
+    /// How different it is from the keyframe before it.
+    pub(super) score: f32,
+}
+
+/// Between two keyframes whose pictures differ by at least this much something happened that the
+/// keyframes cannot place (below the cut threshold: a fade, a dissolve, a cut the encoder did
+/// not mark).
+const REFINE_SCORE: f32 = 0.10;
+/// ... or one is this much darker than the other (a fade to or from black).
+const REFINE_DARKER: f32 = 0.55;
+/// Stretches longer than this (seconds) are looked at only at their end.
+const REFINE_MAX_STRETCH: f64 = 30.0;
+/// The decoding of the closer looks is at most this share of the video (but at least the
+/// floor, seconds): the keyframe scan stays much cheaper than decoding everything.
+const REFINE_SHARE: f64 = 0.25;
+const REFINE_FLOOR: f64 = 90.0;
+/// A stretch is looked at up to this long after its end keyframe, for the frame that confirms
+/// a cut there.
+const REFINE_TAIL: f64 = 0.5;
+
+/// A stretch between keyframes to decode frame by frame.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) struct Window {
+    pub(super) start: f64,
+    pub(super) end: f64,
+    /// A keyframe at either end is black or much darker than the other: what the keyframes took
+    /// for a change may be the fade.
+    pub(super) faded: bool,
+}
+
+/// The stretches between keyframes to decode frame by frame: where the pictures changed or
+/// darkened. Touching stretches are joined. The most changed come first when there is more than
+/// the budget allows.
+pub(super) fn refine_windows(keys: &[Key], duration: f64) -> Vec<Window> {
+    let mut wanted: Vec<(Window, f32)> = keys
+        .windows(2)
+        .filter_map(|w| {
+            let (a, b) = (w[0], w[1]);
+            let (low, high) = (a.mean.min(b.mean), a.mean.max(b.mean));
+            let darker = high > 0.08 && low < high * REFINE_DARKER;
+            let faded = a.black || b.black || darker;
+            (b.score >= REFINE_SCORE || faded).then(|| {
+                let weight = if faded { 1.0 + b.score } else { b.score };
+                let window = Window {
+                    start: a.time.max(b.time - REFINE_MAX_STRETCH),
+                    end: b.time,
+                    faded,
+                };
+                (window, weight)
+            })
+        })
+        .collect();
+    let budget = (duration * REFINE_SHARE).max(REFINE_FLOOR);
+    wanted.sort_by(|a, b| b.1.total_cmp(&a.1));
+    let mut spent = 0.0;
+    wanted.retain(|(w, _)| {
+        spent += w.end - w.start;
+        spent <= budget
+    });
+    wanted.sort_by(|a, b| a.0.start.total_cmp(&b.0.start));
+    let mut joined: Vec<Window> = Vec::new();
+    for (window, _) in wanted {
+        match joined.last_mut() {
+            Some(last) if window.start <= last.end + 1e-3 => {
+                last.end = last.end.max(window.end);
+                last.faded |= window.faded;
+            }
+            _ => joined.push(window),
+        }
+    }
+    for window in &mut joined {
+        window.end += REFINE_TAIL;
+    }
+    joined
 }
 
 /// Decides from the first keyframe gaps whether keyframes are dense enough to mark cuts.
@@ -375,4 +583,189 @@ pub(super) enum Mode {
     Keyframes,
     /// Decode everything but B-frames.
     Dense,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A frame of one colour, with `spots` bright pixels.
+    fn frame(time: f64, rgb: [u8; 3], spots: usize) -> Frame {
+        let mut image = vec![0u8; STRIDE * FULL_H];
+        for (y, row) in image.chunks_mut(STRIDE).take(THUMB_H).enumerate() {
+            for (x, px) in row[..THUMB_W * 4].chunks_mut(4).enumerate() {
+                let color = if y * THUMB_W + x < spots {
+                    [255; 3]
+                } else {
+                    rgb
+                };
+                px[..3].copy_from_slice(&color);
+            }
+        }
+        Frame::from_rgb0(time, &image, STRIDE)
+    }
+
+    #[test]
+    fn black_means_nearly_all_dark() {
+        assert!(frame(0.0, [0, 0, 0], 0).black);
+        assert!(frame(0.0, [10, 10, 12], 0).black);
+        // A few lit spots do not make a picture non-black (the 95th percentile)...
+        assert!(frame(0.0, [4, 4, 4], 20).black);
+        // ... but a night street with a lit shop window does: a tenth of the picture is bright.
+        assert!(!frame(0.0, [12, 12, 12], 60).black);
+        assert!(!frame(0.0, [60, 60, 60], 0).black);
+        assert!(!frame(0.0, [128, 128, 128], 0).black);
+        let mid = frame(0.0, [128, 128, 128], 0);
+        assert!((mid.mean - 0.5).abs() < 0.01);
+    }
+
+    fn runs_of(times_and_black: &[(f64, bool)]) -> Vec<BlackRun> {
+        let mut tracker = BlackTracker::default();
+        for &(time, black) in times_and_black {
+            tracker.push(time, black);
+        }
+        tracker.finish()
+    }
+
+    #[test]
+    fn black_runs_start_at_the_first_black_frame_and_end_at_the_first_picture() {
+        let at = |i: f64| i / 24.0;
+        let frames: Vec<(f64, bool)> = (0..48)
+            .map(|i| (at(f64::from(i)), (10..30).contains(&i)))
+            .collect();
+        assert_eq!(
+            runs_of(&frames),
+            [BlackRun {
+                start: at(10.0),
+                end: at(30.0)
+            }]
+        );
+    }
+
+    #[test]
+    fn a_flash_of_two_black_frames_is_not_a_run() {
+        let at = |i: f64| i / 24.0;
+        let frames: Vec<(f64, bool)> = (0..48)
+            .map(|i| (at(f64::from(i)), (20..22).contains(&i)))
+            .collect();
+        assert!(runs_of(&frames).is_empty());
+        // Four frames (a sixth of a second) are a deliberate cut to black.
+        let frames: Vec<(f64, bool)> = (0..48)
+            .map(|i| (at(f64::from(i)), (20..24).contains(&i)))
+            .collect();
+        assert_eq!(runs_of(&frames).len(), 1);
+    }
+
+    #[test]
+    fn footage_that_stays_dark_is_not_a_fade() {
+        let frames: Vec<(f64, bool)> = (0..1200)
+            .map(|i| (f64::from(i) / 24.0, (100..600).contains(&i)))
+            .collect();
+        assert!(runs_of(&frames).is_empty());
+    }
+
+    #[test]
+    fn a_run_without_an_end_is_dropped() {
+        let frames: Vec<(f64, bool)> = (0..48).map(|i| (f64::from(i) / 24.0, i >= 30)).collect();
+        assert!(runs_of(&frames).is_empty());
+    }
+
+    fn key(time: f64, mean: f32, score: f32) -> Key {
+        Key {
+            time,
+            mean,
+            black: mean < 0.05,
+            score,
+        }
+    }
+
+    #[test]
+    fn stretches_to_look_at_are_where_pictures_differ_or_darken() {
+        let keys = [
+            key(0.0, 0.4, 0.0),
+            key(10.0, 0.4, 0.02), // alike: nothing to see
+            key(20.0, 0.4, 0.03),
+            key(30.0, 0.4, 0.45),  // a cut
+            key(40.0, 0.12, 0.05), // darker: a fade
+            key(50.0, 0.4, 0.05),  // brighter again
+            key(60.0, 0.4, 0.01),
+        ];
+        let windows = refine_windows(&keys, 600.0);
+        assert_eq!(windows.len(), 1, "{windows:?}");
+        // From the keyframe before the cut to the one after the fade (joined), and a moment past.
+        assert_eq!(windows[0].start, 20.0);
+        assert!((windows[0].end - 50.5).abs() < 1e-9);
+        assert!(windows[0].faded);
+        // A cut alone is not a fade.
+        let cut_only = [
+            key(0.0, 0.4, 0.0),
+            key(10.0, 0.4, 0.0),
+            key(20.0, 0.45, 0.5),
+        ];
+        let windows = refine_windows(&cut_only, 600.0);
+        assert_eq!(windows.len(), 1);
+        assert!(!windows[0].faded);
+        assert_eq!(windows[0].start, 10.0);
+    }
+
+    #[test]
+    fn a_black_keyframe_is_looked_at_on_both_sides() {
+        let keys = [
+            key(0.0, 0.4, 0.0),
+            key(10.0, 0.01, 0.4),
+            key(20.0, 0.4, 0.4),
+        ];
+        let windows = refine_windows(&keys, 600.0);
+        assert_eq!(windows.len(), 1);
+        assert_eq!((windows[0].start, windows[0].faded), (0.0, true));
+    }
+
+    #[test]
+    fn long_stretches_are_looked_at_only_at_their_end() {
+        let keys = [key(0.0, 0.4, 0.0), key(100.0, 0.4, 0.5)];
+        let windows = refine_windows(&keys, 6000.0);
+        assert_eq!(windows.len(), 1);
+        assert_eq!(windows[0].start, 70.0);
+    }
+
+    #[test]
+    fn looking_closer_has_a_budget() {
+        // Fifty changed stretches of 10 s in a 20 minute video: a quarter of it at most (300 s),
+        // the most changed first.
+        let keys: Vec<Key> = (0..=50)
+            .map(|i| key(f64::from(i) * 20.0, 0.4, 0.2 + 0.005 * (i % 10) as f32))
+            .collect();
+        let windows = refine_windows(&keys, 1200.0);
+        let total: f64 = windows.iter().map(|w| w.end - w.start - REFINE_TAIL).sum();
+        assert!(total <= 300.0 + 1e-9, "{total}");
+        assert!(total >= 280.0, "{total}");
+    }
+
+    #[test]
+    fn a_hard_cut_is_found_when_the_next_frame_confirms_it() {
+        let mut cuts = DenseCuts::default();
+        let mut found = Vec::new();
+        for i in 0..40 {
+            let rgb = if i < 20 { [200, 40, 40] } else { [40, 40, 200] };
+            found.extend(cuts.push(&frame(f64::from(i) / 24.0, rgb, 0)));
+        }
+        assert_eq!(found.len(), 1);
+        assert!((found[0].time - 20.0 / 24.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn a_single_odd_frame_is_not_a_cut() {
+        let mut cuts = DenseCuts::default();
+        let mut found = Vec::new();
+        for i in 0..40 {
+            // Frame 20 alone is another picture (a decoding glitch, a flash).
+            let rgb = if i == 20 {
+                [40, 40, 200]
+            } else {
+                [200, 40, 40]
+            };
+            found.extend(cuts.push(&frame(f64::from(i) / 24.0, rgb, 0)));
+        }
+        assert!(found.is_empty());
+    }
 }

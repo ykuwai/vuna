@@ -35,7 +35,10 @@ impl Engine {
         // latency (one thread is fastest); decoding all P-frames profits from a few.
         let (skip_frames, threads) = match mode {
             Mode::Keyframes => ("nonkey", "1"),
-            Mode::Dense => ("bidir", "4"),
+            // `nonref` and not `bidir`: skipping B-frames that other frames refer to makes the
+            // decoded pictures drift from the real ones until the next keyframe, which shows
+            // up as a cut at every keyframe.
+            Mode::Dense => ("nonref", "4"),
         };
         let filter = time_stamp_filter();
         let mpv = Mpv::with_initializer(|init| {
@@ -107,6 +110,24 @@ impl Engine {
     /// waits until its first frame has been rendered, so a synchronous property read here would
     /// stall until the VO gives up on us (200 ms).
     pub(super) fn open(&mut self, path: &str) -> Result<(), Exit> {
+        self.open_range(path, None)
+    }
+
+    /// Like [`Self::open`], but playing only `range` (seconds): the file starts at the keyframe
+    /// at or before its start and ends at its end.
+    pub(super) fn open_range(&mut self, path: &str, range: Option<(f64, f64)>) -> Result<(), Exit> {
+        if let Some((start, end)) = range {
+            for (name, value) in [
+                ("hr-seek", "no".to_owned()),
+                ("start", format!("{start:.3}")),
+                ("end", format!("{end:.3}")),
+            ] {
+                self.core
+                    .mpv
+                    .set_property(name, value.as_str())
+                    .map_err(|e| Exit::Failed(format!("{name}: {e}")))?;
+            }
+        }
         self.core
             .mpv
             .command("loadfile", &[path])

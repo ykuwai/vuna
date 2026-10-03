@@ -20,8 +20,19 @@
 //!   periodic keyframes is reported at the later keyframe.
 //! - **Dense mode** (fallback): if keyframes are rare (median gap above [`LONG_GOP`], e.g.
 //!   `-g 600 -sc_threshold 0`), they cannot mark cuts, so the scan restarts and decodes all frames
-//!   except B-frames, comparing neighbours. Several times slower; used only when needed.
-//! - Each frame is reduced to a 32x18 luma image plus a coarse RGB histogram; see [`score`].
+//!   except the B-frames no other frame refers to (skipping those that others refer to makes the
+//!   pictures drift until the next keyframe), comparing neighbours; a cut counts only when the
+//!   frame after it looks like it and not like the picture before. Several times slower; used only when needed.
+//! - **Looking closer** (keyframe mode): where two keyframes differ or one is much darker than
+//!   the other, the frames between them are decoded (`analysis::refine_windows`). That places a
+//!   cut on its frame instead of at the next keyframe, finds cuts the encoder gave no keyframe, and
+//!   finds the fades to black that fall between keyframes.
+//! - **Fades to black** break chapters: a stretch of black frames (`analysis::BlackTracker`) makes
+//!   a chapter start where the picture comes back. The cuts that the fade itself produces (the
+//!   picture moving while it fades, the new scene settling) merge into that start; see
+//!   `fade_boundaries` and `plan_cuts`.
+//! - Each frame is reduced to a 32x18 luma image plus a coarse RGB histogram; see
+//!   `analysis::distance`.
 //! - The worker runs at a lower CPU priority on Linux (mpv's threads inherit it), and keyframe
 //!   mode decodes with a single thread, so a scan keeps the machine responsive.
 
@@ -43,7 +54,10 @@ mod engine;
 
 use crate::Error;
 use crate::sw_core::{Exit, SW_ALIGN, SwCore};
-use analysis::{DenseCuts, Frame, GopProbe, KeyframeCuts, Mode, Sample};
+use analysis::{
+    BlackRun, BlackTracker, DenseCuts, FoundCut, Frame, GopProbe, Key, KeyframeCuts, Mode, Sample,
+    Window,
+};
 use engine::Engine;
 
 /// Size of the analysed image. Tiny on purpose: cuts are big changes, and this ignores noise.
@@ -79,6 +93,14 @@ const DENSE_THRESHOLD: f32 = 0.15;
 const DENSE_RELATIVE: f32 = 4.0;
 /// Dense mode: number of recent scores the typical (median) score is taken from.
 const DENSE_WINDOW: usize = 31;
+/// Cuts (and the pictures that judge them) this close to a black stretch (seconds) belong to its
+/// fade: the fade out starts moving the picture and the fade in settles it, and neither is a
+/// chapter of its own.
+const FADE_NEAR: f64 = 3.0;
+/// A cut found frame by frame is moved back to a keyframe at most this far (seconds) before it.
+const SNAP_TO_KEYFRAME: f64 = 0.4;
+/// A black stretch that starts before this (seconds) is the opening fade of the video.
+const OPENING: f64 = 0.5;
 /// `Progress` events are sent at most this often.
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(200);
 /// Give up if mpv neither produces a frame nor ends the file within this time.
@@ -215,11 +237,13 @@ struct Output<'a> {
     on_event: &'a dyn Fn(SceneEvent),
     last_progress: f32,
     last_progress_at: Option<Instant>,
-    /// Candidate cuts: increasing and spaced.
-    candidates: Vec<f64>,
-    /// The raw score of each candidate (for the trace).
-    scores: Vec<f32>,
+    /// Candidate cuts (time, raw score): increasing in time and spaced.
+    candidates: Vec<(f64, f32)>,
     samples: Vec<Sample>,
+    /// Stretches of black frames (fades to and from black, black holds).
+    blacks: Vec<BlackRun>,
+    /// Keyframe mode: what the keyframes looked like, for finding what to look at closer.
+    keys: Vec<Key>,
     /// Duration of the file, once known.
     duration: Option<f64>,
     cuts: usize,
@@ -237,8 +261,9 @@ impl<'a> Output<'a> {
             last_progress: 0.0,
             last_progress_at: None,
             candidates: Vec::new(),
-            scores: Vec::new(),
             samples: Vec::new(),
+            blacks: Vec::new(),
+            keys: Vec::new(),
             duration: None,
             cuts: 0,
             trace: false,
@@ -250,8 +275,9 @@ impl<'a> Output<'a> {
     /// Forgets the candidates and pictures (the scan starts over in another mode).
     fn restart(&mut self) {
         self.candidates.clear();
-        self.scores.clear();
         self.samples.clear();
+        self.blacks.clear();
+        self.keys.clear();
     }
 
     /// Keeps the picture of a frame for judging the cuts; always at a cut.
@@ -290,11 +316,63 @@ impl<'a> Output<'a> {
     }
 
     fn cut(&mut self, time: f64, score: f32) {
-        if time - self.candidates.last().copied().unwrap_or(0.0) < MIN_CUT_SPACING {
+        if time - self.candidates.last().map_or(0.0, |c| c.0) < MIN_CUT_SPACING {
             return;
         }
-        self.candidates.push(time);
-        self.scores.push(score);
+        self.candidates.push((time, score));
+    }
+
+    /// A cut the dense detector confirmed: the picture it starts is kept for judging it.
+    fn cut_found(&mut self, found: FoundCut) {
+        self.insert_sample(found.time, found.sig);
+        self.cut(found.time, found.score);
+    }
+
+    /// Adds a picture in its place in time (unless there is one at that very time).
+    fn insert_sample(&mut self, time: f64, sig: analysis::Signature) {
+        let at = self.samples.partition_point(|s| s.time < time);
+        if self.samples.get(at).is_none_or(|s| s.time > time) {
+            self.samples.insert(at, Sample { time, sig });
+        }
+    }
+
+    /// What a closer look at `start..end` found replaces what the keyframes said about it, when
+    /// it found cuts; the black stretches are added in any case.
+    fn apply_refined(&mut self, window: Window, found: Vec<FoundCut>, runs: Vec<BlackRun>) {
+        let (start, end) = (window.start, window.end);
+        // A window without a hard cut leaves what the keyframes said, unless they may have taken
+        // the fade for a cut.
+        if !found.is_empty() || window.faded {
+            // The frames decoded skip some frames, so a cut can show up a few frames late; a
+            // keyframe the encoder put just before it is the exact moment.
+            let keyframe_before = |time: f64| {
+                self.candidates
+                    .iter()
+                    .rev()
+                    .map(|c| c.0)
+                    .find(|&t| t <= time + 0.05 && t > time - SNAP_TO_KEYFRAME)
+            };
+            let snapped: Vec<(f64, FoundCut)> = found
+                .into_iter()
+                .map(|f| (keyframe_before(f.time).unwrap_or(f.time), f))
+                .collect();
+            let mut all: Vec<(f64, f32)> = self
+                .candidates
+                .iter()
+                .copied()
+                .filter(|&(t, _)| t <= start || t > end)
+                .collect();
+            for (time, f) in snapped {
+                self.insert_sample(time, f.sig);
+                all.push((time, f.score));
+            }
+            all.sort_by(|a, b| a.0.total_cmp(&b.0));
+            self.candidates.clear();
+            for (time, score) in all {
+                self.cut(time, score);
+            }
+        }
+        self.blacks.extend(runs);
     }
 
     fn finish(&mut self) {
@@ -303,14 +381,20 @@ impl<'a> Output<'a> {
             .or_else(|| self.samples.last().map(|s| s.time))
             .unwrap_or(0.0);
         let policy = chapters::Policy::for_duration(duration);
-        let selection = chapters::select_traced(&self.samples, &self.candidates, duration, policy);
+        let fades = fade_boundaries(&self.blacks, duration, policy.min_len);
+        let judged = pictures_outside_fades(&self.samples, &fades);
+        let times: Vec<f64> = self.candidates.iter().map(|c| c.0).collect();
+        let plan = plan_cuts(&times, &fades);
+        let selection =
+            chapters::select_traced(&judged, &plan.cuts, &plan.forced, duration, policy);
         debug!(
-            "scene detection: {} candidate cuts, {} chapter starts ({policy:?})",
+            "scene detection: {} candidate cuts, {} fade boundaries, {} chapter starts ({policy:?})",
             self.candidates.len(),
+            plan.forced.len(),
             selection.cuts.len()
         );
         if self.trace {
-            self.log_trace(duration, policy, &selection);
+            self.log_trace(duration, policy, &selection, &plan);
         }
         for time in selection.cuts {
             self.cuts += 1;
@@ -321,17 +405,116 @@ impl<'a> Output<'a> {
     }
 }
 
+/// The black stretches that are chapter breaks, each with the chapter start it makes: the first
+/// picture after the black, where the next scene (or its fade in) begins. The opening fade from
+/// black is not one (the video begins there anyway), nor is a fade at the very end (credits, the
+/// end of the film).
+fn fade_boundaries(runs: &[BlackRun], duration: f64, min_len: f64) -> Vec<BlackRun> {
+    let mut sorted: Vec<BlackRun> = runs.to_vec();
+    sorted.sort_by(|a, b| a.start.total_cmp(&b.start));
+    let mut fades: Vec<BlackRun> = Vec::new();
+    for run in sorted {
+        let opening = run.start < OPENING;
+        let closing = duration > 0.0 && duration - run.start < min_len;
+        if opening || closing {
+            continue;
+        }
+        // Black stretches closer than the minimum spacing are one fade.
+        match fades.last_mut() {
+            Some(last) if run.start - last.end < MIN_CUT_SPACING => {
+                last.end = last.end.max(run.end);
+            }
+            _ => fades.push(run),
+        }
+    }
+    fades
+}
+
+/// The pictures that judge cuts, without those of the fades: fading pictures are neither of the
+/// scene they leave nor of the one they enter.
+fn pictures_outside_fades(samples: &[Sample], fades: &[BlackRun]) -> Vec<Sample> {
+    samples
+        .iter()
+        .filter(|s| {
+            !fades
+                .iter()
+                .any(|f| s.time >= f.start - 1.0 && s.time < f.end + 1.5)
+        })
+        .cloned()
+        .collect()
+}
+
+/// The cut candidates after the fades have taken their share.
+#[derive(Debug, Default, PartialEq)]
+struct Plan {
+    /// Candidates and fade starts, increasing.
+    cuts: Vec<f64>,
+    /// The fade starts among `cuts`.
+    forced: Vec<f64>,
+    /// Candidates that were part of a fade: (time, the chapter start that took its place).
+    absorbed: Vec<(f64, f64)>,
+}
+
+/// Cuts near a black stretch are the fade, so they merge into its chapter start.
+fn plan_cuts(candidates: &[f64], fades: &[BlackRun]) -> Plan {
+    let mut plan = Plan::default();
+    for &time in candidates {
+        match fades
+            .iter()
+            .find(|f| time >= f.start - FADE_NEAR && time <= f.end + FADE_NEAR)
+        {
+            Some(fade) => plan.absorbed.push((time, fade.end)),
+            None => plan.cuts.push(time),
+        }
+    }
+    for fade in fades {
+        plan.forced.push(fade.end);
+        plan.cuts.push(fade.end);
+    }
+    plan.cuts.sort_by(f64::total_cmp);
+    plan
+}
+
 impl Output<'_> {
     /// Everything the scan decided, for `VUNA_SCENE_TRACE`.
-    fn log_trace(&self, duration: f64, policy: chapters::Policy, selection: &chapters::Selection) {
+    fn log_trace(
+        &self,
+        duration: f64,
+        policy: chapters::Policy,
+        selection: &chapters::Selection,
+        plan: &Plan,
+    ) {
         let name = &self.name;
         info!(
-            "scene trace: {name} duration {duration:.1} s, mode {:?}, {} pictures kept, {} candidates, {policy:?}",
+            "scene trace: {name} duration {duration:.1} s, mode {:?}, {} pictures kept, {} candidates, {} black stretches, {policy:?}",
             self.mode,
             self.samples.len(),
-            self.candidates.len()
+            self.candidates.len(),
+            self.blacks.len()
         );
-        for (&score, &(time, significance)) in self.scores.iter().zip(&selection.candidates) {
+        for run in &self.blacks {
+            info!(
+                "scene trace: {name} black {:9.3} s to {:9.3} s",
+                run.start, run.end
+            );
+        }
+        for &(time, start) in &plan.absorbed {
+            info!(
+                "scene trace: {name} candidate {time:9.3} s is part of the fade, merged into {start:.3} s"
+            );
+        }
+        for &(time, significance) in &selection.candidates {
+            if plan.forced.contains(&time) {
+                info!(
+                    "scene trace: {name} fade boundary {time:9.3} s significance {significance:.3}"
+                );
+                continue;
+            }
+            let score = self
+                .candidates
+                .iter()
+                .find(|c| c.0 == time)
+                .map_or(0.0, |c| c.1);
             info!(
                 "scene trace: {name} candidate {time:9.3} s raw score {score:.3} significance {significance:.3}"
             );
@@ -372,6 +555,12 @@ fn scan(shared: &Arc<Shared>, path: &str, out: &mut Output) -> Result<(), Exit> 
     while let Some(frame) = engine.next_frame()? {
         let cut = cuts.push(&frame);
         out.sample(&frame, cut.is_some());
+        out.keys.push(Key {
+            time: frame.time,
+            mean: frame.mean,
+            black: frame.black,
+            score: cuts.last_score,
+        });
         out.duration = engine.duration;
         if confirmed {
             out.progress(frame.time, engine.duration);
@@ -395,7 +584,62 @@ fn scan(shared: &Arc<Shared>, path: &str, out: &mut Output) -> Result<(), Exit> 
     }
     held.into_iter()
         .for_each(|(time, score)| out.cut(time, score));
+    let duration = engine.duration;
+    let shared = Arc::clone(engine.core.shared());
+    drop(engine);
+    refine(&shared, path, duration, out)
+}
+
+/// Keyframe mode sees only the keyframes. Where they differ or darken, the frames in between are
+/// decoded: that places a cut exactly and finds the fade to black the keyframes jumped over.
+/// A stretch that cannot be read is left as the keyframes saw it.
+fn refine(
+    shared: &Arc<Shared>,
+    path: &str,
+    duration: Option<f64>,
+    out: &mut Output,
+) -> Result<(), Exit> {
+    let duration = duration
+        .or_else(|| out.keys.last().map(|k| k.time))
+        .unwrap_or(0.0);
+    let windows = analysis::refine_windows(&out.keys, duration);
+    debug!(
+        "scene detection: {} stretches to decode closer ({:.0} s)",
+        windows.len(),
+        windows.iter().map(|w| w.end - w.start).sum::<f64>()
+    );
+    for window in windows {
+        match decode_stretch(shared, path, window.start, window.end) {
+            Ok((found, runs)) => out.apply_refined(window, found, runs),
+            Err(Exit::Shutdown) => return Err(Exit::Shutdown),
+            Err(Exit::Failed(e)) => {
+                debug!(
+                    "scene detection: stretch {:.1}..{:.1} s not read: {e}",
+                    window.start, window.end
+                );
+            }
+        }
+    }
     Ok(())
+}
+
+/// Decodes `start..end` frame by frame (all but B-frames): the cuts and black stretches in it.
+fn decode_stretch(
+    shared: &Arc<Shared>,
+    path: &str,
+    start: f64,
+    end: f64,
+) -> Result<(Vec<FoundCut>, Vec<BlackRun>), Exit> {
+    let mut engine = Engine::new(Arc::clone(shared), Mode::Dense)?;
+    engine.open_range(path, Some((start, end)))?;
+    let mut cuts = DenseCuts::default();
+    let mut blacks = BlackTracker::default();
+    let mut found = Vec::new();
+    while let Some(frame) = engine.next_frame()? {
+        blacks.push(frame.time, frame.black);
+        found.extend(cuts.push(&frame));
+    }
+    Ok((found, blacks.finish()))
 }
 
 fn scan_dense(keyframe_engine: Engine, path: &str, out: &mut Output) -> Result<(), Exit> {
@@ -407,14 +651,16 @@ fn scan_dense(keyframe_engine: Engine, path: &str, out: &mut Output) -> Result<(
     let mut engine = Engine::new(shared, Mode::Dense)?;
     engine.open(path)?;
     let mut cuts = DenseCuts::default();
+    let mut blacks = BlackTracker::default();
     while let Some(frame) = engine.next_frame()? {
         out.progress(frame.time, engine.duration);
-        let cut = cuts.push(&frame);
-        out.sample(&frame, cut.is_some());
-        if let Some((time, score)) = cut {
-            out.cut(time, score);
+        blacks.push(frame.time, frame.black);
+        out.sample(&frame, false);
+        if let Some(found) = cuts.push(&frame) {
+            out.cut_found(found);
         }
     }
+    out.blacks = blacks.finish();
     Ok(())
 }
 
@@ -477,6 +723,102 @@ mod tests {
         assert_eq!(verdict, Some(Mode::Keyframes));
     }
 
+    fn run(start: f64, end: f64) -> BlackRun {
+        BlackRun { start, end }
+    }
+
+    #[test]
+    fn black_stretches_that_break_chapters() {
+        let runs = [
+            run(0.0, 1.0),     // the opening fade in
+            run(100.0, 102.0), // a fade, a hold, a fade in
+            run(103.0, 103.5), // another black stretch right after: the same fade
+            run(300.0, 301.0),
+            run(590.0, 592.0), // the closing fade: no chapter of a few seconds
+        ];
+        let fades = fade_boundaries(&runs, 600.0, 25.0);
+        assert_eq!(fades, [run(100.0, 103.5), run(300.0, 301.0)]);
+    }
+
+    #[test]
+    fn cuts_in_a_fade_merge_into_its_chapter_start() {
+        let fades = [run(100.0, 102.0)];
+        // The fade out moves the picture (98), the fade in settles it (104.5), then ordinary cuts.
+        let plan = plan_cuts(&[50.0, 98.0, 104.5, 130.0], &fades);
+        assert_eq!(plan.cuts, [50.0, 102.0, 130.0]);
+        assert_eq!(plan.forced, [102.0]);
+        assert_eq!(plan.absorbed, [(98.0, 102.0), (104.5, 102.0)]);
+    }
+
+    #[test]
+    fn the_pictures_of_a_fade_do_not_judge_the_cuts() {
+        let sample = |time: f64| Sample {
+            time,
+            sig: analysis::Signature::synthetic(0, 0.3),
+        };
+        let samples: Vec<Sample> = (95..110).map(|t| sample(f64::from(t))).collect();
+        let kept = pictures_outside_fades(&samples, &[run(100.0, 102.0)]);
+        let times: Vec<f64> = kept.iter().map(|s| s.time).collect();
+        assert_eq!(
+            times,
+            [
+                95.0, 96.0, 97.0, 98.0, 104.0, 105.0, 106.0, 107.0, 108.0, 109.0
+            ]
+        );
+    }
+
+    fn found(time: f64) -> FoundCut {
+        FoundCut {
+            time,
+            score: 0.5,
+            sig: analysis::Signature::synthetic(0, 0.3),
+        }
+    }
+
+    fn output(candidates: &[f64]) -> Output<'static> {
+        static SINK: fn(SceneEvent) = |_| {};
+        let mut out = Output::new(&SINK);
+        for &t in candidates {
+            out.cut(t, 0.4);
+        }
+        out
+    }
+
+    fn times(out: &Output) -> Vec<f64> {
+        out.candidates.iter().map(|c| c.0).collect()
+    }
+
+    #[test]
+    fn a_closer_look_replaces_the_keyframe_cut_it_places_and_snaps_to_a_keyframe() {
+        // The keyframe at 30 is a cut of its own; the look at 20..30.5 finds the one at 27.1
+        // (the encoder had no keyframe there) and the one at 30.03 (a frame after the keyframe).
+        let mut out = output(&[12.0, 30.0]);
+        let window = Window {
+            start: 20.0,
+            end: 30.5,
+            faded: false,
+        };
+        out.apply_refined(window, vec![found(27.1), found(30.03)], Vec::new());
+        assert_eq!(times(&out), [12.0, 27.1, 30.0]);
+        // Nothing found, no fade: the keyframes' word stands (a dissolve).
+        let mut out = output(&[12.0, 30.0]);
+        out.apply_refined(window, Vec::new(), Vec::new());
+        assert_eq!(times(&out), [12.0, 30.0]);
+    }
+
+    #[test]
+    fn a_fade_the_keyframes_took_for_a_cut_is_no_cut() {
+        let mut out = output(&[10.4, 40.0]);
+        let window = Window {
+            start: 0.0,
+            end: 10.9,
+            faded: true,
+        };
+        out.apply_refined(window, Vec::new(), vec![run(0.0, 0.25)]);
+        assert_eq!(times(&out), [40.0]);
+        assert_eq!(out.blacks, [run(0.0, 0.25)]);
+    }
+
     #[test]
     fn output_spaces_cuts_and_throttles_progress() {
         let events = std::cell::RefCell::new(Vec::new());
@@ -485,7 +827,7 @@ mod tests {
         for t in [0.5, 3.0, 4.0, 6.0] {
             out.cut(t, 0.5);
         }
-        assert_eq!(out.candidates, [3.0, 6.0]);
+        assert_eq!(out.candidates, [(3.0, 0.5), (6.0, 0.5)]);
         out.progress(10.0, Some(100.0));
         out.progress(20.0, Some(100.0)); // throttled
         out.progress(5.0, None);

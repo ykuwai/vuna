@@ -105,11 +105,13 @@ pub(super) struct Selection {
 }
 
 /// The cuts that start chapters. `samples` are the analysed pictures in time order, `cuts` the
-/// candidate times (increasing, after 0). The result is a subset of `cuts`, in order; the first
+/// candidate times (increasing, after 0), `forced` those of them that are fades to black (a
+/// chapter break whatever the pictures on both sides look like; only the minimum length and the
+/// budget can drop one). The result is a subset of `cuts`, in order; the first
 /// chapter (0) is implicit. `duration` of 0 means unknown: the last sample's time is used.
 #[cfg(test)]
 pub(super) fn select(samples: &[Sample], cuts: &[f64], duration: f64, policy: Policy) -> Vec<f64> {
-    select_traced(samples, cuts, duration, policy).cuts
+    select_traced(samples, cuts, &[], duration, policy).cuts
 }
 
 /// What a pass of merging may keep.
@@ -135,6 +137,7 @@ struct Limits {
 pub(super) fn select_traced(
     samples: &[Sample],
     cuts: &[f64],
+    forced: &[f64],
     duration: f64,
     policy: Policy,
 ) -> Selection {
@@ -149,6 +152,7 @@ pub(super) fn select_traced(
         .map(|&time| Cut {
             time,
             significance: 0.0,
+            forced: forced.contains(&time),
         })
         .collect();
     all.dedup_by(|b, a| b.time <= a.time);
@@ -180,7 +184,12 @@ pub(super) fn select_traced(
         &mut out,
     );
     if chosen.over_budget {
-        let floor = outstanding_floor(&out.candidates);
+        let ordinary: Vec<(f64, f32)> = all
+            .iter()
+            .filter(|c| !c.forced)
+            .map(|c| (c.time, c.significance))
+            .collect();
+        let floor = outstanding_floor(&ordinary);
         out.outstanding = Some(floor);
         chosen = merge(
             samples,
@@ -316,13 +325,16 @@ fn short_chapter_cuts(
             let scene_end = cuts
                 .get(after + 1)
                 .map_or(end.max(cuts[after].time), |c| c.time);
-            let alike = difference(
-                samples,
-                scene_start,
-                cuts[before].time,
-                cuts[after].time,
-                scene_end,
-            ) < floor;
+            // A fade to black is a break of its own: it is never one of a pair of cuts around a
+            // flash.
+            let alike = !(cuts[before].forced || cuts[after].forced)
+                && difference(
+                    samples,
+                    scene_start,
+                    cuts[before].time,
+                    cuts[after].time,
+                    scene_end,
+                ) < floor;
             if alike {
                 (before, 2)
             } else if cuts[after].significance < cuts[before].significance {
@@ -341,7 +353,13 @@ fn short_chapter_cuts(
 struct Cut {
     time: f64,
     significance: f32,
+    /// A fade to black.
+    forced: bool,
 }
+
+/// What a fade to black counts for, however alike the scenes on both sides look: more than any
+/// ordinary cut, which are ranked by how different the scenes are (at most about 0.8).
+const FADE_SIGNIFICANCE: f32 = 0.9;
 
 /// The chapter (0 = the one before the first cut) that is shorter than `min_len`, the shortest
 /// first.
@@ -364,7 +382,12 @@ fn significance(samples: &[Sample], cuts: &[Cut], i: usize, end: f64) -> f32 {
     let time = cuts[i].time;
     let scene_start = if i == 0 { 0.0 } else { cuts[i - 1].time };
     let scene_end = cuts.get(i + 1).map_or(end.max(time), |c| c.time);
-    difference(samples, scene_start, time, time, scene_end)
+    let measured = difference(samples, scene_start, time, time, scene_end);
+    if cuts[i].forced {
+        measured.max(FADE_SIGNIFICANCE)
+    } else {
+        measured
+    }
 }
 
 /// How different the scene that ends at `left_end` (it starts at `scene_start`) looks from the one
@@ -679,6 +702,76 @@ mod tests {
         assert!(kept.contains(&390.0), "{kept:?}");
         assert!(kept.contains(&810.0), "{kept:?}");
         assert!(kept.len() < Policy::for_duration(1200.0).max_chapters);
+    }
+
+    fn pick_with_fades(scenes: &[(u32, usize, f32)], cuts: &[f64], forced: &[f64]) -> Vec<f64> {
+        let (samples, _) = film(scenes);
+        let duration = samples.len() as f64;
+        select_traced(
+            &samples,
+            cuts,
+            forced,
+            duration,
+            Policy::for_duration(duration),
+        )
+        .cuts
+    }
+
+    #[test]
+    fn a_fade_to_black_counts_for_more_than_any_cut_whatever_the_scenes_look_like() {
+        // The same place before and after (a later scene in the same room): the cut is noise,
+        // the fade a break of the film.
+        let (samples, _) = film(&[(200, 0, 0.3), (200, 0, 0.3)]);
+        let policy = Policy::for_duration(400.0);
+        let plain = select_traced(&samples, &[200.0], &[], 400.0, policy);
+        assert!(plain.candidates[0].1 < 0.01, "{:?}", plain.candidates);
+        let fade = select_traced(&samples, &[200.0], &[200.0], 400.0, policy);
+        assert!(
+            fade.candidates[0].1 >= FADE_SIGNIFICANCE,
+            "{:?}",
+            fade.candidates
+        );
+        assert_eq!(fade.cuts, [200.0]);
+    }
+
+    #[test]
+    fn fades_are_not_dropped_as_alike_next_to_a_flash() {
+        // A short chapter between two cuts that look alike drops both cuts, unless one is a
+        // fade.
+        let scenes = [(100, 0, 0.3), (2, 6, 0.8), (100, 0, 0.3)];
+        assert_eq!(
+            pick_with_fades(&scenes, &[100.0, 102.0], &[]),
+            [] as [f64; 0]
+        );
+        assert_eq!(pick_with_fades(&scenes, &[100.0, 102.0], &[100.0]), [100.0]);
+    }
+
+    #[test]
+    fn fades_win_the_budget_over_ordinary_cuts() {
+        // Twelve minutes have room for 6 chapters: the three fades stay though the cuts between
+        // places are as different.
+        let scenes = [
+            (120, 0, 0.3),
+            (120, 6, 0.8),
+            (120, 0, 0.3),
+            (120, 6, 0.8),
+            (120, 0, 0.3),
+            (120, 6, 0.8),
+        ];
+        let cuts = [120.0, 240.0, 360.0, 480.0, 600.0];
+        let kept = pick_with_fades(&scenes, &cuts, &[240.0, 480.0]);
+        assert!(kept.contains(&240.0) && kept.contains(&480.0), "{kept:?}");
+        assert!(kept.len() < Policy::for_duration(720.0).max_chapters);
+    }
+
+    #[test]
+    fn a_fade_too_close_to_the_start_or_the_end_makes_no_tiny_chapter() {
+        let scenes = [(200, 0, 0.3)];
+        // 1 s after the start and 1 s before the end: shorter than the minimum length.
+        assert_eq!(
+            pick_with_fades(&scenes, &[1.0, 199.0], &[1.0, 199.0]),
+            [] as [f64; 0]
+        );
     }
 
     #[test]

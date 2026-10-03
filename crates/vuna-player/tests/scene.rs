@@ -5,6 +5,9 @@
 //! `scenes-longgop.mp4` is the same picture with a keyframe only every 20 s. `scenes-rooms.mp4`
 //! is 6 minutes with about 36 cuts between shots of an indoor, an outdoor and an indoor place
 //! (D-093). `scenes-soft.mp4` is 20 minutes of soft cuts between nine muted places (D-100).
+//! `scenes-fades.mp4` (default x264) and `scenes-fades-longgop.mp4` (a keyframe every 37 s) are a
+//! 100 second film that breaks its chapters with black; `scenes-fades-long.mp4` is the same kind of
+//! film in ten minutes, with hard cuts inside each place.
 
 use std::path::{Path, PathBuf};
 use std::sync::mpsc;
@@ -131,20 +134,21 @@ fn scenes_default_x264() {
     let s = scan(&path);
     eprintln!("scenes.mp4 scanned in {:?}", s.elapsed);
     let (hits, false_positives) = compare("scenes.mp4", &s.cuts, &truth);
-    // Keyframe mode finds the cuts x264 marked with a keyframe. It marks 7 of the 8: the cut from
-    // the noisy "life" shot to a plain colour is cheap to code as a P-frame and gets none. The
-    // mandelbrot shot zooms so fast that x264 starts a new keyframe inside it, which differs from
-    // the one before like a cut does: one false positive.
+    // Keyframe mode finds the cuts x264 marked with a keyframe, and looks closer between
+    // keyframes that differ: that finds the cut from the noisy "life" shot to a plain colour,
+    // which is cheap to code as a P-frame and gets no keyframe. The cut at 30 s is a real one
+    // too, but only 3 s later than that: too close, so one of the two is left out.
     assert!(hits >= 7, "only {hits} of {} cuts found", truth.len());
     assert!(false_positives <= 1, "{false_positives} false positives");
-    // Keyframe times are exact.
+    // Keyframe times are exact; a cut found between keyframes is placed within a few frames
+    // (the frames without B-frames are the ones looked at).
     for cut in &s.cuts {
         let error = truth
             .iter()
             .map(|t| (cut - t).abs())
             .fold(f64::MAX, f64::min);
         assert!(
-            error < 0.05 || error > TOLERANCE,
+            error < 0.15 || error > TOLERANCE,
             "cut {cut} is {error}s off"
         );
     }
@@ -216,6 +220,62 @@ fn soft_cuts_in_long_footage_still_make_chapters() {
     starts.extend(&s.cuts);
     starts.push(1200.0);
     assert!(starts.windows(2).all(|w| w[1] - w[0] >= 25.0));
+}
+
+/// Checks that the chapter starts are the true ones, no more and no fewer, each within
+/// `tolerance` seconds.
+fn assert_chapters(name: &str, found: &[f64], truth: &[f64], tolerance: f64) {
+    eprintln!("{name}: detected {found:?}, truth {truth:?}");
+    assert_eq!(found.len(), truth.len(), "{name}: chapter starts {found:?}");
+    for (f, t) in found.iter().zip(truth) {
+        assert!(
+            (f - t).abs() <= tolerance,
+            "{name}: {f} is not at {t} ({found:?})"
+        );
+    }
+}
+
+/// Fades to black are chapter breaks, whether the keyframes can see them or not. The truth is the
+/// end of the hold of black (the picture comes back), the bottom of a dip to black with no hold
+/// and a hard cut to a dark scene (which is not black). There is no chapter for the opening fade
+/// in, for the flash of two black frames inside a scene, nor for the closing fade out.
+#[test]
+fn fades_to_black_are_chapters_in_keyframe_mode() {
+    let (Some(path), Some(truth)) = (testdata("scenes-fades.mp4"), times("scenes-fades.txt"))
+    else {
+        return;
+    };
+    let s = scan(&path);
+    eprintln!("scenes-fades.mp4 scanned in {:?}", s.elapsed);
+    assert_chapters("scenes-fades.mp4", &s.cuts, &truth, 0.75);
+}
+
+#[test]
+fn fades_to_black_are_chapters_when_every_frame_is_decoded() {
+    let (Some(path), Some(truth)) = (
+        testdata("scenes-fades-longgop.mp4"),
+        times("scenes-fades.txt"),
+    ) else {
+        return;
+    };
+    let s = scan(&path);
+    eprintln!("scenes-fades-longgop.mp4 scanned in {:?}", s.elapsed);
+    assert_chapters("scenes-fades-longgop.mp4", &s.cuts, &truth, 0.75);
+}
+
+#[test]
+fn fades_beat_the_cuts_inside_a_place_in_a_long_film() {
+    // Ten minutes have room for 5 chapters. A hard cut every 30 s inside each place scores
+    // about as high as the change of place, but the fades and the cut to the dark scene win.
+    let (Some(path), Some(truth)) = (
+        testdata("scenes-fades-long.mp4"),
+        times("scenes-fades-long.txt"),
+    ) else {
+        return;
+    };
+    let s = scan(&path);
+    eprintln!("scenes-fades-long.mp4 scanned in {:?}", s.elapsed);
+    assert_chapters("scenes-fades-long.mp4", &s.cuts, &truth, 0.75);
 }
 
 #[test]

@@ -16,7 +16,7 @@ const FPS: u32 = 15;
 const SIZE: &str = "s=320x180";
 
 #[derive(Clone, Copy)]
-enum Place {
+pub(super) enum Place {
     Indoor,
     Outdoor,
 }
@@ -94,7 +94,7 @@ fn source(i: usize) -> String {
 /// Colours the shot with the palette and the lighting of its place: the picture keeps its layout,
 /// but its own colours are mostly washed out, so every shot of one place lands in the same few
 /// hues and the same range of brightness.
-fn grade(place: Place, i: usize) -> String {
+pub(super) fn grade(place: Place, i: usize) -> String {
     let shift = (i % 5) as f32 * 4.0 - 8.0;
     match place {
         Place::Indoor => format!(
