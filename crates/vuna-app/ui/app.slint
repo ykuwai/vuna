@@ -176,6 +176,8 @@ export component AppWindow inherits Window {
     // the video was started from (no sort control, its own order).
     in property <int> panel-sort;
     in property <bool> panel-playlist;
+    // Where that list comes from: 0 the folder, 1 a playlist, 2 search results, 3 a page with its subfolders.
+    in property <int> panel-source;
     callback panel-reorder <=> side-panel.reorder;   // list (0 folder or playlist, 2 queue), from, to
     callback panel-sort-pick <=> side-panel.sort-pick;   // -1 back to the original order, or a named sort
     // Autoplay (D-060): the next video plays when one ends.
@@ -343,6 +345,19 @@ export component AppWindow inherits Window {
     }
     public function focus-search() {
         titlebar.focus-search();
+    }
+    // Every menu and dropdown that floats over the window closes: called when the window loses
+    // the focus, and when another tab, page or folder comes up (see view/home_page.rs).
+    public function dismiss-popups() {
+        FilterState.close-all();
+        side-panel.dismiss();
+        photo-view.dismiss();
+        overlay-view.dismiss();
+        PhotoEditState.save-menu-open = false;
+        root.history-open = false;
+        root.app-menu-open = false;
+        root.menu-open = false;
+        root.settings-open = false;
     }
     // A press of the pointer at (x, y) of the window, before the window handles it: outside the
     // search box and its suggestions the box lets go of the keyboard (the page, the sidebar, the
@@ -965,6 +980,7 @@ export component AppWindow inherits Window {
         }
         folder-name: root.folder-name;
         playlist: root.panel-playlist;
+        source: root.panel-source;
         sort: root.panel-sort;
         files: root.panel-files;
         current-row: root.panel-current;

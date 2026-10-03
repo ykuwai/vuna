@@ -1008,6 +1008,11 @@ component PhotoView inherits Rectangle {
 // The viewer: the picture with its controls, and the list of the folder's photos at its right
 // when that is open. The picture is laid out for the room the list leaves.
 export component PhotoViewer inherits Rectangle {
+    // The viewer's dropdowns close (the window lost the focus, or the page behind changed).
+    public function dismiss() {
+        photo-panel.dismiss();
+        SlideshowState.menu-open = false;
+    }
     in property <bool> chrome: true;
     in property <bool> cursor-hidden;
     in property <bool> fullscreen;
@@ -1076,7 +1081,7 @@ export component PhotoViewer inherits Rectangle {
         live: root.live;
         pic-scale: 0.98 + 0.02 * root.appear;
     }
-    PhotoPanel {
+    photo-panel := PhotoPanel {
         visible: PhotoState.panel-open && !root.ghosting;
         x: root.width - self.width;
         y: 0;

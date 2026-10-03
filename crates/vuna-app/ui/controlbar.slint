@@ -256,7 +256,10 @@ export component ControlBar inherits Rectangle {
                 if root.room >= 480px: IconButton {
                     button-width: 48px;
                     icon: Icons.playlist;
-                    label: root.panel-open && root.panel-tab == 0 ? @tr("Close videos in the same folder") : @tr("Show videos in the same folder");
+                    // The glyph is thin and sits low in its box, so it needs more room than the
+                    // filled ones beside it to look as large.
+                    icon-size: 30px;
+                    label: root.panel-open && root.panel-tab == 0 ? @tr("Close the up next list") : @tr("Show the up next list");
                     active: root.panel-open && root.panel-tab == 0;
                     clicked => {
                         if root.panel-open && root.panel-tab == 0 {

@@ -227,6 +227,9 @@ export component PhotoPanel inherits Rectangle {
     callback reveal-target(length, length) -> length;
 
     property <bool> sort-open;
+    public function dismiss() {
+        root.sort-open = false;
+    }
     property <bool> resizing;
     out property <int> first-row: max(0, Math.floor(-flick.content-y / root.pitch));
     out property <int> end-row: Math.ceil((-flick.content-y + flick.height) / root.pitch);

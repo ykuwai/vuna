@@ -1088,12 +1088,12 @@ msgid "Show the queue"
 msgstr "再生キューを表示"
 
 msgctxt "ControlBar"
-msgid "Close videos in the same folder"
-msgstr "同じフォルダの動画を閉じる"
+msgid "Close the up next list"
+msgstr "次に再生を閉じる"
 
 msgctxt "ControlBar"
-msgid "Show videos in the same folder"
-msgstr "同じフォルダの動画を表示"
+msgid "Show the up next list"
+msgstr "次に再生を表示"
 
 msgctxt "TitleBar"
 msgid "App settings"
@@ -1570,6 +1570,26 @@ msgstr "ドラッグで並べ替え"
 msgctxt "SidePanel"
 msgid "Change the order of the videos"
 msgstr "動画の並び順を変える"
+
+msgctxt "SidePanel"
+msgid "Put the videos in a random order"
+msgstr "ランダムな順にする"
+
+msgctxt "SidePanel"
+msgid "Up next"
+msgstr "次に再生"
+
+msgctxt "SidePanel"
+msgid "Playlist order"
+msgstr "プレイリストの順"
+
+msgctxt "SidePanel"
+msgid "Order of the results"
+msgstr "検索結果の順"
+
+msgctxt "SidePanel"
+msgid "Order of the page"
+msgstr "ページの並び順"
 
 msgctxt "SortNames"
 msgid "Your order"

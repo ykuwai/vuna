@@ -30,9 +30,16 @@ impl App {
         self.current_path().is_some_and(|c| ctx.paths.contains(&c))
     }
 
-    /// What the panel's sort control shows: -1 for the order the user dragged the rows into,
-    /// otherwise the index of the named sort in `FolderSort::ALL`.
+    /// What the panel's sort control shows: -1 for the order the user dragged the rows into (for
+    /// a playlist or a list of results, the order the list came in), otherwise the index of the
+    /// named sort in `FolderSort::ALL`.
     pub fn panel_sort_index(&self) -> i32 {
+        if self.panel_in_playlist() {
+            let sort = self.tab().context.as_ref().and_then(|c| c.sort);
+            return sort.map_or(-1, |s| {
+                FolderSort::ALL.iter().position(|a| *a == s).unwrap_or(0) as i32
+            });
+        }
         if self.folder_custom.load(Ordering::Acquire) {
             return -1;
         }
@@ -47,12 +54,27 @@ impl App {
     /// gave the folder; -1, "back to the original order", drops that order and returns to the
     /// folder's named sort.
     pub fn set_panel_sort(&mut self, index: i32) {
+        if self.panel_in_playlist() {
+            return self.set_context_sort(index);
+        }
         let Some(dir) = self.panel_folder() else {
             return;
         };
         if index >= 0 {
-            let Some(&sort) = FolderSort::ALL.get(index as usize) else {
+            let Some(&picked) = FolderSort::ALL.get(index as usize) else {
                 return;
+            };
+            // A row of the menu is a criterion: the one in effect turns round, another starts
+            // the way it is first read. Shuffle is a button of its own.
+            let current = if self.folder_custom.load(Ordering::Acquire) {
+                None
+            } else {
+                Some(self.prefs.borrow().panel_sort(&dir))
+            };
+            let sort = match (picked, current) {
+                (FolderSort::Shuffle, _) => picked,
+                (_, Some(current)) => FolderSort::after_click(current, picked),
+                (_, None) => FolderSort::from_parts(picked.key(), picked.key().first_direction()),
             };
             crate::prefs::update(&self.prefs, |p| p.set_panel_sort(&dir, sort));
             // Picking Shuffle, again too, makes a new random order, and the folder page shows
@@ -75,6 +97,36 @@ impl App {
         self.sync();
     }
 
+    /// The sort control on a list that is not a folder (a playlist, the results of a search, a
+    /// page with its subfolders): -1 brings the list back in the order it came in, a named sort
+    /// (as in `set_panel_sort`) puts it in that order. Only this tab's copy of the list is
+    /// ordered; the playlist itself is not.
+    fn set_context_sort(&mut self, index: i32) {
+        let current = self.tab().context.as_ref().and_then(|c| c.sort);
+        let sort = match FolderSort::ALL.get(index.max(0) as usize) {
+            _ if index < 0 => None,
+            Some(&picked) if picked == FolderSort::Shuffle => Some(picked),
+            Some(&picked) => Some(match current.filter(|c| *c != FolderSort::Shuffle) {
+                Some(current) => FolderSort::after_click(current, picked),
+                None => FolderSort::from_parts(picked.key(), picked.key().first_direction()),
+            }),
+            None => return,
+        };
+        let lib = self.library.clone();
+        self.stop_preview();
+        let Some(ctx) = self.tab_mut().context.as_mut() else {
+            return;
+        };
+        let key = std::path::PathBuf::from(format!("\u{1}list/{}", ctx.name));
+        if sort == Some(FolderSort::Shuffle) {
+            crate::shuffle::reshuffle(&key);
+        }
+        ctx.arrange(sort, |paths, sort| {
+            folder::sort_listed(lib.as_deref(), &key, paths, sort)
+        });
+        self.sync();
+    }
+
     /// A row was dragged to a new place: `list` is the panel's list (the same folder or
     /// playlist, or the queue), `from` and `to` are row indices.
     pub fn reorder_panel(&mut self, list: PanelList, from: usize, to: usize) {
@@ -89,6 +141,17 @@ impl App {
                 {
                     self.queue.insert(to, p);
                 }
+            }
+            // A list sorted by the panel has no order of its own to drag rows in.
+            PanelList::Folder
+                if self.panel_in_playlist()
+                    && self
+                        .tab()
+                        .context
+                        .as_ref()
+                        .is_some_and(|c| c.sort.is_some()) =>
+            {
+                return;
             }
             PanelList::Folder if self.panel_in_playlist() => self.reorder_playlist(from, to),
             PanelList::Folder => self.reorder_folder(from, to),

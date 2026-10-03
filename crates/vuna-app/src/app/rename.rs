@@ -119,9 +119,7 @@ impl App {
         // A playlist being played through keeps the file under its new name.
         for tab in &mut self.tabs {
             if let Some(ctx) = &mut tab.context {
-                for p in ctx.paths.iter_mut().filter(|p| *p == old) {
-                    *p = new.to_path_buf();
-                }
+                ctx.renamed(old, new);
             }
         }
         for p in self.queue.iter_mut().filter(|p| *p == old) {

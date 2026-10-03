@@ -64,6 +64,9 @@ pub struct Cache {
     pub home_applied_page: RefCell<Option<crate::home::Page>>,
     /// Identity of the page last shown, to fade the content when it changes (D-063).
     pub page_fade_key: RefCell<String>,
+    /// Where the window was last looking (tab, page and folder): when it changes, the popup menus
+    /// that were open go away.
+    pub popup_key: RefCell<String>,
     /// Paths of the rows currently shown in the sidebar tree (index = row).
     pub tree_rows: RefCell<Vec<PathBuf>>,
     /// Volumes of the rows currently shown in the sidebar's Devices section (index = row).

@@ -308,6 +308,30 @@ pub struct VideoEntry {
     pub photo: PhotoFacts,
 }
 
+/// What a finished video card knows that a fresh listing of its folder does not (see
+/// [`HomeData::finished_videos`]).
+#[derive(Clone, Debug)]
+pub struct Finished {
+    media: Option<MediaId>,
+    thumb_time: Option<f64>,
+    thumbnail: PathBuf,
+    aspect: Option<f32>,
+    duration: Option<f64>,
+    progress: f32,
+    resume: Option<f64>,
+}
+
+impl Finished {
+    /// The picture was made after the file was last written, so it still shows this file.
+    fn current_for(&self, file: &Path) -> bool {
+        let modified = |p: &Path| std::fs::metadata(p).and_then(|m| m.modified()).ok();
+        match (modified(file), modified(&self.thumbnail)) {
+            (Some(file), Some(thumb)) => file <= thumb,
+            _ => false,
+        }
+    }
+}
+
 impl VideoEntry {
     /// Just the path; [`complete_entry`] fills in the rest.
     pub fn bare(path: &Path) -> Self {
@@ -1051,6 +1075,55 @@ impl HomeData {
         .then_some(self.patch.rows.as_slice())
     }
 
+    /// The videos of the page's list that have their picture, by path: what a new listing of the
+    /// same page starts from, so it does not show those cards bare while their pictures are
+    /// found again (a sort, a download that changed the folder).
+    pub fn finished_videos(&self) -> HashMap<PathBuf, Finished> {
+        self.page_videos
+            .iter()
+            .filter(|e| e.kind == EntryKind::Video)
+            .filter_map(|e| {
+                Some((
+                    e.path.clone(),
+                    Finished {
+                        media: e.media.clone(),
+                        thumb_time: e.thumb_time,
+                        thumbnail: e.thumbnail.clone()?,
+                        aspect: e.aspect,
+                        duration: e.duration,
+                        progress: e.progress,
+                        resume: e.resume,
+                    },
+                ))
+            })
+            .collect()
+    }
+
+    /// Gives the bare videos of this listing what `finished` knew of them, unless the file was
+    /// written after its picture was made. Blocking: one look at each file's time. The rest is
+    /// found by the page's background work as before.
+    pub fn carry_finished(&mut self, finished: &HashMap<PathBuf, Finished>) {
+        if finished.is_empty() {
+            return;
+        }
+        for e in self
+            .page_videos
+            .iter_mut()
+            .filter(|e| e.kind == EntryKind::Video && e.thumbnail.is_none())
+        {
+            let Some(f) = finished.get(&e.path).filter(|f| f.current_for(&e.path)) else {
+                continue;
+            };
+            e.media = f.media.clone();
+            e.thumb_time = f.thumb_time;
+            e.thumbnail = Some(f.thumbnail.clone());
+            e.aspect = f.aspect;
+            e.duration = e.duration.or(f.duration);
+            e.progress = f.progress;
+            e.resume = f.resume;
+        }
+    }
+
     /// Every entry of every list. The page's own entries come first, so its thumbnails are
     /// made first.
     pub fn all_entries_mut(&mut self) -> impl Iterator<Item = &mut VideoEntry> {
@@ -1590,6 +1663,68 @@ pub fn thumbnail_aspect(path: &Path) -> Option<f32> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn set_mtime(path: &Path, secs: u64) {
+        let t = std::time::UNIX_EPOCH + Duration::from_secs(secs);
+        std::fs::File::options()
+            .write(true)
+            .open(path)
+            .unwrap()
+            .set_modified(t)
+            .unwrap();
+    }
+
+    #[test]
+    fn a_listing_read_again_keeps_the_pictures_of_videos_that_did_not_change() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = tmp.path();
+        let (kept, grown, fresh) = (dir.join("a.mp4"), dir.join("b.mp4"), dir.join("c.mp4"));
+        let thumb = dir.join("a.png");
+        for p in [&kept, &grown, &fresh, &thumb] {
+            std::fs::write(p, b"x").unwrap();
+        }
+        // Pictures made after the files were last written; `grown` was written again since.
+        set_mtime(&kept, 1_000);
+        set_mtime(&thumb, 2_000);
+        set_mtime(&grown, 3_000);
+        let mut old = HomeData::default();
+        for p in [&kept, &grown] {
+            old.page_videos.push(VideoEntry {
+                thumbnail: Some(thumb.clone()),
+                aspect: Some(1.5),
+                duration: Some(9.0),
+                thumb_time: Some(1.0),
+                progress: 0.25,
+                ..VideoEntry::bare(p)
+            });
+        }
+        let finished = old.finished_videos();
+        let mut next = HomeData {
+            page_videos: vec![
+                VideoEntry::bare(&fresh),
+                VideoEntry::bare(&grown),
+                VideoEntry::bare(&kept),
+            ],
+            ..HomeData::default()
+        };
+        next.carry_finished(&finished);
+        let by = |p: &Path| next.page_videos.iter().find(|e| e.path == p).unwrap();
+        assert_eq!(by(&kept).thumbnail.as_deref(), Some(thumb.as_path()));
+        assert_eq!(by(&kept).aspect, Some(1.5));
+        assert_eq!(by(&kept).duration, Some(9.0));
+        assert_eq!(by(&kept).progress, 0.25);
+        // A file written after its picture was made, and one never seen, start bare.
+        assert!(by(&grown).thumbnail.is_none() && by(&grown).duration.is_none());
+        assert!(by(&fresh).thumbnail.is_none());
+        // A picture that is gone from the disk is not carried either.
+        std::fs::remove_file(&thumb).unwrap();
+        let mut again = HomeData {
+            page_videos: vec![VideoEntry::bare(&kept)],
+            ..HomeData::default()
+        };
+        again.carry_finished(&finished);
+        assert!(again.page_videos[0].thumbnail.is_none());
+    }
 
     #[test]
     fn suggestions_put_marked_videos_last_and_skip_missing_files() {
