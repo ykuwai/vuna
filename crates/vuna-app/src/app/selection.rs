@@ -488,10 +488,7 @@ impl App {
 
     /// The rows of the menu for several picked files.
     pub(super) fn selection_menu_items(&self, picked: &[(PathBuf, Kind)]) -> Vec<ContextItem> {
-        let (videos, photos) = picked.iter().fold((0, 0), |(v, p), (_, k)| match k {
-            Kind::Video => (v + 1, p),
-            Kind::Photo => (v, p + 1),
-        });
+        let (videos, photos) = kind_counts(picked);
         let paths: Vec<PathBuf> = picked.iter().map(|(p, _)| p.clone()).collect();
         let in_history = self
             .library
@@ -583,14 +580,11 @@ impl App {
         let Target::Selection(picked) = target else {
             return Vec::new();
         };
-        let (videos, photos) = picked.iter().fold((0, 0), |(v, p), (_, k)| match k {
-            Kind::Video => (v + 1, p),
-            Kind::Photo => (v, p + 1),
-        });
+        let (videos, photos) = kind_counts(picked);
         let ui = self.ui();
         let question = ui
             .global::<Strings>()
-            .invoke_picked_trash_question(videos, photos);
+            .invoke_picked_trash_question(videos as i32, photos as i32);
         trash_rows(question.as_str())
     }
 
@@ -977,6 +971,14 @@ impl App {
                 .collect(),
         )
     }
+}
+
+/// How many videos and photos are picked.
+fn kind_counts(picked: &[(PathBuf, Kind)]) -> (usize, usize) {
+    picked.iter().fold((0, 0), |(v, p), (_, k)| match k {
+        Kind::Video => (v + 1, p),
+        Kind::Photo => (v, p + 1),
+    })
 }
 
 /// The fingerprint the page already knew for `path`, or else one read from the file (a few MB at
