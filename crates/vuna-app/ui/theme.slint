@@ -96,10 +96,8 @@ export global Theme {
     out property <color> scroll-thumb-hover: root.dark ? #ffffff66 : #00000066;
     out property <color> scroll-thumb-drag: root.dark ? #ffffff8c : #0000008c;
 
-    out property <color> mark:root.dark ? #ffffff80 : #00000073;
     // Favorite chapters on the page (the seek bar uses `star`).
     out property <color> star-ink: root.dark ? #ffc940 : #e8a300;
-    out property <color> star-hint: root.dark ? #ffc940b3 : #e8a300b3;
     out property <color> danger-text: root.dark ? #ff9a8a : #c5221f;
 
     // ---- page: lines ----
@@ -189,6 +187,7 @@ export global Theme {
     out property <color> over-fg: #ffffff;                 // icons and labels on a picture
     out property <color> over-text: #f2f2f3;               // menus and notes over video
     out property <color> over-text-muted: #a1a1a6;
+    out property <color> over-danger: #ff9a8a;
     out property <color> over-text-soft: #ffffffcc;
     out property <color> over-time: #ffffffeb;
     out property <color> over-chapter: #ffffffd9;
@@ -200,7 +199,6 @@ export global Theme {
     out property <color> over-menu: #17171af2;
     out property <color> over-context-menu: #1d1d20f5;   // the right-click menu over video
     out property <color> over-field: #00000066;
-    out property <color> over-dot: #ffffffa6;              // scene marks on the seek bar
     out property <color> over-track-soft: #ffffff40;       // watched bar under thumbnails
     out property <color> over-track-faint: root.over-pressed;      // the preview's bar at rest
     out property <color> over-track-lit: #ffffff59;        // ...up to the pointer

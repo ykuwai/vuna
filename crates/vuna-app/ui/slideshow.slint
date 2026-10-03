@@ -5,6 +5,8 @@
 // Settings, Photos read and change the same properties.
 
 import { Theme, Ease } from "theme.slint";
+import { OverCheckRow } from "menuparts.slint";
+import { Strings } from "strings.slint";
 import { Icon, Icons } from "icons.slint";
 import { ClickArea } from "buttons.slint";
 import { Tip } from "tip.slint";
@@ -82,44 +84,6 @@ component IntervalButton inherits Rectangle {
     }
 }
 
-// One interval in the menu, with a check on the one in use.
-component IntervalRow inherits Rectangle {
-    in property <int> secs;
-    in property <bool> selected;
-    callback picked;
-    height: 36px;
-    border-radius: Theme.radius-control;
-    background: ta.has-hover ? Theme.over-row-hover : transparent;
-    animate background { duration: Theme.quick; }
-    HorizontalLayout {
-        padding-left: 10px;
-        padding-right: Theme.pad-control;
-        spacing: Theme.gap-l;
-        Rectangle {
-            width: 20px;
-            Icon {
-                visible: root.selected;
-                source: Icons.check;
-                size: 18px;
-                colorize: Theme.accent;
-            }
-        }
-        Text {
-            horizontal-stretch: 1;
-            text: @tr("{} seconds", root.secs);
-            color: root.selected ? Theme.over-text : Theme.over-text-soft;
-            font-weight: root.selected ? 600 : 400;
-            font-size: Theme.font-label;
-            vertical-alignment: center;
-        }
-    }
-    ta := ClickArea {
-        clicked => {
-            root.picked();
-        }
-    }
-}
-
 // The plate in the viewer's bar that holds the interval, which opens the menu of intervals. The
 // button that starts and stops the show is the bar's middle one (see `ui/photoview.slint`).
 export component IntervalPlate inherits Rectangle {
@@ -175,10 +139,10 @@ export component IntervalMenu inherits Rectangle {
                 vertical-alignment: center;
             }
         }
-        for s in SlideshowState.choices: IntervalRow {
-            secs: s;
+        for s in SlideshowState.choices: OverCheckRow {
+            text: Strings.seconds(s);
             selected: s == SlideshowState.secs;
-            picked => {
+            clicked => {
                 SlideshowState.pick-secs(s);
                 SlideshowState.menu-open = false;
                 root.focus-keys();

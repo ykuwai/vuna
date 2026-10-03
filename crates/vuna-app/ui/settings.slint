@@ -1,6 +1,7 @@
 // The gear menu over the video: playback speed, audio track, subtitles (YouTube's settings menu).
 
 import { Theme, Ease } from "theme.slint";
+import { OverCheckRow } from "menuparts.slint";
 import { ClickArea } from "buttons.slint";
 import { Icon, Icons } from "icons.slint";
 
@@ -48,40 +49,6 @@ component MainRow inherits Rectangle {
             size: 20px;
             y: (parent.height - 20px) / 2;
             colorize: Theme.over-text-muted;
-        }
-    }
-    ta := ClickArea {
-    }
-}
-
-component ChoiceRow inherits Rectangle {
-    in property <MenuItem> item;
-    callback clicked <=> ta.clicked;
-    height: 36px;
-    border-radius: Theme.radius-control;
-    background: ta.has-hover ? Theme.over-row-hover : transparent;
-    animate background { duration: Theme.quick; }
-    HorizontalLayout {
-        padding-left: 10px;
-        padding-right: Theme.pad-control;
-        spacing: Theme.gap-l;
-        Rectangle {
-            width: 20px;
-            Icon {
-                visible: root.item.selected;
-                source: Icons.check;
-                size: 18px;
-                colorize: Theme.accent;
-            }
-        }
-        Text {
-            horizontal-stretch: 1;
-            text: root.item.label;
-            color: root.item.selected ? Theme.over-text : Theme.over-text-soft;
-            font-weight: root.item.selected ? 600 : 400;
-            font-size: Theme.font-label;
-            vertical-alignment: center;
-            overflow: elide;
         }
     }
     ta := ClickArea {
@@ -181,8 +148,9 @@ export component SettingsMenu inherits Rectangle {
                 height: 1px;
                 background: Theme.over-row-hover;
             }
-            for item[i] in root.choices: ChoiceRow {
-                item: item;
+            for item[i] in root.choices: OverCheckRow {
+                text: item.label;
+                selected: item.selected;
                 clicked => {
                     root.pick(root.page, i);
                 }
