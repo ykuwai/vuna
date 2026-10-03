@@ -242,22 +242,22 @@ export component TitleBar inherits Rectangle {
     // Two rows, like a browser (D-057): the tab strip on top with the window buttons, and
     // below it the toolbar with the search box in the middle and the buttons at the right.
     // The active tab has the toolbar's color, so it runs into the toolbar row.
-    // With the tabs in the column the bar is one row with a strip of grip above it: the search
-    // box and the buttons sit `grip-h` below the window's top edge, so there is room to take the
-    // bar and move the window.
+    // With the tabs in the column the bar is one row in the toolbar's color, the same bar as
+    // under the strip on top (logo, back and forward, search, settings), now spanning the
+    // window; the column stands below it as a side column. Every control is centered in the row,
+    // so the room above and below is equal.
     out property <length> strip-h: root.vertical ? 48px : 36px;
     out property <length> tool-h: 48px;
-    property <length> grip-h: root.vertical ? 6px : 0px;
     // The toolbar row: below the strip, or, with the tabs in the column, the only row.
-    property <length> tool-y: root.vertical ? root.grip-h : root.strip-h;
-    property <length> bar-h: root.vertical ? root.strip-h - root.grip-h : root.tool-h;
+    property <length> tool-y: root.vertical ? 0px : root.strip-h;
+    property <length> bar-h: root.vertical ? root.strip-h : root.tool-h;
     height: root.vertical ? root.strip-h : root.strip-h + (root.compact ? 0px : root.tool-h);
-    background: Theme.strip;
+    background: root.vertical ? Theme.toolbar : Theme.strip;
 
     toolbar-bg := Rectangle {
-        visible: !root.compact && !root.vertical;
-        y: root.strip-h;
-        height: root.tool-h;
+        visible: root.vertical || !root.compact;
+        y: root.vertical ? 0px : root.strip-h;
+        height: root.vertical ? root.strip-h : root.tool-h;
         background: Theme.toolbar;
         // A hairline under the toolbar, so it reads as a bar over the page.
         Rectangle {

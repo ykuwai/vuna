@@ -704,7 +704,7 @@ mod tests {
     #[test]
     fn chips_show_the_keys_and_summarise_the_digits() {
         let m = map();
-        assert_eq!(m.chips(Row::Action(Action::PlayPause)), ["k", "Space"]);
+        assert_eq!(m.chips(Row::Action(Action::PlayPause)), ["K", "Space"]);
         assert_eq!(m.chips(Row::Family(Family::SeekPercent)), ["0 – 9"]);
         assert_eq!(m.chips(Row::Family(Family::GoTab)), ["Ctrl + 1 – 9"]);
         let mac = Keymap::new(true);

@@ -51,6 +51,7 @@ pub enum Id {
     NextTab,
     PrevTab,
     Shortcuts,
+    About,
     CopyPath,
     VideoUndo,
     VideoRedo,
@@ -62,7 +63,7 @@ pub enum Id {
 }
 
 impl Id {
-    pub const ALL: [Id; 47] = [
+    pub const ALL: [Id; 48] = [
         Id::Settings,
         Id::Quit,
         Id::NewWindow,
@@ -102,6 +103,7 @@ impl Id {
         Id::NextTab,
         Id::PrevTab,
         Id::Shortcuts,
+        Id::About,
         Id::CopyPath,
         Id::VideoUndo,
         Id::VideoRedo,
@@ -154,6 +156,7 @@ impl Id {
             Id::NextTab => "window-next-tab",
             Id::PrevTab => "window-prev-tab",
             Id::Shortcuts => "help-shortcuts",
+            Id::About => "app-about",
             Id::CopyPath => "edit-copy-path",
             Id::VideoUndo => "edit-video-undo",
             Id::VideoRedo => "edit-video-redo",
@@ -276,6 +279,8 @@ pub enum Command {
     OpenSettings,
     /// Opens the keyboard shortcut sheet.
     OpenShortcuts,
+    /// Opens the About sheet.
+    OpenAbout,
     OpenFolder,
     NewWindow,
     /// Brings the window forward, or opens one when none is open.
@@ -335,6 +340,7 @@ pub fn command(id: Id) -> Command {
         Id::NextTab => Command::Act(A::TabNext),
         Id::PrevTab => Command::Act(A::TabPrev),
         Id::Shortcuts => Command::OpenShortcuts,
+        Id::About => Command::OpenAbout,
         Id::CopyPath => Command::Act(A::CopyPath),
         Id::VideoUndo => Command::Act(A::EditUndo),
         Id::VideoRedo => Command::Act(A::EditRedo),
@@ -360,7 +366,6 @@ fn shown_action(id: Id) -> Option<Action> {
 /// Items native to AppKit, which `muda` makes from a role.
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 pub enum Native {
-    About,
     Services,
     Hide,
     HideOthers,
@@ -371,7 +376,6 @@ pub enum Native {
 impl Native {
     pub fn label_key(self) -> &'static str {
         match self {
-            Native::About => "app-about",
             Native::Services => "app-services",
             Native::Hide => "app-hide",
             Native::HideOthers => "app-hide-others",
@@ -417,8 +421,6 @@ pub fn menus() -> Vec<Menu> {
             None,
             Role::App,
             vec![
-                N(Native::About),
-                S,
                 E(Id::Settings),
                 S,
                 N(Native::Services),
@@ -522,7 +524,11 @@ pub fn menus() -> Vec<Menu> {
                 N(Native::BringAllToFront),
             ],
         ),
-        menu(Some("help"), Role::Help, vec![E(Id::Shortcuts)]),
+        menu(
+            Some("help"),
+            Role::Help,
+            vec![E(Id::Shortcuts), S, E(Id::About)],
+        ),
     ]
 }
 
@@ -584,6 +590,7 @@ pub fn enabled(id: Id, st: &State) -> bool {
         | Command::MainWindow
         | Command::OpenSettings
         | Command::OpenShortcuts
+        | Command::OpenAbout
         | Command::OpenFolder
         | Command::Act(Action::OpenFile | Action::NewTab) => true,
         Command::Act(action) => window && action.applies(&st.ctx),
@@ -829,6 +836,7 @@ mod tests {
         // Settings and the shortcut sheet open (their keys toggle).
         assert_eq!(command(Id::Settings), Command::OpenSettings);
         assert_eq!(command(Id::Shortcuts), Command::OpenShortcuts);
+        assert_eq!(command(Id::About), Command::OpenAbout);
         assert_eq!(command(Id::Quit), Command::Quit);
         assert_eq!(command(Id::Paste), Command::Edit(EditOp::Paste));
     }
@@ -1040,6 +1048,7 @@ mod tests {
                 Id::OpenFolder,
                 Id::MainWindow,
                 Id::Shortcuts,
+                Id::About,
             ]
         );
     }
