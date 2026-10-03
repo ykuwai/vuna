@@ -998,7 +998,11 @@ fn media_or_fingerprint(known: &HashMap<PathBuf, MediaId>, path: &Path) -> Optio
 
 /// `videos` into the queue: after what is queued, or (`next`) before it, in their order. One
 /// already queued moves to its new place.
-pub(super) fn queue_videos(queue: &mut std::collections::VecDeque<PathBuf>, videos: &[PathBuf], next: bool) {
+pub(super) fn queue_videos(
+    queue: &mut std::collections::VecDeque<PathBuf>,
+    videos: &[PathBuf],
+    next: bool,
+) {
     queue.retain(|q| !videos.contains(q));
     if next {
         for p in videos.iter().rev() {
