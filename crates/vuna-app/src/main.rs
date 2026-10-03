@@ -44,6 +44,7 @@ mod tabdrag;
 mod tabdrive;
 mod tabghost;
 mod thumbs;
+mod tilenav;
 mod view;
 mod viewer;
 mod volumes;

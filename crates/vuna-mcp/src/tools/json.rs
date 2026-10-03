@@ -39,7 +39,7 @@ pub(super) fn chapter_json(c: &Chapter) -> Value {
 /// slideshow when one is on. Nothing from inside the picture.
 pub(super) fn photo_json(photo: &PhotoStatus) -> Value {
     let mut out = json!({
-        "kind": "photo",
+        "kind": if photo.video { "video" } else { "photo" },
         "path": photo.path.display().to_string(),
         "index": photo.index,
         "count": photo.count,
@@ -159,6 +159,7 @@ mod tests {
                 index: 2,
                 count: 10,
                 zoom: 100,
+                video: false,
                 slideshow: None,
             }),
             list: None,
@@ -233,6 +234,7 @@ mod tests {
                 index: 0,
                 count: 3,
                 zoom: 42,
+                video: false,
                 slideshow: None,
             }),
         };

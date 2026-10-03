@@ -7,7 +7,7 @@ import { RenameField } from "renamefield.slint";
 import { CardLayout, Ease, Theme, WindowResize } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
 import { RecentItem } from "types.slint";
-import { PickCheck, PickRing, Selection } from "selection.slint";
+import { FocusRing, PickCheck, PickRing, Selection, TileFocus } from "selection.slint";
 import { VideoThumb } from "thumb.slint";
 
 // A YouTube-style card: thumbnail with watched bar and duration, title and a detail line.
@@ -147,6 +147,14 @@ export component RecentCard inherits Rectangle {
                 root.drop();
             }
         }
+    }
+
+    // The keyboard focus (see TileFocus): a ring a little outside the picture.
+    FocusRing {
+        on: root.interactive && !root.lifted && TileFocus.is(root.item.path, root.section);
+        radius: Theme.radius-card;
+        pic-w: root.width;
+        pic-h: root.width / root.thumb-aspect;
     }
 
     VerticalLayout {
@@ -606,7 +614,7 @@ export component CardGrid inherits Rectangle {
     in property <int> first: 0;
     in property <int> count: -1;
     property <int> end: root.count < 0 ? root.items.length : min(root.items.length, root.first + root.count);
-    property <int> columns: CardLayout.columns(self.width);
+    out property <int> columns: CardLayout.columns(self.width);
     property <length> card-width: CardLayout.card-width(self.width, self.columns);
     property <length> pitch: self.card-width + CardLayout.spacing(self.width, self.columns);
     property <length> card-height: self.card-width * 9 / 16 + 64px;
@@ -614,11 +622,32 @@ export component CardGrid inherits Rectangle {
     // The cards drawn, told to the selection so that a strip's folded-away cards are never picked.
     init => {
         Selection.shown(root.section, root.shown);
+        root.report();
     }
     changed shown => {
         Selection.shown(root.section, root.shown);
     }
     height: ceil(root.shown / self.columns) * (self.card-height + 20px);
+
+    // The keyboard focus (see TileFocus) on the grid of a page: Rust moves it and does not know
+    // how the cards are placed, so the grid says how many columns there are and how tall a row
+    // is, and brings the focused card into view when asked.
+    callback reveal(length, length);
+    function report() {
+        if root.section == -2 && root.first == 0 {
+            TileFocus.columns = root.columns;
+            TileFocus.row-pitch = root.card-height + 20px;
+        }
+    }
+    changed card-height => {
+        root.report();
+    }
+    property <int> focus-serial: TileFocus.serial;
+    changed focus-serial => {
+        if TileFocus.cards && root.section == -2 && root.first == 0 && TileFocus.index >= 0 && TileFocus.index < root.shown {
+            root.reveal(root.absolute-position.y + floor(TileFocus.index / root.columns) * (root.card-height + 20px), root.card-height);
+        }
+    }
 
     // The drag in progress (see PlaylistGrid, which works the same way).
     property <int> drag-from: -1;
@@ -637,6 +666,7 @@ export component CardGrid inherits Rectangle {
     // to their new rows would send them across the others.
     changed columns => {
         root.settling = true;
+        root.report();
     }
     pure function slot-x(slot: int) -> length {
         return mod(slot, root.columns) * root.pitch;

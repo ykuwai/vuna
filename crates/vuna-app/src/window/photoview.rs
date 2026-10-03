@@ -28,6 +28,9 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     on!(app, st.on_swipe_end, |a, dx, velocity, width| a
         .photo_swipe_end(dx, velocity, width));
     on!(app, st.on_open_in_tab, |a| a.overlay_to_tab());
+    on!(app, st.on_play_video, |a| {
+        a.viewer_play_video();
+    });
     on!(app, st.on_toggle_panel, |a| a.photo_toggle_panel());
     on!(app, st.on_panel_moved, |a, first, end| a
         .photo_panel_moved(first, end));

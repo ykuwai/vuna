@@ -173,6 +173,7 @@ impl App {
             index: s.index,
             count: s.len(),
             zoom: s.percent,
+            video: s.on_video(),
             slideshow: self.slideshow_status(self.live_overlay()?.id),
         })
     }
@@ -197,12 +198,19 @@ impl App {
         if entry.kind != crate::photo::EntryKind::Photo {
             return false;
         }
-        let list = (section == Section::PageGrid).then(|| self.page_photo_list());
         let place = opening::place_for_click(
             self.photo_opening(),
             self.background_click(),
             self.showing_home,
         );
+        // The overlay goes through the page's videos too; a tab only through its photos.
+        let list = (section == Section::PageGrid).then(|| {
+            if place == Place::Overlay {
+                self.page_media_list()
+            } else {
+                self.page_photo_list()
+            }
+        });
         // The card's picture is on screen at once while the photo is decoded.
         let preview = self
             .view
@@ -243,6 +251,19 @@ impl App {
             h.page_videos
                 .iter()
                 .filter(|e| e.kind == crate::photo::EntryKind::Photo)
+                .map(|e| e.path.clone())
+                .collect::<Vec<_>>()
+        }))
+    }
+
+    /// The photos and the videos of the page being shown, in the page's order (the videos
+    /// folded away as "not interested" only while their fold is open).
+    pub(super) fn page_media_list(&self) -> Arc<Vec<PathBuf>> {
+        let shown = self.with_home(|h| self.pick_visible(h));
+        Arc::new(self.with_home(|h| {
+            h.page_videos
+                .iter()
+                .take(shown)
                 .map(|e| e.path.clone())
                 .collect::<Vec<_>>()
         }))
@@ -304,7 +325,7 @@ impl App {
     /// Starts the fade-out of the overlay; the session lives on until it is over (see
     /// [`App::overlay_tick`]). False when there is no overlay or it is already closing, so no
     /// route closes it twice.
-    fn begin_close_overlay(&mut self) -> bool {
+    pub(super) fn begin_close_overlay(&mut self) -> bool {
         let now = Instant::now();
         let Some(overlay) = self.photo_overlay.as_mut() else {
             return false;
@@ -370,10 +391,16 @@ impl App {
     /// over is left as it was.
     pub fn overlay_to_tab(&mut self) {
         let Some(o) = self.live_overlay() else { return };
-        let shown = o
-            .session
-            .path()
-            .map(|p| (p.to_path_buf(), o.session.list.clone()));
+        let shown = o.session.path().map(|p| {
+            let photos: Vec<PathBuf> = o
+                .session
+                .list
+                .iter()
+                .filter(|p| is_photo(p))
+                .cloned()
+                .collect();
+            (p.to_path_buf(), Arc::new(photos))
+        });
         if let Some((path, list)) = shown
             && self.begin_close_overlay()
         {
@@ -628,6 +655,9 @@ impl App {
     }
 
     fn photo_zoom_at(&mut self, factor: f32, at: (f32, f32)) {
+        if self.viewer_on_video() {
+            return;
+        }
         let now = Instant::now();
         self.with_photo(|s, env| {
             s.zoom_at(env, factor, at);
@@ -639,6 +669,9 @@ impl App {
 
     /// `+` and `-`: one step in or out around the middle of the viewer.
     pub fn photo_zoom_key(&mut self, steps: i32) {
+        if self.viewer_on_video() {
+            return;
+        }
         let now = Instant::now();
         self.with_photo(|s, env| {
             s.zoom_center(env, STEP.powi(steps));
@@ -650,6 +683,9 @@ impl App {
 
     /// A drag moves the zoomed picture.
     pub fn photo_drag(&mut self, dx: f32, dy: f32) {
+        if self.viewer_on_video() {
+            return;
+        }
         self.with_photo(|s, env| {
             s.pan_by(env, dx, dy);
             s.glide = false;
@@ -663,6 +699,9 @@ impl App {
         if y != 0.0 && self.photo_panel_arrow(y > 0.0) {
             return;
         }
+        if self.viewer_on_video() {
+            return;
+        }
         self.with_photo(|s, env| {
             let (w, h) = (env.viewport.w, env.viewport.h);
             s.pan_by(env, -x * w * PAN_KEY, -y * h * PAN_KEY);
@@ -673,6 +712,9 @@ impl App {
 
     /// A double click: the window filled, or the whole picture again.
     pub fn photo_double_click(&mut self) {
+        if self.viewer_on_video() {
+            return;
+        }
         let now = Instant::now();
         self.with_photo(|s, _| {
             s.toggle_fill(now);
@@ -684,6 +726,9 @@ impl App {
 
     /// The bar's two views and their keys.
     pub fn photo_set_mode(&mut self, mode: i32) {
+        if self.viewer_on_video() {
+            return;
+        }
         let now = Instant::now();
         let mode = match mode {
             1 => Mode::Fill,
@@ -742,6 +787,9 @@ impl App {
     /// upright, in sRGB). The decode and the copy run on a thread of their own; one of more than
     /// 100 megapixels is shrunk, as the clipboard of most systems cannot hold such an image.
     pub fn photo_copy(&self) {
+        if self.viewer_on_video() {
+            return;
+        }
         if let Some(path) = self.photo_path() {
             self.copy_photo_at(path);
         }
@@ -817,7 +865,7 @@ impl App {
     /// The photo on screen and its size when it can be edited: a still picture that opened.
     pub(crate) fn editable_photo(&self) -> Option<(PathBuf, (u32, u32))> {
         let s = self.front_session()?;
-        if s.is_animated() || (s.failure.is_some() && s.shown.is_none()) {
+        if s.on_video() || s.is_animated() || (s.failure.is_some() && s.shown.is_none()) {
             return None;
         }
         Some((self.photo_path()?, s.display_size().unwrap_or((1, 1))))
@@ -886,6 +934,7 @@ impl App {
         self.overlay_tick();
         self.close_stale_overlay();
         self.slideshow_step();
+        self.fill_poster();
         let front = (!self.showing_home).then_some(self.active);
         let overlay = self.photo_overlay.is_some();
         if !overlay && self.tabs.iter().all(|t| !t.is_photo()) {
@@ -1015,11 +1064,14 @@ fn present(ui: &AppWindow, s: &Session, env: &Env, pictures: bool) {
     // How the rectangles move is set before they change.
     st.set_glide(s.glide);
     if pictures {
-        let picture = s
-            .shown
-            .as_ref()
-            .map(|p| p.image.clone())
-            .or_else(|| s.placeholder.clone());
+        let picture = if s.on_video() {
+            s.poster.as_ref().map(|p| p.image.clone())
+        } else {
+            s.shown
+                .as_ref()
+                .map(|p| p.image.clone())
+                .or_else(|| s.placeholder.clone())
+        };
         st.set_has_image(picture.is_some());
         st.set_image(picture.unwrap_or_default());
         match &s.fading {
@@ -1100,6 +1152,13 @@ fn present(ui: &AppWindow, s: &Session, env: &Env, pictures: bool) {
         st.set_detail_h(r.h);
     }
     st.set_busy(s.spinner(env.now));
+    st.set_video(s.on_video());
+    st.set_video_duration(
+        s.poster
+            .as_ref()
+            .map_or(String::new(), |p| p.duration.clone())
+            .into(),
+    );
     let failed = s.failure.is_some() && s.shown.is_none();
     st.set_failed(failed);
     if let Some(f) = s.failure.as_ref().filter(|_| failed) {

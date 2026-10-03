@@ -18,6 +18,7 @@ import { PhotoInfoPanel, PhotoInfoState } from "photoinfo.slint";
 import { SlideshowState, SlideshowPlate, IntervalMenu } from "slideshow.slint";
 import { PhotoEditor, PhotoEditState } from "photoedit.slint";
 import { Features } from "features.slint";
+import { VideoPoster } from "videoposter.slint";
 import { FileManager } from "filemanager.slint";
 
 export { PhotoRow }
@@ -165,6 +166,11 @@ export global PhotoState {
     // goes on and answers 1 (next), -1 (previous) or 0 (back to where it was).
     callback swipe-end(length, float, length) -> int;
     callback open-in-tab;
+    // The item on screen is a video of the page: its poster is shown with a play button, and
+    // none of the photo's tools (zoom, copy, edit, info, slideshow) apply.
+    in property <bool> video;
+    in property <string> video-duration;
+    callback play-video;
 }
 
 // The viewer proper: the picture, its messages and its controls, in the room the list leaves.
@@ -206,7 +212,7 @@ component PhotoView inherits Rectangle {
     property <bool> scroll-swiping;
     property <float> scroll-lock-until;
     // A swipe may start: the picture is not zoomed in or panned, and nothing is sliding.
-    property <bool> can-swipe: !PhotoState.can-pan && PhotoState.mode != 3 && root.swipe-x == 0px;
+    property <bool> can-swipe: !PhotoState.video && !PhotoState.can-pan && PhotoState.mode != 3 && root.swipe-x == 0px;
     animate swipe-x {
         duration: root.dragging || root.instant ? 0ms : root.slide-time;
         easing: Ease.decelerate;
@@ -479,6 +485,22 @@ component PhotoView inherits Rectangle {
         }
     }
 
+    // ---- a video's poster: its play button, length and name ----
+    if PhotoState.video: VideoPoster {
+        chrome: root.chrome;
+        px: PhotoState.x;
+        py: PhotoState.y;
+        pw: PhotoState.w;
+        ph: PhotoState.h;
+        has-image: PhotoState.has-image;
+        duration: PhotoState.video-duration;
+        name: PhotoState.file-name;
+        play => {
+            PhotoState.play-video();
+            root.focus-keys();
+        }
+    }
+
     // ---- waiting ----
     if PhotoState.busy: Rectangle {
         x: (parent.width - self.width) / 2;
@@ -639,7 +661,7 @@ component PhotoView inherits Rectangle {
         }
     }
     tab-button := RoundIconButton {
-        visible: root.overlay-mode && (root.chrome || self.opacity > 0);
+        visible: root.overlay-mode && !PhotoState.video && (root.chrome || self.opacity > 0);
         x: max(parent.width - self.width - 16px, close-button.x + close-button.width + 8px);
         y: 16px;
         size: 44px;
@@ -659,9 +681,9 @@ component PhotoView inherits Rectangle {
     // edit stays.
     tools := Rectangle {
         property <length> room: root.width - (root.overlay-mode ? 136px : 32px);
-        property <bool> show-edit: Features.photo-edit && !PhotoState.animated && !PhotoState.failed && PhotoState.has-image && self.room >= 48px;
-        property <bool> show-info: self.room >= (self.show-edit ? 88px : 48px) || PhotoInfoState.open;
-        property <bool> show-copy: self.room >= 40px * ((self.show-edit ? 1 : 0) + (self.show-info ? 1 : 0) + 1) + 8px;
+        property <bool> show-edit: Features.photo-edit && !PhotoState.video && !PhotoState.animated && !PhotoState.failed && PhotoState.has-image && self.room >= 48px;
+        property <bool> show-info: !PhotoState.video && (self.room >= (self.show-edit ? 88px : 48px) || PhotoInfoState.open);
+        property <bool> show-copy: !PhotoState.video && self.room >= 40px * ((self.show-edit ? 1 : 0) + (self.show-info ? 1 : 0) + 1) + 8px;
         property <int> count: (self.show-edit ? 1 : 0) + (self.show-info ? 1 : 0) + (self.show-copy ? 1 : 0);
         out property <bool> hovered: tools-ta.has-hover;
         visible: self.count > 0 && (root.chrome || self.opacity > 0);
@@ -798,7 +820,7 @@ component PhotoView inherits Rectangle {
             }
             // The two views: the whole picture, and the window filled. The one in use is lit; a zoom
             // in between lights none and says its percentage.
-            if root.width >= 500px: Rectangle {
+            if root.width >= 500px && !PhotoState.video: Rectangle {
                 horizontal-stretch: 0;
                 preferred-width: views.preferred-width + 8px;
                 border-radius: self.height / 2;
@@ -841,6 +863,7 @@ component PhotoView inherits Rectangle {
             }
             // The slideshow: one button to start and stop it, and the time per photo.
             slides := SlideshowPlate {
+                visible: !PhotoState.video;
                 focus-keys => {
                     root.focus-keys();
                 }

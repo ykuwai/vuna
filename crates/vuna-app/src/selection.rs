@@ -154,6 +154,24 @@ impl Selection {
         self.set(picked);
     }
 
+    /// Shift+arrow: the span from the card the focus was on (`from`) to the card it moved to
+    /// (`to`). Without an anchor in view, the card the focus left is picked and anchors the span,
+    /// so the first Shift+arrow takes both cards instead of only the one it reached.
+    pub fn extend_from<T: Listed>(&mut self, list: &[T], visible: usize, from: usize, to: usize) {
+        let visible = visible.min(list.len());
+        if from >= visible || to >= visible {
+            return;
+        }
+        let anchored = self
+            .anchor
+            .as_deref()
+            .is_some_and(|a| list[..visible].iter().any(|e| e.path() == a));
+        if !anchored {
+            self.toggle_on(list, from);
+        }
+        self.extend(list, visible, to);
+    }
+
     /// Picks the card at `at` (if it is not already) and anchors there.
     fn toggle_on<T: Listed>(&mut self, list: &[T], at: usize) {
         if list.get(at).is_some_and(|e| !self.contains(e.path())) {
@@ -425,6 +443,41 @@ mod tests {
         // It is the anchor now.
         s.extend(&l, l.len(), 0);
         assert_eq!(names(&s, &l), [0, 1, 2]);
+    }
+
+    #[test]
+    fn the_first_shift_arrow_takes_the_card_it_left_and_the_one_it_reached() {
+        let l = list("vvvvvvvv");
+        let mut s = Selection::default();
+        // The focus was on 3 and moved right: both are picked, and 3 is the anchor.
+        s.extend_from(&l, l.len(), 3, 4);
+        assert_eq!(names(&s, &l), [3, 4]);
+        // Going on takes the next, and turning back gives the last one up again.
+        s.extend_from(&l, l.len(), 4, 5);
+        assert_eq!(names(&s, &l), [3, 4, 5]);
+        s.extend_from(&l, l.len(), 5, 4);
+        assert_eq!(names(&s, &l), [3, 4]);
+        // Past the anchor the other way round.
+        s.extend_from(&l, l.len(), 4, 2);
+        assert_eq!(names(&s, &l), [2, 3]);
+    }
+
+    #[test]
+    fn a_shift_arrow_spans_from_a_card_picked_with_space_and_not_from_where_the_focus_was() {
+        let l = list("vvvvvvvv");
+        let mut s = Selection::default();
+        s.toggle(&l, 1);
+        // The focus walked on to 5 with plain arrows, then Shift+Right: from 1 to 6.
+        s.extend_from(&l, l.len(), 5, 6);
+        assert_eq!(names(&s, &l), [1, 2, 3, 4, 5, 6]);
+    }
+
+    #[test]
+    fn a_shift_arrow_outside_what_is_in_view_does_nothing() {
+        let l = list("vvvv");
+        let mut s = Selection::default();
+        s.extend_from(&l, 2, 1, 2);
+        assert!(s.is_empty());
     }
 
     #[test]

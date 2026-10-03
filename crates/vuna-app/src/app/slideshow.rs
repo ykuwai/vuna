@@ -141,6 +141,9 @@ impl App {
 
     /// Starts a slideshow from the photo on screen, which stays for a whole interval first.
     pub fn slideshow_start(&mut self) {
+        if self.viewer_on_video() {
+            return;
+        }
         let Some(owner) = self.viewer_owner() else {
             return;
         };

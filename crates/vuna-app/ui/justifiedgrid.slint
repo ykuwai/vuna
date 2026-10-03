@@ -11,7 +11,7 @@ import { Badge, BadgeSize, NavTouch } from "buttons.slint";
 import { Icon, Icons } from "icons.slint";
 import { PhotoSlot, RecentItem } from "types.slint";
 import { RecentCard } from "videocards.slint";
-import { PickCheck, PickRing, Selection } from "selection.slint";
+import { FocusRing, PickCheck, PickRing, Selection, TileFocus } from "selection.slint";
 import { Ease, Theme } from "theme.slint";
 import { Tip } from "tip.slint";
 import { ListFocus } from "intent.slint";
@@ -33,6 +33,13 @@ component PhotoTile inherits Rectangle {
     in property <bool> live: true;
     property <bool> pickable: Selection.can(root.list) && root.live;
     property <bool> picked: root.pickable && Selection.on(root.item.path, root.list);
+
+    // The keyboard focus (see TileFocus), a little outside the picture.
+    FocusRing {
+        on: root.live && TileFocus.is(root.item.path, root.list);
+        pic-w: root.width;
+        pic-h: root.picture-height;
+    }
 
     Rectangle {
         // At the top: a Rectangle with a height of its own would be centred in the tile.
@@ -180,6 +187,15 @@ export component JustifiedGrid inherits Rectangle {
     in property <length> view-height;
     callback open(int);
     callback menu(int, length, length);
+    // The keyboard focus moved (see TileFocus): where the focused card is in this grid, for the
+    // page to scroll to.
+    callback reveal(length, length);
+    property <int> focus-serial: TileFocus.serial;
+    changed focus-serial => {
+        if !TileFocus.cards && TileFocus.rect-h > 0 {
+            root.reveal(self.absolute-position.y + TileFocus.rect-y, TileFocus.rect-h);
+        }
+    }
     // How wide the grid is, how far the window's top edge is below the grid's top edge, and how
     // tall the window is. Rust answers with the cards to draw.
     callback viewport(length, length, length);

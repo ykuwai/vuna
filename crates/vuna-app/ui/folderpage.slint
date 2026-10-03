@@ -76,6 +76,7 @@ export component FolderPage inherits VerticalLayout {
     callback subfolder-menu(int, length, length);
     callback open-page-video(int);
     callback item-menu(int, int, length, length);
+    callback reveal(length, length);
     spacing: Theme.gap-xl;
 
     if root.page-gone: VerticalLayout {
@@ -232,6 +233,9 @@ export component FolderPage inherits VerticalLayout {
             }
             viewport(w, above, h) => {
                 root.grid-viewport(w, above, h);
+            }
+            reveal(y, h) => {
+                root.reveal(y, h);
             }
             section: -2;
         }

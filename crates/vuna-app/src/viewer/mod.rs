@@ -26,6 +26,12 @@ pub mod swipe;
 pub use board::{Job, Lane};
 pub use clock::Clock;
 pub use schedule::{position_text, preload_order, step};
+
+/// Whether `path` is a video (by its name, as all kinds are told). The viewer's list holds the
+/// page's videos too, which it shows as a poster and never decodes.
+pub fn is_video(path: &Path) -> bool {
+    crate::folder::MediaKind::of(path) == Some(crate::folder::MediaKind::Video)
+}
 pub use session::Session;
 
 use crate::sync::MutexExt;

@@ -40,6 +40,8 @@ mod sleep;
 mod slideshow;
 mod tabcard;
 mod tabs;
+pub(crate) mod tilefocus;
+mod viewer_video;
 
 #[allow(unused_imports)] // For the sidebar and the folder page (UI lane).
 pub use devices::{DeviceNote, GoneVolume, is_ejecting, ui_is_japanese};
@@ -226,6 +228,8 @@ pub struct App {
     inline_rename: std::cell::RefCell<Option<rename_edit::InlineRename>>,
     /// The cards picked on the page in front (see `app/selection.rs`).
     selection: selection::State,
+    /// The keyboard focus on the cards of the page in front (see `app/tilefocus.rs`).
+    tiles: tilefocus::State,
     /// Hover previews on Home cards (created on first hover).
     pub(crate) preview: Option<crate::preview::Preview>,
     /// Where each card's preview was left, so hovering it again carries on from there (the
@@ -402,6 +406,7 @@ impl App {
             menu_input: None,
             inline_rename: Default::default(),
             selection: Default::default(),
+            tiles: Default::default(),
             preview: None,
             preview_left_at: Default::default(),
             showing_home: with_home,
@@ -689,6 +694,7 @@ impl App {
                                 index: s.index,
                                 count: s.len(),
                                 zoom: s.percent,
+                                video: s.on_video(),
                                 slideshow: self.slideshow_status(t.id),
                             })
                         }),

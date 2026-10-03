@@ -25,6 +25,8 @@ export struct PhotoRow {
     title: string,
     thumb: image,
     has-thumb: bool,
+    // A video of the page, which opens in a tab of its own.
+    video: bool,
 }
 
 // One photo of the list: a row with its name, or a square tile.
@@ -39,6 +41,11 @@ component PhotoPanelCell inherits Rectangle {
     clip: root.tiles;
     animate background { duration: Theme.quick; }
 
+    if root.tiles && root.item.video && !root.item.has-thumb: Icon {
+        source: Icons.movie;
+        size: 22px;
+        colorize: Theme.glyph-faint;
+    }
     if root.tiles: Image {
         width: parent.width;
         height: parent.height;
@@ -49,6 +56,20 @@ component PhotoPanelCell inherits Rectangle {
     }
     if root.tiles: Rectangle {
         background: ta.has-hover && !root.current ? Theme.hover-soft : transparent;
+    }
+    // A video says so with a small play mark in the corner.
+    if root.tiles && root.item.video: Rectangle {
+        x: parent.width - self.width - 4px;
+        y: parent.height - self.height - 4px;
+        width: 18px;
+        height: 18px;
+        border-radius: self.width / 2;
+        background: Theme.over-badge;
+        Icon {
+            source: Icons.play;
+            size: 12px;
+            colorize: Theme.over-fg;
+        }
     }
     // The mark of the photo on screen in tiles: a ring around it.
     if root.tiles: Rectangle {
@@ -75,6 +96,11 @@ component PhotoPanelCell inherits Rectangle {
             border-radius: Theme.radius-small;
             clip: true;
             background: Theme.surface-raised;
+            if root.item.video && !root.item.has-thumb: Icon {
+                source: Icons.movie;
+                size: 22px;
+                colorize: Theme.glyph-faint;
+            }
             Image {
                 width: parent.width;
                 height: parent.height;
@@ -82,6 +108,20 @@ component PhotoPanelCell inherits Rectangle {
                 image-fit: contain;
                 opacity: root.item.has-thumb ? 1 : 0;
                 animate opacity { duration: Theme.quick; }
+            }
+            // A video says so with a small play mark in the corner.
+            if root.item.video: Rectangle {
+                x: parent.width - self.width - 4px;
+                y: parent.height - self.height - 4px;
+                width: 18px;
+                height: 18px;
+                border-radius: self.width / 2;
+                background: Theme.over-badge;
+                Icon {
+                    source: Icons.play;
+                    size: 12px;
+                    colorize: Theme.over-fg;
+                }
             }
             // The mark of the photo on screen: a ring around its thumbnail.
             Rectangle {

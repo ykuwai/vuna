@@ -334,6 +334,29 @@ impl<K: Hash + Eq + Clone> Presenter<K> {
         self.layout.height
     }
 
+    /// The rows the cards are in (where they will rest, not where a glide has them now) and
+    /// their shapes, for moving a keyboard focus over them: index `i` is the `i`-th card of
+    /// [`Presenter::cards`], which is not its row in the page's model while cards wait.
+    pub fn grid(&self) -> (&Layout, &[Item]) {
+        (&self.layout, &self.items)
+    }
+
+    /// What the grid last said about itself: its width, how far the window's top edge is below
+    /// its top edge (rounded down to a step), and the window's height.
+    pub fn view(&self) -> (f32, f32, f32) {
+        (self.width, self.above, self.height)
+    }
+
+    /// The cards that are in the layout, in order.
+    pub fn cards(&self) -> &[Entry<K>] {
+        &self.entries
+    }
+
+    /// Where the card with this key is among [`Presenter::cards`].
+    pub fn index_of(&self, key: &K) -> Option<usize> {
+        self.at.get(key).copied()
+    }
+
     /// Whether the caller's frame timer should run: tiles are moving, or a card is waiting for
     /// its shape.
     pub fn wants_ticks(&self) -> bool {

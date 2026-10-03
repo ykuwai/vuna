@@ -3305,6 +3305,46 @@ msgctxt "ShortcutState"
 msgid "Select every video and photo of the page"
 msgstr "ページの動画と写真をすべて選択"
 
+msgctxt "ShortcutState"
+msgid "Move the focus to the card on the left"
+msgstr "フォーカスを左のカードへ"
+
+msgctxt "ShortcutState"
+msgid "Move the focus to the card on the right"
+msgstr "フォーカスを右のカードへ"
+
+msgctxt "ShortcutState"
+msgid "Move the focus to the card above"
+msgstr "フォーカスを上のカードへ"
+
+msgctxt "ShortcutState"
+msgid "Move the focus to the card below"
+msgstr "フォーカスを下のカードへ"
+
+msgctxt "ShortcutState"
+msgid "Extend the selection to the left"
+msgstr "選択を左へ広げる"
+
+msgctxt "ShortcutState"
+msgid "Extend the selection to the right"
+msgstr "選択を右へ広げる"
+
+msgctxt "ShortcutState"
+msgid "Extend the selection upward"
+msgstr "選択を上へ広げる"
+
+msgctxt "ShortcutState"
+msgid "Extend the selection downward"
+msgstr "選択を下へ広げる"
+
+msgctxt "ShortcutState"
+msgid "Select or deselect the focused card"
+msgstr "フォーカス中のカードを選択、解除"
+
+msgctxt "ShortcutState"
+msgid "Select up to the focused card"
+msgstr "フォーカス中のカードまで範囲選択"
+
 msgctxt "PhotoView"
 msgid "Close the info"
 msgstr "情報を閉じる"
@@ -4385,6 +4425,9 @@ msgctxt "PhotoEditor"
 msgid "Colors are saved in sRGB."
 msgstr "色は sRGB で保存します。"
 
+msgctxt "VideoPoster"
+msgid "Play the video"
+msgstr "動画を再生"
 msgctxt "Preferences"
 msgid "Stop at the end of a video"
 msgstr "動画の終わりで止まる"

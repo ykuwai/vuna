@@ -66,6 +66,53 @@ export global Selection {
     }
 }
 
+// The keyboard focus on a listing's cards (src/app/tilefocus.rs): which card the arrow keys have
+// reached, drawn as a quiet ring around its picture, apart from the check that says it is picked.
+// Rust keeps it by file and asks the page to scroll to it (`serial`); a card asks whether it is
+// the one (`is`), so nothing per card is kept and a card scrolled away loses nothing.
+export global TileFocus {
+    // The focused card's file, empty when none.
+    in-out property <string> path;
+    // Its row in the page's list (-1 none), for a grid that is placed by the window itself.
+    in-out property <int> index: -1;
+    // Goes up when the focus moved by key and the page should bring it into view.
+    in-out property <int> serial;
+    // Where the focused card is in the folder page's grid (set by Rust, which lays it out), for
+    // the grid to scroll it into view.
+    in-out property <length> rect-y;
+    in-out property <length> rect-h;
+    // The page is a grid of cards placed by the window (History, Favorites, a playlist): the
+    // columns and the height of a row, which the grid tells Rust, and which Rust cannot know.
+    in-out property <bool> cards;
+    in-out property <int> columns: 1;
+    in-out property <length> row-pitch: 200px;
+
+    public pure function is(file: string, list: int) -> bool {
+        return TileFocus.path != "" && list == -2 && file == TileFocus.path;
+    }
+}
+
+// The ring around the focused card's picture, a little outside it. The caller gives it the
+// picture's size and corners (the corners grow by the gap).
+export component FocusRing inherits Rectangle {
+    in property <bool> on;
+    in property <length> gap: 2px;
+    in property <length> radius: Theme.radius-small;
+    // The picture's size.
+    in property <length> pic-w;
+    in property <length> pic-h;
+    x: -root.gap;
+    y: -root.gap;
+    width: root.pic-w + 2 * root.gap;
+    height: root.pic-h + 2 * root.gap;
+    border-radius: root.radius + root.gap;
+    border-width: 2px;
+    border-color: Theme.accent-ink;
+    opacity: root.on ? 1 : 0;
+    animate opacity { duration: Theme.quick; }
+    visible: self.opacity > 0;
+}
+
 // The round check in the top left corner of a picture: shown while the pointer is on the card,
 // or on every card while picking. A click takes the card or leaves it (with Shift, the span).
 export component PickCheck inherits Rectangle {

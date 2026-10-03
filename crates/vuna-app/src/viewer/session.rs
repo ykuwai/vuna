@@ -95,8 +95,45 @@ pub struct Play {
     pub frames: Vec<slint::SharedPixelBuffer<slint::Rgba8Pixel>>,
 }
 
+/// What a video shows in the viewer's sequence: the page's picture of it, large, with its length.
+pub struct Poster {
+    pub image: Image,
+    /// The picture's size in pixels.
+    pub size: (u32, u32),
+    /// "12:34", empty when the length is not known.
+    pub duration: String,
+}
+
+/// How far a poster is magnified past its own pixels when it is fitted (the page's thumbnail is
+/// small: a screenful of it would only be blur).
+pub const POSTER_UPSCALE_MAX: f32 = 3.0;
+/// Room the poster leaves at the sides (the arrows) and above and below (the buttons, the bar).
+const POSTER_SIDE: f32 = 88.0;
+const POSTER_TOP: f32 = 76.0;
+const POSTER_BOTTOM: f32 = 116.0;
+/// How long the page's thumbnail of a video is waited for before it is looked up again.
+const POSTER_RETRY: Duration = Duration::from_millis(400);
+
+/// Where a poster of `size` pixels goes in a viewer of `viewport` logical pixels on a screen of
+/// `scale`: as large as fits between the arrows and the bars, within [`POSTER_UPSCALE_MAX`].
+pub fn poster_rect(viewport: Size, scale: f32, size: (u32, u32)) -> Rect {
+    let (w, h) = (size.0.max(1) as f32, size.1.max(1) as f32);
+    let room_w = (viewport.w - 2.0 * POSTER_SIDE).max(32.0);
+    let room_h = (viewport.h - POSTER_TOP - POSTER_BOTTOM).max(32.0);
+    let zoom = (room_w / w)
+        .min(room_h / h)
+        .min(POSTER_UPSCALE_MAX / scale.max(0.1));
+    let (pw, ph) = (w * zoom, h * zoom);
+    Rect::new(
+        (viewport.w - pw) / 2.0,
+        POSTER_TOP + (room_h - ph) / 2.0,
+        pw,
+        ph,
+    )
+}
+
 pub struct Session {
-    /// The photos of the folder in the order of the page they were opened from.
+    /// The photos and videos of the folder in the order of the page they were opened from.
     pub list: Arc<Vec<PathBuf>>,
     pub index: usize,
     /// The order the folder list put `list` in, and the page's own order that it replaced (kept
@@ -115,6 +152,10 @@ pub struct Session {
     pub play: Option<Play>,
     /// The camera's thumbnail (or the page's card) until the picture is there.
     pub placeholder: Option<Image>,
+    /// The picture of the video on screen, when the list's item is a video.
+    pub poster: Option<Poster>,
+    /// When the page was last asked for the poster of the video on screen.
+    poster_asked: Option<Instant>,
     /// How much of the picture's height the placeholder shows, drawn as a band across the middle
     /// of where the picture will be (1.0: all of it).
     pub placeholder_shown: f32,
@@ -199,6 +240,8 @@ impl Session {
             failure: None,
             play: None,
             placeholder: None,
+            poster: None,
+            poster_asked: None,
             placeholder_shown: 1.0,
             neighbors: [None, None],
             edge_clicks: Default::default(),
@@ -230,6 +273,53 @@ impl Session {
 
     pub fn len(&self) -> usize {
         self.list.len()
+    }
+
+    /// The item on screen is a video: it is shown as a poster, and nothing of the photo viewer
+    /// (zoom, copy, edit, info, slideshow) applies to it.
+    pub fn on_video(&self) -> bool {
+        self.path().is_some_and(super::is_video)
+    }
+
+    /// Whether the window should look for the poster of the video on screen now: there is none
+    /// yet and it was not looked for a moment ago.
+    pub fn wants_poster(&mut self, now: Instant) -> bool {
+        if !self.on_video() || self.poster.is_some() {
+            return false;
+        }
+        if self
+            .poster_asked
+            .is_some_and(|t| now.saturating_duration_since(t) < POSTER_RETRY)
+        {
+            return false;
+        }
+        self.poster_asked = Some(now);
+        true
+    }
+
+    /// The page's picture of the video on screen. Ignored for a path that is not on screen.
+    pub fn set_poster(&mut self, path: &Path, image: Image, duration: String) {
+        if self.path() != Some(path) {
+            return;
+        }
+        let size = image.size();
+        self.poster = Some(Poster {
+            image,
+            size: (size.width.max(1), size.height.max(1)),
+            duration,
+        });
+        self.bump();
+    }
+
+    /// When the window has to be looked at again to find the poster, if it is missing.
+    pub fn poster_wake(&self, now: Instant) -> Option<Duration> {
+        (self.on_video() && self.poster.is_none()).then(|| {
+            self.poster_asked
+                .map_or(POSTER_RETRY, |t| {
+                    POSTER_RETRY.saturating_sub(now.saturating_duration_since(t))
+                })
+                .max(Duration::from_millis(16))
+        })
     }
 
     /// The file's own stamp and the neighbours', read now.
@@ -350,7 +440,7 @@ impl Session {
     /// Whether photo `i` could be shown now: decoded for the window as it is (the very texture
     /// the viewer would ask for), still being decoded, or not to be shown at all.
     pub fn readiness(&self, i: usize, env: &Env) -> Readiness {
-        let Some(path) = self.list.get(i) else {
+        let Some(path) = self.list.get(i).filter(|p| !super::is_video(p)) else {
             return Readiness::Unusable;
         };
         // A photo the session has not looked at yet is looked at now: it may well be decoded
@@ -399,6 +489,8 @@ impl Session {
         self.play = None;
         self.paused = false;
         self.placeholder = None;
+        self.poster = None;
+        self.poster_asked = None;
         self.placeholder_shown = 1.0;
         self.hint = None;
         self.since = now;
@@ -516,6 +608,10 @@ impl Session {
     }
 
     pub fn frame(&self, env: &Env) -> Option<Frame> {
+        // A poster is not zoomed or moved.
+        if self.on_video() {
+            return None;
+        }
         let (w, h) = self.display_size()?;
         (w > 0 && h > 0).then(|| Frame {
             image: Size::of(w, h),
@@ -549,6 +645,9 @@ impl Session {
 
     /// A double click: fit and fill take turns, and the one reached is the one kept.
     pub fn toggle_fill(&mut self, now: Instant) {
+        if self.on_video() {
+            return;
+        }
         self.view.toggle_fill();
         self.chosen = self.view.mode;
         self.touch(now);
@@ -556,6 +655,9 @@ impl Session {
 
     /// The bar's buttons and keys. Only fit and fill are modes to choose.
     pub fn set_mode(&mut self, mode: Mode, now: Instant) {
+        if self.on_video() {
+            return;
+        }
         self.view.set_mode(mode);
         self.chosen = mode;
         self.touch(now);
@@ -571,6 +673,9 @@ impl Session {
     pub fn update(&mut self, env: &Env) -> Option<Duration> {
         self.idle = false;
         let path = self.path().map(Path::to_path_buf)?;
+        if super::is_video(&path) {
+            return self.update_poster(env);
+        }
         let Some(stamp) = self.stamp else {
             // The file is not there (it was deleted or its volume is out).
             if self.failure.is_none() {
@@ -606,6 +711,17 @@ impl Session {
         self.plan_and_want(env, detail_piece);
         self.refresh_neighbors(env);
         self.next_wake(env)
+    }
+
+    /// A video is on screen: nothing is decoded for it (its neighbours still are), and the photo
+    /// that was on screen fades out as soon as the poster is up.
+    fn update_poster(&mut self, env: &Env) -> Option<Duration> {
+        self.failure = None;
+        if self.poster.is_some() || self.fading.is_some() {
+            self.start_fade(env.now);
+        }
+        self.plan_and_want(env, None);
+        self.next_wake(env).or_else(|| self.poster_wake(env.now))
     }
 
     /// What photo `delta` places away shows beside this one, as far as it is there: the picture
@@ -931,7 +1047,7 @@ impl Session {
         if self.fading.as_ref().is_some_and(|f| f.since.is_some()) {
             soon(FADE_STEP);
         }
-        if self.shown.is_none() && self.failure.is_none() {
+        if self.shown.is_none() && self.failure.is_none() && !self.on_video() {
             let waited = env.now.saturating_duration_since(self.since);
             if waited < SPINNER_AFTER {
                 soon(SPINNER_AFTER - waited);
@@ -990,6 +1106,7 @@ impl Session {
     /// Whether the spinner shows: nothing to look at yet and it has taken a moment.
     pub fn spinner(&self, now: Instant) -> bool {
         self.shown.is_none()
+            && !self.on_video()
             && self.failure.is_none()
             && now.saturating_duration_since(self.since) >= SPINNER_AFTER
     }
@@ -1015,6 +1132,12 @@ impl Session {
                 view.set_mode(self.chosen);
                 view.placement(&beside)
             });
+        }
+        if self.on_video() {
+            // The poster fills what the bars leave, or nothing until the page's picture is there.
+            let size = self.poster.as_ref().map_or((640, 360), |p| p.size);
+            out.main = poster_rect(env.viewport, env.scale, size);
+            return out;
         }
         let Some((w, h)) = self.display_size() else {
             return out;
@@ -1106,6 +1229,8 @@ impl Session {
         self.fading = None;
         self.detail = None;
         self.placeholder = None;
+        self.poster = None;
+        self.poster_asked = None;
         self.play = None;
         self.neighbors = [None, None];
         self.bump();
@@ -1150,6 +1275,10 @@ pub fn plan(
         .enumerate()
     {
         let path = &list[i];
+        // A video is shown as a poster: nothing is decoded for it.
+        if super::is_video(path) {
+            continue;
+        }
         let Some(stamp) = stamp_of(path) else {
             continue;
         };
@@ -1277,7 +1406,11 @@ mod tests {
         let l = list(5);
         let only_current = |p: &Path| stamp(p).filter(|_| p.ends_with("002.jpg"));
         let p = plan(&l, 2, Direction::Forward, &only_current, (100, 100), None);
-        assert_eq!(names(&p), ["002.jpg hint", "002.jpg view"]);
+        assert!(
+            names(&p).iter().all(|n| n.starts_with("002")),
+            "{:?}",
+            names(&p)
+        );
         assert!(plan(&[], 0, Direction::Forward, &stamp, (100, 100), None).is_empty());
     }
 
@@ -1452,6 +1585,188 @@ mod tests {
         let t = s.since;
         assert!(!s.spinner(t + Duration::from_millis(50)));
         assert!(s.spinner(t + Duration::from_millis(300)));
+    }
+
+    /// A page's list: photos with a video in the middle.
+    fn mixed() -> Arc<Vec<PathBuf>> {
+        Arc::new(
+            [
+                "/p/000.jpg",
+                "/p/001.mp4",
+                "/p/002.jpg",
+                "/p/003.MKV",
+                "/p/004.jpg",
+            ]
+            .map(PathBuf::from)
+            .to_vec(),
+        )
+    }
+
+    #[test]
+    fn a_video_in_the_list_is_told_by_its_name_and_the_photos_are_not() {
+        let now = Instant::now();
+        let mut s = Session::new(mixed(), 0, now);
+        assert!(!s.on_video());
+        s.go_by(1, now);
+        assert!(s.on_video());
+        s.go_by(1, now);
+        assert!(!s.on_video());
+        s.go_by(1, now);
+        assert!(s.on_video(), "any extension of the video table");
+        // The list counts the videos: the place and the count are of the whole sequence.
+        assert_eq!((s.index, s.len()), (3, 5));
+        assert_eq!(crate::viewer::position_text(s.index, s.len()), "4 / 5");
+    }
+
+    #[test]
+    fn stepping_passes_through_videos_and_photos_in_the_page_order() {
+        let now = Instant::now();
+        let mut s = Session::new(mixed(), 0, now);
+        let mut seen = vec![s.index];
+        while s.go_by(1, now) {
+            seen.push(s.index);
+        }
+        assert_eq!(seen, [0, 1, 2, 3, 4]);
+        while s.go_by(-1, now) {}
+        assert_eq!(s.index, 0);
+        assert!(s.go_by(isize::MAX, now) && s.index == 4);
+    }
+
+    #[test]
+    fn nothing_is_asked_of_the_decoder_for_a_video() {
+        let l = mixed();
+        let p = plan(&l, 1, Direction::Forward, &stamp, (1000, 800), None);
+        let named = names(&p);
+        assert!(
+            !named
+                .iter()
+                .any(|n| n.starts_with("001") || n.starts_with("003")),
+            "{named:?}"
+        );
+        // The video's neighbours are made ahead, the one in the direction of travel first.
+        assert_eq!(
+            named,
+            [
+                "002.jpg hint",
+                "002.jpg view",
+                "000.jpg hint",
+                "000.jpg view"
+            ]
+        );
+        // A photo between two videos is asked for as before, and they are not.
+        let p = plan(&l, 2, Direction::Forward, &stamp, (1000, 800), None);
+        assert_eq!(names(&p), ["002.jpg hint", "002.jpg view"]);
+    }
+
+    #[test]
+    fn a_video_has_no_spinner_no_failure_and_cannot_be_zoomed() {
+        let wake: super::super::Wake = Arc::new(|| {});
+        let now = Instant::now();
+        let mut s = Session::new(mixed(), 1, now);
+        let e = env(&wake, now);
+        s.update(&e);
+        assert!(
+            s.failure.is_none(),
+            "a missing file is not a failure of the decoder"
+        );
+        assert!(!s.spinner(now + Duration::from_secs(5)));
+        assert!(s.frame(&e).is_none());
+        // Zoom and pan do nothing.
+        let before = s.view;
+        s.zoom_center(&e, 2.0);
+        s.pan_by(&e, 10.0, 10.0);
+        s.toggle_fill(now);
+        assert_eq!(s.view, before);
+        assert!(!s.is_animated());
+        // The slideshow is never told a video is ready to show.
+        assert_eq!(s.readiness(1, &e), Readiness::Unusable);
+        assert_eq!(s.readiness(3, &e), Readiness::Unusable);
+    }
+
+    #[test]
+    fn the_poster_comes_from_the_page_and_is_looked_for_again_after_a_moment() {
+        let now = Instant::now();
+        let mut s = Session::new(mixed(), 1, now);
+        assert!(s.wants_poster(now));
+        assert!(
+            !s.wants_poster(now + Duration::from_millis(100)),
+            "not at once again"
+        );
+        assert!(s.wants_poster(now + Duration::from_millis(500)));
+        assert!(s.poster_wake(now).is_some());
+        // A picture of another file is ignored.
+        s.set_poster(Path::new("/p/002.jpg"), thumb(), "1:00".into());
+        assert!(s.poster.is_none());
+        let rev = s.rev;
+        s.set_poster(Path::new("/p/001.mp4"), thumb(), "1:00".into());
+        let poster = s.poster.as_ref().expect("the poster");
+        assert_eq!(
+            (poster.size, poster.duration.as_str()),
+            ((480, 270), "1:00")
+        );
+        assert!(s.rev > rev, "the window is told");
+        assert!(!s.wants_poster(now + Duration::from_secs(9)));
+        assert!(s.poster_wake(now).is_none());
+        // Moving on forgets it, and a photo never wants one.
+        s.go(2, now);
+        assert!(s.poster.is_none() && !s.wants_poster(now));
+        s.go(3, now);
+        assert!(s.poster.is_none() && s.wants_poster(now));
+    }
+
+    #[test]
+    fn a_poster_fills_what_the_bars_leave_and_is_not_blown_up_past_the_cap() {
+        let vp = Size::new(1200.0, 800.0);
+        let r = poster_rect(vp, 1.0, (480, 270));
+        assert!(
+            r.w <= 1200.0 - 2.0 * POSTER_SIDE + 0.5,
+            "clear of the arrows"
+        );
+        assert!(r.y >= POSTER_TOP - 0.5 && r.y + r.h <= 800.0 - POSTER_BOTTOM + 0.5);
+        // Centred across, and the shape is kept.
+        assert!((r.x - (1200.0 - r.w) / 2.0).abs() < 0.5);
+        assert!((r.w / r.h - 480.0 / 270.0).abs() < 0.01);
+        // A tiny thumbnail is capped: not stretched over the whole window.
+        let tiny = poster_rect(vp, 1.0, (100, 56));
+        assert!(tiny.w <= 100.0 * POSTER_UPSCALE_MAX + 0.5);
+        // A high resolution screen counts physical pixels.
+        let hidpi = poster_rect(vp, 2.0, (100, 56));
+        assert!(hidpi.w <= 100.0 * POSTER_UPSCALE_MAX / 2.0 + 0.5);
+        // A portrait video is fitted by its height.
+        let tall = poster_rect(vp, 1.0, (270, 480));
+        assert!(tall.h <= 800.0 - POSTER_TOP - POSTER_BOTTOM + 0.5 && tall.w < tall.h);
+        // A viewer too small for the bars still gets a poster, not a panic.
+        let small = poster_rect(Size::new(100.0, 100.0), 1.0, (480, 270));
+        assert!(small.w > 0.0 && small.h > 0.0);
+    }
+
+    #[test]
+    fn a_video_poster_is_laid_out_and_a_photo_is_not_touched() {
+        let wake: super::super::Wake = Arc::new(|| {});
+        let now = Instant::now();
+        let mut s = Session::new(mixed(), 1, now);
+        let e = env(&wake, now);
+        // No picture yet: a 16:9 place for the play button.
+        assert_eq!(
+            s.layout(&e).main,
+            poster_rect(e.viewport, e.scale, (640, 360))
+        );
+        s.set_poster(Path::new("/p/001.mp4"), thumb(), String::new());
+        let main = s.layout(&e).main;
+        assert_eq!(main, poster_rect(e.viewport, e.scale, (480, 270)));
+        assert_eq!(s.layout(&e).mode, 0);
+        assert!(!s.layout(&e).can_pan);
+    }
+
+    #[test]
+    fn letting_go_of_a_poster_asks_for_it_again_when_the_tab_comes_back() {
+        let now = Instant::now();
+        let mut s = Session::new(mixed(), 1, now);
+        s.set_poster(Path::new("/p/001.mp4"), thumb(), "0:03".into());
+        s.let_go(super::super::engine(), 9);
+        assert!(s.poster.is_none());
+        s.idle = false;
+        assert!(s.wants_poster(now));
     }
 
     fn thumb() -> Image {

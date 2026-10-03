@@ -110,6 +110,16 @@ named_enum! {
         ScrollLineUp = "scroll-line-up",
         ScrollLineDown = "scroll-line-down",
         SelectAll = "select-all",
+        TileLeft = "tile-left",
+        TileRight = "tile-right",
+        TileUp = "tile-up",
+        TileDown = "tile-down",
+        TileExtendLeft = "tile-extend-left",
+        TileExtendRight = "tile-extend-right",
+        TileExtendUp = "tile-extend-up",
+        TileExtendDown = "tile-extend-down",
+        TileToggle = "tile-toggle",
+        TileRange = "tile-range",
         EditToggle = "edit-toggle",
         EditSplit = "edit-split",
         EditRemove = "edit-remove",
@@ -309,7 +319,17 @@ impl Action {
             | A::ScrollBottom
             | A::ScrollLineUp
             | A::ScrollLineDown
-            | A::SelectAll => Scope::Browse,
+            | A::SelectAll
+            | A::TileLeft
+            | A::TileRight
+            | A::TileUp
+            | A::TileDown
+            | A::TileExtendLeft
+            | A::TileExtendRight
+            | A::TileExtendUp
+            | A::TileExtendDown
+            | A::TileToggle
+            | A::TileRange => Scope::Browse,
             a if a.family() == Some(Family::SeekPercent) => Scope::Video,
             _ => Scope::Global,
         }
@@ -366,7 +386,17 @@ impl Action {
             | A::ScrollTop
             | A::ScrollBottom
             | A::ScrollLineUp
-            | A::ScrollLineDown => Group::Screen,
+            | A::ScrollLineDown
+            | A::TileLeft
+            | A::TileRight
+            | A::TileUp
+            | A::TileDown
+            | A::TileExtendLeft
+            | A::TileExtendRight
+            | A::TileExtendUp
+            | A::TileExtendDown
+            | A::TileToggle
+            | A::TileRange => Group::Screen,
             A::PhotoNext
             | A::PhotoPrev
             | A::PhotoFirst
@@ -566,13 +596,26 @@ impl Action {
             A::PhotoReveal => &["Shift+E"],
             A::PhotoInfo => &["I"],
             A::PhotoEdit => &["E"],
-            A::ScrollPageUp => &["PageUp", "Shift+Space"],
-            A::ScrollPageDown => &["PageDown", "Space"],
+            // Space and Shift+Space are the tile actions' now; they scroll a page where no card
+            // has the focus (`keys.rs`).
+            A::ScrollPageUp => &["PageUp"],
+            A::ScrollPageDown => &["PageDown"],
             A::ScrollTop => &["Home"],
             A::ScrollBottom => &["End"],
-            A::ScrollLineUp => &["Up"],
-            A::ScrollLineDown => &["Down"],
+            // Up and Down move the focus over the cards (`tile-up`, `tile-down`), which scroll a
+            // little where the page has none.
+            A::ScrollLineUp | A::ScrollLineDown => &[],
             A::SelectAll => &["Mod+A"],
+            A::TileLeft => &["Left"],
+            A::TileRight => &["Right"],
+            A::TileUp => &["Up"],
+            A::TileDown => &["Down"],
+            A::TileExtendLeft => &["Shift+Left"],
+            A::TileExtendRight => &["Shift+Right"],
+            A::TileExtendUp => &["Shift+Up"],
+            A::TileExtendDown => &["Shift+Down"],
+            A::TileToggle => &["Space"],
+            A::TileRange => &["Shift+Space"],
             A::EditToggle => &["E"],
             A::EditSplit => &["X"],
             A::EditStartHere => &["I"],

@@ -169,7 +169,7 @@ fn sig(parts: impl FnOnce(&mut std::hash::DefaultHasher)) -> u64 {
 }
 
 /// The Slint image of the picture at `path`, loaded once and kept.
-fn cached_image(images: &mut ImageCache, path: &Path) -> Option<slint::Image> {
+pub(crate) fn cached_image(images: &mut ImageCache, path: &Path) -> Option<slint::Image> {
     if let Some(img) = images.get(path) {
         return Some(img.clone());
     }

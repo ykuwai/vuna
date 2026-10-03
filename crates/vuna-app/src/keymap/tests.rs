@@ -127,17 +127,33 @@ fn documented(mac: bool) -> Vec<Case> {
         case("a", CMD, PAGE, Action::SelectAll),
         case("k", CMD, PAGE, Action::CommandPalette),
         case(&key(SlintKey::PageUp), NONE, PAGE, Action::ScrollPageUp),
-        case(" ", SHIFT, PAGE, Action::ScrollPageUp),
+        case(" ", SHIFT, PAGE, Action::TileRange),
         case(&key(SlintKey::PageDown), NONE, PAGE, Action::ScrollPageDown),
-        case(" ", NONE, PAGE, Action::ScrollPageDown),
+        case(" ", NONE, PAGE, Action::TileToggle),
         case(&key(SlintKey::Home), NONE, PAGE, Action::ScrollTop),
         case(&key(SlintKey::End), NONE, PAGE, Action::ScrollBottom),
-        case(&key(SlintKey::UpArrow), NONE, PAGE, Action::ScrollLineUp),
+        case(&key(SlintKey::UpArrow), NONE, PAGE, Action::TileUp),
+        case(&key(SlintKey::DownArrow), NONE, PAGE, Action::TileDown),
+        case(&key(SlintKey::LeftArrow), NONE, PAGE, Action::TileLeft),
+        case(&key(SlintKey::RightArrow), NONE, PAGE, Action::TileRight),
+        case(&key(SlintKey::UpArrow), SHIFT, PAGE, Action::TileExtendUp),
         case(
             &key(SlintKey::DownArrow),
-            NONE,
+            SHIFT,
             PAGE,
-            Action::ScrollLineDown,
+            Action::TileExtendDown,
+        ),
+        case(
+            &key(SlintKey::LeftArrow),
+            SHIFT,
+            PAGE,
+            Action::TileExtendLeft,
+        ),
+        case(
+            &key(SlintKey::RightArrow),
+            SHIFT,
+            PAGE,
+            Action::TileExtendRight,
         ),
         case("k", CMD, VIDEO, Action::CommandPalette),
     ];
@@ -356,10 +372,20 @@ fn the_scroll_keys_work_on_pages_and_nowhere_else() {
                     | Action::ScrollBottom
                     | Action::ScrollLineUp
                     | Action::ScrollLineDown
+                    | Action::TileLeft
+                    | Action::TileRight
+                    | Action::TileUp
+                    | Action::TileDown
+                    | Action::TileExtendLeft
+                    | Action::TileExtendRight
+                    | Action::TileExtendUp
+                    | Action::TileExtendDown
+                    | Action::TileToggle
+                    | Action::TileRange
             )
         })
         .collect();
-    assert_eq!(scrolls.len(), 6);
+    assert_eq!(scrolls.len(), 16);
     for a in &scrolls {
         assert_eq!(a.scope(), Scope::Browse);
         assert!(a.applies(&PAGE) && !a.applies(&VIDEO) && !a.applies(&PHOTO));
@@ -371,6 +397,10 @@ fn the_scroll_keys_work_on_pages_and_nowhere_else() {
         (key(SlintKey::End), NONE),
         (key(SlintKey::UpArrow), NONE),
         (key(SlintKey::DownArrow), NONE),
+        (key(SlintKey::LeftArrow), SHIFT),
+        (key(SlintKey::RightArrow), SHIFT),
+        (key(SlintKey::UpArrow), SHIFT),
+        (key(SlintKey::DownArrow), SHIFT),
         (" ".to_string(), NONE),
         (" ".to_string(), SHIFT),
     ];
