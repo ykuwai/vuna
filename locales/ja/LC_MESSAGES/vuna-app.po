@@ -4621,3 +4621,31 @@ msgstr "このお気に入りシーンを外す"
 msgctxt "PaletteState"
 msgid "Add a chapter where the video is now"
 msgstr "今の位置にチャプターを追加"
+
+msgctxt "AboutSheet"
+msgid "Version {}"
+msgstr "バージョン {}"
+
+msgctxt "AboutSheet"
+msgid "A local player for the videos and photos on your computer, with a keyboard layout you already know."
+msgstr "手元の動画と写真を見るためのプレーヤーです。キー操作はよく知られたものに合わせています。"
+
+msgctxt "AboutSheet"
+msgid "License"
+msgstr "ライセンス"
+
+msgctxt "AboutSheet"
+msgid "vuna is free software, licensed under the GNU General Public License, version 3 or later (GPL-3.0-or-later)."
+msgstr "vuna はフリーソフトウェアです。GNU General Public License バージョン3以降（GPL-3.0-or-later）の下で配布されます。"
+
+msgctxt "AboutSheet"
+msgid "Built with"
+msgstr "使っているもの"
+
+msgctxt "AboutSheet"
+msgid "Videos are played by mpv (libmpv), and FFmpeg cuts them without re-encoding. The window is drawn with Slint, the icons come from Material Symbols (Apache License 2.0) and the lettering uses Inter (SIL Open Font License 1.1). Each belongs to its authors and is used under its own license."
+msgstr "動画の再生には mpv（libmpv）、再エンコードなしの切り出しには FFmpeg を使っています。画面は Slint で描き、アイコンは Material Symbols（Apache License 2.0）、欧文の字体は Inter（SIL Open Font License 1.1）です。いずれも各作者のもので、それぞれのライセンスで利用しています。"
+
+msgctxt "AboutSheet"
+msgid "Close"
+msgstr "閉じる"

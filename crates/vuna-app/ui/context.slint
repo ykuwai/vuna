@@ -260,8 +260,11 @@ export component ContextMenu inherits Rectangle {
         if action == "new-window" { return Icons.new-window; }
         if action == "move-to-new-window" || action == "move-to-window" { return Icons.open-in-new; }
         if action == "move-to-window-pick" { return Icons.new-window; }
-        if action == "tabs-left" || action == "tabs-top" { return Icons.list; }
-        if action == "tab-column-collapse" || action == "tab-column-expand" { return Icons.menu; }
+        if action == "tabs-left" { return Icons.tabs-left; }
+        if action == "tabs-top" { return Icons.tabs-top; }
+        // The same chevrons as the column's own fold button.
+        if action == "tab-column-collapse" { return Icons.chevron-left; }
+        if action == "tab-column-expand" { return Icons.chevron-right; }
         if action == "thumbnail" { return Icons.image; }
         if action == "chapter" { return Icons.bookmark; }
         if action == "favorite-scene" { return Icons.star-outline; }
@@ -275,7 +278,7 @@ export component ContextMenu inherits Rectangle {
         if action == "edit-keep-only" { return Icons.keep-only; }
         if action == "edit-start" { return Icons.trim-start; }
         if action == "edit-end" { return Icons.trim-end; }
-        if action == "edit-select-all" { return Icons.list; }
+        if action == "edit-select-all" { return Icons.check-box; }
         if action == "edit-invert" { return Icons.invert; }
         if action == "edit-undo" { return Icons.undo; }
         if action == "edit-redo" { return Icons.redo; }

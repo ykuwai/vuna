@@ -491,6 +491,8 @@ fn escape(app: &mut App) -> bool {
     } else if ui.get_prefs_open() {
         // Settings are drawn over the shortcut list.
         ui.set_prefs_open(false);
+    } else if ui.get_about_open() {
+        ui.set_about_open(false);
     } else if ui.get_shortcuts_open() {
         ui.set_shortcuts_open(false);
     } else if app.slideshow_menu_open() {
