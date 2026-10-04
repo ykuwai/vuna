@@ -1,7 +1,8 @@
 //! A seek must never run a video off its end by accident (D-121). Skimming forward with the
 //! arrow keys would otherwise reach the end, let autoplay move on, and leave no way back to the
 //! old video's last moments. A seek that would land at or beyond the end stops just before it
-//! instead; a deliberate press after a pause (D-130, tightened in D-131) goes on to the next video. Pure
+//! instead; a deliberate press after a pause (D-130, D-131) goes on to the next video. The pause is
+//! one wait counted from the last forward press, so mashing the key starts it over. Pure
 //! functions only: the player and the app keep the state.
 
 use crate::seek::SeekTarget;
@@ -14,17 +15,17 @@ pub const END_MARGIN: f64 = 0.1;
 /// Where a held video that ran off its end anyway goes back to, seconds before the end.
 pub const RECOVER_MARGIN: f64 = 0.5;
 
-/// Settings, "Stop at the end of a video": how long a held video waits before a forward key may
-/// go on to the next one.
+/// Settings, "Stop at the end of a video": how long a held video waits, counted from the last
+/// forward press, before a forward key may go on to the next one.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum EndStop {
-    /// 2 s after the hold began and 1.5 s after the previous forward press.
+    /// 2 s.
     #[default]
     Standard,
-    /// 4 s and 2.5 s.
+    /// 4 s.
     Slow,
-    /// 1 s and 0.8 s.
+    /// 1 s.
     Short,
     /// Seeks run into the end like any other position, and autoplay goes on at once.
     Off,
@@ -33,13 +34,12 @@ pub enum EndStop {
     Unknown,
 }
 
-/// The two waits a forward key must have outlasted, see [`forward_press`].
+/// The wait a forward key must have outlasted, see [`forward_press`]. It is counted from the
+/// previous forward press, or from the start of the hold when there was none, so a mashed or
+/// held key keeps it going.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Waits {
-    /// Since the hold began.
-    pub hold: Duration,
-    /// Since the previous forward press (a mashed or tapped key keeps this going).
-    pub gap: Duration,
+    pub wait: Duration,
 }
 
 impl EndStop {
@@ -79,14 +79,13 @@ impl EndStop {
 
     /// The waits, or `None` with the setting off.
     pub fn waits(self) -> Option<Waits> {
-        let ms = |h, g| Waits {
-            hold: Duration::from_millis(h),
-            gap: Duration::from_millis(g),
+        let ms = |w| Waits {
+            wait: Duration::from_millis(w),
         };
         match self.resolved() {
-            EndStop::Standard => Some(ms(2000, 1500)),
-            EndStop::Slow => Some(ms(4000, 2500)),
-            EndStop::Short => Some(ms(1000, 800)),
+            EndStop::Standard => Some(ms(2000)),
+            EndStop::Slow => Some(ms(4000)),
+            EndStop::Short => Some(ms(1000)),
             _ => None,
         }
     }
@@ -161,48 +160,45 @@ pub fn key_still_down(keyboard: bool, repeat: bool, ups: i32, mark: i32) -> bool
     keyboard && (repeat || ups == mark)
 }
 
-/// `since_hold` is the time since the video was stopped at its end, `since_press` the time since
-/// the last forward press (or since the hold began when there was none). `held` is true when the
-/// key has not gone up since the press before (a key-repeat event, or a platform that does not
-/// flag repeats): only a press the key was let go for moves on, and only once both waits are
-/// over, so holding the key down never goes on however long the wait is.
-pub fn forward_press(
-    waits: Waits,
-    since_hold: Duration,
-    since_press: Duration,
-    held: bool,
-) -> Press {
-    if !held && since_hold >= waits.hold && since_press >= waits.gap {
+/// `since_press` is the time since the last forward press (since the hold began when there was
+/// none). `held` is true when the key has not gone up since the press before (a key-repeat event,
+/// or a platform that does not flag repeats). Only a press the key was let go for moves on, and
+/// only once the whole wait has passed since the press before: every press that does not go on
+/// starts the wait over, so mashing or holding the key never goes on however long it lasts.
+pub fn forward_press(waits: Waits, since_press: Duration, held: bool) -> Press {
+    if !held && since_press >= waits.wait {
         Press::Next
     } else {
         Press::Hold
     }
 }
 
-/// The message for a held video, with the same waits a press is judged by.
-pub fn hint(waits: Waits, since_hold: Duration, since_press: Duration) -> Hint {
-    match forward_press(waits, since_hold, since_press, false) {
+/// The message for a held video, with the same wait a press is judged by.
+pub fn hint(waits: Waits, since_press: Duration) -> Hint {
+    match forward_press(waits, since_press, false) {
         Press::Next => Hint::Ready,
         Press::Hold => Hint::Wait,
     }
 }
 
-/// The ring beside the hold hint: it sweeps once over the hold time, so the viewer sees how long
-/// to wait. `offset_ms` is how far into the hold it already is when the ring is told.
+/// The meter beside the hold hint: it starts full and runs down to nothing over the wait, and
+/// every press that only holds fills it again. `total_ms` is the whole wait and `offset_ms` how
+/// much of it has already run when the meter is told.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Ring {
     pub total_ms: i32,
     pub offset_ms: i32,
 }
 
-/// The ring for a held video: none with the setting off (`waits` is `None`) or when there is no
-/// next video to wait for. It runs for exactly `waits.hold`, and stays full after that.
-pub fn ring(waits: Option<Waits>, since_hold: Duration, has_next: bool) -> Option<Ring> {
+/// The meter for a held video: none with the setting off (`waits` is `None`) or when there is no
+/// next video to wait for. It runs for exactly `waits.wait` since the last press, and is empty
+/// after that, which is when a press goes on.
+pub fn ring(waits: Option<Waits>, since_press: Duration, has_next: bool) -> Option<Ring> {
     let waits = waits.filter(|_| has_next)?;
     let ms = |d: Duration| i32::try_from(d.as_millis()).unwrap_or(i32::MAX);
     Some(Ring {
-        total_ms: ms(waits.hold),
-        offset_ms: ms(since_hold).min(ms(waits.hold)),
+        total_ms: ms(waits.wait),
+        offset_ms: ms(since_press).min(ms(waits.wait)),
     })
 }
 

@@ -129,7 +129,7 @@ pub struct App {
     /// taken; a press with the same count came from a key that is still down (see `endhold`).
     end_press_mark: i32,
     /// The hold the ring beside the end hint last swept for, and the counter the window sees.
-    end_ring_key: Option<(TabId, u64)>,
+    end_ring_key: Option<(TabId, u64, u64)>,
     end_ring_seq: i32,
     /// The shortcut sheet's pending edit: a key being waited for, or one that was refused or
     /// is taken by another action (D-102).

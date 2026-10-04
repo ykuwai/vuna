@@ -104,16 +104,15 @@ fn an_unknown_length_never_clamps_at_the_top() {
 }
 
 const STD: Waits = Waits {
-    hold: Duration::from_millis(2000),
-    gap: Duration::from_millis(1500),
+    wait: Duration::from_millis(2000),
 };
 
 /// Plays a series of forward presses (milliseconds after the hold began) the way the app
-/// does: a press that holds re-arms the gap. Returns the time of the press that went on.
+/// does: a press that holds starts the wait over. Returns the time of the press that went on.
 fn first_next(waits: Waits, presses: &[u64]) -> Option<u64> {
     let mut last = 0;
     for &t in presses {
-        if forward_press(waits, ms(t), ms(t - last), false) == Press::Next {
+        if forward_press(waits, ms(t - last), false) == Press::Next {
             return Some(t);
         }
         last = t;
@@ -134,34 +133,34 @@ fn mashing_for_a_long_time_never_skips() {
 }
 
 #[test]
-fn presses_a_second_apart_never_skip() {
-    let presses: Vec<u64> = (1..30).map(|i| i * 1000).collect();
-    assert_eq!(first_next(STD, &presses), None);
-    let presses: Vec<u64> = (1..30).map(|i| i * 1400).collect();
-    assert_eq!(first_next(STD, &presses), None);
+fn presses_just_inside_the_wait_never_skip() {
+    // Each press is a bit under the wait after the one before, however long it goes on.
+    for gap in [500, 1000, 1400, 1999] {
+        let presses: Vec<u64> = (1..30).map(|i| i * gap).collect();
+        assert_eq!(first_next(STD, &presses), None, "gap {gap}");
+    }
 }
 
 #[test]
-fn one_press_after_a_quiet_moment_skips() {
+fn a_press_after_the_whole_wait_skips() {
     assert_eq!(first_next(STD, &[2500]), Some(2500));
-    assert_eq!(first_next(STD, &[300, 2500]), Some(2500));
-    // Quiet for the gap but the hold is still young.
-    assert_eq!(first_next(STD, &[1600]), None);
-    // Past the hold but the last press was too near.
-    assert_eq!(first_next(STD, &[1000, 2200]), None);
-    assert_eq!(first_next(STD, &[1000, 2200, 3800]), Some(3800));
+    assert_eq!(first_next(STD, &[2000]), Some(2000));
+    // A press in the wait starts it over: 2 s are due from that press, not from the hold.
+    assert_eq!(first_next(STD, &[300, 2200]), None);
+    assert_eq!(first_next(STD, &[300, 2300]), Some(2300));
+    assert_eq!(first_next(STD, &[1000, 2200, 3800]), None);
+    assert_eq!(first_next(STD, &[1000, 2200, 4200]), Some(4200));
 }
 
 #[test]
-fn the_waits_are_exact() {
-    assert_eq!(forward_press(STD, ms(1999), ms(5000), false), Press::Hold);
-    assert_eq!(forward_press(STD, ms(2000), ms(1499), false), Press::Hold);
-    assert_eq!(forward_press(STD, ms(2000), ms(1500), false), Press::Next);
+fn the_wait_is_exact() {
+    assert_eq!(forward_press(STD, ms(1999), false), Press::Hold);
+    assert_eq!(forward_press(STD, ms(2000), false), Press::Next);
 }
 
 #[test]
 fn a_key_held_down_never_moves_on() {
-    assert_eq!(forward_press(STD, ms(9000), ms(9000), true), Press::Hold);
+    assert_eq!(forward_press(STD, ms(9000), true), Press::Hold);
 }
 
 /// A held key: one press, then repeats every 33 ms after a delay, for ten seconds, with the
@@ -171,7 +170,7 @@ fn holding_the_key_for_a_long_time_never_goes_on() {
     let mut last = 0u64;
     for t in (0..10_000u64).step_by(33) {
         let held = t > 0;
-        let p = forward_press(STD, ms(t), ms(t - last), held);
+        let p = forward_press(STD, ms(t - last), held);
         assert_eq!(p, Press::Hold, "at {t} ms");
         last = t;
     }
@@ -188,7 +187,7 @@ fn gate(waits: Waits, events: &[(u64, bool)], flag_repeats: bool) -> Option<u64>
             continue;
         }
         let down = key_still_down(true, flag_repeats && t > last && ups == mark, ups, mark);
-        let went = forward_press(waits, ms(t), ms(t - last), down) == Press::Next;
+        let went = forward_press(waits, ms(t - last), down) == Press::Next;
         mark = ups;
         if went {
             return Some(t);
@@ -207,28 +206,49 @@ fn the_gate_holds_through_a_long_key_hold_with_or_without_the_repeat_flag() {
 }
 
 #[test]
-fn the_gate_needs_a_release_and_a_new_press_after_the_waits() {
+fn the_gate_needs_a_release_and_a_new_press_after_the_whole_wait() {
     // Let go and pressed again too early.
     assert_eq!(
         gate(STD, &[(0, false), (500, true), (900, false)], false),
         None
     );
-    // Held past the hold time, then let go and pressed: goes on at the new press.
+    // Held past the wait, then let go and pressed: the repeats kept starting the wait over, so
+    // the first new press still holds...
     let mut ev = vec![(0, false)];
     ev.extend((1..150).map(|i| (500 + i * 33, false)));
     ev.push((5600, true));
     ev.push((5700, false));
-    // The repeats kept the gap young, so the first new press still holds...
     assert_eq!(gate(STD, &ev, true), None);
-    // ...and one after a quiet moment goes on.
+    // ...and one after a quiet wait goes on.
     ev.push((5800, true));
-    ev.push((7500, false));
-    assert_eq!(gate(STD, &ev, true), Some(7500));
-    // A tap after the hold time with nothing before it goes on.
+    ev.push((7800, false));
+    assert_eq!(gate(STD, &ev, true), Some(7800));
+    // A tap after the wait with nothing before it goes on.
     assert_eq!(
         gate(STD, &[(0, false), (100, true), (2600, false)], false),
         Some(2600)
     );
+}
+
+/// Mashing the arrow key (a tap every 120 ms, each one let go of) keeps the meter full: the
+/// wait only runs once the taps stop, and then one more press goes on.
+#[test]
+fn mashing_taps_keeps_starting_the_wait_over() {
+    let mut ev = vec![(0, false)];
+    for i in 1..60u64 {
+        ev.push((i * 120 - 10, true));
+        ev.push((i * 120, false));
+    }
+    assert_eq!(gate(STD, &ev, true), None);
+    // Stopped at 7.08 s; a tap 1.9 s later still holds, one 2 s later goes on.
+    let mut early = ev.clone();
+    early.push((7080 + 50, true));
+    early.push((7080 + 1900, false));
+    assert_eq!(gate(STD, &early, true), None);
+    let mut late = ev;
+    late.push((7080 + 50, true));
+    late.push((7080 + 2000, false));
+    assert_eq!(gate(STD, &late, true), Some(7080 + 2000));
 }
 
 #[test]
@@ -238,26 +258,18 @@ fn a_click_is_never_held() {
     assert!(!key_still_down(true, false, 4, 3));
 }
 
-/// Let go and pressed again once the hold time is over: that goes on.
 #[test]
-fn a_new_press_after_the_hold_goes_on() {
-    assert_eq!(forward_press(STD, ms(2600), ms(2600), false), Press::Next);
-    // Let go too early: the press is new but the hold is not over.
-    assert_eq!(forward_press(STD, ms(900), ms(900), false), Press::Hold);
-}
-
-#[test]
-fn the_hint_follows_the_same_waits() {
-    assert_eq!(hint(STD, ms(100), ms(100)), Hint::Wait);
-    assert_eq!(hint(STD, ms(2100), ms(900)), Hint::Wait);
-    assert_eq!(hint(STD, ms(2100), ms(1500)), Hint::Ready);
+fn the_hint_follows_the_same_wait() {
+    assert_eq!(hint(STD, ms(100)), Hint::Wait);
+    assert_eq!(hint(STD, ms(1999)), Hint::Wait);
+    assert_eq!(hint(STD, ms(2000)), Hint::Ready);
 }
 
 #[test]
 fn the_choices() {
     assert_eq!(EndStop::default().waits(), Some(STD));
-    assert_eq!(EndStop::Slow.waits().unwrap().hold, ms(4000));
-    assert_eq!(EndStop::Short.waits().unwrap().hold, ms(1000));
+    assert_eq!(EndStop::Slow.waits().unwrap().wait, ms(4000));
+    assert_eq!(EndStop::Short.waits().unwrap().wait, ms(1000));
     assert_eq!(EndStop::Off.waits(), None);
     assert!(!EndStop::Off.holds());
     assert!(EndStop::Short.holds());
@@ -270,12 +282,13 @@ fn the_choices() {
 }
 
 #[test]
-fn the_short_and_slow_choices_change_the_waits() {
+fn the_short_and_slow_choices_change_the_wait() {
     let short = EndStop::Short.waits().unwrap();
-    assert_eq!(first_next(short, &[300, 1200]), Some(1200));
+    assert_eq!(first_next(short, &[300, 1300]), Some(1300));
+    assert_eq!(first_next(short, &[300, 1200]), None);
     assert_eq!(
-        first_next(EndStop::Slow.waits().unwrap(), &[3000, 6000]),
-        Some(6000)
+        first_next(EndStop::Slow.waits().unwrap(), &[3000, 7000]),
+        Some(7000)
     );
 }
 
@@ -305,9 +318,9 @@ fn with_the_stop_off_the_end_is_an_ordinary_position() {
     );
 }
 
-/// The rule, video after video: the first press holds, presses and repeats during the hold
-/// are ignored (and keep the wait going), and only a fresh press after the waits goes on.
-/// Each video starts the same way, so the same schedule gives the same result every time.
+/// The rule, video after video: the first press holds, presses and repeats during the wait are
+/// ignored (and start it over), and only a fresh press after the whole wait goes on. Each video
+/// starts the same way, so the same schedule gives the same result every time.
 #[test]
 fn the_rule_repeats_identically_for_every_following_video() {
     // (time since the hold began in ms, key released before this press)
@@ -318,7 +331,7 @@ fn the_rule_repeats_identically_for_every_following_video() {
         let run = |events: &[(u64, bool)]| {
             let mut last = 0;
             for &(t, fresh) in events {
-                if forward_press(STD, ms(t), ms(t - last), !fresh) == Press::Next {
+                if forward_press(STD, ms(t - last), !fresh) == Press::Next {
                     return Some(t);
                 }
                 last = t;
@@ -332,7 +345,7 @@ fn the_rule_repeats_identically_for_every_following_video() {
 }
 
 #[test]
-fn the_ring_runs_for_the_hold_time_and_not_without_a_wait() {
+fn the_meter_runs_down_over_the_wait_and_not_without_one() {
     assert_eq!(
         ring(Some(STD), ms(300), true),
         Some(Ring {
@@ -340,13 +353,27 @@ fn the_ring_runs_for_the_hold_time_and_not_without_a_wait() {
             offset_ms: 300
         })
     );
-    // Past the hold it stays full.
+    // Past the wait it is empty.
     assert_eq!(ring(Some(STD), ms(9000), true).unwrap().offset_ms, 2000);
     let slow = EndStop::Slow.waits();
     assert_eq!(ring(slow, ms(0), true).unwrap().total_ms, 4000);
     let short = EndStop::Short.waits();
     assert_eq!(ring(short, ms(0), true).unwrap().total_ms, 1000);
-    // "No stop" and the last video have no ring.
+    // "No stop" and the last video have no meter.
     assert_eq!(ring(EndStop::Off.waits(), ms(0), true), None);
     assert_eq!(ring(Some(STD), ms(0), false), None);
+}
+
+/// The meter and the press agree: it is empty exactly when a press goes on.
+#[test]
+fn the_meter_is_empty_exactly_when_a_press_goes_on() {
+    for t in [0, 1, 1000, 1999, 2000, 2001, 5000] {
+        let r = ring(Some(STD), ms(t), true).unwrap();
+        let empty = r.offset_ms >= r.total_ms;
+        assert_eq!(
+            empty,
+            forward_press(STD, ms(t), false) == Press::Next,
+            "at {t}"
+        );
+    }
 }

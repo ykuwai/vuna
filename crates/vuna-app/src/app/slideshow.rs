@@ -393,5 +393,9 @@ impl App {
         if st.get_phase() != code {
             st.set_phase(code);
         }
+        if code == 0 {
+            // The interval plate is only there while a show runs, and so is its menu.
+            st.set_menu_open(false);
+        }
     }
 }

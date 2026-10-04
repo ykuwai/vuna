@@ -15,7 +15,7 @@ use std::time::{Duration, Instant};
 /// The intervals on offer, in seconds.
 pub const INTERVALS: [u32; 7] = [2, 3, 4, 5, 8, 10, 15];
 /// The interval when none was chosen.
-pub const DEFAULT_SECS: u32 = 4;
+pub const DEFAULT_SECS: u32 = 2;
 /// How long one photo dissolves into the next.
 pub const CROSSFADE: Duration = Duration::from_millis(400);
 /// An animated photo plays through once before the next one, but never longer than this.
@@ -534,7 +534,7 @@ mod tests {
 
     #[test]
     fn intervals_snap_to_the_choices_and_zero_is_the_default() {
-        assert_eq!(snap_secs(0), 4);
+        assert_eq!(snap_secs(0), 2);
         assert_eq!(snap_secs(4), 4);
         assert_eq!(snap_secs(9), 8);
         assert_eq!(snap_secs(12), 10);

@@ -930,6 +930,23 @@ component PhotoView inherits Rectangle {
             Rectangle {
                 horizontal-stretch: 1;
             }
+            // The slideshow's time per photo (the button that starts it is the middle one). It is
+            // only there while a slideshow runs, and leftmost of the items at the right. The slot
+            // keeps its place (without width) for the menu to hang from.
+            slides := Rectangle {
+                property <bool> shown: SlideshowState.phase != 0 && !PhotoState.video;
+                horizontal-stretch: 0;
+                min-width: self.shown ? interval-plate.preferred-width : 0px;
+                preferred-width: self.min-width;
+                max-width: self.min-width;
+                interval-plate := IntervalPlate {
+                    width: parent.width;
+                    visible: parent.shown;
+                    focus-keys => {
+                        root.focus-keys();
+                    }
+                }
+            }
             // The two views: the whole picture, and the window filled. The one in use is lit; a zoom
             // in between lights none and says its percentage.
             if root.width >= 500px && !PhotoState.video: Rectangle {
@@ -971,13 +988,6 @@ component PhotoView inherits Rectangle {
                             root.focus-keys();
                         }
                     }
-                }
-            }
-            // The slideshow's time per photo (the button that starts it is the middle one).
-            slides := IntervalPlate {
-                visible: !PhotoState.video;
-                focus-keys => {
-                    root.focus-keys();
                 }
             }
             // The rest: the photos of the folder in a list, and full screen.
@@ -1055,7 +1065,7 @@ export component PhotoViewer inherits Rectangle {
     // The panel is 220 to 320 px by default, and the user can drag it up to 480 px; the picture
     // keeps at least 400 px (the numbers are `viewer::panel::panel_width`).
     property <length> panel-most: max(220px, min(480px, root.width - 400px));
-    property <length> panel-width: PhotoState.panel-open || PhotoInfoState.open
+    out property <length> panel-width: PhotoState.panel-open || PhotoInfoState.open
         ? (PhotoState.panel-size > 0 ? clamp(PhotoState.panel-size, 220px, root.panel-most) : min(320px, max(220px, min(root.panel-most, root.width * 0.34))))
         : 0px;
     // Fading out: the controls are gone at once and what is left is a picture over the scrim
