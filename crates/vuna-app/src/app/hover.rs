@@ -90,6 +90,9 @@ impl App {
                 // Another file's frames must not flash up in the mini window.
                 state.set_thumb_ready(false);
             }
+            // Reach of a mark: a few pixels either side, on the bar that is the picture's width
+            // less the bar's inset at each end (see videocards.slint).
+            p.set_scene_reach(crate::preview::SCENE_REACH_PX, f64::from(width) - 20.0);
             p.start(
                 key,
                 entry.path,
@@ -109,6 +112,8 @@ impl App {
                 },
             );
         }
+        state.set_marks(slint::ModelRc::default());
+        state.set_near_mark(-1);
         state.set_ready(false);
         state.set_faded(highlights);
         state.set_covered(false);
@@ -167,6 +172,14 @@ impl App {
         let Some(p) = self.preview.as_mut() else {
             return;
         };
+        // A negative fraction says the pointer left the bar. Near a favorite scene's mark the
+        // preview plays from that scene.
+        p.hover_scene((fraction >= 0.0).then_some(f64::from(fraction)));
+        ui.global::<PreviewState>()
+            .set_near_mark(p.near_scene().map_or(-1, |i| i as i32));
+        if fraction < 0.0 {
+            return;
+        }
         let (Some(path), Some((_, duration))) = (p.path.clone(), p.progress()) else {
             return;
         };
@@ -205,8 +218,8 @@ impl App {
         let Some(p) = self.preview.as_mut().filter(|p| p.key.is_some()) else {
             return;
         };
-        p.tick_scenes();
         let highlight = p.tick_highlights();
+        let marks = p.take_marks();
         let ready = p.check_ready();
         let progress = p.progress();
         let has_subtitles = p.has_subtitles();
@@ -218,6 +231,9 @@ impl App {
         if let Some((position, duration)) = progress {
             state.set_progress((position / duration).clamp(0.0, 1.0) as f32);
             state.set_time_left(Clock((duration - position).max(0.0)).to_string().into());
+        }
+        if let Some(marks) = marks {
+            state.set_marks(slint::ModelRc::new(slint::VecModel::from(marks)));
         }
         state.set_has_subtitles(has_subtitles);
         if let Some(h) = highlight {
@@ -288,24 +304,12 @@ impl App {
         let key = CardKey { section, index };
         // A next episode plays from its start (D-044), whatever the preview reached.
         let from_start = section == Section::NextUp;
-        // A video with favorite scenes opens at the scene the card is showing, or the first.
-        let scene = self
-            .home_entry(section, index)
-            .and_then(|e| e.scenes.first().copied())
-            .map(|first| {
-                self.preview
-                    .as_ref()
-                    .filter(|p| p.key == Some(key))
-                    .and_then(|p| p.scene_spot())
-                    .unwrap_or(first)
-            });
-        let at = scene.or_else(|| {
-            self.preview
-                .as_ref()
-                .filter(|p| p.key == Some(key) && p.shown && !p.is_highlights())
-                .and_then(|p| p.position())
-                .filter(|_| !from_start)
-        });
+        let at = self
+            .preview
+            .as_ref()
+            .filter(|p| p.key == Some(key) && p.shown && !p.is_highlights())
+            .and_then(|p| p.position())
+            .filter(|_| !from_start);
         if self.background_click() {
             // A middle click or Ctrl+click: a tab in the background, the page stays as it is.
             // The preview's spot carries over as the tab's start, as for a plain click.

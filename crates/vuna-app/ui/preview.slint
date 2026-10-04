@@ -21,6 +21,11 @@ export global PreviewState {
     in-out property <bool> captions;
     in-out property <bool> has-subtitles;
 
+    // Where the favorite scenes of the card are on its bar (0..1), and the one the pointer is
+    // near (-1 for none), from which the preview then plays.
+    in-out property <[float]> marks;
+    in-out property <int> near-mark: -1;
+
     // The mini window over the seek bar: a frame of the hovered moment and its time.
     in-out property <image> thumb;
     in-out property <bool> thumb-ready;

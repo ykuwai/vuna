@@ -28,8 +28,8 @@ const HIGHLIGHT_WAIT: Duration = Duration::from_secs(3);
 /// After a jump arrived, the new picture is drawn within this time, or the dissolve starts anyway.
 const HIGHLIGHT_SETTLE: Duration = Duration::from_millis(500);
 
-/// What a preview plays: a card's video on from its start, a row's highlights, or the favorite
-/// scenes (seconds) of a card in turn.
+/// What a preview plays: a card's video on from where it was left, a row's highlights, or a
+/// card with favorite scenes (seconds), which plays the same but marks them on its bar.
 #[derive(Clone, Copy)]
 pub enum Play<'a> {
     Card,
@@ -37,54 +37,23 @@ pub enum Play<'a> {
     Scenes(&'a [f64]),
 }
 
-/// How long a card shows one favorite scene before it jumps to the next, when there are several.
-const SCENE_LENGTH: Duration = Duration::from_millis(5000);
+/// How close the pointer must be to a favorite scene's mark on a card's seek bar (in logical
+/// pixels) for the preview to play from that scene.
+pub const SCENE_REACH_PX: f64 = 12.0;
 
-/// A card of a video with favorite scenes. A single scene plays on from its spot. Several are
-/// shown in turn, each for [`SCENE_LENGTH`]; after the last, the card returns to the first and
-/// plays on from there without cycling again.
-struct SceneLoop {
-    spots: Vec<f64>,
-    at: usize,
-    until: Option<Instant>,
-    /// The tour is over: the card plays on from the first scene.
-    done: bool,
-}
-
-impl SceneLoop {
-    fn new(spots: &[f64]) -> Self {
-        SceneLoop {
-            spots: spots.to_vec(),
-            at: 0,
-            until: None,
-            done: spots.len() < 2,
-        }
+/// The index of the favorite scene whose mark is within `reach` (a fraction of the bar) of
+/// `fraction` (0..1), the nearest one if several are. `scenes` and `duration` are in seconds.
+pub fn scene_near(scenes: &[f64], duration: f64, fraction: f64, reach: f64) -> Option<usize> {
+    if duration <= 0.0 || !(0.0..=1.0).contains(&fraction) {
+        return None;
     }
-
-    /// The scene to jump to at `now`, if its time is up. The first call starts the clock.
-    fn advance(&mut self, now: Instant) -> Option<f64> {
-        if self.done {
-            return None;
-        }
-        match self.until {
-            None => {
-                self.until = Some(now + SCENE_LENGTH);
-                None
-            }
-            Some(until) if now >= until => {
-                self.at += 1;
-                if self.at >= self.spots.len() {
-                    self.at = 0;
-                    self.done = true;
-                    self.until = None;
-                } else {
-                    self.until = Some(now + SCENE_LENGTH);
-                }
-                Some(self.spots[self.at])
-            }
-            Some(_) => None,
-        }
-    }
+    scenes
+        .iter()
+        .enumerate()
+        .map(|(i, t)| (i, (t / duration - fraction).abs()))
+        .filter(|(_, d)| *d <= reach)
+        .min_by(|a, b| a.1.total_cmp(&b.1))
+        .map(|(i, _)| i)
 }
 
 /// A jump to a spot that hasn't reported its new position yet.
@@ -167,8 +136,15 @@ pub struct Preview {
     pub thumb_wanted: Arc<AtomicU64>,
     /// Set when a small list row plays its highlights instead of a card playing on.
     highlights: Option<Highlights>,
-    /// The favorite scenes the card plays in turn; gone once the bar is used.
-    scene_loop: Option<SceneLoop>,
+    /// The favorite scenes of the card (seconds), marked on its bar. The preview plays from one
+    /// while the pointer is near its mark.
+    scenes: Vec<f64>,
+    /// The scene the pointer is near, if any.
+    near: Option<usize>,
+    /// How near (a fraction of the bar's length) the pointer must be to a mark.
+    scene_reach: f64,
+    /// The marks still have to be handed to the window (the length may not be known yet).
+    marks_pending: bool,
     /// The last picture of the spot that just ended, for the dissolve into the next.
     snapshot: Option<VideoSurface>,
     /// Copy the picture into `snapshot` before drawing the next one.
@@ -198,7 +174,10 @@ impl Preview {
             thumb_generation: Arc::default(),
             thumb_wanted: Arc::default(),
             highlights: None,
-            scene_loop: None,
+            scenes: Vec::new(),
+            near: None,
+            scene_reach: 0.03,
+            marks_pending: false,
             snapshot: None,
             capture: false,
             renders: 0,
@@ -243,8 +222,9 @@ impl Preview {
             Play::Scenes(s) => s,
             _ => &[],
         };
-        self.scene_loop = (!scenes.is_empty()).then(|| SceneLoop::new(scenes));
-        let start = self.scene_loop.as_ref().map_or(start, |l| l.spots[0]);
+        self.scenes = scenes.to_vec();
+        self.near = None;
+        self.marks_pending = !scenes.is_empty();
         self.highlights = highlights.then(|| Highlights {
             at: 0,
             jump: (start > 0.0).then(|| Jump {
@@ -289,27 +269,52 @@ impl Preview {
         self.path = None;
         self.shown = false;
         self.highlights = None;
-        self.scene_loop = None;
+        self.scenes.clear();
+        self.near = None;
+        self.marks_pending = false;
     }
 
-    /// The favorite scene a card is playing (where a click opens the video), if it plays them.
-    pub fn scene_spot(&self) -> Option<f64> {
-        self.scene_loop.as_ref().map(|l| l.spots[l.at])
+    /// The scene the pointer is near, as an index (for the window's highlight of its mark).
+    pub fn near_scene(&self) -> Option<usize> {
+        self.near
     }
 
-    /// Moves a card's scene tour along (call on every sync): once a scene has been shown for
-    /// its time, jumps to the next one, and back to the first after the last.
-    pub fn tick_scenes(&mut self) {
-        if !self.shown {
+    /// How near the pointer must be to a mark, as a fraction of the bar: `px` logical pixels
+    /// of a bar `track` pixels long.
+    pub fn set_scene_reach(&mut self, px: f64, track: f64) {
+        self.scene_reach = (px / track.max(1.0)).clamp(0.005, 0.2);
+    }
+
+    /// The marks of the favorite scenes on the bar (0..1), once, when the length is known.
+    pub fn take_marks(&mut self) -> Option<Vec<f32>> {
+        if !self.marks_pending {
+            return None;
+        }
+        let duration = self.progress()?.1;
+        self.marks_pending = false;
+        Some(
+            self.scenes
+                .iter()
+                .map(|t| (t / duration).clamp(0.0, 1.0) as f32)
+                .collect(),
+        )
+    }
+
+    /// The pointer is at `fraction` (0..1) of the card's bar, or off it (`None`). Coming near a
+    /// scene's mark plays the preview from that scene; moving away from every mark leaves it
+    /// playing on.
+    pub fn hover_scene(&mut self, fraction: Option<f64>) {
+        let duration = self.player.state().duration();
+        let near = fraction
+            .filter(|_| self.shown)
+            .and_then(|f| scene_near(&self.scenes, duration, f, self.scene_reach));
+        if near == self.near {
             return;
         }
-        if let Some(target) = self
-            .scene_loop
-            .as_mut()
-            .and_then(|l| l.advance(Instant::now()))
-        {
+        self.near = near;
+        if let Some(i) = near {
             self.player
-                .apply(PlayerCommand::Seek(SeekTarget::Absolute(target)));
+                .apply(PlayerCommand::Seek(SeekTarget::Absolute(self.scenes[i])));
         }
     }
 
@@ -429,7 +434,6 @@ impl Preview {
         if self.key.is_none() {
             return;
         }
-        self.scene_loop = None;
         let duration = self.player.state().duration();
         if duration > 0.0 {
             self.player.apply(PlayerCommand::Seek(SeekTarget::Absolute(
@@ -567,28 +571,27 @@ mod tests {
     use super::*;
 
     #[test]
-    fn single_scene_plays_on() {
-        let mut l = SceneLoop::new(&[12.0]);
-        let t = Instant::now();
-        assert_eq!(l.advance(t), None);
-        assert_eq!(l.advance(t + SCENE_LENGTH * 10), None);
-        assert_eq!(l.at, 0);
+    fn the_pointer_is_near_a_mark_within_reach_only() {
+        let scenes = [10.0, 50.0, 52.0];
+        // A 100 second video: marks at 0.10, 0.50 and 0.52.
+        assert_eq!(scene_near(&scenes, 100.0, 0.11, 0.03), Some(0));
+        assert_eq!(scene_near(&scenes, 100.0, 0.20, 0.03), None);
+        assert_eq!(scene_near(&scenes, 100.0, 0.0, 0.03), None);
+        // The nearer of two close marks.
+        assert_eq!(scene_near(&scenes, 100.0, 0.505, 0.03), Some(1));
+        assert_eq!(scene_near(&scenes, 100.0, 0.515, 0.03), Some(2));
     }
 
     #[test]
-    fn several_scenes_tour_once_then_stay_on_first() {
-        let mut l = SceneLoop::new(&[1.0, 2.0, 3.0]);
-        let t = Instant::now();
-        assert_eq!(l.advance(t), None);
-        assert_eq!(l.advance(t + SCENE_LENGTH / 2), None);
-        let t1 = t + SCENE_LENGTH;
-        assert_eq!(l.advance(t1), Some(2.0));
-        let t2 = t1 + SCENE_LENGTH;
-        assert_eq!(l.advance(t2), Some(3.0));
-        let t3 = t2 + SCENE_LENGTH;
-        assert_eq!(l.advance(t3), Some(1.0));
-        assert_eq!(l.at, 0);
-        assert_eq!(l.advance(t3 + SCENE_LENGTH * 5), None);
-        assert_eq!(l.at, 0);
+    fn no_mark_is_near_without_a_length_scenes_or_a_place_on_the_bar() {
+        assert_eq!(scene_near(&[], 100.0, 0.5, 0.03), None);
+        assert_eq!(scene_near(&[5.0], 0.0, 0.05, 0.03), None);
+        assert_eq!(scene_near(&[5.0], 100.0, -1.0, 0.03), None);
+        assert_eq!(scene_near(&[5.0], 100.0, 1.5, 0.03), None);
+    }
+
+    #[test]
+    fn a_mark_at_the_very_end_is_reachable() {
+        assert_eq!(scene_near(&[100.0], 100.0, 1.0, 0.03), Some(0));
     }
 }
