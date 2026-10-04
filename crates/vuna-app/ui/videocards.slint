@@ -318,6 +318,17 @@ export component RecentCard inherits Rectangle {
                     animate background { duration: Theme.hover; }
                 }
             }
+            // The favorite scenes: a small star above the bar at their moment. The one the pointer
+            // is near is a little larger, and the preview plays from it.
+            for mark[i] in PreviewState.marks: Icon {
+                property <bool> near: root.previewing && PreviewState.near-mark == i;
+                size: self.near ? 14px : 11px;
+                animate size { duration: Theme.hover; easing: Ease.seek; }
+                source: Icons.star;
+                colorize: Theme.star;
+                x: root.bar-inset + parent.track * mark - self.width / 2;
+                y: parent.mid - self.height - (root.bar-hot ? 5px : 3px);
+            }
             Rectangle {
                 property <length> d: root.previewing && root.bar-hot ? 13px : 0px;
                 animate d { duration: Theme.hover; easing: Ease.seek; }
@@ -335,12 +346,18 @@ export component RecentCard inherits Rectangle {
         // itself opens from the picture or the title).
         bar-ta := TouchArea {
             y: parent.height - self.height;
-            height: 20px;
+            height: 28px;
             enabled: root.previewing;
             mouse-cursor: MouseCursor.pointer;
             changed mouse-x => {
                 if self.has-hover && root.previewing {
                     PreviewState.hover(root.bar-at);
+                }
+            }
+            // Off the bar, the preview is no longer tied to a scene (-1).
+            changed has-hover => {
+                if !self.has-hover && root.previewing {
+                    PreviewState.hover(-1);
                 }
             }
             clicked => {

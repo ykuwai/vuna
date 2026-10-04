@@ -930,10 +930,21 @@ impl HomeData {
             let old = &self.page_videos[i];
             done.layout_changed = !crate::folder::background::same_layout(old.aspect, entry.aspect);
             done.row = Some(i);
-            self.page_videos[i] = entry.clone();
+            let kept = Self::replaced(&mut self.page_videos[i], entry);
+            self.page_videos[i] = kept;
         }
-        done.elsewhere = self.replace_outside_page(&entry.path, |e| *e = entry.clone());
+        done.elsewhere = self.replace_outside_page(&entry.path, |e| *e = Self::replaced(e, entry));
         done
+    }
+
+    /// `entry` as it replaces `old`: what a background job makes of a video (its picture and
+    /// length) knows nothing of the favorite scenes the page's listing attached, which stay.
+    fn replaced(old: &mut VideoEntry, entry: &VideoEntry) -> VideoEntry {
+        let mut new = entry.clone();
+        if new.scenes.is_empty() {
+            new.scenes = std::mem::take(&mut old.scenes);
+        }
+        new
     }
 
     /// Gives every list that holds the file at `path` its length.
@@ -1726,6 +1737,27 @@ mod tests {
         };
         again.carry_finished(&finished);
         assert!(again.page_videos[0].thumbnail.is_none());
+    }
+
+    #[test]
+    fn a_finished_picture_keeps_the_favorite_scenes_of_its_card() {
+        let path = Path::new("/v/a.mp4");
+        let mut data = HomeData {
+            page_videos: vec![VideoEntry {
+                scenes: vec![8.4, 28.4],
+                ..VideoEntry::bare(path)
+            }],
+            ..HomeData::default()
+        };
+        let done = VideoEntry {
+            aspect: Some(1.5),
+            duration: Some(30.0),
+            ..VideoEntry::bare(path)
+        };
+        let replaced = data.replace_entry(&done, Some(0));
+        assert_eq!(replaced.row, Some(0));
+        assert_eq!(data.page_videos[0].duration, Some(30.0));
+        assert_eq!(data.page_videos[0].scenes, [8.4, 28.4]);
     }
 
     #[test]
