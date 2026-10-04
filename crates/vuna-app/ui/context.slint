@@ -6,6 +6,7 @@ import { Theme, Ease } from "theme.slint";
 import { ClickArea } from "buttons.slint";
 import { Icon, Icons } from "icons.slint";
 import { FileManager } from "filemanager.slint";
+import { BlockArea } from "blocker.slint";
 
 export struct ContextItem {
     action: string,
@@ -324,7 +325,7 @@ export component ContextMenu inherits Rectangle {
     opacity: self.shown ? 1 : 0;
     animate opacity { duration: Theme.quick; easing: Ease.decelerate; }
 
-    TouchArea {
+    BlockArea {
         changed has-hover => {
             root.part(self.has-hover);
         }

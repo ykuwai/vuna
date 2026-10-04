@@ -1,0 +1,9 @@
+// A touch area for the surfaces that sit in front of something else: backdrops, sheets, menus and
+// panels. It takes the wheel as well as the clicks, so a scroll over it never reaches the page
+// behind (a plain TouchArea lets the wheel through). Scrolling content inside a surface is a
+// Flickable placed above it; the wheel reaches that first and only what it leaves goes here.
+export component BlockArea inherits TouchArea {
+    scroll-event(e) => {
+        accept
+    }
+}

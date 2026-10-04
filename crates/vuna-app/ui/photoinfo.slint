@@ -14,6 +14,7 @@ import { RoundIconButton } from "buttons.slint";
 import { Scrollbar } from "scrollbar.slint";
 import { Tip, KeyHints } from "tip.slint";
 import { FileManager } from "filemanager.slint";
+import { BlockArea } from "blocker.slint";
 
 export struct InfoRow {
     // What the row is about (`viewer::info::Field`).
@@ -190,7 +191,7 @@ export component PhotoInfoPanel inherits Rectangle {
     clip: true;
 
     // Swallow clicks so they don't reach the picture underneath.
-    TouchArea { }
+    BlockArea { }
 
     Rectangle {
         x: 0;

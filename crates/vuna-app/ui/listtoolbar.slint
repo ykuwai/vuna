@@ -10,6 +10,7 @@ import { KindNames, SortNames } from "sorts.slint";
 import { KeyHints } from "tip.slint";
 import { Ease, Theme } from "theme.slint";
 import { ListKeys, PopupSurface, SortOptionRow } from "menuparts.slint";
+import { BlockArea } from "blocker.slint";
 
 // A check box with its label, for a setting of the page that is on or off.
 export component CheckToggle inherits Rectangle {
@@ -348,7 +349,7 @@ component SortMenu inherits PopupSurface {
         dismiss => {
             FilterState.close-all();
         }
-        TouchArea { }
+        BlockArea { }
         VerticalLayout {
             padding: 6px;
             for option[i] in root.options: SortOptionRow {
@@ -380,7 +381,7 @@ export component FolderSortOverlay inherits Rectangle {
     changed width => {
         FilterState.close-all();
     }
-    TouchArea {
+    BlockArea {
         clicked => {
             FilterState.close-all();
         }

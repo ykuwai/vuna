@@ -3,6 +3,7 @@
 // wants, and the card never grows past the window.
 
 import { Theme, Ease } from "theme.slint";
+import { BlockArea } from "blocker.slint";
 
 export component ModalSheet inherits Rectangle {
     callback close;
@@ -23,7 +24,7 @@ export component ModalSheet inherits Rectangle {
     visible: self.t > 0.001 || self.open;
 
     background: Theme.scrim;
-    TouchArea {
+    BlockArea {
         clicked => {
             root.close();
         }
@@ -41,7 +42,7 @@ export component ModalSheet inherits Rectangle {
         drop-shadow-offset-y: root.lift;
         clip: root.clip-content;
         // Clicks inside do not reach the backdrop.
-        TouchArea { }
+        BlockArea { }
         @children
     }
 }

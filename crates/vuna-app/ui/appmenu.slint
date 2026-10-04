@@ -7,6 +7,7 @@
 import { Theme, Ease } from "theme.slint";
 import { PopupSurface } from "menuparts.slint";
 import { Icon, Icons } from "icons.slint";
+import { BlockArea } from "blocker.slint";
 
 export struct AppMenuRow {
     /// The words, already in the language of the interface.
@@ -27,7 +28,7 @@ component MenuList inherits PopupSurface {
     height: col.preferred-height;
     border-radius: Theme.radius-panel;
     // Takes the pointer, so nothing under the menu reacts to it.
-    TouchArea { }
+    BlockArea { }
     col := VerticalLayout {
         padding: 6px;
         spacing: 1px;

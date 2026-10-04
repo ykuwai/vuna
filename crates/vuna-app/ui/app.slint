@@ -56,6 +56,7 @@ export { OverlayVideo } from "overlayvideo.slint";
 import { VideoFailure, VideoFailureCard } from "videofailure.slint";
 export { VideoFailure } from "videofailure.slint";
 import { SavedFrame, SavedFrameNote } from "framesaved.slint";
+import { BlockArea } from "blocker.slint";
 export { SavedFrame, FrameOptions } from "framesaved.slint";
 export { FileManager } from "filemanager.slint";
 export { HistoryUndo, Selection, TileFocus } from "selection.slint";
@@ -1087,7 +1088,7 @@ export component AppWindow inherits Window {
         background: Theme.over-scrim.transparentize(0.4);
         opacity: root.video-sidebar-on ? 1 : 0;
         animate opacity { duration: Theme.hover; easing: Ease.standard; }
-        TouchArea {
+        BlockArea {
             pointer-event(e) => {
                 if e.kind == PointerEventKind.down {
                     root.video-sidebar-open = false;
@@ -1417,7 +1418,7 @@ export component AppWindow inherits Window {
 
     // ---- the application menu (the logo's) ----
     // A click anywhere outside it closes it, and does nothing else.
-    if root.app-menu-open: TouchArea {
+    if root.app-menu-open: BlockArea {
         pointer-event(e) => {
             if e.kind == PointerEventKind.down {
                 root.app-menu-open = false;
@@ -1446,7 +1447,7 @@ export component AppWindow inherits Window {
         }
     }
     // ---- the pages behind Back, or ahead of Forward ----
-    if root.history-open: TouchArea {
+    if root.history-open: BlockArea {
         pointer-event(e) => {
             if e.kind == PointerEventKind.down {
                 root.history-open = false;
@@ -1479,7 +1480,7 @@ export component AppWindow inherits Window {
 
     // ---- right-click menu ----
     // A click anywhere outside the menu closes it (and does nothing else).
-    if root.menu-open && !root.menu-peek: TouchArea {
+    if root.menu-open && !root.menu-peek: BlockArea {
         pointer-event(e) => {
             if e.kind == PointerEventKind.down {
                 root.menu-open = false;
@@ -1648,7 +1649,7 @@ export component AppWindow inherits Window {
 
     // ---- the recent searches, under the empty box ----
     if root.recents-open: Rectangle {
-        TouchArea {
+        BlockArea {
             y: titlebar.height;
             height: root.height - titlebar.height;
             clicked => {
@@ -1677,7 +1678,7 @@ export component AppWindow inherits Window {
     // ---- search suggestions (D-053): over everything but the tips ----
     if root.suggest-open: Rectangle {
         // A click anywhere below the bar closes the popup (the click itself does nothing else).
-        TouchArea {
+        BlockArea {
             y: titlebar.height;
             height: root.height - titlebar.height;
             clicked => {

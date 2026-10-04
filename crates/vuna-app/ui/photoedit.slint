@@ -13,6 +13,7 @@ import { Icon, Icons } from "icons.slint";
 import { ClickArea, Chip, PillButton, PillKind, RoundIconButton } from "buttons.slint";
 import { Tip, KeyHints } from "tip.slint";
 import { Features } from "features.slint";
+import { BlockArea } from "blocker.slint";
 
 export global PhotoEditState {
     // The editor is on screen, over the viewer in front.
@@ -621,7 +622,7 @@ component Question inherits Rectangle {
     callback stayed;
     callback went;
     background: Theme.scrim;
-    TouchArea {
+    BlockArea {
         clicked => {
             root.stayed();
         }
@@ -635,7 +636,7 @@ component Question inherits Rectangle {
         border-color: Theme.border;
         drop-shadow-blur: Theme.shadow-blur-dialog;
         drop-shadow-color: Theme.shadow;
-        TouchArea { }
+        BlockArea { }
         col := VerticalLayout {
             padding: 20px;
             spacing: Theme.gap-l;
@@ -1046,7 +1047,7 @@ export component PhotoEditor inherits Rectangle {
         x: 0;
         width: root.canvas-width;
         background: Theme.over-shade-mid;
-        TouchArea { }
+        BlockArea { }
         Rectangle {
             width: 56px;
             height: 56px;
@@ -1066,7 +1067,7 @@ export component PhotoEditor inherits Rectangle {
         x: root.canvas-width;
         width: root.panel-width;
         background: Theme.surface;
-        TouchArea { }
+        BlockArea { }
         Rectangle {
             x: 0;
             width: 1px;
@@ -1143,7 +1144,7 @@ export component PhotoEditor inherits Rectangle {
     }
 
     // ---- the save menu, under its button ----
-    if PhotoEditState.save-menu-open: TouchArea {
+    if PhotoEditState.save-menu-open: BlockArea {
         clicked => {
             PhotoEditState.save-menu-open = false;
         }
@@ -1154,7 +1155,7 @@ export component PhotoEditor inherits Rectangle {
         width: 300px;
         height: menu-col.preferred-height;
         drop-shadow-offset-y: 6px;
-        TouchArea { }
+        BlockArea { }
         menu-col := VerticalLayout {
             padding: 6px;
             spacing: 2px;

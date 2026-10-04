@@ -15,6 +15,7 @@ import { Icon, Icons } from "icons.slint";
 import { Chip } from "buttons.slint";
 import { Scrollbar } from "scrollbar.slint";
 import { FilterState, FolderOpt } from "filterstate.slint";
+import { BlockArea } from "blocker.slint";
 
 // ---- small parts ----
 
@@ -498,7 +499,7 @@ component FilterPanel inherits PopupSurface {
             }
             reject
         }
-        TouchArea { }
+        BlockArea { }
         body-flick := Flickable {
             x: 12px;
             y: 12px;
@@ -723,7 +724,7 @@ component SortMenu inherits PopupSurface {
         dismiss => {
             FilterState.close-all();
         }
-        TouchArea { }
+        BlockArea { }
         VerticalLayout {
             padding: 6px;
             for i in FilterState.sort-count: SortOptionRow {
@@ -745,7 +746,7 @@ export component FilterOverlay inherits Rectangle {
     changed width => {
         FilterState.close-all();
     }
-    TouchArea {
+    BlockArea {
         clicked => {
             FilterState.close-all();
         }

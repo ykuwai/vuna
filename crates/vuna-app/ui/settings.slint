@@ -4,6 +4,7 @@ import { Theme, Ease } from "theme.slint";
 import { OverCheckRow } from "menuparts.slint";
 import { ClickArea } from "buttons.slint";
 import { Icon, Icons } from "icons.slint";
+import { BlockArea } from "blocker.slint";
 
 export struct MenuItem {
     label: string,
@@ -82,7 +83,7 @@ export component SettingsMenu inherits Rectangle {
     drop-shadow-color: Theme.over-shadow;
     clip: true;
 
-    TouchArea { }
+    BlockArea { }
 
     content := VerticalLayout {
         padding: 8px;

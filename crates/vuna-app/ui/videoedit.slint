@@ -9,6 +9,7 @@ import { Icon, Icons } from "icons.slint";
 import { Tip, KeyHints } from "tip.slint";
 import { ClickArea, PillButton, PillKind, RoundIconButton } from "buttons.slint";
 import { ModalSheet } from "modal.slint";
+import { BlockArea } from "blocker.slint";
 
 // A part of the timeline, in seconds of the source.
 export struct EditSegment {
@@ -374,7 +375,7 @@ component ExportSheet inherits PopupSurface {
     }
 
     // Swallows clicks so they do not reach the video.
-    TouchArea { }
+    BlockArea { }
 
     body := VerticalLayout {
         padding: 16px;
@@ -971,7 +972,7 @@ export component EditPanel inherits Rectangle {
     background: Theme.surface;
 
     // Clicks on the band never reach the video.
-    TouchArea { }
+    BlockArea { }
 
     Rectangle {
         y: 0;

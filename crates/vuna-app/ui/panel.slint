@@ -15,6 +15,7 @@ import { SortNames } from "sorts.slint";
 import { PanelItem, PanelRow } from "panelrow.slint";
 import { Scrollbar } from "scrollbar.slint";
 import { CheckRow, PopupSurface } from "menuparts.slint";
+import { BlockArea } from "blocker.slint";
 
 // The two lists of a video's marks, chosen at the top of the panel.
 component ListChip inherits Rectangle {
@@ -194,7 +195,7 @@ export component SidePanel inherits Rectangle {
     clip: true;
 
     // Swallow clicks so they don't reach the video underneath.
-    TouchArea { }
+    BlockArea { }
 
     Rectangle {
         x: 0;
@@ -472,7 +473,7 @@ export component SidePanel inherits Rectangle {
     }
 
     // The sort menu under the header's button. A click anywhere else closes it.
-    if root.sort-open: TouchArea {
+    if root.sort-open: BlockArea {
         clicked => {
             root.sort-open = false;
         }

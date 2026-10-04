@@ -23,6 +23,7 @@ import { SeekBar } from "seekbar.slint";
 import { VolumeControl } from "controls.slint";
 import { FileManager } from "filemanager.slint";
 import { VideoFailureCard } from "videofailure.slint";
+import { BlockArea } from "blocker.slint";
 
 export { PhotoRow }
 
@@ -498,7 +499,7 @@ component PhotoView inherits Rectangle {
     }
 
     // A click beside the slideshow's menu closes it.
-    if SlideshowState.menu-open: TouchArea {
+    if SlideshowState.menu-open: BlockArea {
         clicked => {
             SlideshowState.menu-open = false;
             root.focus-keys();

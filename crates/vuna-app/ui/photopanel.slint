@@ -19,6 +19,7 @@ import { ClickArea, Chip, RoundIconButton } from "buttons.slint";
 import { Scrollbar } from "scrollbar.slint";
 import { KeyHints, Tip } from "tip.slint";
 import { CheckToggle, SizeSlider } from "listtoolbar.slint";
+import { BlockArea } from "blocker.slint";
 
 export struct PhotoRow {
     // The place in the folder's list, from 0.
@@ -238,7 +239,7 @@ export component PhotoPanel inherits Rectangle {
     clip: true;
 
     // Swallow clicks so they don't reach the picture underneath.
-    TouchArea { }
+    BlockArea { }
 
     VerticalLayout {
         padding: 12px;
@@ -429,7 +430,7 @@ export component PhotoPanel inherits Rectangle {
     }
 
     // The order menu under its chip. A click anywhere else closes it.
-    if root.sort-open: TouchArea {
+    if root.sort-open: BlockArea {
         clicked => {
             root.sort-open = false;
         }

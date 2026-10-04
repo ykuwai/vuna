@@ -8,6 +8,7 @@ import { PopupSurface } from "menuparts.slint";
 import { Icon, Icons } from "icons.slint";
 import { NavTouch } from "buttons.slint";
 import { VideoThumb } from "thumb.slint";
+import { BlockArea } from "blocker.slint";
 
 export struct SuggestItem {
     title: string,
@@ -31,7 +32,7 @@ export component SuggestPopup inherits PopupSurface {
     height: col.preferred-height;
 
     // Takes clicks on the popup's own background, so they don't reach what is behind.
-    TouchArea { }
+    BlockArea { }
 
     col := VerticalLayout {
         padding: 6px;
@@ -168,7 +169,7 @@ export component RecentSearches inherits PopupSurface {
     callback pick(int);
 
     height: col.preferred-height;
-    TouchArea { }
+    BlockArea { }
     col := VerticalLayout {
         padding: 6px;
         spacing: 2px;

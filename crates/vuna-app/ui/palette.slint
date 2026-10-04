@@ -10,6 +10,7 @@ import { Theme, Ease } from "theme.slint";
 import { PopupSurface } from "menuparts.slint";
 import { Icon, Icons } from "icons.slint";
 import { Scrollbar } from "scrollbar.slint";
+import { BlockArea } from "blocker.slint";
 
 export struct PaletteCommand {
     id: string,
@@ -209,7 +210,7 @@ export component CommandPalette inherits Rectangle {
     callback close;
 
     background: Theme.scrim-soft;
-    TouchArea {
+    BlockArea {
         clicked => {
             root.close();
         }
@@ -257,7 +258,7 @@ export component CommandPalette inherits Rectangle {
         drop-shadow-offset-y: 12px;
         clip: true;
         // A click on the panel is not a click outside it.
-        TouchArea { }
+        BlockArea { }
 
         VerticalLayout {
             Rectangle {
