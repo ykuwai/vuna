@@ -90,7 +90,7 @@ impl App {
             // Picking Shuffle, again too, makes a new random order, and the folder page shows
             // the same choice (D-094).
             if sort == FolderSort::Shuffle {
-                crate::shuffle::reshuffle(&dir);
+                crate::shuffle::reshuffle_keeping_first(&dir, self.current_path().as_deref());
                 crate::prefs::update(&self.prefs, |p| p.shuffle_on(&dir));
             }
         }
@@ -115,13 +115,14 @@ impl App {
             None => return,
         };
         let lib = self.library.clone();
+        let playing = self.current_path();
         self.stop_preview();
         let Some(ctx) = self.tab_mut().context.as_mut() else {
             return;
         };
         let key = std::path::PathBuf::from(format!("\u{1}list/{}", ctx.name));
         if sort == Some(FolderSort::Shuffle) {
-            crate::shuffle::reshuffle(&key);
+            crate::shuffle::reshuffle_keeping_first(&key, playing.as_deref());
         }
         ctx.arrange(sort, |paths, sort| {
             folder::sort_listed(lib.as_deref(), &key, paths, sort)

@@ -47,6 +47,9 @@ pub struct Shuffles {
     orders: HashMap<PathBuf, Vec<PathBuf>>,
     /// The order each folder had before it was forgotten, which the next one must differ from.
     replaced: HashMap<PathBuf, Vec<PathBuf>>,
+    /// A file the next order of a folder puts first (the video playing when the side panel's
+    /// Shuffle was pressed). It is used by the next order made and then dropped.
+    pinned: HashMap<PathBuf, PathBuf>,
 }
 
 impl Shuffles {
@@ -59,9 +62,14 @@ impl Shuffles {
         }
         let order = self.orders.entry(dir.to_path_buf()).or_default();
         let known: HashSet<&PathBuf> = order.iter().collect();
+        let pin = if order.is_empty() {
+            self.pinned.remove(dir).filter(|p| files.contains(p))
+        } else {
+            None
+        };
         let fresh: Vec<PathBuf> = files
             .iter()
-            .filter(|f| !known.contains(f))
+            .filter(|f| !known.contains(f) && Some(*f) != pin.as_ref())
             .cloned()
             .collect();
         if order.is_empty() {
@@ -75,10 +83,16 @@ impl Shuffles {
                 let kept: Vec<usize> = (0..order.len())
                     .filter(|&i| before.contains(&order[i]))
                     .collect();
-                let was: Vec<&PathBuf> = before.iter().filter(|f| order.contains(f)).collect();
+                let was: Vec<&PathBuf> = before
+                    .iter()
+                    .filter(|f| order.contains(f) && Some(*f) != pin.as_ref())
+                    .collect();
                 if kept.len() >= 2 && was.iter().copied().eq(kept.iter().map(|&i| &order[i])) {
                     order.swap(kept[0], kept[1]);
                 }
+            }
+            if let Some(pin) = pin {
+                order.insert(0, pin);
             }
         } else {
             for f in fresh {
@@ -91,9 +105,17 @@ impl Shuffles {
         order.iter().filter_map(|f| place.get(f).copied()).collect()
     }
 
+    /// Like [`forget`](Self::forget), and the next order has `first` in front with the rest
+    /// shuffled. The rest never keeps the order it had.
+    pub fn forget_keeping_first(&mut self, dir: &Path, first: &Path) {
+        self.forget(dir);
+        self.pinned.insert(dir.to_path_buf(), first.to_path_buf());
+    }
+
     /// Forgets the order of `dir`: the next listing makes a new one, which is never the same as
     /// this one.
     pub fn forget(&mut self, dir: &Path) {
+        self.pinned.remove(dir);
         if let Some(order) = self.orders.remove(dir)
             && !order.is_empty()
         {
@@ -117,6 +139,17 @@ pub fn arrange(dir: &Path, files: &[PathBuf]) -> Vec<usize> {
 pub fn reshuffle(dir: &Path) {
     let mut guard = SHUFFLES.locked();
     guard.0.forget(dir);
+    guard.0.forget(&crate::folder::flat_page::shuffle_key(dir));
+}
+
+/// [`reshuffle`] for the side panel: the next order has `first` (the video playing) in front
+/// and only the rest is shuffled. Only `dir` itself is touched, not its listing with subfolders.
+pub fn reshuffle_keeping_first(dir: &Path, first: Option<&Path>) {
+    let Some(first) = first else {
+        return reshuffle(dir);
+    };
+    let mut guard = SHUFFLES.locked();
+    guard.0.forget_keeping_first(dir, first);
     guard.0.forget(&crate::folder::flat_page::shuffle_key(dir));
 }
 
@@ -224,6 +257,51 @@ mod tests {
         let second = ordered(&mut s, &f, &mut rng);
         assert_ne!(first, second);
         assert_eq!(sorted(second), f);
+    }
+
+    #[test]
+    fn a_pinned_file_goes_first_and_the_rest_is_shuffled() {
+        let f = files(20);
+        let mut s = Shuffles::default();
+        let mut rng = Rng::new(21);
+        let dir = Path::new("/d");
+        let mut before = ordered(&mut s, &f, &mut rng);
+        for round in 0..6 {
+            let pin = f[(round * 3) % f.len()].clone();
+            s.forget_keeping_first(dir, &pin);
+            let got = ordered(&mut s, &f, &mut rng);
+            assert_eq!(got[0], pin);
+            assert_eq!(sorted(got.clone()), f);
+            // The others are in another order than before.
+            let rest = |v: &[PathBuf]| -> Vec<PathBuf> {
+                v.iter().filter(|p| **p != pin).cloned().collect()
+            };
+            assert_ne!(rest(&got), rest(&before));
+            // It holds across listings, and the pin is used up.
+            assert_eq!(ordered(&mut s, &f, &mut rng), got);
+            before = got;
+        }
+        s.forget(dir);
+        let plain = ordered(&mut s, &f, &mut rng);
+        assert_eq!(sorted(plain), f);
+    }
+
+    #[test]
+    fn a_pin_missing_from_the_listing_is_ignored_and_a_plain_forget_drops_it() {
+        let f = files(8);
+        let mut s = Shuffles::default();
+        let mut rng = Rng::new(22);
+        let dir = Path::new("/d");
+        s.forget_keeping_first(dir, Path::new("/d/gone.mp4"));
+        let got = ordered(&mut s, &f, &mut rng);
+        assert_eq!(sorted(got), f);
+        s.forget_keeping_first(dir, &f[5]);
+        s.forget(dir);
+        let first_pos = (0..40).any(|_| {
+            s.forget(dir);
+            ordered(&mut s, &f, &mut rng)[0] != f[5]
+        });
+        assert!(first_pos);
     }
 
     #[test]
