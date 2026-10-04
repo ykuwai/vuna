@@ -122,6 +122,8 @@ struct EndHold {
     began: Instant,
     /// The hold began, or a forward press last arrived.
     last: Instant,
+    /// How many forward presses arrived since the hold began (each one starts the wait over).
+    presses: u64,
 }
 
 /// Whether a seek bar press lets the video play on when let go: it was playing, or it waited
@@ -407,6 +409,7 @@ impl Player {
                     match hold.as_mut() {
                         Some(h) => {
                             h.last = Instant::now();
+                            h.presses += 1;
                             false
                         }
                         None => {
@@ -417,6 +420,7 @@ impl Player {
                                 was_playing: dragging.unwrap_or(!st.paused && !st.eof),
                                 began: now,
                                 last: now,
+                                presses: 0,
                             });
                             true
                         }
@@ -466,7 +470,19 @@ impl Player {
     pub fn touch_end_hold(&self) {
         if let Some(h) = self.shared.end_hold.lock().unwrap().as_mut() {
             h.last = Instant::now();
+            h.presses += 1;
         }
+    }
+
+    /// How many forward presses the hold has taken so far (0 without a hold). It goes up with
+    /// every press that starts the wait over.
+    pub fn end_hold_presses(&self) -> u64 {
+        self.shared
+            .end_hold
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map_or(0, |h| h.presses)
     }
 
     /// Lets go of the end hold without playing (the app moves on to another video).

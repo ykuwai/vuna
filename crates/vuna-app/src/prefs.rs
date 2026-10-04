@@ -323,11 +323,11 @@ mod tests {
     }
 
     #[test]
-    fn the_slideshow_starts_from_four_seconds_looping_in_order_in_the_window() {
+    fn the_slideshow_starts_from_two_seconds_looping_in_order_in_the_window() {
         use std::time::Duration;
         for prefs in [Prefs::default(), parse(r#"{"theme":"dark"}"#)] {
             let s = prefs.slideshow();
-            assert_eq!(s.interval, Duration::from_secs(4));
+            assert_eq!(s.interval, Duration::from_secs(2));
             assert!(s.looping && !s.shuffle && s.skip_videos);
             assert!(!prefs.slideshow_fullscreen);
         }
@@ -338,6 +338,8 @@ mod tests {
         let s = chosen.slideshow();
         assert_eq!(s.interval, Duration::from_secs(10));
         assert!(!s.looping && s.shuffle && chosen.slideshow_fullscreen);
+        // A saved choice is kept, 4 s included; only a missing one is the default.
+        assert_eq!(parse(r#"{"slideshow_secs":4}"#).slideshow_secs(), 4);
         // A number that is not on offer (an edited file) is read as the nearest choice.
         assert_eq!(parse(r#"{"slideshow_secs":7}"#).slideshow_secs(), 8);
         assert_eq!(parse(r#"{"slideshow_secs":600}"#).slideshow_secs(), 15);

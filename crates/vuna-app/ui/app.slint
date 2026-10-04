@@ -1596,7 +1596,9 @@ export component AppWindow inherits Window {
         width: root.width;
         height: root.height;
         left-shown: root.left-shown;
-        panel-shown: root.panel-shown;
+        // The photo viewer's list or info panel at the right takes room from the picture too, so
+        // the notes centre on the picture and not on the window.
+        panel-shown: root.panel-shown + (PhotoState.overlay ? overlay-view.panel-width : root.photo-mode ? photo-view.panel-width : 0px);
         top-inset: root.top-inset;
         has-media: root.has-media;
         bezel-icon: root.bezel-icon;

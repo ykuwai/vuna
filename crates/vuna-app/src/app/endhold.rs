@@ -1,7 +1,8 @@
 //! A seek that reaches the end stops just before it and waits (D-130, the logic is in
 //! `vuna_core::seek_end`, the hold itself in the player). Here the keys deal with the wait: a
-//! forward press before the waits are over only starts them again, one after them goes on to the
-//! next video, and the hint stays up for as long as the video is held (D-131).
+//! forward press before the wait is over only starts it again (the meter fills up and runs down
+//! anew), one after it goes on to the next video, and the hint stays up for as long as the video
+//! is held (D-131).
 
 use super::App;
 use crate::Strings;
@@ -47,7 +48,7 @@ impl App {
         // Whatever this press does, the key has to go up before the next one counts.
         self.end_press_mark = ups;
         tracing::debug!(target: "endhold", ?since_hold, ?since_press, held, position, duration, "forward press at the end");
-        match seek_end::forward_press(waits, since_hold, since_press, held) {
+        match seek_end::forward_press(waits, since_press, held) {
             Press::Hold => {
                 player.touch_end_hold();
                 self.sync_end_hint();
@@ -81,7 +82,7 @@ impl App {
         crate::windows::each_other_app(|app| app.sync_end_hint());
     }
 
-    /// Tells the window to sweep the ring for the hold in front, once per hold. The offset goes
+    /// Tells the window to run the meter down for the hold in front, once per press. The offset goes
     /// first and the counter last, since the window starts the sweep when the counter moves.
     fn sync_end_ring(&mut self, ring: Option<seek_end::Ring>) {
         let ui = self.ui();
@@ -90,7 +91,11 @@ impl App {
             ui.set_end_ring_ms(0);
             return;
         };
-        let key = self.tab().player().map(|p| (self.tab().id, p.end_holds()));
+        // Every press that only holds starts the wait over, so the sweep starts over with it.
+        let key = self
+            .tab()
+            .player()
+            .map(|p| (self.tab().id, p.end_holds(), p.end_hold_presses()));
         ui.set_end_ring_offset_ms(ring.offset_ms);
         ui.set_end_ring_ms(ring.total_ms);
         if key != self.end_ring_key {
@@ -123,18 +128,16 @@ impl App {
         let mut again = None;
         let mut ring = None;
         if let (Some(waits), false) = (waits, self.showing_home)
-            && let Some((since_hold, since_press)) =
-                self.tab().player().and_then(|p| p.end_hold_times())
+            && let Some((_, since_press)) = self.tab().player().and_then(|p| p.end_hold_times())
         {
             let ui = self.ui();
             let strings = ui.global::<Strings>();
             let has_next = !self.queue.is_empty() || self.sibling_ends().1;
-            ring = seek_end::ring(Some(waits), since_hold, has_next);
+            ring = seek_end::ring(Some(waits), since_press, has_next);
             text = if has_next {
-                match seek_end::hint(waits, since_hold, since_press) {
+                match seek_end::hint(waits, since_press) {
                     Hint::Wait => {
-                        let left = waits.hold.saturating_sub(since_hold);
-                        again = Some(left.max(waits.gap.saturating_sub(since_press)));
+                        again = Some(waits.wait.saturating_sub(since_press));
                         strings.get_end_hint()
                     }
                     Hint::Ready => strings.get_end_hint_ready(),

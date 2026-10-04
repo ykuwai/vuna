@@ -5,8 +5,9 @@ import { Ease, Theme } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
 import { VideoDrag } from "preview.slint";
 
-// A thin ring that fills counter-clockwise from the top over `total`, once, and stays full. It
-// draws nothing while the clock is not running (full, or `total` is zero).
+// A thin meter that starts full and runs down counter-clockwise from the top over `total`, once,
+// and is empty after that. It draws nothing while the clock is not running (empty, or `total` is
+// zero).
 component EndRing inherits Rectangle {
     in property <duration> total;
     in property <duration> started;
@@ -14,12 +15,14 @@ component EndRing inherits Rectangle {
         // Set once the sweep is over, so the clock is no longer read and the window can rest.
     in-out property <bool> done;
     property <float> progress: (root.done || root.total <= 0ms) ? 1.0 : clamp((animation-tick() - root.started) / root.total, 0.0, 1.0);
+    // What is left of the wait.
+    property <float> left: 1.0 - root.progress;
     changed progress => {
         if self.progress >= 1.0 {
             self.done = true;
         }
     }
-    property <angle> theta: 360deg * root.progress;
+    property <angle> theta: 360deg * root.left;
     width: self.size;
     height: self.size;
     // The faint track.
@@ -39,9 +42,10 @@ component EndRing inherits Rectangle {
         stroke: Theme.accent;
         stroke-width: 1.75px;
         stroke-line-cap: round;
-        commands: root.progress >= 0.999
+        visible: root.left > 0.002;
+        commands: root.left >= 0.999
             ? "M 10 0.9 A 9.1 9.1 0 1 0 10 19.1 A 9.1 9.1 0 1 0 10 0.9"
-            : "M 10 0.9 A 9.1 9.1 0 " + (root.progress > 0.5 ? 1 : 0) + " 0 " + (10 - 9.1 * sin(root.theta)) + " " + (10 - 9.1 * cos(root.theta));
+            : "M 10 0.9 A 9.1 9.1 0 " + (root.left > 0.5 ? 1 : 0) + " 0 " + (10 - 9.1 * sin(root.theta)) + " " + (10 - 9.1 * cos(root.theta));
     }
 }
 
@@ -177,10 +181,19 @@ export component Toasts inherits Rectangle {
         end-ring := EndRing {
             x: 11px;
             y: (parent.height - self.height) / 2;
-            visible: end-hint-label.ringed;
+            visible: end-hint-label.ringed && !end-hint-label.ring-done;
             total: root.end-ring-ms * 1ms;
             started: end-hint-label.ring-start;
             done <=> end-hint-label.ring-done;
+        }
+        // The wait is over: a press now goes on, which the arrow says in the meter's place.
+        Icon {
+            x: 9px;
+            y: (parent.height - self.height) / 2;
+            visible: end-hint-label.ringed && end-hint-label.ring-done;
+            source: Icons.page-forward;
+            size: 22px;
+            colorize: Theme.accent;
         }
         end-hint-text := Text {
             x: 14px + end-hint-label.ring-room;
