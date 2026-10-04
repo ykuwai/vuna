@@ -8,6 +8,7 @@
 import { Theme, Ease, WindowResize } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
 import { Stage } from "tourstage.slint";
+import { Motion } from "motion.slint";
 
 // One line of the feature list: a title, and for the current one its text and a progress line.
 component Feature inherits Rectangle {
@@ -20,6 +21,13 @@ component Feature inherits Rectangle {
     callback follow;
 
     height: col.preferred-height;
+    // Under the text: the link inside the row has to be reached first.
+    ta := TouchArea {
+        mouse-cursor: root.current ? MouseCursor.default : MouseCursor.pointer;
+        clicked => {
+            root.pick();
+        }
+    }
     col := VerticalLayout {
         padding-top: 10px;
         padding-bottom: 10px;
@@ -76,12 +84,6 @@ component Feature inherits Rectangle {
             }
         }
     }
-    ta := TouchArea {
-        mouse-cursor: root.current ? MouseCursor.default : MouseCursor.pointer;
-        clicked => {
-            root.pick();
-        }
-    }
 }
 
 // The whole section. Minimized, only its heading stays, with a button to watch it again.
@@ -100,6 +102,28 @@ export component Tour inherits VerticalLayout {
     property <float> clock: root.held >= 0 ? root.held : animation-tick() / 1ms - root.base;
     property <int> step: mod(floor(root.clock / root.step-ms), 5);
     property <float> u: mod(root.clock, root.step-ms) / root.step-ms;
+
+    // ---- the crossfade between scenes ----
+    // When the scene changes, the one that was playing stays on top of the new one and fades
+    // away. It is held at its end state (`leaving-u`), whatever the click interrupted.
+    property <float> fade-ms: 280;
+    property <float> leaving-u: 0.97;
+    property <int> shown-step: 0;
+    property <int> leaving-step: 0;
+    property <float> fade-from: -1000;
+    property <bool> fading: false;
+    property <float> leave: root.fading ? clamp(1 - (animation-tick() / 1ms - root.fade-from) / root.fade-ms, 0, 1) : 0;
+    changed step => {
+        root.leaving-step = root.shown-step;
+        root.shown-step = root.step;
+        root.fade-from = animation-tick() / 1ms;
+        root.fading = true;
+    }
+    changed leave => {
+        if root.fading && root.leave <= 0 {
+            root.fading = false;
+        }
+    }
 
     function hold() {
         if root.held < 0 {
@@ -197,6 +221,16 @@ export component Tour inherits VerticalLayout {
                 step: root.step;
                 u: root.u;
                 clock: root.clock;
+                transform-origin: { x: 0px, y: 0px };
+                transform-scale: parent.width / 640px;
+            }
+            if root.fading: Stage {
+                x: 0;
+                y: 0;
+                step: root.leaving-step;
+                u: root.leaving-u;
+                clock: root.clock;
+                opacity: Motion.out(root.leave);
                 transform-origin: { x: 0px, y: 0px };
                 transform-scale: parent.width / 640px;
             }

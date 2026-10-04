@@ -42,51 +42,91 @@ export component Pointer inherits Path {
     stroke-width: 1px;
 }
 
-// The sunset "video" playing in the mini player. `sway` moves the hills while it plays.
+// The "video" playing in the mini player: a mountain lake at dawn, in the manner of the demo
+// footage (scripts/demo-media). Sky, two ridges and their reflections in still water, all drawn
+// from gradients and paths. `sway` moves the ridges while it plays, near ones more than far ones.
 export component Landscape inherits Rectangle {
     in property <float> sway;
     clip: true;
-    background: @linear-gradient(180deg, #1c1630 0%, #4a2c52 38%, #b25b5e 66%, #f0a068 84%, #f7cf92 100%);
-    // The sun, low on the horizon.
+    property <length> horizon: self.height * 0.58;
+    background: @linear-gradient(180deg, #4f6f9c 0%, #86a0c2 30%, #c9cdd2 52%, #f1dcbc 70%, #f6e3c4 100%);
+    // The low sun's glow behind the ridges.
     Rectangle {
-        x: parent.width * 0.62 - self.width / 2;
-        y: parent.height * 0.72 - self.height / 2;
-        width: parent.width * 0.5;
-        height: self.width;
-        border-radius: self.width / 2;
-        background: @radial-gradient(circle, #fff1c9 0%, #ffd79a 14%, #f7b87a55 34%, #f7b87a00 62%);
+        x: parent.width * 0.7 - self.width / 2;
+        y: root.horizon - self.height / 2;
+        width: parent.width * 0.6;
+        height: self.width * 0.7;
+        background: @radial-gradient(circle, #fff3d6cc 0%, #fbe2b480 30%, #f6e3c400 70%);
     }
-    // Far hills, then near ones (moving a little more: depth). Wider than the frame so the
-    // sway never shows an edge.
+    // Thin streaks of cloud.
+    for c[i] in [{ x: 0.08, y: 0.13, w: 0.42 }, { x: 0.52, y: 0.22, w: 0.36 }, { x: 0.3, y: 0.31, w: 0.3 }]: Rectangle {
+        x: parent.width * c.x + root.sway * (3 + i * 2) * 1px;
+        y: parent.height * c.y;
+        width: parent.width * c.w;
+        height: parent.height * 0.035;
+        border-radius: self.height / 2;
+        background: @linear-gradient(90deg, #ffffff00 0%, #fbe6ccb0 50%, #ffffff00 100%);
+    }
+    // Far ridge, then the near one (moving a little more: depth). Wider than the frame so the
+    // sway never shows an edge. The snowy tops fade into the rock and the haze below.
     Path {
         x: -parent.width * 0.1 + root.sway * 5px;
-        y: parent.height * 0.6;
         width: parent.width * 1.2;
-        height: parent.height * 0.4;
+        height: self.width * 17 / 120;
+        y: root.horizon - self.height;
         viewbox-width: 120;
-        viewbox-height: 40;
-        commands: "M 0 22 C 14 12 26 10 40 17 C 52 23 60 14 74 11 C 88 8 100 16 120 13 L 120 40 L 0 40 Z";
-        fill: #3b2542;
+        viewbox-height: 17;
+        commands: "M 0 17 L 0 12.8 L 3 12.3 L 6 10.9 L 9 10.5 L 12 10.4 L 15 11.2 L 18 10.6 L 21 9.3 L 24 8.8 L 27 7.5 L 30 6.9 L 33 7.8 L 36 8.4 L 39 9.0 L 42 10.5 L 45 11.3 L 48 11.9 L 51 10.9 L 54 11.5 L 57 11.3 L 60 9.9 L 63 9.8 L 66 8.2 L 69 7.8 L 72 7.0 L 75 6.1 L 78 5.1 L 81 5.5 L 84 7.0 L 87 7.6 L 90 8.4 L 93 9.5 L 96 9.9 L 99 9.4 L 102 9.7 L 105 10.5 L 108 11.0 L 111 12.1 L 114 11.8 L 117 10.6 L 120 11.0 L 120 17 Z";
+        fill: @linear-gradient(180deg, #e4eaf0 0%, #a8b7c8 30%, #8ea2b8 100%);
     }
     Path {
         x: -parent.width * 0.1 + root.sway * 11px;
-        y: parent.height * 0.7;
         width: parent.width * 1.2;
-        height: parent.height * 0.3;
+        height: self.width * 26 / 120;
+        y: root.horizon - self.height;
         viewbox-width: 120;
-        viewbox-height: 30;
-        commands: "M 0 16 C 18 6 34 6 50 14 C 64 21 78 9 96 8 C 106 7 114 10 120 12 L 120 30 L 0 30 Z";
-        fill: #231629;
+        viewbox-height: 26;
+        commands: "M 0 26 L 0 20.0 L 2 18.8 L 4 17.8 L 6 16.5 L 8 15.3 L 10 14.8 L 12 13.8 L 14 11.7 L 16 11.3 L 18 10.2 L 20 10.4 L 22 12.1 L 24 12.8 L 26 12.5 L 28 11.2 L 30 10.7 L 32 9.0 L 34 7.5 L 36 6.9 L 38 5.4 L 40 4.4 L 42 4.3 L 44 2.0 L 46 3.4 L 48 5.0 L 50 6.5 L 52 6.4 L 54 8.1 L 56 8.7 L 58 7.4 L 60 6.5 L 62 7.3 L 64 9.2 L 66 9.7 L 68 11.3 L 70 11.8 L 72 11.2 L 74 11.0 L 76 9.9 L 78 8.7 L 80 6.5 L 82 6.1 L 84 4.7 L 86 6.3 L 88 7.1 L 90 8.4 L 92 9.6 L 94 10.4 L 96 11.5 L 98 12.3 L 100 13.6 L 102 14.0 L 104 12.9 L 106 11.7 L 108 10.9 L 110 12.6 L 112 12.9 L 114 14.0 L 116 15.2 L 118 16.6 L 120 17.6 L 120 26 Z";
+        fill: @linear-gradient(180deg, #f2f2ee 0%, #b9c0c4 24%, #6d7d8a 52%, #4a5a69 100%);
     }
-    Path {
-        x: -parent.width * 0.1 + root.sway * 18px;
-        y: parent.height * 0.82;
-        width: parent.width * 1.2;
-        height: parent.height * 0.18;
-        viewbox-width: 120;
-        viewbox-height: 18;
-        commands: "M 0 8 C 20 2 40 3 62 8 C 80 12 98 4 120 6 L 120 18 L 0 18 Z";
-        fill: #120c16;
+    // Still water, with the ridges mirrored in it and a band of mist where they meet.
+    Rectangle {
+        y: root.horizon;
+        height: parent.height - root.horizon;
+        background: @linear-gradient(180deg, #b9c4d0 0%, #8397ad 40%, #4c627b 100%);
+        Path {
+            x: -parent.width * 0.1 + root.sway * 5px;
+            y: 0;
+            width: parent.width * 1.2;
+            height: self.width * 17 / 120;
+            viewbox-width: 120;
+            viewbox-height: 17;
+            commands: "M 0 0 L 0 4.2 L 3 4.7 L 6 6.1 L 9 6.5 L 12 6.6 L 15 5.8 L 18 6.4 L 21 7.7 L 24 8.2 L 27 9.5 L 30 10.1 L 33 9.2 L 36 8.6 L 39 8.0 L 42 6.5 L 45 5.7 L 48 5.1 L 51 6.1 L 54 5.5 L 57 5.7 L 60 7.1 L 63 7.2 L 66 8.8 L 69 9.2 L 72 10.0 L 75 10.9 L 78 11.9 L 81 11.5 L 84 10.0 L 87 9.4 L 90 8.6 L 93 7.5 L 96 7.1 L 99 7.6 L 102 7.3 L 105 6.5 L 108 6.0 L 111 4.9 L 114 5.2 L 117 6.4 L 120 6.0 L 120 0 Z";
+            fill: @linear-gradient(180deg, #8ea2b8c0 0%, #8ea2b800 100%);
+        }
+        Path {
+            x: -parent.width * 0.1 + root.sway * 11px;
+            y: 0;
+            width: parent.width * 1.2;
+            height: self.width * 26 / 120;
+            viewbox-width: 120;
+            viewbox-height: 26;
+            commands: "M 0 0 L 0 6.0 L 2 7.2 L 4 8.2 L 6 9.5 L 8 10.7 L 10 11.2 L 12 12.2 L 14 14.3 L 16 14.7 L 18 15.8 L 20 15.6 L 22 13.9 L 24 13.2 L 26 13.5 L 28 14.8 L 30 15.3 L 32 17.0 L 34 18.5 L 36 19.1 L 38 20.6 L 40 21.6 L 42 21.7 L 44 24.0 L 46 22.6 L 48 21.0 L 50 19.5 L 52 19.6 L 54 17.9 L 56 17.3 L 58 18.6 L 60 19.5 L 62 18.7 L 64 16.8 L 66 16.3 L 68 14.7 L 70 14.2 L 72 14.8 L 74 15.0 L 76 16.1 L 78 17.3 L 80 19.5 L 82 19.9 L 84 21.3 L 86 19.7 L 88 18.9 L 90 17.6 L 92 16.4 L 94 15.6 L 96 14.5 L 98 13.7 L 100 12.4 L 102 12.0 L 104 13.1 L 106 14.3 L 108 15.1 L 110 13.4 L 112 13.1 L 114 12.0 L 116 10.8 L 118 9.4 L 120 8.4 L 120 0 Z";
+            fill: @linear-gradient(180deg, #4a5a69e0 0%, #5b6f84a0 55%, #5b6f8400 100%);
+        }
+        // Faint ripples that drift with the camera.
+        for r[i] in [{ y: 0.1, w: 0.3 }, { y: 0.28, w: 0.45 }, { y: 0.5, w: 0.25 }, { y: 0.7, w: 0.4 }]: Rectangle {
+            x: parent.width * (0.12 + i * 0.21) + root.sway * (8 + i * 4) * 1px;
+            y: parent.height * r.y;
+            width: parent.width * r.w;
+            height: 1px;
+            background: @linear-gradient(90deg, #ffffff00 0%, #ffffff40 50%, #ffffff00 100%);
+        }
+    }
+    Rectangle {
+        y: root.horizon - parent.height * 0.05;
+        height: parent.height * 0.1;
+        background: @linear-gradient(180deg, #f6e3c400 0%, #f1e2cc90 50%, #f6e3c400 100%);
     }
 }
 
@@ -240,9 +280,9 @@ export component Stage inherits Rectangle {
                     height: self.width * 9 / 16;
                     border-radius: 8px;
                     // Thumbnails: pictures, the same in both themes.
-                    background: i == 0 ? @linear-gradient(160deg, #2b3a4a, #182028)
-                        : i == 1 ? @linear-gradient(160deg, #3a2f45, #1d1824)
-                        : @linear-gradient(160deg, #2c3b33, #16201b);
+                    background: i == 0 ? @linear-gradient(180deg, #86a0c2 0%, #f1dcbc 55%, #4c627b 56%, #8397ad 100%)
+                        : i == 1 ? @linear-gradient(180deg, #5b6f8f 0%, #e9a56b 58%, #2a2b3c 59%, #3b3a4e 100%)
+                        : @linear-gradient(180deg, #a9b8bb 0%, #d9dccf 45%, #5d6f5b 46%, #34452f 100%);
                 }
                 for c[i] in [0, 1, 2]: Rectangle {
                     x: 22px + i * ((parent.width - 60px) / 3 + 8px);
