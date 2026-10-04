@@ -44,11 +44,10 @@ export component SearchBox inherits Rectangle {
     // for the fonts' ascent and descent. Measured on screen at 14px (D-053): with none, the
     // glyphs of 「検索」 sat one pixel low (10px above, 8px below).
     property <length> text-dy: -1px;
-    // The right end: the magnifier button, and beside it the clear button or the "/" hint.
+    // The right end: the magnifier button, and beside it the clear button.
     property <length> btn: 28px;
     property <length> btn-x: root.width - root.btn - 3px;
-    property <bool> idle: !root.active && root.text == "" && !root.compact;
-    property <length> reserve: 3px + root.btn + (root.text != "" ? 30px : root.idle ? 30px : 8px);
+    property <length> reserve: 3px + root.btn + (root.text != "" ? 30px : 8px);
     property <bool> hovered: ta.has-hover;
     height: 34px;
     border-radius: self.height / 2;
@@ -141,21 +140,6 @@ export component SearchBox inherits Rectangle {
                     root.focused();
                 }
             }
-        }
-    }
-    // "/" says how to get here, like GitHub's search box.
-    if root.idle && KeyHints.search-chip != "": Rectangle {
-        x: root.btn-x - self.width - 6px;
-        y: (parent.height - self.height) / 2;
-        width: 20px;
-        height: 20px;
-        border-radius: Theme.radius-tiny;
-        border-width: 1px;
-        border-color: Theme.key-border;
-        Text {
-            text: KeyHints.search-chip;
-            color: Theme.text-muted;
-            font-size: Theme.font-caption;
         }
     }
     if root.text != "": Rectangle {

@@ -145,14 +145,6 @@ pub fn publish_hints(ui: &crate::AppWindow) {
                 .into(),
         );
         hints.set_search(label(Action::SearchFocus).into());
-        // The little "/" in the idle box: only a lone character key says it in that space.
-        let chip = k
-            .chords(Action::SearchFocus)
-            .iter()
-            .find(|c| !c.mods.any() && matches!(c.key, Key::Char(_)))
-            .map(|c| c.key_label())
-            .unwrap_or_default();
-        hints.set_search_chip(chip.into());
         hints.set_new_tab(label(Action::NewTab).into());
         hints.set_history_back(label(Action::HistoryBack).into());
         hints.set_history_forward(label(Action::HistoryForward).into());
