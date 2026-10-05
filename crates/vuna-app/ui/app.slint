@@ -934,8 +934,8 @@ export component AppWindow inherits Window {
         thumbnail: root.thumbnail;
         thumbnail-ready: root.thumbnail-ready;
         thumbnail-aspect: root.thumbnail-aspect;
-        panel-open <=> root.panel-open;
-        panel-tab <=> root.panel-tab;
+        panel-open: root.panel-open;
+        panel-tab: root.panel-tab;
         settings-open <=> root.settings-open;
         settings-page <=> root.settings-page;
         focus-keys => {
@@ -943,6 +943,18 @@ export component AppWindow inherits Window {
         }
         toggle-autoplay => {
             root.toggle-autoplay();
+        }
+        toggle-list(tab) => {
+            if root.panel-open && root.panel-tab == tab {
+                root.panel-open = false;
+            } else {
+                root.panel-tab = tab;
+                root.panel-open = true;
+            }
+        }
+        open-list(tab) => {
+            root.panel-tab = tab;
+            root.panel-open = true;
         }
     }
 

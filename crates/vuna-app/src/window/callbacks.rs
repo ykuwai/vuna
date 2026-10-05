@@ -263,31 +263,10 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     ui.on_settings_pick(move |page, index| {
         let app = a.borrow();
         let ui = app.ui();
-        let index = index as usize;
-        let st = app.state();
-        match SettingsPage::from_i32(page) {
-            Some(SettingsPage::Speed) => {
-                if let Some(&s) = vuna_core::command::SPEED_STEPS.get(index) {
-                    app.apply(PlayerCommand::SetSpeed(s));
-                }
+        if let Some(page) = SettingsPage::from_i32(page) {
+            for cmd in crate::view::settings_commands(page, index as usize, app.state()) {
+                app.apply(cmd);
             }
-            Some(SettingsPage::Audio) => {
-                if let Some(t) = st.tracks_of(vuna_core::TrackKind::Audio).nth(index) {
-                    app.apply(PlayerCommand::SetAudio(vuna_core::TrackSelection::Id(t.id)));
-                }
-            }
-            Some(SettingsPage::Subtitles) => {
-                if index == 0 {
-                    app.apply(PlayerCommand::SetSubtitleVisible(false));
-                } else if let Some(t) = st.tracks_of(vuna_core::TrackKind::Subtitle).nth(index - 1)
-                {
-                    app.apply(PlayerCommand::SetSubtitle(vuna_core::TrackSelection::Id(
-                        t.id,
-                    )));
-                    app.apply(PlayerCommand::SetSubtitleVisible(true));
-                }
-            }
-            Some(SettingsPage::Main) | None => {}
         }
         ui.set_settings_page(SettingsPage::Main.to_i32());
     });

@@ -11,9 +11,11 @@
 //! it is opened in a tab.
 
 use super::*;
-use crate::OverlayVideo as VideoState;
+use crate::codes::{PanelList, SettingsPage};
 use crate::keymap::{Action, Family, Scope};
-use vuna_core::{PlayerCommand, SeekTarget};
+use crate::view;
+use crate::{OverlayVideo as VideoState, PhotoState, Strings};
+use vuna_core::{PlayerCommand, PlayerState, SeekTarget, TrackKind};
 
 /// How long a video must stay on screen before it starts to play while the sequence is moving
 /// fast.
@@ -38,6 +40,8 @@ pub(super) struct OverlayVideo {
     /// The position mpv's state had when it first described this file: until it differs, the
     /// state may still be the previous video's and no frame of this one has been shown.
     first_position: Option<f64>,
+    /// The end of the video on screen has been dealt with (see [`ended`]).
+    end_handled: bool,
 }
 
 /// What the player has to do about the video on screen.
@@ -92,6 +96,51 @@ pub(super) fn plan(
     }
 }
 
+/// The video has just reached its end: true once per ending (`handled` remembers it, and is
+/// armed again when playback leaves the end). A state that still describes the file before is
+/// no end of this one.
+fn ended(eof: bool, current: bool, handled: &mut bool) -> bool {
+    let ended = eof && current && !*handled;
+    *handled = eof;
+    ended
+}
+
+/// Whether the ending moves on to the next item of the sequence: autoplay is on, the video was
+/// not held at its end by a seek (D-160), and there is a next item.
+fn goes_on(autoplay: bool, held: bool, has_next: bool) -> bool {
+    autoplay && !held && has_next
+}
+
+/// A model of the window's global brought up to `rows` in place (see `view::model_for`).
+fn set_rows<T: Clone + PartialEq + 'static>(
+    current: slint::ModelRc<T>,
+    rows: Vec<T>,
+    set: impl FnOnce(slint::ModelRc<T>),
+) {
+    if let Some(model) = view::model_for(current, rows) {
+        set(model);
+    }
+}
+
+/// The bar of a video that is not playing (yet): nothing of the one before is left on it.
+fn clear_bar(st: &VideoState<'_>) {
+    st.set_progress(0.0);
+    st.set_time_text("".into());
+    st.set_chapter_title("".into());
+    st.set_has_subtitles(false);
+    st.set_subtitles_on(false);
+    st.set_settings_open(false);
+    set_rows(st.get_chapters(), Vec::new(), |m| st.set_chapters(m));
+    set_rows(
+        st.get_segments(),
+        vec![crate::Segment {
+            end: 1.0,
+            ..crate::Segment::default()
+        }],
+        |m| st.set_segments(m),
+    );
+}
+
 /// What a key does on a video of the overlay.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum VideoKey {
@@ -102,13 +151,17 @@ pub enum VideoKey {
     Frame(bool),
     Speed(bool),
     SpeedNormal,
+    SubtitlesToggle,
+    SubtitleTrackNext,
+    AudioTrackNext,
 }
 
 /// The keys of a video tab that work on a video of the overlay, found from the actions the
 /// chord has in the video scope, so a key the user moved moves here too. The arrows, Page Up and
 /// Down, N and P, Home and End, F and Esc are left to the photo viewer (the sequence, full
 /// screen, close): plain Left and Right go to the other item, they do not seek five seconds.
-/// J, L and the seek keys of ten and sixty seconds seek, and Space and K pause.
+/// J, L and the seek keys of ten and sixty seconds seek, Space and K pause, and the keys of the
+/// subtitles and the audio track work as they do there.
 pub fn video_key(actions: &[Action]) -> Option<VideoKey> {
     actions
         .iter()
@@ -128,6 +181,9 @@ pub fn video_key(actions: &[Action]) -> Option<VideoKey> {
                 Action::SpeedDown => VideoKey::Speed(false),
                 Action::SpeedUp => VideoKey::Speed(true),
                 Action::SpeedNormal => VideoKey::SpeedNormal,
+                Action::SubtitlesToggle => VideoKey::SubtitlesToggle,
+                Action::SubtitleTrackNext => VideoKey::SubtitleTrackNext,
+                Action::AudioTrackNext => VideoKey::AudioTrackNext,
                 d if d.family() == Some(Family::SeekPercent) => {
                     VideoKey::Seek(SeekTarget::Percent(f64::from(d.digit()?) * 10.0))
                 }
@@ -176,6 +232,7 @@ impl App {
     /// In every photo sync: starts and stops the player for the video on screen, and tells the
     /// window what it is doing.
     pub(super) fn overlay_video_sync(&mut self) {
+        self.overlay_video_autoplay();
         let shown = self.overlay_video_path();
         let rested = self.live_overlay().map_or(QUICK, |o| o.session.rested);
         if self.photo_overlay.is_none() {
@@ -224,6 +281,50 @@ impl App {
         self.publish_overlay_video(shown.as_deref());
     }
 
+    /// The video on screen reached its end: with autoplay on, the sequence goes on to the next
+    /// item, a photo or a video (the tab's autoplay, which follows the folder or the playlist,
+    /// is left alone).
+    fn overlay_video_autoplay(&mut self) {
+        let autoplay = self.autoplay_on();
+        let Some(path) = self.overlay_video_path() else {
+            return;
+        };
+        let Some(ov) = self.overlay_video.as_mut() else {
+            return;
+        };
+        if ov.playing.as_deref() != Some(path.as_path()) {
+            return;
+        }
+        let current = ov.tab.state_is_current();
+        if !ended(ov.tab.state.eof, current, &mut ov.end_handled) {
+            return;
+        }
+        // A video held at its end by a seek never ends by itself: if mpv ran off the end anyway
+        // it is put back, and nothing moves on.
+        let held = ov
+            .tab
+            .player()
+            .is_some_and(|p| p.end_hold_times().is_some());
+        if held {
+            if let Some(p) = ov.tab.player() {
+                p.recover_end_hold();
+            }
+            return;
+        }
+        let has_next = self
+            .live_overlay()
+            .is_some_and(|o| o.session.index + 1 < o.session.len());
+        if goes_on(autoplay, held, has_next) {
+            let (now, fade) = (Instant::now(), self.switch_fade());
+            if self
+                .with_photo(|s, _| s.go_by(1, now, fade))
+                .unwrap_or(false)
+            {
+                self.poke();
+            }
+        }
+    }
+
     fn overlay_video_play(&mut self, path: PathBuf) {
         if self.overlay_video.is_none() {
             match Tab::new(self.ids.next(), self.ui.clone(), self.dirty.clone()) {
@@ -235,6 +336,7 @@ impl App {
                         seen,
                         started: None,
                         first_position: None,
+                        end_handled: false,
                     });
                 }
                 Err(e) => {
@@ -261,6 +363,7 @@ impl App {
         ov.playing = Some(path);
         ov.started = Some(Instant::now());
         ov.first_position = None;
+        ov.end_handled = false;
         self.poke();
     }
 
@@ -289,7 +392,11 @@ impl App {
 
     fn publish_overlay_video(&mut self, shown: Option<&Path>) {
         let Some(ui) = self.ui.upgrade() else { return };
+        let autoplay = self.autoplay_on();
         let st = ui.global::<VideoState>();
+        if st.get_autoplay() != autoplay {
+            st.set_autoplay(autoplay);
+        }
         let Some(ov) = self
             .overlay_video
             .as_mut()
@@ -298,6 +405,7 @@ impl App {
             if st.get_live() {
                 st.set_live(false);
                 st.set_has_frame(false);
+                clear_bar(&st);
             }
             st.set_fail_kind(0);
             return;
@@ -324,14 +432,67 @@ impl App {
         let shown = moved || ov.started.is_none_or(|t| t.elapsed() > FIRST_FRAME_WAIT);
         st.set_has_frame(current && shown);
         st.set_paused((s.paused && !ov.tab.scrubbing_while_playing()) || s.eof);
-        st.set_progress(if d > 0.0 {
-            (s.position / d).clamp(0.0, 1.0) as f32
+        // A file that would not open shows no time: the numbers are the previous file's.
+        let (position, duration) = if ov.tab.failure.is_some() {
+            (0.0, 0.0)
+        } else {
+            (s.position, d)
+        };
+        st.set_progress(if duration > 0.0 {
+            (position / duration).clamp(0.0, 1.0) as f32
         } else {
             0.0
         });
-        st.set_time_text(format!("{} / {}", Clock(s.position), Clock(d)).into());
+        st.set_time_text(format!("{} / {}", Clock(position), Clock(duration)).into());
         st.set_volume(s.volume as f32);
         st.set_muted(s.muted);
+
+        // What the bar and its menus say. The state describes another file for a moment after a
+        // new one is chosen: it is not read from then.
+        let none = PlayerState::default();
+        let described = if ov.tab.state_is_current() { s } else { &none };
+        let strings = ui.global::<Strings>();
+        let markers = crate::tab::chapter_markers(&described.chapters, &[]);
+        let labels = crate::tab::marker_labels(&markers, &strings.get_chapter());
+        let subs_on =
+            described.selected(TrackKind::Subtitle).is_some() && described.subtitle_visible;
+        st.set_chapter_title(
+            view::marker_title(&markers, &labels, described.position)
+                .unwrap_or_default()
+                .into(),
+        );
+        st.set_has_subtitles(described.tracks_of(TrackKind::Subtitle).next().is_some());
+        st.set_subtitles_on(subs_on);
+        set_rows(
+            st.get_segments(),
+            view::segments(described.duration(), &markers),
+            |m| st.set_segments(m),
+        );
+        let playing_at = view::current_marker(&markers, described.position);
+        let rows = view::chapter_items(
+            &markers,
+            labels,
+            vec![None; markers.len()],
+            playing_at,
+            false,
+        );
+        set_rows(st.get_chapters(), rows, |m| st.set_chapters(m));
+        let menu = view::settings_menu(
+            described,
+            &strings,
+            crate::app::ui_is_japanese(&ui),
+            subs_on,
+        );
+        st.set_speed_value(menu.speed_value.into());
+        st.set_audio_value(menu.audio_value.into());
+        st.set_subtitle_value(menu.subtitle_value.into());
+        set_rows(st.get_speed_items(), menu.speeds, |m| st.set_speed_items(m));
+        set_rows(st.get_audio_items(), menu.audio_items, |m| {
+            st.set_audio_items(m)
+        });
+        set_rows(st.get_subtitle_items(), menu.subtitle_items, |m| {
+            st.set_subtitle_items(m)
+        });
     }
 
     fn overlay_video_apply(&self, cmd: PlayerCommand) {
@@ -359,6 +520,9 @@ impl App {
             VideoKey::Frame(f) => self.overlay_video_apply(PlayerCommand::FrameStep { forward: f }),
             VideoKey::Speed(f) => self.overlay_video_apply(PlayerCommand::StepSpeed { faster: f }),
             VideoKey::SpeedNormal => self.overlay_video_apply(PlayerCommand::SetSpeed(1.0)),
+            VideoKey::SubtitlesToggle => self.overlay_video_apply(PlayerCommand::ToggleSubtitle),
+            VideoKey::SubtitleTrackNext => self.overlay_video_apply(PlayerCommand::CycleSubtitle),
+            VideoKey::AudioTrackNext => self.overlay_video_apply(PlayerCommand::CycleAudio),
         }
         self.poke();
         true
@@ -379,6 +543,71 @@ impl App {
 
     pub fn overlay_video_mute(&self) {
         self.overlay_video_apply(PlayerCommand::ToggleMute);
+    }
+
+    pub fn overlay_video_toggle_subtitles(&self) {
+        self.overlay_video_apply(PlayerCommand::ToggleSubtitle);
+    }
+
+    /// The autoplay switch of the bar is the setting of the video tab's (every window follows).
+    pub fn overlay_video_toggle_autoplay(&mut self) {
+        self.set_autoplay(!self.autoplay_on());
+    }
+
+    /// An item of the gear menu: the same commands as in the video tab's.
+    pub fn overlay_video_settings_pick(&self, page: i32, index: i32) {
+        if let Some(ov) = &self.overlay_video
+            && let Some(page) = SettingsPage::from_i32(page)
+        {
+            for cmd in view::settings_commands(page, index.max(0) as usize, &ov.tab.state) {
+                self.overlay_video_apply(cmd);
+            }
+        }
+        self.ui()
+            .global::<VideoState>()
+            .set_settings_page(SettingsPage::Main.to_i32());
+    }
+
+    /// The gear menu is open (Esc puts it away before anything else).
+    pub fn overlay_video_settings_open(&self) -> bool {
+        self.ui().global::<VideoState>().get_settings_open()
+    }
+
+    pub fn overlay_video_close_settings(&self) {
+        self.ui().global::<VideoState>().set_settings_open(false);
+    }
+
+    /// The up next and chapter buttons of the bar: the viewer has one list beside the picture,
+    /// which shows the one asked for. The button of the list that is shown closes it.
+    pub fn overlay_video_toggle_list(&mut self, tab: i32) {
+        let ui = self.ui();
+        let open = ui.global::<PhotoState>().get_panel_open();
+        if open && ui.global::<VideoState>().get_panel_tab() == tab {
+            self.photo_toggle_panel();
+        } else {
+            self.overlay_video_open_list(tab);
+        }
+    }
+
+    /// The chapter list is shown (the chapter beside the time).
+    pub fn overlay_video_open_list(&mut self, tab: i32) {
+        let ui = self.ui();
+        if !ui.global::<PhotoState>().get_panel_open() {
+            self.photo_toggle_panel();
+        }
+        let tab = PanelList::from_i32(tab).map_or(0, PanelList::to_i32);
+        ui.global::<VideoState>().set_panel_tab(tab);
+    }
+
+    /// A row of the chapter list: the video seeks to that chapter.
+    pub fn overlay_video_pick_chapter(&self, index: i32) {
+        let Some(ov) = &self.overlay_video else {
+            return;
+        };
+        let markers = crate::tab::chapter_markers(&ov.tab.state.chapters, &[]);
+        if let Some(m) = markers.get(index.max(0) as usize) {
+            self.overlay_video_apply(PlayerCommand::Seek(SeekTarget::Absolute(m.time)));
+        }
     }
 
     pub fn overlay_video_set_volume(&self, v: f64) {
@@ -414,13 +643,12 @@ impl App {
         }
     }
 
-    /// The seek bar's text for a position.
+    /// The seek bar's text for a position: "0:34 · Middle part".
     pub fn overlay_video_describe(&self, fraction: f32) -> SharedString {
-        let d = self
-            .overlay_video
-            .as_ref()
-            .map_or(0.0, |ov| ov.tab.duration());
-        Clock(f64::from(fraction) * d).to_string().into()
+        match &self.overlay_video {
+            Some(ov) => self.describe_in(&ov.tab, fraction),
+            None => SharedString::new(),
+        }
     }
 
     /// Enter, the button and the menu on a video: it opens in a tab of its own, in front, from
@@ -532,6 +760,45 @@ mod tests {
         assert_eq!(
             plan(None, &mut seen, None, LONG, t0 + ms(3100)).0,
             Step::Nothing
+        );
+    }
+
+    #[test]
+    fn an_ending_counts_once_and_only_for_the_file_it_belongs_to() {
+        let mut handled = false;
+        // The state that still describes the file before is no ending of this one.
+        assert!(!ended(true, false, &mut handled));
+        assert!(handled);
+        // It stays the one ending until playback leaves the end.
+        let mut handled = false;
+        assert!(ended(true, true, &mut handled));
+        assert!(!ended(true, true, &mut handled));
+        assert!(!ended(false, true, &mut handled));
+        assert!(ended(true, true, &mut handled));
+    }
+
+    #[test]
+    fn an_ending_goes_on_with_autoplay_unless_held_or_last() {
+        assert!(goes_on(true, false, true));
+        assert!(!goes_on(false, false, true));
+        assert!(!goes_on(true, true, true));
+        assert!(!goes_on(true, false, false));
+    }
+
+    #[test]
+    fn the_subtitle_and_audio_keys_of_a_video_tab_work_on_the_overlay_video() {
+        use Action as A;
+        assert_eq!(
+            video_key(&[A::SubtitlesToggle]),
+            Some(VideoKey::SubtitlesToggle)
+        );
+        assert_eq!(
+            video_key(&[A::SubtitleTrackNext]),
+            Some(VideoKey::SubtitleTrackNext)
+        );
+        assert_eq!(
+            video_key(&[A::AudioTrackNext]),
+            Some(VideoKey::AudioTrackNext)
         );
     }
 

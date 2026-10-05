@@ -30,8 +30,10 @@ export component ControlBar inherits Rectangle {
     in property <image> thumbnail;
     in property <bool> thumbnail-ready;
     in property <float> thumbnail-aspect: 16 / 9;
-    in-out property <bool> panel-open;
-    in-out property <int> panel-tab;
+    // The side panel is open, and the list it shows (0 up next, 1 chapters). The host opens and
+    // closes it, on `toggle-list` and `open-list`.
+    in property <bool> panel-open;
+    in property <int> panel-tab;
     in-out property <bool> settings-open;
     in-out property <int> settings-page;
     // The video editor is open (phase E4).
@@ -48,6 +50,10 @@ export component ControlBar inherits Rectangle {
     callback toggle-autoplay;
     callback toggle-subtitles;
     callback toggle-fullscreen;
+    // The up next or the chapter button (toggles that list) and the chapter beside the time
+    // (shows the chapters).
+    callback toggle-list(int);
+    callback open-list(int);
     callback set-volume <=> volume.set-volume;
     callback scrub-press(float);
     callback scrub <=> seek.scrub;
@@ -233,8 +239,7 @@ export component ControlBar inherits Rectangle {
                         chapter-ta := TouchArea {
                             mouse-cursor: MouseCursor.pointer;
                             clicked => {
-                                root.panel-tab = 1;
-                                root.panel-open = true;
+                                root.open-list(1);
                                 root.focus-keys();
                             }
                         }
@@ -279,12 +284,7 @@ export component ControlBar inherits Rectangle {
                     label: root.panel-open && root.panel-tab == 0 ? @tr("Close the up next list") : @tr("Show the up next list");
                     active: root.panel-open && root.panel-tab == 0;
                     clicked => {
-                        if root.panel-open && root.panel-tab == 0 {
-                            root.panel-open = false;
-                        } else {
-                            root.panel-tab = 0;
-                            root.panel-open = true;
-                        }
+                        root.toggle-list(0);
                         root.focus-keys();
                     }
                 }
@@ -293,12 +293,7 @@ export component ControlBar inherits Rectangle {
                     icon: Icons.list;
                     label: root.panel-open && root.panel-tab == 1 ? @tr("Close the chapter list") : @tr("Show the chapter list");
                     clicked => {
-                        if root.panel-open && root.panel-tab == 1 {
-                            root.panel-open = false;
-                        } else {
-                            root.panel-tab = 1;
-                            root.panel-open = true;
-                        }
+                        root.toggle-list(1);
                         root.focus-keys();
                     }
                 }

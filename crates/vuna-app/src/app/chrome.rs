@@ -237,9 +237,15 @@ impl App {
 
     /// "0:34 · Middle part"
     pub fn describe(&self, fraction: f32) -> SharedString {
-        let t = fraction as f64 * self.duration();
+        self.describe_in(self.tab(), fraction)
+    }
+
+    /// The seek bar's text for a position in the video of `tab`.
+    pub(super) fn describe_in(&self, tab: &Tab, fraction: f32) -> SharedString {
+        let t = fraction as f64 * tab.duration();
         let clock = Clock(t).to_string();
-        match view::marker_at(self, t) {
+        let ui = self.ui();
+        match view::marker_at_in(&ui.global::<crate::Strings>(), tab, t) {
             Some(title) => format!("{clock} · {title}").into(),
             None => clock.into(),
         }

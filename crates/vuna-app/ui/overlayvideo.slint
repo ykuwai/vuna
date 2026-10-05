@@ -1,6 +1,11 @@
 // A video met in the photo overlay's sequence plays in the overlay itself. What its player says
-// and the picture mpv draws come from Rust (`app/overlay_video.rs`); the controls are the photo
-// bar's, with a seek bar above it.
+// and the picture mpv draws come from Rust (`app/overlay_video.rs`); the controls are the video
+// tab's (`ControlBar`, `SettingsMenu` and the chapter list of `SidePanel`), fed from here instead
+// of from the window's own properties.
+
+import { Segment } from "seekbar.slint";
+import { MenuItem } from "settings.slint";
+import { PanelItem } from "panelrow.slint";
 
 export global OverlayVideo {
     // The video on screen is being played here (its picture is drawn once mpv has one).
@@ -12,17 +17,43 @@ export global OverlayVideo {
     // 0..1
     in property <float> progress;
     in property <string> time-text;
+    in property <string> chapter-title;
+    in property <[Segment]> segments: [{ start: 0, end: 1 }];
     in property <float> volume: 100;
     in property <bool> muted;
+    in property <bool> has-subtitles;
+    in property <bool> subtitles-on;
+    // The next item of the sequence follows when a video ends (the setting the video tab has).
+    in property <bool> autoplay: true;
     // mpv could not open the video on screen: 0 no, else the kind (see `VideoFailure`).
     in property <int> fail-kind;
     in property <string> fail-name;
+    // The gear menu.
+    in-out property <bool> settings-open;
+    in-out property <int> settings-page;
+    in property <string> speed-value;
+    in property <string> audio-value;
+    in property <string> subtitle-value;
+    in property <[MenuItem]> speed-items;
+    in property <[MenuItem]> audio-items;
+    in property <[MenuItem]> subtitle-items;
+    // The list beside the picture on a video: 0 what comes next (the viewer's list, photos and
+    // videos together), 1 the chapters.
+    in property <int> panel-tab;
+    in property <[PanelItem]> chapters;
     callback reveal-failed;
     callback toggle-pause;
     callback toggle-mute;
+    callback toggle-autoplay;
+    callback toggle-subtitles;
     callback set-volume(float);
     callback scrub-press(float);
     callback scrub(float);
     callback commit-seek(float);
+    callback settings-pick(int, int);
+    // The list's button was pressed (toggles it), and the chapter chip beside the time (opens it).
+    callback toggle-list(int);
+    callback open-list(int);
+    callback pick-chapter(int);
     pure callback describe-position(float) -> string;
 }
