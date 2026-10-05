@@ -300,13 +300,6 @@ impl App {
         }
     }
 
-    fn slot_tab_mut(&mut self, slot: Slot) -> Option<&mut Tab> {
-        match slot {
-            Slot::Tab(i) => self.tabs.get_mut(i),
-            Slot::Overlay => self.front_video_mut(),
-        }
-    }
-
     /// The video playing over a page, as `get_status` lists it (in front, while it plays).
     pub fn mcp_overlay_status(&self) -> Option<TabStatus> {
         if self.front_slot() != Some(Slot::Overlay) {

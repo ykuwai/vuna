@@ -168,7 +168,7 @@ impl App {
     }
 
     /// The player of `slot`, a tab of the strip or the overlay's.
-    fn slot_tab_mut(&mut self, slot: Slot) -> Option<&mut Tab> {
+    pub(crate) fn slot_tab_mut(&mut self, slot: Slot) -> Option<&mut Tab> {
         match slot {
             Slot::Tab(i) => self.tabs.get_mut(i),
             Slot::Overlay => self.overlay_video.as_mut().map(|ov| &mut ov.tab),
