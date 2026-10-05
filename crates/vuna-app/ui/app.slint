@@ -173,7 +173,9 @@ export component AppWindow inherits Window {
     in property <int> panel-current: -1;
     in property <int> panel-reveal;
     in property <[PanelItem]> panel-chapters;
-    in property <[PanelItem]> panel-favorites;
+    // What the chapter list shows: 0 chapters with their favorite scenes, 1 chapters, 2 favorite scenes.
+    in-out property <int> panel-marks-view;
+    callback panel-marks-view-changed;
     // The chapter rows in sight (for making their start frames first).
     out property <int> panel-first-row: side-panel.first-row;
     out property <int> panel-last-row: side-panel.last-row;
@@ -1027,10 +1029,11 @@ export component AppWindow inherits Window {
         current-row: root.panel-current;
         reveal: root.panel-reveal;
         chapters: root.panel-chapters;
-        favorites: root.panel-favorites;
+        marks-view: root.panel-marks-view;
         queue: root.panel-queue;
-        switch(list) => {
-            root.panel-tab = list;
+        marks-view-picked(view) => {
+            root.panel-marks-view = view;
+            root.panel-marks-view-changed();
             keys.focus();
         }
         pick(tab, index) => {

@@ -469,13 +469,7 @@ impl App {
             |m| st.set_segments(m),
         );
         let playing_at = view::current_marker(&markers, described.position);
-        let rows = view::chapter_items(
-            &markers,
-            labels,
-            vec![None; markers.len()],
-            playing_at,
-            false,
-        );
+        let rows = view::chapter_items(&markers, labels, playing_at);
         set_rows(st.get_chapters(), rows, |m| st.set_chapters(m));
         let menu = view::settings_menu(
             described,

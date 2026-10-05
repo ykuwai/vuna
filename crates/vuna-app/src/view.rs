@@ -429,13 +429,11 @@ mod tests {
     }
 
     #[test]
-    fn the_overlay_lists_chapters_to_seek_by_and_the_player_lists_them_to_edit() {
+    fn the_overlay_lists_chapters_to_seek_by() {
         let markers = [marker(0.0, None, true), marker(30.0, Some(4), false)];
         let labels = || vec!["a".to_string(), "b".to_string()];
-        let own = chapter_items(&markers, labels(), vec![None, None], Some(1), true);
-        assert!(own[1].editable && own[1].removable && own[1].movable && own[1].frame);
-        assert!(own[1].current && !own[0].current);
-        let seek_only = chapter_items(&markers, labels(), vec![None, None], Some(1), false);
+        let seek_only = chapter_items(&markers, labels(), Some(1));
+        assert!(seek_only[1].current && !seek_only[0].current);
         for row in &seek_only {
             assert!(!row.editable && !row.removable && !row.movable && !row.frame);
         }

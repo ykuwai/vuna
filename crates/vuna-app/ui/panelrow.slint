@@ -23,6 +23,9 @@ export struct PanelItem {
     frame: bool,      // chapter or favorite scene row: a slot for the start frame (`thumb`, empty until made)
     thumb: image,
     progress: float,  // watched fraction, drawn under the thumbnail
+    list: int,        // chapter list rows: 1 a chapter, 3 a favorite scene (see PanelList)
+    source: int,      // chapter list rows: the row's number in its own list
+    depth: int,       // chapter list rows: 1 for a favorite scene under its chapter
 }
 
 export component PanelRow inherits Rectangle {
@@ -216,7 +219,7 @@ export component PanelRow inherits Rectangle {
             if !root.item.favorite: Text {
                 x: 5px;
                 y: 3px;
-                text: root.item.current ? "▶" : root.index + 1;
+                text: root.item.current ? "▶" : root.item.source + 1;
                 color: Theme.over-text-soft;
                 font-size: Theme.font-caption;
             }

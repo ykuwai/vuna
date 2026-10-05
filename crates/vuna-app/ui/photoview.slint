@@ -1257,6 +1257,7 @@ export component PhotoViewer inherits Rectangle {
         open: root.chapters-shown;
         tab: 1;
         readonly: true;
+        marks-view: 1;
         chapters: OverlayVideo.chapters;
         pick(tab, index) => {
             OverlayVideo.pick-chapter(index);
