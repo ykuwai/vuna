@@ -112,9 +112,9 @@ impl App {
 
     pub(super) fn drain_scenes(&mut self) {
         let lib = self.library.clone();
-        for tab in &mut self.tabs {
+        self.each_video_mut(|tab, _| {
             let Some(scan) = tab.scenes.as_mut() else {
-                continue;
+                return;
             };
             let events: Vec<vuna_player::SceneEvent> = std::mem::take(&mut *scan.events.locked());
             let mut done = false;
@@ -168,7 +168,7 @@ impl App {
                     tracing::warn!("set_scenes_scanned: {e}");
                 }
             }
-        }
+        });
     }
 
     /// What the chapter panel's scene button says while a scan runs ("" otherwise): how far it
@@ -202,7 +202,7 @@ impl App {
             let first = lib.add_bookmark(&id, 0.0, None).ok()?;
             self.reload_bookmarks();
             return self
-                .tab()
+                .video()
                 .markers()
                 .iter()
                 .position(|m| m.bookmark == Some(first.id));
@@ -252,7 +252,7 @@ impl App {
         let lib = self.library.clone()?;
         let time = self.video().state.position;
         let existing = self
-            .tab()
+            .video()
             .favorite_scenes
             .iter()
             .find(|f| (f.time - time).abs() < FAVORITE_SAME_MOMENT)

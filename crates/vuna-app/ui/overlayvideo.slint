@@ -22,6 +22,8 @@ export global OverlayVideo {
     in property <string> time-text;
     in property <string> chapter-title;
     in property <[Segment]> segments: [{ start: 0, end: 1 }];
+    // The favorite scenes on the seek bar, 0..1.
+    in property <[float]> favorite-marks;
     in property <float> volume: 100;
     in property <bool> muted;
     in property <bool> has-subtitles;
@@ -66,4 +68,6 @@ export global OverlayVideo {
     callback open-list(int);
     callback pick-chapter(int);
     pure callback describe-position(float) -> string;
+    pure callback describe-favorite(int) -> string;
+    callback jump-favorite(int);
 }

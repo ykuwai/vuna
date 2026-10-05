@@ -164,13 +164,42 @@ impl App {
             self.open_photo(path, None, photo_view::Target::Tab(index));
             return;
         }
+        self.start_open_in(Slot::Tab(index), path, start, background);
+    }
+
+    /// The player of `slot`, a tab of the strip or the overlay's.
+    fn slot_tab_mut(&mut self, slot: Slot) -> Option<&mut Tab> {
+        match slot {
+            Slot::Tab(i) => self.tabs.get_mut(i),
+            Slot::Overlay => self.overlay_video.as_mut().map(|ov| &mut ov.tab),
+        }
+    }
+
+    /// [`App::start_open`] for any player: the same worker, the same details (fingerprint,
+    /// resume point, chapters, favorite scenes, the folder's speed), whichever holds the video.
+    pub(super) fn start_open_in(
+        &mut self,
+        slot: Slot,
+        path: &Path,
+        start: Option<f64>,
+        background: bool,
+    ) {
         let path = canonical(path);
         let ui = self.ui.clone();
         let library = self.library.clone();
         let pending = self.pending_opens.clone();
         // A video newly opened in a tab that showed none takes the right end of the strip.
-        let seq = (!self.tabs[index].loaded).then(|| self.next_strip_seq());
-        let tab = &mut self.tabs[index];
+        let seq = match slot {
+            Slot::Tab(i) => self
+                .tabs
+                .get(i)
+                .is_some_and(|t| !t.loaded)
+                .then(|| self.next_strip_seq()),
+            Slot::Overlay => None,
+        };
+        let Some(tab) = self.slot_tab_mut(slot) else {
+            return;
+        };
         // A tab that showed photos has no player: it gets one for the video.
         if let Err(e) = tab.prepare_for_video() {
             tracing::warn!("no player for the tab: {e}");
@@ -195,8 +224,8 @@ impl App {
             pending.locked().push(ready);
             notify::tick(&ui);
         });
-        if !spawned {
-            self.tabs[index].opening = None;
+        if !spawned && let Some(tab) = self.video_by_id_mut(tab_id) {
+            tab.opening = None;
         }
     }
 
@@ -235,12 +264,14 @@ impl App {
         self.ui().global::<crate::ClickIntent>().get_background()
     }
 
-    /// Applies finished background opens to their tabs.
+    /// Applies finished background opens to their players, those of the tabs and the overlay's.
     pub(super) fn finish_opens(&mut self) {
         let ready: Vec<OpenReady> = std::mem::take(&mut *self.pending_opens.locked());
         let mut rescan = Vec::new();
         for r in ready {
-            let Some(tab) = self.tabs.iter_mut().find(|t| t.id == r.tab) else {
+            let pending_start = self.pending_start;
+            let in_front = self.front_video().is_some_and(|t| t.id == r.tab);
+            let Some(tab) = self.video_by_id_mut(r.tab) else {
                 continue;
             };
             // A newer open in the same tab wins.
@@ -253,11 +284,8 @@ impl App {
                 tab.opening = None;
                 continue;
             }
-            let start = match self.pending_start {
-                Some((id, t)) if id == tab.id => {
-                    self.pending_start = None;
-                    Some(t)
-                }
+            let start = match pending_start {
+                Some((id, t)) if id == tab.id => Some(t),
                 _ => r.start,
             };
             tab.opening = None;
@@ -282,8 +310,17 @@ impl App {
                     start,
                 });
             }
+            let id = tab.id;
+            if matches!(pending_start, Some((p, _)) if p == id) {
+                self.pending_start = None;
+            }
+            if let Some(ov) = self.overlay_video.as_mut()
+                && ov.tab.id == id
+            {
+                ov.file_handed();
+            }
             if let Some(speed) = r.speed
-                && self.tabs.get(self.active).is_some_and(|t| t.id == r.tab)
+                && in_front
             {
                 let ui = self.ui();
                 self.note(format!(
@@ -295,11 +332,7 @@ impl App {
         }
         // Chapters made by the old scene detection are made again, but only for the video in
         // front: it is the one being looked at, and the scan is a whole read of the file.
-        if self
-            .tabs
-            .get(self.active)
-            .is_some_and(|t| rescan.contains(&t.id))
-        {
+        if self.front_video().is_some_and(|t| rescan.contains(&t.id)) {
             self.detect_scenes();
         }
     }

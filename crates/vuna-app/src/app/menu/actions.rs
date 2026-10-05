@@ -268,6 +268,10 @@ impl App {
                     self.trash_photo(&p);
                 }
             }
+            // The video playing over a page moves into a tab of its own, from where it is.
+            (MenuAction::PlayNewTab, Target::Video { overlay: true, .. }) => {
+                self.viewer_play_video();
+            }
             (MenuAction::Play | MenuAction::PlayNewTab, _) => {
                 if let Some(p) = path {
                     self.open_in_new_tab(&p);
@@ -362,13 +366,21 @@ impl App {
                     self.note(strings.get_thumbnail_set());
                 }
             }
-            (MenuAction::Chapter, Target::Video { time, .. }) => {
+            (MenuAction::Chapter, Target::Video { time, overlay, .. }) => {
                 if let Some(row) = self.add_chapter_at(*time) {
-                    self.edit_panel_row(PanelList::Chapters, row);
+                    if *overlay {
+                        // The overlay's list only seeks: it opens on the chapters to show it.
+                        self.overlay_video_open_list(PanelList::Chapters.to_i32());
+                    } else {
+                        self.edit_panel_row(PanelList::Chapters, row);
+                    }
                 }
             }
-            (MenuAction::FavoriteScene, Target::Video { time, .. }) => {
-                if let Some(row) = self.add_favorite_scene_at(*time) {
+            (MenuAction::FavoriteScene, Target::Video { time, overlay, .. }) => {
+                // On the overlay the new scene shows as a star on the seek bar.
+                if let Some(row) = self.add_favorite_scene_at(*time)
+                    && !*overlay
+                {
                     self.edit_panel_row(PanelList::FavoriteScenes, row);
                 }
             }

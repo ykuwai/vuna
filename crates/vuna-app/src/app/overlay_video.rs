@@ -54,6 +54,20 @@ pub(super) struct OverlayVideo {
     frame_seen: bool,
     /// Whether the last press of the previous button restarted this video (as in a video tab).
     pub(super) previous: std::cell::RefCell<vuna_core::PreviousMemo>,
+    /// Where the video the sequence is about to reach starts, when it is not at its saved
+    /// position (Shift+P goes to the start of the previous video, as in a video tab).
+    next_start: Option<(PathBuf, f64)>,
+}
+
+impl OverlayVideo {
+    /// The file was handed to mpv (its details came back from the worker): what the sync
+    /// remembers about the file before is let go.
+    pub(super) fn file_handed(&mut self) {
+        self.started = Some(Instant::now());
+        self.first_position = None;
+        self.end_handled = false;
+        self.frame_seen = false;
+    }
 }
 
 /// What the player has to do about the video on screen.
@@ -106,6 +120,19 @@ pub(super) fn plan(
     } else {
         (Step::Nothing, Some(settle - waited))
     }
+}
+
+/// Where a video of the overlay starts: a slideshow shows it from its beginning, a video asked
+/// for at a position (Shift+P) starts there, and any other comes up where it was left (`None`).
+pub(super) fn start_of(
+    slideshow: bool,
+    wanted: Option<(PathBuf, f64)>,
+    path: &Path,
+) -> Option<f64> {
+    if slideshow {
+        return Some(0.0);
+    }
+    wanted.filter(|(p, _)| p == path).map(|(_, at)| at)
 }
 
 /// What one sync of the overlay's player read from mpv's state, taken after the state was
@@ -318,6 +345,9 @@ impl App {
         if self.photo_overlay.is_none() {
             // The overlay is gone: the player goes to the graveyard, where its renderer is freed
             // with GL current.
+            if self.overlay_video.is_some() {
+                self.save_position(true);
+            }
             if let Some(ov) = self.overlay_video.take() {
                 ov.tab.apply(PlayerCommand::Stop);
                 ov.tab.set_visible(false);
@@ -484,7 +514,8 @@ impl App {
     fn overlay_video_play(&mut self, path: PathBuf) {
         if self.overlay_video.is_none() {
             match Tab::new(self.ids.next(), self.ui.clone(), self.dirty.clone()) {
-                Ok(tab) => {
+                Ok(mut tab) => {
+                    tab.thumbs_to_overlay = true;
                     let seen = self.overlay_seen.take();
                     self.overlay_video = Some(OverlayVideo {
                         tab,
@@ -497,6 +528,7 @@ impl App {
                         carry: false,
                         frame_seen: false,
                         previous: Default::default(),
+                        next_start: None,
                     });
                 }
                 Err(e) => {
@@ -506,39 +538,44 @@ impl App {
             }
         }
         let audio = crate::audio_memory::current();
-        let stop = self.end_stop().holds() && !self.slideshow_on();
+        let slideshow = self.slideshow_on();
+        let stop = self.end_stop().holds() && !slideshow;
         let Some(ov) = self.overlay_video.as_mut() else {
             return;
         };
-        ov.tab.thumbs_to_overlay = true;
-        // The preview of the video before is not this one's.
-        ov.tab.reset_thumbnails();
-        ov.tab.mpv_path = Some(path.clone());
-        ov.tab.apply(PlayerCommand::Open {
-            path: path.clone(),
-            start: Some(0.0),
-        });
+        // A slideshow shows a video from its start; otherwise it comes up where it was left.
+        let start = start_of(slideshow, ov.next_start.take(), &path);
         ov.tab.apply(PlayerCommand::SetVolume(audio.volume));
         ov.tab.apply(PlayerCommand::SetMute(audio.muted));
         if let Some(p) = ov.tab.player() {
             p.set_stop_at_end(stop);
         }
-        ov.playing = Some(path);
-        ov.started = Some(Instant::now());
+        ov.playing = Some(path.clone());
+        ov.file_handed();
         if let Some(ui) = self.ui.upgrade() {
             ui.global::<VideoState>().set_thumbnail_ready(false);
         }
-        ov.first_position = None;
-        ov.end_handled = false;
-        ov.frame_seen = false;
+        // The details (fingerprint, resume point, chapters, favorite scenes, the folder's speed)
+        // are looked up as for a tab, and the file goes to mpv when they are in.
+        self.start_open_in(Slot::Overlay, &path, start, false);
         self.poke();
     }
 
     /// Stops what plays (the sequence moved on, the overlay is closing).
     pub(super) fn overlay_video_stop(&mut self) {
+        // Where the video was left is saved (and enters the history) before it is let go.
+        if self
+            .overlay_video
+            .as_ref()
+            .is_some_and(|ov| ov.playing.is_some())
+        {
+            self.save_position(true);
+        }
         if let Some(ov) = self.overlay_video.as_mut()
             && ov.playing.take().is_some()
         {
+            // A file still being looked at is not handed to mpv after the stop.
+            ov.tab.opening = None;
             ov.tab.apply(PlayerCommand::Stop);
             ov.tab.mpv_path = None;
             ov.tab.set_visible(false);
@@ -644,9 +681,18 @@ impl App {
         // What the bar and its menus say. The state describes another file for a moment after a
         // new one is chosen: it is not read from then.
         let none = PlayerState::default();
-        let described = if ov.tab.state_is_current() { s } else { &none };
+        let current = ov.tab.state_is_current();
+        let described = if current { s } else { &none };
+        let (library, favorites) = if current {
+            (
+                ov.tab.bookmarks.as_slice(),
+                ov.tab.favorite_scenes.as_slice(),
+            )
+        } else {
+            (&[][..], &[][..])
+        };
         let strings = ui.global::<Strings>();
-        let markers = crate::tab::chapter_markers(&described.chapters, &[]);
+        let markers = crate::tab::chapter_markers(&described.chapters, library);
         let labels = crate::tab::marker_labels(&markers, &strings.get_chapter());
         let subs_on =
             described.selected(TrackKind::Subtitle).is_some() && described.subtitle_visible;
@@ -663,8 +709,27 @@ impl App {
             view::segments(described.duration(), &markers),
             |m| st.set_segments(m),
         );
+        set_rows(
+            st.get_favorite_marks(),
+            view::favorite_marks(described.duration(), favorites),
+            |m| st.set_favorite_marks(m),
+        );
         let playing_at = view::current_marker(&markers, described.position);
-        let rows = view::chapter_items(&markers, labels, playing_at);
+        // The start frames of the chapters are made while the list is on show, as in a tab.
+        let duration = Some(described.duration()).filter(|d| *d > 0.0);
+        let wanted: Vec<crate::chapter_thumbs::Wanted> = markers
+            .iter()
+            .enumerate()
+            .map(|(i, m)| crate::chapter_thumbs::Wanted {
+                time: m.time,
+                chapter: Some(markers.get(i + 1).map(|next| next.time).or(duration)),
+            })
+            .collect();
+        let listed = ui.global::<PhotoState>().get_panel_open()
+            && PanelList::from_i32(st.get_panel_tab()) == Some(PanelList::Chapters);
+        let order: Option<Vec<usize>> = listed.then(|| (0..wanted.len()).collect());
+        let frames = ov.tab.chapter_frames(&wanted, order.as_deref());
+        let rows = view::chapter_items(&markers, labels, playing_at, frames);
         set_rows(st.get_chapters(), rows, |m| st.set_chapters(m));
         let menu = view::settings_menu(
             described,
@@ -685,15 +750,8 @@ impl App {
     }
 
     fn overlay_video_apply(&self, cmd: PlayerCommand) {
-        if self.overlay_video_live()
-            && let Some(ov) = &self.overlay_video
-        {
-            if matches!(cmd, PlayerCommand::Seek(_)) {
-                ov.previous.borrow_mut().forget();
-            }
-            let muted = ov.tab.state_is_current().then_some(ov.tab.state.muted);
-            self.remember_overlay_audio(muted, &cmd);
-            ov.tab.apply(cmd);
+        if self.overlay_video_live() {
+            self.apply_to(Slot::Overlay, cmd);
             super::notify::tick(&self.ui);
         }
     }
@@ -785,7 +843,13 @@ impl App {
         if let Some(ov) = self.overlay_video.as_mut() {
             ov.previous.borrow_mut().forget();
         }
-        if !self.photo_step_moved(-1) {
+        if self.photo_step_moved(-1) {
+            // A video reached this way starts from its beginning, as in a video tab.
+            let reached = self.overlay_video_path();
+            if let (Some(ov), Some(path)) = (self.overlay_video.as_mut(), reached) {
+                ov.next_start = Some((path, 0.0));
+            }
+        } else {
             self.overlay_video_apply(PlayerCommand::Seek(SeekTarget::Absolute(0.0)));
         }
     }
@@ -865,7 +929,7 @@ impl App {
         let Some(ov) = &self.overlay_video else {
             return;
         };
-        let markers = crate::tab::chapter_markers(&ov.tab.state.chapters, &[]);
+        let markers = ov.tab.markers();
         if let Some(m) = markers.get(index.max(0) as usize) {
             self.overlay_video_apply(PlayerCommand::Seek(SeekTarget::Absolute(m.time)));
         }
@@ -877,49 +941,35 @@ impl App {
     }
 
     /// The pointer is over the seek bar (or drags on it): the frame at that position is asked
-    /// of the preview player, and lands in the bar's small window.
+    /// of the preview player, and lands in the bar's small window (as in a video tab).
     pub fn overlay_video_seek_hover(&mut self, fraction: f32) {
-        if !self.overlay_video_live() {
-            return;
-        }
-        let ui = self.ui.clone();
-        if let Some(ov) = self.overlay_video.as_mut() {
-            let duration = ov.tab.duration();
-            if duration > 0.0 {
-                ov.tab
-                    .request_thumbnail(f64::from(fraction) * duration, &ui);
-            }
+        if self.overlay_video_live() {
+            self.seek_hover(fraction);
         }
     }
 
     pub fn overlay_video_scrub_press(&mut self, fraction: f32) {
-        self.overlay_video_seek_hover(fraction);
-        if self.overlay_video_live()
-            && let Some(ov) = &self.overlay_video
-        {
-            self.scrub.press();
-            ov.previous.borrow_mut().forget();
-            ov.tab.scrub_begin(f64::from(fraction) * ov.tab.duration());
+        if !self.overlay_video_live() {
+            return;
         }
+        if let Some(ov) = &self.overlay_video {
+            ov.previous.borrow_mut().forget();
+        }
+        self.scrub_press(fraction);
     }
 
     pub fn overlay_video_scrub(&mut self, fraction: f32) {
-        self.overlay_video_seek_hover(fraction);
-        if self.overlay_video_live()
-            && let Some(ov) = &self.overlay_video
-            && let Some(f) = self.scrub.drag(fraction, Instant::now())
-        {
-            ov.tab.scrub(f64::from(f) * ov.tab.duration());
+        if self.overlay_video_live() {
+            self.scrub(fraction);
         }
     }
 
     pub fn overlay_video_commit(&mut self, fraction: f32) {
-        if let Some(exact) = self.scrub.release(fraction)
-            && let Some(ov) = &self.overlay_video
-        {
-            ov.tab
-                .scrub_end(exact.map(|f| f64::from(f) * ov.tab.duration()));
+        if self.overlay_video_live() {
+            self.scrub_release(fraction);
             super::notify::tick(&self.ui);
+        } else {
+            self.scrub.release(fraction);
         }
     }
 
@@ -929,6 +979,41 @@ impl App {
             Some(ov) => self.describe_in(&ov.tab, fraction),
             None => SharedString::new(),
         }
+    }
+
+    /// The overlay's video as a menu target: what is playing, at the playhead.
+    pub(super) fn overlay_video_target(&self) -> Option<super::menu::Target> {
+        if !self.overlay_video_live() {
+            return None;
+        }
+        let ov = self.overlay_video.as_ref()?;
+        Some(super::menu::Target::Video {
+            time: ov.tab.state.position,
+            path: ov.tab.path.clone().or_else(|| self.overlay_video_path()),
+            overlay: true,
+        })
+    }
+
+    /// The seek bar's text for a favorite scene: "0:34 · Name".
+    pub fn overlay_video_describe_favorite(&self, index: usize) -> SharedString {
+        match &self.overlay_video {
+            Some(ov) => self.describe_favorite_of(&ov.tab, index),
+            None => SharedString::new(),
+        }
+    }
+
+    /// A star on the seek bar was clicked: the video seeks to that scene and plays.
+    pub fn overlay_video_jump_favorite(&mut self, index: usize) {
+        let Some(time) = self
+            .overlay_video
+            .as_ref()
+            .and_then(|ov| ov.tab.favorite_scenes.get(index))
+            .map(|f| f.time)
+        else {
+            return;
+        };
+        self.overlay_video_apply(PlayerCommand::Seek(SeekTarget::Absolute(time)));
+        self.overlay_video_apply(PlayerCommand::Play);
     }
 
     /// Enter, the button and the menu on a video: it opens in a tab of its own, in front, from
@@ -971,6 +1056,19 @@ mod tests {
     }
 
     const LONG: Duration = Duration::from_secs(5);
+
+    #[test]
+    fn a_video_of_the_overlay_comes_up_where_it_was_left_unless_asked_otherwise() {
+        let a = Path::new("/v/a.mp4");
+        let asked = Some((PathBuf::from("/v/a.mp4"), 0.0));
+        assert_eq!(start_of(false, None, a), None);
+        assert_eq!(start_of(false, asked.clone(), a), Some(0.0));
+        // The request was for another video.
+        assert_eq!(start_of(false, asked.clone(), Path::new("/v/b.mp4")), None);
+        // A slideshow shows a video from its beginning.
+        assert_eq!(start_of(true, None, a), Some(0.0));
+        assert_eq!(start_of(true, asked, a), Some(0.0));
+    }
 
     #[test]
     fn a_video_reached_after_a_rest_starts_at_once() {

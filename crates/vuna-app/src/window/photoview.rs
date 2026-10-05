@@ -90,6 +90,13 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
         Ok(a) => a.overlay_video_describe(p),
         Err(_) => slint::SharedString::new(),
     });
+    on!(app, ov.on_jump_favorite, |a, i| a
+        .overlay_video_jump_favorite(i.max(0) as usize));
+    let weak = app.clone();
+    ov.on_describe_favorite(move |i| match weak.try_borrow() {
+        Ok(a) => a.overlay_video_describe_favorite(i.max(0) as usize),
+        Err(_) => slint::SharedString::new(),
+    });
 
     // The info panel (I5).
     let info = ui.global::<PhotoInfoState>();

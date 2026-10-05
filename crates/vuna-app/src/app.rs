@@ -548,6 +548,13 @@ impl App {
             .find(|t| t.id == id)
     }
 
+    pub fn video_by_id_mut(&mut self, id: TabId) -> Option<&mut Tab> {
+        self.tabs
+            .iter_mut()
+            .chain(self.overlay_video.as_mut().map(|ov| &mut ov.tab))
+            .find(|t| t.id == id)
+    }
+
     /// Every player, those of the strip first, then the overlay's if it has one.
     fn each_video_mut(&mut self, mut f: impl FnMut(&mut Tab, HostKind)) {
         for tab in &mut self.tabs {
@@ -875,7 +882,7 @@ impl App {
 
     /// "Use this moment as the thumbnail" for the visible video.
     pub fn set_thumbnail_at(&mut self, time: f64) -> bool {
-        let (Some(lib), Some(media)) = (self.library.clone(), self.tab().media.clone()) else {
+        let (Some(lib), Some(media)) = (self.library.clone(), self.video().media.clone()) else {
             return false;
         };
         match lib.set_thumbnail_time(&media, Some(time)) {
@@ -905,7 +912,7 @@ impl App {
     /// subtitles included, no OSD). The grab and the copy run on a worker thread, so playback
     /// never waits; the note appears when it is done.
     pub fn copy_frame(&self) {
-        let Some(player) = self.tab().player() else {
+        let Some(player) = self.video().player() else {
             return;
         };
         let ui = self.ui.clone();

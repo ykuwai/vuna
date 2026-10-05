@@ -216,7 +216,12 @@ impl App {
 
     /// "0:34 · Name" of a favorite scene of the seek bar.
     pub fn describe_favorite(&self, index: usize) -> SharedString {
-        let Some(f) = self.video().favorite_scenes.get(index) else {
+        self.describe_favorite_of(self.video(), index)
+    }
+
+    /// As `describe_favorite`, for the player `tab`.
+    pub(super) fn describe_favorite_of(&self, tab: &Tab, index: usize) -> SharedString {
+        let Some(f) = tab.favorite_scenes.get(index) else {
             return SharedString::new();
         };
         let word = self.ui().global::<crate::Strings>().get_favorite_scene();

@@ -267,7 +267,7 @@ pub(crate) fn segments(duration: f64, markers: &[Marker]) -> Vec<Segment> {
 }
 
 /// Where the favorite scenes are on the seek bar (0..1 of the video's length).
-fn favorite_marks(duration: f64, favorites: &[vuna_core::FavoriteScene]) -> Vec<f32> {
+pub(crate) fn favorite_marks(duration: f64, favorites: &[vuna_core::FavoriteScene]) -> Vec<f32> {
     if duration <= 0.0 {
         return Vec::new();
     }
@@ -438,10 +438,12 @@ mod tests {
     fn the_overlay_lists_chapters_to_seek_by() {
         let markers = [marker(0.0, None, true), marker(30.0, Some(4), false)];
         let labels = || vec!["a".to_string(), "b".to_string()];
-        let seek_only = chapter_items(&markers, labels(), Some(1));
+        let frames = vec![None, Some(slint::Image::default())];
+        let seek_only = chapter_items(&markers, labels(), Some(1), frames);
         assert!(seek_only[1].current && !seek_only[0].current);
         for row in &seek_only {
-            assert!(!row.editable && !row.removable && !row.movable && !row.frame);
+            // A slot for the start frame, but nothing to rename, delete or move.
+            assert!(!row.editable && !row.removable && !row.movable && row.frame);
         }
         assert_eq!(seek_only[1].detail.as_str(), "0:30");
     }
