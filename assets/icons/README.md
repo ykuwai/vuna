@@ -17,3 +17,5 @@ The photo editor's icons are drawn by hand in the same style and licence: `crop.
 `playhead.svg` (the chapter row's "move to where the video is now": a marker on a line) is drawn by hand in the same style and licence.
 
 `tabs-top.svg` and `tabs-left.svg` (the tab bar menu's "tabs on top" and "tabs on the left") are drawn by hand in the same style and licence: the window frame of `slideshow.svg` with a filled band along its top or left edge.
+
+`movie-edit.svg` is Material Symbols Rounded 400 (`movie_edit`) from the same package. It is the video editor's entry (the button at the top right of a video and the "Edit" menu entry); `cut.svg` stays for the split tool inside the editor.

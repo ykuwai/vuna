@@ -57,6 +57,9 @@ pub struct Cache {
     pub panel_sig: Cell<u64>,
     /// Hash of the same-folder list and the playing video, for scrolling the panel to it.
     pub reveal_sig: Cell<u64>,
+    /// When the user asked the side panel for a shuffle: the next list that is the same videos
+    /// in another order fades in from the top instead of switching at once.
+    pub shuffle_cue: Cell<Option<std::time::Instant>>,
     /// Set while the user's own drag-and-drop reorder is applied: the list must not jump.
     pub reveal_quiet: Cell<bool>,
     /// Home data version last pushed to the UI, and the page it was pushed for.
@@ -141,7 +144,10 @@ fn sync_transport(
     let duration = st.duration();
     ui.set_has_media(app.has_media());
     let (has_prev, has_next) = app.sibling_ends();
-    ui.set_has_prev(has_prev);
+    let restarts =
+        vuna_core::previous_press(app.state().position) == vuna_core::PreviousPress::Restart;
+    ui.set_prev_restarts(restarts);
+    ui.set_has_prev(has_prev || restarts);
     ui.set_has_next(has_next);
     ui.global::<crate::PhotoState>()
         .set_active(app.photo_mode());
