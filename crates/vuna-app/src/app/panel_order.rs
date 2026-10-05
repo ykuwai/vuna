@@ -296,6 +296,7 @@ impl App {
         let Page::Folder(dir) = self.page.clone() else {
             return;
         };
+        tracing::debug!(target: "shuffle", dir = %dir.display(), "folder shuffle pressed");
         crate::shuffle::reshuffle(&dir);
         crate::prefs::update(&self.prefs, |p| {
             p.shuffle_on(&dir);
