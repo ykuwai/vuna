@@ -13,6 +13,10 @@ msgid "Mute"
 msgstr "ミュート"
 
 msgctxt "ControlBar"
+msgid "Stop the slideshow"
+msgstr "スライドショーを停止"
+
+msgctxt "ControlBar"
 msgid "Play"
 msgstr "再生"
 

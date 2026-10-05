@@ -26,7 +26,7 @@ pub enum PreviousPress {
 
 /// The effect of a "previous" press at `position` seconds. A position that is not a number or
 /// is negative counts as the start.
-pub fn previous_press(position: f64) -> PreviousPress {
+fn previous_press(position: f64) -> PreviousPress {
     if position.is_finite() && position > PREVIOUS_RESTART_AFTER {
         PreviousPress::Restart
     } else {

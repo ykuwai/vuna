@@ -29,6 +29,8 @@ export component ControlBar inherits Rectangle {
     in property <bool> subtitles-on;
     in property <bool> fullscreen;
     in property <bool> autoplay: true;
+    // A slideshow runs over this video (the photo viewer's bar): a button to stop it.
+    in property <bool> slideshow-running;
     in property <image> thumbnail;
     in property <bool> thumbnail-ready;
     in property <float> thumbnail-aspect: 16 / 9;
@@ -52,6 +54,7 @@ export component ControlBar inherits Rectangle {
     callback toggle-autoplay;
     callback toggle-subtitles;
     callback toggle-fullscreen;
+    callback stop-slideshow;
     // The up next or the chapter button (toggles that list) and the chapter beside the time
     // (shows the chapters).
     callback toggle-list(int);
@@ -299,6 +302,16 @@ export component ControlBar inherits Rectangle {
                         height: 2px;
                         border-radius: self.height / 2;
                         background: Theme.accent;
+                    }
+                }
+                if root.slideshow-running: IconButton {
+                    button-width: 48px;
+                    icon: Icons.stop;
+                    label: @tr("Stop the slideshow");
+                    key: KeyHints.photo-slideshow;
+                    clicked => {
+                        root.stop-slideshow();
+                        root.focus-keys();
                     }
                 }
                 IconButton {

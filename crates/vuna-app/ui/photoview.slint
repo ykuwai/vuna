@@ -997,6 +997,11 @@ component PhotoView inherits Rectangle {
         subtitles-on: OverlayVideo.subtitles-on;
         fullscreen: root.fullscreen;
         autoplay: OverlayVideo.autoplay;
+        slideshow-running: SlideshowState.phase != 0;
+        stop-slideshow => {
+            SlideshowState.menu-open = false;
+            SlideshowState.toggle();
+        }
         panel-open: PhotoState.panel-open;
         panel-tab: OverlayVideo.panel-tab;
         settings-open <=> OverlayVideo.settings-open;

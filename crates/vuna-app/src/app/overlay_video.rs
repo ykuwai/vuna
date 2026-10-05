@@ -52,6 +52,8 @@ pub(super) struct OverlayVideo {
     /// The video has shown a frame of its own: an end of file before that is the previous
     /// file's, not this one's.
     frame_seen: bool,
+    /// Whether the last press of the previous button restarted this video (as in a video tab).
+    previous: std::cell::RefCell<vuna_core::PreviousMemo>,
 }
 
 /// What the player has to do about the video on screen.
@@ -413,6 +415,7 @@ impl App {
                         awaiting: false,
                         carry: false,
                         frame_seen: false,
+                        previous: Default::default(),
                     });
                 }
                 Err(e) => {
@@ -529,7 +532,11 @@ impl App {
         // pause are not shown as this one's until its own first frame is there.
         let fresh = first;
         st.set_prev_restarts(
-            fresh && vuna_core::previous_press(s.position) == vuna_core::PreviousPress::Restart,
+            fresh
+                && ov.playing.as_deref().is_some_and(|p| {
+                    ov.previous.borrow().peek(p, s.position, Instant::now())
+                        == vuna_core::PreviousPress::Restart
+                }),
         );
         st.set_paused(fresh && ((s.paused && !ov.tab.scrubbing_while_playing()) || s.eof));
         // A file that would not open shows no time: the numbers are the previous file's.
@@ -594,6 +601,9 @@ impl App {
         if self.overlay_video_live()
             && let Some(ov) = &self.overlay_video
         {
+            if matches!(cmd, PlayerCommand::Seek(_)) {
+                ov.previous.borrow_mut().forget();
+            }
             let muted = ov.tab.state_is_current().then_some(ov.tab.state.muted);
             self.remember_overlay_audio(muted, &cmd);
             ov.tab.apply(cmd);
@@ -623,7 +633,7 @@ impl App {
             VideoKey::SubtitlesToggle => self.overlay_video_apply(PlayerCommand::ToggleSubtitle),
             VideoKey::SubtitleTrackNext => self.overlay_video_apply(PlayerCommand::CycleSubtitle),
             VideoKey::AudioTrackNext => self.overlay_video_apply(PlayerCommand::CycleAudio),
-            VideoKey::Previous => self.overlay_video_previous(),
+            VideoKey::Previous => self.overlay_video_previous_item(),
         }
         self.poke();
         true
@@ -646,23 +656,43 @@ impl App {
         self.overlay_video_apply(PlayerCommand::ToggleMute);
     }
 
-    /// The previous button and key on a video of the overlay, as in a video tab (see
-    /// `vuna_core::previous_press`): back to the start, or, near the start, the previous item.
+    /// The previous button on a video of the overlay, as in a video tab (see
+    /// `vuna_core::PreviousMemo`): back to the start, and a press soon after that on to the
+    /// previous item.
     pub fn overlay_video_previous(&mut self) {
-        if self.overlay_video_restarts() {
-            self.overlay_video_apply(PlayerCommand::Seek(SeekTarget::Absolute(0.0)));
-        } else {
-            self.photo_step(-1);
+        let Some(ov) = self.overlay_video.as_mut() else {
+            return;
+        };
+        let Some(video) = ov.playing.clone() else {
+            return;
+        };
+        let effect = ov
+            .previous
+            .borrow_mut()
+            .press(&video, ov.tab.state.position, Instant::now());
+        match effect {
+            vuna_core::PreviousPress::Restart => {
+                self.overlay_video_apply(PlayerCommand::Seek(SeekTarget::Absolute(0.0)));
+                // The restart is not a seek by the user: keep what `press` remembered.
+                if let Some(ov) = self.overlay_video.as_mut() {
+                    ov.previous
+                        .borrow_mut()
+                        .note_restart(&video, Instant::now());
+                }
+            }
+            vuna_core::PreviousPress::PreviousVideo => self.overlay_video_previous_item(),
         }
     }
 
-    /// The previous button would restart the video on screen.
-    fn overlay_video_restarts(&self) -> bool {
-        self.overlay_video_live()
-            && self.overlay_video.as_ref().is_some_and(|ov| {
-                vuna_core::previous_press(ov.tab.state.position)
-                    == vuna_core::PreviousPress::Restart
-            })
+    /// Shift+P: always the previous item of the sequence (the start of this video when there
+    /// is none before it).
+    pub fn overlay_video_previous_item(&mut self) {
+        if let Some(ov) = self.overlay_video.as_mut() {
+            ov.previous.borrow_mut().forget();
+        }
+        if !self.photo_step_moved(-1) {
+            self.overlay_video_apply(PlayerCommand::Seek(SeekTarget::Absolute(0.0)));
+        }
     }
 
     pub fn overlay_video_toggle_subtitles(&self) {
@@ -756,6 +786,7 @@ impl App {
             && let Some(ov) = &self.overlay_video
         {
             self.scrub.press();
+            ov.previous.borrow_mut().forget();
             ov.tab.scrub_begin(f64::from(fraction) * ov.tab.duration());
         }
     }
