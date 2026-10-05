@@ -16,7 +16,7 @@ use crate::codes::{PanelList, SettingsPage};
 use crate::keymap::{Action, Family, Scope};
 use crate::view;
 use crate::{PhotoState, Strings, VideoView as VideoState};
-use vuna_core::{PlayerCommand, PlayerState, SeekTarget, TrackKind};
+use vuna_core::{PlayerCommand, PlayerState, SeekTarget};
 
 /// How long a video must stay on screen before it starts to play while the sequence is moving
 /// fast.
@@ -197,17 +197,6 @@ pub(super) fn after_end(
     }
 }
 
-/// A model of the window's global brought up to `rows` in place (see `view::model_for`).
-fn set_rows<T: Clone + PartialEq + 'static>(
-    current: slint::ModelRc<T>,
-    rows: Vec<T>,
-    set: impl FnOnce(slint::ModelRc<T>),
-) {
-    if let Some(model) = view::model_for(current, rows) {
-        set(model);
-    }
-}
-
 /// The bar of a video that is not playing (yet): nothing of the one before is left on it.
 fn clear_bar(st: &VideoState<'_>) {
     st.set_progress(0.0);
@@ -217,8 +206,8 @@ fn clear_bar(st: &VideoState<'_>) {
     st.set_has_subtitles(false);
     st.set_subtitles_on(false);
     st.set_settings_open(false);
-    set_rows(st.get_chapters(), Vec::new(), |m| st.set_chapters(m));
-    set_rows(
+    view::set_rows(st.get_chapters(), Vec::new(), |m| st.set_chapters(m));
+    view::set_rows(
         st.get_segments(),
         vec![crate::Segment {
             end: 1.0,
@@ -625,19 +614,11 @@ impl App {
             st.set_fail_kind(0);
             return;
         };
-        match &ov.tab.failure {
-            Some((path, kind)) => {
-                st.set_fail_name(crate::folder::file_name(path).into());
-                st.set_fail_kind(kind.code());
-            }
-            None => st.set_fail_kind(0),
-        }
         let current = ov.tab.state_is_current() && ov.tab.state.duration() > 0.0;
         if current && ov.first_position.is_none() {
             ov.first_position = Some(ov.tab.state.position);
         }
         let s = &ov.tab.state;
-        let d = s.duration();
         st.set_live(true);
         // The poster stays until mpv has shown a frame of its own (the position moves on with the
         // first one), else the texture still holds the last video's picture or nothing.
@@ -655,28 +636,11 @@ impl App {
         // The state describes the file before for a moment: its position, its end and its
         // pause are not shown as this one's until its own first frame is there.
         let fresh = first;
-        st.set_prev_restarts(
-            fresh
-                && ov.playing.as_deref().is_some_and(|p| {
-                    ov.previous.borrow().peek(p, s.position, Instant::now())
-                        == vuna_core::PreviousPress::Restart
-                }),
-        );
-        st.set_paused(fresh && ((s.paused && !ov.tab.scrubbing_while_playing()) || s.eof));
-        // A file that would not open shows no time: the numbers are the previous file's.
-        let (position, duration) = if ov.tab.failure.is_some() || !fresh {
-            (0.0, 0.0)
-        } else {
-            (s.position, d)
-        };
-        st.set_progress(if duration > 0.0 {
-            (position / duration).clamp(0.0, 1.0) as f32
-        } else {
-            0.0
-        });
-        st.set_time_text(format!("{} / {}", Clock(position), Clock(duration)).into());
-        st.set_volume(s.volume as f32);
-        st.set_muted(s.muted);
+        let prev_restarts = fresh
+            && ov.playing.as_deref().is_some_and(|p| {
+                ov.previous.borrow().peek(p, s.position, Instant::now())
+                    == vuna_core::PreviousPress::Restart
+            });
 
         // What the bar and its menus say. The state describes another file for a moment after a
         // new one is chosen: it is not read from then.
@@ -694,25 +658,20 @@ impl App {
         let strings = ui.global::<Strings>();
         let markers = crate::tab::chapter_markers(&described.chapters, library);
         let labels = crate::tab::marker_labels(&markers, &strings.get_chapter());
-        let subs_on =
-            described.selected(TrackKind::Subtitle).is_some() && described.subtitle_visible;
-        st.set_chapter_title(
-            view::marker_title(&markers, &labels, described.position)
-                .unwrap_or_default()
-                .into(),
-        );
-        st.set_loop_file(ov.tab.sync.looping);
-        st.set_has_subtitles(described.tracks_of(TrackKind::Subtitle).next().is_some());
-        st.set_subtitles_on(subs_on);
-        set_rows(
-            st.get_segments(),
-            view::segments(described.duration(), &markers),
-            |m| st.set_segments(m),
-        );
-        set_rows(
-            st.get_favorite_marks(),
-            view::favorite_marks(described.duration(), favorites),
-            |m| st.set_favorite_marks(m),
+        view::publish_video(
+            &ui,
+            &strings,
+            autoplay,
+            &view::Shown {
+                tab: &ov.tab,
+                described,
+                markers: &markers,
+                labels: &labels,
+                favorites,
+                fresh,
+                prev_restarts,
+                ends: None,
+            },
         );
         let playing_at = view::current_marker(&markers, described.position);
         // The start frames of the chapters are made while the list is on show, as in a tab.
@@ -730,23 +689,7 @@ impl App {
         let order: Option<Vec<usize>> = listed.then(|| (0..wanted.len()).collect());
         let frames = ov.tab.chapter_frames(&wanted, order.as_deref());
         let rows = view::chapter_items(&markers, labels, playing_at, frames);
-        set_rows(st.get_chapters(), rows, |m| st.set_chapters(m));
-        let menu = view::settings_menu(
-            described,
-            &strings,
-            crate::app::ui_is_japanese(&ui),
-            subs_on,
-        );
-        st.set_speed_value(menu.speed_value.into());
-        st.set_audio_value(menu.audio_value.into());
-        st.set_subtitle_value(menu.subtitle_value.into());
-        set_rows(st.get_speed_items(), menu.speeds, |m| st.set_speed_items(m));
-        set_rows(st.get_audio_items(), menu.audio_items, |m| {
-            st.set_audio_items(m)
-        });
-        set_rows(st.get_subtitle_items(), menu.subtitle_items, |m| {
-            st.set_subtitle_items(m)
-        });
+        view::set_rows(st.get_chapters(), rows, |m| st.set_chapters(m));
     }
 
     fn overlay_video_apply(&self, cmd: PlayerCommand) {
@@ -872,11 +815,6 @@ impl App {
             p.set_stop_at_end(stop && !on);
         }
         self.poke();
-    }
-
-    /// The autoplay switch of the bar is the setting of the video tab's (every window follows).
-    pub fn overlay_video_toggle_autoplay(&mut self) {
-        self.set_autoplay(!self.autoplay_on());
     }
 
     /// An item of the gear menu: the same commands as in the video tab's.

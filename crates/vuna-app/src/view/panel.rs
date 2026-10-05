@@ -2,7 +2,7 @@
 //! and the speed, audio and subtitle choices.
 
 use super::tracks::track_names;
-use super::{cached_image, current_marker, set_model, sig};
+use super::{cached_image, current_marker, set_model, set_rows, sig};
 use crate::app::App;
 use crate::chapter_thumbs::Wanted;
 use crate::codes::{PanelList, SettingsPage};
@@ -256,6 +256,9 @@ pub(super) fn sync_chapters(
     strings: &Strings<'_>,
     markers: &[Marker],
     labels: Vec<String>,
+    // The rows go to the chapter list of the video in front, which is the tab's unless a page
+    // layer plays one.
+    publish: bool,
 ) {
     // One list: the chapters, each with the favorite scenes in its range under it. Start frames
     // are made in the background for `wanted` (the chapters, then the favorite scenes), the rows
@@ -352,12 +355,10 @@ pub(super) fn sync_chapters(
             }
         })
         .collect();
-    set_model(
-        ui,
-        AppWindow::get_panel_chapters,
-        AppWindow::set_panel_chapters,
-        items,
-    );
+    if publish {
+        let video = ui.global::<crate::VideoView>();
+        set_rows(video.get_chapters(), items, |m| video.set_chapters(m));
+    }
 
     // Scene scan progress in the chapter panel
     let status = app.scene_status(&strings.get_scanning());
@@ -436,37 +437,6 @@ pub(crate) fn settings_menu(
         subtitle_value,
         subtitle_items,
     }
-}
-
-/// The settings menu: speed, audio and subtitle tracks.
-pub(super) fn sync_settings_menu(
-    ui: &AppWindow,
-    st: &PlayerState,
-    strings: &Strings<'_>,
-    subs_on: bool,
-) {
-    let menu = settings_menu(st, strings, crate::app::ui_is_japanese(ui), subs_on);
-    ui.set_speed_value(menu.speed_value.into());
-    set_model(
-        ui,
-        AppWindow::get_speed_items,
-        AppWindow::set_speed_items,
-        menu.speeds,
-    );
-    ui.set_audio_value(menu.audio_value.into());
-    set_model(
-        ui,
-        AppWindow::get_audio_items,
-        AppWindow::set_audio_items,
-        menu.audio_items,
-    );
-    ui.set_subtitle_value(menu.subtitle_value.into());
-    set_model(
-        ui,
-        AppWindow::get_subtitle_items,
-        AppWindow::set_subtitle_items,
-        menu.subtitle_items,
-    );
 }
 
 /// What a pick in the settings menu does to the player: the commands for item `index` of

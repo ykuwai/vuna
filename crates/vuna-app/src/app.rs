@@ -1120,7 +1120,7 @@ impl App {
         ui.set_has_media(self.has_media());
         ui.global::<crate::PhotoState>()
             .set_active(self.photo_mode());
-        ui.set_thumbnail_ready(false);
+        ui.global::<crate::VideoView>().set_thumbnail_ready(false);
         self.reapply_subtitle_lift();
         self.mark_shown();
         self.sync();

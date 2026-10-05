@@ -2,7 +2,7 @@
 //! the buttons of its arrows and bar. Each one forwards to a method of `App` (`app/photo_view.rs`).
 
 use crate::app::App;
-use crate::{AppWindow, FileManager, PhotoInfoState, PhotoState, SlideshowState, VideoActions};
+use crate::{AppWindow, FileManager, PhotoInfoState, PhotoState, SlideshowState};
 use slint::ComponentHandle;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -57,48 +57,6 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     app.borrow().photo_panel_publish_width();
     ui.global::<FileManager>()
         .set_os(crate::file_manager::os_code());
-
-    // The video playing in the page layer.
-    let ov = ui.global::<VideoActions>();
-    on_ref!(app, ov.on_toggle_pause, |a| a.overlay_video_toggle());
-    on_ref!(app, ov.on_toggle_mute, |a| a.overlay_video_mute());
-    on_ref!(app, ov.on_reveal_failed, |a| a
-        .overlay_video_reveal_failed());
-    on_ref!(app, ov.on_set_volume, |a, v| a
-        .overlay_video_set_volume(f64::from(v)));
-    on_ref!(app, ov.on_toggle_subtitles, |a| a
-        .overlay_video_toggle_subtitles());
-    on!(app, ov.on_previous, |a| a.overlay_video_previous());
-    on!(app, ov.on_next, |a| a.photo_step(1));
-    on!(app, ov.on_toggle_fullscreen, |a| a.toggle_fullscreen());
-    on!(app, ov.on_toggle_loop, |a| a.overlay_video_toggle_loop());
-    on!(app, ov.on_toggle_autoplay, |a| a
-        .overlay_video_toggle_autoplay());
-    on_ref!(app, ov.on_settings_pick, |a, page, index| a
-        .overlay_video_settings_pick(page, index));
-    on!(app, ov.on_toggle_list, |a, tab| a
-        .overlay_video_toggle_list(tab));
-    on!(app, ov.on_open_list, |a, tab| a
-        .overlay_video_open_list(tab));
-    on_ref!(app, ov.on_pick_chapter, |a, index| a
-        .overlay_video_pick_chapter(index));
-    on!(app, ov.on_seek_hover, |a, p| a.overlay_video_seek_hover(p));
-    on!(app, ov.on_scrub_press, |a, p| a
-        .overlay_video_scrub_press(p));
-    on!(app, ov.on_scrub, |a, p| a.overlay_video_scrub(p));
-    on!(app, ov.on_commit_seek, |a, p| a.overlay_video_commit(p));
-    let weak = app.clone();
-    ov.on_describe_position(move |p| match weak.try_borrow() {
-        Ok(a) => a.overlay_video_describe(p),
-        Err(_) => slint::SharedString::new(),
-    });
-    on!(app, ov.on_jump_favorite, |a, i| a
-        .overlay_video_jump_favorite(i.max(0) as usize));
-    let weak = app.clone();
-    ov.on_describe_favorite(move |i| match weak.try_borrow() {
-        Ok(a) => a.overlay_video_describe_favorite(i.max(0) as usize),
-        Err(_) => slint::SharedString::new(),
-    });
 
     // The info panel (I5).
     let info = ui.global::<PhotoInfoState>();

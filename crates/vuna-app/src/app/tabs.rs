@@ -229,7 +229,7 @@ impl App {
             self.toggle_fullscreen();
         }
         ui.set_panel_open(false);
-        ui.set_settings_open(false);
+        ui.global::<crate::VideoView>().set_settings_open(false);
         self.refresh_history();
         self.sync();
     }

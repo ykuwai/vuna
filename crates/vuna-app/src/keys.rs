@@ -578,8 +578,8 @@ fn escape(app: &mut App) -> bool {
             Escape::CloseTab => app.close_front_tab(),
             Escape::Pass => unreachable!("viewer_escape filters Pass"),
         }
-    } else if ui.get_settings_open() && over_video {
-        ui.set_settings_open(false);
+    } else if ui.global::<crate::VideoView>().get_settings_open() && over_video {
+        ui.global::<crate::VideoView>().set_settings_open(false);
     } else if over_video && app.video_edit_escape() {
         // The video editor: its export sheet, then the editor itself.
     } else if ui.get_video_sidebar_open() && over_video {

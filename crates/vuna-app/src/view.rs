@@ -13,6 +13,8 @@ pub(crate) mod return_focus;
 pub(crate) mod shuffle_fade;
 pub(crate) mod tabs;
 mod tracks;
+mod video;
+pub(crate) use video::{Shown, publish_video};
 
 use crate::app::App;
 use crate::tab::{Marker, Tab};
@@ -21,7 +23,7 @@ use slint::ComponentHandle;
 use slint::{ModelRc, VecModel};
 use std::cell::{Cell, RefCell};
 use std::path::{Path, PathBuf};
-use vuna_core::{Clock, PlayerState, TrackKind};
+use vuna_core::Clock;
 
 /// Slint images made from files, kept so a list rebuilt from the same thumbnails doesn't
 /// decode them again. A bounded one (about half a megabyte each): a machine short of memory
@@ -104,18 +106,31 @@ pub fn sync(app: &App) {
     // Chapters: the time text, the chapter list and the seek bar all read them.
     let markers = app.tab().markers();
     let labels = crate::tab::marker_labels(&markers, &strings.get_chapter());
-    let subs_on = st.selected(TrackKind::Subtitle).is_some() && st.subtitle_visible;
 
-    sync_transport(
-        app,
-        &ui,
-        st,
-        marker_title(&markers, &labels, st.position),
-        subs_on,
-    );
+    sync_window(app, &ui);
+    // A video in a page layer is published by the layer itself while it is up (the tab in front
+    // is then the page's own, with nothing playing).
+    let page = page_layer_up(&ui);
+    if !page {
+        let tab = app.tab();
+        video::publish_video(
+            &ui,
+            &strings,
+            app.autoplay_on(),
+            &video::Shown {
+                tab,
+                described: st,
+                markers: &markers,
+                labels: &labels,
+                favorites: &tab.favorite_scenes,
+                fresh: true,
+                prev_restarts: app.previous_would_restart(),
+                ends: Some(app.sibling_ends()),
+            },
+        );
+    }
     panel::sync_side_panel(app, &ui);
-    panel::sync_chapters(app, &ui, st, &strings, &markers, labels);
-    panel::sync_settings_menu(&ui, st, &strings, subs_on);
+    panel::sync_chapters(app, &ui, st, &strings, &markers, labels, !page);
 
     home_page::sync_history(app);
     photo_grid::sync_photos(app);
@@ -124,69 +139,20 @@ pub fn sync(app: &App) {
     home_page::sync_tree(app);
     devices::sync_devices(app);
     devices::sync_page_device(app);
-
-    set_model(
-        &ui,
-        AppWindow::get_segments,
-        AppWindow::set_segments,
-        segments(st.duration(), &markers),
-    );
-    set_model(
-        &ui,
-        AppWindow::get_favorite_marks,
-        AppWindow::set_favorite_marks,
-        favorite_marks(st.duration(), &app.tab().favorite_scenes),
-    );
 }
 
-/// The seek bar's texts and switches: position, volume, subtitles, the window title.
-fn sync_transport(
-    app: &App,
-    ui: &AppWindow,
-    st: &PlayerState,
-    chapter: Option<String>,
-    subs_on: bool,
-) {
-    let duration = st.duration();
+/// A page layer (the photo viewer over a page) is up, and so a video it plays is the video in
+/// front.
+pub(crate) fn page_layer_up(ui: &AppWindow) -> bool {
+    ui.global::<crate::PhotoState>().get_overlay()
+}
+
+/// What the window shows of the tab in front besides the video's own bar: whether a video is
+/// there and the window's title.
+fn sync_window(app: &App, ui: &AppWindow) {
     ui.set_has_media(app.has_media());
-    let (has_prev, has_next) = app.sibling_ends();
-    let restarts = app.previous_would_restart();
-    ui.set_prev_restarts(restarts);
-    ui.set_loop_file(app.tab().sync.looping);
-    ui.set_has_prev(has_prev || restarts);
-    ui.set_has_next(has_next);
     ui.global::<crate::PhotoState>()
         .set_active(app.photo_mode());
-    let (loop_a, loop_b) = app.tab().sync.ab.fractions(duration);
-    ui.set_loop_a(loop_a.unwrap_or(-1.0));
-    ui.set_loop_b(loop_b.unwrap_or(-1.0));
-    let failure = ui.global::<crate::VideoFailure>();
-    match &app.tab().failure {
-        Some((path, kind)) => {
-            failure.set_file_name(crate::folder::file_name(path).into());
-            failure.set_kind(kind.code());
-        }
-        None => failure.set_kind(0),
-    }
-
-    ui.set_paused((st.paused && !app.tab().scrubbing_while_playing()) || st.eof);
-    // A file that would not open shows no time: the numbers are the previous file's.
-    let (position, duration) = if app.tab().failure.is_some() {
-        (0.0, 0.0)
-    } else {
-        (st.position, duration)
-    };
-    ui.set_progress(if duration > 0.0 {
-        (position / duration).clamp(0.0, 1.0) as f32
-    } else {
-        0.0
-    });
-    ui.set_time_text(format!("{} / {}", Clock(position), Clock(duration)).into());
-    ui.set_chapter_title(chapter.unwrap_or_default().into());
-    ui.set_volume(st.volume as f32);
-    ui.set_muted(st.muted);
-    ui.set_has_subtitles(st.tracks_of(TrackKind::Subtitle).next().is_some());
-    ui.set_subtitles_on(subs_on);
     // Window title follows the visible tab (Home shows just "vuna").
     let title = if app.showing_home || !app.tab().loaded {
         String::new()
@@ -322,6 +288,18 @@ pub(crate) fn model_for<T: Clone + PartialEq + 'static>(
     }
 }
 
+/// [`model_for`] for a model that sits in a global: `current` is brought up to `rows` in place, and
+/// `set` is given the new model when it is not one of ours yet.
+pub(crate) fn set_rows<T: Clone + PartialEq + 'static>(
+    current: ModelRc<T>,
+    rows: Vec<T>,
+    set: impl FnOnce(ModelRc<T>),
+) {
+    if let Some(model) = model_for(current, rows) {
+        set(model);
+    }
+}
+
 /// Things moved under a pointer that did not (tiles that glided, blocks built as the page
 /// scrolled): Slint only looks at what is under the pointer when it moves, so what left it would
 /// keep its hover. Replays where the pointer is, once the app is free again (what the pointer is
@@ -355,6 +333,7 @@ pub(crate) fn update_rows<T: Clone + PartialEq + 'static>(model: &VecModel<T>, r
 #[cfg(test)]
 mod tests {
     use super::*;
+    use vuna_core::{PlayerState, TrackKind};
 
     fn marker(time: f64, bookmark: Option<i64>, implicit: bool) -> Marker {
         Marker {

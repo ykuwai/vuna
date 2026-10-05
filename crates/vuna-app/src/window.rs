@@ -36,6 +36,7 @@ mod photoview;
 mod prefs;
 mod shortcuts;
 mod video;
+mod videoactions;
 
 use crate::app::App;
 use crate::windows::{Entry, Shared, WindowId};
@@ -72,6 +73,7 @@ pub fn build(
     let controls_timer = events::controls_timer(&app);
     callbacks::wire(&ui, &app);
     photoview::wire(&ui, &app);
+    videoactions::wire(&ui, &app);
     crate::edit_host::wire_video_edit(&ui, &app);
     crate::edit_host::wire_photo_edit(&ui, &app);
     events::title_bar(&ui, id);

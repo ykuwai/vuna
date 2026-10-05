@@ -6,8 +6,9 @@ import { Icons } from "icons.slint";
 import { ClickArea } from "buttons.slint";
 import { Segment } from "seekbar.slint";
 import { SidePanel } from "panel.slint";
+import { VideoView, VideoActions, VideoStage, VideoControls } from "videoview.slint";
 import { PanelItem } from "panelrow.slint";
-import { SettingsMenu, MenuItem } from "settings.slint";
+import { MenuItem } from "settings.slint";
 import { StartScreen } from "start.slint";
 import { RecentItem, FolderSection, SidebarDevice, SidebarFolder, FolderTile, Crumb, PhotoSlot } from "types.slint";
 import { TitleBar } from "titlebar.slint";
@@ -29,12 +30,10 @@ import { FilterState, FolderOpt } from "filterstate.slint";
 import { Strings } from "strings.slint";
 import { MenuStrings } from "menustrings.slint";
 import { Preferences, AccentChoice } from "prefs.slint";
-import { AmbientGlow } from "ambient.slint";
 import { TipState, TipLayer, KeyHints } from "tip.slint";
 import { ClickIntent, ListFocus } from "intent.slint";
 import { TabCard, TabCardLayer } from "tabcard.slint";
 import { DupeState, DupeGroupItem, DupeCopyItem } from "duplicates.slint";
-import { ControlBar } from "controlbar.slint";
 import { DropOverlay } from "dropoverlay.slint";
 import { Toasts } from "toasts.slint";
 import { PhotoViewer, PhotoState, PhotoRow } from "photoview.slint";
@@ -53,8 +52,6 @@ export { AppMenuRow, DupeState, DupeGroupItem, DupeCopyItem, ClickIntent, ListFo
 import { Features } from "features.slint";
 export { Features } from "features.slint";
 export { VideoView, VideoActions } from "videoview.slint";
-import { VideoFailure, VideoFailureCard } from "videofailure.slint";
-export { VideoFailure } from "videofailure.slint";
 import { SavedFrame, SavedFrameNote } from "framesaved.slint";
 import { BlockArea } from "blocker.slint";
 export { SavedFrame, FrameOptions } from "framesaved.slint";
@@ -97,21 +94,6 @@ export component AppWindow inherits Window {
     in property <image> ambient-frame;
     in property <float> ambient-aspect;   // picture width / height while bars are lit, else 0
     in property <string> media-title;
-    in property <bool> paused: true;
-    in property <float> progress;          // 0..1
-    in property <string> time-text;        // "0:26 / 1:00"
-    in property <string> chapter-title;    // current chapter, may be empty
-    in property <[Segment]> segments: [{ start: 0, end: 1 }];
-    in property <[float]> favorite-marks;    // favorite scenes on the seek bar, 0..1
-    in property <float> loop-a: -1;          // the A-B repeat on the seek bar, 0..1 (-1 not set)
-    in property <float> loop-b: -1;
-    in property <float> volume: 100;
-    in property <bool> muted;
-    in property <bool> has-subtitles;
-    in property <bool> has-prev;
-    in property <bool> prev-restarts;
-    in property <bool> has-next;
-    in property <bool> subtitles-on;
     in property <bool> fullscreen;
     in property <bool> is-maximized;
     in property <[TabItem]> tab-items;
@@ -148,9 +130,6 @@ export component AppWindow inherits Window {
     // A drop from another app over the sidebar: its rows have had a moment to see where.
     callback drop-settled;
     in property <[string]> drop-folders;    // names of the folders a drop would add
-    in property <image> thumbnail;
-    in property <bool> thumbnail-ready;
-    in property <float> thumbnail-aspect: 16 / 9;
     // Center "bezel" feedback after a shortcut
     in property <image> bezel-icon;
     in property <string> bezel-text;
@@ -179,7 +158,6 @@ export component AppWindow inherits Window {
     // list should scroll to it again (the video or the list changed).
     in property <int> panel-current: -1;
     in property <int> panel-reveal;
-    in property <[PanelItem]> panel-chapters;
     // What the chapter list shows: 0 chapters with their favorite scenes, 1 chapters, 2 favorite scenes.
     in-out property <int> panel-marks-view;
     callback panel-marks-view-changed;
@@ -367,7 +345,7 @@ export component AppWindow inherits Window {
     // After a window state change the system may have moved the focus away and back: the keys
     // go to the player again, unless a text field or a menu is in use.
     public function refocus-keys() {
-        if !titlebar.search-active && !PaletteState.open && CardEdit.path == "" && root.panel-edit-index < 0 && !FilterState.open && !FilterState.sort-open && !FilterState.folder-sort-open && !root.menu-open && !root.settings-open {
+        if !titlebar.search-active && !PaletteState.open && CardEdit.path == "" && root.panel-edit-index < 0 && !FilterState.open && !FilterState.sort-open && !FilterState.folder-sort-open && !root.menu-open && !VideoView.settings-open {
             keys.focus();
         }
     }
@@ -385,7 +363,7 @@ export component AppWindow inherits Window {
         root.history-open = false;
         root.app-menu-open = false;
         root.menu-open = false;
-        root.settings-open = false;
+        VideoView.settings-open = false;
     }
     // A press of the pointer at (x, y) of the window, before the window handles it: outside the
     // search box and its suggestions the box lets go of the keyboard (the page, the sidebar, the
@@ -417,15 +395,6 @@ export component AppWindow inherits Window {
     callback open-subfolder(int);
     // "claude mcp add ..." for connecting an AI assistant (or why the server isn't running)
     in property <string> mcp-command;
-    // Settings menu
-    in-out property <bool> settings-open;
-    in-out property <int> settings-page;
-    in property <string> speed-value;
-    in property <string> audio-value;
-    in property <string> subtitle-value;
-    in property <[MenuItem]> speed-items;
-    in property <[MenuItem]> audio-items;
-    in property <[MenuItem]> subtitle-items;
 
     // Side panel geometry: the video and its controls use the width left of the panel.
     // Its width is dragged by its left edge and remembered (settings.json); `panel-size` is what
@@ -505,15 +474,12 @@ export component AppWindow inherits Window {
     out property <length> edit-inset: VideoEditState.open && root.has-media && !root.photo-mode ? clamp(root.edit-band, 150px, root.edit-band-most) : 0px;
 
     // ---- to Rust ----
-    out property <bool> pointer-over-controls: control-bar.hovered || root.settings-open || corner-pill.hovered || (root.photo-mode && photo-view.hovered) || (PhotoState.overlay && overlay-view.hovered);
-    out property <bool> scrubbing: control-bar.scrubbing;
+    out property <bool> pointer-over-controls: video-controls.hovered || VideoView.settings-open || corner-pill.hovered || (root.photo-mode && photo-view.hovered) || (PhotoState.overlay && overlay-view.hovered);
+    out property <bool> scrubbing: video-controls.scrubbing;
 
     callback key(string, bool, bool, bool, bool) -> bool; // text, ctrl, shift, alt, meta
     callback sync-tick <=> side-panel.rows-moved;
     callback open-queue-ready;
-    callback toggle-pause <=> control-bar.toggle-pause;
-    callback prev-video <=> control-bar.prev-video;
-    callback next-video <=> control-bar.next-video;
     // Settings (appearance, AI assistants)
     in-out property <bool> prefs-open;
     // The category on show in Settings (its id; Rust sets it from settings.json, and opens
@@ -597,12 +563,8 @@ export component AppWindow inherits Window {
     callback window-toggle-maximize <=> titlebar.toggle-maximize;
     callback window-close <=> titlebar.close;
     callback window-resize(int);
-    callback video-clicked <=> control-bar.video-clicked;
-    callback toggle-fullscreen <=> control-bar.toggle-fullscreen;
+    callback video-clicked;
     callback toggle-edit;
-    callback toggle-mute <=> control-bar.toggle-mute;
-    callback toggle-subtitles <=> control-bar.toggle-subtitles;
-    callback set-volume <=> control-bar.set-volume;
     callback open-file;
     callback panel-pick(int, int);
     callback open-recent(int);
@@ -622,42 +584,6 @@ export component AppWindow inherits Window {
     callback open-page-video(int);
     callback save-page-folder;
     callback clear-history;
-    callback settings-pick(int, int);
-    in property <bool> loop-file;
-    callback toggle-loop;
-    callback seek-hover <=> control-bar.seek-hover;
-    callback scrub-press <=> control-bar.scrub-press;
-    callback scrub <=> control-bar.scrub;
-    callback commit-seek <=> control-bar.commit-seek;
-    pure callback describe-position <=> control-bar.describe-position;
-    pure callback describe-favorite <=> control-bar.describe-favorite;
-    callback jump-favorite <=> control-bar.jump-favorite;
-
-    // The video, when rendered offscreen (the default; VUNA_DIRECT=1 turns it off): an ordinary
-    // image in the layout, drawn 1:1 (mpv already scaled it to exactly this size). The texture
-    // can be larger than the video (it is not re-created on every step of a resize): mpv draws
-    // into its top-left corner, this many device pixels, computed the same way as in Rust
-    // (window.rs).
-    if root.fbo-mode && root.has-media && !root.photo-mode: Image {
-        x: root.left-shown;
-        y: root.top-inset;
-        width: root.video-shown-width;
-        height: root.height - root.top-inset - root.edit-inset;
-        source: root.video-frame;
-        source-clip-width: min(root.video-frame.width, max(1, round(root.video-shown-width / 1phx)));
-        source-clip-height: min(root.video-frame.height, max(1, round(root.height / 1phx) - round(root.top-inset / 1phx) - round(root.edit-inset / 1phx)));
-        image-fit: fill;
-    }
-    // Ambient glow: over the black bars of the picture, under every control.
-    if root.fbo-mode && root.has-media && !root.photo-mode: AmbientGlow {
-        x: root.left-shown;
-        y: root.top-inset;
-        width: root.video-shown-width;
-        height: root.height - root.top-inset - root.edit-inset;
-        frame: root.ambient-frame;
-        aspect: root.ambient-aspect;
-        active: root.ambient-mode && !root.fullscreen;
-    }
 
     keys := FocusScope {
         // The photo editor's 比較 lasts while its key is held.
@@ -702,20 +628,31 @@ export component AppWindow inherits Window {
         }
     }
 
-    // ---- a video that could not be opened: over the video's place, under the controls ----
-    if root.has-media && !root.photo-mode && VideoFailure.kind != 0: VideoFailureCard {
+    // ---- the video: its picture, and the card of one that could not be opened. Over the
+    // video's place, under the controls ----
+    //
+    // The video, when rendered offscreen (the default; VUNA_DIRECT=1 turns it off): an ordinary
+    // image in the layout, drawn 1:1 (mpv already scaled it to exactly this size). The texture
+    // can be larger than the video (it is not re-created on every step of a resize): mpv draws
+    // into its top-left corner, this many device pixels, computed the same way as in Rust
+    // (window.rs).
+    video-stage := VideoStage {
         x: root.left-shown;
         y: root.top-inset;
         width: root.video-shown-width;
         height: root.height - root.top-inset - root.edit-inset;
-        kind: VideoFailure.kind;
-        file-name: VideoFailure.file-name;
-        reveal => {
-            VideoFailure.reveal();
+        shown: root.has-media && !root.photo-mode;
+        drawn: root.fbo-mode && root.has-media && !root.photo-mode;
+        frame: root.video-frame;
+        clip-width: max(1, round(root.video-shown-width / 1phx));
+        clip-height: max(1, round(root.height / 1phx) - round(root.top-inset / 1phx) - round(root.edit-inset / 1phx));
+        // Ambient glow: over the black bars of the picture, under every control.
+        ambient: root.fbo-mode && root.has-media && !root.photo-mode;
+        ambient-frame: root.ambient-frame;
+        ambient-aspect: root.ambient-aspect;
+        ambient-active: root.ambient-mode && !root.fullscreen;
+        focus-keys => {
             keys.focus();
-        }
-        close-tab => {
-            VideoFailure.close-tab();
         }
     }
 
@@ -951,41 +888,24 @@ export component AppWindow inherits Window {
     }
 
     // ---- bottom controls ----
-    control-bar := ControlBar {
-        visible: root.has-media && !root.photo-mode;
+    video-controls := VideoControls {
         x: root.left-shown;
+        y: 0;
         width: root.width - root.left-shown - root.panel-shown;
-        y: parent.height - self.height - root.edit-inset;
+        height: root.height - root.edit-inset;
+        active: root.has-media && !root.photo-mode;
+        bar-visible: root.has-media && !root.photo-mode;
         controls-visible: root.controls-visible;
-        paused: root.paused;
-        has-prev: root.has-prev;
-        prev-restarts: root.prev-restarts;
-        has-next: root.has-next;
-        progress: root.progress;
-        time-text: root.time-text;
-        chapter-title: root.chapter-title;
-        segments: root.segments;
-        favorite-marks: root.favorite-marks;
-        loop-a: root.loop-a;
-        loop-b: root.loop-b;
-        volume: root.volume;
-        muted: root.muted;
-        has-subtitles: root.has-subtitles;
-        subtitles-on: root.subtitles-on;
+        has-prev: VideoView.has-prev;
+        has-next: VideoView.has-next;
         fullscreen: root.fullscreen;
-        autoplay: root.autoplay;
-        thumbnail: root.thumbnail;
-        thumbnail-ready: root.thumbnail-ready;
-        thumbnail-aspect: root.thumbnail-aspect;
         panel-open: root.panel-open;
         panel-tab: root.panel-tab;
-        settings-open <=> root.settings-open;
-        settings-page <=> root.settings-page;
         focus-keys => {
             keys.focus();
         }
-        toggle-autoplay => {
-            root.toggle-autoplay();
+        video-clicked => {
+            root.video-clicked();
         }
         toggle-list(tab) => {
             if root.panel-open && root.panel-tab == tab {
@@ -1071,7 +991,7 @@ export component AppWindow inherits Window {
         ghost-gen: root.panel-ghost-gen;
         current-row: root.panel-current;
         reveal: root.panel-reveal;
-        chapters: root.panel-chapters;
+        chapters: VideoView.chapters;
         marks-view: root.panel-marks-view;
         queue: root.panel-queue;
         marks-view-picked(view) => {
@@ -1089,29 +1009,6 @@ export component AppWindow inherits Window {
         }
         menu(mode, i, x, y) => {
             root.menu-request("panel", mode, i, x, y);
-        }
-    }
-
-    // ---- settings menu ----
-    SettingsMenu {
-        x: root.width - root.panel-shown - self.width - 12px;
-        y: root.height - self.height - 64px - root.edit-inset;
-        open: root.settings-open && root.has-media && !root.photo-mode;
-        page <=> root.settings-page;
-        speed-value: root.speed-value;
-        audio-value: root.audio-value;
-        subtitle-value: root.subtitle-value;
-        speeds: root.speed-items;
-        audio-tracks: root.audio-items;
-        subtitle-tracks: root.subtitle-items;
-        loop-file: root.loop-file;
-        toggle-loop => {
-            root.toggle-loop();
-            keys.focus();
-        }
-        pick(page, index) => {
-            root.settings-pick(page, index);
-            keys.focus();
         }
     }
 
@@ -1797,7 +1694,7 @@ export component AppWindow inherits Window {
     TipLayer {
         width: root.width;
         height: root.height;
-        blocked: root.menu-open || PaletteState.open || VideoDrag.active || WindowResize.active || control-bar.scrubbing || (root.has-media && !root.controls-visible);
+        blocked: root.menu-open || PaletteState.open || VideoDrag.active || WindowResize.active || video-controls.scrubbing || (root.has-media && !root.controls-visible);
     }
     // ---- the card under a tab pointed at (D-058): no card while something else has the pointer ----
     TabCardLayer {

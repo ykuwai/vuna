@@ -2,14 +2,14 @@
 //! menus. Each one forwards to a method of `App`.
 
 use crate::app::{self, App};
-use crate::codes::{PanelList, Section, SettingsPage, idx};
+use crate::codes::{PanelList, Section, idx};
 use crate::sync::MutexExt;
 use crate::{
-    AppWindow, CardEdit, PaletteState, PreviewState, Strings, TabCard, TabDrag, VideoDrag, home,
-    keys, pointer, tabdrag, tabdrive, windows,
+    AppWindow, CardEdit, PaletteState, PreviewState, Strings, TabCard, TabDrag, VideoDrag,
+    VideoView, home, keys, pointer, tabdrag, tabdrive, windows,
 };
+use slint::ComponentHandle;
 use slint::winit_030::{WinitWindowAccessor, winit};
-use slint::{ComponentHandle, SharedString};
 use std::cell::RefCell;
 use std::path::PathBuf;
 use std::rc::Rc;
@@ -46,16 +46,6 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     on!(app, palette.on_step, |a, d| a.palette_step(d));
     on!(app, palette.on_run, |a, row| a.palette_run(row));
     on!(app, ui.on_palette_closed, |a| a.palette_close());
-    on_ref!(app, ui.on_toggle_pause, |a| a
-        .apply(PlayerCommand::TogglePause));
-    on!(app, ui.on_prev_video, |a| {
-        a.press_previous();
-    });
-    on!(app, ui.on_toggle_loop, |a| a.toggle_loop());
-    on!(app, ui.on_next_video, |a| {
-        a.open_sibling(1);
-    });
-    on!(app, ui.on_toggle_fullscreen, |a| a.toggle_fullscreen());
     // Clicking the video: wait briefly to see whether it becomes a double click, so a
     // double click only toggles full screen and never pauses the video.
     let a = app.clone();
@@ -64,8 +54,9 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
         let mut app = a.borrow_mut();
         // A click outside an open menu only closes it (YouTube).
         let ui = app.ui();
-        if ui.get_settings_open() || ui.get_menu_open() {
-            ui.set_settings_open(false);
+        let video = ui.global::<VideoView>();
+        if video.get_settings_open() || ui.get_menu_open() {
+            video.set_settings_open(false);
             ui.set_menu_open(false);
             return;
         }
@@ -97,19 +88,6 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     });
     let saved = ui.global::<crate::SavedFrame>();
     on_ref!(app, saved.on_reveal, |a, path| a.reveal_saved_frame(&path));
-    let failure = ui.global::<crate::VideoFailure>();
-    on_ref!(app, failure.on_reveal, |a| a.reveal_failed_video());
-    on!(app, failure.on_close_tab, |a| a.close_front_tab());
-    on_ref!(app, ui.on_toggle_mute, |a| a
-        .apply(PlayerCommand::ToggleMute));
-    on_ref!(app, ui.on_toggle_subtitles, |a| a
-        .apply(PlayerCommand::ToggleSubtitle));
-    let a = app.clone();
-    ui.on_set_volume(move |v| {
-        let app = a.borrow();
-        app.apply(PlayerCommand::SetMute(false));
-        app.apply(PlayerCommand::SetVolume(v as f64));
-    });
     on_ref!(app, ui.on_open_file, |a| a.open_dialog());
     let a = app.clone();
     // The strip names tabs by id: a closed tab keeps its row while it shrinks away, so
@@ -260,32 +238,6 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
                 }
             }
         }
-    });
-    let a = app.clone();
-    ui.on_settings_pick(move |page, index| {
-        let app = a.borrow();
-        let ui = app.ui();
-        if let Some(page) = SettingsPage::from_i32(page) {
-            for cmd in crate::view::settings_commands(page, index as usize, app.state()) {
-                app.apply(cmd);
-            }
-        }
-        ui.set_settings_page(SettingsPage::Main.to_i32());
-    });
-    on!(app, ui.on_seek_hover, |a, p| a.seek_hover(p));
-    on!(app, ui.on_scrub, |a, p| a.scrub(p));
-    on!(app, ui.on_scrub_press, |a, p| a.scrub_press(p));
-    on!(app, ui.on_commit_seek, |a, p| a.scrub_release(p));
-    on!(app, ui.on_jump_favorite, |a, i| a.jump_favorite(i as usize));
-    let a = app.clone();
-    ui.on_describe_favorite(move |i| match a.try_borrow() {
-        Ok(app) => app.describe_favorite(i as usize),
-        Err(_) => SharedString::new(),
-    });
-    let a = app.clone();
-    ui.on_describe_position(move |p| match a.try_borrow() {
-        Ok(app) => app.describe(p),
-        Err(_) => SharedString::new(),
     });
 }
 

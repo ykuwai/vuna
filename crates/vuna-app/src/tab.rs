@@ -46,9 +46,9 @@ pub struct Tab {
     thumbnailer: Option<(PathBuf, Thumbnailer)>,
     /// Latest requested thumbnail time (f64 bits); frames for older requests are dropped.
     wanted_thumb: Arc<AtomicU64>,
-    /// The seek bar's preview goes to the overlay's bar (the `VideoView` global) and is made
-    /// from the file mpv plays, not from the library's record of it (the overlay's player has
-    /// none).
+    /// This player is a page layer's (the photo viewer's): its seek bar's preview is shown only
+    /// while that layer is up, and is made from the file mpv plays, not from the library's
+    /// record of it.
     pub thumbs_to_overlay: bool,
     /// Start frames of the chapter list, made in the background while the list is open.
     chapter_thumbs: RefCell<Option<ChapterThumbs>>,
@@ -665,15 +665,13 @@ impl Tab {
             let (buffer, aspect) = crate::app::frames::pixels(&thumb);
             let _ = slint::invoke_from_event_loop(move || {
                 let Some(ui) = weak.upgrade() else { return };
-                if overlay {
-                    let st = slint::ComponentHandle::global::<crate::VideoView>(&ui);
+                // The bar belongs to the video in front: a picture that comes late for a player
+                // that is not in front any more is dropped.
+                let st = slint::ComponentHandle::global::<crate::VideoView>(&ui);
+                if crate::view::page_layer_up(&ui) == overlay {
                     st.set_thumbnail(Image::from_rgba8(buffer));
                     st.set_thumbnail_aspect(aspect);
                     st.set_thumbnail_ready(true);
-                } else {
-                    ui.set_thumbnail(Image::from_rgba8(buffer));
-                    ui.set_thumbnail_aspect(aspect);
-                    ui.set_thumbnail_ready(true);
                 }
             });
         };
