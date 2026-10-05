@@ -540,7 +540,7 @@ impl App {
     }
 
     /// [`Self::photo_step`], saying whether there was another photo to go to.
-    fn photo_step_moved(&mut self, delta: isize) -> bool {
+    pub(super) fn photo_step_moved(&mut self, delta: isize) -> bool {
         let now = Instant::now();
         let fade = self.switch_fade();
         let moved = self
