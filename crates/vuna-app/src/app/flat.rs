@@ -19,6 +19,9 @@ use vuna_library::Library;
 const PUBLISH_EVERY: Duration = Duration::from_millis(250);
 /// The longest wait between two updates.
 const PUBLISH_MAX: Duration = Duration::from_millis(1500);
+/// How long a page that keeps its old listing waits for the walk to end before it shows what
+/// has been found so far (a tree that takes longer is read into the page as it comes).
+const KEEP_LIST_FOR: Duration = Duration::from_millis(1500);
 /// What the walk is given.
 pub(super) struct Stream<'a> {
     pub lib: &'a Arc<Library>,
@@ -28,6 +31,9 @@ pub(super) struct Stream<'a> {
     /// The kinds chip, as it is stored (`shown_in` decides what is shown).
     pub chip: MediaKinds,
     pub sort: FolderSort,
+    /// The page already shows a listing of this tree (it was kept, see `keep_flat_list`): what
+    /// the walk finds first is not put in until it is whole or [`KEEP_LIST_FOR`] is up.
+    pub keeps_list: bool,
 }
 
 /// The time to wait before the next update when `found` files are listed.
@@ -47,7 +53,8 @@ pub(super) fn stream(
     let hidden = NotInterested::load(s.lib);
     let mut page = FlatPage::new(s.lib, &hidden, s.dir);
     let limits = Limits::for_root(s.dir);
-    let mut last = Instant::now() - PUBLISH_MAX;
+    let started = Instant::now();
+    let mut last = started - PUBLISH_MAX;
     let gone = std::cell::Cell::new(false);
     let deep = std::cell::Cell::new(false);
     let publish = |page: &mut FlatPage<'_>, reading: bool, capped: bool, dirs: usize| -> bool {
@@ -82,7 +89,8 @@ pub(super) fn stream(
         |found| {
             deep.set(deep.get() || !found.rel.is_empty());
             page.add_dir(found);
-            if last.elapsed() >= publish_interval(page.len()) {
+            let holding = s.keeps_list && started.elapsed() < KEEP_LIST_FOR;
+            if !holding && last.elapsed() >= publish_interval(page.len()) {
                 last = Instant::now();
                 if !publish(&mut page, true, false, 0) {
                     gone.set(true);

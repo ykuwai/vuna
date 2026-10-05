@@ -289,6 +289,13 @@ pub(super) fn sync_history(app: &App) {
     );
     if on_folder {
         tracing::debug!(
+            target: "shuffle",
+            cards = cards_built,
+            page_changed,
+            us = rebuild_started.elapsed().as_micros() as u64,
+            "page models rebuilt"
+        );
+        tracing::debug!(
             cards = cards_built,
             us = rebuild_started.elapsed().as_micros() as u64,
             "folder page rebuilt"

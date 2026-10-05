@@ -1133,6 +1133,7 @@ impl HomeData {
     pub fn finished_videos(&self) -> HashMap<PathBuf, Finished> {
         self.page_videos
             .iter()
+            .chain(self.page_folders.iter().filter_map(|f| f.cover.as_ref()))
             .filter(|e| e.kind == EntryKind::Video)
             .filter_map(|e| {
                 Some((
@@ -1158,9 +1159,28 @@ impl HomeData {
         if finished.is_empty() {
             return;
         }
+        tracing::debug!(
+            target: "shuffle",
+            known = finished.len(),
+            covers = self.page_folders.iter().filter(|f| f.cover.is_some()).count(),
+            bare_covers = self
+                .page_folders
+                .iter()
+                .filter_map(|f| f.cover.as_ref())
+                .filter(|c| c.thumbnail.is_none())
+                .count(),
+            "carrying pictures into a new listing"
+        );
+        // The folder tiles' covers too: a tile that lost its picture for the moment it takes to
+        // find it again shows as a dark flash over a page that is being shuffled.
         for e in self
             .page_videos
             .iter_mut()
+            .chain(
+                self.page_folders
+                    .iter_mut()
+                    .filter_map(|f| f.cover.as_mut()),
+            )
             .filter(|e| e.kind == EntryKind::Video && e.thumbnail.is_none())
         {
             let Some(f) = finished.get(&e.path).filter(|f| f.current_for(&e.path)) else {
@@ -1174,6 +1194,17 @@ impl HomeData {
             e.progress = f.progress;
             e.resume = f.resume;
         }
+        tracing::debug!(
+            target: "shuffle",
+            bare_covers_after = self
+                .page_folders
+                .iter()
+                .filter_map(|f| f.cover.as_ref())
+                .filter(|c| c.thumbnail.is_none())
+                .count(),
+            bare_videos_after = self.page_videos.iter().filter(|c| c.thumbnail.is_none()).count(),
+            "carried"
+        );
     }
 
     /// Every entry of every list. The page's own entries come first, so its thumbnails are
