@@ -173,6 +173,9 @@ pub struct Session {
     pub flash_until: Option<Instant>,
     /// The zoom in percent as last laid out, for the status an assistant reads.
     pub percent: u32,
+    /// The video on screen is about to show its own first frame: its poster stays down and the
+    /// picture before it stays whole, so that nothing but the video itself is drawn there.
+    hold_for_video: bool,
     /// Counts every change of what is on screen as a picture (not of where it is), so that the
     /// window hands textures over only when they changed.
     pub rev: u64,
@@ -244,6 +247,7 @@ impl Session {
             glide: false,
             flash_until: None,
             percent: 0,
+            hold_for_video: false,
             rev: 1,
         };
         s.restamp();
@@ -282,6 +286,19 @@ impl Session {
         }
         self.poster_asked = Some(now);
         true
+    }
+
+    /// A video that starts at once is on screen and has no frame yet: see `hold_for_video`.
+    pub fn set_hold_for_video(&mut self, on: bool) {
+        if self.hold_for_video != on {
+            self.hold_for_video = on;
+            self.bump();
+        }
+    }
+
+    /// The poster is drawn (the video is not about to cover it).
+    pub fn shows_poster(&self) -> bool {
+        self.on_video() && !self.hold_for_video
     }
 
     /// The page's picture of the video on screen. Ignored for a path that is not on screen.
@@ -435,9 +452,17 @@ impl Session {
     /// Whether photo `i` could be shown now: decoded for the window as it is (the very texture
     /// the viewer would ask for), still being decoded, or not to be shown at all.
     pub fn readiness(&self, i: usize, env: &Env) -> Readiness {
-        let Some(path) = self.list.get(i).filter(|p| !super::is_video(p)) else {
+        let Some(path) = self.list.get(i) else {
             return Readiness::Unusable;
         };
+        if super::is_video(path) {
+            // Nothing is decoded ahead for a video: it is there, or its drive is out.
+            return if Stamp::of(path).is_some() {
+                Readiness::Ready { animation: None }
+            } else {
+                Readiness::Unusable
+            };
+        }
         // A photo the session has not looked at yet is looked at now: it may well be decoded
         // already (the engine keeps what it made for any tab), and then nothing would wake the
         // show if it were taken for one still to come.
@@ -486,6 +511,7 @@ impl Session {
         self.placeholder = None;
         self.poster = None;
         self.poster_asked = None;
+        self.hold_for_video = false;
         self.placeholder_shown = 1.0;
         self.hint = None;
         self.rested = now.saturating_duration_since(self.since);
@@ -729,7 +755,7 @@ impl Session {
     /// that was on screen fades out as soon as the poster is up.
     fn update_poster(&mut self, env: &Env) -> Option<Duration> {
         self.failure = None;
-        if self.poster.is_some() || self.fading.is_some() {
+        if (self.poster.is_some() || self.fading.is_some()) && !self.hold_for_video {
             self.start_fade(env.now);
         }
         self.plan_and_want(env, None);
@@ -1639,6 +1665,28 @@ mod tests {
             .map(PathBuf::from)
             .to_vec(),
         )
+    }
+
+    #[test]
+    fn a_video_that_starts_at_once_hides_its_poster_and_keeps_the_old_picture_whole() {
+        let now = Instant::now();
+        let mut s = Session::new(mixed(), 0, now);
+        let rev = s.rev;
+        s.set_hold_for_video(true);
+        assert_ne!(s.rev, rev, "the window is told to redraw");
+        s.set_hold_for_video(true);
+        assert_eq!(s.rev, rev + 1, "no change, no redraw");
+        // Not on a video: nothing to hide.
+        assert!(!s.shows_poster());
+        s.go_by(1, now, SwitchFade::default());
+        assert!(s.on_video());
+        // A move puts the item in front with nothing held; the app holds it again when the
+        // video is about to play.
+        assert!(s.shows_poster());
+        s.set_hold_for_video(true);
+        assert!(!s.shows_poster());
+        s.set_hold_for_video(false);
+        assert!(s.shows_poster());
     }
 
     #[test]

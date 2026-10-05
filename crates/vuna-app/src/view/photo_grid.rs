@@ -268,7 +268,16 @@ pub(crate) fn push_layout(app: &App) {
         (frame, view.section.wants_ticks())
     };
     if let Some(frame) = frame {
+        let applying = Instant::now();
         apply_frame(&app.ui(), &frame);
+        if ticking {
+            tracing::debug!(
+                target: "shuffle",
+                lanes = frame.lanes.len(),
+                apply_us = applying.elapsed().as_micros() as u64,
+                "frame applied"
+            );
+        }
         app.photo_visible(frame.visible.start, frame.visible.end);
     }
     let view = app.view.photos.borrow();

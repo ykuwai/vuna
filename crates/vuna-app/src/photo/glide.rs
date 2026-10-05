@@ -49,8 +49,38 @@ pub const HOLD: Duration = Duration::from_millis(1200);
 pub const HOLD_AT_MOST: usize = 16;
 /// How small a card is as it starts to appear (and ends as it disappears).
 pub const ENTER_SCALE: f32 = 0.94;
+/// How far beyond the window, in windows, the old tiles of a fade are kept.
+pub const FADE_MARGIN: f32 = 0.25;
 /// Rows built above and below the ones in view.
 pub const BUFFER_ROWS: usize = 2;
+
+/// A line of the shuffle trace (`VUNA_LOG=shuffle=debug`): every stage of a fade, from the press
+/// to the last frame, so a log from a real machine says why a fade was or was not seen.
+macro_rules! trace_shuffle {
+    ($($arg:tt)*) => {
+        tracing::debug!(target: "shuffle", $($arg)*)
+    };
+}
+
+/// What differs first between two lists of cards, for the trace.
+fn first_change<K: PartialEq>(old: &[Entry<K>], new: &[Entry<K>]) -> String {
+    match old.iter().zip(new).position(|(a, b)| a != b) {
+        Some(i) => {
+            let (a, b) = (&old[i], &new[i]);
+            let what = if a.key != b.key {
+                "key"
+            } else if a.item != b.item {
+                "item"
+            } else if a.ready != b.ready {
+                "ready"
+            } else {
+                "model"
+            };
+            format!("{what} at {i} of {}", new.len())
+        }
+        None => format!("length {} to {}", old.len(), new.len()),
+    }
+}
 
 /// Where a tile is, in the section's own coordinates.
 #[derive(Clone, Copy, Debug, PartialEq, Default)]
@@ -441,6 +471,10 @@ impl<K: Hash + Eq + Clone> Presenter<K> {
 
     /// The page is another page: nothing carries over, and the next cards appear at once.
     pub fn reset(&mut self) {
+        trace_shuffle!(
+            running = self.transition.is_some(),
+            "presenter reset (another page)"
+        );
         *self = Presenter {
             scale: self.scale,
             width: self.width,
@@ -460,6 +494,9 @@ impl<K: Hash + Eq + Clone> Presenter<K> {
 
     /// Positions are not carried over a change of the layout itself.
     fn snap(&mut self) {
+        if self.transition.is_some() {
+            trace_shuffle!("transition cut: layout changed (size or scale)");
+        }
         self.transition = None;
         self.layout = Layout::default();
         self.dirty = true;
@@ -471,6 +508,13 @@ impl<K: Hash + Eq + Clone> Presenter<K> {
         }
         if self.layout.width != self.width || self.layout.rows.is_empty() {
             if self.layout.width != self.width {
+                if self.transition.is_some() {
+                    trace_shuffle!(
+                        old = self.layout.width,
+                        new = self.width,
+                        "transition cut: grid width changed"
+                    );
+                }
                 self.transition = None;
             }
             self.layout = Layout::scaled(&self.items, self.width, self.scale);
@@ -516,9 +560,24 @@ impl<K: Hash + Eq + Clone> Presenter<K> {
         if next == self.entries {
             return Vec::new();
         }
+        if tracing::enabled!(target: "shuffle", tracing::Level::DEBUG) {
+            trace_shuffle!(change = %first_change(&self.entries, &next), "list changed");
+        }
+        trace_shuffle!(
+            animate,
+            incoming = self.incoming.len(),
+            shown = self.entries.len(),
+            kept,
+            width = self.width,
+            calm = self.calm_until.is_some_and(|until| now < until),
+            "set_entries"
+        );
         let departed = if animate {
             self.glide_to(next, now)
         } else {
+            if self.transition.is_some() {
+                trace_shuffle!("transition cut: list changed without animation");
+            }
             self.transition = None;
             self.adopt(next);
             Vec::new()
@@ -584,6 +643,15 @@ impl<K: Hash + Eq + Clone> Presenter<K> {
             .map(|(i, e)| (e.key.clone(), i))
             .collect();
         let fade = reorders(&d);
+        trace_shuffle!(
+            kept = d.kept.len(),
+            moved = d.moved(),
+            born = d.born.len(),
+            gone = d.gone.len(),
+            in_order = d.in_order,
+            fade,
+            "diff"
+        );
 
         // The page's list is often told twice for one change (the order, then the same cards
         // with their pictures' shapes). The second telling must not cut a fade short: the new
@@ -594,6 +662,7 @@ impl<K: Hash + Eq + Clone> Presenter<K> {
                 .as_ref()
                 .is_some_and(|t| t.fade && t.running(now))
         {
+            trace_shuffle!("second telling of the order absorbed, the fade goes on");
             self.adopt(next);
             return Vec::new();
         }
@@ -655,14 +724,25 @@ impl<K: Hash + Eq + Clone> Presenter<K> {
                 // A fade keeps a copy of every old tile near the window, which goes out where it
                 // stood while the new arrangement comes in.
                 Some(_) => {
-                    ghosts.push(Ghost {
-                        key: self.entries[o].key.clone(),
-                        rect: self.rect_now(o, now),
-                        video: self.entries[o].item.video,
-                        delay: 0.0,
-                        alpha0: 1.0,
-                    });
-                    departed.push(self.entries[o].model);
+                    // Only what is in view, and a little around it, is worth a copy: each one
+                    // is a card drawn every frame, and the fade is over before the page can be
+                    // scrolled to the rest.
+                    let rect = self.rect_now(o, now);
+                    let margin = self.height.max(600.0) * FADE_MARGIN;
+                    let (near_top, near_bottom) = (
+                        self.above - margin,
+                        self.above + self.height.max(600.0) + margin,
+                    );
+                    if rect.bottom() > near_top && rect.y < near_bottom {
+                        ghosts.push(Ghost {
+                            key: self.entries[o].key.clone(),
+                            rect,
+                            video: self.entries[o].item.video,
+                            delay: 0.0,
+                            alpha0: 1.0,
+                        });
+                        departed.push(self.entries[o].model);
+                    }
                 }
                 None => {
                     ghosts.push(Ghost {
@@ -718,6 +798,13 @@ impl<K: Hash + Eq + Clone> Presenter<K> {
                 }
             }
         }
+        trace_shuffle!(
+            ghosts = ghosts.len(),
+            moves = moves.len(),
+            born = born.len(),
+            replaced_running = self.transition.as_ref().is_some_and(|t| t.running(now)),
+            "transition made"
+        );
         self.above += shift;
         self.shift += shift;
         self.items = new_items;
@@ -793,12 +880,22 @@ impl<K: Hash + Eq + Clone> Presenter<K> {
                 t.last = now;
             }
         }
+        if let Some(t) = self.transition.as_ref().filter(|t| t.fade) {
+            trace_shuffle!(
+                begun = t.begun,
+                progress = t.progress(now),
+                since_start_ms = now.saturating_duration_since(t.start).as_millis() as u64,
+                gap_ms = now.saturating_duration_since(t.last).as_millis() as u64,
+                "frame"
+            );
+        }
         if self
             .transition
             .as_ref()
             .is_some_and(|t| t.progress(now) >= 1.0)
         {
             // The last frame of the glide is the settled layout.
+            trace_shuffle!("transition finished");
             self.transition = None;
             self.dirty = true;
         }
@@ -920,6 +1017,15 @@ impl<K: Hash + Eq + Clone> Presenter<K> {
             || now >= armed + PICTURES_WAIT
             || now >= t.pictures.1.max(armed) + PICTURES_QUIET
         {
+            trace_shuffle!(
+                seen,
+                have,
+                waited_ms = now.saturating_duration_since(armed).as_millis() as u64,
+                all_in = have == seen,
+                wait_cap = now >= armed + PICTURES_WAIT,
+                went_quiet = now >= t.pictures.1.max(armed) + PICTURES_QUIET,
+                "fade begins"
+            );
             t.start = now;
             t.begun = true;
             t.last = now;
@@ -1428,6 +1534,27 @@ mod tests {
             .filter(|t| t.gone)
             .cloned()
             .collect()
+    }
+
+    #[test]
+    fn a_fade_keeps_copies_of_the_old_tiles_in_view_and_not_of_the_whole_page() {
+        let (mut p, t0, first) = presenter(list(0..400), 0.0);
+        let in_view = first
+            .lanes
+            .iter()
+            .flatten()
+            .filter(|t| t.rect.y < 600.0)
+            .count();
+        let departed = p.set_entries(arranged((0..400).rev()), after(t0, 10));
+        assert!(!departed.is_empty());
+        let old = old_tiles(&p.update(after(t0, 10)).unwrap());
+        assert!(old.iter().any(|t| t.rect.y < 600.0));
+        // A window and a quarter above and below it, never the three windows of reach.
+        assert!(
+            old.len() <= in_view * 2,
+            "{} copies for {in_view} in view",
+            old.len()
+        );
     }
 
     #[test]

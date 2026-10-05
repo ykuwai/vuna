@@ -1,0 +1,63 @@
+// The previous, middle and next buttons on one round plate. A video's bar (`ControlBar`) and a
+// photo's bar in the viewer (`PhotoView`) both use it, so the buttons look and sit the same
+// whichever item is on screen. The two skips drop out on a narrow bar, leaving the middle button
+// as its own circle. The host gives the labels and the middle button's icon, which is play or
+// pause on a video and the slideshow on a photo.
+
+import { IconButton } from "controls.slint";
+import { Icons } from "icons.slint";
+import { Theme } from "theme.slint";
+
+export component TransportPill inherits Rectangle {
+    in property <bool> skips: true;
+    in property <bool> has-prev;
+    in property <bool> has-next;
+    in property <image> center-icon;
+    in property <string> prev-label;
+    in property <string> center-label;
+    in property <string> next-label;
+    in property <string> prev-key;
+    in property <string> center-key;
+    in property <string> next-key;
+    callback prev;
+    callback center;
+    callback next;
+
+    horizontal-stretch: 0;
+    preferred-width: row.preferred-width;
+    border-radius: self.height / 2;
+    background: Theme.over-plate;
+    row := HorizontalLayout {
+        if root.skips: IconButton {
+            button-width: 44px;
+            icon: Icons.skip-previous;
+            icon-size: 26px;
+            enabled: root.has-prev;
+            label: root.prev-label;
+            key: root.prev-key;
+            clicked => {
+                root.prev();
+            }
+        }
+        IconButton {
+            icon: root.center-icon;
+            icon-size: 30px;
+            label: root.center-label;
+            key: root.center-key;
+            clicked => {
+                root.center();
+            }
+        }
+        if root.skips: IconButton {
+            button-width: 44px;
+            icon: Icons.skip-next;
+            icon-size: 26px;
+            enabled: root.has-next;
+            label: root.next-label;
+            key: root.next-key;
+            clicked => {
+                root.next();
+            }
+        }
+    }
+}

@@ -7,12 +7,14 @@ import { FolderSection, RecentItem } from "types.slint";
 import { Hero, Intro } from "welcome.slint";
 import { Icon, Icons } from "icons.slint";
 import { LinkButton, SectionTitle } from "pageparts.slint";
+import { MixSuggestions } from "mixes.slint";
 import { Theme } from "theme.slint";
 
 export component HomePage inherits VerticalLayout {
     in property <[RecentItem]> recent;
     in property <[RecentItem]> next-up;
     in property <[FolderSection]> folders;
+    in property <[FolderSection]> mixes;
     in property <[string]> suggested;
     in property <bool> show-intro;
     callback open-file;
@@ -28,6 +30,9 @@ export component HomePage inherits VerticalLayout {
     callback open-folder-video(int, int);
     callback more-folder(int);
     callback hide-folder(int);
+    callback play-mix(int);
+    callback save-mix(int);
+    callback dismiss-mix(int);
     callback item-menu(int, int, length, length);
     callback folder-menu(int, length, length);
     spacing: Theme.gap-xl;
@@ -93,6 +98,19 @@ export component HomePage inherits VerticalLayout {
                 root.item-menu(-4, i, x, y);
             }
             section: -4;
+        }
+    }
+    // ---- Videos that share a word in their names, offered as a playlist ----
+    if root.mixes.length > 0: MixSuggestions {
+        items: root.mixes;
+        play(i) => {
+            root.play-mix(i);
+        }
+        save(i) => {
+            root.save-mix(i);
+        }
+        dismiss(i) => {
+            root.dismiss-mix(i);
         }
     }
     VerticalLayout {

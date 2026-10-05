@@ -7,6 +7,7 @@ import { Icon, Icons } from "icons.slint";
 import { SeekBar, Segment } from "seekbar.slint";
 import { Tip, KeyHints } from "tip.slint";
 import { Features } from "features.slint";
+import { TransportPill } from "transport.slint";
 
 export component ControlBar inherits Rectangle {
     in property <bool> controls-visible: true;
@@ -127,46 +128,28 @@ export component ControlBar inherits Rectangle {
 
         // Previous, play/pause and next in one pill (YouTube's order). The two skips drop on
         // narrow bars, leaving play/pause as its own circle.
-        Rectangle {
-            horizontal-stretch: 0;
-            preferred-width: transport.preferred-width;
-            border-radius: self.height / 2;
-            background: Theme.over-plate;
-            transport := HorizontalLayout {
-                if root.skips: IconButton {
-                    button-width: 44px;
-                    icon: Icons.skip-previous;
-                    icon-size: 26px;
-                    enabled: root.has-prev;
-                    label: root.prev-restarts ? @tr("Watch again") : @tr("Previous video");
-                    key: root.prev-restarts ? "" : KeyHints.prev-video;
-                    clicked => {
-                        root.prev-video();
-                        root.focus-keys();
-                    }
-                }
-                IconButton {
-                    icon: root.paused ? Icons.play : Icons.pause;
-                    icon-size: 30px;
-                    label: root.paused ? @tr("Play") : @tr("Pause");
-                    key: KeyHints.play-pause;
-                    clicked => {
-                        root.toggle-pause();
-                        root.focus-keys();
-                    }
-                }
-                if root.skips: IconButton {
-                    button-width: 44px;
-                    icon: Icons.skip-next;
-                    icon-size: 26px;
-                    enabled: root.has-next;
-                    label: @tr("Next video");
-                    key: KeyHints.next-video;
-                    clicked => {
-                        root.next-video();
-                        root.focus-keys();
-                    }
-                }
+        TransportPill {
+            skips: root.skips;
+            has-prev: root.has-prev;
+            has-next: root.has-next;
+            center-icon: root.paused ? Icons.play : Icons.pause;
+            prev-label: root.prev-restarts ? @tr("Watch again") : @tr("Previous video");
+            center-label: root.paused ? @tr("Play") : @tr("Pause");
+            next-label: @tr("Next video");
+            prev-key: root.prev-restarts ? "" : KeyHints.prev-video;
+            center-key: KeyHints.play-pause;
+            next-key: KeyHints.next-video;
+            prev => {
+                root.prev-video();
+                root.focus-keys();
+            }
+            center => {
+                root.toggle-pause();
+                root.focus-keys();
+            }
+            next => {
+                root.next-video();
+                root.focus-keys();
             }
         }
         // Volume: a pill whose slider opens inside it on hover.

@@ -108,6 +108,9 @@ pub struct Prefs {
     /// without costing the other settings.
     #[serde(deserialize_with = "tolerant_panel")]
     pub photo_panel: crate::viewer::panel::PanelPrefs,
+    /// Words of Home's mix list suggestions the user chose not to see again, in lower case.
+    /// Settings brings them back.
+    pub mix_dismissed: std::collections::BTreeSet<String>,
     /// The last searches, newest first (see `search_history`), offered while the box is empty.
     pub search_history: Vec<String>,
     /// The volume (percent) the last video was left at, and whether it was muted: new videos
@@ -167,14 +170,13 @@ impl Prefs {
         crate::viewer::slideshow::snap_secs(self.slideshow_secs)
     }
 
-    /// How a slideshow started now runs. The viewer's list holds photos only, so videos are
-    /// always passed over.
+    /// How a slideshow started now runs. Videos of the viewer's list play in it (D-188).
     pub fn slideshow(&self) -> crate::viewer::slideshow::Settings {
         crate::viewer::slideshow::Settings {
             interval: std::time::Duration::from_secs(u64::from(self.slideshow_secs())),
             looping: !self.slideshow_loop_off,
             shuffle: self.slideshow_shuffle,
-            skip_videos: true,
+            skip_videos: false,
         }
     }
 
@@ -338,7 +340,7 @@ mod tests {
         for prefs in [Prefs::default(), parse(r#"{"theme":"dark"}"#)] {
             let s = prefs.slideshow();
             assert_eq!(s.interval, Duration::from_secs(2));
-            assert!(s.looping && !s.shuffle && s.skip_videos);
+            assert!(s.looping && !s.shuffle && !s.skip_videos);
             assert!(!prefs.slideshow_fullscreen);
         }
         let chosen = parse(

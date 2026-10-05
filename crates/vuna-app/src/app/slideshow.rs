@@ -107,6 +107,23 @@ impl App {
         }
     }
 
+    /// A slideshow of the viewer in front is waiting for the video on screen to end.
+    pub(super) fn slideshow_waits_for_video(&self) -> bool {
+        let owner = self.viewer_owner();
+        self.slides
+            .run
+            .as_ref()
+            .is_some_and(|r| Some(r.owner) == owner && r.show.on_video())
+    }
+
+    /// The video on screen has played to its end (or could not be played): the show goes on, at
+    /// its next step, to the next item of its order.
+    pub(super) fn slideshow_video_ended(&mut self) {
+        if let Some(run) = self.slides.run.as_mut() {
+            run.show.video_done(Instant::now());
+        }
+    }
+
     /// The slideshow moves on by itself (the cursor hides, the screen stays on). Same as being on:
     /// there is no pause.
     pub fn slideshow_running(&self) -> bool {
@@ -139,11 +156,9 @@ impl App {
         }
     }
 
-    /// Starts a slideshow from the photo on screen, which stays for a whole interval first.
+    /// Starts a slideshow from the item on screen: a photo stays for a whole interval first, a
+    /// video until it has played.
     pub fn slideshow_start(&mut self) {
-        if self.viewer_on_video() {
-            return;
-        }
         let Some(owner) = self.viewer_owner() else {
             return;
         };
@@ -155,7 +170,7 @@ impl App {
                 if s.len() < 2 {
                     return false;
                 }
-                show.start(s.index, s.len(), s.animation_length(), now);
+                show.start(s.index, s.len(), s.animation_length(), s.on_video(), now);
                 true
             })
             .unwrap_or(false);
@@ -286,7 +301,7 @@ impl App {
             if s.len() != run.show.len() {
                 run.show.resize(s.len(), s.index);
             } else if s.index != run.show.current() {
-                run.show.manual(s.index, env.now);
+                run.show.manual(s.index, s.on_video(), env.now);
             }
             let list = s.list.clone();
             let is_video =
@@ -295,7 +310,8 @@ impl App {
             if let Step::Advance(to) = step {
                 s.go_cross(to, env.now, CROSSFADE);
             }
-            s.set_ahead(run.show.upcoming(&is_video));
+            // Nothing is decoded ahead for a video: its player starts when it comes.
+            s.set_ahead(run.show.upcoming(&is_video).filter(|&i| !is_video(i)));
             step
         });
         let note = {

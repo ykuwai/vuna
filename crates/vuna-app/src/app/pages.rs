@@ -35,6 +35,7 @@ impl App {
         };
         let tidy = self.tidy_folders();
         let scan_dir = self.photo_scan_dir.clone();
+        let mix_dismissed = self.prefs.borrow().mix_dismissed.clone();
         // A folder page that includes its subfolders reads the whole tree (D-132).
         let flat = matches!(&page, crate::home::Page::Folder(dir) if self.include_subfolders(dir));
         let scan_flat = self.photo_scan_flat.clone();
@@ -133,16 +134,32 @@ impl App {
                 })
                 .collect();
             let mut scan = (std::mem::take(&mut data.photo_todo), data.photo_dir.clone());
-            {
+            let keeps_list = {
                 let mut home = slot.locked();
                 if !latest() {
                     return;
                 }
                 carry_home_lists(&mut data, &home);
+                let keeps_list = flat && keep_flat_list(&mut data, &mut home);
                 data.version = home.version + 1;
                 *home = data;
-            }
+                keeps_list
+            };
             notify::tick(&ui);
+            // Home is up; the suggestions follow, as they take a look at every known name.
+            if page == crate::home::Page::Home {
+                let hidden = crate::home::NotInterested::load(&lib);
+                let mixes = crate::mixes::build(&lib, &hidden, &opted, &mix_dismissed);
+                let mut home = slot.locked();
+                if !latest() {
+                    return;
+                }
+                home.mixes = mixes;
+                home.version += 1;
+                (pictures, lengths) = crate::folder::background::jobs(&home, false);
+                drop(home);
+                notify::tick(&ui);
+            }
             // The tree below the folder is read into the page as it is found, and what is to be
             // made of it (pictures, lengths, the photo scan) is worked out once it is in.
             if let crate::home::Page::Folder(dir) = &page
@@ -155,6 +172,7 @@ impl App {
                     dir,
                     chip,
                     sort,
+                    keeps_list,
                 };
                 let Some(found) = super::flat::stream(&stream, &latest) else {
                     return;
@@ -747,19 +765,83 @@ fn submit_photo_scan(
     crate::photo::scan::submit(job);
 }
 
+/// A flat page read again (a shuffle, a sort, a change in the folder) starts from the list it
+/// showed, so the cards do not vanish while the tree is walked again and then appear at once:
+/// the walk puts the new list in when it is whole, and the page fades to it. Only for the same
+/// page with a listing already up. Returns whether the old list was kept.
+fn keep_flat_list(new: &mut crate::home::HomeData, old: &mut crate::home::HomeData) -> bool {
+    if new.page != old.page
+        || new.flat.is_none()
+        || old.flat.is_none()
+        || old.page_videos.is_empty()
+    {
+        return false;
+    }
+    new.page_videos = std::mem::take(&mut old.page_videos);
+    new.present = old.present;
+    new.flat = old.flat;
+    true
+}
+
 /// A folder page does not read Home's cards, so going back to Home shows what Home last had
 /// instead of nothing until it is read again.
 fn carry_home_lists(new: &mut crate::home::HomeData, old: &crate::home::HomeData) {
     if matches!(new.page, crate::home::Page::Folder(_)) {
         new.recent = old.recent.clone();
+        new.mixes = old.mixes.clone();
         new.folders = old.folders.clone();
     }
 }
 
 #[cfg(test)]
 mod carry_tests {
-    use super::carry_home_lists;
-    use crate::home::{HomeData, Page};
+    use super::{carry_home_lists, keep_flat_list};
+    use crate::home::{FlatState, HomeData, Page, VideoEntry};
+
+    fn flat_page(dir: &str, files: usize) -> HomeData {
+        HomeData {
+            page: Page::Folder(dir.into()),
+            flat: Some(FlatState::default()),
+            page_videos: (0..files)
+                .map(|i| VideoEntry::bare(std::path::Path::new(&format!("{dir}/{i}.mp4"))))
+                .collect(),
+            ..Default::default()
+        }
+    }
+
+    #[test]
+    fn a_flat_page_read_again_keeps_its_cards_until_the_new_list_is_in() {
+        let mut old = flat_page("/v", 5);
+        let mut new = flat_page("/v", 0);
+        new.flat = Some(FlatState {
+            reading: true,
+            ..FlatState::default()
+        });
+        assert!(keep_flat_list(&mut new, &mut old));
+        assert_eq!(new.page_videos.len(), 5);
+        assert_eq!(
+            new.flat,
+            Some(FlatState::default()),
+            "the old state is kept too"
+        );
+        assert!(
+            old.page_videos.is_empty(),
+            "the list moved, it was not copied"
+        );
+    }
+
+    #[test]
+    fn another_page_or_a_page_without_cards_keeps_nothing() {
+        let mut new = flat_page("/v", 0);
+        assert!(!keep_flat_list(&mut new, &mut flat_page("/w", 5)));
+        assert!(!keep_flat_list(&mut new, &mut flat_page("/v", 0)));
+        // The listing that is not flat is the first of its kind: nothing to keep.
+        let mut plain = flat_page("/v", 5);
+        plain.flat = None;
+        assert!(!keep_flat_list(&mut new, &mut plain));
+        assert!(new.page_videos.is_empty());
+        assert_eq!(plain.page_videos.len(), 5);
+    }
 
     #[test]
     fn folder_page_keeps_the_home_lists_it_does_not_read() {

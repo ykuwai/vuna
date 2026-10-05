@@ -8,14 +8,29 @@ use super::App;
 use crate::Strings;
 use crate::feedback::Input;
 use slint::ComponentHandle;
+use std::sync::Arc;
 use std::time::Duration;
 use vuna_core::seek_end::{self, EndStop, Hint, Press};
+use vuna_player::Player;
 
 /// A hold that has drifted this far from the end (a frame step back, say) is no longer one.
 const HOLD_DRIFT: f64 = 1.5;
 /// The position mpv reports is a snapshot that can still be the one from before the hold's own
 /// seek; it only counts as drift once the hold is this old.
 const DRIFT_AFTER: Duration = Duration::from_secs(2);
+
+/// The video the end-of-video keys and the hint act on.
+pub(super) struct EndFront {
+    pub player: Arc<Player>,
+    /// Tells one viewer's hold from another's.
+    pub id: u32,
+    pub position: f64,
+    pub duration: f64,
+    /// There is something to go on to.
+    pub has_next: bool,
+    /// It plays in the photo overlay, not in a tab.
+    pub overlay: bool,
+}
 
 impl App {
     /// A forward seek (arrow, L, End, next chapter, the skip buttons) is about to run. While the
@@ -24,14 +39,14 @@ impl App {
         let keyboard = self.input == Input::Keyboard;
         let ui = self.ui();
         let ups = ui.get_key_up_count();
-        let st = self.state();
-        let (position, duration) = (st.position, st.duration());
+        let Some(front) = self.end_front() else {
+            return false;
+        };
+        let (position, duration) = (front.position, front.duration);
         let Some(waits) = self.end_stop().waits() else {
             return false;
         };
-        let Some(player) = self.tab().player().cloned() else {
-            return false;
-        };
+        let player = front.player;
         let Some((since_hold, since_press)) = player.end_hold_times() else {
             tracing::debug!(target: "endhold", position, duration, "forward press, no hold yet");
             // The press that is about to take the video to its end: the key is down now, and
@@ -63,18 +78,39 @@ impl App {
                 player.touch_end_hold();
                 self.sync_end_hint();
             }
-            Press::Next if self.queue.is_empty() && !self.sibling_ends().1 => {
+            Press::Next if !front.has_next => {
                 // Nothing to go on to: the video stays held with its hint.
                 player.touch_end_hold();
                 self.sync_end_hint();
             }
             Press::Next => {
                 player.clear_end_hold();
-                self.advance_from_end();
+                if front.overlay {
+                    self.overlay_video_advance(true);
+                } else {
+                    self.advance_from_end();
+                }
                 self.sync_end_hint();
             }
         }
         true
+    }
+
+    /// The video the end-of-video keys act on: the one playing in the photo overlay while there
+    /// is one, else the front tab's.
+    fn end_front(&self) -> Option<EndFront> {
+        if let Some(front) = self.overlay_video_front() {
+            return Some(front);
+        }
+        let st = self.state();
+        Some(EndFront {
+            player: self.tab().player().cloned()?,
+            id: self.tab().id,
+            position: st.position,
+            duration: st.duration(),
+            has_next: !self.queue.is_empty() || self.sibling_ends().1,
+            overlay: false,
+        })
     }
 
     pub fn end_stop(&self) -> EndStop {
@@ -103,9 +139,8 @@ impl App {
         };
         // Every press that only holds starts the wait over, so the sweep starts over with it.
         let key = self
-            .tab()
-            .player()
-            .map(|p| (self.tab().id, p.end_holds(), p.end_hold_presses()));
+            .end_front()
+            .map(|f| (f.id, f.player.end_holds(), f.player.end_hold_presses()));
         ui.set_end_ring_offset_ms(ring.offset_ms);
         ui.set_end_ring_ms(ring.total_ms);
         if key != self.end_ring_key {
@@ -138,12 +173,13 @@ impl App {
         let mut text = slint::SharedString::default();
         let mut again = None;
         let mut ring = None;
-        if let (Some(waits), false) = (waits, self.showing_home)
-            && let Some((_, since_press)) = self.tab().player().and_then(|p| p.end_hold_times())
+        let front = self.end_front().filter(|f| f.overlay || !self.showing_home);
+        if let (Some(waits), Some(front)) = (waits, front)
+            && let Some((_, since_press)) = front.player.end_hold_times()
         {
             let ui = self.ui();
             let strings = ui.global::<Strings>();
-            let has_next = !self.queue.is_empty() || self.sibling_ends().1;
+            let has_next = front.has_next;
             ring = seek_end::ring(Some(waits), since_press, has_next);
             text = if has_next {
                 match seek_end::hint(waits, since_press) {
