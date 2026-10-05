@@ -724,9 +724,14 @@ mod tests {
         let mut seen = HashSet::new();
         let mut now = t0;
         for _ in 0..5 {
-            now = s.next_due().unwrap_or(now);
-            let Step::Advance(i) = s.poll(now, &ready, &video) else {
-                panic!("the show did not move on");
+            // The dissolve settles first, then the dwell runs out.
+            let i = loop {
+                now = s.next_due().unwrap_or(now);
+                match s.poll(now, &ready, &video) {
+                    Step::Advance(i) => break i,
+                    Step::Settled | Step::Idle => {}
+                    other => panic!("the show stopped: {other:?}"),
+                }
             };
             assert!(seen.insert(i), "{i} came twice in a round");
             if video(i) {
