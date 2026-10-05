@@ -134,7 +134,9 @@ impl App {
                 .effective(home.present, home.present_complete),
             Page::Folder(_) => self.media_filter(),
             // What the favorites hold decides what the chip really shows (D-157).
-            Page::Favorites if home.page == self.page => {
+            Page::Favorites | Page::FavoriteVideos | Page::FavoriteScenes
+                if home.page == self.page =>
+            {
                 self.requested_kinds().effective(home.favorite_kinds, true)
             }
             _ => self.requested_kinds(),
@@ -147,7 +149,11 @@ impl App {
         match &self.page {
             Page::Folder(_) if home.page == self.page => home.present,
             // The favorites page offers its chips by the same number.
-            Page::Favorites if home.page == self.page => home.favorite_kinds,
+            Page::Favorites | Page::FavoriteVideos | Page::FavoriteScenes
+                if home.page == self.page =>
+            {
+                home.favorite_kinds
+            }
             _ => MediaKinds::NONE,
         }
     }
@@ -164,7 +170,7 @@ impl App {
     pub(super) fn kinds_for_new_page(&self, page: &Page) -> MediaKinds {
         match page {
             Page::Folder(_) => self.media_filter(),
-            Page::Favorites => MediaKinds::ALL_VISUAL,
+            Page::Favorites | Page::FavoriteVideos => MediaKinds::ALL_VISUAL,
             _ => MediaKinds::VIDEO,
         }
     }
@@ -220,7 +226,7 @@ impl App {
             return;
         }
         // The favorites page keeps its own choice, on its tab (D-157).
-        if self.page == Page::Favorites {
+        if self.page.lists_favorites() {
             if let Some(tab) = self.browse.get_mut(self.active_browse) {
                 tab.set_kinds(kinds);
             }
@@ -347,11 +353,11 @@ impl App {
 
     /// The Library page's favorites strip holds photos (D-157): how many cards it has.
     pub(crate) fn strip_photos(&self) -> Option<usize> {
-        if self.page != Page::Library {
+        if !matches!(self.page, Page::Library | Page::Favorites) {
             return None;
         }
         self.with_home(|h| {
-            (h.page == Page::Library
+            (h.page == self.page
                 && h.page_videos
                     .iter()
                     .any(|e| e.kind == crate::photo::EntryKind::Photo))

@@ -57,7 +57,7 @@ impl Rotation {
     }
 
     /// The Shuffle button of the mix list page.
-    fn shuffle(&mut self) {
+    pub(super) fn shuffle(&mut self) {
         self.page = self.fresh();
     }
 
@@ -98,12 +98,6 @@ impl App {
                 .unwrap_or_default()
         });
         self.play_paths(&paths);
-    }
-
-    /// Shuffle on the mix list page: a new order of the pool.
-    pub fn shuffle_mixes(&mut self) {
-        self.mix_rotation.shuffle();
-        self.refresh_history();
     }
 
     /// "Save as playlist" of suggestion `index`: a playlist named after the word, holding its

@@ -61,6 +61,7 @@ export { SavedFrame, FrameOptions } from "framesaved.slint";
 export { EditButton } from "videopill.slint";
 export { FileManager } from "filemanager.slint";
 export { HistoryUndo, Selection, TileFocus } from "selection.slint";
+export { ShuffleFade } from "shuffle.slint";
 export { PhotoInfoState, InfoRow } from "photoinfo.slint";
 export { SlideshowState } from "slideshow.slint";
 export { VideoEditState, EditSegment, EditThumb, EditMark, ExportProblem } from "videoedit.slint";
@@ -299,6 +300,9 @@ export component AppWindow inherits Window {
     // Favorites: how many of the page's videos are favorites as a whole, the rest being videos
     // with favorite scenes (-1 when the page is not split).
     in property <int> page-whole: -1;
+    // The Favorites page holds the first cards of each section only: how many there are in all.
+    in property <int> page-whole-total;
+    in property <int> page-scenes-total;
     callback set-folder-kinds(int);
     // The folder page's grid is this wide and this much of it is in view: Rust answers with the
     // cards to draw (`photo-slots`).
@@ -613,7 +617,8 @@ export component AppWindow inherits Window {
     callback hide-folder(int);
     callback play-mix(int);
     callback mix-menu(int, length, length);
-    callback shuffle-mixes;
+    callback shuffle-list;
+    in property <bool> list-shuffled;
     callback open-page-video(int);
     callback save-page-folder;
     callback clear-history;
@@ -800,6 +805,8 @@ export component AppWindow inherits Window {
         library-photos: root.library-photos;
         page-justified: root.page-justified;
         page-whole: root.page-whole;
+        page-whole-total: root.page-whole-total;
+        page-scenes-total: root.page-scenes-total;
         set-kinds(k) => {
             root.set-folder-kinds(k);
         }
@@ -846,9 +853,10 @@ export component AppWindow inherits Window {
         mix-menu(i, x, y) => {
             root.menu-request("mix", i, 0, x, y);
         }
-        shuffle-mixes => {
-            root.shuffle-mixes();
+        shuffle-list => {
+            root.shuffle-list();
         }
+        list-shuffled: root.list-shuffled;
         open-page-video(i) => {
             root.open-page-video(i);
         }

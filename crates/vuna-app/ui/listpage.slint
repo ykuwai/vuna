@@ -3,15 +3,16 @@
 // chips when it holds both, and in the folder page's justified rows once photos are among them.
 
 import { CardGrid } from "videocards.slint";
+import { ShuffleFade } from "shuffle.slint";
 import { RecentItem, PhotoSlot } from "types.slint";
 import { Chip } from "buttons.slint";
 import { JustifiedGrid } from "justifiedgrid.slint";
 import { KindNames } from "sorts.slint";
 import { Theme } from "theme.slint";
-import { SectionTitle } from "pageparts.slint";
+import { LinkButton, SectionTitle } from "pageparts.slint";
 
 export component ListPage inherits VerticalLayout {
-    // 1 History, 3 Favorites, 4 Playlist (as StartScreen.page).
+    // 1 History, 3 Favorites, 4 Playlist, 9 Favorite videos, 10 Favorite scenes (as StartScreen.page).
     in property <int> page;
     in property <[RecentItem]> page-videos;
     in property <int> folder-count;
@@ -20,6 +21,9 @@ export component ListPage inherits VerticalLayout {
     // (the same numbers). With only one kind there are no chips.
     in property <int> kinds: 3;
     in property <int> present;
+    // The list is in a random order of its own (Shuffle): a playlist cannot be dragged into
+    // a new order meanwhile.
+    in property <bool> shuffled;
     // The cards are laid out in justified rows by Rust (see JustifiedGrid and FolderPage).
     in property <bool> justified;
     in property <[PhotoSlot]> photo-slots;
@@ -34,15 +38,21 @@ export component ListPage inherits VerticalLayout {
     callback remove-recent(int);
     callback item-menu(int, int, length, length);
     callback reveal(length, length);
-    // Favorites: how many of the videos are favorites as a whole (the first section), the rest
-    // being the videos with favorite scenes (the second); -1 when the list is not split.
+    // The Favorites page (3): the first cards of two sections, favorites as a whole (the first
+    // `whole` of page-videos) and videos with favorite scenes (the rest), each with a "See all"
+    // that opens the whole section as a page of its own (9 and 10). `whole-total` and
+    // `scenes-total` are how many there are in all. Page 9 lists the favorite videos and photos
+    // (kind chips when both), page 10 the videos with favorite scenes.
     in property <int> whole: -1;
-    property <bool> split: root.page == 3 && root.whole >= 0;
+    in property <int> whole-total;
+    in property <int> scenes-total;
+    callback see-all(int);
+    property <bool> overview: root.page == 3;
     // What the first section holds, by the kinds shown: with one kind only, that kind.
     property <int> shown-kinds: root.present == 3 ? root.kinds : root.present;
     spacing: Theme.gap-xl;
 
-    if root.page == 3 && root.present == 3: HorizontalLayout {
+    if (root.page == 3 || root.page == 9) && root.present == 3: HorizontalLayout {
         alignment: start;
         spacing: Theme.gap-l;
         for kinds in [3, 1, 2]: Chip {
@@ -53,34 +63,111 @@ export component ListPage inherits VerticalLayout {
             }
         }
     }
-    if root.split && root.whole > 0: SectionTitle {
-        text: root.shown-kinds == 1 ? @tr("Favorite videos") : root.shown-kinds == 2 ? @tr("Favorite photos") : @tr("Favorite videos and photos");
-    }
-    if !root.justified && (!root.split || root.whole > 0): CardGrid {
-        items: root.page-videos;
-        count: root.split ? root.whole : -1;
-        removable: root.page == 1;
-        reorderable: root.page == 4;
-        reorder(from, to) => {
-            root.reorder-video(from, to);
-        }
-        open(i) => {
-            root.open-page-video(i);
-        }
-        remove(i) => {
-            if root.page == 1 {
-                root.remove-recent(i);
+    if root.overview && root.whole > 0: VerticalLayout {
+        spacing: Theme.gap-l;
+        HorizontalLayout {
+            SectionTitle {
+                horizontal-stretch: 1;
+                vertical-alignment: center;
+                text: root.shown-kinds == 1 ? @tr("Favorite videos") : root.shown-kinds == 2 ? @tr("Favorite photos") : @tr("Favorite videos and photos");
+            }
+            // Not an `if`: whether it shows depends on the width of the grid below.
+            LinkButton {
+                visible: root.whole-total > whole-grid.shown;
+                text: @tr("See all");
+                clicked => {
+                    root.see-all(11);
+                }
             }
         }
-        menu(i, x, y) => {
-            root.item-menu(-2, i, x, y);
+        whole-grid := CardGrid {
+            items: root.page-videos;
+            count: root.whole;
+            max-rows: 2;
+            whole-rows: true;
+            min-shown: 4;
+            removable: false;
+            open(i) => {
+                root.open-page-video(i);
+            }
+            menu(i, x, y) => {
+                root.item-menu(-2, i, x, y);
+            }
+            reveal(y, h) => {
+                root.reveal(y, h);
+            }
+            section: -2;
         }
-        reveal(y, h) => {
-            root.reveal(y, h);
-        }
-        section: -2;
     }
-    if root.justified && root.page-videos.length > 0 && (!root.split || root.whole > 0): JustifiedGrid {
+    if root.overview && root.page-videos.length > root.whole: VerticalLayout {
+        spacing: Theme.gap-l;
+        HorizontalLayout {
+            SectionTitle {
+                horizontal-stretch: 1;
+                vertical-alignment: center;
+                text: @tr("Videos with favorite scenes");
+            }
+            LinkButton {
+                visible: root.scenes-total > scenes-grid.shown;
+                text: @tr("See all");
+                clicked => {
+                    root.see-all(12);
+                }
+            }
+        }
+        // The pointer plays from the scene it is near.
+        scenes-grid := CardGrid {
+            items: root.page-videos;
+            first: root.whole;
+            max-rows: 2;
+            whole-rows: true;
+            min-shown: 4;
+            removable: false;
+            open(i) => {
+                root.open-page-video(i);
+            }
+            menu(i, x, y) => {
+                root.item-menu(-2, i, x, y);
+            }
+            section: -2;
+        }
+    }
+    // The cards, with the old ones of a Shuffle fading away over them (see ShuffleFade).
+    if !root.overview && !root.justified: Rectangle {
+        height: grid.height;
+        grid := CardGrid {
+            width: parent.width;
+            items: root.page-videos;
+            removable: root.page == 1;
+            reorderable: root.page == 4 && !root.shuffled;
+            reorder(from, to) => {
+                root.reorder-video(from, to);
+            }
+            open(i) => {
+                root.open-page-video(i);
+            }
+            remove(i) => {
+                if root.page == 1 {
+                    root.remove-recent(i);
+                }
+            }
+            menu(i, x, y) => {
+                root.item-menu(-2, i, x, y);
+            }
+            reveal(y, h) => {
+                root.reveal(y, h);
+            }
+            section: -2;
+        }
+        if ShuffleFade.cards.length > 0: CardGrid {
+            width: parent.width;
+            ghost: true;
+            items: ShuffleFade.cards;
+            removable: false;
+            section: -100;
+        }
+    }
+    if !root.overview && root.justified && root.page-videos.length > 0: JustifiedGrid {
         items: root.page-videos;
         slots: root.photo-slots;
         ghosts: root.photo-ghosts;
@@ -98,26 +185,9 @@ export component ListPage inherits VerticalLayout {
         }
         section: -2;
     }
-    // The videos with favorite scenes: a plain grid under the first section, the same cards
-    // (the pointer plays from the scene it is near).
-    if root.split && root.page-videos.length > root.whole: SectionTitle {
-        text: @tr("Videos with favorite scenes");
-    }
-    if root.split && root.page-videos.length > root.whole: CardGrid {
-        items: root.page-videos;
-        first: root.whole;
-        removable: false;
-        open(i) => {
-            root.open-page-video(i);
-        }
-        menu(i, x, y) => {
-            root.item-menu(-2, i, x, y);
-        }
-        section: -2;
-    }
     if !root.page-loading && root.page-videos.length == 0 && root.folder-count == 0: Text {
         text: root.page == 1 ? @tr("Nothing watched yet")
-            : root.page == 3 ? @tr("No favorites yet. Right-click a video or a photo to add it.")
+            : root.page == 3 || root.page == 9 || root.page == 10 ? @tr("No favorites yet. Right-click a video or a photo to add it.")
             : @tr("This playlist is empty. Right-click a video to add it.");
         wrap: word-wrap;
         color: Theme.text-muted;

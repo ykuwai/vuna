@@ -10,6 +10,7 @@ import { Icon, Icons } from "icons.slint";
 import { RecentItem } from "types.slint";
 import { FocusRing, PickCheck, PickRing, Selection, TileFocus } from "selection.slint";
 import { VideoThumb } from "thumb.slint";
+import { ShuffleFade } from "shuffle.slint";
 
 // A YouTube-style card: thumbnail with watched bar and duration, title and a detail line.
 export component RecentCard inherits Rectangle {
@@ -74,7 +75,8 @@ export component RecentCard inherits Rectangle {
     // Fades and shrinks away before the card is really removed (see `gone`).
     property <bool> leaving;
     opacity: self.leaving ? 0 : 1;
-    animate opacity { duration: Theme.hover; easing: Ease.accelerate; }
+    // The old card of a Shuffle (not interactive) is faded by the clock of the fade itself.
+    animate opacity { duration: root.interactive ? Theme.hover : 0ms; easing: Ease.accelerate; }
     gone := Timer {
         interval: 200ms;
         running: false;
@@ -641,6 +643,9 @@ export component CardGrid inherits Rectangle {
     in property <bool> reorderable;
     // Only this many rows (0 = all): a strip on the Library page.
     in property <int> max-rows: 0;
+    // The old cards of a Shuffle, drawn over the new ones while they fade away (see
+    // ShuffleFade). They take no clicks and tell the selection and the keyboard nothing.
+    in property <bool> ghost;
     // Which grid this is (-1 recent, -2 a page, -3 the queue), for hover previews.
     in property <int> section;
     // Only the items from `first`, `count` of them (-1: to the end), laid out as if they were
@@ -657,14 +662,18 @@ export component CardGrid inherits Rectangle {
     in property <bool> whole-rows;
     in property <int> min-shown: 0;
     property <int> room: root.max-rows > 0 ? min(root.end - root.first, root.max-rows * root.columns) : root.end - root.first;
-    property <int> shown: root.whole-rows ? max(floor(root.room / root.columns) * root.columns, min(root.room, root.min-shown)) : root.room;
+    out property <int> shown: root.whole-rows ? max(floor(root.room / root.columns) * root.columns, min(root.room, root.min-shown)) : root.room;
     // The cards drawn, told to the selection so that a strip's folded-away cards are never picked.
     init => {
-        Selection.shown(root.section, root.shown);
-        root.report();
+        if !root.ghost {
+            Selection.shown(root.section, root.shown);
+            root.report();
+        }
     }
     changed shown => {
-        Selection.shown(root.section, root.shown);
+        if !root.ghost {
+            Selection.shown(root.section, root.shown);
+        }
     }
     height: ceil(root.shown / self.columns) * (self.card-height + 20px);
 
@@ -762,7 +771,8 @@ export component CardGrid inherits Rectangle {
         width: root.card-width;
         height: root.card-height;
         visible: i >= root.first && i < root.first + root.shown;
-        opacity: i == root.drag-from ? 0 : item.dimmed && !self.hovered ? 0.45 : 1;
+        opacity: root.ghost ? ShuffleFade.alpha(i - root.first) * (item.dimmed ? 0.45 : 1) : i == root.drag-from ? 0 : item.dimmed && !self.hovered ? 0.45 : 1;
+        interactive: !root.ghost;
         item: item;
         removable: root.removable;
         reorderable: root.reorderable;
@@ -815,6 +825,10 @@ export component SearchRow inherits Rectangle {
     in property <int> index;
     in property <bool> selected;
     in property <bool> keyboard;           // the search box has focus: show how to open it
+    // The old row of a Shuffle, over the new ones while it fades (see ShuffleFade): it takes no
+    // clicks and starts no preview.
+    in property <bool> ghost;
+    in property <float> ghost-alpha: 1;
     in property <length> thumb-width;
     callback clicked;
     callback menu(length, length);
@@ -829,10 +843,10 @@ export component SearchRow inherits Rectangle {
     property <bool> previewing: PreviewState.ready && PreviewState.key == "-2:\{root.index}";
     property <bool> hovered: ta.has-hover || check.hovered;
     // Picked with others (see selection.slint).
-    property <bool> pickable: Selection.can(-2);
+    property <bool> pickable: Selection.can(-2) && !root.ghost;
     property <bool> picked: root.pickable && Selection.on(root.item.path, -2);
     // Its title is being renamed in place (see CardEdit); a result is a card of the page's grid.
-    property <bool> renaming: CardEdit.is-for(root.item.path, -2);
+    property <bool> renaming: CardEdit.is-for(root.item.path, -2) && !root.ghost;
     PreviewGate {
         hovered: root.hovered;
         blocked: ta.pressed || root.renaming;
@@ -850,11 +864,11 @@ export component SearchRow inherits Rectangle {
     background: root.selected ? Theme.row-selected : ta.has-hover ? Theme.hover-faint : transparent;
     animate background { duration: Theme.quick; }
     // Marked "not interested": listed after the others, faded until pointed at or picked.
-    opacity: root.item.dimmed && !root.hovered && !root.selected ? 0.45 : 1;
-    animate opacity { duration: Theme.hover; }
+    opacity: root.ghost ? root.ghost-alpha * (root.item.dimmed ? 0.45 : 1) : root.item.dimmed && !root.hovered && !root.selected ? 0.45 : 1;
+    animate opacity { duration: root.ghost ? 0ms : Theme.hover; }
 
     ta := NavTouch {
-        enabled: !root.renaming;
+        enabled: !root.renaming && !root.ghost;
         intent: true;
         pickable: root.pickable;
         picking: Selection.picking(-2);

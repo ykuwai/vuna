@@ -100,6 +100,8 @@ export global Strings {
     out property <string> tab-history: @tr("History");
     out property <string> tab-duplicates: @tr("Duplicates");
     out property <string> tab-mixes: @tr("Mix lists");
+    out property <string> tab-favorite-videos: @tr("Favorite videos");
+    out property <string> tab-favorite-scenes: @tr("Favorite scenes");
     out property <string> tab-favorites: @tr("Favorites");
     out property <string> tab-search: @tr("Search");
     out property <string> tab-playlist: @tr("Playlist");
@@ -140,9 +142,9 @@ export global Strings {
         return @tr("Already in “{}”", name);
     }
     out property <string> removed-from-playlist: @tr("Removed from playlist");
+    out property <string> search-not-saved: @tr("Nothing was saved because there are no videos");
     // Several picked cards (see selection.slint): what the menu's heading and the notes say.
     out property <string> paths-copied: @tr("Copied the paths");
-    out property <string> search-not-saved: @tr("Nothing was saved because there are no videos");
     public pure function picked-summary(videos: int, photos: int) -> string {
         return videos > 0 && photos > 0 ? @tr("{} videos and {} photos selected", videos, photos) : @tr("{} selected", videos + photos);
     }

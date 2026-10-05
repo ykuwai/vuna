@@ -542,7 +542,7 @@ pub(super) fn home_pages(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     on!(app, ui.on_hide_folder, |a, s| a
         .hide_home_folder(s as usize));
     on!(app, ui.on_play_mix, |a, i| a.play_mix(i as usize));
-    on!(app, ui.on_shuffle_mixes, |a| a.shuffle_mixes());
+    on!(app, ui.on_shuffle_list, |a| a.shuffle_list());
     on_ref!(app, ui.on_add_folder, |a| a.add_folder_dialog());
     let a = app.clone();
     ui.on_folder_picked(move || {

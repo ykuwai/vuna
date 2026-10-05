@@ -569,6 +569,34 @@ msgid "No favorites yet. Right-click a video or a photo to add it."
 msgstr "お気に入りはまだありません。動画や写真を右クリックして追加できます。"
 
 msgctxt "ListPage"
+msgid "See all"
+msgstr "もっと見る"
+
+msgctxt "StartScreen"
+msgid "Favorite videos"
+msgstr "お気に入りの動画"
+
+msgctxt "StartScreen"
+msgid "Favorite photos"
+msgstr "お気に入りの写真"
+
+msgctxt "StartScreen"
+msgid "Favorite videos and photos"
+msgstr "お気に入りの動画と写真"
+
+msgctxt "StartScreen"
+msgid "Videos with favorite scenes"
+msgstr "お気に入りシーンのある動画"
+
+msgctxt "Strings"
+msgid "Favorite videos"
+msgstr "お気に入りの動画"
+
+msgctxt "Strings"
+msgid "Favorite scenes"
+msgstr "お気に入りシーン"
+
+msgctxt "ListPage"
 msgid "Favorite videos"
 msgstr "お気に入りの動画"
 

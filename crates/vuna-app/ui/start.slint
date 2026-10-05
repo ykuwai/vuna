@@ -22,6 +22,7 @@ import { RoundIconButton } from "buttons.slint";
 import { Scrollbar } from "scrollbar.slint";
 import { ScrollKeys } from "scrollkeys.slint";
 import { Selection, SelectionBar, UndoToast } from "selection.slint";
+import { ShuffleChip } from "shuffle.slint";
 
 export component StartScreen inherits Rectangle {
     in-out property <int> page;               // 0 Home, 1 History, 2 Folder, 3 Favorites, 4 Playlist, 5 Library, 6 Search, 7 Duplicates, 8 Mix lists
@@ -37,6 +38,8 @@ export component StartScreen inherits Rectangle {
     in property <int> thumb-level: 3;
     callback set-thumb-level(int);
     in property <int> folder-present;
+    // The kinds the Favorites pages list: what they hold when that is one kind, else the chip.
+    property <int> fav-kinds: root.folder-present == 3 ? root.folder-kinds : root.folder-present;
     // Photos (D-111, D-112): see FolderPage.
     in property <bool> photo-names;
     callback toggle-photo-names;
@@ -60,6 +63,8 @@ export component StartScreen inherits Rectangle {
     in property <bool> library-photos;
     in property <bool> page-justified;
     in property <int> page-whole: -1;
+    in property <int> page-whole-total;
+    in property <int> page-scenes-total;
     in property <string> page-title;          // folder name on the Folder page
     in property <[RecentItem]> recent;
     in property <[RecentItem]> next-up;       // Home: the next episode of each series being watched
@@ -110,7 +115,10 @@ export component StartScreen inherits Rectangle {
     callback hide-folder(int);
     callback play-mix(int);
     callback mix-menu(int, length, length);
-    callback shuffle-mixes;
+    // Shuffle on a page of cards (History, a playlist, the results, the mix lists and the
+    // favorites pages): a new random order of the list. `list-shuffled` is whether it is on.
+    callback shuffle-list;
+    in property <bool> list-shuffled;
     callback open-page-video(int);
     callback save-page-folder;
     callback clear-history;
@@ -286,7 +294,7 @@ export component StartScreen inherits Rectangle {
                     }
                     if root.page != 2: Text {
                         horizontal-stretch: 1;
-                        text: root.page == 0 ? "" : root.page == 1 ? @tr("History") : root.page == 3 ? @tr("Favorites") : root.page == 5 ? (root.library-photos ? @tr("Photos") : @tr("Library")) : root.page == 7 ? @tr("Duplicates") : root.page == 8 ? @tr("Mix lists")
+                        text: root.page == 0 ? "" : root.page == 1 ? @tr("History") : root.page == 3 ? @tr("Favorites") : root.page == 9 ? (root.fav-kinds == 1 ? @tr("Favorite videos") : root.fav-kinds == 2 ? @tr("Favorite photos") : @tr("Favorite videos and photos")) : root.page == 10 ? @tr("Videos with favorite scenes") : root.page == 5 ? (root.library-photos ? @tr("Photos") : @tr("Library")) : root.page == 7 ? @tr("Duplicates") : root.page == 8 ? @tr("Mix lists")
                             : root.page == 6 ? (root.page-title == "" ? @tr("Search") : @tr("Results for “{}”", root.page-title)) : root.page-title;
                         color: Theme.text;
                         font-size: Theme.font-heading;
@@ -330,14 +338,16 @@ export component StartScreen inherits Rectangle {
                             }
                         }
                     }
-                    if root.page == 8 && root.mixes.length > 1: GhostButton {
-                        icon: Icons.shuffle;
-                        text: @tr("Shuffle");
-                        clicked => {
-                            root.shuffle-mixes();
+                    if (root.page == 8 ? root.mixes.length > 1 : (root.page == 1 || root.page == 4 || root.page == 6 || root.page == 9 || root.page == 10) && root.page-videos.length > 1): VerticalLayout {
+                        alignment: center;
+                        ShuffleChip {
+                            selected: root.list-shuffled;
+                            clicked => {
+                                root.shuffle-list();
+                            }
                         }
                     }
-                    if (root.page == 3 || root.page == 4) && root.page-videos.length > 0: GhostButton {
+                    if (root.page == 4 || root.page == 9 || root.page == 10) && root.page-videos.length > 0: GhostButton {
                         icon: Icons.play;
                         text: @tr("Play all");
                         clicked => {
@@ -558,8 +568,9 @@ export component StartScreen inherits Rectangle {
                         root.reveal-glide(y, h);
                     }
                 }
-                if root.page == 1 || root.page == 3 || root.page == 4: ListPage {
+                if root.page == 1 || root.page == 3 || root.page == 4 || root.page == 9 || root.page == 10: ListPage {
                     page: root.page;
+                    shuffled: root.list-shuffled;
                     page-videos: root.page-videos;
                     folder-count: root.page-folders.length;
                     page-loading: root.page-loading;
@@ -567,6 +578,8 @@ export component StartScreen inherits Rectangle {
                     present: root.folder-present;
                     justified: root.page-justified;
                     whole: root.page-whole;
+                    whole-total: root.page-whole-total;
+                    scenes-total: root.page-scenes-total;
                     photo-slots: root.photo-slots;
                     photo-ghosts: root.photo-ghosts;
                     photo-section-height: root.photo-section-height;
@@ -580,6 +593,9 @@ export component StartScreen inherits Rectangle {
                     }
                     reorder-video(from, to) => {
                         root.reorder-video(from, to);
+                    }
+                    see-all(nav) => {
+                        root.nav(nav);
                     }
                     open-page-video(i) => {
                         root.open-page-video(i);

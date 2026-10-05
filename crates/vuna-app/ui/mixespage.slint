@@ -3,6 +3,7 @@
 
 import { MixGrid } from "mixes.slint";
 import { PlaylistTile } from "library.slint";
+import { ShuffleFade } from "shuffle.slint";
 import { Theme } from "theme.slint";
 
 export component MixesPage inherits VerticalLayout {
@@ -25,13 +26,23 @@ export component MixesPage inherits VerticalLayout {
         font-size: Theme.font-body;
         wrap: word-wrap;
     }
-    MixGrid {
-        tiles: root.tiles;
-        play(i) => {
-            root.play(i);
+    // The suggestions, with the old ones of a Shuffle fading away over them (see ShuffleFade).
+    Rectangle {
+        height: grid.height;
+        grid := MixGrid {
+            width: parent.width;
+            tiles: root.tiles;
+            play(i) => {
+                root.play(i);
+            }
+            menu(i, x, y) => {
+                root.menu(i, x, y);
+            }
         }
-        menu(i, x, y) => {
-            root.menu(i, x, y);
+        if ShuffleFade.tiles.length > 0: MixGrid {
+            width: parent.width;
+            ghost: true;
+            tiles: ShuffleFade.tiles;
         }
     }
 }

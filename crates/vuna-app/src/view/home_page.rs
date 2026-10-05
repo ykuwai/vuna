@@ -2,7 +2,7 @@
 //! results) and the sidebar's playlists and folder tree.
 
 use super::photo_grid::{self, PhotoView};
-use super::{ImageCache, cached_image, count_text, resume_text, set_model};
+use super::{ImageCache, cached_image, count_text, resume_text, set_model, shuffle_fade};
 use crate::app::App;
 use crate::home::{HomeData, Page, VideoEntry};
 use crate::photo::EntryKind;
@@ -125,6 +125,11 @@ pub(super) fn sync_history(app: &App) {
     if ui.get_folder_base_sort() != base {
         ui.set_folder_base_sort(base);
     }
+    // Whether the list of the page is in a random order of its own (the chip is lit).
+    let shuffled = app.list_shuffled();
+    if ui.get_list_shuffled() != shuffled {
+        ui.set_list_shuffled(shuffled);
+    }
     let thumb_level = app.thumb_level();
     if ui.get_thumb_level() != thumb_level {
         ui.set_thumb_level(thumb_level);
@@ -157,6 +162,8 @@ pub(super) fn sync_history(app: &App) {
     }
     // A page that is not the one the pictures were for lets them go.
     if page_changed {
+        app.view.list_fade.stop(&ui);
+        app.view.list_cue.set(None);
         app.drop_photo_pictures();
     }
     // Sidebar playlists: outside the version check, the highlight follows Home/playing.
@@ -225,7 +232,7 @@ pub(super) fn sync_history(app: &App) {
     let shown = home.laid_out() - cards.page_hidden as usize;
     // The Library page's strip of favorites gets its photos' pictures like the grid does.
     let strip = loaded
-        && matches!(app.page, Page::Library)
+        && matches!(app.page, Page::Library | Page::Favorites)
         && home.page_videos.iter().any(|e| e.kind == EntryKind::Photo);
     if strip {
         photos.set_rows(home.page_videos.iter());
@@ -272,11 +279,25 @@ pub(super) fn sync_history(app: &App) {
         Some(whole) if loaded && matches!(app.page, Page::Favorites) => whole as i32,
         _ => -1,
     };
+    let (whole_total, scenes_total) = match loaded && matches!(app.page, Page::Favorites) {
+        true => (
+            home.favorites_counts.0 as i32,
+            home.favorites_counts.1 as i32,
+        ),
+        false => (0, 0),
+    };
     let pictures_wanted = (justified && kinds.has_images()) || strip;
     let cards_built = home.page_videos.len();
     drop(home);
     // The results page's conditions (D-059).
     app.sync_filters(&search_summary);
+    // A Shuffle asked for: the old cards fade out over the new ones.
+    if loaded && !page_changed && !justified {
+        match app.page {
+            Page::Mixes => shuffle_fade::begin(app, &ui, shuffle_fade::Shown::Mixes(&cards.mixes)),
+            _ => shuffle_fade::begin(app, &ui, shuffle_fade::Shown::Cards(&cards.page_videos)),
+        }
+    }
     write_page_models(
         &ui,
         PageModels {
@@ -317,6 +338,12 @@ pub(super) fn sync_history(app: &App) {
     if ui.get_page_justified() != justified {
         ui.set_page_justified(justified);
     }
+    if ui.get_page_whole_total() != whole_total {
+        ui.set_page_whole_total(whole_total);
+    }
+    if ui.get_page_scenes_total() != scenes_total {
+        ui.set_page_scenes_total(scenes_total);
+    }
     if ui.get_page_whole() != page_whole {
         ui.set_page_whole(page_whole);
     }
@@ -355,13 +382,13 @@ pub(super) fn sync_history(app: &App) {
     }
 }
 
-/// The page's cards are laid out in justified rows: a folder page, and the Favorites page once
-/// it lists photos (D-157). Any other list is a grid of video cards.
+/// The page's cards are laid out in justified rows: a folder page, and the page of the favorite
+/// videos once it lists photos (D-157). Any other list is a grid of video cards.
 fn justified_page(app: &App, home: &HomeData, loaded: bool) -> bool {
     loaded
         && match app.page {
             Page::Folder(_) => true,
-            Page::Favorites => home.page_videos.iter().any(|e| e.kind == EntryKind::Photo),
+            Page::FavoriteVideos => home.page_videos.iter().any(|e| e.kind == EntryKind::Photo),
             _ => false,
         }
 }
@@ -480,9 +507,15 @@ fn page_video_card(
         }
         (Page::Search(..), None) => e.folder.clone(),
         (_, Some(t)) => resume_text(strings, t),
-        (Page::History | Page::Favorites | Page::Playlist(_) | Page::Library, None) => {
-            e.folder.clone()
-        }
+        (
+            Page::History
+            | Page::Favorites
+            | Page::FavoriteVideos
+            | Page::FavoriteScenes
+            | Page::Playlist(_)
+            | Page::Library,
+            None,
+        ) => e.folder.clone(),
         _ => String::new(),
     };
     let mut item = card_with(images, e, d, picture);
@@ -706,6 +739,8 @@ fn page_identity(app: &App, home: &HomeData) -> PageIdentity {
             home.saved.iter().any(|(p, _)| dir.starts_with(p)),
         ),
         Page::Favorites => (3, String::new(), false),
+        Page::FavoriteVideos => (9, String::new(), false),
+        Page::FavoriteScenes => (10, String::new(), false),
         Page::Playlist(id) => (
             4,
             home.playlists

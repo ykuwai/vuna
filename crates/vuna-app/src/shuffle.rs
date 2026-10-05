@@ -112,6 +112,13 @@ impl Shuffles {
         self.pinned.insert(dir.to_path_buf(), first.to_path_buf());
     }
 
+    /// Lets go of everything kept for `key` (a page that is no longer on screen).
+    pub fn drop_key(&mut self, key: &Path) {
+        self.orders.remove(key);
+        self.replaced.remove(key);
+        self.pinned.remove(key);
+    }
+
     /// Forgets the order of `dir`: the next listing makes a new one, which is never the same as
     /// this one.
     pub fn forget(&mut self, dir: &Path) {
@@ -140,6 +147,17 @@ pub fn reshuffle(dir: &Path) {
     let mut guard = SHUFFLES.locked();
     guard.0.forget(dir);
     guard.0.forget(&crate::folder::flat_page::shuffle_key(dir));
+}
+
+/// The user pressed Shuffle on a page of cards, which keeps its order under `key`: the next
+/// arrangement is new, and another than the one before.
+pub fn reshuffle_list(key: &Path) {
+    SHUFFLES.locked().0.forget(key);
+}
+
+/// The page that kept an order under `key` is gone: the order is let go.
+pub fn drop_list(key: &Path) {
+    SHUFFLES.locked().0.drop_key(key);
 }
 
 /// [`reshuffle`] for the side panel: the next order has `first` (the video playing) in front

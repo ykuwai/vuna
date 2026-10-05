@@ -36,6 +36,7 @@ impl App {
         let tidy = self.tidy_folders();
         let scan_dir = self.photo_scan_dir.clone();
         let mix_dismissed = self.prefs.borrow().mix_dismissed.clone();
+        let shuffle_key = self.list_shuffle_key();
         let mix_order = self.mix_rotation.order(&page);
         let mix_shown = self.mix_rotation.shown();
         // A folder page that includes its subfolders reads the whole tree (D-132).
@@ -103,6 +104,9 @@ impl App {
             };
             if let Some(finished) = &finished {
                 data.carry_finished(finished);
+            }
+            if let Some(key) = &shuffle_key {
+                data.shuffle_list(key);
             }
             tracing::debug!(
                 entries = data.page_videos.len(),
@@ -229,6 +233,9 @@ impl App {
             if pruned > 0 && !flat {
                 tracing::info!("forgot {pruned} paths recorded for the wrong media");
                 let mut again = crate::home::HomeData::load(&lib, &page, sort, tidy, kinds);
+                if let Some(key) = &shuffle_key {
+                    again.shuffle_list(key);
+                }
                 let mut home = slot.locked();
                 if !latest() {
                     return;
