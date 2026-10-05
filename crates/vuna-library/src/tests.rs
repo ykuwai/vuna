@@ -508,7 +508,9 @@ fn default_names_saved_by_older_versions_read_as_unnamed() {
     }
     assert_eq!(lib.favorite_scenes(&media).unwrap()[0].title, None);
     assert_eq!(lib.bookmarks(&media).unwrap()[0].title, None);
+}
 
+#[test]
 fn remembered_details_stay_out_of_the_history_until_the_media_is_opened() {
     let (_dir, lib) = open_temp();
     let (a, b) = (id(1), id(2));
