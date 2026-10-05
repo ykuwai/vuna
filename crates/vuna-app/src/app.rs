@@ -520,13 +520,11 @@ impl App {
     /// Which player is in front: the overlay's while it plays a video, else the active tab's.
     /// Nothing about the home page is considered here; `has_media` says whether a tab's video
     /// is the one on screen.
-    #[allow(dead_code)] // the callers move over from `tab()` one by one
     pub fn front_slot(&self) -> Option<Slot> {
         front_of(self.overlay_video_live(), self.active, self.tabs.len())
     }
 
     /// The player in front, wherever it lives.
-    #[allow(dead_code)]
     pub fn front_video(&self) -> Option<&Tab> {
         match self.front_slot()? {
             Slot::Tab(i) => self.tabs.get(i),
@@ -534,7 +532,6 @@ impl App {
         }
     }
 
-    #[allow(dead_code)]
     pub fn front_video_mut(&mut self) -> Option<&mut Tab> {
         match self.front_slot()? {
             Slot::Tab(i) => self.tabs.get_mut(i),
@@ -552,7 +549,6 @@ impl App {
     }
 
     /// Every player, those of the strip first, then the overlay's if it has one.
-    #[allow(dead_code)]
     fn each_video_mut(&mut self, mut f: impl FnMut(&mut Tab, HostKind)) {
         for tab in &mut self.tabs {
             f(tab, HostKind::Strip);
@@ -560,6 +556,21 @@ impl App {
         if let Some(ov) = &mut self.overlay_video {
             f(&mut ov.tab, HostKind::Overlay);
         }
+    }
+
+    /// The player in front for the playback methods. There is always a tab, so the fallback
+    /// to the active one never answers for a missing slot.
+    pub fn video(&self) -> &Tab {
+        self.front_video().unwrap_or_else(|| self.tab())
+    }
+
+    pub fn video_mut(&mut self) -> &mut Tab {
+        self.front_video_mut().expect("a tab is always in front")
+    }
+
+    /// State of the player in front.
+    pub fn video_state(&self) -> &PlayerState {
+        &self.video().state
     }
 
     /// A video tab is in front, so the controls and the player's keys apply.
@@ -585,17 +596,38 @@ impl App {
     }
 
     pub fn apply(&self, cmd: PlayerCommand) {
+        self.apply_to(Slot::Tab(self.active), cmd)
+    }
+
+    /// As `apply`, for the player in front (the overlay's while it plays a video).
+    pub fn video_apply(&self, cmd: PlayerCommand) {
+        if let Some(slot) = self.front_slot() {
+            self.apply_to(slot, cmd)
+        }
+    }
+
+    fn apply_to(&self, slot: Slot, cmd: PlayerCommand) {
+        let tab = match slot {
+            Slot::Tab(i) => &self.tabs[i],
+            Slot::Overlay => match &self.overlay_video {
+                Some(ov) => &ov.tab,
+                None => return,
+            },
+        };
         match cmd {
             // Remembered for the folder (D-044).
             PlayerCommand::SetSpeed(_) | PlayerCommand::StepSpeed { .. } => {
-                self.change_speed(self.active, cmd)
+                self.change_speed_of(tab, cmd)
             }
             cmd => {
                 if matches!(cmd, PlayerCommand::Seek(_)) {
-                    self.previous_memo.borrow_mut().forget();
+                    match (slot, &self.overlay_video) {
+                        (Slot::Overlay, Some(ov)) => ov.previous.borrow_mut().forget(),
+                        _ => self.previous_memo.borrow_mut().forget(),
+                    }
                 }
-                self.remember_audio(&cmd);
-                self.tab().apply(cmd)
+                self.remember_audio(tab, &cmd);
+                tab.apply(cmd)
             }
         }
     }
@@ -761,7 +793,10 @@ impl App {
     /// applies now, and is remembered for the video's folder so the next video opened there
     /// starts at it. Normal speed forgets the folder's speed (D-044).
     pub fn change_speed(&self, index: usize, cmd: PlayerCommand) {
-        let tab = &self.tabs[index];
+        self.change_speed_of(&self.tabs[index], cmd)
+    }
+
+    fn change_speed_of(&self, tab: &Tab, cmd: PlayerCommand) {
         let target = match cmd {
             PlayerCommand::SetSpeed(s) => s,
             PlayerCommand::StepSpeed { faster } => {
