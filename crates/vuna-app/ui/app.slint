@@ -609,6 +609,8 @@ export component AppWindow inherits Window {
     callback save-page-folder;
     callback clear-history;
     callback settings-pick(int, int);
+    in property <bool> loop-file;
+    callback toggle-loop;
     callback seek-hover <=> control-bar.seek-hover;
     callback scrub-press <=> control-bar.scrub-press;
     callback scrub <=> control-bar.scrub;
@@ -1074,6 +1076,11 @@ export component AppWindow inherits Window {
         speeds: root.speed-items;
         audio-tracks: root.audio-items;
         subtitle-tracks: root.subtitle-items;
+        loop-file: root.loop-file;
+        toggle-loop => {
+            root.toggle-loop();
+            keys.focus();
+        }
         pick(page, index) => {
             root.settings-pick(page, index);
             keys.focus();

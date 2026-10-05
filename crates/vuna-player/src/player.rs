@@ -317,6 +317,7 @@ impl Player {
             PlayerCommand::SetAudio(sel) => self.select(TrackKind::Audio, sel),
             PlayerCommand::CycleAudio => self.command_async(&["cycle", "audio"]),
             PlayerCommand::SetAbLoop { a, b } => self.set_ab_loop(a, b),
+            PlayerCommand::SetLoop(on) => self.set_loop(on),
             PlayerCommand::AdjustSubtitleDelay(d) => self.add_delay("sub-delay", d),
             PlayerCommand::SetSubtitleDelay(d) => self.set_delay("sub-delay", d),
             PlayerCommand::AdjustAudioDelay(d) => self.add_delay("audio-delay", d),
@@ -517,6 +518,12 @@ impl Player {
         self.set_async("ab-loop-b", point(b))
     }
 
+    /// Loops the whole file (`loop-file`). Known at once, like the A-B repeat.
+    fn set_loop(&self, on: bool) -> libmpv2::Result<()> {
+        self.shared.sync().looping = on;
+        self.set_async("loop-file", if on { "inf" } else { "no" })
+    }
+
     /// Moves a delay (`sub-delay`, `audio-delay`) by `by` seconds, inside the limit. A key held
     /// down sends presses faster than mpv answers, so the delay is worked out here, from the last
     /// value known, and set absolutely.
@@ -631,6 +638,7 @@ impl Player {
         // Where a video is looped and how it is lined up belong to the video: the next file
         // starts plain.
         let _ = self.set_ab_loop(None, None);
+        let _ = self.set_loop(false);
         let _ = self.set_delay("sub-delay", 0.0);
         let _ = self.set_delay("audio-delay", 0.0);
         let _ = self.set_flag_async("pause", how.paused);

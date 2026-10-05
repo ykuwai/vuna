@@ -94,6 +94,8 @@ impl AbLoop {
 pub struct SyncInfo {
     pub ab: AbLoop,
     pub delays: Delays,
+    /// The video repeats from its start when it ends (mpv's `loop-file`).
+    pub looping: bool,
 }
 
 /// How much the subtitles and the sound are shifted against the picture, in seconds. Positive

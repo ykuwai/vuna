@@ -139,7 +139,7 @@ export component ControlBar inherits Rectangle {
                     icon-size: 26px;
                     enabled: root.has-prev;
                     label: root.prev-restarts ? @tr("Watch again") : @tr("Previous video");
-                    key: KeyHints.prev-video;
+                    key: root.prev-restarts ? "" : KeyHints.prev-video;
                     clicked => {
                         root.prev-video();
                         root.focus-keys();

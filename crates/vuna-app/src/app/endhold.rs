@@ -121,7 +121,8 @@ impl App {
         let waits = choice.waits();
         for tab in &self.tabs {
             if let Some(p) = tab.player() {
-                p.set_stop_at_end(choice.holds());
+                // A looping video runs into its end and starts over: nothing to hold.
+                p.set_stop_at_end(choice.holds() && !tab.sync.looping);
             }
         }
         let mut text = slint::SharedString::default();

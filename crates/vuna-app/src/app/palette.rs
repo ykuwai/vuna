@@ -60,6 +60,7 @@ named_enum! {
         AddChapter = "add-chapter",
         AbLoop = "ab-loop",
         AbLoopClear = "ab-loop-clear",
+        Loop = "loop-toggle",
         SubtitleEarlier = "subtitle-earlier",
         SubtitleLater = "subtitle-later",
         SubtitleReset = "subtitle-delay-reset",
@@ -122,6 +123,7 @@ impl PaletteCommand {
             Self::AddChapter => A::ChapterAdd,
             Self::AbLoop => A::AbLoop,
             Self::AbLoopClear => A::AbLoopClear,
+            Self::Loop => A::LoopToggle,
             Self::SubtitleEarlier => A::SubtitleDelayEarlier,
             Self::SubtitleLater => A::SubtitleDelayLater,
             Self::SubtitleReset => A::SubtitleDelayReset,
@@ -390,6 +392,7 @@ impl App {
             | C::Chapters
             | C::AddChapter
             | C::AbLoop
+            | C::Loop
             | C::SubtitleEarlier
             | C::SubtitleLater
             | C::AudioEarlier
@@ -628,6 +631,7 @@ impl App {
             C::AddChapter => self.add_chapter_here(),
             C::AbLoop => self.run_player_shortcut(App::ab_loop_press),
             C::AbLoopClear => self.run_player_shortcut(App::ab_loop_clear),
+            C::Loop => self.run_player_shortcut(App::toggle_loop),
             C::SubtitleEarlier => {
                 self.run_player_shortcut(|app| app.nudge_subtitle_delay(-DELAY_STEP))
             }
@@ -643,7 +647,7 @@ impl App {
                 app.open_sibling(1);
             }),
             C::PrevVideo => self.run_player_shortcut(|app| {
-                app.press_previous();
+                app.previous_video();
             }),
             C::CopyPath => {
                 self.last_key = Instant::now();

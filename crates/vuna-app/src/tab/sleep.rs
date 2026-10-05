@@ -261,6 +261,9 @@ fn restore_sync(sync: &vuna_core::sync::SyncInfo) -> Vec<PlayerCommand> {
             b: sync.ab.b,
         });
     }
+    if sync.looping {
+        cmds.push(PlayerCommand::SetLoop(true));
+    }
     if sync.delays.subtitle != 0.0 {
         cmds.push(PlayerCommand::SetSubtitleDelay(sync.delays.subtitle));
     }
@@ -366,6 +369,7 @@ mod tests {
                 subtitle: 0.3,
                 audio: 0.0,
             },
+            looping: true,
         };
         assert_eq!(
             restore_sync(&sync),
@@ -374,6 +378,7 @@ mod tests {
                     a: Some(1.0),
                     b: Some(2.0)
                 },
+                PlayerCommand::SetLoop(true),
                 PlayerCommand::SetSubtitleDelay(0.3),
             ]
         );

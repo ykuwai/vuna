@@ -77,6 +77,8 @@ pub struct Tab {
     pub saved_while_paused: bool,
     /// Title and duration have been written to the library for this file.
     pub details_recorded: bool,
+    /// The video has been put in the history (`vuna_core::watched`).
+    pub in_history: bool,
     /// The end of this file was already acted on (queue), until playback leaves the end.
     pub end_handled: bool,
     /// Opened in the background (D-058): the file is handed to mpv paused.
@@ -254,6 +256,7 @@ impl Tab {
             last_saved: Instant::now(),
             saved_while_paused: false,
             details_recorded: false,
+            in_history: false,
             end_handled: false,
             open_paused: false,
             waiting_at: None,
@@ -519,6 +522,7 @@ impl Tab {
         self.session_started = false;
         self.saved_while_paused = false;
         self.details_recorded = false;
+        self.in_history = false;
         self.added_subtitles.clear();
         self.open_paused = false;
         self.waiting_at = None;

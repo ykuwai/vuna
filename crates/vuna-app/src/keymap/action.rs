@@ -32,6 +32,7 @@ named_enum! {
         ChapterAdd = "chapter-add",
         AbLoop = "ab-loop",
         AbLoopClear = "ab-loop-clear",
+        LoopToggle = "loop-toggle",
         SeekPercent0 = "seek-percent-0",
         SeekPercent1 = "seek-percent-1",
         SeekPercent2 = "seek-percent-2",
@@ -282,6 +283,7 @@ impl Action {
             | A::ChapterAdd
             | A::AbLoop
             | A::AbLoopClear
+            | A::LoopToggle
             | A::VolumeUp
             | A::VolumeDown
             | A::Mute
@@ -369,7 +371,8 @@ impl Action {
             | A::NextVideo
             | A::PrevVideo
             | A::AbLoop
-            | A::AbLoopClear => Group::Playback,
+            | A::AbLoopClear
+            | A::LoopToggle => Group::Playback,
             A::SeekBack10
             | A::SeekForward10
             | A::SeekBack5
@@ -588,7 +591,7 @@ impl Action {
             A::SubtitleDelayLater => &["Shift+Z"],
             A::AudioDelayEarlier => &["D"],
             A::AudioDelayLater => &["Shift+D"],
-            A::SubtitleDelayReset | A::AudioDelayReset => &[],
+            A::SubtitleDelayReset | A::AudioDelayReset | A::LoopToggle => &[],
             A::NewTab => &["Mod+T"],
             A::CloseTab => &["Mod+W"],
             A::ReopenTab => &["Mod+Shift+T"],

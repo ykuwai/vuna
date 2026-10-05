@@ -19,3 +19,5 @@ The photo editor's icons are drawn by hand in the same style and licence: `crop.
 `tabs-top.svg` and `tabs-left.svg` (the tab bar menu's "tabs on top" and "tabs on the left") are drawn by hand in the same style and licence: the window frame of `slideshow.svg` with a filled band along its top or left edge.
 
 `movie-edit.svg` is Material Symbols Rounded 400 (`movie_edit`) from the same package. It is the video editor's entry (the button at the top right of a video and the "Edit" menu entry); `cut.svg` stays for the split tool inside the editor.
+
+`repeat.svg` (the loop toggle of the right-click menu and the palette) is drawn by hand in the same style and licence: two arrows chasing each other round a rounded frame.

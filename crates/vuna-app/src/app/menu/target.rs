@@ -646,7 +646,11 @@ impl App {
         let Some(path) = path else { return Vec::new() };
         let at = Clock(time).to_string();
         let mut items = vec![
-            item(MenuAction::Thumbnail),
+            ContextItem {
+                checked: self.tab().sync.looping,
+                ..item(MenuAction::Loop)
+            },
+            after_line(MenuAction::Thumbnail),
             hinted(MenuAction::Chapter, at.clone()),
             hinted(MenuAction::FavoriteScene, at.clone()),
             hinted(MenuAction::CopyTime, at),
@@ -670,7 +674,7 @@ impl App {
         // The video editor (phase E4), after the copies.
         if crate::edit_host::video_edit_available() && !self.video_editing() {
             items.insert(
-                4,
+                5,
                 hinted(
                     MenuAction::EditVideo,
                     crate::keymap::key_label_compact(crate::keymap::Action::EditToggle),

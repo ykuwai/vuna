@@ -83,6 +83,7 @@ pub fn state_of(app: &App, ui: &AppWindow, windows: usize) -> State {
         has_path: app.has_media() || photo,
         fullscreen: ui.window().is_fullscreen(),
         paused: !app.has_media() || app.state().paused || app.state().eof,
+        looping: app.has_media() && app.tab().sync.looping,
         maximized: ui.window().is_maximized(),
         tabs_left: app.tabs_left(),
         thumbs: app.thumb_keys_apply(),

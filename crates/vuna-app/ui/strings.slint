@@ -30,6 +30,8 @@ export global Strings {
     out property <string> frame-save-failed: @tr("Could not save the picture");
     // The A-B repeat and the delays of subtitles and sound (keys, menus, palette).
     out property <string> loop-cleared: @tr("Loop cleared");
+    out property <string> loop-on: @tr("Loop turned on");
+    out property <string> loop-off: @tr("Loop turned off");
     out property <string> loop-too-close: @tr("The end has to come a little after the start");
     public pure function loop-start-set(time: string) -> string {
         return @tr("Loop start {}", time);

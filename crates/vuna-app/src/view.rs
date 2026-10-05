@@ -145,9 +145,9 @@ fn sync_transport(
     let duration = st.duration();
     ui.set_has_media(app.has_media());
     let (has_prev, has_next) = app.sibling_ends();
-    let restarts =
-        vuna_core::previous_press(app.state().position) == vuna_core::PreviousPress::Restart;
+    let restarts = app.previous_would_restart();
     ui.set_prev_restarts(restarts);
+    ui.set_loop_file(app.tab().sync.looping);
     ui.set_has_prev(has_prev || restarts);
     ui.set_has_next(has_next);
     ui.global::<crate::PhotoState>()

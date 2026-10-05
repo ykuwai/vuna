@@ -24,7 +24,20 @@ impl Library {
         title: &str,
         duration: Option<f64>,
     ) -> Result<()> {
-        self.record_open_as(media, path, title, duration, None)
+        self.record_open_as(media, path, title, duration, None, true)
+    }
+
+    /// [`Library::record_open`] without the history: the title and duration are stored and the
+    /// path remembered, but a media that was not watched stays out of the history, and one that
+    /// was keeps its place. The app uses it until a video has been played long enough.
+    pub fn remember_details(
+        &self,
+        media: &MediaId,
+        path: &Path,
+        title: &str,
+        duration: Option<f64>,
+    ) -> Result<()> {
+        self.record_open_as(media, path, title, duration, None, false)
     }
 
     /// [`Library::record_open`] for a media of a given kind: a new row gets `kind`, and an
@@ -40,7 +53,7 @@ impl Library {
         title: &str,
         duration: Option<f64>,
     ) -> Result<()> {
-        self.record_open_as(media, path, title, duration, Some(kind))
+        self.record_open_as(media, path, title, duration, Some(kind), true)
     }
 
     /// `kind` of `None` leaves an existing row's kind alone and makes a new row a video.
@@ -51,6 +64,7 @@ impl Library {
         title: &str,
         duration: Option<f64>,
         kind: Option<StoredKind>,
+        watched: bool,
     ) -> Result<()> {
         let duration = duration.filter(|d| d.is_finite());
         let now = now();
@@ -68,12 +82,12 @@ impl Library {
             .db()?;
             tx.execute(
                 "INSERT INTO media_path (media, path, last_seen, seq, watched)
-                 VALUES (?1, ?2, ?3, (SELECT COALESCE(MAX(seq), 0) + 1 FROM media_path), 1)
+                 VALUES (?1, ?2, ?3, (SELECT COALESCE(MAX(seq), 0) + 1 FROM media_path), ?4)
                  ON CONFLICT (media, path) DO UPDATE SET
                      last_seen = excluded.last_seen,
-                     seq = excluded.seq,
-                     watched = 1",
-                params![media.as_str(), path_to_db(path), now],
+                     seq = CASE WHEN ?4 = 1 THEN excluded.seq ELSE media_path.seq END,
+                     watched = MAX(media_path.watched, ?4)",
+                params![media.as_str(), path_to_db(path), now, watched],
             )
             .db()?;
             Ok(())

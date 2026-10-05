@@ -273,11 +273,12 @@ fn perform(app: &mut App, action: Action) {
             app.open_sibling(1);
         }
         A::PrevVideo => {
-            app.press_previous();
+            app.previous_video();
         }
         A::ChapterAdd => app.add_chapter_here(),
         A::AbLoop => app.ab_loop_press(),
         A::AbLoopClear => app.ab_loop_clear(),
+        A::LoopToggle => app.toggle_loop(),
         A::SubtitleDelayEarlier => app.nudge_subtitle_delay(-DELAY_STEP),
         A::SubtitleDelayLater => app.nudge_subtitle_delay(DELAY_STEP),
         A::SubtitleDelayReset => app.reset_subtitle_delay(),

@@ -51,6 +51,7 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     on!(app, ui.on_prev_video, |a| {
         a.press_previous();
     });
+    on!(app, ui.on_toggle_loop, |a| a.toggle_loop());
     on!(app, ui.on_next_video, |a| {
         a.open_sibling(1);
     });

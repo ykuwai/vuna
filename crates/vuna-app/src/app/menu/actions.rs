@@ -363,6 +363,7 @@ impl App {
                     self.edit_panel_row(PanelList::FavoriteScenes, row);
                 }
             }
+            (MenuAction::Loop, Target::Video { .. }) => self.toggle_loop(),
             (MenuAction::CopyFrame, Target::Video { .. }) => self.copy_frame(),
             (MenuAction::SaveFrame, Target::Video { .. }) => self.save_frame(),
             (MenuAction::EditVideo, Target::Video { .. }) => self.video_edit_toggle(),
