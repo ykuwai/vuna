@@ -204,7 +204,8 @@ fn listing_of(lib: Option<&Library>, dir: &Path) -> panel::Listing {
             files
                 .iter()
                 .zip(marked)
-                .filter_map(|(p, m)| m.then(|| p.clone()))
+                .filter(|(_, m)| *m)
+                .map(|(p, _)| p.clone())
                 .collect()
         }
         None => HashSet::new(),
