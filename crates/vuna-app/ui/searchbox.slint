@@ -34,6 +34,8 @@ export component SearchBox inherits Rectangle {
     callback cancel;
     callback step(int);
     callback focused;
+    // Shift+Delete on a picked recent search: forget that one.
+    callback forget-row(int);
 
     public function focus-input() {
         input.focus();
@@ -109,6 +111,10 @@ export component SearchBox inherits Rectangle {
                 } else {
                     root.step(d);
                 }
+                return accept;
+            }
+            if e.text == Key.Delete && e.modifiers.shift && root.popup-open && root.list-only && root.selected >= 0 && root.selected < root.row-count {
+                root.forget-row(root.selected);
                 return accept;
             }
             if e.text == Key.Return {

@@ -285,6 +285,18 @@ export component FilterBar inherits VerticalLayout {
                 }
             }
         }
+        save-button := Chip {
+            focusable: true;
+            icon: Icons.playlist-add;
+            text: @tr("Save as playlist");
+            tip: @tr("Make a playlist of these videos");
+            opacity: FilterState.total > 0 ? 1 : 0.45;
+            clicked => {
+                if FilterState.total > 0 {
+                    FilterState.save-playlist();
+                }
+            }
+        }
         Text {
             horizontal-stretch: 1;
             horizontal-alignment: right;

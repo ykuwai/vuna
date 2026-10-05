@@ -41,6 +41,15 @@ pub(super) fn search_snapshot(entries: &[VideoEntry]) -> Vec<PathBuf> {
         .collect()
 }
 
+/// The playlist already named `name` (ignoring case and the spaces around it), if any.
+fn playlist_named<'a>(
+    lists: &'a [vuna_library::Playlist],
+    name: &str,
+) -> Option<&'a vuna_library::Playlist> {
+    let key = name.trim().to_lowercase();
+    lists.iter().find(|p| p.name.trim().to_lowercase() == key)
+}
+
 /// The suggestion rows for `entries`. Thumbnails are loaded here, on the UI thread.
 fn suggest_items(entries: &[VideoEntry]) -> Vec<SuggestItem> {
     entries
@@ -118,6 +127,17 @@ impl App {
         let mut changed = false;
         crate::prefs::update(&self.prefs, |p| {
             changed = crate::search_history::remember(&mut p.search_history, text);
+        });
+        if changed {
+            self.publish_search_history();
+        }
+    }
+
+    /// The x beside one recent search: that one alone is forgotten.
+    pub fn forget_search(&self, text: &str) {
+        let mut changed = false;
+        crate::prefs::update(&self.prefs, |p| {
+            changed = crate::search_history::forget(&mut p.search_history, text);
         });
         if changed {
             self.publish_search_history();
@@ -393,6 +413,41 @@ impl App {
         ));
     }
 
+    /// "Save as playlist" on the results page: a playlist named after the search holds the
+    /// videos the page lists. Saving the same search again adds to that playlist what it
+    /// lacks. Photos stay out (playlists list videos), as the note says.
+    pub fn save_search_as_playlist(&mut self) {
+        let Page::Search(query, _) = &self.page else {
+            return;
+        };
+        let name = query.trim().to_owned();
+        let Some(lib) = self.library.clone().filter(|_| !name.is_empty()) else {
+            return;
+        };
+        let page = self.page.clone();
+        let Some((videos, listed)) = self.with_home(|h| {
+            (h.page == page).then(|| (search_snapshot(&h.page_videos), h.page_videos.len()))
+        }) else {
+            return;
+        };
+        if videos.is_empty() {
+            return;
+        }
+        let photos = listed - videos.len();
+        let lists = lib.playlists().unwrap_or_default();
+        let (id, name) = match playlist_named(&lists, &name) {
+            Some(p) => (p.id, p.name.clone()),
+            None => match lib.create_playlist(&name) {
+                Ok(id) => (id, name),
+                Err(e) => {
+                    tracing::warn!("save search as playlist: {e}");
+                    return;
+                }
+            },
+        };
+        self.add_videos_to_playlist(id, name, videos, photos);
+    }
+
     /// The results page is showing.
     pub fn on_search_page(&self) -> bool {
         self.showing_home && matches!(self.page, Page::Search(..))
@@ -423,6 +478,22 @@ mod tests {
             kind,
             ..VideoEntry::bare(Path::new(path))
         }
+    }
+
+    #[test]
+    fn a_saved_search_finds_its_playlist_again_whatever_the_case() {
+        let list = |id, name: &str| vuna_library::Playlist {
+            id,
+            name: name.to_owned(),
+            count: 0,
+            cover: None,
+            updated_at: 0,
+        };
+        let lists = [list(1, "Trip"), list(2, "Cats")];
+        assert_eq!(playlist_named(&lists, " cats ").map(|p| p.id), Some(2));
+        assert_eq!(playlist_named(&lists, "TRIP").map(|p| p.id), Some(1));
+        assert!(playlist_named(&lists, "dogs").is_none());
+        assert!(playlist_named(&[], "cats").is_none());
     }
 
     #[test]

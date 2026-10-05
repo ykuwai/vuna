@@ -17,6 +17,15 @@ pub fn remember(list: &mut Vec<String>, query: &str) -> bool {
     *list != before
 }
 
+/// Takes `query` out of `list` (whatever its case), leaving the rest in order. Returns whether
+/// anything was removed.
+pub fn forget(list: &mut Vec<String>, query: &str) -> bool {
+    let key = query.trim().to_lowercase();
+    let before = list.len();
+    list.retain(|q| q.trim().to_lowercase() != key);
+    list.len() != before
+}
+
 /// The list as read from the settings: blanks and repeats dropped, cut to `LIMIT`.
 pub fn tidy(list: &mut Vec<String>) {
     let mut seen = Vec::<String>::new();
@@ -70,6 +79,27 @@ mod tests {
         assert!(!remember(&mut l, "   "));
         assert!(!remember(&mut l, ""));
         assert_eq!(l, ["a"]);
+    }
+
+    #[test]
+    fn one_search_can_be_forgotten_and_the_rest_keep_their_order() {
+        let mut l = list(&["d", "c", "b", "a"]);
+        assert!(forget(&mut l, "c"));
+        assert_eq!(l, ["d", "b", "a"]);
+        // Not there any more: nothing changes.
+        assert!(!forget(&mut l, "c"));
+        assert!(!forget(&mut l, ""));
+        assert_eq!(l, ["d", "b", "a"]);
+        assert!(forget(&mut l, "  A "));
+        assert_eq!(l, ["d", "b"]);
+    }
+
+    #[test]
+    fn a_forgotten_search_can_be_searched_again_without_doubling() {
+        let mut l = list(&["b", "a"]);
+        forget(&mut l, "a");
+        assert!(remember(&mut l, "a"));
+        assert_eq!(l, ["a", "b"]);
     }
 
     #[test]

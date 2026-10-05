@@ -246,6 +246,8 @@ pub fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
         });
     });
     let a = app.clone();
+    state.on_save_playlist(move || a.borrow_mut().save_search_as_playlist());
+    let a = app.clone();
     state.on_folder_query_edited(move || a.borrow().resync_filters());
     let weak = ui.as_weak();
     let a = app.clone();

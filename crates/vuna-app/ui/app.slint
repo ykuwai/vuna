@@ -349,6 +349,7 @@ export component AppWindow inherits Window {
     property <length> suggest-h;
     callback search-show(string);           // the magnifier or the last suggestion: the results page
     callback suggest-pick(int);             // play this suggested video
+    callback search-forget(string);         // drop one recent search
     callback search-edited(string);
     callback search-submit(string, int);    // text, picked row
     callback search-cancel;
@@ -1389,6 +1390,10 @@ export component AppWindow inherits Window {
         suggest-rows: root.recents-open ? root.search-history.length : root.suggestions.length + 1;
         suggest-list-only: root.recents-open;
         suggest-selected <=> root.suggest-selected;
+        suggest-forget(i) => {
+            root.suggest-selected = -1;
+            root.search-forget(root.search-history[i]);
+        }
         suggest-pick(i) => {
             if root.recents-open {
                 root.search-text = root.search-history[i];
@@ -1720,12 +1725,19 @@ export component AppWindow inherits Window {
             init => {
                 root.suggest-h = self.height;
             }
+            changed height => {
+                root.suggest-h = self.height;
+            }
             hover(i) => {
                 root.suggest-selected = i;
             }
             pick(i) => {
                 root.search-text = root.search-history[i];
                 root.search-show(root.search-history[i]);
+            }
+            forget(i) => {
+                root.suggest-selected = -1;
+                root.search-forget(root.search-history[i]);
             }
         }
     }

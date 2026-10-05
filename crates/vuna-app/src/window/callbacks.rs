@@ -420,6 +420,7 @@ pub(super) fn home_pages(ui: &AppWindow, app: &Rc<RefCell<App>>) {
             a.borrow_mut().search_open_suggestion(row);
         }
     });
+    on_ref!(app, ui.on_search_forget, |a, text| a.forget_search(&text));
     let (a, timer) = (app.clone(), search_timer);
     ui.on_search_cancel(move || {
         timer.stop();

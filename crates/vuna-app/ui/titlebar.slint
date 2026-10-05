@@ -214,6 +214,7 @@ export component TitleBar inherits Rectangle {
     in-out property <int> suggest-selected: -1;
     callback suggest-pick <=> search.open-row;
     callback suggest-dismiss <=> search.dismiss;
+    callback suggest-forget <=> search.forget-row;
     callback search-show <=> search.search-now;
     callback search-edited <=> search.edited;
     callback search-submit <=> search.submit;
