@@ -208,6 +208,9 @@ export component AppWindow inherits Window {
     in-out property <bool> photo-in-tab: false;
     callback set-photo-in-tab <=> prefs.set-photo-in-tab;
     callback toggle-photo-names <=> prefs.toggle-photo-names;
+    // Settings: words dismissed from Home's mix list suggestions, and bringing them back.
+    in-out property <int> mix-dismissed-count;
+    callback reset-mix-dismissed <=> prefs.reset-mix-dismissed;
     // Start screen
     in property <[RecentItem]> recent-items;
     in property <[RecentItem]> next-up-items;
@@ -215,6 +218,7 @@ export component AppWindow inherits Window {
     in-out property <bool> sidebar-collapsed;
     in property <string> home-page-title;
     in property <[FolderSection]> home-folders;
+    in property <[FolderSection]> home-mixes;
     in property <[SidebarFolder]> saved-folders;
     in property <[SidebarPlaylist]> sidebar-playlists;
     // Removable volumes (D-085): the sidebar's Devices section, and whether the folder page
@@ -605,6 +609,9 @@ export component AppWindow inherits Window {
     callback open-folder-video(int, int);
     callback more-folder(int);
     callback hide-folder(int);
+    callback play-mix(int);
+    callback save-mix(int);
+    callback dismiss-mix(int);
     callback open-page-video(int);
     callback save-page-folder;
     callback clear-history;
@@ -738,6 +745,7 @@ export component AppWindow inherits Window {
         recent: root.recent-items;
         next-up: root.next-up-items;
         folders: root.home-folders;
+        mixes: root.home-mixes;
         page-videos: root.page-videos;
         page-folders: root.page-folders;
         page-crumbs: root.page-crumbs;
@@ -826,6 +834,15 @@ export component AppWindow inherits Window {
         }
         hide-folder(s) => {
             root.hide-folder(s);
+        }
+        play-mix(i) => {
+            root.play-mix(i);
+        }
+        save-mix(i) => {
+            root.save-mix(i);
+        }
+        dismiss-mix(i) => {
+            root.dismiss-mix(i);
         }
         open-page-video(i) => {
             root.open-page-video(i);
@@ -1597,6 +1614,7 @@ export component AppWindow inherits Window {
         ambient-mode: root.ambient-mode;
         autoplay: root.autoplay;
         tidy-folders: root.tidy-folders;
+        mix-dismissed: root.mix-dismissed-count;
         photo-names: root.photo-names;
         photo-in-tab: root.photo-in-tab;
         mcp-enabled: root.mcp-enabled;

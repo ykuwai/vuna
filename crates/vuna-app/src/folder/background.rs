@@ -225,6 +225,7 @@ pub fn jobs(data: &HomeData, page_only: bool) -> (Vec<Job>, Vec<Job>) {
             .flatten()
             .chain(data.recent.iter())
             .chain(data.next_up.iter())
+            .chain(data.mixes.iter().flat_map(|m| m.samples.iter()))
             .chain(data.folders.iter().flat_map(|f| f.videos.iter()));
         for e in rest {
             add(None, e);

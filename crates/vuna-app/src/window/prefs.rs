@@ -111,6 +111,8 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>, shared: &Rc<Shared>) 
     ui.set_photo_in_tab(prefs.borrow().photo_in_tab);
     on!(app, ui.on_set_photo_in_tab, |a, in_tab| a
         .set_photo_in_tab(in_tab));
+    ui.set_mix_dismissed_count(prefs.borrow().mix_dismissed.len() as i32);
+    on!(app, ui.on_reset_mix_dismissed, |a| a.reset_mix_dismissed());
     ui.set_photo_names(prefs.borrow().photo_names);
     on!(app, ui.on_toggle_photo_names, |a| {
         let on = !a.photo_names();

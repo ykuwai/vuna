@@ -4912,3 +4912,39 @@ msgstr "すべて"
 msgctxt "SidePanel"
 msgid "This video has no chapters or favorite scenes"
 msgstr "この動画にはチャプターもお気に入りシーンもありません"
+
+msgctxt "MixSuggestions"
+msgid "Mix list suggestions"
+msgstr "ミックスリストの提案"
+
+msgctxt "MixSuggestions"
+msgid "Play"
+msgstr "再生"
+
+msgctxt "MixSuggestions"
+msgid "Save as playlist"
+msgstr "プレイリストとして保存"
+
+msgctxt "MixSuggestions"
+msgid "Don't suggest this word"
+msgstr "この語は提案しない"
+
+msgctxt "Strings"
+msgid "Saved the playlist “{}”"
+msgstr "プレイリスト「{}」を保存しました"
+
+msgctxt "MixResetButton"
+msgid "Suggest again"
+msgstr "また提案する"
+
+msgctxt "Preferences"
+msgid "Mix list suggestions"
+msgstr "ミックスリストの提案"
+
+msgctxt "Preferences"
+msgid "{} words are hidden from the mix list suggestions on Home. Showing them again lets vuna suggest them once more."
+msgstr "ホームのミックスリストの提案で、{} 件の語を隠しています。もとに戻すと、その語がまた提案されるようになります。"
+
+msgctxt "Preferences"
+msgid "No word is hidden from the mix list suggestions on Home."
+msgstr "ホームのミックスリストの提案で、隠している語はありません。"

@@ -471,6 +471,8 @@ pub struct HomeData {
     /// Home: for each folder where an episode was watched to the end lately, the next one
     /// (D-044), newest activity first.
     pub next_up: Vec<VideoEntry>,
+    /// Home: mix list suggestions (see `crate::mixes`), best first.
+    pub mixes: Vec<crate::mixes::MixSuggestion>,
     pub folders: Vec<FolderSection>,
     /// Folders the user added with "Open folder" (sidebar).
     pub saved: Vec<(PathBuf, String)>,
@@ -893,6 +895,7 @@ impl HomeData {
             page: page.clone(),
             recent,
             next_up,
+            mixes: Vec::new(),
             folders,
             saved,
             playlists,
@@ -1025,6 +1028,7 @@ impl HomeData {
             .chain(self.playlist_covers.iter_mut().flatten())
             .chain(self.recent.iter_mut())
             .chain(self.next_up.iter_mut())
+            .chain(self.mixes.iter_mut().flat_map(|m| m.samples.iter_mut()))
             .chain(self.folders.iter_mut().flat_map(|f| f.videos.iter_mut()));
         for e in lists.filter(|e| e.path == path) {
             change(e);
@@ -1186,6 +1190,7 @@ impl HomeData {
             .chain(self.page_videos.iter_mut())
             .chain(self.recent.iter_mut())
             .chain(self.next_up.iter_mut())
+            .chain(self.mixes.iter_mut().flat_map(|m| m.samples.iter_mut()))
             .chain(self.folders.iter_mut().flat_map(|f| f.videos.iter_mut()))
     }
 }
