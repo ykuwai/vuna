@@ -845,8 +845,10 @@ impl App {
                             })
                         }),
                         list: t.list_status(),
+                        host: vuna_core::TabHost::Strip,
                     }
                 })
+                .chain(self.mcp_overlay_status())
                 .collect(),
             browse_tabs: self
                 .browse_locations()

@@ -2,13 +2,17 @@
 //! UI thread, where the tabs live, and waiting for the answer. Requests go to the window that
 //! holds the tab they name, or to the window used last (D-062).
 
-use crate::app::App;
+use crate::app::{App, Slot};
 use crate::sync::MutexExt;
+use crate::tab::Tab;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{Sender, channel};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
-use vuna_core::{AppStatus, Bookmark, PlayerCommand, SeekTarget, TabId, WindowId, WindowStatus};
+use vuna_core::{
+    AppStatus, Bookmark, PlayerCommand, PlayerState, SeekTarget, TabHost, TabId, TabStatus,
+    WindowId, WindowStatus,
+};
 use vuna_library::{Library, SearchFilter, SearchSort};
 use vuna_mcp::{Host, SearchHit, SearchOptions, WatchState};
 
@@ -264,35 +268,88 @@ pub fn run(app: &mut App, request: Request) {
 }
 
 impl App {
-    /// The index of the video tab an MCP call names, or of the one in front.
-    fn tab_index(&self, tab: Option<TabId>) -> Result<usize, String> {
-        match tab {
-            None => Ok(self.active),
-            Some(id) => self
-                .tabs
-                .iter()
-                .position(|t| t.id == id)
-                .ok_or_else(|| format!("there is no tab {id}")),
+    /// Where the player an MCP call names is: the video tab with that id, or the video playing
+    /// over a page; without an id, the one in front.
+    fn mcp_slot(&self, tab: Option<TabId>) -> Result<Slot, String> {
+        let Some(id) = tab else {
+            return self
+                .front_slot()
+                .ok_or_else(|| "no video is open".to_string());
+        };
+        if let Some(i) = self.tabs.iter().position(|t| t.id == id) {
+            return Ok(Slot::Tab(i));
         }
+        match self.video_by_id(id) {
+            // Only the overlay's video is not in the strip. It answers while it is in front.
+            Some(_) if self.front_slot() == Some(Slot::Overlay) => {
+                if self.front_video().is_some_and(|t| t.id == id) {
+                    Ok(Slot::Overlay)
+                } else {
+                    Err(format!("tab {id} is not playing"))
+                }
+            }
+            Some(_) => Err(format!("tab {id} is not playing")),
+            None => Err(format!("there is no tab {id}")),
+        }
+    }
+
+    fn slot_tab(&self, slot: Slot) -> Option<&Tab> {
+        match slot {
+            Slot::Tab(i) => self.tabs.get(i),
+            Slot::Overlay => self.front_video(),
+        }
+    }
+
+    fn slot_tab_mut(&mut self, slot: Slot) -> Option<&mut Tab> {
+        match slot {
+            Slot::Tab(i) => self.tabs.get_mut(i),
+            Slot::Overlay => self.front_video_mut(),
+        }
+    }
+
+    /// The video playing over a page, as `get_status` lists it (in front, while it plays).
+    pub fn mcp_overlay_status(&self) -> Option<TabStatus> {
+        if self.front_slot() != Some(Slot::Overlay) {
+            return None;
+        }
+        let video = self.front_video()?;
+        // Right after a new file is chosen the state still describes the one before.
+        let state = if video.state_is_current() {
+            video.state.clone()
+        } else {
+            PlayerState::default()
+        };
+        Some(TabStatus {
+            tab: video.id,
+            window: self.window,
+            active: true,
+            state,
+            photo: None,
+            list: None,
+            host: TabHost::Overlay,
+        })
     }
 
     /// A command from the MCP server, run on the UI thread.
     pub fn mcp_apply(&mut self, tab: Option<TabId>, cmd: PlayerCommand) -> Result<(), String> {
-        let index = self.tab_index(tab)?;
+        let slot = self.mcp_slot(tab)?;
         if let PlayerCommand::Open { path, start } = cmd {
             if !path.is_file() {
                 return Err(format!("file not found: {}", path.display()));
             }
-            if tab.is_none() && self.showing_home {
-                // From Home, like any other open (D-015): a tab of its own.
-                self.open_in_new_tab(&path);
-                if let (Some(t), Some(tab)) = (start, self.tabs.get(self.active))
-                    && tab.opening.is_some()
-                {
-                    self.pending_start = Some((tab.id, t));
+            let index = match slot {
+                Slot::Tab(i) if !(tab.is_none() && self.showing_home) => i,
+                _ => {
+                    // From Home or over a page, like any other open (D-015): a tab of its own.
+                    self.open_in_new_tab(&path);
+                    if let (Some(t), Some(tab)) = (start, self.tabs.get(self.active))
+                        && tab.opening.is_some()
+                    {
+                        self.pending_start = Some((tab.id, t));
+                    }
+                    return Ok(());
                 }
-                return Ok(());
-            }
+            };
             if index != self.active {
                 // Switch properly, so the tab is in front (and woken) before the file opens.
                 self.activate_tab(index);
@@ -302,39 +359,59 @@ impl App {
         }
         // Without a tab named, the command is for the video in front; a named tab may play in
         // the background (D-058).
-        let has_video = if tab.is_some() {
-            self.tabs[index].loaded && !self.tabs[index].is_photo()
-        } else {
-            self.has_media() && !self.photo_mode()
+        let has_video = match slot {
+            Slot::Tab(i) if tab.is_some() => self.tabs[i].loaded && !self.tabs[i].is_photo(),
+            Slot::Tab(_) => self.has_media() && !self.photo_mode(),
+            Slot::Overlay => true,
         };
         if !has_video {
             return Err("no video is open; use `open` first".into());
         }
-        if self.tabs[index].asleep() && index != self.active {
-            // A sleeping tab is paused already. Anything else needs its player, which only
-            // loads the video when shown (it draws into the window): bring the tab forward.
-            if cmd == PlayerCommand::Pause {
-                return Ok(());
+        match slot {
+            Slot::Tab(index) => {
+                if self.tabs[index].asleep() && index != self.active {
+                    // A sleeping tab is paused already. Anything else needs its player, which
+                    // only loads the video when shown (it draws into the window): bring the
+                    // tab forward.
+                    if cmd == PlayerCommand::Pause {
+                        return Ok(());
+                    }
+                    self.activate_tab(index);
+                }
+                match cmd {
+                    // Bookmarks count as chapters.
+                    PlayerCommand::Seek(SeekTarget::Chapter(n)) if index == self.active => {
+                        self.jump_marker(n)
+                    }
+                    PlayerCommand::SetSpeed(_) | PlayerCommand::StepSpeed { .. } => {
+                        self.change_speed(index, cmd)
+                    }
+                    cmd => self.tabs[index].apply(cmd),
+                }
             }
-            self.activate_tab(index);
-        }
-        match cmd {
-            // Bookmarks count as chapters.
-            PlayerCommand::Seek(SeekTarget::Chapter(n)) if index == self.active => {
-                self.jump_marker(n)
+            Slot::Overlay => {
+                let video = self
+                    .slot_tab(slot)
+                    .ok_or("no video is open; use `open` first")?;
+                match cmd {
+                    PlayerCommand::Seek(SeekTarget::Chapter(n)) => {
+                        let starts: Vec<f64> = video.markers().iter().map(|m| m.time).collect();
+                        let st = &video.state;
+                        let t = SeekTarget::Chapter(n).resolve(st.position, st.duration(), &starts);
+                        video.apply(PlayerCommand::Seek(SeekTarget::Absolute(t)));
+                    }
+                    cmd => video.apply(cmd),
+                }
             }
-            PlayerCommand::SetSpeed(_) | PlayerCommand::StepSpeed { .. } => {
-                self.change_speed(index, cmd)
-            }
-            cmd => self.tabs[index].apply(cmd),
         }
         self.poke();
         Ok(())
     }
 
     pub fn mcp_bookmarks(&self, tab: Option<TabId>) -> Result<Vec<Bookmark>, String> {
-        let index = self.tab_index(tab)?;
-        Ok(self.tabs[index].bookmarks.clone())
+        let slot = self.mcp_slot(tab)?;
+        let video = self.slot_tab(slot).ok_or("no video is open")?;
+        Ok(video.bookmarks.clone())
     }
 
     pub fn mcp_add_bookmark(
@@ -343,9 +420,9 @@ impl App {
         time: Option<f64>,
         title: Option<&str>,
     ) -> Result<Bookmark, String> {
-        let index = self.tab_index(tab)?;
+        let slot = self.mcp_slot(tab)?;
         let lib = self.library.clone().ok_or("the library is not available")?;
-        let t = &mut self.tabs[index];
+        let t = self.slot_tab_mut(slot).ok_or("no video is open")?;
         let id = t.media.clone().ok_or("no video is open")?;
         let time = time.unwrap_or(t.state.position);
         let bookmark = lib
@@ -420,6 +497,7 @@ mod tests {
                 active: video_in_front,
                 photo: None,
                 list: None,
+                host: vuna_core::TabHost::Strip,
                 state: PlayerState::default(),
             }],
             browse_tabs: vec![BrowseTabStatus {
@@ -463,6 +541,34 @@ mod tests {
         let s = board.merged();
         assert_eq!(s.active().map(|t| t.tab), Some(1));
         assert_eq!(s.windows.len(), 1);
+    }
+
+    #[test]
+    fn a_video_over_a_page_is_the_active_one_of_its_window_only() {
+        let overlay = |tab, window| {
+            let mut status = window_status(tab, window);
+            status.tabs[0].host = vuna_core::TabHost::Overlay;
+            status
+        };
+        fn window_status(video: TabId, home: TabId) -> AppStatus {
+            // The page is in front of the strip, the video plays over it.
+            super::tests::window(video, home, false)
+        }
+        let mut board = StatusBoard::default();
+        let mut first = overlay(1, 2);
+        first.tabs[0].active = true;
+        first.browse_tabs[0].active = true;
+        board.publish(1, first);
+        board.publish(2, window(3, 4, true));
+        let s = board.merged();
+        assert_eq!(
+            s.active().map(|t| (t.tab, t.host)),
+            Some((1, vuna_core::TabHost::Overlay))
+        );
+        board.set_last_active(2);
+        let s = board.merged();
+        assert_eq!(s.active().map(|t| t.tab), Some(3));
+        assert!(s.tabs.iter().any(|t| t.tab == 1 && !t.active));
     }
 
     #[test]

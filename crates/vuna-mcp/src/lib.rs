@@ -179,6 +179,15 @@ pub struct ServerConfig {
 /// Default port; changeable in settings.
 pub const DEFAULT_PORT: u16 = 47811;
 
+/// The port to serve and to bridge to: `VUNA_MCP_PORT` when set to a number (for a second vuna
+/// that must not meet the first, as in tests), else [`DEFAULT_PORT`].
+pub fn port() -> u16 {
+    std::env::var("VUNA_MCP_PORT")
+        .ok()
+        .and_then(|v| v.trim().parse().ok())
+        .unwrap_or(DEFAULT_PORT)
+}
+
 /// A running server. Dropping it shuts the server down.
 pub struct ServerHandle {
     port: u16,

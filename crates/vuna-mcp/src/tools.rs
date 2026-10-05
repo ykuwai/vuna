@@ -97,7 +97,9 @@ impl VunaServer {
     #[tool(
         description = "What vuna is showing: for every open video tab, the video (title, path), \
         position and duration (seconds and `12:34` text), paused, speed, volume, mute, the \
-        subtitle and audio tracks (available and selected) and the chapters. A tab that shows photos \
+        subtitle and audio tracks (available and selected) and the chapters. A video playing over \
+        a page (opened from a viewer's sequence) is listed too, with `host` `overlay`; while it \
+        plays it is the one in front, and commands that name no tab go to it. A tab that shows photos \
         has kind `photo` and gives the `path`, the `index` and `count` in its folder and the `zoom` \
         in percent; while a slideshow is on, `slideshow` says it is `running` (always true: it has no \
         pause, it is on or off), its `interval_secs`, `shuffle`, `loop`, and the `index` and `count` it is at. \

@@ -91,7 +91,7 @@ fn run_mcp_bridge() -> Result<(), slint::PlatformError> {
         cmd.spawn().map(|_| ())
     });
     vuna_mcp::run_stdio_bridge(vuna_mcp::BridgeConfig {
-        port: vuna_mcp::DEFAULT_PORT,
+        port: vuna_mcp::port(),
         token: mcp_host::load_or_create_token(),
         launch_app: Some(launch),
     })
@@ -192,7 +192,7 @@ fn main() -> Result<(), slint::PlatformError> {
             shared.mcp_enabled.clone(),
         );
         let config = vuna_mcp::ServerConfig {
-            port: vuna_mcp::DEFAULT_PORT,
+            port: vuna_mcp::port(),
             token: token.clone(),
         };
         match vuna_mcp::spawn(Arc::new(host), config) {

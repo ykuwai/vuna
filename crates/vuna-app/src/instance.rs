@@ -14,8 +14,13 @@ use std::time::Duration;
 
 const PORT: u16 = 47812;
 
+/// `VUNA_INSTANCE_PORT` moves it, for a second vuna that must not meet the first.
 fn addr() -> SocketAddr {
-    SocketAddr::from((Ipv4Addr::LOCALHOST, PORT))
+    let port = std::env::var("VUNA_INSTANCE_PORT")
+        .ok()
+        .and_then(|v| v.trim().parse().ok())
+        .unwrap_or(PORT);
+    SocketAddr::from((Ipv4Addr::LOCALHOST, port))
 }
 
 /// Tries to hand `paths` to a running vuna. Returns true if one accepted them.

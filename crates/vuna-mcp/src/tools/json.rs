@@ -4,7 +4,8 @@ use crate::SearchHit;
 use serde::Serialize;
 use serde_json::{Value, json};
 use vuna_core::{
-    Bookmark, BrowseTabStatus, Chapter, Clock, MediaId, PhotoStatus, TabStatus, Track, TrackKind,
+    Bookmark, BrowseTabStatus, Chapter, Clock, MediaId, PhotoStatus, TabHost, TabStatus, Track,
+    TrackKind,
 };
 
 /// Seconds rounded to milliseconds, so the JSON stays short.
@@ -89,6 +90,10 @@ pub(super) fn tab_json(tab: &TabStatus) -> Value {
         "subtitle_tracks": tracks(TrackKind::Subtitle),
         "chapters": s.chapters.iter().map(chapter_json).collect::<Vec<_>>(),
     });
+    // A video playing over a page is no tab of the strip; its id still names it for commands.
+    if tab.host == TabHost::Overlay {
+        video["host"] = json!("overlay");
+    }
     // What next / previous and autoplay follow, when the tab was started from a list.
     if let Some(list) = &tab.list {
         video["queue_source"] = json!({
@@ -163,6 +168,7 @@ mod tests {
                 slideshow: None,
             }),
             list: None,
+            host: vuna_core::TabHost::Strip,
         };
         let json = tab_json(&tab);
         assert_eq!(json["kind"], "photo");
@@ -257,6 +263,25 @@ mod tests {
     }
 
     #[test]
+    fn a_video_over_a_page_says_where_it_plays() {
+        let mut tab = TabStatus {
+            tab: 9,
+            window: 1,
+            active: true,
+            state: PlayerState::default(),
+            photo: None,
+            list: None,
+            host: TabHost::Strip,
+        };
+        assert!(tab_json(&tab).get("host").is_none());
+        tab.host = TabHost::Overlay;
+        let json = tab_json(&tab);
+        assert_eq!(json["host"], "overlay");
+        assert_eq!(json["kind"], "video");
+        assert_eq!(json["active"], true);
+    }
+
+    #[test]
     fn a_video_tab_started_from_a_search_names_it() {
         use vuna_core::{ListKind, ListStatus};
         let mut tab = TabStatus {
@@ -266,6 +291,7 @@ mod tests {
             state: PlayerState::default(),
             photo: None,
             list: None,
+            host: vuna_core::TabHost::Strip,
         };
         assert!(tab_json(&tab).get("queue_source").is_none());
         tab.list = Some(ListStatus {

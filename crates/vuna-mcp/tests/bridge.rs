@@ -44,6 +44,7 @@ impl Host for MockHost {
                 active: true,
                 photo: None,
                 list: None,
+                host: vuna_core::TabHost::Strip,
                 state: PlayerState {
                     media: Some(MediaInfo {
                         path: PathBuf::from("/videos/trip.mkv"),
