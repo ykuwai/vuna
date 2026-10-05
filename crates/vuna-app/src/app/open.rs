@@ -42,18 +42,48 @@ impl App {
         }
     }
 
-    /// The "previous" button and key: back to the start of this video, or, when it is already
-    /// near the start, on to the previous one (YouTube's rule, see `vuna_core::previous_press`).
+    /// The path the previous button's memory is keyed by: the video in the visible tab.
+    fn previous_identity(&self) -> PathBuf {
+        self.tab().path.clone().unwrap_or_default()
+    }
+
+    /// The on-screen "previous" button: back to the start of this video, and a press soon after
+    /// that on to the previous one (YouTube's rule, see `vuna_core::PreviousMemo`).
     pub fn press_previous(&mut self) {
         let position = self.state().position;
-        match vuna_core::previous_press(position) {
-            vuna_core::PreviousPress::Restart => self.seek_to(vuna_core::SeekTarget::Absolute(0.0)),
-            vuna_core::PreviousPress::PreviousVideo => {
-                if !self.open_sibling_at(-1, Some(0.0)) {
-                    self.seek_to(vuna_core::SeekTarget::Absolute(0.0));
-                }
+        let video = self.previous_identity();
+        let effect = self
+            .previous_memo
+            .borrow_mut()
+            .press(&video, position, Instant::now());
+        match effect {
+            vuna_core::PreviousPress::Restart => {
+                self.seek_to(vuna_core::SeekTarget::Absolute(0.0));
+                // The restart is not a seek by the user: keep what `press` remembered.
+                self.previous_memo
+                    .borrow_mut()
+                    .note_restart(&video, Instant::now());
             }
+            vuna_core::PreviousPress::PreviousVideo => self.previous_video(),
         }
+    }
+
+    /// Shift+P, the palette and the menus: always the previous video (the start of this one
+    /// when there is none before it).
+    pub fn previous_video(&mut self) {
+        self.previous_memo.borrow_mut().forget();
+        if !self.open_sibling_at(-1, Some(0.0)) {
+            self.seek_to(vuna_core::SeekTarget::Absolute(0.0));
+        }
+    }
+
+    /// What the on-screen previous button would do now.
+    pub fn previous_would_restart(&self) -> bool {
+        self.previous_memo.borrow().peek(
+            &self.previous_identity(),
+            self.state().position,
+            Instant::now(),
+        ) == vuna_core::PreviousPress::Restart
     }
 
     /// Opens a video of the same list (folder or playlist) in the visible tab: the playlist the
@@ -305,8 +335,9 @@ fn prepare_open(tab: TabId, path: PathBuf, library: Option<&Library>) -> OpenRea
         }
     };
     let title = crate::folder::file_name(&ready.path);
-    if let Err(e) = lib.record_open(&id, &ready.path, &title, None) {
-        tracing::warn!("record_open: {e}");
+    // Not in the history yet: a video enters it once it has been played for a while.
+    if let Err(e) = lib.remember_details(&id, &ready.path, &title, None) {
+        tracing::warn!("remember_details: {e}");
     }
     ready.start = lib
         .playback(&id)

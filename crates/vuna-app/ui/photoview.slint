@@ -1063,6 +1063,11 @@ component PhotoView inherits Rectangle {
         speeds: OverlayVideo.speed-items;
         audio-tracks: OverlayVideo.audio-items;
         subtitle-tracks: OverlayVideo.subtitle-items;
+        loop-file: OverlayVideo.loop-file;
+        toggle-loop => {
+            OverlayVideo.toggle-loop();
+            root.focus-keys();
+        }
         pick(page, index) => {
             OverlayVideo.settings-pick(page, index);
             root.focus-keys();

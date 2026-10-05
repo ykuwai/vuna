@@ -77,6 +77,7 @@ named_enum! {
         RemoveFavoriteScene = "remove-favorite-scene",
         Thumbnail = "thumbnail",
         Chapter = "chapter",
+        Loop = "loop",
         CopyFrame = "copy-frame",
         SaveFrame = "save-frame",
         CopyTime = "copy-time",

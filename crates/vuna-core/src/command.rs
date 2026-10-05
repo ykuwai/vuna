@@ -54,6 +54,9 @@ pub enum PlayerCommand {
         a: Option<f64>,
         b: Option<f64>,
     },
+    /// Repeats the video from its start whenever it ends (YouTube's loop). It belongs to the
+    /// video: the next file starts without it.
+    SetLoop(bool),
     /// Moves the subtitle delay by this many seconds (positive shows subtitles later).
     AdjustSubtitleDelay(f64),
     SetSubtitleDelay(f64),
@@ -147,6 +150,7 @@ mod tests {
                 a: Some(1.0),
                 b: None,
             },
+            PlayerCommand::SetLoop(true),
             PlayerCommand::AdjustSubtitleDelay(0.1),
             PlayerCommand::SetSubtitleDelay(-0.5),
             PlayerCommand::AdjustAudioDelay(-0.1),

@@ -54,6 +54,8 @@ export global OverlayVideo {
     callback scrub(float);
     callback commit-seek(float);
     callback settings-pick(int, int);
+    in property <bool> loop-file;
+    callback toggle-loop;
     // The list's button was pressed (toggles it), and the chapter chip beside the time (opens it).
     callback toggle-list(int);
     callback open-list(int);

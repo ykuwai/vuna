@@ -176,6 +176,7 @@ export component ContextMenu inherits Rectangle {
         if action == "unfavorite" { return @tr("Remove from favorites"); }
         if action == "playlists" { return @tr("Add to playlist…"); }
         if action == "new-playlist" { return @tr("New playlist"); }
+        if action == "loop" { return @tr("Loop"); }
         if action == "thumbnail" { return @tr("Use this moment as the thumbnail"); }
         if action == "chapter" { return @tr("Add a chapter here"); }
         if action == "favorite-scene" { return @tr("Add a favorite scene here"); }
@@ -268,6 +269,7 @@ export component ContextMenu inherits Rectangle {
         if action == "tab-column-collapse" { return Icons.chevron-left; }
         if action == "tab-column-expand" { return Icons.chevron-right; }
         if action == "thumbnail" || action == "save-frame" { return Icons.image; }
+        if action == "loop" { return Icons.repeat; }
         if action == "chapter" { return Icons.bookmark; }
         if action == "favorite-scene" { return Icons.star-outline; }
         if action == "move-chapter" { return Icons.playhead; }

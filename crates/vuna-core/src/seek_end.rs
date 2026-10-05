@@ -152,12 +152,24 @@ pub enum Hint {
     Ready,
 }
 
+/// The longest quiet time between two presses of a key that is held down: the delay before the
+/// system starts repeating it (a second at most on the usual settings). A press after a longer
+/// gap is a new one even when no release was seen, which a window does not always get (an input
+/// method can swallow key releases, or focus can move while the key is down).
+pub const REPEAT_GAP: Duration = Duration::from_millis(1500);
+
 /// Whether a forward press comes from a key that is still down: it came from the keyboard and
 /// either carries the repeat flag or no key has gone up since the press before (`ups` is the
-/// window's count of releases, `mark` the count when that press was taken). Clicks on the skip
-/// buttons are never held.
-pub fn key_still_down(keyboard: bool, repeat: bool, ups: i32, mark: i32) -> bool {
-    keyboard && (repeat || ups == mark)
+/// window's count of releases, `mark` the count when that press was taken) and that press was
+/// less than [`REPEAT_GAP`] ago (`since_prev`). Clicks on the skip buttons are never held.
+pub fn key_still_down(
+    keyboard: bool,
+    repeat: bool,
+    ups: i32,
+    mark: i32,
+    since_prev: Duration,
+) -> bool {
+    keyboard && (repeat || (ups == mark && since_prev < REPEAT_GAP))
 }
 
 /// `since_press` is the time since the last forward press (since the hold began when there was

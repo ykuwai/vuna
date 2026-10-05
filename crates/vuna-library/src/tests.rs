@@ -508,4 +508,29 @@ fn default_names_saved_by_older_versions_read_as_unnamed() {
     }
     assert_eq!(lib.favorite_scenes(&media).unwrap()[0].title, None);
     assert_eq!(lib.bookmarks(&media).unwrap()[0].title, None);
+
+fn remembered_details_stay_out_of_the_history_until_the_media_is_opened() {
+    let (_dir, lib) = open_temp();
+    let (a, b) = (id(1), id(2));
+    let path_a = std::path::Path::new("/v/a.mp4");
+    let path_b = std::path::Path::new("/v/b.mp4");
+    lib.remember_details(&a, path_a, "a", Some(30.0)).unwrap();
+    assert!(lib.history(10, 0).unwrap().is_empty());
+    lib.record_open(&a, path_a, "a", Some(30.0)).unwrap();
+    lib.record_open(&b, path_b, "b", None).unwrap();
+    let order = |lib: &Library| -> Vec<String> {
+        lib.history(10, 0)
+            .unwrap()
+            .into_iter()
+            .map(|k| k.title)
+            .collect()
+    };
+    assert_eq!(order(&lib), ["b", "a"]);
+    // A media already in the history keeps its place when it is only looked at again.
+    lib.remember_details(&a, path_a, "a", Some(30.0)).unwrap();
+    assert_eq!(order(&lib), ["b", "a"]);
+    // The title and the duration are still stored.
+    lib.remember_details(&b, path_b, "bb", Some(9.0)).unwrap();
+    let known = lib.history(10, 0).unwrap();
+    assert_eq!(known[0].title, "bb");
 }

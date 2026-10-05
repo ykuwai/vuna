@@ -91,6 +91,7 @@ menu_items! {
     SaveFrame, "file-save-frame", Command::Act(Action::SaveFrame);
     AbLoop, "playback-ab-loop", Command::Act(Action::AbLoop);
     AbLoopClear, "playback-ab-loop-clear", Command::Act(Action::AbLoopClear);
+    Loop, "playback-loop", Command::Act(Action::LoopToggle);
     ChapterAdd, "playback-chapter-add", Command::Act(Action::ChapterAdd);
     SubtitleEarlier, "playback-subtitle-earlier", Command::Act(Action::SubtitleDelayEarlier);
     SubtitleLater, "playback-subtitle-later", Command::Act(Action::SubtitleDelayLater);
@@ -150,6 +151,8 @@ impl Id {
         match self {
             Id::PlayPause if st.paused => "playback-play",
             Id::PlayPause => "playback-pause",
+            Id::Loop if st.looping => "playback-loop-off",
+            Id::Loop => "playback-loop-on",
             Id::Fullscreen if st.fullscreen => "view-exit-fullscreen",
             Id::Fullscreen => "view-enter-fullscreen",
             // Both About items read the same text.
@@ -162,6 +165,7 @@ impl Id {
     fn label_keys(self) -> Vec<&'static str> {
         match self {
             Id::PlayPause => vec!["playback-play", "playback-pause"],
+            Id::Loop => vec!["playback-loop-on", "playback-loop-off"],
             Id::Fullscreen => vec!["view-enter-fullscreen", "view-exit-fullscreen"],
             Id::About | Id::AppAbout => vec!["app-about"],
             other => vec![other.as_str()],
@@ -394,6 +398,7 @@ pub fn menus() -> Vec<Menu> {
                 S,
                 E(Id::AbLoop),
                 E(Id::AbLoopClear),
+                E(Id::Loop),
                 E(Id::ChapterAdd),
                 S,
                 E(Id::Mute),
@@ -470,6 +475,8 @@ pub struct State {
     pub fullscreen: bool,
     /// No video plays (or none is open).
     pub paused: bool,
+    /// The video in front repeats itself.
+    pub looping: bool,
     /// The window is maximized (the popup says Restore instead of Maximize).
     pub maximized: bool,
     /// The tabs are in the column at the left.

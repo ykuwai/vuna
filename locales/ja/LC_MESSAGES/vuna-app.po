@@ -4913,6 +4913,38 @@ msgctxt "SidePanel"
 msgid "This video has no chapters or favorite scenes"
 msgstr "この動画にはチャプターもお気に入りシーンもありません"
 
+msgctxt "SettingsMenu"
+msgid "Loop"
+msgstr "ループ再生"
+
+msgctxt "ContextMenu"
+msgid "Loop"
+msgstr "ループ再生"
+
+msgctxt "PaletteState"
+msgid "Loop this video (on / off)"
+msgstr "ループ再生の切り替え"
+
+msgctxt "ShortcutState"
+msgid "Loop this video (on / off)"
+msgstr "ループ再生の切り替え"
+
+msgctxt "Strings"
+msgid "Loop turned on"
+msgstr "ループ再生をオンにしました"
+
+msgctxt "Strings"
+msgid "Loop turned off"
+msgstr "ループ再生をオフにしました"
+
+msgctxt "MenuBar"
+msgid "Turn Loop On"
+msgstr "ループ再生をオンにする"
+
+msgctxt "MenuBar"
+msgid "Turn Loop Off"
+msgstr "ループ再生をオフにする"
+
 msgctxt "MixSuggestions"
 msgid "Mix list suggestions"
 msgstr "ミックスリストの提案"

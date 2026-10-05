@@ -4,7 +4,9 @@ use super::*;
 use crate::tab::IMPLICIT_START;
 
 impl App {
-    /// Once the title and duration are known, store them with the file.
+    /// Once the title and duration are known, store them with the file. The video does not enter
+    /// the history here but when its position is saved far enough in (`save_position`); a video
+    /// already in the history keeps its place.
     pub(super) fn record_details(&mut self) {
         let Some(lib) = self.library.clone() else {
             return;
@@ -22,8 +24,8 @@ impl App {
             if media.path.as_os_str().is_empty() {
                 continue;
             }
-            if let Err(e) = lib.record_open(id, &media.path, &media.title, Some(duration)) {
-                tracing::warn!("record_open: {e}");
+            if let Err(e) = lib.remember_details(id, &media.path, &media.title, Some(duration)) {
+                tracing::warn!("remember_details: {e}");
             }
             tab.details_recorded = true;
         }
@@ -55,6 +57,15 @@ impl App {
             let position = if st.eof { duration } else { st.position };
             match lib.save_position(&id, position, Some(duration), !tab.session_started) {
                 Ok(()) => {
+                    if !tab.in_history
+                        && vuna_core::watched::counts(position, Some(duration), st.eof)
+                        && let Some(media) = st.media.as_ref()
+                    {
+                        match lib.record_open(&id, &media.path, &media.title, Some(duration)) {
+                            Ok(()) => tab.in_history = true,
+                            Err(e) => tracing::warn!("record_open: {e}"),
+                        }
+                    }
                     tab.session_started = true;
                     tab.last_saved = Instant::now();
                     tab.saved_while_paused = st.paused;

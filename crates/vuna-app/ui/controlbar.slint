@@ -136,7 +136,7 @@ export component ControlBar inherits Rectangle {
             prev-label: root.prev-restarts ? @tr("Watch again") : @tr("Previous video");
             center-label: root.paused ? @tr("Play") : @tr("Pause");
             next-label: @tr("Next video");
-            prev-key: KeyHints.prev-video;
+            prev-key: root.prev-restarts ? "" : KeyHints.prev-video;
             center-key: KeyHints.play-pause;
             next-key: KeyHints.next-video;
             prev => {

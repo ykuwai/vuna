@@ -129,6 +129,8 @@ pub struct App {
     /// The window's count of key releases when the last forward press at a video's end was
     /// taken; a press with the same count came from a key that is still down (see `endhold`).
     end_press_mark: i32,
+    /// Whether the last press of the previous button restarted the video (`vuna_core::previous`).
+    previous_memo: std::cell::RefCell<vuna_core::PreviousMemo>,
     /// The hold the ring beside the end hint last swept for, and the counter the window sees.
     end_ring_key: Option<(TabId, u64, u64)>,
     end_ring_seq: i32,
@@ -358,6 +360,7 @@ impl App {
             input: Default::default(),
             last_input: Default::default(),
             end_press_mark: 0,
+            previous_memo: Default::default(),
             end_ring_key: None,
             end_ring_seq: 0,
             key_edit: Default::default(),
@@ -515,6 +518,9 @@ impl App {
                 self.change_speed(self.active, cmd)
             }
             cmd => {
+                if matches!(cmd, PlayerCommand::Seek(_)) {
+                    self.previous_memo.borrow_mut().forget();
+                }
                 self.remember_audio(&cmd);
                 self.tab().apply(cmd)
             }

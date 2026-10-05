@@ -41,6 +41,24 @@ impl App {
         self.note(text);
     }
 
+    /// Loops the video in front, or stops: the settings menu, the right-click menu, the menu bar
+    /// and the palette.
+    pub fn toggle_loop(&mut self) {
+        let on = !self.tab().sync.looping;
+        self.apply(PlayerCommand::SetLoop(on));
+        // The state comes back from the player a moment later; the menus read it before then.
+        self.tab_mut().sync.looping = on;
+        let ui = self.ui();
+        let strings = ui.global::<Strings>();
+        let note = if on {
+            strings.get_loop_on()
+        } else {
+            strings.get_loop_off()
+        };
+        self.note(note);
+        self.sync();
+    }
+
     fn set_ab_loop(&mut self, ab: AbLoop) {
         self.apply(PlayerCommand::SetAbLoop { a: ab.a, b: ab.b });
         // The state comes back from mpv a moment later; a second press before then must see this.

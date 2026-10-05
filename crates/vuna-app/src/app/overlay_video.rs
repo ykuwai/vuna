@@ -561,6 +561,7 @@ impl App {
                 .unwrap_or_default()
                 .into(),
         );
+        st.set_loop_file(ov.tab.sync.looping);
         st.set_has_subtitles(described.tracks_of(TrackKind::Subtitle).next().is_some());
         st.set_subtitles_on(subs_on);
         set_rows(
@@ -666,6 +667,22 @@ impl App {
 
     pub fn overlay_video_toggle_subtitles(&self) {
         self.overlay_video_apply(PlayerCommand::ToggleSubtitle);
+    }
+
+    /// The gear menu's loop switch: the video on screen repeats from its start, which also
+    /// frees it from the hold at its end.
+    pub fn overlay_video_toggle_loop(&mut self) {
+        let stop = self.end_stop().holds();
+        let Some(ov) = self.overlay_video.as_mut() else {
+            return;
+        };
+        let on = !ov.tab.sync.looping;
+        ov.tab.apply(PlayerCommand::SetLoop(on));
+        ov.tab.sync.looping = on;
+        if let Some(p) = ov.tab.player() {
+            p.set_stop_at_end(stop && !on);
+        }
+        self.poke();
     }
 
     /// The autoplay switch of the bar is the setting of the video tab's (every window follows).
