@@ -2666,6 +2666,10 @@ msgid "Show the photos in the same folder"
 msgstr "同じフォルダの写真を一覧で表示"
 
 msgctxt "PhotoPanel"
+msgid "Up next"
+msgstr "次に再生"
+
+msgctxt "PhotoPanel"
 msgid "Close the list"
 msgstr "一覧を閉じる"
 
@@ -4692,14 +4696,6 @@ msgstr "別の写真を編集しています。先にその編集を保存する
 msgctxt "PhotoEditor"
 msgid "Colors are saved in sRGB."
 msgstr "色は sRGB で保存します。"
-
-msgctxt "PhotoView"
-msgid "Play"
-msgstr "再生"
-
-msgctxt "PhotoView"
-msgid "Pause"
-msgstr "一時停止"
 
 msgctxt "Preferences"
 msgid "Stop at the end of a video"

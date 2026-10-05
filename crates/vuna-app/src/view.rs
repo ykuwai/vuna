@@ -7,13 +7,14 @@
 pub(crate) mod devices;
 mod home_page;
 mod panel;
+pub(crate) use panel::{chapter_items, settings_commands, settings_menu};
 pub(crate) mod photo_grid;
 pub(crate) mod return_focus;
 pub(crate) mod tabs;
 mod tracks;
 
 use crate::app::App;
-use crate::tab::Marker;
+use crate::tab::{Marker, Tab};
 use crate::{AppWindow, Segment, Strings};
 use slint::ComponentHandle;
 use slint::{ModelRc, VecModel};
@@ -221,18 +222,18 @@ fn count_text(n: impl std::fmt::Display, unit: &slint::SharedString) -> String {
 }
 
 /// The index of the marker that contains `t` seconds.
-fn current_marker(markers: &[Marker], t: f64) -> Option<usize> {
+pub(crate) fn current_marker(markers: &[Marker], t: f64) -> Option<usize> {
     markers.iter().rposition(|m| m.time <= t + 1e-3)
 }
 
 /// Title of the chapter containing `t` seconds.
-fn marker_title(markers: &[Marker], labels: &[String], t: f64) -> Option<String> {
+pub(crate) fn marker_title(markers: &[Marker], labels: &[String], t: f64) -> Option<String> {
     let i = current_marker(markers, t)?;
     Some(labels[i].clone()).filter(|l| !l.is_empty())
 }
 
 /// One segment per chapter; a single full-length segment when there are fewer than two.
-fn segments(duration: f64, markers: &[Marker]) -> Vec<Segment> {
+pub(crate) fn segments(duration: f64, markers: &[Marker]) -> Vec<Segment> {
     let full = || {
         vec![Segment {
             end: 1.0,
@@ -276,11 +277,9 @@ fn favorite_marks(duration: f64, favorites: &[vuna_core::FavoriteScene]) -> Vec<
         .collect()
 }
 
-/// Title of the chapter containing `t` seconds.
-pub fn marker_at(app: &App, t: f64) -> Option<String> {
-    let ui = app.ui();
-    let strings = ui.global::<Strings>();
-    let markers = app.tab().markers();
+/// Title of the chapter of `tab`'s video that contains `t` seconds.
+pub fn marker_at_in(strings: &Strings<'_>, tab: &Tab, t: f64) -> Option<String> {
+    let markers = tab.markers();
     let labels = crate::tab::marker_labels(&markers, &strings.get_chapter());
     marker_title(&markers, &labels, t)
 }
@@ -296,11 +295,25 @@ fn set_model<T: Clone + PartialEq + 'static>(
     set: fn(&AppWindow, ModelRc<T>),
     rows: Vec<T>,
 ) {
+    if let Some(model) = model_for(get(ui), rows) {
+        set(ui, model);
+    }
+}
+
+/// [`set_model`] for a model that is not a property of the window (a global's, say): `current`
+/// is brought up to `rows` in place, and a new model to set comes back when it is not one of
+/// ours yet.
+pub(crate) fn model_for<T: Clone + PartialEq + 'static>(
+    current: ModelRc<T>,
+    rows: Vec<T>,
+) -> Option<ModelRc<T>> {
     use slint::Model;
-    let current = get(ui);
     match current.as_any().downcast_ref::<VecModel<T>>() {
-        Some(model) => update_rows(model, rows),
-        None => set(ui, ModelRc::new(VecModel::from(rows))),
+        Some(model) => {
+            update_rows(model, rows);
+            None
+        }
+        None => Some(ModelRc::new(VecModel::from(rows))),
     }
 }
 
@@ -372,6 +385,75 @@ mod tests {
         );
         assert_eq!(segs.len(), 3);
         assert_eq!(segs[0].start, 0.0);
+    }
+
+    fn state_with_tracks() -> PlayerState {
+        use vuna_core::Track;
+        let track = |id, kind| Track {
+            id,
+            kind,
+            title: None,
+            language: None,
+            codec: None,
+            external: false,
+            selected: false,
+        };
+        PlayerState {
+            tracks: vec![
+                track(1, TrackKind::Audio),
+                track(2, TrackKind::Audio),
+                track(7, TrackKind::Subtitle),
+            ],
+            ..PlayerState::default()
+        }
+    }
+
+    #[test]
+    fn a_pick_in_the_settings_menu_becomes_the_commands_of_the_player() {
+        use crate::codes::SettingsPage as P;
+        use vuna_core::{PlayerCommand as C, TrackSelection as T};
+        let st = state_with_tracks();
+        assert_eq!(
+            settings_commands(P::Speed, 0, &st),
+            [C::SetSpeed(vuna_core::command::SPEED_STEPS[0])]
+        );
+        assert_eq!(settings_commands(P::Audio, 1, &st), [C::SetAudio(T::Id(2))]);
+        // Off is the first subtitle row; the tracks follow it.
+        assert_eq!(
+            settings_commands(P::Subtitles, 0, &st),
+            [C::SetSubtitleVisible(false)]
+        );
+        assert_eq!(
+            settings_commands(P::Subtitles, 1, &st),
+            [C::SetSubtitle(T::Id(7)), C::SetSubtitleVisible(true)]
+        );
+        // Rows that are not there, and the main page, do nothing.
+        assert!(settings_commands(P::Speed, 99, &st).is_empty());
+        assert!(settings_commands(P::Audio, 2, &st).is_empty());
+        assert!(settings_commands(P::Subtitles, 2, &st).is_empty());
+        assert!(settings_commands(P::Main, 0, &st).is_empty());
+    }
+
+    #[test]
+    fn the_overlay_lists_chapters_to_seek_by() {
+        let markers = [marker(0.0, None, true), marker(30.0, Some(4), false)];
+        let labels = || vec!["a".to_string(), "b".to_string()];
+        let seek_only = chapter_items(&markers, labels(), Some(1));
+        assert!(seek_only[1].current && !seek_only[0].current);
+        for row in &seek_only {
+            assert!(!row.editable && !row.removable && !row.movable && !row.frame);
+        }
+        assert_eq!(seek_only[1].detail.as_str(), "0:30");
+    }
+
+    #[test]
+    fn a_model_is_kept_and_only_its_changed_rows_are_set() {
+        use slint::Model;
+        let first = model_for(ModelRc::default(), vec![1, 2, 3]).expect("not ours yet");
+        // Ours now: updated in place, nothing new to set.
+        assert!(model_for(first.clone(), vec![1, 9]).is_none());
+        assert_eq!(first.row_count(), 2);
+        assert_eq!(first.row_data(1), Some(9));
     }
 
     #[test]

@@ -69,11 +69,14 @@ pub fn decide(dx: f32, velocity: f32, width: f32, can_prev: bool, can_next: bool
 /// The clicks on the edges of the viewer. A click on the right edge goes to the next photo and
 /// one on the left edge to the previous one at once (no wait, so a run of clicks pages through
 /// quickly); the second click of a double click on the picture itself, on the same edge, does not
-/// go on a second time, the double click then zooms. A double click on the black beside the
-/// picture does not zoom, so both its clicks go on.
+/// go on a second time, and the double click zooms the picture the first click left, so the move
+/// that click made is taken back (see [`EdgeClicks::take_back`]). A double click on the black
+/// beside the picture does not zoom, so both its clicks go on.
 #[derive(Debug, Default)]
 pub struct EdgeClicks {
     last: Option<(i32, Instant)>,
+    /// The edge a click on the picture went across just now, and when.
+    moved: Option<(i32, Instant)>,
 }
 
 impl EdgeClicks {
@@ -96,8 +99,22 @@ impl EdgeClicks {
         !second
     }
 
+    /// The click that [`Self::click`] let go on really moved to the other photo.
+    pub fn moved(&mut self, edge: i32, now: Instant) {
+        self.moved = Some((edge, now));
+    }
+
+    /// A double click on the picture is zooming at `now`: the edge the first click moved across
+    /// when it did so just before, which the picture goes back across so that the zoom lands on
+    /// the photo that was clicked.
+    pub fn take_back(&mut self, now: Instant) -> Option<i32> {
+        let (edge, at) = self.moved.take()?;
+        (now.saturating_duration_since(at) <= DOUBLE_CLICK).then_some(edge)
+    }
+
     pub fn reset(&mut self) {
         self.last = None;
+        self.moved = None;
     }
 }
 
@@ -193,6 +210,33 @@ mod tests {
         assert!(c.click(-1, true, t0 + Duration::from_millis(200)));
         c.reset();
         assert!(c.click(-1, true, t0 + Duration::from_millis(250)));
+    }
+
+    #[test]
+    fn the_move_of_the_first_click_of_a_double_click_is_taken_back_once() {
+        let t0 = Instant::now();
+        let mut c = EdgeClicks::default();
+        assert!(c.click(1, true, t0));
+        c.moved(1, t0);
+        assert!(!c.click(1, true, t0 + Duration::from_millis(200)));
+        assert_eq!(c.take_back(t0 + Duration::from_millis(210)), Some(1));
+        // Taken back already: a further double click has nothing to undo.
+        assert_eq!(c.take_back(t0 + Duration::from_millis(220)), None);
+    }
+
+    #[test]
+    fn a_move_long_ago_or_none_is_not_taken_back() {
+        let t0 = Instant::now();
+        let mut c = EdgeClicks::default();
+        assert_eq!(c.take_back(t0), None);
+        c.moved(-1, t0);
+        assert_eq!(
+            c.take_back(t0 + DOUBLE_CLICK + Duration::from_millis(1)),
+            None
+        );
+        c.moved(-1, t0);
+        c.reset();
+        assert_eq!(c.take_back(t0), None);
     }
 
     #[test]

@@ -12,7 +12,8 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     on!(app, st.on_wheel, |a, dy, x, y, _ctrl| a
         .photo_wheel(dy, (x, y)));
     on!(app, st.on_drag, |a, dx, dy| a.photo_drag(dx, dy));
-    on!(app, st.on_double_clicked, |a| a.photo_double_click());
+    on!(app, st.on_double_clicked, |a, x, y| a
+        .photo_double_click((x, y)));
     on!(app, st.on_pinch, |a, ratio, x, y| a
         .photo_pinch(ratio, (x, y)));
     on!(app, st.on_step, |a, delta| a.photo_step(delta as isize));
@@ -65,6 +66,19 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
         .overlay_video_reveal_failed());
     on_ref!(app, ov.on_set_volume, |a, v| a
         .overlay_video_set_volume(f64::from(v)));
+    on_ref!(app, ov.on_toggle_subtitles, |a| a
+        .overlay_video_toggle_subtitles());
+    on!(app, ov.on_previous, |a| a.overlay_video_previous());
+    on!(app, ov.on_toggle_autoplay, |a| a
+        .overlay_video_toggle_autoplay());
+    on_ref!(app, ov.on_settings_pick, |a, page, index| a
+        .overlay_video_settings_pick(page, index));
+    on!(app, ov.on_toggle_list, |a, tab| a
+        .overlay_video_toggle_list(tab));
+    on!(app, ov.on_open_list, |a, tab| a
+        .overlay_video_open_list(tab));
+    on_ref!(app, ov.on_pick_chapter, |a, index| a
+        .overlay_video_pick_chapter(index));
     on!(app, ov.on_scrub_press, |a, p| a
         .overlay_video_scrub_press(p));
     on!(app, ov.on_scrub, |a, p| a.overlay_video_scrub(p));

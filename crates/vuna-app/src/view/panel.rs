@@ -4,7 +4,7 @@
 use super::tracks::track_names;
 use super::{cached_image, current_marker, set_model, sig};
 use crate::app::App;
-use crate::codes::PanelList;
+use crate::codes::{PanelList, SettingsPage};
 use crate::marks::{self, MarkKind, MarkRow, MarksView};
 use crate::sync::MutexExt;
 use crate::tab::{ListSource, Marker};
@@ -13,7 +13,7 @@ use slint::{ComponentHandle, Model, ModelRc, VecModel};
 use std::hash::Hash;
 use std::path::PathBuf;
 use vuna_core::command::SPEED_STEPS;
-use vuna_core::{Clock, PlayerState, Track, TrackKind};
+use vuna_core::{Clock, PlayerCommand, PlayerState, Track, TrackKind, TrackSelection};
 
 /// Side panel: the folder's files and the queue, and the panel's title and switches.
 pub(super) fn sync_side_panel(app: &App, ui: &AppWindow) {
@@ -163,6 +163,52 @@ pub(super) fn sync_side_panel(app: &App, ui: &AppWindow) {
     }
 }
 
+/// The row of chapter `i` of the list. `own` is the player's own list, whose rows have a slot
+/// for the chapter's start frame and may be renamed, deleted and moved; the overlay's only seeks.
+fn chapter_item(
+    m: &Marker,
+    label: &str,
+    i: usize,
+    playing_at: Option<usize>,
+    frame: Option<slint::Image>,
+    own: bool,
+) -> PanelItem {
+    PanelItem {
+        // The first chapter has no row of its own until it is named.
+        id: match m.bookmark {
+            Some(b) => b.to_string(),
+            None if m.implicit => crate::tab::IMPLICIT_START.to_owned(),
+            None => String::new(),
+        }
+        .into(),
+        title: label.into(),
+        detail: Clock(m.time).to_string().into(),
+        current: Some(i) == playing_at,
+        editable: own && m.editable(),
+        removable: own && m.bookmark.is_some() && i > 0,
+        movable: own && m.bookmark.is_some() && i > 0,
+        frame: own,
+        thumb: frame.unwrap_or_default(),
+        list: PanelList::Chapters.to_i32(),
+        source: i as i32,
+        ..PanelItem::default()
+    }
+}
+
+/// The chapter rows of the overlay's list: seek only, no start frames.
+pub(crate) fn chapter_items(
+    markers: &[Marker],
+    labels: Vec<String>,
+    playing_at: Option<usize>,
+) -> Vec<PanelItem> {
+    markers
+        .iter()
+        .zip(labels)
+        .enumerate()
+        .map(|(i, (m, label))| chapter_item(m, &label, i, playing_at, None, false))
+        .collect()
+}
+
 /// A shuffle asked of the panel ends in a list of the same videos in another order. The rows
 /// that were on show are handed to the panel to fade out from the top, over the new order
 /// (the folder page's cascade of D-163, with the timing of `photo::glide`).
@@ -254,27 +300,10 @@ pub(super) fn sync_chapters(
             let depth = i32::from(row.depth);
             match row.kind {
                 MarkKind::Chapter => {
-                    let m = &markers[i];
+                    let frame = frames.get(i).cloned().flatten();
                     PanelItem {
-                        // The first chapter has no row of its own until it is named.
-                        id: match m.bookmark {
-                            Some(b) => b.to_string(),
-                            None if m.implicit => crate::tab::IMPLICIT_START.to_owned(),
-                            None => String::new(),
-                        }
-                        .into(),
-                        title: labels[i].as_str().into(),
-                        detail: Clock(m.time).to_string().into(),
-                        current: Some(i) == playing_at,
-                        editable: m.editable(),
-                        removable: m.bookmark.is_some() && i > 0,
-                        movable: m.bookmark.is_some() && i > 0,
-                        frame: true,
-                        thumb: frames.get(i).cloned().flatten().unwrap_or_default(),
-                        list: PanelList::Chapters.to_i32(),
-                        source: i as i32,
                         depth,
-                        ..PanelItem::default()
+                        ..chapter_item(&markers[i], &labels[i], i, playing_at, frame, true)
                     }
                 }
                 MarkKind::Favorite => {
@@ -322,13 +351,24 @@ pub(super) fn sync_chapters(
     ui.set_scenes_made(app.tab().scenes_made.map_or(0, |n| n as i32));
 }
 
-/// The settings menu: speed, audio and subtitle tracks.
-pub(super) fn sync_settings_menu(
-    ui: &AppWindow,
+/// What the settings menu lists: the speeds, the audio tracks and the subtitle choices, each
+/// with the name of the one in use.
+pub(crate) struct SettingsMenuData {
+    pub speed_value: String,
+    pub speeds: Vec<MenuItem>,
+    pub audio_value: String,
+    pub audio_items: Vec<MenuItem>,
+    pub subtitle_value: String,
+    pub subtitle_items: Vec<MenuItem>,
+}
+
+/// The menu for the video `st` describes, in the UI's language.
+pub(crate) fn settings_menu(
     st: &PlayerState,
     strings: &Strings<'_>,
+    japanese: bool,
     subs_on: bool,
-) {
+) -> SettingsMenuData {
     let ext = strings.get_external_file().to_string();
     let speed_label = |s: f64| -> String {
         if (s - 1.0).abs() < 1e-6 {
@@ -337,7 +377,6 @@ pub(super) fn sync_settings_menu(
             format!("{s}x")
         }
     };
-    ui.set_speed_value(speed_label(st.speed).into());
     let speeds: Vec<MenuItem> = SPEED_STEPS
         .iter()
         .map(|&s| MenuItem {
@@ -345,16 +384,9 @@ pub(super) fn sync_settings_menu(
             selected: (s - st.speed).abs() < 1e-6,
         })
         .collect();
-    set_model(
-        ui,
-        AppWindow::get_speed_items,
-        AppWindow::set_speed_items,
-        speeds,
-    );
-    let japanese = crate::app::ui_is_japanese(ui);
     let audio: Vec<&Track> = st.tracks_of(TrackKind::Audio).collect();
     let audio_names = track_names(&audio, japanese, &ext);
-    ui.set_audio_value(selected_name(&audio, &audio_names).into());
+    let audio_value = selected_name(&audio, &audio_names);
     let audio_items: Vec<MenuItem> = audio
         .iter()
         .zip(audio_names)
@@ -363,22 +395,13 @@ pub(super) fn sync_settings_menu(
             selected: t.selected,
         })
         .collect();
-    set_model(
-        ui,
-        AppWindow::get_audio_items,
-        AppWindow::set_audio_items,
-        audio_items,
-    );
     let subs: Vec<&Track> = st.tracks_of(TrackKind::Subtitle).collect();
     let sub_names = track_names(&subs, japanese, &ext);
-    ui.set_subtitle_value(
-        if subs_on {
-            selected_name(&subs, &sub_names)
-        } else {
-            strings.get_off().to_string()
-        }
-        .into(),
-    );
+    let subtitle_value = if subs_on {
+        selected_name(&subs, &sub_names)
+    } else {
+        strings.get_off().to_string()
+    };
     let mut subtitle_items = vec![MenuItem {
         label: strings.get_off(),
         selected: !subs_on,
@@ -387,12 +410,77 @@ pub(super) fn sync_settings_menu(
         label: label.into(),
         selected: subs_on && t.selected,
     }));
+    SettingsMenuData {
+        speed_value: speed_label(st.speed),
+        speeds,
+        audio_value,
+        audio_items,
+        subtitle_value,
+        subtitle_items,
+    }
+}
+
+/// The settings menu: speed, audio and subtitle tracks.
+pub(super) fn sync_settings_menu(
+    ui: &AppWindow,
+    st: &PlayerState,
+    strings: &Strings<'_>,
+    subs_on: bool,
+) {
+    let menu = settings_menu(st, strings, crate::app::ui_is_japanese(ui), subs_on);
+    ui.set_speed_value(menu.speed_value.into());
+    set_model(
+        ui,
+        AppWindow::get_speed_items,
+        AppWindow::set_speed_items,
+        menu.speeds,
+    );
+    ui.set_audio_value(menu.audio_value.into());
+    set_model(
+        ui,
+        AppWindow::get_audio_items,
+        AppWindow::set_audio_items,
+        menu.audio_items,
+    );
+    ui.set_subtitle_value(menu.subtitle_value.into());
     set_model(
         ui,
         AppWindow::get_subtitle_items,
         AppWindow::set_subtitle_items,
-        subtitle_items,
+        menu.subtitle_items,
     );
+}
+
+/// What a pick in the settings menu does to the player: the commands for item `index` of
+/// `page` (see `SettingsPage`), in the order they run.
+pub(crate) fn settings_commands(
+    page: SettingsPage,
+    index: usize,
+    st: &PlayerState,
+) -> Vec<PlayerCommand> {
+    match page {
+        SettingsPage::Speed => SPEED_STEPS
+            .get(index)
+            .map(|&s| vec![PlayerCommand::SetSpeed(s)])
+            .unwrap_or_default(),
+        SettingsPage::Audio => st
+            .tracks_of(TrackKind::Audio)
+            .nth(index)
+            .map(|t| vec![PlayerCommand::SetAudio(TrackSelection::Id(t.id))])
+            .unwrap_or_default(),
+        SettingsPage::Subtitles if index == 0 => vec![PlayerCommand::SetSubtitleVisible(false)],
+        SettingsPage::Subtitles => st
+            .tracks_of(TrackKind::Subtitle)
+            .nth(index - 1)
+            .map(|t| {
+                vec![
+                    PlayerCommand::SetSubtitle(TrackSelection::Id(t.id)),
+                    PlayerCommand::SetSubtitleVisible(true),
+                ]
+            })
+            .unwrap_or_default(),
+        SettingsPage::Main => Vec::new(),
+    }
 }
 
 /// The name of the selected track, or nothing.

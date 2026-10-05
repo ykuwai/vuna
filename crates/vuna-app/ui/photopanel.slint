@@ -254,14 +254,23 @@ export component PhotoPanel inherits Rectangle {
                 y: (parent.height - 18px) / 2;
                 colorize: Theme.text-muted;
             }
-            Text {
+            // Named as the video's list is, for what comes next, with where it comes from beneath.
+            VerticalLayout {
                 horizontal-stretch: 1;
-                text: root.folder-name;
-                color: Theme.text;
-                font-size: Theme.font-body;
-                font-weight: 600;
-                vertical-alignment: center;
-                overflow: elide;
+                alignment: center;
+                Text {
+                    text: @tr("Up next");
+                    color: Theme.text;
+                    font-size: Theme.font-body;
+                    font-weight: 600;
+                    overflow: elide;
+                }
+                if root.folder-name != "": Text {
+                    text: root.folder-name;
+                    color: Theme.text-muted;
+                    font-size: Theme.font-small;
+                    overflow: elide;
+                }
             }
             RoundIconButton {
                 icon: Icons.close;

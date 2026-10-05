@@ -513,6 +513,9 @@ fn escape(app: &mut App) -> bool {
     } else if app.slideshow_menu_open() {
         // The slideshow's interval menu, over the viewer's bar.
         app.slideshow_menu_close();
+    } else if app.overlay_video_settings_open() {
+        // The gear menu of a video playing in the overlay.
+        app.overlay_video_close_settings();
     } else if let Some(step) = app.viewer_escape() {
         // The photo viewer: stop the slideshow, close the info panel or the folder list, leave
         // full screen, close the overlay, close a photo tab.

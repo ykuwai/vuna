@@ -207,6 +207,8 @@ impl App {
         let st = ui.global::<PhotoState>();
         st.set_panel_open(!st.get_panel_open());
         if st.get_panel_open() {
+            // The folder button asks for the list of the items, not a video's chapters.
+            ui.global::<crate::OverlayVideo>().set_panel_tab(0);
             self.photo_info_yield();
         }
         self.photo_panel.at = None;
