@@ -4,6 +4,7 @@
 pub mod appearance;
 pub mod command;
 pub mod features;
+pub mod i18n;
 pub mod kinds;
 pub mod media;
 pub mod names;
