@@ -14,6 +14,9 @@ export global OverlayVideo {
     in property <bool> has-frame;
     in property <image> frame;
     in property <bool> paused;
+    // The previous button would restart the video (it is past its first seconds).
+    in property <bool> prev-restarts;
+    callback previous;
     // 0..1
     in property <float> progress;
     in property <string> time-text;

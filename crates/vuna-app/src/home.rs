@@ -947,6 +947,30 @@ impl HomeData {
         new
     }
 
+    /// Gives every list that holds the file at `path` a picture (and the shape it has), when it
+    /// has none or only a stand-in.
+    pub fn set_picture(
+        &mut self,
+        path: &Path,
+        png: PathBuf,
+        aspect: Option<f32>,
+        row: Option<usize>,
+    ) -> Replaced {
+        let mut done = Replaced::default();
+        if let Some(i) = self.page_row_of(path, row) {
+            let old = &mut self.page_videos[i];
+            done.layout_changed = !crate::folder::background::same_layout(old.aspect, aspect);
+            old.thumbnail = Some(png.clone());
+            old.aspect = aspect.or(old.aspect);
+            done.row = Some(i);
+        }
+        done.elsewhere = self.replace_outside_page(path, |e| {
+            e.thumbnail = Some(png.clone());
+            e.aspect = aspect.or(e.aspect);
+        });
+        done
+    }
+
     /// Gives every list that holds the file at `path` its length.
     pub fn set_length(
         &mut self,
@@ -1602,6 +1626,26 @@ pub fn complete_entry_if(lib: &Library, e: &mut VideoEntry, read: bool) {
     if !read {
         return;
     }
+    complete_picture(lib, e, 0);
+    ensure_length(lib, e);
+}
+
+/// How [`complete_picture`] ended.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Picture {
+    /// The picture of the moment chosen is on the entry (or was already).
+    Exact,
+    /// The moment could not be reached, and the first picture of the file stands in for it.
+    StandIn,
+    /// None could be made.
+    Missing,
+}
+
+/// Fills in what `file_entry` skipped except the length: fingerprint, progress and the picture
+/// (blocking). `attempt` is how many times the picture was tried before, which sets how long
+/// it may take. A stand-in picture on the entry is replaced when one of the right moment is
+/// made, and kept when not.
+pub fn complete_picture(lib: &Library, e: &mut VideoEntry, attempt: usize) -> Picture {
     // An eject waits for this read to end.
     let _reading = crate::volumes::read_guard(&e.path);
     if e.media.is_none() {
@@ -1620,15 +1664,37 @@ pub fn complete_entry_if(lib: &Library, e: &mut VideoEntry, read: bool) {
             ));
         }
     }
-    if e.thumbnail.is_none()
+    let mut state = if e.thumbnail.is_some() {
+        Picture::Exact
+    } else {
+        Picture::Missing
+    };
+    let wanted = e
+        .media
+        .as_ref()
+        .zip(e.thumb_time)
+        .and_then(|(id, t)| crate::thumbs::path_for(id, t));
+    if state == Picture::Exact && e.thumbnail != wanted && attempt > 0 {
+        // What is there is a stand-in: the right moment is tried again.
+        state = Picture::StandIn;
+    }
+    if state != Picture::Exact
         && let (Some(id), Some(t)) = (&e.media, e.thumb_time)
+        && let Some(made) = crate::thumbs::ensure_attempt(id, &e.path, t, attempt)
     {
-        e.thumbnail = crate::thumbs::ensure(id, &e.path, t);
+        state = if made.exact {
+            Picture::Exact
+        } else {
+            Picture::StandIn
+        };
+        if made.exact || e.thumbnail.is_none() {
+            e.thumbnail = Some(made.path);
+        }
     }
     if e.aspect.is_none() {
         e.aspect = e.thumbnail.as_deref().and_then(thumbnail_aspect);
     }
-    ensure_length(lib, e);
+    state
 }
 
 /// The length an earlier probe of `path` found, if the file is unchanged since (no file is read).

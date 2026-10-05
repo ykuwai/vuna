@@ -68,6 +68,7 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
         .overlay_video_set_volume(f64::from(v)));
     on_ref!(app, ov.on_toggle_subtitles, |a| a
         .overlay_video_toggle_subtitles());
+    on!(app, ov.on_previous, |a| a.overlay_video_previous());
     on!(app, ov.on_toggle_autoplay, |a| a
         .overlay_video_toggle_autoplay());
     on_ref!(app, ov.on_settings_pick, |a, page, index| a

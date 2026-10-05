@@ -125,6 +125,7 @@ fn set_rows<T: Clone + PartialEq + 'static>(
 /// The bar of a video that is not playing (yet): nothing of the one before is left on it.
 fn clear_bar(st: &VideoState<'_>) {
     st.set_progress(0.0);
+    st.set_prev_restarts(false);
     st.set_time_text("".into());
     st.set_chapter_title("".into());
     st.set_has_subtitles(false);
@@ -154,6 +155,7 @@ pub enum VideoKey {
     SubtitlesToggle,
     SubtitleTrackNext,
     AudioTrackNext,
+    Previous,
 }
 
 /// The keys of a video tab that work on a video of the overlay, found from the actions the
@@ -184,6 +186,7 @@ pub fn video_key(actions: &[Action]) -> Option<VideoKey> {
                 Action::SubtitlesToggle => VideoKey::SubtitlesToggle,
                 Action::SubtitleTrackNext => VideoKey::SubtitleTrackNext,
                 Action::AudioTrackNext => VideoKey::AudioTrackNext,
+                Action::PrevVideo => VideoKey::Previous,
                 d if d.family() == Some(Family::SeekPercent) => {
                     VideoKey::Seek(SeekTarget::Percent(f64::from(d.digit()?) * 10.0))
                 }
@@ -431,6 +434,10 @@ impl App {
         let moved = s.position > 0.0 && ov.first_position.is_some_and(|p| p != s.position);
         let shown = moved || ov.started.is_none_or(|t| t.elapsed() > FIRST_FRAME_WAIT);
         st.set_has_frame(current && shown);
+        st.set_prev_restarts(
+            ov.tab.state_is_current()
+                && vuna_core::previous_press(s.position) == vuna_core::PreviousPress::Restart,
+        );
         st.set_paused((s.paused && !ov.tab.scrubbing_while_playing()) || s.eof);
         // A file that would not open shows no time: the numbers are the previous file's.
         let (position, duration) = if ov.tab.failure.is_some() {
@@ -517,6 +524,7 @@ impl App {
             VideoKey::SubtitlesToggle => self.overlay_video_apply(PlayerCommand::ToggleSubtitle),
             VideoKey::SubtitleTrackNext => self.overlay_video_apply(PlayerCommand::CycleSubtitle),
             VideoKey::AudioTrackNext => self.overlay_video_apply(PlayerCommand::CycleAudio),
+            VideoKey::Previous => self.overlay_video_previous(),
         }
         self.poke();
         true
@@ -537,6 +545,25 @@ impl App {
 
     pub fn overlay_video_mute(&self) {
         self.overlay_video_apply(PlayerCommand::ToggleMute);
+    }
+
+    /// The previous button and key on a video of the overlay, as in a video tab (see
+    /// `vuna_core::previous_press`): back to the start, or, near the start, the previous item.
+    pub fn overlay_video_previous(&mut self) {
+        if self.overlay_video_restarts() {
+            self.overlay_video_apply(PlayerCommand::Seek(SeekTarget::Absolute(0.0)));
+        } else {
+            self.photo_step(-1);
+        }
+    }
+
+    /// The previous button would restart the video on screen.
+    fn overlay_video_restarts(&self) -> bool {
+        self.overlay_video_live()
+            && self.overlay_video.as_ref().is_some_and(|ov| {
+                vuna_core::previous_press(ov.tab.state.position)
+                    == vuna_core::PreviousPress::Restart
+            })
     }
 
     pub fn overlay_video_toggle_subtitles(&self) {

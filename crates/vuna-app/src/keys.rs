@@ -273,7 +273,7 @@ fn perform(app: &mut App, action: Action) {
             app.open_sibling(1);
         }
         A::PrevVideo => {
-            app.open_sibling(-1);
+            app.press_previous();
         }
         A::ChapterAdd => app.add_chapter_here(),
         A::AbLoop => app.ab_loop_press(),

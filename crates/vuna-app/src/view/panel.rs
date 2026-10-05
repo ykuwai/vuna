@@ -9,7 +9,7 @@ use crate::marks::{self, MarkKind, MarkRow, MarksView};
 use crate::sync::MutexExt;
 use crate::tab::{ListSource, Marker};
 use crate::{AppWindow, MenuItem, PanelItem, RecentItem, Strings};
-use slint::ComponentHandle;
+use slint::{ComponentHandle, Model, ModelRc, VecModel};
 use std::hash::Hash;
 use std::path::PathBuf;
 use vuna_core::command::SPEED_STEPS;
@@ -91,6 +91,7 @@ pub(super) fn sync_side_panel(app: &App, ui: &AppWindow) {
             AppWindow::set_library_queue,
             queue_cards,
         );
+        fade_shuffled_rows(app, ui, &items);
         set_model(
             ui,
             AppWindow::get_panel_files,
@@ -207,6 +208,37 @@ pub(crate) fn chapter_items(
         .map(|(i, (m, label))| chapter_item(m, &label, i, playing_at, None, false))
         .collect()
 }
+
+/// A shuffle asked of the panel ends in a list of the same videos in another order. The rows
+/// that were on show are handed to the panel to fade out from the top, over the new order
+/// (the folder page's cascade of D-163, with the timing of `photo::glide`).
+fn fade_shuffled_rows(app: &App, ui: &AppWindow, items: &[PanelItem]) {
+    let Some(asked) = app.view.shuffle_cue.get() else {
+        return;
+    };
+    if asked.elapsed() > SHUFFLE_CUE_LIFE {
+        app.view.shuffle_cue.set(None);
+        return;
+    }
+    let old: Vec<PanelItem> = ui.get_panel_files().iter().collect();
+    let ids = |rows: &[PanelItem]| rows.iter().map(|r| r.id.clone()).collect::<Vec<_>>();
+    let change = crate::photo::glide::diff(&ids(&old), &ids(items));
+    if !change.born.is_empty() || !change.gone.is_empty() || change.in_order {
+        return;
+    }
+    app.view.shuffle_cue.set(None);
+    let panel_shown =
+        ui.get_panel_open() && PanelList::from_i32(ui.get_panel_tab()) == Some(PanelList::Folder);
+    if !panel_shown || !crate::photo::glide::reorders(&change) {
+        return;
+    }
+    ui.set_panel_ghost(ModelRc::new(VecModel::from(old)));
+    ui.set_panel_ghost_gen(ui.get_panel_ghost_gen().wrapping_add(1));
+}
+
+/// How long a shuffle the user asked for may take to arrive (the list of a folder is made on a
+/// worker) and still be shown as a fade.
+const SHUFFLE_CUE_LIFE: std::time::Duration = std::time::Duration::from_secs(3);
 
 /// Side panel: the chapter list (with the start frames made in the background) and the scene
 /// scan's progress.

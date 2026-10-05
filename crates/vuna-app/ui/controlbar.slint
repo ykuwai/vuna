@@ -13,6 +13,7 @@ export component ControlBar inherits Rectangle {
     in property <bool> paused: true;
     // There is a video before and after this one in its folder or playlist.
     in property <bool> has-prev;
+    in property <bool> prev-restarts;
     in property <bool> has-next;
     in property <float> progress;
     in property <string> time-text;
@@ -137,7 +138,7 @@ export component ControlBar inherits Rectangle {
                     icon: Icons.skip-previous;
                     icon-size: 26px;
                     enabled: root.has-prev;
-                    label: @tr("Previous video");
+                    label: root.prev-restarts ? @tr("Watch again") : @tr("Previous video");
                     key: KeyHints.prev-video;
                     clicked => {
                         root.prev-video();

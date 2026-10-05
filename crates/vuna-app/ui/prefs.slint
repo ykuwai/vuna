@@ -10,6 +10,8 @@ import { PaneScrollbar } from "panescroll.slint";
 import { ScrollKeys } from "scrollkeys.slint";
 import { SlideshowState } from "slideshow.slint";
 import { FrameOptions } from "framesaved.slint";
+import { EditButton } from "videopill.slint";
+import { Features } from "features.slint";
 
 export struct AccentChoice {
     name: string,
@@ -927,6 +929,17 @@ export component Preferences inherits ModalSheet {
                             }
 
                             Divider { }
+
+                            if Features.video-edit: ToggleRow {
+                                heading: @tr("Show the edit button");
+                                note: @tr("The button at the top right of a video that opens the editor. Turn this off to hide them. The E key and the right-click menu still open the editor.");
+                                on: EditButton.shown;
+                                toggled => {
+                                    EditButton.toggle();
+                                }
+                            }
+
+                            if Features.video-edit: Divider { }
 
                             Heading {
                                 text: @tr("What full screen shows for keyboard actions");

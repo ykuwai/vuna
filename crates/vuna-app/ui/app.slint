@@ -18,7 +18,7 @@ import { RecentSearches, SuggestPopup, SuggestItem } from "suggest.slint";
 import { ContextMenu, ContextItem } from "context.slint";
 import { AppMenu, AppMenuRow, HistoryMenu } from "appmenu.slint";
 import { AppSidebar, SidebarPlaylist } from "sidebar.slint";
-import { VideoCornerPill } from "videopill.slint";
+import { VideoCornerPill, EditButton } from "videopill.slint";
 import { SkipCue } from "skipcue.slint";
 import { PlaylistTile } from "library.slint";
 import { AboutSheet } from "about.slint";
@@ -58,6 +58,7 @@ export { VideoFailure } from "videofailure.slint";
 import { SavedFrame, SavedFrameNote } from "framesaved.slint";
 import { BlockArea } from "blocker.slint";
 export { SavedFrame, FrameOptions } from "framesaved.slint";
+export { EditButton } from "videopill.slint";
 export { FileManager } from "filemanager.slint";
 export { HistoryUndo, Selection, TileFocus } from "selection.slint";
 export { PhotoInfoState, InfoRow } from "photoinfo.slint";
@@ -107,6 +108,7 @@ export component AppWindow inherits Window {
     in property <bool> muted;
     in property <bool> has-subtitles;
     in property <bool> has-prev;
+    in property <bool> prev-restarts;
     in property <bool> has-next;
     in property <bool> subtitles-on;
     in property <bool> fullscreen;
@@ -168,6 +170,10 @@ export component AppWindow inherits Window {
     in-out property <int> panel-tab;        // 0 = same folder, 1 = chapters, 2 = queue
     in property <string> folder-name;
     in property <[PanelItem]> panel-files;
+    // The list the panel showed before a shuffle, faded out from the top over the new order
+    // (the panel clears it when done), and a counter that goes up to start that fade.
+    in-out property <[PanelItem]> panel-ghost;
+    in property <int> panel-ghost-gen;
     // Where the playing video sits in `panel-files`, and a counter that goes up whenever the
     // list should scroll to it again (the video or the list changed).
     in property <int> panel-current: -1;
@@ -919,6 +925,7 @@ export component AppWindow inherits Window {
         controls-visible: root.controls-visible;
         paused: root.paused;
         has-prev: root.has-prev;
+        prev-restarts: root.prev-restarts;
         has-next: root.has-next;
         progress: root.progress;
         time-text: root.time-text;
@@ -1026,6 +1033,8 @@ export component AppWindow inherits Window {
         source: root.panel-source;
         sort: root.panel-sort;
         files: root.panel-files;
+        ghost-rows <=> root.panel-ghost;
+        ghost-gen: root.panel-ghost-gen;
         current-row: root.panel-current;
         reveal: root.panel-reveal;
         chapters: root.panel-chapters;
@@ -1069,14 +1078,14 @@ export component AppWindow inherits Window {
 
     // ---- top-right pill over a video: the queue (D-061, D-064) ----
     corner-pill := VideoCornerPill {
-        visible: root.has-media && !root.photo-mode && (root.panel-queue.length > 0 || Features.video-edit) && (root.controls-visible || self.opacity > 0);
+        visible: root.has-media && !root.photo-mode && (root.panel-queue.length > 0 || (Features.video-edit && EditButton.shown)) && (root.controls-visible || self.opacity > 0);
         x: root.width - root.panel-shown - self.width - 12px;
         y: root.top-inset + 12px;
         opacity: root.controls-visible ? 1 : 0;
         animate opacity { duration: root.controls-visible ? Theme.show : Theme.hide; easing: root.controls-visible ? Ease.decelerate : Ease.accelerate; }
         queue-count: root.panel-queue.length;
         queue-active: root.panel-open && root.panel-tab == 2;
-        edit-shown: Features.video-edit;
+        edit-shown: Features.video-edit && EditButton.shown;
         editing: VideoEditState.open;
         toggle-edit => {
             root.toggle-edit();

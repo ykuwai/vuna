@@ -998,7 +998,8 @@ component PhotoView inherits Rectangle {
         controls-visible: root.chrome;
         paused: OverlayVideo.paused;
         // The step goes to the next item of the sequence, a photo or a video.
-        has-prev: PhotoState.can-prev;
+        has-prev: PhotoState.can-prev || OverlayVideo.prev-restarts;
+        prev-restarts: OverlayVideo.prev-restarts;
         has-next: PhotoState.can-next;
         progress: OverlayVideo.progress;
         time-text: OverlayVideo.time-text;
@@ -1025,7 +1026,7 @@ component PhotoView inherits Rectangle {
             OverlayVideo.toggle-pause();
         }
         prev-video => {
-            PhotoState.step(-1);
+            OverlayVideo.previous();
         }
         next-video => {
             PhotoState.step(1);

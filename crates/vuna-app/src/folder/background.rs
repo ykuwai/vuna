@@ -35,6 +35,8 @@ pub const PATCH_TICK: Duration = Duration::from_millis(120);
 /// A wait between two files that lie far from the view, so the machine is not kept busy for
 /// minutes on what nobody looks at.
 const FAR_PAUSE: Duration = Duration::from_millis(120);
+/// How many workers make what is in view and near it. The far rest has one more of its own.
+const NEAR_WORKERS: usize = 2;
 /// Files on a removable volume that one refresh works on.
 const DEVICE_LIMIT: usize = 60;
 
@@ -62,6 +64,12 @@ impl Focus {
         self.end.store(range.end, Ordering::Relaxed);
         self.known.store(true, Ordering::Release);
         self.generation.fetch_add(1, Ordering::AcqRel);
+        let _held = self.wake.0.locked();
+        self.wake.1.notify_all();
+    }
+
+    /// Wakes the workers that wait, without a move of the view.
+    pub fn nudge(&self) {
         let _held = self.wake.0.locked();
         self.wake.1.notify_all();
     }
@@ -121,6 +129,25 @@ pub fn tier(distance: usize) -> u8 {
 /// and 1 for a length, so what is in view gets both before what is near gets either.
 pub type Key = (u8, u8, usize);
 
+/// The place of a job in the order of work. A picture tried again comes after what is fresh in
+/// its tier, lengths included, so what failed does not hold up what is waiting.
+fn key_of(job: &Job, picture: bool, view: Option<&Range<usize>>) -> Key {
+    let d = job.row.map_or(0, |r| distance(r, view));
+    let phase = if picture { 2 * job.attempt.min(3) } else { 1 };
+    (tier(d), phase as u8, d)
+}
+
+/// The job that tries the picture of `job` again, when it did not come out as asked for and
+/// there are tries left.
+fn retry_of(job: &Job, entry: &VideoEntry, exact: bool, now: Instant) -> Option<Job> {
+    (!exact && job.attempt + 1 < TRIES).then(|| Job {
+        row: job.row,
+        entry: entry.clone(),
+        attempt: job.attempt + 1,
+        not_before: Some(now + RETRY_AFTER[job.attempt]),
+    })
+}
+
 /// How long to wait between two full updates of a page of `cards` cards: building them again
 /// takes about two microseconds a card, so the window is given a few times that to breathe in
 /// between (a quarter of its time at most), and never less than a quarter second.
@@ -132,7 +159,32 @@ pub fn tick_gap(cards: usize) -> Duration {
 pub struct Job {
     pub row: Option<usize>,
     pub entry: VideoEntry,
+    /// How many times the picture was tried before (0 for a fresh job).
+    pub attempt: usize,
+    /// A job that failed is not tried again before this.
+    pub not_before: Option<Instant>,
 }
+
+impl Job {
+    pub fn new(row: Option<usize>, entry: VideoEntry) -> Self {
+        Job {
+            row,
+            entry,
+            attempt: 0,
+            not_before: None,
+        }
+    }
+
+    fn ready(&self, now: Instant) -> bool {
+        self.not_before.is_none_or(|at| at <= now)
+    }
+}
+
+/// How often the picture of one video is tried, the first time included.
+pub const TRIES: usize = 3;
+/// How long a picture that failed waits before the next try, by the try that failed. The disk
+/// that made it fail is often busy with the very work the page is doing.
+const RETRY_AFTER: [Duration; TRIES - 1] = [Duration::from_secs(4), Duration::from_secs(15)];
 
 /// The videos of `data` that need a picture, and those that have one and need a length, each
 /// with its row in the page's list. With `page_only` only the page's own list is looked at
@@ -149,10 +201,7 @@ pub fn jobs(data: &HomeData, page_only: bool) -> (Vec<Job>, Vec<Job>) {
         let wants_picture = e.thumbnail.is_none();
         let wants_length = e.thumbnail.is_some() && e.duration.is_none();
         if (wants_picture || wants_length) && seen.insert(e.path.clone()) {
-            let job = Job {
-                row,
-                entry: e.clone(),
-            };
+            let job = Job::new(row, e.clone());
             if wants_picture {
                 pictures.push(job);
             } else {
@@ -223,16 +272,29 @@ impl Queue {
         self.todo.is_empty()
     }
 
-    /// The place in the queue of the most urgent job that `accept` takes, and its key.
+    /// Adds a job at the end.
+    fn push(&mut self, job: Job) {
+        self.todo.push(self.jobs.len());
+        self.jobs.push(Some(job));
+    }
+
+    /// The place in the queue of the most urgent job that `accept` takes, and its key. A job
+    /// that is waiting to be tried again (`now` is before its time) is not taken.
     fn pick(
         &self,
         key: &dyn Fn(&Job) -> Key,
         accept: &dyn Fn(&Key) -> bool,
+        now: Instant,
     ) -> Option<(usize, Key)> {
         self.todo
             .iter()
             .enumerate()
-            .filter_map(|(at, &i)| self.jobs[i].as_ref().map(|job| (at, key(job))))
+            .filter_map(|(at, &i)| {
+                self.jobs[i]
+                    .as_ref()
+                    .filter(|job| job.ready(now))
+                    .map(|job| (at, key(job)))
+            })
             .filter(|(_, k)| accept(k))
             .min_by_key(|(at, k)| (*k, *at))
     }
@@ -263,6 +325,37 @@ struct State {
     far_done: usize,
     /// Files on a removable volume worked on so far.
     on_device: usize,
+    /// Jobs being done right now, and how many of them are for what is in view or near it.
+    busy: usize,
+    busy_near: usize,
+}
+
+/// A job taken: counted as in progress until this is dropped, and the others told it is over.
+struct Taken<'a> {
+    state: &'a Mutex<State>,
+    focus: &'a Focus,
+    near: bool,
+}
+
+impl State {
+    /// Counts a job as in progress, under the lock that took it from its queue.
+    fn begin(&mut self, near: bool) {
+        self.busy += 1;
+        self.busy_near += usize::from(near);
+    }
+}
+
+impl Drop for Taken<'_> {
+    fn drop(&mut self) {
+        {
+            let mut st = self.state.locked();
+            st.busy -= 1;
+            st.busy_near -= usize::from(self.near);
+        }
+        // A worker that waited for this (the far one, or one with nothing but the retries of
+        // jobs in progress) looks again.
+        self.focus.nudge();
+    }
 }
 
 /// Which jobs a worker takes.
@@ -354,6 +447,8 @@ pub fn run(mut w: Work<'_>) {
             .unwrap_or_else(Instant::now),
         far_done: 0,
         on_device,
+        busy: 0,
+        busy_near: 0,
     });
     std::thread::scope(|scope| {
         let (w, state) = (&w, &state);
@@ -364,7 +459,20 @@ pub fn run(mut w: Work<'_>) {
                 work(w, state, Role::Far, pace);
             });
         let role = if far.is_ok() { Role::Near } else { Role::All };
+        // More than one worker for what is in view, so that one file that is slow to open does not
+        // hold up the others.
+        let more: Vec<_> = (1..crate::budget::workers_here(NEAR_WORKERS))
+            .filter_map(|_| {
+                std::thread::Builder::new()
+                    .name("vuna-page-near".into())
+                    .spawn_scoped(scope, move || work(w, state, role, pace))
+                    .ok()
+            })
+            .collect();
         work(w, state, role, pace);
+        for t in more {
+            let _ = t.join();
+        }
         if let Ok(far) = far {
             let _ = far.join();
         }
@@ -394,26 +502,30 @@ fn work(w: &Work<'_>, state: &Mutex<State>, role: Role, pace: Pace) {
         }
         let seen = w.focus.generation();
         let view = w.focus.get();
-        let key = |phase: u8| {
+        let key = |picture: bool| {
             let view = view.clone();
-            move |j: &Job| {
-                let d = j.row.map_or(0, |r| distance(r, view.as_ref()));
-                (tier(d), phase, d)
-            }
+            move |j: &Job| key_of(j, picture, view.as_ref())
         };
-        let (kp, kl) = (key(0), key(1));
+        let (kp, kl) = (key(true), key(false));
         // Taken under the lock; done outside it.
-        let (job, from_pictures, urgency) = {
+        let (job, from_pictures, urgency, _taken) = {
             let mut st = state.locked();
+            let now = Instant::now();
             let far_open = st.far_done < pace.far_limit;
+            // What is in view or near is made with the disk to itself: the far rest waits until
+            // none of it is left or in progress (a disk that two readers share makes both slow,
+            // and the slow one is what the user is looking at).
+            let near_left = st.busy_near > 0
+                || st.pictures.pick(&kp, &|k| k.0 <= 1, now).is_some()
+                || st.lengths.pick(&kl, &|k| k.0 <= 1, now).is_some();
             let accept = |k: &Key| match role {
                 Role::Near => k.0 <= 1,
-                Role::Far => k.0 == 2 && far_open,
+                Role::Far => k.0 == 2 && far_open && !near_left,
                 Role::All => k.0 <= 1 || far_open,
             };
             let next = match (
-                st.pictures.pick(&kp, &accept),
-                st.lengths.pick(&kl, &accept),
+                st.pictures.pick(&kp, &accept, now),
+                st.lengths.pick(&kl, &accept, now),
             ) {
                 (None, None) => None,
                 (Some((p, k)), None) => Some((true, p, k.0)),
@@ -434,16 +546,24 @@ fn work(w: &Work<'_>, state: &Mutex<State>, role: Role, pace: Pace) {
                     } else {
                         st.lengths.take(at)
                     };
-                    (job, from_pictures, urgency)
+                    st.begin(urgency <= 1);
+                    drop(st);
+                    let taken = Taken {
+                        state,
+                        focus: w.focus,
+                        near: urgency <= 1,
+                    };
+                    (job, from_pictures, urgency, taken)
                 }
                 None => {
-                    // Nothing for this role. Jobs that remain may come to it when the view moves.
-                    let done = st.pictures.is_empty() && st.lengths.is_empty();
+                    // Nothing for this role. Jobs that remain, or are in progress (and may leave
+                    // a retry), may come to it when the view moves or they end.
+                    let done = st.pictures.is_empty() && st.lengths.is_empty() && st.busy == 0;
                     drop(st);
                     if done {
                         return;
                     }
-                    w.focus.wait_for_move(seen, Duration::from_secs(2));
+                    w.focus.wait_for_move(seen, Duration::from_secs(1));
                     continue;
                 }
             }
@@ -468,13 +588,10 @@ fn work(w: &Work<'_>, state: &Mutex<State>, role: Role, pace: Pace) {
             continue;
         }
         let replaced = if from_pictures {
-            let mut entry = job.entry;
-            crate::home::complete_entry(w.lib, &mut entry);
-            let mut home = w.slot.locked();
-            if !(w.latest)() {
+            let Some(replaced) = make_picture(w, state, job) else {
                 return;
-            }
-            home.replace_entry(&entry, job.row)
+            };
+            replaced
         } else {
             let mut entry = VideoEntry::bare(&job.entry.path);
             if !crate::home::ensure_length(w.lib, &mut entry) {
@@ -484,8 +601,9 @@ fn work(w: &Work<'_>, state: &Mutex<State>, role: Role, pace: Pace) {
             if !(w.latest)() {
                 return;
             }
-            home.set_length(&entry.path, entry.duration, job.row)
+            Some(home.set_length(&entry.path, entry.duration, job.row))
         };
+        let Some(replaced) = replaced else { continue };
         let mut st = state.locked();
         note(&mut st.batch, replaced);
         st.batch.since.get_or_insert_with(Instant::now);
@@ -500,6 +618,55 @@ fn work(w: &Work<'_>, state: &Mutex<State>, role: Role, pace: Pace) {
         if st.told.elapsed() >= wait {
             flush(w, &mut st, pace);
         }
+    }
+}
+
+/// Makes the picture of a job and puts it on the page. A picture that could not be made, or
+/// only as the first picture of the file, is queued to be tried again later; the length of a
+/// video that has none is queued after the pictures. `None` when the page is not the newest any
+/// more, `Some(None)` when nothing on the page changed.
+fn make_picture(
+    w: &Work<'_>,
+    state: &Mutex<State>,
+    job: Job,
+) -> Option<Option<crate::home::Replaced>> {
+    use crate::home::Picture;
+    let mut entry = job.entry.clone();
+    let began = Instant::now();
+    let outcome = crate::home::complete_picture(w.lib, &mut entry, job.attempt);
+    tracing::debug!(
+        row = ?job.row,
+        attempt = job.attempt,
+        ms = began.elapsed().as_millis() as u64,
+        ?outcome,
+        "page picture"
+    );
+    if let Some(again) = retry_of(&job, &entry, outcome == Picture::Exact, Instant::now()) {
+        state.locked().pictures.push(again);
+    }
+    if job.attempt == 0 && entry.duration.is_none() {
+        state
+            .locked()
+            .lengths
+            .push(Job::new(job.row, VideoEntry::bare(&entry.path)));
+    }
+    let mut home = w.slot.locked();
+    if !(w.latest)() {
+        return None;
+    }
+    if job.attempt == 0 {
+        return Some(Some(home.replace_entry(&entry, job.row)));
+    }
+    // A try again knows only what the first one did: it brings a picture and nothing else, and
+    // finding none leaves what the page has.
+    match (outcome, entry.thumbnail) {
+        (Picture::Exact, Some(png)) => Some(Some(home.set_picture(
+            &entry.path,
+            png,
+            entry.aspect,
+            job.row,
+        ))),
+        _ => Some(None),
     }
 }
 
@@ -589,10 +756,7 @@ mod tests {
     }
 
     fn job(row: Option<usize>, name: &str) -> Job {
-        Job {
-            row,
-            entry: VideoEntry::bare(Path::new(name)),
-        }
+        Job::new(row, VideoEntry::bare(Path::new(name)))
     }
 
     #[test]
@@ -612,24 +776,64 @@ mod tests {
             job(None, "c"),
         ]);
         let mut order = Vec::new();
-        while let Some((at, _)) = q.pick(&key, &|_| true) {
+        while let Some((at, _)) = q.pick(&key, &|_| true, Instant::now()) {
             order.push(q.take(at).entry.path.to_string_lossy().into_owned());
         }
         assert_eq!(order, ["a", "b", "in view", "c", "near", "far"]);
-        assert!(q.pick(&key, &|_| true).is_none());
+        assert!(q.pick(&key, &|_| true, Instant::now()).is_none());
         // A worker for the far rest takes none of what is near, whatever its place in the queue.
         let mut q = Queue::new(vec![
             job(Some(101), "in view"),
             job(Some(500), "far"),
             job(None, "x"),
         ]);
-        let (at, _) = q.pick(&key, &|k| k.0 == 2).unwrap();
+        let (at, _) = q.pick(&key, &|k| k.0 == 2, Instant::now()).unwrap();
         assert_eq!(q.take(at).entry.path.to_string_lossy(), "far");
-        assert!(q.pick(&key, &|k| k.0 == 2).is_none());
-        let (at, _) = q.pick(&key, &|k| k.0 <= 1).unwrap();
+        assert!(q.pick(&key, &|k| k.0 == 2, Instant::now()).is_none());
+        let (at, _) = q.pick(&key, &|k| k.0 <= 1, Instant::now()).unwrap();
         assert_eq!(q.take(at).entry.path.to_string_lossy(), "in view");
-        let (at, _) = q.pick(&key, &|k| k.0 <= 1).unwrap();
+        let (at, _) = q.pick(&key, &|k| k.0 <= 1, Instant::now()).unwrap();
         assert_eq!(q.take(at).entry.path.to_string_lossy(), "x");
+    }
+
+    #[test]
+    fn a_picture_that_failed_is_tried_again_after_what_is_fresh_and_not_at_once() {
+        let view = Some(10..20);
+        let fresh = job(Some(12), "fresh");
+        let mut failed = job(Some(12), "failed");
+        failed.attempt = 1;
+        // Same card, same tier: the fresh picture, then a length, then the retry.
+        let length = job(Some(12), "length");
+        assert!(key_of(&fresh, true, view.as_ref()) < key_of(&length, false, view.as_ref()));
+        assert!(key_of(&length, false, view.as_ref()) < key_of(&failed, true, view.as_ref()));
+        // But the view still comes before what is only near, whatever was tried.
+        let near = job(Some(40), "near");
+        assert!(key_of(&failed, true, view.as_ref()) < key_of(&near, true, view.as_ref()));
+
+        let now = Instant::now();
+        let entry = VideoEntry::bare(Path::new("failed"));
+        let first = retry_of(&fresh, &entry, false, now).unwrap();
+        assert_eq!(first.attempt, 1);
+        assert!(!first.ready(now) && first.ready(now + RETRY_AFTER[0]));
+        let second = retry_of(&first, &entry, false, now).unwrap();
+        assert_eq!(second.attempt, 2);
+        assert!(second.not_before > first.not_before);
+        // Only so many tries, and none for a picture that came out as asked for.
+        assert!(retry_of(&second, &entry, false, now).is_none());
+        assert!(retry_of(&fresh, &entry, true, now).is_none());
+
+        // A job that waits is not taken until its time, and one pushed later is served.
+        let mut q = Queue::new(vec![job(Some(11), "a")]);
+        q.push(first);
+        let key = |j: &Job| key_of(j, true, view.as_ref());
+        let (at, _) = q.pick(&key, &|_| true, now).unwrap();
+        assert_eq!(q.take(at).entry.path.to_string_lossy(), "a");
+        assert!(q.pick(&key, &|_| true, now).is_none());
+        assert!(!q.is_empty());
+        assert!(
+            q.pick(&key, &|_| true, now + Duration::from_secs(5))
+                .is_some()
+        );
     }
 
     #[test]
