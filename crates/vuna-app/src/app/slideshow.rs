@@ -159,10 +159,26 @@ impl App {
     /// Starts a slideshow from the item on screen: a photo stays for a whole interval first, a
     /// video until it has played.
     pub fn slideshow_start(&mut self) {
+        self.start_show(false);
+    }
+
+    /// Autoplay went on from a video to a photo: the sequence goes on as a slideshow from there,
+    /// in the order of the list, once through, not in full screen and without the start note.
+    /// The interval is the setting's. Shuffling and full screen are for a slideshow the person
+    /// starts; this one continues a video.
+    pub(super) fn slideshow_start_quiet(&mut self) {
+        self.start_show(true);
+    }
+
+    fn start_show(&mut self, quiet: bool) {
         let Some(owner) = self.viewer_owner() else {
             return;
         };
-        let settings = self.prefs.borrow().slideshow();
+        let mut settings = self.prefs.borrow().slideshow();
+        if quiet {
+            settings.shuffle = false;
+            settings.looping = false;
+        }
         let mut show = Slideshow::new(settings, seed());
         let now = Instant::now();
         let started = self
@@ -179,8 +195,9 @@ impl App {
             self.note(text);
             return;
         }
-        let fullscreen =
-            self.prefs.borrow().slideshow_fullscreen && !self.ui().window().is_fullscreen();
+        let fullscreen = !quiet
+            && self.prefs.borrow().slideshow_fullscreen
+            && !self.ui().window().is_fullscreen();
         tracing::info!(
             "slideshow started: {} s, {}, {}",
             settings.interval.as_secs(),
@@ -200,6 +217,11 @@ impl App {
         ui.global::<SlideshowState>().set_menu_open(false);
         if fullscreen {
             self.toggle_fullscreen();
+        }
+        if quiet {
+            // Called from inside a sync: the next one shows the stop button and moves the show.
+            notify::tick(&self.ui);
+            return;
         }
         let text = ui.global::<SlideshowState>().get_started();
         self.flash(ui.global::<Icons>().get_slideshow(), text);

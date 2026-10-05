@@ -80,6 +80,7 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
         .overlay_video_open_list(tab));
     on_ref!(app, ov.on_pick_chapter, |a, index| a
         .overlay_video_pick_chapter(index));
+    on!(app, ov.on_seek_hover, |a, p| a.overlay_video_seek_hover(p));
     on!(app, ov.on_scrub_press, |a, p| a
         .overlay_video_scrub_press(p));
     on!(app, ov.on_scrub, |a, p| a.overlay_video_scrub(p));
