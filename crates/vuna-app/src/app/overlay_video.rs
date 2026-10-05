@@ -103,6 +103,15 @@ impl App {
             .flatten()
     }
 
+    /// The name of the video playing over a page, as a video tab names itself: for the window's
+    /// title and the full screen's.
+    pub fn overlay_video_title(&self) -> Option<String> {
+        if !self.overlay_video_live() {
+            return None;
+        }
+        self.overlay_video.as_ref().map(|ov| ov.tab.label())
+    }
+
     /// The tab whose mpv draws the overlay's video, while it has one to draw (see
     /// `window::video`).
     pub fn overlay_video_tab_mut(&mut self) -> Option<&mut Tab> {
@@ -366,7 +375,11 @@ impl App {
             return;
         };
         // A slideshow shows a video from its start; otherwise it comes up where it was left.
-        let start = start_of(slideshow, ov.next_start.take(), &path);
+        let asked = ov
+            .next_start
+            .take()
+            .or_else(|| self.photo_overlay.as_mut().and_then(|o| o.start.take()));
+        let start = start_of(slideshow, asked, &path);
         ov.tab.apply(PlayerCommand::SetVolume(audio.volume));
         ov.tab.apply(PlayerCommand::SetMute(audio.muted));
         if let Some(p) = ov.tab.player() {

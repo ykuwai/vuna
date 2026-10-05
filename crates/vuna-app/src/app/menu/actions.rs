@@ -272,6 +272,15 @@ impl App {
             (MenuAction::PlayNewTab, Target::Video { overlay: true, .. }) => {
                 self.viewer_play_video();
             }
+            // "Play" on a card is the same as a click on it.
+            (
+                MenuAction::Play,
+                Target::HomeVideo {
+                    section, path: p, ..
+                },
+            ) => {
+                self.open_video_tile(*section, p);
+            }
             (MenuAction::Play | MenuAction::PlayNewTab, _) => {
                 if let Some(p) = path {
                     self.open_in_new_tab(&p);

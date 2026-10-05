@@ -184,6 +184,9 @@ export component AppWindow inherits Window {
     // Settings, "How photos open": true makes a plain click open a tab, false floats the viewer.
     in-out property <bool> photo-in-tab: false;
     callback set-photo-in-tab <=> prefs.set-photo-in-tab;
+    // Settings, "How videos open": true opens a video in a new tab, false as the next page.
+    in-out property <bool> video-in-tab: false;
+    callback set-video-in-tab <=> prefs.set-video-in-tab;
     callback toggle-photo-names <=> prefs.toggle-photo-names;
     // Settings: words dismissed from Home's mix list suggestions, and bringing them back.
     in-out property <int> mix-dismissed-count;
@@ -1528,6 +1531,7 @@ export component AppWindow inherits Window {
         mix-dismissed: root.mix-dismissed-count;
         photo-names: root.photo-names;
         photo-in-tab: root.photo-in-tab;
+        video-in-tab: root.video-in-tab;
         mcp-enabled: root.mcp-enabled;
         category <=> root.prefs-category;
         close => {

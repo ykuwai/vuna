@@ -154,11 +154,18 @@ fn sync_window(app: &App, ui: &AppWindow) {
     ui.global::<crate::PhotoState>()
         .set_active(app.photo_mode());
     // Window title follows the visible tab (Home shows just "vuna").
-    let title = if app.showing_home || !app.tab().loaded {
+    // A video playing over a page names the window the same way a video tab does.
+    let title = if app.showing_home {
+        app.overlay_video_title().unwrap_or_default()
+    } else if !app.tab().loaded {
         String::new()
     } else {
         app.tab().label()
     };
+    let photo_state = ui.global::<crate::PhotoState>();
+    if photo_state.get_video_title() != title.as_str() {
+        photo_state.set_video_title(title.as_str().into());
+    }
     if ui.get_media_title() != title.as_str() {
         ui.set_media_title(title.into());
     }

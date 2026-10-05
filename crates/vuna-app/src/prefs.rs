@@ -67,6 +67,9 @@ pub struct Prefs {
     /// Settings, "How photos open": a plain click on a photo opens it in a tab (off, the
     /// default, it floats over the page in front).
     pub photo_in_tab: bool,
+    /// Settings, "How videos open": a plain click on a video opens it in a new tab (off, the
+    /// default, it opens as the next page of the tab it was clicked in, D-193).
+    pub video_in_tab: bool,
     /// The size of the thumbnails on folder pages, in steps from the usual size (0): negative is
     /// smaller, positive larger (see `photo::justified::SCALES`). One choice for every folder,
     /// for photos and videos alike.
@@ -305,6 +308,7 @@ mod tests {
         assert_eq!(Prefs::default().media_filter(), MediaKinds::ALL_VISUAL);
         assert!(!Prefs::default().photo_names);
         assert!(!Prefs::default().photo_in_tab);
+        assert!(!Prefs::default().video_in_tab);
         let old = parse(r#"{"theme":"dark","folder_sorts":{"/v":"size"},"autoplay_off":true}"#);
         assert_eq!(old.media_filter(), MediaKinds::ALL_VISUAL);
     }

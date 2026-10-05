@@ -2929,6 +2929,22 @@ msgctxt "Preferences"
 msgid "A click on a photo opens it over the page and Esc takes you back. A middle click always opens a tab."
 msgstr "写真をクリックするとページの上に重ねて開き、Esc で元の画面に戻れます。ホイールクリックは、いつも新しいタブで開きます。"
 
+msgctxt "Preferences"
+msgid "How videos open"
+msgstr "動画の開き方"
+
+msgctxt "Preferences"
+msgid "Open in the same tab"
+msgstr "同じタブで開く"
+
+msgctxt "Preferences"
+msgid "Open in a new tab"
+msgstr "新しいタブで開く"
+
+msgctxt "Preferences"
+msgid "A click on a video opens it as the next page of the tab, and Back returns to the page as you left it. A middle click or Ctrl and click always opens a new tab."
+msgstr "動画をクリックすると、同じタブの次のページとして開きます。戻るを押すと、ページを離れたときの位置のまま元のページに戻れます。ホイールクリックや Ctrl を押したクリックは、いつも新しいタブで開きます。"
+
 msgctxt "PhotoView"
 msgid "Close"
 msgstr "閉じる"

@@ -18,6 +18,7 @@ import { SlideshowState, IntervalPlate, IntervalMenu } from "slideshow.slint";
 import { PhotoEditor, PhotoEditState } from "photoedit.slint";
 import { Features } from "features.slint";
 import { VideoView, VideoActions, VideoStage, VideoControls } from "videoview.slint";
+import { VideoCornerPill, EditButton } from "videopill.slint";
 import { ControlBar } from "controlbar.slint";
 import { TransportPill } from "transport.slint";
 import { SettingsMenu } from "settings.slint";
@@ -181,6 +182,11 @@ export global PhotoState {
     // goes on and answers 1 (next), -1 (previous) or 0 (back to where it was).
     callback swipe-end(length, float, length) -> int;
     callback open-in-tab;
+    // The name of the video playing over a page, shown at the top in full screen as a video tab
+    // does (also the window's title).
+    in property <string> video-title;
+    // The edit button of a video over a page: it moves to a tab and the editor opens there.
+    callback edit-video;
     // The item on screen is a video of the page: it plays in the overlay (its poster shows until
     // mpv has a picture), and none of the photo's tools (zoom, copy, edit, info, slideshow)
     // apply.
@@ -200,7 +206,7 @@ component PhotoView inherits Rectangle {
     // The picture's scale about the middle of the viewer (the overlay grows it while fading in).
     in property <float> pic-scale: 1;
     // The pointer is over the arrows or the bar (it keeps them up).
-    out property <bool> hovered: bar-ta.has-hover || video-controls.hovered || VideoView.settings-open || close-button.hovered || tab-button.hovered || interval-menu.hovered || tools.hovered || queue-pill.hovered;
+    out property <bool> hovered: bar-ta.has-hover || video-controls.hovered || VideoView.settings-open || close-button.hovered || tab-button.hovered || edit-pill.hovered || interval-menu.hovered || tools.hovered;
     callback focus-keys;
     // Right click on the viewer, in window coordinates.
     callback menu(length, length);
@@ -706,6 +712,26 @@ component PhotoView inherits Rectangle {
         }
     }
 
+    // ---- the name of a video playing over a page, at the top in full screen as a video tab
+    // shows it (clear of the close button) ----
+    if root.overlay-mode && root.fullscreen && PhotoState.video && VideoView.live && PhotoState.video-title != "": Rectangle {
+        y: 0;
+        height: 96px;
+        opacity: root.chrome ? 1 : 0;
+        animate opacity { duration: root.chrome ? Theme.show : Theme.hide; easing: root.chrome ? Ease.decelerate : Ease.accelerate; }
+        background: @linear-gradient(180deg, Theme.over-shade 0%, transparent 100%);
+        Text {
+            x: 76px;
+            y: 24px;
+            text: PhotoState.video-title;
+            color: Theme.over-fg;
+            font-size: Theme.font-title;
+            font-weight: 500;
+            overflow: elide;
+            width: parent.width - 76px - 220px;
+        }
+    }
+
     // ---- the overlay's buttons: close at the top left, open in a tab at the top right, and the
     // photo's own tools beside it ----
     close-button := RoundIconButton {
@@ -737,6 +763,26 @@ component PhotoView inherits Rectangle {
         animate opacity { duration: root.chrome ? Theme.show : Theme.hide; easing: root.chrome ? Ease.decelerate : Ease.accelerate; }
         clicked => {
             PhotoState.open-in-tab();
+        }
+    }
+
+    // The queue and the edit button of a video, the same pill as at the top right of a video tab.
+    edit-pill := VideoCornerPill {
+        visible: root.overlay-mode && PhotoState.video && VideoView.live && ((Features.video-edit && EditButton.shown) || PhotoState.panel-queue.length > 0) && (root.chrome || self.opacity > 0);
+        x: max(tab-button.x - 8px - self.width, close-button.x + close-button.width + 8px);
+        y: 18px;
+        opacity: root.chrome ? 1 : 0;
+        animate opacity { duration: root.chrome ? Theme.show : Theme.hide; easing: root.chrome ? Ease.decelerate : Ease.accelerate; }
+        queue-count: PhotoState.panel-queue.length;
+        queue-active: PhotoState.panel-open && VideoView.panel-tab == 2;
+        edit-shown: Features.video-edit && EditButton.shown;
+        editing: false;
+        toggle-queue => {
+            VideoActions.toggle-list(2);
+            root.focus-keys();
+        }
+        toggle-edit => {
+            PhotoState.edit-video();
         }
     }
 
@@ -821,22 +867,6 @@ component PhotoView inherits Rectangle {
                     root.focus-keys();
                 }
             }
-        }
-    }
-
-    // The queue of a video that plays here, where a video tab keeps its queue button.
-    queue-pill := VideoCornerPill {
-        visible: PhotoState.video && PhotoState.panel-queue.length > 0 && (root.chrome || self.opacity > 0);
-        x: root.overlay-mode ? tab-button.x - 8px - self.width : root.width - 16px - self.width;
-        y: 16px;
-        opacity: root.chrome ? 1 : 0;
-        animate opacity { duration: root.chrome ? Theme.show : Theme.hide; easing: root.chrome ? Ease.decelerate : Ease.accelerate; }
-        queue-count: PhotoState.panel-queue.length;
-        queue-active: PhotoState.panel-open && VideoView.panel-tab == 2;
-        edit-shown: false;
-        toggle-queue => {
-            VideoActions.toggle-list(2);
-            root.focus-keys();
         }
     }
 

@@ -33,6 +33,7 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     on!(app, st.on_swipe_end, |a, dx, velocity, width| a
         .photo_swipe_end(dx, velocity, width));
     on!(app, st.on_open_in_tab, |a| a.overlay_to_tab());
+    on!(app, st.on_edit_video, |a| a.video_edit_toggle());
     on!(app, st.on_toggle_panel, |a| a.photo_toggle_panel());
     // The list beside the picture is the video tab's panel: its rows, order and drags.
     on!(app, st.on_panel_moved, |a, first, end| a
