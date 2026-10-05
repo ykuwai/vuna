@@ -17,7 +17,7 @@ impl App {
             return;
         };
         let video = self
-            .tab()
+            .video()
             .path
             .as_deref()
             .map(|p| {

@@ -20,10 +20,12 @@ use vuna_volumes::VolumeId;
 #[derive(Clone, Debug)]
 pub enum Target {
     /// The playing video, at the moment that was right-clicked. Its file is kept: playback may
-    /// have moved on to another video by the time an action is chosen.
+    /// have moved on to another video by the time an action is chosen. `overlay`: it plays over
+    /// a page, so it can be moved into a tab of its own.
     Video {
         time: f64,
         path: Option<PathBuf>,
+        overlay: bool,
     },
     /// A part of the video editor's strip. The part and the playhead were set by the click, so
     /// the actions work on what the editor already has chosen.
@@ -221,6 +223,7 @@ impl App {
             MenuKind::Video => Target::Video {
                 time: self.state().position,
                 path: self.current_path(),
+                overlay: false,
             },
             MenuKind::EditStrip if self.video_editing() => Target::EditStrip,
             MenuKind::EditStrip => return None,
@@ -457,7 +460,7 @@ impl App {
     pub(super) fn menu_items(&self, target: &Target) -> Vec<ContextItem> {
         let path = self.target_path(target);
         match target {
-            Target::Video { time, .. } => self.playing_video_items(*time, path),
+            Target::Video { time, overlay, .. } => self.playing_video_items(*time, path, *overlay),
             Target::EditStrip => self.edit_strip_items(),
             Target::HomeVideo { section, .. } => self.home_video_items(*section, path),
             Target::HomePhoto { .. } => {
@@ -659,11 +662,16 @@ impl App {
     }
 
     /// The video being played, at the moment that was right-clicked.
-    fn playing_video_items(&self, time: f64, path: Option<PathBuf>) -> Vec<ContextItem> {
+    fn playing_video_items(
+        &self,
+        time: f64,
+        path: Option<PathBuf>,
+        overlay: bool,
+    ) -> Vec<ContextItem> {
         let Some(path) = path else { return Vec::new() };
         video_menu_items(&VideoMenuCtx {
-            overlay: false,
-            looping: self.tab().sync.looping,
+            overlay,
+            looping: self.video().sync.looping,
             favorite: self.favorite_action(&path),
             not_interested: self.not_interested_action(&path),
             copies: crate::dupes::copies_of(&path),

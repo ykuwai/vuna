@@ -26,16 +26,6 @@ impl App {
         self.note_audio(base, cmd);
     }
 
-    /// As `remember_audio`, for a command run for the overlay's video.
-    pub(super) fn remember_overlay_audio(&self, shown_muted: Option<bool>, cmd: &PlayerCommand) {
-        let kept = audio_memory::raw();
-        let base = Audio {
-            muted: shown_muted.unwrap_or(kept.muted),
-            ..kept
-        };
-        self.note_audio(base, cmd);
-    }
-
     fn note_audio(&self, base: Audio, cmd: &PlayerCommand) {
         let Some(next) = base.after(cmd) else { return };
         if next == audio_memory::raw() {

@@ -991,6 +991,7 @@ component PhotoView inherits Rectangle {
         time-text: OverlayVideo.time-text;
         chapter-title: OverlayVideo.chapter-title;
         segments: OverlayVideo.segments;
+        favorite-marks: OverlayVideo.favorite-marks;
         thumbnail: OverlayVideo.thumbnail;
         thumbnail-ready: OverlayVideo.thumbnail-ready;
         thumbnail-aspect: OverlayVideo.thumbnail-aspect;
@@ -1060,6 +1061,12 @@ component PhotoView inherits Rectangle {
         }
         describe-position(p) => {
             OverlayVideo.describe-position(p)
+        }
+        describe-favorite(i) => {
+            OverlayVideo.describe-favorite(i)
+        }
+        jump-favorite(i) => {
+            OverlayVideo.jump-favorite(i);
         }
     }
     // The gear menu of the video tab (speed, audio, subtitles), over the bar.

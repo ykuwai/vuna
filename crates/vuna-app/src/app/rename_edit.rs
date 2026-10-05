@@ -207,6 +207,12 @@ mod tests {
             Target::Video {
                 time: 3.0,
                 path: Some("/x/y.mp4".into()),
+                overlay: false,
+            },
+            Target::Video {
+                time: 3.0,
+                path: Some("/x/y.mp4".into()),
+                overlay: true,
             },
             Target::HomePhoto {
                 section: Section::PageGrid,

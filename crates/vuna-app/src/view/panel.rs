@@ -164,8 +164,9 @@ pub(super) fn sync_side_panel(app: &App, ui: &AppWindow) {
     }
 }
 
-/// The row of chapter `i` of the list. `own` is the player's own list, whose rows have a slot
-/// for the chapter's start frame and may be renamed, deleted and moved; the overlay's only seeks.
+/// The row of chapter `i` of the list. `own` is the player's own list, whose rows may be
+/// renamed, deleted and moved; the overlay's only seeks. Both have a slot for the chapter's
+/// start frame.
 fn chapter_item(
     m: &Marker,
     label: &str,
@@ -188,7 +189,7 @@ fn chapter_item(
         editable: own && m.editable(),
         removable: own && m.bookmark.is_some() && i > 0,
         movable: own && m.bookmark.is_some() && i > 0,
-        frame: own,
+        frame: true,
         thumb: frame.unwrap_or_default(),
         list: PanelList::Chapters.to_i32(),
         source: i as i32,
@@ -196,17 +197,22 @@ fn chapter_item(
     }
 }
 
-/// The chapter rows of the overlay's list: seek only, no start frames.
+/// The chapter rows of the overlay's list: seek only, with the start frames made so far.
 pub(crate) fn chapter_items(
     markers: &[Marker],
     labels: Vec<String>,
     playing_at: Option<usize>,
+    frames: Vec<Option<slint::Image>>,
 ) -> Vec<PanelItem> {
+    let mut frames = frames.into_iter();
     markers
         .iter()
         .zip(labels)
         .enumerate()
-        .map(|(i, (m, label))| chapter_item(m, &label, i, playing_at, None, false))
+        .map(|(i, (m, label))| {
+            let frame = frames.next().flatten();
+            chapter_item(m, &label, i, playing_at, frame, false)
+        })
         .collect()
 }
 

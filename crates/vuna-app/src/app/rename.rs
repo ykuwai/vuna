@@ -57,6 +57,22 @@ impl App {
         // folder, a relative path) may not be the one it knows.
         let old_real = crate::folder::canonical(old);
         let reopen = cfg!(windows);
+        // The video playing over a page lets go of the file too; the sequence plays it again
+        // under its new name, from where it was left.
+        if self
+            .overlay_video
+            .as_ref()
+            .and_then(|ov| ov.tab.path.as_deref())
+            .is_some_and(|p| p == old || p == old_real)
+        {
+            if let Some(ov) = self.overlay_video.as_mut() {
+                ov.tab.reset_thumbnails();
+                ov.tab.scenes = None;
+            }
+            if reopen {
+                self.overlay_video_stop();
+            }
+        }
         let mut resume = Vec::new();
         if reopen {
             // A sleeping tab has no player holding the file; it wakes with the new name.
