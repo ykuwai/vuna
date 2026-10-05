@@ -1,0 +1,5143 @@
+msgid ""
+msgstr ""
+"Content-Type: text/plain; charset=UTF-8\n"
+"Language: es\n"
+"Plural-Forms: nplurals=2; plural=(n != 1);\n"
+
+msgctxt "AboutSheet"
+msgid "A local player for the videos and photos on your computer, with a keyboard layout you already know."
+msgstr ""
+
+msgctxt "AboutSheet"
+msgid "Built with"
+msgstr ""
+
+msgctxt "AboutSheet"
+msgid "Close"
+msgstr ""
+
+msgctxt "AboutSheet"
+msgid "License"
+msgstr ""
+
+msgctxt "AboutSheet"
+msgid "Version {}"
+msgstr ""
+
+msgctxt "AboutSheet"
+msgid "Videos are played by mpv (libmpv), and FFmpeg cuts them without re-encoding. The window is drawn with Slint, the icons come from Material Symbols (Apache License 2.0) and the lettering uses Inter (SIL Open Font License 1.1). Each belongs to its authors and is used under its own license."
+msgstr ""
+
+msgctxt "AboutSheet"
+msgid "vuna is free software, licensed under the GNU General Public License, version 3 or later (GPL-3.0-or-later)."
+msgstr ""
+
+msgctxt "ActiveChip"
+msgid "Remove {}"
+msgstr ""
+
+msgctxt "AdjustPanel"
+msgid "Auto"
+msgstr ""
+
+msgctxt "AdjustPanel"
+msgid "Brightness"
+msgstr ""
+
+msgctxt "AdjustPanel"
+msgid "Contrast"
+msgstr ""
+
+msgctxt "AdjustPanel"
+msgid "Highlights"
+msgstr ""
+
+msgctxt "AdjustPanel"
+msgid "Reset the adjustments"
+msgstr ""
+
+msgctxt "AdjustPanel"
+msgid "Saturation"
+msgstr ""
+
+msgctxt "AdjustPanel"
+msgid "Shadows"
+msgstr ""
+
+msgctxt "AdjustPanel"
+msgid "Sharpness"
+msgstr ""
+
+msgctxt "AdjustPanel"
+msgid "Stretch the tones gently to the full range"
+msgstr ""
+
+msgctxt "AdjustPanel"
+msgid "Tint"
+msgstr ""
+
+msgctxt "AdjustPanel"
+msgid "Vibrance"
+msgstr ""
+
+msgctxt "AdjustPanel"
+msgid "Warmth"
+msgstr ""
+
+msgctxt "AppSidebar"
+msgid "Add a folder to the sidebar"
+msgstr ""
+
+msgctxt "AppSidebar"
+msgid "Close the sidebar"
+msgstr ""
+
+msgctxt "AppSidebar"
+msgid "Create a playlist"
+msgstr ""
+
+msgctxt "AppSidebar"
+msgid "Devices"
+msgstr ""
+
+msgctxt "AppSidebar"
+msgid "Drag to resize, double-click to reset"
+msgstr ""
+
+msgctxt "AppSidebar"
+msgid "Duplicates"
+msgstr ""
+
+msgctxt "AppSidebar"
+msgid "Favorites"
+msgstr ""
+
+msgctxt "AppSidebar"
+msgid "Folders"
+msgstr ""
+
+msgctxt "AppSidebar"
+msgid "History"
+msgstr ""
+
+msgctxt "AppSidebar"
+msgid "Home"
+msgstr ""
+
+msgctxt "AppSidebar"
+msgid "Library"
+msgstr ""
+
+msgctxt "AppSidebar"
+msgid "Manage your playlists"
+msgstr ""
+
+msgctxt "AppSidebar"
+msgid "Open the sidebar"
+msgstr ""
+
+msgctxt "AppSidebar"
+msgid "Photos"
+msgstr ""
+
+msgctxt "AppSidebar"
+msgid "Playlists"
+msgstr ""
+
+msgctxt "AutoplaySwitch"
+msgid "Autoplay off"
+msgstr ""
+
+msgctxt "AutoplaySwitch"
+msgid "Autoplay off. The video stops when it ends"
+msgstr ""
+
+msgctxt "AutoplaySwitch"
+msgid "Autoplay on"
+msgstr ""
+
+msgctxt "AutoplaySwitch"
+msgid "Autoplay on. The next video plays by itself"
+msgstr ""
+
+msgctxt "BandMessage"
+msgid "Browse"
+msgstr ""
+
+msgctxt "BandMessage"
+msgid "Exporting needs ffmpeg. Install it, or enter where it is."
+msgstr ""
+
+msgctxt "BandMessage"
+msgid "Look again"
+msgstr ""
+
+msgctxt "BandMessage"
+msgid "On Linux the ffmpeg package works, on a Mac the one from Homebrew, and on Windows a build from ffmpeg.org placed next to vuna."
+msgstr ""
+
+msgctxt "BandMessage"
+msgid "Reading the video. Nothing is decoded; this reads the file once."
+msgstr ""
+
+msgctxt "BandMessage"
+msgid "This ffmpeg is too old to export. Version 5.1 or later is needed."
+msgstr ""
+
+msgctxt "BandMessage"
+msgid "This video could not be read for editing."
+msgstr ""
+
+msgctxt "BandMessage"
+msgid "Where ffmpeg is"
+msgstr ""
+
+msgctxt "CommandPalette"
+msgid "Type a command or search your videos"
+msgstr ""
+
+msgctxt "ContextMenu"
+msgid "Add a chapter here"
+msgstr ""
+
+msgctxt "ContextMenu"
+msgid "Add a favorite scene here"
+msgstr ""
+
+msgctxt "ContextMenu"
+msgid "Add a folder"
+msgstr ""
+
+msgctxt "ContextMenu"
+msgid "Add to favorites"
+msgstr ""
+
+msgctxt "ContextMenu"
+msgid "Add to playlist…"
+msgstr ""
+
+msgctxt "ContextMenu"
+msgid "Add to queue"
+msgstr ""
+
+msgctxt "ContextMenu"
+msgid "Add to sidebar"
+msgstr ""
+
+msgctxt "ContextMenu"
+msgid "Add to your folders"
+msgstr ""
+
+msgctxt "ContextMenu"
+msgid "Camera"
+msgstr ""
+
+msgctxt "ContextMenu"
+msgid "Cancel"
+msgstr ""
+
+msgctxt "ContextMenu"
+msgid "Choose a folder…"
+msgstr ""
+
+msgctxt "ContextMenu"
+msgid "Choose all parts"
+msgstr ""
+
+msgctxt "ContextMenu"
+msgid "Close other tabs"
+msgstr ""
+
+msgctxt "ContextMenu"
+msgid "Close tab"
+msgstr ""
+
+msgctxt "ContextMenu"
+msgid "Collapse the tab list"
+msgstr ""
+
+msgctxt "ContextMenu"
+msgid "Copy path"
+msgstr ""
+
+msgctxt "ContextMenu"
+msgid "Copy the file name"
+msgstr ""
+
+msgctxt "ContextMenu"
+msgid "Copy the photo as an image"
+msgstr ""
+
+msgctxt "ContextMenu"
+msgid "Copy this scene as an image"
+msgstr ""
+
+msgctxt "ContextMenu"
+msgid "Delete"
+msgstr ""
+
+msgctxt "ContextMenu"
+msgid "Delete chapter"
+msgstr ""
+
+msgctxt "ContextMenu"
+msgid "Delete playlist"
+msgstr ""
+
+msgctxt "ContextMenu"
+msgid "Delete this playlist? The videos themselves stay."
+msgstr ""
+
+msgctxt "ContextMenu"
+msgid "Devices"
+msgstr ""
+
+msgctxt "ContextMenu"
+msgid "Do not use this part"
+msgstr ""
+
+msgctxt "ContextMenu"
+msgid "Don't suggest this"
+msgstr ""
+
+msgctxt "ContextMenu"
+msgid "Don't suggest this folder"
+msgstr ""
+
+msgctxt "ContextMenu"
+msgid "Edit"
+msgstr ""
+
+msgctxt "ContextMenu"
+msgid "Eject"
+msgstr ""
+
+msgctxt "ContextMenu"
+msgid "Expand the tab list"
+msgstr ""
+
+msgctxt "ContextMenu"
+msgid "File name"
+msgstr ""
+
+msgctxt "ContextMenu"
+msgid "File size"
+msgstr ""
+
+msgctxt "ContextMenu"
+msgid "Folders"
+msgstr ""
+
+msgctxt "ContextMenu"
+msgid "Format"
+msgstr ""
+
+msgctxt "ContextMenu"
+msgid "Info"
+msgstr ""
+
+msgctxt "ContextMenu"
+msgid "Jump here"
+msgstr ""
+
+msgctxt "ContextMenu"
+msgid "Loop"
+msgstr ""
+
+msgctxt "ContextMenu"
+msgid "Move down"
+msgstr ""
+
+msgctxt "ContextMenu"
+msgid "Move this chapter to where the video is now"
+msgstr ""
+
+msgctxt "ContextMenu"
+msgid "Move this photo to the trash?"
+msgstr ""
+
+msgctxt "ContextMenu"
+msgid "Move to a new window"
+msgstr ""
+
+msgctxt "ContextMenu"
+msgid "Move to another window"
+msgstr ""
+
+msgctxt "ContextMenu"
+msgid "Move to the trash"
+msgstr ""
+
+msgctxt "ContextMenu"
+msgid "Move to the trash…"
+msgstr ""
+
+msgctxt "ContextMenu"
+msgid "Move up"
+msgstr ""
+
+msgctxt "ContextMenu"
+msgid "Mute tab"
+msgstr ""
+
+msgctxt "ContextMenu"
+msgid "New playlist"
+msgstr ""
+
+msgctxt "ContextMenu"
+msgid "New tab"
+msgstr ""
+
+msgctxt "ContextMenu"
+msgid "New window"
+msgstr ""
+
+msgctxt "ContextMenu"
+msgid "Not interested"
+msgstr ""
+
+msgctxt "ContextMenu"
+msgid "Open"
+msgstr ""
+
+msgctxt "ContextMenu"
+msgid "Open in a new tab"
+msgstr ""
+
+msgctxt "ContextMenu"
+msgid "Open in new tab"
+msgstr ""
+
+msgctxt "ContextMenu"
+msgid "Pixels"
+msgstr ""
+
+msgctxt "ContextMenu"
+msgid "Play"
+msgstr ""
+
+msgctxt "ContextMenu"
+msgid "Play all"
+msgstr ""
+
+msgctxt "ContextMenu"
+msgid "Play next"
+msgstr ""
+
+msgctxt "ContextMenu"
+msgid "Play the result"
+msgstr ""
+
+msgctxt "ContextMenu"
+msgid "Playlist name"
+msgstr ""
+
+msgctxt "ContextMenu"
+msgid "Playlists"
+msgstr ""
+
+msgctxt "ContextMenu"
+msgid "Redo"
+msgstr ""
+
+msgctxt "ContextMenu"
+msgid "Remove from favorites"
+msgstr ""
+
+msgctxt "ContextMenu"
+msgid "Remove from history"
+msgstr ""
+
+msgctxt "ContextMenu"
+msgid "Remove from queue"
+msgstr ""
+
+msgctxt "ContextMenu"
+msgid "Remove from sidebar"
+msgstr ""
+
+msgctxt "ContextMenu"
+msgid "Remove from this playlist"
+msgstr ""
+
+msgctxt "ContextMenu"
+msgid "Remove this favorite scene"
+msgstr ""
+
+msgctxt "ContextMenu"
+msgid "Rename"
+msgstr ""
+
+msgctxt "ContextMenu"
+msgid "Reopen closed tab"
+msgstr ""
+
+msgctxt "ContextMenu"
+msgid "Resize and save…"
+msgstr ""
+
+msgctxt "ContextMenu"
+msgid "Save as playlist"
+msgstr ""
+
+msgctxt "ContextMenu"
+msgid "Save this scene as an image"
+msgstr ""
+
+msgctxt "ContextMenu"
+msgid "Show locations…"
+msgstr ""
+
+msgctxt "ContextMenu"
+msgid "Show tabs on the left"
+msgstr ""
+
+msgctxt "ContextMenu"
+msgid "Show tabs on the top"
+msgstr ""
+
+msgctxt "ContextMenu"
+msgid "Split here"
+msgstr ""
+
+msgctxt "ContextMenu"
+msgid "Swap used and unused parts"
+msgstr ""
+
+msgctxt "ContextMenu"
+msgid "Taken"
+msgstr ""
+
+msgctxt "ContextMenu"
+msgid "The part to use ends here"
+msgstr ""
+
+msgctxt "ContextMenu"
+msgid "The part to use starts here"
+msgstr ""
+
+msgctxt "ContextMenu"
+msgid "This video is in these places"
+msgstr ""
+
+msgctxt "ContextMenu"
+msgid "Undo"
+msgstr ""
+
+msgctxt "ContextMenu"
+msgid "Undo not interested"
+msgstr ""
+
+msgctxt "ContextMenu"
+msgid "Unmute tab"
+msgstr ""
+
+msgctxt "ContextMenu"
+msgid "Use only this part"
+msgstr ""
+
+msgctxt "ContextMenu"
+msgid "Use this moment as the thumbnail"
+msgstr ""
+
+msgctxt "ContextMenu"
+msgid "Use this part"
+msgstr ""
+
+msgctxt "ControlBar"
+msgid "Close the chapter list"
+msgstr ""
+
+msgctxt "ControlBar"
+msgid "Close the up next list"
+msgstr ""
+
+msgctxt "ControlBar"
+msgid "Exit full screen"
+msgstr ""
+
+msgctxt "ControlBar"
+msgid "Full screen"
+msgstr ""
+
+msgctxt "ControlBar"
+msgid "Next video"
+msgstr ""
+
+msgctxt "ControlBar"
+msgid "Pause"
+msgstr ""
+
+msgctxt "ControlBar"
+msgid "Picture in picture"
+msgstr ""
+
+msgctxt "ControlBar"
+msgid "Play"
+msgstr ""
+
+msgctxt "ControlBar"
+msgid "Playback settings"
+msgstr ""
+
+msgctxt "ControlBar"
+msgid "Previous video"
+msgstr ""
+
+msgctxt "ControlBar"
+msgid "Show the chapter list"
+msgstr ""
+
+msgctxt "ControlBar"
+msgid "Show the up next list"
+msgstr ""
+
+msgctxt "ControlBar"
+msgid "Stop the slideshow"
+msgstr ""
+
+msgctxt "ControlBar"
+msgid "Subtitles off"
+msgstr ""
+
+msgctxt "ControlBar"
+msgid "Subtitles on"
+msgstr ""
+
+msgctxt "ControlBar"
+msgid "Watch again"
+msgstr ""
+
+msgctxt "CopyButton"
+msgid "Copy"
+msgstr ""
+
+msgctxt "CopyRow"
+msgid "Has other names, stays"
+msgstr ""
+
+msgctxt "CopyRow"
+msgid "Keep this one"
+msgstr ""
+
+msgctxt "CopyRow"
+msgid "Suggested to keep"
+msgstr ""
+
+msgctxt "CropPanel"
+msgid "Apply"
+msgstr ""
+
+msgctxt "CropPanel"
+msgid "Aspect ratio"
+msgstr ""
+
+msgctxt "CropPanel"
+msgid "Custom"
+msgstr ""
+
+msgctxt "CropPanel"
+msgid "Flip left to right"
+msgstr ""
+
+msgctxt "CropPanel"
+msgid "Flip upside down"
+msgstr ""
+
+msgctxt "CropPanel"
+msgid "Free"
+msgstr ""
+
+msgctxt "CropPanel"
+msgid "Make the ratios tall"
+msgstr ""
+
+msgctxt "CropPanel"
+msgid "Make the ratios wide"
+msgstr ""
+
+msgctxt "CropPanel"
+msgid "Original"
+msgstr ""
+
+msgctxt "CropPanel"
+msgid "Reset the crop"
+msgstr ""
+
+msgctxt "CropPanel"
+msgid "Rotate and flip"
+msgstr ""
+
+msgctxt "CropPanel"
+msgid "Rotate left"
+msgstr ""
+
+msgctxt "CropPanel"
+msgid "Rotate right"
+msgstr ""
+
+msgctxt "CropPanel"
+msgid "Straighten"
+msgstr ""
+
+msgctxt "CropPanel"
+msgid "{0} × {1} pixels"
+msgstr ""
+
+msgctxt "DeviceRow"
+msgid "Eject"
+msgstr ""
+
+msgctxt "DeviceRow"
+msgid "Eject {}"
+msgstr ""
+
+msgctxt "DeviceRow"
+msgid "{}, {}"
+msgstr ""
+
+msgctxt "DropOverlay"
+msgid "Drop to add to your folders"
+msgstr ""
+
+msgctxt "DropOverlay"
+msgid "Drop to add to “{}”"
+msgstr ""
+
+msgctxt "DropOverlay"
+msgid "Drop to open the folder"
+msgstr ""
+
+msgctxt "DropOverlay"
+msgid "Drop to play"
+msgstr ""
+
+msgctxt "DupeConfirm"
+msgid "Cancel"
+msgstr ""
+
+msgctxt "DupeConfirm"
+msgid "Going to the trash, {} in all"
+msgstr ""
+
+msgctxt "DupeConfirm"
+msgid "Move these {} files to the trash?"
+msgstr ""
+
+msgctxt "DupeConfirm"
+msgid "Move this file to the trash?"
+msgstr ""
+
+msgctxt "DupeConfirm"
+msgid "Move to the trash"
+msgstr ""
+
+msgctxt "DupeConfirm"
+msgid "The file that stays"
+msgstr ""
+
+msgctxt "DupeConfirm"
+msgid "These photos look alike but are not the same file. They are moved to the trash, not deleted, and you can put them back from there."
+msgstr ""
+
+msgctxt "DupeConfirm"
+msgid "They are moved to the trash, not deleted, and the file that stays keeps your bookmarks and place."
+msgstr ""
+
+msgctxt "DuplicatesPage"
+msgid "All"
+msgstr ""
+
+msgctxt "DuplicatesPage"
+msgid "Comparing file contents… ({} of {})"
+msgstr ""
+
+msgctxt "DuplicatesPage"
+msgid "Copies you remove go to the trash of your computer. Nothing is deleted for good."
+msgstr ""
+
+msgctxt "DuplicatesPage"
+msgid "How alike photos must look"
+msgstr ""
+
+msgctxt "DuplicatesPage"
+msgid "Looking at the pictures… ({} of {})"
+msgstr ""
+
+msgctxt "DuplicatesPage"
+msgid "Looking through your folders…"
+msgstr ""
+
+msgctxt "DuplicatesPage"
+msgid "Loose"
+msgstr ""
+
+msgctxt "DuplicatesPage"
+msgid "Most to free"
+msgstr ""
+
+msgctxt "DuplicatesPage"
+msgid "Name"
+msgstr ""
+
+msgctxt "DuplicatesPage"
+msgid "Narrowing down candidates… ({} of {})"
+msgstr ""
+
+msgctxt "DuplicatesPage"
+msgid "No duplicates"
+msgstr ""
+
+msgctxt "DuplicatesPage"
+msgid "Normal"
+msgstr ""
+
+msgctxt "DuplicatesPage"
+msgid "Paused while a video plays ({} of {})"
+msgstr ""
+
+msgctxt "DuplicatesPage"
+msgid "Photos"
+msgstr ""
+
+msgctxt "DuplicatesPage"
+msgid "Stop"
+msgstr ""
+
+msgctxt "DuplicatesPage"
+msgid "Strict"
+msgstr ""
+
+msgctxt "DuplicatesPage"
+msgid "Videos"
+msgstr ""
+
+msgctxt "DuplicatesPage"
+msgid "When the same photo sits in two places, or the same picture was saved at another size or in another format, it is listed here. Only the folders in your sidebar and the folders you have opened videos from are looked at."
+msgstr ""
+
+msgctxt "DuplicatesPage"
+msgid "When the same video or photo sits in two places, it is listed here. Photos that are the same picture at another size or in another format are listed too. Only the folders in your sidebar and the folders you have opened videos from are looked at."
+msgstr ""
+
+msgctxt "DuplicatesPage"
+msgid "When the same video sits in two places, it is listed here. Only the videos you have opened and the folders in your sidebar are looked at."
+msgstr ""
+
+msgctxt "DuplicatesPage"
+msgid "{} group, {} can be freed in all"
+msgid_plural "{} groups, {} can be freed in all"
+msgstr[0] ""
+msgstr[1] ""
+
+msgctxt "EditPanel"
+msgid "Close the editor"
+msgstr ""
+
+msgctxt "EditPanel"
+msgid "Next keyframe"
+msgstr ""
+
+msgctxt "EditPanel"
+msgid "Opens the details first. A new file is written next to the original, which is never overwritten."
+msgstr ""
+
+msgctxt "EditPanel"
+msgid "Play the result, skipping the unused parts"
+msgstr ""
+
+msgctxt "EditPanel"
+msgid "Press {0} and {1} to mark the part to use. Shift or Ctrl click chooses several parts."
+msgstr ""
+
+msgctxt "EditPanel"
+msgid "Previous keyframe"
+msgstr ""
+
+msgctxt "EditPanel"
+msgid "Redo"
+msgstr ""
+
+msgctxt "EditPanel"
+msgid "Split at the playhead, so each side can be used or not on its own"
+msgstr ""
+
+msgctxt "EditPanel"
+msgid "Stop playing the result"
+msgstr ""
+
+msgctxt "EditPanel"
+msgid "Swap the used and the unused parts"
+msgstr ""
+
+msgctxt "EditPanel"
+msgid "The part to use ends at the playhead"
+msgstr ""
+
+msgctxt "EditPanel"
+msgid "The part to use starts at the playhead"
+msgstr ""
+
+msgctxt "EditPanel"
+msgid "The part to use starts at {0}. Go to where it ends and press {1}."
+msgstr ""
+
+msgctxt "EditPanel"
+msgid "Undo"
+msgstr ""
+
+msgctxt "EditPanel"
+msgid "Use only this part and skip all the others"
+msgstr ""
+
+msgctxt "EditPanel"
+msgid "Using {0} part, {1} in all (the original is {2})"
+msgid_plural "Using {0} parts, {1} in all (the original is {2})"
+msgstr[0] ""
+msgstr[1] ""
+
+msgctxt "EditPanel"
+msgid "Write a copy…"
+msgstr ""
+
+msgctxt "EditPanel"
+msgid "Zoom in"
+msgstr ""
+
+msgctxt "EditPanel"
+msgid "Zoom out"
+msgstr ""
+
+msgctxt "EditSlider"
+msgid "{0}°"
+msgstr ""
+
+msgctxt "EditStrip"
+msgid "Do not use"
+msgstr ""
+
+msgctxt "EditStrip"
+msgid "Use"
+msgstr ""
+
+msgctxt "ExportSheet"
+msgid "A copy is written as {0} next to the original. The original is never changed or overwritten."
+msgstr ""
+
+msgctxt "ExportSheet"
+msgid "A track of the original is missing."
+msgstr ""
+
+msgctxt "ExportSheet"
+msgid "Cancel"
+msgstr ""
+
+msgctxt "ExportSheet"
+msgid "Close"
+msgstr ""
+
+msgctxt "ExportSheet"
+msgid "Copy written"
+msgstr ""
+
+msgctxt "ExportSheet"
+msgid "Cut at {0}"
+msgstr ""
+
+msgctxt "ExportSheet"
+msgid "Cuts land exactly where you put them, even in a video that cannot be copied. It takes longer, and the picture changes slightly."
+msgstr ""
+
+msgctxt "ExportSheet"
+msgid "It is {0} long instead of the planned {1}."
+msgstr ""
+
+msgctxt "ExportSheet"
+msgid "It may skip around {0}."
+msgstr ""
+
+msgctxt "ExportSheet"
+msgid "Make the whole video again"
+msgstr ""
+
+msgctxt "ExportSheet"
+msgid "More options"
+msgstr ""
+
+msgctxt "ExportSheet"
+msgid "Nothing is kept."
+msgstr ""
+
+msgctxt "ExportSheet"
+msgid "Open"
+msgstr ""
+
+msgctxt "ExportSheet"
+msgid "Show in folder"
+msgstr ""
+
+msgctxt "ExportSheet"
+msgid "Some of the sound is missing."
+msgstr ""
+
+msgctxt "ExportSheet"
+msgid "Some time stamps are out of order, so seeking may not be smooth."
+msgstr ""
+
+msgctxt "ExportSheet"
+msgid "Stop"
+msgstr ""
+
+msgctxt "ExportSheet"
+msgid "The check after exporting found something unusual. Play it once to make sure."
+msgstr ""
+
+msgctxt "ExportSheet"
+msgid "The export failed. No file was made, and the original is unchanged."
+msgstr ""
+
+msgctxt "ExportSheet"
+msgid "The export was stopped. No file was made."
+msgstr ""
+
+msgctxt "ExportSheet"
+msgid "The folder cannot be written to."
+msgstr ""
+
+msgctxt "ExportSheet"
+msgid "The new file could not be read back to check it."
+msgstr ""
+
+msgctxt "ExportSheet"
+msgid "The picture is copied as it is. Only the moments around cuts that miss a keyframe are made again."
+msgstr ""
+
+msgctxt "ExportSheet"
+msgid "The picture is copied as it is. The cuts move a little, to the nearest keyframes."
+msgstr ""
+
+msgctxt "ExportSheet"
+msgid "The picture is missing."
+msgstr ""
+
+msgctxt "ExportSheet"
+msgid "The sound starts {0} s after the picture."
+msgstr ""
+
+msgctxt "ExportSheet"
+msgid "The sound starts {0} s before the picture."
+msgstr ""
+
+msgctxt "ExportSheet"
+msgid "The subtitles are missing."
+msgstr ""
+
+msgctxt "ExportSheet"
+msgid "The whole video is made again. It takes longer, and the picture changes slightly."
+msgstr ""
+
+msgctxt "ExportSheet"
+msgid "There are too many parts. Up to {0} kept parts can be exported."
+msgstr ""
+
+msgctxt "ExportSheet"
+msgid "There is not enough free space in the folder."
+msgstr ""
+
+msgctxt "ExportSheet"
+msgid "Using {0} part, {1} in all"
+msgid_plural "Using {0} parts, {1} in all"
+msgstr[0] ""
+msgstr[1] ""
+
+msgctxt "ExportSheet"
+msgid "Write a copy"
+msgstr ""
+
+msgctxt "ExportSheet"
+msgid "Write the copy"
+msgstr ""
+
+msgctxt "ExportSheet"
+msgid "Writing the copy"
+msgstr ""
+
+msgctxt "ExportSheet"
+msgid "a moment"
+msgstr ""
+
+msgctxt "ExportSheet"
+msgid "about {0} GB"
+msgstr ""
+
+msgctxt "ExportSheet"
+msgid "about {0} MB"
+msgstr ""
+
+msgctxt "ExportSheet"
+msgid "about {0} min"
+msgstr ""
+
+msgctxt "ExportSheet"
+msgid "about {0} s"
+msgstr ""
+
+msgctxt "ExportSheet"
+msgid "ffmpeg was not found."
+msgstr ""
+
+msgctxt "ExportSheet"
+msgid "under 1 MB"
+msgstr ""
+
+msgctxt "ExportSheet"
+msgid "{0} of the unused parts are shorter than the distance between keyframes and stay in."
+msgstr ""
+
+msgctxt "ExportSheet"
+msgid "{0}%"
+msgstr ""
+
+msgctxt "ExportSheet"
+msgid "{0}, {1}"
+msgstr ""
+
+msgctxt "ExportStopConfirm"
+msgid "An export is running"
+msgstr ""
+
+msgctxt "ExportStopConfirm"
+msgid "Closing stops the export."
+msgstr ""
+
+msgctxt "ExportStopConfirm"
+msgid "Keep exporting"
+msgstr ""
+
+msgctxt "ExportStopConfirm"
+msgid "Stop and close"
+msgstr ""
+
+msgctxt "FileManager"
+msgid "Show in Explorer"
+msgstr ""
+
+msgctxt "FileManager"
+msgid "Show in Finder"
+msgstr ""
+
+msgctxt "FileManager"
+msgid "Show in file manager"
+msgstr ""
+
+msgctxt "FilterBar"
+msgid "Added or changed this month"
+msgstr ""
+
+msgctxt "FilterBar"
+msgid "Added or changed this week"
+msgstr ""
+
+msgctxt "FilterBar"
+msgid "Added or changed this year"
+msgstr ""
+
+msgctxt "FilterBar"
+msgid "Added or changed today"
+msgstr ""
+
+msgctxt "FilterBar"
+msgid "Change the order"
+msgstr ""
+
+msgctxt "FilterBar"
+msgid "Clear all conditions"
+msgstr ""
+
+msgctxt "FilterBar"
+msgid "Favorites"
+msgstr ""
+
+msgctxt "FilterBar"
+msgid "Filter"
+msgstr ""
+
+msgctxt "FilterBar"
+msgid "Finished"
+msgstr ""
+
+msgctxt "FilterBar"
+msgid "Has chapters"
+msgstr ""
+
+msgctxt "FilterBar"
+msgid "In progress"
+msgstr ""
+
+msgctxt "FilterBar"
+msgid "Make a playlist of these videos"
+msgstr ""
+
+msgctxt "FilterBar"
+msgid "Narrow down the results"
+msgstr ""
+
+msgctxt "FilterBar"
+msgid "Not interested left out"
+msgstr ""
+
+msgctxt "FilterBar"
+msgid "Save as playlist"
+msgstr ""
+
+msgctxt "FilterBar"
+msgid "Sort"
+msgstr ""
+
+msgctxt "FilterBar"
+msgid "Unwatched"
+msgstr ""
+
+msgctxt "FilterBar"
+msgid "{} folders"
+msgstr ""
+
+msgctxt "FilterBar"
+msgid "{} min or longer"
+msgstr ""
+
+msgctxt "FilterBar"
+msgid "{} min or shorter"
+msgstr ""
+
+msgctxt "FilterBar"
+msgid "{} to {} min"
+msgstr ""
+
+msgctxt "FilterBar"
+msgid "{} videos"
+msgstr ""
+
+msgctxt "FilterBar"
+msgid "{} videos whose length is not known yet are left out"
+msgstr ""
+
+msgctxt "FilterBar"
+msgid "{} videos, the first {} shown"
+msgstr ""
+
+msgctxt "FilterPanel"
+msgid "4 to 20 min"
+msgstr ""
+
+msgctxt "FilterPanel"
+msgid "Added"
+msgstr ""
+
+msgctxt "FilterPanel"
+msgid "Clear all conditions"
+msgstr ""
+
+msgctxt "FilterPanel"
+msgid "Favorites"
+msgstr ""
+
+msgctxt "FilterPanel"
+msgid "Finished"
+msgstr ""
+
+msgctxt "FilterPanel"
+msgid "Folder"
+msgstr ""
+
+msgctxt "FilterPanel"
+msgid "Has chapters"
+msgstr ""
+
+msgctxt "FilterPanel"
+msgid "In progress"
+msgstr ""
+
+msgctxt "FilterPanel"
+msgid "Leave out not interested"
+msgstr ""
+
+msgctxt "FilterPanel"
+msgid "Length"
+msgstr ""
+
+msgctxt "FilterPanel"
+msgid "Others"
+msgstr ""
+
+msgctxt "FilterPanel"
+msgid "Over 20 min"
+msgstr ""
+
+msgctxt "FilterPanel"
+msgid "Search folders"
+msgstr ""
+
+msgctxt "FilterPanel"
+msgid "Show {} videos"
+msgstr ""
+
+msgctxt "FilterPanel"
+msgid "This month"
+msgstr ""
+
+msgctxt "FilterPanel"
+msgid "This week"
+msgstr ""
+
+msgctxt "FilterPanel"
+msgid "This year"
+msgstr ""
+
+msgctxt "FilterPanel"
+msgid "Today"
+msgstr ""
+
+msgctxt "FilterPanel"
+msgid "Under 4 min"
+msgstr ""
+
+msgctxt "FilterPanel"
+msgid "Unwatched"
+msgstr ""
+
+msgctxt "FilterPanel"
+msgid "Watched"
+msgstr ""
+
+msgctxt "FilterPanel"
+msgid "min"
+msgstr ""
+
+msgctxt "FilterPanel"
+msgid "min to"
+msgstr ""
+
+msgctxt "FilterState"
+msgid "Largest first"
+msgstr ""
+
+msgctxt "FilterState"
+msgid "Longest first"
+msgstr ""
+
+msgctxt "FilterState"
+msgid "Recently added or changed"
+msgstr ""
+
+msgctxt "FilterState"
+msgid "Recently watched"
+msgstr ""
+
+msgctxt "FilterState"
+msgid "Relevance"
+msgstr ""
+
+msgctxt "FilterState"
+msgid "Shortest first"
+msgstr ""
+
+msgctxt "FilterState"
+msgid "Title"
+msgstr ""
+
+msgctxt "FolderPage"
+msgid "Folders"
+msgstr ""
+
+msgctxt "FolderPage"
+msgid "Hiding {} folders of photos only"
+msgstr ""
+
+msgctxt "FolderPage"
+msgid "Hiding {} folders of videos only"
+msgstr ""
+
+msgctxt "FolderPage"
+msgid "No photos in this folder"
+msgstr ""
+
+msgctxt "FolderPage"
+msgid "No videos in this folder"
+msgstr ""
+
+msgctxt "FolderPage"
+msgid "No videos or photos in this folder"
+msgstr ""
+
+msgctxt "FolderPage"
+msgid "Photos"
+msgstr ""
+
+msgctxt "FolderPage"
+msgid "Plug it in again and it will load by itself."
+msgstr ""
+
+msgctxt "FolderPage"
+msgid "Reading the subfolders, {} files so far"
+msgstr ""
+
+msgctxt "FolderPage"
+msgid "Reload"
+msgstr ""
+
+msgctxt "FolderPage"
+msgid "Show all"
+msgstr ""
+
+msgctxt "FolderPage"
+msgid "Show everything"
+msgstr ""
+
+msgctxt "FolderPage"
+msgid "Show them too"
+msgstr ""
+
+msgctxt "FolderPage"
+msgid "Showing the first {} files only, there are more below"
+msgstr ""
+
+msgctxt "FolderPage"
+msgid "Showing the first {} files, reading the rest"
+msgstr ""
+
+msgctxt "FolderPage"
+msgid "The drive was taken out"
+msgstr ""
+
+msgctxt "FolderPage"
+msgid "This folder has {} photos"
+msgstr ""
+
+msgctxt "FolderPage"
+msgid "This is taking a while to read."
+msgstr ""
+
+msgctxt "FolderPage"
+msgid "Videos"
+msgstr ""
+
+msgctxt "FolderPage"
+msgid "Videos and photos"
+msgstr ""
+
+msgctxt "FolderToolbar"
+msgid "Change the order"
+msgstr ""
+
+msgctxt "FolderToolbar"
+msgid "Include subfolders"
+msgstr ""
+
+msgctxt "FolderToolbar"
+msgid "Larger thumbnails"
+msgstr ""
+
+msgctxt "FolderToolbar"
+msgid "Show file names"
+msgstr ""
+
+msgctxt "FolderToolbar"
+msgid "Show the folder in a random order"
+msgstr ""
+
+msgctxt "FolderToolbar"
+msgid "Smaller thumbnails"
+msgstr ""
+
+msgctxt "FolderToolbar"
+msgid "Sort"
+msgstr ""
+
+msgctxt "FolderToolbar"
+msgid "Thumbnail size"
+msgstr ""
+
+msgctxt "GroupBlock"
+msgid "Move the other copy to the trash…"
+msgstr ""
+
+msgctxt "GroupBlock"
+msgid "Move the other {} copies to the trash…"
+msgstr ""
+
+msgctxt "GroupBlock"
+msgid "Play the copy to keep"
+msgstr ""
+
+msgctxt "GroupBlock"
+msgid "{} can be freed"
+msgstr ""
+
+msgctxt "GroupList"
+msgid "Photos, {} group"
+msgid_plural "Photos, {} groups"
+msgstr[0] ""
+msgstr[1] ""
+
+msgctxt "GroupList"
+msgid "Videos, {} group"
+msgid_plural "Videos, {} groups"
+msgstr[0] ""
+msgstr[1] ""
+
+msgctxt "Hero"
+msgid "Drop a video here to play it"
+msgstr ""
+
+msgctxt "Hero"
+msgid "Folder suggestions"
+msgstr ""
+
+msgctxt "Hero"
+msgid "Open a file"
+msgstr ""
+
+msgctxt "Hero"
+msgid "Open a folder"
+msgstr ""
+
+msgctxt "Hero"
+msgid "Or open a file, or a folder to browse it like a channel."
+msgstr ""
+
+msgctxt "HiddenFold"
+msgid "Videos marked not interested ({})"
+msgstr ""
+
+msgctxt "HomePage"
+msgid "Mix list suggestions"
+msgstr ""
+
+msgctxt "HomePage"
+msgid "Next episodes"
+msgstr ""
+
+msgctxt "HomePage"
+msgid "Recently watched"
+msgstr ""
+
+msgctxt "HomePage"
+msgid "See all"
+msgstr ""
+
+msgctxt "HomePage"
+msgid "Stop showing this folder on Home"
+msgstr ""
+
+msgctxt "InfoLine"
+msgid "Click to copy"
+msgstr ""
+
+msgctxt "IntervalButton"
+msgid "Time per photo"
+msgstr ""
+
+msgctxt "IntervalButton"
+msgid "{} s"
+msgstr ""
+
+msgctxt "IntervalMenu"
+msgid "Time per photo"
+msgstr ""
+
+msgctxt "KeyChip"
+msgid "Change the key {}"
+msgstr ""
+
+msgctxt "KeyChip"
+msgid "Change this key"
+msgstr ""
+
+msgctxt "KeyChip"
+msgid "Turn the key {} off"
+msgstr ""
+
+msgctxt "KeyChip"
+msgid "Turn this key off"
+msgstr ""
+
+msgctxt "KeyRow"
+msgid "\"{}\" also uses this key"
+msgstr ""
+
+msgctxt "KeyRow"
+msgid "Add a key"
+msgstr ""
+
+msgctxt "KeyRow"
+msgid "Back to the default"
+msgstr ""
+
+msgctxt "KeyRow"
+msgid "Cancel"
+msgstr ""
+
+msgctxt "KeyRow"
+msgid "Fixed"
+msgstr ""
+
+msgctxt "KeyRow"
+msgid "OK"
+msgstr ""
+
+msgctxt "KeyRow"
+msgid "Off"
+msgstr ""
+
+msgctxt "KeyRow"
+msgid "Swap"
+msgstr ""
+
+msgctxt "KindNames"
+msgid "All"
+msgstr ""
+
+msgctxt "KindNames"
+msgid "Photos"
+msgstr ""
+
+msgctxt "KindNames"
+msgid "Videos"
+msgstr ""
+
+msgctxt "LibraryPage"
+msgid "Drag to reorder"
+msgstr ""
+
+msgctxt "LibraryPage"
+msgid "Favorites"
+msgstr ""
+
+msgctxt "LibraryPage"
+msgid "History"
+msgstr ""
+
+msgctxt "LibraryPage"
+msgid "Playlists"
+msgstr ""
+
+msgctxt "LibraryPage"
+msgid "Press s while watching, or right-click a video, to add it here."
+msgstr ""
+
+msgctxt "LibraryPage"
+msgid "Queue"
+msgstr ""
+
+msgctxt "LibraryPage"
+msgid "See all"
+msgstr ""
+
+msgctxt "LibraryPage"
+msgid "{} up next in this window"
+msgstr ""
+
+msgctxt "ListPage"
+msgid "Favorite photos"
+msgstr ""
+
+msgctxt "ListPage"
+msgid "Favorite videos"
+msgstr ""
+
+msgctxt "ListPage"
+msgid "Favorite videos and photos"
+msgstr ""
+
+msgctxt "ListPage"
+msgid "No favorites yet. Right-click a video or a photo to add it."
+msgstr ""
+
+msgctxt "ListPage"
+msgid "Nothing watched yet"
+msgstr ""
+
+msgctxt "ListPage"
+msgid "See all"
+msgstr ""
+
+msgctxt "ListPage"
+msgid "This playlist is empty. Right-click a video to add it."
+msgstr ""
+
+msgctxt "ListPage"
+msgid "Videos with favorite scenes"
+msgstr ""
+
+msgctxt "LogoButton"
+msgid "Menu"
+msgstr ""
+
+msgctxt "MenuBar"
+msgid "About vuna"
+msgstr ""
+
+msgctxt "MenuBar"
+msgid "Actual Size"
+msgstr ""
+
+msgctxt "MenuBar"
+msgid "Add a Chapter Here"
+msgstr ""
+
+msgctxt "MenuBar"
+msgid "Back 10 Seconds"
+msgstr ""
+
+msgctxt "MenuBar"
+msgid "Back 5 Seconds"
+msgstr ""
+
+msgctxt "MenuBar"
+msgid "Bring All to Front"
+msgstr ""
+
+msgctxt "MenuBar"
+msgid "Clear the Repeat"
+msgstr ""
+
+msgctxt "MenuBar"
+msgid "Close Tab"
+msgstr ""
+
+msgctxt "MenuBar"
+msgid "Close Window"
+msgstr ""
+
+msgctxt "MenuBar"
+msgid "Copy"
+msgstr ""
+
+msgctxt "MenuBar"
+msgid "Copy Path"
+msgstr ""
+
+msgctxt "MenuBar"
+msgid "Cut"
+msgstr ""
+
+msgctxt "MenuBar"
+msgid "Edit"
+msgstr ""
+
+msgctxt "MenuBar"
+msgid "Enter Full Screen"
+msgstr ""
+
+msgctxt "MenuBar"
+msgid "Exit Full Screen"
+msgstr ""
+
+msgctxt "MenuBar"
+msgid "Faster"
+msgstr ""
+
+msgctxt "MenuBar"
+msgid "File"
+msgstr ""
+
+msgctxt "MenuBar"
+msgid "Forward 10 Seconds"
+msgstr ""
+
+msgctxt "MenuBar"
+msgid "Forward 5 Seconds"
+msgstr ""
+
+msgctxt "MenuBar"
+msgid "Help"
+msgstr ""
+
+msgctxt "MenuBar"
+msgid "Hide Others"
+msgstr ""
+
+msgctxt "MenuBar"
+msgid "Hide vuna"
+msgstr ""
+
+msgctxt "MenuBar"
+msgid "Keyboard Shortcuts"
+msgstr ""
+
+msgctxt "MenuBar"
+msgid "Larger Thumbnails"
+msgstr ""
+
+msgctxt "MenuBar"
+msgid "Main Window"
+msgstr ""
+
+msgctxt "MenuBar"
+msgid "Make Larger"
+msgstr ""
+
+msgctxt "MenuBar"
+msgid "Make Smaller"
+msgstr ""
+
+msgctxt "MenuBar"
+msgid "Maximize"
+msgstr ""
+
+msgctxt "MenuBar"
+msgid "Minimize"
+msgstr ""
+
+msgctxt "MenuBar"
+msgid "Mute or Unmute"
+msgstr ""
+
+msgctxt "MenuBar"
+msgid "New Tab"
+msgstr ""
+
+msgctxt "MenuBar"
+msgid "New Window"
+msgstr ""
+
+msgctxt "MenuBar"
+msgid "Next Video"
+msgstr ""
+
+msgctxt "MenuBar"
+msgid "Normal Speed"
+msgstr ""
+
+msgctxt "MenuBar"
+msgid "Open File…"
+msgstr ""
+
+msgctxt "MenuBar"
+msgid "Open Folder…"
+msgstr ""
+
+msgctxt "MenuBar"
+msgid "Paste"
+msgstr ""
+
+msgctxt "MenuBar"
+msgid "Pause"
+msgstr ""
+
+msgctxt "MenuBar"
+msgid "Picture in Picture"
+msgstr ""
+
+msgctxt "MenuBar"
+msgid "Play"
+msgstr ""
+
+msgctxt "MenuBar"
+msgid "Play the Sound Earlier"
+msgstr ""
+
+msgctxt "MenuBar"
+msgid "Play the Sound Later"
+msgstr ""
+
+msgctxt "MenuBar"
+msgid "Playback"
+msgstr ""
+
+msgctxt "MenuBar"
+msgid "Previous Video"
+msgstr ""
+
+msgctxt "MenuBar"
+msgid "Quit vuna"
+msgstr ""
+
+msgctxt "MenuBar"
+msgid "Redo"
+msgstr ""
+
+msgctxt "MenuBar"
+msgid "Redo Edit"
+msgstr ""
+
+msgctxt "MenuBar"
+msgid "Repeat Between Two Points"
+msgstr ""
+
+msgctxt "MenuBar"
+msgid "Restore"
+msgstr ""
+
+msgctxt "MenuBar"
+msgid "Save This Scene as an Image"
+msgstr ""
+
+msgctxt "MenuBar"
+msgid "Select All"
+msgstr ""
+
+msgctxt "MenuBar"
+msgid "Services"
+msgstr ""
+
+msgctxt "MenuBar"
+msgid "Settings…"
+msgstr ""
+
+msgctxt "MenuBar"
+msgid "Show All"
+msgstr ""
+
+msgctxt "MenuBar"
+msgid "Show Next Tab"
+msgstr ""
+
+msgctxt "MenuBar"
+msgid "Show Previous Tab"
+msgstr ""
+
+msgctxt "MenuBar"
+msgid "Show Subtitles Earlier"
+msgstr ""
+
+msgctxt "MenuBar"
+msgid "Show Subtitles Later"
+msgstr ""
+
+msgctxt "MenuBar"
+msgid "Show in File Manager"
+msgstr ""
+
+msgctxt "MenuBar"
+msgid "Show in Finder"
+msgstr ""
+
+msgctxt "MenuBar"
+msgid "Show or Hide Sidebar"
+msgstr ""
+
+msgctxt "MenuBar"
+msgid "Show or Hide Subtitles"
+msgstr ""
+
+msgctxt "MenuBar"
+msgid "Slower"
+msgstr ""
+
+msgctxt "MenuBar"
+msgid "Smaller Thumbnails"
+msgstr ""
+
+msgctxt "MenuBar"
+msgid "Sound Timing Back to Normal"
+msgstr ""
+
+msgctxt "MenuBar"
+msgid "Subtitle Timing Back to Normal"
+msgstr ""
+
+msgctxt "MenuBar"
+msgid "Switch Between Light and Dark"
+msgstr ""
+
+msgctxt "MenuBar"
+msgid "Tabs on Top"
+msgstr ""
+
+msgctxt "MenuBar"
+msgid "Tabs on the Left"
+msgstr ""
+
+msgctxt "MenuBar"
+msgid "Turn Loop Off"
+msgstr ""
+
+msgctxt "MenuBar"
+msgid "Turn Loop On"
+msgstr ""
+
+msgctxt "MenuBar"
+msgid "Undo"
+msgstr ""
+
+msgctxt "MenuBar"
+msgid "Undo Edit"
+msgstr ""
+
+msgctxt "MenuBar"
+msgid "Usual Thumbnail Size"
+msgstr ""
+
+msgctxt "MenuBar"
+msgid "View"
+msgstr ""
+
+msgctxt "MenuBar"
+msgid "Window"
+msgstr ""
+
+msgctxt "MenuBar"
+msgid "Zoom"
+msgstr ""
+
+msgctxt "MixGrid"
+msgid "Play, save as a playlist or don't suggest"
+msgstr ""
+
+msgctxt "MixGrid"
+msgid "Videos sharing this word"
+msgstr ""
+
+msgctxt "MixResetButton"
+msgid "Suggest again"
+msgstr ""
+
+msgctxt "MixesPage"
+msgid "There are no suggestions now. They appear as vuna gets to know more of your videos."
+msgstr ""
+
+msgctxt "MixesPage"
+msgid "Videos from different places that share a word in their names. Nothing is made until you save one."
+msgstr ""
+
+msgctxt "NewPlaylistCard"
+msgid "Enter to create · Esc to cancel"
+msgstr ""
+
+msgctxt "NewPlaylistCard"
+msgid "Name it, then add videos from any right-click menu"
+msgstr ""
+
+msgctxt "NewPlaylistCard"
+msgid "New playlist"
+msgstr ""
+
+msgctxt "NewPlaylistCard"
+msgid "Playlist name"
+msgstr ""
+
+msgctxt "OpenButton"
+msgid "Open a file"
+msgstr ""
+
+msgctxt "PaletteState"
+msgid "Add a chapter where the video is now"
+msgstr ""
+
+msgctxt "PaletteState"
+msgid "Add a folder to the sidebar"
+msgstr ""
+
+msgctxt "PaletteState"
+msgid "Add or remove a favorite scene here"
+msgstr ""
+
+msgctxt "PaletteState"
+msgid "Add to or remove from favorites"
+msgstr ""
+
+msgctxt "PaletteState"
+msgid "Change what full screen shows for keys"
+msgstr ""
+
+msgctxt "PaletteState"
+msgid "Clear the repeat between two points"
+msgstr ""
+
+msgctxt "PaletteState"
+msgid "Close tab"
+msgstr ""
+
+msgctxt "PaletteState"
+msgid "Close window"
+msgstr ""
+
+msgctxt "PaletteState"
+msgid "Commands"
+msgstr ""
+
+msgctxt "PaletteState"
+msgid "Copy the file's path"
+msgstr ""
+
+msgctxt "PaletteState"
+msgid "Detect scenes"
+msgstr ""
+
+msgctxt "PaletteState"
+msgid "Devices"
+msgstr ""
+
+msgctxt "PaletteState"
+msgid "Edit keyboard shortcuts"
+msgstr ""
+
+msgctxt "PaletteState"
+msgid "Eject a device"
+msgstr ""
+
+msgctxt "PaletteState"
+msgid "Folders"
+msgstr ""
+
+msgctxt "PaletteState"
+msgid "Full screen"
+msgstr ""
+
+msgctxt "PaletteState"
+msgid "Go back"
+msgstr ""
+
+msgctxt "PaletteState"
+msgid "Go forward"
+msgstr ""
+
+msgctxt "PaletteState"
+msgid "Go to Favorites"
+msgstr ""
+
+msgctxt "PaletteState"
+msgid "Go to History"
+msgstr ""
+
+msgctxt "PaletteState"
+msgid "Go to Home"
+msgstr ""
+
+msgctxt "PaletteState"
+msgid "Go to Library"
+msgstr ""
+
+msgctxt "PaletteState"
+msgid "Hide photo names"
+msgstr ""
+
+msgctxt "PaletteState"
+msgid "Loop this video (on / off)"
+msgstr ""
+
+msgctxt "PaletteState"
+msgid "Make everything larger"
+msgstr ""
+
+msgctxt "PaletteState"
+msgid "Make everything smaller"
+msgstr ""
+
+msgctxt "PaletteState"
+msgid "Mute or unmute"
+msgstr ""
+
+msgctxt "PaletteState"
+msgid "New tab"
+msgstr ""
+
+msgctxt "PaletteState"
+msgid "New window"
+msgstr ""
+
+msgctxt "PaletteState"
+msgid "Next audio track"
+msgstr ""
+
+msgctxt "PaletteState"
+msgid "Next subtitle track"
+msgstr ""
+
+msgctxt "PaletteState"
+msgid "Next video in the folder"
+msgstr ""
+
+msgctxt "PaletteState"
+msgid "Normal speed"
+msgstr ""
+
+msgctxt "PaletteState"
+msgid "Nothing found"
+msgstr ""
+
+msgctxt "PaletteState"
+msgid "Open a file"
+msgstr ""
+
+msgctxt "PaletteState"
+msgid "Open settings"
+msgstr ""
+
+msgctxt "PaletteState"
+msgid "Open tabs"
+msgstr ""
+
+msgctxt "PaletteState"
+msgid "Picture in picture"
+msgstr ""
+
+msgctxt "PaletteState"
+msgid "Play faster"
+msgstr ""
+
+msgctxt "PaletteState"
+msgid "Play or pause"
+msgstr ""
+
+msgctxt "PaletteState"
+msgid "Play slower"
+msgstr ""
+
+msgctxt "PaletteState"
+msgid "Play the sound earlier"
+msgstr ""
+
+msgctxt "PaletteState"
+msgid "Play the sound later"
+msgstr ""
+
+msgctxt "PaletteState"
+msgid "Playlists"
+msgstr ""
+
+msgctxt "PaletteState"
+msgid "Previous video in the folder"
+msgstr ""
+
+msgctxt "PaletteState"
+msgid "Reopen closed tab"
+msgstr ""
+
+msgctxt "PaletteState"
+msgid "Repeat between two points (start, end, clear)"
+msgstr ""
+
+msgctxt "PaletteState"
+msgid "Reset the size of the display"
+msgstr ""
+
+msgctxt "PaletteState"
+msgid "Save this scene as an image"
+msgstr ""
+
+msgctxt "PaletteState"
+msgid "Show chapters"
+msgstr ""
+
+msgctxt "PaletteState"
+msgid "Show keyboard shortcuts"
+msgstr ""
+
+msgctxt "PaletteState"
+msgid "Show or hide the sidebar"
+msgstr ""
+
+msgctxt "PaletteState"
+msgid "Show photo names"
+msgstr ""
+
+msgctxt "PaletteState"
+msgid "Show subtitles earlier"
+msgstr ""
+
+msgctxt "PaletteState"
+msgid "Show subtitles later"
+msgstr ""
+
+msgctxt "PaletteState"
+msgid "Show tabs on the left"
+msgstr ""
+
+msgctxt "PaletteState"
+msgid "Show tabs on the top"
+msgstr ""
+
+msgctxt "PaletteState"
+msgid "Sound timing back to normal"
+msgstr ""
+
+msgctxt "PaletteState"
+msgid "Start the slideshow"
+msgstr ""
+
+msgctxt "PaletteState"
+msgid "Stop the slideshow"
+msgstr ""
+
+msgctxt "PaletteState"
+msgid "Subtitle timing back to normal"
+msgstr ""
+
+msgctxt "PaletteState"
+msgid "Subtitles on or off"
+msgstr ""
+
+msgctxt "PaletteState"
+msgid "Switch tabs"
+msgstr ""
+
+msgctxt "PaletteState"
+msgid "Turn AI control off"
+msgstr ""
+
+msgctxt "PaletteState"
+msgid "Turn AI control on"
+msgstr ""
+
+msgctxt "PaletteState"
+msgid "Turn autoplay off"
+msgstr ""
+
+msgctxt "PaletteState"
+msgid "Turn autoplay on"
+msgstr ""
+
+msgctxt "PaletteState"
+msgid "Use the dark theme"
+msgstr ""
+
+msgctxt "PaletteState"
+msgid "Use the light theme"
+msgstr ""
+
+msgctxt "PaletteState"
+msgid "Use the system theme"
+msgstr ""
+
+msgctxt "PaletteState"
+msgid "Videos"
+msgstr ""
+
+msgctxt "PanelRow"
+msgid "Delete this chapter"
+msgstr ""
+
+msgctxt "PanelRow"
+msgid "Drag to reorder"
+msgstr ""
+
+msgctxt "PanelRow"
+msgid "Move this chapter to where the video is now"
+msgstr ""
+
+msgctxt "PanelRow"
+msgid "Remove from queue"
+msgstr ""
+
+msgctxt "PanelRow"
+msgid "Remove this favorite scene"
+msgstr ""
+
+msgctxt "PanelRow"
+msgid "Rename"
+msgstr ""
+
+msgctxt "PartToggle"
+msgid "Do not use"
+msgstr ""
+
+msgctxt "PartToggle"
+msgid "Use"
+msgstr ""
+
+msgctxt "PhotoEditState"
+msgid "Another photo is still being edited. Save or cancel that edit first."
+msgstr ""
+
+msgctxt "PhotoEditState"
+msgid "Replaced the photo. The original is in the trash."
+msgstr ""
+
+msgctxt "PhotoEditState"
+msgid "Saved a copy of the photo"
+msgstr ""
+
+msgctxt "PhotoEditor"
+msgid "A copy at another size, quality or file type."
+msgstr ""
+
+msgctxt "PhotoEditor"
+msgid "Adjust"
+msgstr ""
+
+msgctxt "PhotoEditor"
+msgid "Cancel"
+msgstr ""
+
+msgctxt "PhotoEditor"
+msgid "Close"
+msgstr ""
+
+msgctxt "PhotoEditor"
+msgid "Colors are saved in sRGB."
+msgstr ""
+
+msgctxt "PhotoEditor"
+msgid "Crop"
+msgstr ""
+
+msgctxt "PhotoEditor"
+msgid "Discard"
+msgstr ""
+
+msgctxt "PhotoEditor"
+msgid "Discard the edits?"
+msgstr ""
+
+msgctxt "PhotoEditor"
+msgid "Hold to see the original"
+msgstr ""
+
+msgctxt "PhotoEditor"
+msgid "Keep editing"
+msgstr ""
+
+msgctxt "PhotoEditor"
+msgid "More ways to save"
+msgstr ""
+
+msgctxt "PhotoEditor"
+msgid "Not for this photo. Its file type would change, or its drive has no trash."
+msgstr ""
+
+msgctxt "PhotoEditor"
+msgid "Original"
+msgstr ""
+
+msgctxt "PhotoEditor"
+msgid "Redo"
+msgstr ""
+
+msgctxt "PhotoEditor"
+msgid "Replace"
+msgstr ""
+
+msgctxt "PhotoEditor"
+msgid "Replace the original?"
+msgstr ""
+
+msgctxt "PhotoEditor"
+msgid "Replace the original…"
+msgstr ""
+
+msgctxt "PhotoEditor"
+msgid "Reset all edits"
+msgstr ""
+
+msgctxt "PhotoEditor"
+msgid "Save a copy"
+msgstr ""
+
+msgctxt "PhotoEditor"
+msgid "Save with a size and format…"
+msgstr ""
+
+msgctxt "PhotoEditor"
+msgid "Saved as {0} next to the original, as a JPEG because this format cannot be written. The original stays as it is."
+msgstr ""
+
+msgctxt "PhotoEditor"
+msgid "Saved as {0} next to the original. The original stays as it is."
+msgstr ""
+
+msgctxt "PhotoEditor"
+msgid "Saving"
+msgstr ""
+
+msgctxt "PhotoEditor"
+msgid "The changes to this photo have not been saved."
+msgstr ""
+
+msgctxt "PhotoEditor"
+msgid "The copy could not be saved. The folder cannot be written to."
+msgstr ""
+
+msgctxt "PhotoEditor"
+msgid "The copy could not be saved. There is not enough free space."
+msgstr ""
+
+msgctxt "PhotoEditor"
+msgid "The original goes to the trash, from where it can be put back."
+msgstr ""
+
+msgctxt "PhotoEditor"
+msgid "The original is in the trash, and the edited photo was saved as {0}."
+msgstr ""
+
+msgctxt "PhotoEditor"
+msgid "The original photo is moved to the trash, where it can be put back from. The edited photo takes its name."
+msgstr ""
+
+msgctxt "PhotoEditor"
+msgid "The original was not replaced. It could not be moved to the trash, so nothing was changed."
+msgstr ""
+
+msgctxt "PhotoEditor"
+msgid "The photo could not be saved. The original is unchanged."
+msgstr ""
+
+msgctxt "PhotoEditor"
+msgid "This photo cannot be opened for editing."
+msgstr ""
+
+msgctxt "PhotoEditor"
+msgid "Undo"
+msgstr ""
+
+msgctxt "PhotoExportSheet"
+msgid "As each photo is"
+msgstr ""
+
+msgctxt "PhotoExportSheet"
+msgid "As it is"
+msgstr ""
+
+msgctxt "PhotoExportSheet"
+msgid "Cancel"
+msgstr ""
+
+msgctxt "PhotoExportSheet"
+msgid "Close"
+msgstr ""
+
+msgctxt "PhotoExportSheet"
+msgid "Colors are saved in sRGB."
+msgstr ""
+
+msgctxt "PhotoExportSheet"
+msgid "Colors are saved in sRGB. PNG and WebP copies carry no camera information."
+msgstr ""
+
+msgctxt "PhotoExportSheet"
+msgid "Colors are saved in sRGB. The quality and the information apply to the JPEG copies; PNG and WebP copies carry no camera information."
+msgstr ""
+
+msgctxt "PhotoExportSheet"
+msgid "Exact size"
+msgstr ""
+
+msgctxt "PhotoExportSheet"
+msgid "File type"
+msgstr ""
+
+msgctxt "PhotoExportSheet"
+msgid "HEIC can be read but not written, so the copy is in one of these types."
+msgstr ""
+
+msgctxt "PhotoExportSheet"
+msgid "Information in the file"
+msgstr ""
+
+msgctxt "PhotoExportSheet"
+msgid "It could not be saved. The folder cannot be written to."
+msgstr ""
+
+msgctxt "PhotoExportSheet"
+msgid "It could not be saved. The original is unchanged."
+msgstr ""
+
+msgctxt "PhotoExportSheet"
+msgid "It could not be saved. There is not enough free space."
+msgstr ""
+
+msgctxt "PhotoExportSheet"
+msgid "Keep the shape"
+msgstr ""
+
+msgctxt "PhotoExportSheet"
+msgid "Long edge"
+msgstr ""
+
+msgctxt "PhotoExportSheet"
+msgid "Quality"
+msgstr ""
+
+msgctxt "PhotoExportSheet"
+msgid "Remove all information (date, camera and the rest)"
+msgstr ""
+
+msgctxt "PhotoExportSheet"
+msgid "Remove the location"
+msgstr ""
+
+msgctxt "PhotoExportSheet"
+msgid "Resize and save"
+msgstr ""
+
+msgctxt "PhotoExportSheet"
+msgid "Save a copy"
+msgstr ""
+
+msgctxt "PhotoExportSheet"
+msgid "Saved as {0} next to the original."
+msgstr ""
+
+msgctxt "PhotoExportSheet"
+msgid "Saved without loss. The file is larger than a JPEG."
+msgstr ""
+
+msgctxt "PhotoExportSheet"
+msgid "Saved {0} photos next to their originals."
+msgstr ""
+
+msgctxt "PhotoExportSheet"
+msgid "Saving"
+msgstr ""
+
+msgctxt "PhotoExportSheet"
+msgid "Saving {0} of {1}"
+msgstr ""
+
+msgctxt "PhotoExportSheet"
+msgid "Show in folder"
+msgstr ""
+
+msgctxt "PhotoExportSheet"
+msgid "Size"
+msgstr ""
+
+msgctxt "PhotoExportSheet"
+msgid "about {0} KB"
+msgstr ""
+
+msgctxt "PhotoExportSheet"
+msgid "about {0} MB"
+msgstr ""
+
+msgctxt "PhotoExportSheet"
+msgid "{0} photos. Each is saved as a new file next to it."
+msgstr ""
+
+msgctxt "PhotoExportSheet"
+msgid "{0} × {1} pixels, {2}"
+msgstr ""
+
+msgctxt "PhotoExportSheet"
+msgid "{0} × {1} pixels, {2}. Larger than the photo, so it will look softer."
+msgstr ""
+
+msgctxt "PhotoExportSheet"
+msgid "{0}%"
+msgstr ""
+
+msgctxt "PhotoExportSheet"
+msgid "{0}, {1} × {2} pixels"
+msgstr ""
+
+msgctxt "PhotoFoldersPage"
+msgid "Folders with photos"
+msgstr ""
+
+msgctxt "PhotoFoldersPage"
+msgid "None of the folders in the sidebar has photos yet. Add a folder with photos to the sidebar and it shows up here."
+msgstr ""
+
+msgctxt "PhotoGroupBlock"
+msgid "Move the other copy to the trash…"
+msgstr ""
+
+msgctxt "PhotoGroupBlock"
+msgid "Move the other {} copies to the trash…"
+msgstr ""
+
+msgctxt "PhotoGroupBlock"
+msgid "The same photo, byte for byte"
+msgstr ""
+
+msgctxt "PhotoGroupBlock"
+msgid "These photos look alike, but the files differ. Look at them before you remove one."
+msgstr ""
+
+msgctxt "PhotoGroupBlock"
+msgid "{} can be freed"
+msgstr ""
+
+msgctxt "PhotoInfoPanel"
+msgid "Action"
+msgstr ""
+
+msgctxt "PhotoInfoPanel"
+msgid "Aperture"
+msgstr ""
+
+msgctxt "PhotoInfoPanel"
+msgid "Aperture priority"
+msgstr ""
+
+msgctxt "PhotoInfoPanel"
+msgid "Auto white balance"
+msgstr ""
+
+msgctxt "PhotoInfoPanel"
+msgid "Bit depth"
+msgstr ""
+
+msgctxt "PhotoInfoPanel"
+msgid "Camera"
+msgstr ""
+
+msgctxt "PhotoInfoPanel"
+msgid "Camera model"
+msgstr ""
+
+msgctxt "PhotoInfoPanel"
+msgid "Close the info"
+msgstr ""
+
+msgctxt "PhotoInfoPanel"
+msgid "Color profile"
+msgstr ""
+
+msgctxt "PhotoInfoPanel"
+msgid "Coordinates"
+msgstr ""
+
+msgctxt "PhotoInfoPanel"
+msgid "Copy the path"
+msgstr ""
+
+msgctxt "PhotoInfoPanel"
+msgid "Creative"
+msgstr ""
+
+msgctxt "PhotoInfoPanel"
+msgid "Dates"
+msgstr ""
+
+msgctxt "PhotoInfoPanel"
+msgid "Did not fire"
+msgstr ""
+
+msgctxt "PhotoInfoPanel"
+msgid "Exposure compensation"
+msgstr ""
+
+msgctxt "PhotoInfoPanel"
+msgid "Exposure program"
+msgstr ""
+
+msgctxt "PhotoInfoPanel"
+msgid "File size"
+msgstr ""
+
+msgctxt "PhotoInfoPanel"
+msgid "Fired"
+msgstr ""
+
+msgctxt "PhotoInfoPanel"
+msgid "Flash"
+msgstr ""
+
+msgctxt "PhotoInfoPanel"
+msgid "Focal length"
+msgstr ""
+
+msgctxt "PhotoInfoPanel"
+msgid "Format"
+msgstr ""
+
+msgctxt "PhotoInfoPanel"
+msgid "Frames"
+msgstr ""
+
+msgctxt "PhotoInfoPanel"
+msgid "ISO"
+msgstr ""
+
+msgctxt "PhotoInfoPanel"
+msgid "Landscape"
+msgstr ""
+
+msgctxt "PhotoInfoPanel"
+msgid "Length"
+msgstr ""
+
+msgctxt "PhotoInfoPanel"
+msgid "Lens"
+msgstr ""
+
+msgctxt "PhotoInfoPanel"
+msgid "Location"
+msgstr ""
+
+msgctxt "PhotoInfoPanel"
+msgid "Manual"
+msgstr ""
+
+msgctxt "PhotoInfoPanel"
+msgid "Manual white balance"
+msgstr ""
+
+msgctxt "PhotoInfoPanel"
+msgid "Modified"
+msgstr ""
+
+msgctxt "PhotoInfoPanel"
+msgid "No flash"
+msgstr ""
+
+msgctxt "PhotoInfoPanel"
+msgid "Open in a map"
+msgstr ""
+
+msgctxt "PhotoInfoPanel"
+msgid "Picture"
+msgstr ""
+
+msgctxt "PhotoInfoPanel"
+msgid "Pixels"
+msgstr ""
+
+msgctxt "PhotoInfoPanel"
+msgid "Portrait"
+msgstr ""
+
+msgctxt "PhotoInfoPanel"
+msgid "Program"
+msgstr ""
+
+msgctxt "PhotoInfoPanel"
+msgid "Rename"
+msgstr ""
+
+msgctxt "PhotoInfoPanel"
+msgid "Shutter priority"
+msgstr ""
+
+msgctxt "PhotoInfoPanel"
+msgid "Shutter speed"
+msgstr ""
+
+msgctxt "PhotoInfoPanel"
+msgid "Taken"
+msgstr ""
+
+msgctxt "PhotoInfoPanel"
+msgid "White balance"
+msgstr ""
+
+msgctxt "PhotoInfoPanel"
+msgid "vuna sends the location nowhere. The map opens in your browser only when you press the button."
+msgstr ""
+
+msgctxt "PhotoInfoPanel"
+msgid "{} bit"
+msgstr ""
+
+msgctxt "PhotoInfoPanel"
+msgid "{} bit palette"
+msgstr ""
+
+msgctxt "PhotoInfoPanel"
+msgid "{} frames"
+msgstr ""
+
+msgctxt "PhotoState"
+msgid "Copied the photo as an image"
+msgstr ""
+
+msgctxt "PhotoState"
+msgid "The photo could not be copied"
+msgstr ""
+
+msgctxt "PhotoTile"
+msgid "Has other names, stays"
+msgstr ""
+
+msgctxt "PhotoTile"
+msgid "Keep this one"
+msgstr ""
+
+msgctxt "PhotoTile"
+msgid "Show this photo larger"
+msgstr ""
+
+msgctxt "PhotoTile"
+msgid "Suggested to keep"
+msgstr ""
+
+msgctxt "PhotoView"
+msgid "Add to favorites"
+msgstr ""
+
+msgctxt "PhotoView"
+msgid "Another app on this computer may be able to open it."
+msgstr ""
+
+msgctxt "PhotoView"
+msgid "Close"
+msgstr ""
+
+msgctxt "PhotoView"
+msgid "Close the info"
+msgstr ""
+
+msgctxt "PhotoView"
+msgid "Close the list of photos in the folder"
+msgstr ""
+
+msgctxt "PhotoView"
+msgid "Copy the photo"
+msgstr ""
+
+msgctxt "PhotoView"
+msgid "Edit this photo"
+msgstr ""
+
+msgctxt "PhotoView"
+msgid "Exit full screen"
+msgstr ""
+
+msgctxt "PhotoView"
+msgid "Fill the window"
+msgstr ""
+
+msgctxt "PhotoView"
+msgid "Full screen"
+msgstr ""
+
+msgctxt "PhotoView"
+msgid "Info"
+msgstr ""
+
+msgctxt "PhotoView"
+msgid "It has more pixels than vuna can hold in memory."
+msgstr ""
+
+msgctxt "PhotoView"
+msgid "Next photo"
+msgstr ""
+
+msgctxt "PhotoView"
+msgid "Open in a new tab"
+msgstr ""
+
+msgctxt "PhotoView"
+msgid "Open with the default app"
+msgstr ""
+
+msgctxt "PhotoView"
+msgid "Previous photo"
+msgstr ""
+
+msgctxt "PhotoView"
+msgid "Remove from favorites"
+msgstr ""
+
+msgctxt "PhotoView"
+msgid "Show the photos in the same folder"
+msgstr ""
+
+msgctxt "PhotoView"
+msgid "Show the whole photo"
+msgstr ""
+
+msgctxt "PhotoView"
+msgid "Start the slideshow"
+msgstr ""
+
+msgctxt "PhotoView"
+msgid "Stop the slideshow"
+msgstr ""
+
+msgctxt "PhotoView"
+msgid "The file may be damaged, or it may not be a picture."
+msgstr ""
+
+msgctxt "PhotoView"
+msgid "The file may have been moved or deleted, or its drive may be disconnected."
+msgstr ""
+
+msgctxt "PhotoView"
+msgid "This photo cannot be opened"
+msgstr ""
+
+msgctxt "PhotoView"
+msgid "This photo cannot be read"
+msgstr ""
+
+msgctxt "PhotoView"
+msgid "This photo is too large to open"
+msgstr ""
+
+msgctxt "PhotoView"
+msgid "vuna cannot show this format yet"
+msgstr ""
+
+msgctxt "PipLayer"
+msgid "Back to the window"
+msgstr ""
+
+msgctxt "PipLayer"
+msgid "Pause and go back to the window"
+msgstr ""
+
+msgctxt "PlaylistCard"
+msgid "More actions"
+msgstr ""
+
+msgctxt "PlaylistCard"
+msgid "No videos yet"
+msgstr ""
+
+msgctxt "PlaylistCard"
+msgid "Play all"
+msgstr ""
+
+msgctxt "PlaylistCard"
+msgid "Rename, move or delete this playlist"
+msgstr ""
+
+msgctxt "PlaylistCard"
+msgid "View full playlist"
+msgstr ""
+
+msgctxt "Preferences"
+msgid "0.1 s"
+msgstr ""
+
+msgctxt "Preferences"
+msgid "0.2 s"
+msgstr ""
+
+msgctxt "Preferences"
+msgid "0.3 s"
+msgstr ""
+
+msgctxt "Preferences"
+msgid "0.4 s"
+msgstr ""
+
+msgctxt "Preferences"
+msgid "A click on a photo opens it over the page and Esc takes you back. A middle click always opens a tab."
+msgstr ""
+
+msgctxt "Preferences"
+msgid "A click on a video opens it as the next page of the tab, and Back returns to the page as you left it. A middle click or Ctrl and click always opens a new tab."
+msgstr ""
+
+msgctxt "Preferences"
+msgid "A scene copied or saved as an image keeps the subtitles that are showing. Turn this off to take the picture alone."
+msgstr ""
+
+msgctxt "Preferences"
+msgid "AI assistant (MCP)"
+msgstr ""
+
+msgctxt "Preferences"
+msgid "AI assistants"
+msgstr ""
+
+msgctxt "Preferences"
+msgid "Accent color"
+msgstr ""
+
+msgctxt "Preferences"
+msgid "Ambient mode"
+msgstr ""
+
+msgctxt "Preferences"
+msgid "Appearance"
+msgstr ""
+
+msgctxt "Preferences"
+msgid "Automatic uses the language of your computer. A change shows at once."
+msgstr ""
+
+msgctxt "Preferences"
+msgid "Autoplay"
+msgstr ""
+
+msgctxt "Preferences"
+msgid "Close"
+msgstr ""
+
+msgctxt "Preferences"
+msgid "Dark"
+msgstr ""
+
+msgctxt "Preferences"
+msgid "Do not stop"
+msgstr ""
+
+msgctxt "Preferences"
+msgid "Every photo is shown once before any of them comes again."
+msgstr ""
+
+msgctxt "Preferences"
+msgid "Fade between photos"
+msgstr ""
+
+msgctxt "Preferences"
+msgid "Folders that hold neither videos nor photos, however deep, are left out of the sidebar and the folder pages. A folder with photos only stays. A chain of folders with a single subfolder each shows as one entry like PRIVATE / AVCHD / BDMV / STREAM, and opening it goes to the last one."
+msgstr ""
+
+msgctxt "Preferences"
+msgid "For other MCP clients, add this to mcp.json"
+msgstr ""
+
+msgctxt "Preferences"
+msgid "Hide folders without videos or photos and combine deep folders"
+msgstr ""
+
+msgctxt "Preferences"
+msgid "How a photo gives way to the next when you use the arrow keys, click the edge of the photo or click a photo in the list. 0.4 s is as long as the slideshow's fade. Swiping always slides the photo."
+msgstr ""
+
+msgctxt "Preferences"
+msgid "How photos open"
+msgstr ""
+
+msgctxt "Preferences"
+msgid "How videos open"
+msgstr ""
+
+msgctxt "Preferences"
+msgid "In Claude Code, run this once in a terminal"
+msgstr ""
+
+msgctxt "Preferences"
+msgid "In a new tab"
+msgstr ""
+
+msgctxt "Preferences"
+msgid "In full screen, choose what shows when you use the keyboard. Moving the mouse brings up the control bar as always."
+msgstr ""
+
+msgctxt "Preferences"
+msgid "Keyboard shortcuts"
+msgstr ""
+
+msgctxt "Preferences"
+msgid "Language"
+msgstr ""
+
+msgctxt "Preferences"
+msgid "Larger"
+msgstr ""
+
+msgctxt "Preferences"
+msgid "Left"
+msgstr ""
+
+msgctxt "Preferences"
+msgid "Light"
+msgstr ""
+
+msgctxt "Preferences"
+msgid "Makes text and everything else bigger or smaller. It is kept the next time vuna starts."
+msgstr ""
+
+msgctxt "Preferences"
+msgid "Mix list suggestions"
+msgstr ""
+
+msgctxt "Preferences"
+msgid "No fade"
+msgstr ""
+
+msgctxt "Preferences"
+msgid "No word is hidden from the mix list suggestions on Home."
+msgstr ""
+
+msgctxt "Preferences"
+msgid "None"
+msgstr ""
+
+msgctxt "Preferences"
+msgid "Normal"
+msgstr ""
+
+msgctxt "Preferences"
+msgid "Off, a photo or a video shows its name only while you point at it. A folder of videos alone always shows them."
+msgstr ""
+
+msgctxt "Preferences"
+msgid "Off, the slideshow stops at the last photo."
+msgstr ""
+
+msgctxt "Preferences"
+msgid "Off: vuna refuses every request from AI assistants, including reading what is playing or your history."
+msgstr ""
+
+msgctxt "Preferences"
+msgid "Open in a new tab"
+msgstr ""
+
+msgctxt "Preferences"
+msgid "Open in the same tab"
+msgstr ""
+
+msgctxt "Preferences"
+msgid "Over the page"
+msgstr ""
+
+msgctxt "Preferences"
+msgid "Photos"
+msgstr ""
+
+msgctxt "Preferences"
+msgid "Playback"
+msgstr ""
+
+msgctxt "Preferences"
+msgid "Quiet"
+msgstr ""
+
+msgctxt "Preferences"
+msgid "Settings"
+msgstr ""
+
+msgctxt "Preferences"
+msgid "Short (1 s)"
+msgstr ""
+
+msgctxt "Preferences"
+msgid "Show file names under photos and videos"
+msgstr ""
+
+msgctxt "Preferences"
+msgid "Show the edit button"
+msgstr ""
+
+msgctxt "Preferences"
+msgid "Shuffle the slideshow"
+msgstr ""
+
+msgctxt "Preferences"
+msgid "Size of the display"
+msgstr ""
+
+msgctxt "Preferences"
+msgid "Slow (4 s)"
+msgstr ""
+
+msgctxt "Preferences"
+msgid "Smaller"
+msgstr ""
+
+msgctxt "Preferences"
+msgid "Standard (2 s)"
+msgstr ""
+
+msgctxt "Preferences"
+msgid "Start over after the last photo"
+msgstr ""
+
+msgctxt "Preferences"
+msgid "Start the slideshow in full screen"
+msgstr ""
+
+msgctxt "Preferences"
+msgid "Stop at the end of a video"
+msgstr ""
+
+msgctxt "Preferences"
+msgid "Stopping the slideshow leaves full screen again."
+msgstr ""
+
+msgctxt "Preferences"
+msgid "Subtitles on pictures of a scene"
+msgstr ""
+
+msgctxt "Preferences"
+msgid "System"
+msgstr ""
+
+msgctxt "Preferences"
+msgid "System follows the light or dark setting of your computer."
+msgstr ""
+
+msgctxt "Preferences"
+msgid "Tab position"
+msgstr ""
+
+msgctxt "Preferences"
+msgid "Tabs run along the top of the window, or down the left edge, where they stay in reach over a video too."
+msgstr ""
+
+msgctxt "Preferences"
+msgid "The assistant starts vuna if it isn't running."
+msgstr ""
+
+msgctxt "Preferences"
+msgid "The button at the top right of a video that opens the editor. Turn this off to hide them. The E key and the right-click menu still open the editor."
+msgstr ""
+
+msgctxt "Preferences"
+msgid "The colors of the picture softly light the black bars around a video. Not in full screen."
+msgstr ""
+
+msgctxt "Preferences"
+msgid "Theme"
+msgstr ""
+
+msgctxt "Preferences"
+msgid "Time per photo in the slideshow"
+msgstr ""
+
+msgctxt "Preferences"
+msgid "Top"
+msgstr ""
+
+msgctxt "Preferences"
+msgid "What full screen shows for keyboard actions"
+msgstr ""
+
+msgctxt "Preferences"
+msgid "When a video ends, the next one in the same folder or playlist plays by itself. The switch is also on the control bar."
+msgstr ""
+
+msgctxt "Preferences"
+msgid "When the right arrow or L reaches the end of a video, vuna stops on the last frame so it does not jump to the next video at once. Choose how long it waits before the next press goes on. A video that plays to its end still moves on by itself when autoplay is on."
+msgstr ""
+
+msgctxt "Preferences"
+msgid "While vuna is running, AI assistants can control it: play from 12:34, turn on subtitles, add a bookmark, find a video in your history."
+msgstr ""
+
+msgctxt "Preferences"
+msgid "{} s"
+msgstr ""
+
+msgctxt "Preferences"
+msgid "{} starts and stops the slideshow. Videos in the folder are skipped, and an animated photo plays through once before the next one."
+msgstr ""
+
+msgctxt "Preferences"
+msgid "{} words are hidden from the mix list suggestions on Home. Showing them again lets vuna suggest them once more."
+msgstr ""
+
+msgctxt "RecentCard"
+msgid "In {} places"
+msgstr ""
+
+msgctxt "RecentCard"
+msgid "Mute"
+msgstr ""
+
+msgctxt "RecentCard"
+msgid "Remove from history"
+msgstr ""
+
+msgctxt "RecentCard"
+msgid "Turn subtitles off"
+msgstr ""
+
+msgctxt "RecentCard"
+msgid "Turn subtitles on"
+msgstr ""
+
+msgctxt "RecentCard"
+msgid "Unmute"
+msgstr ""
+
+msgctxt "RecentSearches"
+msgid "Remove from recent searches"
+msgstr ""
+
+msgctxt "ResetButton"
+msgid "Back to 100%"
+msgstr ""
+
+msgctxt "ResetButton"
+msgid "Reset"
+msgstr ""
+
+msgctxt "SavedFrameNote"
+msgid "Saved the picture"
+msgstr ""
+
+msgctxt "SearchBox"
+msgid "Clear the search"
+msgstr ""
+
+msgctxt "SearchBox"
+msgid "Search"
+msgstr ""
+
+msgctxt "SearchBox"
+msgid "Search your videos"
+msgstr ""
+
+msgctxt "SearchPage"
+msgid "Add a folder to widen what can be searched."
+msgstr ""
+
+msgctxt "SearchPage"
+msgid "File names, titles and bookmark notes of the videos you've opened, and every video in your sidebar folders"
+msgstr ""
+
+msgctxt "SearchPage"
+msgid "No videos match these conditions"
+msgstr ""
+
+msgctxt "SearchPage"
+msgid "No videos match “{}”"
+msgstr ""
+
+msgctxt "SearchPage"
+msgid "Type to search your videos"
+msgstr ""
+
+msgctxt "SearchRow"
+msgid "to play"
+msgstr ""
+
+msgctxt "SelectionBar"
+msgid "Add to favorites"
+msgstr ""
+
+msgctxt "SelectionBar"
+msgid "Add to playlist"
+msgstr ""
+
+msgctxt "SelectionBar"
+msgid "Add to queue"
+msgstr ""
+
+msgctxt "SelectionBar"
+msgid "Clear selection"
+msgstr ""
+
+msgctxt "SelectionBar"
+msgid "Move to the trash"
+msgstr ""
+
+msgctxt "SelectionBar"
+msgid "Photos can't go into a playlist"
+msgstr ""
+
+msgctxt "SelectionBar"
+msgid "Photos can't go into the queue"
+msgstr ""
+
+msgctxt "SelectionBar"
+msgid "Play next"
+msgstr ""
+
+msgctxt "SelectionBar"
+msgid "Remove from history"
+msgstr ""
+
+msgctxt "SelectionBar"
+msgid "Resize"
+msgstr ""
+
+msgctxt "SelectionBar"
+msgid "Works while a video is playing"
+msgstr ""
+
+msgctxt "SelectionBar"
+msgid "{} selected"
+msgstr ""
+
+msgctxt "SelectionBar"
+msgid "{} videos and {} photos selected"
+msgstr ""
+
+msgctxt "SettingsMenu"
+msgid "Audio"
+msgstr ""
+
+msgctxt "SettingsMenu"
+msgid "Loop"
+msgstr ""
+
+msgctxt "SettingsMenu"
+msgid "Playback speed"
+msgstr ""
+
+msgctxt "SettingsMenu"
+msgid "Subtitles"
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "Add a chapter here"
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "Add or remove a favorite scene here"
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "Add the photo to or remove it from the favorites"
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "Add to / remove from favorites"
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "Back (pages)"
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "Back 1 minute"
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "Back 10 seconds"
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "Back 5 seconds"
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "Backspace and Delete edit text."
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "Bigger subtitles"
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "Choose a search result or a duplicate"
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "Clear the repeat between two points"
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "Close menus, panels, the search and full screen"
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "Close tab"
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "Close window"
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "Command palette"
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "Copy the file's path"
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "Copy the photo as an image"
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "Copy this scene as an image"
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "Edit shortcuts"
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "Edit the photo"
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "Enter and Tab move around menus and fields."
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "Esc closes whatever is open, so it cannot be used here."
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "Extend the selection downward"
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "Extend the selection to the left"
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "Extend the selection to the right"
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "Extend the selection upward"
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "Faster"
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "Fill the window with the photo"
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "First photo of the folder"
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "Fixed keys"
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "Folder above (folder page)"
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "Forward (pages)"
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "Forward 1 minute"
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "Forward 10 seconds"
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "Forward 5 seconds"
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "Full screen"
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "Go to tab 1 – 9"
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "Go to the end"
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "Go to the next keyframe"
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "Go to the previous keyframe"
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "Go to the start"
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "Home"
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "Jump to 0% – 90%"
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "Keep only the chosen parts"
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "Keep the range up to here"
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "Larger display"
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "Last photo of the folder"
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "Loop this video (on / off)"
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "Mark where a range to keep starts"
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "Media keys"
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "Move between buttons and fields"
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "Move the focus to the card above"
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "Move the focus to the card below"
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "Move the focus to the card on the left"
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "Move the focus to the card on the right"
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "Move the zoomed photo down"
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "Move the zoomed photo left"
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "Move the zoomed photo right"
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "Move the zoomed photo up"
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "Mute"
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "New tab"
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "New window"
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "Next audio track"
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "Next chapter"
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "Next frame (paused)"
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "Next photo"
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "Next subtitle track"
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "Next tab"
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "Next video in the folder"
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "Normal speed"
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "Open a file (new tab)"
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "Open or close the video editor"
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "Open the photo with the default app"
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "Other"
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "Photos"
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "Picture in picture"
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "Play / pause"
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "Play and pause an animated photo"
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "Play the result, skipping the removed parts"
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "Play the sound earlier"
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "Play the sound later"
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "Play, pause, stop and skip"
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "Playback"
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "Press the chosen button, play the chosen result"
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "Previous chapter"
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "Previous frame (paused)"
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "Previous photo"
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "Previous tab"
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "Previous video in the folder"
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "Redo an edit"
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "Remove or restore the chosen part in the video editor"
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "Remove or restore the chosen parts"
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "Reopen closed tab"
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "Repeat between two points (start, end, clear)"
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "Save this scene as an image"
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "Screen"
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "Scroll down a little"
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "Scroll down one page"
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "Scroll to the bottom"
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "Scroll to the top"
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "Scroll up a little"
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "Scroll up one page"
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "Search your videos"
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "Seek"
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "Select every video and photo of the page"
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "Select or deselect the focused card"
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "Select up to the focused card"
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "Settings"
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "Show or hide the photo's info"
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "Show subtitles earlier"
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "Show subtitles later"
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "Show the photo in its folder"
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "Show the whole photo"
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "Sidebar"
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "Size of the display back to 100%"
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "Slower"
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "Smaller display"
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "Smaller subtitles"
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "Sound timing back to normal"
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "Split at the playhead"
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "Start or stop the slideshow"
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "Subtitle timing back to normal"
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "Subtitles and audio"
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "Subtitles on / off"
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "Swap the kept and the removed parts"
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "Switch light and dark"
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "Switch tabs"
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "Tabs and windows"
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "The Super key cannot be used."
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "The system keeps this key for itself."
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "This list"
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "Undo an edit"
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "Video editor"
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "Volume and display"
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "Volume down"
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "Volume up"
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "Zoom in on the photo"
+msgstr ""
+
+msgctxt "ShortcutState"
+msgid "Zoom out of the photo"
+msgstr ""
+
+msgctxt "ShortcutsOverlay"
+msgid "Close"
+msgstr ""
+
+msgctxt "ShortcutsOverlay"
+msgid "Edit"
+msgstr ""
+
+msgctxt "ShortcutsOverlay"
+msgid "Keyboard shortcuts"
+msgstr ""
+
+msgctxt "ShortcutsPane"
+msgid "Cancel"
+msgstr ""
+
+msgctxt "ShortcutsPane"
+msgid "Clear the filter"
+msgstr ""
+
+msgctxt "ShortcutsPane"
+msgid "Click a key to change it. × turns it off and + adds another."
+msgstr ""
+
+msgctxt "ShortcutsPane"
+msgid "Filter by name or key"
+msgstr ""
+
+msgctxt "ShortcutsPane"
+msgid "Nothing found"
+msgstr ""
+
+msgctxt "ShortcutsPane"
+msgid "Put every shortcut back to its default?"
+msgstr ""
+
+msgctxt "ShortcutsPane"
+msgid "Reset all"
+msgstr ""
+
+msgctxt "ShortcutsPane"
+msgid "Reset all to the defaults"
+msgstr ""
+
+msgctxt "ShuffleChip"
+msgid "Show the list in a random order"
+msgstr ""
+
+msgctxt "SidePanel"
+msgid "Add a chapter where the video is now"
+msgstr ""
+
+msgctxt "SidePanel"
+msgid "Add this scene to the favorite scenes"
+msgstr ""
+
+msgctxt "SidePanel"
+msgid "All"
+msgstr ""
+
+msgctxt "SidePanel"
+msgid "Back to the original order"
+msgstr ""
+
+msgctxt "SidePanel"
+msgid "Change the order of the list"
+msgstr ""
+
+msgctxt "SidePanel"
+msgid "Change the order of the videos"
+msgstr ""
+
+msgctxt "SidePanel"
+msgid "Chapters"
+msgstr ""
+
+msgctxt "SidePanel"
+msgid "Chapters created from scenes"
+msgstr ""
+
+msgctxt "SidePanel"
+msgid "Close the panel"
+msgstr ""
+
+msgctxt "SidePanel"
+msgid "Create chapters from scene changes"
+msgstr ""
+
+msgctxt "SidePanel"
+msgid "Drag to resize, double-click to reset"
+msgstr ""
+
+msgctxt "SidePanel"
+msgid "Favorite scenes"
+msgstr ""
+
+msgctxt "SidePanel"
+msgid "No favorite scenes yet. Press B to add the scene you are watching."
+msgstr ""
+
+msgctxt "SidePanel"
+msgid "No other videos in this folder"
+msgstr ""
+
+msgctxt "SidePanel"
+msgid "No scene changes were found"
+msgstr ""
+
+msgctxt "SidePanel"
+msgid "Nothing else in this folder"
+msgstr ""
+
+msgctxt "SidePanel"
+msgid "Order of the page"
+msgstr ""
+
+msgctxt "SidePanel"
+msgid "Order of the results"
+msgstr ""
+
+msgctxt "SidePanel"
+msgid "Playlist order"
+msgstr ""
+
+msgctxt "SidePanel"
+msgid "Put the list in a random order"
+msgstr ""
+
+msgctxt "SidePanel"
+msgid "Put the videos in a random order"
+msgstr ""
+
+msgctxt "SidePanel"
+msgid "Queue"
+msgstr ""
+
+msgctxt "SidePanel"
+msgid "Scene detection failed. Click to retry"
+msgstr ""
+
+msgctxt "SidePanel"
+msgid "This video has no chapters"
+msgstr ""
+
+msgctxt "SidePanel"
+msgid "This video has no chapters or favorite scenes"
+msgstr ""
+
+msgctxt "SidePanel"
+msgid "Up next"
+msgstr ""
+
+msgctxt "SidePanel"
+msgid "{} chapters created from scenes"
+msgstr ""
+
+msgctxt "SlideshowState"
+msgid "Slideshow"
+msgstr ""
+
+msgctxt "SlideshowState"
+msgid "The slideshow is over"
+msgstr ""
+
+msgctxt "SlideshowState"
+msgid "There are no other photos to show"
+msgstr ""
+
+msgctxt "SortNames"
+msgid "Date taken"
+msgstr ""
+
+msgctxt "SortNames"
+msgid "Date taken, newest first"
+msgstr ""
+
+msgctxt "SortNames"
+msgid "Date taken, oldest first"
+msgstr ""
+
+msgctxt "SortNames"
+msgid "Largest"
+msgstr ""
+
+msgctxt "SortNames"
+msgid "Longest"
+msgstr ""
+
+msgctxt "SortNames"
+msgid "Name"
+msgstr ""
+
+msgctxt "SortNames"
+msgid "Name A to Z"
+msgstr ""
+
+msgctxt "SortNames"
+msgid "Name Z to A"
+msgstr ""
+
+msgctxt "SortNames"
+msgid "Newest"
+msgstr ""
+
+msgctxt "SortNames"
+msgid "Oldest"
+msgstr ""
+
+msgctxt "SortNames"
+msgid "Shortest"
+msgstr ""
+
+msgctxt "SortNames"
+msgid "Shuffle"
+msgstr ""
+
+msgctxt "SortNames"
+msgid "Smallest"
+msgstr ""
+
+msgctxt "SortNames"
+msgid "Your order"
+msgstr ""
+
+msgctxt "Stage"
+msgid "10 seconds"
+msgstr ""
+
+msgctxt "Stage"
+msgid "An AI assistant made a change"
+msgstr ""
+
+msgctxt "Stage"
+msgid "Chapter {}"
+msgstr ""
+
+msgctxt "Stage"
+msgid "Chapters"
+msgstr ""
+
+msgctxt "Stage"
+msgid "Create chapters from scene changes"
+msgstr ""
+
+msgctxt "Stage"
+msgid "Drop to play"
+msgstr ""
+
+msgctxt "Stage"
+msgid "Favorite scene"
+msgstr ""
+
+msgctxt "Stage"
+msgid "Finding scenes…"
+msgstr ""
+
+msgctxt "Stage"
+msgid "The road along the coast goes on for a while."
+msgstr ""
+
+msgctxt "Stage"
+msgid "Turn on subtitles and go back two minutes"
+msgstr ""
+
+msgctxt "StartScreen"
+msgid "Add to sidebar"
+msgstr ""
+
+msgctxt "StartScreen"
+msgid "Cancel"
+msgstr ""
+
+msgctxt "StartScreen"
+msgid "Clear"
+msgstr ""
+
+msgctxt "StartScreen"
+msgid "Clear all history"
+msgstr ""
+
+msgctxt "StartScreen"
+msgid "Clear everything you've watched?"
+msgstr ""
+
+msgctxt "StartScreen"
+msgid "Duplicates"
+msgstr ""
+
+msgctxt "StartScreen"
+msgid "Favorite photos"
+msgstr ""
+
+msgctxt "StartScreen"
+msgid "Favorite videos"
+msgstr ""
+
+msgctxt "StartScreen"
+msgid "Favorite videos and photos"
+msgstr ""
+
+msgctxt "StartScreen"
+msgid "Favorites"
+msgstr ""
+
+msgctxt "StartScreen"
+msgid "History"
+msgstr ""
+
+msgctxt "StartScreen"
+msgid "Library"
+msgstr ""
+
+msgctxt "StartScreen"
+msgid "Mix lists"
+msgstr ""
+
+msgctxt "StartScreen"
+msgid "More actions"
+msgstr ""
+
+msgctxt "StartScreen"
+msgid "Photos"
+msgstr ""
+
+msgctxt "StartScreen"
+msgid "Play all"
+msgstr ""
+
+msgctxt "StartScreen"
+msgid "Rename, move or delete this playlist"
+msgstr ""
+
+msgctxt "StartScreen"
+msgid "Results for “{}”"
+msgstr ""
+
+msgctxt "StartScreen"
+msgid "Search"
+msgstr ""
+
+msgctxt "StartScreen"
+msgid "Videos with favorite scenes"
+msgstr ""
+
+msgctxt "Strings"
+msgid "A file with that name already exists"
+msgstr ""
+
+msgctxt "Strings"
+msgid "A tab cannot be moved while its video is exported"
+msgstr ""
+
+msgctxt "Strings"
+msgid "AI control couldn't start ({})."
+msgstr ""
+
+msgctxt "Strings"
+msgid "AI control couldn't start because port {} is used by another app."
+msgstr ""
+
+msgctxt "Strings"
+msgid "Added to favorites"
+msgstr ""
+
+msgctxt "Strings"
+msgid "Added to playlist"
+msgstr ""
+
+msgctxt "Strings"
+msgid "Added to queue"
+msgstr ""
+
+msgctxt "Strings"
+msgid "Added to your folders"
+msgstr ""
+
+msgctxt "Strings"
+msgid "Added to “{}”"
+msgstr ""
+
+msgctxt "Strings"
+msgid "Added {} items to favorites"
+msgstr ""
+
+msgctxt "Strings"
+msgid "Added {} videos to the queue"
+msgstr ""
+
+msgctxt "Strings"
+msgid "Added {} videos to “{}”"
+msgstr ""
+
+msgctxt "Strings"
+msgid "Added {} videos to “{}” ({} were already in it)"
+msgstr ""
+
+msgctxt "Strings"
+msgid "Added {} videos to “{}” ({} were already in it, {} photos left out)"
+msgstr ""
+
+msgctxt "Strings"
+msgid "All files"
+msgstr ""
+
+msgctxt "Strings"
+msgid "Already in “{}”"
+msgstr ""
+
+msgctxt "Strings"
+msgid "Already open in a tab"
+msgstr ""
+
+msgctxt "Strings"
+msgid "Arabic"
+msgstr ""
+
+msgctxt "Strings"
+msgid "Audio"
+msgstr ""
+
+msgctxt "Strings"
+msgid "Audio delay {} s"
+msgstr ""
+
+msgctxt "Strings"
+msgid "Automatic"
+msgstr ""
+
+msgctxt "Strings"
+msgid "Chapter"
+msgstr ""
+
+msgctxt "Strings"
+msgid "Chinese"
+msgstr ""
+
+msgctxt "Strings"
+msgid "Continue from"
+msgstr ""
+
+msgctxt "Strings"
+msgid "Copied"
+msgstr ""
+
+msgctxt "Strings"
+msgid "Copied the paths"
+msgstr ""
+
+msgctxt "Strings"
+msgid "Copied this scene"
+msgstr ""
+
+msgctxt "Strings"
+msgid "Could not copy"
+msgstr ""
+
+msgctxt "Strings"
+msgid "Could not eject {}."
+msgstr ""
+
+msgctxt "Strings"
+msgid "Could not save the picture"
+msgstr ""
+
+msgctxt "Strings"
+msgid "Dark theme"
+msgstr ""
+
+msgctxt "Strings"
+msgid "Default"
+msgstr ""
+
+msgctxt "Strings"
+msgid "Duplicates"
+msgstr ""
+
+msgctxt "Strings"
+msgid "Dutch"
+msgstr ""
+
+msgctxt "Strings"
+msgid "Empty"
+msgstr ""
+
+msgctxt "Strings"
+msgid "English"
+msgstr ""
+
+msgctxt "Strings"
+msgid "Favorite scene"
+msgstr ""
+
+msgctxt "Strings"
+msgid "Favorite scene removed"
+msgstr ""
+
+msgctxt "Strings"
+msgid "Favorite scenes"
+msgstr ""
+
+msgctxt "Strings"
+msgid "Favorite videos"
+msgstr ""
+
+msgctxt "Strings"
+msgid "Favorites"
+msgstr ""
+
+msgctxt "Strings"
+msgid "Files on a removable drive are not moved to the trash"
+msgstr ""
+
+msgctxt "Strings"
+msgid "Finding scenes…"
+msgstr ""
+
+msgctxt "Strings"
+msgid "French"
+msgstr ""
+
+msgctxt "Strings"
+msgid "Full screen keys now show as usual"
+msgstr ""
+
+msgctxt "Strings"
+msgid "Full screen keys now show nothing"
+msgstr ""
+
+msgctxt "Strings"
+msgid "Full screen keys now show quietly"
+msgstr ""
+
+msgctxt "Strings"
+msgid "German"
+msgstr ""
+
+msgctxt "Strings"
+msgid "Hindi"
+msgstr ""
+
+msgctxt "Strings"
+msgid "History"
+msgstr ""
+
+msgctxt "Strings"
+msgid "Home"
+msgstr ""
+
+msgctxt "Strings"
+msgid "Indonesian"
+msgstr ""
+
+msgctxt "Strings"
+msgid "Italian"
+msgstr ""
+
+msgctxt "Strings"
+msgid "Japanese"
+msgstr ""
+
+msgctxt "Strings"
+msgid "Korean"
+msgstr ""
+
+msgctxt "Strings"
+msgid "Library"
+msgstr ""
+
+msgctxt "Strings"
+msgid "Light theme"
+msgstr ""
+
+msgctxt "Strings"
+msgid "Loop cleared"
+msgstr ""
+
+msgctxt "Strings"
+msgid "Loop start {}"
+msgstr ""
+
+msgctxt "Strings"
+msgid "Loop turned off"
+msgstr ""
+
+msgctxt "Strings"
+msgid "Loop turned on"
+msgstr ""
+
+msgctxt "Strings"
+msgid "Marked as not interested"
+msgstr ""
+
+msgctxt "Strings"
+msgid "Mix lists"
+msgstr ""
+
+msgctxt "Strings"
+msgid "Move these {} files to the trash?"
+msgstr ""
+
+msgctxt "Strings"
+msgid "Move {} videos and {} photos to the trash?"
+msgstr ""
+
+msgctxt "Strings"
+msgid "Moved the photo to the trash"
+msgstr ""
+
+msgctxt "Strings"
+msgid "Moved {} files to the trash"
+msgstr ""
+
+msgctxt "Strings"
+msgid "Moved {} files to the trash. {} could not be moved and stay where they are."
+msgstr ""
+
+msgctxt "Strings"
+msgid "Moved {} to the trash, {} freed"
+msgstr ""
+
+msgctxt "Strings"
+msgid "Muted"
+msgstr ""
+
+msgctxt "Strings"
+msgid "No longer marked as not interested"
+msgstr ""
+
+msgctxt "Strings"
+msgid "No subtitles"
+msgstr ""
+
+msgctxt "Strings"
+msgid "Normal"
+msgstr ""
+
+msgctxt "Strings"
+msgid "Nothing was moved to the trash. Files open in a tab and files on a removable drive stay where they are."
+msgstr ""
+
+msgctxt "Strings"
+msgid "Nothing was saved because there are no videos"
+msgstr ""
+
+msgctxt "Strings"
+msgid "Off"
+msgstr ""
+
+msgctxt "Strings"
+msgid "Opened in a new tab"
+msgstr ""
+
+msgctxt "Strings"
+msgid "Path copied"
+msgstr ""
+
+msgctxt "Strings"
+msgid "Photos"
+msgstr ""
+
+msgctxt "Strings"
+msgid "Playlist"
+msgstr ""
+
+msgctxt "Strings"
+msgid "Plays next"
+msgstr ""
+
+msgctxt "Strings"
+msgid "Polish"
+msgstr ""
+
+msgctxt "Strings"
+msgid "Portuguese"
+msgstr ""
+
+msgctxt "Strings"
+msgid "Press again for the next video"
+msgstr ""
+
+msgctxt "Strings"
+msgid "Put {} back in the history"
+msgstr ""
+
+msgctxt "Strings"
+msgid "Removed from favorites"
+msgstr ""
+
+msgctxt "Strings"
+msgid "Removed from playlist"
+msgstr ""
+
+msgctxt "Strings"
+msgid "Removed {} from the history"
+msgstr ""
+
+msgctxt "Strings"
+msgid "Repeating {} to {}"
+msgstr ""
+
+msgctxt "Strings"
+msgid "Results for “{}”"
+msgstr ""
+
+msgctxt "Strings"
+msgid "Russian"
+msgstr ""
+
+msgctxt "Strings"
+msgid "Search"
+msgstr ""
+
+msgctxt "Strings"
+msgid "Set as thumbnail"
+msgstr ""
+
+msgctxt "Strings"
+msgid "Spanish"
+msgstr ""
+
+msgctxt "Strings"
+msgid "Speed in this folder"
+msgstr ""
+
+msgctxt "Strings"
+msgid "Subtitle delay {} s"
+msgstr ""
+
+msgctxt "Strings"
+msgid "Subtitles"
+msgstr ""
+
+msgctxt "Strings"
+msgid "Subtitles off"
+msgstr ""
+
+msgctxt "Strings"
+msgid "Subtitles on"
+msgstr ""
+
+msgctxt "Strings"
+msgid "Subtitles {}"
+msgstr ""
+
+msgctxt "Strings"
+msgid "Swedish"
+msgstr ""
+
+msgctxt "Strings"
+msgid "Thai"
+msgstr ""
+
+msgctxt "Strings"
+msgid "That file has other names, so it stays."
+msgstr ""
+
+msgctxt "Strings"
+msgid "That file is open in a tab or window. Close it first and try again."
+msgstr ""
+
+msgctxt "Strings"
+msgid "That name can't be used"
+msgstr ""
+
+msgctxt "Strings"
+msgid "That name is reserved by the system"
+msgstr ""
+
+msgctxt "Strings"
+msgid "That name is too long"
+msgstr ""
+
+msgctxt "Strings"
+msgid "The end has to come a little after the start"
+msgstr ""
+
+msgctxt "Strings"
+msgid "The export failed"
+msgstr ""
+
+msgctxt "Strings"
+msgid "The export is finished"
+msgstr ""
+
+msgctxt "Strings"
+msgid "The file is no longer there"
+msgstr ""
+
+msgctxt "Strings"
+msgid "The files changed since they were checked, so nothing was moved. Checking again."
+msgstr ""
+
+msgctxt "Strings"
+msgid "The photo could not be moved to the trash. It stays where it is."
+msgstr ""
+
+msgctxt "Strings"
+msgid "The trash could not take the file. It is untouched."
+msgstr ""
+
+msgctxt "Strings"
+msgid "There is nothing to move."
+msgstr ""
+
+msgctxt "Strings"
+msgid "This is the end"
+msgstr ""
+
+msgctxt "Strings"
+msgid "This is the end. Wait a moment, then press again for the next video"
+msgstr ""
+
+msgctxt "Strings"
+msgid "Track {}"
+msgstr ""
+
+msgctxt "Strings"
+msgid "Turkish"
+msgstr ""
+
+msgctxt "Strings"
+msgid "Ukrainian"
+msgstr ""
+
+msgctxt "Strings"
+msgid "Unnamed drive"
+msgstr ""
+
+msgctxt "Strings"
+msgid "Videos"
+msgstr ""
+
+msgctxt "Strings"
+msgid "Vietnamese"
+msgstr ""
+
+msgctxt "Strings"
+msgid "Window {}"
+msgstr ""
+
+msgctxt "Strings"
+msgid "You don't have permission to rename this file"
+msgstr ""
+
+msgctxt "Strings"
+msgid "Zoom {}%"
+msgstr ""
+
+msgctxt "Strings"
+msgid "file"
+msgstr ""
+
+msgctxt "Strings"
+msgid "folders"
+msgstr ""
+
+msgctxt "Strings"
+msgid "photos"
+msgstr ""
+
+msgctxt "Strings"
+msgid "videos"
+msgstr ""
+
+msgctxt "Strings"
+msgid "{} ({} photos left out)"
+msgstr ""
+
+msgctxt "Strings"
+msgid "{} connected"
+msgstr ""
+
+msgctxt "Strings"
+msgid "{} is in use and cannot be ejected."
+msgstr ""
+
+msgctxt "Strings"
+msgid "{} is not connected"
+msgstr ""
+
+msgctxt "Strings"
+msgid "{} seconds"
+msgstr ""
+
+msgctxt "Strings"
+msgid "{} selected"
+msgstr ""
+
+msgctxt "Strings"
+msgid "{} videos and {} photos selected"
+msgstr ""
+
+msgctxt "Strings"
+msgid "{} videos play next"
+msgstr ""
+
+msgctxt "Strings"
+msgid "{} was disconnected"
+msgstr ""
+
+msgctxt "Strings"
+msgid "{} was disconnected. Reconnect it to continue from {}"
+msgstr ""
+
+msgctxt "Strings"
+msgid "{} was ejected. It is safe to remove."
+msgstr ""
+
+msgctxt "Strings"
+msgid "{} was not found"
+msgstr ""
+
+msgctxt "SuggestPopup"
+msgid "No videos match “{}”"
+msgstr ""
+
+msgctxt "SuggestPopup"
+msgid "See all results for “{}”"
+msgstr ""
+
+msgctxt "TabColumn"
+msgid "Hide the tab names"
+msgstr ""
+
+msgctxt "TabColumn"
+msgid "New tab"
+msgstr ""
+
+msgctxt "TabColumn"
+msgid "Show the tab names"
+msgstr ""
+
+msgctxt "TabRow"
+msgid "Close tab"
+msgstr ""
+
+msgctxt "TabRow"
+msgid "Mute this tab"
+msgstr ""
+
+msgctxt "TabRow"
+msgid "Unmute this tab"
+msgstr ""
+
+msgctxt "TabSlot"
+msgid "Close tab"
+msgstr ""
+
+msgctxt "TabSlot"
+msgid "Mute this tab"
+msgstr ""
+
+msgctxt "TabSlot"
+msgid "Unmute this tab"
+msgstr ""
+
+msgctxt "TitleBar"
+msgid "App settings"
+msgstr ""
+
+msgctxt "TitleBar"
+msgid "Back"
+msgstr ""
+
+msgctxt "TitleBar"
+msgid "Close vuna"
+msgstr ""
+
+msgctxt "TitleBar"
+msgid "Forward"
+msgstr ""
+
+msgctxt "TitleBar"
+msgid "Maximize"
+msgstr ""
+
+msgctxt "TitleBar"
+msgid "Minimize"
+msgstr ""
+
+msgctxt "TitleBar"
+msgid "New tab"
+msgstr ""
+
+msgctxt "TitleBar"
+msgid "Restore down"
+msgstr ""
+
+msgctxt "Toasts"
+msgid "Add to “{}”"
+msgstr ""
+
+msgctxt "Toasts"
+msgid "An AI assistant made a change"
+msgstr ""
+
+msgctxt "Toasts"
+msgid "Drop on a playlist"
+msgstr ""
+
+msgctxt "Tour"
+msgid "A video without chapters gets them in seconds, from where the scenes change."
+msgstr ""
+
+msgctxt "Tour"
+msgid "All shortcuts"
+msgstr ""
+
+msgctxt "Tour"
+msgid "B puts a star on the seek bar where you are. Chapters are separate, and you can rename, move and delete them."
+msgstr ""
+
+msgctxt "Tour"
+msgid "Chapters from scene changes"
+msgstr ""
+
+msgctxt "Tour"
+msgid "Claude Code and other MCP clients can play, seek and turn on subtitles. No API key needed."
+msgstr ""
+
+msgctxt "Tour"
+msgid "Control from an AI assistant"
+msgstr ""
+
+msgctxt "Tour"
+msgid "Drop a video on the window and it starts. While another one plays, it opens in a new tab."
+msgstr ""
+
+msgctxt "Tour"
+msgid "Drop to play"
+msgstr ""
+
+msgctxt "Tour"
+msgid "Favorite scenes"
+msgstr ""
+
+msgctxt "Tour"
+msgid "Hide"
+msgstr ""
+
+msgctxt "Tour"
+msgid "K pauses, J and L jump 10 seconds, F goes full screen. The same keys you already know."
+msgstr ""
+
+msgctxt "Tour"
+msgid "Set up"
+msgstr ""
+
+msgctxt "Tour"
+msgid "Show"
+msgstr ""
+
+msgctxt "Tour"
+msgid "What vuna can do"
+msgstr ""
+
+msgctxt "Tour"
+msgid "YouTube's keys"
+msgstr ""
+
+msgctxt "TreeRow"
+msgid "Hide subfolders"
+msgstr ""
+
+msgctxt "TreeRow"
+msgid "Show subfolders"
+msgstr ""
+
+msgctxt "UndoToast"
+msgid "Undo"
+msgstr ""
+
+msgctxt "VideoCornerPill"
+msgid "Close the editor"
+msgstr ""
+
+msgctxt "VideoCornerPill"
+msgid "Close the queue"
+msgstr ""
+
+msgctxt "VideoCornerPill"
+msgid "Edit"
+msgstr ""
+
+msgctxt "VideoCornerPill"
+msgid "Show the queue"
+msgstr ""
+
+msgctxt "VideoFailureCard"
+msgid "Close tab"
+msgstr ""
+
+msgctxt "VideoFailureCard"
+msgid "The file may be locked, or reading it may have failed partway."
+msgstr ""
+
+msgctxt "VideoFailureCard"
+msgid "The file may have been moved or deleted, or its drive may be disconnected."
+msgstr ""
+
+msgctxt "VideoFailureCard"
+msgid "The format or codec may not be supported, or the file may be damaged."
+msgstr ""
+
+msgctxt "VideoFailureCard"
+msgid "This video cannot be found"
+msgstr ""
+
+msgctxt "VideoFailureCard"
+msgid "This video cannot be played"
+msgstr ""
+
+msgctxt "VideoFailureCard"
+msgid "This video cannot be read"
+msgstr ""
+
+msgctxt "VolumeControl"
+msgid "Mute"
+msgstr ""
+
+msgctxt "VolumeControl"
+msgid "Unmute"
+msgstr ""
+
+msgctxt "VolumeControl"
+msgid "Volume"
+msgstr ""
+
+msgctxt "WaitingPill"
+msgid "Esc cancels"
+msgstr ""
+
+msgctxt "WaitingPill"
+msgid "Press a key"
+msgstr ""

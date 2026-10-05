@@ -9,6 +9,7 @@ mod dist;
 mod doctor;
 #[path = "testdata/edit.rs"]
 mod edit;
+mod i18n;
 mod libmpv;
 #[path = "testdata/photo_dupes.rs"]
 mod photo_dupes;
@@ -50,6 +51,8 @@ Tasks:
                            Pillow, and ffmpeg). See scripts/demo-media/README.md
   scenes <file>...         Run the chapter (scene) detector on videos and print its trace
                            (VUNA_SCENE_TRACE). Reads the files only, writes nothing
+  i18n <command>           Translation tools: pot, status, check, add <code>, sync <code>
+                           (cargo xtask i18n help; see docs/translating.md)
   fetch-libmpv [--force]   Windows: download libmpv into vendor/libmpv/
                            macOS/Linux: check that libmpv is installed
   doctor                   Check the development environment
@@ -83,6 +86,9 @@ fn run() -> Result<()> {
     }
     if task == "testdata-edit" {
         return edit::run(args.collect());
+    }
+    if task == "i18n" {
+        return i18n::run(args.collect());
     }
     if task == "demo-media" {
         return demo_media::run(args.collect());
