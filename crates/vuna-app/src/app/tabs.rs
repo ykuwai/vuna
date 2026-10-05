@@ -126,11 +126,24 @@ impl App {
             tab.go_back()
         };
         if moved {
-            self.adopt_front_page();
-            self.refresh_history();
-            self.sync();
+            self.history_moved();
         }
         true
+    }
+
+    /// The entry in front of the browse tab changed by a step or a jump: the page follows it
+    /// unless it is the same page (a layer came or went), and a layer opens or closes.
+    fn history_moved(&mut self) {
+        let same_page = self
+            .browse
+            .get(self.active_browse)
+            .is_some_and(|t| *t.page() == self.page);
+        if !same_page {
+            self.adopt_front_page();
+        }
+        self.sync_video_layer();
+        self.refresh_history();
+        self.sync();
     }
 
     /// The pages the list under Back (or Forward) offers: the history index to jump to and the
@@ -146,6 +159,10 @@ impl App {
             .into_iter()
             .filter_map(|i| {
                 let page = tab.page_at(i)?;
+                // A layer is listed by the file it shows.
+                if let Some(layer) = tab.layer_at(i) {
+                    return Some((i, crate::folder::file_name(layer.path())));
+                }
                 let title = self.browse_title(page, tab.kinds());
                 // A search names what it was for, so it is told from a page of that name.
                 Some(match page {
@@ -166,9 +183,7 @@ impl App {
         }
         self.save_browse_scroll();
         if self.browse[self.active_browse].go_to(index) {
-            self.adopt_front_page();
-            self.refresh_history();
-            self.sync();
+            self.history_moved();
         }
     }
 

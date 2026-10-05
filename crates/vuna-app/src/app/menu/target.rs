@@ -8,6 +8,7 @@ use crate::app::App;
 use crate::codes::{PanelList, Section};
 use crate::home::Page;
 use crate::sync::MutexExt;
+use crate::viewer::opening::PhotoOpening;
 use crate::windows;
 use slint::{ComponentHandle, ModelRc, VecModel};
 use std::path::{Path, PathBuf};
@@ -727,7 +728,14 @@ impl App {
     /// A card or row on Home or in a list page.
     fn home_video_items(&self, section: Section, path: Option<PathBuf>) -> Vec<ContextItem> {
         let Some(path) = path else { return Vec::new() };
-        let mut items = self.video_items(&path, &[MenuAction::Play]);
+        // A click plays the video as the next page of the tab (D-193): the tab is a way of its
+        // own then, and when that is what a click does already there is only one way to offer.
+        let plays: &[MenuAction] = if self.video_opening() == PhotoOpening::Overlay {
+            &[MenuAction::Play, MenuAction::PlayNewTab]
+        } else {
+            &[MenuAction::Play]
+        };
+        let mut items = self.video_items(&path, plays);
         if section == Section::PageGrid && matches!(self.page, Page::Playlist(_)) {
             let (at, count) = self.with_home(|home| {
                 let at = home.page_videos.iter().position(|e| e.path == path);
