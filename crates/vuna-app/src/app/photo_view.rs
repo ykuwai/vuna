@@ -85,9 +85,14 @@ pub(super) enum Target {
 pub(super) struct Overlay {
     id: u32,
     /// The browse tab and page it floats over; it goes away when either is no longer in front.
-    host: (TabId, Page),
-    life: Lifecycle,
+    pub(super) host: (TabId, Page),
+    pub(super) life: Lifecycle,
     pub(super) session: Session,
+    /// It is a layer of the browse tab's history (a video opened as the next page of the tab):
+    /// it stays while the entry in front has a layer, and Back closes it.
+    pub(super) layered: bool,
+    /// Where the video the overlay opened with starts, when not at its saved position.
+    pub(super) start: Option<(PathBuf, f64)>,
 }
 
 impl Drop for Overlay {
@@ -219,7 +224,7 @@ impl App {
             .image_of(&entry.path)
             .map(|image| (image, (entry.photo.width, entry.photo.height)));
         match place {
-            Place::Overlay => self.open_overlay(&entry.path, list, preview),
+            Place::Overlay => self.open_overlay(&entry.path, list, preview, false),
             Place::FrontTab => self.open_photo_with(&entry.path, list, Target::Front, preview),
             Place::BackgroundTab => {
                 self.open_photo_with(&entry.path, list, Target::Background, preview)
@@ -272,16 +277,17 @@ impl App {
     /// Opens `path` over the page in front, with `list` (the photos the page is about) to go
     /// through: the duplicates page's pictures.
     pub(super) fn open_photo_over_page(&mut self, path: &Path, list: Vec<PathBuf>) {
-        self.open_overlay(path, Some(Arc::new(list)), None);
+        self.open_overlay(path, Some(Arc::new(list)), None, false);
     }
 
     /// Opens the photo over the page in front: the page keeps its place, and closing the overlay
     /// shows it as it was.
-    fn open_overlay(
+    pub(super) fn open_overlay(
         &mut self,
         path: &Path,
         list: Option<Arc<Vec<PathBuf>>>,
         preview: Option<(slint::Image, (u32, u32))>,
+        layered: bool,
     ) {
         if self.refuse_unopenable(path) {
             return;
@@ -303,6 +309,8 @@ impl App {
             host: (host, self.page.clone()),
             life: Lifecycle::new(Instant::now()),
             session,
+            layered,
+            start: None,
         });
         self.overlay_timer.stop();
         self.photo_presented.set(Presented::default());
@@ -339,6 +347,7 @@ impl App {
             return false;
         };
         let after = overlay.life.release_in(now).unwrap_or_default();
+        self.leave_video_layer();
         self.overlay_changed();
         self.release_overlay_in(after);
         true
@@ -417,13 +426,24 @@ impl App {
     }
 
     /// An overlay belongs to the page it was opened over: when another tab or page is in front,
-    /// or a video or photo tab, it fades out and is put away.
+    /// or a video or photo tab, it fades out and is put away. One that is a layer of the tab's
+    /// history also goes when the entry in front has no layer (Back was pressed); a photo's
+    /// overlay is not part of the history yet.
     fn close_stale_overlay(&mut self) {
         let here = self.browse.get(self.active_browse).map(|t| t.id);
-        let stale = self
-            .photo_overlay
-            .as_ref()
-            .is_some_and(|o| !self.showing_home || Some(o.host.0) != here || o.host.1 != self.page);
+        let layer_here = self
+            .browse
+            .get(self.active_browse)
+            .is_some_and(|t| t.layer().is_some());
+        let stale = self.photo_overlay.as_ref().is_some_and(|o| {
+            super::video_layer::overlay_is_stale(super::video_layer::Over {
+                page_in_front: self.showing_home,
+                same_tab: Some(o.host.0) == here,
+                same_page: o.host.1 == self.page,
+                layered: o.layered,
+                layer_in_front: layer_here,
+            })
+        });
         if stale {
             self.begin_close_overlay();
         }
@@ -966,6 +986,7 @@ impl App {
     pub(super) fn photo_sync(&mut self) {
         self.overlay_tick();
         self.close_stale_overlay();
+        self.follow_video_layer();
         self.slideshow_step();
         self.fill_poster();
         self.overlay_video_sync();
