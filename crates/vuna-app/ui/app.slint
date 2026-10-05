@@ -1388,12 +1388,15 @@ export component AppWindow inherits Window {
         height: root.height - root.top-inset;
         chrome: root.controls-visible;
         cursor-hidden: root.cursor-hidden;
-        fullscreen: root.chrome-hidden;
+        fullscreen: root.fullscreen;
         overlay-mode: true;
         live: PhotoState.overlay;
         menu(x, y) => {
-            root.menu-over-video = true;
-            root.menu-request("photo", 0, 0, x, y);
+            // A menu would not fit in the small window.
+            if !root.pip {
+                root.menu-over-video = true;
+                root.menu-request("photo", 0, 0, x, y);
+            }
         }
         focus-keys => {
             keys.focus();

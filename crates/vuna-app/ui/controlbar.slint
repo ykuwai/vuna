@@ -105,7 +105,8 @@ export component ControlBar inherits Rectangle {
         loop-b: root.loop-b;
         progress: root.progress;
         thumbnail: root.thumbnail;
-        thumbnail-ready: root.thumbnail-ready;
+        // The preview picture would cover most of a very small window.
+        thumbnail-ready: root.thumbnail-ready && !(root.compact && root.width < 400px);
         thumbnail-aspect: root.thumbnail-aspect;
         describe(p) => {
             root.describe-position(p)
