@@ -7,6 +7,9 @@
 //! up the next one is only taken once it is decoded (the machine waits, it never shows half a
 //! picture); one that cannot be read is skipped. The order is the list's, or shuffled without a
 //! repeat until every photo was shown. At the end it starts over or stops, as the settings say.
+//!
+//! A video of the list is an item like a photo, except that it stays until it has played to its
+//! end (the viewer says so with [`Slideshow::video_done`]) instead of for the interval.
 
 use crate::shuffle::Rng;
 use std::collections::HashSet;
@@ -114,7 +117,7 @@ pub struct Settings {
     /// After the last photo, the first one again (otherwise the slideshow stops there).
     pub looping: bool,
     pub shuffle: bool,
-    /// Videos in the list are passed over.
+    /// Videos in the list are passed over (the slideshow plays them by default).
     pub skip_videos: bool,
 }
 
@@ -124,7 +127,7 @@ impl Default for Settings {
             interval: Duration::from_secs(u64::from(DEFAULT_SECS)),
             looping: true,
             shuffle: false,
-            skip_videos: true,
+            skip_videos: false,
         }
     }
 }
@@ -159,6 +162,8 @@ enum State {
     Waiting {
         on: usize,
     },
+    /// A video is on screen: the show goes on when it has played to its end.
+    Video,
     Transitioning {
         since: Instant,
         /// How long the photo coming in stays, counted from `since`.
@@ -225,7 +230,7 @@ impl Slideshow {
     pub fn phase(&self) -> Phase {
         match self.state {
             State::Stopped => Phase::Stopped,
-            State::Running { .. } | State::Waiting { .. } => Phase::Running,
+            State::Running { .. } | State::Waiting { .. } | State::Video => Phase::Running,
             State::Transitioning { .. } => Phase::Transitioning,
         }
     }
@@ -235,8 +240,23 @@ impl Slideshow {
     pub fn is_running(&self) -> bool {
         matches!(
             self.state,
-            State::Running { .. } | State::Waiting { .. } | State::Transitioning { .. }
+            State::Running { .. }
+                | State::Waiting { .. }
+                | State::Video
+                | State::Transitioning { .. }
         )
+    }
+
+    /// A video is on screen and the show waits for its end.
+    pub fn on_video(&self) -> bool {
+        self.state == State::Video
+    }
+
+    /// The video on screen has played to its end: the next item is due now.
+    pub fn video_done(&mut self, now: Instant) {
+        if self.state == State::Video {
+            self.state = State::Running { due: now };
+        }
     }
 
     /// How long a photo stays: the interval, or one play through of an animation when that is
@@ -246,14 +266,26 @@ impl Slideshow {
         self.settings.interval.max(play)
     }
 
-    /// Starts with photo `current` of a list of `len` on screen; it stays for its dwell.
-    pub fn start(&mut self, current: usize, len: usize, animation: Option<Duration>, now: Instant) {
+    /// Starts with item `current` of a list of `len` on screen: a photo stays for its dwell, a
+    /// video until it has played.
+    pub fn start(
+        &mut self,
+        current: usize,
+        len: usize,
+        animation: Option<Duration>,
+        on_video: bool,
+        now: Instant,
+    ) {
         self.current = current;
         self.len = len;
         self.unusable.clear();
         self.refill();
-        self.state = State::Running {
-            due: now + self.dwell(animation),
+        self.state = if on_video {
+            State::Video
+        } else {
+            State::Running {
+                due: now + self.dwell(animation),
+            }
         };
     }
 
@@ -264,13 +296,17 @@ impl Slideshow {
 
     /// The user went to photo `to` themselves: the slideshow goes on from there, a whole interval
     /// later.
-    pub fn manual(&mut self, to: usize, now: Instant) {
+    pub fn manual(&mut self, to: usize, on_video: bool, now: Instant) {
         self.current = to;
         self.bag.retain(|&i| i != to);
         let interval = self.settings.interval;
         if self.state != State::Stopped {
-            self.state = State::Running {
-                due: now + interval,
+            self.state = if on_video {
+                State::Video
+            } else {
+                State::Running {
+                    due: now + interval,
+                }
             };
         }
     }
@@ -297,7 +333,7 @@ impl Slideshow {
         match self.state {
             State::Running { due } => Some(due),
             State::Transitioning { since, .. } => Some(since + CROSSFADE),
-            State::Stopped | State::Waiting { .. } => None,
+            State::Stopped | State::Waiting { .. } | State::Video => None,
         }
     }
 
@@ -330,7 +366,7 @@ impl Slideshow {
         is_video: &dyn Fn(usize) -> bool,
     ) -> Step {
         match self.state {
-            State::Stopped => Step::Idle,
+            State::Stopped | State::Video => Step::Idle,
             State::Transitioning { since, dwell } => {
                 if now < since + CROSSFADE {
                     return Step::Idle;
@@ -348,9 +384,15 @@ impl Slideshow {
                 match step {
                     Found::Photo(to, animation) => {
                         self.current = to;
-                        self.state = State::Transitioning {
-                            since: now,
-                            dwell: self.dwell(animation),
+                        // A video does not dissolve in for a time and stay for a dwell: it is
+                        // on until it has played.
+                        self.state = if is_video(to) {
+                            State::Video
+                        } else {
+                            State::Transitioning {
+                                since: now,
+                                dwell: self.dwell(animation),
+                            }
                         };
                         Step::Advance(to)
                     }
@@ -566,7 +608,7 @@ mod tests {
         let t0 = Instant::now();
         let mut s = Slideshow::new(settings(false, true), 1);
         assert_eq!(s.phase(), Phase::Stopped);
-        s.start(0, 5, None, t0);
+        s.start(0, 5, None, false, t0);
         assert_eq!(s.phase(), Phase::Running);
         assert_eq!(s.next_due(), Some(t0 + secs(4)));
         assert_eq!(s.poll(t0 + ms(3999), &ready, &no_video), Step::Idle);
@@ -587,7 +629,7 @@ mod tests {
     fn it_waits_for_the_next_photo_to_be_decoded() {
         let t0 = Instant::now();
         let mut s = Slideshow::new(settings(false, true), 1);
-        s.start(0, 3, None, t0);
+        s.start(0, 3, None, false, t0);
         let pending = |_: usize| Readiness::Pending;
         assert_eq!(s.poll(t0 + secs(4), &pending, &no_video), Step::Wait);
         // No timer to set: the decoder's wake comes next. The photo stays meanwhile.
@@ -607,7 +649,7 @@ mod tests {
     fn photos_that_cannot_be_read_and_videos_are_passed_over() {
         let t0 = Instant::now();
         let mut s = Slideshow::new(settings(false, true), 1);
-        s.start(0, 6, None, t0);
+        s.start(0, 6, None, false, t0);
         let video = |i: usize| i == 1;
         let broken = |i: usize| {
             if i == 2 {
@@ -626,9 +668,81 @@ mod tests {
             },
             1,
         );
-        all.start(0, 6, None, t0);
+        all.start(0, 6, None, false, t0);
         assert_eq!(all.upcoming(&video), Some(1));
         assert_eq!(all.poll(t0 + secs(4), &ready, &video), Step::Advance(1));
+    }
+
+    #[test]
+    fn a_video_stays_until_it_has_played_and_the_show_goes_on_after_it() {
+        let t0 = Instant::now();
+        let video = |i: usize| i == 1;
+        let mut s = Slideshow::new(Settings::default(), 1);
+        assert!(!s.settings().skip_videos);
+        s.start(0, 3, None, false, t0);
+        let t1 = s.next_due().expect("a photo is due");
+        assert_eq!(s.poll(t1, &ready, &video), Step::Advance(1));
+        assert!(s.on_video() && s.is_running());
+        // No clock moves it on, however long it plays.
+        assert_eq!(s.next_due(), None);
+        assert_eq!(s.poll(t1 + secs(600), &ready, &video), Step::Idle);
+        assert!(s.on_video());
+        // Done (a no-op while no video is on screen), and the next one is due at once.
+        let t2 = t1 + secs(601);
+        s.video_done(t2);
+        assert_eq!(s.next_due(), Some(t2));
+        assert_eq!(s.poll(t2, &ready, &video), Step::Advance(2));
+        assert!(!s.on_video());
+        s.video_done(t2 + secs(1));
+        assert!(!s.on_video());
+    }
+
+    #[test]
+    fn a_show_may_start_on_a_video_and_a_move_by_hand_onto_one_waits_for_it() {
+        let t0 = Instant::now();
+        let video = |i: usize| i == 0 || i == 2;
+        let mut s = Slideshow::new(Settings::default(), 1);
+        s.start(0, 4, None, true, t0);
+        assert!(s.on_video());
+        s.video_done(t0 + secs(30));
+        let photo = t0 + secs(30);
+        assert_eq!(s.poll(photo, &ready, &video), Step::Advance(1));
+        // The user steps to the video after it: the show waits for that one to end.
+        s.manual(2, true, photo + secs(1));
+        assert!(s.on_video());
+        // Stepping on to a photo puts a whole interval back on the clock.
+        s.manual(3, false, photo + secs(2));
+        assert_eq!(s.next_due(), Some(photo + secs(2) + secs(2)));
+    }
+
+    #[test]
+    fn a_shuffled_show_with_videos_plays_each_once_per_round() {
+        let t0 = Instant::now();
+        let video = |i: usize| i % 2 == 1;
+        let mut s = Slideshow::new(settings_with_videos(true), 7);
+        s.start(0, 6, None, false, t0);
+        let mut seen = HashSet::new();
+        let mut now = t0;
+        for _ in 0..5 {
+            now = s.next_due().unwrap_or(now);
+            let Step::Advance(i) = s.poll(now, &ready, &video) else {
+                panic!("the show did not move on");
+            };
+            assert!(seen.insert(i), "{i} came twice in a round");
+            if video(i) {
+                assert!(s.on_video());
+                s.video_done(now);
+            }
+        }
+        assert_eq!(seen.len(), 5);
+        assert!(!seen.contains(&0));
+    }
+
+    fn settings_with_videos(shuffle: bool) -> Settings {
+        Settings {
+            skip_videos: false,
+            ..settings(shuffle, true)
+        }
     }
 
     #[test]
@@ -636,7 +750,7 @@ mod tests {
         let t0 = Instant::now();
         for shuffle in [false, true] {
             let mut s = Slideshow::new(settings(shuffle, true), 2);
-            s.start(0, 3, None, t0);
+            s.start(0, 3, None, false, t0);
             let first = s.upcoming(&no_video).expect("one");
             let other = 3 - first;
             let state = |i: usize| {
@@ -670,7 +784,7 @@ mod tests {
         let t0 = Instant::now();
         for shuffle in [false, true] {
             let mut s = Slideshow::new(settings(shuffle, true), 4);
-            s.start(0, 4, None, t0);
+            s.start(0, 4, None, false, t0);
             let bad = s.upcoming(&no_video).expect("one");
             let asked = std::cell::Cell::new(0);
             let first = |i: usize| {
@@ -712,12 +826,12 @@ mod tests {
         let unusable = |_: usize| Readiness::Unusable;
         for shuffle in [false, true] {
             let mut s = Slideshow::new(settings(shuffle, true), 7);
-            s.start(0, 4, None, t0);
+            s.start(0, 4, None, false, t0);
             assert_eq!(s.poll(t0 + secs(4), &unusable, &no_video), Step::Nothing);
             assert_eq!(s.phase(), Phase::Stopped);
             // One photo alone has nothing to go to.
             let mut one = Slideshow::new(settings(shuffle, true), 7);
-            one.start(0, 1, None, t0);
+            one.start(0, 1, None, false, t0);
             assert_eq!(one.poll(t0 + secs(4), &ready, &no_video), Step::Nothing);
         }
     }
@@ -726,12 +840,12 @@ mod tests {
     fn in_order_it_starts_over_or_stops_at_the_end() {
         let t0 = Instant::now();
         let mut looping = Slideshow::new(settings(false, true), 1);
-        looping.start(2, 4, None, t0);
+        looping.start(2, 4, None, false, t0);
         let (seen, _) = advance_all(&mut looping, 5, t0);
         assert_eq!(seen, [3, 0, 1, 2, 3]);
 
         let mut once = Slideshow::new(settings(false, false), 1);
-        once.start(2, 4, None, t0);
+        once.start(2, 4, None, false, t0);
         let (seen, now) = advance_all(&mut once, 1, t0);
         assert_eq!(seen, [3]);
         let due = settle(&mut once);
@@ -747,7 +861,7 @@ mod tests {
         let t0 = Instant::now();
         for seed in 0..20 {
             let mut s = Slideshow::new(settings(true, true), seed);
-            s.start(3, 7, None, t0);
+            s.start(3, 7, None, false, t0);
             let (seen, _) = advance_all(&mut s, 6, t0);
             let round: HashSet<usize> = seen.iter().copied().collect();
             assert_eq!(round, HashSet::from([0, 1, 2, 4, 5, 6]), "seed {seed}");
@@ -766,7 +880,7 @@ mod tests {
     fn shuffled_without_looping_stops_after_one_round() {
         let t0 = Instant::now();
         let mut s = Slideshow::new(settings(true, false), 5);
-        s.start(0, 4, None, t0);
+        s.start(0, 4, None, false, t0);
         let (seen, _) = advance_all(&mut s, 3, t0);
         assert_eq!(
             seen.iter().copied().collect::<HashSet<_>>(),
@@ -780,7 +894,7 @@ mod tests {
     fn the_shuffled_next_is_the_one_decoded_ahead() {
         let t0 = Instant::now();
         let mut s = Slideshow::new(settings(true, true), 11);
-        s.start(0, 9, None, t0);
+        s.start(0, 9, None, false, t0);
         let ahead = s.upcoming(&no_video).expect("one");
         assert_eq!(
             s.poll(t0 + secs(4), &ready, &no_video),
@@ -792,21 +906,21 @@ mod tests {
     fn going_by_hand_restarts_the_time_and_keeps_it_running() {
         let t0 = Instant::now();
         let mut s = Slideshow::new(settings(false, true), 1);
-        s.start(0, 10, None, t0);
-        s.manual(6, t0 + secs(3));
+        s.start(0, 10, None, false, t0);
+        s.manual(6, false, t0 + secs(3));
         assert_eq!(s.phase(), Phase::Running);
         assert_eq!(s.current(), 6);
         assert_eq!(s.next_due(), Some(t0 + secs(7)));
         assert_eq!(s.poll(t0 + secs(4), &ready, &no_video), Step::Idle);
         assert_eq!(s.poll(t0 + secs(7), &ready, &no_video), Step::Advance(7));
         // During a dissolve too: the dissolve is given up and the time starts over.
-        s.manual(2, t0 + ms(7100));
+        s.manual(2, false, t0 + ms(7100));
         assert_eq!(s.phase(), Phase::Running);
         assert_eq!(s.next_due(), Some(t0 + ms(11100)));
         // While waiting for a decode as well.
         let pending = |_: usize| Readiness::Pending;
         assert_eq!(s.poll(t0 + ms(11100), &pending, &no_video), Step::Wait);
-        s.manual(3, t0 + secs(12));
+        s.manual(3, false, t0 + secs(12));
         assert_eq!(s.next_due(), Some(t0 + secs(16)));
     }
 
@@ -814,8 +928,8 @@ mod tests {
     fn a_photo_chosen_by_hand_is_not_shown_again_in_the_round() {
         let t0 = Instant::now();
         let mut s = Slideshow::new(settings(true, false), 3);
-        s.start(0, 5, None, t0);
-        s.manual(4, t0 + secs(1));
+        s.start(0, 5, None, false, t0);
+        s.manual(4, false, t0 + secs(1));
         let (seen, _) = advance_all(&mut s, 3, t0 + secs(1));
         assert_eq!(
             seen.iter().copied().collect::<HashSet<_>>(),
@@ -827,14 +941,14 @@ mod tests {
     fn stopping_and_starting_again_goes_on_from_the_photo_shown() {
         let t0 = Instant::now();
         let mut s = Slideshow::new(settings(false, true), 1);
-        s.start(0, 5, None, t0);
+        s.start(0, 5, None, false, t0);
         assert_eq!(s.poll(t0 + secs(4), &ready, &no_video), Step::Advance(1));
         s.stop();
         assert!(!s.is_running());
         assert_eq!(s.next_due(), None);
         assert_eq!(s.poll(t0 + secs(100), &ready, &no_video), Step::Idle);
         // Start again with photo 1 on screen: it gets a whole interval, nothing is carried over.
-        s.start(1, 5, None, t0 + secs(100));
+        s.start(1, 5, None, false, t0 + secs(100));
         assert_eq!(s.current(), 1);
         assert_eq!(s.phase(), Phase::Running);
         assert_eq!(s.next_due(), Some(t0 + secs(104)));
@@ -845,15 +959,15 @@ mod tests {
     fn a_show_that_is_on_is_always_moving_on() {
         let t0 = Instant::now();
         let mut s = Slideshow::new(settings(false, true), 1);
-        s.start(0, 5, None, t0);
+        s.start(0, 5, None, false, t0);
         assert!(s.is_running());
         // A move by hand keeps it running, a whole interval to go.
-        s.manual(3, t0 + secs(2));
+        s.manual(3, false, t0 + secs(2));
         assert_eq!(s.phase(), Phase::Running);
         assert_eq!(s.next_due(), Some(t0 + secs(6)));
         // Also while it dissolves.
         assert_eq!(s.poll(t0 + secs(6), &ready, &no_video), Step::Advance(4));
-        s.manual(0, t0 + ms(6100));
+        s.manual(0, false, t0 + ms(6100));
         assert!(s.is_running());
         assert_eq!(s.next_due(), Some(t0 + ms(10100)));
     }
@@ -867,7 +981,7 @@ mod tests {
         assert_eq!(s.dwell(Some(secs(45))), ANIMATION_CAP);
         assert_eq!(s.dwell(None), secs(4));
         // The first photo is an animation of 9 s.
-        s.start(0, 3, Some(secs(9)), t0);
+        s.start(0, 3, Some(secs(9)), false, t0);
         assert_eq!(s.next_due(), Some(t0 + secs(9)));
         // The next one is an animation of 7 s: it stays 7 s from when it starts to appear.
         let anim = |_: usize| Readiness::Ready {
@@ -882,7 +996,7 @@ mod tests {
     fn a_new_interval_counts_from_now() {
         let t0 = Instant::now();
         let mut s = Slideshow::new(settings(false, true), 1);
-        s.start(0, 5, None, t0);
+        s.start(0, 5, None, false, t0);
         s.set_interval(secs(10), t0 + secs(2));
         assert_eq!(s.next_due(), Some(t0 + secs(12)));
         assert_eq!(s.settings().interval, secs(10));
@@ -894,7 +1008,7 @@ mod tests {
     fn a_list_that_shrinks_deals_a_new_round() {
         let t0 = Instant::now();
         let mut s = Slideshow::new(settings(true, false), 9);
-        s.start(0, 6, None, t0);
+        s.start(0, 6, None, false, t0);
         s.resize(3, 1);
         assert_eq!((s.len(), s.current()), (3, 1));
         let (seen, _) = advance_all(&mut s, 2, t0);
@@ -908,14 +1022,14 @@ mod tests {
     fn stopping_forgets_everything_time_related() {
         let t0 = Instant::now();
         let mut s = Slideshow::new(settings(true, true), 1);
-        s.start(0, 5, None, t0);
+        s.start(0, 5, None, false, t0);
         s.stop();
         assert_eq!(s.phase(), Phase::Stopped);
         assert_eq!(s.next_due(), None);
         assert_eq!(s.upcoming(&no_video), None);
         assert_eq!(s.poll(t0 + secs(60), &ready, &no_video), Step::Idle);
         // A hand move on a stopped show does not start it.
-        s.manual(2, t0);
+        s.manual(2, false, t0);
         assert_eq!(s.phase(), Phase::Stopped);
     }
 }

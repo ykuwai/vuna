@@ -20,6 +20,7 @@ import { PhotoEditor, PhotoEditState } from "photoedit.slint";
 import { Features } from "features.slint";
 import { OverlayVideo } from "overlayvideo.slint";
 import { ControlBar } from "controlbar.slint";
+import { TransportPill } from "transport.slint";
 import { SettingsMenu } from "settings.slint";
 import { SidePanel } from "panel.slint";
 import { FileManager } from "filemanager.slint";
@@ -866,46 +867,31 @@ component PhotoView inherits Rectangle {
             spacing: Theme.gap-m;
             alignment: stretch;
 
-            // Previous and next with the slideshow's button between, on one plate.
-            transport := Rectangle {
-                horizontal-stretch: 0;
-                width: 124px;
-                border-radius: self.height / 2;
-                background: Theme.over-plate;
-                HorizontalLayout {
-                    IconButton {
-                        icon: Icons.chevron-left;
-                        icon-size: 28px;
-                        label: @tr("Previous photo");
-                        key: KeyHints.photo-prev;
-                        opacity: PhotoState.can-prev ? 1 : 0.35;
-                        clicked => {
-                            PhotoState.step(-1);
-                            root.focus-keys();
-                        }
-                    }
-                    IconButton {
-                        icon: SlideshowState.phase != 0 ? Icons.stop : Icons.slideshow;
-                        icon-size: 26px;
-                        label: SlideshowState.phase != 0 ? @tr("Stop the slideshow") : @tr("Start the slideshow");
-                        key: KeyHints.photo-slideshow;
-                        clicked => {
-                            SlideshowState.menu-open = false;
-                            SlideshowState.toggle();
-                            root.focus-keys();
-                        }
-                    }
-                    IconButton {
-                        icon: Icons.chevron-right;
-                        icon-size: 28px;
-                        label: @tr("Next photo");
-                        key: KeyHints.photo-next;
-                        opacity: PhotoState.can-next ? 1 : 0.35;
-                        clicked => {
-                            PhotoState.step(1);
-                            root.focus-keys();
-                        }
-                    }
+            // Previous and next with the slideshow's button between, on the plate a video's bar
+            // has (the middle button is play and pause there).
+            transport := TransportPill {
+                skips: root.width >= 600px;
+                has-prev: PhotoState.can-prev;
+                has-next: PhotoState.can-next;
+                center-icon: SlideshowState.phase != 0 ? Icons.stop : Icons.slideshow;
+                prev-label: @tr("Previous photo");
+                center-label: SlideshowState.phase != 0 ? @tr("Stop the slideshow") : @tr("Start the slideshow");
+                next-label: @tr("Next photo");
+                prev-key: KeyHints.photo-prev;
+                center-key: KeyHints.photo-slideshow;
+                next-key: KeyHints.photo-next;
+                prev => {
+                    PhotoState.step(-1);
+                    root.focus-keys();
+                }
+                center => {
+                    SlideshowState.menu-open = false;
+                    SlideshowState.toggle();
+                    root.focus-keys();
+                }
+                next => {
+                    PhotoState.step(1);
+                    root.focus-keys();
                 }
             }
             Rectangle {

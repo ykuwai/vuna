@@ -1100,7 +1100,10 @@ fn present(ui: &AppWindow, s: &Session, env: &Env, pictures: bool) {
     st.set_glide(s.glide);
     if pictures {
         let picture = if s.on_video() {
-            s.poster.as_ref().map(|p| p.image.clone())
+            s.poster
+                .as_ref()
+                .filter(|_| s.shows_poster())
+                .map(|p| p.image.clone())
         } else {
             s.shown
                 .as_ref()

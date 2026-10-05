@@ -10,6 +10,7 @@
 //! player after another. It stops when the sequence moves on, when the overlay closes, and when
 //! it is opened in a tab.
 
+use super::endhold::EndFront;
 use super::*;
 use crate::codes::{PanelList, SettingsPage};
 use crate::keymap::{Action, Family, Scope};
@@ -25,6 +26,8 @@ pub(super) const QUICK: Duration = Duration::from_millis(300);
 /// How long the poster is kept for the first frame of a video before the player's picture is
 /// shown anyway (a video whose position never moves).
 const FIRST_FRAME_WAIT: Duration = Duration::from_millis(1500);
+/// How long the card of a video that would not open stays up in a slideshow before it moves on.
+const FAILURE_SHOWN: Duration = Duration::from_secs(2);
 /// Opening in a tab carries the position over unless it is this close to either end.
 const KEEP_SECS: f64 = 3.0;
 
@@ -42,6 +45,13 @@ pub(super) struct OverlayVideo {
     first_position: Option<f64>,
     /// The end of the video on screen has been dealt with (see [`ended`]).
     end_handled: bool,
+    /// The video on screen has no frame of its own yet and is on its way to one.
+    awaiting: bool,
+    /// The picture of the video before is kept up until the new one has its first frame.
+    carry: bool,
+    /// The video has shown a frame of its own: an end of file before that is the previous
+    /// file's, not this one's.
+    frame_seen: bool,
 }
 
 /// What the player has to do about the video on screen.
@@ -147,6 +157,9 @@ fn clear_bar(st: &VideoState<'_>) {
 pub enum VideoKey {
     PlayPause,
     Seek(SeekTarget),
+    /// A forward or backward skip of this many seconds: a forward one at the end of the video
+    /// is the end hold's press (D-130, D-131).
+    Skip(f64),
     Volume(f64),
     Mute,
     Frame(bool),
@@ -159,11 +172,11 @@ pub enum VideoKey {
 }
 
 /// The keys of a video tab that work on a video of the overlay, found from the actions the
-/// chord has in the video scope, so a key the user moved moves here too. The arrows, Page Up and
-/// Down, N and P, Home and End, F and Esc are left to the photo viewer (the sequence, full
-/// screen, close): plain Left and Right go to the other item, they do not seek five seconds.
-/// J, L and the seek keys of ten and sixty seconds seek, Space and K pause, and the keys of the
-/// subtitles and the audio track work as they do there.
+/// chord has in the video scope, so a key the user moved moves here too. Page Up and Down, N and
+/// P, Home and End, F and Esc are left to the photo viewer (the sequence, full screen, close).
+/// Left and Right seek five seconds as in a video tab (D-185), and so do J, L and the seek keys
+/// of ten and sixty seconds; Space and K pause, and the keys of the subtitles and the audio
+/// track work as they do there.
 pub fn video_key(actions: &[Action]) -> Option<VideoKey> {
     actions
         .iter()
@@ -171,10 +184,12 @@ pub fn video_key(actions: &[Action]) -> Option<VideoKey> {
         .find_map(|&a| {
             Some(match a {
                 Action::PlayPause => VideoKey::PlayPause,
-                Action::SeekBack10 => VideoKey::Seek(SeekTarget::Relative(-10.0)),
-                Action::SeekForward10 => VideoKey::Seek(SeekTarget::Relative(10.0)),
-                Action::SeekBack60 => VideoKey::Seek(SeekTarget::Relative(-60.0)),
-                Action::SeekForward60 => VideoKey::Seek(SeekTarget::Relative(60.0)),
+                Action::SeekBack5 => VideoKey::Skip(-5.0),
+                Action::SeekForward5 => VideoKey::Skip(5.0),
+                Action::SeekBack10 => VideoKey::Skip(-10.0),
+                Action::SeekForward10 => VideoKey::Skip(10.0),
+                Action::SeekBack60 => VideoKey::Skip(-60.0),
+                Action::SeekForward60 => VideoKey::Skip(60.0),
                 Action::VolumeUp => VideoKey::Volume(5.0),
                 Action::VolumeDown => VideoKey::Volume(-5.0),
                 Action::Mute => VideoKey::Mute,
@@ -245,7 +260,7 @@ impl App {
                 ov.tab.apply(PlayerCommand::Stop);
                 ov.tab.set_visible(false);
                 self.graveyard.push((Instant::now(), ov.tab));
-                self.publish_overlay_video(None);
+                self.publish_overlay_video(None, true);
             }
             self.overlay_seen = None;
             return;
@@ -276,29 +291,51 @@ impl App {
                 super::notify::tick(&weak)
             });
         }
+        // In a slideshow a video runs off its end, which is what moves the show on: there is no
+        // hold to wait out.
+        let stop = self.end_stop().holds() && !self.slideshow_on();
         if let Some(ov) = self.overlay_video.as_mut() {
+            if let Some(p) = ov.tab.player() {
+                p.set_stop_at_end(stop);
+            }
             ov.tab.set_visible(ov.playing.is_some());
             ov.tab.refresh();
             ov.tab.update_failure();
         }
-        self.publish_overlay_video(shown.as_deref());
+        self.publish_overlay_video(shown.as_deref(), rested >= QUICK);
+        let hold = shown.is_some()
+            && match &self.overlay_video {
+                Some(ov) if ov.playing.is_some() => ov.awaiting,
+                _ => rested >= QUICK,
+            };
+        self.with_photo(|s, _| s.set_hold_for_video(hold));
     }
 
-    /// The video on screen reached its end: with autoplay on, the sequence goes on to the next
-    /// item, a photo or a video (the tab's autoplay, which follows the folder or the playlist,
-    /// is left alone).
+    /// The video on screen reached its end. In a slideshow the show goes on to the item its order
+    /// gives; otherwise, with autoplay on, the sequence goes on to the next item, a photo or a
+    /// video (the tab's autoplay, which follows the folder or the playlist, is left alone).
     fn overlay_video_autoplay(&mut self) {
         let autoplay = self.autoplay_on();
         let Some(path) = self.overlay_video_path() else {
             return;
         };
+        let show = self.slideshow_waits_for_video();
         let Some(ov) = self.overlay_video.as_mut() else {
             return;
         };
         if ov.playing.as_deref() != Some(path.as_path()) {
             return;
         }
-        let current = ov.tab.state_is_current();
+        // A video that cannot be opened never ends: the show goes on once the card was seen.
+        if show
+            && ov.tab.failure.is_some()
+            && ov.started.is_some_and(|t| t.elapsed() >= FAILURE_SHOWN)
+        {
+            self.slideshow_video_ended();
+            super::notify::tick(&self.ui);
+            return;
+        }
+        let current = ov.tab.state_is_current() && ov.frame_seen;
         if !ended(ov.tab.state.eof, current, &mut ov.end_handled) {
             return;
         }
@@ -314,18 +351,51 @@ impl App {
             }
             return;
         }
+        if show {
+            self.slideshow_video_ended();
+            super::notify::tick(&self.ui);
+            return;
+        }
         let has_next = self
             .live_overlay()
             .is_some_and(|o| o.session.index + 1 < o.session.len());
         if goes_on(autoplay, held, has_next) {
-            let (now, fade) = (Instant::now(), self.switch_fade());
-            if self
-                .with_photo(|s, _| s.go_by(1, now, fade))
-                .unwrap_or(false)
-            {
-                self.poke();
-            }
+            self.overlay_video_advance(false);
         }
+    }
+
+    /// The sequence goes on to the next item by itself or after the end hold. Called from a key
+    /// it has to bring the window up to date itself (`photo_moved`); the sync that calls it
+    /// goes on to do that.
+    pub(super) fn overlay_video_advance(&mut self, from_key: bool) {
+        let (now, fade) = (Instant::now(), self.switch_fade());
+        let moved = self
+            .with_photo(|s, _| s.go_by(1, now, fade))
+            .unwrap_or(false);
+        if from_key {
+            self.photo_moved(moved);
+        } else if moved {
+            self.poke();
+        }
+    }
+
+    /// What the end-of-video keys act on while the overlay plays a video.
+    pub(super) fn overlay_video_front(&self) -> Option<EndFront> {
+        if !self.overlay_video_live() {
+            return None;
+        }
+        let ov = self.overlay_video.as_ref()?;
+        let st = &ov.tab.state;
+        Some(EndFront {
+            player: ov.tab.player().cloned()?,
+            id: u32::MAX,
+            position: st.position,
+            duration: st.duration(),
+            has_next: self
+                .live_overlay()
+                .is_some_and(|o| o.session.index + 1 < o.session.len()),
+            overlay: true,
+        })
     }
 
     fn overlay_video_play(&mut self, path: PathBuf) {
@@ -340,6 +410,9 @@ impl App {
                         started: None,
                         first_position: None,
                         end_handled: false,
+                        awaiting: false,
+                        carry: false,
+                        frame_seen: false,
                     });
                 }
                 Err(e) => {
@@ -349,7 +422,7 @@ impl App {
             }
         }
         let audio = crate::audio_memory::current();
-        let stop = self.end_stop().holds();
+        let stop = self.end_stop().holds() && !self.slideshow_on();
         let Some(ov) = self.overlay_video.as_mut() else {
             return;
         };
@@ -367,6 +440,7 @@ impl App {
         ov.started = Some(Instant::now());
         ov.first_position = None;
         ov.end_handled = false;
+        ov.frame_seen = false;
         self.poke();
     }
 
@@ -393,7 +467,9 @@ impl App {
             .then_some(st.position)
     }
 
-    fn publish_overlay_video(&mut self, shown: Option<&Path>) {
+    /// `quick`: the video on screen starts at once, so the picture before it is kept up until its
+    /// first frame (see `Session::set_hold_for_video`).
+    fn publish_overlay_video(&mut self, shown: Option<&Path>, quick: bool) {
         let Some(ui) = self.ui.upgrade() else { return };
         let autoplay = self.autoplay_on();
         let st = ui.global::<VideoState>();
@@ -405,9 +481,18 @@ impl App {
             .as_mut()
             .filter(|ov| shown.is_some() && ov.playing.as_deref() == shown)
         else {
+            // Going from one video to the next, the last frame of the first stays up until the
+            // next has one (the texture keeps it).
+            let carry = quick && shown.is_some() && st.get_live() && st.get_has_frame();
+            if let Some(ov) = self.overlay_video.as_mut() {
+                ov.carry = carry;
+                ov.awaiting = false;
+            }
             if st.get_live() {
-                st.set_live(false);
-                st.set_has_frame(false);
+                if !carry {
+                    st.set_live(false);
+                    st.set_has_frame(false);
+                }
                 clear_bar(&st);
             }
             st.set_fail_kind(0);
@@ -433,14 +518,22 @@ impl App {
         // has changed since the state first spoke of this file.
         let moved = s.position > 0.0 && ov.first_position.is_some_and(|p| p != s.position);
         let shown = moved || ov.started.is_none_or(|t| t.elapsed() > FIRST_FRAME_WAIT);
-        st.set_has_frame(current && shown);
+        let first = current && shown;
+        if first {
+            ov.carry = false;
+            ov.frame_seen = true;
+        }
+        ov.awaiting = !first && ov.tab.failure.is_none();
+        st.set_has_frame(first || ov.carry);
+        // The state describes the file before for a moment: its position, its end and its
+        // pause are not shown as this one's until its own first frame is there.
+        let fresh = first;
         st.set_prev_restarts(
-            ov.tab.state_is_current()
-                && vuna_core::previous_press(s.position) == vuna_core::PreviousPress::Restart,
+            fresh && vuna_core::previous_press(s.position) == vuna_core::PreviousPress::Restart,
         );
-        st.set_paused((s.paused && !ov.tab.scrubbing_while_playing()) || s.eof);
+        st.set_paused(fresh && ((s.paused && !ov.tab.scrubbing_while_playing()) || s.eof));
         // A file that would not open shows no time: the numbers are the previous file's.
-        let (position, duration) = if ov.tab.failure.is_some() {
+        let (position, duration) = if ov.tab.failure.is_some() || !fresh {
             (0.0, 0.0)
         } else {
             (s.position, d)
@@ -516,6 +609,11 @@ impl App {
         match key {
             VideoKey::PlayPause => self.overlay_video_toggle(),
             VideoKey::Seek(t) => self.overlay_video_apply(PlayerCommand::Seek(t)),
+            VideoKey::Skip(secs) => {
+                if secs < 0.0 || !self.forward_key_at_end() {
+                    self.overlay_video_apply(PlayerCommand::Seek(SeekTarget::Relative(secs)));
+                }
+            }
             VideoKey::Volume(d) => self.overlay_video_apply(PlayerCommand::AdjustVolume(d)),
             VideoKey::Mute => self.overlay_video_apply(PlayerCommand::ToggleMute),
             VideoKey::Frame(f) => self.overlay_video_apply(PlayerCommand::FrameStep { forward: f }),
@@ -829,13 +927,22 @@ mod tests {
         assert_eq!(video_key(&[A::PlayPause]), Some(VideoKey::PlayPause));
         assert_eq!(
             video_key(&[A::PhotoNext, A::SeekForward10]),
-            Some(VideoKey::Seek(SeekTarget::Relative(10.0)))
+            Some(VideoKey::Skip(10.0))
         );
         assert_eq!(video_key(&[A::VolumeUp]), Some(VideoKey::Volume(5.0)));
-        // Plain arrows stay with the sequence; so do first, last and next video.
-        assert_eq!(video_key(&[A::SeekForward5, A::PhotoNext]), None);
-        assert_eq!(video_key(&[A::SeekBack5, A::PhotoPrev]), None);
+        // The plain arrows seek five seconds as in a video tab, whichever order the keymap
+        // lists the photo action in.
+        assert_eq!(
+            video_key(&[A::SeekForward5, A::PhotoNext]),
+            Some(VideoKey::Skip(5.0))
+        );
+        assert_eq!(
+            video_key(&[A::PhotoPrev, A::SeekBack5]),
+            Some(VideoKey::Skip(-5.0))
+        );
+        // Photo-only keys, and first, last and next video, stay with the sequence.
         assert_eq!(video_key(&[A::PhotoNext]), None);
+        assert_eq!(video_key(&[A::PhotoPrev]), None);
         assert_eq!(video_key(&[A::SeekStart]), None);
         assert_eq!(video_key(&[A::SeekEnd]), None);
         assert_eq!(video_key(&[A::NextVideo]), None);
