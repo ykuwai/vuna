@@ -79,6 +79,7 @@ pub fn build(
     prefs::wire(&ui, &app, shared);
     shortcuts::wire(&ui, &app);
     callbacks::home_pages(&ui, &app);
+    crate::view::shuffle_fade::set_timing(&ui);
     callbacks::history_and_copy(&ui, &app);
     callbacks::menus(&ui, &app);
     appmenu::wire(&ui, &app);

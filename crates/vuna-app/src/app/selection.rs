@@ -55,6 +55,11 @@ enum Done {
         sent: Vec<PathBuf>,
         kept: usize,
     },
+    /// Every video a search finds, to go into the playlist named after it.
+    SearchFound {
+        name: String,
+        videos: Vec<PathBuf>,
+    },
     /// Taken out of the history; kept for "undo".
     HistoryRemoved(vuna_library::RemovedHistory),
     /// Put back by "undo": how many entries.
@@ -87,6 +92,8 @@ pub fn pickable_page(page: &Page) -> bool {
         Page::Folder(_)
             | Page::History
             | Page::Favorites
+            | Page::FavoriteVideos
+            | Page::FavoriteScenes
             | Page::Playlist(_)
             | Page::Search(..)
             | Page::Home
@@ -754,6 +761,33 @@ impl App {
         });
     }
 
+    /// Looks for every video `query` matches under `filter` (not only the rows the page lists),
+    /// on a worker, and hands them to the playlist named `name` when it is done.
+    pub(super) fn save_search_in_background(
+        &self,
+        name: String,
+        query: String,
+        filter: vuna_library::SearchFilter,
+    ) {
+        let Some(lib) = self.library.clone() else {
+            return;
+        };
+        let roots = self.saved_dirs();
+        let done = self.selection.done.clone();
+        let ui = self.ui.clone();
+        crate::spawn::named("vuna-search-save", move || {
+            let videos = crate::search::video_paths(
+                &lib,
+                &query,
+                &filter,
+                &roots,
+                crate::search::SAVE_LIMIT,
+            );
+            done.locked().push(Done::SearchFound { name, videos });
+            super::notify::tick(&ui);
+        });
+    }
+
     /// Stars the picked files, videos and photos alike, on a worker: each one's fingerprint (a
     /// few MB at most) is read there, and its path remembered so the favorites list can show it
     /// (a photo as a photo, without a history entry).
@@ -842,6 +876,13 @@ impl App {
                     ));
                     // The playlist's count in the sidebar, and a mix list that was saved.
                     self.refresh_history();
+                }
+                Done::SearchFound { name, videos } => {
+                    if videos.is_empty() {
+                        self.note_requested(strings.get_search_not_saved());
+                    } else {
+                        self.save_found_videos(&name, videos);
+                    }
                 }
                 Done::Favorites { count } => {
                     self.photo_favorite.mark_stale();

@@ -9,8 +9,11 @@ use std::sync::atomic::Ordering;
 impl App {
     /// "Play all" on the Favorites or a playlist page: the first video now, the rest queued.
     pub fn play_all(&mut self) {
-        // A playlist plays through as the tab's context, not through the queue (D-060).
-        if let crate::home::Page::Playlist(id) = self.page.clone() {
+        // A playlist plays through as the tab's context, not through the queue (D-060), unless
+        // it is shuffled: then the order shown is the one to play, and only the queue has it.
+        if let crate::home::Page::Playlist(id) = self.page.clone()
+            && !self.list_shuffled()
+        {
             self.play_playlist(id);
             return;
         }
@@ -19,6 +22,7 @@ impl App {
             .locked()
             .page_videos
             .iter()
+            .filter(|e| e.kind == crate::photo::EntryKind::Video)
             .map(|e| e.path.clone())
             .collect();
         self.play_paths(&videos);

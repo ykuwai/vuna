@@ -16,6 +16,7 @@ pub(crate) mod frames;
 mod hover;
 mod keyfeedback;
 mod lineup;
+mod listshuffle;
 mod live;
 mod memory;
 mod menu;
@@ -270,6 +271,8 @@ pub struct App {
     home_gen: Arc<AtomicU64>,
     /// Which suggestions Home and the mix list page pick from their pool (see `app/mixes.rs`).
     mix_rotation: mixes::Rotation,
+    /// The page whose list is in a random order of its own (see `app/listshuffle.rs`).
+    list_shuffle: listshuffle::ListShuffle,
     /// What the open right-click menu belongs to.
     menu_target: Option<menu::Target>,
     /// What text typed into the menu is for (new playlist, rename).
@@ -457,6 +460,7 @@ impl App {
             thumbs_asked: None,
             home_gen: Arc::default(),
             mix_rotation: mixes::Rotation::new(),
+            list_shuffle: Default::default(),
             prefs: shared.prefs.clone(),
             search: Default::default(),
             live: Default::default(),

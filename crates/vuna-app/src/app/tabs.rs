@@ -505,6 +505,8 @@ impl App {
             Page::Duplicates => strings.get_tab_duplicates().into(),
             Page::Mixes => strings.get_tab_mixes().into(),
             Page::Favorites => strings.get_tab_favorites().into(),
+            Page::FavoriteVideos => strings.get_tab_favorite_videos().into(),
+            Page::FavoriteScenes => strings.get_tab_favorite_scenes().into(),
             Page::Folder(dir) => {
                 let unnamed = strings.get_unnamed_drive();
                 let name = crate::view::devices::mount_label(dir, &unnamed)
@@ -586,7 +588,9 @@ impl App {
                     | Page::History
                     | Page::Duplicates
                     | Page::Mixes
-                    | Page::Favorites => String::new(),
+                    | Page::Favorites
+                    | Page::FavoriteVideos
+                    | Page::FavoriteScenes => String::new(),
                 };
                 (
                     t.id,

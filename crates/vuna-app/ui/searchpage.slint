@@ -6,6 +6,7 @@ import { FilterState } from "filterstate.slint";
 import { Icon, Icons } from "icons.slint";
 import { RecentItem } from "types.slint";
 import { SearchRow } from "videocards.slint";
+import { ShuffleFade } from "shuffle.slint";
 import { Theme } from "theme.slint";
 
 export component SearchPage inherits VerticalLayout {
@@ -27,26 +28,42 @@ export component SearchPage inherits VerticalLayout {
 
     // Sorting and narrowing (D-059; ui/filters.slint).
     if root.page-title != "": FilterBar { }
-    VerticalLayout {
-        spacing: Theme.gap-xs;
-        for item[i] in root.page-videos: SearchRow {
-            item: item;
-            index: i;
-            selected: root.search-active && i == root.search-selected;
-            keyboard: root.search-active;
-            thumb-width: root.result-thumb;
-            clicked => {
-                root.open-page-video(i);
-            }
-            menu(x, y) => {
-                root.item-menu(-2, i, x, y);
-            }
-            reveal(y, h) => {
-                if i == 0 {
-                    root.scroll-top();
-                } else {
-                    root.reveal(y, h);
+    // The rows, with the old ones of a Shuffle fading away over them (see ShuffleFade).
+    Rectangle {
+        height: rows.preferred-height;
+        rows := VerticalLayout {
+            width: parent.width;
+            spacing: Theme.gap-xs;
+            for item[i] in root.page-videos: SearchRow {
+                item: item;
+                index: i;
+                selected: root.search-active && i == root.search-selected;
+                keyboard: root.search-active;
+                thumb-width: root.result-thumb;
+                clicked => {
+                    root.open-page-video(i);
                 }
+                menu(x, y) => {
+                    root.item-menu(-2, i, x, y);
+                }
+                reveal(y, h) => {
+                    if i == 0 {
+                        root.scroll-top();
+                    } else {
+                        root.reveal(y, h);
+                    }
+                }
+            }
+        }
+        if ShuffleFade.cards.length > 0: VerticalLayout {
+            width: parent.width;
+            spacing: Theme.gap-xs;
+            for item[i] in ShuffleFade.cards: SearchRow {
+                ghost: true;
+                ghost-alpha: ShuffleFade.alpha(i);
+                item: item;
+                index: -1;
+                thumb-width: root.result-thumb;
             }
         }
     }

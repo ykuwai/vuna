@@ -4,12 +4,16 @@
 
 import { PlaylistCard, PlaylistTile } from "library.slint";
 import { CardLayout } from "theme.slint";
+import { ShuffleFade } from "shuffle.slint";
 
 // The suggestions as playlist cards, wrapped like the playlists of the Library page.
 // `max-shown` keeps Home to one short row, and a negative one shows them all.
 export component MixGrid inherits Rectangle {
     in property <[PlaylistTile]> tiles;
     in property <int> max-shown: -1;
+    // The old suggestions of a Shuffle, drawn over the new ones while they fade away (see
+    // ShuffleFade): they take no clicks.
+    in property <bool> ghost;
     callback play(int);
     callback menu(int, length, length);
     property <int> columns: CardLayout.columns(self.width);
@@ -27,6 +31,8 @@ export component MixGrid inherits Rectangle {
         width: root.card-width;
         height: root.card-height;
         tile: tile;
+        interactive: !root.ghost;
+        opacity: root.ghost ? ShuffleFade.alpha(i) : 1;
         draggable: false;
         detail: @tr("Videos sharing this word");
         more-tip: @tr("Play, save as a playlist or don't suggest");

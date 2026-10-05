@@ -98,7 +98,11 @@ impl App {
         }
         match self.page {
             Page::Folder(_) => Some(Kind::Justified),
-            Page::History | Page::Favorites | Page::Playlist(_) => Some(Kind::Cards),
+            Page::History
+            | Page::Favorites
+            | Page::FavoriteVideos
+            | Page::FavoriteScenes
+            | Page::Playlist(_) => Some(Kind::Cards),
             _ => None,
         }
     }

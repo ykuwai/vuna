@@ -25,6 +25,11 @@ const FINISHED_FRACTION: f64 = 0.9;
 const NEXT_UP_DAYS: i64 = 30;
 /// History page size.
 pub const HISTORY_PAGE: usize = 60;
+/// The most cards each section of the Favorites page holds. The page shows a row or two of each
+/// (as many as the width gives) and "See all" opens the rest; this is more than the widest
+/// window has room for.
+pub const OVERVIEW_CARDS: usize = 24;
+
 /// Favorites shown at once.
 pub const LIST_PAGE: usize = 500;
 /// Favorites in the Library page's strip (it shows one row of them).
@@ -46,6 +51,10 @@ pub enum Page {
     History,
     Folder(PathBuf),
     Favorites,
+    /// The favorite videos and photos in full, opened from the Favorites page's "See all".
+    FavoriteVideos,
+    /// The videos that have favorite scenes in full, opened from the same page.
+    FavoriteScenes,
     Playlist(i64),
     /// Playlists (managed here), the queue, favorites and history at a glance.
     Library,
@@ -68,7 +77,7 @@ impl Page {
             Page::Home => BrowseKind::Home,
             Page::History => BrowseKind::History,
             Page::Folder(_) => BrowseKind::Folder,
-            Page::Favorites => BrowseKind::Favorites,
+            Page::Favorites | Page::FavoriteVideos | Page::FavoriteScenes => BrowseKind::Favorites,
             Page::Playlist(_) => BrowseKind::Playlist,
             Page::Library => BrowseKind::Library,
             Page::Duplicates => BrowseKind::Duplicates,
@@ -95,6 +104,8 @@ impl Page {
             5 | 9 => Page::Library,
             7 => Page::Duplicates,
             10 => Page::Mixes,
+            11 => Page::FavoriteVideos,
+            12 => Page::FavoriteScenes,
             _ => Page::Home,
         }
     }
@@ -105,9 +116,17 @@ impl Page {
         match nav {
             9 => MediaKinds::IMAGE,
             // The favorites hold both kinds (D-157).
-            3 => MediaKinds::ALL_VISUAL,
+            3 | 11 => MediaKinds::ALL_VISUAL,
             _ => MediaKinds::VIDEO,
         }
+    }
+
+    /// Whether the page lists favorites: the overview and the two pages it opens.
+    pub fn lists_favorites(&self) -> bool {
+        matches!(
+            self,
+            Page::Favorites | Page::FavoriteVideos | Page::FavoriteScenes
+        )
     }
 }
 
@@ -495,8 +514,12 @@ pub struct HomeData {
     /// The Favorites page: the kinds the favorites hold, which decides the chips it offers.
     pub favorite_kinds: MediaKinds,
     /// The Favorites page: how many of `page_videos` are favorites as a whole; the rest are the
-    /// videos with favorite scenes (see `favorites::list_sections`).
+    /// videos with favorite scenes (see `favorites::list_sections`). Only the first few of each
+    /// are held (see [`OVERVIEW_CARDS`]).
     pub favorites_whole: Option<usize>,
+    /// The Favorites page: how many favorites as a whole, and how many videos with favorite
+    /// scenes, there are in all (the page holds only the first of each).
+    pub favorites_counts: (usize, usize),
     /// OS folders offered for the sidebar (Downloads, Desktop, Videos) that aren't saved yet:
     /// names only, nothing in them is read until the user picks one. Shown on an empty Home
     /// and in the sidebar's "add a folder" menu.
@@ -566,13 +589,25 @@ pub struct Replaced {
 }
 
 impl HomeData {
-    /// How many of `page_videos` the justified rows lay out: all of them, but on the Favorites
-    /// page only its first section (the second is a plain grid under it).
+    /// Puts the page's videos in the random order kept under `key` (see `shuffle::arrange`), the
+    /// ones marked "not interested" after the others as in the list that is not shuffled.
+    pub fn shuffle_list(&mut self, key: &Path) {
+        let paths: Vec<PathBuf> = self.page_videos.iter().map(|e| e.path.clone()).collect();
+        let mut cards: Vec<Option<VideoEntry>> = std::mem::take(&mut self.page_videos)
+            .into_iter()
+            .map(Some)
+            .collect();
+        let mut shuffled: Vec<VideoEntry> = crate::shuffle::arrange(key, &paths)
+            .into_iter()
+            .filter_map(|i| cards[i].take())
+            .collect();
+        shuffled.sort_by_key(|e| e.not_interested);
+        self.page_videos = shuffled;
+    }
+
+    /// How many of `page_videos` the justified rows lay out: all of them.
     pub fn laid_out(&self) -> usize {
-        match (&self.page, self.favorites_whole) {
-            (Page::Favorites, Some(whole)) => whole.min(self.page_videos.len()),
-            _ => self.page_videos.len(),
-        }
+        self.page_videos.len()
     }
 
     /// Whether the folder page has folders below it, from what it already holds (tiles, or the
@@ -791,6 +826,7 @@ impl HomeData {
         let mut partial = None;
         let mut favorite_kinds = MediaKinds::NONE;
         let mut favorites_whole = None;
+        let mut favorites_counts = (0, 0);
         let page_videos = match page {
             Page::Home => Vec::new(),
             Page::History => {
@@ -809,13 +845,28 @@ impl HomeData {
                 listed.entries
             }
             Page::Folder(dir) => folder_videos(lib, dir, sort, &hidden),
-            Page::Favorites => {
+            Page::Favorites | Page::FavoriteVideos | Page::FavoriteScenes => {
                 let listed = crate::favorites::list_sections(lib, kinds_asked, LIST_PAGE, &|p| {
                     crate::volumes::auto_scan_allowed(p, &opted)
                 });
                 favorite_kinds = listed.present;
-                favorites_whole = listed.whole;
-                listed.entries
+                let whole = listed.whole.unwrap_or(0).min(listed.entries.len());
+                favorites_counts = (whole, listed.entries.len() - whole);
+                let mut entries = listed.entries;
+                match page {
+                    Page::FavoriteVideos => {
+                        entries.truncate(whole);
+                        entries
+                    }
+                    Page::FavoriteScenes => entries.split_off(whole),
+                    _ => {
+                        let scenes = entries.split_off(whole);
+                        entries.truncate(OVERVIEW_CARDS);
+                        favorites_whole = Some(entries.len());
+                        entries.extend(scenes.into_iter().take(OVERVIEW_CARDS));
+                        entries
+                    }
+                }
             }
             Page::Playlist(id) => known_entries(lib, lib.playlist_items(*id).unwrap_or_default()),
             Page::Duplicates | Page::Mixes => Vec::new(),
@@ -912,6 +963,7 @@ impl HomeData {
             favorites: std::sync::Arc::new(crate::favorites::FavoritePaths::load(lib)),
             favorite_kinds,
             favorites_whole,
+            favorites_counts,
             suggested,
             page_videos,
             page_folders,
@@ -2915,6 +2967,102 @@ mod tests {
         let only = load(MediaKinds::VIDEO);
         assert_eq!(only.favorite_kinds, MediaKinds::IMAGE);
         assert_eq!(only.page_videos.len(), 2);
+    }
+
+    #[test]
+    fn the_favorites_overview_holds_a_few_of_each_section_and_the_pages_hold_all() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = canonical(tmp.path());
+        let lib = Library::open(&root.join("library.sqlite3")).unwrap();
+        let count = OVERVIEW_CARDS + 6;
+        for n in 0..count {
+            let path = root.join(format!("v{n:02}.mp4"));
+            std::fs::write(&path, b"x").unwrap();
+            star(&lib, n as u128, &path, false);
+            let scene = root.join(format!("s{n:02}.mp4"));
+            std::fs::write(&scene, b"x").unwrap();
+            let id = MediaId::v1(1, 1000 + n as u128);
+            lib.record_open(&id, &scene, "", None).unwrap();
+            lib.add_favorite_scene(&id, 1.0, None).unwrap();
+        }
+        let load = |page: &Page| {
+            HomeData::load(&lib, page, FolderSort::Name, true, MediaKinds::ALL_VISUAL)
+        };
+        let overview = load(&Page::Favorites);
+        assert_eq!(overview.favorites_whole, Some(OVERVIEW_CARDS));
+        assert_eq!(overview.page_videos.len(), 2 * OVERVIEW_CARDS);
+        assert_eq!(overview.favorites_counts, (count, count));
+        let videos = load(&Page::FavoriteVideos);
+        assert_eq!(videos.page_videos.len(), count);
+        assert!(
+            videos
+                .page_videos
+                .iter()
+                .all(|e| file_name(&e.path).starts_with('v'))
+        );
+        let scenes = load(&Page::FavoriteScenes);
+        assert_eq!(scenes.page_videos.len(), count);
+        assert!(
+            scenes
+                .page_videos
+                .iter()
+                .all(|e| file_name(&e.path).starts_with('s'))
+        );
+        // The three pages are the favorites tab, whatever the page.
+        assert_eq!(Page::FavoriteScenes.browse_kind(), BrowseKind::Favorites);
+        assert_eq!(Page::from_nav(11), Page::FavoriteVideos);
+        assert_eq!(Page::from_nav(12), Page::FavoriteScenes);
+    }
+
+    #[test]
+    fn a_shuffled_list_keeps_every_video_and_its_order_until_the_next_press() {
+        let tmp = tempfile::tempdir().unwrap();
+        let root = canonical(tmp.path());
+        let lib = Library::open(&root.join("library.sqlite3")).unwrap();
+        for n in 0..12u128 {
+            let path = root.join(format!("v{n:02}.mp4"));
+            std::fs::write(&path, b"x").unwrap();
+            star(&lib, n, &path, false);
+        }
+        let key = PathBuf::from("\0test-list shuffle");
+        let names = |data: &HomeData| -> Vec<String> {
+            data.page_videos
+                .iter()
+                .map(|e| file_name(&e.path))
+                .collect()
+        };
+        let load = || {
+            let mut data = HomeData::load(
+                &lib,
+                &Page::FavoriteVideos,
+                FolderSort::Name,
+                true,
+                MediaKinds::VIDEO,
+            );
+            data.shuffle_list(&key);
+            data
+        };
+        let plain = {
+            HomeData::load(
+                &lib,
+                &Page::FavoriteVideos,
+                FolderSort::Name,
+                true,
+                MediaKinds::VIDEO,
+            )
+        };
+        let first = names(&load());
+        let mut sorted = first.clone();
+        sorted.sort();
+        let mut all = names(&plain);
+        all.sort();
+        assert_eq!(sorted, all);
+        // Read again (a thumbnail came in): the same order.
+        assert_eq!(names(&load()), first);
+        // Another press: another order.
+        crate::shuffle::reshuffle_list(&key);
+        assert_ne!(names(&load()), first);
+        crate::shuffle::drop_list(&key);
     }
 
     #[test]

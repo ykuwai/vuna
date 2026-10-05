@@ -10,6 +10,7 @@ mod panel;
 pub(crate) use panel::{chapter_items, settings_commands, settings_menu};
 pub(crate) mod photo_grid;
 pub(crate) mod return_focus;
+pub(crate) mod shuffle_fade;
 pub(crate) mod tabs;
 mod tracks;
 
@@ -61,6 +62,10 @@ pub struct Cache {
     /// When the user asked the side panel for a shuffle: the next list that is the same videos
     /// in another order fades in from the top instead of switching at once.
     pub shuffle_cue: Cell<Option<std::time::Instant>>,
+    /// The same for a page of cards (see `shuffle_fade`).
+    pub list_cue: Cell<Option<std::time::Instant>>,
+    /// The clock of the fade that shows a page's shuffle.
+    pub list_fade: shuffle_fade::Fade,
     /// Set while the user's own drag-and-drop reorder is applied: the list must not jump.
     pub reveal_quiet: Cell<bool>,
     /// Home data version last pushed to the UI, and the page it was pushed for.

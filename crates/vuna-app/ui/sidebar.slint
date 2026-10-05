@@ -449,7 +449,7 @@ export component AppSidebar inherits Rectangle {
                         icon: Icons.star;
                         icon-off: Icons.star-outline;
                         text: @tr("Favorites");
-                        active: root.page == 3;
+                        active: root.page == 3 || root.page == 9 || root.page == 10;
                         collapsed: root.rail;
                         clicked => {
                             root.nav(3);

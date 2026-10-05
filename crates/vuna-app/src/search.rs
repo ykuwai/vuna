@@ -188,6 +188,19 @@ pub struct FolderOption {
 /// Most folders offered besides the sidebar's own.
 const OTHER_FOLDERS: usize = 12;
 
+/// Most videos "Save as playlist" keeps: the whole of a match, with a sane stop for a query that
+/// matches nearly everything.
+pub const SAVE_LIMIT: usize = 5_000;
+
+/// What a search found, narrowed and ordered by a filter.
+struct Picked {
+    found: Found,
+    items: Vec<Candidate>,
+    /// Indices into `items`, in the order the page lists them.
+    picked: Vec<usize>,
+    summary: SearchSummary,
+}
+
 /// The results page: everything `query` finds, narrowed and ordered by `filter`, with the
 /// first [`MAX_RESULTS`] made into rows. Blocking: call on a worker.
 pub fn results(
@@ -196,8 +209,47 @@ pub fn results(
     filter: &SearchFilter,
     roots: &[PathBuf],
 ) -> (Vec<VideoEntry>, SearchSummary) {
-    let found = find_all(lib, query, roots);
+    let Picked {
+        found,
+        items,
+        picked,
+        summary,
+    } = pick(lib, query, filter, roots);
     let hidden = NotInterested::load(lib);
+    let mut entries = Vec::new();
+    for &i in picked.iter().take(MAX_RESULTS) {
+        let entry = match found.known.get(i) {
+            Some(k) => known_entries(lib, vec![k.clone()]).pop(),
+            None => Some(file_entry(&found.files[i - found.known.len()])),
+        };
+        if let Some(mut e) = entry {
+            e.not_interested = items[i].facts.not_interested || hidden.has_entry(&e);
+            entries.push(e);
+        }
+    }
+    (entries, summary)
+}
+
+/// The videos `query` finds under `filter`, in the order the results page lists them but not
+/// cut at [`MAX_RESULTS`]: at most `limit` of them. Blocking: call on a worker.
+pub fn video_paths(
+    lib: &Library,
+    query: &str,
+    filter: &SearchFilter,
+    roots: &[PathBuf],
+    limit: usize,
+) -> Vec<PathBuf> {
+    let Picked { items, picked, .. } = pick(lib, query, filter, roots);
+    picked
+        .into_iter()
+        .map(|i| items[i].path.clone())
+        .filter(|p| is_video_file(p))
+        .take(limit)
+        .collect()
+}
+
+fn pick(lib: &Library, query: &str, filter: &SearchFilter, roots: &[PathBuf]) -> Picked {
+    let found = find_all(lib, query, roots);
     let paths: Vec<PathBuf> = found
         .known
         .iter()
@@ -254,18 +306,12 @@ pub fn results(
         folders: folder_options(&items, &filter.without_folders(), now, roots),
     };
 
-    let mut entries = Vec::new();
-    for &i in picked.iter().take(MAX_RESULTS) {
-        let entry = match found.known.get(i) {
-            Some(k) => known_entries(lib, vec![k.clone()]).pop(),
-            None => Some(file_entry(&found.files[i - found.known.len()])),
-        };
-        if let Some(mut e) = entry {
-            e.not_interested = items[i].facts.not_interested || hidden.has_entry(&e);
-            entries.push(e);
-        }
+    Picked {
+        found,
+        items,
+        picked,
+        summary,
     }
-    (entries, summary)
 }
 
 /// The folders to offer: every sidebar folder that holds a match (in the sidebar's order),
@@ -872,5 +918,31 @@ mod tests {
         assert_eq!(summary.total, 1);
         // Only folders holding a favorite are offered.
         assert_eq!(summary.folders.len(), 1);
+    }
+
+    #[test]
+    fn every_match_is_kept_for_saving_not_only_the_rows_the_page_lists() {
+        use vuna_library::SearchFilter;
+        let tmp = tempfile::tempdir().unwrap();
+        let root = dunce::canonicalize(tmp.path()).unwrap().join("Many");
+        std::fs::create_dir_all(&root).unwrap();
+        let count = MAX_RESULTS + 30;
+        for n in 0..count {
+            std::fs::write(root.join(format!("clip{n:03}.mp4")), b"x").unwrap();
+        }
+        std::fs::write(root.join("clip.jpg"), b"x").unwrap();
+        let lib = Library::open(&tmp.path().join("library.sqlite3")).unwrap();
+        let roots = [root];
+        let filter = SearchFilter::default();
+        let (rows, summary) = results(&lib, "clip", &filter, &roots);
+        assert_eq!(rows.len(), MAX_RESULTS);
+        assert_eq!(summary.total, count);
+        let all = video_paths(&lib, "clip", &filter, &roots, SAVE_LIMIT);
+        assert_eq!(all.len(), count);
+        // The same order the page lists, so the page's rows are the head of what is saved.
+        let head: Vec<_> = rows.iter().map(|e| e.path.clone()).collect();
+        assert_eq!(all[..MAX_RESULTS], head[..]);
+        // The stop is a limit on videos, not on rows.
+        assert_eq!(video_paths(&lib, "clip", &filter, &roots, 7).len(), 7);
     }
 }
