@@ -732,10 +732,7 @@ impl Marker {
 
     /// Display title: its own, else "Chapter N" (`number` is 1-based).
     pub fn label(&self, chapter_word: &str, number: usize) -> String {
-        match &self.title {
-            Some(t) if !t.trim().is_empty() => t.clone(),
-            _ => format!("{chapter_word} {number}"),
-        }
+        vuna_core::names::display_title(self.title.as_deref(), chapter_word, number)
     }
 }
 

@@ -462,3 +462,50 @@ fn renaming_a_file_keeps_its_place_in_the_folder_order() {
         [v.join("a.mp4"), v.join("bb.mp4")]
     );
 }
+
+#[test]
+fn default_names_are_never_kept_as_titles() {
+    let (_dir, lib) = open_temp();
+    let media = id(1);
+    // Accepting a rename field without a change hands back the shown default name.
+    let a = lib
+        .add_favorite_scene(&media, 10.0, Some("お気に入りシーン 2"))
+        .unwrap();
+    assert_eq!(a.title, None);
+    let b = lib
+        .add_favorite_scene(&media, 20.0, Some(" Mine "))
+        .unwrap();
+    assert_eq!(b.title.as_deref(), Some("Mine"));
+    lib.update_favorite_scene(b.id, Some("お気に入りシーン 1"), None)
+        .unwrap();
+    let c = lib.add_bookmark(&media, 5.0, Some("チャプター 3")).unwrap();
+    assert_eq!(c.title, None);
+    lib.update_bookmark(c.id, Some("Intro"), None).unwrap();
+    lib.update_bookmark(c.id, Some("チャプター 9"), None)
+        .unwrap();
+    assert_eq!(lib.bookmarks(&media).unwrap()[0].title, None);
+    assert_eq!(lib.favorite_scenes(&media).unwrap()[1].title, None);
+}
+
+#[test]
+fn default_names_saved_by_older_versions_read_as_unnamed() {
+    let (_dir, lib) = open_temp();
+    let media = id(1);
+    let scene = lib.add_favorite_scene(&media, 10.0, Some("keep")).unwrap();
+    let chapter = lib.add_bookmark(&media, 3.0, Some("keep")).unwrap();
+    {
+        let conn = lib.lock();
+        conn.execute(
+            "UPDATE favorite_scene SET title = 'お気に入りシーン 2' WHERE id = ?1",
+            [scene.id],
+        )
+        .unwrap();
+        conn.execute(
+            "UPDATE bookmark SET title = 'チャプター 4' WHERE id = ?1",
+            [chapter.id],
+        )
+        .unwrap();
+    }
+    assert_eq!(lib.favorite_scenes(&media).unwrap()[0].title, None);
+    assert_eq!(lib.bookmarks(&media).unwrap()[0].title, None);
+}

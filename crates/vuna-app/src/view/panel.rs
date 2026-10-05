@@ -310,10 +310,12 @@ pub(super) fn sync_chapters(
                     let f = &favorites[i];
                     PanelItem {
                         id: f.id.to_string().into(),
-                        title: match f.title.as_deref().map(str::trim) {
-                            Some(t) if !t.is_empty() => t.into(),
-                            _ => format!("{favorite_word} {}", i + 1).into(),
-                        },
+                        title: vuna_core::names::display_title(
+                            f.title.as_deref(),
+                            &favorite_word,
+                            i + 1,
+                        )
+                        .into(),
                         detail: Clock(f.time).to_string().into(),
                         current: Some(i) == playing_favorite,
                         favorite: true,

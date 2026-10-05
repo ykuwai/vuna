@@ -2,6 +2,7 @@
 
 use crate::{DbExt, Library, Result, ensure_media, finite, found, now, query_rows};
 use rusqlite::{Connection, OptionalExtension, params};
+use vuna_core::names::{explicit_title, stored_title};
 use vuna_core::{Bookmark, BookmarkKind, MediaId};
 
 impl Library {
@@ -19,7 +20,7 @@ impl Library {
                 id: row.get(0)?,
                 media: media.clone(),
                 time: row.get(1)?,
-                title: row.get(2)?,
+                title: stored_title(row.get(2)?),
                 note: row.get(3)?,
                 created_at: row.get(4)?,
                 kind: kind_from_db(5, &row.get::<_, String>(5)?)?,
@@ -60,7 +61,8 @@ impl Library {
     /// [`BookmarkKind::User`] one, so re-running scene detection does not delete what the user
     /// named. A user bookmark never becomes a scene one.
     pub fn update_bookmark(&self, id: i64, title: Option<&str>, note: Option<&str>) -> Result<()> {
-        let named = title.is_some_and(|t| !t.trim().is_empty());
+        let title = title.and_then(explicit_title);
+        let named = title.is_some();
         let conn = self.lock();
         let changed = conn
             .execute(
@@ -206,6 +208,7 @@ fn insert_bookmark(
     kind: BookmarkKind,
     now: i64,
 ) -> Result<Bookmark> {
+    let title = title.and_then(explicit_title);
     conn.execute(
         "INSERT INTO bookmark (media, time, title, created_at, kind) VALUES (?1, ?2, ?3, ?4, ?5)",
         params![media.as_str(), time, title, now, kind_to_db(kind)],

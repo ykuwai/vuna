@@ -219,11 +219,9 @@ impl App {
         let Some(f) = self.tab().favorite_scenes.get(index) else {
             return SharedString::new();
         };
-        let clock = Clock(f.time).to_string();
-        match f.title.as_deref().filter(|t| !t.is_empty()) {
-            Some(title) => format!("{clock} · {title}").into(),
-            None => clock.into(),
-        }
+        let word = self.ui().global::<crate::Strings>().get_favorite_scene();
+        let title = vuna_core::names::display_title(f.title.as_deref(), &word, index + 1);
+        format!("{} · {title}", Clock(f.time)).into()
     }
 
     /// A star on the seek bar was clicked: seek to that scene and play.

@@ -279,8 +279,7 @@ impl App {
         let Some(lib) = self.library.clone() else {
             return;
         };
-        let title = title.trim();
-        let title = (!title.is_empty()).then_some(title);
+        let title = vuna_core::names::explicit_title(title);
         if id == IMPLICIT_START {
             let (Some(media), Some(title)) = (self.tab().media.clone(), title) else {
                 return;
@@ -304,8 +303,7 @@ impl App {
         let Some(lib) = self.library.clone() else {
             return;
         };
-        let title = title.trim();
-        let title = (!title.is_empty()).then_some(title);
+        let title = vuna_core::names::explicit_title(title);
         if let Err(e) = lib.update_favorite_scene(id, title, None) {
             tracing::warn!("update_favorite_scene: {e}");
             return;
