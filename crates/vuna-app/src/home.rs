@@ -52,6 +52,9 @@ pub enum Page {
     /// Groups of identical files and what can be freed by trashing the extra copies (D-069).
     /// Its data is not in `HomeData`: it comes from the scan (`dupes`).
     Duplicates,
+    /// Every mix list suggestion, opened from Home's "See all" (D-190). The suggestions are in
+    /// `HomeData::mixes`.
+    Mixes,
     /// Search results for what's typed in the title bar's search box (`/`), narrowed and
     /// ordered by the filter (D-059). Both belong to the page, so back and forward and tab
     /// switches keep them.
@@ -69,6 +72,7 @@ impl Page {
             Page::Playlist(_) => BrowseKind::Playlist,
             Page::Library => BrowseKind::Library,
             Page::Duplicates => BrowseKind::Duplicates,
+            Page::Mixes => BrowseKind::Mixes,
             Page::Search(..) => BrowseKind::Search,
         }
     }
@@ -90,6 +94,7 @@ impl Page {
             // `kinds_of_nav`).
             5 | 9 => Page::Library,
             7 => Page::Duplicates,
+            10 => Page::Mixes,
             _ => Page::Home,
         }
     }
@@ -473,6 +478,8 @@ pub struct HomeData {
     pub next_up: Vec<VideoEntry>,
     /// Home: mix list suggestions (see `crate::mixes`), best first.
     pub mixes: Vec<crate::mixes::MixSuggestion>,
+    /// The suggestions were worked out for this page (an empty list is then an answer).
+    pub mixes_ready: bool,
     pub folders: Vec<FolderSection>,
     /// Folders the user added with "Open folder" (sidebar).
     pub saved: Vec<(PathBuf, String)>,
@@ -811,7 +818,7 @@ impl HomeData {
                 listed.entries
             }
             Page::Playlist(id) => known_entries(lib, lib.playlist_items(*id).unwrap_or_default()),
-            Page::Duplicates => Vec::new(),
+            Page::Duplicates | Page::Mixes => Vec::new(),
             Page::Library => {
                 // The strip lists videos and photos together (the photos scope shows folders).
                 let listed = crate::favorites::list(lib, MediaKinds::ALL_VISUAL, LIST_PAGE, &|p| {
@@ -896,6 +903,7 @@ impl HomeData {
             recent,
             next_up,
             mixes: Vec::new(),
+            mixes_ready: false,
             folders,
             saved,
             playlists,

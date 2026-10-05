@@ -136,18 +136,20 @@ pub enum BrowseKind {
     History,
     Favorites,
     Duplicates,
+    Mixes,
     Folder,
     Playlist,
     Search,
 }
 
 impl BrowseKind {
-    pub const ALL: [BrowseKind; 8] = [
+    pub const ALL: [BrowseKind; 9] = [
         BrowseKind::Home,
         BrowseKind::Library,
         BrowseKind::History,
         BrowseKind::Favorites,
         BrowseKind::Duplicates,
+        BrowseKind::Mixes,
         BrowseKind::Folder,
         BrowseKind::Playlist,
         BrowseKind::Search,
@@ -160,6 +162,7 @@ impl BrowseKind {
             BrowseKind::History => "history",
             BrowseKind::Favorites => "favorites",
             BrowseKind::Duplicates => "duplicates",
+            BrowseKind::Mixes => "mixes",
             BrowseKind::Folder => "folder",
             BrowseKind::Playlist => "playlist",
             BrowseKind::Search => "search",

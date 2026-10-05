@@ -218,7 +218,8 @@ export component AppWindow inherits Window {
     in-out property <bool> sidebar-collapsed;
     in property <string> home-page-title;
     in property <[FolderSection]> home-folders;
-    in property <[FolderSection]> home-mixes;
+    in property <[PlaylistTile]> home-mixes;
+    in property <bool> home-mixes-ready;
     in property <[SidebarFolder]> saved-folders;
     in property <[SidebarPlaylist]> sidebar-playlists;
     // Removable volumes (D-085): the sidebar's Devices section, and whether the folder page
@@ -610,8 +611,8 @@ export component AppWindow inherits Window {
     callback more-folder(int);
     callback hide-folder(int);
     callback play-mix(int);
-    callback save-mix(int);
-    callback dismiss-mix(int);
+    callback mix-menu(int, length, length);
+    callback shuffle-mixes;
     callback open-page-video(int);
     callback save-page-folder;
     callback clear-history;
@@ -748,6 +749,7 @@ export component AppWindow inherits Window {
         next-up: root.next-up-items;
         folders: root.home-folders;
         mixes: root.home-mixes;
+        mixes-ready: root.home-mixes-ready;
         page-videos: root.page-videos;
         page-folders: root.page-folders;
         page-crumbs: root.page-crumbs;
@@ -840,11 +842,11 @@ export component AppWindow inherits Window {
         play-mix(i) => {
             root.play-mix(i);
         }
-        save-mix(i) => {
-            root.save-mix(i);
+        mix-menu(i, x, y) => {
+            root.menu-request("mix", i, 0, x, y);
         }
-        dismiss-mix(i) => {
-            root.dismiss-mix(i);
+        shuffle-mixes => {
+            root.shuffle-mixes();
         }
         open-page-video(i) => {
             root.open-page-video(i);

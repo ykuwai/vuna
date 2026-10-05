@@ -7,14 +7,15 @@ import { FolderSection, RecentItem } from "types.slint";
 import { Hero, Intro } from "welcome.slint";
 import { Icon, Icons } from "icons.slint";
 import { LinkButton, SectionTitle } from "pageparts.slint";
-import { MixSuggestions } from "mixes.slint";
+import { MixGrid } from "mixes.slint";
+import { PlaylistTile } from "library.slint";
 import { Theme } from "theme.slint";
 
 export component HomePage inherits VerticalLayout {
     in property <[RecentItem]> recent;
     in property <[RecentItem]> next-up;
     in property <[FolderSection]> folders;
-    in property <[FolderSection]> mixes;
+    in property <[PlaylistTile]> mixes;
     in property <[string]> suggested;
     in property <bool> show-intro;
     callback open-file;
@@ -31,8 +32,7 @@ export component HomePage inherits VerticalLayout {
     callback more-folder(int);
     callback hide-folder(int);
     callback play-mix(int);
-    callback save-mix(int);
-    callback dismiss-mix(int);
+    callback mix-menu(int, length, length);
     callback item-menu(int, int, length, length);
     callback folder-menu(int, length, length);
     spacing: Theme.gap-xl;
@@ -101,16 +101,30 @@ export component HomePage inherits VerticalLayout {
         }
     }
     // ---- Videos that share a word in their names, offered as a playlist ----
-    if root.mixes.length > 0: MixSuggestions {
-        items: root.mixes;
-        play(i) => {
-            root.play-mix(i);
+    if root.mixes.length > 0: VerticalLayout {
+        spacing: Theme.gap-l;
+        HorizontalLayout {
+            SectionTitle {
+                horizontal-stretch: 1;
+                text: @tr("Mix list suggestions");
+                vertical-alignment: center;
+            }
+            if root.mixes.length > 3: LinkButton {
+                text: @tr("See all");
+                clicked => {
+                    root.nav(10);
+                }
+            }
         }
-        save(i) => {
-            root.save-mix(i);
-        }
-        dismiss(i) => {
-            root.dismiss-mix(i);
+        MixGrid {
+            tiles: root.mixes;
+            max-shown: 3;
+            play(i) => {
+                root.play-mix(i);
+            }
+            menu(i, x, y) => {
+                root.mix-menu(i, x, y);
+            }
         }
     }
     VerticalLayout {

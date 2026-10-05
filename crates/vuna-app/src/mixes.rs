@@ -1,19 +1,49 @@
-//! Home's mix list suggestions: groups of videos whose file names share a word, found from what
-//! the library already knows (names and folders, see `vuna_library::mixes`). Nothing is stored
-//! until the user saves one as a playlist, and no folder is listed: the only files looked at
-//! are the few of a suggestion that is about to be shown.
+//! The mix list suggestions, on Home and on the mix list page: groups of videos whose file names
+//! share a word (see `vuna_library::mixes`). The names come from what the library knows and from
+//! a listing of the folders the user added (names only, see `scan`), so videos never opened are
+//! in too. Nothing is stored until the user saves one as a playlist, and no file is opened: the
+//! only files looked at are the few of a suggestion that is about to be shown.
 
-use crate::home::{NotInterested, VideoEntry, known_entries};
+mod scan;
+
+use crate::home::{NotInterested, VideoEntry, file_entry, known_entries};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
-use vuna_core::MediaId;
+use std::time::{Duration, Instant};
 use vuna_library::mixes::{self, MIN_FILES, MixFile};
 use vuna_library::{KnownMedia, Library};
 
 /// Pictures shown with a suggestion.
 pub const SAMPLES: usize = 3;
+/// How many suggestions Home shows in its row at most.
+pub const HOME_SHOWN: usize = 3;
+/// How many Home reads: one more than it shows, so it knows whether there is more to see.
+pub const HOME_READ: usize = HOME_SHOWN + 1;
 /// How many times a suggestion is worked out again after files that are gone were left out.
 const ROUNDS: usize = 3;
+/// How long listing the folders may take before the names found so far are used.
+const SCAN_TIME: Duration = Duration::from_secs(4);
+/// How strongly the score weighs in Home's few: the best come up most of the time.
+pub const HOME_SHARPNESS: f64 = 3.0;
+/// The mix list page lets lesser groups come early too, to be found.
+pub const PAGE_SHARPNESS: f64 = 1.0;
+
+/// How a view picks from the pool: the seed stays the same while the page stays on screen, so
+/// nothing moves when its pictures arrive.
+#[derive(Clone, Debug, Default)]
+pub struct Order {
+    pub seed: u64,
+    pub sharpness: f64,
+    /// The words of the set Home showed before this visit.
+    pub last: Vec<String>,
+}
+
+/// One video of a suggestion: a file, and what the library knows of it if it has seen it.
+#[derive(Clone, Debug)]
+pub struct Item {
+    pub path: PathBuf,
+    pub known: Option<KnownMedia>,
+}
 
 /// One suggestion on Home.
 #[derive(Clone, Debug, Default)]
@@ -23,18 +53,21 @@ pub struct MixSuggestion {
     /// The word as the file names spell it, which also names the playlist when it is saved.
     pub label: String,
     /// Every video of the group, in folder and name order.
-    pub videos: Vec<(MediaId, PathBuf)>,
+    pub videos: Vec<PathBuf>,
     /// A few of them for the pictures.
     pub samples: Vec<VideoEntry>,
 }
 
-/// The suggestions for Home. Blocking: reads the database, and looks at the files of the groups
-/// it is about to show (not on a removable volume the user did not add, D-084).
+/// The first `limit` suggestions in the order of `order`. Blocking: reads the database, lists
+/// the added folders and looks at the files of the groups it is about to show (not on a
+/// removable volume the user did not add, D-084).
 pub fn build(
     lib: &Library,
     hidden: &NotInterested,
     opted: &[PathBuf],
     dismissed: &BTreeSet<String>,
+    limit: usize,
+    order: &Order,
 ) -> Vec<MixSuggestion> {
     let known: Vec<KnownMedia> = lib
         .known_videos()
@@ -44,6 +77,7 @@ pub fn build(
             !hidden.has_media(&k.media) && crate::volumes::auto_scan_allowed(&k.path, opted)
         })
         .collect();
+    let items = with_unseen(known, hidden, opted);
     // A group already saved under its word is not offered again.
     let mut dismissed = dismissed.clone();
     dismissed.extend(
@@ -52,20 +86,68 @@ pub fn build(
             .into_iter()
             .map(|p| p.name.trim().to_lowercase()),
     );
-    pick(known, &dismissed, |p| p.is_file())
+    pick(items, &dismissed, limit, order, |p| p.is_file())
         .into_iter()
         .map(|(mix, members)| suggestion(lib, mix, members))
         .collect()
 }
 
-/// The groups to offer, each with its videos. A group with fewer than [`MIN_FILES`] videos that
-/// `exists` finds is dropped and the next best takes its place (the files that are gone are
-/// left out of the next round, so the answer does not depend on how often this is asked).
+/// `known` and the videos found in the added folders that it does not hold, once each. The
+/// folders of the known videos are listed too, without going below them.
+fn with_unseen(known: Vec<KnownMedia>, hidden: &NotInterested, opted: &[PathBuf]) -> Vec<Item> {
+    let mut roots: Vec<scan::Root> = opted
+        .iter()
+        .map(|dir| scan::Root {
+            dir: dir.clone(),
+            depth: scan::MAX_DEPTH,
+        })
+        .collect();
+    let mut beside: BTreeSet<PathBuf> = BTreeSet::new();
+    for k in &known {
+        if let Some(dir) = k.path.parent() {
+            beside.insert(dir.to_path_buf());
+        }
+    }
+    roots.extend(beside.into_iter().map(|dir| scan::Root { dir, depth: 0 }));
+    let found = scan::videos(
+        &roots,
+        |dir| crate::volumes::auto_scan_allowed(dir, opted),
+        Instant::now() + SCAN_TIME,
+    );
+    merge(known, found, |p| hidden.has_path(p))
+}
+
+/// The known videos, then the found files that are not among them and not marked.
+fn merge(known: Vec<KnownMedia>, found: Vec<PathBuf>, marked: impl Fn(&Path) -> bool) -> Vec<Item> {
+    let mut seen: std::collections::HashSet<PathBuf> =
+        known.iter().map(|k| k.path.clone()).collect();
+    let mut items: Vec<Item> = known
+        .into_iter()
+        .map(|k| Item {
+            path: k.path.clone(),
+            known: Some(k),
+        })
+        .collect();
+    for path in found {
+        if !marked(&path) && seen.insert(path.clone()) {
+            items.push(Item { path, known: None });
+        }
+    }
+    items
+}
+
+/// The groups to offer, each with its videos, in the order of `order`, the first `limit` of them. A
+/// group with fewer than [`MIN_FILES`] videos that `exists` finds is dropped and the next one
+/// takes its place (the files that are gone are left out of the next round, so the answer does
+/// not depend on how often this is asked). Only the groups that are to be shown have their
+/// files looked at.
 fn pick(
-    mut known: Vec<KnownMedia>,
+    mut known: Vec<Item>,
     dismissed: &BTreeSet<String>,
+    limit: usize,
+    order: &Order,
     exists: impl Fn(&Path) -> bool,
-) -> Vec<(mixes::Mix, Vec<KnownMedia>)> {
+) -> Vec<(mixes::Mix, Vec<Item>)> {
     let mut found = Vec::new();
     for _ in 0..ROUNDS {
         let names: Vec<(String, String)> = known
@@ -87,10 +169,18 @@ fn pick(
             .iter()
             .map(|(folder, name)| MixFile { folder, name })
             .collect();
-        let groups = mixes::suggest(&files, dismissed);
+        let groups = mixes::rotate(
+            mixes::suggest(&files, dismissed),
+            order.seed,
+            order.sharpness,
+            &order.last,
+        );
         let mut gone: BTreeSet<usize> = BTreeSet::new();
         found = Vec::new();
         for mix in groups {
+            if found.len() == limit {
+                break;
+            }
             let (here, missing): (Vec<usize>, Vec<usize>) =
                 mix.members.iter().partition(|&&i| exists(&known[i].path));
             gone.extend(missing);
@@ -112,10 +202,12 @@ fn pick(
     found
 }
 
-fn suggestion(lib: &Library, mix: mixes::Mix, members: Vec<KnownMedia>) -> MixSuggestion {
-    let cached = |k: &KnownMedia| {
-        let at = crate::thumbs::pick_time(k.thumbnail_time, k.duration);
-        crate::thumbs::path_for(&k.media, at).is_some_and(|p| p.is_file())
+fn suggestion(lib: &Library, mix: mixes::Mix, members: Vec<Item>) -> MixSuggestion {
+    let cached = |item: &Item| {
+        item.known.as_ref().is_some_and(|k| {
+            let at = crate::thumbs::pick_time(k.thumbnail_time, k.duration);
+            crate::thumbs::path_for(&k.media, at).is_some_and(|p| p.is_file())
+        })
     };
     // The videos that already have a picture first, so the strip is not blank while the others
     // wait for theirs; shown in the group's own order.
@@ -132,11 +224,17 @@ fn suggestion(lib: &Library, mix: mixes::Mix, members: Vec<KnownMedia>) -> MixSu
         }
     }
     chosen.sort_unstable();
-    let samples = known_entries(lib, chosen.iter().map(|&i| members[i].clone()).collect());
+    let samples = chosen
+        .iter()
+        .filter_map(|&i| match &members[i].known {
+            Some(k) => known_entries(lib, vec![k.clone()]).pop(),
+            None => Some(file_entry(&members[i].path)),
+        })
+        .collect();
     MixSuggestion {
         key: mix.key,
         label: mix.label,
-        videos: members.into_iter().map(|k| (k.media, k.path)).collect(),
+        videos: members.into_iter().map(|m| m.path).collect(),
         samples,
     }
 }
@@ -145,6 +243,7 @@ fn suggestion(lib: &Library, mix: mixes::Mix, members: Vec<KnownMedia>) -> MixSu
 mod tests {
     use super::*;
     use std::collections::HashSet;
+    use vuna_core::MediaId;
 
     fn known(n: u128, path: &str) -> KnownMedia {
         KnownMedia {
@@ -158,6 +257,24 @@ mod tests {
         }
     }
 
+    fn items(known: Vec<KnownMedia>) -> Vec<Item> {
+        known
+            .into_iter()
+            .map(|k| Item {
+                path: k.path.clone(),
+                known: Some(k),
+            })
+            .collect()
+    }
+
+    fn order() -> Order {
+        Order {
+            seed: 1,
+            sharpness: 1.0,
+            last: Vec::new(),
+        }
+    }
+
     /// Eight "Alpine" videos in four folders, among filler.
     fn library() -> Vec<KnownMedia> {
         let mut out = Vec::new();
@@ -168,11 +285,11 @@ mod tests {
                 let name = if i < 2 {
                     format!("Alpine {i} {}.mp4", "x".repeat(i + 1) + &n.to_string())
                 } else {
-                    format!(
-                        "{}.mp4",
-                        "abcdefghijkl".chars().nth(i).unwrap().to_string().repeat(3)
-                            + &n.to_string()
-                    )
+                    // A made-up word nobody else shares.
+                    let word: String = (0..4)
+                        .map(|k| (b'a' + ((n / 26usize.pow(k)) % 26) as u8) as char)
+                        .collect();
+                    format!("q{word}.mp4")
                 };
                 out.push(known(n as u128, &format!("{dir}/{name}")));
             }
@@ -182,7 +299,7 @@ mod tests {
 
     #[test]
     fn a_group_is_offered_with_its_videos() {
-        let picked = pick(library(), &BTreeSet::new(), |_| true);
+        let picked = pick(items(library()), &BTreeSet::new(), 10, &order(), |_| true);
         assert_eq!(picked.len(), 1);
         assert_eq!(picked[0].0.label, "Alpine");
         assert_eq!(picked[0].1.len(), 8);
@@ -190,20 +307,87 @@ mod tests {
 
     #[test]
     fn a_group_with_too_few_files_left_gives_way_to_nothing_else_here() {
-        // Four of the eight files are gone: the group has 4 videos left and is dropped.
+        // Five of the eight files are gone: the group has 3 videos left and is dropped.
+        let gone: HashSet<PathBuf> = library()
+            .into_iter()
+            .filter(|k| k.path.to_string_lossy().contains("Alpine"))
+            .take(5)
+            .map(|k| k.path)
+            .collect();
+        let picked = pick(items(library()), &BTreeSet::new(), 10, &order(), |p| {
+            !gone.contains(p)
+        });
+        assert!(picked.is_empty());
+    }
+
+    #[test]
+    fn four_files_left_are_still_a_group() {
         let gone: HashSet<PathBuf> = library()
             .into_iter()
             .filter(|k| k.path.to_string_lossy().contains("Alpine"))
             .step_by(2)
             .map(|k| k.path)
             .collect();
-        let picked = pick(library(), &BTreeSet::new(), |p| !gone.contains(p));
-        assert!(picked.is_empty());
+        let picked = pick(items(library()), &BTreeSet::new(), 10, &order(), |p| {
+            !gone.contains(p)
+        });
+        assert_eq!(picked.len(), 1);
+        assert_eq!(picked[0].1.len(), 4);
+    }
+
+    #[test]
+    fn only_the_groups_that_are_shown_have_their_files_looked_at() {
+        let mut known = library();
+        for k in &mut known {
+            let name = k.path.file_name().unwrap().to_string_lossy().into_owned();
+            if let Some(rest) = name.strip_prefix("Alpine 1") {
+                k.path = k.path.with_file_name(format!("Beacon 1{rest}"));
+            }
+        }
+        let looked = std::cell::Cell::new(0);
+        let count = |_: &Path| {
+            looked.set(looked.get() + 1);
+            true
+        };
+        let one = pick(items(known.clone()), &BTreeSet::new(), 1, &order(), count);
+        assert_eq!(one.len(), 1);
+        assert_eq!(looked.get(), 4);
+        let both = pick(items(known), &BTreeSet::new(), 5, &order(), |_| true);
+        assert_eq!(both.len(), 2);
     }
 
     #[test]
     fn dismissed_words_are_not_offered() {
         let dismissed: BTreeSet<String> = ["alpine".to_owned()].into();
-        assert!(pick(library(), &dismissed, |_| true).is_empty());
+        assert!(pick(items(library()), &dismissed, 10, &order(), |_| true).is_empty());
+    }
+
+    #[test]
+    fn found_files_join_the_known_ones_once_and_marked_ones_stay_out() {
+        let known = vec![known(1, "/v/a/one.mp4")];
+        let found = vec![
+            PathBuf::from("/v/a/one.mp4"),
+            PathBuf::from("/v/a/two.mp4"),
+            PathBuf::from("/v/a/three.mp4"),
+            PathBuf::from("/v/a/two.mp4"),
+        ];
+        let merged = merge(known, found, |p| p.ends_with("three.mp4"));
+        let names: Vec<_> = merged.iter().map(|i| i.path.clone()).collect();
+        assert_eq!(
+            names,
+            [Path::new("/v/a/one.mp4"), Path::new("/v/a/two.mp4")]
+        );
+        assert!(merged[0].known.is_some() && merged[1].known.is_none());
+    }
+
+    #[test]
+    fn videos_never_opened_make_a_group_too() {
+        let mut all = items(library());
+        for item in &mut all {
+            item.known = None;
+        }
+        let picked = pick(all, &BTreeSet::new(), 10, &order(), |_| true);
+        assert_eq!(picked.len(), 1);
+        assert_eq!(picked[0].1.len(), 8);
     }
 }

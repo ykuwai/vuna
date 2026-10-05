@@ -21,11 +21,16 @@ export struct PlaylistTile {
 // A playlist, drawn like YouTube's: its first video with two sheets peeking out above, showing
 // the second and third videos (dimmed). Hovering the cover offers "Play all"; the title (and the cover of an empty
 // playlist) opens the playlist.
-// `lifted` is the copy that follows the pointer while the tile is dragged.
-component PlaylistCard inherits Rectangle {
+// `lifted` is the copy that follows the pointer while the tile is dragged. The mix list
+// suggestions (mixes.slint) use the same card, with their own second line and menu hint, and
+// without the drag.
+export component PlaylistCard inherits Rectangle {
     in property <PlaylistTile> tile;
     in property <bool> lifted;
     in property <bool> interactive: true;
+    in property <bool> draggable: true;
+    in property <string> detail;          // the second line; empty for "View full playlist"
+    in property <string> more-tip: @tr("Rename, move or delete this playlist");
     in property <bool> drop-target;       // a video is being carried over it (VideoDrag)
     callback open;
     callback open-new;                    // Ctrl+click or middle click: its page in a background tab (D-058)
@@ -59,7 +64,7 @@ component PlaylistCard inherits Rectangle {
             root.menu(x, y);
         }
         moved => {
-            if self.pressed {
+            if self.pressed && root.draggable {
                 if root.dragging || abs(self.mouse-x - self.pressed-x) > 6px || abs(self.mouse-y - self.pressed-y) > 6px {
                     root.dragging = true;
                     root.drag(self.mouse-x - self.pressed-x, self.mouse-y - self.pressed-y);
@@ -174,7 +179,7 @@ component PlaylistCard inherits Rectangle {
                     overflow: elide;
                 }
                 Text {
-                    text: root.tile.count == "" ? @tr("No videos yet") : @tr("View full playlist");
+                    text: root.detail != "" ? root.detail : root.tile.count == "" ? @tr("No videos yet") : @tr("View full playlist");
                     color: ta.has-hover && !root.on-cover ? Theme.text : Theme.text-muted;
                     font-size: Theme.font-small;
                     overflow: elide;
@@ -186,7 +191,7 @@ component PlaylistCard inherits Rectangle {
                 tint: Theme.text;
                 icon: Icons.more;
                 label: @tr("More actions");
-                tip: @tr("Rename, move or delete this playlist");
+                tip: root.more-tip;
                 opacity: root.hovered && !root.lifted ? 1 : 0;
                 clicked => {
                     root.menu(self.absolute-position.x, self.absolute-position.y + self.height + 4px);

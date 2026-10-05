@@ -99,6 +99,7 @@ export global Strings {
     out property <string> tab-photos: @tr("Photos");
     out property <string> tab-history: @tr("History");
     out property <string> tab-duplicates: @tr("Duplicates");
+    out property <string> tab-mixes: @tr("Mix lists");
     out property <string> tab-favorites: @tr("Favorites");
     out property <string> tab-search: @tr("Search");
     out property <string> tab-playlist: @tr("Playlist");
@@ -134,9 +135,6 @@ export global Strings {
     }
     public pure function added-to(name: string) -> string {
         return @tr("Added to “{}”", name);
-    }
-    public pure function mix-saved(name: string) -> string {
-        return @tr("Saved the playlist “{}”", name);
     }
     public pure function already-in(name: string) -> string {
         return @tr("Already in “{}”", name);

@@ -67,6 +67,8 @@ pub enum Target {
     Tree(PathBuf),
     /// A playlist in the sidebar.
     Playlist(i64),
+    /// A mix list suggestion on Home or on the mix list page, by its word.
+    Mix(String),
     /// The sidebar's "add a folder" button: the suggested folders it offered.
     AddFolder(Vec<PathBuf>),
     /// The folder button of the icon rail: the saved folders it listed.
@@ -276,6 +278,9 @@ impl App {
                 Target::Tree(self.with_home(|h| h.page_folders.get(first).map(|f| f.path.clone()))?)
             }
             MenuKind::Playlist => Target::Playlist(self.playlist_at(first)?),
+            MenuKind::Mix => {
+                Target::Mix(self.with_home(|h| h.mixes.get(first).map(|m| m.key.clone()))?)
+            }
             // The more button on a playlist's page.
             MenuKind::ThisPlaylist => match self.page {
                 Page::Playlist(id) => Target::Playlist(id),
@@ -332,6 +337,7 @@ impl App {
             | Target::EditStrip
             | Target::FavoriteScene { .. }
             | Target::Playlist(_)
+            | Target::Mix(_)
             | Target::BrowseTab(_)
             | Target::TabBar
             | Target::AddFolder(_)
@@ -548,6 +554,11 @@ impl App {
                 items
             }
             Target::Playlist(id) => self.playlist_menu_items(*id),
+            Target::Mix(_) => vec![
+                item(MenuAction::Play),
+                item(MenuAction::SaveMix),
+                after_line(MenuAction::DismissMix),
+            ],
             Target::Tree(_) => {
                 let Some(dir) = path else { return Vec::new() };
                 let mut items = vec![

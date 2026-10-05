@@ -840,6 +840,8 @@ impl App {
                         already as i32,
                         photos as i32,
                     ));
+                    // The playlist's count in the sidebar, and a mix list that was saved.
+                    self.refresh_history();
                 }
                 Done::Favorites { count } => {
                     self.photo_favorite.mark_stale();

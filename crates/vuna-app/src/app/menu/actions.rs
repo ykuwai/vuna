@@ -89,6 +89,11 @@ impl App {
         let ui = self.ui();
         let strings = ui.global::<Strings>();
         match (action, &target) {
+            (MenuAction::Play, Target::Mix(key)) => {
+                if let Some(at) = self.mix_position(key) {
+                    self.play_mix(at);
+                }
+            }
             (MenuAction::CopyPath, _) => {
                 if let Some(p) = path {
                     self.copy_path(&p);
@@ -528,6 +533,16 @@ impl App {
             (MenuAction::OpenPlaylist, _) => {
                 if let Some(id) = self.playlist_id(&target) {
                     self.show_page(Page::Playlist(id));
+                }
+            }
+            (MenuAction::SaveMix, Target::Mix(key)) => {
+                if let Some(at) = self.mix_position(key) {
+                    self.save_mix(at);
+                }
+            }
+            (MenuAction::DismissMix, Target::Mix(key)) => {
+                if let Some(at) = self.mix_position(key) {
+                    self.dismiss_mix(at);
                 }
             }
             (MenuAction::PlayAll, _) => {
