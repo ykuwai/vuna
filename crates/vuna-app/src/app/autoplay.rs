@@ -4,6 +4,7 @@
 //! video playing behind another tab moves on by itself as well.
 
 use super::App;
+use super::video_session::{EndAction, NextKind, end_action};
 use crate::folder;
 use crate::sync::MutexExt;
 use std::path::{Path, PathBuf};
@@ -43,23 +44,26 @@ impl App {
             if i == self.active && self.showing_home && !self.queue.is_empty() {
                 continue;
             }
-            // A video held at its end by a seek never ends by itself (D-160): if mpv ran off
-            // the end anyway it is put back, and neither the queue nor autoplay moves on.
-            if let Some(p) = self.tabs[i].player()
-                && p.end_hold_times().is_some()
-            {
-                if self.tabs[i].state.eof {
-                    p.recover_end_hold();
-                }
-                continue;
-            }
             if !self.tabs[i].take_ended() {
                 continue;
             }
-            if visible && !self.queue.is_empty() {
-                self.play_queued(0);
-            } else if self.autoplay_on() {
-                self.choose_next(i);
+            // A video held at its end by a seek never ends by itself (D-160): if mpv ran off
+            // the end anyway it is put back, and neither the queue nor autoplay moves on.
+            let held = super::endhold::recover_if_held(&self.tabs[i]);
+            // The tab's next video is looked for on a worker, so only whether to look is
+            // decided here.
+            let action = end_action(
+                self.autoplay_on(),
+                held,
+                self.tabs[i].sync.looping,
+                false,
+                visible && !self.queue.is_empty(),
+                NextKind::Video,
+            );
+            match action {
+                EndAction::Stay => {}
+                EndAction::GoQueued => self.play_queued(0),
+                EndAction::GoNext | EndAction::GoNextAndShow => self.choose_next(i),
             }
         }
         self.start_chosen();

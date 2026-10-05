@@ -102,7 +102,18 @@ impl App {
             return;
         }
         self.queue.drain(..i);
-        // Videos on a volume that is out are skipped, and stay queued for when it is back.
+        if let Some(next) = self.take_queued() {
+            if self.showing_home || !self.has_player() {
+                self.open_in_new_tab(&next);
+            } else {
+                self.open(&next);
+            }
+        }
+    }
+
+    /// Takes the first video of the queue that can be played. Videos on a volume that is out are
+    /// skipped, and stay queued for when it is back.
+    pub(super) fn take_queued(&mut self) -> Option<PathBuf> {
         let skipped = self
             .queue
             .iter()
@@ -118,13 +129,7 @@ impl App {
         for p in held.into_iter().rev() {
             self.queue.push_front(p);
         }
-        if let Some(next) = next {
-            if self.showing_home || !self.has_player() {
-                self.open_in_new_tab(&next);
-            } else {
-                self.open(&next);
-            }
-        }
+        next
     }
 
     /// Several files at once (a drop, a launch with arguments): the first plays, the rest are

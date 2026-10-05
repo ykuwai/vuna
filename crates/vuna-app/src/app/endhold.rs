@@ -5,6 +5,7 @@
 //! is held (D-131).
 
 use super::App;
+use super::video_session::{EndAction, NextKind, press_action, stops_at_end};
 use crate::Strings;
 use crate::feedback::Input;
 use slint::ComponentHandle;
@@ -30,6 +31,21 @@ pub(super) struct EndFront {
     pub has_next: bool,
     /// It plays in the photo overlay, not in a tab.
     pub overlay: bool,
+}
+
+/// Whether a seek holds the video of `tab` at its end (D-160). One that mpv ran off the end of
+/// anyway is put back, so neither the queue nor autoplay takes the end for a natural one.
+pub(super) fn recover_if_held(tab: &crate::tab::Tab) -> bool {
+    let Some(player) = tab.player() else {
+        return false;
+    };
+    if player.end_hold_times().is_none() {
+        return false;
+    }
+    if tab.state.eof {
+        player.recover_end_hold();
+    }
+    true
 }
 
 impl App {
@@ -85,11 +101,7 @@ impl App {
             }
             Press::Next => {
                 player.clear_end_hold();
-                if front.overlay {
-                    self.overlay_video_advance(true);
-                } else {
-                    self.advance_from_end();
-                }
+                self.advance_from_end(front.overlay);
                 self.sync_end_hint();
             }
         }
@@ -150,12 +162,29 @@ impl App {
         }
     }
 
-    /// The queue first, then the next video of the folder or playlist, like Shift+N.
-    fn advance_from_end(&mut self) {
-        if !self.queue.is_empty() {
-            self.play_queued(0);
+    /// What a press after the wait does: the queue first, then the next video of the folder or
+    /// playlist, or the next item of the viewer's sequence, like Shift+N (`press_action`).
+    fn advance_from_end(&mut self, overlay: bool) {
+        let queued = !self.queue.is_empty();
+        let next = if overlay {
+            self.overlay_next_kind()
+        } else if self.sibling_ends().1 {
+            NextKind::Video
         } else {
-            self.open_sibling(1);
+            NextKind::None
+        };
+        match (press_action(queued, next), overlay) {
+            (EndAction::Stay, _) => {}
+            (EndAction::GoQueued, true) => {
+                self.overlay_play_queued(true);
+            }
+            (EndAction::GoQueued, false) => self.play_queued(0),
+            (_, true) => {
+                self.overlay_video_advance(true);
+            }
+            (_, false) => {
+                self.open_sibling(1);
+            }
         }
     }
 
@@ -167,7 +196,7 @@ impl App {
         for tab in &self.tabs {
             if let Some(p) = tab.player() {
                 // A looping video runs into its end and starts over: nothing to hold.
-                p.set_stop_at_end(choice.holds() && !tab.sync.looping);
+                p.set_stop_at_end(stops_at_end(choice.holds(), false, tab.sync.looping));
             }
         }
         let mut text = slint::SharedString::default();

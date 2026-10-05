@@ -83,8 +83,9 @@ pub struct Tab {
     pub details_recorded: bool,
     /// The video has been put in the history (`vuna_core::watched`).
     pub in_history: bool,
-    /// The end of this file was already acted on (queue), until playback leaves the end.
-    pub end_handled: bool,
+    /// Whether the end of this file was already acted on (queue, autoplay), until playback leaves
+    /// the end.
+    pub end: crate::app::video_session::VideoSession,
     /// Opened in the background (D-058): the file is handed to mpv paused.
     pub open_paused: bool,
     /// Where a tab opened in the background waits, until mpv loads it (its resume point).
@@ -262,7 +263,7 @@ impl Tab {
             saved_while_paused: false,
             details_recorded: false,
             in_history: false,
-            end_handled: false,
+            end: Default::default(),
             open_paused: false,
             waiting_at: None,
             mpv_path: None,
@@ -545,9 +546,12 @@ impl Tab {
         if self.is_waking() || self.opening.is_some() {
             return false;
         }
-        let ended = self.state.eof && self.loaded && !self.end_handled && self.state_is_current();
-        self.end_handled = self.state.eof;
-        ended
+        // A tab shows its frames as soon as it has them: only the viewer's player waits for one.
+        self.end.observe(crate::app::video_session::EndView {
+            eof: self.state.eof,
+            state_current: self.loaded && self.state_is_current(),
+            frame_seen: true,
+        })
     }
 
     /// mpv's state is about the file this tab holds. Right after a new file is chosen in the

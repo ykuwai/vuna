@@ -48,6 +48,7 @@ mod slideshow;
 mod tabcard;
 mod tabs;
 pub(crate) mod tilefocus;
+pub(crate) mod video_session;
 mod viewer_video;
 
 pub use devices::ui_is_japanese;
