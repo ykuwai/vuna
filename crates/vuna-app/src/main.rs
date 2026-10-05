@@ -29,6 +29,7 @@ mod keys;
 mod marks;
 mod mcp_host;
 mod menubar;
+mod mixes;
 mod photo;
 mod png_cache;
 mod pointer;

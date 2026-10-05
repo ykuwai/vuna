@@ -35,6 +35,7 @@ impl App {
         };
         let tidy = self.tidy_folders();
         let scan_dir = self.photo_scan_dir.clone();
+        let mix_dismissed = self.prefs.borrow().mix_dismissed.clone();
         // A folder page that includes its subfolders reads the whole tree (D-132).
         let flat = matches!(&page, crate::home::Page::Folder(dir) if self.include_subfolders(dir));
         let scan_flat = self.photo_scan_flat.clone();
@@ -145,6 +146,20 @@ impl App {
                 keeps_list
             };
             notify::tick(&ui);
+            // Home is up; the suggestions follow, as they take a look at every known name.
+            if page == crate::home::Page::Home {
+                let hidden = crate::home::NotInterested::load(&lib);
+                let mixes = crate::mixes::build(&lib, &hidden, &opted, &mix_dismissed);
+                let mut home = slot.locked();
+                if !latest() {
+                    return;
+                }
+                home.mixes = mixes;
+                home.version += 1;
+                (pictures, lengths) = crate::folder::background::jobs(&home, false);
+                drop(home);
+                notify::tick(&ui);
+            }
             // The tree below the folder is read into the page as it is found, and what is to be
             // made of it (pictures, lengths, the photo scan) is worked out once it is in.
             if let crate::home::Page::Folder(dir) = &page
@@ -773,6 +788,7 @@ fn keep_flat_list(new: &mut crate::home::HomeData, old: &mut crate::home::HomeDa
 fn carry_home_lists(new: &mut crate::home::HomeData, old: &crate::home::HomeData) {
     if matches!(new.page, crate::home::Page::Folder(_)) {
         new.recent = old.recent.clone();
+        new.mixes = old.mixes.clone();
         new.folders = old.folders.clone();
     }
 }

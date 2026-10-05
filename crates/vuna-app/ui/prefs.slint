@@ -71,6 +71,15 @@ component ResetButton inherits PillButton {
     tip-key: KeyHints.zoom-reset;
 }
 
+// "Show them again" next to the words dismissed from Home's mix list suggestions.
+component MixResetButton inherits PillButton {
+    pill-height: 32px;
+    pad: 24px;
+    font-size: Theme.font-label;
+    strong-hover: true;
+    text: @tr("Suggest again");
+}
+
 component Heading inherits Text {
     color: Theme.text;
     font-size: Theme.font-lead;
@@ -520,6 +529,8 @@ export component Preferences inherits ModalSheet {
     callback toggle-tidy-folders;
     in property <bool> photo-names: false;
     callback toggle-photo-names;
+    in property <int> mix-dismissed;          // how many words were dismissed from Home's mix list suggestions
+    callback reset-mix-dismissed;
     in property <bool> photo-in-tab: false;
     callback set-photo-in-tab(bool);
     callback pick-accent(int);
@@ -849,6 +860,28 @@ export component Preferences inherits ModalSheet {
                                 toggled => {
                                     root.toggle-tidy-folders();
                                 }
+                            }
+
+                            Divider { }
+
+                            HorizontalLayout {
+                                spacing: Theme.gap-m;
+                                Heading {
+                                    horizontal-stretch: 1;
+                                    text: @tr("Mix list suggestions");
+                                    wrap: word-wrap;
+                                }
+                                MixResetButton {
+                                    enabled: root.mix-dismissed > 0;
+                                    clicked => {
+                                        root.reset-mix-dismissed();
+                                    }
+                                }
+                            }
+                            Note {
+                                text: root.mix-dismissed > 0
+                                    ? @tr("{} words are hidden from the mix list suggestions on Home. Showing them again lets vuna suggest them once more.", root.mix-dismissed)
+                                    : @tr("No word is hidden from the mix list suggestions on Home.");
                             }
                         }
 

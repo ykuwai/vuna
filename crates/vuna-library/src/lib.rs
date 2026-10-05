@@ -162,6 +162,7 @@ mod history;
 mod images;
 mod kinds;
 mod marks;
+pub mod mixes;
 mod paths;
 mod playlists;
 mod schema;

@@ -63,6 +63,7 @@ export component StartScreen inherits Rectangle {
     in property <[RecentItem]> recent;
     in property <[RecentItem]> next-up;       // Home: the next episode of each series being watched
     in property <[FolderSection]> folders;
+    in property <[FolderSection]> mixes;       // Home: videos that share a word in their names, offered as a playlist
     in property <[RecentItem]> page-videos;
     in property <[FolderTile]> page-folders;  // a folder page's subfolders
     in property <[Crumb]> page-crumbs;        // a folder page's breadcrumb
@@ -105,6 +106,9 @@ export component StartScreen inherits Rectangle {
     callback open-folder-video(int, int);     // section, index
     callback more-folder(int);
     callback hide-folder(int);
+    callback play-mix(int);
+    callback save-mix(int);
+    callback dismiss-mix(int);
     callback open-page-video(int);
     callback save-page-folder;
     callback clear-history;
@@ -363,6 +367,7 @@ export component StartScreen inherits Rectangle {
                     recent: root.recent;
                     next-up: root.next-up;
                     folders: root.folders;
+                    mixes: root.mixes;
                     suggested: root.suggested;
                     show-intro: root.show-intro;
                     open-file => {
@@ -403,6 +408,15 @@ export component StartScreen inherits Rectangle {
                     }
                     hide-folder(s) => {
                         root.hide-folder(s);
+                    }
+                    play-mix(i) => {
+                        root.play-mix(i);
+                    }
+                    save-mix(i) => {
+                        root.save-mix(i);
+                    }
+                    dismiss-mix(i) => {
+                        root.dismiss-mix(i);
                     }
                     item-menu(s, i, x, y) => {
                         root.item-menu(s, i, x, y);

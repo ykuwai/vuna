@@ -37,6 +37,8 @@ pub(super) fn apply_pending_scroll(app: &App) {
 struct Cards {
     recent: Vec<RecentItem>,
     next_up: Vec<RecentItem>,
+    /// Mix list suggestions, as sections: the word, the count and a few pictures.
+    mixes: Vec<crate::FolderSection>,
     folders: Vec<crate::FolderSection>,
     page_videos: Vec<RecentItem>,
     /// A folder page's videos marked not interested: the tail of the list (see
@@ -510,6 +512,21 @@ fn build_cards(
         .map(|e| card(images, e, e.folder.clone()))
         .collect();
     let videos_unit = strings.get_videos_unit();
+    let mixes: Vec<crate::FolderSection> = home
+        .mixes
+        .iter()
+        .map(|m| crate::FolderSection {
+            name: m.label.as_str().into(),
+            count: count_text(m.videos.len(), &videos_unit).into(),
+            items: ModelRc::new(VecModel::from(
+                m.samples
+                    .iter()
+                    .map(|e| card(images, e, String::new()))
+                    .collect::<Vec<_>>(),
+            )),
+            has_more: false,
+        })
+        .collect();
     let folders: Vec<crate::FolderSection> = home
         .folders
         .iter()
@@ -557,6 +574,7 @@ fn build_cards(
     Cards {
         recent,
         next_up,
+        mixes,
         folders,
         page_videos,
         page_hidden,
@@ -760,6 +778,7 @@ fn write_page_models(ui: &AppWindow, m: PageModels) {
     // Folder sections hold nested models, which don't compare by value: replace when the
     // section count or names change, or when thumbnails arrive (cheap: a few rows).
     ui.set_home_folders(ModelRc::new(VecModel::from(cards.folders)));
+    ui.set_home_mixes(ModelRc::new(VecModel::from(cards.mixes)));
     if ui.get_home_page() != identity.page {
         ui.set_home_page(identity.page);
     }
