@@ -7,7 +7,7 @@
 pub(crate) mod devices;
 mod home_page;
 mod panel;
-pub(crate) use panel::{chapter_items, settings_commands, settings_menu};
+pub(crate) use panel::{Marks, mark_rows, publish_scenes, settings_commands, settings_menu};
 pub(crate) mod photo_grid;
 pub(crate) mod return_focus;
 pub(crate) mod shuffle_fade;
@@ -419,17 +419,46 @@ mod tests {
     }
 
     #[test]
-    fn the_overlay_lists_chapters_to_seek_by() {
+    fn a_page_layers_chapter_list_is_the_one_a_tab_has() {
+        use std::sync::Arc;
+        use std::sync::atomic::AtomicBool;
+        i_slint_backend_testing::init_no_event_loop();
+        let ui = AppWindow::new().unwrap();
+        let tab = Tab::new_photo(1, ui.as_weak(), Arc::new(AtomicBool::new(false)));
         let markers = [marker(0.0, None, true), marker(30.0, Some(4), false)];
-        let labels = || vec!["a".to_string(), "b".to_string()];
-        let frames = vec![None, Some(slint::Image::default())];
-        let seek_only = chapter_items(&markers, labels(), Some(1), frames);
-        assert!(seek_only[1].current && !seek_only[0].current);
-        for row in &seek_only {
-            // A slot for the start frame, but nothing to rename, delete or move.
-            assert!(!row.editable && !row.removable && !row.movable && row.frame);
-        }
-        assert_eq!(seek_only[1].detail.as_str(), "0:30");
+        let labels = vec!["a".to_string(), "b".to_string()];
+        let scene = vuna_core::FavoriteScene {
+            id: 9,
+            media: vuna_core::MediaId::v1(1, 1),
+            time: 40.0,
+            title: None,
+            note: None,
+            created_at: 0,
+        };
+        let state = vuna_core::PlayerState {
+            position: 31.0,
+            ..Default::default()
+        };
+        let rows = mark_rows(
+            &Marks {
+                tab: &tab,
+                state: &state,
+                markers: &markers,
+                labels: &labels,
+                favorites: std::slice::from_ref(&scene),
+                view: crate::marks::MarksView::All,
+                sight: None,
+            },
+            "Scene",
+        );
+        // The chapters, and the favorite scene under the one it lies in.
+        assert_eq!(rows.len(), 3);
+        assert!(rows[1].current && !rows[0].current);
+        assert_eq!(rows[1].detail.as_str(), "0:30");
+        assert!(rows[2].favorite && rows[2].depth == 1 && rows[2].removable && rows[2].editable);
+        // A chapter the user made can be renamed, deleted and moved, as in a tab.
+        assert!(rows[1].editable && rows[1].removable && rows[1].movable);
+        assert!(rows.iter().all(|r| r.frame));
     }
 
     #[test]

@@ -21,7 +21,7 @@ fn sort_index(sort: FolderSort) -> i32 {
 /// The sort a row of the panel's sort menu puts a list in, given the one in effect (if it is a
 /// named one). A row of the order in effect turns it round, another starts its criterion the way
 /// it is first read; Shuffle is itself.
-fn sort_after_pick(current: Option<FolderSort>, picked: FolderSort) -> FolderSort {
+pub(super) fn sort_after_pick(current: Option<FolderSort>, picked: FolderSort) -> FolderSort {
     match (picked, current) {
         (FolderSort::Shuffle, _) => picked,
         (_, Some(current)) => FolderSort::after_click(current, picked),
@@ -170,7 +170,7 @@ impl App {
     }
 
     /// Drops the order the user dragged the folder's rows into.
-    fn clear_folder_order(&self, dir: &Path) {
+    pub(super) fn clear_folder_order(&self, dir: &Path) {
         if let Some(lib) = &self.library
             && let Err(e) = lib.set_folder_order(dir, &[])
         {

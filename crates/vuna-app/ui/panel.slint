@@ -7,6 +7,11 @@
 // Rows can be renamed in place (files, chapters, favorite scenes) and chapters and favorite
 // scenes can be deleted; a chapter can also be moved to where the video is. The panel's left
 // edge can be dragged to resize it.
+//
+// A video tab and a video or photo of a page (the photo viewer) both show this panel. The list of
+// a page holds photos and videos, and can be a long one: `files` is then only the rows in sight
+// and a few around them (`offset` is the place of the first in the whole list, `total` how long
+// that is) and the panel reports the rows in sight through `rows-moved`.
 
 import { Theme, Ease, WindowResize } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
@@ -84,6 +89,10 @@ export component SidePanel inherits Rectangle {
     in property <int> tab;                 // 0 = same folder, 1 = chapters and favorite scenes, 2 = queue
     in property <string> folder-name;
     in property <[PanelItem]> files;
+    // The place in the list of the first of `files`, and how many rows the list has when `files`
+    // holds only some of them (-1: all of them).
+    in property <int> offset;
+    in property <int> total: -1;
     // The list as it was before a shuffle. Its rows sit over the new order and fade out one
     // after another from the top, like dominoes; the panel empties it when they are gone.
     in-out property <[PanelItem]> ghost-rows;
@@ -91,6 +100,7 @@ export component SidePanel inherits Rectangle {
     in property <duration> ghost-each: 280ms;
     in property <duration> ghost-step: 28ms;
     in property <int> ghost-reach: 9;
+    in property <int> ghost-offset;
     property <bool> ghost-go;
     // Where the list was scrolled to, and its first row in sight, when the shuffle came.
     property <length> ghost-y;
@@ -129,6 +139,15 @@ export component SidePanel inherits Rectangle {
     // 3 a page that lists its subfolders too.
     in property <int> source;
     in property <int> sort;
+    // The list has photos in it, and videos: which criteria the order menu offers (the numbers
+    // are FolderSort in src/home.rs), and what the words say.
+    in property <[int]> sort-keys: [0, 1, 2, 3];
+    in property <bool> mixed;
+    // The list is a page's (the photo viewer's), not the folder of a video tab.
+    in property <bool> page-list;
+    // With no order of the user's and no sort, the list is in the order of the page it comes
+    // from (a viewer's list).
+    in property <bool> page-order;
     callback reorder(int, int, int);       // list (0 folder or playlist, 2 queue), from, to
     callback sort-pick(int);               // -1 back to the original order, else a named sort
     property <bool> sort-open;
@@ -141,13 +160,10 @@ export component SidePanel inherits Rectangle {
     in property <int> scenes-made;         // chapters the last scan of this session added (0 unknown)
     in property <int> scenes-outcome;      // the last scan of this video: 0 none yet, 1 did not finish, 2 found no changes
     in property <bool> resizing;           // the left edge is being dragged
-    // The chapters only to look at and to seek by (the photo viewer's overlay, for a video): no
-    // scene detection, no adding, and no second list of favorite scenes.
-    in property <bool> readonly;
     in property <int> edit-index: -1;      // row to start renaming (set from Rust)
-    // The chapter rows in sight (a row is 70 px and 2 px of spacing), for the start frames.
-    out property <int> first-row: max(0, Math.floor(-flick.content-y / 72px));
-    out property <int> last-row: max(0, Math.floor((-flick.content-y + flick.height) / 72px));
+    // The rows in sight, for the start frames and for the rows a long list builds.
+    out property <int> first-row: max(0, Math.floor(-flick.content-y / root.pitch));
+    out property <int> last-row: max(0, Math.floor((-flick.content-y + flick.height) / root.pitch));
     changed first-row => { root.rows-moved(); }
     changed last-row => { root.rows-moved(); }
     // Opening the list (or switching to it) asks for the frames too: a paused video brings no
@@ -203,6 +219,9 @@ export component SidePanel inherits Rectangle {
     callback menu(int, int, length, length);   // mode, index, x, y
 
     property <[PanelItem]> rows: root.tab == 0 ? root.files : root.tab == 1 ? root.chapters : root.queue;
+    // How many rows the list has, and the place of the first of those held in `rows`.
+    property <int> count: root.tab == 0 && root.total >= 0 ? root.total : root.rows.length;
+    property <int> base: root.tab == 0 ? root.offset : 0;
     // The chapters and the favorite scenes are one list of marks, with a start frame each.
     property <bool> marks: root.tab == 1;
     // A row is 76 px (marks 70) and 2 px of space.
@@ -210,6 +229,8 @@ export component SidePanel inherits Rectangle {
     // The drag in progress: which row, where it would land, the pointer's offset since the grip
     // was pressed and how far the list has scrolled by itself meanwhile.
     property <int> drag-from: -1;
+    // The row as it was when it was picked up (a long list may build other rows meanwhile).
+    property <PanelItem> drag-item;
     property <int> drag-to: -1;
     property <length> drag-dy;
     property <length> drag-auto;
@@ -231,7 +252,7 @@ export component SidePanel inherits Rectangle {
     }
     // The row the dragged one's middle is over.
     function landing() -> int {
-        return clamp(floor((root.drag-from * root.pitch + root.drag-dy + root.drag-auto + root.pitch / 2) / root.pitch), 0, root.rows.length - 1);
+        return clamp(floor((root.drag-from * root.pitch + root.drag-dy + root.drag-auto + root.pitch / 2) / root.pitch), 0, root.count - 1);
     }
 
     // A side panel next to the video (not over it), like YouTube's chapter panel. The parent
@@ -292,7 +313,7 @@ export component SidePanel inherits Rectangle {
             // here, above the rows that scroll.
             if root.tab == 0 && root.files.length > 1: RoundIconButton {
                 icon: Icons.sort;
-                tip: @tr("Change the order of the videos");
+                tip: root.mixed ? @tr("Change the order of the list") : @tr("Change the order of the videos");
                 tint: root.sort-open ? Theme.accent-ink : Theme.text-muted;
                 clicked => {
                     root.sort-open = !root.sort-open;
@@ -300,7 +321,7 @@ export component SidePanel inherits Rectangle {
             }
             if root.tab == 0 && root.files.length > 1: RoundIconButton {
                 icon: Icons.shuffle;
-                tip: @tr("Put the videos in a random order");
+                tip: root.mixed ? @tr("Put the list in a random order") : @tr("Put the videos in a random order");
                 tint: root.sort == 5 ? Theme.accent-ink : Theme.text-muted;
                 clicked => {
                     root.sort-open = false;
@@ -317,7 +338,7 @@ export component SidePanel inherits Rectangle {
             }
         }
         // What the list shows: both, the chapters only or the favorite scenes only.
-        if root.marks && !root.readonly: Rectangle {
+        if root.marks: Rectangle {
             height: 32px;
             border-radius: self.height / 2;
             background: Theme.well;
@@ -353,7 +374,7 @@ export component SidePanel inherits Rectangle {
         // Chapters: find scene changes, once per video (a scan replaces the chapters it found
         // and keeps the ones the user added, renamed or moved, but running it again would
         // still undo the tidying up). Disabled while it runs and after it has run.
-        if root.tab == 1 && root.marks-view != 2 && !root.readonly: detect := Rectangle {
+        if root.tab == 1 && root.marks-view != 2: detect := Rectangle {
             property <bool> idle: root.scene-status == "" && !root.scenes-done;
             property <bool> done: root.scene-status == "" && root.scenes-done;
             height: 36px;
@@ -397,14 +418,14 @@ export component SidePanel inherits Rectangle {
         }
         // A chapter or a favorite scene at the moment the video is at: chapters are what the
         // scene detection cannot always get right, and a favorite scene is a place to come back to.
-        if root.tab == 1 && root.marks-view != 2 && !root.readonly: PanelAction {
+        if root.tab == 1 && root.marks-view != 2: PanelAction {
             icon: Icons.add;
             text: @tr("Add a chapter where the video is now");
             clicked => {
                 root.add-here(1);
             }
         }
-        if root.tab == 1 && root.marks-view != 1 && !root.readonly: PanelAction {
+        if root.tab == 1 && root.marks-view != 1: PanelAction {
             icon: Icons.star-outline;
             text: @tr("Add this scene to the favorite scenes");
             clicked => {
@@ -415,13 +436,13 @@ export component SidePanel inherits Rectangle {
             // Wheel scrolling only: drag detection delays presses and swallows quick clicks.
             interactive: false;
             vertical-stretch: 1;
-            content-height: root.rows.length * root.pitch;
+            content-height: root.count * root.pitch;
             animate content-y { duration: root.smooth-scroll ? 200ms : 0ms; easing: Ease.standard; }
             // The rows sit at fixed places (a row and 2 px of space is one `pitch`), so that
             // while one is dragged the others can slide out of its way.
             list := Rectangle {
                 width: flick.width;
-                height: root.rows.length * root.pitch;
+                height: root.count * root.pitch;
                 // Where the dragged row will land.
                 if root.drag-from >= 0: Rectangle {
                     y: root.drag-to * root.pitch;
@@ -433,20 +454,21 @@ export component SidePanel inherits Rectangle {
                     border-color: Theme.accent-edge;
                 }
                 for item[i] in root.rows: PanelRow {
-                    property <int> slot: root.shown-at(i);
+                    property <int> n: root.base + i;
+                    property <int> slot: root.shown-at(self.n);
                     // The list the row belongs to and its number there (a mark says it itself).
                     property <int> list: root.marks ? item.list : root.tab;
-                    property <int> number: root.marks ? item.source : i;
+                    property <int> number: root.marks ? item.source : self.n;
                     y: self.slot * root.pitch;
                     x: root.marks ? item.depth * 20px : 0px;
                     animate y { duration: root.settling || WindowResize.active || root.drag-from < 0 ? 0ms : 200ms; easing: Ease.standard; }
                     width: parent.width - self.x;
-                    opacity: i == root.drag-from ? 0 : 1;
+                    opacity: self.n == root.drag-from ? 0 : 1;
                     item: item;
-                    index: i;
+                    index: self.n;
                     reorderable: !root.marks && !(root.source != 0 && root.sort >= 0);
-                    section: root.tab == 0 ? -10 : root.tab == 2 ? -12 : -11;
-                    request-edit: i == root.edit-index;
+                    section: root.tab == 0 ? (root.page-list ? -13 : -10) : root.tab == 2 ? -12 : -11;
+                    request-edit: self.n == root.edit-index;
                     clicked => {
                         root.pick(self.list, self.number);
                     }
@@ -466,8 +488,9 @@ export component SidePanel inherits Rectangle {
                         root.menu(self.list, self.number, x, y);
                     }
                     grip-begin => {
-                        root.drag-from = i;
-                        root.drag-to = i;
+                        root.drag-from = self.n;
+                        root.drag-item = item;
+                        root.drag-to = self.n;
                         root.drag-dy = 0px;
                         root.drag-auto = 0px;
                         root.settling = false;
@@ -485,10 +508,10 @@ export component SidePanel inherits Rectangle {
                     }
                 }
                 // The dragged row, lifted, following the pointer (drawn last, so above the rest).
-                if root.drag-from >= 0 && root.drag-from < root.rows.length: PanelRow {
+                if root.drag-from >= 0 && root.drag-from < root.count: PanelRow {
                     y: root.drag-from * root.pitch + root.drag-dy + root.drag-auto;
                     width: parent.width;
-                    item: root.rows[root.drag-from];
+                    item: root.drag-item;
                     index: root.drag-from;
                     reorderable: true;
                     lifted: true;
@@ -522,8 +545,8 @@ export component SidePanel inherits Rectangle {
             }
         }
         // While scenes are being found the list is empty only for now: it must not say so.
-        if root.tab != 2 && root.rows.length == 0 && !(root.tab == 1 && root.scene-status != "" && root.marks-view != 2): Text {
-            text: root.tab == 0 ? @tr("No other videos in this folder")
+        if root.tab != 2 && root.count == 0 && !(root.tab == 1 && root.scene-status != "" && root.marks-view != 2): Text {
+            text: root.tab == 0 ? (root.mixed ? @tr("Nothing else in this folder") : @tr("No other videos in this folder"))
                 : root.tab == 1 && root.marks-view == 2 ? @tr("No favorite scenes yet. Press B to add the scene you are watching.")
                 : root.tab == 1 && root.marks-view == 0 ? @tr("This video has no chapters or favorite scenes")
                 : @tr("This video has no chapters");
@@ -548,10 +571,10 @@ export component SidePanel inherits Rectangle {
             property <float> alpha: root.ghost-go ? 0 : 1;
             animate alpha {
                 duration: root.ghost-each;
-                delay: min(max(i - root.ghost-first, 0), root.ghost-reach) * root.ghost-step;
+                delay: min(max(root.ghost-offset + i - root.ghost-first, 0), root.ghost-reach) * root.ghost-step;
                 easing: ease-in-out;
             }
-            y: root.ghost-y + i * root.pitch;
+            y: root.ghost-y + (root.ghost-offset + i) * root.pitch;
             width: parent.width;
             height: root.pitch;
             background: Theme.surface;
@@ -561,7 +584,7 @@ export component SidePanel inherits Rectangle {
                 y: 0px;
                 width: parent.width;
                 item: old;
-                index: i;
+                index: root.ghost-offset + i;
                 inert: true;
                 section: 0;
             }
@@ -600,7 +623,7 @@ export component SidePanel inherits Rectangle {
             if root.source != 0 || root.sort == -1: CheckRow {
                 text: root.source == 1 ? @tr("Playlist order")
                     : root.source == 2 ? @tr("Order of the results")
-                    : root.source == 3 ? @tr("Order of the page")
+                    : root.source == 3 || root.page-order ? @tr("Order of the page")
                     : SortNames.label(-1);
                 selected: root.sort == -1;
                 clicked => {
@@ -611,7 +634,7 @@ export component SidePanel inherits Rectangle {
                 }
             }
             // The criteria of the folder page, each with the direction it runs.
-            for key in [0, 1, 2, 3]: CheckRow {
+            for key in root.sort-keys: CheckRow {
                 text: SortNames.order-label(SortNames.row-order(key, root.sort));
                 selected: SortNames.key-of(root.sort) == key;
                 icon: SortNames.key-of(root.sort) == key ? (SortNames.ascending(root.sort) ? Icons.move-up : Icons.move-down) : @image-url("");
@@ -620,7 +643,7 @@ export component SidePanel inherits Rectangle {
                     root.sort-pick(SortNames.row-order(key, root.sort));
                 }
             }
-            if root.source == 0 && root.sort == -1: Rectangle {
+            if root.source == 0 && root.sort == -1 && !root.page-order: Rectangle {
                 height: 9px;
                 Rectangle {
                     y: 4px;
@@ -628,7 +651,7 @@ export component SidePanel inherits Rectangle {
                     background: Theme.divider;
                 }
             }
-            if root.source == 0 && root.sort == -1: CheckRow {
+            if root.source == 0 && root.sort == -1 && !root.page-order: CheckRow {
                 text: @tr("Back to the original order");
                 clicked => {
                     root.sort-open = false;

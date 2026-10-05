@@ -4,9 +4,10 @@
 
 use super::geometry::{Direction, Frame, Mode, Rect, Size, View, detail_piece, texture_box};
 use super::load::{FailKind, Failure, Key, Output, Stamp, Task};
-use super::panel::PanelOrder;
+use super::panel::{PanelOrder, Source};
 use super::slideshow::{self, Readiness, SwitchFade};
 use super::{Clock, Engine, Lane, TEXTURE_EDGE, TEXTURE_PIXELS, Wake, preload_order, step};
+use crate::home::FolderSort;
 use slint::Image;
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -119,10 +120,16 @@ pub struct Session {
     /// The photos and videos of the folder in the order of the page they were opened from.
     pub list: Arc<Vec<PathBuf>>,
     pub index: usize,
-    /// The order the folder list put `list` in, and the page's own order that it replaced (kept
-    /// to give it back).
+    /// Whether the folder list has taken the order of `list` in hand, and the page's own order that
+    /// it replaced (kept to give it back).
     pub panel_order: PanelOrder,
     page_list: Option<Arc<Vec<PathBuf>>>,
+    /// Where an order given to `list` is remembered, once the list has been looked at (see
+    /// `viewer::panel::source_of`), the named sort it is in, and whether it is in an order the user
+    /// dragged it into.
+    pub panel_source: Option<Source>,
+    pub panel_sort: Option<FolderSort>,
+    pub panel_custom: bool,
     pub direction: Direction,
     pub view: View,
     /// The mode the user chose (whole picture or fill the window): every photo of this viewer
@@ -220,6 +227,9 @@ impl Session {
             index,
             panel_order: PanelOrder::Page,
             page_list: None,
+            panel_source: None,
+            panel_sort: None,
+            panel_custom: false,
             direction: Direction::Forward,
             view: View::default(),
             chosen: Mode::Fit,
@@ -342,9 +352,8 @@ impl Session {
             .and_then(|p| self.stamps.get(p).copied().flatten());
     }
 
-    /// The folder list changed the order of the photos: `list` holds the same photos, in the
-    /// order `order`, and the photo on screen stays the one on screen (it is not asked for
-    /// again).
+    /// The folder list changed the order of the items: `list` holds the same ones, in the new
+    /// order, and the one on screen stays the one on screen (it is not asked for again).
     pub fn reorder(&mut self, list: Vec<PathBuf>, order: PanelOrder) {
         let current = self.path().map(Path::to_path_buf);
         if self.page_list.is_none() {
@@ -1488,17 +1497,17 @@ mod tests {
 
     #[test]
     fn a_new_order_keeps_the_photo_on_screen_and_the_page_order_for_later() {
-        use crate::viewer::panel::{PanelOrder, SortBy};
+        use crate::viewer::panel::PanelOrder;
         let now = Instant::now();
         let mut s = session(5, 1);
         let shown = s.path().unwrap().to_path_buf();
         let mut backwards = list(5);
         backwards.reverse();
-        s.reorder(backwards.clone(), PanelOrder::Sorted(SortBy::Name, true));
+        s.reorder(backwards.clone(), PanelOrder::Arranged);
         assert_eq!(s.path(), Some(shown.as_path()));
         assert_eq!(s.index, 3);
         assert_eq!(*s.list, backwards);
-        assert_eq!(s.panel_order, PanelOrder::Sorted(SortBy::Name, true));
+        assert_eq!(s.panel_order, PanelOrder::Arranged);
         // Next and previous follow the new order.
         assert!(s.go_by(1, now, SwitchFade::default()));
         assert_eq!(s.path(), Some(Path::new("/p/000.jpg")));
@@ -1509,6 +1518,46 @@ mod tests {
         // A second reorder does not take the reordered list for the page's.
         s.reorder(list(5), PanelOrder::Page);
         assert_eq!(s.page_order().unwrap()[0], PathBuf::from("/p/000.jpg"));
+    }
+
+    /// A row dragged in the panel: the item on screen stays, next and previous follow the new
+    /// order, and a copy the editor saves lands right after the item on screen without undoing it.
+    #[test]
+    fn a_dragged_order_is_what_next_previous_and_a_new_copy_follow() {
+        use crate::viewer::panel::{PanelOrder, dragged};
+        let now = Instant::now();
+        let mut s = session(5, 2);
+        // 000 001 002 003 004: the first one is dropped after the one on screen.
+        let moved = dragged(&s.list, 0, 3).unwrap();
+        s.reorder(moved, PanelOrder::Arranged);
+        s.panel_custom = true;
+        let order: Vec<_> = s.list.iter().map(|p| p.display().to_string()).collect();
+        assert_eq!(
+            order,
+            [
+                "/p/001.jpg",
+                "/p/002.jpg",
+                "/p/003.jpg",
+                "/p/000.jpg",
+                "/p/004.jpg"
+            ]
+        );
+        assert_eq!(s.path(), Some(Path::new("/p/002.jpg")));
+        assert!(s.go_by(1, now, SwitchFade::default()));
+        assert_eq!(s.path(), Some(Path::new("/p/003.jpg")));
+        assert!(s.go_by(1, now, SwitchFade::default()));
+        assert_eq!(s.path(), Some(Path::new("/p/000.jpg")));
+        assert!(s.go_by(-3, now, SwitchFade::default()));
+        assert_eq!(s.path(), Some(Path::new("/p/001.jpg")));
+        // A copy that was not in the list goes right after the item on screen, in the dragged
+        // order, which stays as it is.
+        assert!(s.adopt(Path::new("/p/001-copy.jpg"), now));
+        assert_eq!(s.index, 1);
+        assert_eq!(s.list[1], PathBuf::from("/p/001-copy.jpg"));
+        assert_eq!(s.list[0], PathBuf::from("/p/001.jpg"));
+        assert_eq!(s.list[3], PathBuf::from("/p/003.jpg"));
+        assert_eq!(s.panel_order, PanelOrder::Arranged);
+        assert!(s.panel_custom);
     }
 
     #[test]

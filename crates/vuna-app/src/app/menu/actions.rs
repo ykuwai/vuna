@@ -670,6 +670,7 @@ impl App {
     /// share one panel list, which shows both if it was leaving out the kind asked for.
     pub fn edit_panel_row(&self, list: PanelList, row: usize) {
         let ui = self.ui();
+        let video = ui.global::<crate::VideoView>();
         let (tab, row) = match list {
             PanelList::Chapters | PanelList::FavoriteScenes => {
                 let kind = if list == PanelList::Chapters {
@@ -684,11 +685,11 @@ impl App {
                     .iter()
                     .map(|f| f.time)
                     .collect();
-                let mut view = MarksView::from_i32(ui.get_panel_marks_view());
+                let mut view = MarksView::from_i32(video.get_marks_view());
                 let mut rows = marks::rows(&chapters, &scenes, view);
                 if marks::position(&rows, kind, row).is_none() {
                     view = MarksView::All;
-                    ui.set_panel_marks_view(view.to_i32());
+                    video.set_marks_view(view.to_i32());
                     rows = marks::rows(&chapters, &scenes, view);
                 }
                 (
@@ -698,14 +699,21 @@ impl App {
             }
             _ => (list, row),
         };
-        ui.set_panel_tab(tab.to_i32());
-        ui.set_panel_open(true);
-        ui.set_panel_edit_index(row as i32);
+        if self.overlay_video_live() {
+            // The list beside a video that plays over a page.
+            video.set_panel_tab(tab.to_i32());
+            ui.global::<crate::PhotoInfoState>().set_open(false);
+            ui.global::<crate::PhotoState>().set_panel_open(true);
+        } else {
+            ui.set_panel_tab(tab.to_i32());
+            ui.set_panel_open(true);
+        }
+        video.set_edit_index(row as i32);
         // Back to "none" so the next request triggers again.
         let weak = ui.as_weak();
         slint::Timer::single_shot(Duration::from_millis(400), move || {
             if let Some(ui) = weak.upgrade() {
-                ui.set_panel_edit_index(-1);
+                ui.global::<crate::VideoView>().set_edit_index(-1);
             }
         });
     }

@@ -171,21 +171,6 @@ impl App {
         });
     }
 
-    /// What the chapter panel's scene button says while a scan runs ("" otherwise): how far it
-    /// has read. No count: the chapters are decided and saved only once the file is read through.
-    pub fn scene_status(&self, scanning_word: &str) -> String {
-        let tab = self.video();
-        match crate::tab::scene_label(
-            tab.scenes.as_ref().map(|s| s.progress),
-            tab.scenes_outcome,
-            tab.scenes_done,
-            tab.scenes_made,
-        ) {
-            crate::tab::SceneLabel::Scanning { percent } => format!("{scanning_word} {percent}%"),
-            _ => String::new(),
-        }
-    }
-
     /// Adds a chapter at `time` (the user's own, so a new scene scan keeps it) and returns its
     /// row in the chapter list, so the caller can open the panel with that row being renamed.
     /// Within a second of the start the chapter is the first one, which every video with

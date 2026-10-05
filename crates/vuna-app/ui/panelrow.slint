@@ -26,6 +26,7 @@ export struct PanelItem {
     list: int,        // chapter list rows: 1 a chapter, 3 a favorite scene (see PanelList)
     source: int,      // chapter list rows: the row's number in its own list
     depth: int,       // chapter list rows: 1 for a favorite scene under its chapter
+    photo: bool,      // a still picture of the page's list (its `detail` is the format): no highlights
 }
 
 export component PanelRow inherits Rectangle {
@@ -84,7 +85,7 @@ export component PanelRow inherits Rectangle {
     }
     gate := PreviewGate {
         hovered: root.hovered;
-        blocked: !root.item.has-thumb || root.editing || ta.pressed || root.inert;
+        blocked: !root.item.has-thumb || root.editing || ta.pressed || root.inert || root.item.photo || root.section == -13;
         delay: Theme.highlight-delay;
         ask => {
             PreviewState.start-highlights(root.section, root.index, 108px, 61px);
@@ -234,8 +235,10 @@ export component PanelRow inherits Rectangle {
             border-radius: Theme.radius-small;
             ring-width: root.item.current ? 2px : 0px;
             picture: root.item.thumb;
-            has-picture: true;
-            highlights: true;
+            has-picture: root.item.thumb.width > 0;
+            placeholder-icon: root.item.photo ? Icons.image : Icons.movie;
+            placeholder-size: 24px;
+            highlights: !root.item.photo;
             highlighting: root.previewing && root.hovered;
             bar-height: 3px;
             progress: root.item.progress;

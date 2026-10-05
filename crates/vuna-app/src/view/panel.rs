@@ -8,13 +8,15 @@ use crate::chapter_thumbs::Wanted;
 use crate::codes::{PanelList, SettingsPage};
 use crate::marks::{self, MarkKind, MarkRow, MarksView};
 use crate::sync::MutexExt;
-use crate::tab::{ListSource, Marker};
+use crate::tab::{ListSource, Marker, Tab};
 use crate::{AppWindow, MenuItem, PanelItem, RecentItem, Strings};
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
 use std::hash::Hash;
 use std::path::PathBuf;
 use vuna_core::command::SPEED_STEPS;
-use vuna_core::{Clock, PlayerCommand, PlayerState, Track, TrackKind, TrackSelection};
+use vuna_core::{
+    Clock, FavoriteScene, PlayerCommand, PlayerState, Track, TrackKind, TrackSelection,
+};
 
 /// Side panel: the folder's files and the queue, and the panel's title and switches.
 pub(super) fn sync_side_panel(app: &App, ui: &AppWindow) {
@@ -106,6 +108,11 @@ pub(super) fn sync_side_panel(app: &App, ui: &AppWindow) {
         {
             ui.set_panel_open(false);
         }
+        // A page's list (the photo viewer's) shows the same queue.
+        let page = ui.global::<crate::PhotoState>();
+        set_rows(page.get_panel_queue(), queued.clone(), |m| {
+            page.set_panel_queue(m)
+        });
         set_model(
             ui,
             AppWindow::get_panel_queue,
@@ -164,16 +171,14 @@ pub(super) fn sync_side_panel(app: &App, ui: &AppWindow) {
     }
 }
 
-/// The row of chapter `i` of the list. `own` is the player's own list, whose rows may be
-/// renamed, deleted and moved; the overlay's only seeks. Both have a slot for the chapter's
-/// start frame.
+/// The row of chapter `i` of the list: it can be renamed, deleted and moved when it is the
+/// user's own, and has a slot for the chapter's start frame.
 fn chapter_item(
     m: &Marker,
     label: &str,
     i: usize,
     playing_at: Option<usize>,
     frame: Option<slint::Image>,
-    own: bool,
 ) -> PanelItem {
     PanelItem {
         // The first chapter has no row of its own until it is named.
@@ -186,34 +191,15 @@ fn chapter_item(
         title: label.into(),
         detail: Clock(m.time).to_string().into(),
         current: Some(i) == playing_at,
-        editable: own && m.editable(),
-        removable: own && m.bookmark.is_some() && i > 0,
-        movable: own && m.bookmark.is_some() && i > 0,
+        editable: m.editable(),
+        removable: m.bookmark.is_some() && i > 0,
+        movable: m.bookmark.is_some() && i > 0,
         frame: true,
         thumb: frame.unwrap_or_default(),
         list: PanelList::Chapters.to_i32(),
         source: i as i32,
         ..PanelItem::default()
     }
-}
-
-/// The chapter rows of the overlay's list: seek only, with the start frames made so far.
-pub(crate) fn chapter_items(
-    markers: &[Marker],
-    labels: Vec<String>,
-    playing_at: Option<usize>,
-    frames: Vec<Option<slint::Image>>,
-) -> Vec<PanelItem> {
-    let mut frames = frames.into_iter();
-    markers
-        .iter()
-        .zip(labels)
-        .enumerate()
-        .map(|(i, (m, label))| {
-            let frame = frames.next().flatten();
-            chapter_item(m, &label, i, playing_at, frame, false)
-        })
-        .collect()
 }
 
 /// A shuffle asked of the panel ends in a list of the same videos in another order. The rows
@@ -247,30 +233,33 @@ fn fade_shuffled_rows(app: &App, ui: &AppWindow, items: &[PanelItem]) {
 /// worker) and still be shown as a fade.
 const SHUFFLE_CUE_LIFE: std::time::Duration = std::time::Duration::from_secs(3);
 
-/// Side panel: the chapter list (with the start frames made in the background) and the scene
-/// scan's progress.
-pub(super) fn sync_chapters(
-    app: &App,
-    ui: &AppWindow,
-    st: &PlayerState,
-    strings: &Strings<'_>,
-    markers: &[Marker],
-    labels: Vec<String>,
-    // The rows go to the chapter list of the video in front, which is the tab's unless a page
-    // layer plays one.
-    publish: bool,
-) {
-    // One list: the chapters, each with the favorite scenes in its range under it. Start frames
-    // are made in the background for `wanted` (the chapters, then the favorite scenes), the rows
-    // on screen first, only while the list is open.
-    let favorites = &app.tab().favorite_scenes;
+/// What the chapter list is made of: the video, and what the player and the library say of it.
+pub(crate) struct Marks<'a> {
+    pub tab: &'a Tab,
+    /// What the player says of the video on screen (empty for a moment after a new one is chosen).
+    pub state: &'a PlayerState,
+    pub markers: &'a [Marker],
+    pub labels: &'a [String],
+    pub favorites: &'a [FavoriteScene],
+    /// What the list shows: both kinds, the chapters only or the favorite scenes only.
+    pub view: MarksView,
+    /// The rows in sight (the first and the last) while the list is on screen; `None` while it is
+    /// not, when no start frames are made.
+    pub sight: Option<(usize, usize)>,
+}
+
+/// The rows of the chapter list: the chapters, each with the favorite scenes in its range under it.
+/// Start frames are made in the background for the chapters and then the favorite scenes, the rows
+/// in sight first, only while the list is on screen.
+pub(crate) fn mark_rows(m: &Marks<'_>, favorite_word: &str) -> Vec<PanelItem> {
+    let (markers, favorites, st) = (m.markers, m.favorites, m.state);
     // A chapter's frame is taken from within its range, which ends where the next one starts.
     let duration = Some(st.duration()).filter(|d| *d > 0.0);
     let wanted: Vec<Wanted> = markers
         .iter()
         .enumerate()
-        .map(|(i, m)| Wanted {
-            time: m.time,
+        .map(|(i, mk)| Wanted {
+            time: mk.time,
             chapter: Some(markers.get(i + 1).map(|next| next.time).or(duration)),
         })
         .chain(favorites.iter().map(|f| Wanted {
@@ -278,21 +267,17 @@ pub(super) fn sync_chapters(
             chapter: None,
         }))
         .collect();
-    let chapter_times: Vec<f64> = markers.iter().map(|m| m.time).collect();
+    let chapter_times: Vec<f64> = markers.iter().map(|mk| mk.time).collect();
     let favorite_times: Vec<f64> = favorites.iter().map(|f| f.time).collect();
-    let view = MarksView::from_i32(ui.get_panel_marks_view());
-    let rows = marks::rows(&chapter_times, &favorite_times, view);
+    let rows = marks::rows(&chapter_times, &favorite_times, m.view);
     let time_index = |row: &MarkRow| match row.kind {
         MarkKind::Chapter => row.index,
         MarkKind::Favorite => markers.len() + row.index,
     };
-    let listed = ui.get_panel_open()
-        && PanelList::from_i32(ui.get_panel_tab()) == Some(PanelList::Chapters)
-        && !app.showing_home;
-    let order = listed.then(|| {
+    let order = m.sight.map(|(first, last)| {
         let len = rows.len();
-        let first = (ui.get_panel_first_row().max(0) as usize).min(len);
-        let last = (ui.get_panel_last_row().max(0) as usize).min(len.saturating_sub(1));
+        let first = first.min(len);
+        let last = last.min(len.saturating_sub(1));
         // The rows in sight, then the rest downwards, then what lies above, then what the
         // view leaves out.
         let shown: Vec<usize> = (first..=last.max(first))
@@ -304,16 +289,14 @@ pub(super) fn sync_chapters(
         let hidden = (0..wanted.len()).filter(|i| !shown.contains(i));
         shown.iter().copied().chain(hidden).collect::<Vec<usize>>()
     });
-    let mut frames = app.tab().chapter_frames(&wanted, order.as_deref());
+    let mut frames = m.tab.chapter_frames(&wanted, order.as_deref());
     let favorite_frames = frames.split_off(markers.len().min(frames.len()));
     let playing_at = current_marker(markers, st.position);
     // The scene the video is at (within a couple of seconds after it) is the one playing.
     let playing_favorite = favorites
         .iter()
         .rposition(|f| f.time <= st.position + 1e-3 && st.position - f.time < 2.0);
-    let favorite_word = strings.get_favorite_scene();
-    let items: Vec<PanelItem> = rows
-        .iter()
+    rows.iter()
         .map(|row| {
             let i = row.index;
             let depth = i32::from(row.depth);
@@ -322,7 +305,7 @@ pub(super) fn sync_chapters(
                     let frame = frames.get(i).cloned().flatten();
                     PanelItem {
                         depth,
-                        ..chapter_item(&markers[i], &labels[i], i, playing_at, frame, true)
+                        ..chapter_item(&markers[i], &m.labels[i], i, playing_at, frame)
                     }
                 }
                 MarkKind::Favorite => {
@@ -331,7 +314,7 @@ pub(super) fn sync_chapters(
                         id: f.id.to_string().into(),
                         title: vuna_core::names::display_title(
                             f.title.as_deref(),
-                            &favorite_word,
+                            favorite_word,
                             i + 1,
                         )
                         .into(),
@@ -354,20 +337,67 @@ pub(super) fn sync_chapters(
                 }
             }
         })
-        .collect();
-    if publish {
-        let video = ui.global::<crate::VideoView>();
-        set_rows(video.get_chapters(), items, |m| video.set_chapters(m));
-    }
+        .collect()
+}
 
-    // Scene scan progress in the chapter panel
-    let status = app.scene_status(&strings.get_scanning());
-    if ui.get_scene_status() != status.as_str() {
-        ui.set_scene_status(status.into());
+/// The scene scan of the video in the chapter panel: its progress, and how the last one ended.
+pub(crate) fn publish_scenes(video: &crate::VideoView<'_>, tab: &Tab, scanning_word: &str) {
+    let status = match crate::tab::scene_label(
+        tab.scenes.as_ref().map(|s| s.progress),
+        tab.scenes_outcome,
+        tab.scenes_done,
+        tab.scenes_made,
+    ) {
+        crate::tab::SceneLabel::Scanning { percent } => format!("{scanning_word} {percent}%"),
+        _ => String::new(),
+    };
+    if video.get_scene_status() != status.as_str() {
+        video.set_scene_status(status.into());
     }
-    ui.set_scenes_done(app.tab().scenes_done);
-    ui.set_scenes_outcome(app.tab().scenes_outcome as i32);
-    ui.set_scenes_made(app.tab().scenes_made.map_or(0, |n| n as i32));
+    video.set_scenes_done(tab.scenes_done);
+    video.set_scenes_outcome(tab.scenes_outcome as i32);
+    video.set_scenes_made(tab.scenes_made.map_or(0, |n| n as i32));
+}
+
+/// Side panel: the chapter list of the tab in front.
+pub(super) fn sync_chapters(
+    app: &App,
+    ui: &AppWindow,
+    st: &PlayerState,
+    strings: &Strings<'_>,
+    markers: &[Marker],
+    labels: Vec<String>,
+    // The rows go to the chapter list of the video in front, which is the tab's unless a page
+    // layer plays one (then it publishes its own, see `App::overlay_video_sync`).
+    publish: bool,
+) {
+    if !publish {
+        return;
+    }
+    let tab = app.tab();
+    let video = ui.global::<crate::VideoView>();
+    let listed = ui.get_panel_open()
+        && PanelList::from_i32(ui.get_panel_tab()) == Some(PanelList::Chapters)
+        && !app.showing_home;
+    let rows = mark_rows(
+        &Marks {
+            tab,
+            state: st,
+            markers,
+            labels: &labels,
+            favorites: &tab.favorite_scenes,
+            view: MarksView::from_i32(video.get_marks_view()),
+            sight: listed.then(|| {
+                (
+                    ui.get_panel_first_row().max(0) as usize,
+                    ui.get_panel_last_row().max(0) as usize,
+                )
+            }),
+        },
+        &strings.get_favorite_scene(),
+    );
+    set_rows(video.get_chapters(), rows, |m| video.set_chapters(m));
+    publish_scenes(&video, tab, &strings.get_scanning());
 }
 
 /// What the settings menu lists: the speeds, the audio tracks and the subtitle choices, each

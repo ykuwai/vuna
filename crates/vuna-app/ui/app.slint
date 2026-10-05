@@ -36,7 +36,7 @@ import { TabCard, TabCardLayer } from "tabcard.slint";
 import { DupeState, DupeGroupItem, DupeCopyItem } from "duplicates.slint";
 import { DropOverlay } from "dropoverlay.slint";
 import { Toasts } from "toasts.slint";
-import { PhotoViewer, PhotoState, PhotoRow } from "photoview.slint";
+import { PhotoViewer, PhotoState } from "photoview.slint";
 import { PhotoEditState } from "photoedit.slint";
 import { PhotoExportSheet, PhotoExportState } from "photoexport.slint";
 import { ScrollKeys } from "scrollkeys.slint";
@@ -48,7 +48,7 @@ import "../../../assets/fonts/Inter-Medium.ttf";
 import "../../../assets/fonts/Inter-SemiBold.ttf";
 import "../../../assets/fonts/Inter-Bold.ttf";
 
-export { AppMenuRow, DupeState, DupeGroupItem, DupeCopyItem, ClickIntent, ListFocus, TabCard, Theme, WindowResize, Segment, Icons, PanelItem, MenuItem, ContextItem, RecentItem, TabItem, TabDrag, AccentChoice, FolderSection, SidebarDevice, SidebarFolder, SidebarPlaylist, PreviewState, VideoDrag, CardEdit, FolderTile, Crumb, PhotoSlot, PlaylistTile, PaletteState, PaletteRow, ScrollKeys, TipState, KeyHints, ShortcutState, ShortcutRow, SuggestItem, FilterState, FolderOpt, Strings, MenuStrings, PhotoState, PhotoRow }
+export { AppMenuRow, DupeState, DupeGroupItem, DupeCopyItem, ClickIntent, ListFocus, TabCard, Theme, WindowResize, Segment, Icons, PanelItem, MenuItem, ContextItem, RecentItem, TabItem, TabDrag, AccentChoice, FolderSection, SidebarDevice, SidebarFolder, SidebarPlaylist, PreviewState, VideoDrag, CardEdit, FolderTile, Crumb, PhotoSlot, PlaylistTile, PaletteState, PaletteRow, ScrollKeys, TipState, KeyHints, ShortcutState, ShortcutRow, SuggestItem, FilterState, FolderOpt, Strings, MenuStrings, PhotoState }
 import { Features } from "features.slint";
 export { Features } from "features.slint";
 export { VideoView, VideoActions } from "videoview.slint";
@@ -158,8 +158,6 @@ export component AppWindow inherits Window {
     // list should scroll to it again (the video or the list changed).
     in property <int> panel-current: -1;
     in property <int> panel-reveal;
-    // What the chapter list shows: 0 chapters with their favorite scenes, 1 chapters, 2 favorite scenes.
-    in-out property <int> panel-marks-view;
     callback panel-marks-view-changed;
     // The chapter rows in sight (for making their start frames first).
     out property <int> panel-first-row: side-panel.first-row;
@@ -345,7 +343,7 @@ export component AppWindow inherits Window {
     // After a window state change the system may have moved the focus away and back: the keys
     // go to the player again, unless a text field or a menu is in use.
     public function refocus-keys() {
-        if !titlebar.search-active && !PaletteState.open && CardEdit.path == "" && root.panel-edit-index < 0 && !FilterState.open && !FilterState.sort-open && !FilterState.folder-sort-open && !root.menu-open && !VideoView.settings-open {
+        if !titlebar.search-active && !PaletteState.open && CardEdit.path == "" && VideoView.edit-index < 0 && !FilterState.open && !FilterState.sort-open && !FilterState.folder-sort-open && !root.menu-open && !VideoView.settings-open {
             keys.focus();
         }
     }
@@ -532,17 +530,11 @@ export component AppWindow inherits Window {
     }
     callback menu-activate(string, int);
     callback menu-text(string);
-    // Chapter panel row to put into rename mode (-1 none)
-    in property <int> panel-edit-index: -1;
     callback panel-rename(int, string, string);   // mode, row id, name
     callback panel-remove <=> side-panel.remove;
     callback panel-move <=> side-panel.move-here;   // chapter row id
     callback panel-add <=> side-panel.add-here;     // list (1 chapters, 3 favorite scenes)
     callback detect-scenes <=> side-panel.detect-scenes;
-    in property <string> scene-status;
-    in property <bool> scenes-done;   // scene detection already ran on the visible video
-    in property <int> scenes-outcome; // 0 none yet, 1 the last scan did not finish, 2 it found no changes
-    in property <int> scenes-made; // chapters the last scan of this session added, 0 when unknown
     callback tab-activate(int);             // by tab id
     callback tab-close(int);                // by tab id
     callback tab-mute(int);                 // by tab id: the speaker mark of a playing tab
@@ -954,11 +946,11 @@ export component AppWindow inherits Window {
         height: root.height - root.top-inset;
         open: root.panel-open && root.has-media && !root.photo-mode;
         tab: root.panel-tab;
-        scene-status: root.scene-status;
-        scenes-done: root.scenes-done;
-        scenes-outcome: root.scenes-outcome;
-        scenes-made: root.scenes-made;
-        edit-index: root.panel-edit-index;
+        scene-status: VideoView.scene-status;
+        scenes-done: VideoView.scenes-done;
+        scenes-outcome: VideoView.scenes-outcome;
+        scenes-made: VideoView.scenes-made;
+        edit-index: VideoView.edit-index;
         resizing: root.panel-resizing;
         resize(x) => {
             root.panel-resizing = true;
@@ -992,10 +984,10 @@ export component AppWindow inherits Window {
         current-row: root.panel-current;
         reveal: root.panel-reveal;
         chapters: VideoView.chapters;
-        marks-view: root.panel-marks-view;
+        marks-view: VideoView.marks-view;
         queue: root.panel-queue;
         marks-view-picked(view) => {
-            root.panel-marks-view = view;
+            VideoView.marks-view = view;
             root.panel-marks-view-changed();
             keys.focus();
         }

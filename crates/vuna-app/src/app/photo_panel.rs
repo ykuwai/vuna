@@ -1,42 +1,51 @@
-//! The photo viewer's list of the folder's photos (the folder button of the bar): the rows or
-//! tiles of the list in the viewer's own order, the thumbnails of the ones in sight, the header's
-//! choices (order, shuffle, names or tiles, tile size) and the clicks on it. Which to build, in
-//! what order to ask for thumbnails, how the tiles are laid out and how the photos are ordered is
+//! The list beside the photo viewer (the folder button of the bar): the same panel a video tab has
+//! (`ui/panel.slint`), over the viewer's own list of photos and videos. This file feeds it the rows
+//! of the list, the thumbnails of the ones in sight, the header's order and shuffle, and takes
+//! the clicks, the drags and the renames of its rows. Which rows to build, in what order to ask
+//! for thumbnails, where an order is remembered and what the order menu offers is
 //! `viewer::panel` (pure).
 //!
-//! The list is the viewer's session (`list` and `index`): one list for the overlay and for a
-//! photo tab alike, which is the page's order for a photo opened from a page until the panel
-//! orders it otherwise. The order the panel was last given is remembered for every folder
-//! (`Prefs::photo_panel`) and put on the viewer in front while the panel is open (on opening it
-//! and on every change), so the arrow keys follow what the list shows. Closing the panel leaves
-//! the order as it is, and a viewer opened later keeps the page's order until the panel is
-//! opened on it. It never touches the page behind. The window
-//! builds only the rows in sight and a few around them, so a folder of thousands costs the same
-//! as one of a few. The thumbnails are small ones of their own, made by a `PhotoThumbs` of the
-//! panel's own so that the folder page under an overlay keeps its queue, and kept in a bounded
-//! LRU.
+//! The list is the viewer's session (`list` and `index`): one list for the overlay and for a photo
+//! tab alike, which is the page's order for an item opened from a page until the panel puts it in
+//! the order remembered for its folder (on opening it). The order is remembered the way a video
+//! tab's panel does (D-060): a named sort per folder (`Prefs::panel_sorts`) and the order the user
+//! dragged the rows into in the library (`folder_order`), which a video tab's panel reads too (it
+//! lists the videos in it). A list that is not a whole folder's (the favorites, a search, several
+//! folders) keeps an order given here for the viewer only, and a playlist is never written to.
+//! Next, previous and a slideshow follow the order the list shows, which is the session's list.
+//! It never touches the page behind. The window builds only the rows in sight and a few around
+//! them, so a folder of thousands costs the same as one of a few. The photos' thumbnails are small
+//! ones of their own, made by a `PhotoThumbs` of the panel's own so that the folder page under an
+//! overlay keeps its queue, and kept in a bounded LRU; a video's come from the side panel's pictures
+//! (`sibling_thumbs`).
 
 use super::*;
-use crate::folder::{canonical, file_name};
+use crate::codes::PanelList;
+use crate::folder::{KnownLengths, canonical, file_name, stem_title};
+use crate::home::{FolderSort, NotInterested, SortKey};
 use crate::photo::thumbs::{Delivery, Lru, PhotoThumbs, Request};
-use crate::shuffle::{Rng, Shuffles};
-use crate::viewer::panel::{self, Grid, PanelOrder, SortBy, UpDown};
-use crate::{PhotoInfoState, PhotoRow, PhotoState};
-use slint::Model;
-use std::collections::HashMap;
+use crate::viewer::panel::{self, OVERSCAN, PanelOrder, Source, UpDown};
+use crate::{PanelItem, PhotoInfoState, PhotoState, VideoView};
+use slint::{Model, ModelRc, VecModel};
+use std::collections::{HashMap, HashSet};
+use std::hash::{Hash, Hasher};
 use std::ops::Range;
 use std::time::SystemTime;
+use vuna_core::{Clock, PlayerCommand, SeekTarget};
 use vuna_library::Library;
 
-/// The long side of a thumbnail in the list (a row shows 72 by 48 logical pixels, twice that on
-/// a high resolution screen), and in tiles (up to 160 square; 256 keeps a tile sharp on a
-/// normal screen without the memory of the sharpest).
-const EDGE_LIST: u32 = 192;
-const EDGE_TILES: u32 = 256;
+/// The long side of a thumbnail in the list (a row shows 108 by 61 logical pixels, twice that on
+/// a high resolution screen).
+const EDGE_LIST: u32 = 256;
 /// Pictures the list keeps (about 150 KB each at the largest).
 const KEEP: usize = 400;
-/// The width of the list before the window has said how wide it is.
-const WIDTH_UNKNOWN: f32 = 296.0;
+/// The rows in sight before the panel has said which they are, and when the item on screen is
+/// brought into view (the panel puts the one before it at the top).
+const SIGHT: i32 = 12;
+/// How long a shuffle the user asked for may take to arrive and still be shown as a fade.
+const SHUFFLE_CUE_LIFE: Duration = Duration::from_secs(3);
+/// Where the random order of a list that is not a folder's is kept.
+const LIST_KEY: &str = "\u{1}viewer";
 
 /// What the list holds and what it last told the window.
 pub(super) struct PanelState {
@@ -44,30 +53,23 @@ pub(super) struct PanelState {
     images: Lru<Held>,
     /// What the files looked like when their thumbnails were asked for (size, mtime).
     stamps: HashMap<PathBuf, Option<(u64, SystemTime)>>,
-    /// The rows in sight as the window last reported them (the first, and the one after the
-    /// last), and the photos they hold in the grid there is.
+    /// The rows in sight as the panel last reported them (the first, and the one after the last).
     rows: (i32, i32),
-    seen: Range<usize>,
-    /// How the photos are laid out, for the width the list has.
-    grid: Grid,
-    width: f32,
-    tiles: bool,
     /// What the thumbnails were last asked for: the list (held, so that an address freed and used
     /// again cannot pass for it), and the rows built.
     asked: Option<(Arc<Vec<PathBuf>>, Range<usize>)>,
-    /// What the window's rows are made of now: the place in the list and whether a picture is
-    /// there.
-    shown: Vec<(usize, bool)>,
+    /// What the window's rows were last made of.
+    shown: u64,
     /// The list and the place in it that the window was last told to scroll to.
     at: Option<(Arc<Vec<PathBuf>>, usize)>,
     reveal: i32,
-    /// The next bump of `reveal` puts the photo on screen in the middle even if it is in sight
-    /// (the layout changed under it); `forced` is the bump that was made so.
-    force: bool,
-    forced: i32,
-    /// The random orders of the panel, apart from the pages' (a shuffle here leaves them be).
-    shuffles: Shuffles,
-    rng: Rng,
+    /// The next change of the list is the user's own drop: the list does not scroll under it.
+    quiet: bool,
+    /// When the user asked for a shuffle: the rows that were on show fade out from the top over
+    /// the new order.
+    shuffle_cue: Option<Instant>,
+    /// Whether the list holds videos and photos (kept for the list it was worked out for).
+    kinds: Option<(Arc<Vec<PathBuf>>, bool, bool)>,
 }
 
 struct Held {
@@ -77,27 +79,25 @@ struct Held {
 
 impl PanelState {
     pub(super) fn new(ring: impl Fn() + Send + Sync + 'static) -> Self {
-        let seed = SystemTime::now()
-            .duration_since(SystemTime::UNIX_EPOCH)
-            .map_or(0x9E37_79B9, |d| d.as_nanos() as u64);
         PanelState {
             thumbs: PhotoThumbs::new(ring),
             images: Lru::new(KEEP),
             stamps: HashMap::new(),
-            rows: (0, 0),
-            seen: 0..0,
-            grid: Grid::list(),
-            width: WIDTH_UNKNOWN,
-            tiles: false,
+            rows: (0, SIGHT),
             asked: None,
-            shown: Vec::new(),
+            shown: 0,
             at: None,
             reveal: 0,
-            force: false,
-            forced: -1,
-            shuffles: Shuffles::default(),
-            rng: Rng::new(seed),
+            quiet: false,
+            shuffle_cue: None,
+            kinds: None,
         }
+    }
+
+    /// The rows in sight, the first and the last (the chapter list's start frames follow them).
+    pub(super) fn sight(&self) -> (usize, usize) {
+        let first = self.rows.0.max(0) as usize;
+        (first, (self.rows.1.max(1) as usize - 1).max(first))
     }
 
     /// Takes a finished picture. Returns whether anything changed.
@@ -116,16 +116,16 @@ impl PanelState {
         true
     }
 
-    /// The list is closed (or its photo is gone, or its pictures are of another size): what was
-    /// asked for is forgotten.
+    /// The list is closed (or its item is gone): what was asked for is forgotten.
     fn close(&mut self) {
-        if self.asked.is_some() || self.at.is_some() || !self.shown.is_empty() {
+        if self.asked.is_some() || self.at.is_some() || self.shown != 0 {
             self.thumbs.reset();
             self.images = Lru::new(KEEP);
             self.stamps.clear();
             self.asked = None;
             self.at = None;
-            self.shown.clear();
+            self.shown = 0;
+            self.kinds = None;
         }
     }
 
@@ -136,28 +136,23 @@ impl PanelState {
         })
     }
 
-    /// The grid for the width the list has and the choice of tiles or names. Returns whether the
-    /// number of photos to a row (or the tiles and names) changed, so the places of all of them
-    /// are others.
-    fn relayout(&mut self, tiles: bool, tile: u32) -> bool {
-        let grid = if tiles {
-            Grid::tiles(self.width, tile as f32)
-        } else {
-            Grid::list()
-        };
-        let restructured = grid.cols != self.grid.cols || tiles != self.tiles;
-        self.grid = grid;
-        self.tiles = tiles;
-        self.seen = grid.visible(self.rows.0, self.rows.1, usize::MAX);
-        restructured
+    /// Whether the list has videos, and whether it has photos.
+    fn kinds_of(&mut self, list: &Arc<Vec<PathBuf>>) -> (bool, bool) {
+        if let Some((l, videos, photos)) = &self.kinds
+            && Arc::ptr_eq(l, list)
+        {
+            return (*videos, *photos);
+        }
+        let videos = list.iter().any(|p| crate::viewer::is_video(p));
+        let photos = list.iter().any(|p| !crate::viewer::is_video(p));
+        self.kinds = Some((list.clone(), videos, photos));
+        (videos, photos)
     }
-}
 
-/// Unix milliseconds of `time` (negative before 1970).
-fn unix_millis(time: SystemTime) -> i64 {
-    match time.duration_since(SystemTime::UNIX_EPOCH) {
-        Ok(d) => d.as_millis() as i64,
-        Err(e) => -(e.duration().as_millis() as i64),
+    /// The rows of `list` to build: those in sight and a few around them.
+    fn built(&self, count: usize) -> Range<usize> {
+        let seen = panel::visible_rows(self.rows.0, self.rows.1, count);
+        panel::built_rows(&seen, count, OVERSCAN)
     }
 }
 
@@ -191,14 +186,63 @@ fn taken_dates(lib: &Library, photos: &[PathBuf]) -> HashMap<PathBuf, i64> {
     out
 }
 
-impl App {
-    /// The photos the viewer in front goes through, and the place of the one on screen.
-    fn viewer_list(&self) -> Option<(Arc<Vec<PathBuf>>, usize)> {
-        if let Some(o) = self.live_overlay() {
-            return Some((o.session.list.clone(), o.session.index));
+/// The media of `dir`, as a folder page lists them, with the videos marked "not interested".
+fn listing_of(lib: Option<&Library>, dir: &Path) -> panel::Listing {
+    let files: Vec<PathBuf> = std::fs::read_dir(dir)
+        .map(|entries| {
+            entries
+                .filter_map(|e| e.ok())
+                .filter(|e| e.file_type().is_ok_and(|t| t.is_file()))
+                .map(|e| e.path())
+                .filter(|p| crate::folder::is_media_file(p, crate::folder::MediaKinds::ALL_VISUAL))
+                .collect()
+        })
+        .unwrap_or_default();
+    let hidden: HashSet<PathBuf> = match lib {
+        Some(lib) => {
+            let marked = NotInterested::load(lib).in_folder(dir, &files);
+            files
+                .iter()
+                .zip(marked)
+                .filter_map(|(p, m)| m.then(|| p.clone()))
+                .collect()
         }
-        let s = self.tabs.get(self.active)?.photo.as_ref()?;
-        Some((s.list.clone(), s.index))
+        None => HashSet::new(),
+    };
+    panel::Listing { files, hidden }
+}
+
+/// What the viewer in front has of the list, for the panel's own decisions.
+struct Front {
+    list: Arc<Vec<PathBuf>>,
+    index: usize,
+    order: PanelOrder,
+    source: Option<Source>,
+    sort: Option<FolderSort>,
+    custom: bool,
+}
+
+impl App {
+    fn front_panel(&self) -> Option<Front> {
+        let s = self.front_session()?;
+        Some(Front {
+            list: s.list.clone(),
+            index: s.index,
+            order: s.panel_order,
+            source: s.panel_source.clone(),
+            sort: s.panel_sort,
+            custom: s.panel_custom,
+        })
+    }
+
+    /// The list that is shown beside the picture: 0 what comes next, 1 the chapters of a video
+    /// that plays here, 2 the queue.
+    fn page_list_tab(&self) -> i32 {
+        if self.viewer_on_video() {
+            self.ui().global::<VideoView>().get_panel_tab()
+        } else {
+            0
+        }
     }
 
     /// The folder button: the list opens or closes, in the overlay and in the photo tab alike.
@@ -208,7 +252,7 @@ impl App {
         st.set_panel_open(!st.get_panel_open());
         if st.get_panel_open() {
             // The folder button asks for the list of the items, not a video's chapters.
-            ui.global::<crate::VideoView>().set_panel_tab(0);
+            ui.global::<VideoView>().set_panel_tab(0);
             self.photo_info_yield();
         }
         self.photo_panel.at = None;
@@ -232,19 +276,16 @@ impl App {
         self.photo_sync();
     }
 
-    /// The list reports the rows in sight (the first, and the one after the last).
+    /// The panel reports the rows in sight (the first, and the one after the last).
     pub fn photo_panel_moved(&mut self, first: i32, end: i32) {
-        let count = self.viewer_list().map_or(0, |(l, _)| l.len());
-        let panel = &mut self.photo_panel;
-        panel.rows = (first, end);
-        let seen = panel.grid.visible(first, end, count);
-        if panel.seen != seen {
-            panel.seen = seen;
-            self.photo_sync();
+        if self.photo_panel.rows == (first, end) {
+            return;
         }
+        self.photo_panel.rows = (first, end);
+        self.photo_sync();
     }
 
-    /// A click on a row of the list: that photo.
+    /// A click on a row of the list: that item (a photo, or a video, which plays here).
     pub fn photo_panel_pick(&mut self, index: usize) {
         let now = Instant::now();
         let fade = self.switch_fade();
@@ -256,6 +297,26 @@ impl App {
             })
             .unwrap_or(false);
         self.photo_moved(moved);
+    }
+
+    /// A click on a row of one of the panel's lists (`PanelList`): an item of the viewer's list
+    /// goes on screen, a chapter or a favorite scene is seeked to, a queued video plays here.
+    pub fn page_panel_pick(&mut self, list: i32, index: usize) {
+        match PanelList::from_i32(list) {
+            Some(PanelList::Folder) => self.photo_panel_pick(index),
+            Some(PanelList::Queue) => {
+                if index < self.queue.len() {
+                    self.queue.drain(..index);
+                    self.overlay_play_queued(false);
+                }
+            }
+            Some(PanelList::FavoriteScenes) => {
+                if let Some(f) = self.video().favorite_scenes.get(index) {
+                    self.video_apply(PlayerCommand::Seek(SeekTarget::Absolute(f.time)));
+                }
+            }
+            Some(PanelList::Chapters) | None => self.overlay_video_pick_chapter(index as i32),
+        }
     }
 
     /// Up and Down (and Left and Right: the photo viewer's keys already step with those): the
@@ -271,192 +332,285 @@ impl App {
         true
     }
 
-    // ---- the header's choices ----
+    // ---- the header's choices and the drags ----
 
-    /// The order menu: a criterion (0: as on the page).
-    pub fn photo_panel_set_sort(&mut self, code: i32) {
-        let by = SortBy::from_code(code);
-        crate::prefs::update(&self.prefs, |p| p.photo_panel.pick_by(by));
-        self.photo_panel_changed();
-    }
-
-    /// The arrow beside the order: the other way round.
-    pub fn photo_panel_flip(&mut self) {
-        crate::prefs::update(&self.prefs, |p| {
-            if p.photo_panel.by.is_some() {
-                p.photo_panel.descending = !p.photo_panel.descending;
+    /// The order menu or the shuffle button: `index` is an order of `FolderSort::ALL`, or -1 for
+    /// the order of the page (what a folder's remembered order and sort are given up for). A list
+    /// that is a folder's keeps the pick for the folder, as a video tab's panel does; any other
+    /// list is put in the order for this viewer only.
+    pub fn page_panel_sort_pick(&mut self, index: i32) {
+        let Some(front) = self.front_panel() else {
+            return;
+        };
+        let Some(source) = self.panel_source(&front) else {
+            return;
+        };
+        let playing = self
+            .front_session()
+            .and_then(|s| s.path().map(Path::to_path_buf));
+        let list = front.list.to_vec();
+        let (sort, new) = if index < 0 {
+            // The page's order, with what the page never had after it.
+            let page = self
+                .front_session()
+                .and_then(|s| s.page_order().map(<[PathBuf]>::to_vec));
+            let new = match page {
+                Some(page) => crate::folder::apply_custom(list, &page),
+                None => list,
+            };
+            (None, new)
+        } else {
+            let Some(&picked) = FolderSort::ALL.get(index as usize) else {
+                return;
+            };
+            let current = if front.custom { None } else { front.sort };
+            let sort = super::panel_order::sort_after_pick(current, picked);
+            let key = source
+                .folder()
+                .map_or_else(|| PathBuf::from(LIST_KEY), Path::to_path_buf);
+            // Picking Shuffle, again too, makes a new random order (and the folder page shows the
+            // same choice, D-094).
+            if sort == FolderSort::Shuffle {
+                crate::shuffle::reshuffle_keeping_first(&key, playing.as_deref());
+                self.photo_panel.shuffle_cue = Some(Instant::now());
             }
-        });
-        self.photo_panel_changed();
-    }
-
-    /// The shuffle toggle. Turning it on makes a new random order.
-    pub fn photo_panel_toggle_shuffle(&mut self) {
-        let on = !self.prefs.borrow().photo_panel.shuffle;
-        if on
-            && let Some((list, _)) = self.viewer_list()
-            && let Some(dir) = list.first().and_then(|p| p.parent())
-        {
-            self.photo_panel.shuffles.forget(dir);
+            (Some(sort), self.sort_list(list, &key, sort))
+        };
+        if let Source::Folder(dir) = &source {
+            self.clear_folder_order(dir);
+            crate::prefs::update(&self.prefs, |p| match sort {
+                Some(sort) => {
+                    p.choose_panel_sort(dir, sort);
+                    if sort == FolderSort::Shuffle {
+                        p.shuffle_on(dir);
+                    }
+                }
+                None => p.forget_panel_sort(dir),
+            });
         }
-        crate::prefs::update(&self.prefs, |p| p.photo_panel.shuffle = on);
+        self.set_arranged(new, Some(source), sort, false);
         self.photo_panel_changed();
     }
 
-    /// The names toggle: tiles without names (`true`) or the list with them.
-    pub fn photo_panel_set_tiles(&mut self, tiles: bool) {
-        crate::prefs::update(&self.prefs, |p| p.photo_panel.tiles = tiles);
-        // The thumbnails of the other mode are another size.
-        self.photo_panel.close();
-        self.photo_panel_changed();
-    }
-
-    pub fn photo_panel_set_tile_level(&mut self, level: i32) {
-        let tile = panel::tile_of_level(level);
-        crate::prefs::update(&self.prefs, |p| p.photo_panel.tile = tile);
-        self.photo_panel_changed();
-    }
-
-    /// The list says how wide it is (every time that changes, as the panel is dragged).
-    pub fn photo_panel_sized(&mut self, width: f32) {
-        if width > 0.0 && (width - self.photo_panel.width).abs() > 0.01 {
-            self.photo_panel.width = width;
-            self.photo_panel_changed();
+    /// A row of the list was dragged to a new place (`from` and `to` are places in the list the
+    /// panel shows). The order shown becomes the folder's own for a folder's list, kept in the
+    /// library so the next visit follows it; the queue is only kept for the window.
+    pub fn page_panel_reorder(&mut self, list: i32, from: usize, to: usize) {
+        match PanelList::from_i32(list) {
+            Some(PanelList::Queue) => self.reorder_panel(PanelList::Queue, from, to),
+            Some(PanelList::Folder) => {
+                let Some(front) = self.front_panel() else {
+                    return;
+                };
+                let Some(source) = self.panel_source(&front) else {
+                    return;
+                };
+                // A list that is not a folder's and is sorted here has no order of its own to drag
+                // rows in (a folder's list may be dragged out of its sort: the dragged order goes
+                // over it, as in a video tab).
+                if source == Source::Page && front.sort.is_some() && !front.custom {
+                    return;
+                }
+                let Some(new) = panel::dragged(&front.list, from, to) else {
+                    return;
+                };
+                if let Source::Folder(dir) = &source
+                    && let Some(lib) = &self.library
+                    && let Err(e) = lib.set_folder_order(dir, &new)
+                {
+                    tracing::warn!("set_folder_order: {e}");
+                }
+                self.photo_panel.quiet = true;
+                self.set_arranged(new, Some(source), front.sort, true);
+                self.photo_panel_changed();
+            }
+            _ => {}
         }
     }
 
-    /// The drag of the panel's edge ended (0: back to the default width).
+    /// Puts the viewer in front in order `list` and notes how that came about.
+    fn set_arranged(
+        &mut self,
+        list: Vec<PathBuf>,
+        source: Option<Source>,
+        sort: Option<FolderSort>,
+        custom: bool,
+    ) {
+        let changed = self
+            .with_photo(|s, _| {
+                s.panel_source = source;
+                s.panel_sort = sort;
+                s.panel_custom = custom;
+                if *s.list == list {
+                    s.panel_order = PanelOrder::Arranged;
+                    false
+                } else {
+                    s.reorder(list, PanelOrder::Arranged);
+                    true
+                }
+            })
+            .unwrap_or(false);
+        if changed {
+            self.slideshow_list_reordered();
+            self.photo_panel.at = None;
+        }
+    }
+
+    /// Where the order of the list in front is remembered, worked out once for a list.
+    fn panel_source(&mut self, front: &Front) -> Option<Source> {
+        if let Some(source) = &front.source {
+            return Some(source.clone());
+        }
+        let lib = self.library.clone();
+        let readable = front
+            .list
+            .first()
+            .is_some_and(|p| !crate::volumes::is_released(p));
+        let source = if readable {
+            panel::source_of(&front.list, |dir| listing_of(lib.as_deref(), dir))
+        } else {
+            Source::Page
+        };
+        self.with_photo(|s, _| s.panel_source = Some(source.clone()));
+        Some(source)
+    }
+
+    /// `list` in the order of `sort`, with what is known of the lengths of the videos and of when
+    /// the photos were taken.
+    fn sort_list(&self, list: Vec<PathBuf>, key: &Path, sort: FolderSort) -> Vec<PathBuf> {
+        let lib = self.library.as_deref();
+        let lengths = (sort.key() == SortKey::Length)
+            .then(|| {
+                let dir = list.first().and_then(|p| p.parent())?;
+                Some(KnownLengths::load(lib?, dir))
+            })
+            .flatten();
+        let taken = (sort.key() == SortKey::Taken)
+            .then(|| lib.map(|lib| taken_dates(lib, &list)))
+            .flatten();
+        panel::sorted(
+            list,
+            key,
+            sort,
+            |p| lengths.as_ref().and_then(|l| l.get(p)),
+            |p| taken.as_ref().and_then(|t| t.get(p).copied()),
+        )
+    }
+
+    /// The width the list was dragged to ended (0: back to the default width). It is the width a
+    /// video tab's panel has too.
     pub fn photo_panel_resized(&mut self, width: f32) {
         let kept = panel::kept_width(width);
-        crate::prefs::update(&self.prefs, |p| p.photo_panel.width = kept);
-    }
-
-    /// Where the list should scroll to bring the photo on screen into view, or -1 when it is in
-    /// sight and the layout did not change.
-    pub fn photo_panel_reveal_target(&mut self, scrolled: f32, view: f32) -> f32 {
-        let Some((list, index)) = self.viewer_list() else {
-            return -1.0;
-        };
-        if view <= 0.0 {
-            return -1.0;
-        }
-        let panel = &self.photo_panel;
-        let scrolled = if panel.forced == panel.reveal {
-            f32::INFINITY
-        } else {
-            scrolled
-        };
-        panel
-            .grid
-            .reveal(index, list.len(), scrolled, view)
-            .unwrap_or(-1.0)
-    }
-
-    /// What the header shows follows the choices kept, and the viewer in front follows them.
-    fn photo_panel_changed(&mut self) {
-        self.poke();
-        self.photo_sync();
-    }
-
-    /// What the window knows of the choices: the order, shuffle, names or tiles, the size.
-    fn publish_panel_choices(&self, st: &PhotoState<'_>) {
-        let pp = self.prefs.borrow().photo_panel;
-        st.set_panel_sort_by(SortBy::code(pp.by));
-        st.set_panel_descending(pp.descending);
-        st.set_panel_shuffle(pp.shuffle);
-        st.set_panel_tiles(pp.tiles);
-        st.set_panel_tile_level(panel::tile_level(pp.tile));
-        st.set_panel_tile_levels(panel::TILE_LEVELS);
+        crate::prefs::update(&self.prefs, |p| {
+            p.panel_width = (kept > 0).then_some(kept as f32);
+        });
     }
 
     /// The width the panel was dragged to, from the settings (at a window's start).
     pub fn photo_panel_publish_width(&self) {
         let ui = self.ui();
-        let width = self.prefs.borrow().photo_panel.width;
-        ui.global::<PhotoState>().set_panel_size(width as f32);
+        let width = self.prefs.borrow().panel_width.unwrap_or(0.0);
+        ui.global::<PhotoState>().set_panel_size(width);
     }
 
-    // ---- the order of the photos ----
+    /// What the header shows follows the choices kept, and the viewer in front follows them.
+    pub fn photo_panel_changed(&mut self) {
+        self.poke();
+        self.photo_sync();
+    }
 
-    /// Puts the viewer in front in the order the panel was given, if it is not in it already.
-    /// The photo on screen stays the photo on screen.
-    fn photo_panel_apply_order(&mut self) {
-        let want = self.prefs.borrow().photo_panel.order();
-        let Some((list, applied, page)) = self.front_session().map(|s| {
-            (
-                s.list.clone(),
-                s.panel_order,
-                s.page_order().map(<[PathBuf]>::to_vec),
-            )
-        }) else {
+    // ---- the rows of the list that are not the viewer's items ----
+
+    /// A row of the list was renamed: a file (of the viewer's list), a chapter or a favorite scene.
+    pub fn page_panel_rename(&mut self, list: i32, id: &str, name: &str) {
+        match PanelList::from_i32(list) {
+            Some(PanelList::Folder) => {
+                let path = PathBuf::from(id);
+                if self.front_session().is_some_and(|s| s.list.contains(&path)) {
+                    self.rename_file_or_explain(&path, name);
+                }
+            }
+            Some(PanelList::FavoriteScenes) => {
+                if let Ok(scene) = id.parse::<i64>() {
+                    self.rename_favorite_scene(scene, name);
+                }
+            }
+            _ => self.rename_chapter(id, name),
+        }
+    }
+
+    /// A chapter or a favorite scene was deleted, or a video taken off the queue.
+    pub fn page_panel_remove(&mut self, list: i32, id: &str) {
+        match PanelList::from_i32(list) {
+            Some(PanelList::Chapters) => {
+                if let Ok(bookmark) = id.parse::<i64>() {
+                    self.remove_bookmark(bookmark);
+                }
+            }
+            Some(PanelList::FavoriteScenes) => {
+                if let Ok(scene) = id.parse::<i64>() {
+                    self.remove_favorite_scene(scene);
+                }
+            }
+            Some(PanelList::Queue) => {
+                let path = PathBuf::from(id);
+                self.queue.retain(|q| *q != path);
+                self.sync();
+            }
+            Some(PanelList::Folder) | None => {}
+        }
+    }
+
+    /// A chapter or a favorite scene is added where the video is now (list 1 chapters, 3 favorite
+    /// scenes), with its row ready to be named.
+    pub fn page_panel_add(&mut self, list: i32) {
+        if PanelList::from_i32(list) == Some(PanelList::FavoriteScenes) {
+            let time = self.video_state().position;
+            if let Some(row) = self.add_favorite_scene_at(time) {
+                self.edit_panel_row(PanelList::FavoriteScenes, row);
+            }
+        } else {
+            self.add_chapter_here();
+        }
+    }
+
+    // ---- the order of the items ----
+
+    /// On opening the list on a viewer, once: puts the viewer in the order remembered for its
+    /// folder (the named sort picked there, with the order the user dragged it into over it), as
+    /// the video tab's panel is. A list of another kind keeps the page's order. The item on screen
+    /// stays the item on screen.
+    fn photo_panel_arrange(&mut self) {
+        let Some(front) = self.front_panel() else {
             return;
         };
-        if applied == want {
+        if front.order == PanelOrder::Arranged {
             return;
         }
-        let new = match want {
-            PanelOrder::Page => match page {
-                // What the page had first, then what it never had.
-                Some(page) => crate::folder::apply_custom(list.to_vec(), &page),
-                None => list.to_vec(),
-            },
-            PanelOrder::Sorted(by, descending) => self.sorted_photos(&list, by, descending),
-            PanelOrder::Shuffle => self.shuffled_photos(&list),
-        };
-        let Some(()) = self.with_photo(|s, _| s.reorder(new, want)) else {
+        let Some(source) = self.panel_source(&front) else {
             return;
         };
-        self.slideshow_list_reordered();
-        self.photo_panel.at = None;
+        let list = front.list.to_vec();
+        let (new, sort, custom) = match &source {
+            Source::Folder(dir) => {
+                let sort = self.prefs.borrow().panel_sort_chosen(dir);
+                let dragged = self
+                    .library
+                    .as_ref()
+                    .and_then(|lib| lib.folder_order(dir).ok())
+                    .unwrap_or_default();
+                let sorted = sort.map(|sort| self.sort_list(list.clone(), dir, sort));
+                let custom = !dragged.is_empty();
+                (panel::remembered(list, sorted, &dragged), sort, custom)
+            }
+            Source::Page => (list, None, false),
+        };
+        self.set_arranged(new, Some(source), sort, custom);
         self.poke();
     }
 
-    fn sorted_photos(&self, list: &[PathBuf], by: SortBy, descending: bool) -> Vec<PathBuf> {
-        let modified = |p: &Path| {
-            std::fs::metadata(p)
-                .and_then(|m| m.modified())
-                .ok()
-                .map(unix_millis)
-        };
-        match by {
-            SortBy::Name => panel::sort_photos(list, by, descending, |_| None),
-            SortBy::Date => panel::sort_photos(list, by, descending, modified),
-            SortBy::Size => panel::sort_photos(list, by, descending, |p| {
-                std::fs::metadata(p).ok().map(|m| m.len() as i64)
-            }),
-            // The date in the file where it has one, else the file's time, like the page.
-            SortBy::Taken => {
-                let taken = self
-                    .library
-                    .as_deref()
-                    .map(|lib| taken_dates(lib, list))
-                    .unwrap_or_default();
-                panel::sort_photos(list, by, descending, |p| {
-                    taken
-                        .get(p)
-                        .map(|t| t.saturating_mul(1000))
-                        .or_else(|| modified(p))
-                })
-            }
-        }
-    }
-
-    fn shuffled_photos(&mut self, list: &[PathBuf]) -> Vec<PathBuf> {
-        let dir = list
-            .first()
-            .and_then(|p| p.parent())
-            .unwrap_or_else(|| Path::new(""));
-        let panel = &mut self.photo_panel;
-        panel
-            .shuffles
-            .arrange(dir, list, &mut panel.rng)
-            .into_iter()
-            .map(|i| list[i].clone())
-            .collect()
-    }
-
-    /// In `photo_sync`: puts the viewer in the panel's order, takes the pictures that were made,
-    /// asks for the ones the rows in sight lack and writes the rows into the window.
+    /// In `photo_sync`: puts the viewer in the order remembered, takes the pictures that were
+    /// made, asks for the ones the rows in sight lack and writes the rows into the window.
     pub(super) fn sync_photo_panel(&mut self) {
         let Some(ui) = self.ui.upgrade() else { return };
         let st = ui.global::<PhotoState>();
@@ -464,32 +618,36 @@ impl App {
             self.photo_panel.close();
             return;
         }
-        self.photo_panel_apply_order();
-        let Some((list, index)) = self.viewer_list() else {
+        self.photo_panel_arrange();
+        let Some(front) = self.front_panel() else {
             return;
         };
-        self.publish_panel_choices(&st);
-        let choices = self.prefs.borrow().photo_panel;
+        let (list, index) = (front.list.clone(), front.index);
+        let video = ui.global::<VideoView>();
+        // The queue's list is only there while the queue is.
+        if self.queue.is_empty() && video.get_panel_tab() == PanelList::Queue.to_i32() {
+            video.set_panel_tab(0);
+        }
         let count = list.len();
+        // What the window holds now, before it is told what it holds next.
+        let old_offset = st.get_panel_offset();
         let page_dir = list
             .get(index)
             .and_then(|p| p.parent())
             .map(Path::to_path_buf);
         let opted = self.saved_dirs();
+        let shown = panel::order_shown(front.sort, front.custom);
+        let source = front.source.as_ref().map_or(0, Source::code);
         let panel = &mut self.photo_panel;
-
-        // Tiles or names, and how many tiles fit in a row, for the width the list has.
-        if panel.relayout(choices.tiles, choices.tile_size()) {
-            panel.at = None;
-            panel.force = true;
+        let (videos, photos) = panel.kinds_of(&list);
+        st.set_panel_sort(shown.sort);
+        st.set_panel_page_order(shown.page_order);
+        st.set_panel_source(source);
+        st.set_panel_mixed(photos);
+        let keys = panel::sort_keys(videos, photos);
+        if st.get_panel_sort_keys().iter().ne(keys.iter().copied()) {
+            st.set_panel_sort_keys(ModelRc::new(VecModel::from(keys)));
         }
-        let grid = panel.grid;
-        if st.get_panel_cols() != grid.cols as i32 {
-            st.set_panel_cols(grid.cols as i32);
-        }
-        st.set_panel_cell(grid.cell);
-        st.set_panel_pitch(grid.pitch());
-        let edge = if choices.tiles { EDGE_TILES } else { EDGE_LIST };
 
         let mut changed = false;
         for d in panel.thumbs.take() {
@@ -501,17 +659,17 @@ impl App {
             .as_ref()
             .is_some_and(|(l, _)| Arc::ptr_eq(l, &list));
         if !same_list {
-            // Another list: nothing of the rows or the requests belongs to it.
+            // Another list: nothing of the requests belongs to it.
             panel.asked = None;
-            panel.shown.clear();
         }
         if !same_list || panel.at.as_ref().map(|(_, i)| *i) != Some(index) {
             panel.at = Some((list.clone(), index));
-            panel.reveal = panel.reveal.wrapping_add(1);
-            if std::mem::take(&mut panel.force) {
-                panel.forced = panel.reveal;
+            if !std::mem::take(&mut panel.quiet) {
+                // The item on screen is brought into view, and its rows are the ones built.
+                panel.reveal = panel.reveal.wrapping_add(1);
+                panel.rows = (index.saturating_sub(1) as i32, index as i32 + SIGHT);
+                st.set_panel_reveal(panel.reveal);
             }
-            st.set_panel_reveal(panel.reveal);
             let folder = page_dir
                 .as_deref()
                 .map(file_name)
@@ -520,29 +678,34 @@ impl App {
                 .unwrap_or_default();
             st.set_panel_folder(folder.into());
         }
-        st.set_panel_count(count as i32);
+        st.set_panel_total(count as i32);
         st.set_panel_current(index as i32);
 
-        let visible = panel.seen.start.min(count)..panel.seen.end.min(count);
-        let built = panel::built_rows(&visible, count, grid.overscan());
+        let built = panel.built(count);
+        st.set_panel_offset(built.start as i32);
 
-        // Thumbnails of the built rows that have no real picture yet, the ones in sight first.
+        // The pictures of the built rows that are not there yet, the ones in sight first. A video's
+        // comes from the pictures of the side panel, which a worker makes.
+        let visible = panel::visible_rows(panel.rows.0, panel.rows.1, count);
         let asked = panel
             .asked
             .as_ref()
             .is_some_and(|(l, b)| Arc::ptr_eq(l, &list) && *b == built);
+        let mut videos_wanted: Vec<PathBuf> = Vec::new();
         if !asked {
             panel.asked = Some((list.clone(), built.clone()));
+            let edge = EDGE_LIST;
             let mut requests = Vec::new();
-            for row in panel::fetch_order(&visible, &built, grid.overscan()) {
+            for row in panel::fetch_order(&visible, &built, OVERSCAN) {
                 let path = &list[row];
-                // A video is a plain tile: nothing is decoded for it.
-                if crate::viewer::is_video(path)
-                    || panel.images.get(path).is_some_and(|h| !h.placeholder)
-                {
+                if !crate::volumes::allowed_on_page(path, &opted, page_dir.as_deref()) {
                     continue;
                 }
-                if !crate::volumes::allowed_on_page(path, &opted, page_dir.as_deref()) {
+                if crate::viewer::is_video(path) {
+                    videos_wanted.push(path.clone());
+                    continue;
+                }
+                if panel.images.get(path).is_some_and(|h| !h.placeholder) {
                     continue;
                 }
                 let Some((size, mtime)) = panel.stamp_of(path) else {
@@ -558,49 +721,76 @@ impl App {
             }
             panel.thumbs.submit(requests);
         }
+        for path in &videos_wanted {
+            self.ensure_thumb(path);
+        }
 
-        // The rows themselves: only what differs from what the window holds is written.
-        let want: Vec<(usize, bool)> = built
+        // The rows themselves, made again when what they are made of changed.
+        let infos = self.sibling_thumbs.locked();
+        let mut sig = std::collections::hash_map::DefaultHasher::new();
+        (Arc::as_ptr(&list) as usize, built.start, built.end, index).hash(&mut sig);
+        let panel = &mut self.photo_panel;
+        let mut images = self.view.thumb_images.borrow_mut();
+        let rows: Vec<PanelItem> = built
             .clone()
             .map(|row| {
-                let held = panel.images.get(&list[row]).is_some();
-                (row, held)
+                let path = &list[row];
+                let current = row == index;
+                let video = crate::viewer::is_video(path);
+                let (thumb, detail, progress) = if video {
+                    let info = infos.get(path);
+                    let thumb = info
+                        .and_then(|e| e.thumbnail.as_deref())
+                        .and_then(|png| crate::view::cached_image(&mut images, png));
+                    let detail = info
+                        .and_then(|e| e.duration)
+                        .map(|d| Clock(d).to_string())
+                        .unwrap_or_default();
+                    (thumb, detail, info.map_or(0.0, |e| e.progress))
+                } else {
+                    let thumb = panel.images.get(path).map(|h| h.image.clone());
+                    (thumb, crate::photo::extension_label(path), 0.0)
+                };
+                (path, thumb.is_some(), &detail, progress.to_bits()).hash(&mut sig);
+                PanelItem {
+                    id: path.to_string_lossy().into_owned().into(),
+                    title: stem_title(path).into(),
+                    detail: detail.into(),
+                    current,
+                    editable: true,
+                    has_thumb: true,
+                    thumb: thumb.unwrap_or_default(),
+                    progress,
+                    photo: !video,
+                    ..PanelItem::default()
+                }
             })
             .collect();
-        if want != panel.shown || changed {
-            let rows: Vec<PhotoRow> = want
-                .iter()
-                .map(|&(row, held)| {
-                    let path = &list[row];
-                    let image = held
-                        .then(|| panel.images.get(path).map(|h| h.image.clone()))
-                        .flatten();
-                    PhotoRow {
-                        index: row as i32,
-                        title: file_name(path).into(),
-                        has_thumb: image.is_some(),
-                        thumb: image.unwrap_or_default(),
-                        video: crate::viewer::is_video(path),
-                    }
-                })
-                .collect();
-            let model = st.get_panel_rows();
-            match model.as_any().downcast_ref::<slint::VecModel<PhotoRow>>() {
-                Some(vec) => {
-                    for (i, row) in rows.into_iter().enumerate() {
-                        if i < vec.row_count() {
-                            vec.set_row_data(i, row);
-                        } else {
-                            vec.push(row);
-                        }
-                    }
-                    while vec.row_count() > want.len() {
-                        vec.remove(vec.row_count() - 1);
-                    }
+        drop(images);
+        drop(infos);
+        let sig = sig.finish();
+        if sig != panel.shown || changed {
+            panel.shown = sig;
+            let cue = panel.shuffle_cue.take();
+            let list_shown = self.page_list_tab() == PanelList::Folder.to_i32();
+            // A shuffle: the rows that were on show fade out from the top over the new ones.
+            if let Some(asked) = cue
+                && asked.elapsed() < SHUFFLE_CUE_LIFE
+                && list_shown
+            {
+                let old: Vec<PanelItem> = st.get_panel_files().iter().collect();
+                if !old.is_empty() {
+                    st.set_panel_ghost_offset(old_offset);
+                    st.set_panel_ghost(ModelRc::new(VecModel::from(old)));
+                    st.set_panel_ghost_gen(st.get_panel_ghost_gen().wrapping_add(1));
                 }
-                None => st.set_panel_rows(slint::ModelRc::new(slint::VecModel::from(rows))),
+            } else if let Some(asked) = cue
+                && asked.elapsed() < SHUFFLE_CUE_LIFE
+            {
+                // Not on show yet: the cue waits for the list.
+                self.photo_panel.shuffle_cue = Some(asked);
             }
-            panel.shown = want;
+            crate::view::set_rows(st.get_panel_files(), rows, |m| st.set_panel_files(m));
         }
     }
 }
@@ -650,10 +840,29 @@ mod tests {
     }
 
     #[test]
-    fn the_time_of_a_file_is_in_milliseconds_either_side_of_1970() {
-        let t = SystemTime::UNIX_EPOCH + std::time::Duration::from_millis(1_234_567);
-        assert_eq!(unix_millis(t), 1_234_567);
-        let before = SystemTime::UNIX_EPOCH - std::time::Duration::from_millis(1_500);
-        assert_eq!(unix_millis(before), -1_500);
+    fn a_folder_is_listed_with_its_media_and_the_videos_marked_not_interested() {
+        let tmp = tempfile::tempdir().unwrap();
+        let dir = canonical(tmp.path());
+        for name in ["a.jpg", "b.mp4", "c.mp4", "notes.txt"] {
+            std::fs::write(dir.join(name), b"x").unwrap();
+        }
+        std::fs::create_dir(dir.join("sub")).unwrap();
+        let mut files = listing_of(None, &dir).files;
+        files.sort();
+        assert_eq!(
+            files,
+            [dir.join("a.jpg"), dir.join("b.mp4"), dir.join("c.mp4")]
+        );
+        assert!(listing_of(None, &dir).hidden.is_empty());
+        // The whole folder, in any order, is the folder's list; a part of it is not.
+        let whole = vec![dir.join("c.mp4"), dir.join("a.jpg"), dir.join("b.mp4")];
+        assert_eq!(
+            panel::source_of(&whole, |d| listing_of(None, d)),
+            Source::Folder(dir.clone())
+        );
+        assert_eq!(
+            panel::source_of(&whole[..2], |d| listing_of(None, d)),
+            Source::Page
+        );
     }
 }

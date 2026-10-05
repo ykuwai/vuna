@@ -59,6 +59,16 @@ export global VideoView {
     // photos and videos together), 1 the chapters. A video tab keeps its own, in its side panel.
     in property <int> panel-tab;
     in property <[PanelItem]> chapters;
+    // What the chapter list shows: 0 chapters with their favorite scenes, 1 chapters, 2 favorite
+    // scenes. The row to put into rename mode (-1 none), and the scene scan of the video: its
+    // progress text, whether it ran already, how it ended (0 not yet, 1 did not finish, 2 found no
+    // changes) and how many chapters it made (0 unknown).
+    in-out property <int> marks-view;
+    in property <int> edit-index: -1;
+    in property <string> scene-status;
+    in property <bool> scenes-done;
+    in property <int> scenes-outcome;
+    in property <int> scenes-made;
     // The seek bar's hover preview: the frame at the pointer (see `Tab::request_thumbnail`).
     in property <image> thumbnail;
     in property <bool> thumbnail-ready;

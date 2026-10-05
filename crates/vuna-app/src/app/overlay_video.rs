@@ -506,23 +506,24 @@ impl App {
                 ends: None,
             },
         );
-        let playing_at = view::current_marker(&markers, described.position);
-        // The start frames of the chapters are made while the list is on show, as in a tab.
-        let duration = Some(described.duration()).filter(|d| *d > 0.0);
-        let wanted: Vec<crate::chapter_thumbs::Wanted> = markers
-            .iter()
-            .enumerate()
-            .map(|(i, m)| crate::chapter_thumbs::Wanted {
-                time: m.time,
-                chapter: Some(markers.get(i + 1).map(|next| next.time).or(duration)),
-            })
-            .collect();
+        // The chapter list, with the user's chapters and favorite scenes, as in a tab. Its start
+        // frames are made while the list is on show.
         let listed = ui.global::<PhotoState>().get_panel_open()
             && PanelList::from_i32(st.get_panel_tab()) == Some(PanelList::Chapters);
-        let order: Option<Vec<usize>> = listed.then(|| (0..wanted.len()).collect());
-        let frames = ov.tab.chapter_frames(&wanted, order.as_deref());
-        let rows = view::chapter_items(&markers, labels, playing_at, frames);
+        let rows = view::mark_rows(
+            &view::Marks {
+                tab: &ov.tab,
+                state: described,
+                markers: &markers,
+                labels: &labels,
+                favorites,
+                view: crate::marks::MarksView::from_i32(st.get_marks_view()),
+                sight: listed.then(|| self.photo_panel.sight()),
+            },
+            &strings.get_favorite_scene(),
+        );
         view::set_rows(st.get_chapters(), rows, |m| st.set_chapters(m));
+        view::publish_scenes(&st, &ov.tab, &strings.get_scanning());
     }
 
     fn overlay_video_apply(&self, cmd: PlayerCommand) {

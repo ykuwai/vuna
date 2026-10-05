@@ -103,11 +103,6 @@ pub struct Prefs {
     /// Settings, "Stop at the end of a video" (D-131): how long a video held at its end waits
     /// before a forward key goes on, or off. A name this build does not know is the default.
     pub end_stop: vuna_core::seek_end::EndStop,
-    /// The photo viewer's folder list: its order, shuffle, tiles or names, tile size and width.
-    /// One choice for every folder; a value this build cannot read falls back to the defaults
-    /// without costing the other settings.
-    #[serde(deserialize_with = "tolerant_panel")]
-    pub photo_panel: crate::viewer::panel::PanelPrefs,
     /// Words of Home's mix list suggestions the user chose not to see again, in lower case.
     /// Settings brings them back.
     pub mix_dismissed: std::collections::BTreeSet<String>,
@@ -123,13 +118,6 @@ pub struct Prefs {
     /// Settings, Playback: the scissors at the top right of a video are hidden (they show by
     /// default). The E key and the context menu still open the editor.
     pub edit_button_off: bool,
-}
-
-fn tolerant_panel<'de, D: serde::Deserializer<'de>>(
-    d: D,
-) -> Result<crate::viewer::panel::PanelPrefs, D::Error> {
-    let raw = serde_json::Value::deserialize(d)?;
-    Ok(serde_json::from_value(raw).unwrap_or_default())
 }
 
 /// The sort remembered for `dir` in `map` (by name unless another one was picked).
@@ -238,6 +226,26 @@ impl Prefs {
 
     pub fn set_panel_sort(&mut self, dir: &Path, sort: FolderSort) {
         set_sort(&mut self.panel_sorts, dir, sort);
+    }
+
+    /// The order the user picked for the side panel of `dir`, if they ever did. Unlike
+    /// [`Prefs::panel_sort`] it tells a pick of name order from no pick (a viewer's list keeps
+    /// the order of its page until one is picked).
+    pub fn panel_sort_chosen(&self, dir: &Path) -> Option<FolderSort> {
+        self.panel_sorts
+            .get(dir.to_string_lossy().as_ref())
+            .copied()
+    }
+
+    /// Remembers `sort` as picked for the side panel of `dir`, name order too.
+    pub fn choose_panel_sort(&mut self, dir: &Path, sort: FolderSort) {
+        self.panel_sorts
+            .insert(dir.to_string_lossy().into_owned(), sort);
+    }
+
+    /// The side panel of `dir` has no order picked any more.
+    pub fn forget_panel_sort(&mut self, dir: &Path) {
+        self.panel_sorts.remove(dir.to_string_lossy().as_ref());
     }
 
     /// What a folder page shows: what the user chose last, everything at first.
@@ -429,20 +437,23 @@ mod tests {
     }
 
     #[test]
-    fn the_photo_panel_choices_are_kept_and_an_unreadable_one_costs_nothing_else() {
-        use crate::viewer::panel::SortBy;
-        let prefs = parse(
-            r#"{"theme":"light","photo_panel":{"by":"size","descending":true,"tiles":true}}"#,
-        );
-        assert_eq!(prefs.photo_panel.by, Some(SortBy::Size));
-        assert!(prefs.photo_panel.descending && prefs.photo_panel.tiles);
+    fn a_pick_of_name_order_is_told_from_no_pick_in_the_side_panel() {
+        let mut prefs = Prefs::default();
+        let dir = Path::new("/p");
+        assert_eq!(prefs.panel_sort_chosen(dir), None);
+        prefs.choose_panel_sort(dir, FolderSort::Name);
+        assert_eq!(prefs.panel_sort_chosen(dir), Some(FolderSort::Name));
+        // A video tab reads it as it always did, and keeps it through a save and a load.
+        assert_eq!(prefs.panel_sort(dir), FolderSort::Name);
         let back = parse(&serde_json::to_string(&prefs).unwrap());
-        assert_eq!(back.photo_panel, prefs.photo_panel);
-        let odd = parse(r#"{"theme":"light","photo_panel":{"by":"warp-speed"}}"#);
-        assert_eq!(odd.theme, vuna_core::Theme::Light);
-        assert_eq!(odd.photo_panel, Default::default());
-        let wrong = parse(r#"{"theme":"light","photo_panel":7}"#);
-        assert_eq!(wrong.theme, vuna_core::Theme::Light);
+        assert_eq!(back.panel_sort_chosen(dir), Some(FolderSort::Name));
+        prefs.choose_panel_sort(dir, FolderSort::Size);
+        assert_eq!(prefs.panel_sort(dir), FolderSort::Size);
+        prefs.forget_panel_sort(dir);
+        assert_eq!(prefs.panel_sort_chosen(dir), None);
+        // What an older build saved for the photo list is left behind without costing the rest.
+        let old = parse(r#"{"theme":"light","photo_panel":{"by":"size","tiles":true}}"#);
+        assert_eq!(old.theme, vuna_core::Theme::Light);
     }
 
     #[test]
