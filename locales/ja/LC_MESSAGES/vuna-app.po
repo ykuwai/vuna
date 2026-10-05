@@ -170,23 +170,23 @@ msgstr "次のエピソード"
 
 msgctxt "SidePanel"
 msgid "Create chapters from scene changes"
-msgstr "シーンの切り替わりからチャプターを作成"
+msgstr "チャプターを自動生成"
 
 msgctxt "SidePanel"
 msgid "Chapters created from scenes"
-msgstr "シーンからチャプターを作成済み"
+msgstr "チャプターを作成済み"
 
 msgctxt "SidePanel"
 msgid "{} chapters created from scenes"
-msgstr "シーンから {} 件のチャプターを作成済み"
+msgstr "{} 件のチャプターを作成済み"
 
 msgctxt "SidePanel"
 msgid "Scene detection failed. Click to retry"
-msgstr "検出に失敗しました。クリックで再試行"
+msgstr "作成に失敗しました。クリックで再試行"
 
 msgctxt "SidePanel"
 msgid "No scene changes were found"
-msgstr "シーンの切り替わりは見つかりませんでした"
+msgstr "区切りが見つかりませんでした"
 
 msgctxt "Strings"
 msgid "That name can't be used"
@@ -314,7 +314,7 @@ msgstr "本"
 
 msgctxt "Strings"
 msgid "Finding scenes…"
-msgstr "シーンを検出中…"
+msgstr "チャプターを作成中…"
 
 msgctxt "StartScreen"
 msgid "Clear all history"
@@ -682,11 +682,11 @@ msgstr "ショートカットの一覧"
 
 msgctxt "Tour"
 msgid "Chapters from scene changes"
-msgstr "シーンからチャプター"
+msgstr "チャプターを自動生成"
 
 msgctxt "Tour"
 msgid "A video without chapters gets them in seconds, from where the scenes change."
-msgstr "チャプターのない動画でも、シーンの切り替わりを見つけて数秒でチャプターを作ります。"
+msgstr "チャプターのない動画でも、数秒で自動的にチャプターを作ります。"
 
 msgctxt "Tour"
 msgid "Favorite scenes"
@@ -730,11 +730,11 @@ msgstr "チャプター"
 
 msgctxt "Stage"
 msgid "Finding scenes…"
-msgstr "シーンを検出中…"
+msgstr "チャプターを作成中…"
 
 msgctxt "Stage"
 msgid "Create chapters from scene changes"
-msgstr "シーンの切り替わりからチャプターを作成"
+msgstr "チャプターを自動生成"
 
 msgctxt "Stage"
 msgid "Chapter {}"
@@ -1030,7 +1030,7 @@ msgstr "お気に入りに追加 / 外す"
 
 msgctxt "PaletteState"
 msgid "Detect scenes"
-msgstr "シーンを検出"
+msgstr "チャプターを自動生成"
 
 msgctxt "PaletteState"
 msgid "Show chapters"
