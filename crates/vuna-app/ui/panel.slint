@@ -620,10 +620,10 @@ export component SidePanel inherits Rectangle {
             spacing: 0px;
             // The order the list has when no sort is on: a playlist's own, the results as they
             // were listed, or the order the user dragged a folder's rows into.
-            if root.source != 0 || root.sort == -1: CheckRow {
+            if root.source != 0 || root.sort == -1 || root.page-list: CheckRow {
                 text: root.source == 1 ? @tr("Playlist order")
                     : root.source == 2 ? @tr("Order of the results")
-                    : root.source == 3 || root.page-order ? @tr("Order of the page")
+                    : root.source == 3 || root.page-order || (root.page-list && root.sort != -1) ? @tr("Order of the page")
                     : SortNames.label(-1);
                 selected: root.sort == -1;
                 clicked => {
