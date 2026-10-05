@@ -8,6 +8,7 @@ use crate::{
 };
 use rusqlite::params;
 use std::collections::HashMap;
+use vuna_core::names::{explicit_title, stored_title};
 use vuna_core::{FavoriteScene, MediaId};
 
 /// A video that has favorite scenes, with where they are.
@@ -38,7 +39,7 @@ impl Library {
                 id: row.get(0)?,
                 media: media.clone(),
                 time: row.get(1)?,
-                title: row.get(2)?,
+                title: stored_title(row.get(2)?),
                 note: row.get(3)?,
                 created_at: row.get(4)?,
             })
@@ -115,6 +116,7 @@ impl Library {
     ) -> Result<FavoriteScene> {
         finite("time", time)?;
         let time = time.max(0.0);
+        let title = title.and_then(explicit_title);
         let now = now();
         self.write(|tx| {
             ensure_media(tx, media, now)?;
@@ -129,7 +131,7 @@ impl Library {
                         id: row.get(0)?,
                         media: media.clone(),
                         time: row.get(1)?,
-                        title: row.get(2)?,
+                        title: stored_title(row.get(2)?),
                         note: row.get(3)?,
                         created_at: row.get(4)?,
                     })
@@ -166,6 +168,7 @@ impl Library {
         title: Option<&str>,
         note: Option<&str>,
     ) -> Result<()> {
+        let title = title.and_then(explicit_title);
         let changed = self
             .lock()
             .execute(

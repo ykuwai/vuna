@@ -89,10 +89,22 @@ impl Thumbnailer {
     /// Asks for the frame at `time` seconds. Only the latest request matters: older pending
     /// requests are dropped, so calling this on every mouse move is fine.
     pub fn request(&self, time: f64) {
+        self.ask(time, false);
+    }
+
+    /// Like [`Thumbnailer::request`], but the frame is the one at `time`, not the keyframe before
+    /// it: slower, and never taken from or put in the cache. For a frame that has to show the
+    /// moment itself (a keyframe may lie in the shot before it).
+    pub fn request_exact(&self, time: f64) {
+        self.ask(time, true);
+    }
+
+    fn ask(&self, time: f64, exact: bool) {
         if !time.is_finite() {
             return;
         }
-        self.shared.signal(|s| s.user.pending = Some(time));
+        self.shared
+            .signal(|s| s.user.pending = Some(Pending { time, exact }));
     }
 
     /// Duration of the file in seconds, once the background thread has opened it.
@@ -119,8 +131,14 @@ impl Drop for Thumbnailer {
 #[derive(Default)]
 struct Requests {
     /// Latest wanted position; overwritten by every request.
-    pending: Option<f64>,
+    pending: Option<Pending>,
     duration: Option<f64>,
+}
+
+#[derive(Clone, Copy)]
+struct Pending {
+    time: f64,
+    exact: bool,
 }
 
 type Shared = crate::sw_core::Shared<Requests>;
@@ -361,8 +379,8 @@ impl Engine {
                 state.user.pending.take()
             };
             match pending {
-                Some(time) => {
-                    if let Some(thumbnail) = self.thumbnail(time)? {
+                Some(Pending { time, exact }) => {
+                    if let Some(thumbnail) = self.thumbnail(time, exact)? {
                         on_ready(thumbnail);
                     }
                 }
@@ -373,13 +391,15 @@ impl Engine {
 
     /// Serves one request from the cache or by seeking. Only shutdown is an error; a failed
     /// frame is logged and skipped.
-    fn thumbnail(&mut self, requested: f64) -> Result<Option<Thumbnail>, Exit> {
+    fn thumbnail(&mut self, requested: f64, exact: bool) -> Result<Option<Thumbnail>, Exit> {
         let started = Instant::now();
         let target = requested.clamp(0.0, self.duration.unwrap_or(f64::MAX));
         let bucket = Cache::bucket(target);
-        let frame = match self.cache.get(bucket) {
+        let cached = if exact { None } else { self.cache.get(bucket) };
+        let frame = match cached {
             Some(frame) => frame,
-            None => match self.decode(target) {
+            None => match self.decode(target, exact) {
+                Ok(Some((actual, rgba))) if exact => Arc::new(cache::Frame { actual, rgba }),
                 Ok(Some((actual, rgba))) => self.cache.insert(bucket, actual, rgba),
                 Ok(None) => return Ok(None),
                 Err(Exit::Shutdown) => return Err(Exit::Shutdown),
@@ -405,10 +425,15 @@ impl Engine {
     }
 
     /// Seeks to the keyframe near `target` and renders it. `Ok(None)` means mpv timed out.
-    fn decode(&mut self, target: f64) -> Result<Option<(f64, Vec<u8>)>, Exit> {
+    fn decode(&mut self, target: f64, exact: bool) -> Result<Option<(f64, Vec<u8>)>, Exit> {
+        let flags = if exact {
+            "absolute+exact"
+        } else {
+            "absolute+keyframes"
+        };
         self.core
             .mpv
-            .command("seek", &[&format!("{target:.3}"), "absolute+keyframes"])
+            .command("seek", &[&format!("{target:.3}"), flags])
             .map_err(|e| Exit::Failed(format!("seek: {e}")))?;
         if !self.settle()? {
             return Ok(None);

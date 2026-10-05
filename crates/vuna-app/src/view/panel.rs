@@ -4,6 +4,7 @@
 use super::tracks::track_names;
 use super::{cached_image, current_marker, set_model, sig};
 use crate::app::App;
+use crate::chapter_thumbs::Wanted;
 use crate::codes::{PanelList, SettingsPage};
 use crate::marks::{self, MarkKind, MarkRow, MarksView};
 use crate::sync::MutexExt;
@@ -251,13 +252,22 @@ pub(super) fn sync_chapters(
     labels: Vec<String>,
 ) {
     // One list: the chapters, each with the favorite scenes in its range under it. Start frames
-    // are made in the background for `times` (the chapters, then the favorite scenes), the rows
+    // are made in the background for `wanted` (the chapters, then the favorite scenes), the rows
     // on screen first, only while the list is open.
     let favorites = &app.tab().favorite_scenes;
-    let times: Vec<f64> = markers
+    // A chapter's frame is taken from within its range, which ends where the next one starts.
+    let duration = Some(st.duration()).filter(|d| *d > 0.0);
+    let wanted: Vec<Wanted> = markers
         .iter()
-        .map(|m| m.time)
-        .chain(favorites.iter().map(|f| f.time))
+        .enumerate()
+        .map(|(i, m)| Wanted {
+            time: m.time,
+            chapter: Some(markers.get(i + 1).map(|next| next.time).or(duration)),
+        })
+        .chain(favorites.iter().map(|f| Wanted {
+            time: f.time,
+            chapter: None,
+        }))
         .collect();
     let chapter_times: Vec<f64> = markers.iter().map(|m| m.time).collect();
     let favorite_times: Vec<f64> = favorites.iter().map(|f| f.time).collect();
@@ -282,10 +292,10 @@ pub(super) fn sync_chapters(
             .filter(|i| *i < len)
             .map(|i| time_index(&rows[i]))
             .collect();
-        let hidden = (0..times.len()).filter(|i| !shown.contains(i));
+        let hidden = (0..wanted.len()).filter(|i| !shown.contains(i));
         shown.iter().copied().chain(hidden).collect::<Vec<usize>>()
     });
-    let mut frames = app.tab().chapter_frames(&times, order.as_deref());
+    let mut frames = app.tab().chapter_frames(&wanted, order.as_deref());
     let favorite_frames = frames.split_off(markers.len().min(frames.len()));
     let playing_at = current_marker(markers, st.position);
     // The scene the video is at (within a couple of seconds after it) is the one playing.
@@ -310,10 +320,12 @@ pub(super) fn sync_chapters(
                     let f = &favorites[i];
                     PanelItem {
                         id: f.id.to_string().into(),
-                        title: match f.title.as_deref().map(str::trim) {
-                            Some(t) if !t.is_empty() => t.into(),
-                            _ => format!("{favorite_word} {}", i + 1).into(),
-                        },
+                        title: vuna_core::names::display_title(
+                            f.title.as_deref(),
+                            &favorite_word,
+                            i + 1,
+                        )
+                        .into(),
                         detail: Clock(f.time).to_string().into(),
                         current: Some(i) == playing_favorite,
                         favorite: true,

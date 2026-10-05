@@ -6,6 +6,7 @@ pub mod command;
 pub mod features;
 pub mod kinds;
 pub mod media;
+pub mod names;
 pub mod previous;
 pub mod records;
 pub mod seek;
