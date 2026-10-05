@@ -30,7 +30,7 @@ import { PreviewState, VideoDrag, CardEdit } from "preview.slint";
 import { FilterState, FolderOpt } from "filterstate.slint";
 import { Strings } from "strings.slint";
 import { MenuStrings } from "menustrings.slint";
-import { Preferences, AccentChoice } from "prefs.slint";
+import { Preferences, AccentChoice, LanguageRow } from "prefs.slint";
 import { TipState, TipLayer, KeyHints } from "tip.slint";
 import { ClickIntent, ListFocus } from "intent.slint";
 import { TabCard, TabCardLayer } from "tabcard.slint";
@@ -499,6 +499,9 @@ export component AppWindow inherits Window {
     // Settings → Theme: 0 System, 1 Light, 2 Dark (Theme.dark is what is showing).
     in property <int> theme-mode;
     callback pick-theme <=> prefs.pick-theme;
+    // Settings → Language (see language.rs).
+    in property <[LanguageRow]> languages <=> prefs.languages;
+    callback pick-language <=> prefs.pick-language;
     // Settings → Size of the display, in percent (see zoom.rs).
     in-out property <int> zoom-percent: 100;
     callback zoom-step <=> prefs.zoom-step;

@@ -415,7 +415,6 @@ pub(crate) struct SettingsMenuData {
 pub(crate) fn settings_menu(
     st: &PlayerState,
     strings: &Strings<'_>,
-    japanese: bool,
     subs_on: bool,
 ) -> SettingsMenuData {
     let ext = strings.get_external_file().to_string();
@@ -434,7 +433,7 @@ pub(crate) fn settings_menu(
         })
         .collect();
     let audio: Vec<&Track> = st.tracks_of(TrackKind::Audio).collect();
-    let audio_names = track_names(&audio, japanese, &ext);
+    let audio_names = track_names(&audio, strings, &ext);
     let audio_value = selected_name(&audio, &audio_names);
     let audio_items: Vec<MenuItem> = audio
         .iter()
@@ -445,7 +444,7 @@ pub(crate) fn settings_menu(
         })
         .collect();
     let subs: Vec<&Track> = st.tracks_of(TrackKind::Subtitle).collect();
-    let sub_names = track_names(&subs, japanese, &ext);
+    let sub_names = track_names(&subs, strings, &ext);
     let subtitle_value = if subs_on {
         selected_name(&subs, &sub_names)
     } else {

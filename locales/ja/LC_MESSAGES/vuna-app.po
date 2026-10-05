@@ -149,6 +149,106 @@ msgid "Off"
 msgstr "オフ"
 
 msgctxt "Strings"
+msgid "Automatic"
+msgstr "自動"
+
+msgctxt "Strings"
+msgid "Japanese"
+msgstr "日本語"
+
+msgctxt "Strings"
+msgid "English"
+msgstr "英語"
+
+msgctxt "Strings"
+msgid "Chinese"
+msgstr "中国語"
+
+msgctxt "Strings"
+msgid "Korean"
+msgstr "韓国語"
+
+msgctxt "Strings"
+msgid "French"
+msgstr "フランス語"
+
+msgctxt "Strings"
+msgid "German"
+msgstr "ドイツ語"
+
+msgctxt "Strings"
+msgid "Spanish"
+msgstr "スペイン語"
+
+msgctxt "Strings"
+msgid "Italian"
+msgstr "イタリア語"
+
+msgctxt "Strings"
+msgid "Portuguese"
+msgstr "ポルトガル語"
+
+msgctxt "Strings"
+msgid "Russian"
+msgstr "ロシア語"
+
+msgctxt "Strings"
+msgid "Arabic"
+msgstr "アラビア語"
+
+msgctxt "Strings"
+msgid "Hindi"
+msgstr "ヒンディー語"
+
+msgctxt "Strings"
+msgid "Thai"
+msgstr "タイ語"
+
+msgctxt "Strings"
+msgid "Vietnamese"
+msgstr "ベトナム語"
+
+msgctxt "Strings"
+msgid "Indonesian"
+msgstr "インドネシア語"
+
+msgctxt "Strings"
+msgid "Dutch"
+msgstr "オランダ語"
+
+msgctxt "Strings"
+msgid "Swedish"
+msgstr "スウェーデン語"
+
+msgctxt "Strings"
+msgid "Turkish"
+msgstr "トルコ語"
+
+msgctxt "Strings"
+msgid "Polish"
+msgstr "ポーランド語"
+
+msgctxt "Strings"
+msgid "Ukrainian"
+msgstr "ウクライナ語"
+
+msgctxt "Strings"
+msgid "Default"
+msgstr "標準"
+
+msgctxt "Strings"
+msgid "Subtitles"
+msgstr "字幕"
+
+msgctxt "Strings"
+msgid "Track {}"
+msgstr "音声 {}"
+
+msgctxt "Strings"
+msgid "Subtitles {}"
+msgstr "字幕 {}"
+
+msgctxt "Strings"
 msgid "file"
 msgstr "外部ファイル"
 
@@ -239,6 +339,14 @@ msgstr "コピー"
 msgctxt "Preferences"
 msgid "Settings"
 msgstr "設定"
+
+msgctxt "Preferences"
+msgid "Language"
+msgstr "言語"
+
+msgctxt "Preferences"
+msgid "Automatic uses the language of your computer. A change shows at once."
+msgstr "「自動」を選ぶと、パソコンの言語に合わせます。変更はすぐに反映されます。"
 
 msgctxt "Preferences"
 msgid "Theme"
@@ -1679,6 +1787,10 @@ msgstr "並び順を変える"
 msgctxt "SidePanel"
 msgid "Put the list in a random order"
 msgstr "ランダムな順にする"
+
+msgctxt "ShuffleChip"
+msgid "Show the list in a random order"
+msgstr "順番をランダムにする"
 
 msgctxt "SidePanel"
 msgid "Nothing else in this folder"
@@ -4984,10 +5096,6 @@ msgstr "いまは提案がありません。動画が増えると出てきます
 msgctxt "StartScreen"
 msgid "Mix lists"
 msgstr "ミックスリスト"
-
-msgctxt "StartScreen"
-msgid "Shuffle"
-msgstr "シャッフル"
 
 msgctxt "Strings"
 msgid "Mix lists"

@@ -42,6 +42,12 @@ pub fn install() {
     macos::install();
 }
 
+/// The user chose another language: the texts of the menu follow.
+pub fn language_changed() {
+    #[cfg(target_os = "macos")]
+    macos::language_changed();
+}
+
 /// The user changed the keymap: the keys the menu shows follow.
 pub fn keymap_changed() {
     #[cfg(target_os = "macos")]

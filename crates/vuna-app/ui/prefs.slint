@@ -20,6 +20,14 @@ export struct AccentChoice {
     selected: bool,
 }
 
+// One row of the language picker: the language in its own name, and for Automatic the language
+// it comes to.
+export struct LanguageRow {
+    name: string,
+    detail: string,
+    selected: bool,
+}
+
 component CopyButton inherits PillButton {
     kind: PillKind.filled;
     pill-height: 32px;
@@ -416,6 +424,51 @@ struct PrefsCategory {
     icon: image,
 }
 
+// One language of the picker, a plain row with a check at the end of the chosen one.
+component LanguageChoice inherits Rectangle {
+    in property <LanguageRow> item;
+    callback picked;
+    height: 40px;
+    border-radius: Theme.radius-control;
+    background: ta.has-hover ? Theme.hover-soft : transparent;
+    animate background { duration: Theme.quick; }
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        spacing: Theme.gap-m;
+        Text {
+            text: root.item.name;
+            color: root.item.selected ? Theme.text : Theme.text-soft;
+            font-size: Theme.font-label;
+            font-weight: root.item.selected ? 600 : 400;
+            vertical-alignment: center;
+        }
+        Text {
+            horizontal-stretch: 1;
+            text: root.item.detail;
+            color: Theme.text-muted;
+            font-size: Theme.font-label;
+            vertical-alignment: center;
+        }
+        Icon {
+            visible: root.item.selected;
+            source: Icons.check;
+            size: 20px;
+            y: (parent.height - 20px) / 2;
+            colorize: Theme.accent-ink;
+        }
+    }
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+        clicked => {
+            root.picked();
+        }
+        accessible-role: radio-button;
+        accessible-checked: root.item.selected;
+        accessible-label: root.item.name;
+    }
+}
+
 // A thin line between two settings of a category.
 component Divider inherits Rectangle {
     height: 1px;
@@ -506,6 +559,10 @@ component CategoryRow inherits Rectangle {
 export component Preferences inherits ModalSheet {
     in property <int> theme-mode;             // 0 System, 1 Light, 2 Dark
     callback pick-theme(int);
+    // The language picker: row 0 is Automatic, then one row for each language of the table. Rust
+    // fills it (language.rs) and saves what is picked.
+    in property <[LanguageRow]> languages;
+    callback pick-language(int);
     in property <bool> tabs-left;
     callback set-tabs-left(bool);
     in property <int> key-feedback;           // 0 Normal, 1 Quiet, 2 None (D-097)
@@ -700,6 +757,24 @@ export component Preferences inherits ModalSheet {
                         // ---- Category: appearance ----
                         if root.shown == "appearance": VerticalLayout {
                             spacing: Theme.gap-xl;
+                            Heading {
+                                text: @tr("Language");
+                            }
+                            VerticalLayout {
+                                spacing: Theme.gap-xs;
+                                for row[i] in root.languages: LanguageChoice {
+                                    item: row;
+                                    picked => {
+                                        root.pick-language(i);
+                                    }
+                                }
+                            }
+                            Note {
+                                text: @tr("Automatic uses the language of your computer. A change shows at once.");
+                            }
+
+                            Divider { }
+
                             Heading {
                                 text: @tr("Theme");
                             }

@@ -39,6 +39,10 @@ struct Bar {
     /// How a press of each item's shown key is run (see `Source`).
     sources: HashMap<Id, Source>,
     labels: HashMap<&'static str, String>,
+    /// The menus with the text key of their titles, and the system's own items with their
+    /// kind: what a change of language has to give new texts.
+    submenus: Vec<(Option<&'static str>, Submenu)>,
+    natives: Vec<(Native, PredefinedMenuItem)>,
     /// The text key each item shows now.
     keys: HashMap<Id, &'static str>,
     last: Option<State>,
@@ -73,6 +77,8 @@ pub fn install() {
     let mut items = Vec::new();
     let mut keys = HashMap::new();
     let mut roles = Vec::new();
+    let mut submenus = Vec::new();
+    let mut natives = Vec::new();
     for spec in model::menus_for(model::Surface::Native) {
         let title = spec
             .title
@@ -82,7 +88,11 @@ pub fn install() {
         for item in spec.items {
             let appended = match item {
                 Item::Separator => submenu.append(&PredefinedMenuItem::separator()),
-                Item::Native(n) => submenu.append(&native(n, &labels)),
+                Item::Native(n) => {
+                    let item = native(n, &labels);
+                    natives.push((n, item.clone()));
+                    submenu.append(&item)
+                }
                 Item::Entry(id) => {
                     let key = id.label_key(&st);
                     let text = labels.get(key).map_or(key, String::as_str);
@@ -101,6 +111,7 @@ pub fn install() {
         if let Err(e) = menu.append(&submenu) {
             tracing::warn!("menu bar: a menu was not added: {e}");
         }
+        submenus.push((spec.title, submenu.clone()));
         roles.push((spec.role, submenu));
     }
     menu.init_for_nsapp();
@@ -142,6 +153,8 @@ pub fn install() {
         items,
         sources: HashMap::new(),
         labels,
+        submenus,
+        natives,
         keys,
         last: None,
         _refresh: timer,
@@ -154,6 +167,43 @@ pub fn install() {
     // ours go in a little after.
     slint::Timer::single_shot(Duration::from_millis(300), register_app_events);
     tracing::info!("menu bar installed");
+}
+
+/// The language of the interface changed: every title and item gets its text in the new one.
+pub fn language_changed() {
+    let Some(entry) = windows::last_active() else {
+        return;
+    };
+    let labels: HashMap<&'static str, String> = model::label_keys()
+        .into_iter()
+        .map(|key| (key, super::text(&entry.ui, key)))
+        .collect();
+    BAR.with(|b| {
+        let Ok(mut b) = b.try_borrow_mut() else {
+            return;
+        };
+        let Some(bar) = b.as_mut() else {
+            return;
+        };
+        for (title, submenu) in &bar.submenus {
+            submenu.set_text(
+                title
+                    .and_then(|key| labels.get(key))
+                    .map_or("vuna", String::as_str),
+            );
+        }
+        for (n, item) in &bar.natives {
+            if let Some(text) = labels.get(n.label_key()) {
+                item.set_text(text);
+            }
+        }
+        for (id, item) in &bar.items {
+            if let Some(text) = bar.keys.get(id).and_then(|key| labels.get(key)) {
+                item.set_text(text);
+            }
+        }
+        bar.labels = labels;
+    });
 }
 
 /// The keymap changed: the keys of the items follow.

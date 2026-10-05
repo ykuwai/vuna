@@ -78,12 +78,6 @@ impl DeviceNote {
     }
 }
 
-/// Whether the UI is showing Japanese: a `Strings` property with a known English text comes back
-/// different when Slint selected a translation (Japanese is the only one there is).
-pub fn ui_is_japanese(ui: &AppWindow) -> bool {
-    ui.global::<Strings>().get_no_subtitles() != "No subtitles"
-}
-
 /// Shows `note` at the top of the window, like `App::note`.
 pub fn flash_note(ui: &AppWindow, note: &DeviceNote) {
     ui.set_bezel_icon(slint::Image::default());

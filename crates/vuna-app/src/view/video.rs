@@ -88,7 +88,7 @@ pub(crate) fn publish_video(ui: &AppWindow, strings: &Strings<'_>, autoplay: boo
         |m| v.set_favorite_marks(m),
     );
 
-    let menu = settings_menu(st, strings, crate::app::ui_is_japanese(ui), subs_on);
+    let menu = settings_menu(st, strings, subs_on);
     v.set_speed_value(menu.speed_value.into());
     set_rows(v.get_speed_items(), menu.speeds, |m| v.set_speed_items(m));
     v.set_audio_value(menu.audio_value.into());

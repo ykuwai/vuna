@@ -59,6 +59,10 @@ thread-priority = "1"
 tracing.workspace = true
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
 notify = "8.2.0"
+# The system's preferred languages, in order, on Linux, macOS and Windows (MIT or Apache 2.0). Slint
+# reads the same list to choose its own language, so this adds no code to the build: the one
+# version already in the tree.
+sys-locale = "0.3"
 
 # Linux and the BSDs: the desktop's light/dark setting from the XDG portal (Settings → Theme →
 # System). Already in the tree through Slint's winit backend, so nothing new is built.

@@ -27,6 +27,10 @@ pub struct Prefs {
     /// Settings → Theme: System (follow the OS), Light or Dark.
     pub theme: vuna_core::Theme,
     pub accent: Accent,
+    /// Settings, Language: a code of `vuna_core::i18n` (the language of the interface), or empty
+    /// (the default) for Automatic, which follows the system. A code this build does not have is
+    /// read as Automatic.
+    pub language: String,
     /// Settings → Size of the display, in percent (0 or missing: 100). See `zoom`.
     pub zoom: u32,
     /// The "What vuna can do" tour on Home was minimized.

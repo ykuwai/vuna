@@ -7,28 +7,28 @@
 use vuna_core::{Track, TrackKind};
 
 /// ISO 639-1 and 639-2 codes (both the bibliographic and the terminology spelling) with the
-/// name in Japanese and in English.
-const LANGUAGES: &[(&[&str], &str, &str)] = &[
-    (&["ja", "jpn"], "日本語", "Japanese"),
-    (&["en", "eng"], "英語", "English"),
-    (&["zh", "chi", "zho"], "中国語", "Chinese"),
-    (&["ko", "kor"], "韓国語", "Korean"),
-    (&["fr", "fre", "fra"], "フランス語", "French"),
-    (&["de", "ger", "deu"], "ドイツ語", "German"),
-    (&["es", "spa"], "スペイン語", "Spanish"),
-    (&["it", "ita"], "イタリア語", "Italian"),
-    (&["pt", "por"], "ポルトガル語", "Portuguese"),
-    (&["ru", "rus"], "ロシア語", "Russian"),
-    (&["ar", "ara"], "アラビア語", "Arabic"),
-    (&["hi", "hin"], "ヒンディー語", "Hindi"),
-    (&["th", "tha"], "タイ語", "Thai"),
-    (&["vi", "vie"], "ベトナム語", "Vietnamese"),
-    (&["id", "ind"], "インドネシア語", "Indonesian"),
-    (&["nl", "dut", "nld"], "オランダ語", "Dutch"),
-    (&["sv", "swe"], "スウェーデン語", "Swedish"),
-    (&["tr", "tur"], "トルコ語", "Turkish"),
-    (&["pl", "pol"], "ポーランド語", "Polish"),
-    (&["uk", "ukr"], "ウクライナ語", "Ukrainian"),
+/// English name, which is also the key the catalogues translate it by (`Strings.track-language`).
+const LANGUAGES: &[(&[&str], &str)] = &[
+    (&["ja", "jpn"], "Japanese"),
+    (&["en", "eng"], "English"),
+    (&["zh", "chi", "zho"], "Chinese"),
+    (&["ko", "kor"], "Korean"),
+    (&["fr", "fre", "fra"], "French"),
+    (&["de", "ger", "deu"], "German"),
+    (&["es", "spa"], "Spanish"),
+    (&["it", "ita"], "Italian"),
+    (&["pt", "por"], "Portuguese"),
+    (&["ru", "rus"], "Russian"),
+    (&["ar", "ara"], "Arabic"),
+    (&["hi", "hin"], "Hindi"),
+    (&["th", "tha"], "Thai"),
+    (&["vi", "vie"], "Vietnamese"),
+    (&["id", "ind"], "Indonesian"),
+    (&["nl", "dut", "nld"], "Dutch"),
+    (&["sv", "swe"], "Swedish"),
+    (&["tr", "tur"], "Turkish"),
+    (&["pl", "pol"], "Polish"),
+    (&["uk", "ukr"], "Ukrainian"),
 ];
 
 /// What a language tag says about the track.
@@ -36,7 +36,7 @@ const LANGUAGES: &[(&[&str], &str, &str)] = &[
 enum Lang {
     /// Empty, `und` (undetermined) and the like.
     None,
-    Known(&'static str, &'static str),
+    Known(&'static str),
     /// A code the table does not have, upper-cased.
     Code(String),
 }
@@ -54,20 +54,50 @@ fn language(tag: &str) -> Lang {
     }
     LANGUAGES
         .iter()
-        .find(|(codes, _, _)| codes.contains(&base.as_str()))
+        .find(|(codes, _)| codes.contains(&base.as_str()))
         .map_or_else(
             || Lang::Code(base.to_uppercase()),
-            |&(_, ja, en)| Lang::Known(ja, en),
+            |&(_, en)| Lang::Known(en),
         )
+}
+
+/// The words the names are made of, in the language showing.
+pub trait Words {
+    /// The name of a language, by its English name.
+    fn language(&self, english: &str) -> String;
+    /// A track with nothing to call it by, alone in its kind.
+    fn default_track(&self) -> String;
+    fn subtitles(&self) -> String;
+    /// The `number`th of several tracks with nothing to call them by.
+    fn track(&self, number: usize) -> String;
+    fn subtitles_numbered(&self, number: usize) -> String;
+}
+
+impl Words for crate::Strings<'_> {
+    fn language(&self, english: &str) -> String {
+        self.invoke_track_language(english.into()).into()
+    }
+    fn default_track(&self) -> String {
+        self.get_track_default().into()
+    }
+    fn subtitles(&self) -> String {
+        self.get_track_subtitles().into()
+    }
+    fn track(&self, number: usize) -> String {
+        self.invoke_track_number(number as i32).into()
+    }
+    fn subtitles_numbered(&self, number: usize) -> String {
+        self.invoke_subtitles_number(number as i32).into()
+    }
 }
 
 /// The menu labels of `tracks`, all of one kind, in order. `external_mark` is added to tracks
 /// loaded from a separate file.
-pub fn track_names(tracks: &[&Track], japanese: bool, external_mark: &str) -> Vec<String> {
+pub fn track_names(tracks: &[&Track], words: &dyn Words, external_mark: &str) -> Vec<String> {
     let base: Vec<String> = tracks
         .iter()
         .enumerate()
-        .map(|(i, t)| base_name(t, i + 1, tracks.len(), japanese))
+        .map(|(i, t)| base_name(t, i + 1, tracks.len(), words))
         .collect();
     base.iter()
         .enumerate()
@@ -88,29 +118,25 @@ pub fn track_names(tracks: &[&Track], japanese: bool, external_mark: &str) -> Ve
         .collect()
 }
 
-fn base_name(t: &Track, number: usize, count: usize, japanese: bool) -> String {
+fn base_name(t: &Track, number: usize, count: usize, words: &dyn Words) -> String {
     if let Some(title) = t.title.as_deref().map(str::trim).filter(|s| !s.is_empty()) {
         return title.to_owned();
     }
     match t.language.as_deref().map_or(Lang::None, language) {
-        Lang::Known(ja, en) => (if japanese { ja } else { en }).to_owned(),
+        Lang::Known(english) => words.language(english),
         Lang::Code(code) => code,
-        Lang::None => unnamed(t.kind, number, count, japanese),
+        Lang::None => unnamed(t.kind, number, count, words),
     }
 }
 
 /// A track with nothing to call it by: "Default" when it is the only one, else its number.
-fn unnamed(kind: TrackKind, number: usize, count: usize, japanese: bool) -> String {
+fn unnamed(kind: TrackKind, number: usize, count: usize, words: &dyn Words) -> String {
     let single = count <= 1;
-    match (kind, single, japanese) {
-        (TrackKind::Subtitle, true, true) => "字幕".to_owned(),
-        (TrackKind::Subtitle, true, false) => "Subtitles".to_owned(),
-        (TrackKind::Subtitle, false, true) => format!("字幕 {number}"),
-        (TrackKind::Subtitle, false, false) => format!("Subtitles {number}"),
-        (_, true, true) => "標準".to_owned(),
-        (_, true, false) => "Default".to_owned(),
-        (_, false, true) => format!("音声 {number}"),
-        (_, false, false) => format!("Track {number}"),
+    match (kind, single) {
+        (TrackKind::Subtitle, true) => words.subtitles(),
+        (TrackKind::Subtitle, false) => words.subtitles_numbered(number),
+        (_, true) => words.default_track(),
+        (_, false) => words.track(number),
     }
 }
 
@@ -129,9 +155,38 @@ mod tests {
             selected: false,
         }
     }
+    /// The words of the two languages these tests read, Japanese or English.
+    struct Fixed(bool);
+
+    impl Words for Fixed {
+        fn language(&self, english: &str) -> String {
+            let ja = match english {
+                "Japanese" => "日本語",
+                "English" => "英語",
+                "Chinese" => "中国語",
+                "German" => "ドイツ語",
+                "Korean" => "韓国語",
+                other => other,
+            };
+            (if self.0 { ja } else { english }).to_owned()
+        }
+        fn default_track(&self) -> String {
+            (if self.0 { "標準" } else { "Default" }).to_owned()
+        }
+        fn subtitles(&self) -> String {
+            (if self.0 { "字幕" } else { "Subtitles" }).to_owned()
+        }
+        fn track(&self, number: usize) -> String {
+            format!("{} {number}", if self.0 { "音声" } else { "Track" })
+        }
+        fn subtitles_numbered(&self, number: usize) -> String {
+            format!("{} {number}", self.subtitles())
+        }
+    }
+
     fn names(tracks: &[Track], japanese: bool) -> Vec<String> {
         let refs: Vec<&Track> = tracks.iter().collect();
-        track_names(&refs, japanese, "file")
+        track_names(&refs, &Fixed(japanese), "file")
     }
     fn audio(title: Option<&str>, lang: Option<&str>) -> Track {
         track(1, TrackKind::Audio, title, lang)

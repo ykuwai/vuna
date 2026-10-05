@@ -15,6 +15,7 @@ mod flat;
 pub(crate) mod frames;
 mod hover;
 mod keyfeedback;
+mod language;
 mod lineup;
 mod listshuffle;
 mod live;
@@ -53,7 +54,6 @@ mod video_layer;
 pub(crate) mod video_session;
 mod viewer_video;
 
-pub use devices::ui_is_japanese;
 pub use drop::DropEvent;
 pub use memory::limit_malloc_arenas;
 pub(crate) use menu::MenuKind;

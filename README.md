@@ -115,6 +115,10 @@ claude mcp add vuna -- /path/to/vuna mcp
 }
 ```
 
+## 🌐 Languages
+
+vuna speaks English and Japanese. Settings, Appearance, Language follows the system language by default, or you can pick one, and the change shows at once. More languages are welcome: `cargo xtask i18n add <code>` starts one, and [docs/translating.md](docs/translating.md) explains the rest.
+
 ## 📄 License
 
 [GPL-3.0-or-later](LICENSE). vuna links against a GPL build of libmpv. It does not bundle libdvdcss or libaacs.

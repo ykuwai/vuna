@@ -19,6 +19,8 @@ export global Strings {
     out property <string> normal-speed: @tr("Normal");
     out property <string> folder-speed: @tr("Speed in this folder");
     out property <string> off: @tr("Off");
+    // Settings, Language: the first row, which follows the system.
+    out property <string> language-automatic: @tr("Automatic");
     out property <string> external-file: @tr("file");
     out property <string> chapter: @tr("Chapter");
     out property <string> favorite-scene: @tr("Favorite scene");
@@ -44,6 +46,40 @@ export global Strings {
     }
     public pure function audio-delay(seconds: string) -> string {
         return @tr("Audio delay {} s", seconds);
+    }
+    // The names of the audio and subtitle tracks in the settings menu (view/tracks.rs). The
+    // languages are keyed by their English names; a new one needs a line here and an entry in
+    // each catalogue.
+    public pure function track-language(english: string) -> string {
+        if english == "Japanese" { return @tr("Japanese"); }
+        if english == "English" { return @tr("English"); }
+        if english == "Chinese" { return @tr("Chinese"); }
+        if english == "Korean" { return @tr("Korean"); }
+        if english == "French" { return @tr("French"); }
+        if english == "German" { return @tr("German"); }
+        if english == "Spanish" { return @tr("Spanish"); }
+        if english == "Italian" { return @tr("Italian"); }
+        if english == "Portuguese" { return @tr("Portuguese"); }
+        if english == "Russian" { return @tr("Russian"); }
+        if english == "Arabic" { return @tr("Arabic"); }
+        if english == "Hindi" { return @tr("Hindi"); }
+        if english == "Thai" { return @tr("Thai"); }
+        if english == "Vietnamese" { return @tr("Vietnamese"); }
+        if english == "Indonesian" { return @tr("Indonesian"); }
+        if english == "Dutch" { return @tr("Dutch"); }
+        if english == "Swedish" { return @tr("Swedish"); }
+        if english == "Turkish" { return @tr("Turkish"); }
+        if english == "Polish" { return @tr("Polish"); }
+        if english == "Ukrainian" { return @tr("Ukrainian"); }
+        return english;
+    }
+    out property <string> track-default: @tr("Default");
+    out property <string> track-subtitles: @tr("Subtitles");
+    public pure function track-number(n: int) -> string {
+        return @tr("Track {}", n);
+    }
+    public pure function subtitles-number(n: int) -> string {
+        return @tr("Subtitles {}", n);
     }
     // Notes about removable drives (shown by the Rust side as the device events arrive).
     public pure function device-connected(name: string) -> string {

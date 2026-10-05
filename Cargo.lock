@@ -6324,6 +6324,7 @@ dependencies = [
  "serde_json",
  "slint",
  "slint-build",
+ "sys-locale",
  "tempfile",
  "thread-priority",
  "tracing",
@@ -7449,6 +7450,7 @@ name = "xtask"
 version = "0.0.0"
 dependencies = [
  "anyhow",
+ "rspolib",
  "serde_json",
  "sha2",
  "vuna-core",

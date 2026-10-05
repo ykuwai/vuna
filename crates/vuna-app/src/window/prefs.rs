@@ -91,6 +91,8 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>, shared: &Rc<Shared>) 
     ui.on_prefs_category_picked(move |id| {
         prefs::update(&p, |p| p.settings_category = id.to_string());
     });
+    crate::language::publish(ui, &prefs.borrow().language);
+    on!(app, ui.on_pick_language, |a, row| a.set_language(row));
     ui.set_key_feedback(prefs.borrow().key_feedback.to_index());
     on!(app, ui.on_set_key_feedback, |a, level| a.set_key_feedback(
         crate::feedback::KeyFeedback::from_index(level)

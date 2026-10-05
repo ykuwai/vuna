@@ -57,6 +57,7 @@ pub fn build(
     with_home: bool,
 ) -> Result<Entry, slint::PlatformError> {
     let ui = AppWindow::new()?;
+    crate::language::select_once(&shared.prefs.borrow().language);
     crate::edit_host::sync_features(&ui);
 
     // Player → UI: state changes of any tab are coalesced into one refresh (`sync-tick`).
