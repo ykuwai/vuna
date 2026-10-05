@@ -86,9 +86,10 @@ pub(crate) fn sync_video_pictures(app: &App) {
     let Some(vec) = model.as_any().downcast_ref::<slint::VecModel<RecentItem>>() else {
         return;
     };
+    let laid_out = app.with_home(|home| home.laid_out().min(vec.row_count()));
     let (entering, leaving) = {
         let mut photos = app.view.photos.borrow_mut();
-        let new = video_window(photos.range.as_ref(), vec.row_count());
+        let new = video_window(photos.range.as_ref(), laid_out);
         let old = std::mem::replace(&mut photos.video_window, new.clone());
         (minus(&new, &old), minus(&old, &new))
     };

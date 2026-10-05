@@ -12,6 +12,9 @@ export global Theme {
     // Accent pair; set from Rust (vuna_core::Accent). Default: Moss.
     in property <color> accent: #6fd68e;
     in property <color> accent-on-light: #1c8446;
+    // Black or white, picked in Rust by contrast against each tone (vuna_core::appearance).
+    in property <color> ink-on-accent: #000000;
+    in property <color> ink-on-accent-light: #ffffff;
 
     // ---- accent ----
     // `accent` is the bright tone: over video and thumbnails. `accent-ink` is the accent for
@@ -21,7 +24,9 @@ export global Theme {
     out property <color> accent-fill: root.accent-ink;
     out property <color> accent-fill-hover: root.dark ? root.accent.brighter(8%) : root.accent-on-light.brighter(12%);
     out property <color> accent-fill-pressed: root.dark ? root.accent.darker(20%) : root.accent-on-light.darker(18%);
-    out property <color> on-accent: root.bg;
+    out property <color> on-accent: root.dark ? root.ink-on-accent : root.ink-on-accent-light;
+    // Text and icons on the bright tone itself, whichever theme is showing (things over video).
+    out property <color> on-accent-bright: root.ink-on-accent;
     // Selected text in text fields.
     out property <color> selection: root.dark ? root.accent.transparentize(55%) : root.accent-on-light.transparentize(72%);
     out property <color> selection-text: #000000;

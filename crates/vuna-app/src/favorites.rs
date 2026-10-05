@@ -70,6 +70,9 @@ pub struct Listed {
     pub present: MediaKinds,
     /// How many there are of the kinds shown.
     pub total: usize,
+    /// Set by [`list_sections`]: `entries[..whole]` are the videos and photos favorited as a
+    /// whole, the rest the videos that have favorite scenes (a video can be in both).
+    pub whole: Option<usize>,
 }
 
 /// Videos and photos together, the newest favorite first, as the kinds chip `chip` asks (a
@@ -125,6 +128,61 @@ pub fn list(
         total: entries.len(),
         entries,
         present,
+        whole: None,
+    }
+}
+
+/// The Favorites page: two sections in one list. First the videos and photos favorited as a
+/// whole, newest favorite first; then the videos that have favorite scenes (each with its
+/// times), newest scene first. A video that is both is in both. Chips and `allowed` work as in
+/// [`list`]; the scene section holds videos only, so the photos chip leaves it out.
+pub fn list_sections(
+    lib: &Library,
+    chip: MediaKinds,
+    limit: usize,
+    allowed: &dyn Fn(&Path) -> bool,
+) -> Listed {
+    let whole: Vec<KnownMedia> = lib
+        .favorites_kinds(StoredKinds::ALL, limit, 0)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|k| k.path.is_file())
+        .collect();
+    let mut scenes: Vec<SceneMedia> = lib
+        .favorite_scene_media(limit)
+        .unwrap_or_default()
+        .into_iter()
+        .filter(|s| s.known.path.is_file())
+        .collect();
+    scenes.sort_by_key(|s| std::cmp::Reverse(s.newest));
+    let whole_videos = whole.iter().filter(|k| k.kind == StoredKind::Video).count();
+    let present = MediaKinds::from_counts(
+        whole_videos + scenes.len(),
+        whole.iter().filter(|k| k.kind == StoredKind::Image).count(),
+    );
+    let shown = chip.effective(present, true);
+    let mut budget = SCAN_BUDGET;
+    let mut entries: Vec<VideoEntry> = whole
+        .into_iter()
+        .filter_map(|k| match k.kind {
+            StoredKind::Video if shown.has_videos() => known_entries(lib, vec![k]).pop(),
+            StoredKind::Image if shown.has_images() => photo_entry(lib, &k, allowed, &mut budget),
+            _ => None,
+        })
+        .collect();
+    let whole_count = entries.len();
+    if shown.has_videos() {
+        entries.extend(scenes.into_iter().filter_map(|s| {
+            let mut entry = known_entries(lib, vec![s.known]).pop()?;
+            entry.scenes = s.times;
+            Some(entry)
+        }));
+    }
+    Listed {
+        total: entries.len(),
+        entries,
+        present,
+        whole: Some(whole_count),
     }
 }
 
@@ -517,6 +575,54 @@ mod tests {
             list(&lib, MediaKinds::IMAGE, 100, &|_| false).entries.len(),
             3
         );
+    }
+
+    #[test]
+    fn the_page_lists_whole_favorites_and_scene_videos_in_two_sections() {
+        let (dir, lib) = library();
+        let (a, b, c, p) = (
+            touch(dir.path(), "a.mp4"),
+            touch(dir.path(), "b.mp4"),
+            touch(dir.path(), "c.mp4"),
+            touch(dir.path(), "p.jpg"),
+        );
+        star_video(&lib, 1, &a);
+        star_scene(&lib, 2, &b, 5.0);
+        // c is both: it is in both sections.
+        star_video(&lib, 3, &c);
+        lib.add_favorite_scene(&id(3), 7.0, None).unwrap();
+        star_photo(&lib, 4, &p);
+        let listed = list_sections(&lib, MediaKinds::ALL_VISUAL, 100, &|_| false);
+        let whole = listed.whole.unwrap();
+        let (top, bottom) = listed.entries.split_at(whole);
+        let mut top_names = names(top);
+        top_names.sort();
+        assert_eq!(top_names, ["a.mp4", "c.mp4", "p.jpg"]);
+        assert!(top.iter().all(|e| e.scenes.is_empty()));
+        let mut bottom_names = names(bottom);
+        bottom_names.sort();
+        assert_eq!(bottom_names, ["b.mp4", "c.mp4"]);
+        assert!(bottom.iter().all(|e| !e.scenes.is_empty()));
+        assert_eq!(listed.total, 5);
+        assert_eq!(listed.present, MediaKinds::ALL_VISUAL);
+        // The photos chip leaves the scene section out, and the videos chip the photo.
+        let photos = list_sections(&lib, MediaKinds::IMAGE, 100, &|_| false);
+        assert_eq!(names(&photos.entries), ["p.jpg"]);
+        assert_eq!(photos.whole, Some(1));
+        let videos = list_sections(&lib, MediaKinds::VIDEO, 100, &|_| false);
+        assert_eq!(videos.entries.len() - videos.whole.unwrap(), 2);
+        assert!(videos.entries.iter().all(|e| e.kind == EntryKind::Video));
+    }
+
+    #[test]
+    fn an_empty_section_is_zero_long() {
+        let (dir, lib) = library();
+        let a = touch(dir.path(), "a.mp4");
+        star_scene(&lib, 1, &a, 3.0);
+        let listed = list_sections(&lib, MediaKinds::ALL_VISUAL, 100, &|_| false);
+        assert_eq!((listed.whole, listed.entries.len()), (Some(0), 1));
+        let empty = list_sections(&library().1, MediaKinds::ALL_VISUAL, 100, &|_| false);
+        assert_eq!((empty.whole, empty.entries.len()), (Some(0), 0));
     }
 
     #[test]

@@ -179,6 +179,8 @@ fn apply_accent(ui: &AppWindow, accent: vuna_core::Accent) {
     let theme = ui.global::<Theme>();
     theme.set_accent(appearance::color(accent.on_dark()));
     theme.set_accent_on_light(appearance::color(accent.on_light()));
+    theme.set_ink_on_accent(appearance::color(accent.ink_on_dark()));
+    theme.set_ink_on_accent_light(appearance::color(accent.ink_on_light()));
     let choices: Vec<AccentChoice> = vuna_core::Accent::ALL
         .iter()
         .map(|&a| AccentChoice {

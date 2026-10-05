@@ -305,7 +305,7 @@ component PartLabel inherits Rectangle {
     background: root.used ? Theme.accent : #000000b8;
     label := Text {
         text: root.text;
-        color: root.used ? Theme.on-accent : Theme.over-fg;
+        color: root.used ? Theme.on-accent-bright : Theme.over-fg;
         font-size: Theme.font-caption;
         font-weight: 600;
         vertical-alignment: center;
@@ -392,7 +392,7 @@ component ExportSheet inherits PopupSurface {
         if VideoEditState.job == 0 || VideoEditState.job >= 4: VerticalLayout {
             spacing: 2px;
             Text {
-                text: @tr("Using {0} parts, {1} in all", VideoEditState.kept-count, VideoEditState.result-length);
+                text: @tr("Using {0} part, {1} in all" | "Using {0} parts, {1} in all" % VideoEditState.kept-count, VideoEditState.kept-count, VideoEditState.result-length);
                 color: Theme.text;
                 font-size: Theme.font-body;
             }
@@ -1124,7 +1124,7 @@ export component EditPanel inherits Rectangle {
         Text {
             horizontal-stretch: 1;
             vertical-alignment: center;
-            text: VideoEditState.modified ? @tr("Using {0} parts, {1} in all (the original is {2})", VideoEditState.kept-count, VideoEditState.kept-length, VideoEditState.full-length) : "";
+            text: VideoEditState.modified ? @tr("Using {0} part, {1} in all (the original is {2})" | "Using {0} parts, {1} in all (the original is {2})" % VideoEditState.kept-count, VideoEditState.kept-count, VideoEditState.kept-length, VideoEditState.full-length) : "";
             color: Theme.text-muted;
             font-size: Theme.font-label;
             overflow: elide;

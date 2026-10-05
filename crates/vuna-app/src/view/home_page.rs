@@ -192,7 +192,7 @@ pub(super) fn sync_history(app: &App) {
             let hidden = home.page_videos.iter().filter(|e| e.not_interested).count();
             let items = photo_grid::layout_items(
                 &home.page_videos,
-                home.page_videos.len() - hidden,
+                home.laid_out() - hidden,
                 app.names_under(present),
             );
             // The layout asks for the page's data again (which cards are in view): not while it
@@ -218,7 +218,7 @@ pub(super) fn sync_history(app: &App) {
     // interested" are not in them), and where the photos' pictures go.
     let on_folder = loaded && matches!(app.page, Page::Folder(_));
     let justified = justified_page(app, &home, loaded);
-    let shown = home.page_videos.len() - cards.page_hidden as usize;
+    let shown = home.laid_out() - cards.page_hidden as usize;
     // The Library page's strip of favorites gets its photos' pictures like the grid does.
     let strip = loaded
         && matches!(app.page, Page::Library)
@@ -264,6 +264,10 @@ pub(super) fn sync_history(app: &App) {
         .collect();
     let search_summary = home.search.clone();
     let favorites_total = home.favorites_total as i32;
+    let page_whole = match home.favorites_whole {
+        Some(whole) if loaded && matches!(app.page, Page::Favorites) => whole as i32,
+        _ => -1,
+    };
     let pictures_wanted = (justified && kinds.has_images()) || strip;
     let cards_built = home.page_videos.len();
     drop(home);
@@ -301,6 +305,9 @@ pub(super) fn sync_history(app: &App) {
     }
     if ui.get_page_justified() != justified {
         ui.set_page_justified(justified);
+    }
+    if ui.get_page_whole() != page_whole {
+        ui.set_page_whole(page_whole);
     }
     let partial = home_partial.filter(|_| flat_info.is_none());
     let (flat_state, flat_count, flat_limit) = match flat_info {
@@ -522,14 +529,16 @@ fn build_cards(
     let flat = loaded && matches!(app.page, Page::Folder(_)) && home.flat.is_some();
     // On a folder page only the cards near the window hold their pictures.
     let window = justified_page(app, home, loaded)
-        .then(|| photo_grid::video_window(photos.range.as_ref(), home.page_videos.len()));
+        .then(|| photo_grid::video_window(photos.range.as_ref(), home.laid_out()));
     let page_videos: Vec<RecentItem> = home
         .page_videos
         .iter()
         .enumerate()
         .filter(|_| loaded)
         .map(|(row, e)| {
-            let picture = window.as_ref().is_none_or(|w| w.contains(&row));
+            // Cards past the laid-out rows (the favorite scenes section) always hold theirs.
+            let picture =
+                row >= home.laid_out() || window.as_ref().is_none_or(|w| w.contains(&row));
             let mut item = page_video_card(&app.page, strings, flat, e, images, photos, picture);
             item.favorite = home.favorites.has(&e.path);
             item

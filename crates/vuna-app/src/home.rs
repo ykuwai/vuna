@@ -485,6 +485,9 @@ pub struct HomeData {
     pub favorites: std::sync::Arc<crate::favorites::FavoritePaths>,
     /// The Favorites page: the kinds the favorites hold, which decides the chips it offers.
     pub favorite_kinds: MediaKinds,
+    /// The Favorites page: how many of `page_videos` are favorites as a whole; the rest are the
+    /// videos with favorite scenes (see `favorites::list_sections`).
+    pub favorites_whole: Option<usize>,
     /// OS folders offered for the sidebar (Downloads, Desktop, Videos) that aren't saved yet:
     /// names only, nothing in them is read until the user picks one. Shown on an empty Home
     /// and in the sidebar's "add a folder" menu.
@@ -554,6 +557,15 @@ pub struct Replaced {
 }
 
 impl HomeData {
+    /// How many of `page_videos` the justified rows lay out: all of them, but on the Favorites
+    /// page only its first section (the second is a plain grid under it).
+    pub fn laid_out(&self) -> usize {
+        match (&self.page, self.favorites_whole) {
+            (Page::Favorites, Some(whole)) => whole.min(self.page_videos.len()),
+            _ => self.page_videos.len(),
+        }
+    }
+
     /// Whether the folder page has folders below it, from what it already holds (tiles, or the
     /// flat walk); `None` while that is unknown or for other pages.
     pub fn subfolders(&self) -> Option<bool> {
@@ -769,6 +781,7 @@ impl HomeData {
         let (mut photo_todo, mut photo_dir) = (Vec::new(), PathBuf::new());
         let mut partial = None;
         let mut favorite_kinds = MediaKinds::NONE;
+        let mut favorites_whole = None;
         let page_videos = match page {
             Page::Home => Vec::new(),
             Page::History => {
@@ -788,10 +801,11 @@ impl HomeData {
             }
             Page::Folder(dir) => folder_videos(lib, dir, sort, &hidden),
             Page::Favorites => {
-                let listed = crate::favorites::list(lib, kinds_asked, LIST_PAGE, &|p| {
+                let listed = crate::favorites::list_sections(lib, kinds_asked, LIST_PAGE, &|p| {
                     crate::volumes::auto_scan_allowed(p, &opted)
                 });
                 favorite_kinds = listed.present;
+                favorites_whole = listed.whole;
                 listed.entries
             }
             Page::Playlist(id) => known_entries(lib, lib.playlist_items(*id).unwrap_or_default()),
@@ -886,6 +900,7 @@ impl HomeData {
             favorites_total,
             favorites: std::sync::Arc::new(crate::favorites::FavoritePaths::load(lib)),
             favorite_kinds,
+            favorites_whole,
             suggested,
             page_videos,
             page_folders,

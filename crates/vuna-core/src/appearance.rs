@@ -37,10 +37,10 @@ impl Accent {
         Accent::Moss,
         Accent::Iris,
         Accent::Tide,
+        Accent::Scarlet,
         Accent::Ember,
         Accent::Rose,
         Accent::Gold,
-        Accent::Scarlet,
     ];
 
     /// Tone for dark theme surfaces and for everything drawn over video.
@@ -69,29 +69,52 @@ impl Accent {
             Accent::Scarlet => 0xe60000,
         }
     }
+
+    /// Text and icons drawn on the dark-theme tone (filled buttons, chips, checks, switches).
+    pub fn ink_on_dark(self) -> Rgb {
+        ink_on(self.on_dark())
+    }
+
+    /// Text and icons drawn on the light-theme tone.
+    pub fn ink_on_light(self) -> Rgb {
+        ink_on(self.on_light())
+    }
+}
+
+pub const WHITE: Rgb = 0xffffff;
+pub const BLACK: Rgb = 0x000000;
+
+/// WCAG 2.x relative luminance of an sRGB color, 0.0 (black) to 1.0 (white).
+pub fn relative_luminance(rgb: Rgb) -> f64 {
+    let channel = |shift: u32| {
+        let c = ((rgb >> shift) & 0xff) as f64 / 255.0;
+        if c <= 0.04045 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * channel(16) + 0.7152 * channel(8) + 0.0722 * channel(0)
+}
+
+/// WCAG contrast ratio of two colors, 1.0 to 21.0 (order does not matter).
+pub fn contrast_ratio(a: Rgb, b: Rgb) -> f64 {
+    let (la, lb) = (relative_luminance(a), relative_luminance(b));
+    (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
+}
+
+/// Black or white, whichever reads better on `background`.
+pub fn ink_on(background: Rgb) -> Rgb {
+    if contrast_ratio(BLACK, background) > contrast_ratio(WHITE, background) {
+        BLACK
+    } else {
+        WHITE
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    /// WCAG relative luminance.
-    fn luminance(rgb: Rgb) -> f64 {
-        let channel = |shift: u32| {
-            let c = ((rgb >> shift) & 0xff) as f64 / 255.0;
-            if c <= 0.03928 {
-                c / 12.92
-            } else {
-                ((c + 0.055) / 1.055).powf(2.4)
-            }
-        };
-        0.2126 * channel(16) + 0.7152 * channel(8) + 0.0722 * channel(0)
-    }
-
-    fn contrast(a: Rgb, b: Rgb) -> f64 {
-        let (la, lb) = (luminance(a), luminance(b));
-        (la.max(lb) + 0.05) / (la.min(lb) + 0.05)
-    }
 
     #[test]
     fn theme_is_stored_by_name() {
@@ -114,11 +137,61 @@ mod tests {
         const DARK_BG: Rgb = 0x0f0f10;
         const LIGHT_BG: Rgb = 0xffffff;
         for a in Accent::ALL {
-            let dark = contrast(a.on_dark(), DARK_BG);
-            let light = contrast(a.on_light(), LIGHT_BG);
+            let dark = contrast_ratio(a.on_dark(), DARK_BG);
+            let light = contrast_ratio(a.on_light(), LIGHT_BG);
             assert!(dark >= 3.0, "{a:?} on dark: {dark:.2}");
             // On light the deep tone is also used for text and under white button labels.
             assert!(light >= 4.5, "{a:?} on light: {light:.2}");
+        }
+    }
+
+    #[test]
+    fn scarlet_is_fourth() {
+        assert_eq!(Accent::ALL[3], Accent::Scarlet);
+        assert_eq!(Accent::ALL[0], Accent::default());
+        let mut seen = Accent::ALL.to_vec();
+        seen.dedup();
+        assert_eq!(seen.len(), 7);
+    }
+
+    #[test]
+    fn luminance_and_contrast_match_wcag() {
+        assert!((relative_luminance(BLACK) - 0.0).abs() < 1e-9);
+        assert!((relative_luminance(WHITE) - 1.0).abs() < 1e-9);
+        assert!((contrast_ratio(BLACK, WHITE) - 21.0).abs() < 1e-9);
+        assert_eq!(
+            contrast_ratio(0x336699, 0xffeedd),
+            contrast_ratio(0xffeedd, 0x336699)
+        );
+        // Pure red against white is 4.0:1 in WCAG.
+        assert!((contrast_ratio(0xff0000, WHITE) - 3.998).abs() < 0.01);
+    }
+
+    #[test]
+    fn ink_follows_the_background() {
+        assert_eq!(ink_on(WHITE), BLACK);
+        assert_eq!(ink_on(BLACK), WHITE);
+        assert_eq!(ink_on(0xffe14d), BLACK);
+        assert_eq!(ink_on(0x1c8446), WHITE);
+        assert_eq!(ink_on(0x0f0f10), WHITE);
+    }
+
+    /// Whatever the accent, the chosen ink is the better of the two and stays readable (3:1 at
+    /// least, the bar for icons and large labels).
+    #[test]
+    fn ink_on_every_accent_is_legible() {
+        for a in Accent::ALL {
+            for (bg, ink) in [
+                (a.on_dark(), a.ink_on_dark()),
+                (a.on_light(), a.ink_on_light()),
+            ] {
+                let other = if ink == WHITE { BLACK } else { WHITE };
+                assert!(
+                    contrast_ratio(ink, bg) >= contrast_ratio(other, bg),
+                    "{a:?}"
+                );
+                assert!(contrast_ratio(ink, bg) >= 3.0, "{a:?} {bg:06x}");
+            }
         }
     }
 }

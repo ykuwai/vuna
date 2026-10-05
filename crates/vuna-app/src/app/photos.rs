@@ -296,7 +296,7 @@ impl App {
     fn relayout_photos(&self) {
         let items = self.with_home(|home| {
             let hidden = home.page_videos.iter().filter(|e| e.not_interested).count();
-            let shown = home.page_videos.len() - hidden;
+            let shown = home.laid_out() - hidden;
             let names = self.names_under(self.folder_present(home));
             crate::view::photo_grid::layout_items(&home.page_videos, shown, names)
         });

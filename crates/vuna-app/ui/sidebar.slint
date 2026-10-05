@@ -381,396 +381,387 @@ export component AppSidebar inherits Rectangle {
                 root.toggle();
             }
         }
+        // Everything below the menu row is one scrolling area, as on YouTube.
         Rectangle {
-            height: 6px;
-        }
-        NavItem {
-            icon: Icons.home;
-            icon-off: Icons.home-outline;
-            text: @tr("Home");
-            active: root.page == 0;
-            collapsed: root.rail;
-            clicked => {
-                root.nav(0);
-            }
-            open-new => {
-                root.open-new(0, 0);
-            }
-        }
-        NavItem {
-            icon: Icons.library;
-            icon-off: Icons.library-outline;
-            text: @tr("Library");
-            active: root.page == 5 && !root.library-photos;
-            collapsed: root.rail;
-            clicked => {
-                root.nav(5);
-            }
-            open-new => {
-                root.open-new(0, 5);
-            }
-        }
-        NavItem {
-            icon: Icons.photos;
-            icon-off: Icons.photos-outline;
-            text: @tr("Photos");
-            active: root.page == 5 && root.library-photos;
-            collapsed: root.rail;
-            clicked => {
-                root.nav(9);
-            }
-            open-new => {
-                root.open-new(0, 9);
-            }
-        }
-        NavItem {
-            icon: Icons.history;
-            text: @tr("History");
-            active: root.page == 1;
-            collapsed: root.rail;
-            clicked => {
-                root.nav(1);
-            }
-            open-new => {
-                root.open-new(0, 1);
-            }
-        }
-        NavItem {
-            icon: Icons.star;
-            icon-off: Icons.star-outline;
-            text: @tr("Favorites");
-            active: root.page == 3;
-            collapsed: root.rail;
-            clicked => {
-                root.nav(3);
-            }
-            open-new => {
-                root.open-new(0, 3);
-            }
-        }
-        NavItem {
-            icon: Icons.duplicates-fill;
-            icon-off: Icons.duplicates;
-            text: @tr("Duplicates");
-            active: root.page == 7;
-            collapsed: root.rail;
-            clicked => {
-                root.nav(7);
-            }
-            open-new => {
-                root.open-new(0, 7);
-            }
-        }
-        Rectangle {
-            height: 1px;
-            background: Theme.divider;
-        }
-        // "Playlists ›" opens the Library, where they are managed; the + beside it names a new
-        // one. In the rail the heading and the rows fold away (height and fade) and one button
-        // lists the playlists instead.
-        Rectangle {
-            height: root.rail ? 0px : 28px;
-            animate height { duration: Theme.hover; easing: Ease.standard; }
+            vertical-stretch: 1;
             clip: true;
-            HorizontalLayout {
-                opacity: root.rail ? 0 : 1;
-                animate opacity { duration: Theme.hover; }
-                Rectangle {
-                    horizontal-stretch: 1;
-                    border-radius: Theme.radius-control;
-                    background: heading-ta.has-hover ? Theme.hover-soft : transparent;
-                    animate background { duration: Theme.quick; }
-                    HorizontalLayout {
-                        padding-left: Theme.pad-control;
-                        spacing: 2px;
-                        alignment: start;
-                        Text {
-                            text: @tr("Playlists");
-                            color: heading-ta.has-hover ? Theme.text : Theme.text-muted;
-                            font-size: Theme.font-small;
-                            font-weight: 600;
-                            vertical-alignment: center;
-                            overflow: elide;
+            side-flick := Flickable {
+                interactive: false;
+                content-height: side-col.preferred-height;
+                side-col := VerticalLayout {
+                    spacing: Theme.gap-xs;
+                    alignment: start;
+                    Rectangle {
+                        height: 6px;
+                    }
+                    NavItem {
+                        icon: Icons.home;
+                        icon-off: Icons.home-outline;
+                        text: @tr("Home");
+                        active: root.page == 0;
+                        collapsed: root.rail;
+                        clicked => {
+                            root.nav(0);
                         }
-                        if !root.compact: Icon {
-                            source: Icons.chevron-right;
-                            size: 16px;
-                            y: (parent.height - 16px) / 2;
-                            colorize: heading-ta.has-hover ? Theme.text : Theme.text-muted;
+                        open-new => {
+                            root.open-new(0, 0);
                         }
                     }
-                    heading-ta := TouchArea {
-                        enabled: !root.rail;
-                        mouse-cursor: MouseCursor.pointer;
+                    NavItem {
+                        icon: Icons.library;
+                        icon-off: Icons.library-outline;
+                        text: @tr("Library");
+                        active: root.page == 5 && !root.library-photos;
+                        collapsed: root.rail;
                         clicked => {
                             root.nav(5);
                         }
-                    }
-                    Tip {
-                        hover: heading-ta.has-hover && !root.rail;
-                        pressed: heading-ta.pressed;
-                        text: @tr("Manage your playlists");
-                    }
-                }
-                new-playlist := Rectangle {
-                    width: 28px;
-                    height: 28px;
-                    border-radius: self.height / 2;
-                    background: new-ta.pressed ? Theme.pressed : new-ta.has-hover ? Theme.hover-strong : transparent;
-                    animate background { duration: Theme.quick; }
-                    Icon {
-                        source: Icons.add;
-                        size: 18px;
-                        colorize: new-ta.has-hover ? Theme.text : Theme.text-muted;
-                    }
-                    new-ta := TouchArea {
-                        enabled: !root.rail;
-                        mouse-cursor: MouseCursor.pointer;
-                        clicked => {
-                            root.create-playlist(new-playlist.absolute-position.x, new-playlist.absolute-position.y + new-playlist.height + 4px);
+                        open-new => {
+                            root.open-new(0, 5);
                         }
                     }
-                    Tip {
-                        hover: new-ta.has-hover && !root.rail;
-                        pressed: new-ta.pressed;
-                        text: @tr("Create a playlist");
-                    }
-                }
-            }
-        }
-        for p[i] in root.playlists: NavItem {
-            height: root.rail ? 0px : 40px;
-            animate height { duration: Theme.hover; easing: Ease.standard; }
-            opacity: root.rail ? 0 : 1;
-            animate opacity { duration: Theme.hover; }
-            // A video carried over this row (VideoDrag) is added here when released.
-            property <bool> drop-hot: VideoDrag.active
-                && VideoDrag.x >= self.absolute-position.x && VideoDrag.x < self.absolute-position.x + self.width
-                && VideoDrag.y >= self.absolute-position.y && VideoDrag.y < self.absolute-position.y + self.height;
-            changed drop-hot => {
-                if self.drop-hot {
-                    VideoDrag.target = i;
-                    VideoDrag.target-name = p.name;
-                } else if VideoDrag.target == i {
-                    VideoDrag.target = -1;
-                }
-            }
-            drop-target: self.drop-hot;
-            icon: Icons.playlist;
-            text: p.name;
-            active: p.active;
-            collapsed: root.rail;
-            clicked => {
-                root.open-playlist(i);
-            }
-            open-new => {
-                root.open-new(1, i);
-            }
-            menu(x, y) => {
-                root.playlist-menu(i, x, y);
-            }
-        }
-        // The rail's playlist button: resting on it (or a click) lists the playlists beside it.
-        rail-playlists := NavItem {
-            height: root.rail && root.playlists.length > 0 ? 40px : 0px;
-            animate height { duration: Theme.hover; easing: Ease.standard; }
-            opacity: root.rail ? 1 : 0;
-            animate opacity { duration: Theme.hover; }
-            icon: Icons.playlist;
-            text: @tr("Playlists");
-            active: root.page == 4;
-            collapsed: true;
-            quiet: root.peek-open;
-            clicked => {
-                root.rail-click(0, self.absolute-position.x + self.width + 8px, self.absolute-position.y);
-            }
-        }
-        // Without playlists the rail has no playlist button, and this line would only sit
-        // right under the one above.
-        Rectangle {
-            height: root.rail && root.playlists.length == 0 ? 0px : 1px;
-            animate height { duration: Theme.hover; easing: Ease.standard; }
-            background: Theme.divider;
-        }
-        // "Folders" and a + that offers the OS folders not added yet, then "Choose a folder…".
-        Rectangle {
-            height: root.rail ? 0px : 28px;
-            animate height { duration: Theme.hover; easing: Ease.standard; }
-            clip: true;
-        HorizontalLayout {
-            height: 28px;
-            padding-left: Theme.pad-control;
-            opacity: root.rail ? 0 : 1;
-            animate opacity { duration: Theme.hover; }
-            Text {
-                horizontal-stretch: 1;
-                text: @tr("Folders");
-                color: Theme.text-muted;
-                font-size: Theme.font-small;
-                font-weight: 600;
-                vertical-alignment: center;
-                overflow: elide;
-            }
-            plus := Rectangle {
-                width: 28px;
-                height: 28px;
-                border-radius: self.height / 2;
-                background: plus-ta.pressed ? Theme.pressed : plus-ta.has-hover ? Theme.hover-fill : transparent;
-                animate background { duration: Theme.quick; }
-                Icon {
-                    source: Icons.add;
-                    size: 18px;
-                    colorize: plus-ta.has-hover ? Theme.text : Theme.text-muted;
-                }
-                plus-ta := TouchArea {
-                    mouse-cursor: MouseCursor.pointer;
-                    clicked => {
-                        root.add-folder(plus.absolute-position.x, plus.absolute-position.y + plus.height + 4px);
-                    }
-                }
-                Tip {
-                    hover: plus-ta.has-hover && !root.rail;
-                    pressed: plus-ta.pressed;
-                    text: @tr("Add a folder to the sidebar");
-                }
-            }
-        }
-        }
-        // Folder tree (only top-level folders in the rail)
-        Rectangle {
-            vertical-stretch: 1;
-            max-height: tree.preferred-height;
-            // The devices below never take more than their share.
-            min-height: min(tree.preferred-height, 120px);
-            preferred-height: tree.preferred-height;
-            tree-flick := Flickable {
-                interactive: false;
-                content-height: tree.preferred-height;
-                tree := VerticalLayout {
-                    spacing: 2px;
-                    alignment: start;
-                    for f[i] in root.saved-folders: TreeRow {
-                        // The rail folds the tree away: its folder button lists them instead.
-                        height: root.rail ? 0px : 36px;
-                        animate height { duration: Theme.hover; easing: Ease.standard; }
-                        folder: f;
+                    NavItem {
+                        icon: Icons.photos;
+                        icon-off: Icons.photos-outline;
+                        text: @tr("Photos");
+                        active: root.page == 5 && root.library-photos;
                         collapsed: root.rail;
-                        open => {
-                            root.open-saved(i);
+                        clicked => {
+                            root.nav(9);
                         }
                         open-new => {
-                            root.open-new(2, i);
-                        }
-                        toggle => {
-                            root.toggle-folder(i);
-                        }
-                        menu(x, y) => {
-                            root.folder-menu(i, x, y);
+                            root.open-new(0, 9);
                         }
                     }
-                    for name in root.incoming: IncomingRow {
-                        name: name;
+                    NavItem {
+                        icon: Icons.history;
+                        text: @tr("History");
+                        active: root.page == 1;
                         collapsed: root.rail;
+                        clicked => {
+                            root.nav(1);
+                        }
+                        open-new => {
+                            root.open-new(0, 1);
+                        }
                     }
-                }
-            }
-            Scrollbar {
-                x: parent.width - self.width;
-                height: parent.height;
-                content-height: tree-flick.content-height;
-                content-y <=> tree-flick.content-y;
-            }
-        }
-        // The rail shows one folder button instead of the tree: resting on it (or a click)
-        // opens a menu beside it with the saved folders and "Add a folder".
-        rail-folders := NavItem {
-            height: root.rail ? 40px : 0px;
-            animate height { duration: Theme.hover; easing: Ease.standard; }
-            opacity: root.rail ? 1 : 0;
-            animate opacity { duration: Theme.hover; }
-            icon: Icons.folder;
-            text: @tr("Folders");
-            active: root.page == 2 && !root.page-on-device;
-            collapsed: true;
-            quiet: root.peek-open;
-            clicked => {
-                root.rail-click(1, self.absolute-position.x + self.width + 8px, self.absolute-position.y);
-            }
-        }
-        // The devices come and go with the hardware: with none plugged in, the whole section
-        // (divider, heading, rows) folds to nothing, and in the rail one button lists them.
-        Rectangle {
-            preferred-height: root.devices.length == 0 ? 0px : devices-col.preferred-height;
-            // Squeezed by a long tree or a short window, the rows scroll instead of being cut.
-            min-height: root.devices.length == 0 ? 0px : min(devices-col.preferred-height, 130px);
-            max-height: self.preferred-height;
-            animate preferred-height, min-height { duration: Theme.hover; easing: Ease.standard; }
-            clip: true;
-            devices-flick := Flickable {
-                interactive: false;
-                content-height: devices-col.preferred-height;
-                devices-col := VerticalLayout {
+                    NavItem {
+                        icon: Icons.star;
+                        icon-off: Icons.star-outline;
+                        text: @tr("Favorites");
+                        active: root.page == 3;
+                        collapsed: root.rail;
+                        clicked => {
+                            root.nav(3);
+                        }
+                        open-new => {
+                            root.open-new(0, 3);
+                        }
+                    }
+                    NavItem {
+                        icon: Icons.duplicates-fill;
+                        icon-off: Icons.duplicates;
+                        text: @tr("Duplicates");
+                        active: root.page == 7;
+                        collapsed: root.rail;
+                        clicked => {
+                            root.nav(7);
+                        }
+                        open-new => {
+                            root.open-new(0, 7);
+                        }
+                    }
                     Rectangle {
                         height: 1px;
                         background: Theme.divider;
                     }
+                    // "Playlists ›" opens the Library, where they are managed; the + beside it names a new
+                    // one. In the rail the heading and the rows fold away (height and fade) and one button
+                    // lists the playlists instead.
                     Rectangle {
-                        height: 4px;
-                    }
-                    Rectangle {
-                        height: root.rail ? 0px : 32px;
+                        height: root.rail ? 0px : 28px;
                         animate height { duration: Theme.hover; easing: Ease.standard; }
                         clip: true;
+                        HorizontalLayout {
+                            opacity: root.rail ? 0 : 1;
+                            animate opacity { duration: Theme.hover; }
+                            Rectangle {
+                                horizontal-stretch: 1;
+                                border-radius: Theme.radius-control;
+                                background: heading-ta.has-hover ? Theme.hover-soft : transparent;
+                                animate background { duration: Theme.quick; }
+                                HorizontalLayout {
+                                    padding-left: Theme.pad-control;
+                                    spacing: 2px;
+                                    alignment: start;
+                                    Text {
+                                        text: @tr("Playlists");
+                                        color: heading-ta.has-hover ? Theme.text : Theme.text-muted;
+                                        font-size: Theme.font-small;
+                                        font-weight: 600;
+                                        vertical-alignment: center;
+                                        overflow: elide;
+                                    }
+                                    if !root.compact: Icon {
+                                        source: Icons.chevron-right;
+                                        size: 16px;
+                                        y: (parent.height - 16px) / 2;
+                                        colorize: heading-ta.has-hover ? Theme.text : Theme.text-muted;
+                                    }
+                                }
+                                heading-ta := TouchArea {
+                                    enabled: !root.rail;
+                                    mouse-cursor: MouseCursor.pointer;
+                                    clicked => {
+                                        root.nav(5);
+                                    }
+                                }
+                                Tip {
+                                    hover: heading-ta.has-hover && !root.rail;
+                                    pressed: heading-ta.pressed;
+                                    text: @tr("Manage your playlists");
+                                }
+                            }
+                            new-playlist := Rectangle {
+                                width: 28px;
+                                height: 28px;
+                                border-radius: self.height / 2;
+                                background: new-ta.pressed ? Theme.pressed : new-ta.has-hover ? Theme.hover-strong : transparent;
+                                animate background { duration: Theme.quick; }
+                                Icon {
+                                    source: Icons.add;
+                                    size: 18px;
+                                    colorize: new-ta.has-hover ? Theme.text : Theme.text-muted;
+                                }
+                                new-ta := TouchArea {
+                                    enabled: !root.rail;
+                                    mouse-cursor: MouseCursor.pointer;
+                                    clicked => {
+                                        root.create-playlist(new-playlist.absolute-position.x, new-playlist.absolute-position.y + new-playlist.height + 4px);
+                                    }
+                                }
+                                Tip {
+                                    hover: new-ta.has-hover && !root.rail;
+                                    pressed: new-ta.pressed;
+                                    text: @tr("Create a playlist");
+                                }
+                            }
+                        }
+                    }
+                    for p[i] in root.playlists: NavItem {
+                        height: root.rail ? 0px : 40px;
+                        animate height { duration: Theme.hover; easing: Ease.standard; }
+                        opacity: root.rail ? 0 : 1;
+                        animate opacity { duration: Theme.hover; }
+                        // A video carried over this row (VideoDrag) is added here when released.
+                        property <bool> drop-hot: VideoDrag.active
+                            && VideoDrag.x >= self.absolute-position.x && VideoDrag.x < self.absolute-position.x + self.width
+                            && VideoDrag.y >= self.absolute-position.y && VideoDrag.y < self.absolute-position.y + self.height;
+                        changed drop-hot => {
+                            if self.drop-hot {
+                                VideoDrag.target = i;
+                                VideoDrag.target-name = p.name;
+                            } else if VideoDrag.target == i {
+                                VideoDrag.target = -1;
+                            }
+                        }
+                        drop-target: self.drop-hot;
+                        icon: Icons.playlist;
+                        text: p.name;
+                        active: p.active;
+                        collapsed: root.rail;
+                        clicked => {
+                            root.open-playlist(i);
+                        }
+                        open-new => {
+                            root.open-new(1, i);
+                        }
+                        menu(x, y) => {
+                            root.playlist-menu(i, x, y);
+                        }
+                    }
+                    // The rail's playlist button: resting on it (or a click) lists the playlists beside it.
+                    rail-playlists := NavItem {
+                        height: root.rail && root.playlists.length > 0 ? 40px : 0px;
+                        animate height { duration: Theme.hover; easing: Ease.standard; }
+                        opacity: root.rail ? 1 : 0;
+                        animate opacity { duration: Theme.hover; }
+                        icon: Icons.playlist;
+                        text: @tr("Playlists");
+                        active: root.page == 4;
+                        collapsed: true;
+                        quiet: root.peek-open;
+                        clicked => {
+                            root.rail-click(0, self.absolute-position.x + self.width + 8px, self.absolute-position.y);
+                        }
+                    }
+                    // Without playlists the rail has no playlist button, and this line would only sit
+                    // right under the one above.
+                    Rectangle {
+                        height: root.rail && root.playlists.length == 0 ? 0px : 1px;
+                        animate height { duration: Theme.hover; easing: Ease.standard; }
+                        background: Theme.divider;
+                    }
+                    // "Folders" and a + that offers the OS folders not added yet, then "Choose a folder…".
+                    Rectangle {
+                        height: root.rail ? 0px : 28px;
+                        animate height { duration: Theme.hover; easing: Ease.standard; }
+                        clip: true;
+                    HorizontalLayout {
+                        height: 28px;
+                        padding-left: Theme.pad-control;
+                        opacity: root.rail ? 0 : 1;
+                        animate opacity { duration: Theme.hover; }
                         Text {
-                            x: Theme.pad-control;
-                            width: parent.width - self.x;
-                            height: 28px;
-                            overflow: elide;
-                            text: @tr("Devices");
+                            horizontal-stretch: 1;
+                            text: @tr("Folders");
                             color: Theme.text-muted;
                             font-size: Theme.font-small;
                             font-weight: 600;
                             vertical-alignment: center;
-                            opacity: root.rail ? 0 : 1;
-                            animate opacity { duration: Theme.hover; }
+                            overflow: elide;
+                        }
+                        plus := Rectangle {
+                            width: 28px;
+                            height: 28px;
+                            border-radius: self.height / 2;
+                            background: plus-ta.pressed ? Theme.pressed : plus-ta.has-hover ? Theme.hover-fill : transparent;
+                            animate background { duration: Theme.quick; }
+                            Icon {
+                                source: Icons.add;
+                                size: 18px;
+                                colorize: plus-ta.has-hover ? Theme.text : Theme.text-muted;
+                            }
+                            plus-ta := TouchArea {
+                                mouse-cursor: MouseCursor.pointer;
+                                clicked => {
+                                    root.add-folder(plus.absolute-position.x, plus.absolute-position.y + plus.height + 4px);
+                                }
+                            }
+                            Tip {
+                                hover: plus-ta.has-hover && !root.rail;
+                                pressed: plus-ta.pressed;
+                                text: @tr("Add a folder to the sidebar");
+                            }
                         }
                     }
-                    VerticalLayout {
-                        spacing: root.rail ? 0px : Theme.gap-xs;
-                        animate spacing { duration: Theme.hover; easing: Ease.standard; }
-                        for d[i] in root.devices: DeviceRow {
-                            height: root.rail ? 0px : 40px;
+                    }
+                    // Folder tree (only top-level folders in the rail)
+                    tree := VerticalLayout {
+                        spacing: 2px;
+                        alignment: start;
+                        for f[i] in root.saved-folders: TreeRow {
+                            // The rail folds the tree away: its folder button lists them instead.
+                            height: root.rail ? 0px : 36px;
                             animate height { duration: Theme.hover; easing: Ease.standard; }
-                            device: d;
+                            folder: f;
                             collapsed: root.rail;
-                            compact: root.compact;
                             open => {
-                                root.open-device(i);
+                                root.open-saved(i);
                             }
                             open-new => {
-                                root.open-new(4, i);
+                                root.open-new(2, i);
                             }
-                            eject => {
-                                root.eject-device(i);
+                            toggle => {
+                                root.toggle-folder(i);
                             }
                             menu(x, y) => {
-                                root.device-menu(i, x, y);
+                                root.folder-menu(i, x, y);
                             }
                         }
+                        for name in root.incoming: IncomingRow {
+                            name: name;
+                            collapsed: root.rail;
+                        }
                     }
-                    // The rail's device button: resting on it (or a click) lists the devices.
-                    rail-devices := NavItem {
+                    // The rail shows one folder button instead of the tree: resting on it (or a click)
+                    // opens a menu beside it with the saved folders and "Add a folder".
+                    rail-folders := NavItem {
                         height: root.rail ? 40px : 0px;
                         animate height { duration: Theme.hover; easing: Ease.standard; }
                         opacity: root.rail ? 1 : 0;
                         animate opacity { duration: Theme.hover; }
-                        icon: Icons.usb;
-                        text: @tr("Devices");
-                        active: root.page-on-device;
+                        icon: Icons.folder;
+                        text: @tr("Folders");
+                        active: root.page == 2 && !root.page-on-device;
                         collapsed: true;
                         quiet: root.peek-open;
                         clicked => {
-                            root.rail-click(2, self.absolute-position.x + self.width + 8px, self.absolute-position.y);
+                            root.rail-click(1, self.absolute-position.x + self.width + 8px, self.absolute-position.y);
+                        }
+                    }
+                    // The devices come and go with the hardware: with none plugged in, the whole section
+                    // (divider, heading, rows) folds to nothing, and in the rail one button lists them.
+                    // The devices come and go with the hardware: with none plugged in, the whole section
+                    // folds to nothing.
+                    Rectangle {
+                        height: root.devices.length == 0 ? 0px : devices-col.preferred-height;
+                        animate height { duration: Theme.hover; easing: Ease.standard; }
+                        clip: true;
+                        devices-col := VerticalLayout {
+                            Rectangle {
+                                height: 1px;
+                                background: Theme.divider;
+                            }
+                            Rectangle {
+                                height: 4px;
+                            }
+                            Rectangle {
+                                height: root.rail ? 0px : 32px;
+                                animate height { duration: Theme.hover; easing: Ease.standard; }
+                                clip: true;
+                                Text {
+                                    x: Theme.pad-control;
+                                    width: parent.width - self.x;
+                                    height: 28px;
+                                    overflow: elide;
+                                    text: @tr("Devices");
+                                    color: Theme.text-muted;
+                                    font-size: Theme.font-small;
+                                    font-weight: 600;
+                                    vertical-alignment: center;
+                                    opacity: root.rail ? 0 : 1;
+                                    animate opacity { duration: Theme.hover; }
+                                }
+                            }
+                            VerticalLayout {
+                                spacing: root.rail ? 0px : Theme.gap-xs;
+                                animate spacing { duration: Theme.hover; easing: Ease.standard; }
+                                for d[i] in root.devices: DeviceRow {
+                                    height: root.rail ? 0px : 40px;
+                                    animate height { duration: Theme.hover; easing: Ease.standard; }
+                                    device: d;
+                                    collapsed: root.rail;
+                                    compact: root.compact;
+                                    open => {
+                                        root.open-device(i);
+                                    }
+                                    open-new => {
+                                        root.open-new(4, i);
+                                    }
+                                    eject => {
+                                        root.eject-device(i);
+                                    }
+                                    menu(x, y) => {
+                                        root.device-menu(i, x, y);
+                                    }
+                                }
+                            }
+                            // The rail's device button: resting on it (or a click) lists the devices.
+                            rail-devices := NavItem {
+                                height: root.rail ? 40px : 0px;
+                                animate height { duration: Theme.hover; easing: Ease.standard; }
+                                opacity: root.rail ? 1 : 0;
+                                animate opacity { duration: Theme.hover; }
+                                icon: Icons.usb;
+                                text: @tr("Devices");
+                                active: root.page-on-device;
+                                collapsed: true;
+                                quiet: root.peek-open;
+                                clicked => {
+                                    root.rail-click(2, self.absolute-position.x + self.width + 8px, self.absolute-position.y);
+                                }
+                            }
                         }
                     }
                 }
@@ -778,12 +769,9 @@ export component AppSidebar inherits Rectangle {
             Scrollbar {
                 x: parent.width - self.width;
                 height: parent.height;
-                content-height: devices-flick.content-height;
-                content-y <=> devices-flick.content-y;
+                content-height: side-flick.content-height;
+                content-y <=> side-flick.content-y;
             }
-        }
-        Rectangle {
-            vertical-stretch: 0.001;
         }
     }
 

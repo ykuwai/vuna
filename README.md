@@ -75,7 +75,7 @@ Everything YouTube's player has uses the same key and does the same thing. On ma
 | `Ctrl` + `N` | New window |
 | `Shift` + `?` | Show every shortcut |
 
-In the photo viewer, `Space` or `N` goes to the next photo, `Shift` + `Space` or `P` to the previous one, and `Esc` closes the viewer. Press `Shift` + `?` in the app for the complete list, and change any key in Settings.
+In the photo viewer, `Space` or `N` goes to the next photo, `Shift` + `Space` or `P` to the previous one, and `Esc` closes the viewer (with the info panel open, the first `Esc` closes the panel and the next one the viewer). Press `Shift` + `?` in the app for the complete list, and change any key in Settings.
 
 <p align="center">
   <img src="docs/images/editor-dark.png" alt="The video editor under the player, with a filmstrip for choosing the parts to use" width="49%">

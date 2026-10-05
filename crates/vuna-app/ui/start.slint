@@ -58,6 +58,7 @@ export component StartScreen inherits Rectangle {
     // The Library page opened from the sidebar's photos entry.
     in property <bool> library-photos;
     in property <bool> page-justified;
+    in property <int> page-whole: -1;
     in property <string> page-title;          // folder name on the Folder page
     in property <[RecentItem]> recent;
     in property <[RecentItem]> next-up;       // Home: the next episode of each series being watched
@@ -545,6 +546,7 @@ export component StartScreen inherits Rectangle {
                     kinds: root.folder-kinds;
                     present: root.folder-present;
                     justified: root.page-justified;
+                    whole: root.page-whole;
                     photo-slots: root.photo-slots;
                     photo-ghosts: root.photo-ghosts;
                     photo-section-height: root.photo-section-height;

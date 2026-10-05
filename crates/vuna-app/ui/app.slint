@@ -283,6 +283,9 @@ export component AppWindow inherits Window {
     in property <bool> library-photos;
     // The page's cards are in justified rows (a folder, or favorites with photos).
     in property <bool> page-justified;
+    // Favorites: how many of the page's videos are favorites as a whole, the rest being videos
+    // with favorite scenes (-1 when the page is not split).
+    in property <int> page-whole: -1;
     callback set-folder-kinds(int);
     // The folder page's grid is this wide and this much of it is in view: Rust answers with the
     // cards to draw (`photo-slots`).
@@ -775,6 +778,7 @@ export component AppWindow inherits Window {
         photo-section-height: root.photo-section-height;
         library-photos: root.library-photos;
         page-justified: root.page-justified;
+        page-whole: root.page-whole;
         set-kinds(k) => {
             root.set-folder-kinds(k);
         }

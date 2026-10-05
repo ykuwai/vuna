@@ -8,6 +8,7 @@ import { Chip } from "buttons.slint";
 import { JustifiedGrid } from "justifiedgrid.slint";
 import { KindNames } from "sorts.slint";
 import { Theme } from "theme.slint";
+import { SectionTitle } from "pageparts.slint";
 
 export component ListPage inherits VerticalLayout {
     // 1 History, 3 Favorites, 4 Playlist (as StartScreen.page).
@@ -33,6 +34,12 @@ export component ListPage inherits VerticalLayout {
     callback remove-recent(int);
     callback item-menu(int, int, length, length);
     callback reveal(length, length);
+    // Favorites: how many of the videos are favorites as a whole (the first section), the rest
+    // being the videos with favorite scenes (the second); -1 when the list is not split.
+    in property <int> whole: -1;
+    property <bool> split: root.page == 3 && root.whole >= 0;
+    // What the first section holds, by the kinds shown: with one kind only, that kind.
+    property <int> shown-kinds: root.present == 3 ? root.kinds : root.present;
     spacing: Theme.gap-xl;
 
     if root.page == 3 && root.present == 3: HorizontalLayout {
@@ -46,8 +53,12 @@ export component ListPage inherits VerticalLayout {
             }
         }
     }
-    if !root.justified: CardGrid {
+    if root.split && root.whole > 0: SectionTitle {
+        text: root.shown-kinds == 1 ? @tr("Favorite videos") : root.shown-kinds == 2 ? @tr("Favorite photos") : @tr("Favorite videos and photos");
+    }
+    if !root.justified && (!root.split || root.whole > 0): CardGrid {
         items: root.page-videos;
+        count: root.split ? root.whole : -1;
         removable: root.page == 1;
         reorderable: root.page == 4;
         reorder(from, to) => {
@@ -69,7 +80,7 @@ export component ListPage inherits VerticalLayout {
         }
         section: -2;
     }
-    if root.justified && root.page-videos.length > 0: JustifiedGrid {
+    if root.justified && root.page-videos.length > 0 && (!root.split || root.whole > 0): JustifiedGrid {
         items: root.page-videos;
         slots: root.photo-slots;
         ghosts: root.photo-ghosts;
@@ -84,6 +95,23 @@ export component ListPage inherits VerticalLayout {
         }
         viewport(w, above, h) => {
             root.grid-viewport(w, above, h);
+        }
+        section: -2;
+    }
+    // The videos with favorite scenes: a plain grid under the first section, the same cards
+    // (the pointer plays from the scene it is near).
+    if root.split && root.page-videos.length > root.whole: SectionTitle {
+        text: @tr("Videos with favorite scenes");
+    }
+    if root.split && root.page-videos.length > root.whole: CardGrid {
+        items: root.page-videos;
+        first: root.whole;
+        removable: false;
+        open(i) => {
+            root.open-page-video(i);
+        }
+        menu(i, x, y) => {
+            root.item-menu(-2, i, x, y);
         }
         section: -2;
     }

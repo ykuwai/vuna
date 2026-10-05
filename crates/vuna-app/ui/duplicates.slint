@@ -587,7 +587,7 @@ component GroupList inherits Rectangle {
             Text {
                 y: parent.height - self.height - 8px;
                 x: 16px;
-                text: group.section == 1 ? @tr("Videos, {} groups", group.section-count) : @tr("Photos, {} groups", group.section-count);
+                text: group.section == 1 ? @tr("Videos, {} group" | "Videos, {} groups" % group.section-count, group.section-count) : @tr("Photos, {} group" | "Photos, {} groups" % group.section-count, group.section-count);
                 color: Theme.text;
                 font-size: Theme.font-title;
                 font-weight: 600;
@@ -696,7 +696,7 @@ export component DuplicatesPage inherits VerticalLayout {
     if DupeState.group-count > 0: VerticalLayout {
         spacing: Theme.gap-l;
         Text {
-            text: @tr("{} groups, {} can be freed in all", DupeState.group-count, DupeState.total);
+            text: @tr("{} group, {} can be freed in all" | "{} groups, {} can be freed in all" % DupeState.group-count, DupeState.group-count, DupeState.total);
             color: Theme.text;
             font-size: Theme.font-title;
             font-weight: 600;
