@@ -92,6 +92,7 @@ impl App {
             if sort == FolderSort::Shuffle {
                 crate::shuffle::reshuffle_keeping_first(&dir, self.current_path().as_deref());
                 crate::prefs::update(&self.prefs, |p| p.shuffle_on(&dir));
+                self.view.shuffle_cue.set(Some(std::time::Instant::now()));
             }
         }
         self.clear_folder_order(&dir);
@@ -117,6 +118,9 @@ impl App {
         let lib = self.library.clone();
         let playing = self.current_path();
         self.stop_preview();
+        if sort == Some(FolderSort::Shuffle) {
+            self.view.shuffle_cue.set(Some(std::time::Instant::now()));
+        }
         let Some(ctx) = self.tab_mut().context.as_mut() else {
             return;
         };

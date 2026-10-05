@@ -6,6 +6,7 @@ pub mod command;
 pub mod features;
 pub mod kinds;
 pub mod media;
+pub mod previous;
 pub mod records;
 pub mod seek;
 pub mod seek_end;
@@ -15,6 +16,7 @@ pub mod sync;
 pub use appearance::{Accent, Theme};
 pub use command::{PlayerCommand, TrackSelection};
 pub use media::MediaId;
+pub use previous::{PREVIOUS_RESTART_AFTER, PreviousPress, previous_press};
 pub use records::{Bookmark, BookmarkKind, FavoriteScene, PlaybackRecord, resume_position};
 pub use seek::{Clock, SeekTarget};
 pub use state::{

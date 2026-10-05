@@ -8,6 +8,13 @@ import { Icons } from "icons.slint";
 import { IconButton } from "controls.slint";
 import { KeyHints } from "tip.slint";
 
+// Settings, Playback: whether the edit button shows in the pill. The E key and the context menu
+// still open the editor when it does not.
+export global EditButton {
+    in-out property <bool> shown: true;
+    callback toggle();
+}
+
 export component VideoCornerPill inherits Rectangle {
     in property <int> queue-count;
     in property <bool> queue-active;
@@ -37,12 +44,12 @@ export component VideoCornerPill inherits Rectangle {
                 root.toggle-queue();
             }
         }
-        // The scissors: cut the video (the editor's own buttons and keys take over there).
+        // The edit button: open the video editor (the editor's own buttons and keys take over there).
         edit := IconButton {
             visible: root.edit-shown;
             button-width: root.edit-shown ? 48px : 0px;
             tip-side: 0;
-            icon: Icons.cut;
+            icon: Icons.edit-video;
             active: root.editing;
             label: root.editing ? @tr("Close the editor") : @tr("Edit");
             key: KeyHints.edit;

@@ -643,7 +643,7 @@ impl App {
                 app.open_sibling(1);
             }),
             C::PrevVideo => self.run_player_shortcut(|app| {
-                app.open_sibling(-1);
+                app.press_previous();
             }),
             C::CopyPath => {
                 self.last_key = Instant::now();

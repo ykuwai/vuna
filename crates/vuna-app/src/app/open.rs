@@ -22,6 +22,11 @@ impl App {
     /// Shift+N / Shift+P: the next or previous video in the same folder, or in the playlist or
     /// search results the tab was started from.
     pub fn open_sibling(&mut self, step: isize) -> bool {
+        self.open_sibling_at(step, None)
+    }
+
+    /// Like [`App::open_sibling`], but `start` (seconds) overrides the saved position.
+    fn open_sibling_at(&mut self, step: isize, start: Option<f64>) -> bool {
         let (files, index) = self.siblings();
         let Some(index) = index else { return false };
         // Files that went away since the list was made are passed over.
@@ -30,18 +35,36 @@ impl App {
         });
         match next {
             Some(path) => {
-                self.open_keeping_context(&path);
+                self.open_keeping_context_at(&path, start);
                 true
             }
             None => false,
         }
     }
 
+    /// The "previous" button and key: back to the start of this video, or, when it is already
+    /// near the start, on to the previous one (YouTube's rule, see `vuna_core::previous_press`).
+    pub fn press_previous(&mut self) {
+        let position = self.state().position;
+        match vuna_core::previous_press(position) {
+            vuna_core::PreviousPress::Restart => self.seek_to(vuna_core::SeekTarget::Absolute(0.0)),
+            vuna_core::PreviousPress::PreviousVideo => {
+                if !self.open_sibling_at(-1, Some(0.0)) {
+                    self.seek_to(vuna_core::SeekTarget::Absolute(0.0));
+                }
+            }
+        }
+    }
+
     /// Opens a video of the same list (folder or playlist) in the visible tab: the playlist the
     /// tab was started from stays its context.
     pub fn open_keeping_context(&mut self, path: &Path) {
+        self.open_keeping_context_at(path, None);
+    }
+
+    fn open_keeping_context_at(&mut self, path: &Path, start: Option<f64>) {
         let context = self.tab_mut().context.take();
-        self.open(path);
+        self.open_at(path, start);
         self.tab_mut().context = context;
     }
 

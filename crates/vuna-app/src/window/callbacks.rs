@@ -49,7 +49,7 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     on_ref!(app, ui.on_toggle_pause, |a| a
         .apply(PlayerCommand::TogglePause));
     on!(app, ui.on_prev_video, |a| {
-        a.open_sibling(-1);
+        a.press_previous();
     });
     on!(app, ui.on_next_video, |a| {
         a.open_sibling(1);

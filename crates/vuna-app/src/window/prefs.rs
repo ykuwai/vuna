@@ -72,6 +72,14 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>, shared: &Rc<Shared>) 
         prefs::update(&p, |p| p.frame_subtitles_off = !on);
         windows::each_ui(|ui| ui.global::<crate::FrameOptions>().set_subtitles(on));
     });
+    let edit_button = ui.global::<crate::EditButton>();
+    edit_button.set_shown(!prefs.borrow().edit_button_off);
+    let p = prefs.clone();
+    edit_button.on_toggle(move || {
+        let shown = p.borrow().edit_button_off;
+        prefs::update(&p, |p| p.edit_button_off = !shown);
+        windows::each_ui(|ui| ui.global::<crate::EditButton>().set_shown(shown));
+    });
     on!(app, ui.on_toggle_autoplay, |a| {
         let on = !a.autoplay_on();
         a.set_autoplay(on);

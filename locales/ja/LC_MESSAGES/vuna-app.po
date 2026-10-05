@@ -24,6 +24,10 @@ msgid "Previous video"
 msgstr "前の動画"
 
 msgctxt "ControlBar"
+msgid "Watch again"
+msgstr "もう一度見る"
+
+msgctxt "ControlBar"
 msgid "Next video"
 msgstr "次の動画"
 
@@ -2750,6 +2754,14 @@ msgstr "画像を保存しました"
 msgctxt "Preferences"
 msgid "Subtitles on pictures of a scene"
 msgstr "場面の画像に字幕を入れる"
+
+msgctxt "Preferences"
+msgid "Show the edit button"
+msgstr "編集ボタンを表示"
+
+msgctxt "Preferences"
+msgid "The button at the top right of a video that opens the editor. Turn this off to hide them. The E key and the right-click menu still open the editor."
+msgstr "動画の右上にある、編集を開くボタンです。オフにすると隠れます。E キーと右クリックのメニューからは、これまでどおり編集を開けます。"
 
 msgctxt "Preferences"
 msgid "A scene copied or saved as an image keeps the subtitles that are showing. Turn this off to take the picture alone."
