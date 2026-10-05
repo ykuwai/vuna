@@ -179,14 +179,32 @@ fn holding_the_key_for_a_long_time_never_goes_on() {
 /// The whole gate, as the app runs it: a press, repeats with the key down, a release and a
 /// new press. Returns the time (ms after the hold began) of the press that went on.
 fn gate(waits: Waits, events: &[(u64, bool)], flag_repeats: bool) -> Option<u64> {
+    gate_with(waits, events, flag_repeats, true)
+}
+
+/// As [`gate`]; with `see_releases` false the window never gets a key release.
+fn gate_with(
+    waits: Waits,
+    events: &[(u64, bool)],
+    flag_repeats: bool,
+    see_releases: bool,
+) -> Option<u64> {
     // `(time, is_release)`; the first event is the press that began the hold.
     let (mut ups, mut mark, mut last) = (0, 0, 0u64);
+    // The key really went up since the last press, whether or not the window heard of it.
+    let mut let_go = false;
     for &(t, release) in events {
         if release {
-            ups += 1;
+            let_go = true;
+            if see_releases {
+                ups += 1;
+            }
             continue;
         }
-        let down = key_still_down(true, flag_repeats && t > last && ups == mark, ups, mark);
+        // The system repeats a key still down: the second press after at most a second.
+        let repeat = flag_repeats && t > last && !let_go && t - last <= 1000;
+        let_go = false;
+        let down = key_still_down(true, repeat, ups, mark, ms(t - last));
         let went = forward_press(waits, ms(t - last), down) == Press::Next;
         mark = ups;
         if went {
@@ -253,9 +271,73 @@ fn mashing_taps_keeps_starting_the_wait_over() {
 
 #[test]
 fn a_click_is_never_held() {
-    assert!(!key_still_down(false, true, 3, 3));
-    assert!(key_still_down(true, false, 3, 3));
-    assert!(!key_still_down(true, false, 4, 3));
+    assert!(!key_still_down(false, true, 3, 3, ms(0)));
+    assert!(key_still_down(true, false, 3, 3, ms(30)));
+    assert!(!key_still_down(true, false, 4, 3, ms(30)));
+}
+
+/// The press that began the hold, the wait over (the right arrow is up), the key let go, a new
+/// press: it goes on, at every length of wait and however soon the key went up.
+#[test]
+fn after_the_wait_a_new_press_goes_on() {
+    for (release, press) in [(80, 2100), (80, 2400), (900, 2100), (300, 5000)] {
+        assert_eq!(
+            gate(STD, &[(0, false), (release, true), (press, false)], false),
+            Some(press),
+            "release {release}, press {press}"
+        );
+    }
+}
+
+/// The key stays down after the wait is over and is let go later: the repeats start the wait
+/// over, and the first press after the release only holds again, the next goes on.
+#[test]
+fn holding_on_past_the_wait_then_letting_go_and_pressing() {
+    let mut ev = vec![(0, false)];
+    ev.extend((1..100).map(|i| (500 + i * 33, false)));
+    let end = 500 + 99 * 33;
+    ev.push((end + 20, true));
+    ev.push((end + 150, false));
+    assert_eq!(gate(STD, &ev, true), None);
+    ev.push((end + 200, true));
+    ev.push((end + 2400, false));
+    assert_eq!(gate(STD, &ev, true), Some(end + 2400));
+}
+
+/// No key release ever reaches the window (an input method swallows them, focus moved while the
+/// key was down): a new press after the wait must still go on, a held key must not.
+#[test]
+fn lost_releases_do_not_pin_the_hold() {
+    let ev = [(0, false), (100, true), (2600, false)];
+    assert_eq!(gate_with(STD, &ev, false, false), Some(2600));
+    assert_eq!(gate_with(STD, &ev, true, false), Some(2600));
+    // Too soon is still too soon.
+    let early = [(0, false), (100, true), (1900, false)];
+    assert_eq!(gate_with(STD, &early, false, false), None);
+    // A key held for a long time without releases and without the flag never goes on.
+    let mut held = vec![(0, false)];
+    held.extend((1..300).map(|i| (500 + i * 33, false)));
+    assert_eq!(gate_with(STD, &held, false, false), None);
+    // With the slow wait (4 s) the press that comes after the wait goes on as well.
+    let slow = Waits { wait: ms(4000) };
+    assert_eq!(
+        gate_with(
+            slow,
+            &[(0, false), (100, true), (4300, false)],
+            false,
+            false
+        ),
+        Some(4300)
+    );
+}
+
+/// A repeat whose flag is missing, the first one after a slow start (1.2 s) with the key still
+/// down, is not a new press.
+#[test]
+fn a_late_first_repeat_without_a_flag_is_still_a_hold() {
+    let mut ev = vec![(0, false), (1200, false)];
+    ev.extend((1..50).map(|i| (1200 + i * 33, false)));
+    assert_eq!(gate_with(STD, &ev, false, true), None);
 }
 
 #[test]

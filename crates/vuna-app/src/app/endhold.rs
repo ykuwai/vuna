@@ -24,8 +24,6 @@ impl App {
         let keyboard = self.input == Input::Keyboard;
         let ui = self.ui();
         let ups = ui.get_key_up_count();
-        let held =
-            seek_end::key_still_down(keyboard, ui.get_key_repeat(), ups, self.end_press_mark);
         let st = self.state();
         let (position, duration) = (st.position, st.duration());
         let Some(waits) = self.end_stop().waits() else {
@@ -35,16 +33,28 @@ impl App {
             return false;
         };
         let Some((since_hold, since_press)) = player.end_hold_times() else {
-            tracing::debug!(target: "endhold", position, duration, held, "forward press, no hold yet");
+            tracing::debug!(target: "endhold", position, duration, "forward press, no hold yet");
             // The press that is about to take the video to its end: the key is down now, and
             // must go up before another press may go on.
             self.end_press_mark = ups;
             return false;
         };
-        if since_hold >= DRIFT_AFTER && duration > 0.0 && position < duration - HOLD_DRIFT {
+        // A position of 0 is mpv saying it has none, not a drift back to the start.
+        if since_hold >= DRIFT_AFTER
+            && duration > 0.0
+            && position > 0.0
+            && position < duration - HOLD_DRIFT
+        {
             player.clear_end_hold();
             return false;
         }
+        let held = seek_end::key_still_down(
+            keyboard,
+            ui.get_key_repeat(),
+            ups,
+            self.end_press_mark,
+            since_press,
+        );
         // Whatever this press does, the key has to go up before the next one counts.
         self.end_press_mark = ups;
         tracing::debug!(target: "endhold", ?since_hold, ?since_press, held, position, duration, "forward press at the end");
