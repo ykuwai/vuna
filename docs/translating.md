@@ -147,11 +147,11 @@ cut off, text that wraps into the next row, and characters shown as empty boxes.
 
 vuna ships Inter, which covers Latin (with the accents of the European languages and Vietnamese),
 Greek and Cyrillic. For every other script the text is drawn with a font of the system, which the
-toolkit chooses by itself: Noto Sans CJK, Yu Gothic, Hiragino or Malgun Gothic for Chinese,
-Japanese and Korean; Noto Sans Arabic, Devanagari or Thai, Segoe UI, Geeza Pro or Thonburi for the
-others. Windows and macOS have such fonts. Most Linux desktops do too (Noto). A language whose
-font is missing shows empty boxes, which is a problem of the computer, not of the translation. The
-`script` of a row in the table says which case a language is.
+toolkit chooses by itself. Windows and macOS come with fonts for the common scripts, and most
+Linux desktops do too (the Noto fonts). A language whose font is missing shows empty boxes, which
+is a problem of the computer, not of the translation. In a test on Linux with the Noto fonts,
+Chinese, Korean, Thai, Arabic and Devanagari all showed correctly next to Cyrillic. The `script` of
+a row in the table says which case a language is.
 
 Right to left languages (Arabic, Hebrew, Persian, Urdu) are a separate matter. The text of such a
 language is shaped and ordered correctly, but the toolkit does not mirror the layout, so the
@@ -164,9 +164,10 @@ hold this, and a test refuses to enable a right to left language before then.
 - Dates are written the same in every language (`2026-10-06 14:30`), and times as `1:23:45`. Sizes
   use the unit names `B`, `KB`, `MB`, `GB`. Numbers made by the toolkit follow the decimal
   separator of the language that is showing.
-- The names of audio and subtitle tracks use the language's own name for the language of the
-  track (Japanese, Español) when the file says what it is, and the words for "Default" and
-  "Track 2" otherwise. They are entries of the catalogue.
+- The names of audio and subtitle tracks say the language of the track in the language of the
+  interface (a Japanese track is "Japanese" in an English interface and "日本語" in a Japanese
+  one) when the file says what it is, and use the words for "Default" and "Track 2" otherwise.
+  The language names and those words are entries of the catalogue (context `Strings`).
 - The names that vuna writes into files for you (a default chapter name, for example) are not
   stored: they are numbered again when shown, in the language showing.
 - Messages of the assistant (MCP) server, the log and the command line are English only.

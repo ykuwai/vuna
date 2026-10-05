@@ -108,7 +108,7 @@ pub fn add(root: &Path, args: &[String]) -> Result<()> {
     println!("  1. Translate the msgstr lines (docs/translating.md has the rules).");
     println!("  2. cargo xtask i18n check {}", language.code);
     println!(
-        "  3. Run the app with LANGUAGE={} and look at every screen.",
+        "  3. Run the app with VUNA_LANGUAGE={} and look at every screen.",
         language.code
     );
     println!(
