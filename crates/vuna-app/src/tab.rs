@@ -594,8 +594,12 @@ impl Tab {
     /// Start frames for the chapter list, one per time. `order` holds the indexes into `times`
     /// most urgent first while the list is on screen, and `None` while it is not (the worker
     /// then rests). Frames not made yet come back as `None`.
-    pub fn chapter_frames(&self, times: &[f64], order: Option<&[usize]>) -> Vec<Option<Image>> {
-        let none = || vec![None; times.len()];
+    pub fn chapter_frames(
+        &self,
+        wanted: &[crate::chapter_thumbs::Wanted],
+        order: Option<&[usize]>,
+    ) -> Vec<Option<Image>> {
+        let none = || vec![None; wanted.len()];
         let mut slot = self.chapter_thumbs.borrow_mut();
         let (Some(order), Some(media), Some(state_media)) =
             (order, self.media.as_ref(), self.state.media.as_ref())
@@ -618,12 +622,13 @@ impl Tab {
         let Some(thumbs) = slot.as_ref() else {
             return none();
         };
-        let urgent: Vec<f64> = order
+        let urgent: Vec<_> = order
             .iter()
-            .filter_map(|&i| times.get(i).copied())
+            .filter_map(|&i| wanted.get(i).copied())
             .collect();
-        thumbs.want(&urgent);
-        thumbs.images_for(times)
+        thumbs.want_with(&urgent);
+        let times: Vec<f64> = wanted.iter().map(|w| w.time).collect();
+        thumbs.images_for(&times)
     }
 
     fn ensure_thumbnailer(&mut self, ui: &slint::Weak<AppWindow>) {

@@ -3,6 +3,8 @@
 //! the order the UI asks for: visible rows first. Made frames are kept as small PNGs in the OS
 //! cache directory, so reopening a video shows them at once.
 
+mod pick;
+
 use crate::png_cache::{self, Frame};
 use crate::sync::MutexExt;
 use slint::{Image, Rgba8Pixel, SharedPixelBuffer};
@@ -22,14 +24,31 @@ const PAUSE: Duration = Duration::from_millis(40);
 /// How long a frame may take before that chapter is given up on.
 const FRAME_TIMEOUT: Duration = Duration::from_secs(6);
 
+/// The cache folder. The number is raised when the choice of frames changes, so pictures made by
+/// an older rule (some of them black) are not used again.
+const CACHE_DIR: &str = "chapter-thumbs-2";
+
+/// A frame asked for.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Wanted {
+    /// Seconds.
+    pub time: f64,
+    /// For a chapter: where it ends (`None` for the last one when the length is not known). A
+    /// chapter's frame is taken from within it and is not black. `None` for a moment the user
+    /// picked, which is shown as it is.
+    pub chapter: Option<Option<f64>>,
+}
+
 fn cache_path(media: &MediaId, ms: i64) -> Option<PathBuf> {
-    png_cache::dir("chapter-thumbs").map(|d| d.join(png_cache::file_name(media, ms)))
+    png_cache::dir(CACHE_DIR).map(|d| d.join(png_cache::file_name(media, ms)))
 }
 
 #[derive(Default)]
 struct State {
     /// Times (ms) still wanted, most urgent first.
     wanted: Vec<i64>,
+    /// The chapters among them, each with the end (ms) of its range if it is known.
+    chapters: HashMap<i64, Option<i64>>,
     /// Frames made, waiting to be picked up by the UI thread.
     ready: Vec<(i64, Frame)>,
     /// Made, or given up on: not asked for again.
@@ -50,7 +69,7 @@ pub struct ChapterThumbs {
     /// Frames already turned into images (`Image` is not `Send`).
     images: RefCell<HashMap<i64, Image>>,
     /// The last list asked for, to skip identical asks.
-    asked: RefCell<Vec<i64>>,
+    asked: RefCell<Vec<(i64, Option<Option<i64>>)>>,
 }
 
 impl ChapterThumbs {
@@ -75,18 +94,44 @@ impl ChapterThumbs {
 
     /// Asks for these chapter times, most urgent first, replacing the previous ask.
     pub fn want(&self, times: &[f64]) {
-        let ms: Vec<i64> = times.iter().map(|t| png_cache::time_key(*t)).collect();
-        if *self.asked.borrow() == ms {
+        let moments: Vec<Wanted> = times
+            .iter()
+            .map(|t| Wanted {
+                time: *t,
+                chapter: None,
+            })
+            .collect();
+        self.want_with(&moments);
+    }
+
+    /// [`ChapterThumbs::want`] with the kind of each frame: a chapter's is not taken black.
+    pub fn want_with(&self, wanted: &[Wanted]) {
+        let keys: Vec<(i64, Option<Option<i64>>)> = wanted
+            .iter()
+            .map(|w| {
+                (
+                    png_cache::time_key(w.time),
+                    w.chapter.map(|end| end.map(png_cache::time_key)),
+                )
+            })
+            .collect();
+        if *self.asked.borrow() == keys {
             return;
         }
-        self.asked.borrow_mut().clone_from(&ms);
-        self.shared.state.locked().wanted = ms;
+        self.asked.borrow_mut().clone_from(&keys);
+        let mut s = self.shared.state.locked();
+        s.wanted = keys.iter().map(|k| k.0).collect();
+        s.chapters = keys
+            .iter()
+            .filter_map(|(ms, chapter)| chapter.map(|end| (*ms, end)))
+            .collect();
+        drop(s);
         self.shared.cond.notify_all();
     }
 
     /// Stops asking (the panel is closed); a frame in flight still finishes.
     pub fn idle(&self) {
-        self.want(&[]);
+        self.want_with(&[]);
     }
 
     /// The image for each chapter time, if made. Picks up new frames from the worker first.
@@ -133,6 +178,7 @@ fn run(shared: &Shared, media: &MediaId, video: &Path, wake: &dyn Fn()) {
                 s = shared.cond.wait(s).unwrap_or_else(|e| e.into_inner());
             }
         };
+        let chapter = shared.state.locked().chapters.get(&ms).copied();
         let frame = load_cached(media, ms).or_else(|| {
             // mpv is started only once a frame is missing from the cache.
             if thumbnailer.is_none() {
@@ -153,14 +199,33 @@ fn run(shared: &Shared, media: &MediaId, video: &Path, wake: &dyn Fn()) {
                 }
             }
             let (t, rx) = thumbnailer.as_ref()?;
-            while rx.try_recv().is_ok() {}
-            t.request(ms as f64 / 1000.0);
-            let got = rx.recv_timeout(FRAME_TIMEOUT).ok()?;
-            let frame = Frame {
-                width: got.width,
-                height: got.height,
-                rgba: got.rgba,
+            let mut take = |time: f64, exact: bool| {
+                while rx.try_recv().is_ok() {}
+                if exact {
+                    t.request_exact(time);
+                } else {
+                    t.request(time);
+                }
+                rx.recv_timeout(FRAME_TIMEOUT).ok().map(|got| Frame {
+                    width: got.width,
+                    height: got.height,
+                    rgba: got.rgba,
+                })
             };
+            let start = ms as f64 / 1000.0;
+            let mut frame = match chapter {
+                // A keyframe before the chapter belongs to the shot before it (often its fade
+                // out), so a chapter's own first frame is taken; the keyframe stands in if that
+                // takes too long.
+                Some(_) => take(start, true).or_else(|| take(start, false))?,
+                None => take(start, false)?,
+            };
+            if let Some(end) = chapter
+                && pick::is_dark(pick::mean_luma(&frame.rgba))
+            {
+                let end = end.map(|e| e as f64 / 1000.0);
+                frame = brighter(frame, start, end, &mut take);
+            }
             store(media, ms, &frame);
             Some(frame)
         });
@@ -176,6 +241,30 @@ fn run(shared: &Shared, media: &MediaId, video: &Path, wake: &dyn Fn()) {
     }
 }
 
+/// A chapter's frame came out dark: the first of the frames a little later in the chapter that
+/// is good, else the brightest of all. A moment that cannot be decoded is skipped.
+fn brighter(
+    first: Frame,
+    start: f64,
+    end: Option<f64>,
+    take: &mut dyn FnMut(f64, bool) -> Option<Frame>,
+) -> Frame {
+    let mut tried = vec![first];
+    for time in pick::retry_times(start, end) {
+        let Some(frame) = take(time, true) else {
+            continue;
+        };
+        let good = pick::is_good(pick::mean_luma(&frame.rgba));
+        tried.push(frame);
+        if good {
+            break;
+        }
+    }
+    let lumas: Vec<f32> = tried.iter().map(|f| pick::mean_luma(&f.rgba)).collect();
+    let best = pick::choose(&lumas).unwrap_or(0);
+    tried.swap_remove(best)
+}
+
 fn load_cached(media: &MediaId, ms: i64) -> Option<Frame> {
     png_cache::read(&cache_path(media, ms)?)
 }
@@ -186,5 +275,62 @@ fn store(media: &MediaId, ms: i64, frame: &Frame) {
     };
     if let Err(e) = png_cache::write(&out, frame.width, frame.height, &frame.rgba) {
         tracing::debug!("chapter thumbnail not cached: {e}");
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn flat(value: u8) -> Frame {
+        Frame {
+            width: 2,
+            height: 1,
+            rgba: [value, value, value, 255].repeat(2),
+        }
+    }
+
+    /// A video that fades in slowly: black at 0, 12 levels brighter every second.
+    fn fading(time: f64) -> Frame {
+        flat((time * 12.0) as u8)
+    }
+
+    #[test]
+    fn a_dark_start_is_replaced_by_the_first_bright_frame_in_the_chapter() {
+        let mut asked = Vec::new();
+        let mut take = |t: f64, exact: bool| {
+            asked.push((t, exact));
+            Some(fading(t))
+        };
+        let got = brighter(fading(0.0), 0.0, Some(10.0), &mut take);
+        assert_eq!(got.rgba[0], 60);
+        // 0.5 to 3.5 s are still dim, 5 s is the first bright one.
+        assert_eq!(
+            asked,
+            [
+                (0.5, true),
+                (1.0, true),
+                (2.0, true),
+                (3.5, true),
+                (5.0, true)
+            ]
+        );
+    }
+
+    #[test]
+    fn a_chapter_that_stays_dark_keeps_its_brightest_frame() {
+        let mut take = |t: f64, _| Some(flat((t * 2.0) as u8));
+        let got = brighter(flat(1), 10.0, Some(12.0), &mut take);
+        // Only 10.5 and 11 lie inside the chapter, which ends at 12.
+        assert_eq!(got.rgba[0], 22);
+    }
+
+    #[test]
+    fn frames_that_cannot_be_decoded_are_skipped() {
+        let mut take = |t: f64, _| (t > 1.5).then(|| flat(90));
+        let got = brighter(flat(0), 0.0, None, &mut take);
+        assert_eq!(got.rgba[0], 90);
+        let mut none = |_: f64, _| None;
+        assert_eq!(brighter(flat(7), 0.0, None, &mut none).rgba[0], 7);
     }
 }
