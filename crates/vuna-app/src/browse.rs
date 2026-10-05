@@ -5,6 +5,8 @@
 
 use crate::folder::MediaKinds;
 use crate::home::Page;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use vuna_core::{BrowseKind, TabId};
 
 /// Most pages a browse tab remembers for going back.
@@ -22,6 +24,31 @@ pub struct Entry {
     /// Which kinds of media the page shows (D-111). Changing it makes no history of its own,
     /// like the conditions of a search (D-059); going back finds each page as it was left.
     pub kinds: MediaKinds,
+    /// What is shown over the page of this entry, if anything: a video opened as the next page
+    /// of the tab. The page stays as it is under it, and going back closes the layer.
+    pub layer: Option<Layer>,
+}
+
+/// A page laid over the page of a history entry. It is a page of its own as far as Back and
+/// Forward go, but the page under it is not rebuilt when it comes and goes.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Layer {
+    /// The viewer over the page: `path` is the item showing now (it follows the viewer as the
+    /// sequence moves on, so Forward opens what was last seen) and `list` the items it goes
+    /// through.
+    Viewer {
+        path: PathBuf,
+        list: Arc<Vec<PathBuf>>,
+    },
+}
+
+impl Layer {
+    /// The file the layer shows, for the list under Back and for the window's title.
+    pub fn path(&self) -> &Path {
+        match self {
+            Layer::Viewer { path, .. } => path,
+        }
+    }
 }
 
 impl Entry {
@@ -30,6 +57,7 @@ impl Entry {
             page,
             scroll: 0.0,
             kinds,
+            layer: None,
         }
     }
 }
@@ -76,6 +104,47 @@ impl BrowseTab {
         self.history[self.at].kinds
     }
 
+    /// The layer over the page showing, if the entry in front has one.
+    pub fn layer(&self) -> Option<&Layer> {
+        self.history[self.at].layer.as_ref()
+    }
+
+    /// The layer of the entry at `index` of the history.
+    pub fn layer_at(&self, index: usize) -> Option<&Layer> {
+        self.history.get(index).and_then(|e| e.layer.as_ref())
+    }
+
+    /// Opens `layer` over the page showing as a new entry of the history, the way a link makes
+    /// a page: the entries ahead are dropped and Back comes to the page as it is. The page, its
+    /// scroll and its kinds are the same, so nothing under the layer moves.
+    pub fn push_layer(&mut self, layer: Layer) {
+        let here = &self.history[self.at];
+        let entry = Entry {
+            page: here.page.clone(),
+            scroll: here.scroll,
+            kinds: here.kinds,
+            layer: Some(layer),
+        };
+        self.history.truncate(self.at + 1);
+        self.history.push(entry);
+        if self.history.len() > HISTORY_LIMIT {
+            self.history.remove(0);
+        }
+        self.at = self.history.len() - 1;
+    }
+
+    /// The layer of the entry in front moves on to `path` (the viewer went to the next item):
+    /// no new entry, so one Back still returns to the page. False when the entry has no layer.
+    pub fn set_layer_path(&mut self, path: &Path) -> bool {
+        match self.history[self.at].layer.as_mut() {
+            Some(Layer::Viewer { path: p, .. }) if p != path => {
+                *p = path.to_path_buf();
+                true
+            }
+            _ => false,
+        }
+    }
+
     /// Changes the kinds the page showing shows. Not a new history entry.
     pub fn set_kinds(&mut self, kinds: MediaKinds) {
         self.history[self.at].kinds = kinds;
@@ -103,7 +172,8 @@ impl BrowseTab {
             self.history[self.at].kinds = kinds;
             return false;
         }
-        let on_search = matches!(self.page(), Page::Search(..));
+        // A search that refines in place or steps back does so for its own entry, not a layer's.
+        let on_search = matches!(self.page(), Page::Search(..)) && self.layer().is_none();
         if on_search && matches!(page, Page::Search(..)) {
             let kinds = self.history[self.at].kinds;
             self.history[self.at] = Entry::new(page, kinds);
@@ -769,5 +839,138 @@ mod tests {
             Some(TabRef::Video(0))
         );
         assert_eq!(previous_tab(&[], &[(0, 5)], TabRef::Video(0)), None);
+    }
+
+    fn viewer(name: &str) -> Layer {
+        Layer::Viewer {
+            path: PathBuf::from(name),
+            list: Arc::new(vec![PathBuf::from("/v/a.mp4"), PathBuf::from("/v/b.mp4")]),
+        }
+    }
+
+    #[test]
+    fn a_layer_is_a_page_of_its_own_over_the_same_page() {
+        let mut t = BrowseTab::new(1, Page::Home);
+        t.navigate(folder("/v"));
+        t.set_scroll(-240.0);
+        t.push_layer(viewer("/v/a.mp4"));
+        assert_eq!(*t.page(), folder("/v"));
+        assert_eq!(t.layer().map(Layer::path), Some(Path::new("/v/a.mp4")));
+        // The page keeps its place: the layer's entry starts where the page was.
+        assert_eq!(t.scroll(), -240.0);
+        assert!(t.can_go_back());
+        // Back closes the layer and finds the page where it was left.
+        assert!(t.go_back());
+        assert!(t.layer().is_none());
+        assert_eq!(*t.page(), folder("/v"));
+        assert_eq!(t.scroll(), -240.0);
+        // Forward opens the same layer again.
+        assert!(t.can_go_forward());
+        assert!(t.go_forward());
+        assert_eq!(t.layer().map(Layer::path), Some(Path::new("/v/a.mp4")));
+        assert!(!t.can_go_forward());
+    }
+
+    #[test]
+    fn moving_on_inside_a_layer_replaces_its_item_and_makes_no_history() {
+        let mut t = BrowseTab::new(1, folder("/v"));
+        t.push_layer(viewer("/v/a.mp4"));
+        assert!(t.set_layer_path(Path::new("/v/b.mp4")));
+        // The same item again is no change.
+        assert!(!t.set_layer_path(Path::new("/v/b.mp4")));
+        // One Back returns to the page, not to the item before.
+        assert!(t.go_back());
+        assert!(t.layer().is_none());
+        assert!(!t.can_go_back());
+        // And Forward shows what was last seen.
+        assert!(t.go_forward());
+        assert_eq!(t.layer().map(Layer::path), Some(Path::new("/v/b.mp4")));
+        // A page without a layer has nothing to move on.
+        t.go_back();
+        assert!(!t.set_layer_path(Path::new("/v/a.mp4")));
+    }
+
+    #[test]
+    fn a_new_layer_or_page_drops_what_was_ahead() {
+        let mut t = BrowseTab::new(1, folder("/v"));
+        t.push_layer(viewer("/v/a.mp4"));
+        t.go_back();
+        t.push_layer(viewer("/v/b.mp4"));
+        assert!(!t.can_go_forward());
+        assert_eq!(t.trail(false).len(), 1);
+        t.go_back();
+        assert!(t.navigate(Page::Library));
+        assert!(!t.can_go_forward());
+        // Back from the new page lands on the page the layer was over.
+        assert!(t.go_back());
+        assert_eq!(*t.page(), folder("/v"));
+        assert!(t.layer().is_none());
+    }
+
+    #[test]
+    fn leaving_a_layered_page_for_another_keeps_the_layer_behind() {
+        let mut t = BrowseTab::new(1, folder("/v"));
+        t.push_layer(viewer("/v/a.mp4"));
+        t.set_scroll(-50.0);
+        assert!(t.navigate(Page::History));
+        assert!(t.go_back());
+        // Back lands on the layer, so the video opens again.
+        assert_eq!(t.layer().map(Layer::path), Some(Path::new("/v/a.mp4")));
+        assert_eq!(t.scroll(), -50.0);
+    }
+
+    #[test]
+    fn layers_count_in_the_history_limit() {
+        let mut t = BrowseTab::new(1, Page::Home);
+        for i in 0..(HISTORY_LIMIT as i64 + 20) {
+            t.navigate(Page::Playlist(i));
+            t.push_layer(viewer("/v/a.mp4"));
+            t.go_back();
+        }
+        t.push_layer(viewer("/v/a.mp4"));
+        let mut steps = 0;
+        while t.go_back() {
+            steps += 1;
+        }
+        assert_eq!(steps, HISTORY_LIMIT - 1);
+    }
+
+    #[test]
+    fn the_list_under_back_and_forward_holds_the_layers_too() {
+        let mut t = BrowseTab::new(1, Page::Home);
+        t.navigate(folder("/v"));
+        t.push_layer(viewer("/v/a.mp4"));
+        // Home, the folder, the folder with the video.
+        assert_eq!(t.trail(false), [1, 0]);
+        assert_eq!(t.layer_at(1), None);
+        assert!(t.layer_at(2).is_some());
+        t.go_back();
+        assert_eq!(t.trail(true), [2]);
+        assert_eq!(t.layer_at(2).map(Layer::path), Some(Path::new("/v/a.mp4")));
+        // A jump straight to the layer works as a step.
+        assert!(t.go_to(2));
+        assert_eq!(t.layer().map(Layer::path), Some(Path::new("/v/a.mp4")));
+    }
+
+    #[test]
+    fn a_search_under_a_layer_is_not_refined_into_it() {
+        let mut t = BrowseTab::new(1, Page::Home);
+        t.navigate(Page::Search("cat".into(), Default::default()));
+        t.push_layer(viewer("/v/a.mp4"));
+        // Searching on from under a layer makes a page of its own and keeps the layer entry.
+        assert!(t.navigate(Page::Search("cats".into(), Default::default())));
+        assert!(t.layer().is_none());
+        assert!(t.go_back());
+        assert!(t.layer().is_some());
+        // The same page again with a layer showing is not a new page.
+        assert!(!t.navigate(Page::Search("cat".into(), Default::default())));
+    }
+
+    #[test]
+    fn replacing_a_page_drops_its_layer() {
+        let mut t = BrowseTab::new(1, Page::Playlist(3));
+        t.push_layer(viewer("/v/a.mp4"));
+        t.replace(Page::Library);
+        assert!(t.layer().is_none());
     }
 }

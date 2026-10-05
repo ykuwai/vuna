@@ -232,6 +232,7 @@ pub fn ctx_of(app: &App) -> Ctx {
         viewer: app.viewer_front(),
         // An overlay is over the page: the page's own keys wait.
         page: app.showing_home && !app.overlay_exists(),
+        layer: app.video_layer_open(),
         editing: app.video_editing(),
     })
 }
@@ -242,6 +243,8 @@ struct Front {
     tab_video: bool,
     viewer: bool,
     page: bool,
+    /// The viewer over the page is a layer of the tab's history: Back and Forward work.
+    layer: bool,
     editing: bool,
 }
 
@@ -252,7 +255,7 @@ fn ctx_from(f: Front) -> Ctx {
         photo: f.viewer && !f.overlay_video,
         sequence: f.viewer,
         showing_home: f.page,
-        page_history: f.page,
+        page_history: f.page || f.layer,
         folder_up: false,
         editing: f.editing,
     }
@@ -624,6 +627,7 @@ mod tests {
             tab_video,
             viewer,
             page: false,
+            layer: false,
             editing: false,
         })
     }
@@ -666,5 +670,26 @@ mod tests {
     fn a_photo_in_the_overlay_hides_the_video_tab_under_it() {
         let ctx = front(false, true, true);
         assert!(!Action::PlayPause.applies(&ctx) && Action::PhotoNext.applies(&ctx));
+    }
+
+    #[test]
+    fn back_and_forward_work_over_a_page_only_for_a_layer() {
+        let over_page = |layer| {
+            ctx_from(Front {
+                overlay_video: true,
+                tab_video: false,
+                viewer: true,
+                page: false,
+                layer,
+                editing: false,
+            })
+        };
+        // A video opened as the next page of the tab: Back closes it. The page's own keys wait.
+        let layered = over_page(true);
+        assert!(layered.page_history && !layered.showing_home);
+        assert!(Action::HistoryBack.applies(&layered) && Action::HistoryForward.applies(&layered));
+        // A viewer that is not part of the history keeps Back and Forward off, as before.
+        let plain = over_page(false);
+        assert!(!plain.page_history && !Action::HistoryBack.applies(&plain));
     }
 }

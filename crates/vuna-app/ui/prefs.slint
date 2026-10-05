@@ -533,6 +533,8 @@ export component Preferences inherits ModalSheet {
     callback reset-mix-dismissed;
     in property <bool> photo-in-tab: false;
     callback set-photo-in-tab(bool);
+    in property <bool> video-in-tab: false;
+    callback set-video-in-tab(bool);
     callback pick-accent(int);
     callback copy-claude;
     callback copy-json;
@@ -894,6 +896,37 @@ export component Preferences inherits ModalSheet {
                                 on: root.autoplay;
                                 toggled => {
                                     root.toggle-autoplay();
+                                }
+                            }
+
+                            Divider { }
+
+                            VerticalLayout {
+                                spacing: Theme.gap-m;
+                                Heading {
+                                    text: @tr("How videos open");
+                                    wrap: word-wrap;
+                                }
+                                HorizontalLayout {
+                                    spacing: Theme.gap-m;
+                                    alignment: start;
+                                    ChipChoice {
+                                        label: @tr("Open in the same tab");
+                                        selected: !root.video-in-tab;
+                                        picked => {
+                                            root.set-video-in-tab(false);
+                                        }
+                                    }
+                                    ChipChoice {
+                                        label: @tr("Open in a new tab");
+                                        selected: root.video-in-tab;
+                                        picked => {
+                                            root.set-video-in-tab(true);
+                                        }
+                                    }
+                                }
+                                Note {
+                                    text: @tr("A click on a video opens it as the next page of the tab, and Back returns to the page as you left it. A middle click or Ctrl and click always opens a new tab.");
                                 }
                             }
 

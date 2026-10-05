@@ -592,6 +592,10 @@ impl App {
     /// E, the control bar's button and the menu: opens the editor on the video in front, or
     /// closes it.
     pub fn video_edit_toggle(&mut self) {
+        // A video playing over a page is edited in a tab of its own.
+        if self.edit_over_page_video() {
+            return;
+        }
         if self.front_editor().is_some() {
             self.video_edit_close();
         } else {

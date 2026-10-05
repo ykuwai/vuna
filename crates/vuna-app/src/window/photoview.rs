@@ -2,6 +2,7 @@
 //! the buttons of its arrows and bar. Each one forwards to a method of `App` (`app/photo_view.rs`).
 
 use crate::app::App;
+use crate::codes::idx;
 use crate::{AppWindow, FileManager, PhotoInfoState, PhotoState, SlideshowState};
 use slint::ComponentHandle;
 use std::cell::RefCell;
@@ -32,28 +33,38 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     on!(app, st.on_swipe_end, |a, dx, velocity, width| a
         .photo_swipe_end(dx, velocity, width));
     on!(app, st.on_open_in_tab, |a| a.overlay_to_tab());
+    on!(app, st.on_edit_video, |a| a.video_edit_toggle());
     on!(app, st.on_toggle_panel, |a| a.photo_toggle_panel());
+    // The list beside the picture is the video tab's panel: its rows, order and drags.
     on!(app, st.on_panel_moved, |a, first, end| a
         .photo_panel_moved(first, end));
-    on!(app, st.on_panel_pick, |a, index| a
-        .photo_panel_pick(index.max(0) as usize));
-    on!(app, st.on_resized, |a, w, h| a.photo_resized(w, h));
-    // The list's header, its layout and its width.
-    on!(app, st.on_panel_set_sort, |a, by| a
-        .photo_panel_set_sort(by));
-    on!(app, st.on_panel_flip_direction, |a| a.photo_panel_flip());
-    on!(app, st.on_panel_toggle_shuffle, |a| a
-        .photo_panel_toggle_shuffle());
-    on!(app, st.on_panel_set_tiles, |a, tiles| a
-        .photo_panel_set_tiles(tiles));
-    on!(app, st.on_panel_set_tile_level, |a, level| a
-        .photo_panel_set_tile_level(level));
-    on!(app, st.on_panel_sized, |a, width| a
-        .photo_panel_sized(width));
+    on!(app, st.on_panel_pick, |a, list, index| a
+        .page_panel_pick(list, index.max(0) as usize));
+    on!(app, st.on_panel_reorder, |a, list, from, to| {
+        if let (Some(from), Some(to)) = (idx(from), idx(to)) {
+            a.page_panel_reorder(list, from, to);
+        }
+    });
+    on!(app, st.on_panel_sort_pick, |a, index| a
+        .page_panel_sort_pick(index));
+    on!(app, st.on_panel_rename, |a, list, id, name| a
+        .page_panel_rename(list, &id, &name));
+    on!(app, st.on_panel_remove, |a, list, id| a
+        .page_panel_remove(list, &id));
+    on!(
+        app,
+        st.on_panel_move,
+        |a, id| if let Ok(id) = id.parse::<i64>() {
+            a.move_chapter_here(id);
+        }
+    );
+    on!(app, st.on_panel_add, |a, list| a.page_panel_add(list));
+    on!(app, st.on_panel_detect_scenes, |a| a.detect_scenes());
+    on!(app, st.on_panel_marks_view_changed, |a| a
+        .photo_panel_changed());
     on!(app, st.on_panel_resized, |a, width| a
         .photo_panel_resized(width));
-    on!(app, st.on_panel_reveal_target, |a, scrolled, view| a
-        .photo_panel_reveal_target(scrolled, view));
+    on!(app, st.on_resized, |a, w, h| a.photo_resized(w, h));
     app.borrow().photo_panel_publish_width();
     ui.global::<FileManager>()
         .set_os(crate::file_manager::os_code());

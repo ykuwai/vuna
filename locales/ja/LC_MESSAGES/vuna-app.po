@@ -1673,6 +1673,18 @@ msgid "Put the videos in a random order"
 msgstr "ランダムな順にする"
 
 msgctxt "SidePanel"
+msgid "Change the order of the list"
+msgstr "並び順を変える"
+
+msgctxt "SidePanel"
+msgid "Put the list in a random order"
+msgstr "ランダムな順にする"
+
+msgctxt "SidePanel"
+msgid "Nothing else in this folder"
+msgstr "このフォルダにほかのファイルはありません"
+
+msgctxt "SidePanel"
 msgid "Up next"
 msgstr "次に再生"
 
@@ -2705,70 +2717,6 @@ msgctxt "PhotoView"
 msgid "Show the photos in the same folder"
 msgstr "同じフォルダの写真を一覧で表示"
 
-msgctxt "PhotoPanel"
-msgid "Up next"
-msgstr "次に再生"
-
-msgctxt "PhotoPanel"
-msgid "Close the list"
-msgstr "一覧を閉じる"
-
-msgctxt "PhotoPanel"
-msgid "Name"
-msgstr "名前"
-
-msgctxt "PhotoPanel"
-msgid "Date"
-msgstr "更新日"
-
-msgctxt "PhotoPanel"
-msgid "Size"
-msgstr "サイズ"
-
-msgctxt "PhotoPanel"
-msgid "Date taken"
-msgstr "撮影日"
-
-msgctxt "PhotoPanel"
-msgid "As on the page"
-msgstr "ページと同じ順"
-
-msgctxt "PhotoPanel"
-msgid "Shuffle"
-msgstr "シャッフル"
-
-msgctxt "PhotoPanel"
-msgid "Descending"
-msgstr "降順"
-
-msgctxt "PhotoPanel"
-msgid "Ascending"
-msgstr "昇順"
-
-msgctxt "PhotoPanel"
-msgid "Reverse the order"
-msgstr "並びを逆にする"
-
-msgctxt "PhotoPanel"
-msgid "Order of the photos"
-msgstr "写真の並び順"
-
-msgctxt "PhotoPanel"
-msgid "Shuffle the photos"
-msgstr "写真をシャッフル"
-
-msgctxt "PhotoPanel"
-msgid "Show file names"
-msgstr "ファイル名を表示"
-
-msgctxt "PhotoPanel"
-msgid "Size of the tiles"
-msgstr "タイルの大きさ"
-
-msgctxt "PhotoPanel"
-msgid "Drag to resize, double-click to reset"
-msgstr "ドラッグで幅を変更、ダブルクリックで元の幅に戻す"
-
 msgctxt "FileManager"
 msgid "Show in Explorer"
 msgstr "エクスプローラーで表示"
@@ -2980,6 +2928,22 @@ msgstr "タブで開く"
 msgctxt "Preferences"
 msgid "A click on a photo opens it over the page and Esc takes you back. A middle click always opens a tab."
 msgstr "写真をクリックするとページの上に重ねて開き、Esc で元の画面に戻れます。ホイールクリックは、いつも新しいタブで開きます。"
+
+msgctxt "Preferences"
+msgid "How videos open"
+msgstr "動画の開き方"
+
+msgctxt "Preferences"
+msgid "Open in the same tab"
+msgstr "同じタブで開く"
+
+msgctxt "Preferences"
+msgid "Open in a new tab"
+msgstr "新しいタブで開く"
+
+msgctxt "Preferences"
+msgid "A click on a video opens it as the next page of the tab, and Back returns to the page as you left it. A middle click or Ctrl and click always opens a new tab."
+msgstr "動画をクリックすると、同じタブの次のページとして開きます。戻るを押すと、ページを離れたときの位置のまま元のページに戻れます。ホイールクリックや Ctrl を押したクリックは、いつも新しいタブで開きます。"
 
 msgctxt "PhotoView"
 msgid "Close"

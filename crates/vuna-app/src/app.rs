@@ -49,6 +49,7 @@ mod slideshow;
 mod tabcard;
 mod tabs;
 pub(crate) mod tilefocus;
+mod video_layer;
 pub(crate) mod video_session;
 mod viewer_video;
 
@@ -190,6 +191,9 @@ pub struct App {
     pending_autoplay: Arc<Mutex<Vec<autoplay::Next>>>,
     /// Start position to force for a tab's pending open (Ctrl+Shift+T).
     pub(crate) pending_start: Option<(TabId, f64)>,
+    /// A video that moved from the viewer over a page to a tab of its own to be edited: the
+    /// editor opens once the tab has the video, or the wish is dropped after a while.
+    edit_after_open: Option<(TabId, Instant)>,
     /// Start-screen data (recent videos, last folder), built on a worker thread.
     pub(crate) home: Arc<Mutex<crate::home::HomeData>>,
     /// Which Home page is showing (Home, History, a folder): always the page of the browse tab
@@ -411,6 +415,7 @@ impl App {
             library: shared.library.clone(),
             pending_opens: Arc::default(),
             pending_start: None,
+            edit_after_open: None,
             home: Arc::default(),
             page: crate::home::Page::Home,
             status_board: shared.status.clone(),
@@ -674,6 +679,7 @@ impl App {
         self.sync_live();
         self.rest_tabs();
         self.photo_sync();
+        self.open_pending_editor();
         self.video_edit_sync();
         self.photo_edit_sync();
         self.publish_status();

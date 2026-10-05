@@ -310,6 +310,15 @@ impl App {
             .filter(|p| p.key == Some(key) && p.shown && !p.is_highlights())
             .and_then(|p| p.position())
             .filter(|_| !from_start);
+        if self.video_click_place() == crate::viewer::opening::Place::Overlay {
+            // A plain click: the video is the next page of this tab (D-193). The preview's spot
+            // carries over as where it starts.
+            self.stop_preview();
+            self.preview_left_at.clear();
+            let list = self.section_media_list(section);
+            self.open_video_layer(&path, list, at.or(from_start.then_some(0.0)));
+            return;
+        }
         if self.background_click() {
             // A middle click or Ctrl+click: a tab in the background, the page stays as it is.
             // The preview's spot carries over as the tab's start, as for a plain click.

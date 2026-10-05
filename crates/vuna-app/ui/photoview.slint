@@ -13,22 +13,22 @@ import { Icon, Icons } from "icons.slint";
 import { IconButton } from "controls.slint";
 import { RoundIconButton, PillButton, PillKind } from "buttons.slint";
 import { Tip, KeyHints } from "tip.slint";
-import { PhotoPanel, PhotoRow } from "photopanel.slint";
 import { PhotoInfoPanel, PhotoInfoState } from "photoinfo.slint";
 import { SlideshowState, IntervalPlate, IntervalMenu } from "slideshow.slint";
 import { PhotoEditor, PhotoEditState } from "photoedit.slint";
 import { Features } from "features.slint";
 import { VideoView, VideoActions, VideoStage, VideoControls } from "videoview.slint";
+import { VideoCornerPill, EditButton } from "videopill.slint";
 import { ControlBar } from "controlbar.slint";
 import { TransportPill } from "transport.slint";
 import { SettingsMenu } from "settings.slint";
 import { SidePanel } from "panel.slint";
+import { PanelItem } from "panelrow.slint";
+import { VideoCornerPill } from "videopill.slint";
 import { FileManager } from "filemanager.slint";
 import { VideoFailureCard } from "videofailure.slint";
 import { BlockArea } from "blocker.slint";
 import { PipState } from "pip.slint";
-
-export { PhotoRow }
 
 export global PhotoState {
     // A photo tab is in front. Set together with `has-media`, so no frame has a video's
@@ -116,42 +116,46 @@ export global PhotoState {
     out property <string> copied: @tr("Copied the photo as an image");
     out property <string> copy-failed: @tr("The photo could not be copied");
 
-    // The list of the folder's photos at the right of the picture (the folder button opens it).
+    // The list of the folder's photos and videos at the right of the picture (the folder button
+    // opens it), the same panel a video tab has (`ui/panel.slint`): its rows are `PanelItem`s, and
+    // for a long list only the ones in sight and a few around them (`panel-offset` is the place
+    // of the first, `panel-total` the length of the list). See `app/photo_panel.rs`.
     in-out property <bool> panel-open;
     in property <string> panel-folder;
-    in property <int> panel-count;
-    in property <int> panel-current;
-    // Goes up when the list should scroll to the photo on screen.
+    // The place of the item on screen in the list, and a counter that goes up when the list
+    // should scroll to it.
+    in property <int> panel-current: -1;
     in property <int> panel-reveal;
-    // The rows in sight and a few around them (see `ui/photopanel.slint`).
-    in property <[PhotoRow]> panel-rows;
-    callback panel-pick(int);
-    callback panel-moved(int, int);
-    callback toggle-panel;
-    // The list's header and layout (see `app/photo_panel.rs`, which owns the numbers). The order
-    // is `panel-sort-by` (0 as on the page, else a criterion) and `panel-descending`; shuffle
-    // replaces it while it is on. Tiles have no names; `panel-tile-level` is the tile size.
-    in property <int> panel-sort-by;
-    in property <bool> panel-descending;
-    in property <bool> panel-shuffle;
-    in property <bool> panel-tiles;
-    in property <int> panel-tile-level;
-    in property <int> panel-tile-levels: 7;
-    // Photos to a row and the size of a row: written by Rust for the width the list has.
-    in property <int> panel-cols: 1;
-    in property <length> panel-cell: 60px;
-    in property <length> panel-pitch: 64px;
+    in property <[PanelItem]> panel-files;
+    in property <int> panel-offset;
+    in property <int> panel-total;
+    // The list as it was before a shuffle, faded out over the new one (see `SidePanel`).
+    in-out property <[PanelItem]> panel-ghost;
+    in property <int> panel-ghost-gen;
+    in property <int> panel-ghost-offset;
+    in property <[PanelItem]> panel-queue;
+    // How the list is ordered: -1 for the order of the page or the one the user dragged the rows
+    // into, else the index of a named sort (FolderSort in src/home.rs). `panel-source` is where
+    // the list comes from (0 one folder, 3 several folders or a page's own list).
+    in property <int> panel-sort: -1;
+    in property <int> panel-source;
+    in property <[int]> panel-sort-keys: [0, 1, 2];
+    in property <bool> panel-mixed;
+    in property <bool> panel-page-order: true;
     // The width the user dragged the panel to (0 until then).
     in-out property <length> panel-size;
-    callback panel-set-sort(int);
-    callback panel-flip-direction;
-    callback panel-toggle-shuffle;
-    callback panel-set-tiles(bool);
-    callback panel-set-tile-level(int);
-    callback panel-sized(length);
+    callback panel-pick(int, int);               // list (0 the items, 1 chapters, 2 queue, 3 favorite scenes), place in it
+    callback panel-moved(int, int);              // the first row in sight and the one after the last
+    callback panel-reorder(int, int, int);       // list (0 items, 2 queue), from, to
+    callback panel-sort-pick(int);
+    callback panel-rename(int, string, string);  // list, row id, name
+    callback panel-remove(int, string);
+    callback panel-move(string);
+    callback panel-add(int);
+    callback panel-detect-scenes;
+    callback panel-marks-view-changed;
     callback panel-resized(length);
-    // Where to scroll to bring the photo on screen into view, or -1 when it is in sight.
-    callback panel-reveal-target(length, length) -> length;
+    callback toggle-panel;
 
     callback wheel(float, length, length, bool);
     callback drag(length, length);
@@ -179,6 +183,11 @@ export global PhotoState {
     // goes on and answers 1 (next), -1 (previous) or 0 (back to where it was).
     callback swipe-end(length, float, length) -> int;
     callback open-in-tab;
+    // The name of the video playing over a page, shown at the top in full screen as a video tab
+    // does (also the window's title).
+    in property <string> video-title;
+    // The edit button of a video over a page: it moves to a tab and the editor opens there.
+    callback edit-video;
     // The item on screen is a video of the page: it plays in the overlay (its poster shows until
     // mpv has a picture), and none of the photo's tools (zoom, copy, edit, info, slideshow)
     // apply.
@@ -198,7 +207,7 @@ component PhotoView inherits Rectangle {
     // The picture's scale about the middle of the viewer (the overlay grows it while fading in).
     in property <float> pic-scale: 1;
     // The pointer is over the arrows or the bar (it keeps them up).
-    out property <bool> hovered: bar-ta.has-hover || video-controls.hovered || VideoView.settings-open || close-button.hovered || tab-button.hovered || interval-menu.hovered || tools.hovered;
+    out property <bool> hovered: bar-ta.has-hover || video-controls.hovered || VideoView.settings-open || close-button.hovered || tab-button.hovered || edit-pill.hovered || interval-menu.hovered || tools.hovered;
     callback focus-keys;
     // Right click on the viewer, in window coordinates.
     callback menu(length, length);
@@ -705,6 +714,26 @@ component PhotoView inherits Rectangle {
         }
     }
 
+    // ---- the name of a video playing over a page, at the top in full screen as a video tab
+    // shows it (clear of the close button) ----
+    if root.overlay-mode && root.fullscreen && PhotoState.video && VideoView.live && PhotoState.video-title != "": Rectangle {
+        y: 0;
+        height: 96px;
+        opacity: root.chrome ? 1 : 0;
+        animate opacity { duration: root.chrome ? Theme.show : Theme.hide; easing: root.chrome ? Ease.decelerate : Ease.accelerate; }
+        background: @linear-gradient(180deg, Theme.over-shade 0%, transparent 100%);
+        Text {
+            x: 76px;
+            y: 24px;
+            text: PhotoState.video-title;
+            color: Theme.over-fg;
+            font-size: Theme.font-title;
+            font-weight: 500;
+            overflow: elide;
+            width: parent.width - 76px - 220px;
+        }
+    }
+
     // ---- the overlay's buttons: close at the top left, open in a tab at the top right, and the
     // photo's own tools beside it ----
     close-button := RoundIconButton {
@@ -736,6 +765,26 @@ component PhotoView inherits Rectangle {
         animate opacity { duration: root.chrome ? Theme.show : Theme.hide; easing: root.chrome ? Ease.decelerate : Ease.accelerate; }
         clicked => {
             PhotoState.open-in-tab();
+        }
+    }
+
+    // The queue and the edit button of a video, the same pill as at the top right of a video tab.
+    edit-pill := VideoCornerPill {
+        visible: root.overlay-mode && PhotoState.video && VideoView.live && ((Features.video-edit && EditButton.shown) || PhotoState.panel-queue.length > 0) && (root.chrome || self.opacity > 0);
+        x: max(tab-button.x - 8px - self.width, close-button.x + close-button.width + 8px);
+        y: 18px;
+        opacity: root.chrome ? 1 : 0;
+        animate opacity { duration: root.chrome ? Theme.show : Theme.hide; easing: root.chrome ? Ease.decelerate : Ease.accelerate; }
+        queue-count: PhotoState.panel-queue.length;
+        queue-active: PhotoState.panel-open && VideoView.panel-tab == 2;
+        edit-shown: Features.video-edit && EditButton.shown;
+        editing: false;
+        toggle-queue => {
+            VideoActions.toggle-list(2);
+            root.focus-keys();
+        }
+        toggle-edit => {
+            PhotoState.edit-video();
         }
     }
 
@@ -1019,7 +1068,7 @@ component PhotoView inherits Rectangle {
 export component PhotoViewer inherits Rectangle {
     // The viewer's dropdowns close (the window lost the focus, or the page behind changed).
     public function dismiss() {
-        photo-panel.dismiss();
+        side-panel.dismiss();
         SlideshowState.menu-open = false;
         VideoView.settings-open = false;
     }
@@ -1042,11 +1091,11 @@ export component PhotoViewer inherits Rectangle {
     }
     opacity: root.appear;
 
-    // The panel is 220 to 320 px by default, and the user can drag it up to 480 px; the picture
-    // keeps at least 400 px (the numbers are `viewer::panel::panel_width`).
-    property <length> panel-most: max(220px, min(480px, root.width - 400px));
+    // The panel is as wide as a video tab's (360 px by default, dragged between 280 and 640 px); the
+    // picture keeps at least 400 px.
+    property <length> panel-most: max(280px, min(640px, root.width - 400px));
     out property <length> panel-width: (PhotoState.panel-open || PhotoInfoState.open) && !PipState.active
-        ? (PhotoState.panel-size > 0 ? clamp(PhotoState.panel-size, 220px, root.panel-most) : min(320px, max(220px, min(root.panel-most, root.width * 0.34))))
+        ? clamp(PhotoState.panel-size > 0 ? PhotoState.panel-size : 360px, 280px, root.panel-most)
         : 0px;
     // Fading out: the controls are gone at once and what is left is a picture over the scrim
     // with nothing in it to take a click, so the page under it can already be used (opening
@@ -1091,98 +1140,83 @@ export component PhotoViewer inherits Rectangle {
         live: root.live;
         pic-scale: 0.98 + 0.02 * root.appear;
     }
-    // The list beside a video that plays here is the chapters, when its bar asked for them; the
-    // up next list is the photo list (it holds the videos too).
-    property <bool> chapters-shown: PhotoState.panel-open && PhotoState.video && VideoView.panel-tab == 1;
-    photo-panel := PhotoPanel {
-        visible: PhotoState.panel-open && !root.chapters-shown && !root.ghosting && !PipState.active;
+    // The list beside the picture is the panel a video tab has: what comes next (the viewer's list,
+    // photos and videos together), and for a video that plays here its chapters and the queue,
+    // when its bar asked for them.
+    property <bool> video-lists: PhotoState.video;
+    property <int> panel-list: root.video-lists ? VideoView.panel-tab : 0;
+    side-panel := SidePanel {
+        visible: PhotoState.panel-open && !root.ghosting && !PipState.active;
         x: root.width - self.width;
         y: 0;
         width: root.panel-width;
         height: root.height;
-        open: PhotoState.panel-open;
-        live: root.live;
+        open: PhotoState.panel-open && root.live;
+        tab: root.panel-list;
+        page-list: true;
+        resizing: root.panel-resizing;
         folder-name: PhotoState.panel-folder;
-        count: PhotoState.panel-count;
-        current: PhotoState.panel-current;
+        files: PhotoState.panel-files;
+        offset: PhotoState.panel-offset;
+        total: PhotoState.panel-total;
+        ghost-rows <=> PhotoState.panel-ghost;
+        ghost-gen: PhotoState.panel-ghost-gen;
+        ghost-offset: PhotoState.panel-ghost-offset;
+        current-row: PhotoState.panel-current;
         reveal: PhotoState.panel-reveal;
-        rows: PhotoState.panel-rows;
-        reveal-label: FileManager.reveal();
-        sort-by: PhotoState.panel-sort-by;
-        descending: PhotoState.panel-descending;
-        shuffle: PhotoState.panel-shuffle;
-        tiles: PhotoState.panel-tiles;
-        tile-level: PhotoState.panel-tile-level;
-        tile-levels: PhotoState.panel-tile-levels;
-        cols: PhotoState.panel-cols;
-        cell: PhotoState.panel-cell;
-        pitch: PhotoState.panel-pitch;
-        set-sort(by) => {
-            PhotoState.panel-set-sort(by);
-            root.focus-keys();
-        }
-        flip-direction => {
-            PhotoState.panel-flip-direction();
-            root.focus-keys();
-        }
-        toggle-shuffle => {
-            PhotoState.panel-toggle-shuffle();
-            root.focus-keys();
-        }
-        set-tiles(on) => {
-            PhotoState.panel-set-tiles(on);
-            root.focus-keys();
-        }
-        set-tile-level(level) => {
-            PhotoState.panel-set-tile-level(level);
-            root.focus-keys();
-        }
-        sized(width) => {
-            PhotoState.panel-sized(width);
-        }
-        resize(x) => {
-            // The pointer's place across the window, made the panel's width in this viewer.
-            PhotoState.panel-size = clamp(root.absolute-position.x + root.width - x, 220px, root.panel-most);
-        }
-        resized => {
-            PhotoState.panel-resized(PhotoState.panel-size);
-        }
-        reset-width => {
-            PhotoState.panel-size = 0px;
-            PhotoState.panel-resized(0px);
-        }
-        reveal-target(scrolled, view) => {
-            return PhotoState.panel-reveal-target(scrolled, view);
-        }
-        pick(index) => {
-            PhotoState.panel-pick(index);
-            root.focus-keys();
-        }
-        show-in-folder => {
-            PhotoState.reveal();
-            root.focus-keys();
-        }
-        close => {
-            PhotoState.toggle-panel();
-            root.focus-keys();
-        }
-        moved(first, end) => {
-            PhotoState.panel-moved(first, end);
-        }
-    }
-    chapter-panel := SidePanel {
-        visible: root.chapters-shown && !root.ghosting && !PipState.active;
-        x: root.width - self.width;
-        y: 0;
-        width: root.panel-width;
-        height: root.height;
-        open: root.chapters-shown;
-        tab: 1;
-        readonly: true;
-        marks-view: 1;
+        sort: PhotoState.panel-sort;
+        source: PhotoState.panel-source;
+        sort-keys: PhotoState.panel-sort-keys;
+        mixed: PhotoState.panel-mixed;
+        page-order: PhotoState.panel-page-order;
         chapters: VideoView.chapters;
-        pick(tab, index) => {
-            VideoActions.pick-chapter(index);
+        queue: PhotoState.panel-queue;
+        marks-view: VideoView.marks-view;
+        scene-status: VideoView.scene-status;
+        scenes-done: VideoView.scenes-done;
+        scenes-outcome: VideoView.scenes-outcome;
+        scenes-made: VideoView.scenes-made;
+        edit-index: VideoView.edit-index;
+        pick(list, index) => {
+            PhotoState.panel-pick(list, index);
+            root.focus-keys();
+        }
+        rows-moved => {
+            // Only the viewer on screen reports what is in sight (a tab's and the overlay's both
+            // have a panel).
+            if root.live && PhotoState.panel-open {
+                PhotoState.panel-moved(self.first-row, self.last-row + 1);
+            }
+        }
+        reorder(list, from, to) => {
+            PhotoState.panel-reorder(list, from, to);
+        }
+        sort-pick(sort) => {
+            PhotoState.panel-sort-pick(sort);
+            root.focus-keys();
+        }
+        rename(list, id, name) => {
+            PhotoState.panel-rename(list, id, name);
+            root.focus-keys();
+        }
+        cancel-rename => {
+            root.focus-keys();
+        }
+        remove(list, id) => {
+            PhotoState.panel-remove(list, id);
+        }
+        move-here(id) => {
+            PhotoState.panel-move(id);
+        }
+        add-here(list) => {
+            PhotoState.panel-add(list);
+        }
+        detect-scenes => {
+            PhotoState.panel-detect-scenes();
+        }
+        marks-view-picked(view) => {
+            VideoView.marks-view = view;
+            PhotoState.panel-marks-view-changed();
             root.focus-keys();
         }
         close => {
@@ -1190,16 +1224,23 @@ export component PhotoViewer inherits Rectangle {
             root.focus-keys();
         }
         resize(x) => {
-            PhotoState.panel-size = clamp(root.absolute-position.x + root.width - x, 220px, root.panel-most);
+            root.panel-resizing = true;
+            // The pointer's place across the window, made the panel's width in this viewer.
+            PhotoState.panel-size = clamp(root.absolute-position.x + root.width - x, 280px, root.panel-most);
         }
         resized => {
-            PhotoState.panel-resized(PhotoState.panel-size);
+            if root.panel-resizing {
+                root.panel-resizing = false;
+                PhotoState.panel-resized(PhotoState.panel-size);
+            }
         }
         reset-width => {
+            root.panel-resizing = false;
             PhotoState.panel-size = 0px;
             PhotoState.panel-resized(0px);
         }
     }
+    property <bool> panel-resizing;
     PhotoInfoPanel {
         visible: PhotoInfoState.open && !PhotoState.panel-open && !root.ghosting && !PipState.active;
         x: root.width - self.width;
