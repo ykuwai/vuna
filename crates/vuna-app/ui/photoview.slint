@@ -152,7 +152,8 @@ export global PhotoState {
 
     callback wheel(float, length, length, bool);
     callback drag(length, length);
-    callback double-clicked;
+    // A double click on the picture, where (viewer coordinates).
+    callback double-clicked(length, length);
     callback pinch(float, length, length);
     callback step(int);
     callback set-mode(int);
@@ -167,7 +168,8 @@ export global PhotoState {
     callback close-overlay;
     // A click on the left (-1) or right (1) edge of the viewer while it is not zoomed: the
     // previous or the next photo. The second click of a double click on the picture itself is
-    // turned away by Rust (it zooms); beside the picture it is a click like the first.
+    // turned away by Rust (it takes the move of the first back and zooms there); beside the
+    // picture it is a click like the first.
     callback edge-click(int, bool);
     // A swipe was let go: how far the picture was carried (negative to the left), how fast it was
     // going (pixels per second) and the viewer's width. Rust moves to the other photo when it
@@ -225,13 +227,23 @@ component PhotoView inherits Rectangle {
         easing: Ease.decelerate;
     }
 
+    // Where the picture was at the last click, while a second click may still come (a second
+    // click is placed on that picture, not on the one a first click moved to).
+    property <bool> click-live;
+    property <length> click-px;
+    property <length> click-py;
+    property <length> click-pw;
+    property <length> click-ph;
+
     // The left (-1) and right (1) 30% of the picture's room; 0 in the middle.
     pure function zone-of(x: length) -> int {
         return x < root.width * 0.3 ? -1 : x > root.width * 0.7 ? 1 : 0;
     }
-    // The point is on the picture itself and not on the black around it.
-    pure function on-picture(x: length, y: length) -> bool {
-        return PhotoState.has-image && x >= PhotoState.x && x <= PhotoState.x + PhotoState.w && y >= PhotoState.y && y <= PhotoState.y + PhotoState.h;
+    // The point is on the picture (px, py, pw, ph) and not on the black around it. A click is
+    // placed on the picture as it was at the first click of a double click: a first click in an
+    // edge zone has gone to the next photo by the time the second one lands.
+    pure function inside(x: length, y: length, px: length, py: length, pw: length, ph: length) -> bool {
+        return pw > 0px && x >= px && x <= px + pw && y >= py && y <= py + ph;
     }
     // Where the pointer is in the edge zones, while a click there would go to another photo.
     property <int> hover-zone: ta.has-hover && !ta.pressed && !root.cursor-hidden && PhotoState.mode != 3 && root.swipe-x == 0px ? root.zone-of(ta.mouse-x) : 0;
@@ -466,13 +478,21 @@ component PhotoView inherits Rectangle {
             }
             double-clicked => {
                 if self.last-on-picture && self.before-on-picture {
-                    PhotoState.double-clicked();
+                    PhotoState.double-clicked(self.mouse-x, self.mouse-y);
                 }
             }
             clicked => {
                 root.focus-keys();
                 self.before-on-picture = self.last-on-picture;
-                self.last-on-picture = root.on-picture(self.mouse-x, self.mouse-y);
+                if !root.click-live {
+                    root.click-px = PhotoState.x;
+                    root.click-py = PhotoState.y;
+                    root.click-pw = PhotoState.has-image ? PhotoState.w : 0px;
+                    root.click-ph = PhotoState.h;
+                    root.click-live = true;
+                }
+                click-end.restart();
+                self.last-on-picture = root.inside(self.mouse-x, self.mouse-y, root.click-px, root.click-py, root.click-pw, root.click-ph);
                 // A click on the left or right edge of the picture goes to the other photo (Rust
                 // turns the second click of a double click away).
                 if !self.dragged && PhotoState.mode != 3 && root.swipe-x == 0px {
@@ -484,6 +504,16 @@ component PhotoView inherits Rectangle {
                     }
                 }
             }
+        }
+    }
+    // The picture a click was placed on is let go when no second click comes within the double
+    // click time.
+    click-end := Timer {
+        interval: 500ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            root.click-live = false;
         }
     }
     // The trackpad's swipe is let go when no scroll has come for a moment.

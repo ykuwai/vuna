@@ -96,6 +96,9 @@ const SNAP: f32 = 0.04;
 /// The ratio of one wheel step, and of one key step.
 pub const STEP: f32 = 1.25;
 
+/// How far a double click zooms in at least, as a multiple of the whole picture's zoom.
+const DOUBLE_CLICK_ZOOM: f32 = 2.0;
+
 /// What the viewer needs to know to place a picture.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Frame {
@@ -319,6 +322,23 @@ impl View {
             Mode::Fit
         };
         self.set_mode(mode);
+    }
+
+    /// A double click on the picture at `anchor` (viewer coordinates): from the whole picture it
+    /// zooms in about that point (the point stays under the pointer), to the window filled or to
+    /// [`DOUBLE_CLICK_ZOOM`] times the whole picture, whichever is more, so that it also zooms
+    /// when the picture's shape is the viewer's. From any other view it goes back to the whole
+    /// picture.
+    pub fn double_click_at(&mut self, f: &Frame, anchor: (f32, f32)) {
+        if self.mode != Mode::Fit || !f.usable() {
+            self.set_mode(Mode::Fit);
+            return;
+        }
+        let target = f
+            .fill_zoom()
+            .max(f.fit_zoom() * DOUBLE_CLICK_ZOOM)
+            .min(f.max_zoom());
+        self.zoom_at(f, target / f.fit_zoom(), anchor);
     }
 
     /// Sets a named mode.
@@ -613,6 +633,52 @@ mod tests {
         v.zoom_at(&f, 3.0, (500.0, 375.0));
         assert_eq!(v.mode, Mode::Custom);
         v.toggle_fill();
+        assert_eq!(v, View::default());
+    }
+
+    #[test]
+    fn a_double_click_zooms_in_about_the_point_and_a_second_one_goes_back() {
+        let f = frame((4000, 3000), (1000.0, 750.0), 1.0);
+        let mut v = View::default();
+        let anchor = (850.0, 200.0);
+        let before = v.placement(&f);
+        let z0 = v.effective_zoom(&f);
+        let point = ((anchor.0 - before.x) / z0, (anchor.1 - before.y) / z0);
+        v.double_click_at(&f, anchor);
+        assert_eq!(v.mode, Mode::Custom);
+        let z1 = v.effective_zoom(&f);
+        assert!(z1 >= z0 * DOUBLE_CLICK_ZOOM - 1e-4);
+        // The picture point that was under the pointer still is, as far as the edges allow.
+        let after = v.placement(&f);
+        let again = ((anchor.0 - after.x) / z1, (anchor.1 - after.y) / z1);
+        assert!(approx(again.0, point.0) && approx(again.1, point.1));
+        v.double_click_at(&f, anchor);
+        assert_eq!(v, View::default());
+    }
+
+    #[test]
+    fn a_double_click_zooms_a_picture_of_the_viewers_own_shape_too() {
+        // Fill is the same as fit here, so the zoom is the fixed one.
+        let f = frame((4000, 3000), (1000.0, 750.0), 1.0);
+        assert!(approx(f.fill_zoom(), f.fit_zoom()));
+        let mut v = View::default();
+        v.double_click_at(&f, (500.0, 375.0));
+        assert!(approx(
+            v.effective_zoom(&f),
+            f.fit_zoom() * DOUBLE_CLICK_ZOOM
+        ));
+        // From the filled window it goes back to the whole picture.
+        let mut v = View::default();
+        v.set_mode(Mode::Fill);
+        v.double_click_at(&f, (10.0, 10.0));
+        assert_eq!(v, View::default());
+    }
+
+    #[test]
+    fn a_double_click_on_a_picture_that_cannot_be_laid_out_does_nothing_odd() {
+        let f = frame((0, 0), (0.0, 0.0), 1.0);
+        let mut v = View::default();
+        v.double_click_at(&f, (5.0, 5.0));
         assert_eq!(v, View::default());
     }
 

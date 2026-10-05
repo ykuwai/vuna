@@ -12,7 +12,8 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     on!(app, st.on_wheel, |a, dy, x, y, _ctrl| a
         .photo_wheel(dy, (x, y)));
     on!(app, st.on_drag, |a, dx, dy| a.photo_drag(dx, dy));
-    on!(app, st.on_double_clicked, |a| a.photo_double_click());
+    on!(app, st.on_double_clicked, |a, x, y| a
+        .photo_double_click((x, y)));
     on!(app, st.on_pinch, |a, ratio, x, y| a
         .photo_pinch(ratio, (x, y)));
     on!(app, st.on_step, |a, delta| a.photo_step(delta as isize));

@@ -536,12 +536,18 @@ impl App {
 
     /// ←, →, Page Up, Page Down and the arrows on the picture: `delta` photos on, or back.
     pub fn photo_step(&mut self, delta: isize) {
+        self.photo_step_moved(delta);
+    }
+
+    /// [`Self::photo_step`], saying whether there was another photo to go to.
+    fn photo_step_moved(&mut self, delta: isize) -> bool {
         let now = Instant::now();
         let fade = self.switch_fade();
         let moved = self
             .with_photo(|s, _| s.go_by(delta, now, fade))
             .unwrap_or(false);
         self.photo_moved(moved);
+        moved
     }
 
     /// A click on the left (-1) or the right (1) edge of the viewer: the previous or the next
@@ -557,8 +563,8 @@ impl App {
         let go = self
             .with_photo(|s, _| s.edge_clicks.click(edge, on_picture, now))
             .unwrap_or(false);
-        if go {
-            self.photo_step(edge as isize);
+        if go && self.photo_step_moved(edge as isize) && on_picture {
+            self.with_photo(|s, _| s.edge_clicks.moved(edge, now));
         }
     }
 
@@ -722,16 +728,33 @@ impl App {
         self.photo_view_changed();
     }
 
-    /// A double click: the window filled, or the whole picture again.
-    pub fn photo_double_click(&mut self) {
+    /// A double click on the picture at `at` (viewer coordinates): zooms in about that point, or
+    /// shows the whole picture again. When the first click was in an edge zone it has already gone
+    /// to the next photo, which this takes back, so that the zoom is of the photo clicked.
+    pub fn photo_double_click(&mut self, at: (f32, f32)) {
+        let now = Instant::now();
+        let back = self
+            .with_photo(|s, _| s.edge_clicks.take_back(now))
+            .flatten();
+        if let Some(edge) = back {
+            let moved = self
+                .with_photo(|s, _| match s.index.checked_add_signed(-(edge as isize)) {
+                    Some(to) => {
+                        s.go_slid(to, now);
+                        true
+                    }
+                    None => false,
+                })
+                .unwrap_or(false);
+            self.photo_moved(moved);
+        }
         if self.viewer_on_video() {
             // The two clicks paused and resumed the video; the double click is full screen.
             self.toggle_fullscreen();
             return;
         }
-        let now = Instant::now();
-        self.with_photo(|s, _| {
-            s.toggle_fill(now);
+        self.with_photo(|s, env| {
+            s.double_click_at(env, at);
             s.glide = true;
             s.flash_until = Some(now + FLASH);
         });

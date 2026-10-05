@@ -648,6 +648,23 @@ impl Session {
         self.touch(now);
     }
 
+    /// A double click on the picture at `anchor`: zooms in about that point, for this photo only
+    /// (like the wheel), or goes back to the whole picture, which is then the mode chosen.
+    pub fn double_click_at(&mut self, env: &Env, anchor: (f32, f32)) {
+        if self.on_video() {
+            return;
+        }
+        let Some(f) = self.frame(env) else {
+            self.toggle_fill(env.now);
+            return;
+        };
+        if self.view.mode != Mode::Fit {
+            self.chosen = Mode::Fit;
+        }
+        self.view.double_click_at(&f, anchor);
+        self.touch(env.now);
+    }
+
     /// The bar's buttons and keys. Only fit and fill are modes to choose.
     pub fn set_mode(&mut self, mode: Mode, now: Instant) {
         if self.on_video() {
