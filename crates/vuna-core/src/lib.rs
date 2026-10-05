@@ -23,5 +23,6 @@ pub use records::{Bookmark, BookmarkKind, FavoriteScene, PlaybackRecord, resume_
 pub use seek::{Clock, SeekTarget};
 pub use state::{
     AppStatus, BrowseKind, BrowseTabStatus, Chapter, ListKind, ListStatus, MediaInfo, PhotoStatus,
-    PlayerState, SlideshowStatus, TabId, TabStatus, Track, TrackKind, WindowId, WindowStatus,
+    PlayerState, SlideshowStatus, TabHost, TabId, TabStatus, Track, TrackKind, WindowId,
+    WindowStatus,
 };

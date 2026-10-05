@@ -207,6 +207,27 @@ pub struct TabStatus {
     /// from one (a playlist or a search); absent when it follows its folder.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub list: Option<ListStatus>,
+    /// Where the video plays. Left out of the status for a tab of the strip.
+    #[serde(default, skip_serializing_if = "TabHost::is_strip")]
+    pub host: TabHost,
+}
+
+/// What holds the player of a [`TabStatus`].
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum TabHost {
+    /// A tab of the strip.
+    #[default]
+    Strip,
+    /// The video playing over a page (the viewer's overlay). It is in front while it plays, and
+    /// commands that name no tab go to it.
+    Overlay,
+}
+
+impl TabHost {
+    fn is_strip(&self) -> bool {
+        *self == TabHost::Strip
+    }
 }
 
 /// What kind of list a tab was started from.
@@ -277,6 +298,26 @@ impl AppStatus {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_video_over_a_page_says_so_and_a_strip_tab_does_not() {
+        let mut tab = TabStatus {
+            tab: 7,
+            window: 1,
+            active: true,
+            state: PlayerState::default(),
+            photo: None,
+            list: None,
+            host: TabHost::Strip,
+        };
+        let plain = serde_json::to_value(&tab).unwrap();
+        assert!(plain.get("host").is_none());
+        tab.host = TabHost::Overlay;
+        assert_eq!(serde_json::to_value(&tab).unwrap()["host"], "overlay");
+        // A status from before the field still reads, as a tab of the strip.
+        let old: TabStatus = serde_json::from_value(plain).unwrap();
+        assert_eq!(old.host, TabHost::Strip);
+    }
 
     #[test]
     fn browse_kind_serializes_as_its_name() {
