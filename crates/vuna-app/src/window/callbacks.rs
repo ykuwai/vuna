@@ -68,7 +68,12 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
             app.last_click = None;
             app.ignore_clicks_until = now + DOUBLE_CLICK;
             click_timer.stop();
-            app.toggle_fullscreen();
+            // A double click on the small window gives the window back.
+            if app.pip_active() {
+                app.leave_pip(false);
+            } else {
+                app.toggle_fullscreen();
+            }
             return;
         }
         app.last_click = Some(now);

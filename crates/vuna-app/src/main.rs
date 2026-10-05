@@ -31,6 +31,7 @@ mod mcp_host;
 mod menubar;
 mod mixes;
 mod photo;
+mod pip;
 mod png_cache;
 mod pointer;
 mod prefs;

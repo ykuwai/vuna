@@ -595,6 +595,15 @@ pub fn decide_reopen(open_windows: usize) -> Reopen {
 /// context is current, and its players shut down on threads of their own. The last window
 /// quits the app. A window exporting a video asks first (closing stops the export).
 pub fn close(id: WindowId) {
+    // The small picture in picture window turns back into the window it was instead of closing.
+    let turned_back = entry(id).is_some_and(|e| {
+        e.app
+            .try_borrow_mut()
+            .is_ok_and(|mut app| app.pip_close_requested())
+    });
+    if turned_back {
+        return;
+    }
     close_window(id, true);
 }
 

@@ -4,6 +4,11 @@ use super::*;
 
 impl App {
     pub fn toggle_fullscreen(&mut self) {
+        // Full screen from the small window: it turns back first, then widens.
+        if self.pip_active() {
+            self.pip_to_fullscreen();
+            return;
+        }
         let ui = self.ui();
         let fs = !ui.window().is_fullscreen();
         ui.window().set_fullscreen(fs);
@@ -128,14 +133,20 @@ impl App {
     }
 
     pub fn update_controls(&mut self) {
+        self.pip_tick();
         let ui = self.ui();
         let fullscreen = ui.window().is_fullscreen();
         ui.set_fullscreen(fullscreen);
         ui.set_is_maximized(ui.window().is_maximized());
         // A photo is never paused: its controls go after a moment like a playing video's.
         let paused = self.video_state().paused && !self.viewer_front();
-        let recent = self.last_activity.elapsed() < CONTROLS_TIMEOUT;
-        let from_key = self.last_key.elapsed() < CONTROLS_TIMEOUT;
+        let timeout = if self.pip_active() {
+            super::pip::PIP_CONTROLS_TIMEOUT
+        } else {
+            CONTROLS_TIMEOUT
+        };
+        let recent = self.last_activity.elapsed() < timeout;
+        let from_key = self.last_key.elapsed() < timeout;
         // A paused video keeps the bar up, unless the last thing the user did was a key in full
         // screen that is set to leave the bars alone (D-097).
         let level = self.prefs.borrow().key_feedback;
@@ -156,8 +167,13 @@ impl App {
                 .size()
                 .to_logical(ui.window().scale_factor())
                 .height;
+            let bar = if self.pip_active() {
+                super::pip::PIP_CONTROLS_HEIGHT
+            } else {
+                CONTROLS_HEIGHT
+            };
             let covered = if visible {
-                (CONTROLS_HEIGHT / height.max(1.0)) as f64
+                (bar / height.max(1.0)) as f64
             } else {
                 0.0
             };

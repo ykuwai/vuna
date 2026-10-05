@@ -43,6 +43,7 @@ named_enum! {
         Shortcuts = "shortcuts",
         ShortcutsEdit = "shortcuts-edit",
         Fullscreen = "fullscreen",
+        Pip = "pip",
         PlayPause = "play-pause",
         Mute = "mute",
         SpeedUp = "speed-up",
@@ -110,6 +111,7 @@ impl PaletteCommand {
             Self::Shortcuts => A::ShortcutsHelp,
             Self::ShortcutsEdit => A::ShortcutsEdit,
             Self::Fullscreen => A::Fullscreen,
+            Self::Pip => A::PipToggle,
             Self::PlayPause => A::PlayPause,
             Self::Mute => A::Mute,
             Self::SpeedUp => A::SpeedUp,
@@ -400,7 +402,8 @@ impl App {
             | C::AudioLater
             | C::SaveFrame
             | C::NextVideo
-            | C::PrevVideo => media,
+            | C::PrevVideo
+            | C::Pip => media,
             C::AbLoopClear => media && front.is_some_and(|t| !t.sync.ab.is_empty()),
             C::SubtitleReset => media && front.is_some_and(|t| t.sync.delays.subtitle != 0.0),
             C::AudioReset => media && front.is_some_and(|t| t.sync.delays.audio != 0.0),
@@ -618,6 +621,7 @@ impl App {
             C::Shortcuts => ui.set_shortcuts_open(true),
             C::ShortcutsEdit => self.open_shortcut_editor(),
             C::Fullscreen => self.toggle_fullscreen(),
+            C::Pip => self.toggle_pip(),
             C::PlayPause => self.run_player_shortcut(App::toggle_pause_with_bezel),
             C::Mute => self.run_player_shortcut(App::toggle_mute_with_bezel),
             C::SpeedUp => self.run_player_shortcut(|app| app.step_speed_with_bezel(true)),

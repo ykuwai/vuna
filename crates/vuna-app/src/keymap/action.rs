@@ -80,6 +80,7 @@ named_enum! {
         FolderUp = "folder-up",
         OpenFile = "open-file",
         Fullscreen = "fullscreen",
+        PipToggle = "pip-toggle",
         ZoomIn = "zoom-in",
         ZoomOut = "zoom-out",
         ZoomReset = "zoom-reset",
@@ -337,6 +338,7 @@ impl Action {
             | A::BookmarkAdd
             | A::FavoriteToggle
             | A::SaveFrame
+            | A::PipToggle
             | A::EditToggle => Scope::Video,
             A::EditSplit
             | A::EditRemove
@@ -443,6 +445,7 @@ impl Action {
             | A::FolderUp
             | A::OpenFile => Group::Tabs,
             A::Fullscreen
+            | A::PipToggle
             | A::ZoomIn
             | A::ZoomOut
             | A::ZoomReset
@@ -642,6 +645,7 @@ impl Action {
             A::FolderUp => &["Alt+Up"],
             A::OpenFile => &["Mod+O"],
             A::Fullscreen => &["F"],
+            A::PipToggle => &["Mod+Shift+P"],
             A::ZoomIn => &["Mod+Plus", "Mod+Equal"],
             A::ZoomOut => &["Mod+Minus", "Mod+Underscore"],
             A::ZoomReset => &["Mod+0"],

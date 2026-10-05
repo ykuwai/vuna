@@ -33,6 +33,7 @@ mod callbacks;
 mod events;
 mod navhistory;
 mod photoview;
+mod pip;
 mod prefs;
 mod shortcuts;
 mod video;
@@ -73,6 +74,7 @@ pub fn build(
     let controls_timer = events::controls_timer(&app);
     callbacks::wire(&ui, &app);
     photoview::wire(&ui, &app);
+    pip::wire(&ui, &app);
     videoactions::wire(&ui, &app);
     crate::edit_host::wire_video_edit(&ui, &app);
     crate::edit_host::wire_photo_edit(&ui, &app);

@@ -26,6 +26,7 @@ import { SidePanel } from "panel.slint";
 import { FileManager } from "filemanager.slint";
 import { VideoFailureCard } from "videofailure.slint";
 import { BlockArea } from "blocker.slint";
+import { PipState } from "pip.slint";
 
 export { PhotoRow }
 
@@ -239,7 +240,8 @@ component PhotoView inherits Rectangle {
 
     // The left (-1) and right (1) 30% of the picture's room; 0 in the middle.
     pure function zone-of(x: length) -> int {
-        return x < root.width * 0.3 ? -1 : x > root.width * 0.7 ? 1 : 0;
+        // The small picture in picture window has no edges to turn the page by.
+        return PipState.active ? 0 : x < root.width * 0.3 ? -1 : x > root.width * 0.7 ? 1 : 0;
     }
     // The point is on the picture (px, py, pw, ph) and not on the black around it. A click is
     // placed on the picture as it was at the first click of a double click: a first click in an
@@ -706,7 +708,7 @@ component PhotoView inherits Rectangle {
     // ---- the overlay's buttons: close at the top left, open in a tab at the top right, and the
     // photo's own tools beside it ----
     close-button := RoundIconButton {
-        visible: root.overlay-mode && (root.chrome || self.opacity > 0);
+        visible: root.overlay-mode && !PipState.active && (root.chrome || self.opacity > 0);
         x: 16px;
         y: 16px;
         size: 44px;
@@ -722,7 +724,7 @@ component PhotoView inherits Rectangle {
         }
     }
     tab-button := RoundIconButton {
-        visible: root.overlay-mode && (root.chrome || self.opacity > 0);
+        visible: root.overlay-mode && !PipState.active && (root.chrome || self.opacity > 0);
         x: max(parent.width - self.width - 16px, close-button.x + close-button.width + 8px);
         y: 16px;
         size: 44px;
@@ -748,7 +750,7 @@ component PhotoView inherits Rectangle {
         property <bool> show-copy: !PhotoState.video && self.room >= 40px * ((self.show-edit ? 1 : 0) + (self.show-star ? 1 : 0) + (self.show-info ? 1 : 0) + 1) + 8px;
         property <int> count: (self.show-edit ? 1 : 0) + (self.show-star ? 1 : 0) + (self.show-info ? 1 : 0) + (self.show-copy ? 1 : 0);
         out property <bool> hovered: tools-ta.has-hover;
-        visible: self.count > 0 && (root.chrome || self.opacity > 0);
+        visible: self.count > 0 && !PipState.active && (root.chrome || self.opacity > 0);
         x: root.overlay-mode ? tab-button.x - 8px - self.width : root.width - 16px - self.width;
         y: 16px;
         width: self.count * 40px + 8px;
@@ -1043,7 +1045,7 @@ export component PhotoViewer inherits Rectangle {
     // The panel is 220 to 320 px by default, and the user can drag it up to 480 px; the picture
     // keeps at least 400 px (the numbers are `viewer::panel::panel_width`).
     property <length> panel-most: max(220px, min(480px, root.width - 400px));
-    out property <length> panel-width: PhotoState.panel-open || PhotoInfoState.open
+    out property <length> panel-width: (PhotoState.panel-open || PhotoInfoState.open) && !PipState.active
         ? (PhotoState.panel-size > 0 ? clamp(PhotoState.panel-size, 220px, root.panel-most) : min(320px, max(220px, min(root.panel-most, root.width * 0.34))))
         : 0px;
     // Fading out: the controls are gone at once and what is left is a picture over the scrim
@@ -1093,7 +1095,7 @@ export component PhotoViewer inherits Rectangle {
     // up next list is the photo list (it holds the videos too).
     property <bool> chapters-shown: PhotoState.panel-open && PhotoState.video && VideoView.panel-tab == 1;
     photo-panel := PhotoPanel {
-        visible: PhotoState.panel-open && !root.chapters-shown && !root.ghosting;
+        visible: PhotoState.panel-open && !root.chapters-shown && !root.ghosting && !PipState.active;
         x: root.width - self.width;
         y: 0;
         width: root.panel-width;
@@ -1169,7 +1171,7 @@ export component PhotoViewer inherits Rectangle {
         }
     }
     chapter-panel := SidePanel {
-        visible: root.chapters-shown && !root.ghosting;
+        visible: root.chapters-shown && !root.ghosting && !PipState.active;
         x: root.width - self.width;
         y: 0;
         width: root.panel-width;
@@ -1199,7 +1201,7 @@ export component PhotoViewer inherits Rectangle {
         }
     }
     PhotoInfoPanel {
-        visible: PhotoInfoState.open && !PhotoState.panel-open && !root.ghosting;
+        visible: PhotoInfoState.open && !PhotoState.panel-open && !root.ghosting && !PipState.active;
         x: root.width - self.width;
         y: 0;
         width: root.panel-width;

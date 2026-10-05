@@ -8,6 +8,7 @@ import { SeekBar, Segment } from "seekbar.slint";
 import { Tip, KeyHints } from "tip.slint";
 import { Features } from "features.slint";
 import { TransportPill } from "transport.slint";
+import { PipState } from "pip.slint";
 
 export component ControlBar inherits Rectangle {
     in property <bool> controls-visible: true;
@@ -70,12 +71,18 @@ export component ControlBar inherits Rectangle {
     pure callback describe-favorite(int) -> string;
     callback jump-favorite(int);
 
+    // The small picture in picture window: the bar is lower, previous and next stay however
+    // narrow it is, and what does not fit goes (the time under 300px, the right group under
+    // 560px).
+    property <bool> compact: PipState.active;
     // Previous and next show from this width up; the 88px they add to the left group is taken off
     // the width the other thresholds below read, so they drop out exactly as they did before.
-    property <bool> skips: root.keep-skips || root.width >= 600px;
+    property <bool> skips: root.keep-skips || root.compact || root.width >= 600px;
+    property <length> plate-height: root.compact ? 32px : 40px;
+    property <length> plate-bottom: root.compact ? 6px : 12px;
     property <length> room: root.skips ? root.width - 88px : root.width;
 
-    height: root.bar-height;
+    height: root.compact ? min(root.bar-height, 64px) : root.bar-height;
     opacity: root.controls-visible ? 1 : 0;
     animate opacity { duration: root.controls-visible ? Theme.show : Theme.hide; easing: root.controls-visible ? Ease.decelerate : Ease.accelerate; }
 
@@ -91,7 +98,7 @@ export component ControlBar inherits Rectangle {
         x: 12px;
         width: parent.width - 24px;
         // Bar sits just above the plates, inset 12px like YouTube's.
-        y: parent.height - 69px;
+        y: parent.height - (root.compact ? 54px : 69px);
         segments: root.segments;
         favorite-marks: root.favorite-marks;
         loop-a: root.loop-a;
@@ -126,8 +133,8 @@ export component ControlBar inherits Rectangle {
     HorizontalLayout {
         x: 12px;
         width: parent.width - 24px;
-        y: parent.height - 52px;
-        height: 40px;
+        y: parent.height - root.plate-height - root.plate-bottom;
+        height: root.plate-height;
         spacing: Theme.gap-m;
         alignment: stretch;
 
@@ -179,7 +186,7 @@ export component ControlBar inherits Rectangle {
             }
         }
         // Time, with "· Chapter ›" opening the chapter list like YouTube's chapter button.
-        Rectangle {
+        if !root.compact || root.width >= 300px: Rectangle {
             horizontal-stretch: 0;
             preferred-width: time-row.preferred-width;
             border-radius: self.height / 2;
@@ -247,7 +254,7 @@ export component ControlBar inherits Rectangle {
         }
         // Right group: one pill for autoplay, the same-folder list, chapters, subtitles, settings and
         // full screen (D-064).
-        Rectangle {
+        if !root.compact || root.width >= 560px: Rectangle {
             horizontal-stretch: 0;
             preferred-width: right-row.preferred-width;
             min-width: right-row.min-width;
@@ -323,6 +330,16 @@ export component ControlBar inherits Rectangle {
                     clicked => {
                         root.settings-page = 0;
                         root.settings-open = !root.settings-open;
+                        root.focus-keys();
+                    }
+                }
+                if !root.compact && root.room >= 400px: IconButton {
+                    button-width: 48px;
+                    icon: Icons.pip;
+                    label: @tr("Picture in picture");
+                    key: KeyHints.pip;
+                    clicked => {
+                        PipState.toggle();
                         root.focus-keys();
                     }
                 }

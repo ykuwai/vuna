@@ -133,6 +133,7 @@ pub fn publish_hints(ui: &crate::AppWindow) {
         hints.set_next_video(label(Action::NextVideo).into());
         hints.set_subtitles(label(Action::SubtitlesToggle).into());
         hints.set_fullscreen(label(Action::Fullscreen).into());
+        hints.set_pip(label(Action::PipToggle).into());
         hints.set_mute(label(Action::Mute).into());
         let volume = [label(Action::VolumeUp), label(Action::VolumeDown)];
         hints.set_volume(

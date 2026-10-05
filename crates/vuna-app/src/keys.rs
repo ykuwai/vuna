@@ -288,6 +288,10 @@ pub fn previous_video(app: &mut App) {
 /// actions then bring up the controls for a moment.
 fn perform(app: &mut App, action: Action) {
     use Action as A;
+    // The small picture in picture window has the video's own actions and the ways out of it.
+    if app.pip_active() && !crate::pip::allows(action) {
+        return;
+    }
     let ui = app.ui();
     match action {
         A::PlayPause => app.toggle_pause_with_bezel(),
@@ -313,6 +317,7 @@ fn perform(app: &mut App, action: Action) {
         }
         A::Mute => app.toggle_mute_with_bezel(),
         A::Fullscreen => app.toggle_fullscreen(),
+        A::PipToggle => app.toggle_pip(),
         A::SubtitlesToggle => app.toggle_subtitles_with_bezel(),
         A::BookmarkAdd => app.favorite_scene_with_bezel(),
         A::FavoriteToggle => app.toggle_favorite_current(),
@@ -560,6 +565,12 @@ fn escape(app: &mut App) -> bool {
     } else if app.overlay_video_settings_open() {
         // The gear menu of a video playing in the overlay.
         app.overlay_video_close_settings();
+    } else if ui.global::<crate::VideoView>().get_settings_open() && app.pip_active() {
+        ui.global::<crate::VideoView>().set_settings_open(false);
+    } else if app.pip_active() {
+        // The small window gives itself back before the video's layers (a viewer over a page
+        // would close its video inside a window this small).
+        app.leave_pip(false);
     } else if let Some(step) = app.viewer_escape() {
         // The photo viewer: stop the slideshow, close the info panel or the folder list, leave
         // full screen, close the overlay, close a photo tab.

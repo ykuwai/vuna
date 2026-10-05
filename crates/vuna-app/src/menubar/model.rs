@@ -55,6 +55,7 @@ menu_items! {
     Paste, "edit-paste", Command::Edit(EditOp::Paste);
     SelectAll, "edit-select-all", Command::Edit(EditOp::SelectAll);
     Fullscreen, "view-fullscreen", Command::Act(Action::Fullscreen);
+    Pip, "view-pip", Command::Act(Action::PipToggle);
     ZoomIn, "view-zoom-in", Command::Act(Action::ZoomIn);
     ZoomOut, "view-zoom-out", Command::Act(Action::ZoomOut);
     ZoomReset, "view-zoom-reset", Command::Act(Action::ZoomReset);
@@ -362,6 +363,7 @@ pub fn menus() -> Vec<Menu> {
             Role::Normal,
             vec![
                 E(Id::Fullscreen),
+                E(Id::Pip),
                 S,
                 E(Id::ZoomIn),
                 E(Id::ZoomOut),

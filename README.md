@@ -30,6 +30,7 @@ It plays almost any format at full quality, with the video drawn in the same win
 - The same keys and layout as YouTube, with a seek bar that previews the frame under the pointer.
 - Chapters from the file, ones you add, rename, move and delete, or ones found from scene changes and fades to black, always starting at 0:00. Favorite scenes are marked apart from the chapters, with a star on the seek bar. Plus subtitles, audio tracks, speed and frame stepping.
 - Playback resumes where you stopped, and autoplay follows the folder, playlist or search results you came from.
+- Picture in picture (`Ctrl` + `Shift` + `P`, or the button on the control bar) turns the window into a small one that stays above the others, with the seek bar, previous and next, volume and a close button. It is the same window and the same player, so playback does not break, and leaving it brings the window back as it was. On X11, Windows and macOS the window stays on top. Wayland offers applications no way to ask for that, so there it is a small window that the compositor places and stacks like any other; keep it above the others with the compositor's own window menu if it has one.
 
 ### Browse videos and photos together
 
@@ -65,6 +66,7 @@ Everything YouTube's player has uses the same key and does the same thing. On ma
 | `<` / `>` | Slower or faster |
 | `,` / `.` | Step one frame back or forward while paused |
 | `f` | Full screen |
+| `Ctrl` + `Shift` + `P` | Picture in picture: the small window that stays on top (press again, or `Esc`, to leave it) |
 | `Shift` + `N` / `Shift` + `P` | Next or previous video |
 | `r` / `Shift` + `R` | Repeat between two points: set the start, then the end, then clear (`Shift` + `R` clears at once) |
 | `z` / `Shift` + `Z`, `d` / `Shift` + `D` | Show the subtitles, or play the sound, earlier or later by 0.1 seconds |

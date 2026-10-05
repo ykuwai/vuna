@@ -1,0 +1,343 @@
+//! Picture in picture: the window that plays a video turns into a small one that stays above the
+//! others, and back. The window is the same one (no second window, no second GL context), so the
+//! video goes on playing without a break and every page, tab and position is where it was left
+//! when it turns back. Where the small window goes and how big it is is decided in `crate::pip`;
+//! this file reads the screens and the window, applies the answer and keeps what is needed to go
+//! back.
+//!
+//! Staying above the other windows is Slint's `always-on-top` of the window (X11, Windows and
+//! macOS). Wayland has no way to ask for it, so there the window is only a small one.
+
+use super::*;
+use crate::awake::Awake;
+use crate::pip::{Before, Placement, Rect, Screen};
+use crate::{AppWindow, PipState};
+use slint::winit_030::{WinitWindowAccessor, winit};
+use slint::{PhysicalPosition, PhysicalSize};
+
+/// How long a window that was full screen or maximized is given to become a normal one before
+/// it turns small. The window manager answers a little after it is asked.
+const SETTLE: Duration = Duration::from_millis(300);
+/// After this the settling is given up on and the window turns small as it is.
+const SETTLE_GIVE_UP: Duration = Duration::from_millis(2000);
+/// How long nothing playing may be in front before the window turns back by itself (the video
+/// of the viewer over a page is between two items, or a photo came next, or the tab closed).
+const LOST_FOR: Duration = Duration::from_millis(1500);
+/// How often the size and place asked for are asked again, since the window manager may have
+/// answered before the window's smallest size had followed it down.
+const REAPPLY: u8 = 4;
+/// What the controls wait before they go in the small window: shorter, it is small.
+pub(super) const PIP_CONTROLS_TIMEOUT: Duration = Duration::from_millis(1500);
+/// How tall the bar is in the small window, in logical pixels (the bar's own `compact` height).
+pub(super) const PIP_CONTROLS_HEIGHT: f32 = 64.0;
+
+/// The window as it was before it turned small.
+#[derive(Clone, Copy, Debug)]
+struct Restore {
+    size: PhysicalSize,
+    position: PhysicalPosition,
+    maximized: bool,
+}
+
+/// The window is the small one.
+pub(super) struct Pip {
+    restore: Restore,
+    /// The size and place the window was asked for, until it has them.
+    target: Option<Placement>,
+    asked: u8,
+    /// Keeps the screen on while the video plays.
+    awake: Option<Awake>,
+    /// Since when there has been no video in front.
+    lost: Option<Instant>,
+}
+
+/// What waits for the window manager.
+pub(super) enum Pending {
+    /// The window leaves full screen or the maximized state, then turns small.
+    Enter { since: Instant, maximized: bool },
+    /// The window turned back, and now goes full screen (F in the small window).
+    Fullscreen { since: Instant },
+}
+
+impl App {
+    pub fn pip_active(&self) -> bool {
+        self.pip.is_some()
+    }
+
+    /// The key, the button, the menu and the palette: turns small, or back.
+    pub fn toggle_pip(&mut self) {
+        if self.pip.is_some() {
+            self.leave_pip(false);
+        } else {
+            self.enter_pip();
+        }
+    }
+
+    /// The close of the window (Alt+F4, the system's menu, Close Window): the small window
+    /// turns back instead of closing, so the app does not end behind a window nobody sees the
+    /// rest of. Whether it did.
+    pub fn pip_close_requested(&mut self) -> bool {
+        if self.pip.is_none() {
+            return false;
+        }
+        self.leave_pip(false);
+        true
+    }
+
+    /// A video is on screen for the window to turn small around.
+    fn pip_video_in_front(&self) -> bool {
+        crate::keys::ctx_of(self).has_media
+    }
+
+    fn enter_pip(&mut self) {
+        if self.pip_pending.is_some() || !self.pip_video_in_front() || self.photo_editing() {
+            return;
+        }
+        let ui = self.ui();
+        let (fullscreen, maximized) = {
+            let w = ui.window();
+            (w.is_fullscreen(), w.is_maximized())
+        };
+        match crate::pip::before(fullscreen, maximized) {
+            Before::Now => self.begin_pip(false),
+            Before::Settle => {
+                if fullscreen {
+                    ui.window().set_fullscreen(false);
+                    ui.set_fullscreen(false);
+                }
+                if maximized {
+                    ui.window().set_maximized(false);
+                    ui.set_is_maximized(false);
+                }
+                crate::refocus::state_change_requested(self.window, &ui);
+                self.pip_pending = Some(Pending::Enter {
+                    since: Instant::now(),
+                    maximized,
+                });
+            }
+        }
+    }
+
+    /// The window is a normal one: it turns small.
+    fn begin_pip(&mut self, maximized: bool) {
+        let ui = self.ui();
+        let (size, position, scale) = {
+            let w = ui.window();
+            (w.size(), w.position(), f64::from(w.scale_factor()))
+        };
+        let restore = Restore {
+            size,
+            position,
+            maximized,
+        };
+        let (screens, current) = screens(&ui, window_rect(position, size));
+        let aspect = self
+            .front_video()
+            .and_then(|t| t.state.media.as_ref())
+            .map_or(crate::pip::aspect_of(None, None), |m| {
+                crate::pip::aspect_of(m.width, m.height)
+            });
+        let saved = self.prefs.borrow().pip.clone();
+        let placement = crate::pip::plan(saved.as_ref(), aspect, &screens, current);
+        tracing::info!(
+            "picture in picture: {}x{} at {:?} (scale {scale}, {} screens)",
+            placement.size.0,
+            placement.size.1,
+            placement.position,
+            screens.len()
+        );
+        // What would sit over a window this small is put away first.
+        ui.set_prefs_open(false);
+        ui.set_about_open(false);
+        ui.set_shortcuts_open(false);
+        ui.set_menu_open(false);
+        ui.set_video_sidebar_open(false);
+        ui.global::<crate::VideoView>().set_settings_open(false);
+        self.palette_close();
+        ui.global::<PipState>().set_active(true);
+        apply(&ui, placement);
+        self.pip = Some(Pip {
+            restore,
+            target: Some(placement),
+            asked: 1,
+            awake: None,
+            lost: None,
+        });
+        crate::refocus::state_change_requested(self.window, &ui);
+        self.poke();
+    }
+
+    /// The small window turns back into the window it was: its size and place, and maximized if
+    /// it was. `pause` stops the video first (the close button).
+    pub fn leave_pip(&mut self, pause: bool) {
+        let Some(pip) = self.pip.take() else {
+            return;
+        };
+        let ui = self.ui();
+        let (size, position, scale) = {
+            let w = ui.window();
+            (w.size(), w.position(), f64::from(w.scale_factor()))
+        };
+        // Where the small window was left is where it comes back to next time.
+        let (screens, _) = screens(&ui, window_rect(position, size));
+        if let Some(saved) = crate::pip::remember(window_rect(position, size), scale, &screens) {
+            crate::prefs::update(&self.prefs, |p| p.pip = Some(saved));
+        }
+        ui.global::<PipState>().set_active(false);
+        {
+            let w = ui.window();
+            w.set_size(pip.restore.size);
+            w.set_position(pip.restore.position);
+            if pip.restore.maximized {
+                w.set_maximized(true);
+                ui.set_is_maximized(true);
+            }
+        }
+        if pause {
+            self.video_apply(PlayerCommand::Pause);
+        }
+        drop(pip);
+        crate::refocus::state_change_requested(self.window, &ui);
+        self.poke();
+    }
+
+    /// F in the small window: it turns back, and goes full screen once it has.
+    pub(super) fn pip_to_fullscreen(&mut self) {
+        self.leave_pip(false);
+        self.pip_pending = Some(Pending::Fullscreen {
+            since: Instant::now(),
+        });
+    }
+
+    /// In every tick of the controls timer.
+    pub(super) fn pip_tick(&mut self) {
+        match self.pip_pending.take() {
+            Some(Pending::Enter { since, maximized }) => {
+                let ui = self.ui();
+                let (fullscreen, still_maximized) = {
+                    let w = ui.window();
+                    (w.is_fullscreen(), w.is_maximized())
+                };
+                let settled = !fullscreen && !still_maximized;
+                if since.elapsed() >= SETTLE_GIVE_UP || (settled && since.elapsed() >= SETTLE) {
+                    if self.pip_video_in_front() {
+                        self.begin_pip(maximized);
+                    }
+                } else {
+                    self.pip_pending = Some(Pending::Enter { since, maximized });
+                }
+            }
+            Some(Pending::Fullscreen { since }) => {
+                if since.elapsed() >= SETTLE {
+                    if !self.ui().window().is_fullscreen() {
+                        self.toggle_fullscreen();
+                    }
+                } else {
+                    self.pip_pending = Some(Pending::Fullscreen { since });
+                }
+            }
+            None => {}
+        }
+        self.pip_follow();
+    }
+
+    /// While the window is the small one: asks again for its size if the window manager did not
+    /// give it, keeps the screen on while the video plays, and turns back when there is nothing
+    /// playing left in front.
+    fn pip_follow(&mut self) {
+        if self.pip.is_none() {
+            return;
+        }
+        let in_front = self.pip_video_in_front();
+        let playing = self
+            .front_video()
+            .is_some_and(|t| !t.state.paused && !t.state.eof);
+        let ui = self.ui();
+        let Some(pip) = self.pip.as_mut() else {
+            return;
+        };
+        pip.lost = if in_front {
+            None
+        } else {
+            Some(pip.lost.unwrap_or_else(Instant::now))
+        };
+        if pip.lost.is_some_and(|since| since.elapsed() >= LOST_FOR) {
+            self.leave_pip(false);
+            return;
+        }
+        if let Some(target) = pip.target {
+            if ui.window().size() == PhysicalSize::new(target.size.0, target.size.1)
+                || pip.asked >= REAPPLY
+            {
+                pip.target = None;
+            } else {
+                pip.asked += 1;
+                apply(&ui, target);
+            }
+        }
+        match (playing, pip.awake.is_some()) {
+            (true, false) => pip.awake = Some(Awake::hold("picture in picture")),
+            (false, true) => pip.awake = None,
+            _ => {}
+        }
+    }
+}
+
+fn window_rect(position: PhysicalPosition, size: PhysicalSize) -> Rect {
+    Rect {
+        x: position.x,
+        y: position.y,
+        w: size.width,
+        h: size.height,
+    }
+}
+
+/// The monitors, and the index of the one `window` is on.
+fn screens(ui: &AppWindow, window: Rect) -> (Vec<Screen>, Option<usize>) {
+    let list: Vec<Screen> = ui
+        .window()
+        .with_winit_window(|w: &winit::window::Window| {
+            w.available_monitors()
+                .map(|m| Screen {
+                    rect: Rect {
+                        x: m.position().x,
+                        y: m.position().y,
+                        w: m.size().width,
+                        h: m.size().height,
+                    },
+                    scale: m.scale_factor(),
+                    name: m.name(),
+                })
+                .collect::<Vec<Screen>>()
+        })
+        .filter(|list| !list.is_empty())
+        .or_else(|| {
+            // A server that describes no monitor has one screen, the whole display.
+            ui.window()
+                .with_winit_window(|w: &winit::window::Window| {
+                    let (width, height) = crate::pointer::x11_screen_size(w)?;
+                    Some(vec![Screen {
+                        rect: Rect {
+                            x: 0,
+                            y: 0,
+                            w: width,
+                            h: height,
+                        },
+                        scale: w.scale_factor(),
+                        name: None,
+                    }])
+                })
+                .flatten()
+        })
+        .unwrap_or_default();
+    let current = crate::pip::screen_of(window, &list);
+    (list, current)
+}
+
+fn apply(ui: &AppWindow, placement: Placement) {
+    let w = ui.window();
+    w.set_size(PhysicalSize::new(placement.size.0, placement.size.1));
+    if let Some((x, y)) = placement.position {
+        w.set_position(PhysicalPosition::new(x, y));
+    }
+}

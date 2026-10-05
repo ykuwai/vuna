@@ -33,6 +33,7 @@ mod photo_info;
 mod photo_panel;
 mod photo_view;
 mod photos;
+mod pip;
 mod playlists;
 mod queue;
 mod rename;
@@ -319,6 +320,9 @@ pub struct App {
     device_cursor: usize,
     /// The volume list's generation this window's pages were last built for.
     volume_generation: u64,
+    /// The window is the small picture in picture one, and what it waits for (see `app/pip.rs`).
+    pip: Option<pip::Pip>,
+    pip_pending: Option<pip::Pending>,
     /// The video editor of this window (phase E4, `edit_host`).
     pub(crate) video_edit: crate::edit_host::VideoEditSlot,
     /// The photo editor and the sheet that saves at another size (phases E1 to E3).
@@ -477,6 +481,8 @@ impl App {
             view: Default::default(),
             device_cursor: devices::log_len(),
             volume_generation: crate::volumes::generation(),
+            pip: None,
+            pip_pending: None,
             video_edit: Default::default(),
             photo_edit: Default::default(),
         })

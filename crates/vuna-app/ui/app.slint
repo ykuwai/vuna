@@ -12,6 +12,7 @@ import { MenuItem } from "settings.slint";
 import { StartScreen } from "start.slint";
 import { RecentItem, FolderSection, SidebarDevice, SidebarFolder, FolderTile, Crumb, PhotoSlot } from "types.slint";
 import { TitleBar } from "titlebar.slint";
+import { PipState, PipLayer } from "pip.slint";
 import { TabColumn } from "tabcolumn.slint";
 import { ResizeBorders } from "resize.slint";
 import { TabDrag, TabItem, TabSlot } from "tabslot.slint";
@@ -64,6 +65,7 @@ export { SlideshowState } from "slideshow.slint";
 export { VideoEditState, EditSegment, EditThumb, EditMark, ExportProblem } from "videoedit.slint";
 export { PhotoEditState } from "photoedit.slint";
 export { PhotoExportState } from "photoexport.slint";
+export { PipState } from "pip.slint";
 
 export component AppWindow inherits Window {
     title: root.media-title == "" ? "vuna" : root.media-title + " — vuna";
@@ -73,8 +75,10 @@ export component AppWindow inherits Window {
     no-frame: true;
     // The window can't be made smaller than this on screen, whatever the zoom: at 300% the
     // logical minimum is smaller, so the window stays within a laptop screen.
-    min-width: min(480px, 640px * 100 / root.zoom-percent);
-    min-height: min(300px, 400px * 100 / root.zoom-percent);
+    min-width: root.pip ? 240px : min(480px, 640px * 100 / root.zoom-percent);
+    min-height: root.pip ? 135px : min(300px, 400px * 100 / root.zoom-percent);
+    // Picture in picture stays above the other windows (not on Wayland, which has no way to ask).
+    always-on-top: root.pip;
     preferred-width: 1280px;
     preferred-height: 720px;
     default-font-size: Theme.font-body;
@@ -95,6 +99,10 @@ export component AppWindow inherits Window {
     in property <float> ambient-aspect;   // picture width / height while bars are lit, else 0
     in property <string> media-title;
     in property <bool> fullscreen;
+    // The window is the small picture in picture one (see pip.slint): the chrome around the video
+    // goes, as in full screen.
+    property <bool> pip: PipState.active;
+    property <bool> chrome-hidden: root.fullscreen || root.pip;
     in property <bool> is-maximized;
     in property <[TabItem]> tab-items;
     in property <int> tab-count;            // tabs in tab-items that aren't shrinking away
@@ -404,7 +412,7 @@ export component AppWindow inherits Window {
     property <bool> panel-resizing;
     callback panel-resized(length);
     property <length> panel-target: min(max(280px, min(640px, root.panel-size)), max(root.width * 0.4, root.width - root.left-inset - 480px));
-    out property <length> panel-width: root.panel-open && root.has-media && !root.photo-mode ? root.panel-target : 0px;
+    out property <length> panel-width: root.panel-open && root.has-media && !root.photo-mode && !root.pip ? root.panel-target : 0px;
     property <length> panel-shown: root.panel-width;
     // Direct while its edge is dragged or the window resized (the video follows), the usual
     // slide otherwise.
@@ -414,7 +422,7 @@ export component AppWindow inherits Window {
     // when Ctrl+B asks, with a scrim behind, and goes again on Esc, a click outside or a
     // change of tab. Hidden in full screen.
     in-out property <bool> video-sidebar-open;
-    property <bool> video-sidebar-on: root.has-media && root.video-sidebar-open && !root.fullscreen;
+    property <bool> video-sidebar-on: root.has-media && root.video-sidebar-open && !root.chrome-hidden;
     // Over a video the sidebar is the expanded one while it is out; kept at the browse setting
     // while it waits, so a switch of tab does not fold or unfold it in view (D-095).
     property <bool> sidebar-rail: root.has-media && root.video-sidebar-on ? false : root.sidebar-collapsed;
@@ -451,9 +459,9 @@ export component AppWindow inherits Window {
     // folded to the rail, and is direct otherwise (a change of the setting, full screen).
     property <length> tab-col-width: root.tab-col-collapsed ? 48px : 220px;
     animate tab-col-width { duration: Theme.hover; easing: Ease.standard; }
-    out property <length> tab-col-shown: root.tabs-left && !root.fullscreen ? root.tab-col-width : 0px;
+    out property <length> tab-col-shown: root.tabs-left && !root.chrome-hidden ? root.tab-col-width : 0px;
     // The room the sidebar takes from the page: none over a video.
-    property <length> browse-inset: root.fullscreen ? 0px : root.sidebar-collapsed ? 72px : root.sidebar-width;
+    property <length> browse-inset: root.chrome-hidden ? 0px : root.sidebar-collapsed ? 72px : root.sidebar-width;
     out property <length> left-inset: root.tab-col-shown + (root.has-media ? 0px : root.browse-inset);
     property <length> browse-shown: root.browse-inset;
     // Direct while the edge is dragged (the page follows the pointer), the usual ease otherwise.
@@ -464,17 +472,17 @@ export component AppWindow inherits Window {
     // The title bar's two rows: tabs (36px) and toolbar (48px), D-057. A video tab leaves out
     // the toolbar row (D-061), so the picture reaches up to the tabs. With the tabs in the column
     // it is one row of 40px, whatever is in front.
-    out property <length> top-inset: root.fullscreen ? 0px : titlebar.height;
+    out property <length> top-inset: root.chrome-hidden ? 0px : titlebar.height;
     // The video editor's band under the video (phase E4): the picture gets shorter by this.
     // Its height is dragged by its top edge and remembered (settings.json), 150 px at least and
     // at most 60% of the window under the title bar, so the picture keeps most of the room.
     in-out property <length> edit-band: 150px;
     callback edit-band-resized(length);
     property <length> edit-band-most: max(150px, min(600px, (root.height - root.top-inset) * 0.6));
-    out property <length> edit-inset: VideoEditState.open && root.has-media && !root.photo-mode ? clamp(root.edit-band, 150px, root.edit-band-most) : 0px;
+    out property <length> edit-inset: VideoEditState.open && root.has-media && !root.photo-mode && !root.pip ? clamp(root.edit-band, 150px, root.edit-band-most) : 0px;
 
     // ---- to Rust ----
-    out property <bool> pointer-over-controls: video-controls.hovered || VideoView.settings-open || corner-pill.hovered || (root.photo-mode && photo-view.hovered) || (PhotoState.overlay && overlay-view.hovered);
+    out property <bool> pointer-over-controls: video-controls.hovered || (root.pip && pip-layer.hovered) || VideoView.settings-open || corner-pill.hovered || (root.photo-mode && photo-view.hovered) || (PhotoState.overlay && overlay-view.hovered);
     out property <bool> scrubbing: video-controls.scrubbing;
 
     callback key(string, bool, bool, bool, bool) -> bool; // text, ctrl, shift, alt, meta
@@ -612,7 +620,24 @@ export component AppWindow inherits Window {
         // Click to play/pause, double-click for full screen (YouTube).
         ClickArea {
             mouse-cursor: root.cursor-hidden ? MouseCursor.none : MouseCursor.default;
+            // Picture in picture is moved by dragging the picture itself: the move starts only
+            // after the pointer has travelled a few pixels with the button held, and then no
+            // click is made of it.
+            property <length> press-x;
+            property <length> press-y;
+            property <bool> dragging;
+            moved => {
+                if root.pip && self.pressed && !self.dragging && (abs(self.mouse-x - self.press-x) > 4px || abs(self.mouse-y - self.press-y) > 4px) {
+                    self.dragging = true;
+                    root.window-drag();
+                }
+            }
             pointer-event(e) => {
+                if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
+                    self.press-x = self.mouse-x;
+                    self.press-y = self.mouse-y;
+                    self.dragging = false;
+                }
                 if e.button == PointerEventButton.right && e.kind == PointerEventKind.up && root.has-media {
                     root.menu-over-video = true;
                     root.menu-request("video", 0, 0, self.at-x, self.at-y);
@@ -621,7 +646,7 @@ export component AppWindow inherits Window {
             // Single vs double click is decided in Rust, so a double click never pauses.
             clicked => {
                 keys.focus();
-                if root.has-media {
+                if root.has-media && !self.dragging {
                     root.video-clicked();
                 }
             }
@@ -1014,7 +1039,7 @@ export component AppWindow inherits Window {
 
     // ---- top-right pill over a video: the queue (D-061, D-064) ----
     corner-pill := VideoCornerPill {
-        visible: root.has-media && !root.photo-mode && (root.panel-queue.length > 0 || (Features.video-edit && EditButton.shown)) && (root.controls-visible || self.opacity > 0);
+        visible: root.has-media && !root.photo-mode && !root.pip && (root.panel-queue.length > 0 || (Features.video-edit && EditButton.shown)) && (root.controls-visible || self.opacity > 0);
         x: root.width - root.panel-shown - self.width - 12px;
         y: root.top-inset + 12px;
         opacity: root.controls-visible ? 1 : 0;
@@ -1070,7 +1095,7 @@ export component AppWindow inherits Window {
         x: root.tab-col-shown + root.sidebar-off;
         y: root.top-inset;
         height: root.height - root.top-inset;
-        visible: !root.fullscreen && (!root.has-media || root.sidebar-off > -self.width - 12px);
+        visible: !root.chrome-hidden && (!root.has-media || root.sidebar-off > -self.width - 12px);
         page: root.has-media ? -1 : root.home-page;
         library-photos: root.library-photos;
         collapsed: root.sidebar-rail;
@@ -1176,7 +1201,7 @@ export component AppWindow inherits Window {
         y: root.top-inset;
         width: root.tab-col-shown;
         height: root.height - root.top-inset;
-        visible: !root.fullscreen;
+        visible: !root.chrome-hidden;
         tabs: root.tab-items;
         tab-count: root.tab-count;
         active-row: root.tab-active-row;
@@ -1291,7 +1316,7 @@ export component AppWindow inherits Window {
             root.new-tab();
             keys.focus();
         }
-        visible: !root.fullscreen;
+        visible: !root.chrome-hidden;
         search-text <=> root.search-text;
         suggest-open: root.suggest-open || root.recents-open;
         suggest-rows: root.recents-open ? root.search-history.length : root.suggestions.length + 1;
@@ -1346,7 +1371,7 @@ export component AppWindow inherits Window {
         }
     }
 
-    if !root.fullscreen && !root.is-maximized && !TabDrag.resize-locked: ResizeBorders {
+    if !root.chrome-hidden && !root.is-maximized && !TabDrag.resize-locked: ResizeBorders {
         caption-w: titlebar.caption-w;
         caption-h: titlebar.strip-h;
         resize(d) => {
@@ -1368,7 +1393,7 @@ export component AppWindow inherits Window {
         height: root.height - root.top-inset;
         chrome: root.controls-visible;
         cursor-hidden: root.cursor-hidden;
-        fullscreen: root.fullscreen;
+        fullscreen: root.chrome-hidden;
         overlay-mode: true;
         live: PhotoState.overlay;
         menu(x, y) => {
@@ -1377,6 +1402,18 @@ export component AppWindow inherits Window {
         }
         focus-keys => {
             keys.focus();
+        }
+    }
+
+    // ---- picture in picture: the edges to resize by, the strip to move by, the buttons out ----
+    pip-layer := PipLayer {
+        visible: root.pip;
+        controls-visible: root.controls-visible;
+        drag => {
+            root.window-drag();
+        }
+        resize(d) => {
+            root.window-resize(d);
         }
     }
 

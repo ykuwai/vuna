@@ -68,6 +68,24 @@ fn query_global(window: &winit::window::Window) -> Option<(f64, f64)> {
     })
 }
 
+/// The size of the X screen in physical pixels, for an X server that describes no monitor (a
+/// remote desktop, a virtual display): its one screen is the whole root window. `None` on
+/// Wayland and the other systems.
+#[cfg(x11_backend)]
+pub fn x11_screen_size(window: &winit::window::Window) -> Option<(u32, u32)> {
+    use x11rb::protocol::xproto::ConnectionExt;
+    crate::x11_util::x11_window(window)?;
+    with_x11(|conn, root| {
+        let reply = conn.get_geometry(root).ok()?.reply().ok()?;
+        Some((u32::from(reply.width), u32::from(reply.height)))
+    })
+}
+
+#[cfg(not(x11_backend))]
+pub fn x11_screen_size(_window: &winit::window::Window) -> Option<(u32, u32)> {
+    None
+}
+
 #[cfg(windows)]
 fn query(window: &winit::window::Window) -> Option<(f64, f64)> {
     use windows_sys::Win32::Foundation::POINT;
