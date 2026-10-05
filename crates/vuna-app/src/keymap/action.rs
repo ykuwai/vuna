@@ -158,6 +158,11 @@ pub enum Scope {
     Photo,
     /// While a video tab or a photo tab is in front.
     Viewer,
+    /// While the item in front has a sequence to walk (a photo tab, or the viewer over a page,
+    /// whether the item is a photo or a video): the keys that go to the next and the previous
+    /// item. A video tab on its own has none. Where a key is also a video's, the video's wins
+    /// (see [`Scope::priority`]).
+    Sequence,
     /// Only while a browse tab (Home, a folder, a search ...) is in front.
     Browse,
     /// Only while the video editor is open over a video tab (phase E4). Its keys must differ from
@@ -176,7 +181,30 @@ impl Scope {
             (Browse, Viewer) | (Viewer, Browse) => false,
             (Edit, Video | Viewer) | (Video | Viewer, Edit) => true,
             (Edit, Photo | Browse) | (Photo | Browse, Edit) => false,
+            // The sequence's keys give way to a video's when both are bound to a key, so they
+            // do not compete with them; they do with a photo's and with the viewer's, which
+            // stay in front together with them.
+            (Sequence, Video) | (Video, Sequence) => false,
+            (Sequence, Browse | Edit) | (Browse | Edit, Sequence) => false,
+            (Sequence, Photo | Viewer | Sequence) | (Photo | Viewer, Sequence) => true,
             (a, b) => a == b,
+        }
+    }
+}
+
+impl Scope {
+    /// Which of two actions on the same key runs when both apply: the lower number. Actions of
+    /// the same priority keep the order of [`Action::ALL`]. A video's keys come after the
+    /// page's, the photo's and the global ones (as they always did, so a keymap written by hand
+    /// resolves as it did), and the sequence's after the video's: Right, L, J, Space, Home, End,
+    /// Shift+N and Shift+P belong to the video while one plays over a page, and only the keys
+    /// the video does not have (Page Up, Page Down, N, P) go on to the next and the previous
+    /// item.
+    pub fn priority(self) -> u8 {
+        match self {
+            Scope::Video => 1,
+            Scope::Sequence => 2,
+            _ => 0,
         }
     }
 }
@@ -246,12 +274,20 @@ impl Family {
 /// What decides whether an action can run right now.
 #[derive(Clone, Copy, PartialEq, Eq, Debug, Default)]
 pub struct Ctx {
-    /// A video tab is in front.
+    /// A video is in front: a video tab, or a video playing in the viewer over a page.
     pub has_media: bool,
-    /// A photo tab is in front (`has_media` is then false).
+    /// A photo is in front: a photo tab, or the viewer over a page showing a photo. A video in
+    /// the viewer is not one (`has_media` is true then).
     pub photo: bool,
-    /// A browse tab is in front.
+    /// The item in front has a sequence to walk: a photo tab, or the viewer over a page whether
+    /// it shows a photo or a video. A video tab on its own has none.
+    pub sequence: bool,
+    /// A browse tab is in front and nothing is over it: the page's own keys (scrolling, the
+    /// cards) work.
     pub showing_home: bool,
+    /// Back and forward step through the page history. For now that is whenever the page's own
+    /// keys work; a video that is a layer of the page will keep it on while it is open.
+    pub page_history: bool,
     /// The browse tab shows a folder that has one above it (within the sidebar's folders).
     pub folder_up: bool,
     /// The video editor is open over the video tab in front.
@@ -314,11 +350,8 @@ impl Action {
             | A::EditRedo
             | A::EditPreview => Scope::Edit,
             A::Fullscreen => Scope::Viewer,
-            A::PhotoNext
-            | A::PhotoPrev
-            | A::PhotoFirst
-            | A::PhotoLast
-            | A::PhotoZoomIn
+            A::PhotoNext | A::PhotoPrev | A::PhotoFirst | A::PhotoLast => Scope::Sequence,
+            A::PhotoZoomIn
             | A::PhotoZoomOut
             | A::PhotoFit
             | A::PhotoFill
@@ -540,11 +573,12 @@ impl Action {
     /// Whether the action can run with this in front.
     pub fn applies(self, ctx: &Ctx) -> bool {
         match self {
-            Action::HistoryBack | Action::HistoryForward => ctx.showing_home,
+            Action::HistoryBack | Action::HistoryForward => ctx.page_history,
             Action::FolderUp => ctx.showing_home && ctx.folder_up,
             _ => match self.scope() {
                 Scope::Video => ctx.has_media,
                 Scope::Photo => ctx.photo,
+                Scope::Sequence => ctx.sequence,
                 Scope::Viewer => ctx.has_media || ctx.photo,
                 Scope::Browse => ctx.showing_home,
                 Scope::Edit => ctx.has_media && ctx.editing,
@@ -828,7 +862,21 @@ mod tests {
         assert!(Scope::Photo.overlaps(Scope::Viewer) && Scope::Video.overlaps(Scope::Viewer));
         assert!(!Scope::Viewer.overlaps(Scope::Browse));
         assert_eq!(Action::Fullscreen.scope(), Scope::Viewer);
-        assert_eq!(Action::PhotoNext.scope(), Scope::Photo);
+        assert_eq!(Action::PhotoNext.scope(), Scope::Sequence);
+        assert_eq!(Action::PhotoLast.scope(), Scope::Sequence);
+        assert_eq!(Action::PhotoZoomIn.scope(), Scope::Photo);
+        // The sequence's keys give way to a video's by priority, so the two are not in conflict,
+        // while a photo's and the viewer's stay in front together with them.
+        assert!(!Scope::Sequence.overlaps(Scope::Video));
+        assert!(!Scope::Video.overlaps(Scope::Sequence));
+        assert!(Scope::Sequence.overlaps(Scope::Photo) && Scope::Photo.overlaps(Scope::Sequence));
+        assert!(Scope::Sequence.overlaps(Scope::Viewer) && Scope::Viewer.overlaps(Scope::Sequence));
+        assert!(Scope::Sequence.overlaps(Scope::Sequence));
+        assert!(Scope::Sequence.overlaps(Scope::Global) && Scope::Global.overlaps(Scope::Sequence));
+        assert!(
+            !Scope::Sequence.overlaps(Scope::Browse) && !Scope::Browse.overlaps(Scope::Sequence)
+        );
+        assert!(!Scope::Sequence.overlaps(Scope::Edit) && !Scope::Edit.overlaps(Scope::Sequence));
         // S is the favourite of a video and the slideshow of a photo: they never meet.
         assert_eq!(Action::PhotoSlideshow.scope(), Scope::Photo);
         assert_eq!(Action::PhotoSlideshow.group(), Group::Photo);
@@ -876,12 +924,30 @@ mod tests {
         };
         let page = Ctx {
             showing_home: true,
+            page_history: true,
             ..Ctx::default()
         };
         let photo = Ctx {
             photo: true,
+            sequence: true,
             ..Ctx::default()
         };
+        let overlay_video = Ctx {
+            has_media: true,
+            sequence: true,
+            ..Ctx::default()
+        };
+        // A video over a page is a video that has a sequence, and not a photo.
+        assert!(
+            Action::PlayPause.applies(&overlay_video) && Action::PhotoNext.applies(&overlay_video)
+        );
+        assert!(
+            !Action::PhotoZoomIn.applies(&overlay_video)
+                && !Action::PhotoInfo.applies(&overlay_video)
+        );
+        assert!(Action::Fullscreen.applies(&overlay_video));
+        // A video tab on its own has no sequence to walk.
+        assert!(!Action::PhotoNext.applies(&video) && !Action::PhotoLast.applies(&video));
         // A photo tab has the photo's keys and full screen, and none of the video's.
         assert!(Action::PhotoNext.applies(&photo) && !Action::PhotoNext.applies(&video));
         assert!(!Action::PhotoNext.applies(&page));

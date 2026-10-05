@@ -13,7 +13,6 @@
 use super::endhold::EndFront;
 use super::*;
 use crate::codes::{PanelList, SettingsPage};
-use crate::keymap::{Action, Family, Scope};
 use crate::view;
 use crate::{OverlayVideo as VideoState, PhotoState, Strings};
 use vuna_core::{PlayerCommand, PlayerState, SeekTarget, TrackKind};
@@ -226,72 +225,6 @@ fn clear_bar(st: &VideoState<'_>) {
         }],
         |m| st.set_segments(m),
     );
-}
-
-/// What a key does on a video of the overlay.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub enum VideoKey {
-    PlayPause,
-    Seek(SeekTarget),
-    /// Home: the start of the video (a seek, as in a video tab).
-    Start,
-    /// End: the end of the video, or the end hold's press when it waits there.
-    End,
-    /// A forward or backward skip of this many seconds: a forward one at the end of the video
-    /// is the end hold's press (D-130, D-131).
-    Skip(f64),
-    Volume(f64),
-    Mute,
-    Frame(bool),
-    Speed(bool),
-    SpeedNormal,
-    SubtitlesToggle,
-    SubtitleTrackNext,
-    AudioTrackNext,
-    Previous,
-}
-
-/// The keys of a video tab that work on a video of the overlay, found from the actions the
-/// chord has in the video scope, so a key the user moved moves here too. Page Up and Down, N and
-/// P, F and Esc are left to the photo viewer (the sequence, full screen, close). Home and End
-/// seek to the start and the end of a video as in a video tab, and move to the first and last
-/// item only on a photo (this is not reached then).
-/// Left and Right seek five seconds as in a video tab (D-185), and so do J, L and the seek keys
-/// of ten and sixty seconds; Space and K pause, and the keys of the subtitles and the audio
-/// track work as they do there.
-pub fn video_key(actions: &[Action]) -> Option<VideoKey> {
-    actions
-        .iter()
-        .filter(|a| a.scope() == Scope::Video)
-        .find_map(|&a| {
-            Some(match a {
-                Action::PlayPause => VideoKey::PlayPause,
-                Action::SeekStart => VideoKey::Start,
-                Action::SeekEnd => VideoKey::End,
-                Action::SeekBack5 => VideoKey::Skip(-5.0),
-                Action::SeekForward5 => VideoKey::Skip(5.0),
-                Action::SeekBack10 => VideoKey::Skip(-10.0),
-                Action::SeekForward10 => VideoKey::Skip(10.0),
-                Action::SeekBack60 => VideoKey::Skip(-60.0),
-                Action::SeekForward60 => VideoKey::Skip(60.0),
-                Action::VolumeUp => VideoKey::Volume(5.0),
-                Action::VolumeDown => VideoKey::Volume(-5.0),
-                Action::Mute => VideoKey::Mute,
-                Action::FrameBack => VideoKey::Frame(false),
-                Action::FrameForward => VideoKey::Frame(true),
-                Action::SpeedDown => VideoKey::Speed(false),
-                Action::SpeedUp => VideoKey::Speed(true),
-                Action::SpeedNormal => VideoKey::SpeedNormal,
-                Action::SubtitlesToggle => VideoKey::SubtitlesToggle,
-                Action::SubtitleTrackNext => VideoKey::SubtitleTrackNext,
-                Action::AudioTrackNext => VideoKey::AudioTrackNext,
-                Action::PrevVideo => VideoKey::Previous,
-                d if d.family() == Some(Family::SeekPercent) => {
-                    VideoKey::Seek(SeekTarget::Percent(f64::from(d.digit()?) * 10.0))
-                }
-                _ => return None,
-            })
-        })
 }
 
 impl App {
@@ -756,42 +689,6 @@ impl App {
         }
     }
 
-    /// A key of a video tab on a video of the overlay. False when the overlay has no video
-    /// playing (the photo viewer then has the key).
-    pub fn overlay_video_run(&mut self, key: VideoKey) -> bool {
-        if !self.overlay_video_live() {
-            return false;
-        }
-        match key {
-            VideoKey::PlayPause => self.overlay_video_toggle(),
-            VideoKey::Seek(t) => self.overlay_video_apply(PlayerCommand::Seek(t)),
-            VideoKey::Start => {
-                self.overlay_video_apply(PlayerCommand::Seek(SeekTarget::Absolute(0.0)))
-            }
-            VideoKey::End => {
-                if !self.forward_key_at_end() {
-                    self.overlay_video_apply(PlayerCommand::Seek(SeekTarget::Percent(100.0)));
-                }
-            }
-            VideoKey::Skip(secs) => {
-                if secs < 0.0 || !self.forward_key_at_end() {
-                    self.overlay_video_apply(PlayerCommand::Seek(SeekTarget::Relative(secs)));
-                }
-            }
-            VideoKey::Volume(d) => self.overlay_video_apply(PlayerCommand::AdjustVolume(d)),
-            VideoKey::Mute => self.overlay_video_apply(PlayerCommand::ToggleMute),
-            VideoKey::Frame(f) => self.overlay_video_apply(PlayerCommand::FrameStep { forward: f }),
-            VideoKey::Speed(f) => self.overlay_video_apply(PlayerCommand::StepSpeed { faster: f }),
-            VideoKey::SpeedNormal => self.overlay_video_apply(PlayerCommand::SetSpeed(1.0)),
-            VideoKey::SubtitlesToggle => self.overlay_video_apply(PlayerCommand::ToggleSubtitle),
-            VideoKey::SubtitleTrackNext => self.overlay_video_apply(PlayerCommand::CycleSubtitle),
-            VideoKey::AudioTrackNext => self.overlay_video_apply(PlayerCommand::CycleAudio),
-            VideoKey::Previous => self.overlay_video_previous_item(),
-        }
-        self.poke();
-        true
-    }
-
     /// "Show in the file manager" on the card of a video that could not be opened.
     pub fn overlay_video_reveal_failed(&self) {
         if let Some(ov) = &self.overlay_video
@@ -1212,59 +1109,5 @@ mod tests {
         // Autoplay off, or the end held: no slideshow either.
         assert_eq!(after_end(false, false, true, true, false), After::Stay);
         assert_eq!(after_end(true, true, true, true, false), After::Stay);
-    }
-
-    #[test]
-    fn the_subtitle_and_audio_keys_of_a_video_tab_work_on_the_overlay_video() {
-        use Action as A;
-        assert_eq!(
-            video_key(&[A::SubtitlesToggle]),
-            Some(VideoKey::SubtitlesToggle)
-        );
-        assert_eq!(
-            video_key(&[A::SubtitleTrackNext]),
-            Some(VideoKey::SubtitleTrackNext)
-        );
-        assert_eq!(
-            video_key(&[A::AudioTrackNext]),
-            Some(VideoKey::AudioTrackNext)
-        );
-    }
-
-    #[test]
-    fn the_keys_of_a_video_tab_that_apply_and_the_ones_that_do_not() {
-        use Action as A;
-        assert_eq!(video_key(&[A::PlayPause]), Some(VideoKey::PlayPause));
-        assert_eq!(
-            video_key(&[A::PhotoNext, A::SeekForward10]),
-            Some(VideoKey::Skip(10.0))
-        );
-        assert_eq!(video_key(&[A::VolumeUp]), Some(VideoKey::Volume(5.0)));
-        // The plain arrows seek five seconds as in a video tab, whichever order the keymap
-        // lists the photo action in.
-        assert_eq!(
-            video_key(&[A::SeekForward5, A::PhotoNext]),
-            Some(VideoKey::Skip(5.0))
-        );
-        assert_eq!(
-            video_key(&[A::PhotoPrev, A::SeekBack5]),
-            Some(VideoKey::Skip(-5.0))
-        );
-        // Home and End seek the video as in a video tab, whichever order the keymap lists the
-        // photo's first and last item in.
-        assert_eq!(video_key(&[A::SeekStart]), Some(VideoKey::Start));
-        assert_eq!(video_key(&[A::SeekEnd]), Some(VideoKey::End));
-        assert_eq!(
-            video_key(&[A::PhotoFirst, A::SeekStart]),
-            Some(VideoKey::Start)
-        );
-        assert_eq!(video_key(&[A::PhotoLast, A::SeekEnd]), Some(VideoKey::End));
-        // Photo-only keys, and next video, stay with the sequence.
-        assert_eq!(video_key(&[A::PhotoNext]), None);
-        assert_eq!(video_key(&[A::PhotoPrev]), None);
-        assert_eq!(video_key(&[A::PhotoFirst]), None);
-        assert_eq!(video_key(&[A::PhotoLast]), None);
-        assert_eq!(video_key(&[A::NextVideo]), None);
-        assert_eq!(video_key(&[]), None);
     }
 }

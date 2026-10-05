@@ -5,21 +5,27 @@ use super::*;
 const VIDEO: Ctx = Ctx {
     has_media: true,
     photo: false,
+    sequence: false,
     showing_home: false,
+    page_history: false,
     folder_up: false,
     editing: false,
 };
 const PAGE: Ctx = Ctx {
     has_media: false,
     photo: false,
+    sequence: false,
     showing_home: true,
+    page_history: true,
     folder_up: true,
     editing: false,
 };
 const PHOTO: Ctx = Ctx {
     has_media: false,
     photo: true,
+    sequence: true,
     showing_home: false,
+    page_history: false,
     folder_up: false,
     editing: false,
 };
@@ -425,6 +431,7 @@ fn the_scroll_keys_work_on_pages_and_nowhere_else() {
     // A page that is behind an open photo overlay does not hear them either.
     let overlay = Ctx {
         showing_home: false,
+        page_history: false,
         ..PAGE
     };
     assert_eq!(
@@ -727,4 +734,218 @@ fn the_catalogue_names_every_row_of_the_sheet() {
     ids.sort();
     want.sort();
     assert_eq!(ids, want);
+}
+
+/// A video playing in the viewer over a page: the video in front, with a sequence to walk.
+const OVERLAY_VIDEO: Ctx = Ctx {
+    has_media: true,
+    photo: false,
+    sequence: true,
+    showing_home: false,
+    page_history: false,
+    folder_up: false,
+    editing: false,
+};
+
+fn chord_of(text: &str) -> KeyChord {
+    text.parse().unwrap()
+}
+
+/// The keys of a video tab are the keys of a video that plays over a page: the same table, the
+/// same action for every key (Right, L, J, Space, Home, End, K, M, F, C, A, B, Shift+P ...).
+#[test]
+fn a_video_over_a_page_has_the_keys_of_a_video_tab() {
+    for mac in [false, true] {
+        let map = Keymap::new(mac);
+        let mut checked = 0;
+        for (text, mods, ctx, want) in documented(mac) {
+            if ctx != VIDEO {
+                continue;
+            }
+            assert_eq!(
+                press(&map, &text, mods, &OVERLAY_VIDEO, false),
+                Class::Act(want),
+                "{text:?} {mods:?} mac={mac}"
+            );
+            checked += 1;
+        }
+        assert!(checked > 60, "the table lost its video rows ({checked})");
+    }
+}
+
+/// What a video tab does not have, a video over a page does: the next and the previous item of
+/// the sequence on the keys the video leaves free. The video's own keys keep their meaning.
+#[test]
+fn the_sequence_keys_go_on_where_the_video_has_none() {
+    let map = Keymap::new(false);
+    let page_down = key(SlintKey::PageDown);
+    let page_up = key(SlintKey::PageUp);
+    for (text, mods, want) in [
+        (page_down.as_str(), NONE, Action::PhotoNext),
+        ("n", NONE, Action::PhotoNext),
+        (page_up.as_str(), NONE, Action::PhotoPrev),
+        ("p", NONE, Action::PhotoPrev),
+        (" ", SHIFT, Action::PhotoPrev),
+    ] {
+        assert_eq!(
+            press(&map, text, mods, &OVERLAY_VIDEO, false),
+            Class::Act(want),
+            "{text:?} {mods:?} over a page"
+        );
+        // A video tab on its own has no sequence.
+        assert_eq!(
+            press(&map, text, mods, &VIDEO, false),
+            Class::Unhandled,
+            "{text:?} {mods:?} in a video tab"
+        );
+    }
+    // These stay the video's, whatever the sequence would do with them.
+    for (text, mods, want) in [
+        (key(SlintKey::RightArrow), NONE, Action::SeekForward5),
+        (key(SlintKey::LeftArrow), NONE, Action::SeekBack5),
+        ("l".to_string(), NONE, Action::SeekForward10),
+        ("j".to_string(), NONE, Action::SeekBack10),
+        (" ".to_string(), NONE, Action::PlayPause),
+        (key(SlintKey::Home), NONE, Action::SeekStart),
+        (key(SlintKey::End), NONE, Action::SeekEnd),
+        ("N".to_string(), SHIFT, Action::NextVideo),
+        ("P".to_string(), SHIFT, Action::PrevVideo),
+    ] {
+        assert_eq!(
+            press(&map, &text, mods, &OVERLAY_VIDEO, false),
+            Class::Act(want),
+            "{text:?} {mods:?}"
+        );
+    }
+}
+
+/// The photo's own keys do not run on a video that plays in the viewer, and the keys a photo
+/// item has are unchanged.
+#[test]
+fn a_video_in_the_viewer_has_none_of_the_photos_keys() {
+    let map = Keymap::new(false);
+    for (text, mods) in [("=", NONE), ("i", NONE), ("E", SHIFT), ("O", SHIFT)] {
+        assert_eq!(
+            press(&map, text, mods, &OVERLAY_VIDEO, false),
+            Class::Unhandled,
+            "{text:?} on a video in the viewer"
+        );
+    }
+    // E opens the video editor here, not the photo editor; the digits seek.
+    assert_eq!(
+        press(&map, "e", NONE, &OVERLAY_VIDEO, false),
+        Class::Act(Action::EditToggle)
+    );
+    assert_eq!(
+        press(&map, "0", NONE, &OVERLAY_VIDEO, false),
+        Class::Act(Action::SeekPercent0)
+    );
+    // A photo item keeps Home and End as the first and the last item.
+    assert_eq!(
+        press(&map, &key(SlintKey::Home), NONE, &PHOTO, false),
+        Class::Act(Action::PhotoFirst)
+    );
+    assert_eq!(
+        press(&map, &key(SlintKey::End), NONE, &PHOTO, false),
+        Class::Act(Action::PhotoLast)
+    );
+}
+
+/// Keys are tried page, photo and global ones first, then a video's, then the sequence's. The
+/// order is what a keymap written by hand resolves by, so it is pinned.
+#[test]
+fn candidates_are_tried_in_priority_order() {
+    assert_eq!(Scope::Edit.priority(), 0);
+    assert_eq!(Scope::Global.priority(), 0);
+    assert_eq!(Scope::Browse.priority(), 0);
+    assert_eq!(Scope::Photo.priority(), 0);
+    assert_eq!(Scope::Viewer.priority(), 0);
+    assert_eq!(Scope::Video.priority(), 1);
+    assert_eq!(Scope::Sequence.priority(), 2);
+    let map = Keymap::new(false);
+    let right = chord_of("Right");
+    assert_eq!(
+        map.lookup(&right),
+        [Action::TileRight, Action::SeekForward5, Action::PhotoNext]
+    );
+    // A key two actions of different scopes share runs the one whose scope is in front.
+    assert_eq!(map.resolve(&right, &PAGE), Some(Action::TileRight));
+    assert_eq!(map.resolve(&right, &VIDEO), Some(Action::SeekForward5));
+    assert_eq!(
+        map.resolve(&right, &OVERLAY_VIDEO),
+        Some(Action::SeekForward5)
+    );
+    assert_eq!(map.resolve(&right, &PHOTO), Some(Action::PhotoNext));
+}
+
+/// A key the user gives to a video action wins on a video over a page and leaves the photo's
+/// meaning alone; the sequence's keys are not taken away from the photo, since they never meet.
+#[test]
+fn a_key_given_to_a_video_action_does_not_take_the_next_photo_away() {
+    let mut map = Keymap::new(false);
+    let n = chord_of("N");
+    assert!(!map.conflicts(Action::Mute, &n).contains(&Action::PhotoNext));
+    map.assign(Action::Mute, None, n);
+    assert_eq!(map.resolve(&n, &OVERLAY_VIDEO), Some(Action::Mute));
+    assert_eq!(map.resolve(&n, &VIDEO), Some(Action::Mute));
+    assert_eq!(map.resolve(&n, &PHOTO), Some(Action::PhotoNext));
+    assert!(map.chords(Action::PhotoNext).contains(&n));
+}
+
+/// A key the user gives to the next photo is taken from the slideshow (both are the photo's),
+/// and the video that plays over a page keeps its own meaning for it.
+#[test]
+fn a_key_given_to_the_next_item_is_taken_from_what_it_meets() {
+    let mut map = Keymap::new(false);
+    let k = chord_of("K");
+    let meets = map.conflicts(Action::PhotoNext, &k);
+    assert!(meets.contains(&Action::PhotoSlideshow), "{meets:?}");
+    assert!(!meets.contains(&Action::PlayPause), "{meets:?}");
+    map.assign(Action::PhotoNext, None, k);
+    assert!(map.chords(Action::PhotoSlideshow).is_empty());
+    assert_eq!(map.resolve(&k, &PHOTO), Some(Action::PhotoNext));
+    assert_eq!(map.resolve(&k, &OVERLAY_VIDEO), Some(Action::PlayPause));
+}
+
+/// Two actions that can never be in front together may share a key, and a hand-edited file that
+/// gives one key to a global action and a video's still resolves as it did: the global one first.
+#[test]
+fn a_global_key_written_over_a_video_key_resolves_as_before() {
+    let map = Keymap::from_json(r#"{"bindings":{"new-tab":["M"]}}"#, false).unwrap();
+    let m = chord_of("M");
+    assert_eq!(map.resolve(&m, &VIDEO), Some(Action::NewTab));
+    assert_eq!(map.resolve(&m, &OVERLAY_VIDEO), Some(Action::NewTab));
+    assert_eq!(map.resolve(&m, &PAGE), Some(Action::NewTab));
+}
+
+#[test]
+fn back_and_forward_follow_page_history() {
+    let map = Keymap::new(false);
+    let back = key(SlintKey::LeftArrow);
+    assert_eq!(
+        press(&map, &back, ALT, &PAGE, false),
+        Class::Act(Action::HistoryBack)
+    );
+    // A page under an overlay has no history keys (its own keys wait too).
+    let under = Ctx {
+        showing_home: false,
+        page_history: false,
+        ..PAGE
+    };
+    assert_eq!(press(&map, &back, ALT, &under, false), Class::Unhandled);
+    assert!(!Action::HistoryBack.applies(&OVERLAY_VIDEO));
+    // The switch is page_history, not showing_home.
+    let layered = Ctx {
+        showing_home: false,
+        page_history: true,
+        ..PAGE
+    };
+    assert_eq!(
+        press(&map, &back, ALT, &layered, false),
+        Class::Act(Action::HistoryBack)
+    );
+    assert_eq!(
+        press(&map, &key(SlintKey::PageDown), NONE, &layered, false),
+        Class::Unhandled
+    );
 }
