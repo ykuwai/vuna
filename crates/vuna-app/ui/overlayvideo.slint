@@ -44,6 +44,11 @@ export global OverlayVideo {
     // videos together), 1 the chapters.
     in property <int> panel-tab;
     in property <[PanelItem]> chapters;
+    // The seek bar's hover preview: the frame at the pointer (see `Tab::request_thumbnail`).
+    in property <image> thumbnail;
+    in property <bool> thumbnail-ready;
+    in property <float> thumbnail-aspect: 16 / 9;
+    callback seek-hover(float);
     callback reveal-failed;
     callback toggle-pause;
     callback toggle-mute;

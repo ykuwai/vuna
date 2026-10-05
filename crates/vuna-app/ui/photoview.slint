@@ -991,6 +991,9 @@ component PhotoView inherits Rectangle {
         time-text: OverlayVideo.time-text;
         chapter-title: OverlayVideo.chapter-title;
         segments: OverlayVideo.segments;
+        thumbnail: OverlayVideo.thumbnail;
+        thumbnail-ready: OverlayVideo.thumbnail-ready;
+        thumbnail-aspect: OverlayVideo.thumbnail-aspect;
         volume: OverlayVideo.volume;
         muted: OverlayVideo.muted;
         has-subtitles: OverlayVideo.has-subtitles;
@@ -1042,6 +1045,9 @@ component PhotoView inherits Rectangle {
         }
         open-list(tab) => {
             OverlayVideo.open-list(tab);
+        }
+        seek-hover(p) => {
+            OverlayVideo.seek-hover(p);
         }
         scrub-press(p) => {
             OverlayVideo.scrub-press(p);

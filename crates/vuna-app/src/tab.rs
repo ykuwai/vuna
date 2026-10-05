@@ -46,6 +46,10 @@ pub struct Tab {
     thumbnailer: Option<(PathBuf, Thumbnailer)>,
     /// Latest requested thumbnail time (f64 bits); frames for older requests are dropped.
     wanted_thumb: Arc<AtomicU64>,
+    /// The seek bar's preview goes to the overlay's bar (the `OverlayVideo` global) and is made
+    /// from the file mpv plays, not from the library's record of it (the overlay's player has
+    /// none).
+    pub thumbs_to_overlay: bool,
     /// Start frames of the chapter list, made in the background while the list is open.
     chapter_thumbs: RefCell<Option<ChapterThumbs>>,
 
@@ -240,6 +244,7 @@ impl Tab {
             visible: Arc::new(AtomicBool::new(false)),
             thumbnailer: None,
             wanted_thumb: Arc::new(AtomicU64::new(0)),
+            thumbs_to_overlay: false,
             chapter_thumbs: RefCell::new(None),
             loaded: false,
             opening: None,
@@ -636,7 +641,12 @@ impl Tab {
     }
 
     fn ensure_thumbnailer(&mut self, ui: &slint::Weak<AppWindow>) {
-        let Some(path) = self.state.media.as_ref().map(|m| m.path.clone()) else {
+        let overlay = self.thumbs_to_overlay;
+        let Some(path) = (if overlay {
+            self.mpv_path.clone()
+        } else {
+            self.state.media.as_ref().map(|m| m.path.clone())
+        }) else {
             return;
         };
         if path.as_os_str().is_empty()
@@ -654,7 +664,13 @@ impl Tab {
             let weak = weak.clone();
             let (buffer, aspect) = crate::app::frames::pixels(&thumb);
             let _ = slint::invoke_from_event_loop(move || {
-                if let Some(ui) = weak.upgrade() {
+                let Some(ui) = weak.upgrade() else { return };
+                if overlay {
+                    let st = slint::ComponentHandle::global::<crate::OverlayVideo>(&ui);
+                    st.set_thumbnail(Image::from_rgba8(buffer));
+                    st.set_thumbnail_aspect(aspect);
+                    st.set_thumbnail_ready(true);
+                } else {
                     ui.set_thumbnail(Image::from_rgba8(buffer));
                     ui.set_thumbnail_aspect(aspect);
                     ui.set_thumbnail_ready(true);
