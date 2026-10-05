@@ -12,6 +12,7 @@ import { GhostButton, LinkButton, OpenButton } from "pageparts.slint";
 import { FolderPage } from "folderpage.slint";
 import { HomePage } from "homepage.slint";
 import { LibraryPage } from "librarypage.slint";
+import { MixesPage } from "mixespage.slint";
 import { FolderSortOverlay } from "listtoolbar.slint";
 import { FilterState } from "filterstate.slint";
 import { PhotoFoldersPage } from "photopages.slint";
@@ -23,7 +24,7 @@ import { ScrollKeys } from "scrollkeys.slint";
 import { Selection, SelectionBar, UndoToast } from "selection.slint";
 
 export component StartScreen inherits Rectangle {
-    in-out property <int> page;               // 0 Home, 1 History, 2 Folder, 3 Favorites, 4 Playlist, 5 Library, 6 Search, 7 Duplicates
+    in-out property <int> page;               // 0 Home, 1 History, 2 Folder, 3 Favorites, 4 Playlist, 5 Library, 6 Search, 7 Duplicates, 8 Mix lists
     // Search results page: the row picked with ↑ ↓, and whether the search box has focus.
     in property <int> search-selected;
     in property <bool> search-active;
@@ -63,7 +64,8 @@ export component StartScreen inherits Rectangle {
     in property <[RecentItem]> recent;
     in property <[RecentItem]> next-up;       // Home: the next episode of each series being watched
     in property <[FolderSection]> folders;
-    in property <[FolderSection]> mixes;       // Home: videos that share a word in their names, offered as a playlist
+    in property <[PlaylistTile]> mixes;       // Home and the mix list page: videos that share a word in their names, offered as a playlist
+    in property <bool> mixes-ready;           // the suggestions have been worked out
     in property <[RecentItem]> page-videos;
     in property <[FolderTile]> page-folders;  // a folder page's subfolders
     in property <[Crumb]> page-crumbs;        // a folder page's breadcrumb
@@ -107,8 +109,8 @@ export component StartScreen inherits Rectangle {
     callback more-folder(int);
     callback hide-folder(int);
     callback play-mix(int);
-    callback save-mix(int);
-    callback dismiss-mix(int);
+    callback mix-menu(int, length, length);
+    callback shuffle-mixes;
     callback open-page-video(int);
     callback save-page-folder;
     callback clear-history;
@@ -284,7 +286,7 @@ export component StartScreen inherits Rectangle {
                     }
                     if root.page != 2: Text {
                         horizontal-stretch: 1;
-                        text: root.page == 0 ? "" : root.page == 1 ? @tr("History") : root.page == 3 ? @tr("Favorites") : root.page == 5 ? (root.library-photos ? @tr("Photos") : @tr("Library")) : root.page == 7 ? @tr("Duplicates")
+                        text: root.page == 0 ? "" : root.page == 1 ? @tr("History") : root.page == 3 ? @tr("Favorites") : root.page == 5 ? (root.library-photos ? @tr("Photos") : @tr("Library")) : root.page == 7 ? @tr("Duplicates") : root.page == 8 ? @tr("Mix lists")
                             : root.page == 6 ? (root.page-title == "" ? @tr("Search") : @tr("Results for “{}”", root.page-title)) : root.page-title;
                         color: Theme.text;
                         font-size: Theme.font-heading;
@@ -326,6 +328,13 @@ export component StartScreen inherits Rectangle {
                             clicked => {
                                 root.confirm-clear = false;
                             }
+                        }
+                    }
+                    if root.page == 8 && root.mixes.length > 1: GhostButton {
+                        icon: Icons.shuffle;
+                        text: @tr("Shuffle");
+                        clicked => {
+                            root.shuffle-mixes();
                         }
                     }
                     if (root.page == 3 || root.page == 4) && root.page-videos.length > 0: GhostButton {
@@ -412,11 +421,8 @@ export component StartScreen inherits Rectangle {
                     play-mix(i) => {
                         root.play-mix(i);
                     }
-                    save-mix(i) => {
-                        root.save-mix(i);
-                    }
-                    dismiss-mix(i) => {
-                        root.dismiss-mix(i);
+                    mix-menu(i, x, y) => {
+                        root.mix-menu(i, x, y);
                     }
                     item-menu(s, i, x, y) => {
                         root.item-menu(s, i, x, y);
@@ -607,6 +613,16 @@ export component StartScreen inherits Rectangle {
                     }
                     scroll-top => {
                         flick.content-y = 0;
+                    }
+                }
+                if root.page == 8: MixesPage {
+                    tiles: root.mixes;
+                    ready: root.mixes-ready;
+                    play(i) => {
+                        root.play-mix(i);
+                    }
+                    menu(i, x, y) => {
+                        root.mix-menu(i, x, y);
                     }
                 }
                 if root.page == 7: DuplicatesPage {

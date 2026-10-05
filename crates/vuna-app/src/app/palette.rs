@@ -483,6 +483,7 @@ impl App {
                 Some(BrowseKind::Playlist) => icons.get_playlist(),
                 Some(BrowseKind::Search) => icons.get_search(),
                 Some(BrowseKind::Duplicates) => icons.get_duplicates_fill(),
+                Some(BrowseKind::Mixes) => icons.get_playlist(),
                 None => icons.get_movie(),
             };
             out.push(Entry {

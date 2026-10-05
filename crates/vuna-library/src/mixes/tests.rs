@@ -103,19 +103,65 @@ fn a_small_part_of_one_folder_is_offered() {
 fn groups_that_are_too_small_or_too_large_are_not_offered() {
     let mut seed = 0;
     let mut few = folder("/v/a", 40, 2, "river", &mut seed);
-    few.extend(folder("/v/b", 40, 2, "river", &mut seed));
+    few.extend(folder("/v/b", 40, 1, "river", &mut seed));
     assert!(run(&few, &[]).is_empty());
 
-    // 12 folders with 6 of 20 each: 72 files across folders is too many, but each folder's
-    // own 6 are a fine group.
+    // 12 folders with 6 of 20 each: 72 files across folders is too many, so the group across
+    // folders is cut down to 50 taken from every folder in turn.
     let mut many = Vec::new();
     for i in 0..12 {
         many.extend(folder(&format!("/v/{i}"), 20, 6, "forest", &mut seed));
     }
     let mixes = run(&many, &[]);
-    assert!(!mixes.is_empty());
     assert!(mixes.iter().all(|m| m.members.len() <= MAX_FILES));
-    assert!(mixes.iter().all(|m| m.members.len() == 6));
+    let across = mixes.iter().find(|m| m.members.len() == MAX_FILES).unwrap();
+    for i in 0..12 {
+        let dir = format!("/v/{i}");
+        assert!(across.members.iter().any(|&m| many[m].0 == dir), "{dir}");
+    }
+}
+
+#[test]
+fn four_files_are_enough_for_a_group() {
+    assert_eq!(MIN_FILES, 4);
+    let mut seed = 0;
+    let mut files = folder("/v/a", 30, 2, "marble", &mut seed);
+    files.extend(folder("/v/b", 30, 2, "marble", &mut seed));
+    let mixes = run(&files, &[]);
+    assert_eq!(keys(&mixes), ["marble"]);
+    assert_eq!(mixes[0].members.len(), 4);
+}
+
+#[test]
+fn files_in_small_folders_still_count_for_a_group_across_folders() {
+    // Every file of three 3-file folders has the word: nothing to say about any one folder.
+    let mut seed = 0;
+    let mut files = Vec::new();
+    for dir in ["/v/a", "/v/b", "/v/c"] {
+        files.extend(folder(dir, 3, 3, "delta", &mut seed));
+    }
+    let mixes = run(&files, &[]);
+    assert_eq!(keys(&mixes), ["delta"]);
+    assert_eq!(mixes[0].members.len(), 9);
+}
+
+#[test]
+fn the_folder_share_applies_from_ten_files_and_a_small_folder_offers_half_at_most() {
+    let mut seed = 0;
+    // 4 of 10 is over 30%, 3 of 10 is not: the other folders have 2 each.
+    let mut files = folder("/v/big", 10, 4, "ember", &mut seed);
+    for dir in ["/v/b", "/v/c", "/v/d"] {
+        files.extend(folder(dir, 12, 2, "ember", &mut seed));
+    }
+    let mixes = run(&files, &[]);
+    assert_eq!(mixes[0].members.len(), 6);
+    assert!(mixes[0].members.iter().all(|&m| files[m].0 != "/v/big"));
+
+    // Inside one folder of 8: 4 is half and fine, 5 is the better part of it.
+    let half = folder("/v/small", 8, 4, "cinder", &mut seed);
+    assert_eq!(keys(&run(&half, &[])), ["cinder"]);
+    let most = folder("/v/small", 8, 5, "cinder", &mut seed);
+    assert!(run(&most, &[]).is_empty());
 }
 
 #[test]
@@ -227,7 +273,7 @@ fn the_same_names_in_any_order_give_the_same_suggestions() {
             .collect()
     };
     let first = describe(&files);
-    assert_eq!(first.len(), MAX_SUGGESTIONS);
+    assert!(first.len() >= 3);
     let mut reversed = files.clone();
     reversed.reverse();
     assert_eq!(describe(&reversed), first);
@@ -236,23 +282,77 @@ fn the_same_names_in_any_order_give_the_same_suggestions() {
     assert_eq!(describe(&rotated), first);
 }
 
-#[test]
-fn at_most_three_are_offered_and_a_dismissed_word_makes_room_for_the_next() {
+/// `words` themes, each in 2 files of every one of four folders.
+fn themes(words: usize) -> Vec<(String, String)> {
     let mut seed = 0;
     let mut files = Vec::new();
     for dir in ["/v/a", "/v/b", "/v/c", "/v/d"] {
-        for word in ["glacier", "harbor", "lantern", "meadow", "orchard"] {
-            files.extend(folder(&format!("{dir}{word}"), 30, 3, word, &mut seed));
-            files.extend(folder(&format!("{dir}-{word}"), 30, 3, word, &mut seed));
+        for k in 0..words {
+            files.extend(folder(dir, 10, 2, &format!("w{}", uniq(k)), &mut seed));
         }
     }
+    files
+}
+
+#[test]
+fn many_suggestions_are_returned_up_to_the_limit_and_a_dismissed_word_makes_room() {
+    let files = themes(55);
     let all = run(&files, &[]);
     assert_eq!(all.len(), MAX_SUGGESTIONS);
+    assert!(all.iter().all(|m| m.members.len() == 8));
     let first = all[0].key.clone();
     let after = run(&files, &[first.as_str()]);
     assert_eq!(after.len(), MAX_SUGGESTIONS);
     assert!(after.iter().all(|m| m.key != first));
     assert!(after.iter().any(|m| !all.iter().any(|a| a.key == m.key)));
+    // Fewer themes, fewer suggestions.
+    assert_eq!(run(&themes(7), &[]).len(), 7);
+}
+
+#[test]
+fn the_page_order_puts_a_different_group_before_one_that_repeats_a_chosen_one() {
+    // alpha and bravo share 3 of their 8 files (under the overlap limit); charlie shares none.
+    let mut seed = 0;
+    let mut files = Vec::new();
+    for dir in ["/v/a", "/v/b", "/v/c", "/v/d"] {
+        files.extend(folder(dir, 20, 0, "x", &mut seed));
+    }
+    let name = |files: &mut Vec<(String, String)>, f: usize, slot: usize, text: &str| {
+        files[f * 20 + slot].1 = format!("{text}_{}.mp4", uniq(f * 20 + slot + 500));
+    };
+    for f in 0..4 {
+        name(
+            &mut files,
+            f,
+            0,
+            if f < 3 { "alpha_bravo" } else { "alpha" },
+        );
+        name(&mut files, f, 1, "alpha");
+        name(&mut files, f, 10, "charlie");
+        name(&mut files, f, 11, "charlie");
+    }
+    for f in 0..3 {
+        name(&mut files, f, 2, "bravo");
+    }
+    name(&mut files, 3, 2, "bravo");
+    name(&mut files, 3, 3, "bravo");
+    let mixes = run(&files, &[]);
+    assert_eq!(keys(&mixes), ["alpha", "charlie", "bravo"]);
+}
+
+#[test]
+fn a_group_that_is_the_same_idea_as_a_chosen_one_is_left_out() {
+    let mut seed = 0;
+    let mut files = Vec::new();
+    for dir in ["/v/a", "/v/b", "/v/c", "/v/d"] {
+        files.extend(folder(dir, 20, 0, "x", &mut seed));
+    }
+    for f in 0..4 {
+        for slot in 0..2 {
+            files[f * 20 + slot].1 = format!("alpha_bravo_{}.mp4", uniq(f * 20 + slot + 500));
+        }
+    }
+    assert_eq!(keys(&run(&files, &[])).len(), 1);
 }
 
 #[test]
@@ -320,4 +420,129 @@ fn known_videos_lists_each_video_once_at_its_latest_path() {
             Path::new("/v/c/three.mp4")
         ]
     );
+}
+
+fn pool(words: usize) -> Vec<Mix> {
+    let files = themes(words);
+    run(&files, &[])
+}
+
+fn shown(pool: &[Mix], seed: u64, sharpness: f64, last: &[String], n: usize) -> Vec<String> {
+    rotate(pool.to_vec(), seed, sharpness, last)
+        .into_iter()
+        .take(n)
+        .map(|m| m.key)
+        .collect()
+}
+
+#[test]
+fn the_same_seed_gives_the_same_view_and_other_seeds_give_other_ones() {
+    let pool = pool(30);
+    assert_eq!(pool.len(), 30);
+    assert_eq!(shown(&pool, 7, 3.0, &[], 3), shown(&pool, 7, 3.0, &[], 3));
+    let views: std::collections::HashSet<Vec<String>> =
+        (0..20).map(|s| shown(&pool, s, 3.0, &[], 3)).collect();
+    assert!(views.len() >= 10, "{}", views.len());
+}
+
+#[test]
+fn a_view_is_every_group_once_and_dropping_one_keeps_the_others_in_order() {
+    let pool = pool(12);
+    let all = shown(&pool, 3, 1.0, &[], 12);
+    let mut sorted = all.clone();
+    sorted.sort();
+    sorted.dedup();
+    assert_eq!(sorted.len(), 12);
+    let gone = all[4].clone();
+    let rest: Vec<Mix> = pool.iter().filter(|m| m.key != gone).cloned().collect();
+    let after = shown(&rest, 3, 1.0, &[], 11);
+    let mut expect = all.clone();
+    expect.retain(|k| *k != gone);
+    assert_eq!(after, expect);
+}
+
+#[test]
+fn higher_scores_come_first_more_often() {
+    let mut pool = pool(10);
+    for (i, m) in pool.iter_mut().enumerate() {
+        m.score = if i == 0 { 0.9 } else { 0.5 };
+    }
+    let best = pool[0].key.clone();
+    let firsts = (0..200)
+        .filter(|&s| shown(&pool, s, 3.0, &[], 1)[0] == best)
+        .count();
+    // Well above the 1 in 10 of a plain shuffle, and far from always.
+    assert!(firsts > 40 && firsts < 140, "{firsts}");
+}
+
+#[test]
+fn the_set_shown_last_time_does_not_come_back_whole_while_the_pool_allows() {
+    let pool = pool(5);
+    for seed in 0..40 {
+        let first = shown(&pool, seed, 3.0, &[], 3);
+        let again = shown(&pool, seed, 3.0, &first, 3);
+        let (mut a, mut b) = (first.clone(), again.clone());
+        a.sort();
+        b.sort();
+        assert_ne!(a, b, "seed {seed}");
+    }
+}
+
+#[test]
+fn a_small_pool_degrades_gracefully() {
+    let pool = pool(2);
+    assert_eq!(shown(&pool, 1, 3.0, &[], 3).len(), 2);
+    let last: Vec<String> = pool.iter().map(|m| m.key.clone()).collect();
+    assert_eq!(shown(&pool, 1, 3.0, &last, 3).len(), 2);
+    assert!(rotate(Vec::new(), 1, 3.0, &[]).is_empty());
+}
+
+#[test]
+fn nearly_the_same_groups_are_kept_apart_in_a_view() {
+    // alpha and bravo share 3 of 8 (over the view limit, under the pool limit).
+    let mut seed = 0;
+    let mut files = Vec::new();
+    for dir in ["/v/a", "/v/b", "/v/c", "/v/d"] {
+        files.extend(folder(dir, 20, 0, "x", &mut seed));
+    }
+    let name = |files: &mut Vec<(String, String)>, f: usize, slot: usize, text: &str| {
+        files[f * 20 + slot].1 = format!("{text}_{}.mp4", uniq(f * 20 + slot + 500));
+    };
+    for f in 0..4 {
+        name(
+            &mut files,
+            f,
+            0,
+            if f < 3 { "alpha_bravo" } else { "alpha" },
+        );
+        name(&mut files, f, 1, "alpha");
+        name(&mut files, f, 10, "charlie");
+        name(&mut files, f, 11, "charlie");
+        name(&mut files, f, 12, "delta");
+        name(&mut files, f, 13, "delta");
+    }
+    for f in 0..3 {
+        name(&mut files, f, 2, "bravo");
+    }
+    name(&mut files, 3, 2, "bravo");
+    name(&mut files, 3, 3, "bravo");
+    let pool = run(&files, &[]);
+    assert_eq!(pool.len(), 4);
+    for s in 0..30 {
+        let view = shown(&pool, s, 1.0, &[], 3);
+        assert!(
+            !(view.contains(&"alpha".to_owned()) && view.contains(&"bravo".to_owned())),
+            "{view:?}"
+        );
+    }
+}
+
+#[test]
+fn a_dismissed_word_is_never_in_the_pool_whatever_the_seed() {
+    let files = themes(12);
+    let gone = run(&files, &[])[0].key.clone();
+    let pool = run(&files, &[gone.as_str()]);
+    for s in 0..20 {
+        assert!(!shown(&pool, s, 3.0, &[], 12).contains(&gone));
+    }
 }

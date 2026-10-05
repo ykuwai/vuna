@@ -6,27 +6,38 @@
 //! [`MAX_GRAM`] characters cut from a run of kanji or katakana, or a whole hiragana run. Words that say nothing about the content (extensions, numbers, dates, quality
 //! and camera words, everyday words) are dropped.
 //!
-//! A suggestion is worth making only if the folders do not already say it. In each folder a
-//! word that is in more than [`BROAD_SHARE`] of the folder's files describes that folder, so it
-//! does not count there. What remains is offered when it crosses folders (two or more, none
-//! holding [`CONCENTRATED_SHARE`] or more of the group) or sits inside one folder as a small
-//! part of it. A group has [`MIN_FILES`] to [`MAX_FILES`] videos, at most [`MAX_SUGGESTIONS`]
-//! groups are returned, and the choice is deterministic: the same names give the same groups
-//! whatever order they arrive in.
+//! A suggestion is worth making only if the folders do not already say it. In a folder of
+//! [`BROAD_MIN_FOLDER`] files or more, a word that is in more than [`BROAD_SHARE`] of the
+//! folder's files describes that folder, so it does not count there; a smaller folder has no
+//! theme to speak of, so its files always count. What remains is offered when it crosses
+//! folders (two or more, none holding [`CONCENTRATED_SHARE`] or more of the group) or sits
+//! inside one folder as a small part of it (never the better part of a small folder). A group
+//! has [`MIN_FILES`] to [`MAX_FILES`] videos (a word that crosses folders with more files than
+//! that is cut down to a sample taken from every folder in turn). At most [`MAX_SUGGESTIONS`]
+//! groups are returned, best first, each next one chosen to differ from the ones before it, and
+//! the choice is deterministic: the same names give the same groups whatever order they arrive
+//! in.
 
 use crate::{DbExt, KnownMedia, Library, Result, known_media};
 use std::collections::{BTreeSet, HashMap, HashSet};
 
 /// A word in more than this share of a folder's files is that folder's own theme.
 pub const BROAD_SHARE: f64 = 0.3;
+/// The share above only applies to folders with at least this many files.
+pub const BROAD_MIN_FOLDER: usize = 10;
+/// Inside a folder smaller than [`BROAD_MIN_FOLDER`], a group may be at most this share of it.
+pub const SMALL_FOLDER_SHARE: f64 = 0.5;
 /// Fewest videos in a suggestion.
-pub const MIN_FILES: usize = 5;
+pub const MIN_FILES: usize = 4;
 /// Most videos in a suggestion.
 pub const MAX_FILES: usize = 50;
 /// A group across folders is not offered when one folder holds this share of it or more.
 pub const CONCENTRATED_SHARE: f64 = 0.7;
-/// How many suggestions Home shows.
-pub const MAX_SUGGESTIONS: usize = 3;
+/// How many suggestions are returned: the pool the page and Home choose from (see [`rotate`]).
+pub const MAX_SUGGESTIONS: usize = 50;
+/// How much a candidate's overlap with a suggestion already chosen counts against it, in the
+/// order of the page (a share of 1 takes this much off its score).
+const SIMILARITY_COST: f64 = 0.6;
 /// Two suggestions that share this fraction of the smaller one are the same idea.
 pub const OVERLAP_SHARE: f64 = 0.5;
 /// Longest piece cut from a run of kanji or katakana.
@@ -49,7 +60,7 @@ pub struct MixFile<'a> {
 }
 
 /// A suggested group.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Mix {
     /// The word in lower case: what a dismissal remembers.
     pub key: String,
@@ -57,6 +68,8 @@ pub struct Mix {
     pub label: String,
     /// Indices into the slice given to [`suggest`], in folder and name order.
     pub members: Vec<usize>,
+    /// How good a suggestion it is, 0 to 1 (what the ranking and [`rotate`] go by).
+    pub score: f64,
 }
 
 impl Library {
@@ -132,16 +145,7 @@ pub fn suggest(files: &[MixFile<'_>], dismissed: &BTreeSet<String>) -> Vec<Mix> 
             .then_with(|| a.key.cmp(&b.key))
             .then_with(|| a.members.cmp(&b.members))
     });
-
-    let mut chosen: Vec<Candidate> = Vec::new();
-    for c in ranked {
-        if chosen.len() == MAX_SUGGESTIONS {
-            break;
-        }
-        if chosen.iter().all(|p| !overlaps(&p.members, &c.members)) {
-            chosen.push(c);
-        }
-    }
+    let chosen = diverse(ranked, MAX_SUGGESTIONS);
     chosen
         .into_iter()
         .map(|c| Mix {
@@ -151,8 +155,79 @@ pub fn suggest(files: &[MixFile<'_>], dismissed: &BTreeSet<String>) -> Vec<Mix> 
             ),
             key: c.key,
             members: c.members.iter().map(|&p| order[p as usize]).collect(),
+            score: c.score,
         })
         .collect()
+}
+
+/// Two picks of one view that hold this share of the smaller one or more are kept apart when
+/// the pool allows (see [`rotate`]).
+const VIEW_OVERLAP: f64 = 0.25;
+/// What a word shown the last time weighs, against a word that was not.
+const SEEN_WEIGHT: f64 = 0.2;
+
+/// The pool `groups` (from [`suggest`], best first) in the order a view should show it, for
+/// `seed`: a weighted shuffle without repeats, so higher scores come first more often but any
+/// group can come early. `sharpness` is the power the score is raised to for its weight (3 favours
+/// the best, 1 is gentle, 0 is a plain shuffle). `last` holds the words of the set shown the
+/// time before: they weigh less, and the first `last.len()` are never exactly that set while
+/// the pool has another group. Groups that nearly repeat an earlier pick of the view
+/// ([`VIEW_OVERLAP`]) are moved behind the others. The same pool and seed always give the same
+/// order, and a group's place does not depend on which other groups are in the pool beyond
+/// their weights, so dropping one group does not reshuffle the rest.
+pub fn rotate(groups: Vec<Mix>, seed: u64, sharpness: f64, last: &[String]) -> Vec<Mix> {
+    let mut keyed: Vec<(f64, Mix)> = groups
+        .into_iter()
+        .map(|g| {
+            let mut weight = g.score.max(0.02).powf(sharpness);
+            if last.contains(&g.key) {
+                weight *= SEEN_WEIGHT;
+            }
+            let draw = unit(mix64(seed ^ fnv(&g.key)));
+            (draw.ln() / weight, g)
+        })
+        .collect();
+    // Larger keys first (they are negative): the first of the weighted draws.
+    keyed.sort_by(|a, b| b.0.total_cmp(&a.0).then_with(|| a.1.key.cmp(&b.1.key)));
+    let mut picked: Vec<(Vec<u32>, Mix)> = Vec::new();
+    let mut deferred: Vec<Mix> = Vec::new();
+    for (_, g) in keyed {
+        let mut sorted: Vec<u32> = g.members.iter().map(|&m| m as u32).collect();
+        sorted.sort_unstable();
+        if picked
+            .iter()
+            .any(|(p, _)| overlap_share(p, &sorted) >= VIEW_OVERLAP)
+        {
+            deferred.push(g);
+        } else {
+            picked.push((sorted, g));
+        }
+    }
+    let mut out: Vec<Mix> = picked.into_iter().map(|(_, g)| g).collect();
+    out.extend(deferred);
+    let n = last.len();
+    if n > 0 && out.len() > n && out[..n].iter().all(|g| last.contains(&g.key)) {
+        out.swap(0, n);
+    }
+    out
+}
+
+fn fnv(text: &str) -> u64 {
+    text.bytes().fold(0xcbf29ce484222325, |h, b| {
+        (h ^ u64::from(b)).wrapping_mul(0x100000001b3)
+    })
+}
+
+fn mix64(mut x: u64) -> u64 {
+    x = x.wrapping_add(0x9E37_79B9_7F4A_7C15);
+    x = (x ^ (x >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+    x = (x ^ (x >> 27)).wrapping_mul(0x94D0_49BB_1331_11EB);
+    x ^ (x >> 31)
+}
+
+/// A number in the open range 0 to 1.
+fn unit(x: u64) -> f64 {
+    ((x >> 11) as f64 + 0.5) / (1u64 << 53) as f64
 }
 
 /// A dismissed word hides itself, and the Japanese pieces that contain it or are part of it, so
@@ -163,6 +238,32 @@ fn is_dismissed(key: &str, dismissed: &BTreeSet<String>) -> bool {
             && dismissed
                 .iter()
                 .any(|d| !d.is_ascii() && (d.contains(key) || key.contains(d.as_str()))))
+}
+
+/// The first `limit` of `ranked` (best first) with each pick chosen for its score minus how much
+/// it repeats what was picked before. A candidate that overlaps a pick by [`OVERLAP_SHARE`] or
+/// more is the same idea and is never picked.
+fn diverse(ranked: Vec<Candidate>, limit: usize) -> Vec<Candidate> {
+    let mut left: Vec<(Candidate, f64)> = ranked.into_iter().map(|c| (c, 0.0)).collect();
+    let mut chosen: Vec<Candidate> = Vec::new();
+    while chosen.len() < limit && !left.is_empty() {
+        // `left` stays in rank order, so the first of equals is the better ranked one.
+        let mut best = 0;
+        for i in 1..left.len() {
+            let value = |(c, seen): &(Candidate, f64)| c.score - SIMILARITY_COST * seen;
+            if value(&left[i]) > value(&left[best]) {
+                best = i;
+            }
+        }
+        let (pick, _) = left.remove(best);
+        left.retain_mut(|(c, seen)| {
+            let share = overlap_share(&pick.members, &c.members);
+            *seen = seen.max(share);
+            share < OVERLAP_SHARE
+        });
+        chosen.push(pick);
+    }
+    chosen
 }
 
 struct Candidate {
@@ -194,7 +295,10 @@ fn candidates_of(
             None => by_folder.push((f, vec![h])),
         }
     }
-    by_folder.retain(|(f, v)| v.len() as f64 <= BROAD_SHARE * folder_sizes[*f] as f64 + EDGE);
+    by_folder.retain(|(f, v)| {
+        folder_sizes[*f] < BROAD_MIN_FOLDER
+            || v.len() as f64 <= BROAD_SHARE * folder_sizes[*f] as f64 + EDGE
+    });
     let specificity = if total > 1 {
         (1.0 - (hits.len() as f64).ln() / (total as f64).ln()).clamp(0.0, 1.0)
     } else {
@@ -202,7 +306,7 @@ fn candidates_of(
     };
     let mut out = Vec::new();
     let mut make = |members: Vec<u32>, folders: usize| {
-        if !(MIN_FILES..=MAX_FILES).contains(&members.len()) {
+        if members.len() < MIN_FILES {
             return;
         }
         let diversity = if folders > 1 {
@@ -224,19 +328,53 @@ fn candidates_of(
         let kept: usize = by_folder.iter().map(|(_, v)| v.len()).sum();
         let biggest = by_folder.iter().map(|(_, v)| v.len()).max().unwrap_or(0);
         if (biggest as f64) + EDGE < CONCENTRATED_SHARE * kept as f64 {
-            let mut members: Vec<u32> = by_folder.iter().flat_map(|(_, v)| v.clone()).collect();
+            let mut members: Vec<u32> = if kept > MAX_FILES {
+                sample(&by_folder)
+            } else {
+                by_folder.iter().flat_map(|(_, v)| v.clone()).collect()
+            };
             members.sort_unstable();
             make(members, by_folder.len());
         }
     }
-    for (_, v) in by_folder {
-        make(v, 1);
+    for (f, v) in by_folder {
+        let size = folder_sizes[f];
+        // Inside a folder: a small part of a big one, or half of a small one at most.
+        if v.len() <= MAX_FILES
+            && (size >= BROAD_MIN_FOLDER
+                || v.len() as f64 <= SMALL_FOLDER_SHARE * size as f64 + EDGE)
+        {
+            make(v, 1);
+        }
     }
     out
 }
 
-/// Whether two ascending lists share at least [`OVERLAP_SHARE`] of the smaller one.
-fn overlaps(a: &[u32], b: &[u32]) -> bool {
+/// [`MAX_FILES`] of the files of several folders, taking one from each folder in turn (the
+/// folders in the order of their first file), so every folder keeps a place.
+fn sample(by_folder: &[(usize, Vec<u32>)]) -> Vec<u32> {
+    let mut out = Vec::with_capacity(MAX_FILES);
+    let mut round = 0;
+    while out.len() < MAX_FILES {
+        let mut any = false;
+        for (_, v) in by_folder {
+            if let Some(&h) = v.get(round)
+                && out.len() < MAX_FILES
+            {
+                out.push(h);
+                any = true;
+            }
+        }
+        if !any {
+            break;
+        }
+        round += 1;
+    }
+    out
+}
+
+/// How much of the smaller of two ascending lists the other one holds.
+fn overlap_share(a: &[u32], b: &[u32]) -> f64 {
     let (mut i, mut j, mut shared) = (0, 0, 0usize);
     while i < a.len() && j < b.len() {
         match a[i].cmp(&b[j]) {
@@ -249,7 +387,7 @@ fn overlaps(a: &[u32], b: &[u32]) -> bool {
             }
         }
     }
-    shared as f64 >= OVERLAP_SHARE * a.len().min(b.len()) as f64
+    shared as f64 / a.len().min(b.len()).max(1) as f64
 }
 
 /// The spelling of `key` the names use most (ties go to the smaller text).

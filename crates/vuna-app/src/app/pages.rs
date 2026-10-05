@@ -36,6 +36,8 @@ impl App {
         let tidy = self.tidy_folders();
         let scan_dir = self.photo_scan_dir.clone();
         let mix_dismissed = self.prefs.borrow().mix_dismissed.clone();
+        let mix_order = self.mix_rotation.order(&page);
+        let mix_shown = self.mix_rotation.shown();
         // A folder page that includes its subfolders reads the whole tree (D-132).
         let flat = matches!(&page, crate::home::Page::Folder(dir) if self.include_subfolders(dir));
         let scan_flat = self.photo_scan_flat.clone();
@@ -146,15 +148,30 @@ impl App {
                 keeps_list
             };
             notify::tick(&ui);
-            // Home is up; the suggestions follow, as they take a look at every known name.
-            if page == crate::home::Page::Home {
+            // The page is up; the suggestions follow, as they take a look at every known name.
+            // Home reads its few, the mix list page all of them.
+            if matches!(page, crate::home::Page::Home | crate::home::Page::Mixes) {
                 let hidden = crate::home::NotInterested::load(&lib);
-                let mixes = crate::mixes::build(&lib, &hidden, &opted, &mix_dismissed);
+                let limit = if page == crate::home::Page::Mixes {
+                    vuna_library::mixes::MAX_SUGGESTIONS
+                } else {
+                    crate::mixes::HOME_READ
+                };
+                let mixes =
+                    crate::mixes::build(&lib, &hidden, &opted, &mix_dismissed, limit, &mix_order);
+                if page == crate::home::Page::Home {
+                    *mix_shown.locked() = mixes
+                        .iter()
+                        .take(crate::mixes::HOME_SHOWN)
+                        .map(|m| m.key.clone())
+                        .collect();
+                }
                 let mut home = slot.locked();
                 if !latest() {
                     return;
                 }
                 home.mixes = mixes;
+                home.mixes_ready = true;
                 home.version += 1;
                 (pictures, lengths) = crate::folder::background::jobs(&home, false);
                 drop(home);
@@ -783,12 +800,17 @@ fn keep_flat_list(new: &mut crate::home::HomeData, old: &mut crate::home::HomeDa
     true
 }
 
-/// A folder page does not read Home's cards, so going back to Home shows what Home last had
-/// instead of nothing until it is read again.
+/// A folder page and the mix list page do not read Home's cards, so going back to Home shows what
+/// Home last had instead of nothing until it is read again (and the mix list page shows the
+/// suggestions it had until the new ones are worked out).
 fn carry_home_lists(new: &mut crate::home::HomeData, old: &crate::home::HomeData) {
-    if matches!(new.page, crate::home::Page::Folder(_)) {
+    if matches!(
+        new.page,
+        crate::home::Page::Folder(_) | crate::home::Page::Mixes
+    ) {
         new.recent = old.recent.clone();
         new.mixes = old.mixes.clone();
+        new.mixes_ready = old.mixes_ready;
         new.folders = old.folders.clone();
     }
 }

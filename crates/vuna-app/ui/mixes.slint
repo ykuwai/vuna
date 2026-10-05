@@ -1,100 +1,43 @@
-// Home's mix list suggestions: videos from different places that share a word in their names.
-// Each is a quiet row with a few pictures, the word and its count, and three actions. Nothing is
-// made until one is saved.
+// The mix list suggestions: groups of videos from different places that share a word in their
+// names. Each is drawn as a playlist card (library.slint), with the same hover play and the
+// same three dots menu. Nothing is made until one is saved.
 
-import { Icon, Icons } from "icons.slint";
-import { BadgeSize, PillButton, PillKind, RoundIconButton } from "buttons.slint";
-import { FolderSection } from "types.slint";
-import { SectionTitle } from "pageparts.slint";
-import { Theme } from "theme.slint";
-import { VideoThumb } from "thumb.slint";
+import { PlaylistCard, PlaylistTile } from "library.slint";
+import { CardLayout } from "theme.slint";
 
-export component MixSuggestions inherits VerticalLayout {
-    // One entry per suggestion: `name` is the word, `count` the number of videos, `items` the
-    // videos whose pictures are shown.
-    in property <[FolderSection]> items;
+// The suggestions as playlist cards, wrapped like the playlists of the Library page.
+// `max-shown` keeps Home to one short row, and a negative one shows them all.
+export component MixGrid inherits Rectangle {
+    in property <[PlaylistTile]> tiles;
+    in property <int> max-shown: -1;
     callback play(int);
-    callback save(int);
-    callback dismiss(int);
-    spacing: Theme.gap-l;
+    callback menu(int, length, length);
+    property <int> columns: CardLayout.columns(self.width);
+    property <length> card-width: CardLayout.card-width(self.width, self.columns);
+    property <length> pitch: self.card-width + CardLayout.spacing(self.width, self.columns);
+    property <length> card-height: self.card-width * 9 / 16 + 16px + 64px;
+    // How many cards are shown now.
+    property <int> shown: root.max-shown < 0 ? root.tiles.length : min(root.tiles.length, min(root.max-shown, root.columns));
+    height: ceil(root.shown / root.columns) * (root.card-height + 20px);
 
-    SectionTitle {
-        text: @tr("Mix list suggestions");
-    }
-    for mix[i] in root.items: HorizontalLayout {
-        spacing: Theme.gap-xl;
-        height: 54px;
-        HorizontalLayout {
-            spacing: 4px;
-            for item in mix.items: VideoThumb {
-                width: 96px;
-                border-radius: Theme.radius-control;
-                placeholder-size: 20px;
-                picture: item.thumb;
-                has-picture: item.has-thumb;
-            }
+    for tile[i] in root.tiles: PlaylistCard {
+        visible: i < root.shown;
+        x: mod(i, root.columns) * root.pitch;
+        y: floor(i / root.columns) * (root.card-height + 20px);
+        width: root.card-width;
+        height: root.card-height;
+        tile: tile;
+        draggable: false;
+        detail: @tr("Videos sharing this word");
+        more-tip: @tr("Play, save as a playlist or don't suggest");
+        open => {
+            root.play(i);
         }
-        VerticalLayout {
-            horizontal-stretch: 1;
-            alignment: center;
-            spacing: Theme.gap-xs;
-            Text {
-                text: mix.name;
-                color: Theme.text;
-                font-size: Theme.font-lead;
-                font-weight: 600;
-                overflow: elide;
-            }
-            Text {
-                text: mix.count;
-                color: Theme.text-muted;
-                font-size: Theme.font-small;
-                overflow: elide;
-            }
+        play => {
+            root.play(i);
         }
-        VerticalLayout {
-            alignment: center;
-            PillButton {
-                kind: PillKind.filled;
-                pill-height: 32px;
-                pad: 24px;
-                icon-size: 16px;
-                gap: 6px;
-                font-size: Theme.font-label;
-                font-weight: 600;
-                icon: Icons.play;
-                text: @tr("Play");
-                clicked => {
-                    root.play(i);
-                }
-            }
-        }
-        VerticalLayout {
-            alignment: center;
-            PillButton {
-                pill-height: 32px;
-                pad: 24px;
-                icon-size: 16px;
-                gap: 6px;
-                font-size: Theme.font-label;
-                icon: Icons.playlist-add;
-                text: @tr("Save as playlist");
-                clicked => {
-                    root.save(i);
-                }
-            }
-        }
-        VerticalLayout {
-            alignment: center;
-            RoundIconButton {
-                size: 28px;
-                icon-size: 16px;
-                icon: Icons.close;
-                tip: @tr("Don't suggest this word");
-                clicked => {
-                    root.dismiss(i);
-                }
-            }
+        menu(x, y) => {
+            root.menu(i, x, y);
         }
     }
 }

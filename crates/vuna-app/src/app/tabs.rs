@@ -105,6 +105,9 @@ impl App {
             }
             _ => self.leave_search(),
         }
+        if page != self.page {
+            self.mix_rotation.entered(&page);
+        }
         self.page = page;
         self.view.pending_scroll.set(Some(scroll));
     }
@@ -292,6 +295,7 @@ impl App {
     /// dialog; the search box is focused so typing can start right away.
     pub fn new_browse_tab(&mut self) {
         self.save_browse_scroll();
+        self.mix_rotation.entered(&Page::Home);
         self.open_browse_tab(Page::Home, true);
     }
 
@@ -499,6 +503,7 @@ impl App {
             Page::Library => strings.get_tab_library().into(),
             Page::History => strings.get_tab_history().into(),
             Page::Duplicates => strings.get_tab_duplicates().into(),
+            Page::Mixes => strings.get_tab_mixes().into(),
             Page::Favorites => strings.get_tab_favorites().into(),
             Page::Folder(dir) => {
                 let unnamed = strings.get_unnamed_drive();
@@ -580,6 +585,7 @@ impl App {
                     | Page::Library
                     | Page::History
                     | Page::Duplicates
+                    | Page::Mixes
                     | Page::Favorites => String::new(),
                 };
                 (

@@ -263,8 +263,8 @@ pub fn strip_order(browse: &[(usize, u64)], videos: &[(usize, u64)]) -> Vec<TabR
 pub const PHOTO_KIND: i32 = 9;
 
 /// The kind of a strip tab as the UI numbers it, for the tab's icon: 1 Home, 2 Library,
-/// 3 History, 4 Favorites, 5 folder, 6 playlist, 7 search, 8 duplicates; `None` is a video tab
-/// (0).
+/// 3 History, 4 Favorites, 5 folder, 6 playlist, 7 search, 8 duplicates, 10 mix lists; `None` is
+/// a video tab (0).
 pub fn kind_code(kind: Option<BrowseKind>) -> i32 {
     match kind {
         None => 0,
@@ -276,6 +276,7 @@ pub fn kind_code(kind: Option<BrowseKind>) -> i32 {
         Some(BrowseKind::Playlist) => 6,
         Some(BrowseKind::Search) => 7,
         Some(BrowseKind::Duplicates) => 8,
+        Some(BrowseKind::Mixes) => 10,
     }
 }
 

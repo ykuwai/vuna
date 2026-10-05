@@ -4949,26 +4949,6 @@ msgctxt "MenuBar"
 msgid "Turn Loop Off"
 msgstr "ループ再生をオフにする"
 
-msgctxt "MixSuggestions"
-msgid "Mix list suggestions"
-msgstr "ミックスリストの提案"
-
-msgctxt "MixSuggestions"
-msgid "Play"
-msgstr "再生"
-
-msgctxt "MixSuggestions"
-msgid "Save as playlist"
-msgstr "プレイリストとして保存"
-
-msgctxt "MixSuggestions"
-msgid "Don't suggest this word"
-msgstr "この語は提案しない"
-
-msgctxt "Strings"
-msgid "Saved the playlist “{}”"
-msgstr "プレイリスト「{}」を保存しました"
-
 msgctxt "MixResetButton"
 msgid "Suggest again"
 msgstr "また提案する"
@@ -4984,3 +4964,43 @@ msgstr "ホームのミックスリストの提案で、{} 件の語を隠して
 msgctxt "Preferences"
 msgid "No word is hidden from the mix list suggestions on Home."
 msgstr "ホームのミックスリストの提案で、隠している語はありません。"
+
+msgctxt "HomePage"
+msgid "Mix list suggestions"
+msgstr "ミックスリストの提案"
+
+msgctxt "MixGrid"
+msgid "Videos sharing this word"
+msgstr "この語を名前に含む動画"
+
+msgctxt "MixGrid"
+msgid "Play, save as a playlist or don't suggest"
+msgstr "再生、プレイリストとして保存、提案しない"
+
+msgctxt "MixesPage"
+msgid "Videos from different places that share a word in their names. Nothing is made until you save one."
+msgstr "名前に同じ語を含む、いろいろな場所の動画です。保存するまで何も作られません。"
+
+msgctxt "MixesPage"
+msgid "There are no suggestions now. They appear as vuna gets to know more of your videos."
+msgstr "いまは提案がありません。動画が増えると出てきます。"
+
+msgctxt "StartScreen"
+msgid "Mix lists"
+msgstr "ミックスリスト"
+
+msgctxt "StartScreen"
+msgid "Shuffle"
+msgstr "シャッフル"
+
+msgctxt "Strings"
+msgid "Mix lists"
+msgstr "ミックスリスト"
+
+msgctxt "ContextMenu"
+msgid "Save as playlist"
+msgstr "プレイリストとして保存"
+
+msgctxt "ContextMenu"
+msgid "Don't suggest this"
+msgstr "これは提案しない"

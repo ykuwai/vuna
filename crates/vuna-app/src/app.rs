@@ -243,6 +243,8 @@ pub struct App {
     palette: palette::Palette,
     /// Bumped by every `refresh_history`; see there.
     home_gen: Arc<AtomicU64>,
+    /// Which suggestions Home and the mix list page pick from their pool (see `app/mixes.rs`).
+    mix_rotation: mixes::Rotation,
     /// What the open right-click menu belongs to.
     menu_target: Option<menu::Target>,
     /// What text typed into the menu is for (new playlist, rename).
@@ -429,6 +431,7 @@ impl App {
             thumb_requests: Arc::default(),
             thumbs_asked: None,
             home_gen: Arc::default(),
+            mix_rotation: mixes::Rotation::new(),
             prefs: shared.prefs.clone(),
             search: Default::default(),
             live: Default::default(),

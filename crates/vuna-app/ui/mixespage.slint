@@ -1,0 +1,37 @@
+// The mix list page, opened from Home's "See more": every suggestion as a playlist card, with
+// the same hover play and three dots menu as on Home.
+
+import { MixGrid } from "mixes.slint";
+import { PlaylistTile } from "library.slint";
+import { Theme } from "theme.slint";
+
+export component MixesPage inherits VerticalLayout {
+    in property <[PlaylistTile]> tiles;
+    // The suggestions are worked out after the page is up: no "nothing" before that.
+    in property <bool> ready;
+    callback play(int);
+    callback menu(int, length, length);
+    spacing: Theme.gap-l;
+
+    Text {
+        text: @tr("Videos from different places that share a word in their names. Nothing is made until you save one.");
+        color: Theme.text-muted;
+        font-size: Theme.font-label;
+        wrap: word-wrap;
+    }
+    if root.tiles.length == 0 && root.ready: Text {
+        text: @tr("There are no suggestions now. They appear as vuna gets to know more of your videos.");
+        color: Theme.text-muted;
+        font-size: Theme.font-body;
+        wrap: word-wrap;
+    }
+    MixGrid {
+        tiles: root.tiles;
+        play(i) => {
+            root.play(i);
+        }
+        menu(i, x, y) => {
+            root.menu(i, x, y);
+        }
+    }
+}

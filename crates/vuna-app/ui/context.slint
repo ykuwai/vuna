@@ -202,6 +202,8 @@ export component ContextMenu inherits Rectangle {
         if action == "rename" || action == "rename-playlist" || action == "rename-file" { return @tr("Rename"); }
         if action == "open-playlist" { return @tr("Open"); }
         if action == "play-all" { return @tr("Play all"); }
+        if action == "save-mix" { return @tr("Save as playlist"); }
+        if action == "dismiss-mix" { return @tr("Don't suggest this"); }
         if action == "delete-playlist" { return @tr("Delete playlist"); }
         if action == "delete-playlist-confirm" { return @tr("Delete"); }
         if action == "ask-delete-playlist" { return @tr("Delete this playlist? The videos themselves stay."); }
@@ -301,6 +303,8 @@ export component ContextMenu inherits Rectangle {
         if action == "rename" || action == "rename-playlist" || action == "rename-file" { return Icons.edit; }
         if action == "open-playlist" { return Icons.playlist; }
         if action == "play-all" { return Icons.play; }
+        if action == "save-mix" { return Icons.playlist-add; }
+        if action == "dismiss-mix" { return Icons.close; }
         if action == "delete-playlist" || action == "delete-playlist-confirm" || action == "remove-chapter" || action == "remove-favorite-scene" { return Icons.delete; }
         if action == "cancel" || action == "remove-from-playlist" { return Icons.close; }
         if action == "reopen-tab" { return Icons.history; }

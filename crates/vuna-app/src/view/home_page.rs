@@ -37,8 +37,10 @@ pub(super) fn apply_pending_scroll(app: &App) {
 struct Cards {
     recent: Vec<RecentItem>,
     next_up: Vec<RecentItem>,
-    /// Mix list suggestions, as sections: the word, the count and a few pictures.
-    mixes: Vec<crate::FolderSection>,
+    /// Mix list suggestions, drawn like playlists: the word, the count and the first pictures.
+    mixes: Vec<crate::PlaylistTile>,
+    /// The suggestions were worked out (see `HomeData::mixes_ready`).
+    mixes_ready: bool,
     folders: Vec<crate::FolderSection>,
     page_videos: Vec<RecentItem>,
     /// A folder page's videos marked not interested: the tail of the list (see
@@ -512,19 +514,16 @@ fn build_cards(
         .map(|e| card(images, e, e.folder.clone()))
         .collect();
     let videos_unit = strings.get_videos_unit();
-    let mixes: Vec<crate::FolderSection> = home
+    let mixes: Vec<crate::PlaylistTile> = home
         .mixes
         .iter()
-        .map(|m| crate::FolderSection {
-            name: m.label.as_str().into(),
-            count: count_text(m.videos.len(), &videos_unit).into(),
-            items: ModelRc::new(VecModel::from(
-                m.samples
-                    .iter()
-                    .map(|e| card(images, e, String::new()))
-                    .collect::<Vec<_>>(),
-            )),
-            has_more: false,
+        .map(|m| {
+            let covers: Vec<RecentItem> = m
+                .samples
+                .iter()
+                .map(|e| card(images, e, String::new()))
+                .collect();
+            playlist_tile(&m.label, m.videos.len(), &covers, &videos_unit)
         })
         .collect();
     let folders: Vec<crate::FolderSection> = home
@@ -575,6 +574,7 @@ fn build_cards(
         recent,
         next_up,
         mixes,
+        mixes_ready: home.mixes_ready,
         folders,
         page_videos,
         page_hidden,
@@ -652,36 +652,47 @@ fn build_page_tiles(
         .enumerate()
         .map(|(i, p)| {
             let shown = covers.get(i).map(Vec::as_slice).unwrap_or_default();
-            let thumb = |n: usize| {
-                shown
-                    .get(n)
-                    .filter(|c| c.has_thumb)
-                    .map(|c| c.thumb.clone())
-            };
-            crate::PlaylistTile {
-                name: p.name.as_str().into(),
-                count: if p.count == 0 {
-                    Default::default()
-                } else {
-                    count_text(p.count, &videos_unit).into()
-                },
-                // Sheets behind the cover: one per further video (two at most); an empty
-                // playlist keeps two blank ones so it still reads as a playlist.
-                sheets: if p.count == 0 {
-                    2
-                } else {
-                    (p.count - 1).min(2) as i32
-                },
-                has_thumb: thumb(0).is_some(),
-                thumb: thumb(0).unwrap_or_default(),
-                has_thumb2: thumb(1).is_some(),
-                thumb2: thumb(1).unwrap_or_default(),
-                has_thumb3: thumb(2).is_some(),
-                thumb3: thumb(2).unwrap_or_default(),
-            }
+            playlist_tile(&p.name, p.count, shown, &videos_unit)
         })
         .collect();
     (page_folders, tiles)
+}
+
+/// A playlist's tile, and the one of a mix list suggestion: the name, how many videos, and the
+/// pictures of the first three.
+fn playlist_tile(
+    name: &str,
+    count: usize,
+    shown: &[RecentItem],
+    videos_unit: &slint::SharedString,
+) -> crate::PlaylistTile {
+    let thumb = |n: usize| {
+        shown
+            .get(n)
+            .filter(|c| c.has_thumb)
+            .map(|c| c.thumb.clone())
+    };
+    crate::PlaylistTile {
+        name: name.into(),
+        count: if count == 0 {
+            Default::default()
+        } else {
+            count_text(count, videos_unit).into()
+        },
+        // Sheets behind the cover: one per further video (two at most); an empty playlist
+        // keeps two blank ones so it still reads as a playlist.
+        sheets: if count == 0 {
+            2
+        } else {
+            (count - 1).min(2) as i32
+        },
+        has_thumb: thumb(0).is_some(),
+        thumb: thumb(0).unwrap_or_default(),
+        has_thumb2: thumb(1).is_some(),
+        thumb2: thumb(1).unwrap_or_default(),
+        has_thumb3: thumb(2).is_some(),
+        thumb3: thumb(2).unwrap_or_default(),
+    }
 }
 
 fn page_identity(app: &App, home: &HomeData) -> PageIdentity {
@@ -706,6 +717,7 @@ fn page_identity(app: &App, home: &HomeData) -> PageIdentity {
         ),
         Page::Library => (5, String::new(), false),
         Page::Duplicates => (7, String::new(), false),
+        Page::Mixes => (8, String::new(), false),
         // The text the results on screen are for (see `loaded`).
         Page::Search(query, _) => match &home.page {
             Page::Search(shown, _) => (6, shown.clone(), false),
@@ -778,6 +790,7 @@ fn write_page_models(ui: &AppWindow, m: PageModels) {
     // Folder sections hold nested models, which don't compare by value: replace when the
     // section count or names change, or when thumbnails arrive (cheap: a few rows).
     ui.set_home_folders(ModelRc::new(VecModel::from(cards.folders)));
+    ui.set_home_mixes_ready(cards.mixes_ready);
     ui.set_home_mixes(ModelRc::new(VecModel::from(cards.mixes)));
     if ui.get_home_page() != identity.page {
         ui.set_home_page(identity.page);
