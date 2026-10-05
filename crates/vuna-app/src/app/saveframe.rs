@@ -13,7 +13,7 @@ impl App {
     /// Takes the frame now on screen and writes it into `Pictures/vuna` without overwriting
     /// anything. The grab and the encoding run on a worker thread, so playback never waits.
     pub fn save_frame(&self) {
-        let Some(player) = self.tab().player() else {
+        let Some(player) = self.video().player() else {
             return;
         };
         let video = self
@@ -25,7 +25,7 @@ impl App {
                     .map_or_else(String::new, |s| s.to_string_lossy().into_owned())
             })
             .unwrap_or_default();
-        let stem = framefile::stem(&video, self.tab().state.position);
+        let stem = framefile::stem(&video, self.video().state.position);
         let ui = self.ui.clone();
         player.grab_frame_with(self.frame_subtitles(), move |grabbed| {
             let saved = grabbed.map_err(|e| e.to_string()).and_then(|f| {

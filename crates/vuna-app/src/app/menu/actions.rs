@@ -305,7 +305,7 @@ impl App {
                     bookmark, implicit, ..
                 },
             ) => {
-                let row = self.tab().markers().iter().position(|m| {
+                let row = self.video().markers().iter().position(|m| {
                     (bookmark.is_some() && m.bookmark == *bookmark) || (*implicit && m.implicit)
                 });
                 if let Some(row) = row {
@@ -313,13 +313,17 @@ impl App {
                 }
             }
             (MenuAction::Rename, Target::FavoriteScene { id, .. }) => {
-                let row = self.tab().favorite_scenes.iter().position(|f| f.id == *id);
+                let row = self
+                    .video()
+                    .favorite_scenes
+                    .iter()
+                    .position(|f| f.id == *id);
                 if let Some(row) = row {
                     self.edit_panel_row(PanelList::FavoriteScenes, row);
                 }
             }
             (MenuAction::Jump, Target::FavoriteScene { time, .. }) => {
-                self.apply(PlayerCommand::Seek(SeekTarget::Absolute(*time)));
+                self.video_apply(PlayerCommand::Seek(SeekTarget::Absolute(*time)));
             }
             (MenuAction::RemoveFavoriteScene, Target::FavoriteScene { id, .. }) => {
                 self.remove_favorite_scene(*id);
@@ -338,7 +342,7 @@ impl App {
                 }
             }
             (MenuAction::Jump, Target::Chapter { time, .. }) => {
-                self.apply(PlayerCommand::Seek(SeekTarget::Absolute(*time)));
+                self.video_apply(PlayerCommand::Seek(SeekTarget::Absolute(*time)));
             }
             (
                 MenuAction::RemoveChapter,
@@ -619,10 +623,10 @@ impl App {
             self.toggle_photo_favorite_current();
             return;
         }
-        let (Some(lib), Some(media)) = (self.library.clone(), self.tab().media.clone()) else {
+        let (Some(lib), Some(media)) = (self.library.clone(), self.video().media.clone()) else {
             return;
         };
-        let path = self.tab().path.clone();
+        let path = self.video().path.clone();
         let result = lib.toggle_favorite(&media).and_then(|on| {
             // In case it left the history while playing.
             if let (true, Some(path)) = (on, &path) {
@@ -645,8 +649,13 @@ impl App {
                 } else {
                     MarkKind::Favorite
                 };
-                let chapters: Vec<f64> = self.tab().markers().iter().map(|m| m.time).collect();
-                let scenes: Vec<f64> = self.tab().favorite_scenes.iter().map(|f| f.time).collect();
+                let chapters: Vec<f64> = self.video().markers().iter().map(|m| m.time).collect();
+                let scenes: Vec<f64> = self
+                    .video()
+                    .favorite_scenes
+                    .iter()
+                    .map(|f| f.time)
+                    .collect();
                 let mut view = MarksView::from_i32(ui.get_panel_marks_view());
                 let mut rows = marks::rows(&chapters, &scenes, view);
                 if marks::position(&rows, kind, row).is_none() {

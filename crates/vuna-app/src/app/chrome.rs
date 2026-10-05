@@ -133,7 +133,7 @@ impl App {
         ui.set_fullscreen(fullscreen);
         ui.set_is_maximized(ui.window().is_maximized());
         // A photo is never paused: its controls go after a moment like a playing video's.
-        let paused = self.state().paused && !self.viewer_front();
+        let paused = self.video_state().paused && !self.viewer_front();
         let recent = self.last_activity.elapsed() < CONTROLS_TIMEOUT;
         let from_key = self.last_key.elapsed() < CONTROLS_TIMEOUT;
         // A paused video keeps the bar up, unless the last thing the user did was a key in full
@@ -161,7 +161,7 @@ impl App {
             } else {
                 0.0
             };
-            self.tab().set_bottom_inset(covered);
+            self.each_video_mut(|tab, _| tab.set_bottom_inset(covered));
         }
         // Only hide the cursor in full screen (like YouTube), and during a slideshow. In a window
         // the cursor otherwise stays. It follows the pointer alone: a bar that a key brought up
@@ -181,12 +181,12 @@ impl App {
     }
 
     pub fn seek_hover(&mut self, fraction: f32) {
-        let duration = self.duration();
+        let duration = self.video().duration();
         if duration <= 0.0 {
             return;
         }
         let ui = self.ui.clone();
-        self.tab_mut()
+        self.video_mut()
             .request_thumbnail(fraction as f64 * duration, &ui);
     }
 
@@ -195,28 +195,28 @@ impl App {
     pub fn scrub_press(&mut self, fraction: f32) {
         self.seek_hover(fraction);
         self.scrub.press();
-        let t = f64::from(fraction) * self.duration();
-        self.tab().scrub_begin(t);
+        let t = f64::from(fraction) * self.video().duration();
+        self.video().scrub_begin(t);
     }
 
     /// The pointer moved while down. Only fast seeks, at most one in 30 ms.
     pub fn scrub(&mut self, fraction: f32) {
         self.seek_hover(fraction);
         if let Some(f) = self.scrub.drag(fraction, Instant::now()) {
-            self.tab().scrub(f64::from(f) * self.duration());
+            self.video().scrub(f64::from(f) * self.video().duration());
         }
     }
 
     pub fn scrub_release(&mut self, fraction: f32) {
         if let Some(exact) = self.scrub.release(fraction) {
-            let t = exact.map(|f| f64::from(f) * self.duration());
-            self.tab().scrub_end(t);
+            let t = exact.map(|f| f64::from(f) * self.video().duration());
+            self.video().scrub_end(t);
         }
     }
 
     /// "0:34 · Name" of a favorite scene of the seek bar.
     pub fn describe_favorite(&self, index: usize) -> SharedString {
-        let Some(f) = self.tab().favorite_scenes.get(index) else {
+        let Some(f) = self.video().favorite_scenes.get(index) else {
             return SharedString::new();
         };
         let word = self.ui().global::<crate::Strings>().get_favorite_scene();
@@ -226,16 +226,16 @@ impl App {
 
     /// A star on the seek bar was clicked: seek to that scene and play.
     pub fn jump_favorite(&mut self, index: usize) {
-        let Some(time) = self.tab().favorite_scenes.get(index).map(|f| f.time) else {
+        let Some(time) = self.video().favorite_scenes.get(index).map(|f| f.time) else {
             return;
         };
-        self.apply(PlayerCommand::Seek(SeekTarget::Absolute(time)));
-        self.apply(PlayerCommand::Play);
+        self.video_apply(PlayerCommand::Seek(SeekTarget::Absolute(time)));
+        self.video_apply(PlayerCommand::Play);
     }
 
     /// "0:34 · Middle part"
     pub fn describe(&self, fraction: f32) -> SharedString {
-        self.describe_in(self.tab(), fraction)
+        self.describe_in(self.video(), fraction)
     }
 
     /// The seek bar's text for a position in the video of `tab`.

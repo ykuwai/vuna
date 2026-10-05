@@ -53,7 +53,7 @@ pub(super) struct OverlayVideo {
     /// file's, not this one's.
     frame_seen: bool,
     /// Whether the last press of the previous button restarted this video (as in a video tab).
-    previous: std::cell::RefCell<vuna_core::PreviousMemo>,
+    pub(super) previous: std::cell::RefCell<vuna_core::PreviousMemo>,
 }
 
 /// What the player has to do about the video on screen.

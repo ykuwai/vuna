@@ -10,7 +10,7 @@ impl App {
     /// third clears the repeat.
     pub fn ab_loop_press(&mut self) {
         let (position, current) = {
-            let tab = self.tab();
+            let tab = self.video();
             (tab.state.position, tab.sync.ab)
         };
         let (next, step) = current.press(position);
@@ -33,7 +33,7 @@ impl App {
 
     /// Clears the repeat (the menu and the palette; the key does it as its third press).
     pub fn ab_loop_clear(&mut self) {
-        if self.tab().sync.ab.is_empty() {
+        if self.video().sync.ab.is_empty() {
             return;
         }
         self.set_ab_loop(AbLoop::default());
@@ -44,10 +44,10 @@ impl App {
     /// Loops the video in front, or stops: the settings menu, the right-click menu, the menu bar
     /// and the palette.
     pub fn toggle_loop(&mut self) {
-        let on = !self.tab().sync.looping;
-        self.apply(PlayerCommand::SetLoop(on));
+        let on = !self.video().sync.looping;
+        self.video_apply(PlayerCommand::SetLoop(on));
         // The state comes back from the player a moment later; the menus read it before then.
-        self.tab_mut().sync.looping = on;
+        self.video_mut().sync.looping = on;
         let ui = self.ui();
         let strings = ui.global::<Strings>();
         let note = if on {
@@ -60,38 +60,38 @@ impl App {
     }
 
     fn set_ab_loop(&mut self, ab: AbLoop) {
-        self.apply(PlayerCommand::SetAbLoop { a: ab.a, b: ab.b });
+        self.video_apply(PlayerCommand::SetAbLoop { a: ab.a, b: ab.b });
         // The state comes back from mpv a moment later; a second press before then must see this.
-        self.tab_mut().sync.ab = ab;
+        self.video_mut().sync.ab = ab;
     }
 
     /// Z and Shift+Z: the subtitles come earlier (negative) or later (positive) by one step.
     pub fn nudge_subtitle_delay(&mut self, by: f64) {
-        let now = self.tab().sync.delays.subtitle;
+        let now = self.video().sync.delays.subtitle;
         let next = stepped(now, by);
-        self.apply(PlayerCommand::AdjustSubtitleDelay(by));
-        self.tab_mut().sync.delays.subtitle = next;
+        self.video_apply(PlayerCommand::AdjustSubtitleDelay(by));
+        self.video_mut().sync.delays.subtitle = next;
         self.say_subtitle_delay(next);
     }
 
     pub fn reset_subtitle_delay(&mut self) {
-        self.apply(PlayerCommand::SetSubtitleDelay(0.0));
-        self.tab_mut().sync.delays.subtitle = 0.0;
+        self.video_apply(PlayerCommand::SetSubtitleDelay(0.0));
+        self.video_mut().sync.delays.subtitle = 0.0;
         self.say_subtitle_delay(0.0);
     }
 
     /// D and Shift+D: the sound comes earlier or later by one step.
     pub fn nudge_audio_delay(&mut self, by: f64) {
-        let now = self.tab().sync.delays.audio;
+        let now = self.video().sync.delays.audio;
         let next = stepped(now, by);
-        self.apply(PlayerCommand::AdjustAudioDelay(by));
-        self.tab_mut().sync.delays.audio = next;
+        self.video_apply(PlayerCommand::AdjustAudioDelay(by));
+        self.video_mut().sync.delays.audio = next;
         self.say_audio_delay(next);
     }
 
     pub fn reset_audio_delay(&mut self) {
-        self.apply(PlayerCommand::SetAudioDelay(0.0));
-        self.tab_mut().sync.delays.audio = 0.0;
+        self.video_apply(PlayerCommand::SetAudioDelay(0.0));
+        self.video_mut().sync.delays.audio = 0.0;
         self.say_audio_delay(0.0);
     }
 

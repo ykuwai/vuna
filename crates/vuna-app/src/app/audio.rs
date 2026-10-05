@@ -11,8 +11,7 @@ const SAVE_AFTER: Duration = Duration::from_millis(600);
 impl App {
     /// A command for the video in front, run for the person: if it moves the volume or mute, the
     /// new setting is remembered.
-    pub(super) fn remember_audio(&self, cmd: &PlayerCommand) {
-        let tab = self.tab();
+    pub(super) fn remember_audio(&self, tab: &Tab, cmd: &PlayerCommand) {
         let kept = audio_memory::raw();
         // The volume the memory holds does not lag behind a held key as a snapshot does; the
         // mute is the front video's, so a toggle undoes what the person sees.

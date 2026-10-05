@@ -11,48 +11,48 @@ impl App {
         let Some(lib) = self.library.clone() else {
             return;
         };
-        for tab in &mut self.tabs {
+        self.each_video_mut(|tab, _| {
             if tab.details_recorded || !tab.state_is_current() || tab.load_failed() {
-                continue;
+                return;
             }
             let (Some(id), Some(media)) = (&tab.media, &tab.state.media) else {
-                continue;
+                return;
             };
             let Some(duration) = media.duration.filter(|d| *d > 0.0) else {
-                continue;
+                return;
             };
             if media.path.as_os_str().is_empty() {
-                continue;
+                return;
             }
             if let Err(e) = lib.remember_details(id, &media.path, &media.title, Some(duration)) {
                 tracing::warn!("remember_details: {e}");
             }
             tab.details_recorded = true;
-        }
+        });
     }
 
-    /// Saves the position of every tab: always when `force`, otherwise every few seconds while
+    /// Saves the position of every player, those of the tabs and the overlay's: always when `force`, otherwise every few seconds while
     /// a tab plays (in the background too) and once when its playback pauses.
     pub fn save_position(&mut self, force: bool) {
         let Some(lib) = self.library.clone() else {
             return;
         };
-        for tab in self.tabs.iter_mut() {
+        self.each_video_mut(|tab, _| {
             let Some(id) = tab.media.clone() else {
-                continue;
+                return;
             };
             if !tab.state_is_current() || tab.load_failed() {
-                continue;
+                return;
             }
             let st = &tab.state;
             let Some(duration) = st.media.as_ref().and_then(|m| m.duration) else {
-                continue;
+                return;
             };
             let due = force
                 || (!st.paused && tab.last_saved.elapsed() >= SAVE_EVERY)
                 || (st.paused && !tab.saved_while_paused);
             if !due || st.position <= 0.0 {
-                continue;
+                return;
             }
             let position = if st.eof { duration } else { st.position };
             match lib.save_position(&id, position, Some(duration), !tab.session_started) {
@@ -72,13 +72,13 @@ impl App {
                 }
                 Err(e) => tracing::warn!("save_position: {e}"),
             }
-        }
+        });
     }
 
     /// "Create chapters from scene changes": scan the visible video in the background. Cuts are
     /// saved as scene bookmarks while they stream in. Once per video (D-039).
     pub fn detect_scenes(&mut self) {
-        let tab = self.tab();
+        let tab = self.video();
         let (Some(path), Some(_)) = (tab.path.clone(), tab.media.clone()) else {
             return;
         };
@@ -98,9 +98,9 @@ impl App {
                 return;
             }
         };
-        self.tab_mut().scenes_outcome = crate::tab::SceneOutcome::None;
-        self.tab_mut().scenes_made = None;
-        self.tab_mut().scenes = Some(crate::tab::SceneScan {
+        self.video_mut().scenes_outcome = crate::tab::SceneOutcome::None;
+        self.video_mut().scenes_made = None;
+        self.video_mut().scenes = Some(crate::tab::SceneScan {
             _detector: detector,
             events,
             cuts: Vec::new(),
@@ -174,7 +174,7 @@ impl App {
     /// What the chapter panel's scene button says while a scan runs ("" otherwise): how far it
     /// has read. No count: the chapters are decided and saved only once the file is read through.
     pub fn scene_status(&self, scanning_word: &str) -> String {
-        let tab = self.tab();
+        let tab = self.video();
         match crate::tab::scene_label(
             tab.scenes.as_ref().map(|s| s.progress),
             tab.scenes_outcome,
@@ -193,8 +193,8 @@ impl App {
     /// made, and the row of the chapter that is there is returned.
     pub fn add_chapter_at(&mut self, time: f64) -> Option<usize> {
         let lib = self.library.clone()?;
-        let id = self.tab().media.clone()?;
-        let markers = self.tab().markers();
+        let id = self.video().media.clone()?;
+        let markers = self.video().markers();
         let near = |a: f64, b: f64| (a - b).abs() < crate::tab::START_WINDOW;
         if time < crate::tab::START_WINDOW && markers.is_empty() {
             // No chapters yet: the first one is at 0:00 and the one asked for is a second one
@@ -212,7 +212,7 @@ impl App {
         }
         let bookmark = lib.add_bookmark(&id, time, None).ok()?;
         self.reload_bookmarks();
-        self.tab()
+        self.video()
             .markers()
             .iter()
             .position(|m| m.bookmark == Some(bookmark.id))
@@ -221,7 +221,7 @@ impl App {
     /// The panel's "add a chapter" button and the command palette: a chapter where the video is.
     /// The panel opens on the chapters with the new one ready to be named.
     pub fn add_chapter_here(&mut self) {
-        let time = self.tab().state.position;
+        let time = self.video().state.position;
         if let Some(row) = self.add_chapter_at(time) {
             self.edit_panel_row(crate::codes::PanelList::Chapters, row);
         }
@@ -231,7 +231,7 @@ impl App {
     /// row in the favorite scene list.
     pub fn add_favorite_scene_at(&mut self, time: f64) -> Option<usize> {
         let lib = self.library.clone()?;
-        let id = self.tab().media.clone()?;
+        let id = self.video().media.clone()?;
         let scene = match lib.add_favorite_scene(&id, time, None) {
             Ok(scene) => scene,
             Err(e) => {
@@ -240,7 +240,7 @@ impl App {
             }
         };
         self.reload_bookmarks();
-        self.tab()
+        self.video()
             .favorite_scenes
             .iter()
             .position(|f| f.id == scene.id)
@@ -250,7 +250,7 @@ impl App {
     /// one there already. Returns the time and whether it was marked.
     pub fn toggle_favorite_scene_here(&mut self) -> Option<(f64, bool)> {
         let lib = self.library.clone()?;
-        let time = self.tab().state.position;
+        let time = self.video().state.position;
         let existing = self
             .tab()
             .favorite_scenes
@@ -276,10 +276,10 @@ impl App {
 
     /// Ctrl+←/→: previous/next chapter. Favorite scenes are not chapters: they are skipped.
     pub fn jump_marker(&self, step: i32) {
-        let starts: Vec<f64> = self.tab().markers().iter().map(|m| m.time).collect();
-        let st = self.state();
+        let starts: Vec<f64> = self.video().markers().iter().map(|m| m.time).collect();
+        let st = self.video_state();
         let t = SeekTarget::Chapter(step).resolve(st.position, st.duration(), &starts);
-        self.apply(PlayerCommand::Seek(SeekTarget::Absolute(t)));
+        self.video_apply(PlayerCommand::Seek(SeekTarget::Absolute(t)));
     }
 
     /// Renames a chapter of the visible video (an empty title goes back to the default). `id` is
@@ -292,7 +292,7 @@ impl App {
         };
         let title = vuna_core::names::explicit_title(title);
         if id == IMPLICIT_START {
-            let (Some(media), Some(title)) = (self.tab().media.clone(), title) else {
+            let (Some(media), Some(title)) = (self.video().media.clone(), title) else {
                 return;
             };
             if let Err(e) = lib.add_bookmark(&media, 0.0, Some(title)) {
@@ -347,11 +347,11 @@ impl App {
         let Some(lib) = self.library.clone() else {
             return;
         };
-        let time = self.tab().state.position;
+        let time = self.video().state.position;
         let near = |m: &crate::tab::Marker| {
             m.bookmark != Some(id) && (m.time - time).abs() < crate::tab::START_WINDOW
         };
-        if time < crate::tab::START_WINDOW || self.tab().markers().iter().any(near) {
+        if time < crate::tab::START_WINDOW || self.video().markers().iter().any(near) {
             return;
         }
         if let Err(e) = lib.move_bookmark(id, time) {
@@ -366,7 +366,7 @@ impl App {
         let Some(lib) = self.library.clone() else {
             return;
         };
-        let tab = self.tab_mut();
+        let tab = self.video_mut();
         if let Some(id) = tab.media.clone() {
             tab.bookmarks = lib.bookmarks(&id).unwrap_or_default();
             tab.favorite_scenes = lib.favorite_scenes(&id).unwrap_or_default();

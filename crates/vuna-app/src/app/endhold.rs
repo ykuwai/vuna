@@ -102,10 +102,10 @@ impl App {
         if let Some(front) = self.overlay_video_front() {
             return Some(front);
         }
-        let st = self.state();
+        let st = self.video_state();
         Some(EndFront {
-            player: self.tab().player().cloned()?,
-            id: self.tab().id,
+            player: self.video().player().cloned()?,
+            id: self.video().id,
             position: st.position,
             duration: st.duration(),
             has_next: !self.queue.is_empty() || self.sibling_ends().1,
