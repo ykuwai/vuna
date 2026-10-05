@@ -1465,6 +1465,14 @@ msgid "Narrow down the results"
 msgstr "検索結果を絞り込む"
 
 msgctxt "FilterBar"
+msgid "Save as playlist"
+msgstr "プレイリストとして保存"
+
+msgctxt "FilterBar"
+msgid "Make a playlist of these videos"
+msgstr "この検索結果の動画でプレイリストを作ります"
+
+msgctxt "FilterBar"
 msgid "Sort"
 msgstr "並べ替え"
 
@@ -4996,3 +5004,7 @@ msgstr "プレイリストとして保存"
 msgctxt "ContextMenu"
 msgid "Don't suggest this"
 msgstr "これは提案しない"
+
+msgctxt "RecentSearches"
+msgid "Remove from recent searches"
+msgstr "検索履歴から削除"

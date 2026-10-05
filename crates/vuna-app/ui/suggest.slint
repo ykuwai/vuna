@@ -167,6 +167,8 @@ export component RecentSearches inherits PopupSurface {
     in property <int> selected;
     callback hover(int);
     callback pick(int);
+    // The x beside a row: that search alone is forgotten.
+    callback forget(int);
 
     height: col.preferred-height;
     BlockArea { }
@@ -198,7 +200,7 @@ export component RecentSearches inherits PopupSurface {
                     overflow: elide;
                 }
             }
-            NavTouch {
+            row-ta := NavTouch {
                 intent: true;
                 moved => {
                     root.hover(i);
@@ -208,6 +210,29 @@ export component RecentSearches inherits PopupSurface {
                 }
                 open-new => {
                     root.pick(i);
+                }
+            }
+            // Shown under the pointer; a click here forgets the search and does not run it.
+            Rectangle {
+                x: parent.width - self.width - 6px;
+                y: (parent.height - self.height) / 2;
+                width: 22px;
+                height: 22px;
+                border-radius: self.height / 2;
+                opacity: row-ta.has-hover || x-ta.has-hover ? 1 : 0;
+                background: x-ta.has-hover ? Theme.hover-strong : transparent;
+                Icon {
+                    source: Icons.close;
+                    size: 14px;
+                    colorize: Theme.text-muted;
+                }
+                x-ta := TouchArea {
+                    mouse-cursor: MouseCursor.pointer;
+                    accessible-role: button;
+                    accessible-label: @tr("Remove from recent searches");
+                    clicked => {
+                        root.forget(i);
+                    }
                 }
             }
         }

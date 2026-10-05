@@ -55,6 +55,7 @@ export global FilterState {
     callback toggle-folder(string);
     callback remove-group(int);                 // 0 length, 1 folders, 2 states, 3 favorite, 4 bookmarks, 5 added, 6 hide marked
     callback clear;
+    callback save-playlist;                     // the results become a playlist named after the search
     callback folder-query-edited;
     // A popover went away: the keys go back to the page.
     callback closed;
