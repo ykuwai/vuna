@@ -170,7 +170,7 @@ pub(super) fn wire(
                                 let weak = weak.clone();
                                 slint::Timer::single_shot(Duration::ZERO, move || {
                                     if let Some(ui) = weak.upgrade() {
-                                        ui.global::<crate::OverlayVideo>().set_frame(image);
+                                        ui.global::<crate::VideoView>().set_frame(image);
                                     }
                                 });
                             }

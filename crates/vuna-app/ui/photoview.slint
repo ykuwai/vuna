@@ -18,7 +18,7 @@ import { PhotoInfoPanel, PhotoInfoState } from "photoinfo.slint";
 import { SlideshowState, IntervalPlate, IntervalMenu } from "slideshow.slint";
 import { PhotoEditor, PhotoEditState } from "photoedit.slint";
 import { Features } from "features.slint";
-import { OverlayVideo } from "overlayvideo.slint";
+import { VideoView, VideoActions, VideoStage, VideoControls } from "videoview.slint";
 import { ControlBar } from "controlbar.slint";
 import { TransportPill } from "transport.slint";
 import { SettingsMenu } from "settings.slint";
@@ -197,7 +197,7 @@ component PhotoView inherits Rectangle {
     // The picture's scale about the middle of the viewer (the overlay grows it while fading in).
     in property <float> pic-scale: 1;
     // The pointer is over the arrows or the bar (it keeps them up).
-    out property <bool> hovered: bar-ta.has-hover || video-bar.hovered || OverlayVideo.settings-open || close-button.hovered || tab-button.hovered || interval-menu.hovered || tools.hovered;
+    out property <bool> hovered: bar-ta.has-hover || video-controls.hovered || VideoView.settings-open || close-button.hovered || tab-button.hovered || interval-menu.hovered || tools.hovered;
     callback focus-keys;
     // Right click on the viewer, in window coordinates.
     callback menu(length, length);
@@ -486,8 +486,8 @@ component PhotoView inherits Rectangle {
             clicked => {
                 root.focus-keys();
                 // A click outside an open menu only puts it away (the video tab's behavior).
-                if OverlayVideo.settings-open {
-                    OverlayVideo.settings-open = false;
+                if VideoView.settings-open {
+                    VideoView.settings-open = false;
                     return;
                 }
                 self.before-on-picture = self.last-on-picture;
@@ -506,8 +506,8 @@ component PhotoView inherits Rectangle {
                     let edge = root.zone-of(self.mouse-x);
                     if edge != 0 {
                         PhotoState.edge-click(edge, self.last-on-picture);
-                    } else if PhotoState.video && OverlayVideo.live {
-                        OverlayVideo.toggle-pause();
+                    } else if PhotoState.video && VideoView.live {
+                        VideoActions.toggle-pause();
                     }
                 }
             }
@@ -544,26 +544,18 @@ component PhotoView inherits Rectangle {
     }
 
     // ---- a video: its picture from mpv ----
-    if PhotoState.video && OverlayVideo.live && OverlayVideo.has-frame: Image {
+    VideoStage {
         x: 0;
         y: 0;
         width: parent.width;
         height: parent.height;
-        source: OverlayVideo.frame;
-        source-clip-width: min(OverlayVideo.frame.width, max(1, round(self.width / 1phx)));
-        source-clip-height: min(OverlayVideo.frame.height, max(1, round(self.height / 1phx)));
-        image-fit: fill;
-    }
-    if PhotoState.video && OverlayVideo.fail-kind != 0: VideoFailureCard {
-        x: 0;
-        y: 0;
-        width: parent.width;
-        height: parent.height;
-        kind: OverlayVideo.fail-kind;
-        file-name: OverlayVideo.fail-name;
+        shown: PhotoState.video;
+        drawn: PhotoState.video && VideoView.live && VideoView.has-frame;
+        frame: VideoView.frame;
+        clip-width: max(1, round(self.width / 1phx));
+        clip-height: max(1, round(self.height / 1phx));
         can-close: false;
-        reveal => {
-            OverlayVideo.reveal-failed();
+        focus-keys => {
             root.focus-keys();
         }
     }
@@ -975,120 +967,38 @@ component PhotoView inherits Rectangle {
         }
     }
 
-    // ---- a video's bar: the video tab's own controls, along the bottom like the photo's ----
-    video-bar := ControlBar {
-        visible: PhotoState.video && (root.chrome || self.opacity > 0);
+    // ---- a video's controls: the video tab's own, along the bottom like the photo's ----
+    video-controls := VideoControls {
         x: 0;
-        y: parent.height - self.height;
+        y: 0;
         width: parent.width;
+        height: parent.height;
+        active: PhotoState.video;
+        bar-visible: PhotoState.video && (root.chrome || self.bar-opacity > 0);
         controls-visible: root.chrome;
-        paused: OverlayVideo.paused;
         // The step goes to the next item of the sequence, a photo or a video.
-        has-prev: PhotoState.can-prev || OverlayVideo.prev-restarts;
-        prev-restarts: OverlayVideo.prev-restarts;
+        has-prev: PhotoState.can-prev || VideoView.prev-restarts;
         has-next: PhotoState.can-next;
-        progress: OverlayVideo.progress;
-        time-text: OverlayVideo.time-text;
-        chapter-title: OverlayVideo.chapter-title;
-        segments: OverlayVideo.segments;
-        favorite-marks: OverlayVideo.favorite-marks;
-        thumbnail: OverlayVideo.thumbnail;
-        thumbnail-ready: OverlayVideo.thumbnail-ready;
-        thumbnail-aspect: OverlayVideo.thumbnail-aspect;
-        volume: OverlayVideo.volume;
-        muted: OverlayVideo.muted;
-        has-subtitles: OverlayVideo.has-subtitles;
-        subtitles-on: OverlayVideo.subtitles-on;
         fullscreen: root.fullscreen;
-        autoplay: OverlayVideo.autoplay;
         slideshow-running: SlideshowState.phase != 0;
-        stop-slideshow => {
-            SlideshowState.menu-open = false;
-            SlideshowState.toggle();
-        }
         panel-open: PhotoState.panel-open;
-        panel-tab: OverlayVideo.panel-tab;
-        settings-open <=> OverlayVideo.settings-open;
-        settings-page <=> OverlayVideo.settings-page;
+        panel-tab: VideoView.panel-tab;
         focus-keys => {
             root.focus-keys();
         }
         // A click on the bar's own ground only puts a menu away.
         video-clicked => {
-            OverlayVideo.settings-open = false;
+            VideoView.settings-open = false;
         }
-        toggle-pause => {
-            OverlayVideo.toggle-pause();
-        }
-        prev-video => {
-            OverlayVideo.previous();
-        }
-        next-video => {
-            PhotoState.step(1);
-        }
-        toggle-mute => {
-            OverlayVideo.toggle-mute();
-        }
-        set-volume(v) => {
-            OverlayVideo.set-volume(v);
-        }
-        toggle-autoplay => {
-            OverlayVideo.toggle-autoplay();
-        }
-        toggle-subtitles => {
-            OverlayVideo.toggle-subtitles();
-        }
-        toggle-fullscreen => {
-            PhotoState.fullscreen();
+        stop-slideshow => {
+            SlideshowState.menu-open = false;
+            SlideshowState.toggle();
         }
         toggle-list(tab) => {
-            OverlayVideo.toggle-list(tab);
+            VideoActions.toggle-list(tab);
         }
         open-list(tab) => {
-            OverlayVideo.open-list(tab);
-        }
-        seek-hover(p) => {
-            OverlayVideo.seek-hover(p);
-        }
-        scrub-press(p) => {
-            OverlayVideo.scrub-press(p);
-        }
-        scrub(p) => {
-            OverlayVideo.scrub(p);
-        }
-        commit-seek(p) => {
-            OverlayVideo.commit-seek(p);
-        }
-        describe-position(p) => {
-            OverlayVideo.describe-position(p)
-        }
-        describe-favorite(i) => {
-            OverlayVideo.describe-favorite(i)
-        }
-        jump-favorite(i) => {
-            OverlayVideo.jump-favorite(i);
-        }
-    }
-    // The gear menu of the video tab (speed, audio, subtitles), over the bar.
-    SettingsMenu {
-        x: parent.width - self.width - 12px;
-        y: parent.height - self.height - 64px;
-        open: OverlayVideo.settings-open && PhotoState.video;
-        page <=> OverlayVideo.settings-page;
-        speed-value: OverlayVideo.speed-value;
-        audio-value: OverlayVideo.audio-value;
-        subtitle-value: OverlayVideo.subtitle-value;
-        speeds: OverlayVideo.speed-items;
-        audio-tracks: OverlayVideo.audio-items;
-        subtitle-tracks: OverlayVideo.subtitle-items;
-        loop-file: OverlayVideo.loop-file;
-        toggle-loop => {
-            OverlayVideo.toggle-loop();
-            root.focus-keys();
-        }
-        pick(page, index) => {
-            OverlayVideo.settings-pick(page, index);
-            root.focus-keys();
+            VideoActions.open-list(tab);
         }
     }
 
@@ -1109,7 +1019,7 @@ export component PhotoViewer inherits Rectangle {
     public function dismiss() {
         photo-panel.dismiss();
         SlideshowState.menu-open = false;
-        OverlayVideo.settings-open = false;
+        VideoView.settings-open = false;
     }
     in property <bool> chrome: true;
     in property <bool> cursor-hidden;
@@ -1181,7 +1091,7 @@ export component PhotoViewer inherits Rectangle {
     }
     // The list beside a video that plays here is the chapters, when its bar asked for them; the
     // up next list is the photo list (it holds the videos too).
-    property <bool> chapters-shown: PhotoState.panel-open && PhotoState.video && OverlayVideo.panel-tab == 1;
+    property <bool> chapters-shown: PhotoState.panel-open && PhotoState.video && VideoView.panel-tab == 1;
     photo-panel := PhotoPanel {
         visible: PhotoState.panel-open && !root.chapters-shown && !root.ghosting;
         x: root.width - self.width;
@@ -1268,9 +1178,9 @@ export component PhotoViewer inherits Rectangle {
         tab: 1;
         readonly: true;
         marks-view: 1;
-        chapters: OverlayVideo.chapters;
+        chapters: VideoView.chapters;
         pick(tab, index) => {
-            OverlayVideo.pick-chapter(index);
+            VideoActions.pick-chapter(index);
             root.focus-keys();
         }
         close => {

@@ -1,0 +1,301 @@
+// The video in front, whichever page holds it. A video is the next page of a tab: a video tab
+// shows it in the window, and a page (a folder, the photo viewer) shows one as a layer over
+// itself. Both are drawn from the same two globals and the same two parts, so they look and
+// behave alike and differ only in where they sit.
+//
+// What the player says (Rust, `view::publish_video`) goes into `VideoView`; what the user does
+// goes out through `VideoActions` (Rust, `window/videoactions.rs`).
+
+import { ControlBar } from "controlbar.slint";
+import { SettingsMenu, MenuItem } from "settings.slint";
+import { Segment } from "seekbar.slint";
+import { PanelItem } from "panelrow.slint";
+import { VideoFailureCard } from "videofailure.slint";
+import { AmbientGlow } from "ambient.slint";
+
+export global VideoView {
+    // The video of a page layer is being played (its picture is drawn once mpv has one).
+    in property <bool> live;
+    // mpv has a picture of it: the poster is put away.
+    in property <bool> has-frame;
+    // The picture of the page layer's video. A tab's picture is the window's `video-frame`.
+    in property <image> frame;
+    in property <bool> paused: true;
+    // The previous button would restart the video (it is past its first seconds).
+    in property <bool> prev-restarts;
+    // There is a video, or a page item, before and after this one.
+    in property <bool> has-prev;
+    in property <bool> has-next;
+    // 0..1
+    in property <float> progress;
+    in property <string> time-text;
+    in property <string> chapter-title;
+    in property <[Segment]> segments: [{ start: 0, end: 1 }];
+    // The favorite scenes on the seek bar, 0..1.
+    in property <[float]> favorite-marks;
+    // The A-B repeat on the seek bar, 0..1 (-1 not set).
+    in property <float> loop-a: -1;
+    in property <float> loop-b: -1;
+    in property <float> volume: 100;
+    in property <bool> muted;
+    in property <bool> has-subtitles;
+    in property <bool> subtitles-on;
+    // The next video follows when one ends (the setting).
+    in property <bool> autoplay: true;
+    in property <bool> loop-file;
+    // mpv could not open the video on screen: 0 no, else the kind (see `VideoFailureCard`).
+    in property <int> fail-kind;
+    in property <string> fail-name;
+    // The gear menu.
+    in-out property <bool> settings-open;
+    in-out property <int> settings-page;
+    in property <string> speed-value;
+    in property <string> audio-value;
+    in property <string> subtitle-value;
+    in property <[MenuItem]> speed-items;
+    in property <[MenuItem]> audio-items;
+    in property <[MenuItem]> subtitle-items;
+    // The list a page layer's video shows beside the picture: 0 what comes next (the viewer's list,
+    // photos and videos together), 1 the chapters. A video tab keeps its own, in its side panel.
+    in property <int> panel-tab;
+    in property <[PanelItem]> chapters;
+    // The seek bar's hover preview: the frame at the pointer (see `Tab::request_thumbnail`).
+    in property <image> thumbnail;
+    in property <bool> thumbnail-ready;
+    in property <float> thumbnail-aspect: 16 / 9;
+}
+
+export global VideoActions {
+    callback toggle-pause;
+    callback previous;
+    callback next;
+    callback toggle-mute;
+    callback set-volume(float);
+    callback toggle-autoplay;
+    callback toggle-subtitles;
+    callback toggle-loop;
+    callback toggle-fullscreen;
+    // The list buttons of a page layer's bar (a tab opens its own panel in Slint).
+    callback toggle-list(int);
+    callback open-list(int);
+    callback pick-chapter(int);
+    callback seek-hover(float);
+    callback scrub-press(float);
+    callback scrub(float);
+    callback commit-seek(float);
+    pure callback describe-position(float) -> string;
+    pure callback describe-favorite(int) -> string;
+    callback jump-favorite(int);
+    callback settings-pick(int, int);
+    callback reveal-failed;
+    callback close-failed;
+}
+
+// The picture of the video, the glow in its letterbox bars and the card of a video that would not
+// open. The host places it over the room the video has. Pointer events are the host's: a tab
+// plays and pauses on a click, a photo viewer also swipes and steps.
+export component VideoStage inherits Rectangle {
+    // A video is on screen here (the failure card may show).
+    in property <bool> shown: true;
+    // The picture is drawn (the window draws it underneath when it is not).
+    in property <bool> drawn: true;
+    in property <image> frame;
+    // The part of the frame that is the picture, in device pixels: it may be larger than the
+    // video (it is not made again on every step of a resize), mpv draws into its corner.
+    in property <int> clip-width;
+    in property <int> clip-height;
+    // The glow of ambient mode (see `AmbientGlow`); the page layer has none.
+    in property <bool> ambient: false;
+    in property <image> ambient-frame;
+    in property <float> ambient-aspect;
+    in property <bool> ambient-active;
+    // A card with a button to close the tab, as opposed to a layer that has none to close.
+    in property <bool> can-close: true;
+    callback focus-keys;
+
+    if root.drawn: Image {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: parent.height;
+        source: root.frame;
+        source-clip-width: min(root.frame.width, root.clip-width);
+        source-clip-height: min(root.frame.height, root.clip-height);
+        image-fit: fill;
+    }
+    // Over the black bars of the picture, under every control.
+    if root.ambient: AmbientGlow {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: parent.height;
+        frame: root.ambient-frame;
+        aspect: root.ambient-aspect;
+        active: root.ambient-active;
+    }
+    if root.shown && VideoView.fail-kind != 0: VideoFailureCard {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: parent.height;
+        kind: VideoView.fail-kind;
+        file-name: VideoView.fail-name;
+        can-close: root.can-close;
+        reveal => {
+            VideoActions.reveal-failed();
+            root.focus-keys();
+        }
+        close-tab => {
+            VideoActions.close-failed();
+        }
+    }
+}
+
+// The bar along the bottom of the video and the gear menu over it. The host gives it the room
+// the video has, and what differs between hosts goes in through the properties below: whether
+// the bar is up, the buttons that depend on where the video sits, and how the bar shrinks when
+// the room is small (see `ControlBar`).
+export component VideoControls inherits Rectangle {
+    // A video is on screen here (the gear menu may open).
+    in property <bool> active;
+    // The bar is part of the scene (it fades out as a whole when the controls are put away).
+    in property <bool> bar-visible;
+    in property <bool> controls-visible: true;
+    in property <bool> has-prev;
+    in property <bool> has-next;
+    in property <bool> fullscreen;
+    in property <bool> slideshow-running;
+    // The side panel is open, and the list it shows (0 up next, 1 chapters).
+    in property <bool> panel-open;
+    in property <int> panel-tab;
+    // Previous and next stay on a bar that is narrow, and the bar's height (a small window).
+    in property <bool> keep-skips: false;
+    in property <length> bar-height: 120px;
+    out property <bool> hovered: bar.hovered;
+    out property <bool> scrubbing: bar.scrubbing;
+    out property <float> bar-opacity: bar.opacity;
+    // Keys go back to the player after a click on a control.
+    callback focus-keys;
+    // A click on the bar's own ground: the host decides what it does to the video.
+    callback video-clicked;
+    callback toggle-list(int);
+    callback open-list(int);
+    callback stop-slideshow;
+
+    bar := ControlBar {
+        visible: root.bar-visible;
+        x: 0;
+        y: parent.height - self.height;
+        width: parent.width;
+        bar-height: root.bar-height;
+        keep-skips: root.keep-skips;
+        controls-visible: root.controls-visible;
+        paused: VideoView.paused;
+        has-prev: root.has-prev;
+        prev-restarts: VideoView.prev-restarts;
+        has-next: root.has-next;
+        progress: VideoView.progress;
+        time-text: VideoView.time-text;
+        chapter-title: VideoView.chapter-title;
+        segments: VideoView.segments;
+        favorite-marks: VideoView.favorite-marks;
+        loop-a: VideoView.loop-a;
+        loop-b: VideoView.loop-b;
+        thumbnail: VideoView.thumbnail;
+        thumbnail-ready: VideoView.thumbnail-ready;
+        thumbnail-aspect: VideoView.thumbnail-aspect;
+        volume: VideoView.volume;
+        muted: VideoView.muted;
+        has-subtitles: VideoView.has-subtitles;
+        subtitles-on: VideoView.subtitles-on;
+        fullscreen: root.fullscreen;
+        autoplay: VideoView.autoplay;
+        slideshow-running: root.slideshow-running;
+        panel-open: root.panel-open;
+        panel-tab: root.panel-tab;
+        settings-open <=> VideoView.settings-open;
+        settings-page <=> VideoView.settings-page;
+        focus-keys => {
+            root.focus-keys();
+        }
+        video-clicked => {
+            root.video-clicked();
+        }
+        stop-slideshow => {
+            root.stop-slideshow();
+        }
+        toggle-pause => {
+            VideoActions.toggle-pause();
+        }
+        prev-video => {
+            VideoActions.previous();
+        }
+        next-video => {
+            VideoActions.next();
+        }
+        toggle-mute => {
+            VideoActions.toggle-mute();
+        }
+        set-volume(v) => {
+            VideoActions.set-volume(v);
+        }
+        toggle-autoplay => {
+            VideoActions.toggle-autoplay();
+        }
+        toggle-subtitles => {
+            VideoActions.toggle-subtitles();
+        }
+        toggle-fullscreen => {
+            VideoActions.toggle-fullscreen();
+        }
+        toggle-list(tab) => {
+            root.toggle-list(tab);
+        }
+        open-list(tab) => {
+            root.open-list(tab);
+        }
+        seek-hover(p) => {
+            VideoActions.seek-hover(p);
+        }
+        scrub-press(p) => {
+            VideoActions.scrub-press(p);
+        }
+        scrub(p) => {
+            VideoActions.scrub(p);
+        }
+        commit-seek(p) => {
+            VideoActions.commit-seek(p);
+        }
+        describe-position(p) => {
+            VideoActions.describe-position(p)
+        }
+        describe-favorite(i) => {
+            VideoActions.describe-favorite(i)
+        }
+        jump-favorite(i) => {
+            VideoActions.jump-favorite(i);
+        }
+    }
+    // The gear menu (speed, audio, subtitles, loop), over the bar.
+    SettingsMenu {
+        x: parent.width - self.width - 12px;
+        y: parent.height - self.height - 64px;
+        open: VideoView.settings-open && root.active;
+        page <=> VideoView.settings-page;
+        speed-value: VideoView.speed-value;
+        audio-value: VideoView.audio-value;
+        subtitle-value: VideoView.subtitle-value;
+        speeds: VideoView.speed-items;
+        audio-tracks: VideoView.audio-items;
+        subtitle-tracks: VideoView.subtitle-items;
+        loop-file: VideoView.loop-file;
+        toggle-loop => {
+            VideoActions.toggle-loop();
+            root.focus-keys();
+        }
+        pick(page, index) => {
+            VideoActions.settings-pick(page, index);
+            root.focus-keys();
+        }
+    }
+}

@@ -2,7 +2,7 @@
 //! the buttons of its arrows and bar. Each one forwards to a method of `App` (`app/photo_view.rs`).
 
 use crate::app::App;
-use crate::{AppWindow, FileManager, OverlayVideo, PhotoInfoState, PhotoState, SlideshowState};
+use crate::{AppWindow, FileManager, PhotoInfoState, PhotoState, SlideshowState, VideoActions};
 use slint::ComponentHandle;
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -58,8 +58,8 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     ui.global::<FileManager>()
         .set_os(crate::file_manager::os_code());
 
-    // The video playing in the overlay.
-    let ov = ui.global::<OverlayVideo>();
+    // The video playing in the page layer.
+    let ov = ui.global::<VideoActions>();
     on_ref!(app, ov.on_toggle_pause, |a| a.overlay_video_toggle());
     on_ref!(app, ov.on_toggle_mute, |a| a.overlay_video_mute());
     on_ref!(app, ov.on_reveal_failed, |a| a
@@ -69,6 +69,8 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     on_ref!(app, ov.on_toggle_subtitles, |a| a
         .overlay_video_toggle_subtitles());
     on!(app, ov.on_previous, |a| a.overlay_video_previous());
+    on!(app, ov.on_next, |a| a.photo_step(1));
+    on!(app, ov.on_toggle_fullscreen, |a| a.toggle_fullscreen());
     on!(app, ov.on_toggle_loop, |a| a.overlay_video_toggle_loop());
     on!(app, ov.on_toggle_autoplay, |a| a
         .overlay_video_toggle_autoplay());

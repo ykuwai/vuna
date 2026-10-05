@@ -40,7 +40,9 @@ export component ControlBar inherits Rectangle {
     in property <int> panel-tab;
     in-out property <bool> settings-open;
     in-out property <int> settings-page;
-    // The video editor is open (phase E4).
+    // Previous and next stay on a bar that is narrow (a small window), and the bar's height.
+    in property <bool> keep-skips: false;
+    in property <length> bar-height: 120px;
     // The pointer is over the bar or one of its controls.
     out property <bool> hovered: controls-ta.has-hover || seek.active || volume.hovered;
     out property <bool> scrubbing: seek.scrubbing;
@@ -70,10 +72,10 @@ export component ControlBar inherits Rectangle {
 
     // Previous and next show from this width up; the 88px they add to the left group is taken off
     // the width the other thresholds below read, so they drop out exactly as they did before.
-    property <bool> skips: root.width >= 600px;
+    property <bool> skips: root.keep-skips || root.width >= 600px;
     property <length> room: root.skips ? root.width - 88px : root.width;
 
-    height: 120px;
+    height: root.bar-height;
     opacity: root.controls-visible ? 1 : 0;
     animate opacity { duration: root.controls-visible ? Theme.show : Theme.hide; easing: root.controls-visible ? Ease.decelerate : Ease.accelerate; }
 

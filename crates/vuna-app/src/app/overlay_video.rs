@@ -15,7 +15,7 @@ use super::*;
 use crate::codes::{PanelList, SettingsPage};
 use crate::keymap::{Action, Family, Scope};
 use crate::view;
-use crate::{OverlayVideo as VideoState, PhotoState, Strings};
+use crate::{PhotoState, Strings, VideoView as VideoState};
 use vuna_core::{PlayerCommand, PlayerState, SeekTarget, TrackKind};
 
 /// How long a video must stay on screen before it starts to play while the sequence is moving

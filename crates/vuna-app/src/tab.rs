@@ -46,7 +46,7 @@ pub struct Tab {
     thumbnailer: Option<(PathBuf, Thumbnailer)>,
     /// Latest requested thumbnail time (f64 bits); frames for older requests are dropped.
     wanted_thumb: Arc<AtomicU64>,
-    /// The seek bar's preview goes to the overlay's bar (the `OverlayVideo` global) and is made
+    /// The seek bar's preview goes to the overlay's bar (the `VideoView` global) and is made
     /// from the file mpv plays, not from the library's record of it (the overlay's player has
     /// none).
     pub thumbs_to_overlay: bool,
@@ -666,7 +666,7 @@ impl Tab {
             let _ = slint::invoke_from_event_loop(move || {
                 let Some(ui) = weak.upgrade() else { return };
                 if overlay {
-                    let st = slint::ComponentHandle::global::<crate::OverlayVideo>(&ui);
+                    let st = slint::ComponentHandle::global::<crate::VideoView>(&ui);
                     st.set_thumbnail(Image::from_rgba8(buffer));
                     st.set_thumbnail_aspect(aspect);
                     st.set_thumbnail_ready(true);
