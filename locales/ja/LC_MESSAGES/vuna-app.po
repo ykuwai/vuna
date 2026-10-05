@@ -232,10 +232,6 @@ msgctxt "ContextMenu"
 msgid "Add a chapter here"
 msgstr "ここにチャプターを追加"
 
-msgctxt "ContextMenu"
-msgid "Copy the time"
-msgstr "再生位置をコピー"
-
 msgctxt "CopyButton"
 msgid "Copy"
 msgstr "コピー"
@@ -3878,10 +3874,6 @@ msgstr "編集"
 msgctxt "VideoCornerPill"
 msgid "Close the editor"
 msgstr "編集を閉じる"
-
-msgctxt "ContextMenu"
-msgid "Edit this video"
-msgstr "この動画を編集"
 
 msgctxt "ShortcutState"
 msgid "Video editor"

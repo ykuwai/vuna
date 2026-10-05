@@ -94,6 +94,31 @@ const SKIP_STREAK: Duration = Duration::from_millis(1200);
 /// How often the position is saved while playing.
 const SAVE_EVERY: Duration = Duration::from_secs(5);
 
+/// Where the player in front lives.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Slot {
+    /// `tabs[i]`.
+    Tab(usize),
+    /// The video playing over a page.
+    Overlay,
+}
+
+/// What holds a player.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum HostKind {
+    Strip,
+    Overlay,
+}
+
+/// The slot in front: the overlay's while it plays a video, else the active tab's.
+fn front_of(overlay_live: bool, active: usize, tabs: usize) -> Option<Slot> {
+    if overlay_live {
+        Some(Slot::Overlay)
+    } else {
+        (active < tabs).then_some(Slot::Tab(active))
+    }
+}
+
 /// One window's state (D-062): its tabs, its side panel, its queue. What all windows share
 /// (the library, the settings, tab ids, the MCP status) comes from `windows::Shared`.
 pub struct App {
@@ -487,6 +512,51 @@ impl App {
 
     pub fn tab(&self) -> &Tab {
         &self.tabs[self.active]
+    }
+
+    /// Which player is in front: the overlay's while it plays a video, else the active tab's.
+    /// Nothing about the home page is considered here; `has_media` says whether a tab's video
+    /// is the one on screen.
+    #[allow(dead_code)] // the callers move over from `tab()` one by one
+    pub fn front_slot(&self) -> Option<Slot> {
+        front_of(self.overlay_video_live(), self.active, self.tabs.len())
+    }
+
+    /// The player in front, wherever it lives.
+    #[allow(dead_code)]
+    pub fn front_video(&self) -> Option<&Tab> {
+        match self.front_slot()? {
+            Slot::Tab(i) => self.tabs.get(i),
+            Slot::Overlay => self.overlay_video.as_ref().map(|ov| &ov.tab),
+        }
+    }
+
+    #[allow(dead_code)]
+    pub fn front_video_mut(&mut self) -> Option<&mut Tab> {
+        match self.front_slot()? {
+            Slot::Tab(i) => self.tabs.get_mut(i),
+            Slot::Overlay => self.overlay_video.as_mut().map(|ov| &mut ov.tab),
+        }
+    }
+
+    /// The player with this id, in the strip or in the overlay.
+    #[allow(dead_code)]
+    pub fn video_by_id(&self, id: TabId) -> Option<&Tab> {
+        self.tabs
+            .iter()
+            .chain(self.overlay_video.as_ref().map(|ov| &ov.tab))
+            .find(|t| t.id == id)
+    }
+
+    /// Every player, those of the strip first, then the overlay's if it has one.
+    #[allow(dead_code)]
+    fn each_video_mut(&mut self, mut f: impl FnMut(&mut Tab, HostKind)) {
+        for tab in &mut self.tabs {
+            f(tab, HostKind::Strip);
+        }
+        if let Some(ov) = &mut self.overlay_video {
+            f(&mut ov.tab, HostKind::Overlay);
+        }
     }
 
     /// A video tab is in front, so the controls and the player's keys apply.
@@ -1012,4 +1082,24 @@ pub fn has_extension(path: &Path, list: &[&str]) -> bool {
     path.extension()
         .and_then(|e| e.to_str())
         .is_some_and(|e| list.iter().any(|x| x.eq_ignore_ascii_case(e)))
+}
+
+#[cfg(test)]
+mod front_tests {
+    use super::*;
+
+    #[test]
+    fn without_an_overlay_video_the_active_tab_is_in_front() {
+        for active in 0..3 {
+            assert_eq!(front_of(false, active, 3), Some(Slot::Tab(active)));
+        }
+        assert_eq!(front_of(false, 0, 0), None);
+    }
+
+    #[test]
+    fn an_overlay_video_is_in_front_of_any_tab() {
+        for active in 0..3 {
+            assert_eq!(front_of(true, active, 3), Some(Slot::Overlay));
+        }
+    }
 }

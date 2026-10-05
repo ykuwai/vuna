@@ -1,6 +1,7 @@
 //! What was right-clicked and which rows the menu shows for it.
 
 use super::photo::Surface;
+use super::video::{VideoMenuCtx, video_menu_items};
 use super::{MenuAction, MenuKind};
 use crate::ContextItem;
 use crate::app::App;
@@ -411,11 +412,16 @@ impl App {
     /// "Not interested" or its undo, in a group of its own at the end: rarely wanted, never
     /// in the way (D-034).
     fn not_interested_item(&self, path: &std::path::Path) -> ContextItem {
-        after_line(if self.is_not_interested(path) {
+        after_line(self.not_interested_action(path))
+    }
+
+    /// "Not interested" or its undo, as the video stands.
+    fn not_interested_action(&self, path: &std::path::Path) -> MenuAction {
+        if self.is_not_interested(path) {
             MenuAction::Interested
         } else {
             MenuAction::NotInterested
-        })
+        }
     }
 
     /// Anything is playing (or paused) in a tab, so a queue makes sense.
@@ -644,44 +650,14 @@ impl App {
     /// The video being played, at the moment that was right-clicked.
     fn playing_video_items(&self, time: f64, path: Option<PathBuf>) -> Vec<ContextItem> {
         let Some(path) = path else { return Vec::new() };
-        let at = Clock(time).to_string();
-        let mut items = vec![
-            ContextItem {
-                checked: self.tab().sync.looping,
-                ..item(MenuAction::Loop)
-            },
-            after_line(MenuAction::Thumbnail),
-            hinted(MenuAction::Chapter, at.clone()),
-            hinted(MenuAction::FavoriteScene, at.clone()),
-            hinted(MenuAction::CopyTime, at),
-            hinted(
-                MenuAction::CopyFrame,
-                crate::keymap::key_label_compact(crate::keymap::Action::CopyFrame),
-            ),
-            hinted(
-                MenuAction::SaveFrame,
-                crate::keymap::key_label_compact(crate::keymap::Action::SaveFrame),
-            ),
-            after_line(self.favorite_action(&path)),
-            after_line(MenuAction::RenameFile),
-            hinted(
-                MenuAction::CopyPath,
-                crate::keymap::key_label_compact(crate::keymap::Action::CopyPath),
-            ),
-            item(MenuAction::Reveal),
-            self.not_interested_item(&path),
-        ];
-        // The video editor (phase E4), after the copies.
-        if crate::edit_host::video_edit_available() && !self.video_editing() {
-            items.insert(
-                5,
-                hinted(
-                    MenuAction::EditVideo,
-                    crate::keymap::key_label_compact(crate::keymap::Action::EditToggle),
-                ),
-            );
-        }
-        items
+        video_menu_items(&VideoMenuCtx {
+            overlay: false,
+            looping: self.tab().sync.looping,
+            favorite: self.favorite_action(&path),
+            not_interested: self.not_interested_action(&path),
+            copies: crate::dupes::copies_of(&path),
+            time,
+        })
     }
 
     /// The video editor's strip: what the parts and the playhead allow. The rows read the state

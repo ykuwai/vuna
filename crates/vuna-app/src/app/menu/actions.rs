@@ -14,7 +14,7 @@ use crate::windows;
 use crate::{ContextItem, Strings};
 use slint::ComponentHandle;
 use std::time::Duration;
-use vuna_core::{Clock, MediaId, PlayerCommand, SeekTarget};
+use vuna_core::{MediaId, PlayerCommand, SeekTarget};
 
 impl App {
     /// Text typed into the menu (Enter).
@@ -366,7 +366,6 @@ impl App {
             (MenuAction::Loop, Target::Video { .. }) => self.toggle_loop(),
             (MenuAction::CopyFrame, Target::Video { .. }) => self.copy_frame(),
             (MenuAction::SaveFrame, Target::Video { .. }) => self.save_frame(),
-            (MenuAction::EditVideo, Target::Video { .. }) => self.video_edit_toggle(),
             (act, Target::EditStrip) => {
                 use crate::edit_host::EditKey;
                 let key = match act {
@@ -384,14 +383,6 @@ impl App {
                     _ => return,
                 };
                 self.video_edit_key(key);
-            }
-            (MenuAction::CopyTime, Target::Video { time, .. }) => {
-                let name = self
-                    .current_path()
-                    .map(|p| crate::folder::file_name(&p))
-                    .unwrap_or_default();
-                let text = format!("{name} {}", Clock(*time));
-                self.copy_text(text, strings.get_copied());
             }
             (MenuAction::CloseTab, Target::BrowseTab(id)) => self.close_by_id(*id),
             (MenuAction::NewTab, _) => self.new_browse_tab(),

@@ -21,3 +21,5 @@ The photo editor's icons are drawn by hand in the same style and licence: `crop.
 `movie-edit.svg` is Material Symbols Rounded 400 (`movie_edit`) from the same package. It is the video editor's entry (the button at the top right of a video and the "Edit" menu entry); `cut.svg` stays for the split tool inside the editor.
 
 `repeat.svg` (the loop toggle of the right-click menu and the palette) is drawn by hand in the same style and licence: two arrows chasing each other round a rounded frame.
+
+`account-tree.svg` (the right-click menu's "copy path": a tree of boxes for the folder hierarchy) and `text-fields.svg` ("copy the file name") are Material Symbols Rounded 400 (`account_tree`, `text_fields`) from the same package. The clipboard icon `content-copy.svg` is kept for copying an image only.

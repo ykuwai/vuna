@@ -6,6 +6,7 @@ use crate::codes::named_enum;
 mod actions;
 mod photo;
 mod target;
+mod video;
 
 pub(super) use actions::{remember_path, remember_photo_path};
 pub(super) use target::file_stem;
@@ -80,8 +81,6 @@ named_enum! {
         Loop = "loop",
         CopyFrame = "copy-frame",
         SaveFrame = "save-frame",
-        CopyTime = "copy-time",
-        EditVideo = "edit-video",
         EditSplit = "edit-split",
         EditUse = "edit-use",
         EditSkip = "edit-skip",

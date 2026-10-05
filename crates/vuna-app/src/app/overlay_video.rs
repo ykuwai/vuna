@@ -33,7 +33,7 @@ const KEEP_SECS: f64 = 3.0;
 
 /// The player of the overlay's videos.
 pub(super) struct OverlayVideo {
-    tab: Tab,
+    pub(super) tab: Tab,
     /// The file mpv was asked to play.
     playing: Option<PathBuf>,
     /// The video on screen and since when.

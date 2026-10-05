@@ -180,10 +180,8 @@ export component ContextMenu inherits Rectangle {
         if action == "thumbnail" { return @tr("Use this moment as the thumbnail"); }
         if action == "chapter" { return @tr("Add a chapter here"); }
         if action == "favorite-scene" { return @tr("Add a favorite scene here"); }
-        if action == "copy-time" { return @tr("Copy the time"); }
         if action == "copy-frame" { return @tr("Copy this scene as an image"); }
         if action == "save-frame" { return @tr("Save this scene as an image"); }
-        if action == "edit-video" { return @tr("Edit this video"); }
         if action == "edit-split" { return @tr("Split here"); }
         if action == "edit-use" { return @tr("Use this part"); }
         if action == "edit-skip" { return @tr("Do not use this part"); }
@@ -273,9 +271,11 @@ export component ContextMenu inherits Rectangle {
         if action == "chapter" { return Icons.bookmark; }
         if action == "favorite-scene" { return Icons.star-outline; }
         if action == "move-chapter" { return Icons.playhead; }
-        if action == "copy-time" || action == "copy-path" || action == "copy-frame" || action == "copy-image" || action == "copy-name" { return Icons.copy; }
+        // The clipboard stands for copying an image only; the rest of the copies show what they copy.
+        if action == "copy-frame" || action == "copy-image" { return Icons.copy; }
+        if action == "copy-path" { return Icons.account-tree; }
+        if action == "copy-name" { return Icons.text-fields; }
         if action == "open-photo" { return Icons.image; }
-        if action == "edit-video" { return Icons.edit-video; }
         if action == "edit-split" { return Icons.cut; }
         if action == "edit-use" { return Icons.check; }
         if action == "edit-skip" { return Icons.close; }
