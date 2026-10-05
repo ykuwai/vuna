@@ -230,6 +230,7 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
         }
     });
     on!(app, ui.on_detect_scenes, |a| a.detect_scenes());
+    on!(app, ui.on_panel_marks_view_changed, |a| a.sync());
     on!(app, ui.on_new_tab, |a| a.new_browse_tab());
     let a = app.clone();
     ui.on_panel_pick(move |tab, index| {

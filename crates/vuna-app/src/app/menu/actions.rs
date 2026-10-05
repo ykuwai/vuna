@@ -8,6 +8,7 @@ use crate::app::App;
 use crate::app::rename_edit::{Route, route};
 use crate::codes::{PanelList, Section, idx};
 use crate::home::Page;
+use crate::marks::{self, MarkKind, MarksView};
 use crate::sync::MutexExt;
 use crate::windows;
 use crate::{ContextItem, Strings};
@@ -641,9 +642,34 @@ impl App {
     }
 
     /// Opens the side panel on `list` (the folder or the chapters) with `row` in rename mode.
+    /// For the chapters and the favorite scenes, `row` is the number in their own list; they
+    /// share one panel list, which shows both if it was leaving out the kind asked for.
     pub fn edit_panel_row(&self, list: PanelList, row: usize) {
         let ui = self.ui();
-        ui.set_panel_tab(list.to_i32());
+        let (tab, row) = match list {
+            PanelList::Chapters | PanelList::FavoriteScenes => {
+                let kind = if list == PanelList::Chapters {
+                    MarkKind::Chapter
+                } else {
+                    MarkKind::Favorite
+                };
+                let chapters: Vec<f64> = self.tab().markers().iter().map(|m| m.time).collect();
+                let scenes: Vec<f64> = self.tab().favorite_scenes.iter().map(|f| f.time).collect();
+                let mut view = MarksView::from_i32(ui.get_panel_marks_view());
+                let mut rows = marks::rows(&chapters, &scenes, view);
+                if marks::position(&rows, kind, row).is_none() {
+                    view = MarksView::All;
+                    ui.set_panel_marks_view(view.to_i32());
+                    rows = marks::rows(&chapters, &scenes, view);
+                }
+                (
+                    PanelList::Chapters,
+                    marks::position(&rows, kind, row).unwrap_or(row),
+                )
+            }
+            _ => (list, row),
+        };
+        ui.set_panel_tab(tab.to_i32());
         ui.set_panel_open(true);
         ui.set_panel_edit_index(row as i32);
         // Back to "none" so the next request triggers again.

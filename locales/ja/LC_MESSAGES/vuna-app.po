@@ -4874,3 +4874,11 @@ msgstr "{} が見つかりません"
 msgctxt "Strings"
 msgid "Files on a removable drive are not moved to the trash"
 msgstr "取り外せるドライブ上のファイルはゴミ箱へ送りません"
+
+msgctxt "SidePanel"
+msgid "All"
+msgstr "すべて"
+
+msgctxt "SidePanel"
+msgid "This video has no chapters or favorite scenes"
+msgstr "この動画にはチャプターもお気に入りシーンもありません"

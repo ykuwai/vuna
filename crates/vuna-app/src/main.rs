@@ -26,6 +26,7 @@ mod home;
 mod instance;
 mod keymap;
 mod keys;
+mod marks;
 mod mcp_host;
 mod menubar;
 mod photo;
