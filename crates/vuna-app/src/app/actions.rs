@@ -26,7 +26,7 @@ impl App {
     pub fn flash_pause_toggle(&self) {
         let ui = self.ui();
         let icons = ui.global::<Icons>();
-        let was_paused = self.state().paused || self.state().eof;
+        let was_paused = self.video_state().paused || self.video_state().eof;
         self.flash(
             if was_paused {
                 icons.get_play()
@@ -40,11 +40,11 @@ impl App {
     /// `k` / Space: play or pause, with the bezel icon.
     pub fn toggle_pause_with_bezel(&mut self) {
         self.flash_pause_toggle();
-        self.apply(PlayerCommand::TogglePause);
+        self.video_apply(PlayerCommand::TogglePause);
     }
 
     pub fn seek_to(&self, target: SeekTarget) {
-        self.apply(PlayerCommand::Seek(target));
+        self.video_apply(PlayerCommand::Seek(target));
     }
 
     /// Seeks by `secs` (negative goes back) and counts the skip up in the cue at the video's
@@ -70,14 +70,14 @@ impl App {
 
     /// `<` and `>`: one speed step slower or faster, with the bezel showing the new speed.
     pub fn step_speed_with_bezel(&mut self, faster: bool) {
-        let next = vuna_core::command::step_speed(self.state().speed, faster);
-        self.apply(PlayerCommand::StepSpeed { faster });
+        let next = vuna_core::command::step_speed(self.video_state().speed, faster);
+        self.video_apply(PlayerCommand::StepSpeed { faster });
         let ui = self.ui();
         self.flash(ui.global::<Icons>().get_speed(), format!("{next}x"));
     }
 
     pub fn normal_speed_with_bezel(&mut self) {
-        self.apply(PlayerCommand::SetSpeed(1.0));
+        self.video_apply(PlayerCommand::SetSpeed(1.0));
         let ui = self.ui();
         self.flash(ui.global::<Icons>().get_speed(), "1x");
     }
@@ -85,8 +85,8 @@ impl App {
     /// The arrow keys up and down: the volume moves by `delta` percent, and the bezel shows
     /// where it went.
     pub fn change_volume_with_bezel(&mut self, delta: f64) {
-        let v = (self.state().volume + delta).clamp(0.0, 100.0);
-        self.apply(PlayerCommand::AdjustVolume(delta));
+        let v = (self.video_state().volume + delta).clamp(0.0, 100.0);
+        self.video_apply(PlayerCommand::AdjustVolume(delta));
         let ui = self.ui();
         let icons = ui.global::<Icons>();
         let icon = if v <= 0.0 {
@@ -101,8 +101,8 @@ impl App {
 
     /// `m`: mute or unmute, with the bezel.
     pub fn toggle_mute_with_bezel(&mut self) {
-        let muting = !self.state().muted;
-        self.apply(PlayerCommand::ToggleMute);
+        let muting = !self.video_state().muted;
+        self.video_apply(PlayerCommand::ToggleMute);
         let ui = self.ui();
         let icons = ui.global::<Icons>();
         if muting {
@@ -110,7 +110,7 @@ impl App {
         } else {
             self.flash(
                 icons.get_volume_up(),
-                format!("{:.0}%", self.state().volume),
+                format!("{:.0}%", self.video_state().volume),
             );
         }
     }
@@ -120,13 +120,18 @@ impl App {
         let ui = self.ui();
         let icons = ui.global::<Icons>();
         let strings = ui.global::<Strings>();
-        if self.state().tracks_of(TrackKind::Subtitle).next().is_none() {
+        if self
+            .video_state()
+            .tracks_of(TrackKind::Subtitle)
+            .next()
+            .is_none()
+        {
             self.flash(icons.get_cc_off(), strings.get_no_subtitles());
             return;
         }
-        let on =
-            self.state().selected(TrackKind::Subtitle).is_some() && self.state().subtitle_visible;
-        self.apply(PlayerCommand::ToggleSubtitle);
+        let on = self.video_state().selected(TrackKind::Subtitle).is_some()
+            && self.video_state().subtitle_visible;
+        self.video_apply(PlayerCommand::ToggleSubtitle);
         if on {
             self.flash(icons.get_cc_off(), strings.get_subtitles_off());
         } else {
@@ -136,14 +141,14 @@ impl App {
 
     /// Shift+C: the next subtitle track.
     pub fn cycle_subtitle_with_bezel(&mut self) {
-        self.apply(PlayerCommand::CycleSubtitle);
+        self.video_apply(PlayerCommand::CycleSubtitle);
         let ui = self.ui();
         self.flash(ui.global::<Icons>().get_subtitles(), "");
     }
 
     /// `a`: the next audio track.
     pub fn cycle_audio_with_bezel(&mut self) {
-        self.apply(PlayerCommand::CycleAudio);
+        self.video_apply(PlayerCommand::CycleAudio);
         let ui = self.ui();
         self.flash(
             ui.global::<Icons>().get_volume_up(),
@@ -179,7 +184,19 @@ impl App {
 
     /// Ctrl+Shift+C: the playing file's path on the clipboard.
     pub fn copy_current_path(&self) {
-        if let Some(path) = self.current_path().filter(|_| self.has_media()) {
+        if !crate::keys::ctx_of(self).has_media {
+            return;
+        }
+        let video = self.video();
+        let path = video.path.clone().or_else(|| {
+            video
+                .state
+                .media
+                .as_ref()
+                .map(|m| m.path.clone())
+                .filter(|p| !p.as_os_str().is_empty())
+        });
+        if let Some(path) = path {
             self.copy_path(&path);
         }
     }

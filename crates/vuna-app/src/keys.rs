@@ -70,15 +70,6 @@ fn handle_key(app: &mut App, text: &str, ctrl: bool, shift: bool, alt: bool, met
     }
     let ui = app.ui();
     let palette_open = ui.global::<PaletteState>().get_open();
-    // A video playing in the overlay takes the keys of a video tab that apply to it.
-    if !palette_open
-        && app.overlay_video_live()
-        && let Some(key) = modal_chord(text, ctrl, shift, alt, meta)
-            .and_then(|(_, actions)| crate::app::video_key(&actions))
-        && app.overlay_video_run(key)
-    {
-        return true;
-    }
     let ctx = context(app, text, ctrl, shift, alt, meta);
     let class =
         keymap::with(|map| keymap::classify(map, text, ctrl, shift, alt, meta, &ctx, palette_open));
@@ -231,8 +222,9 @@ fn context(app: &App, text: &str, ctrl: bool, shift: bool, alt: bool, meta: bool
 }
 
 /// What is in front, as the keys, the palette and the menus all read it. A video playing in the
-/// overlay counts as the video in front, as a video tab does; `folder_up` is left for the key
-/// path, which looks for a folder above only when the key could go there.
+/// viewer over a page counts as the video in front, as a video tab does, and the viewer's
+/// sequence is there for the keys that go to the next and the previous item; `folder_up` is left
+/// for the key path, which looks for a folder above only when the key could go there.
 pub fn ctx_of(app: &App) -> Ctx {
     ctx_from(Front {
         overlay_video: app.overlay_video_live(),
@@ -256,8 +248,11 @@ struct Front {
 fn ctx_from(f: Front) -> Ctx {
     Ctx {
         has_media: f.overlay_video || (f.tab_video && !f.viewer),
-        photo: f.viewer,
+        // A video in the viewer is the video's, not the photo's: Space pauses it.
+        photo: f.viewer && !f.overlay_video,
+        sequence: f.viewer,
         showing_home: f.page,
+        page_history: f.page,
         folder_up: false,
         editing: f.editing,
     }
@@ -529,7 +524,7 @@ fn perform(app: &mut App, action: Action) {
     }
     if matches!(
         action.scope(),
-        Scope::Video | Scope::Photo | Scope::Viewer | Scope::Edit
+        Scope::Video | Scope::Photo | Scope::Sequence | Scope::Viewer | Scope::Edit
     ) {
         app.last_input = Input::Keyboard;
         app.poke();
@@ -634,12 +629,26 @@ mod tests {
 
     #[test]
     fn a_video_in_the_overlay_is_the_video_in_front() {
-        // Over a video tab, over a photo tab and over a page alike.
+        // Over a video tab, over a photo tab and over a page alike: it is a video that has a
+        // sequence, and not a photo.
         for tab_video in [true, false] {
             let ctx = front(true, tab_video, true);
-            assert!(ctx.has_media && ctx.photo);
+            assert!(ctx.has_media && !ctx.photo && ctx.sequence);
             assert!(Action::PlayPause.applies(&ctx) && Action::LoopToggle.applies(&ctx));
+            assert!(Action::PhotoNext.applies(&ctx) && !Action::PhotoZoomIn.applies(&ctx));
         }
+    }
+
+    #[test]
+    fn only_a_viewer_has_a_sequence() {
+        assert!(
+            !front(false, true, false).sequence,
+            "a video tab on its own has none"
+        );
+        assert!(!front(false, false, false).sequence);
+        assert!(front(false, true, true).sequence, "a photo tab");
+        assert!(front(false, false, true).sequence, "the viewer over a page");
+        assert!(!Action::PhotoNext.applies(&front(false, true, false)));
     }
 
     #[test]

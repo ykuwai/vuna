@@ -310,14 +310,18 @@ mod tests {
     const BROWSE: Ctx = Ctx {
         has_media: false,
         photo: false,
+        sequence: false,
         showing_home: true,
+        page_history: true,
         folder_up: false,
         editing: false,
     };
     const VIDEO: Ctx = Ctx {
         has_media: true,
         photo: false,
+        sequence: false,
         showing_home: false,
+        page_history: false,
         folder_up: false,
         editing: false,
     };

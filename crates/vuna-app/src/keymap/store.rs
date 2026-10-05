@@ -12,7 +12,7 @@
 //! turns the action off. Actions and entries this version does not know are kept as they are
 //! and written back, so a newer or hand-edited file survives a round trip.
 
-use super::action::{Action, Ctx, Family, Row, Scope};
+use super::action::{Action, Ctx, Family, Row};
 use super::chord::{Key, KeyChord, Mods};
 use serde_json::{Map, Value};
 use std::collections::{BTreeMap, HashMap};
@@ -174,17 +174,15 @@ impl Keymap {
             let chords = self.compute(*a);
             self.by_action.insert(*a, chords);
         }
-        // Candidates in the order they are tried: what works anywhere or on pages first, then
-        // the player's, then by position in the list.
-        for pass in [false, true] {
-            for a in Action::ALL {
-                if (a.scope() == Scope::Video) != pass {
-                    continue;
-                }
-                for c in &self.by_action[a] {
-                    self.by_chord.entry(*c).or_default().push(*a);
-                }
+        // Candidates in the order they are tried: by `Scope::priority`, then by position in the
+        // list.
+        for a in Action::ALL {
+            for c in &self.by_action[a] {
+                self.by_chord.entry(*c).or_default().push(*a);
             }
+        }
+        for candidates in self.by_chord.values_mut() {
+            candidates.sort_by_key(|a| a.scope().priority());
         }
     }
 
@@ -207,7 +205,9 @@ impl Keymap {
         self.by_chord.get(chord).map_or(&[], Vec::as_slice)
     }
 
-    /// The action this key runs with `ctx` in front: the first candidate that applies.
+    /// The action this key runs with `ctx` in front: the first candidate that applies, the
+    /// page's, the photo's and the global ones before a video's and a video's before the
+    /// sequence's (`Scope::priority`).
     pub fn resolve(&self, chord: &KeyChord, ctx: &Ctx) -> Option<Action> {
         self.lookup(chord).iter().copied().find(|a| a.applies(ctx))
     }
@@ -396,14 +396,18 @@ mod tests {
     const PLAYING: Ctx = Ctx {
         has_media: true,
         photo: false,
+        sequence: false,
         showing_home: false,
+        page_history: false,
         folder_up: false,
         editing: false,
     };
     const PAGE: Ctx = Ctx {
         has_media: false,
         photo: false,
+        sequence: false,
         showing_home: true,
+        page_history: true,
         folder_up: false,
         editing: false,
     };

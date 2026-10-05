@@ -293,10 +293,17 @@ impl App {
         }
     }
 
-    fn slot_tab(&self, slot: Slot) -> Option<&Tab> {
+    fn mcp_slot_tab(&self, slot: Slot) -> Option<&Tab> {
         match slot {
             Slot::Tab(i) => self.tabs.get(i),
             Slot::Overlay => self.front_video(),
+        }
+    }
+
+    fn mcp_slot_tab_mut(&mut self, slot: Slot) -> Option<&mut Tab> {
+        match slot {
+            Slot::Tab(i) => self.tabs.get_mut(i),
+            Slot::Overlay => self.front_video_mut(),
         }
     }
 
@@ -384,7 +391,7 @@ impl App {
             }
             Slot::Overlay => {
                 let video = self
-                    .slot_tab(slot)
+                    .mcp_slot_tab(slot)
                     .ok_or("no video is open; use `open` first")?;
                 match cmd {
                     PlayerCommand::Seek(SeekTarget::Chapter(n)) => {
@@ -403,7 +410,7 @@ impl App {
 
     pub fn mcp_bookmarks(&self, tab: Option<TabId>) -> Result<Vec<Bookmark>, String> {
         let slot = self.mcp_slot(tab)?;
-        let video = self.slot_tab(slot).ok_or("no video is open")?;
+        let video = self.mcp_slot_tab(slot).ok_or("no video is open")?;
         Ok(video.bookmarks.clone())
     }
 
@@ -415,7 +422,7 @@ impl App {
     ) -> Result<Bookmark, String> {
         let slot = self.mcp_slot(tab)?;
         let lib = self.library.clone().ok_or("the library is not available")?;
-        let t = self.slot_tab_mut(slot).ok_or("no video is open")?;
+        let t = self.mcp_slot_tab_mut(slot).ok_or("no video is open")?;
         let id = t.media.clone().ok_or("no video is open")?;
         let time = time.unwrap_or(t.state.position);
         let bookmark = lib

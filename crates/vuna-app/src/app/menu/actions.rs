@@ -645,8 +645,9 @@ impl App {
 
     /// `s`: star or unstar the visible video.
     pub fn toggle_favorite_current(&mut self) {
-        // A photo on screen (the viewer over a page) is starred like the video would be.
-        if self.photo_path().is_some() {
+        // A photo on screen (the viewer over a page) is starred like the video would be; a video
+        // playing in the viewer is a video.
+        if !self.overlay_video_live() && self.photo_path().is_some() {
             self.toggle_photo_favorite_current();
             return;
         }

@@ -48,6 +48,7 @@ mod slideshow;
 mod tabcard;
 mod tabs;
 pub(crate) mod tilefocus;
+pub(crate) mod video_session;
 mod viewer_video;
 
 pub use devices::ui_is_japanese;
@@ -55,7 +56,6 @@ pub use drop::DropEvent;
 pub use memory::limit_malloc_arenas;
 pub(crate) use menu::MenuKind;
 use open::OpenReady;
-pub use overlay_video::video_key;
 pub use photos::TREE_KINDS;
 
 use crate::codes::Section;
