@@ -117,6 +117,9 @@ pub struct Prefs {
     /// Settings, Playback: a frame copied or saved as an image has no subtitles on it (they are
     /// on it by default).
     pub frame_subtitles_off: bool,
+    /// Settings, Playback: the scissors at the top right of a video are hidden (they show by
+    /// default). The E key and the context menu still open the editor.
+    pub edit_button_off: bool,
 }
 
 fn tolerant_panel<'de, D: serde::Deserializer<'de>>(
@@ -320,6 +323,13 @@ mod tests {
         let odd = parse(r#"{"switch_fade":"warp","theme":"light"}"#);
         assert_eq!(odd.switch_fade.resolved(), SwitchFade::Ms200);
         assert_eq!(odd.theme, vuna_core::Theme::Light);
+    }
+
+    #[test]
+    fn the_edit_button_shows_until_it_is_turned_off() {
+        assert!(!Prefs::default().edit_button_off);
+        assert!(!parse(r#"{"theme":"dark"}"#).edit_button_off);
+        assert!(parse(r#"{"edit_button_off":true}"#).edit_button_off);
     }
 
     #[test]

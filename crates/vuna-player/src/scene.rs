@@ -26,7 +26,11 @@
 //! - **Looking closer** (keyframe mode): where two keyframes differ or one is much darker than
 //!   the other, the frames between them are decoded (`analysis::refine_windows`). That places a
 //!   cut on its frame instead of at the next keyframe, finds cuts the encoder gave no keyframe, and
-//!   finds the fades to black that fall between keyframes.
+//!   finds the fades to black that fall between keyframes. The stretches are independent, so
+//!   several are decoded at once (each with an mpv of its own) and their results are applied in
+//!   time order, which gives the same chapters as one at a time. This is most of a scan's time,
+//!   so the progress reports it (`KEYFRAME_SHARE`, `REFINE_END`) instead of stopping at the end of
+//!   the keyframe pass.
 //! - **Fades to black** break chapters: a stretch of black frames (`analysis::BlackTracker`) makes
 //!   a chapter start where the picture comes back. The cuts that the fade itself produces (the
 //!   picture moving while it fades, the new scene settling) merge into that start; see
@@ -39,7 +43,8 @@
 use std::collections::VecDeque;
 use std::path::Path;
 use std::ptr;
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::{Arc, mpsc};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -101,6 +106,11 @@ const FADE_NEAR: f64 = 3.0;
 const SNAP_TO_KEYFRAME: f64 = 0.4;
 /// A black stretch that starts before this (seconds) is the opening fade of the video.
 const OPENING: f64 = 0.5;
+/// Keyframe mode: how much of the progress the pass over the keyframes takes; the rest is the
+/// closer look at the stretches (which takes longer the more there is to look at) up to
+/// [`REFINE_END`], and the polishing after it.
+const KEYFRAME_SHARE: f32 = 0.3;
+const REFINE_END: f32 = 0.95;
 /// `Progress` events are sent at most this often.
 const PROGRESS_INTERVAL: Duration = Duration::from_millis(200);
 /// Give up if mpv neither produces a frame nor ends the file within this time.
@@ -254,6 +264,7 @@ struct Output<'a> {
     /// File name (no directories) for the trace.
     name: String,
     mode: Mode,
+    started: Instant,
 }
 
 impl<'a> Output<'a> {
@@ -272,6 +283,7 @@ impl<'a> Output<'a> {
             trace: false,
             name: String::new(),
             mode: Mode::Keyframes,
+            started: Instant::now(),
         }
     }
 
@@ -299,13 +311,20 @@ impl<'a> Output<'a> {
         }
     }
 
-    fn progress(&mut self, time: f64, duration: Option<f64>) {
+    /// Progress of a pass over the whole file, at `time` of `duration`; the keyframe pass of a
+    /// scan that goes on to look closer only counts up to `share`.
+    fn progress(&mut self, time: f64, duration: Option<f64>, share: f32) {
         self.duration = duration;
         let Some(duration) = duration else {
             return;
         };
+        self.report(((time / duration) as f32).clamp(0.0, 1.0) * share);
+    }
+
+    /// Sends the progress (0 to 1) if it moved on and the last one is not too recent.
+    fn report(&mut self, fraction: f32) {
         // 1.0 is reserved for `finish`.
-        let fraction = ((time / duration) as f32).clamp(0.0, 0.999);
+        let fraction = fraction.clamp(0.0, 0.999);
         let now = Instant::now();
         if fraction <= self.last_progress
             || self
@@ -611,7 +630,7 @@ fn scan(shared: &Arc<Shared>, path: &str, out: &mut Output) -> Result<(), Exit> 
         });
         out.duration = engine.duration;
         if confirmed {
-            out.progress(frame.time, engine.duration);
+            out.progress(frame.time, engine.duration, KEYFRAME_SHARE);
             cut.into_iter()
                 .for_each(|(time, score)| out.cut(time, score));
             continue;
@@ -635,6 +654,10 @@ fn scan(shared: &Arc<Shared>, path: &str, out: &mut Output) -> Result<(), Exit> 
     let duration = engine.duration;
     let shared = Arc::clone(engine.core.shared());
     drop(engine);
+    debug!(
+        "scene timing: keyframe pass done at {:?}",
+        out.started.elapsed()
+    );
     refine(&shared, path, duration, out)
 }
 
@@ -656,31 +679,106 @@ fn refine(
         windows.len(),
         windows.iter().map(|w| w.end - w.start).sum::<f64>()
     );
-    for window in windows {
-        look_closer(shared, path, window, out)?;
-    }
-    polish(shared, path, out)
-}
-
-/// Decodes one stretch and lets `out` take what it found. A stretch that cannot be read is left
-/// as the keyframes saw it.
-fn look_closer(
-    shared: &Arc<Shared>,
-    path: &str,
-    window: Window,
-    out: &mut Output,
-) -> Result<(), Exit> {
-    match decode_stretch(shared, path, window.start, window.end) {
-        Ok((found, runs)) => out.apply_refined(window, found, runs),
-        Err(Exit::Shutdown) => return Err(Exit::Shutdown),
-        Err(Exit::Failed(e)) => {
-            debug!(
-                "scene detection: stretch {:.1}..{:.1} s not read: {e}",
-                window.start, window.end
-            );
+    let jobs: Vec<(f64, f64)> = windows.iter().map(|w| (w.start, w.end)).collect();
+    let total: f64 = jobs.iter().map(|j| j.1 - j.0).sum();
+    // Decoding is most of the time spent here; progress follows the seconds decoded.
+    let mut decoded = 0.0;
+    let stretches = decode_stretches(shared, path, &jobs, |_, seconds| {
+        decoded += seconds;
+        out.report(KEYFRAME_SHARE + (REFINE_END - KEYFRAME_SHARE) * (decoded / total) as f32);
+    })?;
+    // Applied in time order, whichever finished first.
+    for (window, stretch) in windows.into_iter().zip(stretches) {
+        if let Some((found, runs)) = stretch {
+            out.apply_refined(window, found, runs);
         }
     }
-    Ok(())
+    debug!("scene timing: refine done at {:?}", out.started.elapsed());
+    let polished = polish(shared, path, out);
+    debug!("scene timing: polish done at {:?}", out.started.elapsed());
+    polished
+}
+
+/// What decoding one stretch found: the cuts and the black stretches.
+type Stretch = (Vec<FoundCut>, Vec<BlackRun>);
+
+/// Decodes the stretches `jobs` (start and end, seconds) of the file on several threads, each with
+/// an mpv of its own, and returns what each found in the order of `jobs`; a stretch that cannot be
+/// read gives `None`. `progressed` is told which stretch is done and its length.
+fn decode_stretches(
+    shared: &Arc<Shared>,
+    path: &str,
+    jobs: &[(f64, f64)],
+    mut progressed: impl FnMut(usize, f64),
+) -> Result<Vec<Option<Stretch>>, Exit> {
+    let mut results: Vec<Option<Stretch>> = jobs.iter().map(|_| None).collect();
+    let workers = stretch_workers().min(jobs.len());
+    if workers == 0 {
+        return Ok(results);
+    }
+    let own: Vec<Arc<Shared>> = (0..workers).map(|_| Arc::default()).collect();
+    let next = AtomicUsize::new(0);
+    let (next, stop) = (&next, &AtomicBool::new(false));
+    let (tx, rx) = mpsc::channel();
+    let mut outcome = Ok(());
+    std::thread::scope(|scope| {
+        for worker in &own {
+            let tx = tx.clone();
+            scope.spawn(move || {
+                while !stop.load(Ordering::Relaxed) {
+                    let i = next.fetch_add(1, Ordering::Relaxed);
+                    let Some(&(start, end)) = jobs.get(i) else {
+                        break;
+                    };
+                    let result = decode_stretch(worker, path, start, end);
+                    let failed = result.is_err();
+                    if tx.send((i, result)).is_err() || failed {
+                        break;
+                    }
+                }
+            });
+        }
+        drop(tx);
+        let mut waiting = jobs.len();
+        while waiting > 0 && outcome.is_ok() {
+            match rx.recv_timeout(Duration::from_millis(50)) {
+                Ok((i, result)) => {
+                    waiting -= 1;
+                    let (start, end) = jobs[i];
+                    progressed(i, end - start);
+                    match result {
+                        Ok(stretch) => results[i] = Some(stretch),
+                        Err(Exit::Shutdown) => outcome = Err(Exit::Shutdown),
+                        Err(Exit::Failed(e)) => {
+                            debug!("scene detection: stretch {start:.1}..{end:.1} s not read: {e}");
+                        }
+                    }
+                }
+                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(mpsc::RecvTimeoutError::Disconnected) => break,
+            }
+            if shared.lock().shutdown {
+                outcome = Err(Exit::Shutdown);
+            }
+        }
+        stop.store(true, Ordering::Relaxed);
+        for worker in &own {
+            worker.signal(|s| s.shutdown = true);
+        }
+    });
+    outcome.map(|()| results)
+}
+
+/// How many stretches are decoded at once. Each decode uses a few threads of its own, and the
+/// scan runs at a lower priority, so a handful of workers keep the machine responsive.
+fn stretch_workers() -> usize {
+    if let Some(n) = std::env::var("VUNA_SCENE_WORKERS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+    {
+        return n;
+    }
+    std::thread::available_parallelism().map_or(1, |n| (n.get() / 4).clamp(1, 4))
 }
 
 /// The chapter starts that were chosen but are only where a keyframe is (the stretches decoded
@@ -689,6 +787,8 @@ fn look_closer(
 /// the chosen start moves; what else is a candidate stays, so the choice itself is not changed.
 fn polish(shared: &Arc<Shared>, path: &str, out: &mut Output) -> Result<(), Exit> {
     let (selection, plan, _) = out.select();
+    // (the chosen cut, the stretch before it)
+    let mut jobs: Vec<(f64, (f64, f64))> = Vec::new();
     for &cut in &selection.cuts {
         let decoded = out.looked_at.iter().any(|&(s, e)| cut > s && cut <= e);
         if decoded || plan.forced.contains(&cut) {
@@ -700,22 +800,28 @@ fn polish(shared: &Arc<Shared>, path: &str, out: &mut Output) -> Result<(), Exit
         let Some(before) = i.checked_sub(1).map(|j| out.keys[j].time) else {
             continue;
         };
-        let (start, end) = (before.max(cut - REFINE_MAX_STRETCH), cut + REFINE_TAIL);
-        match decode_stretch(shared, path, start, end) {
-            Ok((found, _)) => {
-                // The strongest cut before the keyframe (at it or up to a stretch earlier).
-                let best = found
-                    .into_iter()
-                    .filter(|f| f.time > start && f.time <= cut + 0.05)
-                    .max_by(|a, b| a.score.total_cmp(&b.score));
-                if let Some(best) = best {
-                    out.move_candidate(cut, best);
-                }
-            }
-            Err(Exit::Shutdown) => return Err(Exit::Shutdown),
-            Err(Exit::Failed(e)) => {
-                debug!("scene detection: stretch {start:.1}..{end:.1} s not read: {e}");
-            }
+        jobs.push((
+            cut,
+            (before.max(cut - REFINE_MAX_STRETCH), cut + REFINE_TAIL),
+        ));
+    }
+    let stretches: Vec<(f64, f64)> = jobs.iter().map(|j| j.1).collect();
+    let total: f64 = stretches.iter().map(|j| j.1 - j.0).sum();
+    let mut decoded = 0.0;
+    let found = decode_stretches(shared, path, &stretches, |_, seconds| {
+        decoded += seconds;
+        out.report(REFINE_END + (1.0 - REFINE_END) * (decoded / total) as f32);
+    })?;
+    for ((cut, (start, _)), stretch) in jobs.into_iter().zip(found) {
+        // The strongest cut before the keyframe (at it or up to a stretch earlier).
+        let best = stretch.and_then(|(found, _)| {
+            found
+                .into_iter()
+                .filter(|f| f.time > start && f.time <= cut + 0.05)
+                .max_by(|a, b| a.score.total_cmp(&b.score))
+        });
+        if let Some(best) = best {
+            out.move_candidate(cut, best);
         }
     }
     Ok(())
@@ -751,7 +857,7 @@ fn scan_dense(keyframe_engine: Engine, path: &str, out: &mut Output) -> Result<(
     let mut cuts = DenseCuts::default();
     let mut blacks = BlackTracker::default();
     while let Some(frame) = engine.next_frame()? {
-        out.progress(frame.time, engine.duration);
+        out.progress(frame.time, engine.duration, 1.0);
         blacks.push(frame.time, frame.black);
         out.sample(&frame, false);
         if let Some(found) = cuts.push(&frame) {
@@ -918,6 +1024,28 @@ mod tests {
     }
 
     #[test]
+    fn keyframe_pass_leaves_room_for_the_closer_look() {
+        let events = std::cell::RefCell::new(Vec::new());
+        let sink = |e| events.borrow_mut().push(e);
+        let mut out = Output::new(&sink);
+        out.progress(100.0, Some(100.0), KEYFRAME_SHARE);
+        std::thread::sleep(PROGRESS_INTERVAL);
+        out.report(REFINE_END);
+        std::thread::sleep(PROGRESS_INTERVAL);
+        // Never 1.0 before `finish`, and never back.
+        out.report(5.0);
+        out.report(0.1);
+        assert_eq!(
+            events.into_inner(),
+            vec![
+                SceneEvent::Progress(KEYFRAME_SHARE),
+                SceneEvent::Progress(REFINE_END),
+                SceneEvent::Progress(0.999),
+            ]
+        );
+    }
+
+    #[test]
     fn output_spaces_cuts_and_throttles_progress() {
         let events = std::cell::RefCell::new(Vec::new());
         let sink = |e| events.borrow_mut().push(e);
@@ -926,9 +1054,9 @@ mod tests {
             out.cut(t, 0.5);
         }
         assert_eq!(out.candidates, [(3.0, 0.5), (6.0, 0.5)]);
-        out.progress(10.0, Some(100.0));
-        out.progress(20.0, Some(100.0)); // throttled
-        out.progress(5.0, None);
+        out.progress(10.0, Some(100.0), 1.0);
+        out.progress(20.0, Some(100.0), 1.0); // throttled
+        out.progress(5.0, None, 1.0);
         // Candidates with no picture to judge them by are not chapters.
         out.finish();
         assert_eq!(

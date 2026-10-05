@@ -49,7 +49,7 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     on_ref!(app, ui.on_toggle_pause, |a| a
         .apply(PlayerCommand::TogglePause));
     on!(app, ui.on_prev_video, |a| {
-        a.open_sibling(-1);
+        a.press_previous();
     });
     on!(app, ui.on_next_video, |a| {
         a.open_sibling(1);
@@ -230,6 +230,7 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
         }
     });
     on!(app, ui.on_detect_scenes, |a| a.detect_scenes());
+    on!(app, ui.on_panel_marks_view_changed, |a| a.sync());
     on!(app, ui.on_new_tab, |a| a.new_browse_tab());
     let a = app.clone();
     ui.on_panel_pick(move |tab, index| {

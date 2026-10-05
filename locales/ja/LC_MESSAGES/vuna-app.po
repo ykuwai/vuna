@@ -25,6 +25,10 @@ msgid "Previous video"
 msgstr "前の動画"
 
 msgctxt "ControlBar"
+msgid "Watch again"
+msgstr "もう一度見る"
+
+msgctxt "ControlBar"
 msgid "Next video"
 msgstr "次の動画"
 
@@ -2770,6 +2774,14 @@ msgid "Subtitles on pictures of a scene"
 msgstr "場面の画像に字幕を入れる"
 
 msgctxt "Preferences"
+msgid "Show the edit button"
+msgstr "編集ボタンを表示"
+
+msgctxt "Preferences"
+msgid "The button at the top right of a video that opens the editor. Turn this off to hide them. The E key and the right-click menu still open the editor."
+msgstr "動画の右上にある、編集を開くボタンです。オフにすると隠れます。E キーと右クリックのメニューからは、これまでどおり編集を開けます。"
+
+msgctxt "Preferences"
 msgid "A scene copied or saved as an image keeps the subtitles that are showing. Turn this off to take the picture alone."
 msgstr "画像としてコピーや保存をした場面に、表示中の字幕が入ります。切ると映像だけの画像になります。"
 
@@ -4896,3 +4908,11 @@ msgstr "{} が見つかりません"
 msgctxt "Strings"
 msgid "Files on a removable drive are not moved to the trash"
 msgstr "取り外せるドライブ上のファイルはゴミ箱へ送りません"
+
+msgctxt "SidePanel"
+msgid "All"
+msgstr "すべて"
+
+msgctxt "SidePanel"
+msgid "This video has no chapters or favorite scenes"
+msgstr "この動画にはチャプターもお気に入りシーンもありません"

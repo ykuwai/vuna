@@ -2,7 +2,8 @@
 //   0 = videos in the same folder (opened from the title bar's folder button)
 //   1 = chapters (opened from the list button under the seek bar)
 //   2 = the queue
-//   3 = favorite scenes (a second list beside the chapters, chosen at the top of the panel)
+// The chapter list also holds the favorite scenes: each chapter has the scenes in its range
+// under it, and a switch at the top shows both, the chapters only or the scenes only.
 // Rows can be renamed in place (files, chapters, favorite scenes) and chapters and favorite
 // scenes can be deleted; a chapter can also be moved to where the video is. The panel's left
 // edge can be dragged to resize it.
@@ -17,23 +18,29 @@ import { Scrollbar } from "scrollbar.slint";
 import { CheckRow, PopupSurface } from "menuparts.slint";
 import { BlockArea } from "blocker.slint";
 
-// The two lists of a video's marks, chosen at the top of the panel.
-component ListChip inherits Rectangle {
+// One choice of the switch above the chapter list. `weight` is the share of the width it takes
+// (about the length of its text).
+component MarksChoice inherits Rectangle {
     in property <string> text;
     in property <bool> selected;
+    in property <float> weight: 1;
     callback clicked <=> ta.clicked;
-    height: 32px;
+    height: 28px;
+    horizontal-stretch: root.weight;
+    min-width: 0px;
     border-radius: self.height / 2;
     background: root.selected ? Theme.hover-strong : ta.has-hover ? Theme.hover-fill : transparent;
     animate background { duration: Theme.quick; }
-    width: label.preferred-width + 24px;
-    label := Text {
-        x: 12px;
+    Text {
+        x: 6px;
+        width: parent.width - 12px;
         text: root.text;
         color: root.selected ? Theme.text : Theme.text-muted;
-        font-size: Theme.font-body;
+        font-size: Theme.font-label;
         font-weight: root.selected ? 600 : 500;
+        horizontal-alignment: center;
         vertical-alignment: center;
+        overflow: elide;
     }
     ta := TouchArea {
         mouse-cursor: MouseCursor.pointer;
@@ -74,11 +81,45 @@ component PanelAction inherits Rectangle {
 
 export component SidePanel inherits Rectangle {
     in property <bool> open;
-    in property <int> tab;                 // 0 = same folder, 1 = chapters, 2 = queue, 3 = favorite scenes
+    in property <int> tab;                 // 0 = same folder, 1 = chapters and favorite scenes, 2 = queue
     in property <string> folder-name;
     in property <[PanelItem]> files;
-    in property <[PanelItem]> chapters;
-    in property <[PanelItem]> favorites;
+    // The list as it was before a shuffle. Its rows sit over the new order and fade out one
+    // after another from the top, like dominoes; the panel empties it when they are gone.
+    in-out property <[PanelItem]> ghost-rows;
+    in property <int> ghost-gen;
+    in property <duration> ghost-each: 280ms;
+    in property <duration> ghost-step: 28ms;
+    in property <int> ghost-reach: 9;
+    property <bool> ghost-go;
+    // Where the list was scrolled to, and its first row in sight, when the shuffle came.
+    property <length> ghost-y;
+    property <int> ghost-first;
+    changed ghost-gen => {
+        root.ghost-y = flick.content-y;
+        root.ghost-first = root.first-row;
+        root.ghost-go = false;
+        ghost-start.running = true;
+    }
+    ghost-start := Timer {
+        interval: 30ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            root.ghost-go = true;
+            ghost-end.running = true;
+        }
+    }
+    ghost-end := Timer {
+        interval: root.ghost-each + root.ghost-step * root.ghost-reach + 60ms;
+        running: false;
+        triggered => {
+            self.running = false;
+            root.ghost-rows = [];
+            root.ghost-go = false;
+        }
+    }
+    in property <[PanelItem]> chapters;    // the chapter list: chapters, favorite scenes under them
     in property <[PanelItem]> queue;
     // The same-folder list (D-060): `playlist` when it is the playlist the video was started
     // from (its own order, no sort control), `sort` -1 for the order the user dragged the
@@ -147,7 +188,8 @@ export component SidePanel inherits Rectangle {
     callback remove(int, string);          // mode, row id
     callback move-here(string);            // chapter row id: its start becomes where the video is now
     callback add-here(int);                // list (1 chapters, 3 favorite scenes): add one where the video is now
-    callback switch(int);                  // the chapter or favorite scene list was picked
+    in-out property <int> marks-view;      // the chapter list shows 0 both, 1 chapters, 2 favorite scenes
+    callback marks-view-picked(int);
     callback detect-scenes;
     callback cancel-rename;
     callback resize(length);               // the left edge dragged to this x (window coordinates)
@@ -157,9 +199,9 @@ export component SidePanel inherits Rectangle {
     callback rows-moved;                   // the chapter rows in sight changed
     callback menu(int, int, length, length);   // mode, index, x, y
 
-    property <[PanelItem]> rows: root.tab == 0 ? root.files : root.tab == 1 ? root.chapters : root.tab == 3 ? root.favorites : root.queue;
-    // The chapters and the favorite scenes are lists of marks, with a start frame each.
-    property <bool> marks: root.tab == 1 || root.tab == 3;
+    property <[PanelItem]> rows: root.tab == 0 ? root.files : root.tab == 1 ? root.chapters : root.queue;
+    // The chapters and the favorite scenes are one list of marks, with a start frame each.
+    property <bool> marks: root.tab == 1;
     // A row is 76 px (marks 70) and 2 px of space.
     property <length> pitch: root.marks ? 72px : 78px;
     // The drag in progress: which row, where it would land, the pointer's offset since the grip
@@ -210,30 +252,19 @@ export component SidePanel inherits Rectangle {
             spacing: Theme.gap-m;
             padding-left: 4px;
             if !root.marks: Icon {
-                source: root.tab != 0 ? Icons.queue : root.source == 1 ? Icons.playlist : root.source == 2 ? Icons.search : Icons.folder;
+                source: root.tab != 0 ? Icons.queue : Icons.playlist;
                 size: 18px;
                 y: (parent.height - 18px) / 2;
                 colorize: Theme.text-muted;
             }
-            // The two lists of the video's marks.
-            if root.marks: HorizontalLayout {
+            if root.marks: Text {
                 horizontal-stretch: 1;
-                spacing: 2px;
-                alignment: start;
-                ListChip {
-                    text: @tr("Chapters");
-                    selected: root.tab == 1;
-                    clicked => {
-                        root.switch(1);
-                    }
-                }
-                ListChip {
-                    text: @tr("Favorite scenes");
-                    selected: root.tab == 3;
-                    clicked => {
-                        root.switch(3);
-                    }
-                }
+                text: @tr("Chapters");
+                color: Theme.text;
+                font-size: Theme.font-body;
+                font-weight: 600;
+                vertical-alignment: center;
+                overflow: elide;
             }
             // The list is what plays after this video, whether it came from a folder, a search
             // or a playlist, so it is named for that and says where it comes from underneath.
@@ -282,10 +313,44 @@ export component SidePanel inherits Rectangle {
                 }
             }
         }
+        // What the list shows: both, the chapters only or the favorite scenes only.
+        if root.marks: Rectangle {
+            height: 32px;
+            border-radius: self.height / 2;
+            background: Theme.well;
+            HorizontalLayout {
+                padding: 2px;
+                spacing: 2px;
+                MarksChoice {
+                    text: @tr("All");
+                    weight: 3;
+                    selected: root.marks-view == 0;
+                    clicked => {
+                        root.marks-view-picked(0);
+                    }
+                }
+                MarksChoice {
+                    text: @tr("Chapters");
+                    weight: 5;
+                    selected: root.marks-view == 1;
+                    clicked => {
+                        root.marks-view-picked(1);
+                    }
+                }
+                MarksChoice {
+                    text: @tr("Favorite scenes");
+                    weight: 8;
+                    selected: root.marks-view == 2;
+                    clicked => {
+                        root.marks-view-picked(2);
+                    }
+                }
+            }
+        }
         // Chapters: find scene changes, once per video (a scan replaces the chapters it found
         // and keeps the ones the user added, renamed or moved, but running it again would
         // still undo the tidying up). Disabled while it runs and after it has run.
-        if root.tab == 1: detect := Rectangle {
+        if root.tab == 1 && root.marks-view != 2: detect := Rectangle {
             property <bool> idle: root.scene-status == "" && !root.scenes-done;
             property <bool> done: root.scene-status == "" && root.scenes-done;
             height: 36px;
@@ -329,14 +394,14 @@ export component SidePanel inherits Rectangle {
         }
         // A chapter or a favorite scene at the moment the video is at: chapters are what the
         // scene detection cannot always get right, and a favorite scene is a place to come back to.
-        if root.tab == 1: PanelAction {
+        if root.tab == 1 && root.marks-view != 2: PanelAction {
             icon: Icons.add;
             text: @tr("Add a chapter where the video is now");
             clicked => {
                 root.add-here(1);
             }
         }
-        if root.tab == 3: PanelAction {
+        if root.tab == 1 && root.marks-view != 1: PanelAction {
             icon: Icons.star-outline;
             text: @tr("Add this scene to the favorite scenes");
             clicked => {
@@ -366,9 +431,13 @@ export component SidePanel inherits Rectangle {
                 }
                 for item[i] in root.rows: PanelRow {
                     property <int> slot: root.shown-at(i);
+                    // The list the row belongs to and its number there (a mark says it itself).
+                    property <int> list: root.marks ? item.list : root.tab;
+                    property <int> number: root.marks ? item.source : i;
                     y: self.slot * root.pitch;
+                    x: root.marks ? item.depth * 20px : 0px;
                     animate y { duration: root.settling || WindowResize.active || root.drag-from < 0 ? 0ms : 200ms; easing: Ease.standard; }
-                    width: parent.width;
+                    width: parent.width - self.x;
                     opacity: i == root.drag-from ? 0 : 1;
                     item: item;
                     index: i;
@@ -376,22 +445,22 @@ export component SidePanel inherits Rectangle {
                     section: root.tab == 0 ? -10 : root.tab == 2 ? -12 : -11;
                     request-edit: i == root.edit-index;
                     clicked => {
-                        root.pick(root.tab, i);
+                        root.pick(self.list, self.number);
                     }
                     rename(name) => {
-                        root.rename(root.tab, item.id, name);
+                        root.rename(self.list, item.id, name);
                     }
                     cancel-rename => {
                         root.cancel-rename();
                     }
                     remove => {
-                        root.remove(root.tab, item.id);
+                        root.remove(self.list, item.id);
                     }
                     move-here => {
                         root.move-here(item.id);
                     }
                     menu(x, y) => {
-                        root.menu(root.tab, i, x, y);
+                        root.menu(self.list, self.number, x, y);
                     }
                     grip-begin => {
                         root.drag-from = i;
@@ -450,15 +519,49 @@ export component SidePanel inherits Rectangle {
             }
         }
         // While scenes are being found the list is empty only for now: it must not say so.
-        if root.tab != 2 && root.rows.length == 0 && !(root.tab == 1 && root.scene-status != ""): Text {
+        if root.tab != 2 && root.rows.length == 0 && !(root.tab == 1 && root.scene-status != "" && root.marks-view != 2): Text {
             text: root.tab == 0 ? @tr("No other videos in this folder")
-                : root.tab == 3 ? @tr("No favorite scenes yet. Press B to add the scene you are watching.")
+                : root.tab == 1 && root.marks-view == 2 ? @tr("No favorite scenes yet. Press B to add the scene you are watching.")
+                : root.tab == 1 && root.marks-view == 0 ? @tr("This video has no chapters or favorite scenes")
                 : @tr("This video has no chapters");
             wrap: word-wrap;
             color: Theme.text-muted;
             font-size: Theme.font-label;
             horizontal-alignment: center;
             vertical-alignment: center;
+        }
+    }
+
+    // The order before a shuffle, over the new one, as the list stood on screen (the new list
+    // scrolls to the top at once, the old one does not move). Its rows fade away from the top
+    // down, those below the ones in sight starting with the last of those.
+    if root.tab == 0 && root.ghost-rows.length > 0: Rectangle {
+        x: flick.absolute-position.x - root.absolute-position.x;
+        y: flick.absolute-position.y - root.absolute-position.y;
+        width: flick.width;
+        height: flick.height;
+        clip: true;
+        for old[i] in root.ghost-rows: Rectangle {
+            property <float> alpha: root.ghost-go ? 0 : 1;
+            animate alpha {
+                duration: root.ghost-each;
+                delay: min(max(i - root.ghost-first, 0), root.ghost-reach) * root.ghost-step;
+                easing: ease-in-out;
+            }
+            y: root.ghost-y + i * root.pitch;
+            width: parent.width;
+            height: root.pitch;
+            background: Theme.surface;
+            opacity: self.alpha;
+            visible: self.alpha > 0.01;
+            PanelRow {
+                y: 0px;
+                width: parent.width;
+                item: old;
+                index: i;
+                inert: true;
+                section: 0;
+            }
         }
     }
 

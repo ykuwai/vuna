@@ -23,6 +23,9 @@ export struct PanelItem {
     frame: bool,      // chapter or favorite scene row: a slot for the start frame (`thumb`, empty until made)
     thumb: image,
     progress: float,  // watched fraction, drawn under the thumbnail
+    list: int,        // chapter list rows: 1 a chapter, 3 a favorite scene (see PanelList)
+    source: int,      // chapter list rows: the row's number in its own list
+    depth: int,       // chapter list rows: 1 for a favorite scene under its chapter
 }
 
 export component PanelRow inherits Rectangle {
@@ -39,6 +42,8 @@ export component PanelRow inherits Rectangle {
     // follows the pointer while the real row waits, hidden, where it was.
     in property <bool> reorderable;
     in property <bool> lifted;
+    // A picture of a row that is fading away: it takes no pointer and starts no previews.
+    in property <bool> inert;
     callback grip-begin;
     callback grip-move(length);
     callback grip-end;
@@ -79,7 +84,7 @@ export component PanelRow inherits Rectangle {
     }
     gate := PreviewGate {
         hovered: root.hovered;
-        blocked: !root.item.has-thumb || root.editing || ta.pressed;
+        blocked: !root.item.has-thumb || root.editing || ta.pressed || root.inert;
         delay: Theme.highlight-delay;
         ask => {
             PreviewState.start-highlights(root.section, root.index, 108px, 61px);
@@ -115,7 +120,7 @@ export component PanelRow inherits Rectangle {
     // The row of a video, in the same folder or in the queue.
     property <bool> opens-video: root.section == -10 || root.section == -12;
     ta := NavTouch {
-        enabled: !root.lifted;
+        enabled: !root.lifted && !root.inert;
         // A video of the folder can be opened in a background tab (D-058), and Ctrl or a middle
         // click on any other row is a plain click. The release may come before or after the
         // click: a carried row never plays.
@@ -216,7 +221,7 @@ export component PanelRow inherits Rectangle {
             if !root.item.favorite: Text {
                 x: 5px;
                 y: 3px;
-                text: root.item.current ? "▶" : root.index + 1;
+                text: root.item.current ? "▶" : root.item.source + 1;
                 color: Theme.over-text-soft;
                 font-size: Theme.font-caption;
             }
