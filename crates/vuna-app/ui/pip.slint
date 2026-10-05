@@ -1,7 +1,7 @@
 // Picture in picture: the window of a playing video turned into a small one that stays on top.
 // What is shown is the same video and the same bar as ever (the bar shrinks, see `ControlBar`);
 // this file has the state, and the layer that gives the frameless window its edges to resize, a
-// strip to move it by, and the two buttons that get out of it.
+// strip to move it by, and the button that gets out of it.
 
 import { Theme, Ease } from "theme.slint";
 import { Icons } from "icons.slint";
@@ -14,14 +14,14 @@ export global PipState {
     in-out property <bool> active;
     // The button on the bar and the menus ask for it; Rust decides what can be done.
     callback toggle;
-    // Back to the usual window. The close button (true) pauses the video first.
-    callback leave(bool);
+    // Back to the usual window, the video playing on.
+    callback leave;
 }
 
 export component PipLayer inherits Rectangle {
     // The window's controls are up (the pointer is over it, or something just happened).
     in property <bool> controls-visible;
-    out property <bool> hovered: buttons-ta.has-hover || restore.hovered || close.hovered;
+    out property <bool> hovered: buttons-ta.has-hover || restore.hovered;
     callback drag;
     callback resize(int);
     width: 100%;
@@ -52,7 +52,7 @@ export component PipLayer inherits Rectangle {
             }
         }
         double-clicked => {
-            PipState.leave(false);
+            PipState.leave();
         }
     }
 
@@ -62,9 +62,10 @@ export component PipLayer inherits Rectangle {
         }
     }
 
-    // Back to the window, and close (which pauses the video and gives the window back).
+    // Back to the window, with the video still playing. The one way out that a button gives
+    // (Esc, a double click and the window's close do the same).
     buttons := Rectangle {
-        width: row.preferred-width + 8px;
+        width: 36px;
         height: 32px;
         x: parent.width - self.width - 10px;
         y: 8px;
@@ -73,30 +74,17 @@ export component PipLayer inherits Rectangle {
         opacity: root.controls-visible || root.hovered ? 1 : 0;
         visible: self.opacity > 0.01;
         animate opacity { duration: root.controls-visible ? Theme.show : Theme.hide; easing: Ease.standard; }
-        // Takes the pointer so a press on the plate between the buttons does not reach the video.
+        // Takes the pointer so a press beside the icon does not reach the video.
         buttons-ta := TouchArea {}
-        row := HorizontalLayout {
-            padding-left: 4px;
-            padding-right: 4px;
-            restore := IconButton {
-                button-width: 36px;
-                icon: Icons.restore;
-                icon-size: 18px;
-                label: @tr("Back to the window");
-                tip-side: 0;
-                clicked => {
-                    PipState.leave(false);
-                }
-            }
-            close := IconButton {
-                button-width: 36px;
-                icon: Icons.close;
-                icon-size: 20px;
-                label: @tr("Pause and go back to the window");
-                tip-side: 0;
-                clicked => {
-                    PipState.leave(true);
-                }
+        restore := IconButton {
+            button-width: parent.width;
+            button-height: parent.height;
+            icon: Icons.pip-exit;
+            icon-size: 20px;
+            label: @tr("Back to the window and keep playing");
+            tip-side: 0;
+            clicked => {
+                PipState.leave();
             }
         }
     }

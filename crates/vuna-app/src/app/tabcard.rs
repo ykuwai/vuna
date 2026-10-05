@@ -35,6 +35,15 @@ impl App {
                     return;
                 }
                 let page = self.browse[i].page().clone();
+                if let Some(label) = self.layer_label(&self.browse[i]) {
+                    card.set_kind(0);
+                    card.set_title(label.into());
+                    card.set_detail(self.browse_title(&page, self.browse[i].kinds()).into());
+                    card.set_time("".into());
+                    card.set_has_thumb(false);
+                    card.set_ready(true);
+                    return;
+                }
                 card.set_kind(page.kind());
                 card.set_title(self.browse_title(&page, self.browse[i].kinds()).into());
                 card.set_detail(match &page {

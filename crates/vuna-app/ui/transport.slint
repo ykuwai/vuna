@@ -19,6 +19,8 @@ export component TransportPill inherits Rectangle {
     in property <string> prev-key;
     in property <string> center-key;
     in property <string> next-key;
+    // The height of the plate (the buttons are as tall).
+    in property <length> button-height: 40px;
     callback prev;
     callback center;
     callback next;
@@ -29,6 +31,7 @@ export component TransportPill inherits Rectangle {
     background: Theme.over-plate;
     row := HorizontalLayout {
         if root.skips: IconButton {
+            button-height: root.button-height;
             button-width: 44px;
             icon: Icons.skip-previous;
             icon-size: 26px;
@@ -40,6 +43,7 @@ export component TransportPill inherits Rectangle {
             }
         }
         IconButton {
+            button-height: root.button-height;
             icon: root.center-icon;
             icon-size: 30px;
             label: root.center-label;
@@ -49,6 +53,7 @@ export component TransportPill inherits Rectangle {
             }
         }
         if root.skips: IconButton {
+            button-height: root.button-height;
             button-width: 44px;
             icon: Icons.skip-next;
             icon-size: 26px;

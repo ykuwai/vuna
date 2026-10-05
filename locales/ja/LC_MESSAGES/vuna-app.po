@@ -5018,12 +5018,8 @@ msgid "Picture in picture"
 msgstr "ピクチャーインピクチャー"
 
 msgctxt "PipLayer"
-msgid "Back to the window"
-msgstr "元の窓に戻す"
-
-msgctxt "PipLayer"
-msgid "Pause and go back to the window"
-msgstr "一時停止して元の窓に戻す"
+msgid "Back to the window and keep playing"
+msgstr "再生を続けたまま元の窓に戻す"
 
 msgctxt "MenuBar"
 msgid "Picture in Picture"

@@ -573,7 +573,7 @@ fn escape(app: &mut App) -> bool {
     } else if app.pip_active() {
         // The small window gives itself back before the video's layers (a viewer over a page
         // would close its video inside a window this small).
-        app.leave_pip(false);
+        app.leave_pip();
     } else if let Some(step) = app.viewer_escape() {
         // The photo viewer: stop the slideshow, close the info panel or the folder list, leave
         // full screen, close the overlay, close a photo tab.

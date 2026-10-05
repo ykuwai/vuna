@@ -142,6 +142,7 @@ export component ControlBar inherits Rectangle {
         // Previous, play/pause and next in one pill (YouTube's order). The two skips drop on
         // narrow bars, leaving play/pause as its own circle.
         TransportPill {
+            button-height: root.plate-height;
             skips: root.skips;
             has-prev: root.has-prev;
             has-next: root.has-next;
@@ -176,6 +177,7 @@ export component ControlBar inherits Rectangle {
             border-radius: self.height / 2;
             background: Theme.over-plate;
             volume := VolumeControl {
+                button-height: root.plate-height;
                 // The slider's 80px would not fit beside the right group below this.
                 can-open: root.room >= (root.skips ? 628px : 568px);
                 volume: root.volume;
@@ -266,6 +268,7 @@ export component ControlBar inherits Rectangle {
                 padding-right: 4px;
                 spacing: 0px;
                 if root.room >= 520px: AutoplaySwitch {
+                    button-height: root.plate-height;
                     on: root.autoplay;
                     clicked => {
                         root.toggle-autoplay();
@@ -273,6 +276,7 @@ export component ControlBar inherits Rectangle {
                     }
                 }
                 if root.room >= 480px: IconButton {
+                    button-height: root.plate-height;
                     button-width: 48px;
                     icon: Icons.playlist;
                     // The glyph is thin and sits low in its box, so it needs more room than the
@@ -286,6 +290,7 @@ export component ControlBar inherits Rectangle {
                     }
                 }
                 if root.room >= 440px: IconButton {
+                    button-height: root.plate-height;
                     button-width: 48px;
                     icon: Icons.list;
                     label: root.panel-open && root.panel-tab == 1 ? @tr("Close the chapter list") : @tr("Show the chapter list");
@@ -295,6 +300,7 @@ export component ControlBar inherits Rectangle {
                     }
                 }
                 if root.has-subtitles && root.room >= 400px: IconButton {
+                    button-height: root.plate-height;
                     button-width: 48px;
                     icon: root.subtitles-on ? Icons.cc-on : Icons.cc-off;
                     label: root.subtitles-on ? @tr("Subtitles off") : @tr("Subtitles on");
@@ -315,6 +321,7 @@ export component ControlBar inherits Rectangle {
                     }
                 }
                 if root.slideshow-running: IconButton {
+                    button-height: root.plate-height;
                     button-width: 48px;
                     icon: Icons.stop;
                     label: @tr("Stop the slideshow");
@@ -325,6 +332,7 @@ export component ControlBar inherits Rectangle {
                     }
                 }
                 IconButton {
+                    button-height: root.plate-height;
                     button-width: 48px;
                     icon: Icons.settings;
                     label: @tr("Playback settings");
@@ -335,6 +343,7 @@ export component ControlBar inherits Rectangle {
                     }
                 }
                 if !root.compact && root.room >= 400px: IconButton {
+                    button-height: root.plate-height;
                     button-width: 48px;
                     icon: Icons.pip;
                     label: @tr("Picture in picture");
@@ -345,6 +354,7 @@ export component ControlBar inherits Rectangle {
                     }
                 }
                 IconButton {
+                    button-height: root.plate-height;
                     button-width: 48px;
                     icon: root.fullscreen ? Icons.fullscreen-exit : Icons.fullscreen;
                     label: root.fullscreen ? @tr("Exit full screen") : @tr("Full screen");

@@ -95,7 +95,7 @@ impl App {
     }
 
     /// The video on screen in the overlay that takes input.
-    fn overlay_video_path(&self) -> Option<PathBuf> {
+    pub(super) fn overlay_video_path(&self) -> Option<PathBuf> {
         let o = self.live_overlay()?;
         o.session
             .on_video()

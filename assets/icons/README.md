@@ -24,4 +24,4 @@ The photo editor's icons are drawn by hand in the same style and licence: `crop.
 
 `account-tree.svg` (the right-click menu's "copy path": a tree of boxes for the folder hierarchy) and `text-fields.svg` ("copy the file name") are Material Symbols Rounded 400 (`account_tree`, `text_fields`) from the same package. The clipboard icon `content-copy.svg` is kept for copying an image only.
 
-`pip.svg` (picture in picture: a window frame with a small filled picture in its lower right corner) is drawn by hand in the same style and licence.
+`pip.svg` (the button, menu and palette entry that make the window a small one) and `pip-exit.svg` (the small window's button that gives the normal window back) are Material Symbols Rounded 400 (`picture_in_picture_alt`, `pip_exit`) from the same package.
