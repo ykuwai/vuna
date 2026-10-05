@@ -142,6 +142,7 @@ export global Strings {
     out property <string> removed-from-playlist: @tr("Removed from playlist");
     // Several picked cards (see selection.slint): what the menu's heading and the notes say.
     out property <string> paths-copied: @tr("Copied the paths");
+    out property <string> search-not-saved: @tr("Nothing was saved because there are no videos");
     public pure function picked-summary(videos: int, photos: int) -> string {
         return videos > 0 && photos > 0 ? @tr("{} videos and {} photos selected", videos, photos) : @tr("{} selected", videos + photos);
     }

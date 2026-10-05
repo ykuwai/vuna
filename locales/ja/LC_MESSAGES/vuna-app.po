@@ -541,6 +541,10 @@ msgid "Added to playlist"
 msgstr "プレイリストに追加しました"
 
 msgctxt "Strings"
+msgid "Nothing was saved because there are no videos"
+msgstr "動画がないため保存しませんでした"
+
+msgctxt "Strings"
 msgid "Removed from playlist"
 msgstr "プレイリストから外しました"
 

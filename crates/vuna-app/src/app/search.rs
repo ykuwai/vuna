@@ -413,39 +413,39 @@ impl App {
         ));
     }
 
-    /// "Save as playlist" on the results page: a playlist named after the search holds the
-    /// videos the page lists. Saving the same search again adds to that playlist what it
-    /// lacks. Photos stay out (playlists list videos), as the note says.
+    /// "Save as playlist" on the results page: a playlist named after the search holds every
+    /// video the search finds (the page lists only the first rows), under the filter now set.
+    /// Saving the same search again adds to that playlist what it lacks. Photos stay out
+    /// (playlists list videos), as the note says.
     pub fn save_search_as_playlist(&mut self) {
-        let Page::Search(query, _) = &self.page else {
+        let Page::Search(query, filter) = &self.page else {
             return;
         };
         let name = query.trim().to_owned();
-        let Some(lib) = self.library.clone().filter(|_| !name.is_empty()) else {
-            return;
-        };
-        let page = self.page.clone();
-        let Some((videos, listed)) = self.with_home(|h| {
-            (h.page == page).then(|| (search_snapshot(&h.page_videos), h.page_videos.len()))
-        }) else {
-            return;
-        };
-        if videos.is_empty() {
+        if name.is_empty() {
             return;
         }
-        let photos = listed - videos.len();
+        self.save_search_in_background(name, query.clone(), filter.clone());
+    }
+
+    /// The videos a search found go into its playlist, which is made if there is none by that
+    /// name yet.
+    pub(super) fn save_found_videos(&mut self, name: &str, videos: Vec<PathBuf>) {
+        let Some(lib) = self.library.clone() else {
+            return;
+        };
         let lists = lib.playlists().unwrap_or_default();
-        let (id, name) = match playlist_named(&lists, &name) {
+        let (id, name) = match playlist_named(&lists, name) {
             Some(p) => (p.id, p.name.clone()),
-            None => match lib.create_playlist(&name) {
-                Ok(id) => (id, name),
+            None => match lib.create_playlist(name) {
+                Ok(id) => (id, name.to_owned()),
                 Err(e) => {
                     tracing::warn!("save search as playlist: {e}");
                     return;
                 }
             },
         };
-        self.add_videos_to_playlist(id, name, videos, photos);
+        self.add_videos_to_playlist(id, name, videos, 0);
     }
 
     /// The results page is showing.
