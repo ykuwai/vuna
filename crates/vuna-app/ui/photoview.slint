@@ -861,6 +861,20 @@ component PhotoView inherits Rectangle {
             }
         }
 
+        // The slideshow's time per photo, while a show runs (the button that starts it is the
+        // middle one): its own plate at the right end of the left group, outside the layout so
+        // that the groups at the right keep their spacing whether it is there or not.
+        interval-plate := IntervalPlate {
+            visible: SlideshowState.phase != 0 && !PhotoState.video;
+            x: transport.absolute-position.x - bar.absolute-position.x + transport.width + Theme.gap-m;
+            y: transport.absolute-position.y - bar.absolute-position.y;
+            width: self.preferred-width;
+            height: transport.height;
+            focus-keys => {
+                root.focus-keys();
+            }
+        }
+
         HorizontalLayout {
             x: 12px;
             width: parent.width - 24px;
@@ -872,7 +886,7 @@ component PhotoView inherits Rectangle {
             // Previous and next with the middle button between, on one plate that is the same for
             // a photo and a video: the middle button is a photo's slideshow and a video's play and
             // pause.
-            Rectangle {
+            transport := Rectangle {
                 horizontal-stretch: 0;
                 width: 124px;
                 border-radius: self.height / 2;
@@ -960,23 +974,6 @@ component PhotoView inherits Rectangle {
             Rectangle {
                 horizontal-stretch: 1;
             }
-            // The slideshow's time per photo (the button that starts it is the middle one). It is
-            // only there while a slideshow runs, and leftmost of the items at the right. The slot
-            // keeps its place (without width) for the menu to hang from.
-            slides := Rectangle {
-                property <bool> shown: SlideshowState.phase != 0 && !PhotoState.video;
-                horizontal-stretch: 0;
-                min-width: self.shown ? interval-plate.preferred-width : 0px;
-                preferred-width: self.min-width;
-                max-width: self.min-width;
-                interval-plate := IntervalPlate {
-                    width: parent.width;
-                    visible: parent.shown;
-                    focus-keys => {
-                        root.focus-keys();
-                    }
-                }
-            }
             // The two views: the whole picture, and the window filled. The one in use is lit; a zoom
             // in between lights none and says its percentage.
             if root.width >= 500px && !PhotoState.video: Rectangle {
@@ -1055,10 +1052,10 @@ component PhotoView inherits Rectangle {
         }
     }
 
-    // ---- the slideshow's menu of intervals, above its plate in the bar ----
+    // ---- the slideshow's menu of intervals, above its plate ----
     interval-menu := IntervalMenu {
-        x: min(root.width - self.width - 8px, slides.absolute-position.x - root.absolute-position.x + slides.width - self.width);
-        y: slides.absolute-position.y - root.absolute-position.y - self.height - 10px;
+        x: max(8px, min(root.width - self.width - 8px, interval-plate.absolute-position.x - root.absolute-position.x));
+        y: interval-plate.absolute-position.y - root.absolute-position.y - self.height - 10px;
         focus-keys => {
             root.focus-keys();
         }
