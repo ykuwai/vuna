@@ -362,7 +362,7 @@ impl App {
 
     /// The rows before anything is typed: which commands come first depends on what shows.
     fn palette_idle(&self) -> &'static [PaletteCommand] {
-        if self.has_media() && !self.photo_mode() {
+        if crate::keys::ctx_of(self).has_media {
             IDLE_ON_VIDEO
         } else {
             IDLE_ON_PAGES
@@ -374,7 +374,8 @@ impl App {
     fn palette_applies(&self, command: PaletteCommand) -> bool {
         use PaletteCommand as C;
         // The player's commands are for a video; closing a tab and copying a path fit a photo too.
-        let media = self.has_media() && !self.photo_mode();
+        let media = crate::keys::ctx_of(self).has_media;
+        let front = self.front_video();
         let any_tab = self.has_media();
         let theme = self.prefs.borrow().theme;
         let ai_on = !self.prefs.borrow().mcp_disabled;
@@ -400,11 +401,11 @@ impl App {
             | C::SaveFrame
             | C::NextVideo
             | C::PrevVideo => media,
-            C::AbLoopClear => media && !self.tab().sync.ab.is_empty(),
-            C::SubtitleReset => media && self.tab().sync.delays.subtitle != 0.0,
-            C::AudioReset => media && self.tab().sync.delays.audio != 0.0,
+            C::AbLoopClear => media && front.is_some_and(|t| !t.sync.ab.is_empty()),
+            C::SubtitleReset => media && front.is_some_and(|t| t.sync.delays.subtitle != 0.0),
+            C::AudioReset => media && front.is_some_and(|t| t.sync.delays.audio != 0.0),
             C::CopyPath | C::CloseTab => any_tab,
-            C::Scenes => media && !self.tab().scenes_done,
+            C::Scenes => media && front.is_some_and(|t| !t.scenes_done),
             C::ReopenTab => !self.closed_tabs.is_empty(),
             C::EjectDevice => self.device_to_eject().is_some(),
             C::Back => self.can_step_history(false),
@@ -644,12 +645,8 @@ impl App {
             C::AudioLater => self.run_player_shortcut(|app| app.nudge_audio_delay(DELAY_STEP)),
             C::AudioReset => self.run_player_shortcut(App::reset_audio_delay),
             C::SaveFrame => self.run_player_shortcut(|app| app.save_frame()),
-            C::NextVideo => self.run_player_shortcut(|app| {
-                app.open_sibling(1);
-            }),
-            C::PrevVideo => self.run_player_shortcut(|app| {
-                app.previous_video();
-            }),
+            C::NextVideo => self.run_player_shortcut(crate::keys::next_video),
+            C::PrevVideo => self.run_player_shortcut(crate::keys::previous_video),
             C::CopyPath => {
                 self.last_key = Instant::now();
                 self.copy_current_path();

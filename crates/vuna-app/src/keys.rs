@@ -225,15 +225,67 @@ fn context(app: &App, text: &str, ctrl: bool, shift: bool, alt: bool, meta: bool
         keymap::KeyChord::from_event(text, ctrl, shift, alt, meta, map.mac())
             .is_some_and(|c| map.lookup(&c).contains(&Action::FolderUp))
     });
-    let photo = app.viewer_front();
-    // An overlay is over the page: the page's own keys wait.
-    let page = app.showing_home && !app.overlay_exists();
-    Ctx {
-        has_media: app.has_media() && !photo,
-        photo,
-        showing_home: page,
-        folder_up: folder_key && page && app.can_folder_up(),
+    let mut ctx = ctx_of(app);
+    ctx.folder_up = folder_key && ctx.showing_home && app.can_folder_up();
+    ctx
+}
+
+/// What is in front, as the keys, the palette and the menus all read it. A video playing in the
+/// overlay counts as the video in front, as a video tab does; `folder_up` is left for the key
+/// path, which looks for a folder above only when the key could go there.
+pub fn ctx_of(app: &App) -> Ctx {
+    ctx_from(Front {
+        overlay_video: app.overlay_video_live(),
+        tab_video: app.has_media(),
+        viewer: app.viewer_front(),
+        // An overlay is over the page: the page's own keys wait.
+        page: app.showing_home && !app.overlay_exists(),
         editing: app.video_editing(),
+    })
+}
+
+/// The facts `ctx_of` reads from the app.
+struct Front {
+    overlay_video: bool,
+    tab_video: bool,
+    viewer: bool,
+    page: bool,
+    editing: bool,
+}
+
+fn ctx_from(f: Front) -> Ctx {
+    Ctx {
+        has_media: f.overlay_video || (f.tab_video && !f.viewer),
+        photo: f.viewer,
+        showing_home: f.page,
+        folder_up: false,
+        editing: f.editing,
+    }
+}
+
+/// Runs a player command on the video in front, wherever it plays.
+fn apply_in_front(app: &App, cmd: PlayerCommand) {
+    if let Some(tab) = app.front_video() {
+        tab.apply(cmd);
+    }
+}
+
+/// Shift+N and the palette's "next video": the next video of a tab's folder or playlist, and
+/// the next item of the sequence (a photo too) for a video playing in the overlay.
+pub fn next_video(app: &mut App) {
+    if app.overlay_video_live() {
+        app.photo_step(1);
+    } else {
+        app.open_sibling(1);
+    }
+}
+
+/// Shift+P and the palette's "previous video", as `next_video` is for the next.
+pub fn previous_video(app: &mut App) {
+    if app.overlay_video_live() {
+        app.overlay_video_previous_item();
+    } else {
+        app.previous_video();
     }
 }
 
@@ -269,12 +321,8 @@ fn perform(app: &mut App, action: Action) {
         A::SubtitlesToggle => app.toggle_subtitles_with_bezel(),
         A::BookmarkAdd => app.favorite_scene_with_bezel(),
         A::FavoriteToggle => app.toggle_favorite_current(),
-        A::NextVideo => {
-            app.open_sibling(1);
-        }
-        A::PrevVideo => {
-            app.previous_video();
-        }
+        A::NextVideo => next_video(app),
+        A::PrevVideo => previous_video(app),
         A::ChapterAdd => app.add_chapter_here(),
         A::AbLoop => app.ab_loop_press(),
         A::AbLoopClear => app.ab_loop_clear(),
@@ -286,16 +334,16 @@ fn perform(app: &mut App, action: Action) {
         A::AudioDelayLater => app.nudge_audio_delay(DELAY_STEP),
         A::AudioDelayReset => app.reset_audio_delay(),
         A::SaveFrame => {
-            if app.has_media() && !app.viewer_front() {
+            if ctx_of(app).has_media {
                 app.save_frame();
             }
         }
         A::SubtitleTrackNext => app.cycle_subtitle_with_bezel(),
-        A::SubtitleBigger => app.apply(PlayerCommand::ScaleSubtitle(1.1)),
-        A::SubtitleSmaller => app.apply(PlayerCommand::ScaleSubtitle(1.0 / 1.1)),
+        A::SubtitleBigger => apply_in_front(app, PlayerCommand::ScaleSubtitle(1.1)),
+        A::SubtitleSmaller => apply_in_front(app, PlayerCommand::ScaleSubtitle(1.0 / 1.1)),
         A::AudioTrackNext => app.cycle_audio_with_bezel(),
-        A::FrameBack => app.apply(PlayerCommand::FrameStep { forward: false }),
-        A::FrameForward => app.apply(PlayerCommand::FrameStep { forward: true }),
+        A::FrameBack => apply_in_front(app, PlayerCommand::FrameStep { forward: false }),
+        A::FrameForward => apply_in_front(app, PlayerCommand::FrameStep { forward: true }),
         A::SpeedDown => app.step_speed_with_bezel(false),
         A::SpeedUp => app.step_speed_with_bezel(true),
         A::SpeedNormal => app.normal_speed_with_bezel(),
@@ -317,10 +365,10 @@ fn perform(app: &mut App, action: Action) {
         }
         // Text fields take their own Ctrl+C before it gets here. On a photo it copies the photo.
         A::CopyFrame => {
-            if app.viewer_front() {
-                app.photo_copy();
-            } else if app.has_media() {
+            if ctx_of(app).has_media {
                 app.copy_frame();
+            } else if app.viewer_front() {
+                app.photo_copy();
             }
         }
         A::PhotoNext => app.photo_step(1),
@@ -558,4 +606,45 @@ fn escape(app: &mut App) -> bool {
         return false;
     }
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn front(overlay_video: bool, tab_video: bool, viewer: bool) -> Ctx {
+        ctx_from(Front {
+            overlay_video,
+            tab_video,
+            viewer,
+            page: false,
+            editing: false,
+        })
+    }
+
+    #[test]
+    fn without_an_overlay_the_active_tab_decides() {
+        let video = front(false, true, false);
+        assert!(video.has_media && !video.photo);
+        let photo_tab = front(false, true, true);
+        assert!(!photo_tab.has_media && photo_tab.photo);
+        let page = front(false, false, false);
+        assert!(!page.has_media && !page.photo);
+    }
+
+    #[test]
+    fn a_video_in_the_overlay_is_the_video_in_front() {
+        // Over a video tab, over a photo tab and over a page alike.
+        for tab_video in [true, false] {
+            let ctx = front(true, tab_video, true);
+            assert!(ctx.has_media && ctx.photo);
+            assert!(Action::PlayPause.applies(&ctx) && Action::LoopToggle.applies(&ctx));
+        }
+    }
+
+    #[test]
+    fn a_photo_in_the_overlay_hides_the_video_tab_under_it() {
+        let ctx = front(false, true, true);
+        assert!(!Action::PlayPause.applies(&ctx) && Action::PhotoNext.applies(&ctx));
+    }
 }
