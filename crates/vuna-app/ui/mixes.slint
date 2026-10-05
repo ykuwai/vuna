@@ -1,0 +1,100 @@
+// Home's mix list suggestions: videos from different places that share a word in their names.
+// Each is a quiet row with a few pictures, the word and its count, and three actions. Nothing is
+// made until one is saved.
+
+import { Icon, Icons } from "icons.slint";
+import { BadgeSize, PillButton, PillKind, RoundIconButton } from "buttons.slint";
+import { FolderSection } from "types.slint";
+import { SectionTitle } from "pageparts.slint";
+import { Theme } from "theme.slint";
+import { VideoThumb } from "thumb.slint";
+
+export component MixSuggestions inherits VerticalLayout {
+    // One entry per suggestion: `name` is the word, `count` the number of videos, `items` the
+    // videos whose pictures are shown.
+    in property <[FolderSection]> items;
+    callback play(int);
+    callback save(int);
+    callback dismiss(int);
+    spacing: Theme.gap-l;
+
+    SectionTitle {
+        text: @tr("Mix list suggestions");
+    }
+    for mix[i] in root.items: HorizontalLayout {
+        spacing: Theme.gap-xl;
+        height: 54px;
+        HorizontalLayout {
+            spacing: 4px;
+            for item in mix.items: VideoThumb {
+                width: 96px;
+                border-radius: Theme.radius-control;
+                placeholder-size: 20px;
+                picture: item.thumb;
+                has-picture: item.has-thumb;
+            }
+        }
+        VerticalLayout {
+            horizontal-stretch: 1;
+            alignment: center;
+            spacing: Theme.gap-xs;
+            Text {
+                text: mix.name;
+                color: Theme.text;
+                font-size: Theme.font-lead;
+                font-weight: 600;
+                overflow: elide;
+            }
+            Text {
+                text: mix.count;
+                color: Theme.text-muted;
+                font-size: Theme.font-small;
+                overflow: elide;
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            PillButton {
+                kind: PillKind.filled;
+                pill-height: 32px;
+                pad: 24px;
+                icon-size: 16px;
+                gap: 6px;
+                font-size: Theme.font-label;
+                font-weight: 600;
+                icon: Icons.play;
+                text: @tr("Play");
+                clicked => {
+                    root.play(i);
+                }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            PillButton {
+                pill-height: 32px;
+                pad: 24px;
+                icon-size: 16px;
+                gap: 6px;
+                font-size: Theme.font-label;
+                icon: Icons.playlist-add;
+                text: @tr("Save as playlist");
+                clicked => {
+                    root.save(i);
+                }
+            }
+        }
+        VerticalLayout {
+            alignment: center;
+            RoundIconButton {
+                size: 28px;
+                icon-size: 16px;
+                icon: Icons.close;
+                tip: @tr("Don't suggest this word");
+                clicked => {
+                    root.dismiss(i);
+                }
+            }
+        }
+    }
+}

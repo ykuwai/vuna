@@ -108,6 +108,9 @@ pub struct Prefs {
     /// without costing the other settings.
     #[serde(deserialize_with = "tolerant_panel")]
     pub photo_panel: crate::viewer::panel::PanelPrefs,
+    /// Words of Home's mix list suggestions the user chose not to see again, in lower case.
+    /// Settings brings them back.
+    pub mix_dismissed: std::collections::BTreeSet<String>,
     /// The last searches, newest first (see `search_history`), offered while the box is empty.
     pub search_history: Vec<String>,
     /// The volume (percent) the last video was left at, and whether it was muted: new videos

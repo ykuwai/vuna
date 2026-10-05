@@ -19,6 +19,7 @@ mod lineup;
 mod live;
 mod memory;
 mod menu;
+mod mixes;
 mod moves;
 pub(crate) mod notify;
 mod open;
