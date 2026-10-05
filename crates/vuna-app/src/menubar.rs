@@ -23,7 +23,7 @@ pub mod model;
 pub mod popup;
 
 use crate::app::App;
-use crate::keymap::{Ctx, KeyChord};
+use crate::keymap::KeyChord;
 use crate::windows::{self, Entry};
 use crate::{AppWindow, MenuStrings, keys, refocus};
 use model::{Command, EditOp, Id, State};
@@ -70,20 +70,15 @@ pub fn snapshot() -> Option<State> {
 
 /// The state of the window `ui` with its `App`, for the popup (which has the `App` in hand).
 pub fn state_of(app: &App, ui: &AppWindow, windows: usize) -> State {
-    let photo = app.viewer_front();
+    let ctx = keys::ctx_of(app);
+    let front = app.front_video().filter(|_| ctx.has_media);
     State {
         windows,
-        ctx: Ctx {
-            has_media: app.has_media() && !photo,
-            photo,
-            showing_home: app.showing_home && !app.overlay_open(),
-            folder_up: false,
-            editing: app.video_editing(),
-        },
-        has_path: app.has_media() || photo,
+        has_path: ctx.has_media || ctx.photo,
+        ctx,
         fullscreen: ui.window().is_fullscreen(),
-        paused: !app.has_media() || app.state().paused || app.state().eof,
-        looping: app.has_media() && app.tab().sync.looping,
+        paused: front.is_none_or(|t| t.state.paused || t.state.eof),
+        looping: front.is_some_and(|t| t.sync.looping),
         maximized: ui.window().is_maximized(),
         tabs_left: app.tabs_left(),
         thumbs: app.thumb_keys_apply(),
