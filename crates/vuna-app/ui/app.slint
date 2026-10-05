@@ -638,7 +638,7 @@ export component AppWindow inherits Window {
                     self.press-y = self.mouse-y;
                     self.dragging = false;
                 }
-                if e.button == PointerEventButton.right && e.kind == PointerEventKind.up && root.has-media {
+                if e.button == PointerEventButton.right && e.kind == PointerEventKind.up && root.has-media && !root.pip {
                     root.menu-over-video = true;
                     root.menu-request("video", 0, 0, self.at-x, self.at-y);
                 }

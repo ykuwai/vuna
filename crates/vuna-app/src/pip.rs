@@ -144,14 +144,16 @@ pub struct Placement {
 }
 
 /// The place for the window when it turns into the small one. `saved` is where it was left last
-/// time, `aspect` the video's shape, and `current` the screen the window is on now. A place saved
-/// on a screen that is gone is not used for the position (the corner of the current screen is);
-/// the size is still kept.
+/// time, `aspect` the video's shape, and `current` the screen the window is on now. `zoom` is what
+/// the user's display size setting adds to the screen's own scale. A place saved on a screen that
+/// is gone is not used for the position (the corner of the current screen is); the size is still
+/// kept.
 pub fn plan(
     saved: Option<&Saved>,
     aspect: f64,
     screens: &[Screen],
     current: Option<usize>,
+    zoom: f64,
 ) -> Placement {
     let (first_w, first_h) = first_size(aspect);
     let (logical_w, logical_h) = match saved {
@@ -164,19 +166,19 @@ pub fn plan(
         .filter(|_| saved.is_some_and(|s| s.width > 0.0 && s.height > 0.0));
     let target = home.or(current).and_then(|i| screens.get(i));
     let Some(screen) = target else {
-        // No screen to place it on: only the size, at the scale of the window's own screen if
-        // it is known.
+        // No screen to place it on: only the size.
         return Placement {
-            size: physical_size(logical_w, logical_h, 1.0),
+            size: physical_size(logical_w, logical_h, zoom),
             position: None,
         };
     };
-    let (w, h) = physical_size(logical_w, logical_h, screen.scale);
+    let scale = screen.scale * zoom;
+    let (w, h) = physical_size(logical_w, logical_h, scale);
     let size_only = Rect { x: 0, y: 0, w, h };
     let (x, y) = match (home, saved) {
         (Some(_), Some(s)) => (screen.rect.x + s.x, screen.rect.y + s.y),
         _ => {
-            let margin = physical(MARGIN, screen.scale) as i64;
+            let margin = physical(MARGIN, scale) as i64;
             (
                 (screen.rect.right() - i64::from(w) - margin) as i32,
                 (screen.rect.bottom() - i64::from(h) - margin) as i32,
@@ -289,7 +291,7 @@ mod tests {
 
     #[test]
     fn the_first_place_is_the_bottom_right_of_the_screen_the_window_is_on() {
-        let p = plan(None, 16.0 / 9.0, &[hd()], Some(0));
+        let p = plan(None, 16.0 / 9.0, &[hd()], Some(0), 1.0);
         assert_eq!(p.size, (480, 270));
         assert_eq!(p.position, Some((1920 - 480 - 56, 1080 - 270 - 56)));
     }
@@ -297,12 +299,22 @@ mod tests {
     #[test]
     fn the_first_place_follows_the_second_screen_and_its_scale() {
         let screens = [hd(), screen(1920, -200, 3840, 2160, 2.0, Some("B"))];
-        let p = plan(None, 16.0 / 9.0, &screens, Some(1));
+        let p = plan(None, 16.0 / 9.0, &screens, Some(1), 1.0);
         assert_eq!(p.size, (960, 540));
         assert_eq!(
             p.position,
             Some((1920 + 3840 - 960 - 112, -200 + 2160 - 540 - 112))
         );
+    }
+
+    #[test]
+    fn the_display_size_setting_scales_the_window_and_its_margin() {
+        // 150% on a screen of scale 1: 480 logical pixels are 720 physical ones.
+        let p = plan(None, 16.0 / 9.0, &[hd()], Some(0), 1.5);
+        assert_eq!(p.size, (720, 405));
+        assert_eq!(p.position, Some((1920 - 720 - 84, 1080 - 405 - 84)));
+        let p = plan(None, 16.0 / 9.0, &[], None, 1.5);
+        assert_eq!(p.size, (720, 405));
     }
 
     #[test]
@@ -316,7 +328,7 @@ mod tests {
         };
         let screens = [hd(), screen(1920, 0, 1920, 1080, 1.0, Some("B"))];
         // The window is on A now, but the place was left on B.
-        let p = plan(Some(&saved), 16.0 / 9.0, &screens, Some(0));
+        let p = plan(Some(&saved), 16.0 / 9.0, &screens, Some(0), 1.0);
         assert_eq!(p.size, (400, 225));
         assert_eq!(p.position, Some((2020, 50)));
     }
@@ -330,7 +342,7 @@ mod tests {
             x: 100,
             y: 50,
         };
-        let p = plan(Some(&saved), 16.0 / 9.0, &[hd()], Some(0));
+        let p = plan(Some(&saved), 16.0 / 9.0, &[hd()], Some(0), 1.0);
         assert_eq!(p.size, (400, 225));
         assert_eq!(p.position, Some((1920 - 400 - 56, 1080 - 225 - 56)));
     }
@@ -344,7 +356,7 @@ mod tests {
             x: 1800,
             y: -40,
         };
-        let p = plan(Some(&saved), 16.0 / 9.0, &[hd()], Some(0));
+        let p = plan(Some(&saved), 16.0 / 9.0, &[hd()], Some(0), 1.0);
         assert_eq!(p.position, Some((1920 - 480, 0)));
     }
 
@@ -357,14 +369,14 @@ mod tests {
             x: 0,
             y: 0,
         };
-        let p = plan(Some(&small), 16.0 / 9.0, &[hd()], Some(0));
+        let p = plan(Some(&small), 16.0 / 9.0, &[hd()], Some(0), 1.0);
         assert_eq!(p.size, (240, 135));
         let huge = Saved {
             width: 5000.0,
             height: 4000.0,
             ..small
         };
-        let p = plan(Some(&huge), 16.0 / 9.0, &[hd()], Some(0));
+        let p = plan(Some(&huge), 16.0 / 9.0, &[hd()], Some(0), 1.0);
         assert_eq!(p.size, (1920, 1080));
         assert_eq!(p.position, Some((0, 0)));
     }
@@ -386,16 +398,28 @@ mod tests {
         )
         .unwrap();
         assert_eq!(saved.screen, b.key());
-        let p = plan(Some(&saved), 16.0 / 9.0, &[a, b], Some(0));
+        let p = plan(Some(&saved), 16.0 / 9.0, &[a, b], Some(0), 1.0);
         assert_eq!(p.position, Some((2000, 40)));
     }
 
     #[test]
     fn without_screens_only_the_size_is_known() {
-        let p = plan(None, 16.0 / 9.0, &[], None);
+        let p = plan(None, 16.0 / 9.0, &[], None, 1.0);
         assert_eq!(p.size, (480, 270));
         assert_eq!(p.position, None);
-        assert_eq!(remember(Rect { x: 0, y: 0, w: 1, h: 1 }, 1.0, &[]), None);
+        assert_eq!(
+            remember(
+                Rect {
+                    x: 0,
+                    y: 0,
+                    w: 1,
+                    h: 1
+                },
+                1.0,
+                &[]
+            ),
+            None
+        );
     }
 
     #[test]
@@ -410,7 +434,7 @@ mod tests {
         let saved = remember(window, 2.0, &screens).unwrap();
         assert_eq!((saved.width, saved.height), (400.0, 225.0));
         assert_eq!((saved.x, saved.y), (580, 300));
-        let p = plan(Some(&saved), 4.0 / 3.0, &screens, Some(0));
+        let p = plan(Some(&saved), 4.0 / 3.0, &screens, Some(0), 1.0);
         assert_eq!(p.size, (800, 450));
         assert_eq!(p.position, Some((2500, 300)));
     }

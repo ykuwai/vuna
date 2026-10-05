@@ -138,7 +138,13 @@ impl App {
                 crate::pip::aspect_of(m.width, m.height)
             });
         let saved = self.prefs.borrow().pip.clone();
-        let placement = crate::pip::plan(saved.as_ref(), aspect, &screens, current);
+        // What the display size setting adds to the screen's own scale.
+        let zoom = current
+            .and_then(|i| screens.get(i))
+            .map(|s| scale / s.scale)
+            .filter(|z| z.is_finite() && *z > 0.0)
+            .unwrap_or(1.0);
+        let placement = crate::pip::plan(saved.as_ref(), aspect, &screens, current, zoom);
         tracing::info!(
             "picture in picture: {}x{} at {:?} (scale {scale}, {} screens)",
             placement.size.0,

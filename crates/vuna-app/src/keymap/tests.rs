@@ -131,6 +131,7 @@ fn documented(mac: bool) -> Vec<Case> {
         case("w", CMD, VIDEO, Action::CloseTab),
         case("n", CMD, PAGE, Action::NewWindow),
         case("W", CMD_SHIFT, VIDEO, Action::CloseWindow),
+        case("P", CMD_SHIFT, VIDEO, Action::PipToggle),
         case("o", CMD, PAGE, Action::OpenFile),
         case(&key(SlintKey::Tab), CMD, PAGE, Action::TabNext),
         case(&key(SlintKey::Tab), CMD_SHIFT, PAGE, Action::TabPrev),

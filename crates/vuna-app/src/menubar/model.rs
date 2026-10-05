@@ -1040,6 +1040,19 @@ mod tests {
     }
 
     #[test]
+    fn picture_in_picture_waits_for_a_video_and_is_in_the_view_menu() {
+        for (ctx, want) in [(BROWSE, false), (PHOTO, false), (VIDEO, true)] {
+            assert_eq!(enabled(Id::Pip, &state(1, ctx)), want, "{ctx:?}");
+        }
+        assert_eq!(command(Id::Pip), Command::Act(Action::PipToggle));
+        let view = menus()
+            .into_iter()
+            .find(|m| m.title == Some("view"))
+            .expect("a View menu");
+        assert!(view.items.contains(&Item::Entry(Id::Pip)));
+    }
+
+    #[test]
     fn full_screen_belongs_to_the_viewers_and_the_rest_to_every_window() {
         for (ctx, want) in [(BROWSE, false), (PHOTO, true), (VIDEO, true)] {
             assert_eq!(enabled(Id::Fullscreen, &state(1, ctx)), want, "{ctx:?}");

@@ -293,6 +293,33 @@ mod tests {
     }
 
     #[test]
+    fn the_picture_in_picture_place_is_kept_and_a_broken_one_costs_nothing() {
+        assert_eq!(Prefs::default().pip, None);
+        let kept = parse(
+            r#"{"pip":{"width":400.0,"height":225.0,"screen":"HDMI-1","x":10,"y":20},"theme":"dark"}"#,
+        );
+        let pip = kept.pip.expect("the place is read");
+        assert_eq!(
+            (pip.width, pip.height, pip.x, pip.y),
+            (400.0, 225.0, 10, 20)
+        );
+        assert_eq!(pip.screen, "HDMI-1");
+        let json = serde_json::to_string(&Prefs {
+            pip: Some(pip.clone()),
+            ..Prefs::default()
+        })
+        .unwrap();
+        assert_eq!(parse(&json).pip, Some(pip));
+        // A value this build cannot read is left out; the other settings are kept.
+        let odd = parse(r#"{"pip":{"width":"wide"},"theme":"dark"}"#);
+        assert_eq!(odd.pip, None);
+        assert_eq!(odd.theme, vuna_core::Theme::Dark);
+        let odd = parse(r#"{"pip":7,"theme":"dark"}"#);
+        assert_eq!(odd.pip, None);
+        assert_eq!(odd.theme, vuna_core::Theme::Dark);
+    }
+
+    #[test]
     fn the_end_stop_choice_is_kept_and_an_unknown_one_is_the_default() {
         use vuna_core::seek_end::EndStop;
         assert_eq!(Prefs::default().end_stop.resolved(), EndStop::Standard);

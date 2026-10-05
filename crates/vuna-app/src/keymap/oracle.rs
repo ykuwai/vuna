@@ -293,6 +293,8 @@ enum Why {
     /// The A-B repeat, the subtitle and audio delays, adding a chapter and saving a frame are new:
     /// the old cascade did nothing with their keys.
     Playback,
+    /// Picture in picture is new: the old cascade did nothing with Ctrl+Shift+P.
+    PictureInPicture,
 }
 
 /// Whether the difference between the old and the new answer is one of the deliberate ones,
@@ -364,6 +366,9 @@ fn allowed(
         )
     {
         return Some(Why::Playback);
+    }
+    if old == Class::Unhandled && matches!(new, Class::Act(Action::PipToggle)) {
+        return Some(Why::PictureInPicture);
     }
     if meta && !mac {
         // The Super key is no modifier of ours: the key does nothing (or the gates answer).
