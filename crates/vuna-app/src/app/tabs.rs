@@ -29,6 +29,12 @@ pub struct StripEntry {
     pub photo: bool,
 }
 
+/// What a browse tab is called: the video over its page while it has one (the tab is, for as
+/// long, that video's), else the page's own name.
+pub(crate) fn tab_title(page: String, layer: Option<String>) -> String {
+    layer.filter(|l| !l.is_empty()).unwrap_or(page)
+}
+
 impl App {
     /// Whether the tabs stand in a column down the left edge (D-092).
     pub fn tabs_left(&self) -> bool {
@@ -138,11 +144,16 @@ impl App {
             .browse
             .get(self.active_browse)
             .is_some_and(|t| *t.page() == self.page);
+        // A layer coming or going leaves the page as it is: reading it again would reorder the
+        // cards (a video just watched moves to the front, the suggestions are drawn anew) in
+        // front of the user, who asked only for the page back.
         if !same_page {
             self.adopt_front_page();
         }
         self.sync_video_layer();
-        self.refresh_history();
+        if !same_page {
+            self.refresh_history();
+        }
         self.sync();
     }
 
@@ -545,6 +556,22 @@ impl App {
         }
     }
 
+    /// The name of the video a browse tab shows as a layer over its page (D-201): the one
+    /// playing in the overlay while it is the layer's, else the layer's file. `None` when the
+    /// entry in front has no layer.
+    pub(super) fn layer_label(&self, tab: &BrowseTab) -> Option<String> {
+        let layer = tab.layer()?;
+        let playing = self
+            .overlay_video_title()
+            .filter(|_| self.overlay_video_path().as_deref() == Some(layer.path()))
+            .filter(|_| {
+                self.photo_overlay
+                    .as_ref()
+                    .is_some_and(|o| o.host.0 == tab.id)
+            });
+        Some(playing.unwrap_or_else(|| crate::folder::file_name(layer.path())))
+    }
+
     /// The strip's tabs in order.
     pub fn strip_entries(&self) -> Vec<StripEntry> {
         self.strip_order()
@@ -552,11 +579,12 @@ impl App {
             .map(|r| match r {
                 TabRef::Browse(i) => {
                     let t = &self.browse[i];
+                    let layer = self.layer_label(t);
                     StripEntry {
                         id: t.id,
-                        title: self.browse_title(t.page(), t.kinds()),
+                        title: tab_title(self.browse_title(t.page(), t.kinds()), layer.clone()),
                         active: self.showing_home && i == self.active_browse,
-                        page: Some(t.page().browse_kind()),
+                        page: layer.is_none().then(|| t.page().browse_kind()),
                         closable: true,
                         playing: false,
                         muted: false,
@@ -708,5 +736,21 @@ impl App {
         self.active = index;
         self.showing_home = false;
         self.after_tab_switch();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::tab_title;
+
+    #[test]
+    fn a_tab_with_a_video_layer_is_named_after_the_video() {
+        assert_eq!(tab_title("Home".into(), None), "Home");
+        assert_eq!(
+            tab_title("Home".into(), Some("clip.mp4".into())),
+            "clip.mp4"
+        );
+        // A layer with no name to give leaves the page's name.
+        assert_eq!(tab_title("Home".into(), Some(String::new())), "Home");
     }
 }

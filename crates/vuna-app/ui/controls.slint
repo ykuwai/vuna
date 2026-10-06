@@ -42,9 +42,12 @@ export component IconButton inherits Rectangle {
     out property <bool> hovered: ta.has-hover;
 
     in property <length> button-width: 40px;
+    // The plate it sits on is as tall as this (a smaller one in the small window's bar), so the
+    // button and its highlight stay centred on it instead of hanging below it.
+    in property <length> button-height: 40px;
 
     width: root.button-width;
-    height: 40px;
+    height: root.button-height;
 
     PlateHighlight {
         lit: root.active;
@@ -94,6 +97,7 @@ export component VolumeControl inherits HorizontalLayout {
     in property <bool> muted;
     // False on narrow bars, where the slider opening would push the right group off the edge.
     in property <bool> can-open: true;
+    in property <length> button-height: 40px;
     callback toggle-mute;
     callback set-volume(float);
     out property <bool> hovered: button.hovered || slider-ta.has-hover || slider-ta.pressed;
@@ -106,6 +110,7 @@ export component VolumeControl inherits HorizontalLayout {
     horizontal-stretch: 0;
 
     button := IconButton {
+        button-height: root.button-height;
         icon: root.muted || root.volume <= 0 ? Icons.volume-off : root.volume < 50 ? Icons.volume-down : Icons.volume-up;
         label: root.muted ? @tr("Unmute") : @tr("Mute");
         key: KeyHints.mute;
@@ -120,7 +125,7 @@ export component VolumeControl inherits HorizontalLayout {
         // speaker has on its left (12px past the knob). Clipped only while it opens or closes.
         width: root.open ? 80px : 0px;
         animate width { duration: Theme.hover; easing: Ease.standard; }
-        height: 40px;
+        height: root.button-height;
         clip: self.width < 79px;
 
         Rectangle {
@@ -175,8 +180,9 @@ export component AutoplaySwitch inherits Rectangle {
     in property <bool> on;
     callback clicked;
     out property <bool> hovered: ta.has-hover;
+    in property <length> button-height: 40px;
     width: 52px;
-    height: 40px;
+    height: root.button-height;
 
     PlateHighlight {
         pressed: ta.pressed;

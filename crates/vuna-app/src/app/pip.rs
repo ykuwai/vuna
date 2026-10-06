@@ -67,7 +67,7 @@ impl App {
     /// The key, the button, the menu and the palette: turns small, or back.
     pub fn toggle_pip(&mut self) {
         if self.pip.is_some() {
-            self.leave_pip(false);
+            self.leave_pip();
         } else {
             self.enter_pip();
         }
@@ -80,7 +80,7 @@ impl App {
         if self.pip.is_none() {
             return false;
         }
-        self.leave_pip(false);
+        self.leave_pip();
         true
     }
 
@@ -174,8 +174,8 @@ impl App {
     }
 
     /// The small window turns back into the window it was: its size and place, and maximized if
-    /// it was. `pause` stops the video first (the close button).
-    pub fn leave_pip(&mut self, pause: bool) {
+    /// it was. The video plays on as it was, whichever way out was taken.
+    pub fn leave_pip(&mut self) {
         let Some(pip) = self.pip.take() else {
             return;
         };
@@ -199,9 +199,6 @@ impl App {
                 ui.set_is_maximized(true);
             }
         }
-        if pause {
-            self.video_apply(PlayerCommand::Pause);
-        }
         drop(pip);
         crate::refocus::state_change_requested(self.window, &ui);
         self.poke();
@@ -209,7 +206,7 @@ impl App {
 
     /// F in the small window: it turns back, and goes full screen once it has.
     pub(super) fn pip_to_fullscreen(&mut self) {
-        self.leave_pip(false);
+        self.leave_pip();
         self.pip_pending = Some(Pending::Fullscreen {
             since: Instant::now(),
         });
@@ -268,7 +265,7 @@ impl App {
             Some(pip.lost.unwrap_or_else(Instant::now))
         };
         if pip.lost.is_some_and(|since| since.elapsed() >= LOST_FOR) {
-            self.leave_pip(false);
+            self.leave_pip();
             return;
         }
         if let Some(target) = pip.target {

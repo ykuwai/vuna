@@ -43,6 +43,9 @@ export global PhotoState {
     // The fade lengths in ms, from Rust (`viewer/opening.rs`), which keeps the session that long.
     in property <int> overlay-in: 200;
     in property <int> overlay-out: 170;
+    // The overlay is a page of its own (a video opened as the next page of a tab): opaque, so
+    // nothing of the page under it shows through, and it has no fades.
+    in property <bool> overlay-layer;
     // Bumped when the overlay opens or closes, so the window's key scope takes the keyboard.
     in property <int> focus-serial;
 
@@ -297,7 +300,7 @@ component PhotoView inherits Rectangle {
         root.swipe-x = 0px;
     }
 
-    background: root.overlay-mode ? Theme.video.transparentize(6%) : Theme.video;
+    background: root.overlay-mode && !PhotoState.overlay-layer ? Theme.video.transparentize(6%) : Theme.video;
     clip: true;
 
     // The slideshow's menu goes with the bar.
