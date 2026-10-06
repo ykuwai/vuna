@@ -594,6 +594,8 @@ export component AppWindow inherits Window {
     callback open-folder-video(int, int);
     callback more-folder(int);
     callback hide-folder(int);
+    callback open-mix(int);
+    callback save-mix-page;
     callback play-mix(int);
     callback mix-menu(int, length, length);
     callback shuffle-list;
@@ -817,6 +819,12 @@ export component AppWindow inherits Window {
         }
         hide-folder(s) => {
             root.hide-folder(s);
+        }
+        open-mix(i) => {
+            root.open-mix(i);
+        }
+        save-mix-page => {
+            root.save-mix-page();
         }
         play-mix(i) => {
             root.play-mix(i);

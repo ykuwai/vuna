@@ -150,7 +150,7 @@ pub(super) fn sync_side_panel(app: &App, ui: &AppWindow) {
     ui.set_folder_name(folder_name.into());
     let source = match &app.tab().context {
         Some(ctx) if in_playlist => match ctx.source {
-            ListSource::Playlist(_) => 1,
+            ListSource::Playlist(_) | ListSource::Mix => 1,
             ListSource::Search => 2,
             ListSource::Subfolders => 3,
         },

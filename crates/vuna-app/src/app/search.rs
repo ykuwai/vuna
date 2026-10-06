@@ -382,6 +382,15 @@ impl App {
         // list is what the page shows, so next and previous walk the whole tree in its order.
         let (name, source) = match self.page.clone() {
             Page::Search(query, _) => (query, crate::tab::ListSource::Search),
+            Page::MixDetail(key) => {
+                let label = self.with_home(|h| {
+                    h.mixes
+                        .iter()
+                        .find(|m| m.key == key)
+                        .map(|m| m.label.clone())
+                });
+                (label.unwrap_or(key), crate::tab::ListSource::Mix)
+            }
             Page::Folder(dir) if self.flat_listing() => (
                 crate::folder::file_name(&dir),
                 crate::tab::ListSource::Subfolders,
