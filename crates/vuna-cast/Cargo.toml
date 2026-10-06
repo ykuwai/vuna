@@ -1,0 +1,47 @@
+[package]
+name = "vuna-cast"
+description = "vuna's play-on-another-device (cast): a temporary token-guarded Range HTTP server, mDNS discovery, a Google Cast (CASTV2) sender and the check of what a receiver can play"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+repository.workspace = true
+rust-version.workspace = true
+
+[features]
+# The in-process fake Cast receiver (`fake` module) for tests of this crate and of the app.
+fake = ["dep:rcgen"]
+
+[dependencies]
+vuna-videoedit.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+thiserror.workspace = true
+# The remuxed copy lives in a temporary file that deletes itself.
+tempfile.workspace = true
+tracing.workspace = true
+# Same stack as vuna-mcp: the media server runs on a thread of its own with its own runtime.
+axum = { version = "0.8", default-features = false, features = ["http1", "tokio"] }
+tokio = { version = "1", features = ["rt", "net", "sync", "time", "fs", "io-util", "macros"] }
+tokio-util = { version = "0.7", features = ["io"] }
+subtle = "2.6"
+# The random part of the URL of a send. Already in the dependency tree (via tempfile and rand).
+getrandom = "0.3"
+# Finds Cast devices (`_googlecast._tcp.local`) with plain threads, no async runtime.
+mdns-sd = { version = "0.21", default-features = false, features = ["logging"] }
+# The TLS of CASTV2 on port 8009. A Cast device presents a self-signed certificate, so the
+# certificate is not checked (as every sender does); the `ring` provider is used because
+# rust_cast's aws-lc-rs needs cmake and NASM to build on Windows.
+rustls = { version = "0.23", default-features = false, features = ["std", "ring", "tls12"] }
+# Only for the fake Cast device (feature `fake`): its self-signed TLS certificate. Not built into the app.
+rcgen = { version = "0.14", default-features = false, features = ["ring", "pem"], optional = true }
+
+[dev-dependencies]
+vuna-cast = { path = ".", features = ["fake"] }
+tokio = { version = "1", features = ["rt-multi-thread"] }
+
+[lints]
+workspace = true
+
+[[example]]
+name = "loopback_demo"
+required-features = ["fake"]

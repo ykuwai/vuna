@@ -20,7 +20,7 @@ const LOG_LINES: usize = 64;
 /// leads a process group of its own, so a cancel can kill it with anything it started; on Linux
 /// it is also killed when the thread that starts it ends (every caller waits for its child, so
 /// that only happens when vuna dies).
-pub(super) fn command(program: &Path) -> Command {
+pub fn command(program: &Path) -> Command {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -202,7 +202,7 @@ fn parse_progress(line: &str) -> Option<f64> {
 /// Runs `cmd` (the caller added `-progress pipe:1 -nostats -loglevel error`). `on_time` gets the
 /// output time in seconds whenever ffmpeg reports it. Cancel is checked at least every 100 ms;
 /// a cancelled child is killed and waited for.
-pub(super) fn run_ffmpeg(
+pub fn run_ffmpeg(
     cmd: &mut Command,
     cancel: &CancelFlag,
     on_time: &mut dyn FnMut(f64),
@@ -270,7 +270,7 @@ pub(super) fn run_ffmpeg(
 
 /// Runs `program args`, returns its stdout. For ffprobe. Cancel is checked at least every
 /// 100 ms. A failing run is an [`ExportError::Ffmpeg`] with the end of stderr.
-pub(super) fn run_capture(
+pub fn run_capture(
     program: &Path,
     args: &[OsString],
     cancel: &CancelFlag,

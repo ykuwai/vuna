@@ -19,6 +19,10 @@ vuna-volumes = { path = "crates/vuna-volumes" }
 vuna-image = { path = "crates/vuna-image" }
 vuna-edit = { path = "crates/vuna-edit" }
 vuna-videoedit = { path = "crates/vuna-videoedit" }
+# New dependencies of vuna-cast (D-205), all permissive (MIT or Apache-2.0, ring is Apache-2.0 and ISC):
+# rustls with the ring provider for the TLS of Google Cast, mdns-sd for discovery (no async runtime),
+# getrandom for the token of a send. rust_cast was not used (aws-lc-rs, exact protobuf pin, no tracks).
+vuna-cast = { path = "crates/vuna-cast" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
