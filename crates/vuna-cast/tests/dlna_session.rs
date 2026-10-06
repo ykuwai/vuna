@@ -11,8 +11,8 @@ use std::time::{Duration, Instant};
 use vuna_cast::dlna::{self, DlnaProfile, DlnaTiming, xml};
 use vuna_cast::fake::{DmrBehavior, DmrEvent, FakeDmr};
 use vuna_cast::{
-    CastError, CastSession, Device, PlayState, ReceiverKind, SessionError, SessionOptions,
-    SessionSlot,
+    CastError, CastSession, Device, PlayState, Receiver, ReceiverKind, SessionError,
+    SessionOptions, SessionSlot,
 };
 use vuna_videoedit::ffmpeg::Ffmpeg;
 

@@ -56,4 +56,4 @@ pub use serve::{
     DlnaServe, MediaServer, ServeConfig, ServeError, ServerStats, SessionSlot, check_bindable,
     content_type_for, interface_toward,
 };
-pub use session::{CastSession, SessionError, SessionOptions};
+pub use session::{CastSession, SessionError, SessionOptions, SessionReceiver};

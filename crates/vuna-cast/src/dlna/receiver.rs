@@ -205,7 +205,9 @@ pub(crate) fn apply_sample(st: &mut State, s: &Sample, now: Instant, timing: &Dl
             st.announce();
             if let Some(p) = s.position {
                 st.set_position(p, now);
-                st.last_position = st.last_position.max(p);
+                if p > 0.0 {
+                    st.last_position = p;
+                }
             }
         }
         "PAUSED_PLAYBACK" | "PAUSED_RECORDING" => {
@@ -217,7 +219,9 @@ pub(crate) fn apply_sample(st: &mut State, s: &Sample, now: Instant, timing: &Dl
             st.announce();
             if let Some(p) = s.position {
                 st.set_position(p, now);
-                st.last_position = st.last_position.max(p);
+                if p > 0.0 {
+                    st.last_position = p;
+                }
             }
         }
         "TRANSITIONING" => {
@@ -468,6 +472,14 @@ impl DlnaReceiver {
         )
     }
 
+    /// Forgets the media before a `Stop` that vuna sends itself, so that the poll thread does not
+    /// take the stop it sees next for the TV remote's, or for the end of the media.
+    fn quiesce(&self) {
+        let mut st = self.shared.lock();
+        st.loaded = false;
+        st.pending_seek = None;
+    }
+
     fn av_cast(&self, action: &str, args: &[(&str, &str)]) -> Result<soap::Reply, CastError> {
         self.link.av(action, args).map_err(|e| e.to_cast_error())
     }
@@ -509,7 +521,10 @@ fn poll_loop(link: &Link, shared: &Shared, stop: &AtomicBool) {
                     );
                     let mut st = shared.lock();
                     match r {
-                        Ok(_) => st.set_position(pos, Instant::now()),
+                        Ok(_) => {
+                            st.set_position(pos, Instant::now());
+                            st.last_position = pos;
+                        }
                         Err(e) => tracing::debug!("dlna: the start seek failed: {e}"),
                     }
                 }
@@ -567,6 +582,7 @@ impl Receiver for DlnaReceiver {
                 PlayState::Playing | PlayState::Paused | PlayState::Buffering
             );
             if busy {
+                self.quiesce();
                 let _ = self.link.av("Stop", &[("InstanceID", "0")]);
             }
         }
@@ -631,6 +647,7 @@ impl Receiver for DlnaReceiver {
     }
 
     fn stop(&mut self) -> Result<(), CastError> {
+        self.quiesce();
         let r = self.av_cast("Stop", &[("InstanceID", "0")]);
         // Whatever the device said, the user wanted it stopped: the next STOPPED is not news.
         let mut st = self.shared.lock();
@@ -672,6 +689,7 @@ impl Receiver for DlnaReceiver {
         result?;
         let mut st = self.shared.lock();
         st.set_position(position, Instant::now());
+        st.last_position = position;
         st.pending_seek = None;
         Ok(())
     }
@@ -909,5 +927,17 @@ mod tests {
         assert_eq!(st.current(now + Duration::from_secs(30)), 12.0);
         apply_sample(&mut st, &sample("PAUSED_PLAYBACK", 10.0, 12.0), now, &t);
         assert_eq!(st.current(now + Duration::from_secs(30)), 10.0);
+    }
+
+    #[test]
+    fn a_stop_after_a_backward_seek_is_not_the_end() {
+        let (mut st, now, t) = loaded();
+        apply_sample(&mut st, &sample("PLAYING", 98.0, 100.0), now, &t);
+        // Seeked back to 10 seconds, then the stop button on the remote at 30.
+        st.last_position = 10.0;
+        apply_sample(&mut st, &sample("PLAYING", 30.0, 100.0), now, &t);
+        st.events.clear();
+        apply_sample(&mut st, &sample("STOPPED", 0.0, 100.0), now, &t);
+        assert_eq!(st.events, vec![ReceiverEvent::Stopped]);
     }
 }

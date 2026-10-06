@@ -9,7 +9,9 @@ use std::process::Command;
 use std::time::Duration;
 use vuna_cast::fake::{Behavior, FakeCast, FakeEvent};
 use vuna_cast::prepare::{self, Action, Container, DeviceTier, PrepareError, Risk};
-use vuna_cast::{CastSession, Device, ReceiverKind, SessionError, SessionOptions, SessionSlot};
+use vuna_cast::{
+    CastSession, Device, Receiver, ReceiverKind, SessionError, SessionOptions, SessionSlot,
+};
 use vuna_videoedit::backend::CancelFlag;
 use vuna_videoedit::ffmpeg::Ffmpeg;
 

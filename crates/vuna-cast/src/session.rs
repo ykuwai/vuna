@@ -7,7 +7,9 @@ use crate::cast::{CastReceiver, Timing};
 use crate::discovery::Device;
 use crate::dlna::{self, DlnaHints, DlnaInfo, DlnaProfile, DlnaReceiver, DlnaTiming};
 use crate::prepare::{self, Action, Decision, PrepareError, Prepared, Target, tier_from_model};
-use crate::receiver::{CastError, MediaSpec, Receiver, ReceiverEvent, ReceiverKind, SubtitleSpec};
+use crate::receiver::{
+    CastError, MediaSpec, Receiver, ReceiverEvent, ReceiverKind, RemoteStatus, SubtitleSpec,
+};
 use crate::serve::{
     DlnaServe, MediaServer, ServeConfig, ServeError, SessionSlot, check_bindable, interface_toward,
 };
@@ -72,30 +74,76 @@ impl Default for SessionOptions {
 /// [`Receiver::stop`] is called.
 pub struct CastSession {
     // Declared so the receiver closes first and the server before the temporary file goes.
-    receiver: Box<dyn Receiver>,
+    receiver: SessionReceiver,
     server: MediaServer,
     prepared: Prepared,
 }
 
-/// The receiver of a send before it is boxed: DLNA needs its hints set once the server runs.
-enum Connection {
+/// The receiver of a send, of whichever kind the device is. It is a [`Receiver`] that hands
+/// every call to the one inside.
+pub enum SessionReceiver {
     Cast(CastReceiver),
     Dlna(DlnaReceiver),
 }
 
-impl Connection {
-    fn as_receiver(&mut self) -> &mut dyn Receiver {
+impl SessionReceiver {
+    fn inner(&self) -> &dyn Receiver {
         match self {
-            Connection::Cast(r) => r,
-            Connection::Dlna(r) => r,
+            SessionReceiver::Cast(r) => r,
+            SessionReceiver::Dlna(r) => r,
         }
     }
 
-    fn boxed(self) -> Box<dyn Receiver> {
+    fn inner_mut(&mut self) -> &mut dyn Receiver {
         match self {
-            Connection::Cast(r) => Box::new(r),
-            Connection::Dlna(r) => Box::new(r),
+            SessionReceiver::Cast(r) => r,
+            SessionReceiver::Dlna(r) => r,
         }
+    }
+}
+
+impl Receiver for SessionReceiver {
+    fn id(&self) -> &str {
+        self.inner().id()
+    }
+    fn name(&self) -> &str {
+        self.inner().name()
+    }
+    fn kind(&self) -> ReceiverKind {
+        self.inner().kind()
+    }
+    fn load(&mut self, media: &MediaSpec, start: f64) -> Result<(), CastError> {
+        self.inner_mut().load(media, start)
+    }
+    fn play(&mut self) -> Result<(), CastError> {
+        self.inner_mut().play()
+    }
+    fn pause(&mut self) -> Result<(), CastError> {
+        self.inner_mut().pause()
+    }
+    fn stop(&mut self) -> Result<(), CastError> {
+        self.inner_mut().stop()
+    }
+    fn seek(&mut self, position: f64) -> Result<(), CastError> {
+        self.inner_mut().seek(position)
+    }
+    fn set_volume(&mut self, level: f32) -> Result<(), CastError> {
+        self.inner_mut().set_volume(level)
+    }
+    fn set_mute(&mut self, muted: bool) -> Result<(), CastError> {
+        self.inner_mut().set_mute(muted)
+    }
+    fn status(&self) -> RemoteStatus {
+        self.inner().status()
+    }
+    fn take_events(&mut self) -> Vec<ReceiverEvent> {
+        self.inner_mut().take_events()
+    }
+    fn reconnect(&mut self) -> Result<(), CastError> {
+        self.inner_mut().reconnect()
+    }
+    fn close(&mut self) {
+        self.inner_mut().close()
     }
 }
 
@@ -147,12 +195,12 @@ impl CastSession {
         check_bindable(bind)?;
 
         let mut connection = match &dlna {
-            Some((info, profile)) => Connection::Dlna(DlnaReceiver::connect_with(
+            Some((info, profile)) => SessionReceiver::Dlna(DlnaReceiver::connect_with(
                 info,
                 profile.clone(),
                 options.dlna_timing.unwrap_or_default(),
             )?),
-            None => Connection::Cast(CastReceiver::connect_with(
+            None => SessionReceiver::Cast(CastReceiver::connect_with(
                 &device.id,
                 &device.name,
                 std::net::SocketAddr::new(peer, device.port),
@@ -182,7 +230,7 @@ impl CastSession {
         }
         let server = MediaServer::start(slot, config)?;
 
-        if let Connection::Dlna(r) = &mut connection {
+        if let SessionReceiver::Dlna(r) = &mut connection {
             r.set_hints(DlnaHints {
                 profile_name,
                 size: std::fs::metadata(&prepared.path).ok().map(|m| m.len()),
@@ -206,7 +254,7 @@ impl CastSession {
                 name: "Subtitles".into(),
             }),
         };
-        if let Err(e) = connection.as_receiver().load(&spec, start) {
+        if let Err(e) = connection.load(&spec, start) {
             return Err(if e.is_media_problem() && prepared.decision.is_a_gamble() {
                 SessionError::GambleFailed(e)
             } else {
@@ -214,14 +262,15 @@ impl CastSession {
             });
         }
         Ok(CastSession {
-            receiver: connection.boxed(),
+            receiver: connection,
             server,
             prepared,
         })
     }
 
-    pub fn receiver(&mut self) -> &mut dyn Receiver {
-        self.receiver.as_mut()
+    /// The device. Its type is the same for every kind of device; use it through [`Receiver`].
+    pub fn receiver(&mut self) -> &mut SessionReceiver {
+        &mut self.receiver
     }
 
     pub fn server(&self) -> &MediaServer {

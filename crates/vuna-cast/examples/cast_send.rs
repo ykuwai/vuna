@@ -11,7 +11,9 @@
 
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
-use vuna_cast::{CastSession, Discovery, DiscoveryEvent, PlayState, SessionOptions, SessionSlot};
+use vuna_cast::{
+    CastSession, Discovery, DiscoveryEvent, PlayState, Receiver, SessionOptions, SessionSlot,
+};
 use vuna_videoedit::Ffmpeg;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {

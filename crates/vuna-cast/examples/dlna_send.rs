@@ -24,7 +24,7 @@ use std::path::PathBuf;
 use std::time::{Duration, Instant};
 use vuna_cast::dlna::{Interfaces, SsdpConfig, list_interfaces};
 use vuna_cast::{
-    CastSession, Discovery, DiscoveryEvent, DiscoveryOptions, PlayState, ReceiverKind,
+    CastSession, Discovery, DiscoveryEvent, DiscoveryOptions, PlayState, Receiver, ReceiverKind,
     SessionOptions, SessionSlot,
 };
 use vuna_videoedit::Ffmpeg;

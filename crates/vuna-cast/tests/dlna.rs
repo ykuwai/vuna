@@ -673,3 +673,29 @@ fn a_device_not_in_the_table_cannot_be_sent_to() {
     };
     assert!(dlna::lookup(&device.id).is_none());
 }
+
+#[test]
+fn loading_the_next_media_while_one_plays_makes_no_stopped_or_finished_event() {
+    let mut r = rig(DmrBehavior::default(), DlnaProfile::default());
+    for round in 0..12 {
+        r.receiver.load(&spec(&r, "t"), 0.0).unwrap();
+        wait_until(Duration::from_secs(5), "playing", || {
+            r.receiver.status().state == PlayState::Playing
+        });
+        // Long enough for several polls to see the state after the old media was stopped.
+        std::thread::sleep(Duration::from_millis(150));
+        assert_eq!(
+            r.receiver.take_events(),
+            vec![ReceiverEvent::Loaded],
+            "round {round}"
+        );
+    }
+    // The same when the old media is one second from its end.
+    r.fake.jump_near_end(1.0);
+    r.receiver.load(&spec(&r, "t"), 0.0).unwrap();
+    wait_until(Duration::from_secs(5), "playing", || {
+        r.receiver.status().state == PlayState::Playing
+    });
+    std::thread::sleep(Duration::from_millis(150));
+    assert_eq!(r.receiver.take_events(), vec![ReceiverEvent::Loaded]);
+}

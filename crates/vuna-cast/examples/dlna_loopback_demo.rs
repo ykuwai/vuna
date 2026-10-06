@@ -12,8 +12,8 @@ use std::path::PathBuf;
 use std::time::Duration;
 use vuna_cast::fake::FakeDmr;
 use vuna_cast::{
-    CastSession, Discovery, DiscoveryEvent, DiscoveryOptions, SessionOptions, SessionSlot,
-    SsdpConfig,
+    CastSession, Discovery, DiscoveryEvent, DiscoveryOptions, Receiver, SessionOptions,
+    SessionSlot, SsdpConfig,
 };
 use vuna_videoedit::Ffmpeg;
 

@@ -110,7 +110,7 @@ pub fn list_interfaces() -> Vec<InterfaceInfo> {
     };
     let mut out: Vec<InterfaceInfo> = all
         .into_iter()
-        .filter(|i| i.is_oper_up() && !i.is_loopback() && !i.is_p2p())
+        .filter(|i| status_usable(&i.oper_status) && !i.is_loopback() && !i.is_p2p())
         .filter_map(|i| match i.addr {
             if_addrs::IfAddr::V4(v4) => Some(InterfaceInfo {
                 name: i.name,
@@ -126,12 +126,34 @@ pub fn list_interfaces() -> Vec<InterfaceInfo> {
     out
 }
 
+/// Only an interface known to be down is left out: Unix systems report "running" or
+/// "unknown" (never "down"), and Windows reports the real state.
+fn status_usable(s: &if_addrs::IfOperStatus) -> bool {
+    use if_addrs::IfOperStatus as S;
+    !matches!(s, S::Down | S::NotPresent | S::LowerLayerDown | S::Testing)
+}
+
 /// Container and VM bridges: a renderer is never behind them, and a question there goes
 /// nowhere useful.
 fn is_virtual_name(name: &str) -> bool {
     let n = name.to_ascii_lowercase();
+    // `vEthernet (...)` is a Hyper-V switch on Windows and may hold the host's own LAN address,
+    // unlike the Linux `veth` pairs of containers.
+    if n.starts_with("vethernet") {
+        return false;
+    }
     [
-        "docker", "veth", "br-", "virbr", "vmnet", "vboxnet", "podman", "cni", "flannel",
+        "docker",
+        "veth",
+        "br-",
+        "virbr",
+        "vmnet",
+        "vboxnet",
+        "podman",
+        "cni",
+        "flannel",
+        "vmware network adapter",
+        "virtualbox host-only",
     ]
     .iter()
     .any(|p| n.starts_with(p))
@@ -462,7 +484,14 @@ mod tests {
         ] {
             assert!(is_virtual_name(n), "{n}");
         }
-        for n in ["eth0", "wlan0", "en0", "Wi-Fi", "enp3s0"] {
+        for n in [
+            "eth0",
+            "wlan0",
+            "en0",
+            "Wi-Fi",
+            "enp3s0",
+            "vEthernet (External)",
+        ] {
             assert!(!is_virtual_name(n), "{n}");
         }
     }
