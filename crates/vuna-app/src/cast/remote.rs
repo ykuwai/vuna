@@ -479,3 +479,87 @@ mod tests {
         );
     }
 }
+
+/// The whole thread against the pretend Cast device on loopback (run with `--features cast-fake`;
+/// it needs ffmpeg and skips itself without it).
+#[cfg(all(test, feature = "cast-fake"))]
+mod with_a_device {
+    use super::*;
+    use std::net::{IpAddr, Ipv4Addr};
+    use vuna_cast::ReceiverKind;
+    use vuna_cast::fake::{FakeCast, FakeEvent};
+
+    fn clip(dir: &Path) -> Option<PathBuf> {
+        Ffmpeg::locate(None).ok()?;
+        let out = dir.join("clip.mp4");
+        let ok = std::process::Command::new("ffmpeg")
+            .args(["-loglevel", "error", "-y", "-f", "lavfi", "-i"])
+            .arg("testsrc2=size=320x180:rate=15")
+            .args(["-f", "lavfi", "-i", "sine=frequency=440", "-t", "3"])
+            .args(["-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest"])
+            .arg(&out)
+            .status()
+            .is_ok_and(|s| s.success());
+        ok.then_some(out)
+    }
+
+    fn job(fake: &FakeCast, file: PathBuf) -> Job {
+        Job {
+            device: Device {
+                id: "fake".into(),
+                name: "Fake".into(),
+                kind: ReceiverKind::Cast,
+                model: Some("Chromecast".into()),
+                addrs: vec![IpAddr::V4(Ipv4Addr::LOCALHOST)],
+                port: fake.addr().port(),
+            },
+            file,
+            start: 0.0,
+            ffmpeg: None,
+            wake: Arc::new(|| {}),
+        }
+    }
+
+    fn until(remote: &Remote, what: impl Fn(&super::Snapshot) -> bool) -> bool {
+        let end = Instant::now() + Duration::from_secs(10);
+        while Instant::now() < end {
+            if what(&remote.snapshot()) {
+                return true;
+            }
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        false
+    }
+
+    #[test]
+    fn a_send_plays_answers_commands_and_stops_the_device() {
+        let dir = tempfile::tempdir().unwrap();
+        let Some(file) = clip(dir.path()) else { return };
+        let fake = FakeCast::start();
+        let remote = Remote::start(job(&fake, file.clone()));
+        assert!(until(&remote, |s| s.phase == Phase::Live));
+        assert_eq!(remote.snapshot().file.as_deref(), Some(file.as_path()));
+        assert!(until(&remote, |s| s.status.state == PlayState::Playing));
+
+        remote.pause();
+        assert!(until(&remote, |s| s.status.state == PlayState::Paused));
+        remote.seek(1.5);
+        remote.volume(0.4);
+        remote.mute(true);
+        assert!(until(&remote, |s| s.status.muted
+            && (s.status.volume - 0.4).abs() < 0.01));
+        assert!(fake
+            .wait_for(Duration::from_secs(5), |e| matches!(e, FakeEvent::Seek(t) if (*t - 1.5).abs() < 0.01).then_some(()))
+            .is_some());
+        remote.play();
+        assert!(until(&remote, |s| s.status.state == PlayState::Playing));
+
+        remote.close(true);
+        assert!(fake
+            .wait_for(Duration::from_secs(5), |e| matches!(e, FakeEvent::StopApp).then_some(()))
+            .is_some());
+        assert!(until(&remote, |s| s.phase == Phase::Closed));
+        // The slot is free again for the next send.
+        assert!(!SessionSlot::global().is_busy());
+    }
+}

@@ -3,8 +3,9 @@
 //! path (the HTTP server, the protocol, the fetches) without a packet leaving this computer.
 //!
 //! `VUNA_CAST_FAKE` is a list of words separated by commas or spaces:
-//! `1` the usual device, `short` a video that lasts 6 seconds on it (to see it end), `refuse` a
-//! second device that turns down every video.
+//! `1` the usual device, `short` a video that lasts 6 seconds on it (to see it end), `len=20` one
+//! that lasts that many seconds (the real device learns it from the file), `refuse` a second
+//! device that turns down every video, `none` no device at all.
 
 use std::net::{IpAddr, Ipv4Addr};
 use std::sync::{Mutex, OnceLock};
@@ -44,11 +45,17 @@ impl Pretend {
             .split([',', ' '])
             .filter(|w| !w.is_empty())
             .collect();
-        let short = words.contains(&"short");
+        let seconds = words
+            .iter()
+            .find_map(|w| w.strip_prefix("len=").and_then(|n| n.parse::<f64>().ok()))
+            .unwrap_or(if words.contains(&"short") { 6.0 } else { 120.0 });
+        if words.contains(&"none") {
+            return Pretend { waiting: Vec::new() };
+        }
         let mut all = alive().lock().unwrap();
         if all.is_empty() {
             let usual = FakeCast::start_with(Behavior {
-                duration: if short { 6.0 } else { 120.0 },
+                duration: seconds,
                 ..Behavior::default()
             });
             let d = device(

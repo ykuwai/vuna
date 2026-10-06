@@ -150,6 +150,8 @@ export component CastPage inherits VerticalLayout {
         horizontal-alignment: center;
     }
     if (CastState.search == 2 || CastState.search-failed) && CastState.devices.length == 0: VerticalLayout {
+        // The menu takes its height from this before the text is wrapped, so the room is given.
+        height: 116px;
         padding: 12px;
         padding-top: 8px;
         spacing: 6px;
