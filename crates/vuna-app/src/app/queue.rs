@@ -7,10 +7,11 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 
 impl App {
-    /// "Play all" on the Favorites or a playlist page: the first video now, the rest queued.
+    /// "Play all" on a page: the first video now, and the page's videos in the order shown are the
+    /// list the tab goes through (D-209). The queue is left as it is.
     pub fn play_all(&mut self) {
-        // A playlist plays through as the tab's context, not through the queue (D-060), unless
-        // it is shuffled: then the order shown is the one to play, and only the queue has it.
+        // A playlist plays through as the tab's context (D-060), unless it is shuffled: then the
+        // order shown is the one to play, and the tab keeps that as its list.
         if let crate::home::Page::Playlist(id) = self.page.clone()
             && !self.list_shuffled()
         {
@@ -25,19 +26,10 @@ impl App {
             .filter(|e| e.kind == crate::photo::EntryKind::Video)
             .map(|e| e.path.clone())
             .collect();
-        self.play_paths(&videos);
+        let name = self.page_list_name();
+        self.play_list(&videos, &name);
     }
-    /// Plays the first of `videos` in a tab and queues the rest (replacing the queue).
-    pub(super) fn play_paths(&mut self, videos: &[PathBuf]) {
-        let Some((first, rest)) = videos.split_first() else {
-            return;
-        };
-        self.queue = rest.iter().cloned().collect();
-        for p in rest {
-            self.ensure_thumb(p);
-        }
-        self.open_in_new_tab(first);
-    }
+
     /// Makes a thumbnail for a queued file from another folder (worker thread).
     pub(super) fn ensure_thumb(&self, path: &Path) {
         if self.sibling_thumbs.locked().contains_key(path) {
@@ -96,7 +88,9 @@ impl App {
         }
     }
 
-    /// Plays queue entry `i` in the visible tab; the ones before it are dropped (YouTube).
+    /// Plays queue entry `i` in the visible tab; the ones before it are dropped (YouTube). The
+    /// list the tab was going through stays where it was: when the queued video is over, it
+    /// goes on after the video the queue interrupted (D-209).
     pub fn play_queued(&mut self, i: usize) {
         if i >= self.queue.len() {
             return;
@@ -105,9 +99,36 @@ impl App {
         if let Some(next) = self.take_queued() {
             if self.showing_home || !self.has_player() {
                 self.open_in_new_tab(&next);
+                // Started from the queue, so only the queue goes on after it (not its folder).
+                self.attach_list(
+                    self.active,
+                    crate::tab::ListSource::Page,
+                    "",
+                    vec![next.clone()],
+                    &next,
+                );
             } else {
-                self.open(&next);
+                self.open_from_queue(&next);
             }
+        }
+    }
+
+    /// There are videos in the queue.
+    pub fn queue_waits(&self) -> bool {
+        !self.queue.is_empty()
+    }
+
+    /// Opens a video taken from the queue in the visible tab, keeping the tab's list.
+    fn open_from_queue(&mut self, next: &Path) {
+        let tab = self.tab();
+        let detour = crate::upnext::detour_after_take(tab.anchor(), tab.detour.as_ref(), next);
+        let context = self.tab_mut().context.take();
+        self.open(next);
+        let opened = crate::folder::canonical(next);
+        let tab = self.tab_mut();
+        tab.context = context;
+        if tab.path.as_deref() == Some(opened.as_path()) {
+            tab.detour = detour;
         }
     }
 

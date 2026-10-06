@@ -93,6 +93,9 @@ pub(super) struct Overlay {
     pub(super) layered: bool,
     /// Where the video the overlay opened with starts, when not at its saved position.
     pub(super) start: Option<(PathBuf, f64)>,
+    /// What its list is called in the side panel when the list is not a folder's (a row of Home,
+    /// the favorites): empty when the list names itself.
+    pub(super) list_name: String,
 }
 
 impl Drop for Overlay {
@@ -315,6 +318,7 @@ impl App {
             session,
             layered,
             start: None,
+            list_name: String::new(),
         });
         self.overlay_timer.stop();
         self.photo_presented.set(Presented::default());

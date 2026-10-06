@@ -158,7 +158,7 @@ export component AppWindow inherits Window {
     in property <int> skip-right-seq;
     // Side panel
     in-out property <bool> panel-open;
-    in-out property <int> panel-tab;        // 0 = same folder, 1 = chapters, 2 = queue
+    in-out property <int> panel-tab;        // 0 = what plays next (the queue and the list), 1 = chapters; the corner pill still asks for 2, read as 0
     in property <string> folder-name;
     in property <[PanelItem]> panel-files;
     // The list the panel showed before a shuffle, faded out from the top over the new order
@@ -181,7 +181,7 @@ export component AppWindow inherits Window {
     in property <bool> panel-playlist;
     // Where that list comes from: 0 the folder, 1 a playlist, 2 search results, 3 a page with its subfolders.
     in property <int> panel-source;
-    callback panel-reorder <=> side-panel.reorder;   // list (0 folder or playlist, 2 queue), from, to
+    callback panel-reorder <=> side-panel.reorder;   // list (0), from, to as places among the rows shown
     callback panel-sort-pick <=> side-panel.sort-pick;   // -1 back to the original order, or a named sort
     // Autoplay (D-060): the next video plays when one ends.
     in-out property <bool> autoplay: true;
@@ -1041,7 +1041,7 @@ export component AppWindow inherits Window {
         reveal: root.panel-reveal;
         chapters: VideoView.chapters;
         marks-view: VideoView.marks-view;
-        queue: root.panel-queue;
+        queued-count: root.panel-queue.length;
         marks-view-picked(view) => {
             VideoView.marks-view = view;
             root.panel-marks-view-changed();

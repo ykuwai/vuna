@@ -56,6 +56,7 @@ mod tabdrive;
 mod tabghost;
 mod thumbs;
 mod tilenav;
+mod upnext;
 mod view;
 mod viewer;
 mod volumes;

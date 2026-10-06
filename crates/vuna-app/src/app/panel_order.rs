@@ -1,8 +1,8 @@
 //! The order of the side panel's lists (D-060) and the folder page's sort. The "same folder"
 //! list can be dragged into any order, which is remembered for the folder, or sorted by name,
 //! date, size, length or at random (D-094). The list of a playlist the video was started from
-//! follows the playlist and its moves are saved to the playlist. The queue can be dragged too; it is only kept for
-//! the window.
+//! follows the playlist and its moves are saved to the playlist. The queue is part of the same list (D-209): it
+//! can be dragged too, and a row dragged across the border joins or leaves it; it is only kept for the window.
 
 use super::App;
 use crate::codes::PanelList;
@@ -10,6 +10,7 @@ use crate::folder;
 use crate::home::{FolderSort, Page};
 use crate::sync::MutexExt;
 use crate::tab::ListSource;
+use crate::upnext::{self, Drop, Lineup};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::Ordering;
 
@@ -35,7 +36,7 @@ impl App {
         if self.panel_in_playlist() {
             return None;
         }
-        self.current_path()?.parent().map(PathBuf::from)
+        self.list_anchor()?.parent().map(PathBuf::from)
     }
 
     /// The panel lists the playlist the tab was started from.
@@ -43,7 +44,7 @@ impl App {
         let Some(ctx) = &self.tab().context else {
             return false;
         };
-        self.current_path().is_some_and(|c| ctx.paths.contains(&c))
+        self.list_anchor().is_some_and(|c| ctx.paths.contains(&c))
     }
 
     /// What the panel's sort control shows: -1 for the order the user dragged the rows into (for
@@ -90,7 +91,7 @@ impl App {
             // Picking Shuffle, again too, makes a new random order, and the folder page shows
             // the same choice (D-094).
             if sort == FolderSort::Shuffle {
-                crate::shuffle::reshuffle_keeping_first(&dir, self.current_path().as_deref());
+                crate::shuffle::reshuffle_keeping_first(&dir, self.list_anchor().as_deref());
                 crate::prefs::update(&self.prefs, |p| p.shuffle_on(&dir));
                 self.view.shuffle_cue.set(Some(std::time::Instant::now()));
             }
@@ -100,7 +101,7 @@ impl App {
         // list stays on the panel until the new one is in, so the panel never flashes empty.
         let sort = self.prefs.borrow().panel_sort(&dir);
         self.stop_preview();
-        self.spawn_folder_listing(dir, sort, self.current_path());
+        self.spawn_folder_listing(dir, sort, self.list_anchor());
         self.sync();
     }
 
@@ -116,7 +117,7 @@ impl App {
             None => return,
         };
         let lib = self.library.clone();
-        let playing = self.current_path();
+        let playing = self.list_anchor();
         self.stop_preview();
         if sort == Some(FolderSort::Shuffle) {
             self.view.shuffle_cue.set(Some(std::time::Instant::now()));
@@ -134,23 +135,37 @@ impl App {
         self.sync();
     }
 
-    /// A row was dragged to a new place: `list` is the panel's list (the same folder or
-    /// playlist, or the queue), `from` and `to` are row indices.
+    /// A row was dragged to a new place: `from` and `to` are places among the rows the panel
+    /// shows, the queue spliced in after the video playing (D-209). What it means is
+    /// `upnext::drop_row`: a row of the list moves in the list (a folder's own order, a
+    /// playlist's), a queued video in the queue, and between the two a video joins or leaves the
+    /// queue.
     pub fn reorder_panel(&mut self, list: PanelList, from: usize, to: usize) {
         // Hover previews are keyed by row, which is about to change.
         self.stop_preview();
-        match list {
-            PanelList::Queue => {
-                if from < self.queue.len()
-                    && to < self.queue.len()
-                    && from != to
-                    && let Some(p) = self.queue.remove(from)
-                {
-                    self.queue.insert(to, p);
-                }
-            }
+        if matches!(list, PanelList::Chapters | PanelList::FavoriteScenes) {
+            return;
+        }
+        let (files, anchor) = self.siblings();
+        let playing = self.current_path();
+        let queue: Vec<PathBuf> = self.queue.iter().cloned().collect();
+        let played: Vec<PathBuf> = self
+            .tab()
+            .detour
+            .as_ref()
+            .map(|d| d.played.clone())
+            .unwrap_or_default();
+        let rows = upnext::layout(&Lineup {
+            files: &files,
+            anchor,
+            playing: playing.as_deref(),
+            queue: &queue,
+            played: &played,
+        });
+        match upnext::drop_row(&rows, from, to) {
+            None => return,
             // A list sorted by the panel has no order of its own to drag rows in.
-            PanelList::Folder
+            Some(Drop::Context { .. })
                 if self.panel_in_playlist()
                     && self
                         .tab()
@@ -160,9 +175,15 @@ impl App {
             {
                 return;
             }
-            PanelList::Folder if self.panel_in_playlist() => self.reorder_playlist(from, to),
-            PanelList::Folder => self.reorder_folder(from, to),
-            PanelList::Chapters | PanelList::FavoriteScenes => return,
+            Some(Drop::Context { from, to }) if self.panel_in_playlist() => {
+                self.reorder_playlist(from, to);
+            }
+            Some(Drop::Context { from, to }) => self.reorder_folder(from, to),
+            Some(queue_drop) => {
+                if !self.apply_queue_drop(queue_drop, &files) {
+                    return;
+                }
+            }
         }
         self.view.reveal_quiet.set(true);
         self.sync();

@@ -19,20 +19,41 @@ pub struct OpenReady {
 }
 
 impl App {
-    /// Shift+N / Shift+P: the next or previous video in the same folder, or in the playlist or
-    /// search results the tab was started from.
+    /// Shift+N / Shift+P: the next or previous video of what the panel lists (D-209): the queue
+    /// first, then the list the tab was started from (the same folder, a playlist, the results,
+    /// a page). The previous one of a video from the queue is the one it interrupted.
     pub fn open_sibling(&mut self, step: isize) -> bool {
         self.open_sibling_at(step, None)
     }
 
     /// Like [`App::open_sibling`], but `start` (seconds) overrides the saved position.
     fn open_sibling_at(&mut self, step: isize, start: Option<f64>) -> bool {
+        if step > 0 && !self.queue.is_empty() && !self.showing_home {
+            self.play_queued(0);
+            return true;
+        }
+        if step < 0
+            && let Some(anchor) = self.tab().detour.as_ref().map(|d| d.anchor.clone())
+            && anchor.is_file()
+        {
+            self.open_keeping_context_at(&anchor, start);
+            return true;
+        }
         let (files, index) = self.siblings();
         let Some(index) = index else { return false };
         // Files that went away since the list was made are passed over.
-        let next = crate::folder::step_in(&files, &files[index], step, |p| {
-            !p.is_file() || super::devices::is_gone_path(p)
-        });
+        let gone = |p: &Path| !p.is_file() || super::devices::is_gone_path(p);
+        let next = if step == 1 {
+            let played = self
+                .tab()
+                .detour
+                .as_ref()
+                .map(|d| d.played.clone())
+                .unwrap_or_default();
+            crate::upnext::next_in_list(&files, &files[index], &played, gone)
+        } else {
+            crate::folder::step_in(&files, &files[index], step, gone)
+        };
         match next {
             Some(path) => {
                 self.open_keeping_context_at(&path, start);
@@ -207,6 +228,7 @@ impl App {
         }
         tab.reset_media();
         tab.context = None;
+        tab.detour = None;
         if let Some(seq) = seq {
             tab.seq = seq;
         }
