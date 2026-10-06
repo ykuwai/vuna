@@ -129,9 +129,99 @@ pub fn srt_to_vtt(srt: &str) -> String {
     out
 }
 
+impl Subtitle {
+    /// The same cues as SubRip, for renderers that read `.srt` (DLNA has no WebVTT).
+    pub fn srt(&self) -> Vec<u8> {
+        vtt_to_srt(&String::from_utf8_lossy(&self.vtt)).into_bytes()
+    }
+}
+
+/// WebVTT to SubRip: cues are numbered again, timing lines get commas and hours, cue settings
+/// and `NOTE`, `STYLE` and `REGION` blocks are dropped, and markup other than `<i>`, `<b>` and
+/// `<u>` is stripped.
+pub fn vtt_to_srt(vtt: &str) -> String {
+    let text = vtt.replace("\r\n", "\n").replace('\r', "\n");
+    let mut out = String::with_capacity(text.len());
+    let mut n = 0;
+    for block in text.split("\n\n") {
+        let lines: Vec<&str> = block.lines().collect();
+        let Some(at) = lines.iter().position(|l| l.contains("-->")) else {
+            continue;
+        };
+        let Some((from, rest)) = lines[at].split_once("-->") else {
+            continue;
+        };
+        let to = rest.split_whitespace().next().unwrap_or("");
+        let (Some(from), Some(to)) = (srt_time(from.trim()), srt_time(to)) else {
+            continue;
+        };
+        n += 1;
+        out.push_str(&format!("{n}\n{from} --> {to}\n"));
+        for l in &lines[at + 1..] {
+            out.push_str(&strip_markup(l));
+            out.push('\n');
+        }
+        out.push('\n');
+    }
+    out
+}
+
+/// `MM:SS.mmm` or `HH:MM:SS.mmm` as `HH:MM:SS,mmm`.
+fn srt_time(t: &str) -> Option<String> {
+    let t = t.replace('.', ",");
+    let colons = t.matches(':').count();
+    let t = match colons {
+        1 => format!("00:{t}"),
+        2 => t,
+        _ => return None,
+    };
+    t.chars()
+        .all(|c| c.is_ascii_digit() || c == ':' || c == ',')
+        .then_some(t)
+}
+
+fn strip_markup(line: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    let mut rest = line;
+    while let Some(i) = rest.find('<') {
+        out.push_str(&rest[..i]);
+        match rest[i..].find('>') {
+            Some(j) => {
+                let tag = &rest[i..=i + j];
+                if matches!(tag, "<i>" | "</i>" | "<b>" | "</b>" | "<u>" | "</u>") {
+                    out.push_str(tag);
+                }
+                rest = &rest[i + j + 1..];
+            }
+            None => {
+                out.push_str(&rest[i..]);
+                rest = "";
+            }
+        }
+    }
+    out.push_str(rest);
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn vtt_goes_back_to_srt_with_numbers_commas_and_hours() {
+        let vtt = "WEBVTT\n\nNOTE a note\n\n1\n00:00:01.000 --> 00:00:02.500 align:start\nHello, <c.x>world</c>\n<i>Hi</i>\n\nintro\n01:02.000 --> 01:03.000\n日本語\n";
+        let srt = vtt_to_srt(vtt);
+        assert_eq!(
+            srt,
+            "1\n00:00:01,000 --> 00:00:02,500\nHello, world\n<i>Hi</i>\n\n2\n00:01:02,000 --> 00:01:03,000\n日本語\n\n"
+        );
+        assert!(vtt_to_srt("WEBVTT\n").is_empty());
+        let s = Subtitle {
+            vtt: vtt.as_bytes().to_vec(),
+            language: "ja".into(),
+        };
+        assert!(s.srt().starts_with(b"1\n00:00:01,000"));
+    }
 
     #[test]
     fn converts_timing_commas_only_on_timing_lines() {

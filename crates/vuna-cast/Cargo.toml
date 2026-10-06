@@ -1,6 +1,6 @@
 [package]
 name = "vuna-cast"
-description = "vuna's play-on-another-device (cast): a temporary token-guarded Range HTTP server, mDNS discovery, a Google Cast (CASTV2) sender and the check of what a receiver can play"
+description = "vuna's play-on-another-device (cast): a temporary token-guarded Range HTTP server, mDNS and SSDP discovery, a Google Cast (CASTV2) sender, a DLNA (UPnP AV) controller and the check of what a receiver can play"
 version.workspace = true
 edition.workspace = true
 license.workspace = true
@@ -28,6 +28,12 @@ subtle = "2.6"
 getrandom = "0.3"
 # Finds Cast devices (`_googlecast._tcp.local`) with plain threads, no async runtime.
 mdns-sd = { version = "0.21", default-features = false, features = ["logging"] }
+# DLNA (UPnP AV): SSDP sockets bound to one interface, the list of interfaces, and the XML of
+# device descriptions, SOAP and DIDL-Lite. All three are already in the build through mdns-sd and
+# Slint; the DLNA protocol code itself is written here.
+socket2 = "0.6"
+if-addrs = "0.15"
+quick-xml = "0.41"
 # The TLS of CASTV2 on port 8009. A Cast device presents a self-signed certificate, so the
 # certificate is not checked (as every sender does); the `ring` provider is used because
 # rust_cast's aws-lc-rs needs cmake and NASM to build on Windows.
@@ -44,4 +50,8 @@ workspace = true
 
 [[example]]
 name = "loopback_demo"
+required-features = ["fake"]
+
+[[example]]
+name = "dlna_loopback_demo"
 required-features = ["fake"]
