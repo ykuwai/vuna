@@ -44,6 +44,9 @@ pub enum Phase {
 pub struct Lifecycle {
     opened: Instant,
     closing_since: Option<Instant>,
+    /// False for a page of its own (a video opened as the next page of a tab): it comes and goes
+    /// at once, as a page does, with no fade either way.
+    fades: bool,
 }
 
 impl Lifecycle {
@@ -51,13 +54,31 @@ impl Lifecycle {
         Self {
             opened: now,
             closing_since: None,
+            fades: true,
+        }
+    }
+
+    /// A lifecycle with no fades: shown from the start, released the moment it closes.
+    pub fn instant(now: Instant) -> Self {
+        Self {
+            fades: false,
+            ..Self::new(now)
+        }
+    }
+
+    /// How long the fade in and the fade out take (nothing for an instant one).
+    pub fn fade_lengths(&self) -> (Duration, Duration) {
+        if self.fades {
+            (FADE_IN, FADE_OUT)
+        } else {
+            (Duration::ZERO, Duration::ZERO)
         }
     }
 
     pub fn phase(&self, now: Instant) -> Phase {
         if self.closing_since.is_some() {
             Phase::Closing
-        } else if now.saturating_duration_since(self.opened) < FADE_IN {
+        } else if self.fades && now.saturating_duration_since(self.opened) < FADE_IN {
             Phase::Opening
         } else {
             Phase::Shown
@@ -86,6 +107,9 @@ impl Lifecycle {
     /// Time until the session may be let go of, while closing.
     pub fn release_in(&self, now: Instant) -> Option<Duration> {
         let since = self.closing_since?;
+        if !self.fades {
+            return Some(Duration::ZERO);
+        }
         Some((FADE_OUT + FADE_SLACK).saturating_sub(now.saturating_duration_since(since)))
     }
 
@@ -373,6 +397,21 @@ mod tests {
         assert!(life.release_due(t1 + FADE_OUT + FADE_SLACK));
         // Still closing after the fade, until the host lets go.
         assert_eq!(life.phase(t1 + Duration::from_secs(9)), Phase::Closing);
+    }
+
+    #[test]
+    fn a_page_of_its_own_comes_and_goes_with_no_fade() {
+        let t0 = Instant::now();
+        let mut life = Lifecycle::instant(t0);
+        assert_eq!(life.fade_lengths(), (Duration::ZERO, Duration::ZERO));
+        assert_eq!(life.phase(t0), Phase::Shown);
+        assert!(life.accepts_input());
+        assert!(life.close(t0));
+        assert!(!life.accepts_input());
+        assert_eq!(life.release_in(t0), Some(Duration::ZERO));
+        assert!(life.release_due(t0));
+        // The usual one fades, for contrast.
+        assert_eq!(Lifecycle::new(t0).fade_lengths(), (FADE_IN, FADE_OUT));
     }
 
     #[test]

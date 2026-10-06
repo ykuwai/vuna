@@ -1191,6 +1191,40 @@ impl HomeData {
         .then_some(self.patch.rows.as_slice())
     }
 
+    /// A video was watched up to `position` of `duration` seconds while this page lay under it:
+    /// its cards show it, with nothing else on the page moved (a listing read again would
+    /// reorder the recent row and the suggestions under the viewer's feet). True when a card
+    /// changed.
+    pub fn patch_playback(&mut self, path: &Path, position: f64, duration: f64) -> bool {
+        if duration <= 0.0 {
+            return false;
+        }
+        let record = vuna_core::PlaybackRecord {
+            media: MediaId::v1(0, 0),
+            position,
+            duration: Some(duration),
+            updated_at: 0,
+            play_count: 0,
+        };
+        let progress = (position / duration).clamp(0.0, 1.0) as f32;
+        let resume = vuna_core::resume_position(&record);
+        let mut changed = false;
+        let lists = [&mut self.recent, &mut self.next_up, &mut self.page_videos];
+        let sections = self.folders.iter_mut().map(|f| &mut f.videos);
+        for list in lists.into_iter().chain(sections) {
+            for e in list.iter_mut().filter(|e| e.path == path) {
+                e.progress = progress;
+                e.resume = resume;
+                e.duration = e.duration.or(Some(duration));
+                changed = true;
+            }
+        }
+        if changed {
+            self.version += 1;
+        }
+        changed
+    }
+
     /// The videos of the page's list that have their picture, by path: what a new listing of the
     /// same page starts from, so it does not show those cards bare while their pictures are
     /// found again (a sort, a download that changed the folder).
@@ -1862,6 +1896,28 @@ mod tests {
             .unwrap()
             .set_modified(t)
             .unwrap();
+    }
+
+    #[test]
+    fn a_watched_card_shows_its_progress_without_the_page_moving() {
+        let (a, b) = (Path::new("/v/a.mp4"), Path::new("/v/b.mp4"));
+        let mut home = HomeData {
+            recent: vec![VideoEntry::bare(a), VideoEntry::bare(b)],
+            page_videos: vec![VideoEntry::bare(b), VideoEntry::bare(a)],
+            ..HomeData::default()
+        };
+        let before = home.version;
+        assert!(home.patch_playback(b, 90.0, 120.0));
+        // The order is what it was; only b's cards know how far it got.
+        assert_eq!(home.recent[0].path, a);
+        assert_eq!(home.recent[1].progress, 0.75);
+        assert_eq!(home.page_videos[0].progress, 0.75);
+        assert_eq!(home.recent[1].resume, Some(90.0));
+        assert_eq!(home.recent[0].progress, 0.0);
+        assert!(home.version > before);
+        // A video that is not on the page, or with no length, changes nothing.
+        assert!(!home.patch_playback(Path::new("/v/c.mp4"), 1.0, 2.0));
+        assert!(!home.patch_playback(a, 1.0, 0.0));
     }
 
     #[test]

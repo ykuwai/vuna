@@ -307,7 +307,11 @@ impl App {
         self.photo_overlay = Some(Overlay {
             id: self.ids.next(),
             host: (host, self.page.clone()),
-            life: Lifecycle::new(Instant::now()),
+            life: if layered {
+                Lifecycle::instant(Instant::now())
+            } else {
+                Lifecycle::new(Instant::now())
+            },
             session,
             layered,
             start: None,
@@ -325,8 +329,15 @@ impl App {
         let st = ui.global::<PhotoState>();
         st.set_overlay(self.overlay_exists());
         st.set_overlay_open(self.overlay_open());
-        st.set_overlay_in(opening::FADE_IN.as_millis() as i32);
-        st.set_overlay_out(opening::FADE_OUT.as_millis() as i32);
+        let (fade_in, fade_out) = self
+            .photo_overlay
+            .as_ref()
+            .map_or((opening::FADE_IN, opening::FADE_OUT), |o| {
+                o.life.fade_lengths()
+            });
+        st.set_overlay_layer(self.photo_overlay.as_ref().is_some_and(|o| o.layered));
+        st.set_overlay_in(fade_in.as_millis() as i32);
+        st.set_overlay_out(fade_out.as_millis() as i32);
         st.set_focus_serial(st.get_focus_serial().wrapping_add(1));
     }
 
@@ -350,6 +361,10 @@ impl App {
         self.leave_video_layer();
         self.overlay_changed();
         self.release_overlay_in(after);
+        if after.is_zero() {
+            // A page of its own goes at once.
+            self.overlay_tick();
+        }
         true
     }
 

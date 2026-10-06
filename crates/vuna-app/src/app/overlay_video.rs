@@ -405,6 +405,7 @@ impl App {
             .is_some_and(|ov| ov.playing.is_some())
         {
             self.save_position(true);
+            self.patch_layer_card();
         }
         if let Some(ov) = self.overlay_video.as_mut()
             && ov.playing.take().is_some()
@@ -414,6 +415,25 @@ impl App {
             ov.tab.apply(PlayerCommand::Stop);
             ov.tab.mpv_path = None;
             ov.tab.set_visible(false);
+        }
+    }
+
+    /// A video that was a layer over the page in front stops: the page's cards show how far it
+    /// got, and nothing else on the page is read again (see `HomeData::patch_playback`).
+    fn patch_layer_card(&mut self) {
+        if !self.photo_overlay.as_ref().is_some_and(|o| o.layered) {
+            return;
+        }
+        let Some(ov) = self.overlay_video.as_ref() else {
+            return;
+        };
+        let (Some(path), st) = (ov.playing.clone(), &ov.tab.state) else {
+            return;
+        };
+        let (position, duration) = (st.position, st.duration());
+        let changed = self.home.locked().patch_playback(&path, position, duration);
+        if changed {
+            self.poke();
         }
     }
 
@@ -450,7 +470,13 @@ impl App {
                 ov.carry = carry;
                 ov.awaiting = false;
             }
-            if st.get_live() {
+            // The overlay is fading out over the page: the last frame stays on it until it is
+            // gone, instead of falling back to the poster (a jump to the video's first picture).
+            let fading = self
+                .photo_overlay
+                .as_ref()
+                .is_some_and(|o| !o.life.accepts_input());
+            if st.get_live() && !fading {
                 if !carry {
                     st.set_live(false);
                     st.set_has_frame(false);

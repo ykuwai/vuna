@@ -144,11 +144,16 @@ impl App {
             .browse
             .get(self.active_browse)
             .is_some_and(|t| *t.page() == self.page);
+        // A layer coming or going leaves the page as it is: reading it again would reorder the
+        // cards (a video just watched moves to the front, the suggestions are drawn anew) in
+        // front of the user, who asked only for the page back.
         if !same_page {
             self.adopt_front_page();
         }
         self.sync_video_layer();
-        self.refresh_history();
+        if !same_page {
+            self.refresh_history();
+        }
         self.sync();
     }
 

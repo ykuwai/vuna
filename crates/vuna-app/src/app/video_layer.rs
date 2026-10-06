@@ -167,7 +167,7 @@ impl App {
         if let (Some(at), Some(o)) = (start, self.photo_overlay.as_mut()) {
             o.start = Some((path.to_path_buf(), at));
         }
-        self.refresh_history();
+        // The page under the layer is not read again: it is shown as it was when Back returns.
         self.sync();
     }
 
