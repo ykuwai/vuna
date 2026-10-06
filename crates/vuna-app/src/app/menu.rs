@@ -75,6 +75,7 @@ named_enum! {
         Jump = "jump",
         RemoveChapter = "remove-chapter",
         MoveChapter = "move-chapter",
+        ChangeTime = "change-time",
         FavoriteScene = "favorite-scene",
         RemoveFavoriteScene = "remove-favorite-scene",
         Thumbnail = "thumbnail",

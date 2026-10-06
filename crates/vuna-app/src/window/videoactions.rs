@@ -3,7 +3,7 @@
 //! viewer's layer is up the video is its, otherwise the tab's.
 
 use crate::app::App;
-use crate::codes::SettingsPage;
+use crate::codes::{PanelList, SettingsPage};
 use crate::view;
 use crate::{AppWindow, VideoActions, VideoView};
 use slint::{ComponentHandle, SharedString};
@@ -91,6 +91,28 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
             a.overlay_video_jump_favorite(i)
         } else {
             a.jump_favorite(i)
+        }
+    });
+    // The menus of the marks on the bar are the ones of their rows in the chapter list.
+    let (weak, win) = (app.clone(), ui.as_weak());
+    v.on_favorite_menu(move |i, x, y| {
+        let Some(ui) = win.upgrade() else { return };
+        if weak
+            .try_borrow()
+            .is_ok_and(|a| a.video().favorite_scenes.len() > i.max(0) as usize)
+        {
+            ui.invoke_mark_menu(PanelList::FavoriteScenes.to_i32(), i, x, y);
+        }
+    });
+    let (weak, win) = (app.clone(), ui.as_weak());
+    v.on_chapter_menu(move |p, x, y| {
+        let Some(ui) = win.upgrade() else { return };
+        let row = weak
+            .try_borrow()
+            .ok()
+            .and_then(|a| a.user_chapter_at(f64::from(p)));
+        if let Some(row) = row {
+            ui.invoke_mark_menu(PanelList::Chapters.to_i32(), row as i32, x, y);
         }
     });
     let weak = app.clone();

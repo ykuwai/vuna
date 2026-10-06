@@ -7,6 +7,7 @@ import { PreviewGate, PreviewState, VideoDrag } from "preview.slint";
 import { Theme } from "theme.slint";
 import { Tip } from "tip.slint";
 import { VideoThumb } from "thumb.slint";
+import { CommitField, MarkEdit } from "markedit.slint";
 
 export struct PanelItem {
     // What the row is, independent of its position: a file's path, a chapter's id. Edits are
@@ -14,6 +15,7 @@ export struct PanelItem {
     id: string,
     title: string,
     detail: string,   // e.g. "12:34" for chapters
+    time-edit: string, // chapter list rows: the time as the field that changes it starts with ("12:34.5")
     current: bool,
     favorite: bool,   // a favorite scene (not a chapter): a yellow star on its frame
     editable: bool,   // can be renamed here
@@ -34,7 +36,7 @@ export component PanelRow inherits Rectangle {
     in property <int> index;
     callback clicked;
     callback rename(string);
-    callback cancel-rename;   // Escape: the caller hands the keyboard back to the player
+    callback cancel-rename;   // an edit ended: the caller hands the keyboard back to the player (unless `MarkEdit.away`)
     callback remove;
     callback move-here;
     callback menu(length, length);
@@ -51,16 +53,27 @@ export component PanelRow inherits Rectangle {
     property <bool> on-grip;
     property <bool> gripping;
     in property <bool> request-edit;
+    // The row's time is to be changed (a chapter or a favorite scene), asked by `MarkEdit`.
+    property <bool> request-time: self.index == MarkEdit.time-index;
     property <bool> editing;
+    // What the field holds: the name, or (a chapter or favorite scene) the time.
+    property <bool> timing;
     changed request-edit => {
         if self.request-edit && self.item.editable {
             self.start-edit();
+        }
+    }
+    changed request-time => {
+        if self.request-time && self.item.frame {
+            self.start-time();
         }
     }
     // A row created already requested (e.g. a chapter just added) starts editing right away.
     init => {
         if self.request-edit && self.item.editable {
             self.start-edit();
+        } else if self.request-time && self.item.frame {
+            self.start-time();
         }
     }
     property <bool> hovered: !root.lifted && (ta.has-hover || root.on-grip || edit-btn.hovered || move-btn.hovered || remove-btn.hovered);
@@ -107,10 +120,14 @@ export component PanelRow inherits Rectangle {
     animate background { duration: Theme.quick; }
 
     function start-edit() {
+        root.timing = false;
         root.editing = true;
-        input.text = root.item.title;
-        input.focus();
-        input.select-all();
+        field.begin(root.item.title);
+    }
+    function start-time() {
+        root.timing = true;
+        root.editing = true;
+        field.begin(root.item.time-edit);
     }
 
     // The video rows (same folder, queue) can be carried, like a Home card (see VideoDrag):
@@ -263,41 +280,27 @@ export component PanelRow inherits Rectangle {
                 vertical-alignment: center;
                 overflow: elide;
             }
-            Rectangle {
+            field := CommitField {
                 visible: root.editing;
-                height: 30px;
-                border-radius: Theme.radius-small;
-                border-width: 1px;
-                border-color: Theme.accent-ink;
-                background: Theme.field;
-                input := TextInput {
-                    x: 8px;
-                    width: parent.width - 16px;
-                    color: Theme.text;
-                    font-size: Theme.font-label;
-                    vertical-alignment: center;
-                    single-line: true;
-                    selection-background-color: Theme.selection;
-                    selection-foreground-color: Theme.selection-text;
-                    accepted => {
-                        root.editing = false;
-                        root.rename(self.text);
-                    }
-                    key-pressed(e) => {
-                        if e.text == Key.Escape {
+                steps: root.timing;
+                // Files are renamed on disk: only Enter and Tab do it.
+                leaving-commits: root.item.frame;
+                commit(text) => {
+                    if root.timing {
+                        let ok = MarkEdit.set-time(root.item.list, root.item.id, text);
+                        if ok {
                             root.editing = false;
                             root.cancel-rename();
-                            return accept;
                         }
-                        reject
+                        return ok;
                     }
-                    // Focus moved elsewhere (another row's field, the search box): give up the
-                    // edit without taking the focus back.
-                    changed has-focus => {
-                        if !self.has-focus && root.editing {
-                            root.editing = false;
-                        }
-                    }
+                    root.editing = false;
+                    root.rename(text);
+                    return true;
+                }
+                cancel => {
+                    root.editing = false;
+                    root.cancel-rename();
                 }
             }
         }

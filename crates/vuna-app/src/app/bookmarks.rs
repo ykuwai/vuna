@@ -1,6 +1,8 @@
 //! Chapters and favorite scenes of the video in front, scene detection, and saving where the video was left.
 
 use super::*;
+use crate::codes::PanelList;
+use crate::marks::{self, TimeError};
 use crate::tab::IMPLICIT_START;
 
 impl App {
@@ -329,21 +331,101 @@ impl App {
     /// new scene scan keeps it). Not onto the start of the video or another chapter's start,
     /// and the first chapter does not move.
     pub fn move_chapter_here(&mut self, id: i64) {
-        let Some(lib) = self.library.clone() else {
-            return;
-        };
         let time = self.video().state.position;
-        let near = |m: &crate::tab::Marker| {
-            m.bookmark != Some(id) && (m.time - time).abs() < crate::tab::START_WINDOW
+        let _ = self.place_chapter(id, time);
+    }
+
+    /// The row of the chapter of the video in front that the seek bar covers at `fraction` of its
+    /// length, when it is one of the user's own (not the file's, not the implicit first one).
+    pub fn user_chapter_at(&self, fraction: f64) -> Option<usize> {
+        let at = fraction * self.video().state.duration();
+        let markers = self.video().markers();
+        let row = markers.iter().rposition(|m| m.time <= at)?;
+        markers[row].bookmark.is_some().then_some(row)
+    }
+
+    /// Moves chapter `id` of the video in front to `time`, unless that is the first second, past
+    /// the end or on another chapter. The other chapters keep their order among themselves.
+    fn place_chapter(&mut self, id: i64, time: f64) -> Result<(), TimeError> {
+        let Some(lib) = self.library.clone() else {
+            return Err(TimeError::Unreadable);
         };
-        if time < crate::tab::START_WINDOW || self.video().markers().iter().any(near) {
-            return;
-        }
+        let others: Vec<f64> = self
+            .video()
+            .markers()
+            .iter()
+            .filter(|m| m.bookmark != Some(id))
+            .map(|m| m.time)
+            .collect();
+        let duration = self.video().state.duration();
+        marks::check_time(
+            time,
+            crate::tab::START_WINDOW,
+            duration,
+            &others,
+            crate::tab::START_WINDOW,
+        )?;
         if let Err(e) = lib.move_bookmark(id, time) {
             tracing::warn!("move_bookmark: {e}");
-            return;
         }
         self.reload_bookmarks();
+        Ok(())
+    }
+
+    /// Moves favorite scene `id` of the video in front to `time`, unless that is past the end or
+    /// on another scene (a chapter at the same place does not matter).
+    fn place_favorite_scene(&mut self, id: i64, time: f64) -> Result<(), TimeError> {
+        let Some(lib) = self.library.clone() else {
+            return Err(TimeError::Unreadable);
+        };
+        let others: Vec<f64> = self
+            .video()
+            .favorite_scenes
+            .iter()
+            .filter(|f| f.id != id)
+            .map(|f| f.time)
+            .collect();
+        let duration = self.video().state.duration();
+        marks::check_time(time, 0.0, duration, &others, FAVORITE_SAME_MOMENT)?;
+        if let Err(e) = lib.move_favorite_scene(id, time) {
+            tracing::warn!("move_favorite_scene: {e}");
+        }
+        self.reload_bookmarks();
+        Ok(())
+    }
+
+    /// The time typed into the field of a row of the chapter list (`list` 1 a chapter, 3 a favorite
+    /// scene, `id` as on the row): the mark moves there, and the list, the seek bar and the start
+    /// frame follow. Says why when it is refused, and returns whether it was done.
+    pub fn set_mark_time(&mut self, list: i32, id: &str, text: &str) -> bool {
+        let result = marks::parse_time(text)
+            .ok_or(TimeError::Unreadable)
+            .and_then(|time| match PanelList::from_i32(list) {
+                Some(PanelList::Chapters) => id
+                    .parse()
+                    .map_err(|_| TimeError::Unreadable)
+                    .and_then(|id| self.place_chapter(id, time)),
+                Some(PanelList::FavoriteScenes) => id
+                    .parse()
+                    .map_err(|_| TimeError::Unreadable)
+                    .and_then(|id| self.place_favorite_scene(id, time)),
+                _ => Err(TimeError::Unreadable),
+            });
+        let Err(why) = result else {
+            return true;
+        };
+        let ui = self.ui();
+        let strings = ui.global::<crate::Strings>();
+        self.note_error(match why {
+            TimeError::Unreadable => strings.get_time_unreadable(),
+            TimeError::TooEarly => strings.get_time_too_early(),
+            TimeError::PastEnd => strings.get_time_past_end(),
+            TimeError::Taken if PanelList::from_i32(list) == Some(PanelList::Chapters) => {
+                strings.get_time_chapter_taken()
+            }
+            TimeError::Taken => strings.get_time_scene_taken(),
+        });
+        false
     }
 
     /// Loads the chapters and the favorite scenes of the visible video again.

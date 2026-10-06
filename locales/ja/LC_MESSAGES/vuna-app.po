@@ -5132,3 +5132,35 @@ msgstr "再生を続けたまま元の窓に戻す"
 msgctxt "MenuBar"
 msgid "Picture in Picture"
 msgstr "ピクチャーインピクチャー"
+
+msgctxt "Strings"
+msgid "Type a time like 1:23 or 1:23.5"
+msgstr "時刻は 1:23 や 1:23.5 のように入力してください"
+
+msgctxt "Strings"
+msgid "A chapter cannot start in the first second"
+msgstr "チャプターは最初の1秒には置けません"
+
+msgctxt "Strings"
+msgid "That time is past the end of the video"
+msgstr "動画の長さを超えています"
+
+msgctxt "Strings"
+msgid "There is a chapter there already"
+msgstr "その位置にはすでにチャプターがあります"
+
+msgctxt "Strings"
+msgid "There is a favorite scene there already"
+msgstr "その位置にはすでにお気に入りシーンがあります"
+
+msgctxt "CommitField"
+msgid "One second earlier"
+msgstr "1秒戻す"
+
+msgctxt "CommitField"
+msgid "One second later"
+msgstr "1秒進める"
+
+msgctxt "ContextMenu"
+msgid "Change the time"
+msgstr "時刻を変更"

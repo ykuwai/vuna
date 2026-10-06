@@ -24,6 +24,12 @@ export global Strings {
     out property <string> external-file: @tr("file");
     out property <string> chapter: @tr("Chapter");
     out property <string> favorite-scene: @tr("Favorite scene");
+    // A time typed for a chapter or a favorite scene that was refused.
+    out property <string> time-unreadable: @tr("Type a time like 1:23 or 1:23.5");
+    out property <string> time-too-early: @tr("A chapter cannot start in the first second");
+    out property <string> time-past-end: @tr("That time is past the end of the video");
+    out property <string> time-chapter-taken: @tr("There is a chapter there already");
+    out property <string> time-scene-taken: @tr("There is a favorite scene there already");
     out property <string> favorite-scene-removed: @tr("Favorite scene removed");
     out property <string> copied: @tr("Copied");
     out property <string> path-copied: @tr("Path copied");

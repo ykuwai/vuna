@@ -96,6 +96,10 @@ export global VideoActions {
     pure callback describe-position(float) -> string;
     pure callback describe-favorite(int) -> string;
     callback jump-favorite(int);
+    // Right click on a favorite scene's mark (its number) or on the bar (the place 0..1, for the
+    // chapter there): the menu of that mark, at the window's x and y.
+    callback favorite-menu(int, length, length);
+    callback chapter-menu(float, length, length);
     callback settings-pick(int, int);
     callback reveal-failed;
     callback close-failed;
@@ -284,6 +288,12 @@ export component VideoControls inherits Rectangle {
         }
         jump-favorite(i) => {
             VideoActions.jump-favorite(i);
+        }
+        favorite-menu(i, x, y) => {
+            VideoActions.favorite-menu(i, x, y);
+        }
+        chapter-menu(p, x, y) => {
+            VideoActions.chapter-menu(p, x, y);
         }
     }
     // The gear menu (speed, audio, subtitles, loop), over the bar.

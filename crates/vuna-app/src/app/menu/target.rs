@@ -250,7 +250,7 @@ impl App {
             MenuKind::Panel => match PanelList::from_i32(a) {
                 Some(PanelList::Folder) => Target::PanelFile(self.siblings().0.get(index)?.clone()),
                 Some(PanelList::Chapters) => {
-                    let markers = self.tab().markers();
+                    let markers = self.video().markers();
                     let m = markers.get(index)?;
                     Target::Chapter {
                         time: m.time,
@@ -259,7 +259,7 @@ impl App {
                     }
                 }
                 Some(PanelList::FavoriteScenes) => {
-                    let f = self.tab().favorite_scenes.get(index)?;
+                    let f = self.video().favorite_scenes.get(index)?;
                     Target::FavoriteScene {
                         time: f.time,
                         id: f.id,
@@ -538,6 +538,7 @@ impl App {
             Target::FavoriteScene { time, .. } => vec![
                 hinted(MenuAction::Jump, Clock(*time).to_string()),
                 item(MenuAction::Rename),
+                item(MenuAction::ChangeTime),
                 after_line(MenuAction::RemoveFavoriteScene),
             ],
             Target::Tab(id) => self.tab_items(*id),
@@ -777,6 +778,7 @@ impl App {
         }
         if bookmark.is_some() && !first {
             items.push(item(MenuAction::MoveChapter));
+            items.push(item(MenuAction::ChangeTime));
         }
         items.push(item(MenuAction::FavoriteScene));
         if bookmark.is_some() && !first {

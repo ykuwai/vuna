@@ -190,6 +190,7 @@ fn chapter_item(
         .into(),
         title: label.into(),
         detail: Clock(m.time).to_string().into(),
+        time_edit: marks::format_time(m.time).into(),
         current: Some(i) == playing_at,
         editable: m.editable(),
         removable: m.bookmark.is_some() && i > 0,
@@ -319,6 +320,7 @@ pub(crate) fn mark_rows(m: &Marks<'_>, favorite_word: &str) -> Vec<PanelItem> {
                         )
                         .into(),
                         detail: Clock(f.time).to_string().into(),
+                        time_edit: marks::format_time(f.time).into(),
                         current: Some(i) == playing_favorite,
                         favorite: true,
                         editable: true,
