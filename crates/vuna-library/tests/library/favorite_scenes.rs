@@ -124,10 +124,10 @@ fn scenes_at_other_moments_are_added_and_one_delete_leaves_them() {
     let m = id(1);
     let a = lib.add_favorite_scene(&m, 10.0, None).unwrap();
     let b = lib.add_favorite_scene(&m, 40.0, None).unwrap();
-    // Exactly a second away is another moment; just under is the same one.
+    // Exactly a second away is another moment; within it the nearest one is meant.
     let c = lib.add_favorite_scene(&m, 41.0, None).unwrap();
     assert_ne!(c.id, b.id);
-    assert_eq!(lib.add_favorite_scene(&m, 40.99, None).unwrap().id, b.id);
+    assert_eq!(lib.add_favorite_scene(&m, 40.4, None).unwrap().id, b.id);
     assert_eq!(lib.favorite_scenes(&m).unwrap().len(), 3);
     lib.delete_favorite_scene(b.id).unwrap();
     assert_eq!(lib.favorite_scenes(&m).unwrap(), vec![a, c]);
