@@ -352,7 +352,7 @@ export component FilterBar inherits VerticalLayout {
         }
         c-bookmarks := ActiveChip {
             on: FilterState.bookmarks;
-            icon: Icons.bookmark;
+            icon: Icons.chapter;
             text: @tr("Has chapters");
             x: root.next-x(c-favorite.x, c-favorite.width, self.width, root.avail);
             y: root.next-y(c-favorite.x, c-favorite.width, c-favorite.y, c-favorite.height, self.width, root.avail);

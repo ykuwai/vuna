@@ -1,6 +1,6 @@
 // The seek bar: chapter segments with gaps, hover preview with a thumbnail, live scrubbing.
 // Proportions follow YouTube's player (docs/ja/design.md §4). Chapters are the segments and
-// only they split the bar; favorite scenes are stars above it and never split it.
+// only they split the bar; favorite scenes are bookmarks above it and never split it.
 
 import { Theme, Ease } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
@@ -30,10 +30,10 @@ export component SeekBar inherits Rectangle {
     callback commit(float);  // released
     // "0:34 · Name" of the favorite scene with this index (the order of favorite-marks)
     pure callback describe-favorite(int) -> string;
-    callback jump-favorite(int);   // a star was clicked: seek there and play
+    callback jump-favorite(int);   // a bookmark was clicked: seek there and play
 
     out property <bool> active: (ta.has-hover || ta.pressed) && !root.on-star;
-    // The pointer is on a favorite scene's star (its tooltip shows instead of the preview).
+    // The pointer is on a favorite scene's bookmark (its tooltip shows instead of the preview).
     out property <bool> on-star;
     out property <bool> scrubbing: ta.pressed;
 
@@ -144,7 +144,7 @@ export component SeekBar inherits Rectangle {
         }
     }
 
-    // Favorite scenes: a small star above the bar at their moment, hoverable (a tooltip with
+    // Favorite scenes: a small bookmark above the bar at their moment, hoverable (a tooltip with
     // its time and name) and clickable (seek there and play).
     for at[i] in root.favorite-marks: star := Rectangle {
         property <bool> hot: star-ta.has-hover;
@@ -156,7 +156,7 @@ export component SeekBar inherits Rectangle {
             root.on-star = self.hot;
         }
         Icon {
-            source: Icons.star;
+            source: Icons.scene;
             size: star.hot ? 20px : 16px;
             animate size { duration: Theme.hover; easing: Ease.seek; }
             colorize: Theme.star;

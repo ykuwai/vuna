@@ -168,7 +168,7 @@ export component Stage inherits Rectangle {
         : root.step == 4 ? 0.48 + root.u * 0.02 - 0.09 * Motion.out(Motion.span(root.u, 0.54, 0.6))
         : 0.34 + root.u * 0.03 + (root.step == 3 ? 0.05 : 0);
     property <float> sway: root.paused ? 0.2 : sin(root.clock / 45 * 1deg);
-    // Bookmark and star (scene 3).
+    // Favorite scene bookmark (scene 3).
     property <float> marked: root.step == 3 ? Motion.span(root.u, 0.66, 0.8) : root.step > 3 ? 1 : 0;
     property <float> mark-at: 0.46;
 
@@ -362,16 +362,16 @@ export component Stage inherits Rectangle {
                     background: @linear-gradient(90deg, Theme.accent.transparentize(100%) 0%, Theme.accent.mix(Theme.over-fg, 50%) 50%, Theme.accent.transparentize(100%) 100%);
                     opacity: 0.8;
                 }
-                // A favorite scene marked with b (scene 3): a yellow star falls onto the bar.
-                Rectangle {
+                // A favorite scene marked with b (scene 3): a yellow bookmark falls onto the bar.
+                Image {
                     property <float> fall: Motion.back(root.marked);
-                    x: parent.width * root.mark-at - 3.5px;
-                    y: -11px - (1 - self.fall) * 22px;
-                    width: 7px;
-                    height: 7px;
-                    border-radius: 3.5px;
+                    x: parent.width * root.mark-at - 5px;
+                    y: -15px - (1 - self.fall) * 22px;
+                    width: 10px;
+                    height: 10px;
                     opacity: min(1, root.marked * 4);
-                    background: Theme.star;
+                    source: Icons.scene;
+                    colorize: Theme.star;
                 }
                 // Knob.
                 Rectangle {
@@ -585,7 +585,7 @@ export component Stage inherits Rectangle {
                     x: 6px;
                     width: 11px;
                     height: 11px;
-                    source: Icons.star;
+                    source: Icons.scene;
                     colorize: Theme.star-ink;
                 }
                 Text {

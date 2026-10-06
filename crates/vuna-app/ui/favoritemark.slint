@@ -19,7 +19,7 @@ export component FavoriteMark inherits Rectangle {
     }
 }
 
-// The mark of a video that has favorite scenes: the star with how many there are, in the same
+// The mark of a video that has favorite scenes: the bookmark with how many there are, in the same
 // scrim. The card previews from those scenes. The caller places it.
 export component SceneMark inherits Rectangle {
     in property <int> count;
@@ -31,7 +31,7 @@ export component SceneMark inherits Rectangle {
         alignment: center;
         spacing: 3px;
         Icon {
-            source: Icons.star;
+            source: Icons.scene;
             size: 12px;
             y: (parent.height - self.height) / 2;
             colorize: Theme.star;

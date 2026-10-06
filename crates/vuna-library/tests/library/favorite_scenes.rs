@@ -117,3 +117,29 @@ fn videos_with_favorite_scenes_are_listed_once_each_newest_first() {
     lib.set_favorite(&a, true).unwrap();
     assert!(lib.favorite_times().unwrap().contains_key(&a));
 }
+
+#[test]
+fn scenes_at_other_moments_are_added_and_one_delete_leaves_them() {
+    let (_dir, lib) = open_temp();
+    let m = id(1);
+    let a = lib.add_favorite_scene(&m, 10.0, None).unwrap();
+    let b = lib.add_favorite_scene(&m, 40.0, None).unwrap();
+    // Exactly a second away is another moment; just under is the same one.
+    let c = lib.add_favorite_scene(&m, 41.0, None).unwrap();
+    assert_ne!(c.id, b.id);
+    assert_eq!(lib.add_favorite_scene(&m, 40.99, None).unwrap().id, b.id);
+    assert_eq!(lib.favorite_scenes(&m).unwrap().len(), 3);
+    lib.delete_favorite_scene(b.id).unwrap();
+    assert_eq!(lib.favorite_scenes(&m).unwrap(), vec![a, c]);
+}
+
+#[test]
+fn a_chapter_added_elsewhere_leaves_the_other_chapters() {
+    let (_dir, lib) = open_temp();
+    let m = id(1);
+    let first = lib.add_bookmark(&m, 20.0, None).unwrap();
+    lib.add_bookmark(&m, 90.0, None).unwrap();
+    let marks = lib.bookmarks(&m).unwrap();
+    assert_eq!(marks.len(), 2);
+    assert!(marks.iter().any(|b| b.id == first.id));
+}

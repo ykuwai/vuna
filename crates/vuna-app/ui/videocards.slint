@@ -229,7 +229,7 @@ export component RecentCard inherits Rectangle {
             opacity: root.previewing ? 0 : 1;
             animate opacity { duration: Theme.hover; }
         }
-        // A video with favorite scenes: the star and how many, left of the favorite's star.
+        // A video with favorite scenes: the bookmark and how many, left of the favorite's star.
         if root.item.scenes > 0 && !(root.removable && root.hovered): SceneMark {
             count: root.item.scenes;
             x: parent.width - self.width - 8px - (root.item.favorite ? 26px : 0px);
@@ -320,13 +320,13 @@ export component RecentCard inherits Rectangle {
                     animate background { duration: Theme.hover; }
                 }
             }
-            // The favorite scenes: a small star above the bar at their moment. The one the pointer
+            // The favorite scenes: a small bookmark above the bar at their moment. The one the pointer
             // is near is a little larger, and the preview plays from it.
             for mark[i] in PreviewState.marks: Icon {
                 property <bool> near: root.previewing && PreviewState.near-mark == i;
                 size: self.near ? 14px : 11px;
                 animate size { duration: Theme.hover; easing: Ease.seek; }
-                source: Icons.star;
+                source: Icons.scene;
                 colorize: Theme.star;
                 x: root.bar-inset + parent.track * mark - self.width / 2;
                 y: parent.mid - self.height - (root.bar-hot ? 5px : 3px);

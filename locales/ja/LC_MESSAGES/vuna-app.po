@@ -833,8 +833,8 @@ msgid "Favorite scenes"
 msgstr "お気に入りシーン"
 
 msgctxt "Tour"
-msgid "B puts a star on the seek bar where you are. Chapters are separate, and you can rename, move and delete them."
-msgstr "B を押すと、今いる位置のシークバーに星が付きます。チャプターとは別のもので、チャプターは名前の変更、移動、削除ができます。"
+msgid "B puts a bookmark on the seek bar where you are. Chapters are separate, and you can rename, move and delete them."
+msgstr "B を押すと、今いる位置のシークバーにしおりが付きます。チャプターとは別のもので、チャプターは名前の変更、移動、削除ができます。"
 
 msgctxt "Tour"
 msgid "Control from an AI assistant"
@@ -1161,8 +1161,8 @@ msgid "Next audio track"
 msgstr "次の音声トラック"
 
 msgctxt "PaletteState"
-msgid "Add or remove a favorite scene here"
-msgstr "ここをお気に入りシーンに追加、または外す"
+msgid "Add a favorite scene here"
+msgstr "ここをお気に入りシーンに追加"
 
 msgctxt "PaletteState"
 msgid "Add to or remove from favorites"
@@ -2518,8 +2518,8 @@ msgid "Switch light and dark"
 msgstr "ライトとダークの切り替え"
 
 msgctxt "ShortcutState"
-msgid "Add or remove a favorite scene here"
-msgstr "今の場面をお気に入りシーンに追加、または外す"
+msgid "Add a favorite scene here"
+msgstr "今の場面をお気に入りシーンに追加"
 
 msgctxt "ShortcutState"
 msgid "Add to / remove from favorites"
@@ -4910,8 +4910,20 @@ msgid "Favorite scene"
 msgstr "お気に入りシーン"
 
 msgctxt "Strings"
-msgid "Favorite scene removed"
-msgstr "お気に入りシーンから外しました"
+msgid "Added to the favorite scenes"
+msgstr "お気に入りシーンに追加しました"
+
+msgctxt "Strings"
+msgid "A favorite scene is already here"
+msgstr "ここにはお気に入りシーンがあります"
+
+msgctxt "Strings"
+msgid "Chapter added"
+msgstr "チャプターを追加しました"
+
+msgctxt "Strings"
+msgid "A chapter is already here"
+msgstr "ここにはチャプターがあります"
 
 msgctxt "SidePanel"
 msgid "Favorite scenes"

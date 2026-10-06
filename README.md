@@ -14,7 +14,7 @@
 <p align="center">vuna plays your local videos with YouTube's keyboard shortcuts and layout, shows your photos in the same library, and lets an AI assistant such as Claude Code drive it over MCP.</p>
 
 <p align="center">
-  <img src="docs/images/player-chapters-dark.png" alt="A video playing in vuna with the seek bar preview, favorite scene stars, chapter markers and the chapter panel" width="800">
+  <img src="docs/images/player-chapters-dark.png" alt="A video playing in vuna with the seek bar preview, favorite scene bookmarks, chapter markers and the chapter panel" width="800">
 </p>
 
 ## 💡 Why vuna
@@ -28,7 +28,7 @@ It plays almost any format at full quality, with the video drawn in the same win
 ### Watch videos like on YouTube
 
 - The same keys and layout as YouTube, with a seek bar that previews the frame under the pointer.
-- Chapters from the file, ones you add, rename, move and delete, or ones found from scene changes and fades to black, always starting at 0:00. Favorite scenes are marked apart from the chapters, with a star on the seek bar. Plus subtitles, audio tracks, speed and frame stepping.
+- Chapters from the file, ones you add, rename, move and delete, or ones found from scene changes and fades to black, always starting at 0:00. Favorite scenes are marked apart from the chapters, with a bookmark on the seek bar. Plus subtitles, audio tracks, speed and frame stepping.
 - Playback resumes where you stopped, and autoplay follows the folder, playlist or search results you came from.
 - Picture in picture (`Ctrl` + `Shift` + `P`, or the button on the control bar) turns the window into a small one that stays above the others, with the seek bar, previous and next, volume and a close button. It is the same window and the same player, so playback does not break, and leaving it brings the window back as it was. On X11, Windows and macOS the window stays on top. Wayland offers applications no way to ask for that, so there it is a small window that the compositor places and stacks like any other; keep it above the others with the compositor's own window menu if it has one.
 
@@ -51,7 +51,7 @@ It plays almost any format at full quality, with the video drawn in the same win
 
 <p align="center">
   <img src="docs/images/photo-viewer-dark.png" alt="A landscape photo open in the floating photo viewer" width="49%">
-  <img src="docs/images/favorites-dark.png" alt="The Favorites page with videos and photos, and a star with a count on videos that have favorite scenes" width="49%">
+  <img src="docs/images/favorites-dark.png" alt="The Favorites page with videos and photos, and a bookmark with a count on videos that have favorite scenes" width="49%">
 </p>
 
 ## ⌨️ Keyboard shortcuts

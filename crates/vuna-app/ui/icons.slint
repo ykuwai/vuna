@@ -46,7 +46,13 @@ export global Icons {
     out property <image> page-forward: @image-url("../../../assets/icons/arrow-forward.svg");
     out property <image> audio: @image-url("../../../assets/icons/graphic-eq.svg");
     out property <image> settings: @image-url("../../../assets/icons/settings-fill.svg");
-    out property <image> bookmark: @image-url("../../../assets/icons/bookmark-fill.svg");
+    // A favorite scene (key B) is a bookmark and a favorite video (key S) a star. One definition
+    // each, so no screen can show one with the other's glyph. Chapters have their own icon.
+    out property <image> scene: @image-url("../../../assets/icons/bookmark-fill.svg");
+    out property <image> scene-outline: @image-url("../../../assets/icons/bookmark.svg");
+    out property <image> video-favorite: @image-url("../../../assets/icons/star-fill.svg");
+    out property <image> video-favorite-outline: @image-url("../../../assets/icons/star.svg");
+    out property <image> chapter: @image-url("../../../assets/icons/view-list-fill.svg");
     out property <image> minimize: @image-url("../../../assets/icons/minimize.svg");
     out property <image> maximize: @image-url("../../../assets/icons/crop-square.svg");
     out property <image> restore: @image-url("../../../assets/icons/filter-none.svg");

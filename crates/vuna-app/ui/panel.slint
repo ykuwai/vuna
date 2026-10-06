@@ -15,7 +15,7 @@
 
 import { Theme, Ease, WindowResize } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
-import { Tip } from "tip.slint";
+import { Tip, KeyHints } from "tip.slint";
 import { ClickArea, RoundIconButton } from "buttons.slint";
 import { SortNames } from "sorts.slint";
 import { PanelItem, PanelRow } from "panelrow.slint";
@@ -56,6 +56,7 @@ component MarksChoice inherits Rectangle {
 component PanelAction inherits Rectangle {
     in property <string> text;
     in property <image> icon;
+    in property <string> key;
     callback clicked <=> ta.clicked;
     height: 36px;
     border-radius: Theme.radius-control;
@@ -77,6 +78,12 @@ component PanelAction inherits Rectangle {
             font-size: Theme.font-label;
             vertical-alignment: center;
             overflow: elide;
+        }
+        if root.key != "": Text {
+            text: root.key;
+            color: Theme.text-faint;
+            font-size: Theme.font-caption;
+            vertical-alignment: center;
         }
     }
     ta := TouchArea {
@@ -420,13 +427,15 @@ export component SidePanel inherits Rectangle {
         // scene detection cannot always get right, and a favorite scene is a place to come back to.
         if root.tab == 1 && root.marks-view != 2: PanelAction {
             icon: Icons.add;
+            key: KeyHints.chapter-add;
             text: @tr("Add a chapter where the video is now");
             clicked => {
                 root.add-here(1);
             }
         }
         if root.tab == 1 && root.marks-view != 1: PanelAction {
-            icon: Icons.star-outline;
+            icon: Icons.scene-outline;
+            key: KeyHints.scene-add;
             text: @tr("Add this scene to the favorite scenes");
             clicked => {
                 root.add-here(3);

@@ -207,7 +207,19 @@ impl App {
     /// The panel opens on the chapters with the new one ready to be named.
     pub fn add_chapter_here(&mut self) {
         let time = self.video().state.position;
+        let already = self
+            .video()
+            .markers()
+            .iter()
+            .any(|m| (m.time - time).abs() < crate::tab::START_WINDOW);
         if let Some(row) = self.add_chapter_at(time) {
+            let ui = self.ui();
+            let strings = ui.global::<crate::Strings>();
+            self.note(if already {
+                strings.get_chapter_here()
+            } else {
+                strings.get_chapter_added()
+            });
             self.edit_panel_row(crate::codes::PanelList::Chapters, row);
         }
     }
@@ -231,32 +243,22 @@ impl App {
             .position(|f| f.id == scene.id)
     }
 
-    /// `b`: marks the current moment as a favorite scene, or takes the mark off when there is
-    /// one there already. Returns the time and whether it was marked.
-    pub fn toggle_favorite_scene_here(&mut self) -> Option<(f64, bool)> {
-        let lib = self.library.clone()?;
+    /// `b`: marks the current moment as a favorite scene. Returns whether one was added: where
+    /// one is already (within `FAVORITE_SAME_MOMENT`), nothing changes, and no scene at another
+    /// moment is ever touched. A scene is taken off from the panel or the menu.
+    pub fn add_favorite_scene_here(&mut self) -> Option<bool> {
         let time = self.video().state.position;
-        let existing = self
+        let times: Vec<f64> = self
             .video()
             .favorite_scenes
             .iter()
-            .find(|f| (f.time - time).abs() < FAVORITE_SAME_MOMENT)
-            .map(|f| f.id);
-        let marked = match existing {
-            Some(id) => {
-                if let Err(e) = lib.delete_favorite_scene(id) {
-                    tracing::warn!("delete_favorite_scene: {e}");
-                    return None;
-                }
-                false
-            }
-            None => {
-                self.add_favorite_scene_at(time)?;
-                true
-            }
-        };
-        self.reload_bookmarks();
-        Some((time, marked))
+            .map(|f| f.time)
+            .collect();
+        if scene_is_near(&times, time) {
+            return Some(false);
+        }
+        self.add_favorite_scene_at(time)?;
+        Some(true)
     }
 
     /// Ctrl+←/→: previous/next chapter. Favorite scenes are not chapters: they are skipped.
@@ -360,5 +362,30 @@ impl App {
     }
 }
 
-/// A favorite scene this close (seconds) to the playing position is the one `b` takes off.
+/// A favorite scene this close (seconds) to the playing position is the one that is here
+/// already (the library uses the same distance to tell one moment from two).
 const FAVORITE_SAME_MOMENT: f64 = 1.0;
+
+/// Whether one of the scenes at `times` is the moment `time`.
+fn scene_is_near(times: &[f64], time: f64) -> bool {
+    times
+        .iter()
+        .any(|t| (t - time).abs() < FAVORITE_SAME_MOMENT)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_scene_is_near_only_within_a_second() {
+        let times = [10.0, 60.0, 61.5];
+        assert!(scene_is_near(&times, 10.0));
+        assert!(scene_is_near(&times, 10.9));
+        assert!(scene_is_near(&times, 9.1));
+        assert!(!scene_is_near(&times, 11.0));
+        assert!(!scene_is_near(&times, 35.0));
+        assert!(scene_is_near(&times, 60.9));
+        assert!(!scene_is_near(&[], 5.0));
+    }
+}

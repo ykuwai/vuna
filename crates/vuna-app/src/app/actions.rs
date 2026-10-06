@@ -7,7 +7,7 @@ use crate::codes::PanelList;
 use crate::{Icons, Strings};
 use slint::ComponentHandle;
 use std::time::Instant;
-use vuna_core::{Clock, PlayerCommand, SeekTarget, TrackKind};
+use vuna_core::{PlayerCommand, SeekTarget, TrackKind};
 
 impl App {
     /// Runs a player shortcut's action the way the palette runs it: as if its key had been
@@ -156,29 +156,18 @@ impl App {
         );
     }
 
-    /// `b`: marks the current moment as a favorite scene (or takes the mark off when there is
-    /// one there already), with the bezel.
+    /// `b`: marks the current moment as a favorite scene, with the bezel. Where a scene is
+    /// already, it says so and changes nothing.
     pub fn favorite_scene_with_bezel(&mut self) {
-        if let Some((t, marked)) = self.toggle_favorite_scene_here() {
+        if let Some(added) = self.add_favorite_scene_here() {
             let ui = self.ui();
-            let (icon, text) = if marked {
-                (
-                    ui.global::<Icons>().get_star(),
-                    format!(
-                        "{} {}",
-                        ui.global::<Strings>().get_favorite_scene(),
-                        Clock(t)
-                    ),
-                )
+            let strings = ui.global::<Strings>();
+            let text = if added {
+                strings.get_favorite_scene_added()
             } else {
-                (
-                    ui.global::<Icons>().get_star_outline(),
-                    ui.global::<Strings>()
-                        .get_favorite_scene_removed()
-                        .to_string(),
-                )
+                strings.get_favorite_scene_here()
             };
-            self.flash(icon, text);
+            self.flash(ui.global::<Icons>().get_scene(), text);
         }
     }
 

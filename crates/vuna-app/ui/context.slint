@@ -253,8 +253,8 @@ export component ContextMenu inherits Rectangle {
         if action == "play-new-tab" || action == "new-tab" || action == "open-folder-new-tab" || action == "open-playlist-new-tab" { return Icons.add; }
         if action == "play-next" { return Icons.queue; }
         if action == "queue" || action == "unqueue" { return Icons.add-queue; }
-        if action == "favorite" { return Icons.star-outline; }
-        if action == "unfavorite" { return Icons.star; }
+        if action == "favorite" { return Icons.video-favorite-outline; }
+        if action == "unfavorite" { return Icons.video-favorite; }
         if action == "playlists" || action == "new-playlist" { return Icons.playlist-add; }
         if action == "playlist" { return Icons.playlist; }
         if action == "close-others" { return Icons.close-others; }
@@ -270,8 +270,8 @@ export component ContextMenu inherits Rectangle {
         if action == "tab-column-expand" { return Icons.chevron-right; }
         if action == "thumbnail" || action == "save-frame" { return Icons.image; }
         if action == "loop" { return Icons.repeat; }
-        if action == "chapter" { return Icons.bookmark; }
-        if action == "favorite-scene" { return Icons.star-outline; }
+        if action == "chapter" { return Icons.chapter; }
+        if action == "favorite-scene" { return Icons.scene-outline; }
         if action == "move-chapter" { return Icons.playhead; }
         // The clipboard stands for copying an image only; the rest of the copies show what they copy.
         if action == "copy-frame" || action == "copy-image" { return Icons.copy; }
