@@ -51,6 +51,7 @@ mod slideshow;
 mod tabcard;
 mod tabs;
 pub(crate) mod tilefocus;
+mod upnext;
 mod video_layer;
 pub(crate) mod video_session;
 mod viewer_video;
@@ -710,12 +711,12 @@ impl App {
             return;
         }
         let Some(dir) = self
-            .current_path()
+            .list_anchor()
             .and_then(|p| p.parent().map(Path::to_path_buf))
         else {
             return;
         };
-        let current = self.current_path();
+        let current = self.list_anchor();
         // Up to date if it's this folder and it knows the current file. A file added to the
         // folder later makes it list again, once per file (so an unlisted type can't loop).
         let fresh = self.folder.locked().as_ref().is_some_and(|(d, files)| {
@@ -795,28 +796,45 @@ impl App {
         self.with_siblings(|files, index| (files.to_vec(), index))
     }
 
-    /// Whether the current video has one before it and one after it in [`App::siblings`] order,
-    /// without copying the list (the controls ask on every refresh).
+    /// The video of the tab's list that the list stands at: the one playing, or while a video
+    /// from the queue plays, the one the queue interrupted (D-209).
+    pub fn list_anchor(&self) -> Option<PathBuf> {
+        self.tab()
+            .anchor()
+            .map(Path::to_path_buf)
+            .or_else(|| self.current_path())
+    }
+
+    /// Whether the list has a video before the one it stands at (a video from the queue has the
+    /// one it interrupted), and one after it: the queue or the rest of the list. Without
+    /// copying the list (the controls ask on every refresh).
     pub fn sibling_ends(&self) -> (bool, bool) {
-        self.with_siblings(|files, index| {
-            index.map_or((false, false), |i| (i > 0, i + 1 < files.len()))
-        })
+        let detour = self.tab().detour.as_ref();
+        let (before, after) = self.with_siblings(|files, index| {
+            index.map_or((false, false), |i| {
+                let after = i + 1 < files.len()
+                    && detour.is_none_or(|d| files[i + 1..].iter().any(|p| !d.played.contains(p)));
+                (i > 0, after)
+            })
+        });
+        (before || detour.is_some(), after || !self.queue.is_empty())
     }
 
     fn with_siblings<R>(&self, f: impl FnOnce(&[PathBuf], Option<usize>) -> R) -> R {
+        let anchor = self.list_anchor();
         // Started from a playlist: its videos, in the playlist's own order (D-060).
         if let Some(ctx) = &self.tab().context
-            && let Some(i) = self
-                .current_path()
-                .and_then(|c| ctx.paths.iter().position(|p| *p == c))
+            && let Some(i) = anchor
+                .as_ref()
+                .and_then(|c| ctx.paths.iter().position(|p| p == c))
         {
             return f(&ctx.paths, Some(i));
         }
         let guard = self.folder.locked();
         let files = guard.as_ref().map_or(&[][..], |(_, f)| f.as_slice());
-        let index = self
-            .current_path()
-            .and_then(|c| files.iter().position(|f| *f == c));
+        let index = anchor
+            .as_ref()
+            .and_then(|c| files.iter().position(|f| f == c));
         f(files, index)
     }
 

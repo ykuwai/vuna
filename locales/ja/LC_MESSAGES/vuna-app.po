@@ -612,10 +612,6 @@ msgctxt "HiddenFold"
 msgid "Videos marked not interested ({})"
 msgstr "興味なしにした動画（{} 本）"
 
-msgctxt "SidePanel"
-msgid "Queue"
-msgstr "キュー"
-
 msgctxt "ContextMenu"
 msgid "Play all"
 msgstr "すべて再生"
@@ -5308,3 +5304,23 @@ msgstr "デバイスで再生"
 msgctxt "ContextMenu"
 msgid "Play on a device"
 msgstr "デバイスで再生"
+
+msgctxt "Strings"
+msgid "Recently watched"
+msgstr "最近見た動画"
+
+msgctxt "Strings"
+msgid "Next episodes"
+msgstr "次のエピソード"
+
+msgctxt "ContextMenu"
+msgid "Clear the queue"
+msgstr "キューを空にする"
+
+msgctxt "SidePanel"
+msgid "{} in the queue"
+msgstr "キューに{}本"
+
+msgctxt "SidePanel"
+msgid "Clear the queue"
+msgstr "キューを空にする"

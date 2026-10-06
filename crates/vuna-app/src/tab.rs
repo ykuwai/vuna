@@ -95,6 +95,8 @@ pub struct Tab {
     /// The playlist this video was started from. While it is set, the side panel lists the
     /// playlist instead of the folder and autoplay goes on in the playlist (D-060).
     pub context: Option<PlaylistContext>,
+    /// Set while a video from the queue plays: where the list goes on after the queued videos.
+    pub detour: Option<Detour>,
     /// Autoplay is choosing this tab's next video: the tab stays awake until it is played.
     pub autoplay_pending: bool,
     /// The removable volume this tab's file is on was pulled out (its id and label). The tab
@@ -131,6 +133,10 @@ pub enum ListSource {
     /// A folder page that lists the folders below it too (D-132), as it stood when a video was
     /// opened from it. The name is the folder's.
     Subfolders,
+    /// Any other list of videos as it stood when one was opened from it (the favorites, the
+    /// history, a mix list suggestion, a row of Home, "Play all"). The name is the page's or the
+    /// row's.
+    Page,
 }
 
 /// A list being played through in a tab: a playlist's videos in its own order (without the
@@ -145,6 +151,15 @@ pub struct PlaylistContext {
     pub original: Vec<PathBuf>,
     /// The order the side panel put `paths` in, if any.
     pub sort: Option<crate::home::FolderSort>,
+}
+
+/// Where a tab's list is picked up again after videos from the queue have played (D-209): the
+/// last video of the list that played, and the videos taken from the queue since, which the
+/// list goes past if it holds them too.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Detour {
+    pub anchor: PathBuf,
+    pub played: Vec<PathBuf>,
 }
 
 impl PlaylistContext {
@@ -194,17 +209,27 @@ impl PlaylistContext {
 }
 
 impl Tab {
+    /// The video of the tab's list that the list follows: the one playing, or while a queued
+    /// video plays, the one the queue interrupted.
+    pub fn anchor(&self) -> Option<&std::path::Path> {
+        self.detour
+            .as_ref()
+            .map(|d| d.anchor.as_path())
+            .or(self.path.as_deref())
+    }
+
     /// The playlist or search the tab goes through, for the MCP status. Only while the video
     /// shown is in it (otherwise the tab follows its folder).
     pub fn list_status(&self) -> Option<vuna_core::ListStatus> {
         let ctx = self.context.as_ref()?;
-        let current = self.path.as_deref()?;
+        let current = self.anchor()?;
         let index = ctx.paths.iter().position(|p| p == current)?;
         Some(vuna_core::ListStatus {
             kind: match ctx.source {
                 ListSource::Playlist(_) | ListSource::Mix => vuna_core::ListKind::Playlist,
                 ListSource::Search => vuna_core::ListKind::Search,
                 ListSource::Subfolders => vuna_core::ListKind::Folder,
+                ListSource::Page => vuna_core::ListKind::Page,
             },
             name: ctx.name.clone(),
             index,
@@ -272,6 +297,7 @@ impl Tab {
             waiting_at: None,
             mpv_path: None,
             context: None,
+            detour: None,
             autoplay_pending: false,
             source_gone: None,
             photo: None,
@@ -1026,6 +1052,37 @@ mod chapter_tests {
             marker_labels(&markers, "Chapter"),
             ["Chapter 1", "Opening", "Chapter 3", "Chapter 4"]
         );
+    }
+
+    #[test]
+    fn the_list_stands_where_the_queue_interrupted_it() {
+        use super::{Detour, ListSource, PlaylistContext, Tab};
+        use std::path::PathBuf;
+        let mut tab = Tab::new_photo(1, slint::Weak::default(), Default::default());
+        let list: Vec<PathBuf> = ["/m/a.mp4", "/m/b.mp4", "/m/c.mp4"]
+            .map(PathBuf::from)
+            .to_vec();
+        tab.path = Some(list[0].clone());
+        tab.context = Some(PlaylistContext::of_snapshot(
+            ListSource::Page,
+            "Mix",
+            list.clone(),
+        ));
+        // Playing a file of its list: the list stands there.
+        assert_eq!(tab.anchor(), Some(list[0].as_path()));
+        let status = tab.list_status().expect("a list");
+        assert_eq!(status.kind, vuna_core::ListKind::Page);
+        assert_eq!(
+            (status.name.as_str(), status.index, status.count),
+            ("Mix", 0, 3)
+        );
+        // A video from the queue plays: the list still stands at the file it left.
+        tab.path = Some(PathBuf::from("/other/q.mp4"));
+        tab.detour = Some(Detour {
+            anchor: list[0].clone(),
+            played: vec![PathBuf::from("/other/q.mp4")],
+        });
+        assert_eq!(tab.anchor(), Some(list[0].as_path()));
     }
 
     #[test]

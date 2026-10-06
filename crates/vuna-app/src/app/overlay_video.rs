@@ -293,7 +293,7 @@ impl App {
     /// The first video of the queue plays in the viewer, put right after the item on screen (the
     /// queue is the window's, D-017, and a video over a page is the next page of the tab, so it
     /// goes on in the same place). Videos on a volume that is out stay queued.
-    pub(super) fn overlay_play_queued(&mut self, from_key: bool) -> bool {
+    pub fn overlay_play_queued(&mut self, from_key: bool) -> bool {
         let Some(next) = self.take_queued() else {
             return false;
         };

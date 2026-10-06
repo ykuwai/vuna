@@ -272,7 +272,12 @@ fn apply_in_front(app: &App, cmd: PlayerCommand) {
 /// the next item of the sequence (a photo too) for a video playing in the overlay.
 pub fn next_video(app: &mut App) {
     if app.overlay_video_live() {
-        app.photo_step(1);
+        // What the panel lists plays next: the queue first (D-209).
+        if app.queue_waits() {
+            app.overlay_play_queued(true);
+        } else {
+            app.photo_step(1);
+        }
     } else {
         app.open_sibling(1);
     }

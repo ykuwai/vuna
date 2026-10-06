@@ -419,27 +419,6 @@ pub fn step_in(
     }
 }
 
-/// The next video of a folder: missing files are skipped, and so are the ones marked not
-/// interested (D-034, like Shift+N).
-pub fn next_in_folder(
-    order: &[PathBuf],
-    current: &Path,
-    exists: impl Fn(&Path) -> bool,
-    not_interested: impl Fn(&Path) -> bool,
-) -> Option<PathBuf> {
-    next_after(order, current, |p| !exists(p) || not_interested(p))
-}
-
-/// The next video of a playlist. Only missing files are skipped: what the user put in a
-/// playlist is theirs, not-interested or not (D-034).
-pub fn next_in_playlist(
-    order: &[PathBuf],
-    current: &Path,
-    exists: impl Fn(&Path) -> bool,
-) -> Option<PathBuf> {
-    next_after(order, current, |p| !exists(p))
-}
-
 fn take_number(it: &mut std::iter::Peekable<std::str::Chars<'_>>) -> String {
     let mut s = String::new();
     while let Some(c) = it.peek().copied().filter(|c| c.is_ascii_digit()) {
@@ -452,6 +431,26 @@ fn take_number(it: &mut std::iter::Peekable<std::str::Chars<'_>>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What autoplay in a folder skips: missing files and the ones marked not interested (D-034).
+    fn next_in_folder(
+        order: &[PathBuf],
+        current: &Path,
+        exists: impl Fn(&Path) -> bool,
+        not_interested: impl Fn(&Path) -> bool,
+    ) -> Option<PathBuf> {
+        next_after(order, current, |p| !exists(p) || not_interested(p))
+    }
+
+    /// What autoplay in a playlist skips: only missing files; what the user put in a playlist is
+    /// theirs, not interested or not (D-034).
+    fn next_in_playlist(
+        order: &[PathBuf],
+        current: &Path,
+        exists: impl Fn(&Path) -> bool,
+    ) -> Option<PathBuf> {
+        next_after(order, current, |p| !exists(p))
+    }
 
     #[test]
     fn natural_order() {

@@ -117,15 +117,16 @@ impl App {
         self.save_mix_as(label, paths);
     }
 
-    /// The play button of suggestion `index`: its first video now, the rest queued.
+    /// The play button of suggestion `index`: its first video now, and its videos, in the order
+    /// the suggestion showed them, are the list the tab goes through (D-209).
     pub fn play_mix(&mut self, index: usize) {
-        let paths: Vec<_> = self.with_home(|h| {
+        let (name, paths): (String, Vec<_>) = self.with_home(|h| {
             h.mixes
                 .get(index)
-                .map(|m| m.videos.clone())
+                .map(|m| (m.label.clone(), m.videos.clone()))
                 .unwrap_or_default()
         });
-        self.play_paths(&paths);
+        self.play_list(&paths, &name);
     }
 
     /// "Save as playlist" of suggestion `index`: a playlist named after the word, holding its

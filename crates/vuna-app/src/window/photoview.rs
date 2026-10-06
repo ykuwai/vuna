@@ -51,6 +51,13 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
         .page_panel_rename(list, &id, &name));
     on!(app, st.on_panel_remove, |a, list, id| a
         .page_panel_remove(list, &id));
+    on!(app, st.on_panel_menu, |a, list, index, x, y| a.open_menu(
+        crate::app::MenuKind::Panel,
+        list,
+        index,
+        x,
+        y
+    ));
     on!(
         app,
         st.on_panel_move,
