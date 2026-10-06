@@ -179,6 +179,23 @@ impl Library {
         found(changed)
     }
 
+    /// Moves a favorite scene to `time` (seconds, never below 0). Fails if `time` is not finite;
+    /// [`Error::NotFound`] if no favorite scene has this id. The caller checks that no other
+    /// scene is at the new place.
+    ///
+    /// [`Error::NotFound`]: crate::Error::NotFound
+    pub fn move_favorite_scene(&self, id: i64, time: f64) -> Result<()> {
+        finite("time", time)?;
+        let changed = self
+            .lock()
+            .execute(
+                "UPDATE favorite_scene SET time = ?2 WHERE id = ?1",
+                params![id, time.max(0.0)],
+            )
+            .db()?;
+        found(changed)
+    }
+
     /// Unmarks a favorite scene. [`Error::NotFound`] if no favorite scene has this id.
     ///
     /// [`Error::NotFound`]: crate::Error::NotFound

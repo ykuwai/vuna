@@ -129,6 +129,11 @@ pub struct Prefs {
     /// this build cannot read costs nothing else (see `pip`).
     #[serde(deserialize_with = "tolerant_pip")]
     pub pip: Option<crate::pip::Saved>,
+    /// Settings, Playback, "Play on a device" switched off (it is on by default): no button and
+    /// no menu rows for it, and nothing looks for devices.
+    pub cast_off: bool,
+    /// The question before the first send to a device was answered with yes (D-205). Asked once.
+    pub cast_consented: bool,
 }
 
 fn tolerant_pip<'de, D: serde::Deserializer<'de>>(
@@ -386,6 +391,19 @@ mod tests {
         assert!(!Prefs::default().edit_button_off);
         assert!(!parse(r#"{"theme":"dark"}"#).edit_button_off);
         assert!(parse(r#"{"edit_button_off":true}"#).edit_button_off);
+    }
+
+    #[test]
+    fn play_on_a_device_is_on_and_unasked_until_the_settings_say_otherwise() {
+        let p = Prefs::default();
+        assert!(!p.cast_off && !p.cast_consented);
+        assert!(!parse(r#"{"theme":"dark"}"#).cast_off);
+        let kept = parse(r#"{"cast_consented":true,"cast_off":true}"#);
+        assert!(kept.cast_consented && kept.cast_off);
+        // What was written comes back, and an older file without the fields reads as the default.
+        let text = serde_json::to_string(&kept).unwrap();
+        let back = parse(&text);
+        assert!(back.cast_consented && back.cast_off);
     }
 
     #[test]

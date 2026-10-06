@@ -5,8 +5,8 @@ use crate::app::{self, App};
 use crate::codes::{PanelList, Section, idx};
 use crate::sync::MutexExt;
 use crate::{
-    AppWindow, CardEdit, PaletteState, PreviewState, Strings, TabCard, TabDrag, VideoDrag,
-    VideoView, home, keys, pointer, tabdrag, tabdrive, windows,
+    AppWindow, CardEdit, MarkEdit, PaletteState, PreviewState, Strings, TabCard, TabDrag,
+    VideoDrag, VideoView, home, keys, pointer, tabdrag, tabdrive, windows,
 };
 use slint::ComponentHandle;
 use slint::winit_030::{WinitWindowAccessor, winit};
@@ -212,6 +212,12 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
         } else {
             app.add_chapter_here();
         }
+    });
+    let a = app.clone();
+    let mark_edit = ui.global::<MarkEdit>();
+    mark_edit.on_set_time(move |list, id, text| a.borrow_mut().set_mark_time(list, &id, &text));
+    mark_edit.on_step_time(|text, seconds| {
+        crate::marks::step_time(&text, f64::from(seconds)).map_or(text, slint::SharedString::from)
     });
     on!(app, ui.on_detect_scenes, |a| a.detect_scenes());
     on!(app, ui.on_panel_marks_view_changed, |a| a.sync());
@@ -499,6 +505,8 @@ pub(super) fn home_pages(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     on!(app, ui.on_hide_folder, |a, s| a
         .hide_home_folder(s as usize));
     on!(app, ui.on_play_mix, |a, i| a.play_mix(i as usize));
+    on!(app, ui.on_open_mix, |a, i| a.open_mix(i as usize));
+    on!(app, ui.on_save_mix_page, |a| a.save_mix_page());
     on!(app, ui.on_shuffle_list, |a| a.shuffle_list());
     on_ref!(app, ui.on_add_folder, |a| a.add_folder_dialog());
     let a = app.clone();

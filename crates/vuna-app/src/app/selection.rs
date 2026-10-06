@@ -95,6 +95,7 @@ pub fn pickable_page(page: &Page) -> bool {
             | Page::FavoriteVideos
             | Page::FavoriteScenes
             | Page::Playlist(_)
+            | Page::MixDetail(_)
             | Page::Search(..)
             | Page::Home
             | Page::Library

@@ -136,6 +136,7 @@ pub fn publish_hints(ui: &crate::AppWindow) {
         hints.set_pip(label(Action::PipToggle).into());
         hints.set_chapter_add(label(Action::ChapterAdd).into());
         hints.set_scene_add(label(Action::BookmarkAdd).into());
+        hints.set_cast(label(Action::CastToggle).into());
         hints.set_mute(label(Action::Mute).into());
         let volume = [label(Action::VolumeUp), label(Action::VolumeDown)];
         hints.set_volume(

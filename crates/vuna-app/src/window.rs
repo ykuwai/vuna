@@ -30,6 +30,7 @@ macro_rules! on_ref {
 
 mod appmenu;
 mod callbacks;
+mod cast;
 mod events;
 mod navhistory;
 mod photoview;
@@ -76,6 +77,7 @@ pub fn build(
     callbacks::wire(&ui, &app);
     photoview::wire(&ui, &app);
     pip::wire(&ui, &app);
+    cast::wire(&ui, &app);
     videoactions::wire(&ui, &app);
     crate::edit_host::wire_video_edit(&ui, &app);
     crate::edit_host::wire_photo_edit(&ui, &app);

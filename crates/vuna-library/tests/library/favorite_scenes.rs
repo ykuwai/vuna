@@ -71,6 +71,29 @@ fn bad_times_are_rejected_or_clamped() {
 }
 
 #[test]
+fn a_favorite_scene_moves_and_the_list_stays_sorted() {
+    let (_dir, lib) = open_temp();
+    let m = id(1);
+    let a = lib.add_favorite_scene(&m, 10.0, Some("a")).unwrap();
+    lib.add_favorite_scene(&m, 20.0, None).unwrap();
+    lib.move_favorite_scene(a.id, 30.5).unwrap();
+    let got: Vec<(f64, Option<String>)> = lib
+        .favorite_scenes(&m)
+        .unwrap()
+        .into_iter()
+        .map(|f| (f.time, f.title))
+        .collect();
+    assert_eq!(got, [(20.0, None), (30.5, Some("a".to_owned()))]);
+    lib.move_favorite_scene(a.id, -4.0).unwrap();
+    assert_eq!(lib.favorite_scenes(&m).unwrap()[0].time, 0.0);
+    assert!(lib.move_favorite_scene(a.id, f64::NAN).is_err());
+    assert!(matches!(
+        lib.move_favorite_scene(9999, 1.0),
+        Err(Error::NotFound)
+    ));
+}
+
+#[test]
 fn moving_a_chapter_keeps_it_across_scene_scans() {
     let (_dir, lib) = open_temp();
     let m = id(1);

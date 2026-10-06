@@ -31,6 +31,10 @@ export component SeekBar inherits Rectangle {
     // "0:34 · Name" of the favorite scene with this index (the order of favorite-marks)
     pure callback describe-favorite(int) -> string;
     callback jump-favorite(int);   // a bookmark was clicked: seek there and play
+    // Right click on a bookmark (its number) or on the bar (the place, 0..1, which names the
+    // chapter): the window's x and y for the menu.
+    callback favorite-menu(int, length, length);
+    callback chapter-menu(float, length, length);
 
     out property <bool> active: (ta.has-hover || ta.pressed) && !root.on-star;
     // The pointer is on a favorite scene's bookmark (its tooltip shows instead of the preview).
@@ -134,6 +138,9 @@ export component SeekBar inherits Rectangle {
             }
         }
         pointer-event(e) => {
+            if e.button == PointerEventButton.right && e.kind == PointerEventKind.up {
+                root.chapter-menu(root.at, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+            }
             if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
                 root.press-x = self.mouse-x;
                 root.dragged = false;
@@ -167,6 +174,11 @@ export component SeekBar inherits Rectangle {
             mouse-cursor: MouseCursor.pointer;
             clicked => {
                 root.jump-favorite(i);
+            }
+            pointer-event(e) => {
+                if e.button == PointerEventButton.right && e.kind == PointerEventKind.up {
+                    root.favorite-menu(i, self.absolute-position.x + self.mouse-x, self.absolute-position.y + self.mouse-y);
+                }
             }
         }
         if star.hot: Rectangle {

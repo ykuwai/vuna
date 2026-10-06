@@ -16,41 +16,12 @@
 import { Theme, Ease, WindowResize } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
 import { Tip, KeyHints } from "tip.slint";
-import { ClickArea, RoundIconButton } from "buttons.slint";
+import { ClickArea, Chip, RoundIconButton } from "buttons.slint";
 import { SortNames } from "sorts.slint";
 import { PanelItem, PanelRow } from "panelrow.slint";
 import { Scrollbar } from "scrollbar.slint";
 import { CheckRow, PopupSurface } from "menuparts.slint";
 import { BlockArea } from "blocker.slint";
-
-// One choice of the switch above the chapter list. `weight` is the share of the width it takes
-// (about the length of its text).
-component MarksChoice inherits Rectangle {
-    in property <string> text;
-    in property <bool> selected;
-    in property <float> weight: 1;
-    callback clicked <=> ta.clicked;
-    height: 28px;
-    horizontal-stretch: root.weight;
-    min-width: 0px;
-    border-radius: self.height / 2;
-    background: root.selected ? Theme.hover-strong : ta.has-hover ? Theme.hover-fill : transparent;
-    animate background { duration: Theme.quick; }
-    Text {
-        x: 6px;
-        width: parent.width - 12px;
-        text: root.text;
-        color: root.selected ? Theme.text : Theme.text-muted;
-        font-size: Theme.font-label;
-        font-weight: root.selected ? 600 : 500;
-        horizontal-alignment: center;
-        vertical-alignment: center;
-        overflow: elide;
-    }
-    ta := TouchArea {
-        mouse-cursor: MouseCursor.pointer;
-    }
-}
 
 // A wide quiet button above a list: what to do with the video as it is now.
 component PanelAction inherits Rectangle {
@@ -345,36 +316,14 @@ export component SidePanel inherits Rectangle {
             }
         }
         // What the list shows: both, the chapters only or the favorite scenes only.
-        if root.marks: Rectangle {
-            height: 32px;
-            border-radius: self.height / 2;
-            background: Theme.well;
-            HorizontalLayout {
-                padding: 2px;
-                spacing: 2px;
-                MarksChoice {
-                    text: @tr("All");
-                    weight: 3;
-                    selected: root.marks-view == 0;
-                    clicked => {
-                        root.marks-view-picked(0);
-                    }
-                }
-                MarksChoice {
-                    text: @tr("Chapters");
-                    weight: 5;
-                    selected: root.marks-view == 1;
-                    clicked => {
-                        root.marks-view-picked(1);
-                    }
-                }
-                MarksChoice {
-                    text: @tr("Favorite scenes");
-                    weight: 8;
-                    selected: root.marks-view == 2;
-                    clicked => {
-                        root.marks-view-picked(2);
-                    }
+        if root.marks: HorizontalLayout {
+            alignment: start;
+            spacing: Theme.gap-m;
+            for name[i] in [@tr("All"), @tr("Chapters"), @tr("Favorite scenes")]: Chip {
+                text: name;
+                selected: root.marks-view == i;
+                clicked => {
+                    root.marks-view-picked(i);
                 }
             }
         }

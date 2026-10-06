@@ -33,6 +33,7 @@ pub(super) fn video_menu_items(ctx: &VideoMenuCtx) -> Vec<ContextItem> {
         },
         hinted(MenuAction::Chapter, at.clone()),
         hinted(MenuAction::FavoriteScene, at),
+        hinted(MenuAction::Cast, key(Action::CastToggle)),
         ContextItem {
             separator: true,
             ..hinted(MenuAction::CopyFrame, key(Action::CopyFrame))
@@ -99,7 +100,7 @@ mod tests {
                 for gone in ["copy-time", "edit-video", "copy-name"] {
                     assert!(!all.contains(&gone.to_owned()), "{gone} is gone");
                 }
-                let expected = 12 + usize::from(overlay) + usize::from(copies >= 2);
+                let expected = 13 + usize::from(overlay) + usize::from(copies >= 2);
                 assert_eq!(items.len(), expected);
                 assert_eq!(all.contains(&"play-new-tab".to_owned()), overlay);
                 assert_eq!(all.contains(&"locations".to_owned()), copies >= 2);
@@ -113,15 +114,15 @@ mod tests {
         assert_eq!(
             groups(&items),
             [
-                vec!["loop", "chapter", "favorite-scene"],
+                vec!["loop", "chapter", "favorite-scene", "cast"],
                 vec!["copy-frame", "save-frame", "thumbnail"],
                 vec!["favorite", "playlists", "play-new-tab", "not-interested"],
                 vec!["rename-file", "copy-path", "reveal", "locations"],
             ]
         );
         assert_eq!(items[1].hint, "1:23");
-        assert_eq!(items[3].hint, key(Action::CopyFrame));
-        assert_eq!(items[4].hint, key(Action::SaveFrame));
+        assert_eq!(items[4].hint, key(Action::CopyFrame));
+        assert_eq!(items[5].hint, key(Action::SaveFrame));
         assert_eq!(items[0].hint, key(Action::LoopToggle));
     }
 

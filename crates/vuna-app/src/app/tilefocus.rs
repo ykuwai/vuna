@@ -102,7 +102,8 @@ impl App {
             | Page::Favorites
             | Page::FavoriteVideos
             | Page::FavoriteScenes
-            | Page::Playlist(_) => Some(Kind::Cards),
+            | Page::Playlist(_)
+            | Page::MixDetail(_) => Some(Kind::Cards),
             _ => None,
         }
     }

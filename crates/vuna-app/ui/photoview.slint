@@ -24,6 +24,7 @@ import { TransportPill } from "transport.slint";
 import { SettingsMenu } from "settings.slint";
 import { SidePanel } from "panel.slint";
 import { PanelItem } from "panelrow.slint";
+import { MarkEdit } from "markedit.slint";
 import { VideoCornerPill } from "videopill.slint";
 import { FileManager } from "filemanager.slint";
 import { VideoFailureCard } from "videofailure.slint";
@@ -1194,10 +1195,14 @@ export component PhotoViewer inherits Rectangle {
         }
         rename(list, id, name) => {
             PhotoState.panel-rename(list, id, name);
-            root.focus-keys();
+            if !MarkEdit.away {
+                root.focus-keys();
+            }
         }
         cancel-rename => {
-            root.focus-keys();
+            if !MarkEdit.away {
+                root.focus-keys();
+            }
         }
         remove(list, id) => {
             PhotoState.panel-remove(list, id);

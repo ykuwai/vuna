@@ -1,6 +1,6 @@
 // The mix list suggestions: groups of videos from different places that share a word in their
 // names. Each is drawn as a playlist card (library.slint), with the same hover play and the
-// same three dots menu. Nothing is made until one is saved.
+// same three dots menu; a click opens the whole list of the suggestion. Nothing is made until one is saved.
 
 import { PlaylistCard, PlaylistTile } from "library.slint";
 import { CardLayout } from "theme.slint";
@@ -14,6 +14,7 @@ export component MixGrid inherits Rectangle {
     // The old suggestions of a Shuffle, drawn over the new ones while they fade away (see
     // ShuffleFade): they take no clicks.
     in property <bool> ghost;
+    callback open(int);
     callback play(int);
     callback menu(int, length, length);
     property <int> columns: CardLayout.columns(self.width);
@@ -37,7 +38,7 @@ export component MixGrid inherits Rectangle {
         detail: @tr("Videos sharing this word");
         more-tip: @tr("Play, save as a playlist or don't suggest");
         open => {
-            root.play(i);
+            root.open(i);
         }
         play => {
             root.play(i);

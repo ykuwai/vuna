@@ -380,8 +380,8 @@ impl App {
             .take()
             .or_else(|| self.photo_overlay.as_mut().and_then(|o| o.start.take()));
         let start = start_of(slideshow, asked, &path);
-        ov.tab.apply(PlayerCommand::SetVolume(audio.volume));
-        ov.tab.apply(PlayerCommand::SetMute(audio.muted));
+        ov.tab.apply_local(PlayerCommand::SetVolume(audio.volume));
+        ov.tab.apply_local(PlayerCommand::SetMute(audio.muted));
         if let Some(p) = ov.tab.player() {
             p.set_stop_at_end(stop);
         }

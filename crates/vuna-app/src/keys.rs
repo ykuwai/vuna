@@ -321,6 +321,7 @@ fn perform(app: &mut App, action: Action) {
         A::Mute => app.toggle_mute_with_bezel(),
         A::Fullscreen => app.toggle_fullscreen(),
         A::PipToggle => app.toggle_pip(),
+        A::CastToggle => app.toggle_cast(),
         A::SubtitlesToggle => app.toggle_subtitles_with_bezel(),
         A::BookmarkAdd => app.favorite_scene_with_bezel(),
         A::FavoriteToggle => app.toggle_favorite_current(),
@@ -550,6 +551,8 @@ fn escape(app: &mut App) -> bool {
     if ui.global::<PaletteState>().get_open() {
         // Frontmost: over the menus, settings and the shortcut list.
         app.palette_close();
+    } else if app.cast_consent_open() {
+        app.cast_consent(false);
     } else if ui.get_menu_open() {
         ui.set_menu_open(false);
     } else if app.dupe_confirm_open() {

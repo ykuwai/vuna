@@ -31,6 +31,7 @@ export component HomePage inherits VerticalLayout {
     callback open-folder-video(int, int);
     callback more-folder(int);
     callback hide-folder(int);
+    callback open-mix(int);
     callback play-mix(int);
     callback mix-menu(int, length, length);
     callback item-menu(int, int, length, length);
@@ -119,6 +120,9 @@ export component HomePage inherits VerticalLayout {
         MixGrid {
             tiles: root.mixes;
             max-shown: 3;
+            open(i) => {
+                root.open-mix(i);
+            }
             play(i) => {
                 root.play-mix(i);
             }

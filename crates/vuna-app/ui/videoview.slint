@@ -12,6 +12,7 @@ import { Segment } from "seekbar.slint";
 import { PanelItem } from "panelrow.slint";
 import { VideoFailureCard } from "videofailure.slint";
 import { AmbientGlow } from "ambient.slint";
+import { CastCard, CastState } from "cast.slint";
 
 export global VideoView {
     // The video of a page layer is being played (its picture is drawn once mpv has one).
@@ -96,6 +97,10 @@ export global VideoActions {
     pure callback describe-position(float) -> string;
     pure callback describe-favorite(int) -> string;
     callback jump-favorite(int);
+    // Right click on a favorite scene's mark (its number) or on the bar (the place 0..1, for the
+    // chapter there): the menu of that mark, at the window's x and y.
+    callback favorite-menu(int, length, length);
+    callback chapter-menu(float, length, length);
     callback settings-pick(int, int);
     callback reveal-failed;
     callback close-failed;
@@ -142,6 +147,14 @@ export component VideoStage inherits Rectangle {
         frame: root.ambient-frame;
         aspect: root.ambient-aspect;
         active: root.ambient-active;
+    }
+    // The video plays on a device: the picture (the last frame, the PC's player is paused) is put
+    // away behind a quiet card.
+    if root.shown && CastState.here && VideoView.fail-kind == 0: CastCard {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: parent.height;
     }
     if root.shown && VideoView.fail-kind != 0: VideoFailureCard {
         x: 0;
@@ -284,6 +297,12 @@ export component VideoControls inherits Rectangle {
         }
         jump-favorite(i) => {
             VideoActions.jump-favorite(i);
+        }
+        favorite-menu(i, x, y) => {
+            VideoActions.favorite-menu(i, x, y);
+        }
+        chapter-menu(p, x, y) => {
+            VideoActions.chapter-menu(p, x, y);
         }
     }
     // The gear menu (speed, audio, subtitles, loop), over the bar.

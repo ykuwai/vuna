@@ -28,12 +28,37 @@ export global Strings {
     out property <string> favorite-scene-here: @tr("A favorite scene is already here");
     out property <string> chapter-added: @tr("Chapter added");
     out property <string> chapter-here: @tr("A chapter is already here");
+    // A time typed for a chapter or a favorite scene that was refused.
+    out property <string> time-unreadable: @tr("Type a time like 1:23 or 1:23.5");
+    out property <string> time-too-early: @tr("A chapter cannot start in the first second");
+    out property <string> time-past-end: @tr("That time is past the end of the video");
+    out property <string> time-chapter-taken: @tr("There is a chapter there already");
+    out property <string> time-scene-taken: @tr("There is a favorite scene there already");
+    out property <string> favorite-scene-removed: @tr("Favorite scene removed");
     out property <string> copied: @tr("Copied");
     out property <string> path-copied: @tr("Path copied");
     out property <string> frame-copied: @tr("Copied this scene");
     out property <string> frame-copy-failed: @tr("Could not copy");
     out property <string> frame-save-failed: @tr("Could not save the picture");
     // The A-B repeat and the delays of subtitles and sound (keys, menus, palette).
+    // Play on a device.
+    out property <string> cast-off: @tr("Play on a device is turned off in the settings");
+    out property <string> cast-may-not-play: @tr("This device may not be able to play this video");
+    out property <string> cast-cannot-convert: @tr("This video would have to be converted to play on a device, which vuna cannot do yet");
+    out property <string> cast-no-ffmpeg: @tr("Playing on a device needs ffmpeg. Install it, or say where it is in the video editor");
+    out property <string> cast-busy: @tr("A video is already playing on a device from another window");
+    out property <string> cast-unreachable: @tr("Could not reach the device");
+    out property <string> cast-lost: @tr("The connection to the device was lost");
+    out property <string> cast-failed: @tr("Could not play on the device");
+    public pure function cast-playing(name: string) -> string {
+        return @tr("Playing on {}", name);
+    }
+    public pure function cast-getting-ready(name: string) -> string {
+        return @tr("Getting ready for {}", name);
+    }
+    public pure function cast-converting(name: string, percent: int) -> string {
+        return @tr("Preparing the video for {} ({}%)", name, percent);
+    }
     out property <string> loop-cleared: @tr("Loop cleared");
     out property <string> loop-on: @tr("Loop turned on");
     out property <string> loop-off: @tr("Loop turned off");

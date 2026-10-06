@@ -330,6 +330,31 @@ impl App {
                     self.edit_panel_row(PanelList::Chapters, row);
                 }
             }
+            (
+                MenuAction::ChangeTime,
+                Target::Chapter {
+                    bookmark: Some(id), ..
+                },
+            ) => {
+                let row = self
+                    .video()
+                    .markers()
+                    .iter()
+                    .position(|m| m.bookmark == Some(*id));
+                if let Some(row) = row {
+                    self.edit_panel_time(PanelList::Chapters, row);
+                }
+            }
+            (MenuAction::ChangeTime, Target::FavoriteScene { id, .. }) => {
+                let row = self
+                    .video()
+                    .favorite_scenes
+                    .iter()
+                    .position(|f| f.id == *id);
+                if let Some(row) = row {
+                    self.edit_panel_time(PanelList::FavoriteScenes, row);
+                }
+            }
             (MenuAction::Rename, Target::FavoriteScene { id, .. }) => {
                 let row = self
                     .video()
@@ -394,6 +419,7 @@ impl App {
                 }
             }
             (MenuAction::Loop, Target::Video { .. }) => self.toggle_loop(),
+            (MenuAction::Cast, Target::Video { .. }) => self.toggle_cast(),
             (MenuAction::CopyFrame, Target::Video { .. }) => self.copy_frame(),
             (MenuAction::SaveFrame, Target::Video { .. }) => self.save_frame(),
             (act, Target::EditStrip) => {
@@ -678,6 +704,16 @@ impl App {
     /// For the chapters and the favorite scenes, `row` is the number in their own list; they
     /// share one panel list, which shows both if it was leaving out the kind asked for.
     pub fn edit_panel_row(&self, list: PanelList, row: usize) {
+        self.open_panel_row(list, row, false);
+    }
+
+    /// Like [`App::edit_panel_row`], with the time of the chapter or favorite scene in the field
+    /// instead of its name.
+    fn edit_panel_time(&self, list: PanelList, row: usize) {
+        self.open_panel_row(list, row, true);
+    }
+
+    fn open_panel_row(&self, list: PanelList, row: usize, time: bool) {
         let ui = self.ui();
         let video = ui.global::<crate::VideoView>();
         let (tab, row) = match list {
@@ -717,12 +753,18 @@ impl App {
             ui.set_panel_tab(tab.to_i32());
             ui.set_panel_open(true);
         }
-        video.set_edit_index(row as i32);
+        let edit = ui.global::<crate::MarkEdit>();
+        if time {
+            edit.set_time_index(row as i32);
+        } else {
+            video.set_edit_index(row as i32);
+        }
         // Back to "none" so the next request triggers again.
         let weak = ui.as_weak();
         slint::Timer::single_shot(Duration::from_millis(400), move || {
             if let Some(ui) = weak.upgrade() {
                 ui.global::<crate::VideoView>().set_edit_index(-1);
+                ui.global::<crate::MarkEdit>().set_time_index(-1);
             }
         });
     }

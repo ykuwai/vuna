@@ -188,6 +188,7 @@ export component ListPage inherits VerticalLayout {
     if !root.page-loading && root.page-videos.length == 0 && root.folder-count == 0: Text {
         text: root.page == 1 ? @tr("Nothing watched yet")
             : root.page == 3 || root.page == 9 || root.page == 10 ? @tr("No favorites yet. Right-click a video or a photo to add it.")
+            : root.page == 11 ? @tr("This suggestion has no videos now.")
             : @tr("This playlist is empty. Right-click a video to add it.");
         wrap: word-wrap;
         color: Theme.text-muted;
