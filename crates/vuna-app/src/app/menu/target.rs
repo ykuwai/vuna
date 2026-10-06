@@ -286,8 +286,9 @@ impl App {
                 Target::Mix(self.with_home(|h| h.mixes.get(first).map(|m| m.key.clone()))?)
             }
             // The more button on a playlist's page.
-            MenuKind::ThisPlaylist => match self.page {
+            MenuKind::ThisPlaylist => match self.page.clone() {
                 Page::Playlist(id) => Target::Playlist(id),
+                Page::MixDetail(key) => Target::Mix(key),
                 _ => return None,
             },
             MenuKind::AddFolder => {

@@ -5132,3 +5132,15 @@ msgstr "再生を続けたまま元の窓に戻す"
 msgctxt "MenuBar"
 msgid "Picture in Picture"
 msgstr "ピクチャーインピクチャー"
+
+msgctxt "StartScreen"
+msgid "Save as playlist"
+msgstr "プレイリストとして保存"
+
+msgctxt "StartScreen"
+msgid "Play, save as a playlist or don't suggest"
+msgstr "再生、プレイリストとして保存、提案しない"
+
+msgctxt "ListPage"
+msgid "This suggestion has no videos now."
+msgstr "この提案には、いま動画がありません。"

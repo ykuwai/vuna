@@ -89,6 +89,34 @@ impl App {
         self.with_home(|h| h.mixes.iter().position(|m| m.key == key))
     }
 
+    /// A click on the card of suggestion `index`: a page that lists all of its videos.
+    pub fn open_mix(&mut self, index: usize) {
+        if let Some(key) = self.with_home(|h| h.mixes.get(index).map(|m| m.key.clone())) {
+            self.show_page(Page::MixDetail(key));
+        }
+    }
+
+    /// "Save as playlist" on the page of a suggestion: the playlist holds the videos the page
+    /// lists, in the order shown.
+    pub fn save_mix_page(&mut self) {
+        let Page::MixDetail(key) = self.page.clone() else {
+            return;
+        };
+        let Some((label, paths)) = self.with_home(|h| {
+            let label = h.mixes.iter().find(|m| m.key == key)?.label.clone();
+            let paths = h
+                .page_videos
+                .iter()
+                .filter(|e| e.kind == crate::photo::EntryKind::Video)
+                .map(|e| e.path.clone())
+                .collect();
+            Some((label, paths))
+        }) else {
+            return;
+        };
+        self.save_mix_as(label, paths);
+    }
+
     /// The play button of suggestion `index`: its first video now, the rest queued.
     pub fn play_mix(&mut self, index: usize) {
         let paths: Vec<_> = self.with_home(|h| {
@@ -105,14 +133,18 @@ impl App {
     /// they are picked on a page). The suggestion goes, as a playlist of that name now says the
     /// same.
     pub fn save_mix(&mut self, index: usize) {
-        let Some(lib) = self.library.clone() else {
-            return;
-        };
         let Some((label, paths)) = self.with_home(|h| {
             h.mixes
                 .get(index)
                 .map(|m| (m.label.clone(), m.videos.clone()))
         }) else {
+            return;
+        };
+        self.save_mix_as(label, paths);
+    }
+
+    fn save_mix_as(&mut self, label: String, paths: Vec<std::path::PathBuf>) {
+        let Some(lib) = self.library.clone() else {
             return;
         };
         match lib.create_playlist(&label) {
@@ -136,10 +168,15 @@ impl App {
             home.version += 1;
             key
         };
+        let key_for_page = key.clone();
         crate::prefs::update(&self.prefs, |p| {
             p.mix_dismissed.insert(key);
         });
         self.mix_dismissed_changed();
+        // The page of the word that is gone has nothing left to show.
+        if self.page == Page::MixDetail(key_for_page) {
+            self.history_step(false);
+        }
         self.sync();
     }
 

@@ -2,6 +2,7 @@
 
 import { Theme, Ease, WindowResize } from "theme.slint";
 import { Icons } from "icons.slint";
+import { Strings } from "strings.slint";
 import { PlaylistTile } from "library.slint";
 import { FilterOverlay } from "filters.slint";
 import { FilterState } from "filterstate.slint";
@@ -113,6 +114,8 @@ export component StartScreen inherits Rectangle {
     callback open-folder-video(int, int);     // section, index
     callback more-folder(int);
     callback hide-folder(int);
+    callback open-mix(int);
+    callback save-mix-page;
     callback play-mix(int);
     callback mix-menu(int, length, length);
     // Shuffle on a page of cards (History, a playlist, the results, the mix lists and the
@@ -338,7 +341,7 @@ export component StartScreen inherits Rectangle {
                             }
                         }
                     }
-                    if (root.page == 8 ? root.mixes.length > 1 : (root.page == 1 || root.page == 4 || root.page == 6 || root.page == 9 || root.page == 10) && root.page-videos.length > 1): VerticalLayout {
+                    if (root.page == 8 ? root.mixes.length > 1 : (root.page == 1 || root.page == 4 || root.page == 6 || root.page == 9 || root.page == 10 || root.page == 11) && root.page-videos.length > 1): VerticalLayout {
                         alignment: center;
                         ShuffleChip {
                             selected: root.list-shuffled;
@@ -347,7 +350,20 @@ export component StartScreen inherits Rectangle {
                             }
                         }
                     }
-                    if (root.page == 4 || root.page == 9 || root.page == 10) && root.page-videos.length > 0: GhostButton {
+                    if root.page == 11: Text {
+                        text: root.page-videos.length + " " + Strings.videos-unit;
+                        color: Theme.text-muted;
+                        font-size: Theme.font-label;
+                        vertical-alignment: center;
+                    }
+                    if root.page == 11 && root.page-videos.length > 0: GhostButton {
+                        icon: Icons.playlist-add;
+                        text: @tr("Save as playlist");
+                        clicked => {
+                            root.save-mix-page();
+                        }
+                    }
+                    if (root.page == 4 || root.page == 9 || root.page == 10 || root.page == 11) && root.page-videos.length > 0: GhostButton {
                         icon: Icons.play;
                         text: @tr("Play all");
                         clicked => {
@@ -355,13 +371,13 @@ export component StartScreen inherits Rectangle {
                         }
                     }
                     // The playlist's own menu: rename, move, delete.
-                    if root.page == 4: RoundIconButton {
+                    if root.page == 4 || root.page == 11: RoundIconButton {
                         size: 40px;
                         icon-size: 22px;
                         tint: Theme.text;
                         icon: Icons.more;
                         label: @tr("More actions");
-                        tip: @tr("Rename, move or delete this playlist");
+                        tip: root.page == 11 ? @tr("Play, save as a playlist or don't suggest") : @tr("Rename, move or delete this playlist");
                         clicked => {
                             root.page-menu(self.absolute-position.x, self.absolute-position.y + self.height + 4px);
                         }
@@ -427,6 +443,9 @@ export component StartScreen inherits Rectangle {
                     }
                     hide-folder(s) => {
                         root.hide-folder(s);
+                    }
+                    open-mix(i) => {
+                        root.open-mix(i);
                     }
                     play-mix(i) => {
                         root.play-mix(i);
@@ -568,7 +587,7 @@ export component StartScreen inherits Rectangle {
                         root.reveal-glide(y, h);
                     }
                 }
-                if root.page == 1 || root.page == 3 || root.page == 4 || root.page == 9 || root.page == 10: ListPage {
+                if root.page == 1 || root.page == 3 || root.page == 4 || root.page == 9 || root.page == 10 || root.page == 11: ListPage {
                     page: root.page;
                     shuffled: root.list-shuffled;
                     page-videos: root.page-videos;
@@ -634,6 +653,9 @@ export component StartScreen inherits Rectangle {
                 if root.page == 8: MixesPage {
                     tiles: root.mixes;
                     ready: root.mixes-ready;
+                    open(i) => {
+                        root.open-mix(i);
+                    }
                     play(i) => {
                         root.play-mix(i);
                     }

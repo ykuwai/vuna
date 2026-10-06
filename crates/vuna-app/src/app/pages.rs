@@ -105,6 +105,15 @@ impl App {
             if let Some(finished) = &finished {
                 data.carry_finished(finished);
             }
+            // A suggestion's page lists the very videos its card counted, taken from the card.
+            let mut mix_carried = false;
+            if let crate::home::Page::MixDetail(key) = &page {
+                let card = slot.locked().mixes.iter().find(|m| &m.key == key).cloned();
+                if let Some(card) = card {
+                    data.page_videos = crate::mixes::entries(&lib, &card);
+                    mix_carried = true;
+                }
+            }
             if let Some(key) = &shuffle_key {
                 data.shuffle_list(key);
             }
@@ -154,9 +163,13 @@ impl App {
             notify::tick(&ui);
             // The page is up; the suggestions follow, as they take a look at every known name.
             // Home reads its few, the mix list page all of them.
-            if matches!(page, crate::home::Page::Home | crate::home::Page::Mixes) {
+            if match &page {
+                crate::home::Page::Home | crate::home::Page::Mixes => true,
+                crate::home::Page::MixDetail(_) => !mix_carried,
+                _ => false,
+            } {
                 let hidden = crate::home::NotInterested::load(&lib);
-                let limit = if page == crate::home::Page::Mixes {
+                let limit = if page != crate::home::Page::Home {
                     vuna_library::mixes::MAX_SUGGESTIONS
                 } else {
                     crate::mixes::HOME_READ
@@ -173,6 +186,14 @@ impl App {
                 let mut home = slot.locked();
                 if !latest() {
                     return;
+                }
+                if let crate::home::Page::MixDetail(key) = &page
+                    && let Some(card) = mixes.iter().find(|m| &m.key == key)
+                {
+                    home.page_videos = crate::mixes::entries(&lib, card);
+                    if let Some(key) = &shuffle_key {
+                        home.shuffle_list(key);
+                    }
                 }
                 home.mixes = mixes;
                 home.mixes_ready = true;
@@ -813,7 +834,7 @@ fn keep_flat_list(new: &mut crate::home::HomeData, old: &mut crate::home::HomeDa
 fn carry_home_lists(new: &mut crate::home::HomeData, old: &crate::home::HomeData) {
     if matches!(
         new.page,
-        crate::home::Page::Folder(_) | crate::home::Page::Mixes
+        crate::home::Page::Folder(_) | crate::home::Page::Mixes | crate::home::Page::MixDetail(_)
     ) {
         new.recent = old.recent.clone();
         new.mixes = old.mixes.clone();

@@ -124,6 +124,8 @@ pub enum ListSource {
     Playlist(i64),
     /// The results page of a search, as they stood when a video was opened from it.
     Search,
+    /// The page of a mix list suggestion, as it stood when a video was opened from it.
+    Mix,
     /// A folder page that lists the folders below it too (D-132), as it stood when a video was
     /// opened from it. The name is the folder's.
     Subfolders,
@@ -198,7 +200,7 @@ impl Tab {
         let index = ctx.paths.iter().position(|p| p == current)?;
         Some(vuna_core::ListStatus {
             kind: match ctx.source {
-                ListSource::Playlist(_) => vuna_core::ListKind::Playlist,
+                ListSource::Playlist(_) | ListSource::Mix => vuna_core::ListKind::Playlist,
                 ListSource::Search => vuna_core::ListKind::Search,
                 ListSource::Subfolders => vuna_core::ListKind::Folder,
             },

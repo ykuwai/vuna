@@ -551,6 +551,14 @@ impl App {
                 .find(|p| p.id == *id)
                 .map(|p| p.name.clone())
                 .unwrap_or_else(|| strings.get_tab_playlist().into()),
+            Page::MixDetail(key) => self
+                .home
+                .locked()
+                .mixes
+                .iter()
+                .find(|m| m.key == *key)
+                .map(|m| m.label.clone())
+                .unwrap_or_else(|| key.clone()),
             Page::Search(q, _) if q.is_empty() => strings.get_tab_search().into(),
             Page::Search(q, _) => q.clone(),
         }
@@ -625,6 +633,7 @@ impl App {
                 let location = match t.page() {
                     Page::Folder(d) => d.display().to_string(),
                     Page::Playlist(id) => id.to_string(),
+                    Page::MixDetail(key) => key.clone(),
                     Page::Search(q, _) => q.clone(),
                     Page::Home
                     | Page::Library

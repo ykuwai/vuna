@@ -513,6 +513,7 @@ fn page_video_card(
             | Page::FavoriteVideos
             | Page::FavoriteScenes
             | Page::Playlist(_)
+            | Page::MixDetail(_)
             | Page::Library,
             None,
         ) => e.folder.clone(),
@@ -753,6 +754,15 @@ fn page_identity(app: &App, home: &HomeData) -> PageIdentity {
         Page::Library => (5, String::new(), false),
         Page::Duplicates => (7, String::new(), false),
         Page::Mixes => (8, String::new(), false),
+        Page::MixDetail(key) => (
+            11,
+            home.mixes
+                .iter()
+                .find(|m| m.key == *key)
+                .map(|m| m.label.clone())
+                .unwrap_or_default(),
+            false,
+        ),
         // The text the results on screen are for (see `loaded`).
         Page::Search(query, _) => match &home.page {
             Page::Search(shown, _) => (6, shown.clone(), false),

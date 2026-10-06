@@ -64,6 +64,9 @@ pub enum Page {
     /// Every mix list suggestion, opened from Home's "See all" (D-190). The suggestions are in
     /// `HomeData::mixes`.
     Mixes,
+    /// All the videos of one mix list suggestion (its word, lower case), opened from its card.
+    /// The members come from the suggestion itself, as the card counts them.
+    MixDetail(String),
     /// Search results for what's typed in the title bar's search box (`/`), narrowed and
     /// ordered by the filter (D-059). Both belong to the page, so back and forward and tab
     /// switches keep them.
@@ -81,7 +84,7 @@ impl Page {
             Page::Playlist(_) => BrowseKind::Playlist,
             Page::Library => BrowseKind::Library,
             Page::Duplicates => BrowseKind::Duplicates,
-            Page::Mixes => BrowseKind::Mixes,
+            Page::Mixes | Page::MixDetail(_) => BrowseKind::Mixes,
             Page::Search(..) => BrowseKind::Search,
         }
     }
@@ -869,7 +872,7 @@ impl HomeData {
                 }
             }
             Page::Playlist(id) => known_entries(lib, lib.playlist_items(*id).unwrap_or_default()),
-            Page::Duplicates | Page::Mixes => Vec::new(),
+            Page::Duplicates | Page::Mixes | Page::MixDetail(_) => Vec::new(),
             Page::Library => {
                 // The strip lists videos and photos together (the photos scope shows folders).
                 let listed = crate::favorites::list(lib, MediaKinds::ALL_VISUAL, LIST_PAGE, &|p| {
