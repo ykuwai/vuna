@@ -3,12 +3,13 @@
 //!
 //! | Need | Item |
 //! |---|---|
-//! | Find Cast devices, only when the user asks | [`Discovery`], [`Device`] |
+//! | Find Cast devices and DLNA renderers, only when the user asks, in one stream | [`Discovery`], [`Device`] |
 //! | Hand one file to a receiver over HTTP, for the length of one send | [`MediaServer`], [`ServeConfig`], [`SessionSlot`] |
 //! | Talk to a Chromecast | [`CastReceiver`] through the [`Receiver`] trait |
+//! | Talk to a DLNA renderer (a TV, a recorder, a Fire TV receiver app) | [`DlnaReceiver`] through the same trait, see [`dlna`] |
 //! | Know what a device plays and what to do first | [`prepare`] |
 //! | One call that does a whole send | [`CastSession`] |
-//! | A pretend device for tests (feature `fake`) | `fake::FakeCast` |
+//! | A pretend device for tests (feature `fake`) | `fake::FakeCast`, `fake::FakeDmr` |
 //!
 //! The crate has no UI, no libmpv and no Slint, so it is tested without a window. Nothing opens
 //! a socket until the app asks: no listening at start up, no mDNS query until the device button
@@ -29,6 +30,7 @@
 
 pub mod cast;
 pub mod discovery;
+pub mod dlna;
 #[cfg(feature = "fake")]
 pub mod fake;
 pub mod prepare;
@@ -38,17 +40,20 @@ pub mod session;
 pub mod subtitle;
 
 pub use cast::{CAST_PORT, CastReceiver, DEFAULT_MEDIA_RECEIVER, Timing};
-pub use discovery::{CAST_SERVICE, Device, Discovery, DiscoveryEvent, device_from_service};
+pub use discovery::{
+    CAST_SERVICE, Device, Discovery, DiscoveryEvent, DiscoveryOptions, device_from_service,
+};
+pub use dlna::{DlnaHints, DlnaInfo, DlnaProfile, DlnaReceiver, DlnaTiming, SsdpConfig};
 pub use prepare::{
-    Action, Blocker, Decision, DeviceTier, MediaFacts, PrepareError, Prepared, Risk, decide,
-    prepare, tier_from_model,
+    Action, Blocker, Decision, DeviceTier, MediaFacts, PrepareError, Prepared, Risk, Target,
+    decide, decide_dlna, prepare, prepare_for, tier_from_model,
 };
 pub use receiver::{
     CastError, MediaSpec, PlayState, Receiver, ReceiverEvent, ReceiverKind, RemoteStatus,
     SubtitleSpec,
 };
 pub use serve::{
-    MediaServer, ServeConfig, ServeError, ServerStats, SessionSlot, check_bindable,
+    DlnaServe, MediaServer, ServeConfig, ServeError, ServerStats, SessionSlot, check_bindable,
     content_type_for, interface_toward,
 };
 pub use session::{CastSession, SessionError, SessionOptions};

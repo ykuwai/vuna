@@ -1,10 +1,12 @@
-//! Finding Cast devices on the local network with mDNS (`_googlecast._tcp.local`).
+//! Finding devices on the local network: Cast devices with mDNS (`_googlecast._tcp.local`) and
+//! DLNA renderers with SSDP ([`crate::dlna`]), both reported through one stream of [`DiscoveryEvent`].
 //!
 //! Nothing here runs until [`Discovery::start`] is called, which the app does only when the user
 //! opens the device list (design 4.1). Dropping the [`Discovery`] stops the queries. The query
 //! goes out on every network interface; tests therefore never start it, they test
 //! [`device_from_service`], the part that turns an answer into a [`Device`].
 
+use crate::dlna::{Search, SsdpConfig};
 use crate::receiver::ReceiverKind;
 use mdns_sd::{ServiceDaemon, ServiceEvent};
 use std::collections::HashMap;
@@ -53,47 +55,112 @@ pub enum DiscoveryEvent {
     DeviceLost(String),
 }
 
-/// A running search. Dropping it shuts the mDNS daemon down.
+/// What a [`Discovery`] asks the network for.
+#[derive(Clone, Debug)]
+pub struct DiscoveryOptions {
+    /// Google Cast devices (mDNS).
+    pub cast: bool,
+    /// DLNA renderers (SSDP). `None` leaves them out.
+    pub dlna: Option<SsdpConfig>,
+}
+
+impl Default for DiscoveryOptions {
+    /// Both kinds, on every suitable interface.
+    fn default() -> DiscoveryOptions {
+        DiscoveryOptions {
+            cast: true,
+            dlna: Some(SsdpConfig::multicast()),
+        }
+    }
+}
+
+/// A running search. Dropping it stops the mDNS daemon and the SSDP questions.
 pub struct Discovery {
-    daemon: ServiceDaemon,
+    daemon: Option<ServiceDaemon>,
     thread: Option<JoinHandle<()>>,
+    ssdp: Option<Search>,
 }
 
 impl Discovery {
-    /// Starts asking the network for Cast devices and returns the stream of answers. Call it when
-    /// the user presses the device button, not before.
+    /// Starts asking the network for Cast devices and DLNA renderers and returns the stream of
+    /// answers, one for both. Call it when the user presses the device button, not before.
     pub fn start() -> Result<(Discovery, Receiver<DiscoveryEvent>), String> {
-        let daemon = ServiceDaemon::new().map_err(|e| format!("mDNS cannot start: {e}"))?;
-        Discovery::start_with(daemon)
+        Discovery::start_options(DiscoveryOptions::default())
     }
 
-    /// [`Discovery::start`] on a daemon the caller made, for example one limited to some
-    /// interfaces.
+    /// [`Discovery::start`] with a choice of what to look for and where.
+    pub fn start_options(
+        options: DiscoveryOptions,
+    ) -> Result<(Discovery, Receiver<DiscoveryEvent>), String> {
+        let (tx, rx) = mpsc::channel();
+        let mut errors = Vec::new();
+        let mut me = Discovery {
+            daemon: None,
+            thread: None,
+            ssdp: None,
+        };
+        if options.cast {
+            match ServiceDaemon::new().map_err(|e| format!("mDNS cannot start: {e}")) {
+                Ok(daemon) => {
+                    if let Err(e) = me.browse(daemon, tx.clone()) {
+                        errors.push(e);
+                    }
+                }
+                Err(e) => errors.push(e),
+            }
+        }
+        if let Some(config) = options.dlna {
+            match Search::start(config, tx) {
+                Ok(search) => me.ssdp = Some(search),
+                Err(e) => errors.push(e),
+            }
+        }
+        if me.daemon.is_none() && me.ssdp.is_none() {
+            return Err(if errors.is_empty() {
+                "nothing to look for".to_string()
+            } else {
+                errors.join("; ")
+            });
+        }
+        Ok((me, rx))
+    }
+
+    /// [`Discovery::start`] for Cast devices only, on a daemon the caller made, for example one
+    /// limited to some interfaces. No SSDP question is sent.
     pub fn start_with(
         daemon: ServiceDaemon,
     ) -> Result<(Discovery, Receiver<DiscoveryEvent>), String> {
+        let (tx, rx) = mpsc::channel();
+        let mut me = Discovery {
+            daemon: None,
+            thread: None,
+            ssdp: None,
+        };
+        me.browse(daemon, tx)?;
+        Ok((me, rx))
+    }
+
+    fn browse(&mut self, daemon: ServiceDaemon, tx: Sender<DiscoveryEvent>) -> Result<(), String> {
         let events = daemon
             .browse(CAST_SERVICE)
             .map_err(|e| format!("mDNS browse failed: {e}"))?;
-        let (tx, rx) = mpsc::channel();
         let thread = std::thread::Builder::new()
             .name("vuna-cast-mdns".into())
             .spawn(move || forward(events, tx))
             .map_err(|e| e.to_string())?;
-        Ok((
-            Discovery {
-                daemon,
-                thread: Some(thread),
-            },
-            rx,
-        ))
+        self.daemon = Some(daemon);
+        self.thread = Some(thread);
+        Ok(())
     }
 }
 
 impl Drop for Discovery {
     fn drop(&mut self) {
-        let _ = self.daemon.stop_browse(CAST_SERVICE);
-        let _ = self.daemon.shutdown();
+        self.ssdp.take();
+        if let Some(daemon) = &self.daemon {
+            let _ = daemon.stop_browse(CAST_SERVICE);
+            let _ = daemon.shutdown();
+        }
         if let Some(t) = self.thread.take() {
             let _ = t.join();
         }

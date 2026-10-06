@@ -9,7 +9,7 @@ use std::net::{IpAddr, Ipv4Addr};
 use std::path::PathBuf;
 use std::time::Duration;
 use vuna_cast::fake::FakeCast;
-use vuna_cast::{CastSession, Device, Receiver, ReceiverKind, SessionOptions, SessionSlot};
+use vuna_cast::{CastSession, Device, ReceiverKind, SessionOptions, SessionSlot};
 use vuna_videoedit::Ffmpeg;
 
 fn main() -> Result<(), Box<dyn std::error::Error>> {
