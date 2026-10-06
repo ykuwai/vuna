@@ -108,6 +108,7 @@ impl App {
             volume: st.volume,
             muted: st.muted,
             context: tab.context.clone(),
+            detour: tab.detour.clone(),
             photos: tab.photo.as_ref().map(|s| s.list.clone()),
         };
         let remembered = self.closed_tabs.len();
@@ -161,6 +162,7 @@ impl App {
         }
         let tab = &mut self.tabs[index];
         tab.context = video.context;
+        tab.detour = video.detour;
         tab.apply(PlayerCommand::SetVolume(video.volume));
         tab.apply(PlayerCommand::SetMute(video.muted));
         self.showing_home = false;

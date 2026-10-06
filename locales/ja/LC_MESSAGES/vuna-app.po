@@ -5132,3 +5132,23 @@ msgstr "再生を続けたまま元の窓に戻す"
 msgctxt "MenuBar"
 msgid "Picture in Picture"
 msgstr "ピクチャーインピクチャー"
+
+msgctxt "Strings"
+msgid "Recently watched"
+msgstr "最近見た動画"
+
+msgctxt "Strings"
+msgid "Next episodes"
+msgstr "次のエピソード"
+
+msgctxt "ContextMenu"
+msgid "Clear the queue"
+msgstr "キューを空にする"
+
+msgctxt "SidePanel"
+msgid "{} in the queue"
+msgstr "キューに{}本"
+
+msgctxt "SidePanel"
+msgid "Clear the queue"
+msgstr "キューを空にする"

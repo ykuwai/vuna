@@ -241,6 +241,9 @@ pub enum ListKind {
     Search,
     /// A folder page that lists the folders below it too, as it stood when a video was opened.
     Folder,
+    /// Any other list of videos a video was opened from: the favorites, the history, a mix
+    /// list suggestion, a row of Home. Its name is the page's or the row's.
+    Page,
 }
 
 /// The list a video tab goes through (see `TabStatus::list`).

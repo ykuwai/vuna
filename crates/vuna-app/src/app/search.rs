@@ -249,8 +249,24 @@ impl App {
         self.preview_left_at.clear();
         let typed = self.ui().get_search_text();
         self.remember_search(&typed);
+        let suggested: Vec<PathBuf> = self
+            .search
+            .suggest_paths
+            .locked()
+            .iter()
+            .filter(|p| !super::photo_view::is_photo(p))
+            .cloned()
+            .collect();
         self.leave_search();
         self.open_in_new_tab(&path);
+        // The suggestions are what the user was looking at: next and the panel go through them.
+        self.attach_list(
+            self.active,
+            crate::tab::ListSource::Search,
+            typed.trim(),
+            suggested,
+            &path,
+        );
     }
 
     /// The magnifier, or the last suggestion: the results page for `text`.
@@ -386,31 +402,17 @@ impl App {
                 crate::folder::file_name(&dir),
                 crate::tab::ListSource::Subfolders,
             ),
+            // A plain folder is the video's own folder, which the panel lists anyway.
+            Page::History | Page::Favorites | Page::FavoriteVideos | Page::FavoriteScenes => {
+                (self.page_list_name(), crate::tab::ListSource::Page)
+            }
             _ => return,
         };
         if let Page::Search(query, _) = &self.page {
             self.remember_search(query);
         }
-        let opened = crate::folder::canonical(path);
-        if self.tabs.get(index).and_then(|t| t.path.as_deref()) != Some(opened.as_path()) {
-            return;
-        }
-        // The tab knows the file by its canonical path, and the list must say the same.
-        let paths = self.with_home(|h| {
-            search_snapshot(&h.page_videos)
-                .into_iter()
-                .map(|p| if p == path { opened.clone() } else { p })
-                .collect::<Vec<_>>()
-        });
-        if !paths.contains(&opened) {
-            return;
-        }
-        for p in &paths {
-            self.ensure_thumb(p);
-        }
-        self.tabs[index].context = Some(crate::tab::PlaylistContext::of_snapshot(
-            source, &name, paths,
-        ));
+        let paths = self.with_home(|h| search_snapshot(&h.page_videos));
+        self.attach_list(index, source, &name, paths, path);
     }
 
     /// "Save as playlist" on the results page: a playlist named after the search holds every

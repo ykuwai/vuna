@@ -66,6 +66,11 @@ impl App {
 
     /// Makes playlist `id` the visible tab's context (the tab shows one of its videos).
     pub(super) fn attach_playlist(&mut self, id: i64) {
+        self.attach_playlist_at(self.active, id);
+    }
+
+    /// Makes playlist `id` the context of tab `index`.
+    pub(super) fn attach_playlist_at(&mut self, index: usize, id: i64) {
         let paths = self.playlist_paths(id);
         let name = self.with_home(|h| {
             h.playlists
@@ -76,7 +81,10 @@ impl App {
         for p in &paths {
             self.ensure_thumb(p);
         }
-        self.tab_mut().context = Some(crate::tab::PlaylistContext {
+        let Some(tab) = self.tabs.get_mut(index) else {
+            return;
+        };
+        tab.context = Some(crate::tab::PlaylistContext {
             source: crate::tab::ListSource::Playlist(id),
             name: name.unwrap_or_default(),
             paths,

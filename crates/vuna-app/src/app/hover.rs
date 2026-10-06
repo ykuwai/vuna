@@ -12,7 +12,6 @@
 use super::App;
 use crate::PreviewState;
 use crate::codes::{CardKey, PanelList, Section};
-use crate::home::Page;
 use crate::preview::{Play, Preview};
 use slint::{ComponentHandle, Image};
 use std::sync::Arc;
@@ -268,13 +267,13 @@ impl App {
         };
         let row = p.key;
         let ui = self.ui();
-        let panel = |list: PanelList| {
-            ui.get_panel_open() && self.has_media() && ui.get_panel_tab() == list.to_i32()
-        };
+        // The queue is part of the panel's list (D-209), so its rows are on show with it.
+        let list_shown = ui.get_panel_open()
+            && self.has_media()
+            && ui.get_panel_tab() != PanelList::Chapters.to_i32();
         let keep = row.is_some_and(|CardKey { section, index }| {
             let shown = match section {
-                Section::PanelFolder => panel(PanelList::Folder),
-                Section::PanelQueue => panel(PanelList::Queue),
+                Section::PanelFolder | Section::PanelQueue => list_shown,
                 _ => self.showing_home,
             };
             shown
@@ -330,12 +329,9 @@ impl App {
             };
             let was_open = held(self).is_some();
             self.open_in_background(&path, at.or(from_start.then_some(0.0)));
-            // A tab it made goes through the search results too.
-            if section == Section::PageGrid
-                && !was_open
-                && let Some(index) = held(self)
-            {
-                self.attach_search(index, &path);
+            // A tab it made goes through the list of the card too.
+            if !was_open && let Some(index) = held(self) {
+                self.attach_card_list(index, section, &path);
             }
             return;
         }
@@ -343,16 +339,9 @@ impl App {
         // Leaving the page for the video: previews start over next time.
         self.preview_left_at.clear();
         self.open_in_new_tab(&path);
-        // A video picked on a playlist's page goes on through the playlist (D-060).
-        if section == Section::PageGrid
-            && let Page::Playlist(id) = self.page.clone()
-        {
-            self.attach_playlist(id);
-        }
-        // A video picked on the search results goes on through them (a snapshot).
-        if section == Section::PageGrid {
-            self.attach_search(self.active, &path);
-        }
+        // A video goes on through the list its card was in: a playlist (D-060), the results, the
+        // favorites, a row of Home (a snapshot, D-209).
+        self.attach_card_list(self.active, section, &path);
         if let Some(position) = at.or(from_start.then_some(0.0)) {
             let wanted = crate::folder::canonical(&path);
             if let Some(tab) = self.tabs.get(self.active)

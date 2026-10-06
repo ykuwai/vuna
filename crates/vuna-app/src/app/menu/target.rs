@@ -506,6 +506,7 @@ impl App {
                 vec![
                     item(MenuAction::Play),
                     item(MenuAction::Unqueue),
+                    item(MenuAction::ClearQueue),
                     after_line(self.favorite_action(&path)),
                     item(MenuAction::Playlists),
                     after_line(MenuAction::RenameFile),

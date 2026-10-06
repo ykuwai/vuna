@@ -172,6 +172,7 @@ export component ContextMenu inherits Rectangle {
         if action == "play-next" { return @tr("Play next"); }
         if action == "queue" { return @tr("Add to queue"); }
         if action == "unqueue" { return @tr("Remove from queue"); }
+        if action == "clear-queue" { return @tr("Clear the queue"); }
         if action == "favorite" { return @tr("Add to favorites"); }
         if action == "unfavorite" { return @tr("Remove from favorites"); }
         if action == "playlists" { return @tr("Add to playlist…"); }
@@ -253,6 +254,7 @@ export component ContextMenu inherits Rectangle {
         if action == "play-new-tab" || action == "new-tab" || action == "open-folder-new-tab" || action == "open-playlist-new-tab" { return Icons.add; }
         if action == "play-next" { return Icons.queue; }
         if action == "queue" || action == "unqueue" { return Icons.add-queue; }
+        if action == "clear-queue" { return Icons.close; }
         if action == "favorite" { return Icons.star-outline; }
         if action == "unfavorite" { return Icons.star; }
         if action == "playlists" || action == "new-playlist" { return Icons.playlist-add; }

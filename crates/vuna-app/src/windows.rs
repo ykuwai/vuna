@@ -102,6 +102,8 @@ pub struct MovedVideo {
     pub muted: bool,
     /// The playlist it was played from (D-060).
     pub context: Option<PlaylistContext>,
+    /// Where the list goes on after the queued video that was playing (D-209).
+    pub detour: Option<crate::tab::Detour>,
     /// A photo tab: the photos it was going through (D-119).
     pub photos: Option<std::sync::Arc<Vec<PathBuf>>>,
 }
@@ -1039,6 +1041,7 @@ mod tests {
             volume: 100.0,
             muted: false,
             context: None,
+            detour: None,
             photos: None,
         };
         assert!(Start::Home.has_home());

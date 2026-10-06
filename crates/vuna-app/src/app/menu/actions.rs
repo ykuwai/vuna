@@ -186,6 +186,10 @@ impl App {
                 self.queue.retain(|q| q != p);
                 self.sync();
             }
+            (MenuAction::ClearQueue, _) => {
+                self.queue.clear();
+                self.sync();
+            }
             // Every place the same file is in (D-069); a click shows one in the file manager.
             (MenuAction::Locations, _) => {
                 if let Some(p) = path {

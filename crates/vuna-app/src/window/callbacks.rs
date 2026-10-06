@@ -187,8 +187,7 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
                 }
             }
             Some(PanelList::Queue) => {
-                let path = PathBuf::from(id.as_str());
-                app.queue.retain(|q| *q != path);
+                app.take_off_queue(&id);
                 app.sync();
             }
             Some(PanelList::Folder) | None => {}

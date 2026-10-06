@@ -7,6 +7,7 @@ use super::App;
 use super::video_session::{EndAction, NextKind, end_action};
 use crate::folder;
 use crate::sync::MutexExt;
+use crate::upnext;
 use std::path::{Path, PathBuf};
 use vuna_core::TabId;
 
@@ -83,16 +84,23 @@ impl App {
         // The tab stays awake until the choice has been played (see `Tab::may_sleep`).
         self.tabs[index].autoplay_pending = true;
         let tab = &self.tabs[index];
+        // The list goes on from the video it stands at: while a video from the queue plays,
+        // that is the one the queue interrupted, and the list goes past what was taken (D-209).
+        let base = tab.anchor().map_or_else(|| from.clone(), Path::to_path_buf);
+        let played = tab
+            .detour
+            .as_ref()
+            .map(|d| d.played.clone())
+            .unwrap_or_default();
+        let turned_down = |p: &Path| !(p.is_file() && !super::devices::is_gone_path(p));
         if let Some(ctx) = &tab.context
-            && ctx.paths.contains(&from)
+            && ctx.paths.contains(&base)
         {
-            let next = folder::next_in_playlist(&ctx.paths, &from, |p| {
-                p.is_file() && !super::devices::is_gone_path(p)
-            });
+            let next = upnext::next_in_list(&ctx.paths, &base, &played, turned_down);
             self.push_chosen(id, from, next);
             return;
         }
-        let Some(dir) = from.parent().map(Path::to_path_buf) else {
+        let Some(dir) = base.parent().map(Path::to_path_buf) else {
             self.tabs[index].autoplay_pending = false;
             return;
         };
@@ -102,14 +110,9 @@ impl App {
         let ui = self.ui.clone();
         // A worker that cannot start would leave the tab waiting for a choice for ever.
         let spawned = crate::spawn::named("vuna-autoplay-next", move || {
-            let list = folder::list_folder(library.as_deref(), &dir, sort, Some(&from));
             // The listing has already left out the videos marked not interested (D-034).
-            let next = folder::next_in_folder(
-                &list.files,
-                &from,
-                |p| p.is_file() && !super::devices::is_gone_path(p),
-                |_| false,
-            );
+            let list = folder::list_folder(library.as_deref(), &dir, sort, Some(&base));
+            let next = upnext::next_in_list(&list.files, &base, &played, turned_down);
             log_choice(&from, next.as_deref());
             pending.locked().push(Next {
                 tab: id,

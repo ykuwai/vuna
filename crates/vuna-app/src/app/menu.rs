@@ -52,6 +52,7 @@ named_enum! {
         PlayNext = "play-next",
         Queue = "queue",
         Unqueue = "unqueue",
+        ClearQueue = "clear-queue",
         Locations = "locations",
         RevealCopy = "reveal-copy",
         Play = "play",

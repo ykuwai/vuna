@@ -24,6 +24,7 @@ use crate::codes::PanelList;
 use crate::folder::{KnownLengths, canonical, file_name, stem_title};
 use crate::home::{FolderSort, NotInterested, SortKey};
 use crate::photo::thumbs::{Delivery, Lru, PhotoThumbs, Request};
+use crate::upnext::{self, Drop as DropRow, Lineup, Place};
 use crate::viewer::panel::{self, OVERSCAN, PanelOrder, Source, UpDown};
 use crate::{PanelItem, PhotoInfoState, PhotoState, VideoView};
 use slint::{Model, ModelRc, VecModel};
@@ -70,6 +71,8 @@ pub(super) struct PanelState {
     shuffle_cue: Option<Instant>,
     /// Whether the list holds videos and photos (kept for the list it was worked out for).
     kinds: Option<(Arc<Vec<PathBuf>>, bool, bool)>,
+    /// The queue the rows were last made with: it is spliced into the list (D-209).
+    queue: Vec<PathBuf>,
 }
 
 struct Held {
@@ -91,6 +94,7 @@ impl PanelState {
             quiet: false,
             shuffle_cue: None,
             kinds: None,
+            queue: Vec::new(),
         }
     }
 
@@ -236,11 +240,13 @@ impl App {
         })
     }
 
-    /// The list that is shown beside the picture: 0 what comes next, 1 the chapters of a video
-    /// that plays here, 2 the queue.
+    /// The list that is shown beside the picture: 0 what comes next (the queue is part of it,
+    /// D-209), 1 the chapters of a video that plays here.
     fn page_list_tab(&self) -> i32 {
         if self.viewer_on_video() {
-            self.ui().global::<VideoView>().get_panel_tab()
+            i32::from(
+                self.ui().global::<VideoView>().get_panel_tab() == PanelList::Chapters.to_i32(),
+            )
         } else {
             0
         }
@@ -393,16 +399,29 @@ impl App {
         self.photo_panel_changed();
     }
 
-    /// A row of the list was dragged to a new place (`from` and `to` are places in the list the
-    /// panel shows). The order shown becomes the folder's own for a folder's list, kept in the
-    /// library so the next visit follows it; the queue is only kept for the window.
-    pub fn page_panel_reorder(&mut self, list: i32, from: usize, to: usize) {
-        match PanelList::from_i32(list) {
-            Some(PanelList::Queue) => self.reorder_panel(PanelList::Queue, from, to),
-            Some(PanelList::Folder) => {
-                let Some(front) = self.front_panel() else {
-                    return;
-                };
+    /// A row of the list was dragged to a new place (`from` and `to` are places among the rows
+    /// the panel shows, the queue spliced in after the item on screen). What it means is
+    /// `upnext::drop_row`: a row of the list moves in the list, a queued video in the queue, and
+    /// between the two a video joins or leaves the queue. The order shown becomes the folder's
+    /// own for a folder's list, kept in the library so the next visit follows it; the queue is
+    /// only kept for the window.
+    pub fn page_panel_reorder(&mut self, _list: i32, from: usize, to: usize) {
+        let Some(front) = self.front_panel() else {
+            return;
+        };
+        let queue: Vec<PathBuf> = self.queue.iter().cloned().collect();
+        let rows = upnext::layout(&Lineup {
+            files: &front.list,
+            anchor: Some(front.index),
+            playing: front.list.get(front.index).map(PathBuf::as_path),
+            queue: &queue,
+            played: &[],
+        });
+        let Some(drop) = upnext::drop_row(&rows, from, to) else {
+            return;
+        };
+        match drop {
+            DropRow::Context { from, to } => {
                 let Some(source) = self.panel_source(&front) else {
                     return;
                 };
@@ -425,7 +444,13 @@ impl App {
                 self.set_arranged(new, Some(source), front.sort, true);
                 self.photo_panel_changed();
             }
-            _ => {}
+            queue_drop => {
+                self.stop_preview();
+                if self.apply_queue_drop(queue_drop, &front.list) {
+                    self.photo_panel.quiet = true;
+                    self.photo_panel_changed();
+                }
+            }
         }
     }
 
@@ -554,8 +579,7 @@ impl App {
                 }
             }
             Some(PanelList::Queue) => {
-                let path = PathBuf::from(id);
-                self.queue.retain(|q| *q != path);
+                self.take_off_queue(id);
                 self.sync();
             }
             Some(PanelList::Folder) | None => {}
@@ -624,12 +648,23 @@ impl App {
             return;
         };
         let (list, index) = (front.list.clone(), front.index);
-        let video = ui.global::<VideoView>();
-        // The queue's list is only there while the queue is.
-        if self.queue.is_empty() && video.get_panel_tab() == PanelList::Queue.to_i32() {
-            video.set_panel_tab(0);
-        }
-        let count = list.len();
+        // The queue comes right after the item on screen (D-209).
+        let queue: Vec<PathBuf> = self.queue.iter().cloned().collect();
+        let places: Option<Vec<Place>> = (!queue.is_empty()).then(|| {
+            upnext::layout(&Lineup {
+                files: &list,
+                anchor: Some(index),
+                playing: list.get(index).map(PathBuf::as_path),
+                queue: &queue,
+                played: &[],
+            })
+        });
+        let place_at = |row: usize| places.as_ref().map_or(Place::Context(row), |p| p[row]);
+        let count = places.as_ref().map_or(list.len(), Vec::len);
+        let current_row = places
+            .as_ref()
+            .and_then(|p| p.iter().position(|x| *x == Place::Context(index)))
+            .unwrap_or(index);
         // What the window holds now, before it is told what it holds next.
         let old_offset = st.get_panel_offset();
         let page_dir = list
@@ -659,16 +694,20 @@ impl App {
             .at
             .as_ref()
             .is_some_and(|(l, _)| Arc::ptr_eq(l, &list));
-        if !same_list {
-            // Another list: nothing of the requests belongs to it.
+        if !same_list || panel.queue != queue {
+            // Another list, or rows that moved: nothing of the requests belongs to them.
             panel.asked = None;
+            panel.queue.clone_from(&queue);
         }
         if !same_list || panel.at.as_ref().map(|(_, i)| *i) != Some(index) {
             panel.at = Some((list.clone(), index));
             if !std::mem::take(&mut panel.quiet) {
                 // The item on screen is brought into view, and its rows are the ones built.
                 panel.reveal = panel.reveal.wrapping_add(1);
-                panel.rows = (index.saturating_sub(1) as i32, index as i32 + SIGHT);
+                panel.rows = (
+                    current_row.saturating_sub(1) as i32,
+                    current_row as i32 + SIGHT,
+                );
                 st.set_panel_reveal(panel.reveal);
             }
             let folder = page_dir
@@ -680,7 +719,7 @@ impl App {
             st.set_panel_folder(folder.into());
         }
         st.set_panel_total(count as i32);
-        st.set_panel_current(index as i32);
+        st.set_panel_current(current_row as i32);
 
         let built = panel.built(count);
         st.set_panel_offset(built.start as i32);
@@ -698,7 +737,11 @@ impl App {
             let edge = EDGE_LIST;
             let mut requests = Vec::new();
             for row in panel::fetch_order(&visible, &built, OVERSCAN) {
-                let path = &list[row];
+                let path = match place_at(row) {
+                    Place::Context(i) => &list[i],
+                    Place::Queued(q) => &queue[q],
+                    Place::Playing => continue,
+                };
                 if !crate::volumes::allowed_on_page(path, &opted, page_dir.as_deref()) {
                     continue;
                 }
@@ -729,14 +772,27 @@ impl App {
         // The rows themselves, made again when what they are made of changed.
         let infos = self.sibling_thumbs.locked();
         let mut sig = std::collections::hash_map::DefaultHasher::new();
-        (Arc::as_ptr(&list) as usize, built.start, built.end, index).hash(&mut sig);
+        (
+            Arc::as_ptr(&list) as usize,
+            built.start,
+            built.end,
+            current_row,
+        )
+            .hash(&mut sig);
+        queue.hash(&mut sig);
         let panel = &mut self.photo_panel;
         let mut images = self.view.thumb_images.borrow_mut();
         let rows: Vec<PanelItem> = built
             .clone()
             .map(|row| {
-                let path = &list[row];
-                let current = row == index;
+                let place = place_at(row);
+                let path = match place {
+                    Place::Context(i) => &list[i],
+                    Place::Queued(q) => &queue[q],
+                    Place::Playing => &list[index],
+                };
+                let current = place == Place::Context(index);
+                let queued = matches!(place, Place::Queued(_));
                 let video = crate::viewer::is_video(path);
                 let (thumb, detail, progress) = if video {
                     let info = infos.get(path);
@@ -753,16 +809,25 @@ impl App {
                     (thumb, crate::photo::extension_label(path), 0.0)
                 };
                 (path, thumb.is_some(), &detail, progress.to_bits()).hash(&mut sig);
+                let (list_code, source) = match place {
+                    Place::Context(i) => (PanelList::Folder, i),
+                    Place::Queued(q) => (PanelList::Queue, q),
+                    Place::Playing => (PanelList::Folder, usize::MAX),
+                };
                 PanelItem {
                     id: path.to_string_lossy().into_owned().into(),
                     title: stem_title(path).into(),
                     detail: detail.into(),
                     current,
-                    editable: true,
+                    editable: !queued,
+                    removable: queued,
+                    queued,
                     has_thumb: true,
                     thumb: thumb.unwrap_or_default(),
                     progress,
                     photo: !video,
+                    list: list_code.to_i32(),
+                    source: source as i32,
                     ..PanelItem::default()
                 }
             })

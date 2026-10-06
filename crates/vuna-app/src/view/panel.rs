@@ -9,6 +9,7 @@ use crate::codes::{PanelList, SettingsPage};
 use crate::marks::{self, MarkKind, MarkRow, MarksView};
 use crate::sync::MutexExt;
 use crate::tab::{ListSource, Marker, Tab};
+use crate::upnext::{self, Lineup, Place};
 use crate::{AppWindow, MenuItem, PanelItem, RecentItem, Strings};
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
 use std::hash::Hash;
@@ -18,17 +19,37 @@ use vuna_core::{
     Clock, FavoriteScene, PlayerCommand, PlayerState, Track, TrackKind, TrackSelection,
 };
 
-/// Side panel: the folder's files and the queue, and the panel's title and switches.
+/// Side panel: what plays after this video (D-209), the queue and the rest of the list the
+/// video was started from as one list, and the panel's title and switches.
 pub(super) fn sync_side_panel(app: &App, ui: &AppWindow) {
     // Rebuilt only when they changed (a sync runs up to 30 times a second while playing; a
     // folder can hold a thousand files).
-    let (files, current) = app.siblings();
+    let (files, anchor) = app.siblings();
+    let playing = app.current_path();
+    let queue: Vec<PathBuf> = app.queue.iter().cloned().collect();
+    let played: Vec<PathBuf> = app
+        .tab()
+        .detour
+        .as_ref()
+        .map(|d| d.played.clone())
+        .unwrap_or_default();
+    let lineup = Lineup {
+        files: &files,
+        anchor,
+        playing: playing.as_deref(),
+        queue: &queue,
+        played: &played,
+    };
+    let places = upnext::layout(&lineup);
+    let current = upnext::playing_row(&lineup, &places);
     let panel_sig = sig(|h| {
         // The whole list, not just its ends: dragging rows changes only the order (D-060).
         files.hash(h);
-        current.hash(h);
+        anchor.hash(h);
+        playing.hash(h);
         app.sibling_thumbs.locked().len().hash(h);
         app.queue.hash(h);
+        played.hash(h);
     });
     if panel_sig != app.view.panel_sig.get() {
         app.view.panel_sig.set(panel_sig);
@@ -56,23 +77,42 @@ pub(super) fn sync_side_panel(app: &App, ui: &AppWindow) {
                 ..PanelItem::default()
             }
         };
-        let items: Vec<PanelItem> = files
+        let items: Vec<PanelItem> = places
             .iter()
             .enumerate()
-            .map(|(i, p)| file_item(p, Some(i) == current, false))
+            .filter_map(|(row, place)| {
+                let is_playing = Some(row) == current;
+                Some(match *place {
+                    Place::Context(i) => PanelItem {
+                        list: PanelList::Folder.to_i32(),
+                        source: i as i32,
+                        ..file_item(files.get(i)?, is_playing, false)
+                    },
+                    Place::Queued(q) => PanelItem {
+                        list: PanelList::Queue.to_i32(),
+                        source: q as i32,
+                        queued: true,
+                        ..file_item(queue.get(q)?, false, true)
+                    },
+                    // The video from the queue that plays: it has no number in the list, so a
+                    // click or a menu on it finds nothing, and it is not moved.
+                    Place::Playing => PanelItem {
+                        list: PanelList::Folder.to_i32(),
+                        source: -1,
+                        fixed: true,
+                        ..file_item(playing.as_ref()?, true, false)
+                    },
+                })
+            })
             .collect();
-        let queued: Vec<PanelItem> = app
-            .queue
-            .iter()
-            .map(|p| file_item(p, false, true))
-            .collect();
+        let queued: Vec<PanelItem> = queue.iter().map(|p| file_item(p, false, true)).collect();
         drop(images);
         drop(infos);
         // The same videos as cards, for the Library page. The queue keeps what the user put
         // there, as it is (never dimmed).
         let queue_cards: Vec<RecentItem> = queued
             .iter()
-            .zip(&app.queue)
+            .zip(&queue)
             .map(|(row, path)| RecentItem {
                 title: row.title.clone(),
                 detail: path
@@ -101,13 +141,7 @@ pub(super) fn sync_side_panel(app: &App, ui: &AppWindow) {
             AppWindow::set_panel_files,
             items,
         );
-        // The queue panel closes once the last queued video has started.
-        if queued.is_empty()
-            && PanelList::from_i32(ui.get_panel_tab()) == Some(PanelList::Queue)
-            && ui.get_panel_open()
-        {
-            ui.set_panel_open(false);
-        }
+        ui.set_panel_current(current.map_or(-1, |i| i as i32));
         // A page's list (the photo viewer's) shows the same queue.
         let page = ui.global::<crate::PhotoState>();
         set_rows(page.get_panel_queue(), queued.clone(), |m| {
@@ -124,7 +158,8 @@ pub(super) fn sync_side_panel(app: &App, ui: &AppWindow) {
     // video, not the thumbnails or the queue, which come and go while the user scrolls.
     let reveal_sig = sig(|h| {
         files.hash(h);
-        current.hash(h);
+        playing.hash(h);
+        anchor.hash(h);
     });
     if reveal_sig != app.view.reveal_sig.get() {
         app.view.reveal_sig.set(reveal_sig);
@@ -152,7 +187,7 @@ pub(super) fn sync_side_panel(app: &App, ui: &AppWindow) {
         Some(ctx) if in_playlist => match ctx.source {
             ListSource::Playlist(_) => 1,
             ListSource::Search => 2,
-            ListSource::Subfolders => 3,
+            ListSource::Subfolders | ListSource::Page => 3,
         },
         _ => 0,
     };
@@ -221,7 +256,7 @@ fn fade_shuffled_rows(app: &App, ui: &AppWindow, items: &[PanelItem]) {
     }
     app.view.shuffle_cue.set(None);
     let panel_shown =
-        ui.get_panel_open() && PanelList::from_i32(ui.get_panel_tab()) == Some(PanelList::Folder);
+        ui.get_panel_open() && PanelList::from_i32(ui.get_panel_tab()) != Some(PanelList::Chapters);
     if !panel_shown || !crate::photo::glide::reorders(&change) {
         return;
     }
