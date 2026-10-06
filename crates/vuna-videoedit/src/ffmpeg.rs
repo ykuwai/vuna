@@ -27,6 +27,9 @@ mod verify;
 
 pub use command::{bsf_chain, fast_args};
 pub use locate::Caps;
+// The runners (cancel, progress, last stderr lines, child killed with vuna) are shared with
+// vuna-cast, which probes and remuxes with the same ffmpeg.
+pub use run::{command, run_capture, run_ffmpeg};
 pub use verify::verify;
 
 use crate::backend::{
