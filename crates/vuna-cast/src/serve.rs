@@ -7,12 +7,17 @@
 //!   [`MediaServer`] value lives; dropping it closes the socket and forgets the token.
 //! - It binds to one address, the interface that reaches the receiver ([`interface_toward`]),
 //!   and refuses an address that is not private ([`check_bindable`]). Never `0.0.0.0`.
-//! - The only paths are `/c/<token>/video.<ext>` and `/c/<token>/sub.vtt`. The token is 192
-//!   random bits. The path is looked up in a table of two entries, never joined to a directory,
+//! - The only paths are `/c/<token>/video.<ext>`, `/c/<token>/sub.vtt` and, for a DLNA send,
+//!   `/c/<token>/sub.srt`. The token is 192
+//!   random bits. The path is looked up in a table of three entries at most, never joined to a directory,
 //!   so there is nothing to traverse and no listing. Everything else, with any method, is a
 //!   404 without a body that tells anything.
 //! - `Access-Control-Allow-Origin: *` is sent only on answers for a valid token (a Cast receiver
 //!   needs it for the subtitle track). A wrong token gets no CORS header.
+//! - For a DLNA renderer ([`ServeConfig::dlna`]) the video answers also carry
+//!   `contentFeatures.dlna.org` and `transferMode.dlna.org` (and `CaptionInfo.sec` for the
+//!   subtitle on devices that ask for it). `HEAD` answers carry the same headers, as DLNA
+//!   renderers probe with it.
 //! - With `allowed_peer` set, connections from any other address are closed at accept.
 //! - The log (`VUNA_LOG=vuna_cast=info`) names the peer, the role (`video` or `sub`), the
 //!   method, the `Range` and the status, never the token (design 4.10).
@@ -24,7 +29,7 @@
 use axum::Router;
 use axum::extract::connect_info::Connected;
 use axum::extract::{ConnectInfo, Request, State};
-use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
+use axum::http::{HeaderMap, HeaderName, HeaderValue, Method, StatusCode, header};
 use axum::response::Response;
 use axum::serve::{IncomingStream, Listener};
 use std::io;
@@ -122,6 +127,27 @@ pub struct ServeConfig {
     /// Close the server when the receiver has not fetched anything this long after the start
     /// (design 4.6). Not an idle timeout: a paused receiver stops fetching for minutes.
     pub first_request_timeout: Option<Duration>,
+    /// Set for a DLNA renderer: the extra headers and the SubRip copy of the subtitle.
+    pub dlna: Option<DlnaServe>,
+}
+
+/// What a DLNA renderer wants from the server on top of plain HTTP.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DlnaServe {
+    /// The value of `contentFeatures.dlna.org` (see [`crate::dlna::profile::content_features`]).
+    pub content_features: String,
+    /// Send `CaptionInfo.sec` with the URL of the subtitle (Samsung's way).
+    pub caption_header: bool,
+}
+
+impl DlnaServe {
+    /// The usual headers, the same protocolInfo as the DIDL.
+    pub fn new(profile_name: Option<&str>) -> DlnaServe {
+        DlnaServe {
+            content_features: crate::dlna::profile::content_features(profile_name),
+            caption_header: false,
+        }
+    }
 }
 
 impl ServeConfig {
@@ -135,6 +161,7 @@ impl ServeConfig {
             subtitle: None,
             allowed_peer: None,
             first_request_timeout: Some(Duration::from_secs(30)),
+            dlna: None,
         }
     }
 }
@@ -171,6 +198,11 @@ struct ServerState {
     video_name: String,
     content_type: String,
     subtitle: Option<Vec<u8>>,
+    /// The SubRip copy, only for a DLNA send.
+    subtitle_srt: Option<Vec<u8>>,
+    dlna: Option<DlnaServe>,
+    /// `http://host:port/c/<token>/`, for headers that name a URL.
+    base: String,
     counters: Counters,
     last_request: Mutex<Option<Instant>>,
 }
@@ -211,12 +243,21 @@ impl MediaServer {
             .local_addr()
             .map_err(|e| ServeError::Other(e.to_string()))?;
 
+        let token = new_token()?;
+        let base = format!("{}/c/{token}/", url_origin(addr));
+        let subtitle_srt = config
+            .dlna
+            .as_ref()
+            .and_then(|_| config.subtitle.as_ref().map(|s| s.srt()));
         let state = Arc::new(ServerState {
-            token: new_token()?,
+            token,
             video_name: video_name(&video),
             video,
             content_type: config.content_type,
             subtitle: config.subtitle.map(|s| s.vtt),
+            subtitle_srt,
+            dlna: config.dlna,
+            base,
             counters: Counters::default(),
             last_request: Mutex::new(None),
         });
@@ -267,16 +308,13 @@ impl MediaServer {
         self.state.subtitle.as_ref().map(|_| self.url(SUB_NAME))
     }
 
+    /// The URL of the SubRip copy of the subtitle, for a DLNA send that has one.
+    pub fn subtitle_srt_url(&self) -> Option<String> {
+        self.state.subtitle_srt.as_ref().map(|_| self.url(SRT_NAME))
+    }
+
     fn url(&self, name: &str) -> String {
-        let host = match self.addr.ip() {
-            IpAddr::V4(ip) => ip.to_string(),
-            IpAddr::V6(ip) => format!("[{ip}]"),
-        };
-        format!(
-            "http://{host}:{}/c/{}/{name}",
-            self.addr.port(),
-            self.state.token
-        )
+        format!("{}{name}", self.state.base)
     }
 
     pub fn stats(&self) -> ServerStats {
@@ -325,6 +363,15 @@ impl std::fmt::Debug for MediaServer {
 }
 
 const SUB_NAME: &str = "sub.vtt";
+const SRT_NAME: &str = "sub.srt";
+
+/// `http://host:port`.
+fn url_origin(addr: SocketAddr) -> String {
+    match addr.ip() {
+        IpAddr::V4(ip) => format!("http://{ip}:{}", addr.port()),
+        IpAddr::V6(ip) => format!("http://[{ip}]:{}", addr.port()),
+    }
+}
 
 /// `video.mp4`: the extension is kept because some receivers decide by it.
 fn video_name(path: &Path) -> String {
@@ -354,6 +401,11 @@ pub fn content_type_for(path: &Path) -> &'static str {
         "webm" => "video/webm",
         "mkv" => "video/x-matroska",
         "mov" => "video/quicktime",
+        "avi" => "video/x-msvideo",
+        "mpg" | "mpeg" | "vob" => "video/mpeg",
+        "wmv" | "asf" => "video/x-ms-wmv",
+        "3gp" => "video/3gpp",
+        "flv" => "video/x-flv",
         "ts" | "m2ts" | "mts" => "video/mp2t",
         "mp3" => "audio/mpeg",
         "m4a" => "audio/mp4",
@@ -524,6 +576,7 @@ fn run(
 enum Role {
     Video,
     Sub,
+    SubSrt,
 }
 
 impl Role {
@@ -531,6 +584,7 @@ impl Role {
         match self {
             Role::Video => "video",
             Role::Sub => "sub",
+            Role::SubSrt => "sub-srt",
         }
     }
 }
@@ -547,6 +601,8 @@ fn route(state: &ServerState, path: &str) -> Option<Role> {
         Some(Role::Video)
     } else if name == SUB_NAME && state.subtitle.is_some() {
         Some(Role::Sub)
+    } else if name == SRT_NAME && state.subtitle_srt.is_some() {
+        Some(Role::SubSrt)
     } else {
         None
     }
@@ -635,8 +691,21 @@ async fn handle(
                     &state,
                 )
             }
+            Role::SubSrt => {
+                let bytes = state.subtitle_srt.clone().unwrap_or_default();
+                serve_bytes(
+                    bytes,
+                    "application/x-subrip; charset=utf-8",
+                    range.as_deref(),
+                    head,
+                    &state,
+                )
+            }
         }
     };
+    if role == Role::Video {
+        dlna_headers(&state, req.headers(), response.headers_mut());
+    }
     cors(response.headers_mut());
     response
         .headers_mut()
@@ -650,6 +719,32 @@ async fn handle(
         "cast media server: served"
     );
     response
+}
+
+/// The headers a DLNA renderer looks for on the video. `transferMode.dlna.org` repeats what
+/// the renderer asked for (`Streaming`, `Interactive` or `Background`) and is `Streaming` when it
+/// did not ask, which is how a player reading ahead and seeking is described.
+fn dlna_headers(state: &ServerState, request: &HeaderMap, out: &mut HeaderMap) {
+    let Some(dlna) = &state.dlna else {
+        return;
+    };
+    let mode = request
+        .get("transferMode.dlna.org")
+        .and_then(|v| v.to_str().ok())
+        .filter(|m| matches!(*m, "Streaming" | "Interactive" | "Background"))
+        .unwrap_or("Streaming");
+    if let Ok(v) = HeaderValue::from_str(mode) {
+        out.insert(HeaderName::from_static("transfermode.dlna.org"), v);
+    }
+    if let Ok(v) = HeaderValue::from_str(&dlna.content_features) {
+        out.insert(HeaderName::from_static("contentfeatures.dlna.org"), v);
+    }
+    if dlna.caption_header
+        && state.subtitle_srt.is_some()
+        && let Ok(v) = HeaderValue::from_str(&format!("{}{SRT_NAME}", state.base))
+    {
+        out.insert(HeaderName::from_static("captioninfo.sec"), v);
+    }
 }
 
 /// The outcome of reading a `Range` header against a file of `len` bytes.
@@ -925,6 +1020,9 @@ mod tests {
             video_name: "video.mp4".into(),
             content_type: "video/mp4".into(),
             subtitle: None,
+            subtitle_srt: None,
+            dlna: None,
+            base: String::new(),
             counters: Counters::default(),
             last_request: Mutex::new(None),
         };

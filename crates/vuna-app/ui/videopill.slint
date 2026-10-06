@@ -1,7 +1,6 @@
-// The pill at the top right of a playing video (D-061): the queue button and the video editor's
-// button, on a translucent round plate like the bottom control groups (D-050). It appears with
-// the controls. The queue's button shows only while the queue holds videos, the editor's only
-// where editing is available. The same-folder button moved to the control bar (D-064).
+// The pill at the top right of a playing video (D-061): the video editor's button, on a
+// translucent round plate like the bottom control groups (D-050). It appears with the controls,
+// and only where editing is available. The queue opens from the control bar's button (D-064).
 
 import { Theme } from "theme.slint";
 import { Icons } from "icons.slint";
@@ -16,13 +15,10 @@ export global EditButton {
 }
 
 export component VideoCornerPill inherits Rectangle {
-    in property <int> queue-count;
-    in property <bool> queue-active;
     in property <bool> edit-shown;
     in property <bool> editing;
-    callback toggle-queue;
     callback toggle-edit;
-    out property <bool> hovered: queue.hovered || edit.hovered;
+    out property <bool> hovered: edit.hovered;
 
     height: 40px;
     width: row.preferred-width;
@@ -31,19 +27,6 @@ export component VideoCornerPill inherits Rectangle {
 
     row := HorizontalLayout {
         spacing: 0px;
-        // Only while the queue has videos: it takes no room and no clicks otherwise.
-        queue := IconButton {
-            visible: root.queue-count > 0;
-            button-width: root.queue-count > 0 ? 62px : 0px;
-            tip-side: 0;
-            icon: Icons.queue;
-            count: root.queue-count;
-            active: root.queue-active;
-            label: root.queue-active ? @tr("Close the queue") : @tr("Show the queue");
-            clicked => {
-                root.toggle-queue();
-            }
-        }
         // The edit button: open the video editor (the editor's own buttons and keys take over there).
         edit := IconButton {
             visible: root.edit-shown;

@@ -16,6 +16,7 @@
 //! model, VP9 and HEVC (Main10 included) on the Ultra and Google TV, AV1 on the Google TV
 //! Streamer only. Audio AAC, MP3, Opus, Vorbis, FLAC, and AC-3 and E-AC-3 as passthrough.
 
+use crate::dlna::DlnaProfile;
 use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use vuna_videoedit::backend::{CancelFlag, ExportError};
@@ -179,6 +180,9 @@ pub enum Risk {
     HighLevel(i64),
     /// AC-3 and E-AC-3 are passed through, the TV or the amplifier decodes them.
     Passthrough(String),
+    /// DLNA only: a container or a codec and container pair that some renderers play (WebM,
+    /// AVI with MPEG-4 video ...) and the rest refuse.
+    Container(String),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -265,6 +269,38 @@ fn video_support(v: &VideoFacts, tier: DeviceTier) -> Support {
     }
 }
 
+/// The first audio track is what the device plays. When it cannot, another one that it can
+/// play is chosen, which needs a copy that keeps only that track. `ok` says how a codec plays:
+/// `None` not at all, `Some(None)` certainly, `Some(Some(risk))` maybe. Returns the track to
+/// keep and whether it is not the first one.
+fn choose_audio<'a>(
+    facts: &'a MediaFacts,
+    ok: fn(&str) -> Option<Option<Risk>>,
+    blockers: &mut Vec<Blocker>,
+    risks: &mut Vec<Risk>,
+) -> (Option<&'a AudioFacts>, bool) {
+    let first_ok = facts.audio.first().and_then(|a| ok(&a.codec));
+    let chosen = facts
+        .audio
+        .iter()
+        .find(|a| ok(&a.codec) == Some(None))
+        .or_else(|| facts.audio.iter().find(|a| ok(&a.codec).is_some()));
+    let mut needs_other_audio = false;
+    match (facts.audio.first(), first_ok, chosen) {
+        (None, ..) => {}
+        (Some(_), Some(Some(r)), _) => risks.push(r),
+        (Some(_), Some(None), _) => {}
+        (Some(_), None, Some(c)) => {
+            needs_other_audio = true;
+            if let Some(r) = ok(&c.codec).flatten() {
+                risks.push(r);
+            }
+        }
+        (Some(first), None, None) => blockers.push(Blocker::AudioCodec(first.codec.clone())),
+    }
+    (chosen, needs_other_audio)
+}
+
 /// The decision table. No I/O.
 pub fn decide(facts: &MediaFacts, tier: DeviceTier) -> Decision {
     let mut blockers = Vec::new();
@@ -281,27 +317,7 @@ pub fn decide(facts: &MediaFacts, tier: DeviceTier) -> Decision {
         }
     }
 
-    // The first audio track is what the device plays. When it cannot, another one that it can
-    // play is chosen, which needs a copy that keeps only that track.
-    let first_ok = facts.audio.first().and_then(|a| audio_ok(&a.codec));
-    let chosen = facts
-        .audio
-        .iter()
-        .find(|a| audio_ok(&a.codec) == Some(None))
-        .or_else(|| facts.audio.iter().find(|a| audio_ok(&a.codec).is_some()));
-    let mut needs_other_audio = false;
-    match (facts.audio.first(), first_ok, chosen) {
-        (None, ..) => {}
-        (Some(_), Some(Some(r)), _) => risks.push(r),
-        (Some(_), Some(None), _) => {}
-        (Some(_), None, Some(c)) => {
-            needs_other_audio = true;
-            if let Some(r) = audio_ok(&c.codec).flatten() {
-                risks.push(r);
-            }
-        }
-        (Some(first), None, None) => blockers.push(Blocker::AudioCodec(first.codec.clone())),
-    }
+    let (chosen, needs_other_audio) = choose_audio(facts, audio_ok, &mut blockers, &mut risks);
 
     let video_codec = facts.video.as_ref().map(|v| v.codec.as_str());
     let direct_container = match &facts.container {
@@ -317,7 +333,18 @@ pub fn decide(facts: &MediaFacts, tier: DeviceTier) -> Decision {
         Container::Matroska | Container::Other(_) => false,
     };
     let remux_needed = !direct_container || needs_other_audio;
+    conclude(facts, blockers, risks, remux_needed, chosen)
+}
 
+/// The end of both decisions: what an mp4 cannot hold, then the action.
+fn conclude(
+    facts: &MediaFacts,
+    mut blockers: Vec<Blocker>,
+    mut risks: Vec<Risk>,
+    remux_needed: bool,
+    chosen: Option<&AudioFacts>,
+) -> Decision {
+    let video_codec = facts.video.as_ref().map(|v| v.codec.as_str());
     if remux_needed {
         // An mp4 cannot hold VP8 and Vorbis.
         if video_codec == Some("vp8") {
@@ -347,6 +374,76 @@ pub fn decide(facts: &MediaFacts, tier: DeviceTier) -> Decision {
         Action::Direct
     };
     Decision { action, risks }
+}
+
+/// Who the file is for.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Target {
+    Cast(DeviceTier),
+    Dlna(DlnaProfile),
+}
+
+fn dlna_audio_ok(codec: &str) -> Option<Option<Risk>> {
+    match codec {
+        "aac" | "mp3" | "mp2" => Some(None),
+        "ac3" | "eac3" => Some(Some(Risk::Passthrough(codec.to_string()))),
+        _ => None,
+    }
+}
+
+/// What a DLNA renderer is taken to play, from the profile of the device. Wide, because the
+/// renderers differ and a refusal is answered by a UPnP error that turns the send into "needs
+/// a re-encode": H.264 with AAC, AC-3 or MP3 in mp4 or MPEG-TS is the safe core; an mkv is
+/// copied into an mp4 first unless the device is known to take it ([`DlnaProfile::mkv_direct`]);
+/// HEVC, VP9, AV1, WebM and the AVI family are tried as they are.
+pub fn decide_dlna(facts: &MediaFacts, profile: &DlnaProfile) -> Decision {
+    let mut blockers = Vec::new();
+    let mut risks = Vec::new();
+    let container = &facts.container;
+    let other_container = matches!(container, Container::Other(_));
+
+    if let Some(v) = &facts.video {
+        let legacy = match v.codec.as_str() {
+            "mpeg2video" if matches!(container, Container::MpegTs) || other_container => {
+                Some(Support::Yes)
+            }
+            "mpeg4" | "msmpeg4v3" | "msmpeg4v2" | "wmv3" | "wmv2" | "vc1" | "h263"
+                if other_container =>
+            {
+                Some(Support::Maybe(Risk::Container(v.codec.clone())))
+            }
+            _ => None,
+        };
+        match legacy.unwrap_or_else(|| video_support(v, DeviceTier::Unknown)) {
+            Support::Yes => {}
+            Support::Maybe(r) => risks.push(r),
+            Support::No(b) => blockers.push(b),
+        }
+    }
+
+    // An audio file, and WebM with its own codecs, are tried whole: the audio is not judged
+    // apart from the container.
+    let whole = (facts.video.is_none() && matches!(container, Container::AudioFile(_)))
+        || matches!(container, Container::WebM);
+    let (chosen, needs_other_audio) = if whole {
+        (None, false)
+    } else {
+        choose_audio(facts, dlna_audio_ok, &mut blockers, &mut risks)
+    };
+
+    let remux_needed = match container {
+        Container::Mp4 | Container::MpegTs | Container::AudioFile(_) => needs_other_audio,
+        Container::Matroska => !profile.mkv_direct || needs_other_audio,
+        Container::WebM => {
+            risks.push(Risk::Container("webm".into()));
+            needs_other_audio
+        }
+        Container::Other(name) => {
+            risks.push(Risk::Container(name.clone()));
+            needs_other_audio
+        }
+    };
+    conclude(facts, blockers, risks, remux_needed, chosen)
 }
 
 /// The `Content-Type` of what is served after [`decide`] and [`prepare`].
@@ -512,7 +609,7 @@ pub struct Prepared {
     pub temp: Option<TempMedia>,
 }
 
-/// Probe, decide, and remux when the decision says so.
+/// Probe, decide, and remux when the decision says so, for a Cast device.
 pub fn prepare(
     ffmpeg: &Ffmpeg,
     path: &Path,
@@ -520,8 +617,22 @@ pub fn prepare(
     cancel: &CancelFlag,
     progress: &mut dyn FnMut(f64),
 ) -> Result<Prepared, PrepareError> {
+    prepare_for(ffmpeg, path, &Target::Cast(tier), cancel, progress)
+}
+
+/// [`prepare`] for either kind of receiver.
+pub fn prepare_for(
+    ffmpeg: &Ffmpeg,
+    path: &Path,
+    target: &Target,
+    cancel: &CancelFlag,
+    progress: &mut dyn FnMut(f64),
+) -> Result<Prepared, PrepareError> {
     let facts = probe(ffmpeg, path, cancel)?;
-    let decision = decide(&facts, tier);
+    let decision = match target {
+        Target::Cast(tier) => decide(&facts, *tier),
+        Target::Dlna(profile) => decide_dlna(&facts, profile),
+    };
     let content_type = content_type(&facts, &decision, path);
     match &decision.action {
         Action::Direct => Ok(Prepared {
@@ -845,5 +956,158 @@ mod tests {
             !line.contains("hvc1") && line.matches("-map").count() == 1,
             "{line}"
         );
+    }
+
+    fn dlna(f: &MediaFacts) -> Decision {
+        decide_dlna(f, &DlnaProfile::default())
+    }
+
+    #[test]
+    fn dlna_takes_h264_aac_mp4_and_mpeg_ts_as_they_are() {
+        for c in [Container::Mp4, Container::MpegTs] {
+            let d = dlna(&facts(c, Some(video("h264")), vec![audio(1, "aac")]));
+            assert_eq!(
+                d,
+                Decision {
+                    action: Action::Direct,
+                    risks: vec![]
+                }
+            );
+        }
+        let ac3 = dlna(&facts(
+            Container::Mp4,
+            Some(video("h264")),
+            vec![audio(1, "ac3")],
+        ));
+        assert_eq!(ac3.action, Action::Direct);
+        assert_eq!(ac3.risks, vec![Risk::Passthrough("ac3".into())]);
+        assert!(ac3.is_a_gamble());
+    }
+
+    #[test]
+    fn dlna_copies_an_mkv_into_an_mp4_unless_the_renderer_takes_mkv() {
+        let f = facts(
+            Container::Matroska,
+            Some(video("h264")),
+            vec![audio(1, "aac")],
+        );
+        assert_eq!(
+            dlna(&f).action,
+            Action::Remux {
+                audio_stream: Some(1)
+            }
+        );
+        let lenient = DlnaProfile {
+            mkv_direct: true,
+            ..DlnaProfile::default()
+        };
+        assert_eq!(decide_dlna(&f, &lenient).action, Action::Direct);
+        // The first audio track is DTS, the second AAC: the copy keeps the AAC one.
+        let f = facts(
+            Container::Matroska,
+            Some(video("h264")),
+            vec![audio(1, "dts"), audio(2, "aac")],
+        );
+        assert_eq!(
+            dlna(&f).action,
+            Action::Remux {
+                audio_stream: Some(2)
+            }
+        );
+        // Even a lenient renderer gets a copy when it would otherwise be given the DTS track.
+        assert_eq!(
+            decide_dlna(&f, &lenient).action,
+            Action::Remux {
+                audio_stream: Some(2)
+            }
+        );
+    }
+
+    #[test]
+    fn dlna_tries_hevc_vp9_and_the_old_containers_and_gives_up_on_what_it_cannot_copy() {
+        let hevc = dlna(&facts(
+            Container::Mp4,
+            Some(video("hevc")),
+            vec![audio(1, "aac")],
+        ));
+        assert_eq!(hevc.action, Action::Direct);
+        assert_eq!(hevc.risks, vec![Risk::Hevc]);
+        let webm = dlna(&facts(
+            Container::WebM,
+            Some(video("vp9")),
+            vec![audio(1, "opus")],
+        ));
+        assert_eq!(webm.action, Action::Direct);
+        assert!(webm.risks.contains(&Risk::Container("webm".into())));
+        let avi = dlna(&facts(
+            Container::Other("avi".into()),
+            Some(video("mpeg4")),
+            vec![audio(1, "mp3")],
+        ));
+        assert_eq!(avi.action, Action::Direct);
+        assert_eq!(
+            avi.risks,
+            vec![
+                Risk::Container("mpeg4".into()),
+                Risk::Container("avi".into())
+            ]
+        );
+        // MPEG-2 in a transport stream is what recorders make: certain.
+        let ts = dlna(&facts(
+            Container::MpegTs,
+            Some(video("mpeg2video")),
+            vec![audio(1, "mp2")],
+        ));
+        assert_eq!(
+            ts,
+            Decision {
+                action: Action::Direct,
+                risks: vec![]
+            }
+        );
+        // MPEG-2 in an mkv cannot be helped, nor can 10 bit H.264 or a DTS-only file.
+        for f in [
+            facts(
+                Container::Matroska,
+                Some(video("mpeg2video")),
+                vec![audio(1, "aac")],
+            ),
+            facts(
+                Container::Mp4,
+                Some(VideoFacts {
+                    pix_fmt: Some("yuv420p10le".into()),
+                    ..video("h264")
+                }),
+                vec![audio(1, "aac")],
+            ),
+            facts(Container::Mp4, Some(video("h264")), vec![audio(1, "dts")]),
+        ] {
+            assert!(matches!(dlna(&f).action, Action::Unsupported(_)), "{f:?}");
+        }
+        // VP8 cannot be copied into an mp4, so an mkv holding it is not sent.
+        let vp8 = facts(
+            Container::Matroska,
+            Some(video("vp8")),
+            vec![audio(1, "aac")],
+        );
+        assert!(matches!(dlna(&vp8).action, Action::Unsupported(_)));
+    }
+
+    #[test]
+    fn dlna_sends_audio_files_whole() {
+        let flac = dlna(&facts(
+            Container::AudioFile("flac".into()),
+            None,
+            vec![audio(0, "flac")],
+        ));
+        assert_eq!(
+            flac,
+            Decision {
+                action: Action::Direct,
+                risks: vec![]
+            }
+        );
+        let m4a = dlna(&facts(Container::Mp4, None, vec![audio(0, "aac")]));
+        assert_eq!(m4a.action, Action::Direct);
     }
 }

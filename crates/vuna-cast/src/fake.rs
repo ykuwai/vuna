@@ -9,6 +9,10 @@
 //! The session lives in the device, not in the connection, so a test can drop the connection
 //! ([`FakeCast::drop_connection`]) and let the sender rejoin.
 
+mod dmr;
+
+pub use dmr::{DmrBehavior, DmrEvent, DmrFetch, FakeDmr};
+
 use crate::cast::conn::{
     NS_CONNECTION, NS_HEARTBEAT, NS_MEDIA, NS_RECEIVER, RECEIVER_ID, provider,
 };
