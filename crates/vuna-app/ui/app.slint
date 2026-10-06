@@ -8,6 +8,7 @@ import { Segment } from "seekbar.slint";
 import { SidePanel } from "panel.slint";
 import { VideoView, VideoActions, VideoStage, VideoControls } from "videoview.slint";
 import { PanelItem } from "panelrow.slint";
+import { MarkEdit, CommitRules } from "markedit.slint";
 import { MenuItem } from "settings.slint";
 import { StartScreen } from "start.slint";
 import { RecentItem, FolderSection, SidebarDevice, SidebarFolder, FolderTile, Crumb, PhotoSlot } from "types.slint";
@@ -49,7 +50,7 @@ import "../../../assets/fonts/Inter-Medium.ttf";
 import "../../../assets/fonts/Inter-SemiBold.ttf";
 import "../../../assets/fonts/Inter-Bold.ttf";
 
-export { AppMenuRow, DupeState, DupeGroupItem, DupeCopyItem, ClickIntent, ListFocus, TabCard, Theme, WindowResize, Segment, Icons, PanelItem, MenuItem, ContextItem, RecentItem, TabItem, TabDrag, AccentChoice, FolderSection, SidebarDevice, SidebarFolder, SidebarPlaylist, PreviewState, VideoDrag, CardEdit, FolderTile, Crumb, PhotoSlot, PlaylistTile, PaletteState, PaletteRow, ScrollKeys, TipState, KeyHints, ShortcutState, ShortcutRow, SuggestItem, FilterState, FolderOpt, Strings, MenuStrings, PhotoState }
+export { AppMenuRow, DupeState, DupeGroupItem, DupeCopyItem, ClickIntent, ListFocus, TabCard, Theme, WindowResize, Segment, Icons, PanelItem, MenuItem, ContextItem, RecentItem, TabItem, TabDrag, AccentChoice, FolderSection, SidebarDevice, SidebarFolder, SidebarPlaylist, PreviewState, VideoDrag, CardEdit, MarkEdit, CommitRules, FolderTile, Crumb, PhotoSlot, PlaylistTile, PaletteState, PaletteRow, ScrollKeys, TipState, KeyHints, ShortcutState, ShortcutRow, SuggestItem, FilterState, FolderOpt, Strings, MenuStrings, PhotoState }
 import { Features } from "features.slint";
 export { Features } from "features.slint";
 export { VideoView, VideoActions } from "videoview.slint";
@@ -354,7 +355,7 @@ export component AppWindow inherits Window {
     // After a window state change the system may have moved the focus away and back: the keys
     // go to the player again, unless a text field or a menu is in use.
     public function refocus-keys() {
-        if !titlebar.search-active && !PaletteState.open && CardEdit.path == "" && VideoView.edit-index < 0 && !FilterState.open && !FilterState.sort-open && !FilterState.folder-sort-open && !root.menu-open && !VideoView.settings-open {
+        if !titlebar.search-active && !PaletteState.open && CardEdit.path == "" && VideoView.edit-index < 0 && !MarkEdit.open && !FilterState.open && !FilterState.sort-open && !FilterState.folder-sort-open && !root.menu-open && !VideoView.settings-open {
             keys.focus();
         }
     }
@@ -378,6 +379,10 @@ export component AppWindow inherits Window {
     // search box and its suggestions the box lets go of the keyboard (the page, the sidebar, the
     // tabs and the empty bar all count). The click itself goes on as usual.
     public function pointer-pressed(px: length, py: length) {
+        // A field of the side panel that is being edited sees where it was (`CommitField`).
+        MarkEdit.press-x = px;
+        MarkEdit.press-y = py;
+        MarkEdit.press-gen += 1;
         if titlebar.search-active {
             let in-box = px >= titlebar.box-x && px <= titlebar.box-x + titlebar.box-width && py >= titlebar.box-top && py <= titlebar.box-bottom;
             let sw = min(max(titlebar.box-width, 280px), root.width - 16px);
@@ -528,6 +533,12 @@ export component AppWindow inherits Window {
             self.menu-over-video = false;
             self.menu-peek = false;
         }
+    }
+    // The menu of a favorite scene (list 3) or a chapter (list 1) on the seek bar, number `i` of
+    // its own list, over the video.
+    public function mark-menu(list: int, i: int, x: length, y: length) {
+        root.menu-over-video = true;
+        root.menu-request("panel", list, i, x, y);
     }
     // A rail button's list (sidebar.slint) is shown for as long as the pointer is on the button or
     // the list: no catcher under it, and Rust (rail_peek.rs) opens and closes it.
@@ -1000,10 +1011,14 @@ export component AppWindow inherits Window {
         }
         rename(mode, id, name) => {
             root.panel-rename(mode, id, name);
-            keys.focus();
+            if !MarkEdit.away {
+                keys.focus();
+            }
         }
         cancel-rename => {
-            keys.focus();
+            if !MarkEdit.away {
+                keys.focus();
+            }
         }
         folder-name: root.folder-name;
         playlist: root.panel-playlist;

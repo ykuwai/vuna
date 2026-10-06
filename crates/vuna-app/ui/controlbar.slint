@@ -70,6 +70,8 @@ export component ControlBar inherits Rectangle {
     pure callback describe-position(float) -> string;
     pure callback describe-favorite(int) -> string;
     callback jump-favorite(int);
+    callback favorite-menu(int, length, length);
+    callback chapter-menu(float, length, length);
 
     // The small picture in picture window: the bar is lower, previous and next stay however
     // narrow it is, and what does not fit goes (the time under 300px, the right group under
@@ -123,6 +125,12 @@ export component ControlBar inherits Rectangle {
         jump-favorite(i) => {
             root.jump-favorite(i);
             root.focus-keys();
+        }
+        favorite-menu(i, x, y) => {
+            root.favorite-menu(i, x, y);
+        }
+        chapter-menu(p, x, y) => {
+            root.chapter-menu(p, x, y);
         }
         commit(p) => {
             root.commit-seek(p);

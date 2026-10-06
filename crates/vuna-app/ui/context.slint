@@ -217,6 +217,7 @@ export component ContextMenu inherits Rectangle {
         if action == "jump" { return @tr("Jump here"); }
         if action == "remove-chapter" { return @tr("Delete chapter"); }
         if action == "move-chapter" { return @tr("Move this chapter to where the video is now"); }
+        if action == "change-time" { return @tr("Change the time"); }
         if action == "remove-favorite-scene" { return @tr("Remove this favorite scene"); }
         if action == "open-folder" || action == "open-photo" { return @tr("Open"); }
         if action == "save-folder" { return @tr("Add to sidebar"); }
@@ -273,6 +274,7 @@ export component ContextMenu inherits Rectangle {
         if action == "chapter" { return Icons.bookmark; }
         if action == "favorite-scene" { return Icons.star-outline; }
         if action == "move-chapter" { return Icons.playhead; }
+        if action == "change-time" { return Icons.history; }
         // The clipboard stands for copying an image only; the rest of the copies show what they copy.
         if action == "copy-frame" || action == "copy-image" { return Icons.copy; }
         if action == "copy-path" { return Icons.account-tree; }
