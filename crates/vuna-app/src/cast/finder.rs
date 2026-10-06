@@ -40,11 +40,16 @@ impl Finder {
                 return Ok(Finder {
                     started: Instant::now(),
                     devices: Vec::new(),
-                    source: Source::Pretend(fake::Pretend::new(&std::env::var(super::FAKE_ENV).unwrap_or_default())),
+                    source: Source::Pretend(fake::Pretend::new(
+                        &std::env::var(super::FAKE_ENV).unwrap_or_default(),
+                    )),
                 });
             }
             if std::env::var_os(super::FAKE_ENV).is_none() {
-                return Err(format!("this build only lists pretend devices: set {}", super::FAKE_ENV));
+                return Err(format!(
+                    "this build only lists pretend devices: set {}",
+                    super::FAKE_ENV
+                ));
             }
         }
         let (discovery, events) = Discovery::start()?;
@@ -131,11 +136,23 @@ mod tests {
     #[test]
     fn answers_make_the_list() {
         let mut list = Vec::new();
-        assert!(apply(&mut list, DiscoveryEvent::DeviceFound(device("a", 8009))));
-        assert!(apply(&mut list, DiscoveryEvent::DeviceFound(device("b", 8009))));
+        assert!(apply(
+            &mut list,
+            DiscoveryEvent::DeviceFound(device("a", 8009))
+        ));
+        assert!(apply(
+            &mut list,
+            DiscoveryEvent::DeviceFound(device("b", 8009))
+        ));
         // The same record again changes nothing; a new address replaces the old.
-        assert!(!apply(&mut list, DiscoveryEvent::DeviceFound(device("a", 8009))));
-        assert!(apply(&mut list, DiscoveryEvent::DeviceFound(device("a", 8010))));
+        assert!(!apply(
+            &mut list,
+            DiscoveryEvent::DeviceFound(device("a", 8009))
+        ));
+        assert!(apply(
+            &mut list,
+            DiscoveryEvent::DeviceFound(device("a", 8010))
+        ));
         assert_eq!(list.len(), 2);
         assert_eq!(list[0].port, 8010);
         assert!(apply(&mut list, DiscoveryEvent::DeviceLost("a".into())));

@@ -41,16 +41,15 @@ fn device(id: &str, name: &str, model: Option<&str>, port: u16) -> Device {
 
 impl Pretend {
     pub fn new(words: &str) -> Pretend {
-        let words: Vec<&str> = words
-            .split([',', ' '])
-            .filter(|w| !w.is_empty())
-            .collect();
+        let words: Vec<&str> = words.split([',', ' ']).filter(|w| !w.is_empty()).collect();
         let seconds = words
             .iter()
             .find_map(|w| w.strip_prefix("len=").and_then(|n| n.parse::<f64>().ok()))
             .unwrap_or(if words.contains(&"short") { 6.0 } else { 120.0 });
         if words.contains(&"none") {
-            return Pretend { waiting: Vec::new() };
+            return Pretend {
+                waiting: Vec::new(),
+            };
         }
         let mut all = alive().lock().unwrap();
         if all.is_empty() {
@@ -77,7 +76,12 @@ impl Pretend {
         let waiting = all
             .iter()
             .enumerate()
-            .map(|(i, (_, _, d))| (ANNOUNCE_AFTER + Duration::from_millis(500) * i as u32, d.clone()))
+            .map(|(i, (_, _, d))| {
+                (
+                    ANNOUNCE_AFTER + Duration::from_millis(500) * i as u32,
+                    d.clone(),
+                )
+            })
             .collect();
         Pretend { waiting }
     }

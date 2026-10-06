@@ -155,7 +155,13 @@ impl App {
             }
             return;
         }
-        let Some(device) = self.cast.finder.as_ref().and_then(|f| f.device(id)).cloned() else {
+        let Some(device) = self
+            .cast
+            .finder
+            .as_ref()
+            .and_then(|f| f.device(id))
+            .cloned()
+        else {
             return;
         };
         self.close_device_list();
@@ -224,7 +230,11 @@ impl App {
             return;
         }
         let was_playing = !tab.state.paused && !tab.state.eof;
-        let start = if tab.state.eof { 0.0 } else { tab.state.position };
+        let start = if tab.state.eof {
+            0.0
+        } else {
+            tab.state.position
+        };
         // A running send goes first: the device is let go of before the next one is made.
         if let Some(old) = self.cast.send.take() {
             self.detach_cast(&old, false);
@@ -328,7 +338,10 @@ impl App {
             tab.cast.set(Some(remote));
             tab.apply_local(PlayerCommand::Pause);
         }
-        let note = self.ui().global::<crate::Strings>().invoke_cast_playing(name.into());
+        let note = self
+            .ui()
+            .global::<crate::Strings>()
+            .invoke_cast_playing(name.into());
         self.note_requested(note);
         self.poke();
     }
@@ -354,7 +367,11 @@ impl App {
             return;
         };
         if cast::follows(on_device, Some(&loaded), busy) {
-            let start = if tab.state.eof { 0.0 } else { tab.state.position };
+            let start = if tab.state.eof {
+                0.0
+            } else {
+                tab.state.position
+            };
             if loaded.is_file() {
                 remote.load(&loaded, start);
             }
@@ -475,12 +492,9 @@ impl App {
                 .is_some_and(|c| Some(c.owner) == front);
         s.set_active(self.cast.send.is_some());
         s.set_here(here);
-        s.set_preparing(
-            self.cast
-                .send
-                .as_ref()
-                .is_some_and(|c| !c.engaged || matches!(c.remote.snapshot().phase, Phase::Preparing(_))),
-        );
+        s.set_preparing(self.cast.send.as_ref().is_some_and(|c| {
+            !c.engaged || matches!(c.remote.snapshot().phase, Phase::Preparing(_))
+        }));
         if s.get_device_name() != name {
             s.set_device_name(name.into());
         }

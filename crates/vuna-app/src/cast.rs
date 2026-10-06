@@ -81,11 +81,21 @@ pub struct Row {
 }
 
 /// The rows for the devices found, by name. A device found twice (two addresses, a record that
-/// came again) is one row.
+/// came again) is one row, and a device that answers as Cast and as DLNA under one name is its Cast
+/// row only (Cast is what is tried first).
 pub fn rows(devices: &[Device]) -> Vec<Row> {
+    let same_name =
+        |a: &Device, b: &Device| a.name.trim().to_lowercase() == b.name.trim().to_lowercase();
     let mut out: Vec<Row> = Vec::new();
     for d in devices {
         if out.iter().any(|r| r.id == d.id) {
+            continue;
+        }
+        let hidden = d.kind != ReceiverKind::Cast
+            && devices
+                .iter()
+                .any(|c| c.kind == ReceiverKind::Cast && same_name(c, d));
+        if hidden {
             continue;
         }
         out.push(Row {
@@ -166,8 +176,16 @@ pub fn route(cmd: &PlayerCommand, status: &RemoteStatus, chapter_starts: &[f64])
                 };
             }
             // The very end is not asked for: the device would end the video on the spot.
-            let latest = if duration > 2.0 { duration - 1.0 } else { duration };
-            Intent::Seek(target.resolve(status.position, duration, chapter_starts).min(latest))
+            let latest = if duration > 2.0 {
+                duration - 1.0
+            } else {
+                duration
+            };
+            Intent::Seek(
+                target
+                    .resolve(status.position, duration, chapter_starts)
+                    .min(latest),
+            )
         }
         C::SetVolume(v) => Intent::Volume(unit(*v)),
         C::AdjustVolume(d) => Intent::Volume(unit(f64::from(status.volume) * 100.0 + d)),
@@ -444,6 +462,22 @@ mod tests {
     }
 
     #[test]
+    fn a_device_found_as_cast_and_as_dlna_is_listed_as_cast() {
+        let mut dlna = device("uuid:1", "Living room", None);
+        dlna.kind = ReceiverKind::Dlna;
+        let mut other = device("uuid:2", "Study TV", None);
+        other.kind = ReceiverKind::Dlna;
+        let found = [
+            dlna,
+            device("abc", "living room", Some("Chromecast")),
+            other,
+        ];
+        let r = rows(&found);
+        let shown: Vec<_> = r.iter().map(|r| (r.name.as_str(), r.kind)).collect();
+        assert_eq!(shown, [("living room", "Cast"), ("Study TV", "DLNA")]);
+    }
+
+    #[test]
     fn the_list_says_nothing_found_only_after_a_while() {
         let s = Duration::from_secs;
         assert_eq!(search_state(0, s(2)), Search::Looking);
@@ -488,10 +522,7 @@ mod tests {
         assert_eq!(route(&C::AdjustVolume(5.0), &s, &[]), Intent::Volume(0.55));
         assert_eq!(route(&C::AdjustVolume(-90.0), &s, &[]), Intent::Volume(0.0));
         assert_eq!(route(&C::ToggleMute, &s, &[]), Intent::Mute(true));
-        let muted = RemoteStatus {
-            muted: true,
-            ..s
-        };
+        let muted = RemoteStatus { muted: true, ..s };
         assert_eq!(route(&C::ToggleMute, &muted, &[]), Intent::Mute(false));
         assert_eq!(route(&C::SetMute(true), &s, &[]), Intent::Mute(true));
     }
@@ -500,8 +531,14 @@ mod tests {
     fn what_a_device_has_no_use_for_is_dropped_and_the_rest_passes() {
         let s = status(PlayState::Playing, 1.0);
         assert_eq!(route(&C::SetSpeed(2.0), &s, &[]), Intent::Ignore);
-        assert_eq!(route(&C::StepSpeed { faster: true }, &s, &[]), Intent::Ignore);
-        assert_eq!(route(&C::FrameStep { forward: true }, &s, &[]), Intent::Ignore);
+        assert_eq!(
+            route(&C::StepSpeed { faster: true }, &s, &[]),
+            Intent::Ignore
+        );
+        assert_eq!(
+            route(&C::FrameStep { forward: true }, &s, &[]),
+            Intent::Ignore
+        );
         assert_eq!(route(&C::ToggleSubtitle, &s, &[]), Intent::Pass);
         assert_eq!(route(&C::Stop, &s, &[]), Intent::Pass);
     }

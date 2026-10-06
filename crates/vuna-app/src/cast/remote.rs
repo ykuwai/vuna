@@ -92,12 +92,10 @@ impl Remote {
             }),
         });
         let cancel = CancelFlag::new();
-        let thread = std::thread::Builder::new()
-            .name("vuna-cast".into())
-            .spawn({
-                let (shared, cancel) = (shared.clone(), cancel.clone());
-                move || run(job, rx, shared, cancel)
-            });
+        let thread = std::thread::Builder::new().name("vuna-cast".into()).spawn({
+            let (shared, cancel) = (shared.clone(), cancel.clone());
+            move || run(job, rx, shared, cancel)
+        });
         let thread = match thread {
             Ok(t) => Some(t),
             Err(e) => {
@@ -272,8 +270,15 @@ fn run(job: Job, rx: mpsc::Receiver<Cmd>, shared: Arc<Shared>, cancel: CancelFla
                     wake();
                 }
             };
-            match CastSession::start(&slot, &job.device, &file, start, &ffmpeg, &options, &mut progress)
-            {
+            match CastSession::start(
+                &slot,
+                &job.device,
+                &file,
+                start,
+                &ffmpeg,
+                &options,
+                &mut progress,
+            ) {
                 Ok(s) => {
                     was_gamble = s.decision().is_a_gamble();
                     session = Some(s);
@@ -433,11 +438,7 @@ mod tests {
 
     #[test]
     fn nothing_after_a_close_or_a_load_is_run() {
-        let kept = coalesce(vec![
-            Cmd::Pause,
-            Cmd::Close { stop: true },
-            Cmd::Play,
-        ]);
+        let kept = coalesce(vec![Cmd::Pause, Cmd::Close { stop: true }, Cmd::Play]);
         assert_eq!(kept.len(), 2);
         let kept = coalesce(vec![
             Cmd::Load {
@@ -496,7 +497,15 @@ mod with_a_device {
             .args(["-loglevel", "error", "-y", "-f", "lavfi", "-i"])
             .arg("testsrc2=size=320x180:rate=15")
             .args(["-f", "lavfi", "-i", "sine=frequency=440", "-t", "3"])
-            .args(["-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest"])
+            .args([
+                "-c:v",
+                "libx264",
+                "-pix_fmt",
+                "yuv420p",
+                "-c:a",
+                "aac",
+                "-shortest",
+            ])
             .arg(&out)
             .status()
             .is_ok_and(|s| s.success());
@@ -548,16 +557,21 @@ mod with_a_device {
         remote.mute(true);
         assert!(until(&remote, |s| s.status.muted
             && (s.status.volume - 0.4).abs() < 0.01));
-        assert!(fake
-            .wait_for(Duration::from_secs(5), |e| matches!(e, FakeEvent::Seek(t) if (*t - 1.5).abs() < 0.01).then_some(()))
-            .is_some());
+        assert!(
+            fake.wait_for(Duration::from_secs(5), |e| {
+                matches!(e, FakeEvent::Seek(t) if (*t - 1.5).abs() < 0.01).then_some(())
+            })
+            .is_some()
+        );
         remote.play();
         assert!(until(&remote, |s| s.status.state == PlayState::Playing));
 
         remote.close(true);
-        assert!(fake
-            .wait_for(Duration::from_secs(5), |e| matches!(e, FakeEvent::StopApp).then_some(()))
-            .is_some());
+        assert!(
+            fake.wait_for(Duration::from_secs(5), |e| matches!(e, FakeEvent::StopApp)
+                .then_some(()))
+                .is_some()
+        );
         assert!(until(&remote, |s| s.phase == Phase::Closed));
         // The slot is free again for the next send.
         assert!(!SessionSlot::global().is_busy());

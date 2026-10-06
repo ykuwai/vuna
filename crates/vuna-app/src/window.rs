@@ -30,10 +30,10 @@ macro_rules! on_ref {
 
 mod appmenu;
 mod callbacks;
+mod cast;
 mod events;
 mod navhistory;
 mod photoview;
-mod cast;
 mod pip;
 mod prefs;
 mod shortcuts;
