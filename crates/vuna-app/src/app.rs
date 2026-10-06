@@ -4,6 +4,7 @@ mod actions;
 mod audio;
 mod autoplay;
 mod bookmarks;
+mod cast;
 mod chrome;
 mod devices;
 mod dragout;
@@ -327,6 +328,8 @@ pub struct App {
     /// The window is the small picture in picture one, and what it waits for (see `app/pip.rs`).
     pip: Option<pip::Pip>,
     pip_pending: Option<pip::Pending>,
+    /// Play on another device (see `app/cast.rs`).
+    cast: cast::Cast,
     /// The video editor of this window (phase E4, `edit_host`).
     pub(crate) video_edit: crate::edit_host::VideoEditSlot,
     /// The photo editor and the sheet that saves at another size (phases E1 to E3).
@@ -487,6 +490,7 @@ impl App {
             device_cursor: devices::log_len(),
             volume_generation: crate::volumes::generation(),
             pip: None,
+            cast: Default::default(),
             pip_pending: None,
             video_edit: Default::default(),
             photo_edit: Default::default(),
@@ -648,7 +652,10 @@ impl App {
                         _ => self.previous_memo.borrow_mut().forget(),
                     }
                 }
-                self.remember_audio(tab, &cmd);
+                // The volume of a device is not the one the person left on this computer.
+                if !tab.cast.is_on() {
+                    self.remember_audio(tab, &cmd);
+                }
                 tab.apply(cmd)
             }
         }
@@ -688,6 +695,7 @@ impl App {
         self.finish_dupe_cleanups();
         self.sync_selection();
         let lists = (self.view.home_applied.get(), self.view.panel_sig.get());
+        self.cast_sync();
         view::sync(self);
         self.sync_dupes();
         // A row playing highlights may be out of sight, or show another video once Home or the
@@ -991,6 +999,7 @@ impl App {
     /// Before quitting: save every tab, stop a running export.
     pub fn shutdown(&mut self) {
         self.flush_audio();
+        self.cast_shutdown();
         self.save_position(true);
         self.video_edit_stop();
     }

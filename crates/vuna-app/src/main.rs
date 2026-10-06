@@ -8,6 +8,7 @@ mod audio_memory;
 mod awake;
 mod browse;
 mod budget;
+mod cast;
 mod chapter_thumbs;
 mod clipboard;
 mod codes;

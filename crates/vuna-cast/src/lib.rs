@@ -57,3 +57,6 @@ pub use serve::{
     content_type_for, interface_toward,
 };
 pub use session::{CastSession, SessionError, SessionOptions, SessionReceiver};
+// The app finds ffmpeg the way the editor does and hands it to [`CastSession::start`].
+pub use vuna_videoedit::Ffmpeg;
+pub use vuna_videoedit::backend::CancelFlag;

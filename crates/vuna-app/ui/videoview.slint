@@ -12,6 +12,7 @@ import { Segment } from "seekbar.slint";
 import { PanelItem } from "panelrow.slint";
 import { VideoFailureCard } from "videofailure.slint";
 import { AmbientGlow } from "ambient.slint";
+import { CastCard, CastState } from "cast.slint";
 
 export global VideoView {
     // The video of a page layer is being played (its picture is drawn once mpv has one).
@@ -146,6 +147,14 @@ export component VideoStage inherits Rectangle {
         frame: root.ambient-frame;
         aspect: root.ambient-aspect;
         active: root.ambient-active;
+    }
+    // The video plays on a device: the picture (the last frame, the PC's player is paused) is put
+    // away behind a quiet card.
+    if root.shown && CastState.here && VideoView.fail-kind == 0: CastCard {
+        x: 0;
+        y: 0;
+        width: parent.width;
+        height: parent.height;
     }
     if root.shown && VideoView.fail-kind != 0: VideoFailureCard {
         x: 0;

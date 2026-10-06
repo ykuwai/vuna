@@ -82,6 +82,7 @@ impl Tab {
             && !self.autoplay_pending
             && self.path.is_some()
             && self.failure.is_none()
+            && !self.cast.is_on()
             && self.state_is_current()
             && (self.state.paused || self.state.eof)
     }
@@ -222,6 +223,7 @@ impl Tab {
             }
         }
         self.state = fresh;
+        self.cast.after_refresh(&mut self.state);
         self.sync = player.sync();
     }
 
