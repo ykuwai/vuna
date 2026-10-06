@@ -12,12 +12,16 @@ const TABLE_FILES: &[&str] = &[
 
 /// Files that legitimately say "mp4" and the like as something other than an extension test:
 /// the test-data generator names ffmpeg muxers and codecs, and the video exporter (phase E4)
-/// maps a source's container to ffmpeg's muxer for the new file.
+/// maps a source's container to ffmpeg's muxer for the new file; the cast crate names containers
+/// and codecs to decide what a receiver can play, and maps them to MIME types and file names it
+/// serves.
 const OTHER_ALLOWED: &[&str] = &[
     "xtask/src/testdata.rs",
     "xtask/src/testdata/",
     "crates/vuna-videoedit/src/naming.rs",
     "crates/vuna-videoedit/src/ffmpeg/",
+    "crates/vuna-cast/src/prepare.rs",
+    "crates/vuna-cast/src/serve.rs",
 ];
 
 /// Literals that must not appear outside the tables, as a whole string.
