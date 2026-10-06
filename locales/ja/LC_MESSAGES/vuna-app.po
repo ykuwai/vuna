@@ -612,10 +612,6 @@ msgctxt "HiddenFold"
 msgid "Videos marked not interested ({})"
 msgstr "興味なしにした動画（{} 本）"
 
-msgctxt "SidePanel"
-msgid "Queue"
-msgstr "キュー"
-
 msgctxt "ContextMenu"
 msgid "Play all"
 msgstr "すべて再生"

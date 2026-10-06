@@ -218,7 +218,7 @@ impl Tab {
     /// shown is in it (otherwise the tab follows its folder).
     pub fn list_status(&self) -> Option<vuna_core::ListStatus> {
         let ctx = self.context.as_ref()?;
-        let current = self.path.as_deref()?;
+        let current = self.anchor()?;
         let index = ctx.paths.iter().position(|p| p == current)?;
         Some(vuna_core::ListStatus {
             kind: match ctx.source {
@@ -1020,6 +1020,37 @@ mod chapter_tests {
             marker_labels(&markers, "Chapter"),
             ["Chapter 1", "Opening", "Chapter 3", "Chapter 4"]
         );
+    }
+
+    #[test]
+    fn the_list_stands_where_the_queue_interrupted_it() {
+        use super::{Detour, ListSource, PlaylistContext, Tab};
+        use std::path::PathBuf;
+        let mut tab = Tab::new_photo(1, slint::Weak::default(), Default::default());
+        let list: Vec<PathBuf> = ["/m/a.mp4", "/m/b.mp4", "/m/c.mp4"]
+            .map(PathBuf::from)
+            .to_vec();
+        tab.path = Some(list[0].clone());
+        tab.context = Some(PlaylistContext::of_snapshot(
+            ListSource::Page,
+            "Mix",
+            list.clone(),
+        ));
+        // Playing a file of its list: the list stands there.
+        assert_eq!(tab.anchor(), Some(list[0].as_path()));
+        let status = tab.list_status().expect("a list");
+        assert_eq!(status.kind, vuna_core::ListKind::Page);
+        assert_eq!(
+            (status.name.as_str(), status.index, status.count),
+            ("Mix", 0, 3)
+        );
+        // A video from the queue plays: the list still stands at the file it left.
+        tab.path = Some(PathBuf::from("/other/q.mp4"));
+        tab.detour = Some(Detour {
+            anchor: list[0].clone(),
+            played: vec![PathBuf::from("/other/q.mp4")],
+        });
+        assert_eq!(tab.anchor(), Some(list[0].as_path()));
     }
 
     #[test]

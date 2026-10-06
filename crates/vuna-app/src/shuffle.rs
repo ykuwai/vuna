@@ -174,7 +174,7 @@ pub fn reshuffle_keeping_first(dir: &Path, first: Option<&Path>) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::folder::next_in_folder;
+    use crate::folder::next_after;
 
     fn files(n: usize) -> Vec<PathBuf> {
         (0..n)
@@ -340,7 +340,7 @@ mod tests {
         let list = ordered(&mut Shuffles::default(), &f, &mut Rng::new(11));
         let mut seen = vec![list[0].clone()];
         let mut cur = list[0].clone();
-        while let Some(next) = next_in_folder(&list, &cur, |_| true, |_| false) {
+        while let Some(next) = next_after(&list, &cur, |_| false) {
             assert!(!seen.contains(&next), "repeated {next:?}");
             seen.push(next.clone());
             cur = next;
@@ -357,7 +357,7 @@ mod tests {
         assert_eq!(list[at + 1], list[4]);
         assert_eq!(list[at - 1], list[2]);
         assert_eq!(
-            next_in_folder(&list, &list[3], |_| true, |_| false),
+            next_after(&list, &list[3], |_| false),
             Some(list[4].clone())
         );
     }

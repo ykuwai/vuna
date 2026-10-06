@@ -68,6 +68,13 @@ impl App {
         if section == Section::PageGrid {
             return self.page_media_list();
         }
+        // A folder's row shows a few of its videos; what plays after one is the whole folder, in
+        // the order the side panel lists it (D-209).
+        if let Section::Folder(n) = section
+            && let Some(list) = self.folder_row_list(n)
+        {
+            return Arc::new(list);
+        }
         let list = match section {
             Section::Queue => self.queue.iter().cloned().collect(),
             _ => self.with_home(|h| {
@@ -84,6 +91,18 @@ impl App {
             }),
         };
         Arc::new(list)
+    }
+
+    /// The videos of the folder of Home's row `n`, as the side panel lists them. `None` when the
+    /// folder is on a volume that is out or has none.
+    fn folder_row_list(&self, n: usize) -> Option<Vec<PathBuf>> {
+        let dir = self.with_home(|h| h.folders.get(n).map(|f| f.path.clone()))?;
+        if crate::volumes::is_released(&dir) {
+            return None;
+        }
+        let sort = self.prefs.borrow().panel_sort(&dir);
+        let list = crate::folder::list_folder(self.library.as_deref(), &dir, sort, None);
+        (!list.files.is_empty()).then_some(list.files)
     }
 
     /// E or the edit button while a video plays over a page: it moves to a tab of its own, from

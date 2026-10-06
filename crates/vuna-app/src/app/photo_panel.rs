@@ -710,11 +710,19 @@ impl App {
                 );
                 st.set_panel_reveal(panel.reveal);
             }
-            let folder = page_dir
+            // A folder's list is named for the folder, even while a video from the queue (of
+            // another folder) is on screen.
+            let named = front
+                .source
+                .as_ref()
+                .and_then(Source::folder)
+                .map(Path::to_path_buf)
+                .or_else(|| page_dir.clone());
+            let folder = named
                 .as_deref()
                 .map(file_name)
                 .filter(|n| !n.is_empty())
-                .or_else(|| page_dir.as_ref().map(|d| d.display().to_string()))
+                .or_else(|| named.as_ref().map(|d| d.display().to_string()))
                 .unwrap_or_default();
             st.set_panel_folder(folder.into());
         }
