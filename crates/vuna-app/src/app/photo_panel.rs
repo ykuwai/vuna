@@ -716,12 +716,15 @@ impl App {
                 .source
                 .as_ref()
                 .and_then(Source::folder)
-                .map(Path::to_path_buf)
-                .or_else(|| page_dir.clone());
-            let folder = named
-                .as_deref()
-                .map(file_name)
-                .filter(|n| !n.is_empty())
+                .map(Path::to_path_buf);
+            let listed = self
+                .photo_overlay
+                .as_ref()
+                .map(|o| o.list_name.clone())
+                .filter(|n| named.is_none() && !n.is_empty());
+            let named = named.or_else(|| page_dir.clone());
+            let folder = listed
+                .or_else(|| named.as_deref().map(file_name).filter(|n| !n.is_empty()))
                 .or_else(|| named.as_ref().map(|d| d.display().to_string()))
                 .unwrap_or_default();
             st.set_panel_folder(folder.into());

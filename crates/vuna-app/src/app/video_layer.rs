@@ -164,6 +164,7 @@ impl App {
         &mut self,
         path: &Path,
         list: Arc<Vec<PathBuf>>,
+        name: String,
         start: Option<f64>,
     ) {
         if !self.showing_home || self.refuse_unopenable(path) {
@@ -181,10 +182,14 @@ impl App {
         self.browse[self.active_browse].push_layer(Layer::Viewer {
             path: path.to_path_buf(),
             list: list.clone(),
+            name: name.clone(),
         });
         self.open_overlay(path, Some(list), None, true);
-        if let (Some(at), Some(o)) = (start, self.photo_overlay.as_mut()) {
-            o.start = Some((path.to_path_buf(), at));
+        if let Some(o) = self.photo_overlay.as_mut() {
+            o.list_name = name;
+            if let Some(at) = start {
+                o.start = Some((path.to_path_buf(), at));
+            }
         }
         // The page under the layer is not read again: it is shown as it was when Back returns.
         self.sync();
@@ -198,7 +203,7 @@ impl App {
         };
         let (id, layer) = (tab.id, tab.layer().cloned());
         match layer {
-            Some(Layer::Viewer { path, list }) => {
+            Some(Layer::Viewer { path, list, name }) => {
                 let showing = self.live_overlay().is_some_and(|o| {
                     o.layered
                         && o.host == (id, self.page.clone())
@@ -206,6 +211,9 @@ impl App {
                 });
                 if !showing {
                     self.open_overlay(&path, Some(list), None, true);
+                    if let Some(o) = self.photo_overlay.as_mut() {
+                        o.list_name = name;
+                    }
                 }
             }
             None => {

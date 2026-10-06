@@ -315,7 +315,8 @@ impl App {
             self.stop_preview();
             self.preview_left_at.clear();
             let list = self.section_media_list(section);
-            self.open_video_layer(&path, list, at.or(from_start.then_some(0.0)));
+            let name = self.section_list_name(section);
+            self.open_video_layer(&path, list, name, at.or(from_start.then_some(0.0)));
             return;
         }
         if self.background_click() {

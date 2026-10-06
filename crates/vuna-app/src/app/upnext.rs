@@ -68,20 +68,32 @@ impl App {
                 _ => self.attach_search(index, path),
             },
             Section::Recent | Section::NextUp => {
-                let name = {
-                    let ui = self.ui();
-                    let strings = ui.global::<Strings>();
-                    if section == Section::Recent {
-                        strings.get_list_recent()
-                    } else {
-                        strings.get_list_next_episodes()
-                    }
-                    .to_string()
-                };
+                let name = self.section_list_name(section);
                 let videos = self.section_videos(section);
                 self.attach_list(index, ListSource::Page, &name, videos, path);
             }
             _ => {}
+        }
+    }
+
+    /// What the list a card was in is called in the side panel: the row of Home, or the page.
+    /// Empty where the list names itself (a folder).
+    pub(super) fn section_list_name(&self, section: Section) -> String {
+        let ui = self.ui();
+        let strings = ui.global::<Strings>();
+        match section {
+            Section::Recent => strings.get_list_recent().to_string(),
+            Section::NextUp => strings.get_list_next_episodes().to_string(),
+            Section::PageGrid => match &self.page {
+                Page::Search(query, _) => strings
+                    .invoke_search_results_of(query.as_str().into())
+                    .to_string(),
+                Page::Folder(_) | Page::Home | Page::Library | Page::Duplicates | Page::Mixes => {
+                    String::new()
+                }
+                _ => self.page_list_name(),
+            },
+            _ => String::new(),
         }
     }
 

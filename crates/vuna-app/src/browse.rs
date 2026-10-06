@@ -39,6 +39,9 @@ pub enum Layer {
     Viewer {
         path: PathBuf,
         list: Arc<Vec<PathBuf>>,
+        /// What the list is called in the side panel (a row of Home, a page): empty for a
+        /// folder, which is named for itself.
+        name: String,
     },
 }
 
@@ -845,6 +848,7 @@ mod tests {
         Layer::Viewer {
             path: PathBuf::from(name),
             list: Arc::new(vec![PathBuf::from("/v/a.mp4"), PathBuf::from("/v/b.mp4")]),
+            name: String::new(),
         }
     }
 
