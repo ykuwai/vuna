@@ -771,21 +771,15 @@ component PhotoView inherits Rectangle {
         }
     }
 
-    // The queue and the edit button of a video, the same pill as at the top right of a video tab.
+    // The edit button of a video, the same pill as at the top right of a video tab.
     edit-pill := VideoCornerPill {
-        visible: root.overlay-mode && !PipState.active && PhotoState.video && VideoView.live && ((Features.video-edit && EditButton.shown) || PhotoState.panel-queue.length > 0) && (root.chrome || self.opacity > 0);
+        visible: root.overlay-mode && !PipState.active && PhotoState.video && VideoView.live && Features.video-edit && EditButton.shown && (root.chrome || self.opacity > 0);
         x: max(tab-button.x - 8px - self.width, close-button.x + close-button.width + 8px);
         y: 18px;
         opacity: root.chrome ? 1 : 0;
         animate opacity { duration: root.chrome ? Theme.show : Theme.hide; easing: root.chrome ? Ease.decelerate : Ease.accelerate; }
-        queue-count: PhotoState.panel-queue.length;
-        queue-active: PhotoState.panel-open && VideoView.panel-tab == 2;
         edit-shown: Features.video-edit && EditButton.shown;
         editing: false;
-        toggle-queue => {
-            VideoActions.toggle-list(2);
-            root.focus-keys();
-        }
         toggle-edit => {
             PhotoState.edit-video();
         }

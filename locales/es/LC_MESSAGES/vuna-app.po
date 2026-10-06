@@ -5083,15 +5083,7 @@ msgid "Close the editor"
 msgstr ""
 
 msgctxt "VideoCornerPill"
-msgid "Close the queue"
-msgstr ""
-
-msgctxt "VideoCornerPill"
 msgid "Edit"
-msgstr ""
-
-msgctxt "VideoCornerPill"
-msgid "Show the queue"
 msgstr ""
 
 msgctxt "VideoFailureCard"

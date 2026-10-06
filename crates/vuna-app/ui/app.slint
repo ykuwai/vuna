@@ -1035,28 +1035,17 @@ export component AppWindow inherits Window {
         }
     }
 
-    // ---- top-right pill over a video: the queue (D-061, D-064) ----
+    // ---- top-right pill over a video: the edit button (D-061, D-064) ----
     corner-pill := VideoCornerPill {
-        visible: root.has-media && !root.photo-mode && !root.pip && (root.panel-queue.length > 0 || (Features.video-edit && EditButton.shown)) && (root.controls-visible || self.opacity > 0);
+        visible: root.has-media && !root.photo-mode && !root.pip && Features.video-edit && EditButton.shown && (root.controls-visible || self.opacity > 0);
         x: root.width - root.panel-shown - self.width - 12px;
         y: root.top-inset + 12px;
         opacity: root.controls-visible ? 1 : 0;
         animate opacity { duration: root.controls-visible ? Theme.show : Theme.hide; easing: root.controls-visible ? Ease.decelerate : Ease.accelerate; }
-        queue-count: root.panel-queue.length;
-        queue-active: root.panel-open && root.panel-tab == 2;
         edit-shown: Features.video-edit && EditButton.shown;
         editing: VideoEditState.open;
         toggle-edit => {
             root.toggle-edit();
-            keys.focus();
-        }
-        toggle-queue => {
-            if root.panel-open && root.panel-tab == 2 {
-                root.panel-open = false;
-            } else {
-                root.panel-tab = 2;
-                root.panel-open = true;
-            }
             keys.focus();
         }
     }

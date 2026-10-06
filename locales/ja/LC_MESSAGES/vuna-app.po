@@ -1276,14 +1276,6 @@ msgctxt "TitleBar"
 msgid "Close vuna"
 msgstr "vuna を閉じる"
 
-msgctxt "VideoCornerPill"
-msgid "Close the queue"
-msgstr "再生キューを閉じる"
-
-msgctxt "VideoCornerPill"
-msgid "Show the queue"
-msgstr "再生キューを表示"
-
 msgctxt "ControlBar"
 msgid "Close the up next list"
 msgstr "次に再生を閉じる"
