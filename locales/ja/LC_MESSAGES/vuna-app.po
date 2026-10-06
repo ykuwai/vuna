@@ -5132,3 +5132,143 @@ msgstr "再生を続けたまま元の窓に戻す"
 msgctxt "MenuBar"
 msgid "Picture in Picture"
 msgstr "ピクチャーインピクチャー"
+
+msgctxt "ControlBar"
+msgid "Play on a device"
+msgstr "デバイスで再生"
+
+msgctxt "ControlBar"
+msgid "Playing on {}"
+msgstr "{}で再生中"
+
+msgctxt "ControlBar"
+msgid "Stop playing on the device"
+msgstr "キャストを止める"
+
+msgctxt "CastPage"
+msgid "Play on a device"
+msgstr "デバイスで再生"
+
+msgctxt "CastPage"
+msgid "This computer"
+msgstr "この PC"
+
+msgctxt "CastPage"
+msgid "Looking for devices"
+msgstr "デバイスを探しています"
+
+msgctxt "CastPage"
+msgid "The search could not start"
+msgstr "探し始めることができませんでした"
+
+msgctxt "CastPage"
+msgid "No devices were found"
+msgstr "見つかりませんでした"
+
+msgctxt "CastPage"
+msgid "Check that the device is on and that this computer is on the same network. A firewall can also block the search."
+msgstr "デバイスの電源が入っていること、この PC が同じネットワークにつながっていることを確かめてください。ファイアウォールが探すのをさえぎっていることもあります。"
+
+msgctxt "CastConsent"
+msgid "Play on {}"
+msgstr "{}で再生する"
+
+msgctxt "CastConsent"
+msgid "The video is open to your home network only while it plays on the device. Only that device can see it."
+msgstr "動画を、送っている間だけ家のネットワークに公開します。送り先の機器だけが見られます。"
+
+msgctxt "CastConsent"
+msgid "You can turn this off in the settings under Playback."
+msgstr "設定の再生で、この機能を切ることができます。"
+
+msgctxt "CastConsent"
+msgid "Cancel"
+msgstr "キャンセル"
+
+msgctxt "CastConsent"
+msgid "Start playing"
+msgstr "再生を始める"
+
+msgctxt "CastCard"
+msgid "Getting ready to play on {}"
+msgstr "{}で再生する準備をしています"
+
+msgctxt "CastCard"
+msgid "Playing on {}"
+msgstr "{}で再生中"
+
+msgctxt "CastCard"
+msgid "The video is open to your home network until this stops."
+msgstr "止めるまで、この動画は家のネットワークに公開されています。"
+
+msgctxt "CastCard"
+msgid "Stop playing on the device"
+msgstr "キャストを止める"
+
+msgctxt "Strings"
+msgid "Play on a device is turned off in the settings"
+msgstr "デバイスで再生は設定で切ってあります"
+
+msgctxt "Strings"
+msgid "This device may not be able to play this video"
+msgstr "この機器では再生できないかもしれません"
+
+msgctxt "Strings"
+msgid "This video would have to be converted to play on a device, which vuna cannot do yet"
+msgstr "この動画は変換しないと送れませんが、変換にはまだ対応していません"
+
+msgctxt "Strings"
+msgid "Playing on a device needs ffmpeg. Install it, or say where it is in the video editor"
+msgstr "デバイスで再生には ffmpeg が必要です。インストールするか、動画編集の設定で場所を教えてください"
+
+msgctxt "Strings"
+msgid "A video is already playing on a device from another window"
+msgstr "別のウィンドウの動画がすでにデバイスで再生されています"
+
+msgctxt "Strings"
+msgid "Could not reach the device"
+msgstr "デバイスにつながりませんでした"
+
+msgctxt "Strings"
+msgid "The connection to the device was lost"
+msgstr "デバイスとの接続が切れました"
+
+msgctxt "Strings"
+msgid "Could not play on the device"
+msgstr "デバイスで再生できませんでした"
+
+msgctxt "Strings"
+msgid "Playing on {}"
+msgstr "{}で再生中"
+
+msgctxt "Strings"
+msgid "Getting ready for {}"
+msgstr "{}に送る準備をしています"
+
+msgctxt "Strings"
+msgid "Preparing the video for {} ({}%)"
+msgstr "{}に送る動画を用意しています（{}%）"
+
+msgctxt "Preferences"
+msgid "Play on a device"
+msgstr "デバイスで再生"
+
+msgctxt "Preferences"
+msgid "Shows the button that plays a video on a Chromecast on your home network. The video is open to the network only while it plays on the device. Nothing looks for devices until you press the button."
+msgstr "家のネットワークにある Chromecast で動画を再生するボタンを出します。動画は、デバイスで再生している間だけネットワークに公開されます。ボタンを押すまで、デバイスを探すことはありません。"
+
+msgctxt "ShortcutState"
+msgid "Play on a device"
+msgstr "デバイスで再生"
+
+msgctxt "PaletteState"
+msgid "Play on a device"
+msgstr "デバイスで再生"
+
+msgctxt "MenuBar"
+msgid "Play on a Device"
+msgstr "デバイスで再生"
+
+msgctxt "ContextMenu"
+msgid "Play on a device"
+msgstr "デバイスで再生"

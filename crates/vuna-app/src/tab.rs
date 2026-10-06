@@ -106,6 +106,8 @@ pub struct Tab {
     /// mpv could not open the file it was given, and which kind of trouble it was. The path is
     /// the file it is about, so a later open of another file leaves it behind.
     pub failure: Option<(PathBuf, crate::failure::Kind)>,
+    /// A device plays this video: the commands for the player go to it (see `cast`).
+    pub cast: crate::cast::Hook,
 }
 
 impl Drop for Tab {
@@ -272,6 +274,7 @@ impl Tab {
             source_gone: None,
             photo: None,
             failure: None,
+            cast: Default::default(),
         }
     }
 
@@ -281,6 +284,24 @@ impl Tab {
     pub fn apply(&self, cmd: PlayerCommand) {
         // Nothing to run it on, and keys pressed meanwhile must not pile up for the wake. A
         // photo tab has no player at all: a command for a video is not for it.
+        if self.source_gone.is_some() || self.photo.is_some() {
+            return;
+        }
+        let starts: Vec<f64> = self.state.chapters.iter().map(|c| c.time).collect();
+        let cmd = match self.cast.handle(cmd, &starts) {
+            crate::cast::Handled::Consumed => return,
+            crate::cast::Handled::OpenPaused(path, start) => {
+                self.open_paused_at(&path, start);
+                return;
+            }
+            crate::cast::Handled::Local(cmd) => cmd,
+        };
+        self.apply_local(cmd)
+    }
+
+    /// As `apply`, but for the PC's own player whatever a device is playing (what the cast does
+    /// to keep it paused, and to take it back to where the device was).
+    pub fn apply_local(&self, cmd: PlayerCommand) {
         if self.source_gone.is_some() || self.photo.is_some() {
             return;
         }
@@ -333,6 +354,9 @@ impl Tab {
 
     /// See `Player::scrub`.
     pub fn scrub(&self, seconds: f64) {
+        if self.cast.scrub(seconds) {
+            return;
+        }
         if let Some(p) = &self.player
             && self.waking.is_none()
         {
@@ -342,6 +366,9 @@ impl Tab {
 
     /// See `Player::scrub_begin`.
     pub fn scrub_begin(&self, seconds: f64) {
+        if self.cast.scrub(seconds) {
+            return;
+        }
         if let Some(p) = &self.player
             && self.waking.is_none()
         {
@@ -351,6 +378,9 @@ impl Tab {
 
     /// See `Player::scrub_end`.
     pub fn scrub_end(&self, exact: Option<f64>) {
+        if self.cast.scrub_end(exact) {
+            return;
+        }
         if let Some(p) = &self.player {
             p.scrub_end(exact);
         }

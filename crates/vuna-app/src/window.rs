@@ -33,6 +33,7 @@ mod callbacks;
 mod events;
 mod navhistory;
 mod photoview;
+mod cast;
 mod pip;
 mod prefs;
 mod shortcuts;
@@ -76,6 +77,7 @@ pub fn build(
     callbacks::wire(&ui, &app);
     photoview::wire(&ui, &app);
     pip::wire(&ui, &app);
+    cast::wire(&ui, &app);
     videoactions::wire(&ui, &app);
     crate::edit_host::wire_video_edit(&ui, &app);
     crate::edit_host::wire_photo_edit(&ui, &app);

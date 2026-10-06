@@ -13,6 +13,7 @@ import { StartScreen } from "start.slint";
 import { RecentItem, FolderSection, SidebarDevice, SidebarFolder, FolderTile, Crumb, PhotoSlot } from "types.slint";
 import { TitleBar } from "titlebar.slint";
 import { PipState, PipLayer } from "pip.slint";
+import { CastState, CastConsent, CastBadge } from "cast.slint";
 import { TabColumn } from "tabcolumn.slint";
 import { ResizeBorders } from "resize.slint";
 import { TabDrag, TabItem, TabSlot } from "tabslot.slint";
@@ -66,6 +67,7 @@ export { VideoEditState, EditSegment, EditThumb, EditMark, ExportProblem } from 
 export { PhotoEditState } from "photoedit.slint";
 export { PhotoExportState } from "photoexport.slint";
 export { PipState } from "pip.slint";
+export { CastState, CastDevice } from "cast.slint";
 
 export component AppWindow inherits Window {
     title: root.media-title == "" ? "vuna" : root.media-title + " — vuna";
@@ -1587,6 +1589,19 @@ export component AppWindow inherits Window {
     if VideoEditState.stop-confirm-open: ExportStopConfirm {
         width: root.width;
         height: root.height;
+    }
+
+    // ---- the first send to a device asks first: over every page and tab ----
+    if CastState.consent-open: CastConsent {
+        width: root.width;
+        height: root.height;
+    }
+
+    // ---- a video is open to the network and its card is not in sight ----
+    CastBadge {
+        visible: CastState.active && !root.pip && !(CastState.here && root.has-media && !root.photo-mode);
+        x: root.width - self.width - 20px;
+        y: root.height - self.height - 16px;
     }
 
     // ---- command palette (Ctrl+K): frontmost of all ----

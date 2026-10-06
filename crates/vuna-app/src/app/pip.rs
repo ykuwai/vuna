@@ -90,7 +90,11 @@ impl App {
     }
 
     fn enter_pip(&mut self) {
-        if self.pip_pending.is_some() || !self.pip_video_in_front() || self.photo_editing() {
+        if self.pip_pending.is_some()
+            || !self.pip_video_in_front()
+            || self.photo_editing()
+            || self.cast_active()
+        {
             return;
         }
         let ui = self.ui();

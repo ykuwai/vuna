@@ -394,6 +394,7 @@ impl App {
                 }
             }
             (MenuAction::Loop, Target::Video { .. }) => self.toggle_loop(),
+            (MenuAction::Cast, Target::Video { .. }) => self.toggle_cast(),
             (MenuAction::CopyFrame, Target::Video { .. }) => self.copy_frame(),
             (MenuAction::SaveFrame, Target::Video { .. }) => self.save_frame(),
             (act, Target::EditStrip) => {

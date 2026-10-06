@@ -6612,6 +6612,7 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "trash",
+ "vuna-cast",
  "vuna-core",
  "vuna-edit",
  "vuna-image",

@@ -11,6 +11,7 @@ import { ScrollKeys } from "scrollkeys.slint";
 import { SlideshowState } from "slideshow.slint";
 import { FrameOptions } from "framesaved.slint";
 import { EditButton } from "videopill.slint";
+import { CastState } from "cast.slint";
 import { Features } from "features.slint";
 
 export struct AccentChoice {
@@ -1081,6 +1082,17 @@ export component Preferences inherits ModalSheet {
                             }
 
                             if Features.video-edit: Divider { }
+
+                            ToggleRow {
+                                heading: @tr("Play on a device");
+                                note: @tr("Shows the button that plays a video on a Chromecast on your home network. The video is open to the network only while it plays on the device. Nothing looks for devices until you press the button.");
+                                on: CastState.enabled;
+                                toggled => {
+                                    CastState.toggle-enabled();
+                                }
+                            }
+
+                            Divider { }
 
                             Heading {
                                 text: @tr("What full screen shows for keyboard actions");

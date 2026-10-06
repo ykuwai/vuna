@@ -56,6 +56,7 @@ menu_items! {
     SelectAll, "edit-select-all", Command::Edit(EditOp::SelectAll);
     Fullscreen, "view-fullscreen", Command::Act(Action::Fullscreen);
     Pip, "view-pip", Command::Act(Action::PipToggle);
+    Cast, "view-cast", Command::Act(Action::CastToggle);
     ZoomIn, "view-zoom-in", Command::Act(Action::ZoomIn);
     ZoomOut, "view-zoom-out", Command::Act(Action::ZoomOut);
     ZoomReset, "view-zoom-reset", Command::Act(Action::ZoomReset);
@@ -364,6 +365,7 @@ pub fn menus() -> Vec<Menu> {
             vec![
                 E(Id::Fullscreen),
                 E(Id::Pip),
+                E(Id::Cast),
                 S,
                 E(Id::ZoomIn),
                 E(Id::ZoomOut),
@@ -1050,6 +1052,19 @@ mod tests {
             .find(|m| m.title == Some("view"))
             .expect("a View menu");
         assert!(view.items.contains(&Item::Entry(Id::Pip)));
+    }
+
+    #[test]
+    fn play_on_a_device_waits_for_a_video_and_is_in_the_view_menu() {
+        for (ctx, want) in [(BROWSE, false), (PHOTO, false), (VIDEO, true)] {
+            assert_eq!(enabled(Id::Cast, &state(1, ctx)), want, "{ctx:?}");
+        }
+        assert_eq!(command(Id::Cast), Command::Act(Action::CastToggle));
+        let view = menus()
+            .into_iter()
+            .find(|m| m.title == Some("view"))
+            .expect("a View menu");
+        assert!(view.items.contains(&Item::Entry(Id::Cast)));
     }
 
     #[test]

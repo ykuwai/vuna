@@ -9,6 +9,7 @@ import { Tip, KeyHints } from "tip.slint";
 import { Features } from "features.slint";
 import { TransportPill } from "transport.slint";
 import { PipState } from "pip.slint";
+import { CastState } from "cast.slint";
 
 export component ControlBar inherits Rectangle {
     in property <bool> controls-visible: true;
@@ -255,6 +256,50 @@ export component ControlBar inherits Rectangle {
         Rectangle {
             horizontal-stretch: 1;
         }
+        // Where the video plays, and the way to stop it (the volume above is that device's).
+        if CastState.here && !root.compact && root.room >= 560px: Rectangle {
+            horizontal-stretch: 0;
+            preferred-width: cast-row.preferred-width;
+            border-radius: self.height / 2;
+            background: Theme.over-plate;
+            cast-row := HorizontalLayout {
+                padding-left: 14px;
+                padding-right: 6px;
+                spacing: 6px;
+                Text {
+                    text: CastState.device-name;
+                    color: Theme.over-time;
+                    font-size: Theme.font-label;
+                    font-weight: 500;
+                    vertical-alignment: center;
+                    overflow: elide;
+                    max-width: 160px;
+                }
+                Rectangle {
+                    width: 28px;
+                    Icon {
+                        source: Icons.close;
+                        size: 16px;
+                        x: (parent.width - 16px) / 2;
+                        y: (parent.height - 16px) / 2;
+                        colorize: Theme.over-chevron;
+                    }
+                    cast-stop := TouchArea {
+                        mouse-cursor: MouseCursor.pointer;
+                        clicked => {
+                            CastState.stop();
+                            root.focus-keys();
+                        }
+                    }
+                    Tip {
+                        hover: cast-stop.has-hover;
+                        pressed: cast-stop.pressed;
+                        text: @tr("Stop playing on the device");
+                        side: 1;
+                    }
+                }
+            }
+        }
         // Right group: one pill for autoplay, the same-folder list, chapters, subtitles, settings and
         // full screen (D-064).
         if !root.compact || root.width >= 560px: Rectangle {
@@ -339,6 +384,23 @@ export component ControlBar inherits Rectangle {
                     clicked => {
                         root.settings-page = 0;
                         root.settings-open = !root.settings-open;
+                        root.focus-keys();
+                    }
+                }
+                if CastState.enabled && !root.compact && root.room >= 440px: IconButton {
+                    button-height: root.plate-height;
+                    button-width: 48px;
+                    icon: CastState.here ? Icons.cast-connected : Icons.cast;
+                    label: CastState.here ? @tr("Playing on {}", CastState.device-name) : @tr("Play on a device");
+                    key: KeyHints.cast;
+                    active: CastState.here;
+                    clicked => {
+                        if root.settings-open && root.settings-page == 4 {
+                            root.settings-open = false;
+                        } else {
+                            root.settings-page = 4;
+                            root.settings-open = true;
+                        }
                         root.focus-keys();
                     }
                 }

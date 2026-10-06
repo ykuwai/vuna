@@ -81,6 +81,7 @@ named_enum! {
         OpenFile = "open-file",
         Fullscreen = "fullscreen",
         PipToggle = "pip-toggle",
+        CastToggle = "cast-toggle",
         ZoomIn = "zoom-in",
         ZoomOut = "zoom-out",
         ZoomReset = "zoom-reset",
@@ -339,6 +340,7 @@ impl Action {
             | A::FavoriteToggle
             | A::SaveFrame
             | A::PipToggle
+            | A::CastToggle
             | A::EditToggle => Scope::Video,
             A::EditSplit
             | A::EditRemove
@@ -446,6 +448,7 @@ impl Action {
             | A::OpenFile => Group::Tabs,
             A::Fullscreen
             | A::PipToggle
+            | A::CastToggle
             | A::ZoomIn
             | A::ZoomOut
             | A::ZoomReset
@@ -628,7 +631,7 @@ impl Action {
             A::SubtitleDelayLater => &["Shift+Z"],
             A::AudioDelayEarlier => &["D"],
             A::AudioDelayLater => &["Shift+D"],
-            A::SubtitleDelayReset | A::AudioDelayReset | A::LoopToggle => &[],
+            A::SubtitleDelayReset | A::AudioDelayReset | A::LoopToggle | A::CastToggle => &[],
             A::NewTab => &["Mod+T"],
             A::CloseTab => &["Mod+W"],
             A::ReopenTab => &["Mod+Shift+T"],

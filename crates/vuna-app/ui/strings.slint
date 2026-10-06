@@ -31,6 +31,24 @@ export global Strings {
     out property <string> frame-copy-failed: @tr("Could not copy");
     out property <string> frame-save-failed: @tr("Could not save the picture");
     // The A-B repeat and the delays of subtitles and sound (keys, menus, palette).
+    // Play on a device.
+    out property <string> cast-off: @tr("Play on a device is turned off in the settings");
+    out property <string> cast-may-not-play: @tr("This device may not be able to play this video");
+    out property <string> cast-cannot-convert: @tr("This video would have to be converted to play on a device, which vuna cannot do yet");
+    out property <string> cast-no-ffmpeg: @tr("Playing on a device needs ffmpeg. Install it, or say where it is in the video editor");
+    out property <string> cast-busy: @tr("A video is already playing on a device from another window");
+    out property <string> cast-unreachable: @tr("Could not reach the device");
+    out property <string> cast-lost: @tr("The connection to the device was lost");
+    out property <string> cast-failed: @tr("Could not play on the device");
+    public pure function cast-playing(name: string) -> string {
+        return @tr("Playing on {}", name);
+    }
+    public pure function cast-getting-ready(name: string) -> string {
+        return @tr("Getting ready for {}", name);
+    }
+    public pure function cast-converting(name: string, percent: int) -> string {
+        return @tr("Preparing the video for {} ({}%)", name, percent);
+    }
     out property <string> loop-cleared: @tr("Loop cleared");
     out property <string> loop-on: @tr("Loop turned on");
     out property <string> loop-off: @tr("Loop turned off");
