@@ -248,7 +248,17 @@ impl App {
                 self.with_home(|h| h.folders.get(first).map(|f| f.path.clone()))?,
             ),
             MenuKind::Panel => match PanelList::from_i32(a) {
-                Some(PanelList::Folder) => Target::PanelFile(self.siblings().0.get(index)?.clone()),
+                Some(PanelList::Folder) => match self.front_session() {
+                    // The viewer's own list: only a video has these actions.
+                    Some(s) => {
+                        let path = s.list.get(index)?.clone();
+                        if !crate::viewer::is_video(&path) {
+                            return None;
+                        }
+                        Target::PanelFile(path)
+                    }
+                    None => Target::PanelFile(self.siblings().0.get(index)?.clone()),
+                },
                 Some(PanelList::Chapters) => {
                     let markers = self.tab().markers();
                     let m = markers.get(index)?;
@@ -442,7 +452,9 @@ impl App {
     /// Actions for a video file: play, queue, favorite, then path actions.
     fn video_items(&self, path: &std::path::Path, play: &[MenuAction]) -> Vec<ContextItem> {
         let mut items: Vec<ContextItem> = play.iter().map(|&a| item(a)).collect();
-        if self.has_player() && self.current_path().as_deref() != Some(path) {
+        if (self.has_player() || self.overlay_video_live())
+            && self.current_path().as_deref() != Some(path)
+        {
             items.push(after_line(MenuAction::PlayNext));
             items.push(item(MenuAction::Queue));
         }
@@ -487,14 +499,21 @@ impl App {
             ),
             Target::PanelFile(_) => {
                 let Some(path) = path else { return Vec::new() };
-                let mut items = if self.current_path().as_deref() == Some(path.as_path()) {
+                let in_viewer = self.front_session().is_some();
+                let playing = match self.front_session() {
+                    Some(s) => s.path().map(std::path::Path::to_path_buf),
+                    None => self.current_path(),
+                };
+                let mut items = if playing.as_deref() == Some(path.as_path()) {
                     self.video_items(&path, &[])
                 } else {
                     self.video_items(&path, &[MenuAction::Play, MenuAction::PlayNewTab])
                 };
                 // The row renames itself in place; not the menu's own field.
                 items.retain(|i| i.action != MenuAction::RenameFile.as_str());
-                items.push(after_line(MenuAction::Rename));
+                if !in_viewer {
+                    items.push(after_line(MenuAction::Rename));
+                }
                 items.push(self.not_interested_item(&path));
                 if let Some(first) = items.first_mut() {
                     first.separator = false;

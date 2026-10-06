@@ -153,6 +153,7 @@ export global PhotoState {
     callback panel-sort-pick(int);
     callback panel-rename(int, string, string);  // list, row id, name
     callback panel-remove(int, string);
+    callback panel-menu(int, int, length, length);   // list, place in it, x, y: the right-click menu of a row
     callback panel-move(string);
     callback panel-add(int);
     callback panel-detect-scenes;
@@ -1207,6 +1208,9 @@ export component PhotoViewer inherits Rectangle {
         }
         remove(list, id) => {
             PhotoState.panel-remove(list, id);
+        }
+        menu(list, i, x, y) => {
+            PhotoState.panel-menu(list, i, x, y);
         }
         move-here(id) => {
             PhotoState.panel-move(id);

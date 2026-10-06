@@ -214,7 +214,14 @@ impl App {
             }
             (MenuAction::Play, Target::PanelFile(_)) => {
                 if let Some(p) = path {
-                    self.open(&p);
+                    // In the viewer's list the item goes on screen; in a tab it opens there.
+                    let at = self
+                        .front_session()
+                        .and_then(|s| s.list.iter().position(|f| *f == p));
+                    match at {
+                        Some(i) => self.photo_panel_pick(i),
+                        None => self.open(&p),
+                    }
                 }
             }
             (MenuAction::PlayNewTab, Target::DupeCopy(p)) if is_photo_path(p) => {
