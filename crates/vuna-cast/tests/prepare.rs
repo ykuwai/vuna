@@ -514,6 +514,34 @@ fn the_next_file_goes_over_the_same_connection_without_a_new_launch() {
 }
 
 #[test]
+fn the_old_send_lets_go_of_the_slot_when_the_next_one_cannot_use_its_connection() {
+    let Some(ff) = ffmpeg() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let Some(a) = clip(&ff, dir.path(), "a.mp4", &h264(), &[&["-c", "aac"]]) else {
+        return;
+    };
+    let fake = FakeCast::start();
+    let slot = SessionSlot::new();
+    let first_device = device(&fake, Some("Chromecast"));
+    let first =
+        CastSession::start(&slot, &first_device, &a, 0.0, &ff, &options(), &mut |_| {}).unwrap();
+    // Another device id: the connection is not kept, and the old server must not hold the slot.
+    let mut other = first_device.clone();
+    other.id = "another-id".into();
+    let second = CastSession::start_after(
+        Some(first),
+        &slot,
+        &other,
+        &a,
+        0.0,
+        &ff,
+        &options(),
+        &mut |_| {},
+    );
+    assert!(second.is_ok(), "{:?}", second.err());
+}
+
+#[test]
 fn a_refused_hevc_is_reported_as_a_failed_gamble_and_a_refused_h264_as_a_plain_media_error() {
     let Some(ff) = ffmpeg() else { return };
     let dir = tempfile::tempdir().unwrap();

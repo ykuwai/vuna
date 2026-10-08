@@ -16,6 +16,9 @@ use vuna_cast::{
 
 /// How often the thread looks at the device when nobody asks for anything.
 const LOOP: Duration = Duration::from_millis(150);
+/// A start that failed within this long is tried once more; a longer one (the file was being
+/// re-encoded) is not made all over again.
+const QUICK_TRY: Duration = Duration::from_secs(25);
 /// The window is woken at least this often while a video plays, so the seek bar moves.
 const WAKE_EVERY: Duration = Duration::from_millis(500);
 /// Tries to join the session again after the connection dropped, and the wait between them.
@@ -78,6 +81,8 @@ struct Shared {
 /// A send to one device. Dropping it stops the device and ends the thread (the window does not
 /// wait; [`Remote::close_and_wait`] does, for quitting).
 pub struct Remote {
+    /// Only a Google Cast device takes a change of speed.
+    can_rate: bool,
     shared: Arc<Shared>,
     tx: Sender<Cmd>,
     cancel: CancelFlag,
@@ -86,6 +91,7 @@ pub struct Remote {
 
 impl Remote {
     pub fn start(job: Job) -> Remote {
+        let can_rate = job.device.kind == vuna_cast::ReceiverKind::Cast;
         let (tx, rx) = mpsc::channel();
         let shared = Arc::new(Shared {
             snapshot: Mutex::new(Snapshot {
@@ -108,6 +114,7 @@ impl Remote {
             }
         };
         Remote {
+            can_rate,
             shared,
             tx,
             cancel,
@@ -154,6 +161,11 @@ impl Remote {
 
     pub fn mute(&self, muted: bool) {
         let _ = self.tx.send(Cmd::Mute(muted));
+    }
+
+    /// The device can play at another speed.
+    pub fn can_rate(&self) -> bool {
+        self.can_rate
     }
 
     /// The playback speed of the device.
@@ -303,6 +315,7 @@ fn run(job: Job, rx: mpsc::Receiver<Cmd>, shared: Arc<Shared>, cancel: CancelFla
                     wake();
                 }
             };
+            let tried_at = Instant::now();
             let mut started = CastSession::start_after(
                 previous,
                 &slot,
@@ -315,7 +328,12 @@ fn run(job: Job, rx: mpsc::Receiver<Cmd>, shared: Arc<Shared>, cancel: CancelFla
             );
             // The first send to a device whose app was not running often fails while the
             // second, to the app that stayed up, works: one more try, at once.
-            if started.as_ref().is_err_and(worth_a_second_try) && !cancel.is_cancelled() {
+            // (Not after a long preparation: a film that was re-encoded for minutes is not made
+            // all over again for a second try.)
+            if started.as_ref().is_err_and(worth_a_second_try)
+                && !cancel.is_cancelled()
+                && tried_at.elapsed() < QUICK_TRY
+            {
                 tracing::info!("cast: first try failed, trying once more");
                 started = CastSession::start(
                     &slot,

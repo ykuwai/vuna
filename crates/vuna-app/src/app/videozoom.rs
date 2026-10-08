@@ -77,7 +77,30 @@ impl App {
         crate::prefs::update(&self.prefs, |p| p.video_zoom_off = !on);
         windows::each_ui(|ui| ui.set_video_zoom(on));
         if !on {
+            for tab in &self.tabs {
+                if tab.view_zoom.get().0 > 1.0 {
+                    tab.view_zoom.set((1.0, 0.0, 0.0));
+                    tab.apply_local(PlayerCommand::SetViewZoom {
+                        zoom: 1.0,
+                        pan_x: 0.0,
+                        pan_y: 0.0,
+                    });
+                }
+            }
             self.apply_view_zoom((1.0, 0.0, 0.0));
+        }
+    }
+
+    /// In every sync: the window knows whether the picture in front is zoomed (a new video, another
+    /// tab or a cast has put it back to whole without telling the drag).
+    pub(super) fn sync_zoomed(&self) {
+        let zoomed = self
+            .front_video()
+            .is_some_and(|t| t.view_zoom.get().0 > 1.0);
+        let ui = self.ui();
+        let video = ui.global::<VideoView>();
+        if video.get_zoomed() != zoomed {
+            video.set_zoomed(zoomed);
         }
     }
 

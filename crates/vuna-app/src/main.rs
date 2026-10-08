@@ -134,12 +134,29 @@ fn init_logging(to_stderr: bool) {
 #[cfg(target_os = "linux")]
 fn adopt_desktop_cursor() {
     fn gsetting(key: &str) -> Option<String> {
-        let out = std::process::Command::new("gsettings")
+        use std::io::Read;
+        let mut child = std::process::Command::new("gsettings")
             .args(["get", "org.gnome.desktop.interface", key])
-            .output()
-            .ok()
-            .filter(|o| o.status.success())?;
-        let text = String::from_utf8(out.stdout).ok()?;
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .ok()?;
+        // A desktop bus that does not answer must not hold the first window back.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(400);
+        loop {
+            match child.try_wait().ok()? {
+                Some(status) if status.success() => break,
+                Some(_) => return None,
+                None if std::time::Instant::now() >= deadline => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return None;
+                }
+                None => std::thread::sleep(std::time::Duration::from_millis(10)),
+            }
+        }
+        let mut text = String::new();
+        child.stdout.take()?.read_to_string(&mut text).ok()?;
         Some(text.trim().trim_matches('\'').to_string()).filter(|t| !t.is_empty())
     }
     for (var, key) in [

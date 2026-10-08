@@ -244,7 +244,11 @@ impl CastSession {
                 drop(old);
                 Some(SessionReceiver::Cast(r))
             }
-            _ => None,
+            // Not one to carry on with: it goes now, its server with it, or the slot stays busy.
+            other => {
+                drop(other);
+                None
+            }
         };
         let mut connection = match (kept, &dlna) {
             (Some(kept), _) => kept,

@@ -349,11 +349,13 @@ impl Hook {
                 remote.mute(m);
                 Handled::Consumed
             }
-            Intent::Rate(r) => {
+            Intent::Rate(r) if remote.can_rate() => {
                 remote.rate(r);
                 // The PC's player is paused; it keeps the number, so the bar shows it.
                 Handled::Local(PlayerCommand::SetSpeed(r))
             }
+            // A device that cannot change the speed: nothing happens, as it was.
+            Intent::Rate(_) => Handled::Consumed,
         }
     }
 

@@ -290,6 +290,7 @@ impl App {
     pub(super) fn finish_opens(&mut self) {
         let ready: Vec<OpenReady> = std::mem::take(&mut *self.pending_opens.locked());
         let mut rescan = Vec::new();
+        let mut cast_probe_due = false;
         for r in ready {
             let pending_start = self.pending_start;
             let in_front = self.front_video().is_some_and(|t| t.id == r.tab);
@@ -322,6 +323,7 @@ impl App {
             tab.mpv_path = Some(r.path.clone());
             // The player puts its zoom back at every load; so does what the window knows of it.
             tab.view_zoom.set((1.0, 0.0, 0.0));
+            cast_probe_due = true;
             // mpv's speed belongs to the player, not the file: every open sets the folder's
             // speed, or normal speed, so one folder's speed never leaks into another (D-044).
             tab.apply(PlayerCommand::SetSpeed(r.speed.unwrap_or(1.0)));
@@ -356,6 +358,9 @@ impl App {
         }
         // Chapters made by the old scene detection are made again, but only for the video in
         // front: it is the one being looked at, and the scan is a whole read of the file.
+        if cast_probe_due {
+            super::cast::probe_again_if_due(!self.prefs.borrow().cast_off);
+        }
         if self.front_video().is_some_and(|t| rescan.contains(&t.id)) {
             self.detect_scenes();
         }

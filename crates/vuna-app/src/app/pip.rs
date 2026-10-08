@@ -51,6 +51,10 @@ pub(super) struct Pip {
     lost: Option<Instant>,
     /// The video's shape (width over height): the window follows it, so there are no black bars.
     aspect: f64,
+    /// The size the window had when it was last looked at, and how many times it was put right
+    /// since it changed (a window manager that will not do it is not asked every frame).
+    seen: Option<PhysicalSize>,
+    fits: u8,
 }
 
 /// What waits for the window manager.
@@ -175,6 +179,8 @@ impl App {
             awake: None,
             lost: None,
             aspect: aspect.clamp(0.2, 5.0),
+            seen: None,
+            fits: 0,
         });
         crate::refocus::state_change_requested(self.window, &ui);
         self.poke();
@@ -259,6 +265,10 @@ impl App {
             return;
         }
         let in_front = self.pip_video_in_front();
+        let front_media = self
+            .front_video()
+            .and_then(|t| t.state.media.as_ref())
+            .map(|m| (m.width, m.height));
         let playing = self
             .front_video()
             .is_some_and(|t| !t.state.paused && !t.state.eof);
@@ -286,14 +296,24 @@ impl App {
             }
         }
         // The window keeps the video's shape as it is resized: no bars at its sides or its top
-        // and bottom. (The platform has no hint for it, so it is put right after the fact.)
+        // and bottom. (The platform has no hint for it, so it is put right after the fact, a few
+        // times for each size the user or the window manager gives it.) The next video of the
+        // window may have another shape.
+        if let Some(m) = front_media {
+            pip.aspect = crate::pip::aspect_of(m.0, m.1).clamp(0.2, 5.0);
+        }
         if pip.target.is_none() {
             let size = ui.window().size();
+            if pip.seen != Some(size) {
+                pip.seen = Some(size);
+                pip.fits = 0;
+            }
             let min_h =
                 (f64::from(crate::pip::MIN_HEIGHT) * f64::from(ui.window().scale_factor())).round();
             let height = (f64::from(size.width) / pip.aspect).round().max(min_h);
             let width = (height * pip.aspect).round();
-            if (f64::from(size.height) - height).abs() > 2.0 && width >= 1.0 {
+            if (f64::from(size.height) - height).abs() > 2.0 && width >= 1.0 && pip.fits < 3 {
+                pip.fits += 1;
                 ui.window()
                     .set_size(PhysicalSize::new(width as u32, height as u32));
             }
