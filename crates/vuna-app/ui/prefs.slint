@@ -86,7 +86,7 @@ component MixResetButton inherits PillButton {
     pad: 24px;
     font-size: Theme.font-label;
     strong-hover: true;
-    text: @tr("Suggest again");
+    text: @tr("Restore hidden words");
 }
 
 component Heading inherits Text {
@@ -734,7 +734,7 @@ export component Preferences inherits ModalSheet {
                     }
                 }
             }
-            if root.shown != "shortcuts": Rectangle {
+            if root.shown != "shortcuts": pane-box := Rectangle {
                 vertical-stretch: 1;
                 max-height: 100000px;
                 clip: true;
@@ -745,8 +745,12 @@ export component Preferences inherits ModalSheet {
                         root.pane-y = ScrollKeys.to(root.pane-y, pane.height, pane.content-height);
                     }
                 }
+                // Where the content really ends, read from the last line after the layout has
+                // been placed: the layout's own preferred height counts a wrapped note by a width
+                // it does not have, and the last section could not be scrolled to.
+                property <length> measured-end: 0px;
                 pane := Flickable {
-                    content-height: col.preferred-height;
+                    content-height: max(col.preferred-height, pane-box.measured-end);
                     content-y <=> root.pane-y;
                     col := VerticalLayout {
                         padding-left: root.rail ? 16px : 24px;
@@ -958,8 +962,8 @@ export component Preferences inherits ModalSheet {
                             }
                             Note {
                                 text: root.mix-dismissed > 0
-                                    ? @tr("{} words are hidden from the mix list suggestions on Home. Showing them again lets vuna suggest them once more.", root.mix-dismissed)
-                                    : @tr("No word is hidden from the mix list suggestions on Home.");
+                                    ? @tr("{} words you chose not to have suggested are left out of the mix lists on Home. Restore them and they can be suggested again.", root.mix-dismissed)
+                                    : @tr("No word is left out of the mix lists on Home.");
                             }
                         }
 
@@ -1085,7 +1089,7 @@ export component Preferences inherits ModalSheet {
 
                             ToggleRow {
                                 heading: @tr("Play on a device");
-                                note: @tr("Shows the button that plays a video on a Chromecast on your home network. The video is open to the network only while it plays on the device. Nothing looks for devices until you press the button.");
+                                note: @tr("Shows the button that plays a video on a Chromecast on your home network, when there is one. vuna looks for devices once when it starts and again when you open the list. The video is sent over the network only while it plays on the device.");
                                 on: CastState.enabled;
                                 toggled => {
                                     CastState.toggle-enabled();
@@ -1293,6 +1297,12 @@ export component Preferences inherits ModalSheet {
                             }
                             Note {
                                 text: @tr("The assistant starts vuna if it isn't running.");
+                            }
+                        }
+                        end-marker := Rectangle {
+                            height: 1px;
+                            changed y => {
+                                pane-box.measured-end = self.y + self.height + 24px;
                             }
                         }
                     }

@@ -1991,7 +1991,7 @@ msgid "See the whole mix list"
 msgstr ""
 
 msgctxt "MixResetButton"
-msgid "Suggest again"
+msgid "Restore hidden words"
 msgstr ""
 
 msgctxt "MixesPage"
@@ -3135,7 +3135,7 @@ msgid "No fade"
 msgstr ""
 
 msgctxt "Preferences"
-msgid "No word is hidden from the mix list suggestions on Home."
+msgid "No word is left out of the mix lists on Home."
 msgstr ""
 
 msgctxt "Preferences"
@@ -3303,7 +3303,7 @@ msgid "{} starts and stops the slideshow. Videos in the folder are skipped, and 
 msgstr ""
 
 msgctxt "Preferences"
-msgid "{} words are hidden from the mix list suggestions on Home. Showing them again lets vuna suggest them once more."
+msgid "{} words you chose not to have suggested are left out of the mix lists on Home. Restore them and they can be suggested again."
 msgstr ""
 
 msgctxt "RecentCard"

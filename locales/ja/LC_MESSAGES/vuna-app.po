@@ -5062,20 +5062,20 @@ msgid "Turn Loop Off"
 msgstr "ループ再生をオフにする"
 
 msgctxt "MixResetButton"
-msgid "Suggest again"
-msgstr "また提案する"
+msgid "Restore hidden words"
+msgstr "隠した語を元に戻す"
 
 msgctxt "Preferences"
 msgid "Mix list suggestions"
 msgstr "ミックスリストの提案"
 
 msgctxt "Preferences"
-msgid "{} words are hidden from the mix list suggestions on Home. Showing them again lets vuna suggest them once more."
-msgstr "ホームのミックスリストの提案で、{} 件の語を隠しています。もとに戻すと、その語がまた提案されるようになります。"
+msgid "{} words you chose not to have suggested are left out of the mix lists on Home. Restore them and they can be suggested again."
+msgstr "「提案しない」にした語が {} 件あり、ホームのミックスリストから外れています。元に戻すと、また提案されます。"
 
 msgctxt "Preferences"
-msgid "No word is hidden from the mix list suggestions on Home."
-msgstr "ホームのミックスリストの提案で、隠している語はありません。"
+msgid "No word is left out of the mix lists on Home."
+msgstr "ホームのミックスリストから外している語はありません。"
 
 msgctxt "HomePage"
 msgid "Mix list suggestions"
@@ -5302,8 +5302,8 @@ msgid "Play on a device"
 msgstr "デバイスで再生"
 
 msgctxt "Preferences"
-msgid "Shows the button that plays a video on a Chromecast on your home network. The video is open to the network only while it plays on the device. Nothing looks for devices until you press the button."
-msgstr "家のネットワークにある Chromecast で動画を再生するボタンを出します。動画は、デバイスで再生している間だけネットワークに公開されます。ボタンを押すまで、デバイスを探すことはありません。"
+msgid "Shows the button that plays a video on a Chromecast on your home network, when there is one. vuna looks for devices once when it starts and again when you open the list. The video is sent over the network only while it plays on the device."
+msgstr "あれば、家のネットワークにある Chromecast で動画を再生するボタンを出します。デバイスを探すのは、起動したときと、一覧を開いたときだけです。動画は、デバイスで再生している間だけ、ネットワークを通して送られます。"
 
 msgctxt "ShortcutState"
 msgid "Play on a device"
