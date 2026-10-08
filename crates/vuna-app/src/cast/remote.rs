@@ -28,6 +28,8 @@ pub struct Job {
     pub file: PathBuf,
     /// Seconds.
     pub start: f64,
+    /// The playback speed the video has been given (1 is normal).
+    pub rate: f64,
     /// The ffmpeg path of the settings, if any (see `Ffmpeg::locate`).
     pub ffmpeg: Option<PathBuf>,
     /// Asks the window for a refresh. Called from the thread, often.
@@ -65,6 +67,7 @@ enum Cmd {
     Seek(f64),
     Volume(f32),
     Mute(bool),
+    Rate(f64),
     Close { stop: bool },
 }
 
@@ -153,6 +156,11 @@ impl Remote {
         let _ = self.tx.send(Cmd::Mute(muted));
     }
 
+    /// The playback speed of the device.
+    pub fn rate(&self, rate: f64) {
+        let _ = self.tx.send(Cmd::Rate(rate));
+    }
+
     /// Ends the send. With `stop` the device's own screen is closed too, as pressing Stop does;
     /// without, whatever it shows stays (a send that failed, a switch to another device).
     pub fn close(&self, stop: bool) {
@@ -204,6 +212,7 @@ fn coalesce(batch: Vec<Cmd>) -> Vec<Cmd> {
         match cmd {
             Cmd::Seek(_) => out.retain(|c| !matches!(c, Cmd::Seek(_))),
             Cmd::Volume(_) => out.retain(|c| !matches!(c, Cmd::Volume(_))),
+            Cmd::Rate(_) => out.retain(|c| !matches!(c, Cmd::Rate(_))),
             _ => {}
         }
         let last = matches!(cmd, Cmd::Close { .. } | Cmd::Load { .. });
@@ -263,6 +272,8 @@ fn run(job: Job, rx: mpsc::Receiver<Cmd>, shared: Arc<Shared>, cancel: CancelFla
     let mut was_gamble = false;
     // The file was re-encoded because the device refused it as it was: the second time is final.
     let mut forced = false;
+    // The speed asked for, put on every file the device is sent (it starts each at 1).
+    let mut rate = job.rate;
     let mut playing: Option<PathBuf> = None;
     let mut last_wake = Instant::now();
     let mut last_seen = RemoteStatus::IDLE;
@@ -339,6 +350,10 @@ fn run(job: Job, rx: mpsc::Receiver<Cmd>, shared: Arc<Shared>, cancel: CancelFla
                 Ok(s) => {
                     was_gamble = s.decision().is_a_gamble();
                     playing = Some(file.clone());
+                    let mut s = s;
+                    if (rate - 1.0).abs() > 1e-6 {
+                        let _ = s.receiver().set_rate(rate);
+                    }
                     session = Some(s);
                     let mut snap = shared.snapshot.lock().unwrap();
                     snap.phase = Phase::Live;
@@ -384,6 +399,9 @@ fn run(job: Job, rx: mpsc::Receiver<Cmd>, shared: Arc<Shared>, cancel: CancelFla
                         load = Some((file, start));
                     }
                     cmd => {
+                        if let Cmd::Rate(r) = cmd {
+                            rate = r;
+                        }
                         if let Some(s) = session.as_mut() {
                             command(s, cmd);
                         }
@@ -464,6 +482,7 @@ fn command(s: &mut CastSession, cmd: Cmd) {
         Cmd::Seek(t) => r.seek(t),
         Cmd::Volume(v) => r.set_volume(v),
         Cmd::Mute(m) => r.set_mute(m),
+        Cmd::Rate(v) => r.set_rate(v),
         Cmd::Load { .. } | Cmd::Close { .. } => return,
     };
     if let Err(e) = result {

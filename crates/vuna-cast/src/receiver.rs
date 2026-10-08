@@ -131,6 +131,12 @@ pub trait Receiver: Send {
     /// `level` is 0 to 1.
     fn set_volume(&mut self, level: f32) -> Result<(), CastError>;
     fn set_mute(&mut self, muted: bool) -> Result<(), CastError>;
+    /// The playback speed (1 is normal). A device that cannot change it says so.
+    fn set_rate(&mut self, _rate: f64) -> Result<(), CastError> {
+        Err(CastError::Other(
+            "this device cannot change the speed".into(),
+        ))
+    }
     /// The last known state, from the connection's own thread. Cheap, call it every frame.
     fn status(&self) -> RemoteStatus;
     /// What happened since the last call, oldest first.

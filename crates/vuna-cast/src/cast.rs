@@ -673,6 +673,19 @@ impl Receiver for CastReceiver {
         Ok(())
     }
 
+    fn set_rate(&mut self, rate: f64) -> Result<(), CastError> {
+        let rate = rate.clamp(0.5, 2.0);
+        let (transport, session) = self.media_target()?;
+        // Not waited for, like the volume: the device reports the new state itself.
+        self.live()?.fire(
+            NS_MEDIA,
+            &transport,
+            json!({"type": "SET_PLAYBACK_RATE", "mediaSessionId": session, "playbackRate": rate}),
+        )?;
+        self.shared.lock().rate = rate;
+        Ok(())
+    }
+
     fn status(&self) -> RemoteStatus {
         let st = self.shared.lock();
         let mut position = st.position;

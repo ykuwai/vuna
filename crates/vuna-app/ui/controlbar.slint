@@ -107,7 +107,8 @@ export component ControlBar inherits Rectangle {
     property <length> f4: root.f3 - (root.upnext-shown ? 48px : 0px);
     property <bool> cast-shown: CastState.enabled && (CastState.has-devices || CastState.active) && !root.compact && root.f4 >= 48px;
     property <length> f5: root.f4 - (root.cast-shown ? 48px : 0px);
-    property <bool> pip-shown: !root.compact && root.f5 >= 48px;
+    // (Not while a device plays the video: the small window has nothing to show then.)
+    property <bool> pip-shown: !root.compact && !CastState.active && root.f5 >= 48px;
     property <length> f6: root.f5 - (root.pip-shown ? 48px : 0px);
     property <bool> autoplay-shown: !root.compact && root.f6 >= 52px;
     property <length> f7: root.f6 - (root.autoplay-shown ? 52px : 0px);
@@ -395,10 +396,13 @@ export component ControlBar inherits Rectangle {
                 if root.cast-shown: IconButton {
                     button-height: root.plate-height;
                     button-width: 48px;
-                    icon: CastState.here ? Icons.cast-connected : Icons.cast;
-                    label: CastState.here ? @tr("Playing on {}", CastState.device-name) : @tr("Play on a device");
+                    icon: CastState.active ? Icons.cast-connected : Icons.cast;
+                    label: CastState.active ? @tr("Playing on {}", CastState.device-name) : @tr("Play on a device");
                     key: KeyHints.cast;
-                    active: CastState.here;
+                    active: CastState.active;
+                    // While the file is made ready the button breathes, so it is plain that
+                    // something is going on.
+                    opacity: CastState.preparing ? 0.55 + 0.45 * (0.5 + 0.5 * Math.sin(Math.mod(animation-tick() / 1ms * 0.24, 360) * 1deg)) : 1;
                     clicked => {
                         if root.settings-open && root.settings-page == 4 {
                             root.settings-open = false;

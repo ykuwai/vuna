@@ -250,7 +250,9 @@ export component CastCard inherits Rectangle {
             }
         }
         Text {
-            text: CastState.preparing ? @tr("Getting ready to play on {}", CastState.device-name) : @tr("Playing on {}", CastState.device-name);
+            // While the file is made ready the line ends in dots that come and go.
+            property <int> dots: Math.mod(Math.floor(animation-tick() / 1ms / 400), 4);
+            text: CastState.preparing ? @tr("Getting ready to play on {}", CastState.device-name) + (self.dots == 1 ? "." : self.dots == 2 ? ".." : self.dots == 3 ? "..." : "") : @tr("Playing on {}", CastState.device-name);
             color: Theme.over-text;
             font-size: Theme.font-title;
             font-weight: 600;

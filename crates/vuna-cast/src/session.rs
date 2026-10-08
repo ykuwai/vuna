@@ -138,6 +138,9 @@ impl Receiver for SessionReceiver {
     fn set_mute(&mut self, muted: bool) -> Result<(), CastError> {
         self.inner_mut().set_mute(muted)
     }
+    fn set_rate(&mut self, rate: f64) -> Result<(), CastError> {
+        self.inner_mut().set_rate(rate)
+    }
     fn status(&self) -> RemoteStatus {
         self.inner().status()
     }

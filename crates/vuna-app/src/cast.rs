@@ -146,6 +146,8 @@ pub enum Intent {
     /// 0 to 1.
     Volume(f32),
     Mute(bool),
+    /// The playback speed (the device does it; the PC's player, paused, keeps the number).
+    Rate(f64),
     /// Nothing happens: the device has no such thing (speed, frame step).
     Ignore,
     /// Not about playing: the PC's player takes it as it is (a subtitle choice, the A-B repeat).
@@ -191,7 +193,8 @@ pub fn route(cmd: &PlayerCommand, status: &RemoteStatus, chapter_starts: &[f64])
         C::AdjustVolume(d) => Intent::Volume(unit(f64::from(status.volume) * 100.0 + d)),
         C::SetMute(m) => Intent::Mute(*m),
         C::ToggleMute => Intent::Mute(!status.muted),
-        C::FrameStep { .. } | C::SetSpeed(_) | C::StepSpeed { .. } => Intent::Ignore,
+        C::SetSpeed(s) => Intent::Rate(s.clamp(0.5, 2.0)),
+        C::FrameStep { .. } | C::StepSpeed { .. } => Intent::Ignore,
         _ => Intent::Pass,
     }
 }
@@ -345,6 +348,11 @@ impl Hook {
             Intent::Mute(m) => {
                 remote.mute(m);
                 Handled::Consumed
+            }
+            Intent::Rate(r) => {
+                remote.rate(r);
+                // The PC's player is paused; it keeps the number, so the bar shows it.
+                Handled::Local(PlayerCommand::SetSpeed(r))
             }
         }
     }

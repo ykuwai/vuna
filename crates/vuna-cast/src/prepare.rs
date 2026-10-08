@@ -79,6 +79,8 @@ pub struct VideoFacts {
     pub level: Option<i64>,
     pub width: Option<u32>,
     pub height: Option<u32>,
+    /// Frames come as two fields (a camera's 1080i, a TV recording).
+    pub interlaced: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -95,6 +97,8 @@ pub struct MediaFacts {
     pub duration: f64,
     pub video: Option<VideoFacts>,
     pub audio: Vec<AudioFacts>,
+    /// The whole file's average rate in bits a second, when the container says.
+    pub bit_rate: Option<u64>,
 }
 
 impl MediaFacts {
@@ -131,6 +135,7 @@ impl MediaFacts {
                 level: s.level,
                 width: s.width,
                 height: s.height,
+                interlaced: matches!(s.field_order.as_deref(), Some("tt" | "bb" | "tb" | "bt")),
             })
         });
         let audio = index
@@ -148,6 +153,10 @@ impl MediaFacts {
             duration: index.duration_secs,
             video,
             audio,
+            bit_rate: index.bit_rate.or_else(|| {
+                (index.duration_secs > 0.0)
+                    .then(|| (index.size_bytes as f64 * 8.0 / index.duration_secs) as u64)
+            }),
         }
     }
 }
@@ -584,8 +593,27 @@ pub enum Transcoding {
     Always,
 }
 
-/// What `decision` becomes when re-encoding is allowed by `mode`.
-pub fn with_transcoding(facts: &MediaFacts, decision: Decision, mode: Transcoding) -> Decision {
+/// A file that is playable but is too much for a Chromecast to play smoothly, however it is
+/// sent: more than 1080 lines on a model that is not known to take them, two fields to a frame,
+/// or so many bits a second that the Wi-Fi and the decoder drop frames (the picture goes stiff).
+fn too_heavy(facts: &MediaFacts, tier: Option<DeviceTier>) -> bool {
+    /// More than this, a second of it does not reach the device in time on the usual Wi-Fi.
+    const MAX_BITS: u64 = 20_000_000;
+    let Some(tier) = tier else { return false };
+    let Some(v) = &facts.video else { return false };
+    let big = v.width.is_some_and(|w| w > 1920) || v.height.is_some_and(|h| h > 1088);
+    let big = big && !matches!(tier, DeviceTier::Ultra | DeviceTier::Streamer);
+    big || v.interlaced || facts.bit_rate.is_some_and(|b| b > MAX_BITS)
+}
+
+/// What `decision` becomes when re-encoding is allowed by `mode`. `tier` is the Cast model (none
+/// for another kind of device).
+pub fn with_transcoding(
+    facts: &MediaFacts,
+    decision: Decision,
+    mode: Transcoding,
+    tier: Option<DeviceTier>,
+) -> Decision {
     let first_audio = facts.audio.first().map(|a| a.stream);
     match (&decision.action, mode) {
         (_, Transcoding::Never) => decision,
@@ -608,6 +636,22 @@ pub fn with_transcoding(facts: &MediaFacts, decision: Decision, mode: Transcodin
             }
         }
         (Action::Transcode { .. }, _) => decision,
+        (action, Transcoding::Needed)
+            if matches!(action, Action::Direct | Action::Remux { .. })
+                && too_heavy(facts, tier) =>
+        {
+            let audio_stream = match action {
+                Action::Remux { audio_stream } => *audio_stream,
+                _ => first_audio,
+            };
+            Decision {
+                action: Action::Transcode {
+                    video: true,
+                    audio_stream,
+                },
+                risks: Vec::new(),
+            }
+        }
         (action, Transcoding::Always) if facts.video.is_some() => {
             let audio_stream = match action {
                 Action::Remux { audio_stream } => *audio_stream,
@@ -850,7 +894,11 @@ pub fn prepare_with(
         Target::Cast(tier) => decide(&facts, *tier),
         Target::Dlna(profile) => decide_dlna(&facts, profile),
     };
-    let decision = with_transcoding(&facts, decision, mode);
+    let tier = match target {
+        Target::Cast(tier) => Some(*tier),
+        Target::Dlna(_) => None,
+    };
+    let decision = with_transcoding(&facts, decision, mode, tier);
     let content_type = content_type(&facts, &decision, path);
     match &decision.action {
         Action::Direct => Ok(Prepared {
@@ -908,6 +956,7 @@ mod tests {
             level: Some(41),
             width: Some(1920),
             height: Some(1080),
+            interlaced: false,
         }
     }
 
@@ -925,11 +974,67 @@ mod tests {
             duration: 10.0,
             video: v,
             audio: a,
+            bit_rate: None,
         }
     }
 
     fn action(f: &MediaFacts, tier: DeviceTier) -> Action {
         decide(f, tier).action
+    }
+
+    #[test]
+    fn a_playable_file_that_is_too_heavy_is_re_encoded_when_that_is_allowed() {
+        let ok = decide(
+            &facts(Container::Mp4, Some(video("h264")), vec![audio(1, "aac")]),
+            DeviceTier::Unknown,
+        );
+        let plain = facts(Container::Mp4, Some(video("h264")), vec![audio(1, "aac")]);
+        let same = with_transcoding(
+            &plain,
+            ok.clone(),
+            Transcoding::Needed,
+            Some(DeviceTier::Unknown),
+        );
+        assert_eq!(same.action, Action::Direct);
+        let mut big = plain.clone();
+        big.video.as_mut().unwrap().width = Some(3840);
+        big.video.as_mut().unwrap().height = Some(2160);
+        let d = with_transcoding(
+            &big,
+            ok.clone(),
+            Transcoding::Needed,
+            Some(DeviceTier::Unknown),
+        );
+        assert!(matches!(d.action, Action::Transcode { video: true, .. }));
+        // A model known to play 4K takes it as it is.
+        let d = with_transcoding(
+            &big,
+            ok.clone(),
+            Transcoding::Needed,
+            Some(DeviceTier::Ultra),
+        );
+        assert_eq!(d.action, Action::Direct);
+        let mut fast = plain.clone();
+        fast.bit_rate = Some(35_000_000);
+        let d = with_transcoding(
+            &fast,
+            ok.clone(),
+            Transcoding::Needed,
+            Some(DeviceTier::Ultra),
+        );
+        assert!(matches!(d.action, Action::Transcode { .. }));
+        let mut fields = plain;
+        fields.video.as_mut().unwrap().interlaced = true;
+        let d = with_transcoding(
+            &fields,
+            ok.clone(),
+            Transcoding::Needed,
+            Some(DeviceTier::Basic),
+        );
+        assert!(matches!(d.action, Action::Transcode { .. }));
+        // Never re-encodes, whatever the file is.
+        let d = with_transcoding(&fields, ok, Transcoding::Never, Some(DeviceTier::Basic));
+        assert_eq!(d.action, Action::Direct);
     }
 
     #[test]

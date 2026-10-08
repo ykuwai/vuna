@@ -255,6 +255,10 @@ impl App {
             device: device.clone(),
             file,
             start,
+            rate: self
+                .video_by_id(owner)
+                .map_or(1.0, |t| t.state.speed)
+                .clamp(0.5, 2.0),
             ffmpeg: ffmpeg_setting(),
             wake,
         }));
