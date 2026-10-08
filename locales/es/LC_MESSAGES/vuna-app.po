@@ -1987,7 +1987,7 @@ msgid "Play, save as a playlist or don't suggest"
 msgstr ""
 
 msgctxt "MixGrid"
-msgid "Videos sharing this word"
+msgid "See the whole mix list"
 msgstr ""
 
 msgctxt "MixResetButton"
