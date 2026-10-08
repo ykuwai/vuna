@@ -49,17 +49,24 @@ jobs:
       - name: Test
         run: cargo test --locked --workspace
 
-      - name: Build release
-        run: cargo build --locked --release -p vuna-app
-      - name: Package
+      - name: dylibbundler (macOS)
+        if: runner.os == 'macOS'
+        run: brew install dylibbundler
+      - name: Package (cargo xtask dist)
+        run: cargo xtask dist
+      - name: Show what is inside (macOS)
+        if: runner.os == 'macOS'
         run: |
-          mkdir -p dist
-          if [ "$RUNNER_OS" = "Windows" ]; then
-            cp target/release/vuna.exe vendor/libmpv/libmpv-2.dll dist/
-          else
-            cp target/release/vuna dist/
-          fi
+          otool -L dist/vuna.app/Contents/MacOS/vuna
+          ls -la dist/vuna.app/Contents/Frameworks | head -40
+          codesign -dv dist/vuna.app 2>&1 | head -5
       - uses: actions/upload-artifact@v7
+        if: runner.os != 'macOS'
         with:
           name: vuna-${{ runner.os }}
           path: dist
+      - uses: actions/upload-artifact@v7
+        if: runner.os == 'macOS'
+        with:
+          name: vuna-macOS
+          path: dist/vuna-macOS.zip

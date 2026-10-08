@@ -5197,10 +5197,6 @@ msgctxt "ControlBar"
 msgid "Playing on {}"
 msgstr "{}で再生中"
 
-msgctxt "ControlBar"
-msgid "Stop playing on the device"
-msgstr "キャストを止める"
-
 msgctxt "CastPage"
 msgid "Play on a device"
 msgstr "デバイスで再生"
