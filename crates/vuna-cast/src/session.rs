@@ -6,7 +6,9 @@
 use crate::cast::{CastReceiver, Timing};
 use crate::discovery::Device;
 use crate::dlna::{self, DlnaHints, DlnaInfo, DlnaProfile, DlnaReceiver, DlnaTiming};
-use crate::prepare::{self, Action, Decision, PrepareError, Prepared, Target, tier_from_model};
+use crate::prepare::{
+    self, Action, Decision, PrepareError, Prepared, Target, Transcoding, tier_from_model,
+};
 use crate::receiver::{
     CastError, MediaSpec, Receiver, ReceiverEvent, ReceiverKind, RemoteStatus, SubtitleSpec,
 };
@@ -41,8 +43,10 @@ pub struct SessionOptions {
     pub subtitle: bool,
     /// Close the media server when the device has not fetched anything after this long.
     pub first_request_timeout: Duration,
-    /// Stops the remux.
+    /// Stops the remux or the re-encode.
     pub cancel: CancelFlag,
+    /// How far a file may be re-encoded to make it playable on the device.
+    pub transcoding: Transcoding,
     /// Listen here instead of on the interface that reaches the device. Tests use loopback.
     pub bind: Option<IpAddr>,
     /// Answer only the device's own address (design 4.5). Turn it off for a renderer that
@@ -61,6 +65,7 @@ impl Default for SessionOptions {
             subtitle: true,
             first_request_timeout: Duration::from_secs(30),
             cancel: CancelFlag::new(),
+            transcoding: Transcoding::Never,
             bind: None,
             restrict_peer: true,
             dlna_profile: None,
@@ -205,7 +210,14 @@ impl CastSession {
             Some((_, profile)) => Target::Dlna(profile.clone()),
             None => Target::Cast(tier_from_model(device.model.as_deref())),
         };
-        let prepared = prepare::prepare_for(ffmpeg, file, &target, &options.cancel, progress)?;
+        let prepared = prepare::prepare_with(
+            ffmpeg,
+            file,
+            &target,
+            options.transcoding,
+            &options.cancel,
+            progress,
+        )?;
 
         let bind = match options.bind {
             Some(ip) => ip,
@@ -220,7 +232,10 @@ impl CastSession {
                 receiver: SessionReceiver::Cast(r),
                 server,
                 prepared: old,
-            }) if dlna.is_none() && r.id() == device.id && r.status().state != crate::receiver::PlayState::Disconnected => {
+            }) if dlna.is_none()
+                && r.id() == device.id
+                && r.status().state != crate::receiver::PlayState::Disconnected =>
+            {
                 // The old file is no longer served; its copy goes when `old` is dropped.
                 drop(server);
                 drop(old);
@@ -318,7 +333,10 @@ impl CastSession {
 
     /// The file was copied into an mp4 for this send.
     pub fn was_remuxed(&self) -> bool {
-        matches!(self.prepared.decision.action, Action::Remux { .. })
+        matches!(
+            self.prepared.decision.action,
+            Action::Remux { .. } | Action::Transcode { .. }
+        )
     }
 
     /// What happened on the device since the last call.

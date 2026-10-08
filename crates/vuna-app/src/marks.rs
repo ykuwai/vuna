@@ -124,7 +124,9 @@ pub fn format_exact_time(time: f64) -> String {
     if milli == 0 {
         whole
     } else {
-        format!("{whole}.{milli:03}").trim_end_matches('0').to_string()
+        format!("{whole}.{milli:03}")
+            .trim_end_matches('0')
+            .to_string()
     }
 }
 
@@ -150,7 +152,11 @@ pub fn format_field_time(time: f64, fps: f64) -> String {
 /// `1:23+12f`, `12f` alone for the frames of the first second). The frames are of a video of
 /// `fps` frames a second (30 when it is not known).
 pub fn parse_field_time(text: &str, fps: f64) -> Option<f64> {
-    let fps = if fps.is_finite() && fps > 0.0 { fps } else { 30.0 };
+    let fps = if fps.is_finite() && fps > 0.0 {
+        fps
+    } else {
+        30.0
+    };
     let trimmed = text.trim();
     let Some(body) = trimmed
         .strip_suffix('f')
@@ -163,21 +169,31 @@ pub fn parse_field_time(text: &str, fps: f64) -> Option<f64> {
     let body = body.trim_end();
     let digits_at = body
         .rfind(|c: char| !(c.is_ascii_digit() || ('\u{ff10}'..='\u{ff19}').contains(&c)))
-        .map_or(0, |i| i + body[i..].chars().next().map_or(1, char::len_utf8));
+        .map_or(0, |i| {
+            i + body[i..].chars().next().map_or(1, char::len_utf8)
+        });
     let (head, count) = body.split_at(digits_at);
     let frames = parse_time(count)?;
     if frames.fract() != 0.0 {
         return None;
     }
     let head = head.trim_end().trim_end_matches('+').trim_end();
-    let base = if head.is_empty() { 0.0 } else { parse_time(head)? };
+    let base = if head.is_empty() {
+        0.0
+    } else {
+        parse_time(head)?
+    };
     Some(base + frames / fps)
 }
 
 /// The field's text moved by one frame (`forward` or back) of a video of `fps` frames a second
 /// (30 when it is not known), kept inside `0..=duration` (no upper limit when it is 0).
 pub fn step_frame(text: &str, forward: bool, fps: f64, duration: f64) -> Option<String> {
-    let rate = if fps.is_finite() && fps > 0.0 { fps } else { 30.0 };
+    let rate = if fps.is_finite() && fps > 0.0 {
+        fps
+    } else {
+        30.0
+    };
     let frame = 1.0 / rate;
     let mut time = parse_field_time(text, fps)? + if forward { frame } else { -frame };
     if duration > 0.0 {
@@ -188,7 +204,10 @@ pub fn step_frame(text: &str, forward: bool, fps: f64, duration: f64) -> Option<
 
 /// The field's text moved by `delta` seconds (not below 0), or `None` when it does not read.
 pub fn step_time(text: &str, delta: f64, fps: f64) -> Option<String> {
-    Some(format_field_time((parse_field_time(text, fps)? + delta).max(0.0), fps))
+    Some(format_field_time(
+        (parse_field_time(text, fps)? + delta).max(0.0),
+        fps,
+    ))
 }
 
 /// Why a time cannot be given to a chapter or a favorite scene.
@@ -337,15 +356,33 @@ mod tests {
 
     #[test]
     fn steps_a_typed_time_by_a_frame() {
-        assert_eq!(step_frame("0:01", true, 25.0, 100.0).as_deref(), Some("0:01 1f"));
-        assert_eq!(step_frame("0:01 1f", false, 25.0, 100.0).as_deref(), Some("0:01"));
+        assert_eq!(
+            step_frame("0:01", true, 25.0, 100.0).as_deref(),
+            Some("0:01 1f")
+        );
+        assert_eq!(
+            step_frame("0:01 1f", false, 25.0, 100.0).as_deref(),
+            Some("0:01")
+        );
         // The frame after the last of a second is the next second.
-        assert_eq!(step_frame("0:01 24f", true, 25.0, 100.0).as_deref(), Some("0:02"));
+        assert_eq!(
+            step_frame("0:01 24f", true, 25.0, 100.0).as_deref(),
+            Some("0:02")
+        );
         // Not below the start, not past the last frame.
-        assert_eq!(step_frame("0:00", false, 25.0, 100.0).as_deref(), Some("0:00"));
-        assert_eq!(step_frame("1:40", true, 25.0, 100.0).as_deref(), Some("1:39 24f"));
+        assert_eq!(
+            step_frame("0:00", false, 25.0, 100.0).as_deref(),
+            Some("0:00")
+        );
+        assert_eq!(
+            step_frame("1:40", true, 25.0, 100.0).as_deref(),
+            Some("1:39 24f")
+        );
         // An unknown rate steps by a thirtieth and writes milliseconds.
-        assert_eq!(step_frame("0:01", true, 0.0, 0.0).as_deref(), Some("0:01.033"));
+        assert_eq!(
+            step_frame("0:01", true, 0.0, 0.0).as_deref(),
+            Some("0:01.033")
+        );
         assert_eq!(step_frame("abc", true, 25.0, 0.0), None);
     }
 

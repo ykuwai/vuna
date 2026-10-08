@@ -261,6 +261,9 @@ fn run(job: Job, rx: mpsc::Receiver<Cmd>, shared: Arc<Shared>, cancel: CancelFla
     let mut session: Option<CastSession> = None;
     let mut load = Some((job.file.clone(), job.start));
     let mut was_gamble = false;
+    // The file was re-encoded because the device refused it as it was: the second time is final.
+    let mut forced = false;
+    let mut playing: Option<PathBuf> = None;
     let mut last_wake = Instant::now();
     let mut last_seen = RemoteStatus::IDLE;
     loop {
@@ -271,8 +274,15 @@ fn run(job: Job, rx: mpsc::Receiver<Cmd>, shared: Arc<Shared>, cancel: CancelFla
             let previous = session.take();
             shared.set_phase(Phase::Preparing(0.0));
             wake();
+            // What the device cannot play is re-encoded to H.264 and AAC (the whole file is made
+            // before it is sent, and the bar shows how far it is).
             let options = SessionOptions {
                 cancel: cancel.clone(),
+                transcoding: if forced {
+                    vuna_cast::Transcoding::Always
+                } else {
+                    vuna_cast::Transcoding::Needed
+                },
                 ..SessionOptions::default()
             };
             let mut progress = {
@@ -306,9 +316,29 @@ fn run(job: Job, rx: mpsc::Receiver<Cmd>, shared: Arc<Shared>, cancel: CancelFla
                     &mut progress,
                 );
             }
+            // A file tried as it was (HEVC, VP9, a high level) and refused by the device is
+            // re-encoded and sent again.
+            if matches!(started, Err(SessionError::GambleFailed(_))) && !cancel.is_cancelled() {
+                tracing::info!("cast: the device refused it as it is, re-encoding");
+                let options = SessionOptions {
+                    transcoding: vuna_cast::Transcoding::Always,
+                    ..options
+                };
+                started = CastSession::start_after(
+                    None,
+                    &slot,
+                    &job.device,
+                    &file,
+                    start,
+                    &ffmpeg,
+                    &options,
+                    &mut progress,
+                );
+            }
             match started {
                 Ok(s) => {
                     was_gamble = s.decision().is_a_gamble();
+                    playing = Some(file.clone());
                     session = Some(s);
                     let mut snap = shared.snapshot.lock().unwrap();
                     snap.phase = Phase::Live;
@@ -349,7 +379,10 @@ fn run(job: Job, rx: mpsc::Receiver<Cmd>, shared: Arc<Shared>, cancel: CancelFla
                         end(Phase::Closed);
                         return;
                     }
-                    Cmd::Load { file, start } => load = Some((file, start)),
+                    Cmd::Load { file, start } => {
+                        forced = false;
+                        load = Some((file, start));
+                    }
                     cmd => {
                         if let Some(s) = session.as_mut() {
                             command(s, cmd);
@@ -370,6 +403,20 @@ fn run(job: Job, rx: mpsc::Receiver<Cmd>, shared: Arc<Shared>, cancel: CancelFla
                     return;
                 }
                 ReceiverEvent::Failed(e) => {
+                    // Tried as it was and refused after the load: once more, re-encoded, from
+                    // where it stopped.
+                    if was_gamble
+                        && !forced
+                        && e.is_media_problem()
+                        && let Some(file) = playing.clone()
+                    {
+                        tracing::info!(
+                            "cast: the device gave up on it as it is ({e}), re-encoding"
+                        );
+                        forced = true;
+                        load = Some((file, last_seen.position));
+                        break;
+                    }
                     tracing::info!("cast: the device gave up: {e}");
                     end(Phase::Failed(if was_gamble || e.is_media_problem() {
                         Note::MayNotPlay
@@ -386,6 +433,9 @@ fn run(job: Job, rx: mpsc::Receiver<Cmd>, shared: Arc<Shared>, cancel: CancelFla
                 }
                 ReceiverEvent::Loaded | ReceiverEvent::Finished | ReceiverEvent::Reconnected => {}
             }
+        }
+        if load.is_some() {
+            continue;
         }
         let status = s.receiver().status();
         if status.state == PlayState::Disconnected && !rejoin(s, &rx) {

@@ -289,8 +289,8 @@ impl App {
         // and bottom. (The platform has no hint for it, so it is put right after the fact.)
         if pip.target.is_none() {
             let size = ui.window().size();
-            let min_h = (f64::from(crate::pip::MIN_HEIGHT) * f64::from(ui.window().scale_factor()))
-                .round();
+            let min_h =
+                (f64::from(crate::pip::MIN_HEIGHT) * f64::from(ui.window().scale_factor())).round();
             let height = (f64::from(size.width) / pip.aspect).round().max(min_h);
             let width = (height * pip.aspect).round();
             if (f64::from(size.height) - height).abs() > 2.0 && width >= 1.0 {

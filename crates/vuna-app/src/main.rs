@@ -142,7 +142,10 @@ fn adopt_desktop_cursor() {
         let text = String::from_utf8(out.stdout).ok()?;
         Some(text.trim().trim_matches('\'').to_string()).filter(|t| !t.is_empty())
     }
-    for (var, key) in [("XCURSOR_SIZE", "cursor-size"), ("XCURSOR_THEME", "cursor-theme")] {
+    for (var, key) in [
+        ("XCURSOR_SIZE", "cursor-size"),
+        ("XCURSOR_THEME", "cursor-theme"),
+    ] {
         if std::env::var_os(var).is_none()
             && let Some(value) = gsetting(key)
         {
