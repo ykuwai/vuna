@@ -43,6 +43,10 @@ const LAUNCH_WAIT: Duration = Duration::from_secs(10);
 struct App {
     session_id: String,
     transport_id: String,
+    /// The app listens on the media channel: right after a launch it is listed before its page
+    /// has loaded, and a `LOAD` sent then is lost or refused. True when the device does not
+    /// list channels at all.
+    ready: bool,
 }
 
 struct State {
@@ -123,9 +127,13 @@ impl CastHandler {
                 if let (Some(session), Some(transport)) =
                     (app["sessionId"].as_str(), app["transportId"].as_str())
                 {
+                    let ready = app["namespaces"].as_array().is_none_or(|spaces| {
+                        spaces.iter().any(|n| n["name"].as_str() == Some(NS_MEDIA))
+                    });
                     st.app = Some(App {
                         session_id: session.into(),
                         transport_id: transport.into(),
+                        ready,
                     });
                 }
             }
@@ -377,6 +385,9 @@ impl CastReceiver {
             }
             self.wait_until(LAUNCH_WAIT, |st| st.app.is_some())
                 .map_err(|_| CastError::Launch("the app did not start in time".into()))?;
+            // Its page may still be loading: a `LOAD` now is the first send that fails while the
+            // second one, to the app that stayed up, works. Not ready in time is tried anyway.
+            let _ = self.wait_until(LAUNCH_WAIT, |st| st.app.as_ref().is_some_and(|a| a.ready));
         }
         let app = self.shared.lock().app.clone();
         if let Some(app) = app {
@@ -387,7 +398,19 @@ impl CastReceiver {
             )?;
             // A running session reports itself (the rejoin case); an empty answer is fine.
             match conn.request(NS_MEDIA, &app.transport_id, json!({"type": "GET_STATUS"})) {
-                Ok(_) | Err(CastError::Timeout) => {}
+                Ok(_) => {}
+                // An app that does not answer yet is connected to once more before going on.
+                Err(CastError::Timeout) => {
+                    conn.send(
+                        NS_CONNECTION,
+                        &app.transport_id,
+                        &json!({"type": "CONNECT", "connType": 0}),
+                    )?;
+                    match conn.request(NS_MEDIA, &app.transport_id, json!({"type": "GET_STATUS"})) {
+                        Ok(_) | Err(CastError::Timeout) => {}
+                        Err(e) => return Err(e),
+                    }
+                }
                 Err(e) => return Err(e),
             }
         } else {

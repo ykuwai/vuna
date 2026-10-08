@@ -196,7 +196,7 @@ export component CastConsent inherits ModalSheet {
             wrap: word-wrap;
         }
         Text {
-            text: @tr("The video is open to your home network only while it plays on the device. Only that device can see it.");
+            text: @tr("This computer sends the video to {} through your Wi-Fi network while it plays. Stopping the cast ends the transfer.", CastState.consent-name);
             color: Theme.text-muted;
             font-size: Theme.font-label;
             wrap: word-wrap;
@@ -255,7 +255,7 @@ export component CastCard inherits Rectangle {
             wrap: word-wrap;
         }
         Text {
-            text: @tr("The video is open to your home network until this stops.");
+            text: @tr("Sending this video to {} through your Wi-Fi network. Stopping the cast ends the transfer.", CastState.device-name);
             color: Theme.over-text-muted;
             font-size: Theme.font-label;
             horizontal-alignment: center;

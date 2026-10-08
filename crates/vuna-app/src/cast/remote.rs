@@ -215,6 +215,16 @@ fn coalesce(batch: Vec<Cmd>) -> Vec<Cmd> {
     out
 }
 
+/// A failed start that a second try may cure: the device did not answer in time, its app did
+/// not start, or it refused the load of a file that is not a gamble (a still-loading app).
+fn worth_a_second_try(e: &SessionError) -> bool {
+    use vuna_cast::CastError as C;
+    matches!(
+        e,
+        SessionError::Cast(C::Timeout | C::Launch(_) | C::Media(_))
+    )
+}
+
 /// How a send that did not start is put.
 pub(super) fn classify(e: &SessionError) -> Note {
     use vuna_cast::CastError as C;
@@ -255,8 +265,10 @@ fn run(job: Job, rx: mpsc::Receiver<Cmd>, shared: Arc<Shared>, cancel: CancelFla
     let mut last_seen = RemoteStatus::IDLE;
     loop {
         if let Some((file, start)) = load.take() {
-            // The slot is free again only when the old session is gone.
-            drop(session.take());
+            // The connection of the send that runs stays for the next file (no new launch of
+            // the app on the TV between two videos); the slot is free again when the old
+            // server is let go of inside `start_after`.
+            let previous = session.take();
             shared.set_phase(Phase::Preparing(0.0));
             wake();
             let options = SessionOptions {
@@ -270,7 +282,8 @@ fn run(job: Job, rx: mpsc::Receiver<Cmd>, shared: Arc<Shared>, cancel: CancelFla
                     wake();
                 }
             };
-            match CastSession::start(
+            let mut started = CastSession::start_after(
+                previous,
                 &slot,
                 &job.device,
                 &file,
@@ -278,7 +291,22 @@ fn run(job: Job, rx: mpsc::Receiver<Cmd>, shared: Arc<Shared>, cancel: CancelFla
                 &ffmpeg,
                 &options,
                 &mut progress,
-            ) {
+            );
+            // The first send to a device whose app was not running often fails while the
+            // second, to the app that stayed up, works: one more try, at once.
+            if started.as_ref().is_err_and(worth_a_second_try) && !cancel.is_cancelled() {
+                tracing::info!("cast: first try failed, trying once more");
+                started = CastSession::start(
+                    &slot,
+                    &job.device,
+                    &file,
+                    start,
+                    &ffmpeg,
+                    &options,
+                    &mut progress,
+                );
+            }
+            match started {
                 Ok(s) => {
                     was_gamble = s.decision().is_a_gamble();
                     session = Some(s);

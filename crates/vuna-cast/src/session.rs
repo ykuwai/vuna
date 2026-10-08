@@ -159,7 +159,27 @@ impl CastSession {
         options: &SessionOptions,
         progress: &mut dyn FnMut(f64),
     ) -> Result<CastSession, SessionError> {
-        if slot.is_busy() {
+        CastSession::start_after(None, slot, device, file, start, ffmpeg, options, progress)
+    }
+
+    /// [`CastSession::start`] for the next file of a send that is running: the connection to the
+    /// device stays, so a Google Cast app is not left and launched again between two videos (the
+    /// TV would show its start screen every time). Only the file and the server are replaced.
+    /// `previous` is closed in every case; a device of another kind than the one it was
+    /// connected to gets a new connection.
+    #[allow(clippy::too_many_arguments)]
+    pub fn start_after(
+        previous: Option<CastSession>,
+        slot: &SessionSlot,
+        device: &Device,
+        file: &Path,
+        start: f64,
+        ffmpeg: &Ffmpeg,
+        options: &SessionOptions,
+        progress: &mut dyn FnMut(f64),
+    ) -> Result<CastSession, SessionError> {
+        // The old server keeps the slot until it is let go of below, after the new file is ready.
+        if previous.is_none() && slot.is_busy() {
             return Err(ServeError::Busy.into());
         }
         let peer = device
@@ -194,13 +214,28 @@ impl CastSession {
         };
         check_bindable(bind)?;
 
-        let mut connection = match &dlna {
-            Some((info, profile)) => SessionReceiver::Dlna(DlnaReceiver::connect_with(
+        // The connection of the send that was running, when it is a Google Cast one to this device.
+        let kept = match previous {
+            Some(CastSession {
+                receiver: SessionReceiver::Cast(r),
+                server,
+                prepared: old,
+            }) if dlna.is_none() && r.id() == device.id && r.status().state != crate::receiver::PlayState::Disconnected => {
+                // The old file is no longer served; its copy goes when `old` is dropped.
+                drop(server);
+                drop(old);
+                Some(SessionReceiver::Cast(r))
+            }
+            _ => None,
+        };
+        let mut connection = match (kept, &dlna) {
+            (Some(kept), _) => kept,
+            (None, Some((info, profile))) => SessionReceiver::Dlna(DlnaReceiver::connect_with(
                 info,
                 profile.clone(),
                 options.dlna_timing.unwrap_or_default(),
             )?),
-            None => SessionReceiver::Cast(CastReceiver::connect_with(
+            (None, None) => SessionReceiver::Cast(CastReceiver::connect_with(
                 &device.id,
                 &device.name,
                 std::net::SocketAddr::new(peer, device.port),

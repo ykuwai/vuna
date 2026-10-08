@@ -320,8 +320,10 @@ pub fn decide(facts: &MediaFacts, tier: DeviceTier) -> Decision {
     let (chosen, needs_other_audio) = choose_audio(facts, audio_ok, &mut blockers, &mut risks);
 
     let video_codec = facts.video.as_ref().map(|v| v.codec.as_str());
+    // A transport stream (recorders, camcorders) is copied into an mp4: the Default Media
+    // Receiver plays MPEG-TS only as HLS, not as one file.
     let direct_container = match &facts.container {
-        Container::Mp4 | Container::MpegTs => true,
+        Container::Mp4 => true,
         Container::WebM => {
             video_codec.is_none_or(|c| matches!(c, "vp8" | "vp9" | "av1"))
                 && facts
@@ -330,7 +332,7 @@ pub fn decide(facts: &MediaFacts, tier: DeviceTier) -> Decision {
                     .all(|a| matches!(a.codec.as_str(), "opus" | "vorbis"))
         }
         Container::AudioFile(_) => facts.video.is_none(),
-        Container::Matroska | Container::Other(_) => false,
+        Container::MpegTs | Container::Matroska | Container::Other(_) => false,
     };
     let remux_needed = !direct_container || needs_other_audio;
     conclude(facts, blockers, risks, remux_needed, chosen)
@@ -956,6 +958,15 @@ mod tests {
             !line.contains("hvc1") && line.matches("-map").count() == 1,
             "{line}"
         );
+    }
+
+    #[test]
+    fn a_transport_stream_is_copied_into_an_mp4_for_a_chromecast() {
+        let d = decide(
+            &facts(Container::MpegTs, Some(video("h264")), vec![audio(1, "aac")]),
+            DeviceTier::Unknown,
+        );
+        assert!(matches!(d.action, Action::Remux { .. }), "{d:?}");
     }
 
     fn dlna(f: &MediaFacts) -> Decision {

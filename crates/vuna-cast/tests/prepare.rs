@@ -401,6 +401,42 @@ fn a_whole_send_of_an_mkv_with_a_subtitle_reaches_the_fake_device_intact() {
 }
 
 #[test]
+fn the_next_file_goes_over_the_same_connection_without_a_new_launch() {
+    let Some(ff) = ffmpeg() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let Some(a) = clip(&ff, dir.path(), "a.mp4", &h264(), &[&["-c", "aac"]]) else {
+        return;
+    };
+    let Some(b) = clip(&ff, dir.path(), "b.mp4", &h264(), &[&["-c", "aac"]]) else {
+        return;
+    };
+    let fake = FakeCast::start();
+    let slot = SessionSlot::new();
+    let dev = device(&fake, Some("Chromecast"));
+    let first = CastSession::start(&slot, &dev, &a, 0.0, &ff, &options(), &mut |_| {}).unwrap();
+    let second = CastSession::start_after(
+        Some(first),
+        &slot,
+        &dev,
+        &b,
+        0.0,
+        &ff,
+        &options(),
+        &mut |_| {},
+    )
+    .unwrap();
+    let log = fake.log();
+    let count = |f: &dyn Fn(&FakeEvent) -> bool| log.iter().filter(|e| f(e)).count();
+    assert_eq!(count(&|e| matches!(e, FakeEvent::Load { .. })), 2);
+    assert_eq!(count(&|e| matches!(e, FakeEvent::Connected)), 1, "{log:?}");
+    assert_eq!(count(&|e| matches!(e, FakeEvent::Launched(_))), 1, "{log:?}");
+    assert_eq!(count(&|e| matches!(e, FakeEvent::StopApp)), 0, "{log:?}");
+    assert!(slot.is_busy());
+    second.close();
+    assert!(!slot.is_busy());
+}
+
+#[test]
 fn a_refused_hevc_is_reported_as_a_failed_gamble_and_a_refused_h264_as_a_plain_media_error() {
     let Some(ff) = ffmpeg() else { return };
     let dir = tempfile::tempdir().unwrap();
