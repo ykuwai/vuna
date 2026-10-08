@@ -24,6 +24,7 @@ const OBSERVED: &[(&str, Format)] = &[
     ("duration", Format::Double),
     ("pause", Format::Flag),
     ("speed", Format::Double),
+    ("container-fps", Format::Double),
     ("volume", Format::Double),
     ("mute", Format::Flag),
     ("sub-visibility", Format::Flag),

@@ -215,8 +215,29 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     let a = app.clone();
     let mark_edit = ui.global::<MarkEdit>();
     mark_edit.on_set_time(move |list, id, text| a.borrow_mut().set_mark_time(list, &id, &text));
-    mark_edit.on_step_time(|text, seconds| {
-        crate::marks::step_time(&text, f64::from(seconds)).map_or(text, slint::SharedString::from)
+    // Moving the time in the field also moves the picture there, paused, so the edit can be
+    // judged by eye.
+    let a = app.clone();
+    mark_edit.on_step_time(move |text, seconds| {
+        let fps = a.borrow().video_state().fps;
+        let stepped = crate::marks::step_time(&text, f64::from(seconds), fps);
+        show_time(&a, stepped, text)
+    });
+    let a = app.clone();
+    mark_edit.on_step_frame(move |text, forward| {
+        let (fps, duration) = {
+            let app = a.borrow();
+            let state = app.video_state();
+            (state.fps, state.duration())
+        };
+        let stepped = crate::marks::step_frame(&text, forward, fps, duration);
+        show_time(&a, stepped, text)
+    });
+    let a = app.clone();
+    mark_edit.on_show_time(move |text| {
+        let fps = a.borrow().video_state().fps;
+        let parsed = crate::marks::parse_field_time(&text, fps).map(|_| text.to_string());
+        show_time(&a, parsed, text);
     });
     on!(app, ui.on_detect_scenes, |a| a.detect_scenes());
     on!(app, ui.on_panel_marks_view_changed, |a| a.sync());
@@ -692,4 +713,23 @@ mod tests {
         });
         assert_eq!(toggled.get(), 1);
     }
+}
+
+/// Seeks the player in front to the time `field` holds (paused) and returns it as the text
+/// the field shows; `fallback` stays when the field did not read.
+fn show_time(
+    app: &Rc<RefCell<App>>,
+    field: Option<String>,
+    fallback: slint::SharedString,
+) -> slint::SharedString {
+    let Some(text) = field else {
+        return fallback;
+    };
+    let fps = app.borrow().video_state().fps;
+    if let Some(time) = crate::marks::parse_field_time(&text, fps) {
+        let app = app.borrow();
+        app.video_apply(PlayerCommand::Pause);
+        app.seek_to(SeekTarget::Absolute(time));
+    }
+    text.into()
 }

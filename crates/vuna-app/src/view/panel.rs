@@ -209,6 +209,7 @@ pub(super) fn sync_side_panel(app: &App, ui: &AppWindow) {
 /// The row of chapter `i` of the list: it can be renamed, deleted and moved when it is the
 /// user's own, and has a slot for the chapter's start frame.
 fn chapter_item(
+    fps: f64,
     m: &Marker,
     label: &str,
     i: usize,
@@ -225,7 +226,7 @@ fn chapter_item(
         .into(),
         title: label.into(),
         detail: Clock(m.time).to_string().into(),
-        time_edit: marks::format_time(m.time).into(),
+        time_edit: marks::format_field_time(m.time, fps).into(),
         current: Some(i) == playing_at,
         editable: m.editable(),
         removable: m.bookmark.is_some() && i > 0,
@@ -341,7 +342,7 @@ pub(crate) fn mark_rows(m: &Marks<'_>, favorite_word: &str) -> Vec<PanelItem> {
                     let frame = frames.get(i).cloned().flatten();
                     PanelItem {
                         depth,
-                        ..chapter_item(&markers[i], &m.labels[i], i, playing_at, frame)
+                        ..chapter_item(st.fps, &markers[i], &m.labels[i], i, playing_at, frame)
                     }
                 }
                 MarkKind::Favorite => {
@@ -355,7 +356,7 @@ pub(crate) fn mark_rows(m: &Marks<'_>, favorite_word: &str) -> Vec<PanelItem> {
                         )
                         .into(),
                         detail: Clock(f.time).to_string().into(),
-                        time_edit: marks::format_time(f.time).into(),
+                        time_edit: marks::format_field_time(f.time, st.fps).into(),
                         current: Some(i) == playing_favorite,
                         favorite: true,
                         editable: true,
