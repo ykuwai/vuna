@@ -11,6 +11,20 @@ import { TransportPill } from "transport.slint";
 import { PipState } from "pip.slint";
 import { CastState } from "cast.slint";
 
+// What of the control bar fits (see `ControlBar.make-plan`).
+struct BarPlan {
+    vol: bool,
+    subs: bool,
+    chapters: bool,
+    upnext: bool,
+    cast: bool,
+    pip: bool,
+    autoplay: bool,
+    chapter: bool,
+    chapter-room: length,
+    slider: bool,
+}
+
 export component ControlBar inherits Rectangle {
     in property <bool> controls-visible: true;
     in property <bool> paused: true;
@@ -88,36 +102,59 @@ export component ControlBar inherits Rectangle {
 
     // What fits, worked out from the widths the parts really have (the time's text, the buttons
     // that are there at all) and not from fixed widths of the bar: what does not fit is left out,
-    // the least needed first, so the right end (settings, full screen) is never cut. Each `fN` is
-    // the room left after the part before it took its share.
+    // the least needed first, so the right end (settings, full screen) is never cut. The room
+    // left after each part is worked out in one function, one step after the other (a chain of
+    // properties that each name the one before would grow without end when Slint expands it).
     property <length> gap: Theme.gap-m;
-    property <length> avail: root.width - 24px;
     property <bool> time-shown: !root.compact || root.width >= 300px;
     property <length> time-w: root.time-shown ? time-measure.preferred-width + 32px : 0px;
     property <length> right-core: root.compact ? 0px : 104px + (root.slideshow-running ? 48px : 0px);
     property <length> core: transport.preferred-width + 48px + root.time-w + root.right-core + (root.compact ? 2 : 4) * root.gap;
-    property <length> f0: root.avail - root.core;
-    property <bool> vol-shown: root.f0 >= 0px;
-    property <length> f1: root.vol-shown ? root.f0 : root.f0 + 48px + root.gap;
-    property <bool> subs-shown: root.has-subtitles && !root.compact && root.f1 >= 48px;
-    property <length> f2: root.f1 - (root.subs-shown ? 48px : 0px);
-    property <bool> chapters-shown: !root.compact && root.f2 >= 48px;
-    property <length> f3: root.f2 - (root.chapters-shown ? 48px : 0px);
-    property <bool> upnext-shown: !root.compact && root.f3 >= 48px;
-    property <length> f4: root.f3 - (root.upnext-shown ? 48px : 0px);
-    property <bool> cast-shown: CastState.enabled && (CastState.has-devices || CastState.active) && !root.compact && root.f4 >= 48px;
-    property <length> f5: root.f4 - (root.cast-shown ? 48px : 0px);
+    property <BarPlan> plan: root.make-plan(root.width - 24px - root.core, root.has-subtitles, CastState.enabled && (CastState.has-devices || CastState.active), root.compact, root.chapter-title != "", root.gap);
+    property <bool> vol-shown: root.plan.vol;
+    property <bool> subs-shown: root.plan.subs;
+    property <bool> chapters-shown: root.plan.chapters;
+    property <bool> upnext-shown: root.plan.upnext;
     // (Not while a device plays the video: the small window has nothing to show then.)
-    property <bool> pip-shown: !root.compact && !CastState.active && root.f5 >= 48px;
-    property <length> f6: root.f5 - (root.pip-shown ? 48px : 0px);
-    property <bool> autoplay-shown: !root.compact && root.f6 >= 52px;
-    property <length> f7: root.f6 - (root.autoplay-shown ? 52px : 0px);
-    // The chapter's name next to the time takes what is left, at most 280px, from 80px up.
-    property <length> chapter-room: min(root.f7 - 60px, 280px);
-    property <bool> chapter-shown: root.chapter-title != "" && !root.compact && root.chapter-room >= 80px;
-    property <length> f8: root.f7 - (root.chapter-shown ? root.chapter-room + 60px : 0px);
-    // The volume slider (80px) opens over what is still free.
-    property <bool> slider-ok: root.f8 >= 80px;
+    property <bool> cast-shown: root.plan.cast;
+    property <bool> pip-shown: root.plan.pip && !CastState.active;
+    property <bool> autoplay-shown: root.plan.autoplay;
+    property <length> chapter-room: root.plan.chapter-room;
+    property <bool> chapter-shown: root.plan.chapter;
+    property <bool> slider-ok: root.plan.slider;
+    pure function make-plan(free: length, has-subs: bool, has-cast: bool, compact: bool, has-chapter: bool, gap: length) -> BarPlan {
+        let vol = free >= 0px;
+        let f1 = vol ? free : free + 48px + gap;
+        let subs = has-subs && !compact && f1 >= 48px;
+        let f2 = f1 - (subs ? 48px : 0px);
+        let chapters = !compact && f2 >= 48px;
+        let f3 = f2 - (chapters ? 48px : 0px);
+        let upnext = !compact && f3 >= 48px;
+        let f4 = f3 - (upnext ? 48px : 0px);
+        let cast = has-cast && !compact && f4 >= 48px;
+        let f5 = f4 - (cast ? 48px : 0px);
+        let pip = !compact && f5 >= 48px;
+        let f6 = f5 - (pip ? 48px : 0px);
+        let autoplay = !compact && f6 >= 52px;
+        let f7 = f6 - (autoplay ? 52px : 0px);
+        // The chapter's name next to the time takes what is left, at most 280px, from 80px up.
+        let room = min(f7 - 60px, 280px);
+        let chapter = has-chapter && !compact && room >= 80px;
+        let f8 = f7 - (chapter ? room + 60px : 0px);
+        return {
+            vol: vol,
+            subs: subs,
+            chapters: chapters,
+            upnext: upnext,
+            cast: cast,
+            pip: pip,
+            autoplay: autoplay,
+            chapter: chapter,
+            chapter-room: room,
+            // The volume slider (80px) opens over what is still free.
+            slider: f8 >= 80px,
+        };
+    }
     // Measures the time's text, which is as long as the video is (1:05 / 2:03:40).
     time-measure := Text {
         visible: false;
