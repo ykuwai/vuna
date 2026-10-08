@@ -22,8 +22,17 @@ jobs:
         shell: bash
     env:
       GITHUB_TOKEN: ${{ github.token }}
+      # The Slint code of this UI is large: no debug information keeps the compiler within the
+      # memory of a small runner.
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_INCREMENTAL: "0"
     steps:
       - uses: actions/checkout@v7
+      - name: Swap (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo fallocate -l 8G /swapfile && sudo chmod 600 /swapfile && sudo mkswap /swapfile && sudo swapon /swapfile
+          free -h
       - name: Install Rust (from rust-toolchain.toml)
         run: rustup toolchain install && rustc --version
       - uses: Swatinem/rust-cache@v2
