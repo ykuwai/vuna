@@ -587,6 +587,8 @@ export component Preferences inherits ModalSheet {
     callback toggle-tidy-folders;
     in property <bool> photo-names: false;
     callback toggle-photo-names;
+    in property <bool> video-zoom: true;
+    callback toggle-video-zoom;
     in property <int> mix-dismissed;          // how many words were dismissed from Home's mix list suggestions
     callback reset-mix-dismissed;
     in property <bool> photo-in-tab: false;
@@ -1086,6 +1088,17 @@ export component Preferences inherits ModalSheet {
                             }
 
                             if Features.video-edit: Divider { }
+
+                            ToggleRow {
+                                heading: @tr("Zoom a video with the mouse wheel");
+                                note: @tr("Scroll over a video to zoom in on the point under the pointer, and drag to move the picture. Scrolling back out to the whole picture, or opening another video, resets it.");
+                                on: root.video-zoom;
+                                toggled => {
+                                    root.toggle-video-zoom();
+                                }
+                            }
+
+                            Divider { }
 
                             ToggleRow {
                                 heading: @tr("Play on a device");

@@ -23,6 +23,9 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     } else {
         a.apply(PlayerCommand::TogglePause)
     });
+    on!(app, v.on_wheel, |a, delta, x, y, w, h| a
+        .video_wheel(delta, x, y, w, h));
+    on!(app, v.on_pan, |a, dx, dy, w, h| a.video_pan(dx, dy, w, h));
     on!(app, v.on_previous, |a| if page(a) {
         a.overlay_video_previous()
     } else {

@@ -5298,6 +5298,14 @@ msgid "Preparing the video for {} ({}%)"
 msgstr "{}に送る動画を用意しています（{}%）"
 
 msgctxt "Preferences"
+msgid "Zoom a video with the mouse wheel"
+msgstr "マウスホイールで動画を拡大する"
+
+msgctxt "Preferences"
+msgid "Scroll over a video to zoom in on the point under the pointer, and drag to move the picture. Scrolling back out to the whole picture, or opening another video, resets it."
+msgstr "動画の上でホイールを回すと、ポインターの下の点を中心に拡大します。拡大したままドラッグすると、映像を動かせます。ホイールで全体まで戻すか、別の動画を開くと、もとに戻ります。"
+
+msgctxt "Preferences"
 msgid "Play on a device"
 msgstr "デバイスで再生"
 

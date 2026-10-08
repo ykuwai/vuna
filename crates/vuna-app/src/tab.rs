@@ -110,6 +110,8 @@ pub struct Tab {
     pub failure: Option<(PathBuf, crate::failure::Kind)>,
     /// A device plays this video: the commands for the player go to it (see `cast`).
     pub cast: crate::cast::Hook,
+    /// How the picture is zoomed (the wheel, see `App::video_wheel`): the zoom and the move of it.
+    pub view_zoom: std::cell::Cell<(f64, f64, f64)>,
 }
 
 impl Drop for Tab {
@@ -303,6 +305,7 @@ impl Tab {
             photo: None,
             failure: None,
             cast: Default::default(),
+            view_zoom: std::cell::Cell::new((1.0, 0.0, 0.0)),
         }
     }
 

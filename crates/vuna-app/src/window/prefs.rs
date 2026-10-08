@@ -119,6 +119,11 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>, shared: &Rc<Shared>) 
     ui.set_mix_dismissed_count(prefs.borrow().mix_dismissed.len() as i32);
     on!(app, ui.on_reset_mix_dismissed, |a| a.reset_mix_dismissed());
     ui.set_photo_names(prefs.borrow().photo_names);
+    ui.set_video_zoom(!prefs.borrow().video_zoom_off);
+    on!(app, ui.on_toggle_video_zoom, |a| {
+        let on = !a.video_zoom_enabled();
+        a.set_video_zoom_enabled(on);
+    });
     on!(app, ui.on_toggle_photo_names, |a| {
         let on = !a.photo_names();
         a.set_photo_names(on);

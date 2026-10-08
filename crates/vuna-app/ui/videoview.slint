@@ -17,6 +17,8 @@ import { CastCard, CastState } from "cast.slint";
 export global VideoView {
     // The video of a page layer is being played (its picture is drawn once mpv has one).
     in property <bool> live;
+    // The picture is zoomed in (the wheel, see `App::video_wheel`): a drag moves it.
+    in-out property <bool> zoomed;
     // mpv has a picture of it: the poster is put away.
     in property <bool> has-frame;
     // The picture of the page layer's video. A tab's picture is the window's `video-frame`.
@@ -78,6 +80,10 @@ export global VideoView {
 
 export global VideoActions {
     callback toggle-pause;
+    // The wheel over the picture (its turn, the pointer's place, the room it is in) and a drag of
+    // a zoomed picture (how far, the room).
+    callback wheel(float, length, length, length, length);
+    callback pan(length, length, length, length);
     callback previous;
     callback next;
     callback toggle-mute;

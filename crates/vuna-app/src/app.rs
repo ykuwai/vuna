@@ -54,6 +54,7 @@ pub(crate) mod tilefocus;
 mod upnext;
 mod video_layer;
 pub(crate) mod video_session;
+mod videozoom;
 mod viewer_video;
 
 pub use drop::DropEvent;

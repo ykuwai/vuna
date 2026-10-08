@@ -474,6 +474,10 @@ component PhotoView inherits Rectangle {
                     }
                     if self.swiping {
                         root.follow(tx);
+                    } else if PhotoState.video && VideoView.zoomed && self.dragged {
+                        VideoActions.pan(self.mouse-x - self.last-x, self.mouse-y - self.last-y, self.width, self.height);
+                        self.last-x = self.mouse-x;
+                        self.last-y = self.mouse-y;
                     } else if PhotoState.can-pan {
                         PhotoState.drag(self.mouse-x - self.last-x, self.mouse-y - self.last-y);
                         self.last-x = self.mouse-x;
@@ -493,6 +497,8 @@ component PhotoView inherits Rectangle {
                         root.follow(root.swipe-raw + e.delta-x);
                         scroll-end.restart();
                     }
+                } else if PhotoState.video && VideoView.live {
+                    VideoActions.wheel(e.delta-y / 1px, self.mouse-x, self.mouse-y, self.width, self.height);
                 } else {
                     PhotoState.wheel(e.delta-y / 1px, self.mouse-x, self.mouse-y, e.modifiers.control);
                 }

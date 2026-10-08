@@ -68,6 +68,8 @@ pub struct Prefs {
     /// Photo cards show their file names under the picture. Off, a name appears over the bottom
     /// of a photo only while the pointer is on it.
     pub photo_names: bool,
+    /// Settings, Playback: the mouse wheel does not zoom a video (off, the default, it does).
+    pub video_zoom_off: bool,
     /// Settings, "How photos open": a plain click on a photo opens it in a tab (off, the
     /// default, it floats over the page in front).
     pub photo_in_tab: bool,

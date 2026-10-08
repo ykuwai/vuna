@@ -320,6 +320,8 @@ impl App {
             }
             tab.last_saved = Instant::now();
             tab.mpv_path = Some(r.path.clone());
+            // The player puts its zoom back at every load; so does what the window knows of it.
+            tab.view_zoom.set((1.0, 0.0, 0.0));
             // mpv's speed belongs to the player, not the file: every open sets the folder's
             // speed, or normal speed, so one folder's speed never leaks into another (D-044).
             tab.apply(PlayerCommand::SetSpeed(r.speed.unwrap_or(1.0)));

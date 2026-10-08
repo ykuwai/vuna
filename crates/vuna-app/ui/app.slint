@@ -199,6 +199,9 @@ export component AppWindow inherits Window {
     in-out property <bool> video-in-tab: false;
     callback set-video-in-tab <=> prefs.set-video-in-tab;
     callback toggle-photo-names <=> prefs.toggle-photo-names;
+    // Settings, Playback: the wheel zooms the picture of a video.
+    in-out property <bool> video-zoom: true;
+    callback toggle-video-zoom <=> prefs.toggle-video-zoom;
     // Settings: words dismissed from Home's mix list suggestions, and bringing them back.
     in-out property <int> mix-dismissed-count;
     callback reset-mix-dismissed <=> prefs.reset-mix-dismissed;
@@ -658,11 +661,33 @@ export component AppWindow inherits Window {
             property <length> press-x;
             property <length> press-y;
             property <bool> dragging;
+            property <length> pan-x;
+            property <length> pan-y;
             moved => {
                 if root.pip && self.pressed && !self.dragging && (abs(self.mouse-x - self.press-x) > 4px || abs(self.mouse-y - self.press-y) > 4px) {
                     self.dragging = true;
                     root.window-drag();
                 }
+                // A zoomed picture is moved by dragging it (and a drag is no click).
+                if !root.pip && root.has-media && VideoView.zoomed && self.pressed {
+                    if !self.dragging && (abs(self.mouse-x - self.press-x) > 4px || abs(self.mouse-y - self.press-y) > 4px) {
+                        self.dragging = true;
+                        self.pan-x = self.mouse-x;
+                        self.pan-y = self.mouse-y;
+                    } else if self.dragging {
+                        VideoActions.pan(self.mouse-x - self.pan-x, self.mouse-y - self.pan-y, self.width, self.height);
+                        self.pan-x = self.mouse-x;
+                        self.pan-y = self.mouse-y;
+                    }
+                }
+            }
+            // The wheel zooms the picture (Settings, Playback, can turn that off).
+            scroll-event(e) => {
+                if root.has-media && !root.pip && Math.abs(e.delta-y) > 0px {
+                    VideoActions.wheel(e.delta-y / 1px, self.mouse-x, self.mouse-y, self.width, self.height);
+                    return accept;
+                }
+                reject
             }
             pointer-event(e) => {
                 if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
@@ -1633,6 +1658,7 @@ export component AppWindow inherits Window {
         tidy-folders: root.tidy-folders;
         mix-dismissed: root.mix-dismissed-count;
         photo-names: root.photo-names;
+        video-zoom: root.video-zoom;
         photo-in-tab: root.photo-in-tab;
         video-in-tab: root.video-in-tab;
         mcp-enabled: root.mcp-enabled;
