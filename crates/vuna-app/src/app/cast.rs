@@ -71,6 +71,9 @@ enum End {
     VideoGone,
 }
 
+/// How long the search at the start goes on when nothing is found.
+const PROBE_FOR: Duration = Duration::from_secs(5);
+
 impl App {
     pub fn cast_enabled(&self) -> bool {
         !self.prefs.borrow().cast_off
@@ -502,6 +505,14 @@ impl App {
             s.set_device_id(id.into());
         }
         s.set_search_failed(self.cast.search_failed);
+        if self
+            .cast
+            .finder
+            .as_ref()
+            .is_some_and(|f| !f.devices().is_empty())
+        {
+            s.set_has_devices(true);
+        }
         let (devices, search) = match &self.cast.finder {
             Some(f) => (
                 cast::rows(f.devices()),
@@ -541,4 +552,33 @@ fn ffmpeg_setting() -> Option<PathBuf> {
     let value: serde_json::Value = serde_json::from_str(&text).ok()?;
     let path = value.get("ffmpeg")?.as_str()?.trim();
     (!path.is_empty()).then(|| PathBuf::from(path))
+}
+
+/// Once, at the start: looks for devices for a few seconds, and tells every window whether the
+/// play on a device button has anything to offer. The search ends there (it is not kept to
+/// watch for devices coming and going: the list asks again when it is opened).
+pub fn probe_devices_at_start(enabled: bool) {
+    if !enabled {
+        return;
+    }
+    std::thread::spawn(|| {
+        let Ok(mut finder) = Finder::start() else {
+            return;
+        };
+        let began = std::time::Instant::now();
+        while began.elapsed() < PROBE_FOR {
+            finder.poll();
+            if !finder.devices().is_empty() {
+                break;
+            }
+            std::thread::sleep(Duration::from_millis(150));
+        }
+        let found = !finder.devices().is_empty();
+        drop(finder);
+        if found {
+            let _ = slint::invoke_from_event_loop(|| {
+                crate::windows::each_ui(|ui| ui.global::<CastState>().set_has_devices(true));
+            });
+        }
+    });
 }

@@ -4,7 +4,7 @@ mod actions;
 mod audio;
 mod autoplay;
 mod bookmarks;
-mod cast;
+pub(crate) mod cast;
 mod chrome;
 mod devices;
 mod dragout;

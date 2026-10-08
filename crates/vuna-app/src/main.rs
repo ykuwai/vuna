@@ -213,6 +213,8 @@ fn main() -> Result<(), slint::PlatformError> {
     audio_memory::init(prefs.volume, prefs.muted);
     let shared = Rc::new(windows::Shared::new(prefs, library));
     windows::init(shared.clone());
+    // The play-on-a-device button shows only when there is a device (D-216).
+    app::cast::probe_devices_at_start(!shared.prefs.borrow().cast_off);
     // Light or dark and the zoom, before the first window shows.
     appearance::init(shared.prefs.borrow().theme);
     zoom::init(shared.prefs.borrow().zoom);
