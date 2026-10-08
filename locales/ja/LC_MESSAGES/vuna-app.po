@@ -5344,3 +5344,19 @@ msgstr "キューに{}本"
 msgctxt "SidePanel"
 msgid "Clear the queue"
 msgstr "キューを空にする"
+msgctxt "AppSidebar"
+msgid "Mix lists"
+msgstr "ミックスリスト"
+
+msgctxt "AppSidebar"
+msgid "More"
+msgstr "その他"
+
+msgctxt "AppSidebar"
+msgid "Show less"
+msgstr "表示を減らす"
+
+msgctxt "AppSidebar"
+msgid "Show {} more"
+msgstr "さらに {} 件を表示"
+

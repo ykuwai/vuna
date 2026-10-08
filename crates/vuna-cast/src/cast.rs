@@ -612,7 +612,17 @@ impl Receiver for CastReceiver {
     }
 
     fn stop(&mut self) -> Result<(), CastError> {
-        let _ = self.media_command("STOP", json!({}));
+        // Neither answer is waited for: the app is closed on the device whatever it says, and
+        // the window must not hang on a device that is slow to reply.
+        if let Ok((transport, session)) = self.media_target()
+            && let Ok(conn) = self.live()
+        {
+            let _ = conn.fire(
+                NS_MEDIA,
+                &transport,
+                json!({"type": "STOP", "mediaSessionId": session}),
+            );
+        }
         let session = self
             .shared
             .lock()
@@ -620,7 +630,7 @@ impl Receiver for CastReceiver {
             .as_ref()
             .map(|a| a.session_id.clone());
         if let (Some(session), Ok(conn)) = (session, self.live()) {
-            let _ = conn.request(
+            let _ = conn.fire(
                 NS_RECEIVER,
                 RECEIVER_ID,
                 json!({"type": "STOP", "sessionId": session}),
@@ -644,23 +654,21 @@ impl Receiver for CastReceiver {
 
     fn set_volume(&mut self, level: f32) -> Result<(), CastError> {
         let level = level.clamp(0.0, 1.0);
-        let reply = self.live()?.request(
+        self.live()?.fire(
             NS_RECEIVER,
             RECEIVER_ID,
             json!({"type": "SET_VOLUME", "volume": {"level": level}}),
         )?;
-        check_reply(&reply)?;
         self.shared.lock().volume = level;
         Ok(())
     }
 
     fn set_mute(&mut self, muted: bool) -> Result<(), CastError> {
-        let reply = self.live()?.request(
+        self.live()?.fire(
             NS_RECEIVER,
             RECEIVER_ID,
             json!({"type": "SET_VOLUME", "volume": {"muted": muted}}),
         )?;
-        check_reply(&reply)?;
         self.shared.lock().muted = muted;
         Ok(())
     }

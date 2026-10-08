@@ -5137,3 +5137,19 @@ msgstr ""
 msgctxt "WaitingPill"
 msgid "Press a key"
 msgstr ""
+msgctxt "AppSidebar"
+msgid "Mix lists"
+msgstr "Listas mixtas"
+
+msgctxt "AppSidebar"
+msgid "More"
+msgstr "Más"
+
+msgctxt "AppSidebar"
+msgid "Show less"
+msgstr "Mostrar menos"
+
+msgctxt "AppSidebar"
+msgid "Show {} more"
+msgstr "Mostrar {} más"
+

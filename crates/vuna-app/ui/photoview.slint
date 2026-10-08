@@ -747,8 +747,10 @@ component PhotoView inherits Rectangle {
 
     // ---- the overlay's buttons: close at the top left, open in a tab at the top right, and the
     // photo's own tools beside it ----
+    // (A viewer that is a page of the tab's history has no close button: Back is the way out,
+    // and two ways with different results only confuse.)
     close-button := RoundIconButton {
-        visible: root.overlay-mode && !PipState.active && (root.chrome || self.opacity > 0);
+        visible: root.overlay-mode && !PhotoState.overlay-layer && !PipState.active && (root.chrome || self.opacity > 0);
         x: 16px;
         y: 16px;
         size: 44px;
