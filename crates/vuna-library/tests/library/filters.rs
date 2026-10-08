@@ -282,6 +282,11 @@ fn search_filtered_narrows_before_it_counts_and_reads_file_sizes() {
     std::fs::create_dir_all(root.join("sub")).unwrap();
     // As the library records and resolves them (macOS' temp folder lies behind a link).
     let root = std::fs::canonicalize(&root).unwrap();
+    // (Without the `\\?\` Windows puts in front of it.)
+    let root = match root.to_string_lossy().strip_prefix(r"\\?\") {
+        Some(plain) => PathBuf::from(plain),
+        None => root,
+    };
     // 30 videos whose names match; every third is long. Sizes grow with the number.
     for n in 0..30u128 {
         let path = if n % 2 == 0 {
