@@ -538,7 +538,9 @@ mod tests {
     #[test]
     fn what_a_device_has_no_use_for_is_dropped_and_the_rest_passes() {
         let s = status(PlayState::Playing, 1.0);
-        assert_eq!(route(&C::SetSpeed(2.0), &s, &[]), Intent::Ignore);
+        // The speed is the device's to change (Chromecast), within what it takes.
+        assert_eq!(route(&C::SetSpeed(1.5), &s, &[]), Intent::Rate(1.5));
+        assert_eq!(route(&C::SetSpeed(4.0), &s, &[]), Intent::Rate(2.0));
         assert_eq!(
             route(&C::StepSpeed { faster: true }, &s, &[]),
             Intent::Ignore
