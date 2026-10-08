@@ -32,9 +32,10 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           # The runner has 7 GB and a 3 GB swap file; compiling the UI wants about 10 GB.
+          df -h / /mnt
           sudo swapoff -a
           sudo rm -f /swapfile
-          sudo fallocate -l 16G /mnt/vuna-swap
+          sudo fallocate -l 9G /mnt/vuna-swap
           sudo chmod 600 /mnt/vuna-swap
           sudo mkswap /mnt/vuna-swap
           sudo swapon /mnt/vuna-swap
@@ -75,7 +76,7 @@ jobs:
         # The tests of vuna-app need about 10 GB to compile (the Slint code is 40 MB of Rust): only
         # the Mac runner, whose compiler holds less of it, builds them; the rest is run locally on
         # Linux before a push.
-        run: cargo test --locked --jobs 1 --workspace ${{ runner.os != 'macOS' && '--exclude vuna-app' || '' }}
+        run: cargo test --locked --no-fail-fast --jobs 1 --workspace ${{ runner.os != 'macOS' && '--exclude vuna-app' || '' }}
 
       - name: dylibbundler (macOS)
         if: runner.os == 'macOS'
