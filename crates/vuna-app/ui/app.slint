@@ -1611,7 +1611,7 @@ export component AppWindow inherits Window {
 
     // ---- a video is open to the network and its card is not in sight ----
     CastBadge {
-        visible: CastState.active && !root.pip && !(CastState.here && root.has-media && !root.photo-mode);
+        visible: CastState.active && !root.pip && !PhotoState.overlay && !(CastState.here && root.has-media && !root.photo-mode);
         x: root.width - self.width - 20px;
         y: root.height - self.height - 16px;
     }

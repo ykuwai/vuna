@@ -252,10 +252,11 @@ component PhotoView inherits Rectangle {
     property <length> click-pw;
     property <length> click-ph;
 
-    // The left (-1) and right (1) 30% of the picture's room; 0 in the middle.
+    // The left (-1) and right (1) 30% of the picture's room; 0 in the middle. A video has no
+    // edges: a click anywhere on it pauses, and the chevrons are not shown.
     pure function zone-of(x: length) -> int {
         // The small picture in picture window has no edges to turn the page by.
-        return PipState.active ? 0 : x < root.width * 0.3 ? -1 : x > root.width * 0.7 ? 1 : 0;
+        return PipState.active || PhotoState.video ? 0 : x < root.width * 0.3 ? -1 : x > root.width * 0.7 ? 1 : 0;
     }
     // The point is on the picture (px, py, pw, ph) and not on the black around it. A click is
     // placed on the picture as it was at the first click of a double click: a first click in an

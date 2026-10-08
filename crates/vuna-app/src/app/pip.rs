@@ -49,6 +49,8 @@ pub(super) struct Pip {
     awake: Option<Awake>,
     /// Since when there has been no video in front.
     lost: Option<Instant>,
+    /// The video's shape (width over height): the window follows it, so there are no black bars.
+    aspect: f64,
 }
 
 /// What waits for the window manager.
@@ -172,6 +174,7 @@ impl App {
             asked: 1,
             awake: None,
             lost: None,
+            aspect: aspect.clamp(0.2, 5.0),
         });
         crate::refocus::state_change_requested(self.window, &ui);
         self.poke();
@@ -280,6 +283,19 @@ impl App {
             } else {
                 pip.asked += 1;
                 apply(&ui, target);
+            }
+        }
+        // The window keeps the video's shape as it is resized: no bars at its sides or its top
+        // and bottom. (The platform has no hint for it, so it is put right after the fact.)
+        if pip.target.is_none() {
+            let size = ui.window().size();
+            let min_h = (f64::from(crate::pip::MIN_HEIGHT) * f64::from(ui.window().scale_factor()))
+                .round();
+            let height = (f64::from(size.width) / pip.aspect).round().max(min_h);
+            let width = (height * pip.aspect).round();
+            if (f64::from(size.height) - height).abs() > 2.0 && width >= 1.0 {
+                ui.window()
+                    .set_size(PhysicalSize::new(width as u32, height as u32));
             }
         }
         match (playing, pip.awake.is_some()) {
