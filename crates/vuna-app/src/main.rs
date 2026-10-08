@@ -127,6 +127,31 @@ fn init_logging(to_stderr: bool) {
     }
 }
 
+/// Linux: winit draws the pointer at 24 pixels in the theme named by `XCURSOR_SIZE` and
+/// `XCURSOR_THEME`, and does not read the desktop's own setting (GNOME keeps it in gsettings), so
+/// a pointer made larger there stayed small over vuna alone. Takes the setting for what the
+/// environment leaves unset. Runs before any thread is started.
+#[cfg(target_os = "linux")]
+fn adopt_desktop_cursor() {
+    fn gsetting(key: &str) -> Option<String> {
+        let out = std::process::Command::new("gsettings")
+            .args(["get", "org.gnome.desktop.interface", key])
+            .output()
+            .ok()
+            .filter(|o| o.status.success())?;
+        let text = String::from_utf8(out.stdout).ok()?;
+        Some(text.trim().trim_matches('\'').to_string()).filter(|t| !t.is_empty())
+    }
+    for (var, key) in [("XCURSOR_SIZE", "cursor-size"), ("XCURSOR_THEME", "cursor-theme")] {
+        if std::env::var_os(var).is_none()
+            && let Some(value) = gsetting(key)
+        {
+            // SAFETY: called first in `main`, before the UI or any worker thread exists.
+            unsafe { std::env::set_var(var, value) };
+        }
+    }
+}
+
 fn main() -> Result<(), slint::PlatformError> {
     // Before anything else (logging to stdout, single-instance forwarding): `vuna mcp`.
     if std::env::args_os().nth(1).is_some_and(|a| a == "mcp") {
@@ -147,6 +172,9 @@ fn main() -> Result<(), slint::PlatformError> {
 
     // macOS: the menu bar is ours (`menubar`), not the backend's default one.
     menubar::prepare();
+
+    #[cfg(target_os = "linux")]
+    adopt_desktop_cursor();
 
     // Pin the winit backend: the video underlay and window-event hooks rely on it.
     slint::BackendSelector::new()
