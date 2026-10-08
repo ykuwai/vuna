@@ -3191,6 +3191,14 @@ msgid "Short (1 s)"
 msgstr ""
 
 msgctxt "Preferences"
+msgid "Zoom a video with the mouse wheel"
+msgstr "Ampliar un video con la rueda del ratón"
+
+msgctxt "Preferences"
+msgid "Scroll over a video to zoom in on the point under the pointer, and drag to move the picture. Scrolling back out to the whole picture, or opening another video, resets it."
+msgstr "Con la rueda sobre un video se amplía el punto bajo el puntero, y al arrastrar se mueve la imagen. Volver a la imagen completa o abrir otro video lo restablece."
+
+msgctxt "Preferences"
 msgid "Show file names under photos and videos"
 msgstr ""
 
