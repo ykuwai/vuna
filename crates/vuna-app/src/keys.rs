@@ -380,6 +380,8 @@ fn perform(app: &mut App, action: Action) {
                 app.photo_copy();
             }
         }
+        // On a video in the viewer the next item comes from the queue first, as for Shift+N.
+        A::PhotoNext if app.overlay_video_live() => next_video(app),
         A::PhotoNext => app.photo_step(1),
         A::PhotoPrev => app.photo_step(-1),
         A::PhotoFirst => app.photo_edge(false),

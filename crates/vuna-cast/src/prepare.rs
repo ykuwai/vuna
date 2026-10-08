@@ -625,15 +625,27 @@ pub fn with_transcoding(facts: &MediaFacts, decision: Decision, mode: Transcodin
     }
 }
 
+/// A computer with this many processor threads or fewer re-encodes in the light way (see
+/// [`transcode_args`]): a file is made before it is sent, and on a small machine the usual way
+/// would take longer than the video plays.
+const LIGHT_THREADS: usize = 4;
+
+fn is_light_machine() -> bool {
+    std::thread::available_parallelism().is_ok_and(|n| n.get() <= LIGHT_THREADS)
+}
+
 /// The ffmpeg arguments of a re-encode into `dst`: H.264 High 4.1 in 8 bit 4:2:0 up to 1080
 /// wide (interlaced frames are deinterlaced) when `video`, else the video as it is, and AAC
-/// stereo unless the audio is AAC or MP3 already.
+/// stereo unless the audio is AAC or MP3 already. `light` makes it about twice as fast for a
+/// weaker machine: the fastest x264 preset, at most 1280 wide, a larger file (the network has
+/// room for it).
 pub fn transcode_args(
     src: &Path,
     dst: &Path,
     facts: &MediaFacts,
     video: bool,
     audio_stream: Option<usize>,
+    light: bool,
 ) -> Vec<OsString> {
     let mut args: Vec<OsString> = [
         "-hide_banner",
@@ -666,9 +678,9 @@ pub fn transcode_args(
                     "-c:v",
                     "libx264",
                     "-preset",
-                    "veryfast",
+                    if light { "ultrafast" } else { "veryfast" },
                     "-crf",
-                    "21",
+                    if light { "24" } else { "21" },
                     "-profile:v",
                     "high",
                     "-level:v",
@@ -676,7 +688,11 @@ pub fn transcode_args(
                     "-pix_fmt",
                     "yuv420p",
                     "-vf",
-                    "yadif=deint=interlaced,scale=w='min(1920,iw)':h=-2",
+                    if light {
+                        "yadif=deint=interlaced,scale=w='min(1280,iw)':h=-2"
+                    } else {
+                        "yadif=deint=interlaced,scale=w='min(1920,iw)':h=-2"
+                    },
                     "-maxrate",
                     "14M",
                     "-bufsize",
@@ -730,7 +746,14 @@ pub fn transcode(
         .tempfile()
         .map_err(|e| PrepareError::Ffmpeg(format!("no temporary file: {e}")))?;
     let mut cmd = command(&ffmpeg.ffmpeg);
-    cmd.args(transcode_args(src, file.path(), facts, video, audio_stream));
+    cmd.args(transcode_args(
+        src,
+        file.path(),
+        facts,
+        video,
+        audio_stream,
+        is_light_machine(),
+    ));
     let total = facts.duration;
     run_ffmpeg(&mut cmd, cancel, &mut |secs| {
         if total > 0.0 {

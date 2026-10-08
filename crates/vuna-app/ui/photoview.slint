@@ -214,6 +214,9 @@ component PhotoView inherits Rectangle {
     // The pointer is over the arrows or the bar (it keeps them up).
     out property <bool> hovered: bar-ta.has-hover || video-controls.hovered || VideoView.settings-open || close-button.hovered || tab-button.hovered || edit-pill.hovered || interval-menu.hovered || tools.hovered;
     callback focus-keys;
+    // A click on a video that is live: the window decides between a pause and the double click
+    // (the same as on a video tab).
+    callback video-clicked;
     // Right click on the viewer, in window coordinates.
     callback menu(length, length);
 
@@ -496,7 +499,9 @@ component PhotoView inherits Rectangle {
                 accept
             }
             double-clicked => {
-                if self.last-on-picture && self.before-on-picture {
+                // A video's double click is the window's (video-clicked): full screen, or the
+                // small window back.
+                if !PhotoState.video && self.last-on-picture && self.before-on-picture {
                     PhotoState.double-clicked(self.mouse-x, self.mouse-y);
                 }
             }
@@ -524,7 +529,7 @@ component PhotoView inherits Rectangle {
                     if edge != 0 {
                         PhotoState.edge-click(edge, self.last-on-picture);
                     } else if PhotoState.video && VideoView.live {
-                        VideoActions.toggle-pause();
+                        root.video-clicked();
                     }
                 }
             }
@@ -1081,6 +1086,7 @@ export component PhotoViewer inherits Rectangle {
     in property <bool> live: true;
     out property <bool> hovered: stage.hovered;
     callback focus-keys <=> stage.focus-keys;
+    callback video-clicked <=> stage.video-clicked;
     callback menu <=> stage.menu;
 
     // The overlay fades in and out as a whole, the picture growing a little as it comes.

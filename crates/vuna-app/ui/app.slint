@@ -709,6 +709,9 @@ export component AppWindow inherits Window {
             root.menu-over-video = true;
             root.menu-request("photo", 0, 0, x, y);
         }
+        video-clicked => {
+            root.video-clicked();
+        }
         focus-keys => {
             keys.focus();
         }
@@ -1414,6 +1417,9 @@ export component AppWindow inherits Window {
                 root.menu-over-video = true;
                 root.menu-request("photo", 0, 0, x, y);
             }
+        }
+        video-clicked => {
+            root.video-clicked();
         }
         focus-keys => {
             keys.focus();

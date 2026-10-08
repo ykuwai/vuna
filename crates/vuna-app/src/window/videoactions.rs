@@ -28,11 +28,8 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
     } else {
         a.press_previous()
     });
-    on!(app, v.on_next, |a| if page(a) {
-        a.photo_step(1)
-    } else {
-        a.open_sibling(1);
-    });
+    // The queue first, on a video in a layer too, as the key does.
+    on!(app, v.on_next, |a| crate::keys::next_video(a));
     on_ref!(app, v.on_toggle_mute, |a| if page(a) {
         a.overlay_video_mute()
     } else {
