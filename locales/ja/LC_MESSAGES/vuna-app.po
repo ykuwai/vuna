@@ -1389,6 +1389,10 @@ msgid "New tab"
 msgstr "新しいタブ"
 
 msgctxt "TitleBar"
+msgid "Home"
+msgstr "ホーム"
+
+msgctxt "TitleBar"
 msgid "Back"
 msgstr "戻る"
 

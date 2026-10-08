@@ -87,7 +87,9 @@ pub(super) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
                 return;
             }
             app.last_click = None;
-            app.apply(PlayerCommand::TogglePause);
+            // The video in front: a tab's, or the one in the viewer over the page (applied to
+            // the tab behind it, the pause would show its icon and change nothing).
+            app.video_apply(PlayerCommand::TogglePause);
             app.poke();
         });
     });

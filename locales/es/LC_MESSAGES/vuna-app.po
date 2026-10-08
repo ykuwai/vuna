@@ -4967,6 +4967,10 @@ msgid "App settings"
 msgstr ""
 
 msgctxt "TitleBar"
+msgid "Home"
+msgstr "Inicio"
+
+msgctxt "TitleBar"
 msgid "Back"
 msgstr ""
 
