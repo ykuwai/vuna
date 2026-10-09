@@ -1,5 +1,8 @@
 use super::*;
-use vuna_library::{DuplicateKind, FileCopy, Trasher};
+use vuna_library::{DuplicateKind, FileCopy};
+// Only the Linux trash test calls through the trait.
+#[cfg(target_os = "linux")]
+use vuna_library::Trasher;
 
 fn copy(path: &str, size: u64) -> FileCopy {
     FileCopy {

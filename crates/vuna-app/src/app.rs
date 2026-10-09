@@ -6,6 +6,7 @@ mod autoplay;
 mod bookmarks;
 mod cast;
 mod chrome;
+pub(crate) use chrome::chrome_fullscreen;
 mod devices;
 mod dragout;
 mod drop;
@@ -169,6 +170,9 @@ pub struct App {
     pub(crate) key_edit: shortcuts::KeyEdit,
     /// When a key last switched full screen: the pointer reports that follow are the window's.
     fullscreen_key_at: Option<Instant>,
+    /// macOS: when this window asked the OS for its own full screen Space (for `f`, the menu...),
+    /// None when it is in the Space for another reason (the green button) or not in it.
+    fullscreen_requested_at: Option<Instant>,
     pub(crate) pointer_inside: bool,
     /// Pointer activity that counts for the cursor in full screen: a move past a few pixels, a
     /// click or the wheel. Keys never touch it, so they cannot bring the cursor back.
@@ -407,6 +411,7 @@ impl App {
             end_ring_seq: 0,
             key_edit: Default::default(),
             fullscreen_key_at: None,
+            fullscreen_requested_at: None,
             pointer_inside: false,
             pointer_woke: Instant::now() - CONTROLS_TIMEOUT,
             pointer_anchor: None,

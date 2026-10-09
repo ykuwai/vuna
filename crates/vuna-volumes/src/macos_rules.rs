@@ -21,6 +21,16 @@ pub(crate) fn should_display(
     local && browsable && (removable || ejectable || !internal)
 }
 
+/// Whether a DiskArbitration description (`kDADiskDescriptionDeviceProtocolKey` and
+/// `kDADiskDescriptionDeviceModelKey`) is that of a disk image (DMG, sparse image, the
+/// CoreSimulator and Xcode runtime images) rather than a physical device. The kernel presents them
+/// as a removable, ejectable, non-internal device with protocol "Virtual Interface" and model
+/// "Disk Image", so the `NSURL` flags alone cannot tell them from a USB stick.
+pub(crate) fn is_disk_image(protocol: Option<&str>, model: Option<&str>) -> bool {
+    let is = |v: Option<&str>, want: &str| v.is_some_and(|v| v.trim().eq_ignore_ascii_case(want));
+    is(protocol, "Virtual Interface") || is(model, "Disk Image")
+}
+
 /// Whether the Eject button is offered.
 pub(crate) fn can_eject(removable: bool, ejectable: bool) -> bool {
     removable || ejectable
@@ -105,6 +115,29 @@ mod tests {
             !should_display(true, false, true, true, false),
             "hidden volume such as Recovery"
         );
+    }
+
+    #[test]
+    fn disk_image_rule() {
+        // DMG as macOS reports it: removable and ejectable, not internal, so the flags pass.
+        assert!(should_display(true, true, true, true, false));
+        assert!(is_disk_image(Some("Virtual Interface"), Some("Disk Image")));
+        assert!(is_disk_image(Some("Virtual Interface"), None));
+        assert!(is_disk_image(None, Some("Disk Image")));
+        // Physical USB SSD, SD card reader, Thunderbolt drive, internal SSD.
+        assert!(!is_disk_image(Some("USB"), Some("Portable SSD T7")));
+        assert!(!is_disk_image(Some("USB"), Some("Storage Device")));
+        assert!(!is_disk_image(
+            Some("Secure Digital"),
+            Some("SD Card Reader")
+        ));
+        assert!(!is_disk_image(Some("PCI-Express"), Some("Thunderbolt SSD")));
+        assert!(!is_disk_image(
+            Some("Apple Fabric"),
+            Some("APPLE SSD AP0512Z")
+        ));
+        // Unknown description: keep the volume rather than hide a real drive.
+        assert!(!is_disk_image(None, None));
     }
 
     #[test]

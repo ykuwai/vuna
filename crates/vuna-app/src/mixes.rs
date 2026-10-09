@@ -314,7 +314,7 @@ mod tests {
             2,
             p.to_string_lossy()
                 .bytes()
-                .fold(7u128, |h, b| h * 131 + b as u128),
+                .fold(7u128, |h, b| h.wrapping_mul(131).wrapping_add(b as u128)),
         ))
     }
 

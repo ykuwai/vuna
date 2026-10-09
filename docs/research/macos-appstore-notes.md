@@ -8,7 +8,10 @@ has run on a Mac. Nothing below was run on a Mac.
 
 ### Window lifecycle
 
-- vuna draws its own title bar (`no-frame: true`), so there are no native traffic lights. The
+- On macOS vuna keeps the OS frame (`native-frame`; titlebar transparent, full-size content view,
+  title hidden) so the native traffic lights sit over vuna's own tab strip, which leaves 72px for
+  them. Elsewhere vuna draws its own title bar (`no-frame: true`). The green button's full screen
+  Space keeps the tabs; `f` (`fullscreen_step`) hides only the chrome inside such a Space. The
   close button, Cmd+W on the last tab and "Close Window" all go through `windows::close`. [V]
 - Closing the last window keeps the app alive on macOS only (`windows::LAST_WINDOW`). On Linux and
   Windows it quits, as before. The choice is one pure function (`decide_close`) with the policy

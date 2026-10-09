@@ -66,12 +66,86 @@ pub fn run() -> Result<()> {
             .with_context(|| format!("copying {} to {}", src.display(), dest.display()))?;
     }
 
+    #[cfg(target_os = "macos")]
+    macos_bundle(&root, &dist)?;
+
     println!("{}", dist.display());
     for (_, name) in &files {
         let size = fs::metadata(dist.join(name))?.len();
         println!("  {name:<14} {}", util::human_size(size));
     }
     println!("total {}", util::human_size(total));
+    Ok(())
+}
+
+/// macOS: `dist/vuna.app`, so the Dock, Finder and Launchpad show vuna's icon and name (a bare
+/// binary has neither). The binary inside is a copy of `dist/vuna`; the icon is made from
+/// `assets/logo/vuna-1024.png` with `sips` and `iconutil`, which ship with macOS.
+#[cfg(target_os = "macos")]
+fn macos_bundle(root: &Path, dist: &Path) -> Result<()> {
+    let app = dist.join("vuna.app/Contents");
+    fs::create_dir_all(app.join("MacOS"))?;
+    fs::create_dir_all(app.join("Resources"))?;
+    fs::copy(dist.join("vuna"), app.join("MacOS/vuna"))
+        .context("copying the binary into vuna.app")?;
+
+    let logo = root.join("assets/logo/vuna-1024.png");
+    let iconset = dist.join("vuna.iconset");
+    fs::create_dir_all(&iconset)?;
+    for (size, name) in [
+        (16, "icon_16x16"),
+        (32, "icon_16x16@2x"),
+        (32, "icon_32x32"),
+        (64, "icon_32x32@2x"),
+        (128, "icon_128x128"),
+        (256, "icon_128x128@2x"),
+        (256, "icon_256x256"),
+        (512, "icon_256x256@2x"),
+        (512, "icon_512x512"),
+        (1024, "icon_512x512@2x"),
+    ] {
+        util::run(
+            Command::new("sips")
+                .args(["-z", &size.to_string(), &size.to_string()])
+                .arg(&logo)
+                .arg("--out")
+                .arg(iconset.join(format!("{name}.png")))
+                .stdout(std::process::Stdio::null()),
+        )?;
+    }
+    util::run(
+        Command::new("iconutil")
+            .args(["-c", "icns"])
+            .arg(&iconset)
+            .arg("-o")
+            .arg(app.join("Resources/vuna.icns")),
+    )?;
+    fs::remove_dir_all(&iconset)?;
+
+    let plist = format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleName</key><string>vuna</string>
+	<key>CFBundleDisplayName</key><string>vuna</string>
+	<key>CFBundleIdentifier</key><string>io.github.ykuwai.vuna</string>
+	<key>CFBundleExecutable</key><string>vuna</string>
+	<key>CFBundleIconFile</key><string>vuna</string>
+	<key>CFBundlePackageType</key><string>APPL</string>
+	<key>CFBundleShortVersionString</key><string>{}</string>
+	<key>CFBundleVersion</key><string>{}</string>
+	<key>LSMinimumSystemVersion</key><string>11.0</string>
+	<key>NSHighResolutionCapable</key><true/>
+	<key>LSApplicationCategoryType</key><string>public.app-category.video</string>
+</dict>
+</plist>
+"#,
+        env!("CARGO_PKG_VERSION"),
+        env!("CARGO_PKG_VERSION")
+    );
+    fs::write(app.join("Info.plist"), plist)?;
+    println!("  vuna.app       (macOS bundle)");
     Ok(())
 }
 

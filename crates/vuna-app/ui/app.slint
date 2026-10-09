@@ -74,8 +74,9 @@ export component AppWindow inherits Window {
     title: root.media-title == "" ? "vuna" : root.media-title + " — vuna";
     icon: Icons.logo;
     background: Theme.video;
-    // vuna draws its own title bar (D-014).
-    no-frame: true;
+    // vuna draws its own title bar (D-014). On macOS the OS frame stays for its traffic lights
+    // and the bar is drawn under a transparent title bar (see `native-frame`).
+    no-frame: !root.native-frame;
     // The window can't be made smaller than this on screen, whatever the zoom: at 300% the
     // logical minimum is smaller, so the window stays within a laptop screen.
     min-width: root.pip ? 240px : min(480px, 640px * 100 / root.zoom-percent);
@@ -235,6 +236,10 @@ export component AppWindow inherits Window {
     in property <string> app-version;
     /// Linux uses narrower caption cells with smaller glyphs; Windows and macOS the wide ones.
     in property <bool> narrow-caption;
+    /// macOS: the OS draws the window buttons and the resizing; the bar leaves room for them.
+    in property <bool> native-frame;
+    /// The OS has the window in its own full screen Space (the traffic lights are hidden).
+    in property <bool> os-fullscreen;
     callback palette-closed;
     callback add-suggested(int);
     callback dismiss-intro;
@@ -1261,6 +1266,8 @@ export component AppWindow inherits Window {
         title: root.media-title == "" ? "vuna" : root.media-title;
         maximized: root.is-maximized;
         narrow-caption: root.narrow-caption;
+        native-frame: root.native-frame;
+        lights-w: root.native-frame && !root.os-fullscreen ? 72px : 0px;
         // Always a solid bar, like a browser's tab strip; only full screen hides it.
         tabs: root.tab-items;
         tab-count: root.tab-count;
@@ -1383,7 +1390,7 @@ export component AppWindow inherits Window {
         }
     }
 
-    if !root.chrome-hidden && !root.is-maximized && !TabDrag.resize-locked: ResizeBorders {
+    if !root.native-frame && !root.chrome-hidden && !root.is-maximized && !TabDrag.resize-locked: ResizeBorders {
         caption-w: titlebar.caption-w;
         caption-h: titlebar.strip-h;
         resize(d) => {

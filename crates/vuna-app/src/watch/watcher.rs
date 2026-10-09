@@ -187,6 +187,7 @@ impl Watcher {
 
     /// How many folders (or roots, on backends that watch a tree at once) hold a watch.
     #[cfg(test)]
+    #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     pub fn watching(&self) -> usize {
         self.shared.watching.load(Ordering::Acquire)
     }

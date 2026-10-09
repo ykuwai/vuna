@@ -10,9 +10,22 @@ impl App {
             return;
         }
         let ui = self.ui();
-        let fs = !ui.window().is_fullscreen();
-        ui.window().set_fullscreen(fs);
-        ui.set_fullscreen(fs);
+        let os_fs = ui.window().is_fullscreen();
+        let entered_here = self.fullscreen_requested_at.is_some();
+        match fullscreen_step(cfg!(target_os = "macos"), os_fs, entered_here) {
+            FullscreenStep::Enter => {
+                ui.window().set_fullscreen(true);
+                ui.set_fullscreen(true);
+                self.fullscreen_requested_at = Some(Instant::now());
+            }
+            FullscreenStep::Leave => {
+                ui.window().set_fullscreen(false);
+                ui.set_fullscreen(false);
+                self.fullscreen_requested_at = None;
+            }
+            // macOS, in a Space the user entered with the green button: only the chrome goes.
+            FullscreenStep::ToggleChrome => ui.set_fullscreen(!ui.get_fullscreen()),
+        }
         crate::refocus::state_change_requested(self.window, &ui);
         if self.input == Input::Keyboard {
             self.fullscreen_key_at = Some(Instant::now());
@@ -135,7 +148,21 @@ impl App {
     pub fn update_controls(&mut self) {
         self.pip_tick();
         let ui = self.ui();
-        let fullscreen = ui.window().is_fullscreen();
+        let os_fs = ui.window().is_fullscreen();
+        ui.set_os_fullscreen(os_fs);
+        let fullscreen = if cfg!(target_os = "macos") {
+            // The Space comes and goes with an animation: right after asking for it the window
+            // does not report it yet. Chrome stays hidden only inside a Space.
+            let entering = self
+                .fullscreen_requested_at
+                .is_some_and(|t| t.elapsed() < Duration::from_secs(3));
+            if !os_fs && !entering {
+                self.fullscreen_requested_at = None;
+            }
+            (os_fs || entering) && ui.get_fullscreen()
+        } else {
+            os_fs
+        };
         ui.set_fullscreen(fullscreen);
         ui.set_is_maximized(ui.window().is_maximized());
         // A photo is never paused: its controls go after a moment like a playing video's.
@@ -298,5 +325,60 @@ mod tests {
         assert!(!moved_past_slop(Some((10.0, 10.0)), (10.0, 10.0)));
         assert!(!moved_past_slop(Some((10.0, 10.0)), (11.0, 12.0)));
         assert!(moved_past_slop(Some((10.0, 10.0)), (14.0, 10.0)));
+    }
+}
+
+/// What `toggle_fullscreen` does to the window.
+#[derive(Debug, PartialEq, Eq)]
+pub(crate) enum FullscreenStep {
+    Enter,
+    Leave,
+    ToggleChrome,
+}
+
+/// Full screen is the OS's own Space on macOS, where the green button can enter it with the tabs
+/// still shown: `f` then only hides or shows the chrome, and leaves the Space only if it entered
+/// it. Elsewhere full screen and hidden chrome are one thing.
+pub(crate) fn fullscreen_step(
+    macos: bool,
+    os_fullscreen: bool,
+    entered_here: bool,
+) -> FullscreenStep {
+    match (os_fullscreen, macos, entered_here) {
+        (false, _, _) => FullscreenStep::Enter,
+        (true, false, _) | (true, true, true) => FullscreenStep::Leave,
+        (true, true, false) => FullscreenStep::ToggleChrome,
+    }
+}
+
+#[cfg(test)]
+mod fullscreen_tests {
+    use super::*;
+
+    #[test]
+    fn other_systems_just_toggle() {
+        assert_eq!(fullscreen_step(false, false, false), FullscreenStep::Enter);
+        assert_eq!(fullscreen_step(false, true, false), FullscreenStep::Leave);
+    }
+
+    #[test]
+    fn macos_green_button_space_keeps_the_space() {
+        assert_eq!(fullscreen_step(true, false, false), FullscreenStep::Enter);
+        assert_eq!(fullscreen_step(true, true, true), FullscreenStep::Leave);
+        assert_eq!(
+            fullscreen_step(true, true, false),
+            FullscreenStep::ToggleChrome
+        );
+    }
+}
+
+/// Whether the window is in the full screen that hides the chrome (the title bar, sidebars). On
+/// macOS the OS's own Space can be shown with the tabs (green button), so there it is the flag
+/// `toggle_fullscreen` keeps; elsewhere it is the window's state.
+pub(crate) fn chrome_fullscreen(ui: &crate::AppWindow) -> bool {
+    if cfg!(target_os = "macos") {
+        ui.get_fullscreen() && ui.window().is_fullscreen()
+    } else {
+        ui.window().is_fullscreen()
     }
 }
