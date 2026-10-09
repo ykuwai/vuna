@@ -429,7 +429,7 @@ export component AppWindow inherits Window {
     property <length> panel-shown: root.panel-width;
     // Direct while its edge is dragged or the window resized (the video follows), the usual
     // slide otherwise.
-    animate panel-shown { duration: root.panel-resizing || WindowResize.active ? 0ms : Theme.show; easing: Ease.standard; }
+    animate panel-shown { duration: root.panel-resizing || WindowResize.active ? 0ms : Theme.panel; easing: Ease.panel; }
     // Left sidebar: on a browse tab it takes room from the page, expanded or as an icon rail
     // (Ctrl+B). Over a video it takes none (D-061): it slides over the picture from the left
     // when Ctrl+B asks, with a scrim behind, and goes again on Esc, a click outside or a
