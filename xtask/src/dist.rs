@@ -138,6 +138,12 @@ fn bundle_macos(root: &Path, dist: &Path) -> Result<()> {
         Ok(s) if s.success() => {}
         _ => bail!("dylibbundler failed or is missing (brew install dylibbundler)"),
     }
+    // dylibbundler adds its rpath to a library once for every library it links, and dyld
+    // refuses a library with the same LC_RPATH twice ("duplicate LC_RPATH"): keep one.
+    dedupe_rpaths(&macos.join("vuna"))?;
+    for entry in fs::read_dir(&frameworks)? {
+        dedupe_rpaths(&entry?.path())?;
+    }
     // Everything inside is signed, then the bundle.
     for entry in fs::read_dir(&frameworks)? {
         let path = entry?.path();
@@ -188,6 +194,44 @@ fn bundle_macos(root: &Path, dist: &Path) -> Result<()> {
     )?;
     let _ = fs::remove_dir_all(&staging);
     println!("  vuna.app, vuna-macOS.zip, vuna-macOS.dmg");
+    Ok(())
+}
+
+/// The LC_RPATH entries of a Mach-O file, in order (`otool -l`).
+fn rpaths(file: &Path) -> Result<Vec<String>> {
+    let out = Command::new("otool").arg("-l").arg(file).output()?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    Ok(parse_rpaths(&text))
+}
+
+fn parse_rpaths(otool: &str) -> Vec<String> {
+    let mut found = Vec::new();
+    let mut in_rpath = false;
+    for line in otool.lines().map(str::trim) {
+        if line.starts_with("cmd ") {
+            in_rpath = line == "cmd LC_RPATH";
+        } else if in_rpath && let Some(rest) = line.strip_prefix("path ") {
+            found.push(rest.split(" (offset").next().unwrap_or(rest).to_owned());
+        }
+    }
+    found
+}
+
+/// Removes the repeats of an rpath from `file`, keeping one of each.
+fn dedupe_rpaths(file: &Path) -> Result<()> {
+    let all = rpaths(file)?;
+    let mut seen = Vec::new();
+    for path in all {
+        if seen.contains(&path) {
+            util::run(
+                Command::new("install_name_tool")
+                    .args(["-delete_rpath", &path])
+                    .arg(file),
+            )?;
+        } else {
+            seen.push(path);
+        }
+    }
     Ok(())
 }
 
@@ -353,6 +397,18 @@ mod tests {
         assert_eq!(target_dir(root, Some("".into())), Path::new("/r/target"));
         assert_eq!(target_dir(root, Some("out".into())), Path::new("/r/out"));
         assert_eq!(target_dir(root, Some("/abs".into())), Path::new("/abs"));
+    }
+
+    #[test]
+    fn rpaths_are_read_from_otool_output_and_repeats_kept_in_order() {
+        let text = "Load command 9\n          cmd LC_LOAD_DYLIB\n         path /not/an/rpath (offset 24)\nLoad command 10\n          cmd LC_RPATH\n      cmdsize 48\n         path @executable_path/../Frameworks/ (offset 12)\nLoad command 11\n          cmd LC_RPATH\n      cmdsize 48\n         path @executable_path/../Frameworks/ (offset 12)\n";
+        assert_eq!(
+            parse_rpaths(text),
+            [
+                "@executable_path/../Frameworks/",
+                "@executable_path/../Frameworks/"
+            ]
+        );
     }
 
     #[test]
