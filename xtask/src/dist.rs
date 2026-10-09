@@ -160,7 +160,34 @@ fn bundle_macos(root: &Path, dist: &Path) -> Result<()> {
             .arg(&app)
             .arg(&zip),
     )?;
-    println!("  vuna.app, vuna-macOS.zip");
+    // A disk image to open and drag to Applications: it needs no unzipping, which is what a
+    // download of the zip from a browser or from GitHub's artifacts can get wrong.
+    let staging = dist.join("dmg-staging");
+    fs::create_dir_all(&staging)?;
+    util::run(
+        Command::new("ditto")
+            .arg(&app)
+            .arg(staging.join("vuna.app")),
+    )?;
+    #[cfg(unix)]
+    std::os::unix::fs::symlink("/Applications", staging.join("Applications"))
+        .context("linking Applications into the disk image")?;
+    util::run(
+        Command::new("hdiutil")
+            .args([
+                "create",
+                "-volname",
+                "vuna",
+                "-ov",
+                "-format",
+                "UDZO",
+                "-srcfolder",
+            ])
+            .arg(&staging)
+            .arg(dist.join("vuna-macOS.dmg")),
+    )?;
+    let _ = fs::remove_dir_all(&staging);
+    println!("  vuna.app, vuna-macOS.zip, vuna-macOS.dmg");
     Ok(())
 }
 
