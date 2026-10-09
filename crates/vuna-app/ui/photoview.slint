@@ -8,7 +8,7 @@
 // callbacks. A swipe at fit zoom is followed here (the picture moves with the finger and the
 // photos beside it come in from the sides); Rust only decides where it ends up when let go.
 
-import { Theme, Ease } from "theme.slint";
+import { Theme, Ease, WindowResize } from "theme.slint";
 import { Icon, Icons } from "icons.slint";
 import { IconButton } from "controls.slint";
 import { RoundIconButton, PillButton, PillKind } from "buttons.slint";
@@ -1108,9 +1108,13 @@ export component PhotoViewer inherits Rectangle {
     // The panel is as wide as a video tab's (360 px by default, dragged between 280 and 640 px); the
     // picture keeps at least 400 px.
     property <length> panel-most: max(280px, min(640px, root.width - 400px));
-    out property <length> panel-width: (PhotoState.panel-open || PhotoInfoState.open) && !PipState.active
+    property <length> panel-goal: (PhotoState.panel-open || PhotoInfoState.open) && !PipState.active
         ? clamp(PhotoState.panel-size > 0 ? PhotoState.panel-size : 360px, 280px, root.panel-most)
         : 0px;
+    // Slides like the panel of a video tab (app.slint `panel-shown`), directly while its edge is
+    // dragged or the window resized.
+    out property <length> panel-width: root.panel-goal;
+    animate panel-width { duration: root.panel-resizing || WindowResize.active ? 0ms : Theme.panel; easing: Ease.panel; }
     // Fading out: the controls are gone at once and what is left is a picture over the scrim
     // with nothing in it to take a click, so the page under it can already be used (opening
     // another photo during the fade works).
@@ -1160,7 +1164,7 @@ export component PhotoViewer inherits Rectangle {
     property <bool> video-lists: PhotoState.video;
     property <int> panel-list: root.video-lists ? VideoView.panel-tab : 0;
     side-panel := SidePanel {
-        visible: PhotoState.panel-open && !root.ghosting && !PipState.active;
+        visible: (PhotoState.panel-open || (root.panel-width > 0.5px && !PhotoInfoState.open)) && !root.ghosting && !PipState.active;
         x: root.width - self.width;
         y: 0;
         width: root.panel-width;

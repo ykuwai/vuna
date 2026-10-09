@@ -193,7 +193,11 @@ impl BrowseTab {
     /// scope, the Library opened from the sidebar's photos entry). Arriving at the page already
     /// showing only takes on the kinds.
     pub fn navigate_with(&mut self, page: Page, kinds: MediaKinds) -> bool {
-        if *self.page() == page {
+        // With a layer over it (a video opened as the next page of the tab) the page showing is
+        // not what the user sees: going to it is a step out of the layer, as a new entry (Back
+        // returns to the video). A search is typed into, not gone to: the same query again leaves
+        // the layer alone.
+        if *self.page() == page && (self.layer().is_none() || matches!(page, Page::Search(..))) {
             self.history[self.at].scroll = 0.0;
             self.history[self.at].kinds = kinds;
             return false;
@@ -873,6 +877,18 @@ mod tests {
             list: Arc::new(vec![PathBuf::from("/v/a.mp4"), PathBuf::from("/v/b.mp4")]),
             name: String::new(),
         }
+    }
+
+    #[test]
+    fn going_to_the_page_under_a_layer_leaves_the_layer() {
+        // A video opened over Home, then Home: the layer goes, and Back returns to the video.
+        let mut t = BrowseTab::new(1, Page::Home);
+        t.push_layer(viewer("/v/a.mp4"));
+        assert!(t.layer().is_some());
+        assert!(t.navigate(Page::Home));
+        assert!(t.layer().is_none());
+        assert!(t.go_back());
+        assert!(t.layer().is_some());
     }
 
     #[test]
