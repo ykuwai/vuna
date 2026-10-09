@@ -496,7 +496,9 @@ fn resolving_merges_into_an_existing_real_row() {
 
     let mut paths = lib.paths(&real).unwrap();
     paths.sort();
-    assert_eq!(paths, [PathBuf::from("/elsewhere/orig.jpg"), p]);
+    let mut want = [PathBuf::from("/elsewhere/orig.jpg"), p];
+    want.sort();
+    assert_eq!(paths, want);
     assert!(lib.is_favorite(&real).unwrap());
     // One item, not two.
     assert_eq!(

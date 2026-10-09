@@ -14,6 +14,7 @@
 use super::*;
 use crate::cast::{self, Finder, Job, Note, Phase, Remote, Resume};
 use crate::{CastDevice, CastState, VideoView};
+use std::sync::Mutex;
 use vuna_cast::{Device, SessionSlot};
 
 /// How often the list of devices is looked at while it is open.
@@ -71,6 +72,9 @@ enum End {
     VideoGone,
 }
 
+/// How long the search at the start goes on when nothing is found.
+const PROBE_FOR: Duration = Duration::from_secs(5);
+
 impl App {
     pub fn cast_enabled(&self) -> bool {
         !self.prefs.borrow().cast_off
@@ -94,6 +98,9 @@ impl App {
             self.cast_popup_changed(false);
         }
         crate::windows::each_ui(|ui| ui.global::<CastState>().set_enabled(on));
+        if on {
+            probe_devices_at_start(true);
+        }
     }
 
     /// The key, the menus and the palette: opens the list of devices over the video, or closes
@@ -144,6 +151,13 @@ impl App {
             }
         }
         self.cast_publish();
+    }
+
+    /// In every sync: the windows opened after the search ended learn what it found too.
+    pub(super) fn sync_has_devices(&self) {
+        if HAS_DEVICES.load(std::sync::atomic::Ordering::Acquire) {
+            self.ui().global::<CastState>().set_has_devices(true);
+        }
     }
 
     /// A row of the list: a device, or `""` for this computer (it ends the send).
@@ -252,6 +266,10 @@ impl App {
             device: device.clone(),
             file,
             start,
+            rate: self
+                .video_by_id(owner)
+                .map_or(1.0, |t| t.state.speed)
+                .clamp(0.5, 2.0),
             ffmpeg: ffmpeg_setting(),
             wake,
         }));
@@ -502,6 +520,14 @@ impl App {
             s.set_device_id(id.into());
         }
         s.set_search_failed(self.cast.search_failed);
+        if self
+            .cast
+            .finder
+            .as_ref()
+            .is_some_and(|f| !f.devices().is_empty())
+        {
+            s.set_has_devices(true);
+        }
         let (devices, search) = match &self.cast.finder {
             Some(f) => (
                 cast::rows(f.devices()),
@@ -541,4 +567,62 @@ fn ffmpeg_setting() -> Option<PathBuf> {
     let value: serde_json::Value = serde_json::from_str(&text).ok()?;
     let path = value.get("ffmpeg")?.as_str()?.trim();
     (!path.is_empty()).then(|| PathBuf::from(path))
+}
+
+/// A device was found by a search (the one at the start, or the list): the play on a device
+/// button has something to offer in every window, those opened later too.
+static HAS_DEVICES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// A search for devices is running now.
+static PROBING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// When the last search for devices began.
+static PROBED_AT: Mutex<Option<Instant>> = Mutex::new(None);
+/// Without a device found, a search is made again when a video opens, but not more often than this
+/// (a TV that is switched on later gets its button).
+const PROBE_AGAIN: Duration = Duration::from_secs(300);
+
+/// Looks for devices for a few seconds, once, and tells every window whether the play on a
+/// device button has anything to offer. It does not stay to watch for devices coming and going:
+/// the list asks again when it is opened.
+pub fn probe_devices_at_start(enabled: bool) {
+    use std::sync::atomic::Ordering;
+    if !enabled || PROBING.swap(true, Ordering::AcqRel) {
+        return;
+    }
+    *PROBED_AT
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner) = Some(Instant::now());
+    std::thread::spawn(|| {
+        if let Ok(mut finder) = Finder::start() {
+            let began = Instant::now();
+            while began.elapsed() < PROBE_FOR {
+                finder.poll();
+                if !finder.devices().is_empty() {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(150));
+            }
+            if !finder.devices().is_empty() {
+                HAS_DEVICES.store(true, Ordering::Release);
+                let _ = slint::invoke_from_event_loop(|| {
+                    crate::windows::each_ui(|ui| ui.global::<CastState>().set_has_devices(true));
+                });
+            }
+        }
+        PROBING.store(false, Ordering::Release);
+    });
+}
+
+/// When a video opens: looks again, if no device was found and the last search is old.
+pub fn probe_again_if_due(enabled: bool) {
+    use std::sync::atomic::Ordering;
+    if HAS_DEVICES.load(Ordering::Acquire) {
+        return;
+    }
+    let old = PROBED_AT
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .is_none_or(|t| t.elapsed() >= PROBE_AGAIN);
+    if old {
+        probe_devices_at_start(enabled);
+    }
 }

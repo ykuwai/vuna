@@ -224,8 +224,8 @@ impl App {
         }
     }
 
-    /// In every photo sync: the layer of the entry in front shows what the viewer shows, so a
-    /// Back after the viewer went on to the next item still returns to the page in one step.
+    /// In every photo sync: when the viewer went on to another item, the history gets an entry
+    /// for it, so Back returns to the item before like a browser to the page before.
     pub(super) fn follow_video_layer(&mut self) {
         let Some(o) = self
             .photo_overlay
@@ -234,12 +234,16 @@ impl App {
         else {
             return;
         };
-        let (host, shown) = (o.host.0, o.session.path().map(Path::to_path_buf));
+        let (host, shown, list) = (
+            o.host.0,
+            o.session.path().map(Path::to_path_buf),
+            o.session.list.clone(),
+        );
         let Some(shown) = shown else { return };
         if let Some(tab) = self.browse.get_mut(self.active_browse)
             && tab.id == host
         {
-            tab.set_layer_path(&shown);
+            tab.advance_layer(&shown, &list);
         }
     }
 
@@ -256,7 +260,7 @@ impl App {
             && tab.layer().is_some()
             && *tab.page() == page
         {
-            tab.go_back();
+            tab.go_back_to_page();
         }
     }
 }

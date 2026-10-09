@@ -79,6 +79,8 @@ pub struct VideoFacts {
     pub level: Option<i64>,
     pub width: Option<u32>,
     pub height: Option<u32>,
+    /// Frames come as two fields (a camera's 1080i, a TV recording).
+    pub interlaced: bool,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -95,6 +97,8 @@ pub struct MediaFacts {
     pub duration: f64,
     pub video: Option<VideoFacts>,
     pub audio: Vec<AudioFacts>,
+    /// The whole file's average rate in bits a second, when the container says.
+    pub bit_rate: Option<u64>,
 }
 
 impl MediaFacts {
@@ -131,6 +135,7 @@ impl MediaFacts {
                 level: s.level,
                 width: s.width,
                 height: s.height,
+                interlaced: matches!(s.field_order.as_deref(), Some("tt" | "bb" | "tb" | "bt")),
             })
         });
         let audio = index
@@ -148,6 +153,10 @@ impl MediaFacts {
             duration: index.duration_secs,
             video,
             audio,
+            bit_rate: index.bit_rate.or_else(|| {
+                (index.duration_secs > 0.0)
+                    .then(|| (index.size_bytes as f64 * 8.0 / index.duration_secs) as u64)
+            }),
         }
     }
 }
@@ -192,8 +201,16 @@ pub enum Action {
     /// Copy the streams into an mp4 first, keeping `audio_stream` as the only audio track
     /// (`None`: no audio).
     Remux { audio_stream: Option<usize> },
-    /// Would need a re-encode, which is not done yet.
+    /// Would need a re-encode. [`prepare_with`] turns it into [`Action::Transcode`] when it is
+    /// allowed to.
     Unsupported(Vec<Blocker>),
+    /// Make an mp4 of H.264 (when `video`; else the video is copied) and AAC that every Cast
+    /// device plays, `audio_stream` being the track kept (`None`: no audio). The whole file is
+    /// made before it is sent.
+    Transcode {
+        video: bool,
+        audio_stream: Option<usize>,
+    },
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -320,8 +337,10 @@ pub fn decide(facts: &MediaFacts, tier: DeviceTier) -> Decision {
     let (chosen, needs_other_audio) = choose_audio(facts, audio_ok, &mut blockers, &mut risks);
 
     let video_codec = facts.video.as_ref().map(|v| v.codec.as_str());
+    // A transport stream (recorders, camcorders) is copied into an mp4: the Default Media
+    // Receiver plays MPEG-TS only as HLS, not as one file.
     let direct_container = match &facts.container {
-        Container::Mp4 | Container::MpegTs => true,
+        Container::Mp4 => true,
         Container::WebM => {
             video_codec.is_none_or(|c| matches!(c, "vp8" | "vp9" | "av1"))
                 && facts
@@ -330,7 +349,7 @@ pub fn decide(facts: &MediaFacts, tier: DeviceTier) -> Decision {
                     .all(|a| matches!(a.codec.as_str(), "opus" | "vorbis"))
         }
         Container::AudioFile(_) => facts.video.is_none(),
-        Container::Matroska | Container::Other(_) => false,
+        Container::MpegTs | Container::Matroska | Container::Other(_) => false,
     };
     let remux_needed = !direct_container || needs_other_audio;
     conclude(facts, blockers, risks, remux_needed, chosen)
@@ -450,6 +469,8 @@ pub fn decide_dlna(facts: &MediaFacts, profile: &DlnaProfile) -> Decision {
 pub fn content_type(facts: &MediaFacts, decision: &Decision, original: &Path) -> String {
     match decision.action {
         Action::Remux { .. } => "video/mp4".into(),
+        Action::Transcode { .. } if facts.video.is_some() => "video/mp4".into(),
+        Action::Transcode { .. } => "audio/mp4".into(),
         _ => match &facts.container {
             Container::Mp4 if facts.video.is_none() => "audio/mp4".into(),
             Container::Mp4 => "video/mp4".into(),
@@ -559,6 +580,234 @@ pub fn remux_args(
     args
 }
 
+/// How far preparing a file may go to make it playable.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Transcoding {
+    /// Only copy streams; a file that needs more is refused.
+    #[default]
+    Never,
+    /// Re-encode what the device cannot play (and only that).
+    Needed,
+    /// Re-encode every file to H.264 and AAC: for a device that refused what was tried as it
+    /// is.
+    Always,
+}
+
+/// A file that is playable but is too much for a Chromecast to play smoothly, however it is
+/// sent: more than 1080 lines on a model that is not known to take them, two fields to a frame,
+/// or so many bits a second that the Wi-Fi and the decoder drop frames (the picture goes stiff).
+fn too_heavy(facts: &MediaFacts, tier: Option<DeviceTier>) -> bool {
+    /// More than this, a second of it does not reach the device in time on the usual Wi-Fi.
+    const MAX_BITS: u64 = 20_000_000;
+    let Some(tier) = tier else { return false };
+    let Some(v) = &facts.video else { return false };
+    let big = v.width.is_some_and(|w| w > 1920) || v.height.is_some_and(|h| h > 1088);
+    let big = big && !matches!(tier, DeviceTier::Ultra | DeviceTier::Streamer);
+    big || v.interlaced || facts.bit_rate.is_some_and(|b| b > MAX_BITS)
+}
+
+/// What `decision` becomes when re-encoding is allowed by `mode`. `tier` is the Cast model (none
+/// for another kind of device).
+pub fn with_transcoding(
+    facts: &MediaFacts,
+    decision: Decision,
+    mode: Transcoding,
+    tier: Option<DeviceTier>,
+) -> Decision {
+    let first_audio = facts.audio.first().map(|a| a.stream);
+    match (&decision.action, mode) {
+        (_, Transcoding::Never) => decision,
+        (Action::Unsupported(blockers), _) => {
+            if blockers.contains(&Blocker::NoScreen) {
+                return decision;
+            }
+            let video = blockers.iter().any(|b| {
+                matches!(
+                    b,
+                    Blocker::VideoCodec(_) | Blocker::H264Profile(_) | Blocker::VideoNotOnDevice(_)
+                ) || matches!(b, Blocker::NotInMp4(c) if c == "vp8")
+            });
+            Decision {
+                action: Action::Transcode {
+                    video: video && facts.video.is_some(),
+                    audio_stream: first_audio,
+                },
+                risks: Vec::new(),
+            }
+        }
+        (Action::Transcode { .. }, _) => decision,
+        (action, Transcoding::Needed)
+            if matches!(action, Action::Direct | Action::Remux { .. })
+                && too_heavy(facts, tier) =>
+        {
+            let audio_stream = match action {
+                Action::Remux { audio_stream } => *audio_stream,
+                _ => first_audio,
+            };
+            Decision {
+                action: Action::Transcode {
+                    video: true,
+                    audio_stream,
+                },
+                risks: Vec::new(),
+            }
+        }
+        (action, Transcoding::Always) if facts.video.is_some() => {
+            let audio_stream = match action {
+                Action::Remux { audio_stream } => *audio_stream,
+                _ => first_audio,
+            };
+            Decision {
+                action: Action::Transcode {
+                    video: true,
+                    audio_stream,
+                },
+                risks: Vec::new(),
+            }
+        }
+        _ => decision,
+    }
+}
+
+/// A computer with this many processor threads or fewer re-encodes in the light way (see
+/// [`transcode_args`]): a file is made before it is sent, and on a small machine the usual way
+/// would take longer than the video plays.
+const LIGHT_THREADS: usize = 4;
+
+fn is_light_machine() -> bool {
+    std::thread::available_parallelism().is_ok_and(|n| n.get() <= LIGHT_THREADS)
+}
+
+/// The ffmpeg arguments of a re-encode into `dst`: H.264 High 4.1 in 8 bit 4:2:0 up to 1080
+/// wide (interlaced frames are deinterlaced) when `video`, else the video as it is, and AAC
+/// stereo unless the audio is AAC or MP3 already. `light` makes it about twice as fast for a
+/// weaker machine: the fastest x264 preset, at most 1280 wide, a larger file (the network has
+/// room for it).
+pub fn transcode_args(
+    src: &Path,
+    dst: &Path,
+    facts: &MediaFacts,
+    video: bool,
+    audio_stream: Option<usize>,
+    light: bool,
+) -> Vec<OsString> {
+    let mut args: Vec<OsString> = [
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-nostdin",
+        "-y",
+        "-progress",
+        "pipe:1",
+        "-nostats",
+        "-i",
+    ]
+    .iter()
+    .map(OsString::from)
+    .collect();
+    args.push(src.as_os_str().to_owned());
+    if let Some(v) = &facts.video {
+        args.extend(["-map".into(), format!("0:{}", v.stream).into()]);
+    } else {
+        args.push("-vn".into());
+    }
+    if let Some(a) = audio_stream {
+        args.extend(["-map".into(), format!("0:{a}").into()]);
+    }
+    args.extend(["-sn", "-dn"].iter().map(OsString::from));
+    if facts.video.is_some() {
+        if video {
+            args.extend(
+                [
+                    "-c:v",
+                    "libx264",
+                    "-preset",
+                    if light { "ultrafast" } else { "veryfast" },
+                    "-crf",
+                    if light { "24" } else { "21" },
+                    "-profile:v",
+                    "high",
+                    "-level:v",
+                    "4.1",
+                    "-pix_fmt",
+                    "yuv420p",
+                    "-vf",
+                    if light {
+                        "yadif=deint=interlaced,scale=w='min(1280,iw)':h=-2"
+                    } else {
+                        "yadif=deint=interlaced,scale=w='min(1920,iw)':h=-2"
+                    },
+                    "-maxrate",
+                    "14M",
+                    "-bufsize",
+                    "28M",
+                ]
+                .iter()
+                .map(OsString::from),
+            );
+        } else {
+            args.extend(["-c:v", "copy"].iter().map(OsString::from));
+        }
+    }
+    if let Some(a) = audio_stream {
+        let plain = facts
+            .audio
+            .iter()
+            .find(|x| x.stream == a)
+            .is_some_and(|x| matches!(x.codec.as_str(), "aac" | "mp3"));
+        if plain {
+            args.extend(["-c:a", "copy"].iter().map(OsString::from));
+        } else {
+            args.extend(
+                ["-c:a", "aac", "-b:a", "192k", "-ac", "2"]
+                    .iter()
+                    .map(OsString::from),
+            );
+        }
+    }
+    args.extend(
+        ["-movflags", "+faststart", "-f", "mp4"]
+            .iter()
+            .map(OsString::from),
+    );
+    args.push(dst.as_os_str().to_owned());
+    args
+}
+
+/// Re-encodes `src` into a new mp4 in the temporary folder. `progress` gets 0 to 1.
+pub fn transcode(
+    ffmpeg: &Ffmpeg,
+    src: &Path,
+    facts: &MediaFacts,
+    video: bool,
+    audio_stream: Option<usize>,
+    cancel: &CancelFlag,
+    progress: &mut dyn FnMut(f64),
+) -> Result<TempMedia, PrepareError> {
+    let file = tempfile::Builder::new()
+        .prefix("vuna-cast-")
+        .suffix(".mp4")
+        .tempfile()
+        .map_err(|e| PrepareError::Ffmpeg(format!("no temporary file: {e}")))?;
+    let mut cmd = command(&ffmpeg.ffmpeg);
+    cmd.args(transcode_args(
+        src,
+        file.path(),
+        facts,
+        video,
+        audio_stream,
+        is_light_machine(),
+    ));
+    let total = facts.duration;
+    run_ffmpeg(&mut cmd, cancel, &mut |secs| {
+        if total > 0.0 {
+            progress((secs / total).clamp(0.0, 1.0));
+        }
+    })?;
+    progress(1.0);
+    Ok(TempMedia { file })
+}
+
 /// A file in the temporary folder that goes away with this value.
 #[derive(Debug)]
 pub struct TempMedia {
@@ -628,11 +877,28 @@ pub fn prepare_for(
     cancel: &CancelFlag,
     progress: &mut dyn FnMut(f64),
 ) -> Result<Prepared, PrepareError> {
+    prepare_with(ffmpeg, path, target, Transcoding::Never, cancel, progress)
+}
+
+/// [`prepare_for`] that may re-encode, as far as `mode` allows.
+pub fn prepare_with(
+    ffmpeg: &Ffmpeg,
+    path: &Path,
+    target: &Target,
+    mode: Transcoding,
+    cancel: &CancelFlag,
+    progress: &mut dyn FnMut(f64),
+) -> Result<Prepared, PrepareError> {
     let facts = probe(ffmpeg, path, cancel)?;
     let decision = match target {
         Target::Cast(tier) => decide(&facts, *tier),
         Target::Dlna(profile) => decide_dlna(&facts, profile),
     };
+    let tier = match target {
+        Target::Cast(tier) => Some(*tier),
+        Target::Dlna(_) => None,
+    };
+    let decision = with_transcoding(&facts, decision, mode, tier);
     let content_type = content_type(&facts, &decision, path);
     match &decision.action {
         Action::Direct => Ok(Prepared {
@@ -644,6 +910,27 @@ pub fn prepare_for(
         }),
         Action::Remux { audio_stream } => {
             let temp = remux(ffmpeg, path, &facts, *audio_stream, cancel, progress)?;
+            Ok(Prepared {
+                path: temp.path().to_path_buf(),
+                content_type,
+                decision,
+                facts,
+                temp: Some(temp),
+            })
+        }
+        Action::Transcode {
+            video,
+            audio_stream,
+        } => {
+            let temp = transcode(
+                ffmpeg,
+                path,
+                &facts,
+                *video,
+                *audio_stream,
+                cancel,
+                progress,
+            )?;
             Ok(Prepared {
                 path: temp.path().to_path_buf(),
                 content_type,
@@ -669,6 +956,7 @@ mod tests {
             level: Some(41),
             width: Some(1920),
             height: Some(1080),
+            interlaced: false,
         }
     }
 
@@ -686,11 +974,67 @@ mod tests {
             duration: 10.0,
             video: v,
             audio: a,
+            bit_rate: None,
         }
     }
 
     fn action(f: &MediaFacts, tier: DeviceTier) -> Action {
         decide(f, tier).action
+    }
+
+    #[test]
+    fn a_playable_file_that_is_too_heavy_is_re_encoded_when_that_is_allowed() {
+        let ok = decide(
+            &facts(Container::Mp4, Some(video("h264")), vec![audio(1, "aac")]),
+            DeviceTier::Unknown,
+        );
+        let plain = facts(Container::Mp4, Some(video("h264")), vec![audio(1, "aac")]);
+        let same = with_transcoding(
+            &plain,
+            ok.clone(),
+            Transcoding::Needed,
+            Some(DeviceTier::Unknown),
+        );
+        assert_eq!(same.action, Action::Direct);
+        let mut big = plain.clone();
+        big.video.as_mut().unwrap().width = Some(3840);
+        big.video.as_mut().unwrap().height = Some(2160);
+        let d = with_transcoding(
+            &big,
+            ok.clone(),
+            Transcoding::Needed,
+            Some(DeviceTier::Unknown),
+        );
+        assert!(matches!(d.action, Action::Transcode { video: true, .. }));
+        // A model known to play 4K takes it as it is.
+        let d = with_transcoding(
+            &big,
+            ok.clone(),
+            Transcoding::Needed,
+            Some(DeviceTier::Ultra),
+        );
+        assert_eq!(d.action, Action::Direct);
+        let mut fast = plain.clone();
+        fast.bit_rate = Some(35_000_000);
+        let d = with_transcoding(
+            &fast,
+            ok.clone(),
+            Transcoding::Needed,
+            Some(DeviceTier::Ultra),
+        );
+        assert!(matches!(d.action, Action::Transcode { .. }));
+        let mut fields = plain;
+        fields.video.as_mut().unwrap().interlaced = true;
+        let d = with_transcoding(
+            &fields,
+            ok.clone(),
+            Transcoding::Needed,
+            Some(DeviceTier::Basic),
+        );
+        assert!(matches!(d.action, Action::Transcode { .. }));
+        // Never re-encodes, whatever the file is.
+        let d = with_transcoding(&fields, ok, Transcoding::Never, Some(DeviceTier::Basic));
+        assert_eq!(d.action, Action::Direct);
     }
 
     #[test]
@@ -956,6 +1300,19 @@ mod tests {
             !line.contains("hvc1") && line.matches("-map").count() == 1,
             "{line}"
         );
+    }
+
+    #[test]
+    fn a_transport_stream_is_copied_into_an_mp4_for_a_chromecast() {
+        let d = decide(
+            &facts(
+                Container::MpegTs,
+                Some(video("h264")),
+                vec![audio(1, "aac")],
+            ),
+            DeviceTier::Unknown,
+        );
+        assert!(matches!(d.action, Action::Remux { .. }), "{d:?}");
     }
 
     fn dlna(f: &MediaFacts) -> Decision {

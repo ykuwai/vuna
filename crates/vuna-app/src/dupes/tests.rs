@@ -1,8 +1,5 @@
 use super::*;
 use vuna_library::{DuplicateKind, FileCopy};
-// Only the Linux trash test calls through the trait.
-#[cfg(target_os = "linux")]
-use vuna_library::Trasher;
 
 fn copy(path: &str, size: u64) -> FileCopy {
     FileCopy {
@@ -405,7 +402,7 @@ fn real_trash_in_fake_home_child() {
         std::env::var_os("XDG_DATA_HOME").unwrap(),
         home.join("share")
     );
-    TrashCan.send_to_trash(&file).unwrap();
+    vuna_library::Trasher::send_to_trash(&TrashCan, &file).unwrap();
 }
 
 /// The scan thread runs at a nice value above the normal 0.

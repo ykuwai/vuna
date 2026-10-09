@@ -11,6 +11,20 @@ import { TransportPill } from "transport.slint";
 import { PipState } from "pip.slint";
 import { CastState } from "cast.slint";
 
+// What of the control bar fits (see `ControlBar.make-plan`).
+struct BarPlan {
+    vol: bool,
+    subs: bool,
+    chapters: bool,
+    upnext: bool,
+    cast: bool,
+    pip: bool,
+    autoplay: bool,
+    chapter: bool,
+    chapter-room: length,
+    slider: bool,
+}
+
 export component ControlBar inherits Rectangle {
     in property <bool> controls-visible: true;
     in property <bool> paused: true;
@@ -76,7 +90,8 @@ export component ControlBar inherits Rectangle {
 
     // The small picture in picture window: the bar is lower, previous and next stay however
     // narrow it is, and what does not fit goes (the time under 300px, the right group under
-    // 560px).
+    // 560px). The right group does not show at all there: its buttons act on pages the small
+    // window does not have.
     property <bool> compact: PipState.active;
     // Previous and next show from this width up; the 88px they add to the left group is taken off
     // the width the other thresholds below read, so they drop out exactly as they did before.
@@ -84,6 +99,69 @@ export component ControlBar inherits Rectangle {
     property <length> plate-height: root.compact ? 32px : 40px;
     property <length> plate-bottom: root.compact ? 6px : 12px;
     property <length> room: root.skips ? root.width - 88px : root.width;
+
+    // What fits, worked out from the widths the parts really have (the time's text, the buttons
+    // that are there at all) and not from fixed widths of the bar: what does not fit is left out,
+    // the least needed first, so the right end (settings, full screen) is never cut. The room
+    // left after each part is worked out in one function, one step after the other (a chain of
+    // properties that each name the one before would grow without end when Slint expands it).
+    property <length> gap: Theme.gap-m;
+    property <bool> time-shown: !root.compact || root.width >= 300px;
+    property <length> time-w: root.time-shown ? time-measure.preferred-width + 32px : 0px;
+    property <length> right-core: root.compact ? 0px : 104px + (root.slideshow-running ? 48px : 0px);
+    property <length> core: transport.preferred-width + 48px + root.time-w + root.right-core + (root.compact ? 2 : 4) * root.gap;
+    property <BarPlan> plan: root.make-plan(root.width - 24px - root.core, root.has-subtitles, CastState.enabled && (CastState.has-devices || CastState.active), root.compact, root.chapter-title != "", root.gap);
+    property <bool> vol-shown: root.plan.vol;
+    property <bool> subs-shown: root.plan.subs;
+    property <bool> chapters-shown: root.plan.chapters;
+    property <bool> upnext-shown: root.plan.upnext;
+    // (Not while a device plays the video: the small window has nothing to show then.)
+    property <bool> cast-shown: root.plan.cast;
+    property <bool> pip-shown: root.plan.pip && !CastState.active;
+    property <bool> autoplay-shown: root.plan.autoplay;
+    property <length> chapter-room: root.plan.chapter-room;
+    property <bool> chapter-shown: root.plan.chapter;
+    property <bool> slider-ok: root.plan.slider;
+    pure function make-plan(free: length, has-subs: bool, has-cast: bool, compact: bool, has-chapter: bool, gap: length) -> BarPlan {
+        let vol = free >= 0px;
+        let f1 = vol ? free : free + 48px + gap;
+        let subs = has-subs && !compact && f1 >= 48px;
+        let f2 = f1 - (subs ? 48px : 0px);
+        let chapters = !compact && f2 >= 48px;
+        let f3 = f2 - (chapters ? 48px : 0px);
+        let upnext = !compact && f3 >= 48px;
+        let f4 = f3 - (upnext ? 48px : 0px);
+        let cast = has-cast && !compact && f4 >= 48px;
+        let f5 = f4 - (cast ? 48px : 0px);
+        let pip = !compact && f5 >= 48px;
+        let f6 = f5 - (pip ? 48px : 0px);
+        let autoplay = !compact && f6 >= 52px;
+        let f7 = f6 - (autoplay ? 52px : 0px);
+        // The chapter's name next to the time takes what is left, at most 280px, from 80px up.
+        let room = min(f7 - 60px, 280px);
+        let chapter = has-chapter && !compact && room >= 80px;
+        let f8 = f7 - (chapter ? room + 60px : 0px);
+        return {
+            vol: vol,
+            subs: subs,
+            chapters: chapters,
+            upnext: upnext,
+            cast: cast,
+            pip: pip,
+            autoplay: autoplay,
+            chapter: chapter,
+            chapter-room: room,
+            // The volume slider (80px) opens over what is still free.
+            slider: f8 >= 80px,
+        };
+    }
+    // Measures the time's text, which is as long as the video is (1:05 / 2:03:40).
+    time-measure := Text {
+        visible: false;
+        text: root.time-text;
+        font-size: Theme.font-body;
+        font-weight: 500;
+    }
 
     height: root.compact ? min(root.bar-height, 64px) : root.bar-height;
     opacity: root.controls-visible ? 1 : 0;
@@ -150,7 +228,7 @@ export component ControlBar inherits Rectangle {
 
         // Previous, play/pause and next in one pill (YouTube's order). The two skips drop on
         // narrow bars, leaving play/pause as its own circle.
-        TransportPill {
+        transport := TransportPill {
             button-height: root.plate-height;
             skips: root.skips;
             has-prev: root.has-prev;
@@ -178,17 +256,17 @@ export component ControlBar inherits Rectangle {
         // Volume: a pill whose slider opens inside it on hover.
         Rectangle {
             // Dropped on very narrow bars so the groups never overlap.
-            visible: root.room >= 340px;
+            visible: root.vol-shown;
             horizontal-stretch: 0;
-            min-width: root.room >= 340px ? volume.min-width : 0px;
-            max-width: root.room >= 340px ? 10000px : 0px;
-            preferred-width: root.room >= 340px ? volume.preferred-width : 0px;
+            min-width: root.vol-shown ? volume.min-width : 0px;
+            max-width: root.vol-shown ? 10000px : 0px;
+            preferred-width: root.vol-shown ? volume.preferred-width : 0px;
             border-radius: self.height / 2;
             background: Theme.over-plate;
             volume := VolumeControl {
                 button-height: root.plate-height;
                 // The slider's 80px would not fit beside the right group below this.
-                can-open: root.room >= (root.skips ? 628px : 568px);
+                can-open: root.slider-ok;
                 volume: root.volume;
                 muted: root.muted;
                 toggle-mute => {
@@ -198,14 +276,14 @@ export component ControlBar inherits Rectangle {
             }
         }
         // Time, with "· Chapter ›" opening the chapter list like YouTube's chapter button.
-        if !root.compact || root.width >= 300px: Rectangle {
+        if root.time-shown: Rectangle {
             horizontal-stretch: 0;
             preferred-width: time-row.preferred-width;
             border-radius: self.height / 2;
             background: Theme.over-plate;
             time-row := HorizontalLayout {
                 padding-left: 16px;
-                padding-right: root.chapter-title != "" && root.room >= 600px ? 6px : 16px;
+                padding-right: root.chapter-shown ? 6px : 16px;
                 spacing: 0px;
                 Text {
                     horizontal-stretch: 0;
@@ -215,7 +293,7 @@ export component ControlBar inherits Rectangle {
                     font-weight: 500;
                     vertical-alignment: center;
                 }
-                if root.chapter-title != "" && root.room >= 600px: Rectangle {
+                if root.chapter-shown: Rectangle {
                     horizontal-stretch: 0;
                     preferred-width: chapter-row.preferred-width + 4px;
                     chapter-row := HorizontalLayout {
@@ -225,6 +303,7 @@ export component ControlBar inherits Rectangle {
                         spacing: 2px;
                         Text {
                             text: "·  " + root.chapter-title;
+                            max-width: root.chapter-room;
                             color: Theme.over-chapter;
                             font-size: Theme.font-label;
                             vertical-alignment: center;
@@ -264,53 +343,9 @@ export component ControlBar inherits Rectangle {
         Rectangle {
             horizontal-stretch: 1;
         }
-        // Where the video plays, and the way to stop it (the volume above is that device's).
-        if CastState.here && !root.compact && root.room >= 560px: Rectangle {
-            horizontal-stretch: 0;
-            preferred-width: cast-row.preferred-width;
-            border-radius: self.height / 2;
-            background: Theme.over-plate;
-            cast-row := HorizontalLayout {
-                padding-left: 14px;
-                padding-right: 6px;
-                spacing: 6px;
-                Text {
-                    text: CastState.device-name;
-                    color: Theme.over-time;
-                    font-size: Theme.font-label;
-                    font-weight: 500;
-                    vertical-alignment: center;
-                    overflow: elide;
-                    max-width: 160px;
-                }
-                Rectangle {
-                    width: 28px;
-                    Icon {
-                        source: Icons.close;
-                        size: 16px;
-                        x: (parent.width - 16px) / 2;
-                        y: (parent.height - 16px) / 2;
-                        colorize: Theme.over-chevron;
-                    }
-                    cast-stop := TouchArea {
-                        mouse-cursor: MouseCursor.pointer;
-                        clicked => {
-                            CastState.stop();
-                            root.focus-keys();
-                        }
-                    }
-                    Tip {
-                        hover: cast-stop.has-hover;
-                        pressed: cast-stop.pressed;
-                        text: @tr("Stop playing on the device");
-                        side: 1;
-                    }
-                }
-            }
-        }
         // Right group: one pill for autoplay, the same-folder list, chapters, subtitles, settings and
         // full screen (D-064).
-        if !root.compact || root.width >= 560px: Rectangle {
+        if !root.compact: Rectangle {
             horizontal-stretch: 0;
             preferred-width: right-row.preferred-width;
             min-width: right-row.min-width;
@@ -320,7 +355,7 @@ export component ControlBar inherits Rectangle {
                 padding-left: 4px;
                 padding-right: 4px;
                 spacing: 0px;
-                if root.room >= 520px: AutoplaySwitch {
+                if root.autoplay-shown: AutoplaySwitch {
                     button-height: root.plate-height;
                     on: root.autoplay;
                     clicked => {
@@ -328,7 +363,7 @@ export component ControlBar inherits Rectangle {
                         root.focus-keys();
                     }
                 }
-                if root.room >= 480px: IconButton {
+                if root.upnext-shown: IconButton {
                     button-height: root.plate-height;
                     button-width: 48px;
                     icon: Icons.playlist;
@@ -342,7 +377,7 @@ export component ControlBar inherits Rectangle {
                         root.focus-keys();
                     }
                 }
-                if root.room >= 440px: IconButton {
+                if root.chapters-shown: IconButton {
                     button-height: root.plate-height;
                     button-width: 48px;
                     icon: Icons.list;
@@ -352,7 +387,7 @@ export component ControlBar inherits Rectangle {
                         root.focus-keys();
                     }
                 }
-                if root.has-subtitles && root.room >= 400px: IconButton {
+                if root.subs-shown: IconButton {
                     button-height: root.plate-height;
                     button-width: 48px;
                     icon: root.subtitles-on ? Icons.cc-on : Icons.cc-off;
@@ -395,13 +430,16 @@ export component ControlBar inherits Rectangle {
                         root.focus-keys();
                     }
                 }
-                if CastState.enabled && !root.compact && root.room >= 440px: IconButton {
+                if root.cast-shown: IconButton {
                     button-height: root.plate-height;
                     button-width: 48px;
-                    icon: CastState.here ? Icons.cast-connected : Icons.cast;
-                    label: CastState.here ? @tr("Playing on {}", CastState.device-name) : @tr("Play on a device");
+                    icon: CastState.active ? Icons.cast-connected : Icons.cast;
+                    label: CastState.active ? @tr("Playing on {}", CastState.device-name) : @tr("Play on a device");
                     key: KeyHints.cast;
-                    active: CastState.here;
+                    active: CastState.active;
+                    // While the file is made ready the button breathes, so it is plain that
+                    // something is going on.
+                    opacity: CastState.preparing ? 0.55 + 0.45 * (0.5 + 0.5 * Math.sin(Math.mod(animation-tick() / 1ms * 0.24, 360) * 1deg)) : 1;
                     clicked => {
                         if root.settings-open && root.settings-page == 4 {
                             root.settings-open = false;
@@ -412,7 +450,7 @@ export component ControlBar inherits Rectangle {
                         root.focus-keys();
                     }
                 }
-                if !root.compact && root.room >= 400px: IconButton {
+                if root.pip-shown: IconButton {
                     button-height: root.plate-height;
                     button-width: 48px;
                     icon: Icons.pip;

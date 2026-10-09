@@ -248,6 +248,17 @@ impl Backend for Ffmpeg {
         let started = Instant::now();
         let plan = &request.plan;
         let index = &*request.index;
+        // The bar never goes back: ffmpeg's output time can step back a little at the end of a
+        // piece, and a run that has just reported its end is followed by the next one's start.
+        let mut highest = 0.0_f64;
+        let mut progress = |p: Progress| {
+            highest = highest.max(p.fraction);
+            progress(Progress {
+                fraction: highest,
+                ..p
+            });
+        };
+        let progress = &mut progress;
         if cancel.is_cancelled() {
             return Err(ExportError::Cancelled);
         }

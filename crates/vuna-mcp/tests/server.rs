@@ -126,6 +126,7 @@ impl Host for MockHost {
                             },
                         ],
                         eof: false,
+                        fps: 0.0,
                     },
                 },
                 TabStatus {

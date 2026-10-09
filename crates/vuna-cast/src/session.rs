@@ -6,7 +6,9 @@
 use crate::cast::{CastReceiver, Timing};
 use crate::discovery::Device;
 use crate::dlna::{self, DlnaHints, DlnaInfo, DlnaProfile, DlnaReceiver, DlnaTiming};
-use crate::prepare::{self, Action, Decision, PrepareError, Prepared, Target, tier_from_model};
+use crate::prepare::{
+    self, Action, Decision, PrepareError, Prepared, Target, Transcoding, tier_from_model,
+};
 use crate::receiver::{
     CastError, MediaSpec, Receiver, ReceiverEvent, ReceiverKind, RemoteStatus, SubtitleSpec,
 };
@@ -41,8 +43,10 @@ pub struct SessionOptions {
     pub subtitle: bool,
     /// Close the media server when the device has not fetched anything after this long.
     pub first_request_timeout: Duration,
-    /// Stops the remux.
+    /// Stops the remux or the re-encode.
     pub cancel: CancelFlag,
+    /// How far a file may be re-encoded to make it playable on the device.
+    pub transcoding: Transcoding,
     /// Listen here instead of on the interface that reaches the device. Tests use loopback.
     pub bind: Option<IpAddr>,
     /// Answer only the device's own address (design 4.5). Turn it off for a renderer that
@@ -61,6 +65,7 @@ impl Default for SessionOptions {
             subtitle: true,
             first_request_timeout: Duration::from_secs(30),
             cancel: CancelFlag::new(),
+            transcoding: Transcoding::Never,
             bind: None,
             restrict_peer: true,
             dlna_profile: None,
@@ -133,6 +138,9 @@ impl Receiver for SessionReceiver {
     fn set_mute(&mut self, muted: bool) -> Result<(), CastError> {
         self.inner_mut().set_mute(muted)
     }
+    fn set_rate(&mut self, rate: f64) -> Result<(), CastError> {
+        self.inner_mut().set_rate(rate)
+    }
     fn status(&self) -> RemoteStatus {
         self.inner().status()
     }
@@ -159,7 +167,27 @@ impl CastSession {
         options: &SessionOptions,
         progress: &mut dyn FnMut(f64),
     ) -> Result<CastSession, SessionError> {
-        if slot.is_busy() {
+        CastSession::start_after(None, slot, device, file, start, ffmpeg, options, progress)
+    }
+
+    /// [`CastSession::start`] for the next file of a send that is running: the connection to the
+    /// device stays, so a Google Cast app is not left and launched again between two videos (the
+    /// TV would show its start screen every time). Only the file and the server are replaced.
+    /// `previous` is closed in every case; a device of another kind than the one it was
+    /// connected to gets a new connection.
+    #[allow(clippy::too_many_arguments)]
+    pub fn start_after(
+        previous: Option<CastSession>,
+        slot: &SessionSlot,
+        device: &Device,
+        file: &Path,
+        start: f64,
+        ffmpeg: &Ffmpeg,
+        options: &SessionOptions,
+        progress: &mut dyn FnMut(f64),
+    ) -> Result<CastSession, SessionError> {
+        // The old server keeps the slot until it is let go of below, after the new file is ready.
+        if previous.is_none() && slot.is_busy() {
             return Err(ServeError::Busy.into());
         }
         let peer = device
@@ -185,7 +213,14 @@ impl CastSession {
             Some((_, profile)) => Target::Dlna(profile.clone()),
             None => Target::Cast(tier_from_model(device.model.as_deref())),
         };
-        let prepared = prepare::prepare_for(ffmpeg, file, &target, &options.cancel, progress)?;
+        let prepared = prepare::prepare_with(
+            ffmpeg,
+            file,
+            &target,
+            options.transcoding,
+            &options.cancel,
+            progress,
+        )?;
 
         let bind = match options.bind {
             Some(ip) => ip,
@@ -194,13 +229,35 @@ impl CastSession {
         };
         check_bindable(bind)?;
 
-        let mut connection = match &dlna {
-            Some((info, profile)) => SessionReceiver::Dlna(DlnaReceiver::connect_with(
+        // The connection of the send that was running, when it is a Google Cast one to this device.
+        let kept = match previous {
+            Some(CastSession {
+                receiver: SessionReceiver::Cast(r),
+                server,
+                prepared: old,
+            }) if dlna.is_none()
+                && r.id() == device.id
+                && r.status().state != crate::receiver::PlayState::Disconnected =>
+            {
+                // The old file is no longer served; its copy goes when `old` is dropped.
+                drop(server);
+                drop(old);
+                Some(SessionReceiver::Cast(r))
+            }
+            // Not one to carry on with: it goes now, its server with it, or the slot stays busy.
+            other => {
+                drop(other);
+                None
+            }
+        };
+        let mut connection = match (kept, &dlna) {
+            (Some(kept), _) => kept,
+            (None, Some((info, profile))) => SessionReceiver::Dlna(DlnaReceiver::connect_with(
                 info,
                 profile.clone(),
                 options.dlna_timing.unwrap_or_default(),
             )?),
-            None => SessionReceiver::Cast(CastReceiver::connect_with(
+            (None, None) => SessionReceiver::Cast(CastReceiver::connect_with(
                 &device.id,
                 &device.name,
                 std::net::SocketAddr::new(peer, device.port),
@@ -283,7 +340,10 @@ impl CastSession {
 
     /// The file was copied into an mp4 for this send.
     pub fn was_remuxed(&self) -> bool {
-        matches!(self.prepared.decision.action, Action::Remux { .. })
+        matches!(
+            self.prepared.decision.action,
+            Action::Remux { .. } | Action::Transcode { .. }
+        )
     }
 
     /// What happened on the device since the last call.

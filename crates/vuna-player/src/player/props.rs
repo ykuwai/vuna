@@ -16,6 +16,7 @@ pub(super) fn apply_property(st: &mut PlayerState, name: &str, value: PropertyDa
         ("duration", Double(v)) => m(st).duration = Some(v),
         ("pause", Flag(v)) => st.paused = v,
         ("speed", Double(v)) => st.speed = v,
+        ("container-fps", Double(v)) => st.fps = v,
         ("volume", Double(v)) => st.volume = v,
         ("mute", Flag(v)) => st.muted = v,
         ("sub-visibility", Flag(v)) => st.subtitle_visible = v,
@@ -28,6 +29,7 @@ pub(super) fn apply_property(st: &mut PlayerState, name: &str, value: PropertyDa
         ("dheight", Int64(v)) => m(st).height = u32::try_from(v).ok(),
         // A property became unavailable (e.g. no file loaded).
         ("time-pos", _) => st.position = 0.0,
+        ("container-fps", _) => st.fps = 0.0,
         ("duration", _) => {
             if let Some(media) = st.media.as_mut() {
                 media.duration = None

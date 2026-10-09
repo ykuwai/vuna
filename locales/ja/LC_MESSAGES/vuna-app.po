@@ -1389,6 +1389,10 @@ msgid "New tab"
 msgstr "新しいタブ"
 
 msgctxt "TitleBar"
+msgid "Home"
+msgstr "ホーム"
+
+msgctxt "TitleBar"
 msgid "Back"
 msgstr "戻る"
 
@@ -2640,6 +2644,14 @@ msgstr "キーボードショートカット"
 msgctxt "PaletteState"
 msgid "Edit keyboard shortcuts"
 msgstr "ショートカットを編集"
+
+msgctxt "Preferences"
+msgid "Zoom a video with the mouse wheel"
+msgstr "マウスホイールで動画を拡大する"
+
+msgctxt "Preferences"
+msgid "Scroll over a video to zoom in on the point under the pointer, and drag to move the picture. Scrolling back out to the whole picture, or opening another video, resets it."
+msgstr "動画の上でホイールを回すと、ポインターの下の点を中心に拡大します。拡大したままドラッグすると、映像を動かせます。ホイールで全体まで戻すか、別の動画を開くと、もとに戻ります。"
 
 msgctxt "Preferences"
 msgid "Show file names under photos and videos"
@@ -5058,28 +5070,28 @@ msgid "Turn Loop Off"
 msgstr "ループ再生をオフにする"
 
 msgctxt "MixResetButton"
-msgid "Suggest again"
-msgstr "また提案する"
+msgid "Restore hidden words"
+msgstr "隠した語を元に戻す"
 
 msgctxt "Preferences"
 msgid "Mix list suggestions"
 msgstr "ミックスリストの提案"
 
 msgctxt "Preferences"
-msgid "{} words are hidden from the mix list suggestions on Home. Showing them again lets vuna suggest them once more."
-msgstr "ホームのミックスリストの提案で、{} 件の語を隠しています。もとに戻すと、その語がまた提案されるようになります。"
+msgid "{} words you chose not to have suggested are left out of the mix lists on Home. Restore them and they can be suggested again."
+msgstr "「提案しない」にした語が {} 件あり、ホームのミックスリストから外れています。元に戻すと、また提案されます。"
 
 msgctxt "Preferences"
-msgid "No word is hidden from the mix list suggestions on Home."
-msgstr "ホームのミックスリストの提案で、隠している語はありません。"
+msgid "No word is left out of the mix lists on Home."
+msgstr "ホームのミックスリストから外している語はありません。"
 
 msgctxt "HomePage"
 msgid "Mix list suggestions"
 msgstr "ミックスリストの提案"
 
 msgctxt "MixGrid"
-msgid "Videos sharing this word"
-msgstr "この語を名前に含む動画"
+msgid "See the whole mix list"
+msgstr "ミックスリスト全体を見る"
 
 msgctxt "MixGrid"
 msgid "Play, save as a playlist or don't suggest"
@@ -5154,12 +5166,12 @@ msgid "There is a favorite scene there already"
 msgstr "その位置にはすでにお気に入りシーンがあります"
 
 msgctxt "CommitField"
-msgid "One second earlier"
-msgstr "1秒戻す"
+msgid "One frame earlier"
+msgstr "1フレーム戻す"
 
 msgctxt "CommitField"
-msgid "One second later"
-msgstr "1秒進める"
+msgid "One frame later"
+msgstr "1フレーム進める"
 
 msgctxt "ContextMenu"
 msgid "Change the time"
@@ -5184,10 +5196,6 @@ msgstr "デバイスで再生"
 msgctxt "ControlBar"
 msgid "Playing on {}"
 msgstr "{}で再生中"
-
-msgctxt "ControlBar"
-msgid "Stop playing on the device"
-msgstr "キャストを止める"
 
 msgctxt "CastPage"
 msgid "Play on a device"
@@ -5218,8 +5226,8 @@ msgid "Play on {}"
 msgstr "{}で再生する"
 
 msgctxt "CastConsent"
-msgid "The video is open to your home network only while it plays on the device. Only that device can see it."
-msgstr "動画を、送っている間だけ家のネットワークに公開します。送り先の機器だけが見られます。"
+msgid "This computer sends the video to {} through your Wi-Fi network while it plays. Stopping the cast ends the transfer."
+msgstr "再生している間、Wi-Fi ネットワークを通して、この動画を {} に送信します。キャストを停止すると、データの送信も終了します。"
 
 msgctxt "CastConsent"
 msgid "You can turn this off in the settings under Playback."
@@ -5242,8 +5250,8 @@ msgid "Playing on {}"
 msgstr "{}で再生中"
 
 msgctxt "CastCard"
-msgid "The video is open to your home network until this stops."
-msgstr "止めるまで、この動画は家のネットワークに公開されています。"
+msgid "Sending this video to {} through your Wi-Fi network. Stopping the cast ends the transfer."
+msgstr "Wi-Fi ネットワークを通して、{} に動画を送信しています。キャストを停止すると、データの送信も終了します。"
 
 msgctxt "CastCard"
 msgid "Stop playing on the device"
@@ -5298,8 +5306,8 @@ msgid "Play on a device"
 msgstr "デバイスで再生"
 
 msgctxt "Preferences"
-msgid "Shows the button that plays a video on a Chromecast on your home network. The video is open to the network only while it plays on the device. Nothing looks for devices until you press the button."
-msgstr "家のネットワークにある Chromecast で動画を再生するボタンを出します。動画は、デバイスで再生している間だけネットワークに公開されます。ボタンを押すまで、デバイスを探すことはありません。"
+msgid "Shows the button that plays a video on a Chromecast on your home network, when there is one. vuna looks for devices once when it starts and again when you open the list. The video is sent over the network only while it plays on the device."
+msgstr "あれば、家のネットワークにある Chromecast で動画を再生するボタンを出します。デバイスを探すのは、起動したときと、一覧を開いたときだけです。動画は、デバイスで再生している間だけ、ネットワークを通して送られます。"
 
 msgctxt "ShortcutState"
 msgid "Play on a device"
@@ -5340,3 +5348,19 @@ msgstr "キューに{}本"
 msgctxt "SidePanel"
 msgid "Clear the queue"
 msgstr "キューを空にする"
+msgctxt "AppSidebar"
+msgid "Mix lists"
+msgstr "ミックスリスト"
+
+msgctxt "AppSidebar"
+msgid "More"
+msgstr "その他"
+
+msgctxt "AppSidebar"
+msgid "Show less"
+msgstr "表示を減らす"
+
+msgctxt "AppSidebar"
+msgid "Show {} more"
+msgstr "さらに {} 件を表示"
+

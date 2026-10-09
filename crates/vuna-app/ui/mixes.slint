@@ -35,7 +35,7 @@ export component MixGrid inherits Rectangle {
         interactive: !root.ghost;
         opacity: root.ghost ? ShuffleFade.alpha(i) : 1;
         draggable: false;
-        detail: @tr("Videos sharing this word");
+        detail: @tr("See the whole mix list");
         more-tip: @tr("Play, save as a playlist or don't suggest");
         open => {
             root.open(i);

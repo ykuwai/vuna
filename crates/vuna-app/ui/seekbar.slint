@@ -218,7 +218,9 @@ export component SeekBar inherits Rectangle {
         // The box is at least as wide as the time pill under the picture.
         property <length> tw: max(self.pw, label.preferred-width + 20px);
         visible: self.opacity > 0;
-        opacity: root.active ? 1 : 0;
+        // A bar this narrow (the small picture in picture window) has no room for a picture
+        // that is half of its width.
+        opacity: root.active && root.width >= 520px ? 1 : 0;
         animate opacity { duration: root.active ? Theme.hover : Theme.hide; easing: Ease.seek; }
         width: self.tw;
         height: self.th + 34px;

@@ -383,6 +383,10 @@ mod tests {
     }
 
     fn start(src: &FakeSource) -> (Monitor, Receiver<Vec<VolumeEvent>>) {
+        start_timed(src, fast())
+    }
+
+    fn start_timed(src: &FakeSource, timing: Timing) -> (Monitor, Receiver<Vec<VolumeEvent>>) {
         let (tx, rx): (Sender<_>, _) = channel();
         let tx = Mutex::new(tx);
         let m = Monitor::start_with(
@@ -394,7 +398,7 @@ mod tests {
                 style: PathStyle::Unix,
                 cmp: exact,
             },
-            fast(),
+            timing,
         );
         (m, rx)
     }
@@ -428,7 +432,15 @@ mod tests {
     #[test]
     fn a_burst_is_one_report() {
         let src = FakeSource::new();
-        let (m, rx) = start(&src);
+        // A quiet time well over what a slow machine takes between two of the three adds.
+        let (m, rx) = start_timed(
+            &src,
+            Timing {
+                quiet: Duration::from_millis(400),
+                max: Duration::from_millis(2000),
+                ..fast()
+            },
+        );
         // Wait for the empty first snapshot.
         while m.generation() == 0 {
             thread::sleep(Duration::from_millis(5));
@@ -441,7 +453,7 @@ mod tests {
         let ev = rx.recv_timeout(LONG).unwrap();
         assert_eq!(ev.len(), 3, "one batch for the whole burst: {ev:?}");
         assert!(
-            rx.recv_timeout(Duration::from_millis(300)).is_err(),
+            rx.recv_timeout(Duration::from_millis(800)).is_err(),
             "no second batch"
         );
     }

@@ -136,16 +136,39 @@ impl BrowseTab {
         self.at = self.history.len() - 1;
     }
 
-    /// The layer of the entry in front moves on to `path` (the viewer went to the next item):
-    /// no new entry, so one Back still returns to the page. False when the entry has no layer.
-    pub fn set_layer_path(&mut self, path: &Path) -> bool {
-        match self.history[self.at].layer.as_mut() {
-            Some(Layer::Viewer { path: p, .. }) if p != path => {
-                *p = path.to_path_buf();
-                true
-            }
-            _ => false,
+    /// The viewer went on to `path` (the next or the previous item) of `list` (what it goes
+    /// through now, with the queue and the order of the panel): the layer gets an entry of its
+    /// own, like a link to the next page, so Back returns to the item before and only the first
+    /// Back of the run reaches the page. When the history is full the item replaces the one
+    /// shown instead, so the page the run began on is never pushed out. False when the entry has
+    /// no layer or already shows `path`.
+    pub fn advance_layer(&mut self, path: &Path, list: &Arc<Vec<PathBuf>>) -> bool {
+        let name = match self.history[self.at].layer.as_ref() {
+            Some(Layer::Viewer { path: p, name, .. }) if p != path => name.clone(),
+            _ => return false,
+        };
+        let next = Layer::Viewer {
+            path: path.to_path_buf(),
+            list: list.clone(),
+            name,
+        };
+        if self.history.len() >= HISTORY_LIMIT {
+            self.history[self.at].layer = Some(next);
+        } else {
+            self.push_layer(next);
         }
+        true
+    }
+
+    /// Steps back out of the layers to the entry that shows the page alone (Esc, the close
+    /// button): the viewer is closed, not moved to the item before. Returns whether it moved.
+    pub fn go_back_to_page(&mut self) -> bool {
+        let mut moved = false;
+        while self.history[self.at].layer.is_some() && self.can_go_back() {
+            self.at -= 1;
+            moved = true;
+        }
+        moved
     }
 
     /// Changes the kinds the page showing shows. Not a new history entry.
@@ -876,22 +899,52 @@ mod tests {
     }
 
     #[test]
-    fn moving_on_inside_a_layer_replaces_its_item_and_makes_no_history() {
+    fn moving_on_inside_a_layer_makes_an_entry_so_back_returns_to_the_item_before() {
         let mut t = BrowseTab::new(1, folder("/v"));
+        let list = Arc::new(vec![PathBuf::from("/v/a.mp4")]);
         t.push_layer(viewer("/v/a.mp4"));
-        assert!(t.set_layer_path(Path::new("/v/b.mp4")));
+        assert!(t.advance_layer(Path::new("/v/b.mp4"), &list));
         // The same item again is no change.
-        assert!(!t.set_layer_path(Path::new("/v/b.mp4")));
-        // One Back returns to the page, not to the item before.
+        assert!(!t.advance_layer(Path::new("/v/b.mp4"), &list));
+        // Back returns to the item before, then to the page.
+        assert!(t.go_back());
+        assert_eq!(t.layer().map(Layer::path), Some(Path::new("/v/a.mp4")));
         assert!(t.go_back());
         assert!(t.layer().is_none());
         assert!(!t.can_go_back());
-        // And Forward shows what was last seen.
+        // Forward opens the first item again, and once more the one after.
+        assert!(t.go_forward());
         assert!(t.go_forward());
         assert_eq!(t.layer().map(Layer::path), Some(Path::new("/v/b.mp4")));
         // A page without a layer has nothing to move on.
         t.go_back();
-        assert!(!t.set_layer_path(Path::new("/v/a.mp4")));
+        t.go_back();
+        assert!(!t.advance_layer(Path::new("/v/a.mp4"), &list));
+    }
+
+    #[test]
+    fn a_long_run_of_items_never_pushes_the_page_out_of_the_history() {
+        let mut t = BrowseTab::new(1, folder("/v"));
+        let list = Arc::new(vec![PathBuf::from("/v/a.mp4")]);
+        t.push_layer(viewer("/v/0.mp4"));
+        for n in 1..=(HISTORY_LIMIT * 2) {
+            assert!(t.advance_layer(Path::new(&format!("/v/{n}.mp4")), &list));
+        }
+        assert!(t.go_back_to_page());
+        assert!(t.layer().is_none());
+        assert_eq!(*t.page(), folder("/v"));
+    }
+
+    #[test]
+    fn closing_the_viewer_leaves_every_layer_at_once() {
+        let mut t = BrowseTab::new(1, folder("/v"));
+        let list = Arc::new(vec![PathBuf::from("/v/a.mp4")]);
+        t.push_layer(viewer("/v/a.mp4"));
+        t.advance_layer(Path::new("/v/b.mp4"), &list);
+        t.advance_layer(Path::new("/v/c.mp4"), &list);
+        assert!(t.go_back_to_page());
+        assert!(t.layer().is_none());
+        assert!(!t.go_back_to_page());
     }
 
     #[test]

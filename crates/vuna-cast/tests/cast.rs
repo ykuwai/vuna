@@ -256,8 +256,14 @@ fn volume_and_mute_go_to_the_receiver_not_the_media() {
     r.set_mute(true).unwrap();
     let s = r.status();
     assert_eq!((s.volume, s.muted), (0.25, true));
-    assert!(rig.fake.log().contains(&FakeEvent::Volume(0.25)));
-    assert!(rig.fake.log().contains(&FakeEvent::Muted(true)));
+    // Neither call waits for the device, so what it received is waited for here.
+    let seen = |want: FakeEvent| {
+        rig.fake
+            .wait_for(Duration::from_secs(3), |e| (*e == want).then_some(()))
+            .is_some()
+    };
+    assert!(seen(FakeEvent::Volume(0.25)));
+    assert!(seen(FakeEvent::Muted(true)));
     r.set_volume(7.0).unwrap();
     assert_eq!(r.status().volume, 1.0, "clamped");
 }
@@ -435,9 +441,10 @@ fn a_request_to_a_silent_device_times_out_instead_of_hanging() {
         ..fast()
     };
     let mut r = CastReceiver::connect_with("id", "n", rig.fake.addr(), timing).unwrap();
+    r.load(&spec(&rig, false), 0.0).unwrap();
     rig.fake.set_behavior(|b| b.mute = true);
     let t = Instant::now();
-    assert_eq!(r.set_volume(0.5), Err(CastError::Timeout));
+    assert_eq!(r.pause(), Err(CastError::Timeout));
     assert!(t.elapsed() < Duration::from_secs(3));
 }
 
@@ -468,12 +475,17 @@ fn stop_closes_the_app_and_close_leaves_it_running() {
     let mut r = connect(&rig);
     r.load(&spec(&rig, false), 0.0).unwrap();
     r.stop().unwrap();
-    assert!(!rig.fake.app_running());
     assert_eq!(r.status().state, PlayState::Idle);
-    assert!(
-        rig.fake.log().contains(&FakeEvent::StopMedia)
-            && rig.fake.log().contains(&FakeEvent::StopApp)
-    );
+    // Stop does not wait for the device's answers: what it did is waited for here.
+    for want in [FakeEvent::StopMedia, FakeEvent::StopApp] {
+        assert!(
+            rig.fake
+                .wait_for(Duration::from_secs(3), |e| (*e == want).then_some(()))
+                .is_some(),
+            "{want:?}"
+        );
+    }
+    assert!(!rig.fake.app_running());
 
     let mut r = connect(&rig);
     r.load(&spec(&rig, false), 0.0).unwrap();
