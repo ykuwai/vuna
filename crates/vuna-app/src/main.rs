@@ -127,6 +127,51 @@ fn init_logging(to_stderr: bool) {
     }
 }
 
+/// Linux: winit draws the pointer at 24 pixels in the theme named by `XCURSOR_SIZE` and
+/// `XCURSOR_THEME`, and does not read the desktop's own setting (GNOME keeps it in gsettings), so
+/// a pointer made larger there stayed small over vuna alone. Takes the setting for what the
+/// environment leaves unset. Runs before any thread is started.
+#[cfg(target_os = "linux")]
+fn adopt_desktop_cursor() {
+    fn gsetting(key: &str) -> Option<String> {
+        use std::io::Read;
+        let mut child = std::process::Command::new("gsettings")
+            .args(["get", "org.gnome.desktop.interface", key])
+            .stdout(std::process::Stdio::piped())
+            .stderr(std::process::Stdio::null())
+            .spawn()
+            .ok()?;
+        // A desktop bus that does not answer must not hold the first window back.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(400);
+        loop {
+            match child.try_wait().ok()? {
+                Some(status) if status.success() => break,
+                Some(_) => return None,
+                None if std::time::Instant::now() >= deadline => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    return None;
+                }
+                None => std::thread::sleep(std::time::Duration::from_millis(10)),
+            }
+        }
+        let mut text = String::new();
+        child.stdout.take()?.read_to_string(&mut text).ok()?;
+        Some(text.trim().trim_matches('\'').to_string()).filter(|t| !t.is_empty())
+    }
+    for (var, key) in [
+        ("XCURSOR_SIZE", "cursor-size"),
+        ("XCURSOR_THEME", "cursor-theme"),
+    ] {
+        if std::env::var_os(var).is_none()
+            && let Some(value) = gsetting(key)
+        {
+            // SAFETY: called first in `main`, before the UI or any worker thread exists.
+            unsafe { std::env::set_var(var, value) };
+        }
+    }
+}
+
 fn main() -> Result<(), slint::PlatformError> {
     // Before anything else (logging to stdout, single-instance forwarding): `vuna mcp`.
     if std::env::args_os().nth(1).is_some_and(|a| a == "mcp") {
@@ -147,6 +192,9 @@ fn main() -> Result<(), slint::PlatformError> {
 
     // macOS: the menu bar is ours (`menubar`), not the backend's default one.
     menubar::prepare();
+
+    #[cfg(target_os = "linux")]
+    adopt_desktop_cursor();
 
     // Pin the winit backend: the video underlay and window-event hooks rely on it.
     slint::BackendSelector::new()
@@ -182,6 +230,8 @@ fn main() -> Result<(), slint::PlatformError> {
     audio_memory::init(prefs.volume, prefs.muted);
     let shared = Rc::new(windows::Shared::new(prefs, library));
     windows::init(shared.clone());
+    // The play-on-a-device button shows only when there is a device (D-216).
+    app::cast::probe_devices_at_start(!shared.prefs.borrow().cast_off);
     // Light or dark and the zoom, before the first window shows.
     appearance::init(shared.prefs.borrow().theme);
     zoom::init(shared.prefs.borrow().zoom);

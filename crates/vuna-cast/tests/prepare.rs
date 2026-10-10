@@ -8,7 +8,9 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
 use vuna_cast::fake::{Behavior, FakeCast, FakeEvent};
-use vuna_cast::prepare::{self, Action, Container, DeviceTier, PrepareError, Risk};
+use vuna_cast::prepare::{
+    self, Action, Container, DeviceTier, PrepareError, Risk, Target, Transcoding,
+};
 use vuna_cast::{
     CastSession, Device, Receiver, ReceiverKind, SessionError, SessionOptions, SessionSlot,
 };
@@ -261,6 +263,77 @@ fn ten_bit_h264_is_refused_without_running_ffmpeg_for_a_copy() {
 }
 
 #[test]
+fn ten_bit_h264_and_hevc_become_8_bit_h264_with_aac_when_transcoding_is_allowed() {
+    let Some(ff) = ffmpeg() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let Some(ten) = clip(
+        &ff,
+        dir.path(),
+        "t.mkv",
+        &[
+            "-c:v",
+            "libx264",
+            "-preset",
+            "ultrafast",
+            "-pix_fmt",
+            "yuv420p10le",
+        ],
+        &[&["-c:a", "ac3"]],
+    ) else {
+        return;
+    };
+    let target = Target::Cast(DeviceTier::Ultra);
+    let made = prepare::prepare_with(
+        &ff,
+        &ten,
+        &target,
+        Transcoding::Needed,
+        &token(),
+        &mut |_| {},
+    )
+    .unwrap();
+    assert!(matches!(
+        made.decision.action,
+        Action::Transcode { video: true, .. }
+    ));
+    assert_eq!(made.content_type, "video/mp4");
+    assert_eq!(
+        streams(&ff, &made.path),
+        ["h264,video", "aac,audio"].map(String::from)
+    );
+    let facts = prepare::probe(&ff, &made.path, &token()).unwrap();
+    assert_eq!(facts.video.unwrap().pix_fmt.as_deref(), Some("yuv420p"));
+
+    // Always: even a file that plays as it is is made over (a device refused it).
+    let Some(plain) = clip(&ff, dir.path(), "p.mp4", &h264(), &[&["-c", "aac"]]) else {
+        return;
+    };
+    let again = prepare::prepare_with(
+        &ff,
+        &plain,
+        &target,
+        Transcoding::Always,
+        &token(),
+        &mut |_| {},
+    )
+    .unwrap();
+    assert!(matches!(again.decision.action, Action::Transcode { .. }));
+    assert_ne!(again.path, plain);
+    // And Never refuses what needs it, as before.
+    assert!(matches!(
+        prepare::prepare_with(
+            &ff,
+            &ten,
+            &target,
+            Transcoding::Never,
+            &token(),
+            &mut |_| {}
+        ),
+        Err(PrepareError::NeedsReencode(_))
+    ));
+}
+
+#[test]
 fn a_cancelled_remux_stops_and_leaves_nothing() {
     let Some(ff) = ffmpeg() else { return };
     let dir = tempfile::tempdir().unwrap();
@@ -398,6 +471,74 @@ fn a_whole_send_of_an_mkv_with_a_subtitle_reaches_the_fake_device_intact() {
     session.close();
     assert!(!slot.is_busy());
     assert!(common::request(addr, "GET", "/c/x/video.mp4", &[]).is_err());
+}
+
+#[test]
+fn the_next_file_goes_over_the_same_connection_without_a_new_launch() {
+    let Some(ff) = ffmpeg() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let Some(a) = clip(&ff, dir.path(), "a.mp4", &h264(), &[&["-c", "aac"]]) else {
+        return;
+    };
+    let Some(b) = clip(&ff, dir.path(), "b.mp4", &h264(), &[&["-c", "aac"]]) else {
+        return;
+    };
+    let fake = FakeCast::start();
+    let slot = SessionSlot::new();
+    let dev = device(&fake, Some("Chromecast"));
+    let first = CastSession::start(&slot, &dev, &a, 0.0, &ff, &options(), &mut |_| {}).unwrap();
+    let second = CastSession::start_after(
+        Some(first),
+        &slot,
+        &dev,
+        &b,
+        0.0,
+        &ff,
+        &options(),
+        &mut |_| {},
+    )
+    .unwrap();
+    let log = fake.log();
+    let count = |f: &dyn Fn(&FakeEvent) -> bool| log.iter().filter(|e| f(e)).count();
+    assert_eq!(count(&|e| matches!(e, FakeEvent::Load { .. })), 2);
+    assert_eq!(count(&|e| matches!(e, FakeEvent::Connected)), 1, "{log:?}");
+    assert_eq!(
+        count(&|e| matches!(e, FakeEvent::Launched(_))),
+        1,
+        "{log:?}"
+    );
+    assert_eq!(count(&|e| matches!(e, FakeEvent::StopApp)), 0, "{log:?}");
+    assert!(slot.is_busy());
+    second.close();
+    assert!(!slot.is_busy());
+}
+
+#[test]
+fn the_old_send_lets_go_of_the_slot_when_the_next_one_cannot_use_its_connection() {
+    let Some(ff) = ffmpeg() else { return };
+    let dir = tempfile::tempdir().unwrap();
+    let Some(a) = clip(&ff, dir.path(), "a.mp4", &h264(), &[&["-c", "aac"]]) else {
+        return;
+    };
+    let fake = FakeCast::start();
+    let slot = SessionSlot::new();
+    let first_device = device(&fake, Some("Chromecast"));
+    let first =
+        CastSession::start(&slot, &first_device, &a, 0.0, &ff, &options(), &mut |_| {}).unwrap();
+    // Another device id: the connection is not kept, and the old server must not hold the slot.
+    let mut other = first_device.clone();
+    other.id = "another-id".into();
+    let second = CastSession::start_after(
+        Some(first),
+        &slot,
+        &other,
+        &a,
+        0.0,
+        &ff,
+        &options(),
+        &mut |_| {},
+    );
+    assert!(second.is_ok(), "{:?}", second.err());
 }
 
 #[test]

@@ -46,7 +46,7 @@ pub use discovery::{
 pub use dlna::{DlnaHints, DlnaInfo, DlnaProfile, DlnaReceiver, DlnaTiming, SsdpConfig};
 pub use prepare::{
     Action, Blocker, Decision, DeviceTier, MediaFacts, PrepareError, Prepared, Risk, Target,
-    decide, decide_dlna, prepare, prepare_for, tier_from_model,
+    Transcoding, decide, decide_dlna, prepare, prepare_for, prepare_with, tier_from_model,
 };
 pub use receiver::{
     CastError, MediaSpec, PlayState, Receiver, ReceiverEvent, ReceiverKind, RemoteStatus,

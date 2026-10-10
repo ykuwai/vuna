@@ -185,7 +185,8 @@ export component HistoryMenu inherits Rectangle {
     in property <[AppMenuRow]> rows;
     callback pick(int);
     callback dismiss;
-    property <int> lit: -1;
+    // The row under the pointer or the arrow keys; a drag from the arrow sets it from outside.
+    in-out property <int> lit: -1;
     width: list.width;
     height: list.height;
     property <bool> shown;

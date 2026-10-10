@@ -856,7 +856,8 @@ fn the_cache_key_changes_with_every_input() {
     for other in [
         thumb_key(Path::new("/photos/b.jpg"), 1000, t0, 480),
         thumb_key(p, 1001, t0, 480),
-        thumb_key(p, 1000, t0 + Duration::from_nanos(1), 480),
+        // (Windows keeps file times in 100 ns steps, so one nanosecond would not be a change.)
+        thumb_key(p, 1000, t0 + Duration::from_micros(1), 480),
         thumb_key(p, 1000, t0, 960),
     ] {
         assert_ne!(other, key);

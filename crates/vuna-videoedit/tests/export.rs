@@ -201,7 +201,14 @@ fn export(ff: &Ffmpeg, src: &Path, dest: &Path, keep: &[(f64, f64)], precision: 
 /// What ffmpeg says when it decodes the whole file (nothing, for a clean file).
 fn decode_errors(ff: &Ffmpeg, path: &Path) -> String {
     let (_, _, err) = ffmpeg_text(ff, &["-v", "error", "-i", s(path), "-f", "null", "-"]);
-    err.trim().to_string()
+    // Newer ffmpeg versions make the null muxer complain about dts that step back by a frame in
+    // a file with B-frames; that is about the muxer it is given, not about the file's pictures.
+    err.lines()
+        .filter(|l| !l.contains("non monotonically increasing dts to muxer"))
+        .collect::<Vec<_>>()
+        .join("\n")
+        .trim()
+        .to_string()
 }
 
 /// The display rotation of the main video of `path`, as ffprobe reports it (signed).
@@ -1246,7 +1253,7 @@ fn cancel_case(precision: Precision, inline: bool) {
                         // From another thread, while ffmpeg is still running.
                         let flag = flag.clone();
                         std::thread::spawn(move || {
-                            std::thread::sleep(Duration::from_millis(50));
+                            std::thread::sleep(Duration::from_millis(5));
                             flag.cancel();
                         });
                     }

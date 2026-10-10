@@ -110,27 +110,104 @@ pub fn parse_time(text: &str) -> Option<f64> {
     }
 }
 
-/// The text a time starts the field with: `m:ss`, `h:mm:ss`, and a tenth when the time has one
-/// (so the list, which drops the fraction, and the field agree on the whole seconds).
-pub fn format_time(time: f64) -> String {
-    let tenths = ((time.max(0.0) * 10.0) + 1e-6).floor() as u64;
-    let (total, tenth) = (tenths / 10, tenths % 10);
+/// A time as `m:ss` or `h:mm:ss`, with its fraction to the millisecond (trailing zeros dropped)
+/// when it has one, so a time between two frames survives a round trip through a field.
+pub fn format_exact_time(time: f64) -> String {
+    let millis = ((time.max(0.0) * 1000.0) + 1e-6).floor() as u64;
+    let (total, milli) = (millis / 1000, millis % 1000);
     let (h, m, s) = (total / 3600, total / 60 % 60, total % 60);
     let whole = if h > 0 {
         format!("{h}:{m:02}:{s:02}")
     } else {
         format!("{m}:{s:02}")
     };
-    if tenth == 0 {
+    if milli == 0 {
         whole
     } else {
-        format!("{whole}.{tenth}")
+        format!("{whole}.{milli:03}")
+            .trim_end_matches('0')
+            .to_string()
     }
 }
 
+/// The text a time field starts with and steps to: the whole seconds as `m:ss` or `h:mm:ss` and,
+/// when the time is not on a whole second, the frame within it: `1:23 12f`. A time of a video
+/// whose rate is not known (`fps` 0) is written with its fraction to the millisecond instead.
+pub fn format_field_time(time: f64, fps: f64) -> String {
+    if !(fps.is_finite() && fps > 0.0) {
+        return format_exact_time(time);
+    }
+    let time = time.max(0.0);
+    let whole = time.floor();
+    let frame = ((time - whole) * fps + 1e-6).floor() as u64;
+    let text = format_exact_time(whole);
+    if frame == 0 {
+        text
+    } else {
+        format!("{text} {frame}f")
+    }
+}
+
+/// A time typed into a field: what `parse_time` reads, with a frame count after it (`1:23 12f`,
+/// `1:23+12f`, `12f` alone for the frames of the first second). The frames are of a video of
+/// `fps` frames a second (30 when it is not known).
+pub fn parse_field_time(text: &str, fps: f64) -> Option<f64> {
+    let fps = if fps.is_finite() && fps > 0.0 {
+        fps
+    } else {
+        30.0
+    };
+    let trimmed = text.trim();
+    let Some(body) = trimmed
+        .strip_suffix('f')
+        .or_else(|| trimmed.strip_suffix('F'))
+        .or_else(|| trimmed.strip_suffix('ｆ'))
+        .or_else(|| trimmed.strip_suffix('Ｆ'))
+    else {
+        return parse_time(trimmed);
+    };
+    let body = body.trim_end();
+    let digits_at = body
+        .rfind(|c: char| !(c.is_ascii_digit() || ('\u{ff10}'..='\u{ff19}').contains(&c)))
+        .map_or(0, |i| {
+            i + body[i..].chars().next().map_or(1, char::len_utf8)
+        });
+    let (head, count) = body.split_at(digits_at);
+    let frames = parse_time(count)?;
+    if frames.fract() != 0.0 {
+        return None;
+    }
+    let head = head.trim_end().trim_end_matches('+').trim_end();
+    let base = if head.is_empty() {
+        0.0
+    } else {
+        parse_time(head)?
+    };
+    Some(base + frames / fps)
+}
+
+/// The field's text moved by one frame (`forward` or back) of a video of `fps` frames a second
+/// (30 when it is not known), kept inside `0..=duration` (no upper limit when it is 0).
+pub fn step_frame(text: &str, forward: bool, fps: f64, duration: f64) -> Option<String> {
+    let rate = if fps.is_finite() && fps > 0.0 {
+        fps
+    } else {
+        30.0
+    };
+    let frame = 1.0 / rate;
+    let mut time = parse_field_time(text, fps)? + if forward { frame } else { -frame };
+    if duration > 0.0 {
+        time = time.min((duration - frame).max(0.0));
+    }
+    Some(format_field_time(time, fps))
+}
+
 /// The field's text moved by `delta` seconds (not below 0), or `None` when it does not read.
-pub fn step_time(text: &str, delta: f64) -> Option<String> {
-    Some(format_time((parse_time(text)? + delta).max(0.0)))
+pub fn step_time(text: &str, delta: f64, fps: f64) -> Option<String> {
+    Some(format_field_time(
+        (parse_field_time(text, fps)? + delta).max(0.0),
+        fps,
+    ))
 }
 
 /// Why a time cannot be given to a chapter or a favorite scene.
@@ -259,25 +336,63 @@ mod tests {
     }
 
     #[test]
-    fn writes_times_the_way_the_list_does_with_a_tenth_when_there_is_one() {
-        assert_eq!(format_time(83.0), "1:23");
-        assert_eq!(format_time(83.5), "1:23.5");
-        // The list drops the fraction, so the field must not round up past it.
-        assert_eq!(format_time(21.97), "0:21.9");
-        assert_eq!(format_time(3723.04), "1:02:03");
-        assert_eq!(format_time(-2.0), "0:00");
-        for t in [0.0, 5.0, 83.5, 3723.0] {
-            assert_eq!(parse_time(&format_time(t)), Some(t));
+    fn writes_and_reads_a_time_with_its_frame() {
+        assert_eq!(format_field_time(83.0, 25.0), "1:23");
+        assert_eq!(format_field_time(83.48, 25.0), "1:23 12f");
+        assert_eq!(format_field_time(83.48, 0.0), "1:23.48");
+        assert_eq!(format_field_time(-2.0, 25.0), "0:00");
+        assert_eq!(parse_field_time("1:23 12f", 25.0), Some(83.48));
+        assert_eq!(parse_field_time("1:23+12F", 25.0), Some(83.48));
+        assert_eq!(parse_field_time("12f", 25.0), Some(0.48));
+        assert_eq!(parse_field_time("1:23", 25.0), Some(83.0));
+        assert_eq!(parse_field_time("1:23.5", 25.0), Some(83.5));
+        assert_eq!(parse_field_time("1:23 1.5f", 25.0), None);
+        assert_eq!(parse_field_time("abc", 25.0), None);
+        for t in [0.0, 5.0, 83.48, 3723.04] {
+            let back = parse_field_time(&format_field_time(t, 25.0), 25.0).unwrap();
+            assert!((back - t).abs() < 0.04, "{t} -> {back}");
         }
     }
 
     #[test]
+    fn steps_a_typed_time_by_a_frame() {
+        assert_eq!(
+            step_frame("0:01", true, 25.0, 100.0).as_deref(),
+            Some("0:01 1f")
+        );
+        assert_eq!(
+            step_frame("0:01 1f", false, 25.0, 100.0).as_deref(),
+            Some("0:01")
+        );
+        // The frame after the last of a second is the next second.
+        assert_eq!(
+            step_frame("0:01 24f", true, 25.0, 100.0).as_deref(),
+            Some("0:02")
+        );
+        // Not below the start, not past the last frame.
+        assert_eq!(
+            step_frame("0:00", false, 25.0, 100.0).as_deref(),
+            Some("0:00")
+        );
+        assert_eq!(
+            step_frame("1:40", true, 25.0, 100.0).as_deref(),
+            Some("1:39 24f")
+        );
+        // An unknown rate steps by a thirtieth and writes milliseconds.
+        assert_eq!(
+            step_frame("0:01", true, 0.0, 0.0).as_deref(),
+            Some("0:01.033")
+        );
+        assert_eq!(step_frame("abc", true, 25.0, 0.0), None);
+    }
+
+    #[test]
     fn steps_a_typed_time() {
-        assert_eq!(step_time("1:23", 1.0).as_deref(), Some("1:24"));
-        assert_eq!(step_time("1:23.5", -1.0).as_deref(), Some("1:22.5"));
-        assert_eq!(step_time("1:59", 1.0).as_deref(), Some("2:00"));
-        assert_eq!(step_time("0:00", -1.0).as_deref(), Some("0:00"));
-        assert_eq!(step_time("abc", 1.0), None);
+        assert_eq!(step_time("1:23", 1.0, 25.0).as_deref(), Some("1:24"));
+        assert_eq!(step_time("1:23 5f", 1.0, 25.0).as_deref(), Some("1:24 5f"));
+        assert_eq!(step_time("1:59", 1.0, 25.0).as_deref(), Some("2:00"));
+        assert_eq!(step_time("0:00", -1.0, 25.0).as_deref(), Some("0:00"));
+        assert_eq!(step_time("abc", 1.0, 25.0), None);
     }
 
     #[test]

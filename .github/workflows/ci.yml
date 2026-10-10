@@ -22,8 +22,32 @@ jobs:
         shell: bash
     env:
       GITHUB_TOKEN: ${{ github.token }}
+      # The Slint code of this UI is large: no debug information keeps the compiler within the
+      # memory of a small runner.
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_INCREMENTAL: "0"
     steps:
       - uses: actions/checkout@v7
+      - name: Swap (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          # The runner has 7 GB and a 3 GB swap file; compiling the UI wants about 10 GB.
+          df -h / /mnt
+          sudo swapoff -a
+          sudo rm -f /swapfile
+          sudo fallocate -l 9G /mnt/vuna-swap
+          sudo chmod 600 /mnt/vuna-swap
+          sudo mkswap /mnt/vuna-swap
+          sudo swapon /mnt/vuna-swap
+          free -h
+      - name: Page file (Windows)
+        if: runner.os == 'Windows'
+        # The same on Windows: LLVM stops with "out of memory" when the commit limit is reached.
+        uses: al-cheb/configure-pagefile-action@v1.4
+        with:
+          minimum-size: 20GB
+          maximum-size: 24GB
+          disk-root: "D:"
       - name: Install Rust (from rust-toolchain.toml)
         run: rustup toolchain install && rustc --version
       - uses: Swatinem/rust-cache@v2
@@ -42,24 +66,48 @@ jobs:
         if: runner.os == 'Linux'
         run: cargo fmt --all --check
       - name: Clippy
-        run: cargo clippy --locked --workspace --all-targets -- -D warnings
+        # One job at a time on Linux: two copies of the compiler on this UI's code do not fit in
+        # the memory of a small runner.
+        run: cargo clippy --locked --jobs ${{ runner.os == 'Linux' && 1 || 3 }} --workspace --all-targets -- -D warnings
       - name: Test media (Linux)
         if: runner.os == 'Linux'
         run: cargo xtask testdata
       - name: Test
-        run: cargo test --locked --workspace
+        # The tests of vuna-app need about 10 GB to compile (the Slint code is 40 MB of Rust): only
+        # the Mac runner, whose compiler holds less of it, builds them; the rest is run locally on
+        # Linux before a push.
+        run: cargo test --locked --no-fail-fast --jobs 1 --workspace ${{ runner.os != 'macOS' && '--exclude vuna-app' || '' }}
 
-      - name: Build release
-        run: cargo build --locked --release -p vuna-app
-      - name: Package
+      - name: dylibbundler (macOS)
+        if: runner.os == 'macOS'
+        run: brew install dylibbundler
+      - name: Package (cargo xtask dist)
+        # Thin LTO and one job: a test build for trying the app, within the memory of the runner.
+        # The release itself is built with fat LTO, where there is room for it.
+        env:
+          CARGO_PROFILE_RELEASE_LTO: thin
+          CARGO_PROFILE_RELEASE_CODEGEN_UNITS: "16"
+          CARGO_BUILD_JOBS: "1"
+        run: cargo xtask dist
+      - name: Show what is inside (macOS)
+        if: runner.os == 'macOS'
         run: |
-          mkdir -p dist
-          if [ "$RUNNER_OS" = "Windows" ]; then
-            cp target/release/vuna.exe vendor/libmpv/libmpv-2.dll dist/
-          else
-            cp target/release/vuna dist/
-          fi
+          otool -L dist/vuna.app/Contents/MacOS/vuna
+          ls -la dist/vuna.app/Contents/Frameworks | head -40
+          codesign -dv dist/vuna.app 2>&1 | head -5
       - uses: actions/upload-artifact@v7
+        if: runner.os != 'macOS'
         with:
           name: vuna-${{ runner.os }}
           path: dist
+      # Uploaded as they are (no zip around the zip), so that a download is the file itself.
+      - uses: actions/upload-artifact@v7
+        if: runner.os == 'macOS'
+        with:
+          path: dist/vuna-macOS.dmg
+          archive: false
+      - uses: actions/upload-artifact@v7
+        if: runner.os == 'macOS'
+        with:
+          path: dist/vuna-macOS.zip
+          archive: false

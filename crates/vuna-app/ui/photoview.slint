@@ -214,6 +214,9 @@ component PhotoView inherits Rectangle {
     // The pointer is over the arrows or the bar (it keeps them up).
     out property <bool> hovered: bar-ta.has-hover || video-controls.hovered || VideoView.settings-open || close-button.hovered || tab-button.hovered || edit-pill.hovered || interval-menu.hovered || tools.hovered;
     callback focus-keys;
+    // A click on a video that is live: the window decides between a pause and the double click
+    // (the same as on a video tab).
+    callback video-clicked;
     // Right click on the viewer, in window coordinates.
     callback menu(length, length);
 
@@ -252,10 +255,11 @@ component PhotoView inherits Rectangle {
     property <length> click-pw;
     property <length> click-ph;
 
-    // The left (-1) and right (1) 30% of the picture's room; 0 in the middle.
+    // The left (-1) and right (1) 30% of the picture's room; 0 in the middle. A video has no
+    // edges: a click anywhere on it pauses, and the chevrons are not shown.
     pure function zone-of(x: length) -> int {
         // The small picture in picture window has no edges to turn the page by.
-        return PipState.active ? 0 : x < root.width * 0.3 ? -1 : x > root.width * 0.7 ? 1 : 0;
+        return PipState.active || PhotoState.video ? 0 : x < root.width * 0.3 ? -1 : x > root.width * 0.7 ? 1 : 0;
     }
     // The point is on the picture (px, py, pw, ph) and not on the black around it. A click is
     // placed on the picture as it was at the first click of a double click: a first click in an
@@ -470,6 +474,10 @@ component PhotoView inherits Rectangle {
                     }
                     if self.swiping {
                         root.follow(tx);
+                    } else if PhotoState.video && VideoView.zoomed && self.dragged {
+                        VideoActions.pan(self.mouse-x - self.last-x, self.mouse-y - self.last-y, self.width, self.height);
+                        self.last-x = self.mouse-x;
+                        self.last-y = self.mouse-y;
                     } else if PhotoState.can-pan {
                         PhotoState.drag(self.mouse-x - self.last-x, self.mouse-y - self.last-y);
                         self.last-x = self.mouse-x;
@@ -489,13 +497,17 @@ component PhotoView inherits Rectangle {
                         root.follow(root.swipe-raw + e.delta-x);
                         scroll-end.restart();
                     }
+                } else if PhotoState.video && VideoView.live {
+                    VideoActions.wheel(e.delta-y / 1px, self.mouse-x, self.mouse-y, self.width, self.height);
                 } else {
                     PhotoState.wheel(e.delta-y / 1px, self.mouse-x, self.mouse-y, e.modifiers.control);
                 }
                 accept
             }
             double-clicked => {
-                if self.last-on-picture && self.before-on-picture {
+                // A video's double click is the window's (video-clicked): full screen, or the
+                // small window back.
+                if !PhotoState.video && self.last-on-picture && self.before-on-picture {
                     PhotoState.double-clicked(self.mouse-x, self.mouse-y);
                 }
             }
@@ -523,7 +535,7 @@ component PhotoView inherits Rectangle {
                     if edge != 0 {
                         PhotoState.edge-click(edge, self.last-on-picture);
                     } else if PhotoState.video && VideoView.live {
-                        VideoActions.toggle-pause();
+                        root.video-clicked();
                     }
                 }
             }
@@ -741,8 +753,10 @@ component PhotoView inherits Rectangle {
 
     // ---- the overlay's buttons: close at the top left, open in a tab at the top right, and the
     // photo's own tools beside it ----
+    // (A viewer that is a page of the tab's history has no close button: Back is the way out,
+    // and two ways with different results only confuse.)
     close-button := RoundIconButton {
-        visible: root.overlay-mode && !PipState.active && (root.chrome || self.opacity > 0);
+        visible: root.overlay-mode && !PhotoState.overlay-layer && !PipState.active && (root.chrome || self.opacity > 0);
         x: 16px;
         y: 16px;
         size: 44px;
@@ -1080,6 +1094,7 @@ export component PhotoViewer inherits Rectangle {
     in property <bool> live: true;
     out property <bool> hovered: stage.hovered;
     callback focus-keys <=> stage.focus-keys;
+    callback video-clicked <=> stage.video-clicked;
     callback menu <=> stage.menu;
 
     // The overlay fades in and out as a whole, the picture growing a little as it comes.

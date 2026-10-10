@@ -66,6 +66,10 @@ pub fn run() -> Result<()> {
             .with_context(|| format!("copying {} to {}", src.display(), dest.display()))?;
     }
 
+    if cfg!(target_os = "macos") {
+        bundle_macos(&root, &dist)?;
+    }
+
     println!("{}", dist.display());
     for (_, name) in &files {
         let size = fs::metadata(dist.join(name))?.len();
@@ -73,6 +77,167 @@ pub fn run() -> Result<()> {
     }
     println!("total {}", util::human_size(total));
     Ok(())
+}
+
+/// macOS: wraps the binary in `dist/vuna.app`: an Info.plist, the icon, libmpv and the libraries
+/// it needs copied inside (`dylibbundler`, from Homebrew), and an ad hoc signature (Apple silicon
+/// refuses to run what is not signed at all). It is not signed with a Developer ID or notarized,
+/// so the first start asks for a right click and Open. The binary beside it stays in `dist/`.
+fn bundle_macos(root: &Path, dist: &Path) -> Result<()> {
+    let app = dist.join("vuna.app");
+    let contents = app.join("Contents");
+    let (macos, frameworks, resources) = (
+        contents.join("MacOS"),
+        contents.join("Frameworks"),
+        contents.join("Resources"),
+    );
+    for dir in [&macos, &frameworks, &resources] {
+        fs::create_dir_all(dir).with_context(|| format!("creating {}", dir.display()))?;
+    }
+    fs::copy(dist.join("vuna"), macos.join("vuna")).context("copying the binary into vuna.app")?;
+    fs::write(
+        contents.join("Info.plist"),
+        info_plist(&workspace_version(root)?),
+    )?;
+
+    // The icon: an iconset of the logo's sizes, turned into .icns by the system's own tool.
+    let iconset = dist.join("vuna.iconset");
+    fs::create_dir_all(&iconset)?;
+    for (size, name) in [
+        (16, "icon_16x16.png"),
+        (32, "icon_16x16@2x.png"),
+        (32, "icon_32x32.png"),
+        (64, "icon_32x32@2x.png"),
+        (256, "icon_256x256.png"),
+        (1024, "icon_512x512@2x.png"),
+    ] {
+        let logo = root.join("assets/logo").join(format!("vuna-{size}.png"));
+        if logo.is_file() {
+            fs::copy(&logo, iconset.join(name))?;
+        }
+    }
+    let made = Command::new("iconutil")
+        .args(["-c", "icns", "-o"])
+        .arg(resources.join("vuna.icns"))
+        .arg(&iconset)
+        .status();
+    if !made.is_ok_and(|s| s.success()) {
+        println!("  (no icon: iconutil did not run)");
+    }
+    let _ = fs::remove_dir_all(&iconset);
+
+    // libmpv and what it links, copied into Frameworks and pointed at from the binary.
+    let bundled = Command::new("dylibbundler")
+        .args(["-od", "-b", "-x"])
+        .arg(macos.join("vuna"))
+        .arg("-d")
+        .arg(&frameworks)
+        .args(["-p", "@executable_path/../Frameworks/"])
+        .status();
+    match bundled {
+        Ok(s) if s.success() => {}
+        _ => bail!("dylibbundler failed or is missing (brew install dylibbundler)"),
+    }
+    // Everything inside is signed, then the bundle.
+    for entry in fs::read_dir(&frameworks)? {
+        let path = entry?.path();
+        util::run(
+            Command::new("codesign")
+                .args(["--force", "-s", "-"])
+                .arg(&path),
+        )?;
+    }
+    util::run(
+        Command::new("codesign")
+            .args(["--force", "--deep", "-s", "-"])
+            .arg(&app),
+    )?;
+    // A zip that keeps what a browser download would lose (links, modes).
+    let zip = dist.join("vuna-macOS.zip");
+    util::run(
+        Command::new("ditto")
+            .args(["-c", "-k", "--keepParent"])
+            .arg(&app)
+            .arg(&zip),
+    )?;
+    // A disk image to open and drag to Applications: it needs no unzipping, which is what a
+    // download of the zip from a browser or from GitHub's artifacts can get wrong.
+    let staging = dist.join("dmg-staging");
+    fs::create_dir_all(&staging)?;
+    util::run(
+        Command::new("ditto")
+            .arg(&app)
+            .arg(staging.join("vuna.app")),
+    )?;
+    #[cfg(unix)]
+    std::os::unix::fs::symlink("/Applications", staging.join("Applications"))
+        .context("linking Applications into the disk image")?;
+    util::run(
+        Command::new("hdiutil")
+            .args([
+                "create",
+                "-volname",
+                "vuna",
+                "-ov",
+                "-format",
+                "UDZO",
+                "-srcfolder",
+            ])
+            .arg(&staging)
+            .arg(dist.join("vuna-macOS.dmg")),
+    )?;
+    let _ = fs::remove_dir_all(&staging);
+    println!("  vuna.app, vuna-macOS.zip, vuna-macOS.dmg");
+    Ok(())
+}
+
+/// The version of the `[workspace.package]` in the root Cargo.toml.
+fn workspace_version(root: &Path) -> Result<String> {
+    let text = fs::read_to_string(root.join("Cargo.toml"))?;
+    text.lines()
+        .skip_while(|l| l.trim() != "[workspace.package]")
+        .find_map(|l| {
+            let (k, v) = l.split_once('=')?;
+            (k.trim() == "version").then(|| v.trim().trim_matches('"').to_owned())
+        })
+        .context("no version in [workspace.package]")
+}
+
+fn info_plist(version: &str) -> String {
+    format!(
+        r#"<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>CFBundleName</key><string>vuna</string>
+  <key>CFBundleDisplayName</key><string>vuna</string>
+  <key>CFBundleExecutable</key><string>vuna</string>
+  <key>CFBundleIdentifier</key><string>dev.vuna.player</string>
+  <key>CFBundleIconFile</key><string>vuna</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>{version}</string>
+  <key>CFBundleVersion</key><string>{version}</string>
+  <key>LSMinimumSystemVersion</key><string>12.0</string>
+  <key>NSHighResolutionCapable</key><true/>
+  <key>LSApplicationCategoryType</key><string>public.app-category.video</string>
+  <key>NSLocalNetworkUsageDescription</key>
+  <string>vuna looks for Chromecast devices on your home network to play a video on them.</string>
+  <key>NSBonjourServices</key>
+  <array><string>_googlecast._tcp</string></array>
+  <key>CFBundleDocumentTypes</key>
+  <array>
+    <dict>
+      <key>CFBundleTypeName</key><string>Video and photos</string>
+      <key>CFBundleTypeRole</key><string>Viewer</string>
+      <key>LSHandlerRank</key><string>Alternate</string>
+      <key>LSItemContentTypes</key>
+      <array><string>public.movie</string><string>public.audiovisual-content</string><string>public.image</string></array>
+    </dict>
+  </array>
+</dict>
+</plist>
+"#
+    )
 }
 
 /// Makes `dist` an empty folder: creates it, or empties what an earlier run left. Nothing
@@ -116,6 +281,14 @@ fn empty(dir: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_workspace_version_goes_into_the_plist() {
+        let root = crate::util::repo_root();
+        let v = workspace_version(&root).unwrap();
+        assert!(info_plist(&v).contains(&format!("<string>{v}</string>")));
+        assert!(info_plist(&v).contains("_googlecast._tcp"));
+    }
 
     fn scratch(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("vuna-dist-{name}-{}", std::process::id()));

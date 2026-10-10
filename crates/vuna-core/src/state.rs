@@ -20,6 +20,9 @@ pub struct PlayerState {
     pub chapters: Vec<Chapter>,
     /// Playback reached the end (the last frame stays on screen).
     pub eof: bool,
+    /// Frames per second of the video, 0 until known (or for a still picture).
+    #[serde(default)]
+    pub fps: f64,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]

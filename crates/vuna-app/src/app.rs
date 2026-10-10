@@ -4,7 +4,7 @@ mod actions;
 mod audio;
 mod autoplay;
 mod bookmarks;
-mod cast;
+pub(crate) mod cast;
 mod chrome;
 mod devices;
 mod dragout;
@@ -54,6 +54,7 @@ pub(crate) mod tilefocus;
 mod upnext;
 mod video_layer;
 pub(crate) mod video_session;
+mod videozoom;
 mod viewer_video;
 
 pub use drop::DropEvent;
@@ -691,6 +692,8 @@ impl App {
         self.video_edit_sync();
         self.photo_edit_sync();
         self.publish_status();
+        self.sync_has_devices();
+        self.sync_zoomed();
         self.open_search_result_when_ready();
         self.report_open_tabs();
         self.finish_dupe_cleanups();

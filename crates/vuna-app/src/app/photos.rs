@@ -159,7 +159,7 @@ impl App {
     }
 
     /// What the browse tab in front asked for.
-    fn requested_kinds(&self) -> MediaKinds {
+    pub(super) fn requested_kinds(&self) -> MediaKinds {
         self.browse
             .get(self.active_browse)
             .map_or(MediaKinds::VIDEO, |t| t.kinds())

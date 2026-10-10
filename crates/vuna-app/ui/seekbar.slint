@@ -214,7 +214,9 @@ export component SeekBar inherits Rectangle {
         property <length> tw: 240px;
         property <length> th: self.tw / root.thumbnail-aspect;
         visible: self.opacity > 0;
-        opacity: root.active ? 1 : 0;
+        // A bar this narrow (the small picture in picture window) has no room for a picture
+        // that is half of its width.
+        opacity: root.active && root.width >= 520px ? 1 : 0;
         animate opacity { duration: root.active ? Theme.hover : Theme.hide; easing: Ease.seek; }
         width: self.tw;
         height: self.th + 34px;

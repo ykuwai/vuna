@@ -448,7 +448,10 @@ fn patch_cards(app: &App, home: &HomeData, strings: &Strings<'_>, rows: &[usize]
         // A patch never takes a picture away: that is for the window moving past the card
         // (`photo_grid::sync_video_pictures`), and the window is unknown for a moment after a
         // page that holds no photos let go of its pictures.
+        // A list of cards that is not laid out by rows (a mix list's page) has no window: its
+        // cards always hold their pictures, as in a full build.
         let picture = photos.video_window.contains(&row)
+            || !justified_page(app, home, true)
             || vec
                 .row_data(row)
                 .is_some_and(|c| c.kind == 0 && c.has_thumb);
