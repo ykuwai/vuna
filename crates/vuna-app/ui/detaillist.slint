@@ -1,0 +1,399 @@
+// The folder page as a list (the other way to see a folder besides the tiles): one thin row per
+// file with its name, when it was changed, how big it is and how long, like a file manager. The
+// rows pick, open and ask for the menu as the tiles do, and the pencil beside a name (or F2)
+// turns the name into a field in place. The extension is shown after the name and is not part
+// of the field: Rust puts it back whatever is typed.
+//
+// Also here: the bar above a folder page (tiles or list, new folder, reload) and the global the
+// bar and the rows talk to Rust through.
+
+import { Chip, NavTouch, RoundIconButton } from "buttons.slint";
+import { Icon, Icons } from "icons.slint";
+import { RecentItem } from "types.slint";
+import { PickCheck, Selection, TileFocus } from "selection.slint";
+import { CardEdit } from "preview.slint";
+import { RenameField } from "renamefield.slint";
+import { Theme } from "theme.slint";
+
+export global FolderTools {
+    // Folder pages show a list instead of tiles (kept in the settings, for every folder).
+    in-out property <bool> list-view;
+    callback set-list-view(bool);
+    // Read the folder again from the disk (Ctrl+R, F5).
+    callback reload();
+    // The name field of "New folder" is open, what is typed, and why the last Enter was refused.
+    in-out property <bool> naming;
+    in-out property <string> new-name;
+    in-out property <string> new-error;
+    callback create-folder(string);
+    callback cancel-folder();
+    // The pencil beside a name: the file's path.
+    callback rename-row(string);
+}
+
+component NewFolderField inherits Rectangle {
+    height: 32px;
+    width: 260px;
+    border-radius: Theme.radius-control;
+    border-width: 1.5px;
+    border-color: FolderTools.new-error != "" ? Theme.danger-text : Theme.accent-ink;
+    background: Theme.field;
+    input := TextInput {
+        x: 12px;
+        width: parent.width - 24px;
+        text <=> FolderTools.new-name;
+        color: Theme.text;
+        font-size: Theme.font-body;
+        font-weight: 500;
+        single-line: true;
+        vertical-alignment: center;
+        selection-background-color: Theme.selection;
+        selection-foreground-color: Theme.text;
+        init => {
+            self.focus();
+            self.select-all();
+        }
+        edited => {
+            FolderTools.new-error = "";
+        }
+        accepted => {
+            FolderTools.create-folder(self.text);
+        }
+        key-pressed(e) => {
+            if e.text == Key.Escape {
+                FolderTools.cancel-folder();
+                return accept;
+            }
+            reject
+        }
+        changed has-focus => {
+            if !self.has-focus && FolderTools.naming {
+                FolderTools.cancel-folder();
+            }
+        }
+    }
+}
+
+// Tiles or list, a new folder inside this one, and reload.
+export component FolderToolsBar inherits HorizontalLayout {
+    spacing: Theme.gap-m;
+    alignment: start;
+    Chip {
+        icon: Icons.library-outline;
+        text: @tr("Tiles");
+        selected: !FolderTools.list-view;
+        focusable: true;
+        clicked => {
+            FolderTools.set-list-view(false);
+        }
+    }
+    Chip {
+        icon: Icons.list;
+        text: @tr("List");
+        selected: FolderTools.list-view;
+        focusable: true;
+        clicked => {
+            FolderTools.set-list-view(true);
+        }
+    }
+    Rectangle {
+        width: Theme.gap-m;
+    }
+    if !FolderTools.naming: Chip {
+        icon: Icons.new-folder;
+        text: @tr("New folder");
+        focusable: true;
+        clicked => {
+            FolderTools.new-name = @tr("New folder");
+            FolderTools.new-error = "";
+            FolderTools.naming = true;
+        }
+    }
+    if FolderTools.naming: NewFolderField { }
+    if FolderTools.naming && FolderTools.new-error != "": Text {
+        text: FolderTools.new-error;
+        color: Theme.danger-text;
+        font-size: Theme.font-label;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    Chip {
+        icon: Icons.reset;
+        text: @tr("Reload");
+        tip: @tr("Read the folder again (Ctrl+R)");
+        focusable: true;
+        clicked => {
+            FolderTools.reload();
+        }
+    }
+}
+
+component DetailRow inherits Rectangle {
+    in property <RecentItem> item;
+    // The row in the page's list, and the list it is (the page's grid, -2).
+    in property <int> index;
+    in property <int> section;
+    in property <bool> narrow;
+    callback open();
+    callback menu(length, length);
+    property <bool> edit-hover;
+    out property <bool> hovered: ta.has-hover || check.hovered || root.edit-hover;
+    property <bool> pickable: Selection.can(root.section);
+    property <bool> picked: root.pickable && Selection.on(root.item.path, root.section);
+    property <bool> renaming: CardEdit.is-for(root.item.path, root.section);
+    property <bool> focused: TileFocus.is(root.item.path, root.section);
+    height: 48px;
+    border-radius: Theme.radius-small;
+    background: root.picked ? Theme.hover-strong : root.hovered ? Theme.hover-fill : transparent;
+    animate background { duration: Theme.hover; }
+
+    ta := NavTouch {
+        intent: true;
+        pickable: root.pickable;
+        picking: Selection.picking(root.section);
+        pick(how) => {
+            Selection.pick(root.section, root.index, how);
+        }
+        activated => {
+            root.open();
+        }
+        open-new => {
+            root.open();
+        }
+        menu(x, y) => {
+            root.menu(x, y);
+        }
+    }
+    // The picked row and the one the keyboard is on.
+    Rectangle {
+        border-radius: root.border-radius;
+        border-width: root.picked || root.focused ? 2px : 0px;
+        border-color: Theme.accent-ink;
+    }
+    HorizontalLayout {
+        padding-left: 12px;
+        padding-right: 12px;
+        spacing: 12px;
+        Rectangle {
+            width: 28px;
+            opacity: root.item.dimmed && !root.hovered ? 0.45 : 1;
+            Icon {
+                source: root.item.kind == 1 ? Icons.image : Icons.movie;
+                size: 22px;
+                colorize: Theme.glyph-faint;
+            }
+        }
+        HorizontalLayout {
+            horizontal-stretch: 1;
+            spacing: 6px;
+            opacity: root.item.dimmed && !root.hovered ? 0.45 : 1;
+            if !root.renaming: Text {
+                text: root.item.name;
+                color: Theme.text;
+                font-size: Theme.font-body;
+                font-weight: 500;
+                vertical-alignment: center;
+                overflow: elide;
+                min-width: 24px;
+            }
+            if !root.renaming: Text {
+                text: root.item.name-ext;
+                color: Theme.text-muted;
+                font-size: Theme.font-body;
+                vertical-alignment: center;
+            }
+            if !root.renaming: Rectangle {
+                width: 28px;
+                RoundIconButton {
+                    icon: Icons.edit;
+                    size: 28px;
+                    icon-size: 16px;
+                    y: (parent.height - self.height) / 2;
+                    tip: @tr("Rename");
+                    key: "F2";
+                    clicked => {
+                        FolderTools.rename-row(root.item.path);
+                    }
+                    changed hovered => {
+                        root.edit-hover = self.hovered;
+                    }
+                }
+            }
+            if !root.renaming: Rectangle {
+                horizontal-stretch: 1;
+            }
+            if root.renaming: Rectangle {
+                horizontal-stretch: 1;
+                max-width: 560px;
+                RenameField {
+                    path: root.item.path;
+                    y: (parent.height - self.height) / 2;
+                    width: parent.width;
+                }
+            }
+            if root.renaming: Text {
+                text: root.item.name-ext;
+                color: Theme.text-muted;
+                font-size: Theme.font-body;
+                vertical-alignment: center;
+            }
+            if root.renaming: Rectangle {
+                horizontal-stretch: 1;
+            }
+        }
+        if root.renaming && CardEdit.error != "": Text {
+            text: CardEdit.error;
+            color: Theme.danger-text;
+            font-size: Theme.font-label;
+            vertical-alignment: center;
+            overflow: elide;
+            width: root.narrow ? 160px : 300px;
+        }
+        if !(root.renaming && CardEdit.error != "") && !root.narrow: Text {
+            text: root.item.modified;
+            color: Theme.text-muted;
+            font-size: Theme.font-label;
+            vertical-alignment: center;
+            width: 140px;
+        }
+        if !(root.renaming && CardEdit.error != ""): Text {
+            text: root.item.size;
+            color: Theme.text-muted;
+            font-size: Theme.font-label;
+            vertical-alignment: center;
+            horizontal-alignment: right;
+            width: 72px;
+        }
+        if !(root.renaming && CardEdit.error != ""): Text {
+            text: root.item.duration;
+            color: Theme.text-muted;
+            font-size: Theme.font-label;
+            vertical-alignment: center;
+            horizontal-alignment: right;
+            width: 64px;
+        }
+        if !root.narrow: Text {
+            text: root.item.ftype;
+            color: Theme.text-muted;
+            font-size: Theme.font-label;
+            vertical-alignment: center;
+            horizontal-alignment: right;
+            width: 48px;
+        }
+    }
+    check := PickCheck {
+        x: 15px;
+        y: (parent.height - self.height) / 2;
+        list: root.section;
+        index: root.index;
+        on: root.picked;
+        shown: root.pickable && (root.hovered || Selection.picking(root.section));
+    }
+}
+
+// The rows `first` to `first + count` of `items`, under a line of headings.
+export component DetailList inherits VerticalLayout {
+    in property <[RecentItem]> items;
+    in property <int> first: 0;
+    in property <int> count;
+    in property <int> section: -2;
+    in property <bool> header: true;
+    callback open(int);
+    callback menu(int, length, length);
+    // The keyboard focus moved (see TileFocus): where the focused row is, for the page to
+    // scroll to.
+    callback reveal(length, length);
+    property <length> row-h: 48px;
+    // Set when the width changes rather than bound to it: the columns that go away change what
+    // the list asks for, and a binding would chase itself through the page's layout.
+    property <bool> narrow;
+    changed width => {
+        root.narrow = root.width < 640px;
+    }
+    spacing: 0px;
+
+    if root.header: HorizontalLayout {
+        height: 30px;
+        padding-left: 12px;
+        padding-right: 12px;
+        spacing: 12px;
+        Rectangle {
+            width: 28px;
+        }
+        Text {
+            horizontal-stretch: 1;
+            text: @tr("Name");
+            color: Theme.text-muted;
+            font-size: Theme.font-label;
+            font-weight: 600;
+            vertical-alignment: center;
+        }
+        if !root.narrow: Text {
+            width: 140px;
+            text: @tr("Date modified");
+            color: Theme.text-muted;
+            font-size: Theme.font-label;
+            font-weight: 600;
+            vertical-alignment: center;
+        }
+        Text {
+            width: 72px;
+            text: @tr("Size");
+            color: Theme.text-muted;
+            font-size: Theme.font-label;
+            font-weight: 600;
+            vertical-alignment: center;
+            horizontal-alignment: right;
+        }
+        Text {
+            width: 64px;
+            text: @tr("Length");
+            color: Theme.text-muted;
+            font-size: Theme.font-label;
+            font-weight: 600;
+            vertical-alignment: center;
+            horizontal-alignment: right;
+        }
+        if !root.narrow: Text {
+            width: 48px;
+            text: @tr("Type");
+            color: Theme.text-muted;
+            font-size: Theme.font-label;
+            font-weight: 600;
+            vertical-alignment: center;
+            horizontal-alignment: right;
+        }
+    }
+    if root.header: Rectangle {
+        height: 1px;
+        background: Theme.divider;
+    }
+    rows := VerticalLayout {
+        spacing: 0px;
+        for n in root.count: DetailRow {
+            item: root.items[root.first + n];
+            index: root.first + n;
+            section: root.section;
+            narrow: root.narrow;
+            open => {
+                root.open(root.first + n);
+            }
+            menu(x, y) => {
+                root.menu(root.first + n, x, y);
+            }
+        }
+    }
+
+    // Rust walks over the rows with the arrow keys as over a single column of cards.
+    init => {
+        root.narrow = root.width < 640px;
+        TileFocus.columns = 1;
+        TileFocus.row-pitch = root.row-h;
+    }
+    property <int> focus-serial: TileFocus.serial;
+    changed focus-serial => {
+        if TileFocus.cards && TileFocus.index >= root.first && TileFocus.index < root.first + root.count {
+            root.reveal(rows.absolute-position.y + (TileFocus.index - root.first) * root.row-h, root.row-h);
+        }
+    }
+}

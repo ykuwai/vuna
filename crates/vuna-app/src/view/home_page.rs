@@ -439,6 +439,7 @@ fn patch_cards(app: &App, home: &HomeData, strings: &Strings<'_>, rows: &[usize]
         return false;
     }
     let flat = home.flat.is_some();
+    let list = list_mode(app);
     let mut images = app.view.thumb_images.borrow_mut();
     let mut photos = app.view.photos.borrow_mut();
     for &row in rows {
@@ -452,6 +453,7 @@ fn patch_cards(app: &App, home: &HomeData, strings: &Strings<'_>, rows: &[usize]
         // cards always hold their pictures, as in a full build.
         let picture = photos.video_window.contains(&row)
             || !justified_page(app, home, true)
+            || list
             || vec
                 .row_data(row)
                 .is_some_and(|c| c.kind == 0 && c.has_thumb);
@@ -459,6 +461,7 @@ fn patch_cards(app: &App, home: &HomeData, strings: &Strings<'_>, rows: &[usize]
             &app.page,
             strings,
             flat,
+            list,
             e,
             &mut images,
             &mut photos,
@@ -472,11 +475,62 @@ fn patch_cards(app: &App, home: &HomeData, strings: &Strings<'_>, rows: &[usize]
     true
 }
 
+/// The folder page shows its files as a list.
+fn list_mode(app: &App) -> bool {
+    app.list_view_showing()
+}
+
+/// The row of the folder page's list for `e`: its name, extension, size and date as the disk
+/// has them now, and its length once it is known. It holds no picture (the list shows none, and
+/// no thumbnail is asked for).
+fn list_card(e: &VideoEntry, caption: String) -> RecentItem {
+    let meta = std::fs::metadata(&e.path).ok();
+    let size = meta
+        .as_ref()
+        .map(|m| crate::dupes::format_size(m.len()))
+        .unwrap_or_default();
+    let modified = meta
+        .and_then(|m| m.modified().ok())
+        .and_then(crate::viewer::info::local_time)
+        .unwrap_or_default();
+    let ext = e
+        .path
+        .extension()
+        .map(|x| x.to_string_lossy().into_owned())
+        .unwrap_or_default();
+    RecentItem {
+        title: e.title.as_str().into(),
+        detail: caption.into(),
+        progress: e.progress,
+        duration: e
+            .duration
+            .map(|d| Clock(d).to_string())
+            .unwrap_or_default()
+            .into(),
+        dimmed: e.not_interested,
+        copies: e.copies as i32,
+        kind: i32::from(e.kind == EntryKind::Photo),
+        path: e.path.to_string_lossy().as_ref().into(),
+        name: crate::folder::stem_title(&e.path).into(),
+        name_ext: if ext.is_empty() {
+            String::new().into()
+        } else {
+            format!(".{ext}").into()
+        },
+        ftype: ext.to_uppercase().into(),
+        size: size.into(),
+        modified: modified.into(),
+        ..RecentItem::default()
+    }
+}
+
 /// The card of one file of the page's list.
+#[allow(clippy::too_many_arguments)]
 fn page_video_card(
     page: &Page,
     strings: &Strings<'_>,
     flat: bool,
+    list: bool,
     e: &VideoEntry,
     images: &mut ImageCache,
     photos: &mut PhotoView,
@@ -493,6 +547,12 @@ fn page_video_card(
     } else {
         String::new()
     };
+    // The list view's row: no picture, what a file manager shows.
+    if list {
+        let mut item = list_card(e, caption);
+        item.rel = rel.into();
+        return item;
+    }
     // A photo's card has no resume point, length or progress: only what it is.
     if e.kind == EntryKind::Photo {
         let mut item = photo_grid::card(photos, e, caption);
@@ -588,7 +648,8 @@ fn build_cards(
     // A listing that includes the subfolders says where each file is.
     let flat = loaded && matches!(app.page, Page::Folder(_)) && home.flat.is_some();
     // On a folder page only the cards near the window hold their pictures.
-    let window = justified_page(app, home, loaded)
+    let list = list_mode(app);
+    let window = (justified_page(app, home, loaded) && !list)
         .then(|| photo_grid::video_window(photos.range.as_ref(), home.laid_out()));
     let page_videos: Vec<RecentItem> = home
         .page_videos
@@ -599,7 +660,8 @@ fn build_cards(
             // Cards past the laid-out rows (the favorite scenes section) always hold theirs.
             let picture =
                 row >= home.laid_out() || window.as_ref().is_none_or(|w| w.contains(&row));
-            let mut item = page_video_card(&app.page, strings, flat, e, images, photos, picture);
+            let mut item =
+                page_video_card(&app.page, strings, flat, list, e, images, photos, picture);
             item.favorite = home.favorites.has(&e.path);
             item
         })

@@ -171,6 +171,8 @@ export global HistoryUndo {
     in-out property <string> text;
     // Goes up for every removal: the note shows again and its time starts over.
     in-out property <int> serial;
+    // How long the note stays up.
+    in-out property <duration> hold: 7s;
     callback undo();
     // The time to undo ran out: what was kept can go.
     callback expired();
@@ -186,7 +188,7 @@ export component UndoToast inherits Rectangle {
         timer.running = true;
     }
     timer := Timer {
-        interval: 7s;
+        interval: HistoryUndo.hold;
         running: false;
         triggered => {
             self.running = false;

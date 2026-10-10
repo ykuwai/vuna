@@ -6,7 +6,7 @@ use vuna_core::MediaId;
 
 /// The cache folder called `name` (it may not exist yet).
 pub fn dir(name: &str) -> Option<PathBuf> {
-    directories::ProjectDirs::from("", "", "vuna").map(|d| d.cache_dir().join(name))
+    vuna_library::profile::profile().map(|p| p.cache.join(name))
 }
 
 /// A cache is keyed by the video and the moment in milliseconds.

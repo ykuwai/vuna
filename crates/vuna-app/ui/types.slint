@@ -17,6 +17,11 @@ export struct RecentItem {
     favorite: bool,   // the file is a favorite (D-157): a small star in the corner
     scenes: int,      // how many favorite scenes the video has (D-165): a small scene mark in the corner
     rel: string,      // where the file is below the folder page's folder, for the tooltip of a flat listing (D-132)
+    name: string,     // the list view: the file name without its extension (the part a rename edits)
+    name-ext: string, // the list view: the extension with its dot, as the file spells it
+    ftype: string,    // the list view: the extension in capitals
+    size: string,     // the list view: "1.2 GB"
+    modified: string, // the list view: "2026-10-10 14:03"
 }
 
 // One card of a folder page's justified rows (see justifiedgrid.slint): which item it shows, and

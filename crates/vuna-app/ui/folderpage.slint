@@ -4,6 +4,7 @@
 // a videos-only page leaves out.
 
 import { CardGrid } from "videocards.slint";
+import { DetailList, FolderTools, FolderToolsBar } from "detaillist.slint";
 import { FolderGrid, HiddenFold } from "folders.slint";
 import { FolderTile, PhotoSlot, RecentItem } from "types.slint";
 import { GhostButton, LinkButton, SectionTitle } from "pageparts.slint";
@@ -126,6 +127,7 @@ export component FolderPage inherits VerticalLayout {
     if !root.page-gone: VerticalLayout {
         spacing: Theme.gap-xl;
 
+        FolderToolsBar { }
         if root.page-folders.length > 0: SectionTitle {
             text: @tr("Folders");
         }
@@ -218,7 +220,20 @@ export component FolderPage inherits VerticalLayout {
                 }
             }
         }
-        if root.page-videos.length - root.page-hidden > 0: JustifiedGrid {
+        if FolderTools.list-view && root.page-videos.length - root.page-hidden > 0: DetailList {
+            items: root.page-videos;
+            count: root.page-videos.length - root.page-hidden;
+            open(i) => {
+                root.open-page-video(i);
+            }
+            menu(i, x, y) => {
+                root.item-menu(-2, i, x, y);
+            }
+            reveal(y, h) => {
+                root.reveal(y, h);
+            }
+        }
+        if !FolderTools.list-view && root.page-videos.length - root.page-hidden > 0: JustifiedGrid {
             items: root.page-videos;
             slots: root.photo-slots;
             ghosts: root.photo-ghosts;
@@ -252,7 +267,22 @@ export component FolderPage inherits VerticalLayout {
             count: root.page-hidden;
             open <=> root.page-hidden-open;
         }
-        if root.page-hidden > 0 && root.page-hidden-open: CardGrid {
+        if FolderTools.list-view && root.page-hidden > 0 && root.page-hidden-open: DetailList {
+            items: root.page-videos;
+            first: root.page-videos.length - root.page-hidden;
+            count: root.page-hidden;
+            header: false;
+            open(i) => {
+                root.open-page-video(i);
+            }
+            menu(i, x, y) => {
+                root.item-menu(-2, i, x, y);
+            }
+            reveal(y, h) => {
+                root.reveal(y, h);
+            }
+        }
+        if !FolderTools.list-view && root.page-hidden > 0 && root.page-hidden-open: CardGrid {
             items: root.page-videos;
             first: root.page-videos.length - root.page-hidden;
             removable: false;

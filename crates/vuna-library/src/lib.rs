@@ -165,6 +165,7 @@ mod marks;
 pub mod mixes;
 mod paths;
 mod playlists;
+pub mod profile;
 mod schema;
 
 /// Thread-safe handle; cheap to share behind an `Arc`. Used from the UI thread and the MCP thread.
@@ -186,14 +187,14 @@ impl Library {
     /// Opens the database in the OS data directory (`directories`), e.g.
     /// `~/.local/share/vuna/library.sqlite3`.
     pub fn open_default() -> Result<Self> {
-        let dirs = directories::ProjectDirs::from("", "", "vuna").ok_or_else(|| {
+        let profile = profile::profile().ok_or_else(|| {
             Error::Io(std::io::Error::new(
                 std::io::ErrorKind::NotFound,
                 "no home directory to put the library in",
             ))
         })?;
-        let dir = dirs.data_dir();
-        std::fs::create_dir_all(dir)?;
+        let dir = profile.data;
+        std::fs::create_dir_all(&dir)?;
         Self::open(&dir.join(DB_FILE))
     }
 
