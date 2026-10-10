@@ -400,7 +400,8 @@ impl App {
     /// scene, `id` as on the row): the mark moves there, and the list, the seek bar and the start
     /// frame follow. Says why when it is refused, and returns whether it was done.
     pub fn set_mark_time(&mut self, list: i32, id: &str, text: &str) -> bool {
-        let result = marks::parse_time(text)
+        let fps = self.video().state.fps;
+        let result = marks::parse_field_time(text, fps)
             .ok_or(TimeError::Unreadable)
             .and_then(|time| match PanelList::from_i32(list) {
                 Some(PanelList::Chapters) => id

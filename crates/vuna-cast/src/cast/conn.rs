@@ -148,6 +148,19 @@ impl Connection {
             .map_err(|_| CastError::Disconnected)
     }
 
+    /// Sends a message with a fresh `requestId` and does not wait for the answer: for what the
+    /// device reports through its status anyway (volume, mute, stop), where waiting only holds
+    /// the commands behind it back for as long as a slow device takes to reply.
+    pub(crate) fn fire(
+        &self,
+        namespace: &str,
+        dest: &str,
+        mut payload: Value,
+    ) -> Result<(), CastError> {
+        payload["requestId"] = json!(self.next_id.fetch_add(1, Ordering::SeqCst));
+        self.send(namespace, dest, &payload)
+    }
+
     /// Sends a message with a fresh `requestId` and waits for the device's answer to it.
     pub(crate) fn request(
         &self,

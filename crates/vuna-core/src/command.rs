@@ -63,6 +63,13 @@ pub enum PlayerCommand {
     /// Moves the audio delay by this many seconds (positive plays the sound later).
     AdjustAudioDelay(f64),
     SetAudioDelay(f64),
+    /// Zooms the picture: `zoom` times its size (1 is as it fits the window), moved by `pan_x` and
+    /// `pan_y` (fractions of the picture's own size, positive to the right and down).
+    SetViewZoom {
+        zoom: f64,
+        pan_x: f64,
+        pan_y: f64,
+    },
 }
 
 /// Which track to select.
@@ -155,6 +162,11 @@ mod tests {
             PlayerCommand::SetSubtitleDelay(-0.5),
             PlayerCommand::AdjustAudioDelay(-0.1),
             PlayerCommand::SetAudioDelay(0.0),
+            PlayerCommand::SetViewZoom {
+                zoom: 2.0,
+                pan_x: 0.1,
+                pan_y: -0.1,
+            },
         ];
         for cmd in all {
             let json = serde_json::to_string(&cmd).expect("serialize");

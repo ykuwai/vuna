@@ -16,6 +16,9 @@ use vuna_cast::{
 
 /// How often the thread looks at the device when nobody asks for anything.
 const LOOP: Duration = Duration::from_millis(150);
+/// A start that failed within this long is tried once more; a longer one (the file was being
+/// re-encoded) is not made all over again.
+const QUICK_TRY: Duration = Duration::from_secs(25);
 /// The window is woken at least this often while a video plays, so the seek bar moves.
 const WAKE_EVERY: Duration = Duration::from_millis(500);
 /// Tries to join the session again after the connection dropped, and the wait between them.
@@ -28,6 +31,8 @@ pub struct Job {
     pub file: PathBuf,
     /// Seconds.
     pub start: f64,
+    /// The playback speed the video has been given (1 is normal).
+    pub rate: f64,
     /// The ffmpeg path of the settings, if any (see `Ffmpeg::locate`).
     pub ffmpeg: Option<PathBuf>,
     /// Asks the window for a refresh. Called from the thread, often.
@@ -65,6 +70,7 @@ enum Cmd {
     Seek(f64),
     Volume(f32),
     Mute(bool),
+    Rate(f64),
     Close { stop: bool },
 }
 
@@ -75,6 +81,8 @@ struct Shared {
 /// A send to one device. Dropping it stops the device and ends the thread (the window does not
 /// wait; [`Remote::close_and_wait`] does, for quitting).
 pub struct Remote {
+    /// Only a Google Cast device takes a change of speed.
+    can_rate: bool,
     shared: Arc<Shared>,
     tx: Sender<Cmd>,
     cancel: CancelFlag,
@@ -83,6 +91,7 @@ pub struct Remote {
 
 impl Remote {
     pub fn start(job: Job) -> Remote {
+        let can_rate = job.device.kind == vuna_cast::ReceiverKind::Cast;
         let (tx, rx) = mpsc::channel();
         let shared = Arc::new(Shared {
             snapshot: Mutex::new(Snapshot {
@@ -105,6 +114,7 @@ impl Remote {
             }
         };
         Remote {
+            can_rate,
             shared,
             tx,
             cancel,
@@ -151,6 +161,16 @@ impl Remote {
 
     pub fn mute(&self, muted: bool) {
         let _ = self.tx.send(Cmd::Mute(muted));
+    }
+
+    /// The device can play at another speed.
+    pub fn can_rate(&self) -> bool {
+        self.can_rate
+    }
+
+    /// The playback speed of the device.
+    pub fn rate(&self, rate: f64) {
+        let _ = self.tx.send(Cmd::Rate(rate));
     }
 
     /// Ends the send. With `stop` the device's own screen is closed too, as pressing Stop does;
@@ -204,6 +224,7 @@ fn coalesce(batch: Vec<Cmd>) -> Vec<Cmd> {
         match cmd {
             Cmd::Seek(_) => out.retain(|c| !matches!(c, Cmd::Seek(_))),
             Cmd::Volume(_) => out.retain(|c| !matches!(c, Cmd::Volume(_))),
+            Cmd::Rate(_) => out.retain(|c| !matches!(c, Cmd::Rate(_))),
             _ => {}
         }
         let last = matches!(cmd, Cmd::Close { .. } | Cmd::Load { .. });
@@ -213,6 +234,16 @@ fn coalesce(batch: Vec<Cmd>) -> Vec<Cmd> {
         }
     }
     out
+}
+
+/// A failed start that a second try may cure: the device did not answer in time, its app did
+/// not start, or it refused the load of a file that is not a gamble (a still-loading app).
+fn worth_a_second_try(e: &SessionError) -> bool {
+    use vuna_cast::CastError as C;
+    matches!(
+        e,
+        SessionError::Cast(C::Timeout | C::Launch(_) | C::Media(_))
+    )
 }
 
 /// How a send that did not start is put.
@@ -251,16 +282,30 @@ fn run(job: Job, rx: mpsc::Receiver<Cmd>, shared: Arc<Shared>, cancel: CancelFla
     let mut session: Option<CastSession> = None;
     let mut load = Some((job.file.clone(), job.start));
     let mut was_gamble = false;
+    // The file was re-encoded because the device refused it as it was: the second time is final.
+    let mut forced = false;
+    // The speed asked for, put on every file the device is sent (it starts each at 1).
+    let mut rate = job.rate;
+    let mut playing: Option<PathBuf> = None;
     let mut last_wake = Instant::now();
     let mut last_seen = RemoteStatus::IDLE;
     loop {
         if let Some((file, start)) = load.take() {
-            // The slot is free again only when the old session is gone.
-            drop(session.take());
+            // The connection of the send that runs stays for the next file (no new launch of
+            // the app on the TV between two videos); the slot is free again when the old
+            // server is let go of inside `start_after`.
+            let previous = session.take();
             shared.set_phase(Phase::Preparing(0.0));
             wake();
+            // What the device cannot play is re-encoded to H.264 and AAC (the whole file is made
+            // before it is sent, and the bar shows how far it is).
             let options = SessionOptions {
                 cancel: cancel.clone(),
+                transcoding: if forced {
+                    vuna_cast::Transcoding::Always
+                } else {
+                    vuna_cast::Transcoding::Needed
+                },
                 ..SessionOptions::default()
             };
             let mut progress = {
@@ -270,7 +315,9 @@ fn run(job: Job, rx: mpsc::Receiver<Cmd>, shared: Arc<Shared>, cancel: CancelFla
                     wake();
                 }
             };
-            match CastSession::start(
+            let tried_at = Instant::now();
+            let mut started = CastSession::start_after(
+                previous,
                 &slot,
                 &job.device,
                 &file,
@@ -278,9 +325,53 @@ fn run(job: Job, rx: mpsc::Receiver<Cmd>, shared: Arc<Shared>, cancel: CancelFla
                 &ffmpeg,
                 &options,
                 &mut progress,
-            ) {
+            );
+            // The first send to a device whose app was not running often fails while the
+            // second, to the app that stayed up, works: one more try, at once.
+            // (Not after a long preparation: a film that was re-encoded for minutes is not made
+            // all over again for a second try.)
+            if started.as_ref().is_err_and(worth_a_second_try)
+                && !cancel.is_cancelled()
+                && tried_at.elapsed() < QUICK_TRY
+            {
+                tracing::info!("cast: first try failed, trying once more");
+                started = CastSession::start(
+                    &slot,
+                    &job.device,
+                    &file,
+                    start,
+                    &ffmpeg,
+                    &options,
+                    &mut progress,
+                );
+            }
+            // A file tried as it was (HEVC, VP9, a high level) and refused by the device is
+            // re-encoded and sent again.
+            if matches!(started, Err(SessionError::GambleFailed(_))) && !cancel.is_cancelled() {
+                tracing::info!("cast: the device refused it as it is, re-encoding");
+                let options = SessionOptions {
+                    transcoding: vuna_cast::Transcoding::Always,
+                    ..options
+                };
+                started = CastSession::start_after(
+                    None,
+                    &slot,
+                    &job.device,
+                    &file,
+                    start,
+                    &ffmpeg,
+                    &options,
+                    &mut progress,
+                );
+            }
+            match started {
                 Ok(s) => {
                     was_gamble = s.decision().is_a_gamble();
+                    playing = Some(file.clone());
+                    let mut s = s;
+                    if (rate - 1.0).abs() > 1e-6 {
+                        let _ = s.receiver().set_rate(rate);
+                    }
                     session = Some(s);
                     let mut snap = shared.snapshot.lock().unwrap();
                     snap.phase = Phase::Live;
@@ -321,8 +412,14 @@ fn run(job: Job, rx: mpsc::Receiver<Cmd>, shared: Arc<Shared>, cancel: CancelFla
                         end(Phase::Closed);
                         return;
                     }
-                    Cmd::Load { file, start } => load = Some((file, start)),
+                    Cmd::Load { file, start } => {
+                        forced = false;
+                        load = Some((file, start));
+                    }
                     cmd => {
+                        if let Cmd::Rate(r) = cmd {
+                            rate = r;
+                        }
                         if let Some(s) = session.as_mut() {
                             command(s, cmd);
                         }
@@ -342,6 +439,20 @@ fn run(job: Job, rx: mpsc::Receiver<Cmd>, shared: Arc<Shared>, cancel: CancelFla
                     return;
                 }
                 ReceiverEvent::Failed(e) => {
+                    // Tried as it was and refused after the load: once more, re-encoded, from
+                    // where it stopped.
+                    if was_gamble
+                        && !forced
+                        && e.is_media_problem()
+                        && let Some(file) = playing.clone()
+                    {
+                        tracing::info!(
+                            "cast: the device gave up on it as it is ({e}), re-encoding"
+                        );
+                        forced = true;
+                        load = Some((file, last_seen.position));
+                        break;
+                    }
                     tracing::info!("cast: the device gave up: {e}");
                     end(Phase::Failed(if was_gamble || e.is_media_problem() {
                         Note::MayNotPlay
@@ -358,6 +469,9 @@ fn run(job: Job, rx: mpsc::Receiver<Cmd>, shared: Arc<Shared>, cancel: CancelFla
                 }
                 ReceiverEvent::Loaded | ReceiverEvent::Finished | ReceiverEvent::Reconnected => {}
             }
+        }
+        if load.is_some() {
+            continue;
         }
         let status = s.receiver().status();
         if status.state == PlayState::Disconnected && !rejoin(s, &rx) {
@@ -386,6 +500,7 @@ fn command(s: &mut CastSession, cmd: Cmd) {
         Cmd::Seek(t) => r.seek(t),
         Cmd::Volume(v) => r.set_volume(v),
         Cmd::Mute(m) => r.set_mute(m),
+        Cmd::Rate(v) => r.set_rate(v),
         Cmd::Load { .. } | Cmd::Close { .. } => return,
     };
     if let Err(e) = result {

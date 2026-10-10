@@ -75,6 +75,31 @@ component NavItem inherits Rectangle {
     }
 }
 
+// The line under a long list: "Show 7 more", and "Show less" once it is open.
+component ListMoreRow inherits Rectangle {
+    in property <string> text;
+    in property <bool> collapsed;
+    callback clicked <=> ta.clicked;
+    height: self.visible ? 30px : 0px;
+    visible: !root.collapsed;
+    border-radius: Theme.radius-control;
+    background: ta.has-hover ? Theme.hover-soft : transparent;
+    animate background { duration: Theme.quick; }
+    Text {
+        x: Theme.pad-control + 8px;
+        width: parent.width - self.x - 8px;
+        text: root.text;
+        color: ta.has-hover ? Theme.text : Theme.text-muted;
+        font-size: Theme.font-small;
+        font-weight: 500;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    ta := TouchArea {
+        mouse-cursor: MouseCursor.pointer;
+    }
+}
+
 // A folder row in the tree: chevron to expand, indent per level (VS Code's explorer, softer).
 component TreeRow inherits Rectangle {
     in property <SidebarFolder> folder;
@@ -311,6 +336,15 @@ export component AppSidebar inherits Rectangle {
     in property <length> expanded-width: 232px;
     in property <bool> resizing;              // being dragged: follow the pointer, no easing
     in property <[string]> incoming;          // folders being dragged in, shown where they'll land
+    // The playlists and the folders show this many rows until "Show more" is pressed, so a long
+    // list does not push everything below it out of reach.
+    in property <int> list-limit: 6;
+    in-out property <bool> playlists-all;
+    in-out property <bool> folders-all;
+    // The less used pages (Mix lists, History, Duplicates) sit under "More"; it opens by itself while one
+    // of them is the page showing.
+    in-out property <bool> more-open;
+    property <bool> more-shown: root.more-open || root.page == 1 || root.page == 7 || root.page == 8;
     callback resize(length);                  // the edge dragged: the width it asks for
     callback resized;                         // the drag ended
     callback reset-width;                     // double click on the edge
@@ -434,18 +468,6 @@ export component AppSidebar inherits Rectangle {
                         }
                     }
                     NavItem {
-                        icon: Icons.history;
-                        text: @tr("History");
-                        active: root.page == 1;
-                        collapsed: root.rail;
-                        clicked => {
-                            root.nav(1);
-                        }
-                        open-new => {
-                            root.open-new(0, 1);
-                        }
-                    }
-                    NavItem {
                         icon: Icons.star;
                         icon-off: Icons.star-outline;
                         text: @tr("Favorites");
@@ -458,7 +480,47 @@ export component AppSidebar inherits Rectangle {
                             root.open-new(0, 3);
                         }
                     }
+                    // The pages that are used less sit under "More".
                     NavItem {
+                        icon: Icons.more-horizontal;
+                        text: @tr("More");
+                        active: false;
+                        collapsed: root.rail;
+                        clicked => {
+                            root.more-open = !root.more-open;
+                        }
+                    }
+                    NavItem {
+                        height: root.more-shown ? 40px : 0px;
+                        animate height { duration: Theme.hover; easing: Ease.standard; }
+                        icon: Icons.shuffle;
+                        text: @tr("Mix lists");
+                        active: root.page == 8;
+                        collapsed: root.rail;
+                        clicked => {
+                            root.nav(10);
+                        }
+                        open-new => {
+                            root.open-new(0, 10);
+                        }
+                    }
+                    NavItem {
+                        height: root.more-shown ? 40px : 0px;
+                        animate height { duration: Theme.hover; easing: Ease.standard; }
+                        icon: Icons.history;
+                        text: @tr("History");
+                        active: root.page == 1;
+                        collapsed: root.rail;
+                        clicked => {
+                            root.nav(1);
+                        }
+                        open-new => {
+                            root.open-new(0, 1);
+                        }
+                    }
+                    NavItem {
+                        height: root.more-shown ? 40px : 0px;
+                        animate height { duration: Theme.hover; easing: Ease.standard; }
                         icon: Icons.duplicates-fill;
                         icon-off: Icons.duplicates;
                         text: @tr("Duplicates");
@@ -549,7 +611,7 @@ export component AppSidebar inherits Rectangle {
                         }
                     }
                     for p[i] in root.playlists: NavItem {
-                        height: root.rail ? 0px : 40px;
+                        height: root.rail || (i >= root.list-limit && !root.playlists-all) ? 0px : 40px;
                         animate height { duration: Theme.hover; easing: Ease.standard; }
                         opacity: root.rail ? 0 : 1;
                         animate opacity { duration: Theme.hover; }
@@ -578,6 +640,13 @@ export component AppSidebar inherits Rectangle {
                         }
                         menu(x, y) => {
                             root.playlist-menu(i, x, y);
+                        }
+                    }
+                    ListMoreRow {
+                        visible: !root.rail && root.playlists.length > root.list-limit;
+                        text: root.playlists-all ? @tr("Show less") : @tr("Show {} more", root.playlists.length - root.list-limit);
+                        clicked => {
+                            root.playlists-all = !root.playlists-all;
                         }
                     }
                     // The rail's playlist button: resting on it (or a click) lists the playlists beside it.
@@ -652,7 +721,7 @@ export component AppSidebar inherits Rectangle {
                         alignment: start;
                         for f[i] in root.saved-folders: TreeRow {
                             // The rail folds the tree away: its folder button lists them instead.
-                            height: root.rail ? 0px : 36px;
+                            height: root.rail || (i >= root.list-limit + 2 && !root.folders-all) ? 0px : 36px;
                             animate height { duration: Theme.hover; easing: Ease.standard; }
                             folder: f;
                             collapsed: root.rail;
@@ -672,6 +741,13 @@ export component AppSidebar inherits Rectangle {
                         for name in root.incoming: IncomingRow {
                             name: name;
                             collapsed: root.rail;
+                        }
+                    }
+                    ListMoreRow {
+                        visible: !root.rail && root.saved-folders.length > root.list-limit + 2;
+                        text: root.folders-all ? @tr("Show less") : @tr("Show {} more", root.saved-folders.length - root.list-limit - 2);
+                        clicked => {
+                            root.folders-all = !root.folders-all;
                         }
                     }
                     // The rail shows one folder button instead of the tree: resting on it (or a click)

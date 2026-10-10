@@ -181,10 +181,14 @@ impl Job {
 }
 
 /// How often the picture of one video is tried, the first time included.
-pub const TRIES: usize = 3;
+pub const TRIES: usize = 4;
 /// How long a picture that failed waits before the next try, by the try that failed. The disk
 /// that made it fail is often busy with the very work the page is doing.
-const RETRY_AFTER: [Duration; TRIES - 1] = [Duration::from_secs(4), Duration::from_secs(15)];
+const RETRY_AFTER: [Duration; TRIES - 1] = [
+    Duration::from_secs(4),
+    Duration::from_secs(15),
+    Duration::from_secs(60),
+];
 
 /// The videos of `data` that need a picture, and those that have one and need a length, each
 /// with its row in the page's list. With `page_only` only the page's own list is looked at
@@ -247,6 +251,9 @@ pub struct Work<'a> {
     pub focus: &'a Focus,
     /// The page lists the tree below its folder, which is read as the page is up.
     pub flat: bool,
+    /// The page cannot tell where the user is looking (its cards are not laid out by rows, so
+    /// `focus` is never set): every card is wanted, none is "far" (a mix list's page).
+    pub whole_page: bool,
     /// Covers of folder tiles that a photo covers: (tile, the photo).
     pub covers: Vec<(usize, VideoEntry)>,
     /// Videos without a picture, and videos with a picture and no length.
@@ -437,7 +444,11 @@ pub fn run(mut w: Work<'_>) {
             (false, false) => Duration::ZERO,
         },
         // A small machine makes fewer pictures that nobody asked for.
-        far_limit: crate::budget::scaled_here(FAR_LIMIT, 24),
+        far_limit: if w.whole_page {
+            crate::budget::scaled_here(FAR_LIMIT, 24).max(cards)
+        } else {
+            crate::budget::scaled_here(FAR_LIMIT, 24)
+        },
     };
     let state = Mutex::new(State {
         pictures: Queue::new(std::mem::take(&mut w.pictures)),
@@ -820,7 +831,9 @@ mod tests {
         assert_eq!(second.attempt, 2);
         assert!(second.not_before > first.not_before);
         // Only so many tries, and none for a picture that came out as asked for.
-        assert!(retry_of(&second, &entry, false, now).is_none());
+        let third = retry_of(&second, &entry, false, now).unwrap();
+        assert_eq!(third.attempt, 3);
+        assert!(retry_of(&third, &entry, false, now).is_none());
         assert!(retry_of(&fresh, &entry, true, now).is_none());
 
         // A job that waits is not taken until its time, and one pushed later is served.

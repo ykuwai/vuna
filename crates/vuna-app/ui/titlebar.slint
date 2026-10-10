@@ -122,6 +122,9 @@ component NavButton inherits Rectangle {
     in property <string> key;
     callback clicked;
     callback list;
+    // The pointer, held down since the list opened, moves (window coordinates), and lets go.
+    callback drag(length, length);
+    callback drop(length, length);
     out property <bool> pressed: ta.pressed;
     width: 32px;
     height: 32px;
@@ -153,9 +156,17 @@ component NavButton inherits Rectangle {
                 hold.running = true;
             } else if e.button == PointerEventButton.left && (e.kind == PointerEventKind.up || e.kind == PointerEventKind.cancel) {
                 hold.running = false;
+                if root.listed && e.kind == PointerEventKind.up {
+                    root.drop(root.absolute-position.x + ta.mouse-x, root.absolute-position.y + ta.mouse-y);
+                }
             } else if e.button == PointerEventButton.right && e.kind == PointerEventKind.up {
                 root.listed = true;
                 root.list();
+            }
+        }
+        moved => {
+            if root.listed && self.pressed {
+                root.drag(root.absolute-position.x + self.mouse-x, root.absolute-position.y + self.mouse-y);
             }
         }
         clicked => {
@@ -198,6 +209,13 @@ export component TitleBar inherits Rectangle {
     /// A long press or a right click on the arrow: the list of pages on that side.
     callback back-list <=> back-btn.list;
     callback forward-list <=> forward-btn.list;
+    /// The list's row under a pointer that is still held down on the arrow, and the release.
+    callback back-drag <=> back-btn.drag;
+    callback back-drop <=> back-btn.drop;
+    callback forward-drag <=> forward-btn.drag;
+    callback forward-drop <=> forward-btn.drop;
+    /// The Home button, next to Forward.
+    callback home <=> home-btn.clicked;
     out property <length> back-x: back-btn.x;
     out property <length> forward-x: forward-btn.x;
     out property <length> nav-bottom: back-btn.y + back-btn.height;
@@ -314,6 +332,15 @@ export component TitleBar inherits Rectangle {
         tip: @tr("Forward");
         key: KeyHints.history-forward;
     }
+    // Home: a way back to the start page that does not step through the history.
+    home-btn := NavButton {
+        visible: !root.compact;
+        x: forward-btn.x + forward-btn.width + 6px;
+        y: back-btn.y;
+        icon: Icons.home-outline;
+        available: true;
+        tip: @tr("Home");
+    }
 
     // Toolbar geometry (D-053, D-057). `right-w` is the buttons at the right end of the toolbar.
     // The search box is centered on the window and as wide as `box-w` whatever it is doing
@@ -322,7 +349,7 @@ export component TitleBar inherits Rectangle {
     // while it is focused.
     // With the tabs in the column the window buttons share the row, so they are at the right too.
     property <length> right-w: tool-row.preferred-width + 12px + (root.vertical ? root.caption-w : 0px);
-    property <length> left-w: root.vertical ? 116px : 76px;
+    property <length> left-w: root.vertical ? 152px : 112px;
     property <length> box-avail: root.width - 2 * (max(root.right-w, root.left-w) + 8px);
     property <bool> search-compact: root.box-avail < 180px;
     property <length> box-w: min(root.box-avail, 320px);

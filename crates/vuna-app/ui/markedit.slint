@@ -35,13 +35,18 @@ export global MarkEdit {
     // A time typed for a chapter (list 1) or a favorite scene (list 3): false when it was refused
     // (Rust says why).
     callback set-time(int, string, string) -> bool;
-    // The typed time moved by some seconds.
-    pure callback step-time(string, float) -> string;
+    // The typed time moved by some seconds, or by one frame (true forward): the picture of the
+    // video goes to the new time, and the text returned is what the field shows.
+    callback step-time(string, float) -> string;
+    callback step-frame(string, bool) -> string;
+    // An edit of a time began: the picture goes to the time the field starts with.
+    callback show-time(string);
 }
 
 export component CommitField inherits Rectangle {
     in property <length> font-size: Theme.font-label;
-    // Arrow keys and two small buttons move a time by a second.
+    // Up and Down move a time by a second, and two small buttons by one frame; the picture of
+    // the video follows.
     in property <bool> steps;
     // Whether a click outside, or the keyboard going elsewhere, saves (else it gives up).
     in property <bool> leaving-commits: true;
@@ -67,6 +72,9 @@ export component CommitField inherits Rectangle {
         MarkEdit.open = true;
         input.focus();
         input.select-all();
+        if root.steps {
+            MarkEdit.show-time(text);
+        }
     }
     function finish(how: int) {
         if !root.open {
@@ -92,6 +100,10 @@ export component CommitField inherits Rectangle {
     }
     function step(seconds: float) {
         input.text = MarkEdit.step-time(input.text, seconds);
+        root.refused = false;
+    }
+    function step-frame(forward: bool) {
+        input.text = MarkEdit.step-frame(input.text, forward);
         root.refused = false;
     }
     changed presses => {
@@ -151,10 +163,10 @@ export component CommitField inherits Rectangle {
         y: (parent.height - 24px) / 2;
         size: 24px;
         icon-size: 14px;
-        icon: Icons.remove;
-        tip: @tr("One second earlier");
+        icon: Icons.chevron-left;
+        tip: @tr("One frame earlier");
         clicked => {
-            root.step(-1);
+            root.step-frame(false);
         }
     }
     if root.steps: RoundIconButton {
@@ -162,10 +174,10 @@ export component CommitField inherits Rectangle {
         y: (parent.height - 24px) / 2;
         size: 24px;
         icon-size: 14px;
-        icon: Icons.add;
-        tip: @tr("One second later");
+        icon: Icons.chevron-right;
+        tip: @tr("One frame later");
         clicked => {
-            root.step(1);
+            root.step-frame(true);
         }
     }
 }

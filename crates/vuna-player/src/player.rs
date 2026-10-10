@@ -24,6 +24,7 @@ const OBSERVED: &[(&str, Format)] = &[
     ("duration", Format::Double),
     ("pause", Format::Flag),
     ("speed", Format::Double),
+    ("container-fps", Format::Double),
     ("volume", Format::Double),
     ("mute", Format::Flag),
     ("sub-visibility", Format::Flag),
@@ -322,6 +323,13 @@ impl Player {
             PlayerCommand::SetSubtitleDelay(d) => self.set_delay("sub-delay", d),
             PlayerCommand::AdjustAudioDelay(d) => self.add_delay("audio-delay", d),
             PlayerCommand::SetAudioDelay(d) => self.set_delay("audio-delay", d),
+            PlayerCommand::SetViewZoom { zoom, pan_x, pan_y } => {
+                // mpv counts the zoom in powers of two.
+                let log2 = zoom.clamp(1.0, 16.0).log2();
+                self.set_async("video-zoom", log2)
+                    .and_then(|()| self.set_async("video-pan-x", pan_x.clamp(-4.0, 4.0)))
+                    .and_then(|()| self.set_async("video-pan-y", pan_y.clamp(-4.0, 4.0)))
+            }
         };
         if let Err(e) = result {
             tracing::warn!("mpv command failed: {e}");
@@ -641,6 +649,10 @@ impl Player {
         let _ = self.set_loop(false);
         let _ = self.set_delay("sub-delay", 0.0);
         let _ = self.set_delay("audio-delay", 0.0);
+        // So is the zoom of the picture.
+        let _ = self.set_async("video-zoom", 0.0);
+        let _ = self.set_async("video-pan-x", 0.0);
+        let _ = self.set_async("video-pan-y", 0.0);
         let _ = self.set_flag_async("pause", how.paused);
         // Start and tracks are passed as per-file options: mpv restores them when that file
         // ends, however it ends. (Setting the global options instead leaks them into the next

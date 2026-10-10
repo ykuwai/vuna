@@ -1796,6 +1796,19 @@ pub enum Picture {
 pub fn complete_picture(lib: &Library, e: &mut VideoEntry, attempt: usize) -> Picture {
     // An eject waits for this read to end.
     let _reading = crate::volumes::read_guard(&e.path);
+    // An id read from the library names the file that was at this path when it was last seen. A
+    // file of another size is another file (replaced, overwritten, a name taken over): its
+    // picture must not be made and kept under the old id, so it is fingerprinted again.
+    if let Some(id) = &e.media
+        && std::fs::metadata(&e.path).is_ok_and(|m| m.len() != id.size())
+    {
+        e.media = None;
+        e.thumbnail = None;
+        e.thumb_time = None;
+        e.aspect = None;
+        e.duration = None;
+        e.progress = 0.0;
+    }
     if e.media.is_none() {
         e.media = vuna_library::fingerprint(&e.path).ok();
         if let Some(id) = &e.media

@@ -280,6 +280,7 @@ impl App {
                 allowed: &allowed,
                 focus: &focus,
                 flat,
+                whole_page: matches!(page, crate::home::Page::MixDetail(_)),
                 covers,
                 pictures,
                 lengths,
@@ -465,6 +466,19 @@ impl App {
     /// forward.
     pub fn show_page(&mut self, page: crate::home::Page) {
         let kinds = self.kinds_for_new_page(&page);
+        // A folder opened from the photos scope of the Library stays in it: the chip is photos,
+        // not the videos (or everything) it was last left on.
+        if matches!(page, crate::home::Page::Folder(_))
+            && matches!(self.page, crate::home::Page::Library)
+            && self.requested_kinds() == crate::folder::MediaKinds::IMAGE
+        {
+            crate::prefs::update(&self.prefs, |p| {
+                p.media_filter = crate::folder::MediaKinds::IMAGE.bits()
+            });
+            crate::windows::each_other_app(|app| app.media_filter_changed());
+            self.show_page_with(page, crate::folder::MediaKinds::IMAGE);
+            return;
+        }
         self.show_page_with(page, kinds);
     }
 

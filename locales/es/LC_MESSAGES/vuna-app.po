@@ -1987,11 +1987,11 @@ msgid "Play, save as a playlist or don't suggest"
 msgstr ""
 
 msgctxt "MixGrid"
-msgid "Videos sharing this word"
+msgid "See the whole mix list"
 msgstr ""
 
 msgctxt "MixResetButton"
-msgid "Suggest again"
+msgid "Restore hidden words"
 msgstr ""
 
 msgctxt "MixesPage"
@@ -3135,7 +3135,7 @@ msgid "No fade"
 msgstr ""
 
 msgctxt "Preferences"
-msgid "No word is hidden from the mix list suggestions on Home."
+msgid "No word is left out of the mix lists on Home."
 msgstr ""
 
 msgctxt "Preferences"
@@ -3189,6 +3189,14 @@ msgstr ""
 msgctxt "Preferences"
 msgid "Short (1 s)"
 msgstr ""
+
+msgctxt "Preferences"
+msgid "Zoom a video with the mouse wheel"
+msgstr "Ampliar un video con la rueda del ratón"
+
+msgctxt "Preferences"
+msgid "Scroll over a video to zoom in on the point under the pointer, and drag to move the picture. Scrolling back out to the whole picture, or opening another video, resets it."
+msgstr "Con la rueda sobre un video se amplía el punto bajo el puntero, y al arrastrar se mueve la imagen. Volver a la imagen completa o abrir otro video lo restablece."
 
 msgctxt "Preferences"
 msgid "Show file names under photos and videos"
@@ -3303,7 +3311,7 @@ msgid "{} starts and stops the slideshow. Videos in the folder are skipped, and 
 msgstr ""
 
 msgctxt "Preferences"
-msgid "{} words are hidden from the mix list suggestions on Home. Showing them again lets vuna suggest them once more."
+msgid "{} words you chose not to have suggested are left out of the mix lists on Home. Restore them and they can be suggested again."
 msgstr ""
 
 msgctxt "RecentCard"
@@ -4967,6 +4975,10 @@ msgid "App settings"
 msgstr ""
 
 msgctxt "TitleBar"
+msgid "Home"
+msgstr "Inicio"
+
+msgctxt "TitleBar"
 msgid "Back"
 msgstr ""
 
@@ -5133,3 +5145,19 @@ msgstr ""
 msgctxt "WaitingPill"
 msgid "Press a key"
 msgstr ""
+msgctxt "AppSidebar"
+msgid "Mix lists"
+msgstr "Listas mixtas"
+
+msgctxt "AppSidebar"
+msgid "More"
+msgstr "Más"
+
+msgctxt "AppSidebar"
+msgid "Show less"
+msgstr "Mostrar menos"
+
+msgctxt "AppSidebar"
+msgid "Show {} more"
+msgstr "Mostrar {} más"
+

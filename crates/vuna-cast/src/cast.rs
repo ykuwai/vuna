@@ -43,6 +43,10 @@ const LAUNCH_WAIT: Duration = Duration::from_secs(10);
 struct App {
     session_id: String,
     transport_id: String,
+    /// The app listens on the media channel: right after a launch it is listed before its page
+    /// has loaded, and a `LOAD` sent then is lost or refused. True when the device does not
+    /// list channels at all.
+    ready: bool,
 }
 
 struct State {
@@ -123,9 +127,13 @@ impl CastHandler {
                 if let (Some(session), Some(transport)) =
                     (app["sessionId"].as_str(), app["transportId"].as_str())
                 {
+                    let ready = app["namespaces"].as_array().is_none_or(|spaces| {
+                        spaces.iter().any(|n| n["name"].as_str() == Some(NS_MEDIA))
+                    });
                     st.app = Some(App {
                         session_id: session.into(),
                         transport_id: transport.into(),
+                        ready,
                     });
                 }
             }
@@ -377,6 +385,9 @@ impl CastReceiver {
             }
             self.wait_until(LAUNCH_WAIT, |st| st.app.is_some())
                 .map_err(|_| CastError::Launch("the app did not start in time".into()))?;
+            // Its page may still be loading: a `LOAD` now is the first send that fails while the
+            // second one, to the app that stayed up, works. Not ready in time is tried anyway.
+            let _ = self.wait_until(LAUNCH_WAIT, |st| st.app.as_ref().is_some_and(|a| a.ready));
         }
         let app = self.shared.lock().app.clone();
         if let Some(app) = app {
@@ -387,7 +398,19 @@ impl CastReceiver {
             )?;
             // A running session reports itself (the rejoin case); an empty answer is fine.
             match conn.request(NS_MEDIA, &app.transport_id, json!({"type": "GET_STATUS"})) {
-                Ok(_) | Err(CastError::Timeout) => {}
+                Ok(_) => {}
+                // An app that does not answer yet is connected to once more before going on.
+                Err(CastError::Timeout) => {
+                    conn.send(
+                        NS_CONNECTION,
+                        &app.transport_id,
+                        &json!({"type": "CONNECT", "connType": 0}),
+                    )?;
+                    match conn.request(NS_MEDIA, &app.transport_id, json!({"type": "GET_STATUS"})) {
+                        Ok(_) | Err(CastError::Timeout) => {}
+                        Err(e) => return Err(e),
+                    }
+                }
                 Err(e) => return Err(e),
             }
         } else {
@@ -589,7 +612,17 @@ impl Receiver for CastReceiver {
     }
 
     fn stop(&mut self) -> Result<(), CastError> {
-        let _ = self.media_command("STOP", json!({}));
+        // Neither answer is waited for: the app is closed on the device whatever it says, and
+        // the window must not hang on a device that is slow to reply.
+        if let Ok((transport, session)) = self.media_target()
+            && let Ok(conn) = self.live()
+        {
+            let _ = conn.fire(
+                NS_MEDIA,
+                &transport,
+                json!({"type": "STOP", "mediaSessionId": session}),
+            );
+        }
         let session = self
             .shared
             .lock()
@@ -597,7 +630,7 @@ impl Receiver for CastReceiver {
             .as_ref()
             .map(|a| a.session_id.clone());
         if let (Some(session), Ok(conn)) = (session, self.live()) {
-            let _ = conn.request(
+            let _ = conn.fire(
                 NS_RECEIVER,
                 RECEIVER_ID,
                 json!({"type": "STOP", "sessionId": session}),
@@ -621,24 +654,35 @@ impl Receiver for CastReceiver {
 
     fn set_volume(&mut self, level: f32) -> Result<(), CastError> {
         let level = level.clamp(0.0, 1.0);
-        let reply = self.live()?.request(
+        self.live()?.fire(
             NS_RECEIVER,
             RECEIVER_ID,
             json!({"type": "SET_VOLUME", "volume": {"level": level}}),
         )?;
-        check_reply(&reply)?;
         self.shared.lock().volume = level;
         Ok(())
     }
 
     fn set_mute(&mut self, muted: bool) -> Result<(), CastError> {
-        let reply = self.live()?.request(
+        self.live()?.fire(
             NS_RECEIVER,
             RECEIVER_ID,
             json!({"type": "SET_VOLUME", "volume": {"muted": muted}}),
         )?;
-        check_reply(&reply)?;
         self.shared.lock().muted = muted;
+        Ok(())
+    }
+
+    fn set_rate(&mut self, rate: f64) -> Result<(), CastError> {
+        let rate = rate.clamp(0.5, 2.0);
+        let (transport, session) = self.media_target()?;
+        // Not waited for, like the volume: the device reports the new state itself.
+        self.live()?.fire(
+            NS_MEDIA,
+            &transport,
+            json!({"type": "SET_PLAYBACK_RATE", "mediaSessionId": session, "playbackRate": rate}),
+        )?;
+        self.shared.lock().rate = rate;
         Ok(())
     }
 

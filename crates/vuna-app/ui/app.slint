@@ -199,6 +199,9 @@ export component AppWindow inherits Window {
     in-out property <bool> video-in-tab: false;
     callback set-video-in-tab <=> prefs.set-video-in-tab;
     callback toggle-photo-names <=> prefs.toggle-photo-names;
+    // Settings, Playback: the wheel zooms the picture of a video.
+    in-out property <bool> video-zoom: true;
+    callback toggle-video-zoom <=> prefs.toggle-video-zoom;
     // Settings: words dismissed from Home's mix list suggestions, and bringing them back.
     in-out property <int> mix-dismissed-count;
     callback reset-mix-dismissed <=> prefs.reset-mix-dismissed;
@@ -333,6 +336,25 @@ export component AppWindow inherits Window {
     in property <bool> can-forward;
     in property <[AppMenuRow]> history-rows;
     in-out property <bool> history-open;
+    // The row of the list under Back or Forward that is lit, -1 for none.
+    in-out property <int> history-lit: -1;
+    // The row of the list under the point (x, y) of the window, -1 outside it. The list is 280px
+    // wide at `left`, below the arrows; a row is 32px with 1px between, in 6px of padding.
+    function history-row-at(x: length, y: length, left: length) -> int {
+        if x < left || x > left + 280px {
+            return -1;
+        }
+        let top = titlebar.nav-bottom + 4px + 6px;
+        let row = Math.floor((y - top) / 33px);
+        return y >= top && row >= 0 && row < root.history-rows.length ? row : -1;
+    }
+    // The pointer was let go over row `row` of the list: go there (nothing for -1).
+    function history-release(row: int) {
+        if row >= 0 && root.history-open {
+            root.history-open = false;
+            root.history-pick(row);
+        }
+    }
     property <bool> history-forward;
     callback history-step(bool);
     callback history-list(bool);
@@ -639,11 +661,33 @@ export component AppWindow inherits Window {
             property <length> press-x;
             property <length> press-y;
             property <bool> dragging;
+            property <length> pan-x;
+            property <length> pan-y;
             moved => {
                 if root.pip && self.pressed && !self.dragging && (abs(self.mouse-x - self.press-x) > 4px || abs(self.mouse-y - self.press-y) > 4px) {
                     self.dragging = true;
                     root.window-drag();
                 }
+                // A zoomed picture is moved by dragging it (and a drag is no click).
+                if !root.pip && root.has-media && VideoView.zoomed && self.pressed {
+                    if !self.dragging && (abs(self.mouse-x - self.press-x) > 4px || abs(self.mouse-y - self.press-y) > 4px) {
+                        self.dragging = true;
+                        self.pan-x = self.mouse-x;
+                        self.pan-y = self.mouse-y;
+                    } else if self.dragging {
+                        VideoActions.pan(self.mouse-x - self.pan-x, self.mouse-y - self.pan-y, self.width, self.height);
+                        self.pan-x = self.mouse-x;
+                        self.pan-y = self.mouse-y;
+                    }
+                }
+            }
+            // The wheel zooms the picture (Settings, Playback, can turn that off).
+            scroll-event(e) => {
+                if root.has-media && !root.pip && Math.abs(e.delta-y) > 0px {
+                    VideoActions.wheel(e.delta-y / 1px, self.mouse-x, self.mouse-y, self.width, self.height);
+                    return accept;
+                }
+                reject
             }
             pointer-event(e) => {
                 if e.button == PointerEventButton.left && e.kind == PointerEventKind.down {
@@ -708,6 +752,9 @@ export component AppWindow inherits Window {
         menu(x, y) => {
             root.menu-over-video = true;
             root.menu-request("photo", 0, 0, x, y);
+        }
+        video-clicked => {
+            root.video-clicked();
         }
         focus-keys => {
             keys.focus();
@@ -1279,13 +1326,33 @@ export component AppWindow inherits Window {
         }
         back-list => {
             root.history-forward = false;
+            root.history-lit = -1;
             root.history-list(false);
             root.history-open = root.history-rows.length > 0;
         }
         forward-list => {
             root.history-forward = true;
+            root.history-lit = -1;
             root.history-list(true);
             root.history-open = root.history-rows.length > 0;
+        }
+        // The arrow is still held down after the list opened: the row under the pointer is lit,
+        // and letting go on it goes there (a click on the arrow alone leaves the list open).
+        back-drag(x, y) => {
+            root.history-lit = root.history-row-at(x, y, titlebar.back-x);
+        }
+        forward-drag(x, y) => {
+            root.history-lit = root.history-row-at(x, y, titlebar.forward-x);
+        }
+        back-drop(x, y) => {
+            root.history-release(root.history-row-at(x, y, titlebar.back-x));
+        }
+        forward-drop(x, y) => {
+            root.history-release(root.history-row-at(x, y, titlebar.forward-x));
+        }
+        home => {
+            root.home-nav(0);
+            keys.focus();
         }
         logo-clicked => {
             if root.app-menu-open {
@@ -1415,6 +1482,9 @@ export component AppWindow inherits Window {
                 root.menu-request("photo", 0, 0, x, y);
             }
         }
+        video-clicked => {
+            root.video-clicked();
+        }
         focus-keys => {
             keys.focus();
         }
@@ -1474,6 +1544,7 @@ export component AppWindow inherits Window {
         x: root.history-forward ? titlebar.forward-x : titlebar.back-x;
         y: titlebar.nav-bottom + 4px;
         rows: root.history-rows;
+        lit <=> root.history-lit;
         pick(i) => {
             root.history-open = false;
             root.history-pick(i);
@@ -1587,6 +1658,7 @@ export component AppWindow inherits Window {
         tidy-folders: root.tidy-folders;
         mix-dismissed: root.mix-dismissed-count;
         photo-names: root.photo-names;
+        video-zoom: root.video-zoom;
         photo-in-tab: root.photo-in-tab;
         video-in-tab: root.video-in-tab;
         mcp-enabled: root.mcp-enabled;
@@ -1611,7 +1683,7 @@ export component AppWindow inherits Window {
 
     // ---- a video is open to the network and its card is not in sight ----
     CastBadge {
-        visible: CastState.active && !root.pip && !(CastState.here && root.has-media && !root.photo-mode);
+        visible: CastState.active && !root.pip && !PhotoState.overlay && !(CastState.here && root.has-media && !root.photo-mode);
         x: root.width - self.width - 20px;
         y: root.height - self.height - 16px;
     }
