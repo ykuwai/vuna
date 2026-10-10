@@ -167,8 +167,8 @@ const WINDOWS_RESERVED: &[&str] = &[
 ];
 
 /// The file name for renaming `old` to what the user typed. The row shows the name without its
-/// extension, so the original extension is kept unless the typed name already ends in a video
-/// or subtitle extension ("Ep.1 Pilot" keeps ".mp4"; "Ep.1.mkv" is taken as typed). `windows`
+/// extension, and the original extension always stays ("Ep.1 Pilot" becomes "Ep.1 Pilot.mp4";
+/// typing another extension adds it to the name, it never replaces the file's). `windows`
 /// applies the stricter rules of Windows (the caller passes `cfg!(windows)`).
 pub fn renamed_file_name(old: &Path, typed: &str, windows: bool) -> Result<String, RenameError> {
     let typed = typed.trim();
@@ -183,17 +183,15 @@ pub fn renamed_file_name(old: &Path, typed: &str, windows: bool) -> Result<Strin
     }
     let name = match old.extension().and_then(|e| e.to_str()) {
         None => typed.to_owned(),
+        // The extension is not the user's to change: it is added unless the typed name already
+        // ends in it ("Intro.mp4" on an mp4 stays "Intro.mp4"; "Intro.mkv" becomes "Intro.mkv.mp4").
         Some(ext) => {
-            let has_media_extension = Path::new(typed)
-                .extension()
-                .and_then(|e| e.to_str())
-                .is_some_and(|e| {
-                    crate::folder::kinds::is_media_extension(e)
-                        || SUBTITLE_EXTENSIONS
-                            .iter()
-                            .any(|v| v.eq_ignore_ascii_case(e))
-                });
-            if has_media_extension {
+            let dotted = format!(".{ext}");
+            let ends_in_it = typed.len() > dotted.len()
+                && typed
+                    .get(typed.len() - dotted.len()..)
+                    .is_some_and(|tail| tail.eq_ignore_ascii_case(&dotted));
+            if ends_in_it {
                 typed.to_owned()
             } else {
                 format!("{typed}.{ext}")
@@ -294,12 +292,13 @@ mod tests {
     }
 
     #[test]
-    fn rename_keeps_the_extension_unless_a_media_one_is_typed() {
+    fn rename_always_keeps_the_extension() {
         assert_eq!(name("/v/ep1.mp4", "Ep.1 Pilot").unwrap(), "Ep.1 Pilot.mp4");
         assert_eq!(name("/v/ep1.mp4", "lesson 1.2").unwrap(), "lesson 1.2.mp4");
         assert_eq!(name("/v/ep1.mp4", "  Intro  ").unwrap(), "Intro.mp4");
         assert_eq!(name("/v/ep1.mp4", "Intro.mp4").unwrap(), "Intro.mp4");
-        assert_eq!(name("/v/ep1.mp4", "Intro.MKV").unwrap(), "Intro.MKV");
+        assert_eq!(name("/v/ep1.mp4", "Intro.MP4").unwrap(), "Intro.MP4");
+        assert_eq!(name("/v/ep1.mp4", "Intro.mkv").unwrap(), "Intro.mkv.mp4");
         assert_eq!(
             name("/v/ep1.en.srt", "Intro.ja.srt").unwrap(),
             "Intro.ja.srt"

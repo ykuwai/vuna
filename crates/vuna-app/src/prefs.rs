@@ -68,6 +68,8 @@ pub struct Prefs {
     /// Photo cards show their file names under the picture. Off, a name appears over the bottom
     /// of a photo only while the pointer is on it.
     pub photo_names: bool,
+    /// Folder pages list their files in rows (name, date, size, length) instead of tiles.
+    pub folder_list_view: bool,
     /// Settings, Playback: the mouse wheel does not zoom a video (off, the default, it does).
     pub video_zoom_off: bool,
     /// Settings, "How photos open": a plain click on a photo opens it in a tab (off, the
@@ -164,7 +166,7 @@ fn set_sort(map: &mut Sorts, dir: &Path, sort: FolderSort) {
 
 /// The directory vuna keeps its settings and the MCP token in.
 pub fn config_dir() -> Option<PathBuf> {
-    directories::ProjectDirs::from("", "", "vuna").map(|d| d.config_dir().to_path_buf())
+    vuna_library::profile::profile().map(|p| p.config)
 }
 
 fn path() -> Option<PathBuf> {

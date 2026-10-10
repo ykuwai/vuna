@@ -5364,3 +5364,67 @@ msgctxt "AppSidebar"
 msgid "Show {} more"
 msgstr "さらに {} 件を表示"
 
+
+msgctxt "DetailList"
+msgid "Date modified"
+msgstr "更新日時"
+
+msgctxt "DetailList"
+msgid "Length"
+msgstr "長さ"
+
+msgctxt "DetailList"
+msgid "Name"
+msgstr "名前"
+
+msgctxt "DetailList"
+msgid "Size"
+msgstr "サイズ"
+
+msgctxt "DetailList"
+msgid "Type"
+msgstr "種類"
+
+msgctxt "DetailRow"
+msgid "Rename"
+msgstr "名前を変更"
+
+msgctxt "FolderToolsBar"
+msgid "List"
+msgstr "リスト"
+
+msgctxt "FolderToolsBar"
+msgid "New folder"
+msgstr "新しいフォルダー"
+
+msgctxt "FolderToolsBar"
+msgid "Read the folder again (Ctrl+R)"
+msgstr "フォルダーを読み込み直す (Ctrl+R)"
+
+msgctxt "FolderToolsBar"
+msgid "Reload"
+msgstr "再読み込み"
+
+msgctxt "FolderToolsBar"
+msgid "Tiles"
+msgstr "タイル"
+
+msgctxt "Strings"
+msgid "Could not put it back. It is still in the trash."
+msgstr "元に戻せませんでした。ファイルはゴミ箱に残っています。"
+
+msgctxt "Strings"
+msgid "Moved to the trash"
+msgstr "ゴミ箱に移動しました"
+
+msgctxt "Strings"
+msgid "Put back where it was"
+msgstr "元の場所に戻しました"
+
+msgctxt "Strings"
+msgid "Put {} files back. {} could not be put back and are still in the trash."
+msgstr "{} 件を元に戻しました。{} 件は戻せず、ゴミ箱に残っています。"
+
+msgctxt "Strings"
+msgid "Reloaded"
+msgstr "再読み込みしました"

@@ -1,5 +1,5 @@
 //! The keyboard focus on the cards of a listing: the arrow keys walk over the cards, Space picks
-//! the one the focus is on, Enter opens it, Delete asks for the trash. The focus is one file
+//! the one the focus is on, Enter opens it, Delete moves it to the trash. The focus is one file
 //! (kept by path, so a list that is sorted again, refreshed or gliding keeps it) and is let go
 //! when the page changes, when its file leaves the page and with Esc.
 //!
@@ -17,11 +17,10 @@ use crate::home::Page;
 use crate::sync::MutexExt;
 use crate::tilenav::{self, Columns, Dir, Grid, Justified};
 use crate::view::photo_grid::key_of;
-use crate::{CardEdit, FilterState, Selection, TileFocus};
+use crate::{CardEdit, FilterState, TileFocus};
 use slint::ComponentHandle;
 use std::cell::RefCell;
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 /// The focused card.
 #[derive(Clone, Debug, PartialEq)]
@@ -97,6 +96,8 @@ impl App {
             return None;
         }
         match self.page {
+            // The list view is a single column of rows, walked as a column of cards.
+            Page::Folder(_) if self.folder_list_view() => Some(Kind::Cards),
             Page::Folder(_) => Some(Kind::Justified),
             Page::History
             | Page::Favorites
@@ -326,8 +327,7 @@ impl App {
         true
     }
 
-    /// Delete on a focused card with nothing picked: it is picked alone and the trash question
-    /// opens for it, once the bar has come up (the question is asked at the bar's button).
+    /// Delete on a focused card with nothing picked: it is picked alone and goes to the trash.
     pub fn tile_trash(&mut self) -> bool {
         if self.tiles_kind().is_none() || self.has_picked() {
             return false;
@@ -338,16 +338,7 @@ impl App {
         if !self.pick_only_at(row) {
             return false;
         }
-        let weak = self.ui.clone();
-        slint::Timer::single_shot(Duration::from_millis(260), move || {
-            if let Some(ui) = weak.upgrade() {
-                let g = ui.global::<Selection>();
-                if g.get_count() > 0 {
-                    g.set_trash_serial(g.get_trash_serial().wrapping_add(1));
-                }
-            }
-        });
-        true
+        self.trash_selection_now()
     }
 
     /// Esc, after the picked cards are let go: lets go of the focus. False when there was none.
@@ -357,6 +348,18 @@ impl App {
         }
         self.drop_tile_focus();
         true
+    }
+
+    /// The file of the card the keyboard is on, when the page in front shows it.
+    pub(super) fn focused_tile_path(&self) -> Option<PathBuf> {
+        self.tiles_kind()?;
+        self.tile_row()?;
+        self.tiles.focus.borrow().as_ref().map(|f| f.path.clone())
+    }
+
+    /// The page is laid out another way: the focus was placed by the old layout.
+    pub(super) fn drop_tile_focus_for_view(&self) {
+        self.drop_tile_focus();
     }
 
     fn drop_tile_focus(&self) {

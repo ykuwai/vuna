@@ -35,13 +35,14 @@ It plays almost any format at full quality, with the video drawn in the same win
 ### Browse videos and photos together
 
 - Videos and photos share one library. A folder shows both in a tidy layout with every picture fully visible, and photos open in a floating viewer.
+- A folder can also be a list: one row per file with its name, date, size and length, a pencil beside the name (or `F2`) to rename it (the extension stays), a button for a new folder inside it, and `Ctrl` + `R` or `F5` to read the folder from the disk again.
 - Folders are channels. Add the ones you use and they appear in the sidebar. vuna never scans a folder you have not added.
 - Browser-style tabs, with windows you can drag a tab out into, and a command palette (`Ctrl+K`) for everything else.
 
 ### Stay organized, make it yours
 
 - Chapters you edit, favorite scenes, favorites and resume positions follow a fingerprint of the file, so they survive a move or a rename. The duplicates page finds identical videos and photos, and near-identical photos, and suggests which to keep.
-- vuna never deletes anything for good. Removing a file sends it to the system trash after you confirm.
+- vuna never deletes anything for good. Removing a file sends it to the system trash: `Delete` does it at once and offers "Undo" for a few seconds (put back where it was, on Windows and Linux), and the right-click menu asks first.
 - Every shortcut can be changed. Light and dark themes, accent colours, UI zoom, and an English or Japanese interface.
 
 <p align="center">
@@ -73,6 +74,9 @@ Everything YouTube's player has uses the same key and does the same thing. On ma
 | `Ctrl` + `C` / `Ctrl` + `S` | Copy the frame as an image, or save it to Pictures/vuna |
 | `Shift` + `B` | Add a chapter here (`b` marks a favorite scene) |
 | `Ctrl` + `K` | Command palette |
+| `F2` | Rename the file the keyboard is on (folder pages) |
+| `Delete` | Move the picked files to the trash, with an undo for a few seconds |
+| `Ctrl` + `R` / `F5` | Read the folder again |
 | `Ctrl` + `T` / `Ctrl` + `W` | New tab or close the tab |
 | `Ctrl` + `N` | New window |
 | `Shift` + `?` | Show every shortcut |
