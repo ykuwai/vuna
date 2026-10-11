@@ -35,7 +35,7 @@ It plays almost any format at full quality, with the video drawn in the same win
 ### Browse videos and photos together
 
 - Videos and photos share one library. A folder shows both in a tidy layout with every picture fully visible, and photos open in a floating viewer.
-- A folder can also be a list: one row per file with its name, date, size and length, a pencil beside the name (or `F2`) to rename it (the extension stays), a button for a new folder inside it, and `Ctrl` + `R` or `F5` to read the folder from the disk again.
+- A folder can also be a list (the two buttons at the top right switch between grid and list): one row per file with its picture, name, date, size and length, with column widths you drag, a pencil beside the name (or `F2`) to rename it (the extension stays), and a pane at the right that shows what is picked (a video plays its preview as you move across it; several files show their total length and size). Right-click the empty part of a folder, or use the button at the top right, for a new folder; `Ctrl` + `R` or `F5` reads the folder from the disk again.
 - Folders are channels. Add the ones you use and they appear in the sidebar. vuna never scans a folder you have not added.
 - Browser-style tabs, with windows you can drag a tab out into, and a command palette (`Ctrl+K`) for everything else.
 

@@ -1,6 +1,7 @@
 //! What the folder page's own tools do: tiles or list, reading the folder again (Ctrl+R, F5),
 //! renaming the card the keyboard is on (F2) and making a folder inside the one on show.
 
+use super::menu::MenuKind;
 use super::rename::{RenameError, renamed_file_name};
 use super::*;
 use crate::codes::Section;
@@ -28,17 +29,46 @@ pub(crate) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
         a.borrow_mut()
             .begin_inline_rename(Section::PageGrid, PathBuf::from(path.as_str()));
     });
+    // The widths of the columns, and their end of a drag.
+    let c = app.borrow().prefs.borrow().list_columns.sane();
+    g.set_col_name(c.name);
+    g.set_col_date(c.date);
+    g.set_col_size(c.size);
+    g.set_col_length(c.length);
+    g.set_col_type(c.kind);
     let a = app.clone();
-    g.on_create_folder(move |name| a.borrow_mut().create_folder_here(&name));
-    // The field may lose the keyboard while the app is busy, so this never waits for it.
     let weak = ui.as_weak();
-    g.on_cancel_folder(move || {
-        if let Some(ui) = weak.upgrade() {
-            let g = ui.global::<FolderTools>();
-            g.set_naming(false);
-            g.set_new_error("".into());
-            ui.invoke_focus_keys();
+    g.on_columns_changed(move || {
+        let (Some(ui), Ok(app)) = (weak.upgrade(), a.try_borrow()) else {
+            return;
+        };
+        let g = ui.global::<FolderTools>();
+        let columns = crate::prefs::ListColumns {
+            name: g.get_col_name(),
+            date: g.get_col_date(),
+            size: g.get_col_size(),
+            length: g.get_col_length(),
+            kind: g.get_col_type(),
         }
+        .sane();
+        crate::prefs::update(&app.prefs, |p| p.list_columns = columns);
+    });
+    // The pane at the right opens a row, or asks for its menu.
+    let a = app.clone();
+    g.on_open_row(move |i| a.borrow_mut().open_card(Section::PageGrid, i as usize));
+    let a = app.clone();
+    g.on_row_menu(move |i, x, y| {
+        a.borrow_mut()
+            .open_menu(MenuKind::Item, Section::PageGrid.to_i32(), i, x, y);
+    });
+    // The page's new folder button, and the empty part of the page: menus.
+    let a = app.clone();
+    g.on_new_folder_at(move |x, y| {
+        a.borrow_mut().open_menu(MenuKind::NewFolder, 0, 0, x, y);
+    });
+    let a = app.clone();
+    g.on_page_menu(move |x, y| {
+        a.borrow_mut().open_menu(MenuKind::FolderPage, 0, 0, x, y);
     });
 }
 
@@ -103,29 +133,72 @@ impl App {
         true
     }
 
-    /// Makes the folder named `typed` inside the folder on show, and shows it. A refused name
-    /// leaves the field open with the reason beside it.
-    pub fn create_folder_here(&mut self, typed: &str) {
-        let Page::Folder(dir) = self.page.clone() else {
-            return;
-        };
+    /// Tells the pane at the right of the list what to show: the one card that is picked or, with
+    /// nothing picked, has the keyboard; or what several picked cards add up to.
+    pub(super) fn update_panel(&self) {
         let ui = self.ui();
         let tools = ui.global::<FolderTools>();
-        match make_folder(&dir, typed, cfg!(windows)) {
-            Ok(_) => {
-                tools.set_naming(false);
-                tools.set_new_error("".into());
-                crate::folder::media_tree::shared().forget_under(&dir);
-                self.tree_children.locked().clear();
-                self.refresh_history();
-                self.sync();
-                ui.invoke_focus_keys();
-            }
-            Err(e) => {
-                let message = self.rename_error_text(&e);
-                tools.set_new_error(message.into());
+        let (mut index, mut count) = (-1, 0);
+        let (mut length, mut size) = (String::new(), String::new());
+        if self.list_view_showing() {
+            let picked = self.picked_in_order();
+            let focused = if picked.is_empty() {
+                self.focused_tile_path()
+            } else {
+                None
+            };
+            let home = self.home.locked();
+            let row_of = |p: &Path| home.page_videos.iter().position(|e| e.path == p);
+            match picked.len() {
+                0 => {
+                    index = focused.and_then(|p| row_of(&p)).map_or(-1, |r| r as i32);
+                }
+                1 => index = row_of(&picked[0].0).map_or(-1, |r| r as i32),
+                n => {
+                    count = n as i32;
+                    let bytes: u64 = picked
+                        .iter()
+                        .filter_map(|(p, _)| std::fs::metadata(p).ok())
+                        .map(|m| m.len())
+                        .sum();
+                    let secs: f64 = picked
+                        .iter()
+                        .filter_map(|(p, _)| row_of(p))
+                        .filter_map(|r| home.page_videos[r].duration)
+                        .sum();
+                    size = crate::dupes::format_size(bytes);
+                    length = if secs > 0.0 {
+                        vuna_core::Clock(secs).to_string()
+                    } else {
+                        String::new()
+                    };
+                }
             }
         }
+        if tools.get_panel_index() != index {
+            tools.set_panel_index(index);
+        }
+        if tools.get_panel_count() != count {
+            tools.set_panel_count(count);
+        }
+        tools.set_panel_length(length.into());
+        tools.set_panel_size(size.into());
+    }
+
+    /// What the name field of "New folder" starts with.
+    pub fn new_folder_name(&self) -> String {
+        self.ui()
+            .global::<crate::Strings>()
+            .get_new_folder_name()
+            .to_string()
+    }
+
+    /// A folder was made in `dir`: the page lists it.
+    pub(super) fn folder_made(&mut self, dir: &Path) {
+        crate::folder::media_tree::shared().forget_under(dir);
+        self.tree_children.locked().clear();
+        self.refresh_history();
+        self.sync();
     }
 }
 
