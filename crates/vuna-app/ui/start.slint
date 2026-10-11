@@ -149,7 +149,9 @@ export component StartScreen inherits Rectangle {
     in property <int> fade-serial;
     property <bool> fade-snap;
     property <bool> fade-shown: true;
-    property <float> fade-t: root.fade-shown ? 1 : 0;
+    // The page dips to this much and rises back. Not to nothing: on a dark theme an empty page is
+    // black, and the new folder's content (read in the background) comes a moment after the dip.
+    property <float> fade-t: root.fade-shown ? 1 : 0.35;
     animate fade-t { duration: root.fade-snap || WindowResize.active ? 0ms : 140ms; easing: Ease.decelerate; }
     changed fade-serial => {
         fade-timer.running = false;

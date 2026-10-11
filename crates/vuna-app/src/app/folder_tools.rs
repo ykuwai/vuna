@@ -29,6 +29,18 @@ pub(crate) fn wire(ui: &AppWindow, app: &Rc<RefCell<App>>) {
         a.borrow_mut()
             .begin_inline_rename(Section::PageGrid, PathBuf::from(path.as_str()));
     });
+    // A click on a heading sorts by the column; the box in it picks everything or nothing.
+    let a = app.clone();
+    g.on_sort_by(move |column| a.borrow_mut().sort_by_column(column));
+    let a = app.clone();
+    g.on_toggle_all(move |all| {
+        let mut app = a.borrow_mut();
+        if all {
+            app.select_all();
+        } else {
+            app.clear_selection();
+        }
+    });
     // The widths of the columns, and their end of a drag.
     let c = app.borrow().prefs.borrow().list_columns.sane();
     g.set_col_name(c.name);
@@ -183,6 +195,28 @@ impl App {
         }
         tools.set_panel_length(length.into());
         tools.set_panel_size(size.into());
+    }
+
+    /// A click on the heading of a column of the list: that order, and the other way round on the
+    /// next click (names A to Z first, everything else the biggest, longest or newest first).
+    pub fn sort_by_column(&mut self, column: i32) {
+        use crate::home::{FolderSort, SortKey};
+        let key = match column {
+            0 => SortKey::Name,
+            1 => SortKey::Date,
+            2 => SortKey::Size,
+            3 => SortKey::Length,
+            _ => return,
+        };
+        let shown = self.with_home(|home| self.folder_base_sort_with(home));
+        let to = if shown.key() == key {
+            shown.flipped()
+        } else {
+            FolderSort::from_parts(key, key.first_direction())
+        };
+        if let Some(index) = FolderSort::ALL.iter().position(|s| *s == to) {
+            self.set_folder_sort(index);
+        }
     }
 
     /// What the name field of "New folder" starts with.

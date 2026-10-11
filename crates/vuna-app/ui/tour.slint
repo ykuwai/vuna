@@ -162,9 +162,10 @@ export component Tour inherits VerticalLayout {
     // after it, the whole pill clickable.
     HorizontalLayout {
         alignment: start;
+        z: 10;
         Rectangle {
             width: heading-row.preferred-width + 20px;
-            height: 30px;
+            height: 34px;
             border-radius: self.height / 2;
             background: heading-ta.pressed ? Theme.pressed : heading-ta.has-hover ? Theme.hover-strong : transparent;
             animate background { duration: Theme.quick; }
@@ -203,6 +204,7 @@ export component Tour inherits VerticalLayout {
 
     // Stage on the left, features on the right (stacked when narrow).
     if !root.minimized: Rectangle {
+        clip: true;
         property <length> stage-w: root.wide ? min(self.width * 0.58, 640px) : min(self.width, 640px);
         property <length> stage-h: self.stage-w * 360 / 640;
         property <length> list-x: root.wide ? self.stage-w + 44px : 0px;
