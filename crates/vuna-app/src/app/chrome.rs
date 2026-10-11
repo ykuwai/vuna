@@ -123,10 +123,20 @@ impl App {
     }
 
     fn show_flash(&self, kind: Feedback, icon: Image, text: impl Into<SharedString>) {
+        self.show_flash_for(kind, icon, text, 450);
+    }
+
+    /// A note the user asked for that stays `ms` milliseconds before it fades.
+    pub fn note_requested_for(&self, text: impl Into<SharedString>, ms: i64) {
+        self.show_flash_for(Feedback::Requested, Image::default(), text, ms);
+    }
+
+    fn show_flash_for(&self, kind: Feedback, icon: Image, text: impl Into<SharedString>, ms: i64) {
         if !self.allow(kind) {
             return;
         }
         let ui = self.ui();
+        ui.set_bezel_hold(ms);
         ui.set_bezel_icon(icon);
         ui.set_bezel_text(text.into());
         ui.set_bezel_seq(ui.get_bezel_seq().wrapping_add(1));

@@ -695,14 +695,24 @@ export component StartScreen inherits Rectangle {
             }
         }
         // What is picked in the list, beside it: its picture and facts, or what several add up to.
-        if root.pane-shown: SelectionPane {
-            items: root.page-videos;
+        // It slides in from the right edge, and the page gives way as it grows.
+        pane-slot := Rectangle {
+            width: root.pane-shown ? 320px : 0px;
+            animate width { duration: 300ms; easing: Ease.decelerate; }
+            opacity: root.pane-shown ? 1 : 0;
+            animate opacity { duration: root.pane-shown ? 260ms : 160ms; easing: Ease.standard; }
+            clip: true;
+            SelectionPane {
+                x: parent.width - self.width;
+                height: parent.height;
+                items: root.page-videos;
+            }
         }
     }
 
     // The page's scrollbar, along its right edge (the window's resize border takes the last 6px).
     Scrollbar {
-        x: root.width - self.width - (root.pane-shown ? 320px : 0px);
+        x: root.width - self.width - pane-slot.width;
         height: root.height;
         inset: 6px;
         content-height: flick.content-height;

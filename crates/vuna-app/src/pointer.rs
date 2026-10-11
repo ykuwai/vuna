@@ -136,3 +136,37 @@ fn query_global(_window: &winit::window::Window) -> Option<(f64, f64)> {
 fn query(_window: &winit::window::Window) -> Option<(f64, f64)> {
     None
 }
+
+/// How tall the system's mouse pointer is, in physical pixels (32 unless the user made it bigger
+/// in the system settings). Only Windows keeps this where a program can read it; elsewhere 0,
+/// which asks for no extra room.
+#[cfg(windows)]
+pub fn cursor_size() -> u32 {
+    use windows_sys::Win32::System::Registry::{HKEY_CURRENT_USER, RRF_RT_REG_DWORD, RegGetValueW};
+    let key: Vec<u16> = "Control Panel\\Cursors\0".encode_utf16().collect();
+    let name: Vec<u16> = "CursorBaseSize\0".encode_utf16().collect();
+    let mut value: u32 = 0;
+    let mut size = std::mem::size_of::<u32>() as u32;
+    // SAFETY: both names are NUL-terminated; `value` has room for the `size` bytes asked for.
+    let status = unsafe {
+        RegGetValueW(
+            HKEY_CURRENT_USER,
+            key.as_ptr(),
+            name.as_ptr(),
+            RRF_RT_REG_DWORD,
+            std::ptr::null_mut(),
+            (&mut value as *mut u32).cast(),
+            &mut size,
+        )
+    };
+    if status == 0 {
+        value.clamp(16, 512)
+    } else {
+        32
+    }
+}
+
+#[cfg(not(windows))]
+pub fn cursor_size() -> u32 {
+    0
+}
