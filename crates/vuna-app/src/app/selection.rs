@@ -356,6 +356,7 @@ impl App {
         g.set_history(in_history as i32);
         self.publish_offer(&g, videos, photos);
         g.set_rev(g.get_rev().wrapping_add(1));
+        self.update_panel();
     }
 
     /// How many of the picked files have a history entry (a read of the library's own rows by
@@ -452,7 +453,7 @@ impl App {
     }
 
     /// The picked files in the order the page shows them.
-    fn picked_in_order(&self) -> Vec<(PathBuf, Kind)> {
+    pub(super) fn picked_in_order(&self) -> Vec<(PathBuf, Kind)> {
         let home = self.home.locked();
         if !shown_in(&home, &self.page) {
             return Vec::new();
@@ -992,6 +993,15 @@ impl App {
         self.publish_selection();
         self.trash_in_background(paths);
         true
+    }
+
+    /// The right-click menu's trash on one card of a folder page: the same as Delete on it.
+    pub(super) fn trash_file_now(&mut self, path: &Path) -> bool {
+        let row = self.with_home(|h| h.page_videos.iter().position(|e| e.path == path));
+        match row {
+            Some(row) if self.pick_only_at(row) => self.trash_selection_now(),
+            _ => false,
+        }
     }
 
     /// "Undo" on the note: whatever the note was about comes back.

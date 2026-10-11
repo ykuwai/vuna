@@ -4,7 +4,7 @@
 // a videos-only page leaves out.
 
 import { CardGrid } from "videocards.slint";
-import { DetailList, FolderTools, FolderToolsBar } from "detaillist.slint";
+import { DetailList, FolderTools } from "detaillist.slint";
 import { FolderGrid, HiddenFold } from "folders.slint";
 import { FolderTile, PhotoSlot, RecentItem } from "types.slint";
 import { GhostButton, LinkButton, SectionTitle } from "pageparts.slint";
@@ -127,7 +127,6 @@ export component FolderPage inherits VerticalLayout {
     if !root.page-gone: VerticalLayout {
         spacing: Theme.gap-xl;
 
-        FolderToolsBar { }
         if root.page-folders.length > 0: SectionTitle {
             text: @tr("Folders");
         }
@@ -223,6 +222,7 @@ export component FolderPage inherits VerticalLayout {
         if FolderTools.list-view && root.page-videos.length - root.page-hidden > 0: DetailList {
             items: root.page-videos;
             count: root.page-videos.length - root.page-hidden;
+            thumb-level: root.thumb-level;
             open(i) => {
                 root.open-page-video(i);
             }
@@ -272,6 +272,7 @@ export component FolderPage inherits VerticalLayout {
             first: root.page-videos.length - root.page-hidden;
             count: root.page-hidden;
             header: false;
+            thumb-level: root.thumb-level;
             open(i) => {
                 root.open-page-video(i);
             }

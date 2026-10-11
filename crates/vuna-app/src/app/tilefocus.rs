@@ -253,6 +253,7 @@ impl App {
         }
         // The listing has the keyboard now, not a search box.
         ui.invoke_focus_keys();
+        self.update_panel();
     }
 
     /// An arrow key. Returns false when the page has no cards for it (or a sheet is in front),
@@ -332,7 +333,14 @@ impl App {
         if self.tiles_kind().is_none() || self.has_picked() {
             return false;
         }
-        let Some(row) = self.tile_row() else {
+        // The card with the keyboard, else the one whose preview is playing under the pointer.
+        let hovered = self
+            .preview
+            .as_ref()
+            .and_then(|p| p.key)
+            .filter(|k| k.section == Section::PageGrid)
+            .map(|k| k.index);
+        let Some(row) = self.tile_row().or(hovered) else {
             return false;
         };
         if !self.pick_only_at(row) {
@@ -369,6 +377,7 @@ impl App {
         g.set_path("".into());
         g.set_index(-1);
         g.set_rect_h(0.0);
+        self.update_panel();
     }
 
     /// A card of the page was opened (by a click or Enter): arrow keys start there next time.

@@ -21,6 +21,51 @@ fn tolerant_sorts<'de, D: serde::Deserializer<'de>>(d: D) -> Result<Sorts, D::Er
         .collect())
 }
 
+/// The widths of the folder list's columns, in logical pixels.
+#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct ListColumns {
+    pub name: f32,
+    pub date: f32,
+    pub size: f32,
+    pub length: f32,
+    pub kind: f32,
+}
+
+impl Default for ListColumns {
+    fn default() -> Self {
+        ListColumns {
+            name: 360.0,
+            date: 150.0,
+            size: 84.0,
+            length: 72.0,
+            kind: 60.0,
+        }
+    }
+}
+
+impl ListColumns {
+    /// The widths a settings file may hold: a width outside what the headings allow (or not a
+    /// number) is the usual one.
+    pub fn sane(self) -> Self {
+        let d = ListColumns::default();
+        let pick = |w: f32, fallback: f32| {
+            if w.is_finite() && (40.0..=700.0).contains(&w) {
+                w
+            } else {
+                fallback
+            }
+        };
+        ListColumns {
+            name: pick(self.name, d.name),
+            date: pick(self.date, d.date),
+            size: pick(self.size, d.size),
+            length: pick(self.length, d.length),
+            kind: pick(self.kind, d.kind),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Prefs {
@@ -70,6 +115,8 @@ pub struct Prefs {
     pub photo_names: bool,
     /// Folder pages list their files in rows (name, date, size, length) instead of tiles.
     pub folder_list_view: bool,
+    /// The widths of the list view's columns, as dragged.
+    pub list_columns: ListColumns,
     /// Settings, Playback: the mouse wheel does not zoom a video (off, the default, it does).
     pub video_zoom_off: bool,
     /// Settings, "How photos open": a plain click on a photo opens it in a tab (off, the

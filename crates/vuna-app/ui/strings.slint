@@ -247,6 +247,8 @@ export global Strings {
     public pure function history-restored(count: int) -> string {
         return @tr("Put {} back in the history", count);
     }
+    // What the name field of a new folder starts with.
+    out property <string> new-folder-name: @tr("New folder");
     // The note after Ctrl+R or the Reload button on a page.
     out property <string> reloaded: @tr("Reloaded");
     // The note after Delete moved a file to the trash (with "Undo" beside it), and after the undo.

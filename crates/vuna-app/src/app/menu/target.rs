@@ -88,6 +88,8 @@ pub enum Target {
     RailDevices(Vec<VolumeId>),
     /// Several picked cards of the page, in the order shown, as they were when the menu opened.
     Selection(Vec<(PathBuf, crate::selection::Kind)>),
+    /// The empty part of a folder page, or its new folder button: the folder on show.
+    FolderPage(PathBuf),
 }
 
 /// What the text typed into the menu is for.
@@ -100,6 +102,8 @@ pub enum Input {
     RenameFile(PathBuf),
     /// A new playlist for the picked cards (their videos go in).
     NewPlaylistFor(Vec<(PathBuf, crate::selection::Kind)>),
+    /// A new folder inside this folder.
+    NewFolder(PathBuf),
 }
 
 pub(super) fn item(action: MenuAction) -> ContextItem {
@@ -197,14 +201,19 @@ impl App {
         let Some(target) = picked.or_else(|| self.menu_target_of(kind, a, b)) else {
             return;
         };
-        let items = self.menu_items(&target);
+        let mut items = self.menu_items(&target);
+        // The button goes straight to the name field.
+        if let (MenuKind::NewFolder, Target::FolderPage(_)) = (kind, &target) {
+            items = vec![field(MenuAction::NameFolder, &self.new_folder_name())];
+        }
         if items.is_empty() {
             return;
         }
         // A right click elsewhere gives up a rename in place.
         self.end_inline_rename();
-        self.menu_input = match target {
-            Target::CreatePlaylist => Some(Input::NewPlaylist(None)),
+        self.menu_input = match (&target, kind) {
+            (Target::CreatePlaylist, _) => Some(Input::NewPlaylist(None)),
+            (Target::FolderPage(dir), MenuKind::NewFolder) => Some(Input::NewFolder(dir.clone())),
             _ => None,
         };
         let ui = self.ui();
@@ -278,6 +287,10 @@ impl App {
                 Some(PanelList::Queue) | None => Target::Queued(self.queue.get(index)?.clone()),
             },
             MenuKind::TabBar => Target::TabBar,
+            MenuKind::FolderPage | MenuKind::NewFolder => match &self.page {
+                Page::Folder(dir) if self.showing_home => Target::FolderPage(dir.clone()),
+                _ => return None,
+            },
             // The strip names tabs by id (see `view::tabs::sync_tabs`).
             MenuKind::Tab => match self.open_tab_by_id(a as TabId) {
                 Some(i) => Target::Tab(self.tabs[i].id),
@@ -342,6 +355,7 @@ impl App {
             | Target::PanelFile(path)
             | Target::Queued(path)
             | Target::DupeCopy(path)
+            | Target::FolderPage(path)
             | Target::Tree(path) => Some(path.clone()),
             Target::Tab(id) => self.tab_by_id(*id).and_then(|i| self.tabs[i].path.clone()),
             Target::Device(id) => crate::volumes::list()
@@ -487,6 +501,12 @@ impl App {
                 if let (true, Some(at)) = (recorded, trash) {
                     items.insert(at, item(MenuAction::RemoveHistory));
                 }
+                // On a folder page the card goes to the trash at once, as Delete does.
+                for row in &mut items {
+                    if row.action == MenuAction::Trash.as_str() {
+                        row.action = MenuAction::TrashNow.as_str().into();
+                    }
+                }
                 items
             }
             Target::Selection(picked) => self.selection_menu_items(picked),
@@ -565,6 +585,7 @@ impl App {
             Target::Tab(id) => self.tab_items(*id),
             Target::BrowseTab(_) => self.browse_tab_items(),
             Target::TabBar => self.tab_bar_items(),
+            Target::FolderPage(_) => vec![item(MenuAction::NewFolder), item(MenuAction::Reload)],
             Target::HomeFolder(_) => {
                 let Some(dir) = path else { return Vec::new() };
                 let mut items = vec![
@@ -771,6 +792,10 @@ impl App {
             items.push(after_line(MenuAction::RemoveFromPlaylist));
         }
         items.push(self.not_interested_item(&path));
+        // A folder page's cards can go to the trash (at once, with an undo note).
+        if section == Section::PageGrid && matches!(self.page, Page::Folder(_)) {
+            items.push(after_line(MenuAction::TrashNow));
+        }
         // Together, the two ways to see less of a video. It is offered wherever the video is
         // listed, as long as it has a history entry.
         if self.has_history_entry(&path) {

@@ -5389,26 +5389,6 @@ msgctxt "DetailRow"
 msgid "Rename"
 msgstr "名前を変更"
 
-msgctxt "FolderToolsBar"
-msgid "List"
-msgstr "リスト"
-
-msgctxt "FolderToolsBar"
-msgid "New folder"
-msgstr "新しいフォルダー"
-
-msgctxt "FolderToolsBar"
-msgid "Read the folder again (Ctrl+R)"
-msgstr "フォルダーを読み込み直す (Ctrl+R)"
-
-msgctxt "FolderToolsBar"
-msgid "Reload"
-msgstr "再読み込み"
-
-msgctxt "FolderToolsBar"
-msgid "Tiles"
-msgstr "タイル"
-
 msgctxt "Strings"
 msgid "Could not put it back. It is still in the trash."
 msgstr "元に戻せませんでした。ファイルはゴミ箱に残っています。"
@@ -5428,3 +5408,67 @@ msgstr "{} 件を元に戻しました。{} 件は戻せず、ゴミ箱に残っ
 msgctxt "Strings"
 msgid "Reloaded"
 msgstr "再読み込みしました"
+
+msgctxt "ContextMenu"
+msgid "Folder name"
+msgstr "フォルダー名"
+
+msgctxt "ContextMenu"
+msgid "New folder"
+msgstr "新しいフォルダー"
+
+msgctxt "ContextMenu"
+msgid "Reload"
+msgstr "再読み込み"
+
+msgctxt "PageTools"
+msgid "New folder"
+msgstr "新しいフォルダー"
+
+msgctxt "PageTools"
+msgid "Reload"
+msgstr "再読み込み"
+
+msgctxt "PageTools"
+msgid "Show as a grid"
+msgstr "グリッドで表示"
+
+msgctxt "PageTools"
+msgid "Show as a list"
+msgstr "リストで表示"
+
+msgctxt "SelectionPane"
+msgid "Date modified"
+msgstr "更新日時"
+
+msgctxt "SelectionPane"
+msgid "Length"
+msgstr "長さ"
+
+msgctxt "SelectionPane"
+msgid "Location"
+msgstr "場所"
+
+msgctxt "SelectionPane"
+msgid "Size"
+msgstr "サイズ"
+
+msgctxt "SelectionPane"
+msgid "Total length"
+msgstr "合計の長さ"
+
+msgctxt "SelectionPane"
+msgid "Total size"
+msgstr "合計サイズ"
+
+msgctxt "SelectionPane"
+msgid "Type"
+msgstr "種類"
+
+msgctxt "SelectionPane"
+msgid "{} files selected"
+msgstr "{} 件を選択中"
+
+msgctxt "Strings"
+msgid "New folder"
+msgstr "新しいフォルダー"
